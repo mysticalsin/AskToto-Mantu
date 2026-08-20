@@ -3,6 +3,27 @@ import { defineConfig } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
+// MQA-207. A V8 code cache is per-ARCHITECTURE: V8 only accepts cached data produced by a matching
+// V8 build. electron-vite emits exactly ONE out/main/index.jsc, compiled by spawning the build host's
+// own Electron — so on an Apple Silicon host that blob is arm64 bytecode. electron-builder's
+// --universal package merges the two sub-builds into a SINGLE app.asar, which means the x86_64 slice
+// is handed bytecode it cannot load and dies on launch with:
+//
+//   Error: Invalid or incompatible cached data (cachedDataRejected)
+//     at Module._extensions..jsc (out/main/bytecode-loader.cjs)
+//
+// Reproduced on a real universal 1.6.0 package via `arch -x86_64 release/mac-universal/Metis.app/...`,
+// which is the exact command scripts/check-packaged-launch.mjs tells a maintainer to run. There is no
+// single blob that satisfies both slices, so the universal package cannot use bytecode at all.
+//
+// Therefore: bytecode stays ON everywhere it is single-architecture (Windows, and the arm64-only
+// installers:mac / release:mas chains), and is turned OFF only for the mac UNIVERSAL chains, which
+// set ASKTOTO_MAC_UNIVERSAL=1 on their `npm run build` step (package.json: dist, dist:local,
+// release:build:mac). Turning it off is a hardening regression for the mac universal artifact — the
+// main-process bundle ships as readable JS there — and that is strictly better than an app that
+// cannot start for every Intel user.
+const MAC_UNIVERSAL = process.env.ASKTOTO_MAC_UNIVERSAL === '1'
+
 export default defineConfig({
   main: {
     // electron-vite compiles the main-process bundle to V8 bytecode (.jsc): the shipped app carries
@@ -10,7 +31,8 @@ export default defineConfig({
     // read out of the asar. Renderer/preload stay minified-only (a sandboxed preload and a Chromium
     // renderer can't load bytecode). This is a hardening bar, not absolute protection.
     build: {
-      bytecode: true,
+      // bytecode: true everywhere EXCEPT the mac universal package — see the MQA-207 note above.
+      bytecode: !MAC_UNIVERSAL,
       rollupOptions: { input: { index: resolve(__dirname, 'src/main/index.ts') } }
     },
     resolve: {
