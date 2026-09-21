@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { WORLD_VIEWBOX_1152 } from './paths.generated'
 import {
   clusterLabel,
   clusterPins,
@@ -138,7 +139,13 @@ describe('renderRealtimeMapSvg', () => {
     expect(svg).toContain('No heartbeats yet. The map stays empty until a seat checks in.')
     expect(svg).not.toContain('data-pin')
     expect(svg).toContain('data-iso=')
-    expect(svg).toContain('viewBox="0 0 1152 576"')
+    // The viewBox is measured from the geometry (WORLD_VIEWBOX_1152), not assumed from
+    // MAP_DIMENSIONS. 0 0 1152 576 cut off everything the projection places above y=0 —
+    // Greenland, northern Canada, Norway, Siberia — and everything below y=576.
+    expect(svg).toContain(`viewBox="${WORLD_VIEWBOX_1152.x} ${WORLD_VIEWBOX_1152.y} ${WORLD_VIEWBOX_1152.width} ${WORLD_VIEWBOX_1152.height}"`)
+    // The window must actually contain the land, which is the property that was broken.
+    expect(WORLD_VIEWBOX_1152.y).toBeLessThan(0)
+    expect(WORLD_VIEWBOX_1152.y + WORLD_VIEWBOX_1152.height).toBeGreaterThan(400)
   })
 
   it('never fakes a dot: exactly one pin per supplied point, no more', () => {

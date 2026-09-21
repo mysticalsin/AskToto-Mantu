@@ -8,7 +8,14 @@
  * (`{Country} · {N} devices · {places} places` = fleet geo, not Live), city labels beside pulsing dots.
  * `clusterPins` still drives badge placement distance; country rollups supply pill text.
  */
-import { CENTROIDS_1152, CENTROIDS_520, WORLD_1152, WORLD_520 } from './paths.generated'
+import {
+  CENTROIDS_1152,
+  CENTROIDS_520,
+  WORLD_1152,
+  WORLD_520,
+  WORLD_VIEWBOX_1152,
+  type WorldViewBox
+} from './paths.generated'
 import { MAP_DIMENSIONS, MERCATOR_VARIANTS, projectPoint, type MapVariant } from './mercator'
 
 export type { MapVariant }
@@ -131,14 +138,62 @@ export function clusterLabel(cluster: Cluster): string {
 
 export type Theme = 'light' | 'dark'
 
-const LAND_FILL: Record<Theme, string> = { light: 'rgb(240,240,240)', dark: '#1f1830' }
-const LAND_STROKE: Record<Theme, string> = { light: 'rgb(153,153,153)', dark: '#3a2f52' }
-const OCEAN_FILL: Record<Theme, string> = { light: '#ffffff', dark: '#120e1c' }
-const GRID_STROKE: Record<Theme, string> = { light: 'rgba(23, 8, 38, 0.08)', dark: 'rgba(37, 29, 54, 0.85)' }
-const LABEL_FILL: Record<Theme, string> = { light: '#170826', dark: '#f3eefb' }
-const PILL_BG: Record<Theme, string> = { light: 'rgba(255,255,255,0.92)', dark: 'rgba(26, 21, 38, 0.92)' }
-const PILL_BORDER: Record<Theme, string> = { light: 'rgba(23, 8, 38, 0.12)', dark: 'rgba(255,255,255,0.14)' }
-const PILL_FG: Record<Theme, string> = { light: '#170826', dark: '#fafafa' }
+/**
+ * The map palette, in ONE place.
+ *
+ * It used to live here AND, hardcoded, in client/realtime-map.ts, which restyles the same SVG
+ * on theme change. Two copies of a colour table is two things to keep in step, and they were
+ * not in step: light land was rgb(240,240,240) on a #ffffff ocean — a contrast ratio of
+ * 1.06:1, land you cannot see. Only the 0.5px stroke was doing any work, so the map read as a
+ * faint wireframe. The client now imports this table instead of repeating it, so the two can
+ * no longer disagree.
+ *
+ * Land sits clearly above the ocean in both themes while staying a backdrop: the seats are the
+ * subject, not the continents.
+ */
+export const MAP_THEME: Record<
+  Theme,
+  {
+    land: string
+    landStroke: string
+    ocean: string
+    grid: string
+    label: string
+    pillBg: string
+    pillBorder: string
+    pillFg: string
+  }
+> = {
+  light: {
+    land: '#dfe3ea',
+    landStroke: '#9aa3b2',
+    ocean: '#f4f7fb',
+    grid: 'rgba(23, 8, 38, 0.08)',
+    label: '#170826',
+    pillBg: 'rgba(255,255,255,0.92)',
+    pillBorder: 'rgba(23, 8, 38, 0.12)',
+    pillFg: '#170826'
+  },
+  dark: {
+    land: '#1f1830',
+    landStroke: '#3a2f52',
+    ocean: '#120e1c',
+    grid: 'rgba(37, 29, 54, 0.85)',
+    label: '#f3eefb',
+    pillBg: 'rgba(26, 21, 38, 0.92)',
+    pillBorder: 'rgba(255,255,255,0.14)',
+    pillFg: '#fafafa'
+  }
+}
+
+const LAND_FILL: Record<Theme, string> = { light: MAP_THEME.light.land, dark: MAP_THEME.dark.land }
+const LAND_STROKE: Record<Theme, string> = { light: MAP_THEME.light.landStroke, dark: MAP_THEME.dark.landStroke }
+const OCEAN_FILL: Record<Theme, string> = { light: MAP_THEME.light.ocean, dark: MAP_THEME.dark.ocean }
+const GRID_STROKE: Record<Theme, string> = { light: MAP_THEME.light.grid, dark: MAP_THEME.dark.grid }
+const LABEL_FILL: Record<Theme, string> = { light: MAP_THEME.light.label, dark: MAP_THEME.dark.label }
+const PILL_BG: Record<Theme, string> = { light: MAP_THEME.light.pillBg, dark: MAP_THEME.dark.pillBg }
+const PILL_BORDER: Record<Theme, string> = { light: MAP_THEME.light.pillBorder, dark: MAP_THEME.dark.pillBorder }
+const PILL_FG: Record<Theme, string> = { light: MAP_THEME.light.pillFg, dark: MAP_THEME.dark.pillFg }
 
 function escapeXml(s: string): string {
   return String(s ?? '')
@@ -159,23 +214,32 @@ function landPaths(entries: { id: string; alpha2: string; d: string }[], theme: 
     .join('')
 }
 
-/** Subtle lon/lat grid behind land — Mission Control density without clutter. */
-function oceanGrid(theme: Theme, width: number, height: number): string {
+/** Subtle lon/lat grid behind land — Mission Control density without clutter.
+ *  Ocean and grid span the VIEWBOX, not MAP_DIMENSIONS: the visible window starts above y=0
+ *  (the projection puts Greenland and Siberia there), so a rect anchored at 0,0 left the top
+ *  of the map as bare page background with graticule lines stopping short of the edge. */
+function oceanGrid(theme: Theme, width: number, height: number, box: WorldViewBox): string {
   const stroke = GRID_STROKE[theme]
   const lines: string[] = []
+  const top = box.y
+  const bottom = box.y + box.height
+  const left = box.x
+  const right = box.x + box.width
   for (let lon = -180; lon <= 180; lon += 30) {
     const [x] = projectPoint(0, lon, '1152')
+    if (x < left || x > right) continue
     lines.push(
-      `<line class="rt-map-grid" x1="${x.toFixed(1)}" y1="0" x2="${x.toFixed(1)}" y2="${height}" stroke="${stroke}" stroke-width="0.6" />`
+      `<line class="rt-map-grid" x1="${x.toFixed(1)}" y1="${top.toFixed(1)}" x2="${x.toFixed(1)}" y2="${bottom.toFixed(1)}" stroke="${stroke}" stroke-width="0.6" />`
     )
   }
   for (let lat = -60; lat <= 80; lat += 30) {
     const [, y] = projectPoint(lat, 0, '1152')
+    if (y < top || y > bottom) continue
     lines.push(
-      `<line class="rt-map-grid" x1="0" y1="${y.toFixed(1)}" x2="${width}" y2="${y.toFixed(1)}" stroke="${stroke}" stroke-width="0.6" />`
+      `<line class="rt-map-grid" x1="${left.toFixed(1)}" y1="${y.toFixed(1)}" x2="${right.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${stroke}" stroke-width="0.6" />`
     )
   }
-  return `<rect class="world-ocean" width="${width}" height="${height}" fill="${OCEAN_FILL[theme]}" />
+  return `<rect class="world-ocean" x="${left}" y="${top}" width="${box.width}" height="${box.height}" fill="${OCEAN_FILL[theme]}" />
     <g class="rt-map-grid-layer" aria-hidden="true">${lines.join('')}</g>`
 }
 
@@ -406,8 +470,14 @@ export function renderRealtimeMapSvg(options: RealtimeMapOptions): string {
   const { points, countries = [], theme = 'dark' } = options
   const variant: MapVariant = '1152'
   const { width, height } = MAP_DIMENSIONS[variant]
+  // The window on the projection, measured from the geometry rather than assumed. MAP_DIMENSIONS
+  // is the PROJECTION's frame (pins are projected into it and must stay there); the viewBox is
+  // what the viewer sees. They were conflated, so a 0 0 1152 576 window cut off everything the
+  // projection puts above y=0 — Greenland, northern Canada, Norway, Siberia — and everything
+  // below y=576. See WORLD_VIEWBOX_1152 in paths.generated.ts.
+  const box = WORLD_VIEWBOX_1152
   const empty = points.length === 0
-  const ocean = oceanGrid(theme, width, height)
+  const ocean = oceanGrid(theme, width, height, box)
   const land = landPaths(WORLD_1152, theme)
   const pills = empty ? [] : countryPillsFromPoints(points, countries, variant)
   const pillMarkup = pills.map((p) => renderCountryPill(p, theme)).join('')
@@ -415,7 +485,7 @@ export function renderRealtimeMapSvg(options: RealtimeMapOptions): string {
   const caption = empty
     ? `<div class="empty map-empty">No heartbeats yet. The map stays empty until a seat checks in. Empty is an empty world, not sample dots.</div>`
     : ''
-  const svg = `<svg class="rt-map-svg" data-map-svg data-map-theme="${theme}" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Live seat locations">
+  const svg = `<svg class="rt-map-svg" data-map-svg data-map-theme="${theme}" viewBox="${box.x} ${box.y} ${box.width} ${box.height}" width="${box.width}" height="${box.height}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Live seat locations">
     <style>${PULSE_STYLE}</style>
     <g class="rt-viewport" data-viewport transform="translate(0,0) scale(1)">
       ${ocean}

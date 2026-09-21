@@ -88,7 +88,7 @@ function renderPeopleStrip(rows: ProfileRow[], liveCount: number): string {
     })
     .join('')
   const hint = liveCount
-    ? `${liveCount} live · heartbeat &lt; 2 min`
+    ? `${liveCount} live · heartbeat < 2 min`
     : 'No heartbeat in the last two minutes. Showing last-seen seats with city.'
   return `<div class="sub muted pad-b8">${hint}</div>${body}`
 }
@@ -268,7 +268,7 @@ export function renderOverview(data: DashboardPayload, _ctx: RenderCtx): string 
   const liveSeats = data.profiles.filter((p) => p.live)
   return `${pageHeader({ title: 'Overview', subtitle: "What's happening across the fleet right now." })}
     <div class="kpis glance" data-overview-kpis>
-      ${kpiCard({ title: 'Live seats', value: String(data.roi.liveSeats), sub: 'heartbeat &lt; 2 min · real devices', spark: sparklineLine(k.liveSeries) })}
+      ${kpiCard({ title: 'Live seats', value: String(data.roi.liveSeats), sub: 'heartbeat < 2 min · real devices', spark: sparklineLine(k.liveSeries) })}
       ${kpiCard({ title: 'Time saved', value: data.roi.timeSaved, sub: data.roi.timeSavedSub, spark: '' })}
       ${kpiCard({ title: 'Value', value: data.roi.value, sub: data.roi.valueSub, spark: '' })}
       ${kpiCard({ title: 'Portal CF', value: data.roi.portalCf, sub: 'Workers AI DeepSeek · estimate, list price', spark: '' })}

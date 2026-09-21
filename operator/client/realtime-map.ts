@@ -4,6 +4,7 @@
  */
 import { attachMapInteraction, type MapInteractionHandle } from '../src/world/map-dom'
 import { MAP_DIMENSIONS } from '../src/world/mercator'
+import { MAP_THEME } from '../src/world/map'
 
 var handle: MapInteractionHandle | null = null
 var tooltipEl: HTMLDivElement | null = null
@@ -71,14 +72,17 @@ export function paintRealtimeMapTheme(): void {
   if (docTheme === 'light' || mapThemeAttr === 'light') dark = false
   else if (docTheme === 'dark' || mapThemeAttr === 'dark') dark = true
   else dark = prefersDark // system / unset: follow OS, default dark when unknown
-  var land = dark ? '#1f1830' : 'rgb(240,240,240)'
-  var stroke = dark ? '#3a2f52' : 'rgb(153,153,153)'
-  var ocean = dark ? '#120e1c' : '#ffffff'
-  var grid = dark ? 'rgba(37, 29, 54, 0.85)' : 'rgba(23, 8, 38, 0.08)'
-  var label = dark ? '#f3eefb' : '#170826'
-  var pillBg = dark ? 'rgba(26, 21, 38, 0.92)' : 'rgba(255,255,255,0.92)'
-  var pillBorder = dark ? 'rgba(255,255,255,0.14)' : 'rgba(23, 8, 38, 0.12)'
-  var pillFg = dark ? '#fafafa' : '#170826'
+  // One palette, shared with the server renderer. These were hardcoded here and drifted from
+  // src/world/map.ts, which is how light land ended up invisible at 1.06:1 against the ocean.
+  var palette = MAP_THEME[dark ? 'dark' : 'light']
+  var land = palette.land
+  var stroke = palette.landStroke
+  var ocean = palette.ocean
+  var grid = palette.grid
+  var label = palette.label
+  var pillBg = palette.pillBg
+  var pillBorder = palette.pillBorder
+  var pillFg = palette.pillFg
   root.querySelectorAll<SVGRectElement>('rect.world-ocean').forEach(function (r) {
     r.setAttribute('fill', ocean)
   })

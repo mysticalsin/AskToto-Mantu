@@ -28,7 +28,7 @@ function renderPeopleStrip(rows: ProfileRow[], liveCount: number): string {
     })
     .join('')
   const hint = liveCount
-    ? `${liveCount} live · heartbeat &lt; 2 min`
+    ? `${liveCount} live · heartbeat < 2 min`
     : 'No heartbeat in the last two minutes. Showing last-seen seats with city.'
   return `<div class="sub muted pad-b8">${hint}</div>${body}`
 }
@@ -139,7 +139,7 @@ export function renderRealtime(data: DashboardPayload, ctx: RenderCtx): string {
     ${renderWorldMap(data, ctx.theme)}
     <div class="rt-live" data-rt-live-strip>
       ${kpiCard({ title: 'Seats 30m', value: String(data.roi.seats30m), sub: 'unique seats last 30 min', spark: sparklineLine(k.liveSeries) })}
-      ${kpiCard({ title: 'Live', value: String(data.roi.liveSeats), sub: 'seats online now · heartbeat &lt; 2 min', pill: '<span class="live">live</span>', spark: '' })}
+      ${kpiCard({ title: 'Live', value: String(data.roi.liveSeats), sub: 'seats online now · heartbeat < 2 min', pill: '<span class="live">live</span>', spark: '' })}
       <article class="card activity-feed pad-b10" data-live-feed>
         <p class="eyebrow">Live events · ${freshEvents.length}</p>
         ${liveEventsBody}

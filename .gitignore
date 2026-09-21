@@ -136,3 +136,9 @@ native-app/**/*.xcodeproj/xcuserdata/
 # columns, hashed license keys, seat rows — never belongs in git history. See
 # docs/operator/RUNBOOKS.md for the backup/restore procedure.
 operator/backups/
+
+# Local Worker secrets for `wrangler dev` — never committed.
+operator/.dev.vars
+
+# Local `wrangler dev` state (miniflare D1/cache) — machine-local, never committed.
+operator/.wrangler/

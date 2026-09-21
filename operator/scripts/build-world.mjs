@@ -31,7 +31,7 @@
  * committed file (operator/src/world/paths.generated.contract.test.ts).
  */
 import { build } from 'esbuild'
-import { geoMercator, geoPath } from 'd3-geo'
+import { geoArea, geoMercator, geoPath } from 'd3-geo'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
@@ -227,6 +227,137 @@ function simplifyTopology(topology, areaThreshold) {
   return { ...topology, transform: undefined, arcs: simplifiedArcs }
 }
 
+/**
+ * Drop rings that simplification has left unable to bound an area.
+ *
+ * Arc-level simplification can reduce a small country's ring to two or three positions. A
+ * GeoJSON linear ring needs at least four (three distinct plus the repeated closing point)
+ * to enclose anything, and d3-geo's spherical polygon code reads a ring that degenerate as
+ * bounding the WHOLE SPHERE rather than nothing — so the country projects as a wedge across
+ * the entire map instead of disappearing. Brunei shipped exactly that way: healthy at
+ * 9.255e-5 steradians in the raw topology, 4*PI after simplification, drawn as a 961x961
+ * subpath over every other continent.
+ *
+ * Dropping the ring is the honest outcome: the feature was already too small to survive this
+ * simplification level, and the alternative is painting it over the world. Rings are counted
+ * so the build reports what it removed rather than doing it silently.
+ */
+const MIN_RING_POSITIONS = 4
+
+function pruneDegenerateRings(features, variantLabel) {
+  let droppedRings = 0
+  let droppedFeatures = 0
+  const out = []
+  for (const f of features) {
+    const g = f.geometry
+    if (!g || (g.type !== 'Polygon' && g.type !== 'MultiPolygon')) {
+      out.push(f)
+      continue
+    }
+    const polys = g.type === 'Polygon' ? [g.coordinates] : g.coordinates
+    const keptPolys = []
+    for (const poly of polys) {
+      const keptRings = poly.filter((ring) => {
+        if (ring.length >= MIN_RING_POSITIONS) return true
+        droppedRings++
+        return false
+      })
+      // A polygon whose exterior ring is gone is gone; interior rings alone bound nothing.
+      if (keptRings.length) keptPolys.push(keptRings)
+    }
+    if (!keptPolys.length) {
+      droppedFeatures++
+      continue
+    }
+    out.push({
+      ...f,
+      geometry:
+        g.type === 'Polygon'
+          ? { ...g, coordinates: keptPolys[0] }
+          : { ...g, coordinates: keptPolys }
+    })
+  }
+  if (droppedRings || droppedFeatures) {
+    console.log(
+      `  ${variantLabel}: dropped ${droppedRings} ring(s) below ${MIN_RING_POSITIONS} positions` +
+        (droppedFeatures ? `, and ${droppedFeatures} feature(s) left with no ring at all` : '')
+    )
+  }
+  return out
+}
+
+/**
+ * Repair polygons whose winding is inverted.
+ *
+ * GeoJSON reads a polygon's *interior* from its winding order, so a ring wound the wrong way
+ * does not describe a small country — it describes everything except that country. d3-geo
+ * then faithfully fills the rest of the globe and the country arrives as a subpath covering
+ * the whole projected extent. Brunei shipped exactly like that: a 961x961 wedge over every
+ * other continent, which is what drew the spikes across South America. Arc-level
+ * simplification is what flips them: the raw ring measures 9.255e-5 steradians, the
+ * simplified one 4*PI.
+ *
+ * The repair is PER POLYGON, not per feature, and that distinction is the whole point. Brunei
+ * is a MultiPolygon whose first polygon is inverted (4*PI as-is, 7.9e-6 reversed) and whose
+ * second is already correct (5.1e-5 as-is, 4*PI reversed). Reversing the feature as a unit
+ * simply trades one broken polygon for the other; only measuring each one on its own fixes
+ * both. This is what geojson-rewind does, reimplemented here rather than added as a
+ * dependency, since d3-geo is already present and supplies the area measure.
+ *
+ * Spherical area is the right test because it is winding-aware: no real country covers half
+ * the sphere, so anything past that is inverted by definition.
+ */
+const HALF_SPHERE_STERADIANS = 2 * Math.PI
+
+function polygonArea(rings) {
+  return geoArea({ type: 'Feature', geometry: { type: 'Polygon', coordinates: rings } })
+}
+
+/** Reverse every ring of one polygon, flipping which side is its interior. */
+function reversePolygon(rings) {
+  return rings.map((ring) => [...ring].reverse())
+}
+
+function rewindPolygon(rings, label) {
+  if (polygonArea(rings) <= HALF_SPHERE_STERADIANS) return rings
+  const flipped = reversePolygon(rings)
+  const after = polygonArea(flipped)
+  if (after > HALF_SPHERE_STERADIANS) {
+    throw new Error(
+      `build-world: ${label} has a polygon covering ${after.toFixed(3)} steradians even after ` +
+        `reversing its rings (half-sphere is ${HALF_SPHERE_STERADIANS.toFixed(3)}). It is not simply ` +
+        `inside-out, so it cannot be rewound safely.`
+    )
+  }
+  return flipped
+}
+
+function rewindInvertedFeatures(features, variantLabel) {
+  let repaired = 0
+  const out = features.map((f) => {
+    const g = f.geometry
+    if (!g || (g.type !== 'Polygon' && g.type !== 'MultiPolygon')) return f
+    const label = `${variantLabel} feature ${f.id}`
+    if (g.type === 'Polygon') {
+      const fixed = rewindPolygon(g.coordinates, label)
+      if (fixed === g.coordinates) return f
+      repaired++
+      return { ...f, geometry: { ...g, coordinates: fixed } }
+    }
+    let changed = false
+    const polys = g.coordinates.map((poly) => {
+      const fixed = rewindPolygon(poly, label)
+      if (fixed !== poly) changed = true
+      return fixed
+    })
+    if (!changed) return f
+    repaired++
+    return { ...f, geometry: { ...g, coordinates: polys } }
+  })
+  if (repaired) console.log(`  ${variantLabel}: rewound ${repaired} feature(s) with inverted polygons`)
+  return out
+}
+
 // ---------------------------------------------------------------------------------------
 // Projection + validation. No point is ever added, dropped, split, or reordered here —
 // only d3-geo's own antimeridian clipping (inside pathGenerator) touches ring shape past
@@ -258,6 +389,13 @@ function pointsFromSubpath(subpath) {
 
 const BAND_MIN_WIDTH = 700
 const BAND_MAX_HEIGHT = 10
+/** A single subpath this large is not a coastline. The widest real one is Antarctica at
+ *  946x261 in the 1152 viewport; Russia, the next widest, is 407x220. A ring that is both
+ *  map-wide AND far taller than Antarctica can only be an inverted-winding or antimeridian
+ *  artifact, which is how a 961x961 Brunei reached production past the flat-band check
+ *  below (that check requires height <= 10, so a tall wedge sailed through it). */
+const WEDGE_MIN_WIDTH = 700
+const WEDGE_MIN_HEIGHT = 400
 
 /** The old map-bands.ts band detector, reapplied here as a build-time gate: a subpath
  * whose bbox is very wide and very short is the signature of a broken antimeridian-jump
@@ -274,6 +412,21 @@ function isBandBox(points) {
     if (y > maxY) maxY = y
   }
   return maxX - minX >= BAND_MIN_WIDTH && maxY - minY <= BAND_MAX_HEIGHT
+}
+
+/** Map-wide AND map-tall: the inverted-winding signature. See WEDGE_MIN_* above. */
+function isWedgeBox(points) {
+  let minX = Infinity
+  let maxX = -Infinity
+  let minY = Infinity
+  let maxY = -Infinity
+  for (const [x, y] of points) {
+    if (x < minX) minX = x
+    if (x > maxX) maxX = x
+    if (y < minY) minY = y
+    if (y > maxY) maxY = y
+  }
+  return maxX - minX >= WEDGE_MIN_WIDTH && maxY - minY >= WEDGE_MIN_HEIGHT
 }
 
 /**
@@ -296,6 +449,9 @@ function buildValidatedPath(raw, label) {
     const pts = pointsFromSubpath(subpath)
     if (isBandBox(pts)) {
       throw new Error(`build-world: ${label} has a band-shaped ring (self-crossing or antimeridian-jump artifact): ${subpath.slice(0, 160)}`)
+    }
+    if (isWedgeBox(pts)) {
+      throw new Error(`build-world: ${label} has a map-spanning ring (inverted winding survived the rewind pass): ${subpath.slice(0, 160)}`)
     }
     if (pts.length < 4) {
       dropped++
@@ -353,8 +509,16 @@ export async function buildWorldData() {
 
   const topology1152 = simplifyTopology(topology, AREA_THRESHOLD_1152)
   const topology520 = simplifyTopology(topology, AREA_THRESHOLD_520)
-  const features1152 = feature(topology1152, topology1152.objects.countries).features
-  const features520 = feature(topology520, topology520.objects.countries).features
+  // Order matters: prune first, because a degenerate ring reads as the whole sphere and would
+  // otherwise look like an inverted one to the rewind pass, which cannot fix it.
+  const features1152 = rewindInvertedFeatures(
+    pruneDegenerateRings(feature(topology1152, topology1152.objects.countries).features, '1152'),
+    '1152'
+  )
+  const features520 = rewindInvertedFeatures(
+    pruneDegenerateRings(feature(topology520, topology520.objects.countries).features, '520'),
+    '520'
+  )
 
   const geoPath1152 = geoPath(geoMercator().translate(MERCATOR_VARIANTS['1152'].translate).scale(MERCATOR_VARIANTS['1152'].scale))
   const geoPath520 = geoPath(geoMercator().translate(MERCATOR_VARIANTS['520'].translate).scale(MERCATOR_VARIANTS['520'].scale))
@@ -412,7 +576,62 @@ export const WORLD_520: WorldEntry[] = ${JSON.stringify(world520.entries)}
 export const CENTROIDS_1152: Record<string, [number, number]> = ${JSON.stringify(world1152.centroids)}
 
 export const CENTROIDS_520: Record<string, [number, number]> = ${JSON.stringify(world520.centroids)}
+
+/** Measured from the paths above, Antarctica excluded. See measureViewBox in build-world.mjs. */
+export interface WorldViewBox {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export const WORLD_VIEWBOX_1152: WorldViewBox = ${JSON.stringify(measureViewBox(world1152.entries))}
+
+export const WORLD_VIEWBOX_520: WorldViewBox = ${JSON.stringify(measureViewBox(world520.entries))}
 `
+}
+
+/**
+ * The viewBox the map must use, measured from the geometry rather than assumed.
+ *
+ * MAP_DIMENSIONS says 1152x576, but the projected land actually spans y -153..768 — Greenland,
+ * northern Canada, Norway and Siberia sit ABOVE y=0, and Antarctica runs well past y=576. A
+ * 0 0 1152 576 window therefore cut the top off the inhabited north and the bottom off the
+ * south, which is why the rendered map looked wrong even though every path was present.
+ *
+ * Antarctica is excluded on purpose: it is a fifth of the vertical extent, holds no seats, and
+ * including it shrinks every populated region to make room for empty ice. Everywhere a person
+ * can actually be is inside the box. The numbers are emitted from the data so they cannot drift
+ * when the source atlas or the simplification threshold changes.
+ */
+const VIEWBOX_EXCLUDED_ISO = new Set(['AQ'])
+const VIEWBOX_PAD = 8
+
+function measureViewBox(entries) {
+  let x0 = Infinity
+  let y0 = Infinity
+  let x1 = -Infinity
+  let y1 = -Infinity
+  for (const entry of entries) {
+    if (VIEWBOX_EXCLUDED_ISO.has(entry.alpha2)) continue
+    const re = /(-?[0-9.]+),(-?[0-9.]+)/g
+    let m
+    while ((m = re.exec(entry.d))) {
+      const x = Number(m[1])
+      const y = Number(m[2])
+      if (x < x0) x0 = x
+      if (x > x1) x1 = x
+      if (y < y0) y0 = y
+      if (y > y1) y1 = y
+    }
+  }
+  const round2 = (n) => Math.round(n * 100) / 100
+  return {
+    x: round2(x0 - VIEWBOX_PAD),
+    y: round2(y0 - VIEWBOX_PAD),
+    width: round2(x1 - x0 + VIEWBOX_PAD * 2),
+    height: round2(y1 - y0 + VIEWBOX_PAD * 2)
+  }
 }
 
 function printPointCounts(label, pointCounts) {
