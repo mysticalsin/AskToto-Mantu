@@ -257,13 +257,20 @@ function pruneDegenerateRings(features, variantLabel) {
     const polys = g.type === 'Polygon' ? [g.coordinates] : g.coordinates
     const keptPolys = []
     for (const poly of polys) {
-      const keptRings = poly.filter((ring) => {
+      // Ring 0 is the exterior; the rest are holes. They cannot be filtered as one list: if the
+      // exterior collapses and a hole survives, the hole slides into position 0 and is then read
+      // as the exterior — a hole rendered as land. So the exterior decides the polygon's fate.
+      const [exterior, ...interiors] = poly
+      if (!exterior || exterior.length < MIN_RING_POSITIONS) {
+        droppedRings += poly.length
+        continue
+      }
+      const keptInteriors = interiors.filter((ring) => {
         if (ring.length >= MIN_RING_POSITIONS) return true
         droppedRings++
         return false
       })
-      // A polygon whose exterior ring is gone is gone; interior rings alone bound nothing.
-      if (keptRings.length) keptPolys.push(keptRings)
+      keptPolys.push([exterior, ...keptInteriors])
     }
     if (!keptPolys.length) {
       droppedFeatures++
