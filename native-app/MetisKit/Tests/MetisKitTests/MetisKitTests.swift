@@ -189,11 +189,25 @@ final class MetisKitTests: XCTestCase {
     func testLiveRecognizerPartialsReplaceOneStableLine() {
         let c = MeetingController(intelligence: HeuristicIntelligence())
         let id = UUID()
-        c.updateLiveTranscription(id: id, speaker: .me, text: "The orange")
-        c.updateLiveTranscription(id: id, speaker: .me, text: "The orange lantern")
+        let meetingID = c.meeting.id
+        c.updateLiveTranscription(id: id, speaker: .me, text: "The orange", meetingID: meetingID)
+        c.updateLiveTranscription(id: id, speaker: .me, text: "The orange lantern", meetingID: meetingID)
         XCTAssertEqual(c.meeting.lines.count, 1)
         XCTAssertEqual(c.meeting.lines[0].id, id)
         XCTAssertEqual(c.meeting.lines[0].text, "The orange lantern")
+    }
+
+    @MainActor
+    func testLateRecognizerPartialCannotEnterNextMeeting() {
+        let c = MeetingController(intelligence: HeuristicIntelligence())
+        let oldMeetingID = c.meeting.id
+        let oldLineID = UUID()
+        c.updateLiveTranscription(id: oldLineID, speaker: .me, text: "First meeting", meetingID: oldMeetingID)
+        c.reset()
+        XCTAssertNotEqual(c.meeting.id, oldMeetingID)
+
+        c.updateLiveTranscription(id: oldLineID, speaker: .me, text: "Late first-meeting callback", meetingID: oldMeetingID)
+        XCTAssertTrue(c.meeting.lines.isEmpty, "an old recognition callback must not alter the next meeting")
     }
 
     @MainActor
