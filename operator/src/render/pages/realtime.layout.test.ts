@@ -39,6 +39,43 @@ describe('Realtime map legibility', () => {
       expect(layout.zoomWidth).toBeGreaterThanOrEqual(24)
       expect(layout.cityLabelVisible).toBe(width === 1000)
       expect(layout.overflow).toBe(false)
+      if (width === 1000) {
+        const overlaps = await page.evaluate(() => {
+          const labels = [...document.querySelectorAll('.rt-pin-label, .rt-country-pill')]
+            .filter((element) => getComputedStyle(element).display !== 'none')
+            .map((element) => ({ name: element.textContent?.trim() || '', box: element.getBoundingClientRect() }))
+            .filter(({ box }) => box.width > 0 && box.height > 0)
+          const collisions: string[] = []
+          for (let i = 0; i < labels.length; i++) {
+            for (let j = i + 1; j < labels.length; j++) {
+              const a = labels[i]!
+              const b = labels[j]!
+              if (a.box.left < b.box.right && a.box.right > b.box.left && a.box.top < b.box.bottom && a.box.bottom > b.box.top) {
+                collisions.push(`${a.name} / ${b.name}`)
+              }
+            }
+          }
+          for (const pill of document.querySelectorAll('.rt-country-pill')) {
+            const a = pill.getBoundingClientRect()
+            for (const dot of document.querySelectorAll('.rt-pin-dot')) {
+              const b = dot.getBoundingClientRect()
+              if (a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top) {
+                collisions.push(`${pill.textContent?.trim()} / location marker`)
+              }
+            }
+          }
+          return collisions
+        })
+        expect(overlaps, 'MQA-378 projected map labels must not collide at 1000px').toEqual([])
+        expect(await page.locator('[data-pin][aria-label]').count()).toBe(data.map.dots.length)
+        const hiddenPin = page.locator('[data-pin]:has(.rt-pin-label[data-label-hidden])').first()
+        expect(await hiddenPin.count()).toBe(1)
+        expect(await hiddenPin.getAttribute('aria-label')).toContain('last reported location')
+        await hiddenPin.focus()
+        expect(await hiddenPin.locator('.rt-pin-label').evaluate((label) => getComputedStyle(label).display)).not.toBe('none')
+        await page.locator('[data-zoom-in]').focus()
+        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+      }
       const path = process.env.METIS_MQA378_SCREENSHOT_DIR
       if (path) await page.locator('[data-world-map]').screenshot({ path: `${path}/mqa378-${width}.png` })
     }
