@@ -66,6 +66,13 @@ none of the gates below execute. See `docs/MANTU-IT-REQUEST.md` for the recorded
     remote. Push through `bash scripts/push-both.sh <refspec>` (pushes GitHub and Forgejo in one
     command, fails loudly if either is unreachable), and after merging a PR in the GitHub web UI,
     fetch and push the merge to Forgejo before the next sync.
+    Before using the push script, configure `github` for the matching
+    `github.com/mysticalsin/{AskToto-Mantu|Metis-Releases}` repository and `origin` for the matching
+    `tony/{AskToto-Mantu|Metis-Releases}` repository on your verified Forgejo host. Set
+    `METIS_FORGEJO_HOST` to that host name (no scheme or path). The script checks both effective
+    push URLs—including `pushurl` and Git URL rewrites—before its first push. An absent, duplicate,
+    swapped, or untrusted destination aborts without pushing; a partial remote failure exits nonzero
+    and must be reconciled before the mirror sync.
 12. Configure the `native-release-approval` GitHub Actions environment with required reviewers.
     Keep `NATIVE_RELEASE_QA_APPROVAL` in that environment, not in the repository. After the draft
     job prints the final native ZIP SHA-256, download **that exact draft ZIP** and perform live QA
