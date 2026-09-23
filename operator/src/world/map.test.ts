@@ -133,6 +133,42 @@ describe('countryName', () => {
 })
 
 describe('renderRealtimeMapSvg', () => {
+  it('MQA-378 makes the world silhouette and recorded marker legible without suggesting live motion', () => {
+    const contrast = (a: string, b: string): number => {
+      const luminance = (color: string): number => {
+        const values = color.startsWith('#')
+          ? (color.slice(1).match(/../g) || []).map((pair) => parseInt(pair, 16))
+          : (color.match(/\d+/g) || []).map(Number)
+        const [red, green, blue] = values.map((channel) => {
+          const value = channel / 255
+          return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+        })
+        return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+      }
+      const first = luminance(a)
+      const second = luminance(b)
+      return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05)
+    }
+    for (const theme of ['dark', 'light'] as const) {
+      const svg = renderRealtimeMapSvg({
+        points: [{ country: 'CA', city: 'Longueuil', lat: 45.53, lon: -73.52, count: 1 }],
+        theme
+      })
+      const ocean = svg.match(/<rect class="world-ocean"[^>]*fill="([^"]+)"/)?.[1]
+      const land = svg.match(/<path class="world-land"[^>]*fill="([^"]+)"/)?.[1]
+      const label = svg.match(/<text class="rt-pin-label" fill="([^"]+)"/)?.[1]
+      expect(ocean).toBeTruthy()
+      expect(land).toBeTruthy()
+      expect(label).toBeTruthy()
+      expect(contrast(land!, ocean!)).toBeGreaterThanOrEqual(3)
+      expect(contrast(label!, land!)).toBeGreaterThanOrEqual(4.5)
+      expect(svg).toContain('data-map-key')
+      expect(svg).toContain('Last reported · 1 mapped place')
+      expect(svg).toContain('class="rt-pin-orbit"')
+      expect(svg).not.toContain('animation:')
+    }
+  })
+
   it('MQA-374 treats mapped pins as last-reported geography, never as proof of live position', () => {
     const svg = renderRealtimeMapSvg({
       points: [{ country: 'CA', city: 'Longueuil', lat: 45.53, lon: -73.52, count: 2 }]
@@ -219,7 +255,7 @@ describe('renderRealtimeMapSvg', () => {
     })
     expect(svg).toContain('data-map-theme="dark"')
     expect(svg).toContain('#120e1c')
-    expect(svg).toContain('#1f1830')
+    expect(svg).toContain('#6c5884')
   })
 
   it('supports multi-line city labels split on slash', () => {

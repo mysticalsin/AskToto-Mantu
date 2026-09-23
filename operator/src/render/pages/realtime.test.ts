@@ -54,7 +54,7 @@ describe('realtime map theme + live strip', () => {
     const data = await fixtureDashboard()
     const html = renderRealtime(data, { now: data.now, theme: 'system' })
     expect(html).toContain('data-map-theme="system"')
-    expect(html).toContain('#1f1830')
+    expect(html).toContain('#6c5884')
     expect(html).toContain('world-ocean')
     expect(html).toContain('rt-map')
   })

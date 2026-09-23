@@ -72,8 +72,8 @@ export function paintRealtimeMapTheme(): void {
   if (docTheme === 'light' || mapThemeAttr === 'light') dark = false
   else if (docTheme === 'dark' || mapThemeAttr === 'dark') dark = true
   else dark = prefersDark // system / unset: follow OS, default dark when unknown
-  var land = dark ? '#1f1830' : 'rgb(240,240,240)'
-  var stroke = dark ? '#3a2f52' : 'rgb(153,153,153)'
+  // Match the server's Realtime-only 3:1 land/ocean palette in world/map.ts.
+  var land = dark ? '#6c5884' : '#9b8cad'
   var ocean = dark ? '#120e1c' : '#ffffff'
   var grid = dark ? 'rgba(37, 29, 54, 0.85)' : 'rgba(23, 8, 38, 0.08)'
   var label = dark ? '#f3eefb' : '#170826'
@@ -88,8 +88,8 @@ export function paintRealtimeMapTheme(): void {
   })
   root.querySelectorAll<SVGPathElement>('path.world-land').forEach(function (p) {
     p.setAttribute('fill', land)
-    p.setAttribute('stroke', stroke)
-    p.setAttribute('stroke-width', '0.5')
+    p.setAttribute('stroke', land)
+    p.setAttribute('stroke-width', '0.3')
   })
   root.querySelectorAll<SVGTextElement>('text.rt-pin-label').forEach(function (t) {
     t.setAttribute('fill', label)
