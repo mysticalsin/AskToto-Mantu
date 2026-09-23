@@ -112,11 +112,13 @@ function mainSources(): { file: string; source: string }[] {
 describe('MQA-176 — every window Métis puts on screen is covered by the Private View toggle', () => {
   it('MQA-176 — no visible window is constructed without a setContentProtection decision', () => {
     const audit = auditWindows(mainSources())
-    // The four that exist today: the overlay and the Intelligence dashboard are visible and protected;
-    // the import decoder and the recap-PDF printer are `show: false` and never composited.
+    // The overlay and Intelligence dashboard are visible and protected; the secure-profile unlock
+    // splash starts hidden, then sets conservative capture protection before it is shown. The import
+    // decoder and recap-PDF printer stay hidden workers.
     expect(audit.windows.sort()).toEqual([
       'index.ts: decoderWin',
       'index.ts: pdfWin',
+      'index.ts: splash',
       'index.ts: win',
       'intelligence.ts: intelWin'
     ])

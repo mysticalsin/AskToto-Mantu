@@ -378,6 +378,26 @@ function tryParseSettingsBuffer(buf: Buffer): Record<string, unknown> | null {
   }
 }
 
+/** Unlock preflight for a signed Mac profile. Unlike readUserRaw(), this never creates recovery files,
+ * writes defaults, or makes an unreadable encrypted profile appear to be a new installation. */
+export function assertExistingSettingsReadableForBoot(): void {
+  let live: Buffer
+  try {
+    live = readFileSync(settingsPath())
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    if (!existsSync(`${settingsPath()}.recovered`)) return
+    live = readFileSync(`${settingsPath()}.recovered`)
+  }
+  if (tryParseSettingsBuffer(live) !== null) return
+  try {
+    if (tryParseSettingsBuffer(readFileSync(`${settingsPath()}.recovered`)) !== null) return
+  } catch {
+    /* no readable recovery copy */
+  }
+  throw new KeychainKeyRecoveryError()
+}
+
 /**
  * Last-resort backup: preserve the original UNREADABLE settings buffer verbatim to a single, stable
  * `.recovered` sibling (always overwritten, never timestamped, so repeated failures can't accumulate
