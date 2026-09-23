@@ -30,6 +30,7 @@ describe('machine identity publication', () => {
     expect(existsSync(`${path}.stable`)).toBe(false)
   })
 
+  // MQA-359: sidecar-only repair can race a prior binary and consume a second licence seat.
   it('publishes a repaired identity to the canonical file that older binaries also read', () => {
     const { path } = fixture()
     writeFileSync(path, '')

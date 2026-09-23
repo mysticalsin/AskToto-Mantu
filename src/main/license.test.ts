@@ -220,6 +220,7 @@ describe('license.ts — phone-home activation', () => {
       expect(readFileSync(join(ud, 'machine-id.txt'), 'utf8')).toBe('00000000-0000-4000')
     })
 
+    // MQA-359: the canonical repair must remain the same durable seat across activation attempts.
     it('uses one recovered identity for repeated activations without consuming another seat', async () => {
       const lockPath = join(ud, 'machine-id.txt.lock')
       writeFileSync(join(ud, 'machine-id.txt'), '')
