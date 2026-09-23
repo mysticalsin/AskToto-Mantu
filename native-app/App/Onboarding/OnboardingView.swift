@@ -228,6 +228,12 @@ private struct SetupScene: View {
                     .font(.system(size: 14, weight: .medium)).foregroundStyle(.white)
                     .transition(.opacity)
             }
+            if model.screenNeedsRelaunch {
+                Text("Finish setup now. To use screen snapshots, quit and reopen Métis afterward; meeting notes already work.")
+                    .font(.system(size: 12)).foregroundStyle(MetisTheme.accent2)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 460)
+            }
 
             Button { model.advance() } label: {
                 Text("Continue").metisPrimaryButton(enabled: !model.needsPermissions)
