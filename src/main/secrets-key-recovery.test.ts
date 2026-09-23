@@ -48,7 +48,7 @@ describe('secrets — corrupt wrapped key recovery', () => {
     expect(readFileSync(join(userData, 'secret-key.bin'))).toEqual(original)
   })
 
-  it('refuses to regenerate an existing zero-byte key file', async () => {
+  it('MQA-358 refuses to regenerate an existing zero-byte key file', async () => {
     process.env.ASKTOTO_LOCAL_KEYSTORE = '1'
     const keyFile = join(userData, 'secret-key.bin')
     writeFileSync(keyFile, Buffer.alloc(0))

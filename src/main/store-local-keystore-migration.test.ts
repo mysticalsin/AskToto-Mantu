@@ -99,7 +99,7 @@ describe('store local-keystore migration', () => {
     expect(readFileSync(join(userData, 'settings.json'))).toEqual(settings)
   })
 
-  it('keeps an empty existing key and encrypted settings intact when onboarding saves', async () => {
+  it('MQA-358 keeps an empty existing key and encrypted settings intact when onboarding saves', async () => {
     const keyFile = join(userData, 'secret-key.bin')
     const settingsFile = join(userData, 'settings.json')
     const settings = encryptExistingSettings(randomBytes(32), { temperature: 0.42 })
