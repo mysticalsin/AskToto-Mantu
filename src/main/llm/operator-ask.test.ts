@@ -90,6 +90,7 @@ describe('streamOperatorAsk', () => {
       expect(String(url)).toBe('https://operator.test/v1/ask')
       const body = String(init.body)
       expect(body).toContain('"provider":"anthropic"')
+      expect(JSON.parse(body)).toMatchObject({ clientAskId: req.id })
       expect(body).not.toMatch(/sk-ant|ANTHROPIC_API_KEY/)
       const headers = init.headers as Record<string, string>
       expect(headers['content-type']).toBe('application/json')
