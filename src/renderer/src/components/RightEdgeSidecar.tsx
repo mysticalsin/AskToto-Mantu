@@ -6,7 +6,7 @@ import { ElapsedClock } from './Bar'
 import { MantuMark } from './MantuMark'
 
 export const RIGHT_EDGE_TAB_WIDTH = 52
-export const RIGHT_EDGE_DRAWER_WIDTH = 360
+export const RIGHT_EDGE_DRAWER_WIDTH = 544
 
 export interface SidecarChatProps {
   /** Controlled by App so the dock uses the existing conversation state and submission route. */

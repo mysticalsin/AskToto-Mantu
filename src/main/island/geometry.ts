@@ -225,9 +225,9 @@ export function hoverRestWidth(m: DisplayMetrics): number {
 /** Breathing room between a sidecar overlay and the usable display edge. */
 export const RIGHT_EDGE_MARGIN_PX = 12
 export const RIGHT_EDGE_TAB_WIDTH = 52
-export const RIGHT_EDGE_DRAWER_WIDTH = 360
+export const RIGHT_EDGE_DRAWER_WIDTH = 544
 export const RIGHT_EDGE_TAB_HEIGHT = 52
-export const RIGHT_EDGE_DRAWER_HEIGHT = 560
+export const RIGHT_EDGE_DRAWER_HEIGHT = 512
 /** A sidecar opens high enough to be discoverable without covering meeting controls. */
 export const RIGHT_EDGE_DEFAULT_NORMALIZED_Y = 0.2
 /** The compact side target is intentionally small; cursor-watch supplies dwell and leave hysteresis. */

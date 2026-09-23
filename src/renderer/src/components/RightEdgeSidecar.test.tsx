@@ -328,7 +328,7 @@ describe('right-edge dock', () => {
 
   it('keeps a narrow accessible rail and a single fixed-composer body scroller without mounting Bar', () => {
     expect(sidecar).toMatch(/RIGHT_EDGE_TAB_WIDTH = 52/)
-    expect(sidecar).toMatch(/RIGHT_EDGE_DRAWER_WIDTH = 360/)
+    expect(sidecar).toMatch(/RIGHT_EDGE_DRAWER_WIDTH = 544/)
     expect(sidecar).toMatch(/aria-label="Open Métis"/)
     expect(sidecar).toMatch(/aria-expanded=\{open\}/)
     expect(sidecar).toMatch(/role="complementary"/)

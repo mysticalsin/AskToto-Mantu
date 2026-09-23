@@ -12,7 +12,7 @@ const SHOT_DIR = process.env.E2E_SHOT_DIR || '/tmp'
 const OWN_PROCESS_TIMEOUT_MS = 5_000
 const RIGHT_EDGE_MARGIN_PX = 12
 const RIGHT_EDGE_TAB = { width: 52, height: 52 }
-const RIGHT_EDGE_DRAWER = { width: 360, height: 560 }
+const RIGHT_EDGE_DRAWER = { width: 544, height: 512 }
 const TOP_CENTER_MARGIN_PX = 8
 const TOP_CENTER_BAR_WIDTH = 880
 // This response deliberately contains the three shapes that previously made the narrow right-edge
@@ -218,7 +218,7 @@ async function verifyNativeRightEdgeBounds(open, phase) {
     const correctRightEdge = Math.abs(edgeGap - RIGHT_EDGE_MARGIN_PX) <= 2
     const inWorkArea = candidate.bounds.y >= candidate.workArea.y && candidate.bounds.y + candidate.bounds.height <= candidate.workArea.y + candidate.workArea.height
     return correctSize && correctRightEdge && inWorkArea ? candidate : null
-  }, `Right-edge native window did not reach its ${open ? '360px drawer' : '52px rail'} bounds after ${phase}.`)
+  }, `Right-edge native window did not reach its ${open ? `${RIGHT_EDGE_DRAWER.width}px drawer` : '52px rail'} bounds after ${phase}.`)
 
   const expected = rightEdgeExpectedSize(geometry.workArea, open)
   ok(`right-edge native ${open ? 'drawer' : 'rail'} bounds are ${expected.width}×${expected.height} after ${phase}`)
@@ -884,7 +884,7 @@ async function verifyRightEdgeSurface() {
   await screenshot('04-right-edge-rail')
 
   // Playwright's page-level hover does not move the operating system cursor after Electron has moved
-  // this window from 360px to its 52px right-edge rail, so it cannot exercise main's native cursor
+  // this window from the drawer width to its 52px right-edge rail, so it cannot exercise main's native cursor
   // watcher faithfully. Exercise the accessible rail click here; the native restored-from-park contract
   // is covered separately and physical hover is checked on a real desktop device.
   await tab.click({ timeout: 5_000 })

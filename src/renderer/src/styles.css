@@ -1804,7 +1804,7 @@ button.onboard-cta {
   z-index: 2;
   width: calc(100% - 8px);
   min-width: 0;
-  max-width: 360px;
+  max-width: 544px;
   height: calc(100% - 16px);
   margin: 8px 8px 8px 0;
   overflow: hidden;

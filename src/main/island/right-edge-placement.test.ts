@@ -29,7 +29,9 @@ describe('right-edge overlay placement', () => {
     const drawer = rightEdgeSidecarBounds(METRICS, { open: true, normalizedY: 0.5 })
     expect(tab.x + tab.width).toBe(drawer.x + drawer.width)
     expect(tab.width).toBeGreaterThanOrEqual(48)
-    expect(drawer.width).toBeGreaterThanOrEqual(336)
+    expect(drawer.width).toBe(544)
+    expect(drawer.height).toBe(512)
+    expect(drawer.width / drawer.height).toBeGreaterThan(1)
   })
 
   it('anchors the bar to the work-area right edge without using notch geometry', () => {
