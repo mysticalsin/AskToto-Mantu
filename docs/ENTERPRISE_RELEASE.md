@@ -58,9 +58,9 @@ none of the gates below execute. See `docs/MANTU-IT-REQUEST.md` for the recorded
     GitHub ruleset `protect-release-tags` on Metis-Releases blocks tag deletion outright; to
     intentionally delete a release tag, disable the ruleset, delete, and re-arm it.
 11. The same mirror rule binds this code repo: `tony/AskToto-Mantu` on Forgejo push-mirrors to
-    GitHub every 8h and deletes any ref it does not hold. GitHub is private on the free plan, so
-    no ruleset backstop is possible here — the only protection is never leaving a ref on one
-    remote. Push through `bash scripts/push-both.sh <refspec>` (pushes GitHub and Forgejo in one
+    GitHub every 8h and deletes any ref it does not hold. The source GitHub repository was verified
+    public on 2026-09-23, with active branch rulesets but no release-tag ruleset; do not rely on
+    those branch rules to protect a one-sided tag. Push through `bash scripts/push-both.sh <refspec>` (pushes GitHub and Forgejo in one
     command, fails loudly if either is unreachable), and after merging a PR in the GitHub web UI,
     fetch and push the merge to Forgejo before the next sync. Before using the push script, configure
     `github` for the matching `github.com/mysticalsin/{AskToto-Mantu|Metis-Releases}` repository and
