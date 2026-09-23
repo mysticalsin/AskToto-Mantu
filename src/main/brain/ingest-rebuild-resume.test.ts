@@ -20,14 +20,14 @@ import { renameEntity } from './corrections'
 
 vi.mock('electron')
 
-// Every completion resolves instantly with an empty-but-schema-valid extraction — matches
+// Every completion resolves instantly with a minimal synthetic titled extraction — matches
 // ingest-progress.test.ts's own convention. The second describe block below needs SOME backfill work to
 // actually run through the real queue/pump machinery; the first uses ingestExtraction directly instead
 // (no LLM call at all), so it can assert a SPECIFIC entity got renamed back by the replay.
 vi.mock('../llm', () => ({
   createStream: vi.fn((opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
     queueMicrotask(() => {
-      opts.handlers.onDelta('{}')
+      opts.handlers.onDelta('{"title24":"Synthetic fixture"}')
       opts.handlers.onDone({})
     })
     return { abort: () => {} }

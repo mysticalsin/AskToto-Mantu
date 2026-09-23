@@ -229,7 +229,7 @@ describe('corrections engine', () => {
   it('rebuild converges when a post-rename meeting reuses the old account name for a NEW deal + person', async () => {
     const preRename = MeetingExtractionSchema.parse({
       account: { name: 'Acme Corp', sector: 'banking', confidence: 'EXTRACTED' },
-      people: [{ name: 'Priya Patel', role: null, org: null, confidence: 'EXTRACTED' }],
+      people: [{ name: 'Priya Patel', role: null, org: 'Acme Corp', confidence: 'EXTRACTED' }],
       deal: { name: 'Acme Core Banking', stage: 'discovery' }
     })
     await ingestExtraction(s, preRename, transcriptMd('2026-06-01'), join(folder, 'g1.md'))
@@ -245,7 +245,7 @@ describe('corrections engine', () => {
     // POST-rename meeting REUSES the old name "Acme Corp", introducing a NEW deal + NEW person.
     const postRenameReuse = MeetingExtractionSchema.parse({
       account: { name: 'Acme Corp', sector: 'banking', confidence: 'EXTRACTED' },
-      people: [{ name: 'Noah Novak', role: null, org: null, confidence: 'EXTRACTED' }],
+      people: [{ name: 'Noah Novak', role: null, org: 'Acme Corp', confidence: 'EXTRACTED' }],
       deal: { name: 'Acme Renewal', stage: 'discovery' }
     })
     await ingestExtraction(s, postRenameReuse, transcriptMd('2026-07-01'), join(folder, 'g2.md'))
@@ -282,7 +282,7 @@ describe('corrections engine', () => {
     const ID = slugify('Alpha Analytics')
     const m1 = MeetingExtractionSchema.parse({
       account: { name: 'Alpha Analytics', sector: 'other', confidence: 'EXTRACTED' },
-      people: [{ name: 'Dana Diaz', role: null, org: null, confidence: 'EXTRACTED' }],
+      people: [{ name: 'Dana Diaz', role: null, org: 'Alpha Analytics', confidence: 'EXTRACTED' }],
       deal: { name: 'Alpha Rollout', stage: 'discovery' }
     })
     await ingestExtraction(s, m1, transcriptMd('2026-06-01'), join(folder, 'ch1.md'))
@@ -291,7 +291,7 @@ describe('corrections engine', () => {
     // Reuses the OLDEST name ("Alpha Analytics") post-first-rename, introducing a new deal + person.
     const m2 = MeetingExtractionSchema.parse({
       account: { name: 'Alpha Analytics', sector: 'other', confidence: 'EXTRACTED' },
-      people: [{ name: 'Evan Ellis', role: null, org: null, confidence: 'EXTRACTED' }],
+      people: [{ name: 'Evan Ellis', role: null, org: 'Alpha Analytics', confidence: 'EXTRACTED' }],
       deal: { name: 'Alpha Expansion', stage: 'discovery' }
     })
     await ingestExtraction(s, m2, transcriptMd('2026-06-02'), join(folder, 'ch2.md'))
@@ -300,7 +300,7 @@ describe('corrections engine', () => {
     // Reuses the MIDDLE name ("Beta Analytics") post-second-rename, introducing another new deal+person.
     const m3 = MeetingExtractionSchema.parse({
       account: { name: 'Beta Analytics', sector: 'other', confidence: 'EXTRACTED' },
-      people: [{ name: 'Farah Faris', role: null, org: null, confidence: 'EXTRACTED' }],
+      people: [{ name: 'Farah Faris', role: null, org: 'Beta Analytics', confidence: 'EXTRACTED' }],
       deal: { name: 'Beta Followup', stage: 'discovery' }
     })
     await ingestExtraction(s, m3, transcriptMd('2026-06-03'), join(folder, 'ch3.md'))
@@ -341,7 +341,7 @@ describe('corrections engine', () => {
   it('rebuild converges when an account merge follows a meeting naming the merged-away account (e1 probe)', async () => {
     const m1 = MeetingExtractionSchema.parse({
       account: { name: 'Acme Corp', sector: 'banking', confidence: 'EXTRACTED' },
-      people: [{ name: 'Rita Rossi', role: null, org: null, confidence: 'EXTRACTED' }],
+      people: [{ name: 'Rita Rossi', role: null, org: 'Acme Corp', confidence: 'EXTRACTED' }],
       deal: { name: 'Acme Core Banking', stage: 'discovery' }
     })
     const m2 = MeetingExtractionSchema.parse({

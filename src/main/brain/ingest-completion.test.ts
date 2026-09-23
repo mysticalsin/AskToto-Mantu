@@ -29,7 +29,7 @@ describe('backfill run completion observes real work', () => {
   let folder: string
   let releases: Array<() => void>
   const success = (opts: StreamOptions & { handlers: StreamHandlers }) => {
-    queueMicrotask(() => { opts.handlers.onDelta('{}'); opts.handlers.onDone({}) })
+    queueMicrotask(() => { opts.handlers.onDelta('{"title24":"Synthetic fixture"}'); opts.handlers.onDone({}) })
     return { abort: () => {} }
   }
   const meeting = (name: string) => {

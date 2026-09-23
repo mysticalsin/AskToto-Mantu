@@ -65,7 +65,7 @@ function fx(p: {
     topics: p.topics,
     sentiment: p.sentiment ?? 'mixed',
     account: p.account ? { name: p.account.name, sector: p.account.sector, confidence: 'EXTRACTED' } : null,
-    people: (p.people ?? []).map((pp) => ({ name: pp.name, role: pp.role ?? null, org: null, confidence: 'EXTRACTED' })),
+    people: (p.people ?? []).map((pp) => ({ name: pp.name, role: pp.role ?? null, org: p.account?.name ?? null, confidence: 'EXTRACTED' })),
     deal: p.deal ? { name: p.deal.name, stage: p.deal.stage ?? 'open', win_likelihood_band: p.deal.band ?? null } : null,
     commitments: (p.commitments ?? []).map((c) => ({ ...c, quote: `"${c.text}"`, confidence: 'EXTRACTED' })),
     // Simulate hostile/malformed model output. Production must ignore both and stamp trusted frontmatter.

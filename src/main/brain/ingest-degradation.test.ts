@@ -81,7 +81,7 @@ describe('brain ingest — provider-degradation paths', () => {
     queueMicrotask(() => opts.handlers.onError(message))
     return { abort: () => {} }
   }
-  const respondJson = (json = '{}') => (opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
+  const respondJson = (json = '{"title24":"Synthetic fixture"}') => (opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
     queueMicrotask(() => {
       opts.handlers.onDelta(json)
       opts.handlers.onDone({})
@@ -96,7 +96,7 @@ describe('brain ingest — provider-degradation paths', () => {
     held.push(opts.handlers)
     return { abort: () => {} }
   }
-  const releaseHeld = (json = '{}'): void => {
+  const releaseHeld = (json = '{"title24":"Synthetic fixture"}'): void => {
     for (const handlers of held.splice(0, held.length)) {
       handlers.onDelta(json)
       handlers.onDone({} as never)
