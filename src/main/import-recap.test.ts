@@ -121,6 +121,16 @@ describe('runImportedRecap critical path', () => {
   })
 
   it('sends the selected summary language without changing the cached prefix', async () => {
+    const frenchRecap = [
+      '## Titre\nLivraison prévue', '## Étiquettes\nlivraison, décision, suivi',
+      '## Vue d’ensemble\nLa livraison a été approuvée.',
+      '## Sujets\n- La livraison a été discutée.',
+      '## Questions et réponses\nLa livraison a été décidée.',
+      '## Décisions\nL’équipe a décidé de livrer.',
+      '## Actions\n- Préparer la livraison.',
+      '## Prochaines étapes\n- Livrer le résultat.',
+      '## Questions ouvertes\nAucune.', '## Citations\nAucune.'
+    ].join('\n')
     const createStream = vi.fn((opts: {
       system: string
       systemParts?: { cachedPrefix: string; volatile: string }
@@ -130,7 +140,7 @@ describe('runImportedRecap critical path', () => {
       expect(opts.system).toContain('Always respond in French')
       expect(opts.systemParts?.cachedPrefix).toBe(IMPORT_RECAP_SYSTEM_PREFIX)
       expect(opts.systemParts?.volatile).toContain('Always respond in French')
-      opts.handlers.onDelta('## Overview\nLivraison approuvée.')
+      opts.handlers.onDelta(frenchRecap)
       opts.handlers.onDone({})
       return { abort: () => {} }
     })
@@ -145,7 +155,7 @@ describe('runImportedRecap critical path', () => {
         createStream: createStream as never
       }
     )
-    expect(recap).toBe('## Overview\nLivraison approuvée.')
+    expect(recap).toBe(frenchRecap)
     expect(createStream).toHaveBeenCalled()
     const arg = createStream.mock.calls[0][0] as { promptCacheKey?: string; systemCacheTtl?: string; reasoningEffort?: unknown }
     expect(arg.promptCacheKey).toBe(IMPORT_RECAP_CACHE_KEY)

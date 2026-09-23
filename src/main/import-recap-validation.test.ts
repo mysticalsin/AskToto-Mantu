@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { localImportRecapProblem } from './import-recap-validation'
+import { importedRecapProblem, localImportRecapProblem } from './import-recap-validation'
 
 const headings = ['Title', 'Tags', 'Overview', 'Topics', 'Key Q&A', 'Decisions', 'Action items', 'Next steps', 'Open questions', 'Notable quotes']
 const prefix = headings.map((heading) => `## ${heading}: Follow the specific instruction for ${heading}.`).join('\n')
@@ -65,5 +65,59 @@ describe('MQA-327 local imported recap containment', () => {
 
   it('fails closed for an empty declared contract', () => {
     expect(localImportRecapProblem(valid, complete, '', 'Synthetic transcript')).toBe('invalid_format')
+  })
+})
+
+describe('MQA-365 imported recap completion gate', () => {
+  const speech = 'The project budget is three point five million USD. Send the checklist tomorrow.'
+  const recap = [
+    '## Title\nProject budget',
+    '## Tags\nbudget, checklist, delivery',
+    '## Overview\nThe budget is $3.5M, and the checklist is due tomorrow.',
+    '## Topics\n- The team discussed the project budget and checklist.',
+    '## Key Q&A\nThe checklist should be sent tomorrow.',
+    '## Decisions\nThe budget remains at $3.5M.',
+    '## Action items\n- Send the checklist tomorrow.',
+    '## Next steps\n- Deliver the checklist tomorrow.',
+    '## Open questions\nNone.',
+    '## Notable quotes\n- "Send the checklist tomorrow."'
+  ].join('\n')
+
+  it('rejects a fabricated numeric amount even when the structure and stream completion look valid', () => {
+    expect(importedRecapProblem(recap.replaceAll('$3.5M', '$8M'), prefix, speech)).toBe('unsupported_number')
+  })
+
+  it('rejects a fabricated explicit quote without using the generated recap as its own evidence', () => {
+    expect(importedRecapProblem(recap.replace('"Send the checklist tomorrow."', '"Cancel the contract today."'), prefix, speech)).toBe('unsupported_quote')
+  })
+
+  it('rejects an empty section or template-only summary from any provider', () => {
+    expect(importedRecapProblem(recap.replace('## Overview\nThe budget is $3.5M, and the checklist is due tomorrow.', '## Overview\n   '), prefix, speech)).toBe('invalid_format')
+    const template = headings.map((heading) => `## ${heading}\nA synthetic note.`).join('\n')
+    expect(importedRecapProblem(template, prefix, speech)).toBe('invalid_format')
+  })
+
+  it('does not mistake a diarization label for a numeric claim made in speech', () => {
+    const labelled = recap.replace('The team discussed the project budget and checklist.', 'Speaker 1 discussed the project budget and checklist.')
+    expect(importedRecapProblem(labelled, prefix, speech, ['Speaker 1'])).toBeNull()
+  })
+
+  it('keeps legitimate English-to-French numeric rendering and French verbatim speech', () => {
+    const frenchSpeech = 'Le budget est de trois virgule cinq millions EUR. Envoyez le dossier demain.'
+    const french = [
+      '## Titre\nBudget du projet', '## Étiquettes\nbudget, dossier, livraison',
+      '## Vue d’ensemble\nLe budget est de 3,5 M€, et le dossier doit être envoyé demain.',
+      '## Sujets\n- Le budget et la livraison du dossier ont été discutés.',
+      '## Questions et réponses\nLe dossier doit être envoyé demain.',
+      '## Décisions\nLe budget reste de 3,5 M€.',
+      '## Actions\n- Envoyer le dossier demain.', '## Prochaines étapes\n- Livrer le dossier demain.',
+      '## Questions ouvertes\nAucune.', '## Citations\n- «Envoyez le dossier demain.»'
+    ].join('\n')
+    expect(importedRecapProblem(french, prefix, frenchSpeech)).toBeNull()
+    expect(importedRecapProblem(recap, prefix, speech)).toBeNull()
+  })
+
+  it('accepts a currency symbol when speech used the currency word instead of an ISO code', () => {
+    expect(importedRecapProblem(recap, prefix, speech.replace('million USD', 'million dollars'))).toBeNull()
   })
 })

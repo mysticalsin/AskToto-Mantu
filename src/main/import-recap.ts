@@ -19,7 +19,7 @@ import { localFallbackEligibleFor, localPrimaryEligibleFor, resolveRoutingMode }
 import { resolvePortalCloudflareModel } from '@shared/ask-routing'
 import { createStream } from './llm'
 import type { ImportJob } from './import-jobs'
-import { localImportRecapProblem } from './import-recap-validation'
+import { importedRecapProblem, localImportRecapProblem } from './import-recap-validation'
 
 export const IMPORT_RECAP_TIER = 'base' as const
 export const IMPORT_RECAP_MAX_ATTEMPTS = 3
@@ -183,6 +183,8 @@ export async function runImportedRecap(
 
   const rawText = importedTranscriptText(job.lines)
   const transcript = settings.redactSensitive ? deps.redactSecrets(rawText) : rawText
+  const speech = job.lines.map((line) => line.text).join('\n')
+  const spokenTranscript = settings.redactSensitive ? deps.redactSecrets(speech) : speech
   const systemTail =
     importRecapSpeakerNote(importRecapHasSpeakerNames(job.lines)) +
     importRecapLanguageDirective(settings.summaryLanguage, settings.outputLanguage)
@@ -252,6 +254,12 @@ export async function runImportedRecap(
                     `Summary provider returned an incomplete response (${completion.reason || 'unknown reason'}). Please retry.`
                   )
                 )
+                return
+              }
+              if (importedRecapProblem(text, IMPORT_RECAP_SYSTEM_PREFIX, spokenTranscript, job.lines.map((line) => line.name))) {
+                rejectRecap(new Error(
+                  'Summary could not be verified against the transcript or required sections. The transcript was saved; retry the summary.'
+                ))
                 return
               }
               resolveRecap(text)
