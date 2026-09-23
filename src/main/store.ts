@@ -1061,8 +1061,15 @@ export async function testApiKey(provider: ProviderId, key: string): Promise<Tes
   }
 }
 
-/** Always true — the AES-GCM file backend is always available as a fallback. */
+/** Signed macOS releases require Keychain; they must not advertise the raw-file fallback as ready. */
 export function encryptionAvailable(): boolean {
+  if (process.platform === 'darwin' && app.isPackaged && !process.env.ASKTOTO_LOCAL_KEYSTORE) {
+    try {
+      return safeStorage.isEncryptionAvailable()
+    } catch {
+      return false
+    }
+  }
   return true
 }
 

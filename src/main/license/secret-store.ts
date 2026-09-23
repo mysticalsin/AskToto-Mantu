@@ -42,6 +42,16 @@ function wrap(plain: string): Buffer {
 }
 
 function unwrap(buf: Buffer): string | null {
+  // The former forced-local Mac build wrote this unmarked AES blob. Try it first only when that
+  // profile's file key exists; otherwise a release upgrade would ask Keychain to decrypt random AES
+  // bytes on the synchronous startup license check, before any Métis window can paint.
+  if (existsSync(join(app.getPath('userData'), 'secret-key.bin'))) {
+    try {
+      return decryptSecret(buf)
+    } catch {
+      /* a Keychain/DPAPI cache from another build; try the OS store below */
+    }
+  }
   try {
     if (!useFileBackend() && safeStorage.isEncryptionAvailable()) {
       return safeStorage.decryptString(buf)
