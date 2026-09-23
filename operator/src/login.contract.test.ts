@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { ADMIN_EMAILS, accessJwtFromRequest, accessLoginLocation, accessTeamDomain } from './access'
+import { accessJwtFromRequest, accessLoginLocation, accessTeamDomain } from './access'
 import { handleRequest, type Env } from './index'
 import { memoryStore } from './store'
-import { TEST_INGEST_SECRET, TEST_PROMPT_KEY, TEST_TEAM_DOMAIN } from './test-fixtures'
+import { TEST_ADMIN_EMAILS, TEST_INGEST_SECRET, TEST_PROMPT_KEY, TEST_TEAM_DOMAIN } from './test-fixtures'
 import { tokenPatternForTests } from './redact'
 import { SPA_CSS_PATH, SPA_JS_PATH } from './spa/manifest'
 
@@ -12,6 +12,7 @@ function env(extra: Partial<Env> = {}): Env {
   return {
     OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET,
     OPERATOR_PROMPT_KEY: TEST_PROMPT_KEY,
+    OPERATOR_ADMIN_EMAILS: 'admin.one@example.test,admin.two@example.test',
     OPERATOR_SKILL_PRIVATE_KEY: 'unused',
     TEAM_DOMAIN: TEST_TEAM_DOMAIN,
     ...extra
@@ -204,7 +205,7 @@ describe('unauth console GET is 302 to Cloudflare Access, never a password form'
   })
 
   it('serves the console after Access identity for allowlisted emails, including /keys', async () => {
-    for (const email of ADMIN_EMAILS) {
+    for (const email of TEST_ADMIN_EMAILS) {
       const store = memoryStore()
       const home = await handleRequest(
         new Request('https://operator.test/'),
@@ -252,7 +253,7 @@ describe('unauth console GET is 302 to Cloudflare Access, never a password form'
       new Request('https://operator.test/login', {
         method: 'POST',
         headers: { 'content-type': 'application/x-www-form-urlencoded' },
-        body: 'email=tony.walteur@gmail.com&password=anything'
+        body: 'email=admin.one@example.test&password=anything'
       }),
       env(),
       {},

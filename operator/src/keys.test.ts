@@ -11,12 +11,13 @@ function env(): Env {
   return {
     OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET,
     OPERATOR_PROMPT_KEY: TEST_PROMPT_KEY,
+    OPERATOR_ADMIN_EMAILS: 'admin.one@example.test,admin.two@example.test',
     OPERATOR_SKILL_PRIVATE_KEY: 'unused',
     OPERATOR_VAULT_KEY: TEST_VAULT_KEY
   }
 }
 
-const tony = { getIdentity: async () => ({ email: 'tony.walteur@gmail.com' }) }
+const tony = { getIdentity: async () => ({ email: 'admin.one@example.test' }) }
 
 describe('admin keys write / rotate / revoke', () => {
   it('adds a key, returns last4 only, and never echoes the secret', async () => {
@@ -350,13 +351,13 @@ describe('admin keys write / rotate / revoke', () => {
     expect(home.status).toBe(200)
     const setCookie = home.headers.get('set-cookie') || ''
     expect(setCookie).toContain('metis_operator_session=')
-    expect(setCookie).toContain('tony.walteur%40gmail.com')
+    expect(setCookie).toContain(encodeURIComponent('admin.one@example.test'))
     expect(setCookie).toMatch(/HttpOnly/)
     expect(setCookie).toMatch(/SameSite=Lax/)
     const sessionPair = setCookie.split(';')[0]
     const token = home.headers.get('X-Metis-Session') || ''
     expect(token).toMatch(/^v1\|/)
-    expect(token).toContain('tony.walteur@gmail.com')
+    expect(token).toContain('admin.one@example.test')
     const html = await home.text()
     expect(html).not.toContain('name="metis-session"')
     expect(html).not.toContain(token)
@@ -415,7 +416,7 @@ describe('admin keys write / rotate / revoke', () => {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          cookie: 'metis_operator_session=v1|9999999999999|tony.walteur@gmail.com|deadbeef'
+          cookie: 'metis_operator_session=v1|9999999999999|admin.one@example.test|deadbeef'
         },
         body: JSON.stringify({ provider: 'anthropic', secret: 'sk-ant-api03-TESTKEYONLY-nope' })
       }),

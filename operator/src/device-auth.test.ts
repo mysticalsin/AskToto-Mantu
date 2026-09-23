@@ -13,6 +13,7 @@ const OTHER_DEVICE = 'license-device-0002'
 const env: Env = {
   OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET,
   OPERATOR_PROMPT_KEY: TEST_PROMPT_KEY,
+  OPERATOR_ADMIN_EMAILS: 'admin.one@example.test,admin.two@example.test',
   OPERATOR_SKILL_PRIVATE_KEY: '',
   OPERATOR_VAULT_KEY: TEST_VAULT_KEY
 }

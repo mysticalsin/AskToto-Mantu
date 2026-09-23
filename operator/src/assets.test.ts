@@ -20,6 +20,7 @@ function env(): Env {
   return {
     OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET,
     OPERATOR_PROMPT_KEY: TEST_PROMPT_KEY,
+    OPERATOR_ADMIN_EMAILS: 'admin.one@example.test,admin.two@example.test',
     OPERATOR_SKILL_PRIVATE_KEY: 'unused',
     TEAM_DOMAIN: TEST_TEAM_DOMAIN
   }

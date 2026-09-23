@@ -22,7 +22,7 @@ function ctx(overrides: Partial<AdminCtx> = {}): AdminCtx {
     url: new URL('https://operator.test/v1/admin/licenses/generate'),
     env: env(),
     store: memoryStore(),
-    email: 'tony.walteur@gmail.com',
+    email: 'admin.one@example.test',
     now: NOW,
     opts: {},
     ...overrides

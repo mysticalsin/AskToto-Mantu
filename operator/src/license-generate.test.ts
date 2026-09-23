@@ -15,12 +15,13 @@ function env(): Env {
   return {
     OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET,
     OPERATOR_PROMPT_KEY: TEST_PROMPT_KEY,
+    OPERATOR_ADMIN_EMAILS: 'admin.one@example.test,admin.two@example.test',
     OPERATOR_SKILL_PRIVATE_KEY: 'unused',
     OPERATOR_VAULT_KEY: TEST_VAULT_KEY
   }
 }
 
-const tony = { getIdentity: async () => ({ email: 'tony.walteur@gmail.com' }) }
+const tony = { getIdentity: async () => ({ email: 'admin.one@example.test' }) }
 
 async function signed(
   path: string,
@@ -304,7 +305,7 @@ describe('Operator generate license', () => {
     expect(wipe.status).toBe(200)
     expect((await store.getSeat('baa2dc6edd670a9894ed402b5a9b9246'))?.license).toBe(`licensed · ${lic.last4}`)
 
-    const dash = await buildDashboard(store, 'tony.walteur@gmail.com', NOW)
+    const dash = await buildDashboard(store, 'admin.one@example.test', NOW)
     const row = dash.licenses.rows.find((r) => r.device === 'baa2dc6edd670a9894ed402b5a9b9246')
     expect(row?.hostname).toBe('Totos-Mac.local')
     expect(row?.license).toBe(`licensed · ${lic.last4}`)

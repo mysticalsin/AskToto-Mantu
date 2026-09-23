@@ -12,7 +12,7 @@ request.
 
 **Hard rules, never violated:**
 
-- Access is email-code only, allowlist `tony.walteur@gmail.com` and `twalteur@amaris.com`. No
+- Access is email-code only, allowlist `<admin-email-1>` and `<admin-email-2>`. No
   homemade password form. Unauthenticated console GET is a 302 to Access. Unauthenticated
   `/v1/admin/*` is 401 JSON.
 - Never enable **Protect this Worker**. That would lock every Mac and Windows seat out, along with
@@ -75,7 +75,7 @@ Tony's browser         --Access-> resolve identity (JWT or    --read/--   integr
 
 | Path | Who | Auth |
 | --- | --- | --- |
-| `/`, and the other console paths | Tony in a browser | Unauthenticated GET is a 302 to `{TEAM_DOMAIN}/cdn-cgi/access/login/{host}?redirect_url=...`. After the Access JWT (or a still-valid minted session cookie) and the two-email allowlist. 503 if `TEAM_DOMAIN` is unset. |
+| `/`, and the other console paths | Tony in a browser | Unauthenticated GET is a 302 to `{TEAM_DOMAIN}/cdn-cgi/access/login/{host}?redirect_url=...`. After the Access JWT (or a still-valid minted session cookie) and the `OPERATOR_ADMIN_EMAILS` allowlist. 503 if either binding is missing or invalid. |
 | `/v1/admin/*` | Tony in a browser | Same identity check as the console; JSON 401 (never a redirect) when missing. |
 | `POST /v1/ingest` | Métis desktop | HMAC only. Not Access. |
 | `POST /v1/heartbeat` | Métis desktop | HMAC only. Not Access. |
@@ -215,6 +215,13 @@ Full step-by-step procedures live in **`docs/operator/RUNBOOKS.md`**. Summary:
   runs migrations before code, deploys, then runs the post-deploy smoke
   (`operator/scripts/smoke.mjs`). `--dry-run` prints the full plan without touching anything.
   Rollback: `npx wrangler@4 rollback [--env staging]`.
+- **Admin allowlist rollout.** Before deploying code that requires it, bind `OPERATOR_ADMIN_EMAILS`
+  as a Worker secret containing exactly the current two Access-allowed addresses, comma-separated.
+  Use the hidden `secret put` prompt, never a shell argument or committed config. Cloudflare's
+  `secret put` immediately deploys a new version of the existing Worker; the old code ignores this
+  new binding. Bind production (top-level Worker) and staging separately. Verify the secret name
+  with `secret list`, then deploy and confirm both allowed identities can read the console and an
+  admin GET. The automated smoke only checks unauthenticated behavior, so it cannot prove this.
 - **Migrate.** `node operator/scripts/migrate.mjs --remote [--env staging]`, idempotent,
   statement by statement.
 - **Lifetime rollout.** Keep `OPERATOR_LIFETIME_ISSUANCE_ENABLED` unset. Deploy the V2-aware
@@ -230,9 +237,9 @@ Full step-by-step procedures live in **`docs/operator/RUNBOOKS.md`**. Summary:
 - **Rotate a secret.** `npx wrangler@4 secret put <NAME> [--env staging]`. See the runbook's table
   for exactly what breaks per secret while the fleet catches up.
 - **Local dev without Access.** `npm run dev:operator` (`wrangler dev --local` from `operator/`),
-  then `node operator/scripts/dev-session.mjs --prompt-key <value>` to mint a console session
-  cookie locally, printed as a `Cookie:` header line, for Playwright or curl to use directly. Never
-  prints the secret itself.
+  then `node operator/scripts/dev-session.mjs --prompt-key <value> --email <admin-email>` to mint a
+  console session cookie locally, printed as a `Cookie:` header line, for Playwright or curl. Never
+  prints the secret itself. The local `.dev.vars` must bind `OPERATOR_ADMIN_EMAILS` with that email.
 - **Incident response.** Read logs by `cf-ray` request id (`npx wrangler@4 tail`), roll back code
   first, disable a seat (Revoke in Sessions/Licenses), revoke a license (Revoke in Licenses). Full
   detail in the runbook.
@@ -246,6 +253,7 @@ Never put these in git, logs, PR bodies, or `wrangler.jsonc`.
 | `OPERATOR_INGEST_SECRET` | HMAC-SHA256 shared with each Métis seat (Settings, Privacy, Ingest secret, or `METIS_OPERATOR_INGEST_SECRET`). |
 | `OPERATOR_PROMPT_KEY` | 32-byte AES-GCM key, base64. Encrypts Ask text before D1. Also the fallback source for the session-signing secret. |
 | `OPERATOR_SESSION_SECRET` | Optional. When set, signs the console session cookie instead of deriving from `OPERATOR_PROMPT_KEY`, so the two can rotate on independent schedules. |
+| `OPERATOR_ADMIN_EMAILS` | Required. Comma-separated exact admin email addresses (no domains or wildcards). Access identity, verified JWT, and signed sessions all use this same binding; missing or malformed values fail closed with 503. |
 | `OPERATOR_SKILL_PRIVATE_KEY` | Ed25519 PKCS8 PEM (or base64 of that PEM). Signs skill packs. The public half is committed in `src/main/operator-skill-key.ts`. |
 | `OPERATOR_VAULT_KEY` | 32-byte AES-GCM key, base64. Encrypts LLM API keys and the Cloudflare account token in D1. Separate from `OPERATOR_PROMPT_KEY`. |
 | `POLICY_AUD` | The Access application's audience tag, once Tony creates the Zero Trust app. |
@@ -373,12 +381,12 @@ change that touches D1 schema, HMAC verification, or Access identity resolution;
    `operator/src/access.ts`). Leave `/v1/admin/*` to the Worker's own 401 JSON, do not wrap it a
    second time.
 4. One-time PIN identity provider. Do not click **Protect this Worker**.
-5. Bind `POLICY_AUD` (the Métis Operator app's AUD) as a Worker secret.
+5. Bind `POLICY_AUD` (the Métis Operator app's AUD) and `OPERATOR_ADMIN_EMAILS` as Worker secrets.
 
 The Worker 302s an unauthenticated console GET to
 `{TEAM_DOMAIN}/cdn-cgi/access/login/{host}?redirect_url=...`, then verifies the Access JWT (or a
-still-valid minted session cookie) against the two-email allowlist. A missing `TEAM_DOMAIN` is
-503, never a homemade form.
+still-valid minted session cookie) against the exact email allowlist in `OPERATOR_ADMIN_EMAILS`.
+Missing or malformed configuration is 503, never a homemade form.
 
 ## Métis client (Settings, Privacy)
 

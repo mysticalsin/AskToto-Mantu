@@ -23,6 +23,7 @@ export interface Env {
   OPERATOR_SKILL_PUBLIC_KEY?: string
   OPERATOR_VAULT_KEY?: string
   OPERATOR_SESSION_SECRET?: string
+  OPERATOR_ADMIN_EMAILS?: string
   OPERATOR_VERSION?: string
   OPERATOR_BUILT_AT?: string
   OPERATOR_ENV?: string

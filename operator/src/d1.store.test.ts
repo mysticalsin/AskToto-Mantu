@@ -65,7 +65,7 @@ function seat(overrides: Partial<SeatRow> & Pick<SeatRow, 'device_id'>): SeatRow
     lon: -73.5,
     last_index_at: null,
     hostname: 'Tonys-MacBook-Pro',
-    sso_email: 'twalteur@amaris.com',
+    sso_email: 'admin.two@example.test',
     license: 'licensed',
     approval: 'approved',
     license_jti: null,

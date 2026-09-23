@@ -25,13 +25,14 @@ function env(overrides: Partial<Env> = {}): Env {
   return {
     OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET,
     OPERATOR_PROMPT_KEY: TEST_PROMPT_KEY,
+    OPERATOR_ADMIN_EMAILS: 'admin.one@example.test,admin.two@example.test',
     OPERATOR_SKILL_PRIVATE_KEY: SKILL_KEYS.privateKeyPem,
     ...overrides
   }
 }
 
 const tonyAccess = {
-  getIdentity: async () => ({ email: 'tony.walteur@gmail.com' })
+  getIdentity: async () => ({ email: 'admin.one@example.test' })
 }
 
 async function signedRequest(
@@ -298,7 +299,7 @@ describe('health', () => {
       lon: null,
       last_index_at: null,
       hostname: 'box',
-      sso_email: 'tony.walteur@gmail.com',
+      sso_email: 'admin.one@example.test',
       license: 'approved',
       approval: 'approved',
       license_jti: null
