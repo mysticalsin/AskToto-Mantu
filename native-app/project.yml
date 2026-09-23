@@ -55,3 +55,15 @@ targets:
         # the two-sided macOS copilot) is TCC-managed with no Info.plist usage key — the OS shows its own
         # prompt when ScreenCaptureKit first runs; onboarding explains it before that happens.
         INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "Métis converts meeting audio to text on-device so it can suggest what to say and summarize the call."
+  MetisScreenContextTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - App/ScreenContext/ScreenContextService.swift
+      - Tests/ScreenContextServiceTests.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mantu.metis.native.screencontexttests
+        SWIFT_VERSION: "6.0"
+        SWIFT_STRICT_CONCURRENCY: complete
+        GENERATE_INFOPLIST_FILE: YES
