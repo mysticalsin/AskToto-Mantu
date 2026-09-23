@@ -231,6 +231,13 @@ async function refreshDustAuthForIngest(): Promise<{ apiKey: string; workspaceId
   return { apiKey: fresh.token, workspaceId: fresh.workspaceId, baseURL }
 }
 
+class LocalExtractionOutputLimitError extends Error {
+  constructor() {
+    super('Local AI reached its output limit before finishing meeting indexing. The transcript is saved, but no extracted facts were added. Choose another AI provider or retry after a local model update; nothing was sent to the cloud.')
+    this.name = 'LocalExtractionOutputLimitError'
+  }
+}
+
 /** Run one accumulate-the-stream completion against a SPECIFIC candidate. Rejects on stream error. */
 function runCompletionOnce(
   s: Settings,
@@ -272,7 +279,15 @@ function runCompletionOnce(
         onDelta: (t) => {
           out += t
         },
-        onDone: () => resolve(out),
+        onDone: (_usage, completion) => {
+          if (completion?.status === 'incomplete') {
+            reject(isLocal && completion.reason === 'length'
+              ? new LocalExtractionOutputLimitError()
+              : new Error(`Meeting indexing stopped before completion (${completion.reason || 'unknown reason'}).`))
+            return
+          }
+          resolve(out)
+        },
         onError: (m) => reject(new Error(m))
       }
     })
@@ -648,6 +663,9 @@ async function extractMeeting(
     try {
       return await attempt('')
     } catch (e) {
+      // A second identical call cannot enlarge this model's output budget. Keep the source and surface
+      // the capacity failure instead of spending another full generation on the same truncated shape.
+      if (e instanceof LocalExtractionOutputLimitError) throw e
       // One reinforcement retry — malformed JSON is the dominant failure mode, not content. Cross-
       // provider failover for TRANSPORT failures already happened inside runCompletion; this retry is
       // deliberately same-provider (servedBy) so a parse-failure reminder never turns into an accidental
@@ -1745,7 +1763,7 @@ async function finishJob(result: JobResult): Promise<void> {
           ...(version ? { sourceVersion: version } : {}),
           attempts,
           retryAfter: Date.now() + retryDelayMs(attempts),
-          ...(attempts >= MAX_INGEST_ATTEMPTS ? { exhausted: true } : {})
+          ...(e instanceof LocalExtractionOutputLimitError || attempts >= MAX_INGEST_ATTEMPTS ? { exhausted: true } : {})
         }
         idx.revision += 1
       })

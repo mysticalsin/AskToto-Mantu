@@ -125,6 +125,37 @@ describe('automatic brain ingest with Métis Local', () => {
     ])
   })
 
+  it('does not repeat a local extraction that explicitly stopped at its output limit', async () => {
+    createStreamMock.mockImplementationOnce((opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
+      queueMicrotask(() => {
+        opts.handlers.onDelta('partial JSON that cannot be trusted')
+        opts.handlers.onDone({}, { status: 'incomplete', reason: 'length' })
+      })
+      return { abort: () => {} }
+    })
+
+    expect(startBackfill()).toEqual({ queued: 1 })
+    await vi.waitFor(() => {
+      expect(brainBackfillProgress().running).toBe(false)
+    }, { timeout: 10_000 })
+    await whenIndexWritesSettle()
+
+    const record = readIndex(getSettings()).ingested['local-only.md']
+    expect(record?.ok).toBe(false)
+    expect(record?.error).toContain('Local AI reached its output limit')
+    expect(record?.exhausted).toBe(true)
+    expect(createStreamMock).toHaveBeenCalledTimes(1)
+    expect(readMeetingExtraction(getSettings(), 'local-only-md')).toBeNull()
+    expect(startBackfill(undefined, { respectRetryBackoff: true })).toEqual({ queued: 0 })
+
+    // A user-initiated retry remains available after they change model/provider settings.
+    expect(startBackfill()).toEqual({ queued: 1 })
+    await vi.waitFor(() => {
+      expect(readIndex(getSettings()).ingested['local-only.md']?.ok).toBe(true)
+    }, { timeout: 10_000 })
+    expect(createStreamMock).toHaveBeenCalledTimes(2)
+  })
+
   it('keeps opted-in summary extraction local even when a cloud provider is connected', async () => {
     // Regression for the packaged-app failure: the profile had Métis Local enabled for summaries, but
     // a connected Dust provider still won brain extraction and returned HTTP 404. Local selection is an
