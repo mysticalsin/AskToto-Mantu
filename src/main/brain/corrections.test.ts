@@ -659,14 +659,14 @@ describe('corrections engine', () => {
     applyCorrections(x, aliasMap)
     expect(x.account!.name).toBe('Acme')
 
-    const loreal = MeetingExtractionSchema.parse({ account: { name: "L'Oréal", sector: 'retail' } })
-    await ingestExtraction(s, loreal, transcriptMd('2026-06-05'), join(folder, 'loreal-1.md'))
-    const renamedAccent = await renameEntity(s, { kind: 'account', id: slugify("L'Oréal"), newName: "L'Oréal Group" })
+    const fictionalAccount = MeetingExtractionSchema.parse({ account: { name: "L'Étoile Imaginaire", sector: 'retail' } })
+    await ingestExtraction(s, fictionalAccount, transcriptMd('2026-06-05'), join(folder, 'fictional-account-1.md'))
+    const renamedAccent = await renameEntity(s, { kind: 'account', id: slugify("L'Étoile Imaginaire"), newName: "L'Étoile Imaginaire Group" })
     expect(renamedAccent.ok).toBe(true)
     const accentMap = readAliasMap(s)
-    const accentExtraction = MeetingExtractionSchema.parse({ account: { name: 'L\'Oreal', sector: 'retail' } })
+    const accentExtraction = MeetingExtractionSchema.parse({ account: { name: "L'Etoile Imaginaire", sector: 'retail' } })
     applyCorrections(accentExtraction, accentMap)
-    expect(accentExtraction.account!.name).toBe("L'Oréal Group")
+    expect(accentExtraction.account!.name).toBe("L'Étoile Imaginaire Group")
   })
 
   // ── ★ Merge -> unmerge round-trip ────────────────────────────────────────

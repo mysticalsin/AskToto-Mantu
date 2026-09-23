@@ -573,7 +573,7 @@ function stripLanguageMarkers(text: string): string {
  *  alignQuote's fuzzy path is intentionally too permissive for minting a person/account/deal identity. */
 function foldMention(value: string): string {
   return value.normalize('NFKD').replace(/\p{M}/gu, '')
-    .replace(/[.'’]/gu, '') // L'Oréal/Loreal and I.B.M./IBM ASR variants
+    .replace(/[.'’]/gu, '') // L'Étoile Imaginaire/LEtoile Imaginaire and I.B.M./IBM ASR variants
     .toLowerCase().replace(/\s+/g, ' ').trim()
 }
 
