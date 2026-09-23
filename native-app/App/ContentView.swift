@@ -15,6 +15,7 @@ struct ContentView: View {
     @State private var summary: MeetingSummaryText?
     @State private var steps: [String] = []
     @State private var working = false
+    @State private var activeRunID: UUID?
     @State private var errorText: String?
     @State private var micStatus: PermissionStatus = .unknown
     @State private var showHistory = false
@@ -41,6 +42,7 @@ struct ContentView: View {
         .task { micStatus = await permissions.status(.microphone) }
         .onChange(of: controller.meeting.id) { _, _ in
             suggestion = ""; summary = nil; steps = []
+            activeRunID = nil; working = false; errorText = nil
         }
         .sheet(isPresented: $showHistory) { HistoryView() }
         .sheet(isPresented: $showSettings) { SettingsView() }
@@ -135,9 +137,9 @@ struct ContentView: View {
 
     private var actions: some View {
         HStack {
-            Button("What to say next") { run { suggestion = try await controller.suggestion() } }
-            Button("Summarize") { run { summary = try await controller.summaryText() } }
-            Button("Next steps") { run { steps = try await controller.nextSteps() } }
+            Button("What to say next") { run({ try await controller.suggestion() }) { suggestion = $0 } }
+            Button("Summarize") { run({ try await controller.summaryText() }) { summary = $0 } }
+            Button("Next steps") { run({ try await controller.nextSteps() }) { steps = $0 } }
             if working { ProgressView().controlSize(.small).padding(.leading, 4) }
         }
         .disabled(working || controller.meeting.lines.isEmpty)
@@ -222,13 +224,26 @@ struct ContentView: View {
         draft = ""
     }
 
-    private func run(_ op: @escaping @MainActor () async throws -> Void) {
+    private func run<Result>(_ op: @escaping @MainActor () async throws -> Result,
+                             apply: @escaping @MainActor (Result) -> Void) {
+        let meetingID = controller.meeting.id
+        let runID = UUID()
+        activeRunID = runID
         working = true
         errorText = nil
         Task {
-            defer { working = false }
-            do { try await op() }
-            catch { errorText = "That didn't work: \(error.localizedDescription)" }
+            defer {
+                if activeRunID == runID { activeRunID = nil; working = false }
+            }
+            guard controller.meeting.id == meetingID else { return }
+            do {
+                let result = try await op()
+                guard controller.meeting.id == meetingID else { return }
+                apply(result)
+            } catch {
+                guard controller.meeting.id == meetingID else { return }
+                errorText = "That didn't work: \(error.localizedDescription)"
+            }
         }
     }
 }

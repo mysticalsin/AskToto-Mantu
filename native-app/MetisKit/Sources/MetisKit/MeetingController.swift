@@ -99,8 +99,10 @@ public final class MeetingController: MeetingActions {
         try await intelligence.suggest(transcriptTail: meeting.transcriptTail())
     }
     public func summaryText() async throws -> MeetingSummaryText {
+        let meetingID = meeting.id
         let summary = try await intelligence.summarize(transcriptTail: meeting.transcriptTail())
-        latestSummary = summary
+        // Stop may have saved/reset this meeting while the model was working.
+        if meeting.id == meetingID { latestSummary = summary }
         return summary
     }
     public func nextSteps() async throws -> [String] {
@@ -109,8 +111,8 @@ public final class MeetingController: MeetingActions {
 
     // MARK: MeetingActions — the App Intents / Siri / Shortcuts seam (MeetingIntents.swift)
     public func startRecording() async throws {
-        if isRecording { return } // repeated Siri start is idempotent
         guard !isChangingRecording else { throw RecordingTransitionError.inProgress }
+        if isRecording { return } // repeated Siri start is idempotent after transition completes
         if meeting.endedAt != nil, persistFinishedMeeting != nil {
             throw RecordingTransitionError.unsavedMeeting
         }
@@ -122,13 +124,13 @@ public final class MeetingController: MeetingActions {
         meeting.startedAt = Date()
     }
     public func stopRecording() async throws {
+        guard !isChangingRecording else { throw RecordingTransitionError.inProgress }
         if !isRecording {
             if meeting.endedAt != nil, persistFinishedMeeting != nil {
                 try retrySavingStoppedRecording()
             }
             return
         }
-        guard !isChangingRecording else { throw RecordingTransitionError.inProgress }
         isChangingRecording = true
         defer { isChangingRecording = false }
         try await audioStop?()

@@ -20,6 +20,38 @@ private final class RecordingSaveSpy {
     }
 }
 
+private actor DelayedSummaryIntelligence: MeetingIntelligence {
+    nonisolated var availability: IntelligenceAvailability { .available }
+    private var pendingSummary: CheckedContinuation<MeetingSummaryText, Never>?
+    private var startObserver: CheckedContinuation<Void, Never>?
+    private var hasStarted = false
+
+    nonisolated func suggestStream(transcriptTail: String) -> AsyncThrowingStream<String, Error> {
+        AsyncThrowingStream { $0.finish() }
+    }
+    func suggest(transcriptTail: String) async throws -> String { "" }
+    func nextSteps(transcriptTail: String) async throws -> [String] { [] }
+
+    func summarize(transcriptTail: String) async throws -> MeetingSummaryText {
+        await withCheckedContinuation { continuation in
+            pendingSummary = continuation
+            hasStarted = true
+            startObserver?.resume()
+            startObserver = nil
+        }
+    }
+
+    func waitUntilStarted() async {
+        if hasStarted { return }
+        await withCheckedContinuation { startObserver = $0 }
+    }
+
+    func finish(with summary: MeetingSummaryText) {
+        pendingSummary?.resume(returning: summary)
+        pendingSummary = nil
+    }
+}
+
 final class MetisKitTests: XCTestCase {
     func testTranscriptTailBoundsAndLabels() {
         var m = Meeting(title: "Q3 review", startedAt: Date())
@@ -214,5 +246,83 @@ final class MetisKitTests: XCTestCase {
         XCTAssertEqual(spy.saved[0].lines.last?.text, "Keep this line")
         XCTAssertTrue(c.meeting.lines.isEmpty)
         XCTAssertNil(c.captureError)
+    }
+
+    @MainActor
+    func testDelayedSummaryFromPriorMeetingCannotPersistWithNextMeeting() async throws {
+        let intelligence = DelayedSummaryIntelligence()
+        let spy = RecordingSaveSpy()
+        let c = MeetingController(intelligence: intelligence)
+        c.persistFinishedMeeting = { @MainActor meeting, summary in try spy.save(meeting, summary: summary) }
+        try await c.startRecording()
+        c.append(TranscriptLine(speaker: .me, text: "Meeting A words", at: Date()))
+        let meetingA = c.meeting.id
+        let pending = Task { try await c.summaryText() }
+        await intelligence.waitUntilStarted()
+
+        try await c.stopRecording()
+        try await c.startRecording()
+        c.append(TranscriptLine(speaker: .me, text: "Meeting B words", at: Date()))
+        let meetingB = c.meeting.id
+        XCTAssertNotEqual(meetingA, meetingB)
+        let oldSummary = MeetingSummaryText(headline: "Only A", decisions: [], actionItems: [], openQuestions: [])
+        await intelligence.finish(with: oldSummary)
+        _ = try await pending.value
+
+        XCTAssertNil(c.latestSummary, "an old async result must not become B's summary")
+        try await c.stopRecording()
+        XCTAssertEqual(spy.saved.map(\.id), [meetingA, meetingB])
+        XCTAssertNil(spy.summaries[1], "B must not persist A's late summary")
+    }
+
+    @MainActor
+    func testStopDuringSuspendedStartReportsTransitionInProgress() async throws {
+        let c = MeetingController(intelligence: HeuristicIntelligence())
+        let (entered, signalEntered) = AsyncStream<Void>.makeStream()
+        let (permitStart, releaseStart) = AsyncStream<Void>.makeStream()
+        c.audioStart = { @MainActor in
+            signalEntered.yield(())
+            signalEntered.finish()
+            for await _ in permitStart { break }
+        }
+        let starting = Task { try await c.startRecording() }
+        for await _ in entered { break }
+        XCTAssertTrue(c.isChangingRecording)
+        XCTAssertFalse(c.isRecording)
+
+        var rejected = false
+        do { try await c.stopRecording() }
+        catch RecordingTransitionError.inProgress { rejected = true }
+        releaseStart.yield(())
+        releaseStart.finish()
+        try await starting.value
+        XCTAssertTrue(rejected, "Stop must not report success before Start completes")
+        XCTAssertTrue(c.isRecording)
+    }
+
+    @MainActor
+    func testStartDuringSuspendedStopReportsTransitionInProgress() async throws {
+        let c = MeetingController(intelligence: HeuristicIntelligence())
+        let (entered, signalEntered) = AsyncStream<Void>.makeStream()
+        let (permitStop, releaseStop) = AsyncStream<Void>.makeStream()
+        c.audioStop = { @MainActor in
+            signalEntered.yield(())
+            signalEntered.finish()
+            for await _ in permitStop { break }
+        }
+        try await c.startRecording()
+        let stopping = Task { try await c.stopRecording() }
+        for await _ in entered { break }
+        XCTAssertTrue(c.isChangingRecording)
+        XCTAssertTrue(c.isRecording)
+
+        var rejected = false
+        do { try await c.startRecording() }
+        catch RecordingTransitionError.inProgress { rejected = true }
+        releaseStop.yield(())
+        releaseStop.finish()
+        try await stopping.value
+        XCTAssertTrue(rejected, "Start must not report success before Stop completes")
+        XCTAssertFalse(c.isRecording)
     }
 }
