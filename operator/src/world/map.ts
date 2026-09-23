@@ -132,8 +132,9 @@ export function clusterLabel(cluster: Cluster): string {
 
 export type Theme = 'light' | 'dark'
 
-const LAND_FILL: Record<Theme, string> = { light: 'rgb(240,240,240)', dark: '#1f1830' }
-const LAND_STROKE: Record<Theme, string> = { light: 'rgb(153,153,153)', dark: '#3a2f52' }
+// Realtime-only silhouette: 3:1 against its ocean in both themes. Overview keeps
+// its quieter choropleth palette; this is an orientation map, not a heat map.
+const LAND_FILL: Record<Theme, string> = { light: '#9b8cad', dark: '#6c5884' }
 const OCEAN_FILL: Record<Theme, string> = { light: '#ffffff', dark: '#120e1c' }
 const GRID_STROKE: Record<Theme, string> = { light: 'rgba(23, 8, 38, 0.08)', dark: 'rgba(37, 29, 54, 0.85)' }
 const LABEL_FILL: Record<Theme, string> = { light: '#170826', dark: '#f3eefb' }
@@ -151,11 +152,10 @@ function escapeXml(s: string): string {
 
 function landPaths(entries: { id: string; alpha2: string; d: string }[], theme: Theme): string {
   const fill = LAND_FILL[theme]
-  const stroke = LAND_STROKE[theme]
   return entries
     .map(
       (c) =>
-        `<path class="world-land" data-iso="${escapeXml(c.alpha2 || c.id)}" d="${c.d}" fill="${fill}" stroke="${stroke}" stroke-width="0.5" />`
+        `<path class="world-land" data-iso="${escapeXml(c.alpha2 || c.id)}" d="${c.d}" fill="${fill}" stroke="${fill}" stroke-width="0.3" />`
     )
     .join('')
 }
@@ -207,8 +207,9 @@ export interface RealtimeMapOptions {
 
 const PIN_STYLE = `
     .rt-pin { cursor: pointer; }
+    .rt-pin-orbit { fill: none; stroke: var(--accent-text); stroke-width: 2; }
     .rt-pin-dot { fill: var(--map-dot); stroke: var(--map-ocean); stroke-width: 2; }
-    .rt-pin:focus-visible .rt-pin-dot { stroke: var(--accent); stroke-width: 3; }
+    .rt-pin:focus-visible .rt-pin-orbit { stroke-width: 4; }
     .rt-pin-label {
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       font-size: 11px;
@@ -282,6 +283,7 @@ function renderPin(point: RealtimeMapPoint, variant: MapVariant, theme: Theme): 
     .join('')
   return `<g class="rt-pin" data-pin data-location-kind="last-reported" tabindex="0" role="img" aria-label="${escapeXml(`${location}: ${seatLabel} at last reported location`)}" data-country="${escapeXml(countryName(point.country))}" data-city="${escapeXml(label)}" data-seats="${point.count}"${asksAttr} transform="translate(${x.toFixed(2)} ${y.toFixed(2)})">
       <g class="rt-pin-inner" data-pin-inner>
+        <circle class="rt-pin-orbit" r="18" />
         <circle class="rt-pin-dot" r="${dotRadius}" />
         <text class="rt-pin-label" fill="${labelFill}" title="${escapeXml(fullTitle)}">${tspans}</text>
       </g>
@@ -417,7 +419,8 @@ export function renderRealtimeMapSvg(options: RealtimeMapOptions): string {
     <button type="button" class="rt-map-zoom" data-zoom-out aria-label="Zoom out">&minus;</button>
   </div>`
   const fade = `<div class="rt-map-fade" aria-hidden="true"></div>`
-  return `${caption}<div class="rt-map" data-map-root style="position:relative">${svg}${controls}${fade}</div>`
+  const key = empty ? '' : `<div class="rt-map-key" data-map-key><span class="rt-map-key-dot" aria-hidden="true"></span><span>Last reported · ${points.length} mapped ${points.length === 1 ? 'place' : 'places'}</span></div>`
+  return `${caption}<div class="rt-map" data-map-root style="position:relative">${svg}${controls}${fade}${key}</div>`
 }
 
 // ---------------------------------------------------------------------------------------

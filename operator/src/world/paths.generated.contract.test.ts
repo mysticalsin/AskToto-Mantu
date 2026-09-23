@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { buildWorldData } from '../../scripts/build-world.mjs'
 import { CENTROIDS_1152, CENTROIDS_520, WORLD_1152, WORLD_520 } from './paths.generated'
+import { MERCATOR_VARIANTS } from './mercator'
 
 describe('generated world paths are not stale', () => {
   it('committed paths.generated.ts matches a fresh build-world.mjs run', async () => {
@@ -50,6 +51,25 @@ describe('committed world paths have no degenerate or band-shaped rings', () => 
     }
     return maxX - minX >= 700 && maxY - minY <= 10
   }
+
+  function isProjectionFrame(points: [number, number][], frameSize: number): boolean {
+    const xs = points.map((point) => point[0])
+    const ys = points.map((point) => point[1])
+    const width = Math.max(...xs) - Math.min(...xs)
+    const height = Math.max(...ys) - Math.min(...ys)
+    return Math.abs(width - frameSize) < frameSize * 0.01 && Math.abs(height - frameSize) < frameSize * 0.01
+  }
+
+  it('MQA-378 excludes full projection-frame polygons that obscure the map', () => {
+    for (const [variant, entries] of [['1152', WORLD_1152], ['520', WORLD_520]] as const) {
+      const frameSize = 2 * Math.PI * MERCATOR_VARIANTS[variant].scale
+      for (const entry of entries) {
+        for (const subpath of splitSubpaths(entry.d)) {
+          expect(isProjectionFrame(pointsFromSubpath(subpath), frameSize), `${variant} ${entry.alpha2 || entry.id} projection frame`).toBe(false)
+        }
+      }
+    }
+  })
 
   it('WORLD_1152 rings all have >= 4 points and no band-shaped bbox', () => {
     for (const entry of WORLD_1152) {

@@ -24,7 +24,8 @@
  * ring built from these arcs afterward — for both viewports — shares exactly the same
  * simplified border geometry, so adjacent countries can never drift apart or self-cross.
  * After that, geometry goes through d3-geo's own geoPath (real antimeridian clipping) and
- * is only ever rounded, never re-simplified or reordered.
+ * is only ever rounded, never re-simplified or reordered. A full square projection clip
+ * frame emitted for an inverted tiny polygon is discarded; it is not country coastline.
  *
  * Run directly (`node operator/scripts/build-world.mjs`, or `npm run build:operator-world`)
  * or import `buildWorldData` from a test to rebuild in memory and compare against the
@@ -262,7 +263,7 @@ const BAND_MAX_HEIGHT = 10
 /** The old map-bands.ts band detector, reapplied here as a build-time gate: a subpath
  * whose bbox is very wide and very short is the signature of a broken antimeridian-jump
  * or a self-crossing ring, not a real coastline. */
-function isBandBox(points) {
+function subpathBox(points) {
   let minX = Infinity
   let maxX = -Infinity
   let minY = Infinity
@@ -273,12 +274,25 @@ function isBandBox(points) {
     if (y < minY) minY = y
     if (y > maxY) maxY = y
   }
-  return maxX - minX >= BAND_MIN_WIDTH && maxY - minY <= BAND_MAX_HEIGHT
+  return { width: maxX - minX, height: maxY - minY }
+}
+
+function isBandBox(points) {
+  const { width, height } = subpathBox(points)
+  return width >= BAND_MIN_WIDTH && height <= BAND_MAX_HEIGHT
+}
+
+/** D3's antimeridian clip can append the entire square projection boundary for an
+ * inverted tiny ring (observed on Brunei). That square is not land and otherwise paints
+ * over the real world. Its width and height both equal the projection's 2π×scale frame. */
+function isProjectionFrame(points, frameSize) {
+  const { width, height } = subpathBox(points)
+  return Math.abs(width - frameSize) < frameSize * 0.01 && Math.abs(height - frameSize) < frameSize * 0.01
 }
 
 /**
  * Validate every subpath of one feature's raw (unrounded) `d` string and rebuild `d` from
- * only the valid ones. Two very different failure modes are handled very differently:
+ * only the valid ones. Three failure modes are handled differently:
  *  - A ring collapsed to fewer than 4 points is a *harmless* consequence of simplifying a
  *    tiny feature (a small island whose entire ring was 1-2 arcs, each reduced to just its
  *    two fixed endpoints) — it has no visible area left to draw, so it is dropped, exactly
@@ -287,8 +301,10 @@ function isBandBox(points) {
  *    simplification level — it is the exact signature of the self-crossing/antimeridian-
  *    jump bug this validation exists to catch, so it fails the build loudly instead of
  *    silently shipping a wedge artifact.
+ *  - A full square projection frame is D3's clipping boundary, not country land. Discard
+ *    it while preserving the same feature's genuine rings (Brunei on the 1152 map).
  */
-function buildValidatedPath(raw, label) {
+function buildValidatedPath(raw, label, frameSize) {
   let d = ''
   let points = 0
   let dropped = 0
@@ -296,6 +312,10 @@ function buildValidatedPath(raw, label) {
     const pts = pointsFromSubpath(subpath)
     if (isBandBox(pts)) {
       throw new Error(`build-world: ${label} has a band-shaped ring (self-crossing or antimeridian-jump artifact): ${subpath.slice(0, 160)}`)
+    }
+    if (isProjectionFrame(pts, frameSize)) {
+      dropped++
+      continue
     }
     if (pts.length < 4) {
       dropped++
@@ -307,7 +327,7 @@ function buildValidatedPath(raw, label) {
   return { d, points, dropped }
 }
 
-async function buildVariant({ features, pathGenerator, precision, numericToAlpha2, variantLabel }) {
+async function buildVariant({ features, pathGenerator, precision, numericToAlpha2, variantLabel, frameSize }) {
   const entries = []
   const centroids = {}
   const pointCounts = []
@@ -318,7 +338,7 @@ async function buildVariant({ features, pathGenerator, precision, numericToAlpha
     const raw = pathGenerator(f) ?? ''
     if (!raw) continue
     const label = `${variantLabel} ${alpha2 || id} (feature id ${id})`
-    const { d, points, dropped } = buildValidatedPath(raw, label)
+    const { d, points, dropped } = buildValidatedPath(raw, label, frameSize)
     droppedRings += dropped
     if (!d) continue
     pointCounts.push({ alpha2: alpha2 || id, points })
@@ -364,14 +384,16 @@ export async function buildWorldData() {
     pathGenerator: geoPath1152,
     precision: PRECISION_1152,
     numericToAlpha2: NUMERIC_TO_ALPHA2,
-    variantLabel: '1152'
+    variantLabel: '1152',
+    frameSize: 2 * Math.PI * MERCATOR_VARIANTS['1152'].scale
   })
   const world520 = await buildVariant({
     features: features520,
     pathGenerator: geoPath520,
     precision: PRECISION_520,
     numericToAlpha2: NUMERIC_TO_ALPHA2,
-    variantLabel: '520'
+    variantLabel: '520',
+    frameSize: 2 * Math.PI * MERCATOR_VARIANTS['520'].scale
   })
 
   const code = renderGeneratedFile(world1152, world520)
@@ -431,8 +453,8 @@ async function main() {
   printPointCounts('WORLD_520', world520.pointCounts)
   console.log(
     `Métis Operator: wrote ${relative(OPERATOR_ROOT, OUT_FILE)} (${(bytes / 1024).toFixed(1)} KB total, ` +
-      `1152=${(bytes1152 / 1024).toFixed(1)} KB / ${world1152.entries.length} pieces / ${world1152.droppedRings} degenerate rings dropped, ` +
-      `520=${(bytes520 / 1024).toFixed(1)} KB / ${world520.entries.length} pieces / ${world520.droppedRings} degenerate rings dropped, ` +
+      `1152=${(bytes1152 / 1024).toFixed(1)} KB / ${world1152.entries.length} pieces / ${world1152.droppedRings} invalid/degenerate rings dropped, ` +
+      `520=${(bytes520 / 1024).toFixed(1)} KB / ${world520.entries.length} pieces / ${world520.droppedRings} invalid/degenerate rings dropped, ` +
       `${Object.keys(world1152.centroids).length} centroids)`
   )
 }
