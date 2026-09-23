@@ -20,6 +20,9 @@ This has only been measured synthetically on a 32 GB Mac, not with an active rec
 expected 8–16 GB devices. A recognizer that never delivers a final
 result may leave its last words incomplete even though the app warns and keeps the partial
 transcript. Both belong in the physical acceptance pass.
+The newer SpeechAnalyzer path also uses a bounded Stop wait. If OS finalization does not return
+within eight seconds, the app saves captured lines with an explicit warning and refuses another
+recording until restart; a permission-free synthetic gate passes, but no real OS stall was reproduced.
 The SwiftUI app target (`App/` + `project.yml`) is a real shell now: animated onboarding, permissions UX,
 SwiftData meeting history, Settings, and a refined main view. It still **requires Xcode on a Mac** to build
 and run (`xcodegen generate` + Xcode). This is a
@@ -141,6 +144,16 @@ swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
   -target "$(uname -m)-apple-macos14.0" App/LegacyAudioRouter.swift \
   Tests/LegacyAudioRouterHarness.swift -o /tmp/metis-legacy-audio-router-harness
 /tmp/metis-legacy-audio-router-harness
+```
+
+The analyzer Stop deadline/quarantine gate is also tested without microphone permission:
+
+```sh
+cd native-app
+swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
+  -target "$(uname -m)-apple-macos14.0" App/AnalyzerStopGate.swift \
+  Tests/AnalyzerStopGateHarness.swift -o /tmp/metis-analyzer-stop-gate-harness
+/tmp/metis-analyzer-stop-gate-harness
 ```
 
 The permission-free callback benchmark uses the production router with 48 kHz float mono PCM and

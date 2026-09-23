@@ -34,7 +34,7 @@ private enum AudioCaptureError: LocalizedError {
         case .requiresOS26: "Live transcription requires macOS or iOS 26 or later."
         case .noMicrophone: "No usable microphone input is available."
         case .conversionUnavailable: "The microphone format cannot be converted for transcription."
-        case .recognizerBusy: "The previous on-device recognizer has not stopped; wait before recording again."
+        case .recognizerBusy: "The previous on-device speech session has not stopped; wait or restart Métis before recording again."
         }
     }
 }
@@ -46,6 +46,7 @@ private final class MicrophoneCapture {
     private var inputBridge: PCMInputBridge?
     private var inputContinuation: AsyncStream<AnalyzerInput>.Continuation?
     private var processingTask: Task<Void, Never>?
+    private let analyzerStopGate = AnalyzerStopGate()
     private var legacy: LegacySpeechSession?
     private var legacyRouter: LegacyAudioRouter?
     private var legacyHandoffTask: Task<Void, Never>?
@@ -63,6 +64,7 @@ private final class MicrophoneCapture {
     private var captureID: UUID?
 
     func start(into controller: MeetingController) async throws {
+        guard !analyzerStopGate.requiresRestart else { throw AudioCaptureError.recognizerBusy }
         // A canceled Speech task is not proof its synchronous append has returned. Keep the old
         // router alive and reject a new meeting until that OS call releases its request.
         if legacyRouter?.hasInFlightAppend == true || legacyHandoffTask != nil {
@@ -138,6 +140,12 @@ private final class MicrophoneCapture {
             continuation.finish()
             throw error
         }
+        guard analyzerStopGate.begin(id) else {
+            inputNode.removeTap(onBus: 0)
+            newEngine.stop()
+            continuation.finish()
+            throw AudioCaptureError.recognizerBusy
+        }
         engine = newEngine
         inputBridge = bridge
         inputContinuation = continuation
@@ -147,6 +155,7 @@ private final class MicrophoneCapture {
         let meetingID = controller.meeting.id
         // Establish ownership before consuming buffered analyzer results from the started microphone.
         processingTask = Task { [weak self, weak controller] in
+            defer { self?.analyzerStopGate.complete(id) }
             do {
                 for try await line in session.transcribe(input: inputs, speaker: .me) {
                     guard self?.captureID == id else { return }
@@ -327,8 +336,8 @@ private final class MicrophoneCapture {
         controller?.reportCaptureError(message)
     }
 
-    /// Stop supplying audio, then wait for SpeechAnalyzer to finalize its last result. Only then may
-    /// MeetingController return to the UI, which saves the transcript to history.
+    /// Stop supplying audio and wait boundedly for final words. If the OS never finalizes, return
+    /// captured lines with a visible warning and quarantine the uncertain speech session.
     func stop() async {
         isStopping = true
         let inputClosed = finishInput()
@@ -365,7 +374,7 @@ private final class MicrophoneCapture {
             // Do not call Speech cancellation while its synchronous append is still inside the OS.
             // The old request remains owned by this capture and Start rejects another meeting.
             processingTask?.cancel()
-        } else {
+        } else if legacy != nil {
             let timeout = legacy?.finalizationTimeout()
             await processingTask?.value
             timeout?.cancel()
@@ -377,6 +386,15 @@ private final class MicrophoneCapture {
                 controller?.reportCaptureError("The on-device recognizer has not stopped; another recording cannot begin yet.")
             } else {
                 legacy = nil
+            }
+        } else if let captureID {
+            // SpeechAnalyzer can fail to finish even after its input stream closes. Keep the UI
+            // responsive, save captured lines with a warning, and never reuse uncertain OS state.
+            if !(await analyzerStopGate.waitForCompletion(captureID, upTo: .seconds(8))) {
+                processingTask?.cancel()
+                controller?.reportCaptureError(
+                    "On-device transcription did not finish. The transcript may be incomplete; restart Métis before recording again."
+                )
             }
         }
         // A still-blocked OS append owns the old request. Retain its router so Start cannot
