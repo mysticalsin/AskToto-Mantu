@@ -323,7 +323,7 @@ describe('POST /v1/admin/groups/:id/licenses/generate', () => {
       'POST',
       `/v1/admin/groups/${groupId}/licenses/generate`,
       store,
-      { duration: 'lifetime', member: 'a@amaris.com' },
+      { duration: 'lifetime', member: 'member@example.test' },
       {},
       { OPERATOR_LIFETIME_ISSUANCE_ENABLED: '1' }
     )
@@ -331,11 +331,11 @@ describe('POST /v1/admin/groups/:id/licenses/generate', () => {
     expect(res.status).toBe(200)
     const body = await json<{ license: string; jti: string; days: number; exp: number; groupId: string; tier: string; member: string }>(res)
     expect(body.license.startsWith('METIS-OP-2.')).toBe(true)
-    expect(body).toMatchObject({ days: 0, exp: 0, groupId, tier: 'metis-light', member: 'a@amaris.com' })
+    expect(body).toMatchObject({ days: 0, exp: 0, groupId, tier: 'metis-light', member: 'member@example.test' })
     expect((await verifyOperatorLicense(TEST_INGEST_SECRET, body.license, NOW + 40 * 365 * 86_400_000)).ok).toBe(true)
 
     const stored = await store.getIssuedLicense(body.jti)
-    expect(stored).toMatchObject({ days: 0, exp: 0, group_id: groupId, tier: 'metis-light', member: 'a@amaris.com' })
+    expect(stored).toMatchObject({ days: 0, exp: 0, group_id: groupId, tier: 'metis-light', member: 'member@example.test' })
     expect(JSON.stringify(stored)).not.toContain(body.license)
   })
 

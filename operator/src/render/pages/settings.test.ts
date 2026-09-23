@@ -8,7 +8,9 @@ describe('renderSettings (QA fixture)', () => {
   it('renders the three rule cards, no inline style=', async () => {
     const data = await fixtureDashboard()
     const html = renderSettings(data, CTX)
-    expect(html).toContain('Access keep')
+    expect(html).toContain('Cloudflare Access email-code only')
+    expect(html).toContain('dedicated allowlist')
+    expect(html).not.toMatch(/@[\w.-]+\.[a-z]{2,}/i)
     expect(html).toContain('Generate license')
     expect(html).toContain('Geo')
     expect(html).toContain('>Settings<')
