@@ -493,8 +493,24 @@ function rawEntityPath(s: Settings, kind: EntityKind, slug: string): string {
 function readRawEntityFile(s: Settings, kind: EntityKind, slug: string): unknown | null {
   try {
     return JSON.parse(readSavedFile(rawEntityPath(s, kind, slug)))
-  } catch {
-    return null
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return null
+    // An unavailable OneDrive placeholder or undecodable entity is not an absent alias. Let the
+    // ingest fail before it can route the next meeting into a duplicate or overwrite this file.
+    throw new Error(`Brain ${kind} entity ${slug} is unavailable; indexing paused to preserve existing data.`, { cause: error })
+  }
+}
+
+/** Only a genuinely absent kind directory means there are no aliases of that kind. */
+function listAliasEntityFiles(s: Settings, kind: EntityKind): string[] {
+  try {
+    return readdirSync(join(brainDir(s), 'entities', kind))
+      .filter((file) => file.endsWith('.json'))
+      .map((file) => file.slice(0, -'.json'.length))
+      .sort()
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return []
+    throw new Error(`Brain ${kind} entities are unavailable; indexing paused to preserve existing data.`, { cause: error })
   }
 }
 
@@ -569,20 +585,28 @@ export function readEntityAliasMap(s: Settings): AliasMap {
     if (key) map.set(key, entry)
   }
   for (const kind of ENTITY_KINDS) {
-    for (const slug of listEntities(s, kind)) {
+    for (const slug of listAliasEntityFiles(s, kind)) {
       const raw = readRawEntityFile(s, kind, slug)
+      if (raw === null) throw new Error(`Brain ${kind} entity ${slug} is unavailable; indexing paused to preserve existing data.`)
       const tomb = asTombstone(raw)
       if (tomb) {
         const liveId = resolveTombstone(s, kind, slug)
         const liveRaw = readRawEntityFile(s, kind, liveId) as { name?: unknown } | null
+        if (liveRaw === null) throw new Error(`Brain ${kind} entity ${liveId} is unavailable; indexing paused to preserve existing data.`)
         const liveName = liveRaw && typeof liveRaw.name === 'string' ? liveRaw.name : null
-        if (liveName) set(tomb.id, { kind, id: liveId, displayName: liveName })
+        if (!liveName?.trim()) throw new Error(`Brain ${kind} entity ${liveId} has an invalid identity; indexing paused to preserve existing data.`)
+        set(tomb.id, { kind, id: liveId, displayName: liveName })
         continue
       }
       const obj = raw as { id?: unknown; name?: unknown; aliases?: unknown } | null
-      if (!obj || typeof obj.name !== 'string') continue
+      if (!obj || typeof obj.name !== 'string' || !obj.name.trim()) {
+        throw new Error(`Brain ${kind} entity ${slug} has an invalid identity; indexing paused to preserve existing data.`)
+      }
+      if (obj.aliases !== undefined && (!Array.isArray(obj.aliases) || !obj.aliases.every((alias) => typeof alias === 'string'))) {
+        throw new Error(`Brain ${kind} entity ${slug} has invalid aliases; indexing paused to preserve existing data.`)
+      }
       const id = typeof obj.id === 'string' && obj.id ? obj.id : slug
-      const aliases = Array.isArray(obj.aliases) ? obj.aliases.filter((a): a is string => typeof a === 'string') : []
+      const aliases = (obj.aliases ?? []) as string[]
       set(obj.name, { kind, id, displayName: obj.name })
       for (const alias of aliases) set(alias, { kind, id, displayName: obj.name })
     }
