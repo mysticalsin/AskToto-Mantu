@@ -7,10 +7,15 @@ import { TEST_INGEST_SECRET, TEST_PROMPT_KEY } from '../test-fixtures'
 const NOW = 1_725_000_000_000
 
 function env(): Env {
-  return { OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET, OPERATOR_PROMPT_KEY: TEST_PROMPT_KEY, OPERATOR_SKILL_PRIVATE_KEY: '' }
+  return {
+    OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET,
+    OPERATOR_PROMPT_KEY: TEST_PROMPT_KEY,
+    OPERATOR_ADMIN_EMAILS: 'admin.one@example.test,admin.two@example.test',
+    OPERATOR_SKILL_PRIVATE_KEY: ''
+  }
 }
 
-const tonyAccess = { getIdentity: async () => ({ email: 'tony.walteur@gmail.com' }) }
+const tonyAccess = { getIdentity: async () => ({ email: 'admin.one@example.test' }) }
 
 function seat(overrides: Partial<SeatRow> & Pick<SeatRow, 'device_id'>): SeatRow {
   return {
@@ -159,7 +164,7 @@ describe('GET /v1/admin/groups', () => {
     )
     expect(empty.groups[0]).toMatchObject({ members: 0, licensesIssued: 0, licensesActive: 0, seatsLive: 0, lastActiveAt: null })
 
-    await store.putGroupMember({ group_id: groupId, member: 'a@amaris.com', kind: 'email', added_at: NOW, added_by: 'tony.walteur@gmail.com' })
+    await store.putGroupMember({ group_id: groupId, member: 'a@amaris.com', kind: 'email', added_at: NOW, added_by: 'admin.one@example.test' })
     await store.upsertSeat(seat({ device_id: 'dev-amaris-1', sso_email: 'a@amaris.com', last_seen: NOW }))
 
     const generated = await json<{ jti: string }>(
@@ -193,7 +198,7 @@ describe('GET /v1/admin/groups/:id', () => {
       activity: { action: string }[]
     }>(res)
     expect(body.group.id).toBe(groupId)
-    expect(body.members).toEqual([{ member: 'a@amaris.com', kind: 'email', addedAt: NOW, addedBy: 'tony.walteur@gmail.com' }])
+    expect(body.members).toEqual([{ member: 'a@amaris.com', kind: 'email', addedAt: NOW, addedBy: 'admin.one@example.test' }])
     expect(body.licenses).toHaveLength(1)
     expect(body.licenses[0].tier).toBe('metis')
     expect(body.licenses[0].member).toBe('a@amaris.com')

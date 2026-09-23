@@ -15,7 +15,7 @@ import { sha256Hex } from './crypto'
 import { ingestCanonical, OPERATOR_HMAC_HEADERS } from '../../src/shared/operator-hmac'
 
 const NOW = 1_725_000_000_000
-const tony = { getIdentity: async () => ({ email: 'tony.walteur@gmail.com' }) }
+const tony = { getIdentity: async () => ({ email: 'admin.one@example.test' }) }
 const TOKEN = 'cf-oauth-access-token-xx42'
 const ACCOUNT = '294885a27b3cc0a1cbe5d0ccbe38de4f'
 
@@ -23,6 +23,7 @@ function env(extra: Partial<Env> = {}): Env {
   return {
     OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET,
     OPERATOR_PROMPT_KEY: TEST_PROMPT_KEY,
+    OPERATOR_ADMIN_EMAILS: 'admin.one@example.test,admin.two@example.test',
     OPERATOR_SKILL_PRIVATE_KEY: 'unused',
     OPERATOR_VAULT_KEY: TEST_VAULT_KEY,
     TEAM_DOMAIN: TEST_TEAM_DOMAIN,
@@ -158,7 +159,7 @@ describe('Cloudflare AI Gateway plug-and-play', () => {
       lon: -73.5,
       last_index_at: null,
       hostname: 'Tonys-MacBook-Pro',
-      sso_email: 'tony.walteur@gmail.com',
+      sso_email: 'admin.one@example.test',
       license: 'licensed',
       approval: 'approved'
     })

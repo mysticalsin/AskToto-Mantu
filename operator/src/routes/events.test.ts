@@ -55,10 +55,15 @@ describe('resolveRange', () => {
 })
 
 function env(): Env {
-  return { OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET, OPERATOR_PROMPT_KEY: TEST_PROMPT_KEY, OPERATOR_SKILL_PRIVATE_KEY: '' }
+  return {
+    OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET,
+    OPERATOR_PROMPT_KEY: TEST_PROMPT_KEY,
+    OPERATOR_ADMIN_EMAILS: 'admin.one@example.test,admin.two@example.test',
+    OPERATOR_SKILL_PRIVATE_KEY: ''
+  }
 }
 
-const tonyAccess = { getIdentity: async () => ({ email: 'tony.walteur@gmail.com' }) }
+const tonyAccess = { getIdentity: async () => ({ email: 'admin.one@example.test' }) }
 
 function seat(overrides: Partial<SeatRow> & Pick<SeatRow, 'device_id'>): SeatRow {
   return {
@@ -74,7 +79,7 @@ function seat(overrides: Partial<SeatRow> & Pick<SeatRow, 'device_id'>): SeatRow
     lon: null,
     last_index_at: null,
     hostname: 'Tonys-MacBook-Pro',
-    sso_email: 'twalteur@amaris.com',
+    sso_email: 'admin.two@example.test',
     license: 'approved',
     approval: 'approved',
     ...overrides
@@ -116,7 +121,7 @@ describe('GET /v1/admin/events.json', () => {
       counts: Record<string, number>
     }
     expect(body1.rows).toHaveLength(2)
-    expect(body1.rows[0]).toMatchObject({ hostname: 'Tonys-MacBook-Pro', email: 'twalteur@amaris.com', os: 'darwin', appVersion: '1.8.5' })
+    expect(body1.rows[0]).toMatchObject({ hostname: 'Tonys-MacBook-Pro', email: 'admin.two@example.test', os: 'darwin', appVersion: '1.8.5' })
     expect(body1.nextCursor).toBeTruthy()
     expect(body1.counts.heartbeat).toBe(3)
 

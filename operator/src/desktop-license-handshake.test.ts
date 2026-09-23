@@ -2,9 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { OPERATOR_LICENSE_HEADER } from '@shared/operator-hmac'
 import { hashOperatorId, operatorHmacHeaders } from '../../src/main/operator-hmac-sign'
 import { handleRequest, type Env } from './index'
-import { ADMIN_EMAILS } from './access'
 import { memoryStore } from './store'
-import { TEST_INGEST_SECRET, TEST_PROMPT_KEY, TEST_VAULT_KEY } from './test-fixtures'
+import { TEST_ADMIN_EMAILS, TEST_INGEST_SECRET, TEST_PROMPT_KEY, TEST_VAULT_KEY } from './test-fixtures'
 
 describe('MQA-293 desktop licence handshake with the Operator Worker', () => {
   it('activates a V2 lifetime license decades later and still honors revocation', async () => {
@@ -14,11 +13,12 @@ describe('MQA-293 desktop licence handshake with the Operator Worker', () => {
     const env: Env = {
       OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET,
       OPERATOR_PROMPT_KEY: TEST_PROMPT_KEY,
+      OPERATOR_ADMIN_EMAILS: 'admin.one@example.test,admin.two@example.test',
       OPERATOR_SKILL_PRIVATE_KEY: '',
       OPERATOR_VAULT_KEY: TEST_VAULT_KEY,
       OPERATOR_LIFETIME_ISSUANCE_ENABLED: '1'
     }
-    const access = { getIdentity: async () => ({ email: ADMIN_EMAILS[0] }) }
+    const access = { getIdentity: async () => ({ email: TEST_ADMIN_EMAILS[0] }) }
     const minted = await handleRequest(new Request('https://operator.test/v1/admin/licenses/generate', {
       method: 'POST', body: JSON.stringify({ duration: 'lifetime' })
     }), env, { access }, { store, now: issuedAt })
@@ -47,10 +47,11 @@ describe('MQA-293 desktop licence handshake with the Operator Worker', () => {
     const env: Env = {
       OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET,
       OPERATOR_PROMPT_KEY: TEST_PROMPT_KEY,
+      OPERATOR_ADMIN_EMAILS: 'admin.one@example.test,admin.two@example.test',
       OPERATOR_SKILL_PRIVATE_KEY: '',
       OPERATOR_VAULT_KEY: TEST_VAULT_KEY
     }
-    const access = { getIdentity: async () => ({ email: 'tony.walteur@gmail.com' }) }
+    const access = { getIdentity: async () => ({ email: 'admin.one@example.test' }) }
     const adminPost = (path: string, body: Record<string, unknown>) => handleRequest(
       new Request(`https://operator.test${path}`, { method: 'POST', body: JSON.stringify(body) }),
       env, { access }, { store, now }

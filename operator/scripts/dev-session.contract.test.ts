@@ -1,4 +1,6 @@
 import { createHmac, hkdfSync } from 'node:crypto'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import {
   SESSION_COOKIE,
@@ -65,17 +67,17 @@ describe('deriveSessionSecretNode', () => {
 
 describe('mintSessionTokenNode', () => {
   it('produces v1|{iat}|{email}|{sig} with a lowercase email', async () => {
-    const token = await mintSessionTokenNode('Tony.Walteur@Gmail.com', 1700000000000, 'deadbeef')
+    const token = await mintSessionTokenNode('ADMIN.ONE@EXAMPLE.TEST', 1700000000000, 'deadbeef')
     const parts = token.split('|')
     expect(parts).toHaveLength(4)
     expect(parts[0]).toBe('v1')
     expect(parts[1]).toBe('1700000000000')
-    expect(parts[2]).toBe('tony.walteur@gmail.com')
+    expect(parts[2]).toBe('admin.one@example.test')
     expect(parts[3]).toMatch(/^[0-9a-f]{64}$/)
   })
 
   it('signature matches an independent HMAC-SHA256 re-derivation via node:crypto', async () => {
-    const email = 'tony.walteur@gmail.com'
+    const email = 'admin.one@example.test'
     const iat = 1700000000000
     const secret = 'some-derived-hex-secret'
     const token = await mintSessionTokenNode(email, iat, secret)
@@ -95,7 +97,7 @@ describe('mintSessionTokenNode', () => {
 describe('end-to-end: derive + mint matches a from-scratch reference implementation', () => {
   it('full pipeline agrees with independently computed HKDF + HMAC', async () => {
     const promptKeyB64 = Buffer.alloc(32, 42).toString('base64')
-    const email = 'tony.walteur@gmail.com'
+    const email = 'admin.one@example.test'
     const iat = 1735689600000
 
     const secret = await deriveSessionSecretNode({ promptKey: promptKeyB64 })
@@ -141,9 +143,9 @@ describe('parseDevVars', () => {
 })
 
 describe('parseArgs', () => {
-  it('defaults email and iat', () => {
+  it('defaults iat but never defaults to a real admin email', () => {
     const args = parseArgs([])
-    expect(args.email).toBe('tony.walteur@gmail.com')
+    expect(args.email).toBeNull()
     expect(typeof args.iat).toBe('number')
     expect(args.promptKey).toBeNull()
     expect(args.sessionSecret).toBeNull()
@@ -152,5 +154,12 @@ describe('parseArgs', () => {
   it('reads all flags', () => {
     const args = parseArgs(['--email', 'x@y.com', '--prompt-key', 'pk', '--session-secret', 'ss', '--iat', '123'])
     expect(args).toMatchObject({ email: 'x@y.com', promptKey: 'pk', sessionSecret: 'ss', iat: 123 })
+  })
+
+  it('refuses to mint a local session without an explicit email', () => {
+    const script = fileURLToPath(new URL('./dev-session.mjs', import.meta.url))
+    const result = spawnSync(process.execPath, [script, '--prompt-key', 'unused'], { encoding: 'utf8' })
+    expect(result.status).toBe(1)
+    expect(result.stdout).not.toContain('Cookie:')
   })
 })

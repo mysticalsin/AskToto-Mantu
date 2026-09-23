@@ -1,7 +1,5 @@
 import { hmacHex, timingSafeEqualHex } from './hmac'
 
-export const ADMIN_EMAILS = ['tony.walteur@gmail.com', 'twalteur@amaris.com'] as const
-
 export const SESSION_COOKIE = 'metis_operator_session'
 
 export const CONSOLE_PATHS = [
@@ -58,6 +56,7 @@ export type AccessCtx = {
 }
 
 export type AdminEnv = {
+  OPERATOR_ADMIN_EMAILS?: string
   TEAM_DOMAIN?: string
   POLICY_AUD?: string
   OPERATOR_PROMPT_KEY?: string
@@ -74,8 +73,15 @@ export function normalizeAdminEmail(raw: string): string {
   return raw.trim().toLowerCase()
 }
 
-export function isAdminEmail(raw: string): boolean {
-  return (ADMIN_EMAILS as readonly string[]).includes(normalizeAdminEmail(raw))
+function adminEmailAllowlist(raw: string | undefined): ReadonlySet<string> | null {
+  if (!raw?.trim()) return null
+  const emails = raw.split(',').map(normalizeAdminEmail)
+  if (emails.some((email) => !/^[^\s@,;*]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(email))) return null
+  return new Set(emails)
+}
+
+function isAdminEmail(raw: string, allowed: ReadonlySet<string>): boolean {
+  return allowed.has(normalizeAdminEmail(raw))
 }
 
 export function isConsolePath(pathname: string): boolean {
@@ -243,7 +249,8 @@ export type VerifiedSession = { email: string; iat: number }
 export async function verifySessionToken(
   raw: string | null | undefined,
   secret: string | undefined,
-  now: number
+  now: number,
+  allowed: ReadonlySet<string>
 ): Promise<VerifiedSession | null> {
   if (!secret?.trim() || !raw) return null
   const parts = raw.split('|')
@@ -251,7 +258,7 @@ export async function verifySessionToken(
   const iat = Number(parts[1])
   const email = normalizeAdminEmail(parts[2] || '')
   const sig = (parts[3] || '').toLowerCase()
-  if (!Number.isFinite(iat) || now < iat || now - iat > SESSION_ABSOLUTE_TTL_MS || !isAdminEmail(email) || !sig) {
+  if (!Number.isFinite(iat) || now < iat || now - iat > SESSION_ABSOLUTE_TTL_MS || !isAdminEmail(email, allowed) || !sig) {
     return null
   }
   const expected = await hmacHex(secret, `metis-operator-session:v1|${iat}|${email}`)
@@ -262,9 +269,10 @@ export async function verifySessionToken(
 export async function verifySessionCookie(
   request: Request,
   secret: string | undefined,
-  now: number
+  now: number,
+  allowed: ReadonlySet<string>
 ): Promise<VerifiedSession | null> {
-  return verifySessionToken(sessionTokenFromRequest(request), secret, now)
+  return verifySessionToken(sessionTokenFromRequest(request), secret, now, allowed)
 }
 
 export async function resolveAdminIdentity(
@@ -273,12 +281,14 @@ export async function resolveAdminIdentity(
   env: AdminEnv,
   now = Date.now()
 ): Promise<IdentityResult> {
+  const allowed = adminEmailAllowlist(env.OPERATOR_ADMIN_EMAILS)
+  if (!allowed) return { status: 'misconfigured', error: 'Operator admin allowlist is misconfigured' }
   if (ctx.access) {
     try {
       const identity = await ctx.access.getIdentity()
       const email = identity?.email?.trim().toLowerCase()
       if (email) {
-        if (isAdminEmail(email)) return { status: 'ok', email }
+        if (isAdminEmail(email, allowed)) return { status: 'ok', email }
         return { status: 'denied' }
       }
     } catch {
@@ -294,9 +304,9 @@ export async function resolveAdminIdentity(
       return { status: 'misconfigured', error: 'Cloudflare Access is misconfigured: POLICY_AUD is unset' }
     }
     const email = await verifyAccessJwt(jwt, accessTeamDomain(env.TEAM_DOMAIN)!, env.POLICY_AUD.trim(), now)
-    if (email && isAdminEmail(email)) return { status: 'ok', email }
+    if (email && isAdminEmail(email, allowed)) return { status: 'ok', email }
   }
-  const session = await verifySessionCookie(request, await deriveSessionSecret(env), now)
+  const session = await verifySessionCookie(request, await deriveSessionSecret(env), now, allowed)
   if (session) return { status: 'ok', email: session.email, sessionIat: session.iat }
   if (jwt) return { status: 'denied' }
   return { status: 'none' }
