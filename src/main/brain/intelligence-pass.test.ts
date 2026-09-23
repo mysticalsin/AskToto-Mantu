@@ -100,7 +100,7 @@ describe('MQA-381 Update Intelligence pass — local first, API once, privacy re
     expect(createStreamMock.mock.calls[0][0].providerId).toBe('local')
   })
 
-  it('serializes Local extractions across three meetings even when an API key is configured', async () => {
+  it('MQA-382 serializes Local extractions across three meetings even when an API key is configured', async () => {
     for (const name of ['serial-a.md', 'serial-b.md', 'serial-c.md']) {
       writeFileSync(join(meetingsFolder, name), `---\ndate: 2026-08-01\n---\nAcme renewal ${name}.`, 'utf8')
     }

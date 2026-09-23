@@ -117,9 +117,10 @@ silently wrong · `medium` = degraded or confusing in a real scenario · `low` =
 | MQA-379 | Native-only QA approval could publish untested desktop installers | Publish both release repos with approval for native Mac but without exact DMG/EXE workflows | critical | FIXED | `scripts/publish-release-bundle.test.ts` | Publication now requires exact digests and truthful Mac, Windows, and native installed-app checks; actual customer release remains blocked pending device evidence. |
 | MQA-380 | Dual-remote push script can report success after pushing only one or the wrong destination | Push a release ref from a checkout with only GitHub `origin` or duplicated/misclassified remotes | high | FIXED | `scripts/push-both.test.ts` | A preflight verifies the effective GitHub and trusted Forgejo push URLs before the first push; explicit partial failures remain nonzero. No live remote push was made. |
 | MQA-381 | Intelligence leaves a configured API idle after unusable local content and can upload after a mid-flight privacy change | Update Intelligence with local malformed/ungrounded output, or toggle Local-only during a local transport failure | critical | FIXED | `src/main/brain/intelligence-pass.test.ts` | One consented API fallback per local-served window, with current provider/privacy recheck before any cloud stream; no installed quality claim. |
-| MQA-382 | Intelligence can run three local model extractions concurrently when an API is configured | Start Update Intelligence for three meetings on an 8–16 GB device with Local ready and cloud configured | high | OPEN | — | Route-local concurrency must be capped and verified with a held-stream regression; an isolated fix is in review. |
-| MQA-383 | Simultaneous Intelligence windows can reuse a portal metering ID | Run multiple API windows in one millisecond | high | OPEN | — | Duplicate `brain-${Date.now()}` IDs can undercount prompts/tokens; an isolated fix is in review. |
+| MQA-382 | Intelligence can run three local model extractions concurrently when an API is configured | Start Update Intelligence for three meetings on an 8–16 GB device with Local ready and cloud configured | high | FIXED | `src/main/brain/intelligence-pass.test.ts` | Scheduler uses each job's actual local-first route, not the cloud-first default; 441 Brain tests passed. Cloud-to-local fallback overlap is MQA-385. |
+| MQA-383 | Simultaneous Intelligence windows can reuse a portal metering ID | Run multiple API windows in one millisecond | high | FIXED | `src/main/brain/ingest-operator-funded.test.ts` | UUID per extraction attempt yields three unique request IDs and three separate real Operator meter rows under a frozen clock. |
 | MQA-384 | Intelligence empty-state copy understates cloud fallback and possible API cost | View Update Intelligence with a configured API after local content fallback is enabled | medium | FIXED | `src/renderer/src/components/BrainView.intelligence-pass.test.ts` | Copy now says local-first, conditional verified-content fallback, and multiple requests on long meetings. |
+| MQA-385 | Cloud-first fallback can overlap three Local model streams | Three cloud extraction transports fail at once while Local fallback is enabled | high | OPEN | — | Route-level scheduling cannot predict a mid-stream provider switch; a provider-level local cap is under isolated review. |
 | MQA-001 | DeepSeek shipped retired model ids (`deepseek-chat`/`deepseek-reasoner`) as its defaults | pick a provider · every ask | high | FIXED | `src/shared/providers.test.ts`, `src/main/store.test.ts` | Registry moved to V4; persisted overrides heal on read |
 | MQA-002 | Windows never probed screen capture and never ran the upfront permission pass — setup readiness was macOS-only | first run · setup checklist | high | FIXED | `src/main/platform-perms.test.ts` | Probe-backed status + boot probe on win32 |
 | MQA-003 | No circuit breaker: a provider with a dead key is retried first on every single ask | live answers · every ask after a key dies | high | FIXED | `src/main/llm/provider-health.test.ts`, `src/main/provider-health-ux.contract.test.ts` | Session-scoped cooldown; demotes, never blocks |
@@ -4911,16 +4912,22 @@ Tony live `/Applications/Metis.app` 1.8.3 then shows the red Settings / Intellig
 
 **Repro.** Backfill concurrency is selected from the default cloud-first provider order, while Update Intelligence routes Local first. With a configured API, three meeting extractions can therefore enter the local model simultaneously on an 8–16 GB device.
 
-**OPEN.** Cap the actual local-first route at one extraction while preserving cloud concurrency, prove it with three held local streams, then measure on real 8/16 GB machines before claiming a stutter-free experience.
+**Fixed in source; device performance remains OPEN.** Scheduler eligibility, concurrency and backfill yield now use the queued job's actual route. A three-meeting held-stream regression failed with three simultaneous Local requests before the fix and passed with one afterward; local-only/no-API jobs no longer stall, and cloud-only parallelism remains. Brain tests passed 441/441. This does not control a cloud-first job that fails over to Local mid-stream; see MQA-385. Measure on real 8/16 GB devices before claiming a stutter-free experience.
 
 ### MQA-383 — simultaneous metering IDs collide
 
 **Repro.** Each extraction window identifies its request as `brain-${Date.now()}`. Multiple windows starting in one millisecond can share the same ID, which collides with the Operator Ask meter row identity and may undercount prompts/tokens.
 
-**OPEN.** Generate unique IDs independent of wall-clock granularity and assert three same-tick API windows produce distinct request/meter identities.
+**Fixed in source; portal readback remains separate.** Each extraction attempt now uses a UUID rather than millisecond time. A frozen-clock regression failed with one shared ID before the fix; afterward it asserts three distinct desktop request IDs and three distinct rows through the actual Operator Ask meter/store with different token counts. The source fix does not prove production metering for an installed current-source client.
 
 ### MQA-384 — Intelligence copy understates cloud fallback
 
 **Repro.** The empty-state promised API use only when Local could not run. The new content fallback also uses an allowed configured API when Local runs but cannot produce a verified extraction; long transcripts can be split into multiple paid windows.
 
 **Fixed in source.** The visible copy now states local-first, conditional cloud fallback with permission, and potential multiple API requests for long meetings. The MQA-384 source regression failed before and passed after the copy change. Installed UI acceptance remains separate.
+
+### MQA-385 — cloud-first fallback can overlap Local generations
+
+**Repro.** The queue permits three cloud-first meeting extractions concurrently. If all three cloud transports fail after their jobs start, each provider walk can switch to Local. The route-level cap from MQA-382 only acts before the job starts, so it cannot prevent three simultaneous Local streams in this case.
+
+**OPEN.** Add a provider-level local-generation cap with a held-stream failover regression, without serializing healthy cloud requests or changing Local-only consent. Verify abort/Stop behavior and measured 8/16 GB device load before closing.

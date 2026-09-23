@@ -103,7 +103,7 @@ describe('license-funded meeting extraction', () => {
     expect(createStream).not.toHaveBeenCalled()
   })
 
-  it('counts three funded Intelligence requests separately when their clock time is identical', async () => {
+  it('MQA-383 counts three funded Intelligence requests separately when their clock time is identical', async () => {
     const frozenNow = 1_790_000_000_000
     const clock = vi.spyOn(Date, 'now').mockReturnValue(frozenNow)
     try {
