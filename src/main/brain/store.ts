@@ -205,9 +205,15 @@ function ensureDirs(settings: Settings): string {
 // brainRead dataset) hit these same index/graph/entity files every 3-10s — without this, every poll
 // re-read + decrypted + JSON.parsed + zod-validated every file from scratch. A stat() replaces that full
 // round trip when the file is unchanged; any mtime/size change (including our own writes, see writeJson
-// below) re-reads. Corrupt/absent files cache `null` too, so they stop costing repeated reads.
+// below) re-reads. Only successfully parsed files are cached: a cloud placeholder can hydrate later
+// without changing its reported mtime/size, and an unavailable file must never look absent.
 const jsonCache = new Map<string, { mtimeMs: number; size: number; value: unknown }>()
 const JSON_CACHE_MAX = 2000 // safety valve — see recall.ts's identical guard
+
+type JsonReadState<T> =
+  | { kind: 'missing' }
+  | { kind: 'available'; value: T }
+  | { kind: 'unavailable'; phase: 'stat' | 'read' | 'parse'; error: unknown }
 
 /** Bumps on every writeJson. Receipt Mode's match-key cache must not rely on directory mtime alone:
  *  a same-ms rewrite (alias added to an existing entity) can leave mtime unchanged on a busy disk. */
@@ -220,7 +226,12 @@ export function brainWriteGeneration(): number {
 // brain-relative JSON that doesn't fit a strict entity schema — a merged-away entity's tombstone
 // ({schema_version, id, merged_into}) and the `.brain/corrections.json` journal itself both go through
 // these, inheriting the exact same cache/encryption semantics as every typed accessor below.
-export function readJson<T>(settings: Settings, rel: string, parse: (v: unknown) => T): T | null {
+function readJsonState<T>(
+  settings: Settings,
+  rel: string,
+  parse: (v: unknown) => T,
+  useCache = true
+): JsonReadState<T> {
   const p = join(brainDir(settings), rel)
   let mtimeMs: number
   let size: number
@@ -228,26 +239,57 @@ export function readJson<T>(settings: Settings, rel: string, parse: (v: unknown)
     const st = statSync(p)
     mtimeMs = st.mtimeMs
     size = st.size
-  } catch {
+  } catch (error) {
     jsonCache.delete(p)
-    return null
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'missing' }
+    return { kind: 'unavailable', phase: 'stat', error }
   }
   const hit = jsonCache.get(p)
-  if (hit && hit.mtimeMs === mtimeMs && hit.size === size) return hit.value as T
-  let value: T | null
-  try {
-    value = parse(JSON.parse(readSavedFile(p)))
-  } catch {
-    value = null // corrupt/undecryptable file — callers treat as absent; ingest will rewrite it
+  if (useCache && hit && hit.mtimeMs === mtimeMs && hit.size === size) {
+    return { kind: 'available', value: hit.value as T }
   }
-  if (jsonCache.size >= JSON_CACHE_MAX) jsonCache.clear()
-  jsonCache.set(p, { mtimeMs, size, value })
-  return value
+  let raw: string
+  try {
+    raw = readSavedFile(p)
+  } catch (error) {
+    jsonCache.delete(p)
+    return { kind: 'unavailable', phase: 'read', error }
+  }
+  let value: T
+  try {
+    value = parse(JSON.parse(raw))
+  } catch (error) {
+    jsonCache.delete(p)
+    return { kind: 'unavailable', phase: 'parse', error }
+  }
+  if (useCache) {
+    if (jsonCache.size >= JSON_CACHE_MAX) jsonCache.clear()
+    jsonCache.set(p, { mtimeMs, size, value })
+  }
+  return { kind: 'available', value }
 }
 
-export async function writeJson(settings: Settings, rel: string, value: unknown): Promise<void> {
+/** A genuinely missing file is the only null case. Existing but unreadable, undecryptable or invalid
+ *  content is unavailable and must stop read-modify-write callers before they replace it. */
+export function readJson<T>(settings: Settings, rel: string, parse: (v: unknown) => T): T | null {
+  const state = readJsonState(settings, rel, parse)
+  if (state.kind === 'missing') return null
+  if (state.kind === 'unavailable') throw state.error
+  return state.value
+}
+
+export async function writeJson(
+  settings: Settings,
+  rel: string,
+  value: unknown,
+  parseExisting: (v: unknown) => unknown = (v) => v
+): Promise<void> {
   ensureDirs(settings)
   const p = join(brainDir(settings), rel)
+  // A cached healthy read does not prove the cloud-backed target is still readable now. Check the
+  // existing bytes without the cache immediately before replacement; only a true ENOENT may create.
+  const current = readJsonState(settings, rel, parseExisting, false)
+  if (current.kind === 'unavailable') throw current.error
   await writeSaved(p, JSON.stringify(value, null, 2), !!settings.encryptTranscripts)
   // Invalidate rather than pre-populate: `value` here is the pre-serialize object, not necessarily
   // byte-identical to what a fresh parse() of the written JSON would yield (zod defaults/transforms) —
@@ -444,16 +486,16 @@ const indexQuarantineAttempted = new Set<string>()
  * hand. That is strictly better than the previous behaviour, which silently read it as an empty index
  * and then OVERWROTE it on the next ingest.
  */
-function quarantineUnusableIndex(s: Settings): void {
+function quarantineUnusableIndex(s: Settings): boolean {
   const p = join(brainDir(s), 'index.json')
-  if (indexQuarantineAttempted.has(p)) return
+  if (indexQuarantineAttempted.has(p)) return false
   let buf: Buffer
   try {
     buf = readFileSync(p)
   } catch {
-    return // absent, or transiently unreadable — nothing to preserve, and never a corruption
+    return false // transiently unreadable — never treat it as a quarantined corruption
   }
-  if (buf.length === 0) return // torn to zero bytes: no content to preserve, treated as an empty index
+  if (buf.length === 0) return false // existing zero-byte file is not safe to overwrite
   indexQuarantineAttempted.add(p)
   const decoded = decodeSavedResult(buf)
   const to = join(brainDir(s), `index.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}.json`)
@@ -463,51 +505,73 @@ function quarantineUnusableIndex(s: Settings): void {
     mainLog.warn(
       `[brain] index.json was ${decoded.ok ? 'unparseable' : `undecryptable (${decoded.reason})`} — preserved to ${to}; the brain index will be rebuilt from the transcripts`
     )
+    return true
   } catch (e) {
     mainLog.warn('[brain] could not set aside an unusable index.json:', e)
+    return false
   }
 }
 
 export const readIndex = (s: Settings): BrainIndex => {
-  const idx = readJson(s, 'index.json', (v) => BrainIndexSchema.parse(v))
-  if (idx) return idx
-  // null means absent OR unusable — readJson collapses both. Only the unusable case renames anything.
-  quarantineUnusableIndex(s)
-  return BrainIndexSchema.parse({})
+  const state = readJsonState(s, 'index.json', (v) => BrainIndexSchema.parse(v))
+  if (state.kind === 'available') return state.value
+  if (state.kind === 'missing') return BrainIndexSchema.parse({})
+  // Derived index state alone may degrade after its bytes have been safely set aside. A transient
+  // stat/read error, or a failed quarantine, must not become a writable empty index.
+  if (state.phase === 'parse' && quarantineUnusableIndex(s)) return BrainIndexSchema.parse({})
+  throw state.error
 }
-export const writeIndex = (s: Settings, v: BrainIndex): Promise<void> => writeJson(s, 'index.json', v)
+export const writeIndex = (s: Settings, v: BrainIndex): Promise<void> =>
+  writeJson(s, 'index.json', v, (raw) => BrainIndexSchema.parse(raw))
 
 export const readGraph = (s: Settings): BrainGraph =>
   readJson(s, 'graph.json', (v) => BrainGraphSchema.parse(v)) ?? BrainGraphSchema.parse({})
-export const writeGraph = (s: Settings, v: BrainGraph): Promise<void> => writeJson(s, 'graph.json', v)
+export const writeGraph = (s: Settings, v: BrainGraph): Promise<void> =>
+  writeJson(s, 'graph.json', v, (raw) => BrainGraphSchema.parse(raw))
 
 export const readMeetingExtraction = (s: Settings, fileSlug: string): MeetingExtraction | null =>
   readJson(s, join('meetings', `${fileSlug}.json`), (v) => MeetingExtractionSchema.parse(v))
 export const writeMeetingExtraction = (s: Settings, fileSlug: string, v: MeetingExtraction): Promise<void> =>
-  writeJson(s, join('meetings', `${fileSlug}.json`), v)
+  writeJson(s, join('meetings', `${fileSlug}.json`), v, (raw) => MeetingExtractionSchema.parse(raw))
+
+/** Corrections deliberately keep merged-away entities as small on-disk tombstones. They are valid,
+ *  available files but not live entities; malformed non-tombstones still fail closed. */
+function isEntityTombstone(v: unknown, slug: string): boolean {
+  return v !== null && typeof v === 'object' && !Array.isArray(v) &&
+    typeof (v as Record<string, unknown>).schema_version === 'number' &&
+    (v as Record<string, unknown>).id === slug &&
+    typeof (v as Record<string, unknown>).merged_into === 'string' &&
+    !('name' in v)
+}
 
 export const readPerson = (s: Settings, slug: string): PersonEntity | null =>
-  readJson(s, join('entities', 'person', `${slug}.json`), (v) => migratePerson(PersonEntitySchema.parse(v), slug))
+  readJson(s, join('entities', 'person', `${slug}.json`), (v) =>
+    isEntityTombstone(v, slug) ? null : migratePerson(PersonEntitySchema.parse(v), slug))
 export const writePerson = async (s: Settings, slug: string, v: PersonEntity): Promise<void> => {
   ensureV1Backup(s)
-  await writeJson(s, join('entities', 'person', `${slug}.json`), v)
+  await writeJson(s, join('entities', 'person', `${slug}.json`), v, (raw) =>
+    isEntityTombstone(raw, slug) ? null : migratePerson(PersonEntitySchema.parse(raw), slug))
   // Receipt Mode match-key cache — alias edits must not wait on directory mtime (ask-path latency).
   invalidateMatchKeyDir(join(brainDir(s), 'entities', 'person'))
 }
 
 export const readAccount = (s: Settings, slug: string): AccountEntity | null =>
-  readJson(s, join('entities', 'account', `${slug}.json`), (v) => migrateAccount(AccountEntitySchema.parse(v), slug))
+  readJson(s, join('entities', 'account', `${slug}.json`), (v) =>
+    isEntityTombstone(v, slug) ? null : migrateAccount(AccountEntitySchema.parse(v), slug))
 export const writeAccount = async (s: Settings, slug: string, v: AccountEntity): Promise<void> => {
   ensureV1Backup(s)
-  await writeJson(s, join('entities', 'account', `${slug}.json`), v)
+  await writeJson(s, join('entities', 'account', `${slug}.json`), v, (raw) =>
+    isEntityTombstone(raw, slug) ? null : migrateAccount(AccountEntitySchema.parse(raw), slug))
   invalidateMatchKeyDir(join(brainDir(s), 'entities', 'account'))
 }
 
 export const readDeal = (s: Settings, slug: string): DealEntity | null =>
-  readJson(s, join('entities', 'deal', `${slug}.json`), (v) => migrateDeal(DealEntitySchema.parse(v), slug))
+  readJson(s, join('entities', 'deal', `${slug}.json`), (v) =>
+    isEntityTombstone(v, slug) ? null : migrateDeal(DealEntitySchema.parse(v), slug))
 export const writeDeal = async (s: Settings, slug: string, v: DealEntity): Promise<void> => {
   ensureV1Backup(s)
-  await writeJson(s, join('entities', 'deal', `${slug}.json`), v)
+  await writeJson(s, join('entities', 'deal', `${slug}.json`), v, (raw) =>
+    isEntityTombstone(raw, slug) ? null : migrateDeal(DealEntitySchema.parse(raw), slug))
   invalidateMatchKeyDir(join(brainDir(s), 'entities', 'deal'))
 }
 

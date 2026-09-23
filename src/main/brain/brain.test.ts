@@ -938,11 +938,12 @@ describe('brain', () => {
       expect(JSON.parse(stillOriginal)).toEqual(JSON.parse(v1Raw))
     })
 
-    it('a file that fails both v1 and v2 parse behaves exactly as before (returns null, never throws)', () => {
+    it('a file that fails both v1 and v2 parse remains on disk and cannot be mistaken for absence', () => {
       const dir = join(brainDir(s), 'entities', 'person')
       mkdirSync(dir, { recursive: true })
       writeFileSync(join(dir, 'broken.json'), '{ not valid json', 'utf8')
-      expect(readPerson(s, 'broken')).toBeNull()
+      expect(() => readPerson(s, 'broken')).toThrow()
+      expect(readFileSync(join(dir, 'broken.json'), 'utf8')).toBe('{ not valid json')
     })
   })
 })
