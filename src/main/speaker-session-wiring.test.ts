@@ -218,6 +218,7 @@ describe('authoritative live speaker identity', () => {
       setRecordingPowerSaveBlock: power,
       parakeetRelease: releaseParakeet,
       releaseSpeakerEmbedding,
+      revokeCommandSurface: vi.fn(),
       resetDustConversation: vi.fn(),
       getSettings: () => ({ providerModels: {}, dustWorkspaceId: '', dustBaseUrl: '' }),
       getApiKey: () => '',
@@ -463,7 +464,7 @@ describe('bounded close and successful-save receipt join', () => {
       // Captured beside `const self = win`, outside this handler: the real callback runs after the
       // WebContents is torn down (MQA-340).
       selfWebContentsId: 1,
-      commandControl: { revokeForLifecycleEvent },
+      revokeCommandSurface: revokeForLifecycleEvent,
       overlayRendererUrl: () => 'file:///renderer/index.html',
       process: { env: {} },
       join

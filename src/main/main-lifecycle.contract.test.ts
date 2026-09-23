@@ -147,7 +147,7 @@ describe('MQA-172 — a second launch after a failed boot window recreates it in
   it("MQA-172 — a retired window's 'closed' handler cannot mutate its replacement", () => {
     const closed = sliceBetween('const self = win', '// Security: never let model-output')
     const ownerGuard = closed.indexOf('if (win !== self) return')
-    const revoke = closed.indexOf("commandControl.revokeForLifecycleEvent('window_closed')")
+    const revoke = closed.indexOf("revokeCommandSurface('window_closed')")
     expect(ownerGuard).toBeGreaterThan(-1)
     expect(revoke).toBeGreaterThan(ownerGuard)
     expect(closed).toMatch(/win = null/)
@@ -272,7 +272,7 @@ describe('MQA-345 — constructor swaps keep the retiring renderer trusted until
   it('never lets a retired renderer crash reconfigure its successor', () => {
     const rendererGone = sliceBetween("win.webContents.on('render-process-gone'", '// FITO-185-N')
     const ownerGuard = rendererGone.indexOf('if (win !== self) return')
-    const revoke = rendererGone.indexOf("commandControl.revokeForLifecycleEvent('renderer_replaced')")
+    const revoke = rendererGone.indexOf("revokeCommandSurface('renderer_replaced')")
     expect(ownerGuard).toBeGreaterThan(-1)
     expect(revoke).toBeGreaterThan(ownerGuard)
     const apply = rendererGone.indexOf('const retainedOwnership = applyExclusiveOnboardingStage(self)')
