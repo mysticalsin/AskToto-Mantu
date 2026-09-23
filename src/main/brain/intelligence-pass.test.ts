@@ -100,6 +100,43 @@ describe('MQA-381 Update Intelligence pass — local first, API once, privacy re
     expect(createStreamMock.mock.calls[0][0].providerId).toBe('local')
   })
 
+  it('serializes Local extractions across three meetings even when an API key is configured', async () => {
+    for (const name of ['serial-a.md', 'serial-b.md', 'serial-c.md']) {
+      writeFileSync(join(meetingsFolder, name), `---\ndate: 2026-08-01\n---\nAcme renewal ${name}.`, 'utf8')
+    }
+    setApiKey('anthropic', 'fake-anthropic-key')
+    const held: StreamHandlers[] = []
+    createStreamMock.mockImplementation((opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
+      held.push(opts.handlers)
+      return { abort: () => {} }
+    })
+
+    expect(startIntelligencePass()).toEqual({ queued: 3 })
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(createStreamMock.mock.calls.map(([opts]) => opts.providerId)).toEqual(['local'])
+
+    for (let completed = 0; completed < 3; completed++) {
+      await vi.waitFor(() => expect(held).toHaveLength(1), { timeout: 10_000 })
+      const handlers = held.shift()!
+      handlers.onDelta('{"title24":"Acme renewal","account":{"name":"Acme"}}')
+      handlers.onDone({})
+    }
+    await waitForIdle()
+    expect(createStreamMock.mock.calls.map(([opts]) => opts.providerId)).toEqual(['local', 'local', 'local'])
+    expect(Object.values(readIndex(getSettings()).ingested).filter((entry) => entry.ok)).toHaveLength(3)
+  })
+
+  it('starts a Local-only Intelligence pass without requiring a default cloud provider', async () => {
+    writeFileSync(join(meetingsFolder, 'local-only.md'), '---\ndate: 2026-08-01\n---\nAcme renewal.', 'utf8')
+    createStreamMock.mockImplementation(respondJson())
+
+    expect(startIntelligencePass()).toEqual({ queued: 1 })
+    await waitForIdle()
+
+    expect(createStreamMock.mock.calls.map(([opts]) => opts.providerId)).toEqual(['local'])
+    expect(readIndex(getSettings()).ingested['local-only.md']?.ok).toBe(true)
+  })
+
   it('falls over to the configured API once when Local errors', async () => {
     writeFileSync(join(meetingsFolder, 'local-error.md'), '---\ndate: 2026-08-02\n---\nAcme wants a date.', 'utf8')
     setApiKey('anthropic', 'fake-anthropic-key')
