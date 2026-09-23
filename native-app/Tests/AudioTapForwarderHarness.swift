@@ -26,7 +26,7 @@ enum AudioTapForwarderHarness {
 
     @MainActor private static func runOnMain() {
         let counter = InvocationCounter()
-        // The production tap is installed from a MainActor-owned capture object, while
+        // MQA-390: The production tap is installed from a MainActor-owned capture object, while
         // AVAudioEngine invokes its block on a realtime queue. This must never assert MainActor.
         let callback = AudioTapForwarder.makeBlock { buffer in
             precondition(buffer.frameLength == 32)
