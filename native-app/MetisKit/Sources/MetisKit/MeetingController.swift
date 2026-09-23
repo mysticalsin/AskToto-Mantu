@@ -62,6 +62,12 @@ public final class MeetingController: MeetingActions {
 
     // MARK: Transcript
     public func append(_ line: TranscriptLine) { meeting.lines.append(line) }
+    /// SpeechAnalyzer can deliver a result after Stop has reset the controller. Only the meeting that
+    /// supplied this capture may receive the result.
+    public func appendCaptureLine(_ line: TranscriptLine, meetingID: UUID) {
+        guard meeting.id == meetingID else { return }
+        append(line)
+    }
     /// The legacy on-device recognizer revises its partial text. Keep one stable line until it is final,
     /// rather than appending the whole partial transcript on every callback. A callback from an old
     /// capture cannot change a meeting installed after Stop/reset.
