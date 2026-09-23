@@ -194,11 +194,14 @@ final class OnboardingModelTests: XCTestCase {
         advance(m, to: .setup)
         await m.runSetupChecks()
         XCTAssertEqual(m.currentRow("screen")?.state, .action)
+        XCTAssertFalse(m.screenNeedsRelaunch)
         XCTAssertFalse(perms.requestedPermissions().contains(.screenRecording))
 
         await m.requestScreenRecording()
         XCTAssertEqual(perms.requestedPermissions().filter { $0 == .screenRecording }.count, 1)
         XCTAssertEqual(m.currentRow("screen")?.state, .restart)
+        XCTAssertTrue(m.screenNeedsRelaunch)
+        XCTAssertFalse(m.needsPermissions, "screenshots never block core onboarding")
     }
 
     func testScreenRequestDeniedOffersSettingsWithoutBlockingNotes() async {

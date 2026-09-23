@@ -291,6 +291,12 @@ public final class OnboardingModel {
         }
     }
 
+    /// A newly granted macOS Screen Recording permission may not take effect until the app restarts.
+    /// This is advisory only: the user can finish meeting-note setup first.
+    public var screenNeedsRelaunch: Bool {
+        currentRow("screen")?.state == .restart
+    }
+
     /// Consent is the only hard gate on finishing — permissions can be granted later.
     public var canFinish: Bool { consent }
 
