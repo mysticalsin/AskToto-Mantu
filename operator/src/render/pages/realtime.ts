@@ -60,6 +60,7 @@ function renderWorldMap(data: DashboardPayload, theme: 'light' | 'dark' | 'syste
   const mapThemeAttr = theme === 'system' ? 'system' : mapTheme
   return `<article class="card rt-world" data-world-map data-map-theme="${mapThemeAttr}">
     <div class="kpi-top"><p class="eyebrow">WorldMap</p><span class="live" data-world-live>LIVE ${data.roi.liveSeats}</span></div>
+    <p class="rt-map-note" data-map-note>Markers show last reported locations, not live position. Live means a heartbeat in the last two minutes. Seats without coordinates have no marker.</p>
     <div id="map-root" data-geo-widget data-map-theme="${mapThemeAttr}">${shoeyWorld(data.map.countries, data.map.dots, mapTheme)}</div>
   </article>`
 }
@@ -135,7 +136,7 @@ export function renderRealtime(data: DashboardPayload, ctx: RenderCtx): string {
   const liveEventsBody = freshEvents.length
     ? `<div id="rt-stream">${renderEvents(freshEvents, data.now)}</div>`
     : '<div class="empty">No live events in the last 30 min. A fresh heartbeat lands here.</div>'
-  return `${pageHeader({ title: 'Realtime', subtitle: 'Live seats, the world map and events, refreshed every 5 seconds.' })}
+  return `${pageHeader({ title: 'Realtime', subtitle: 'Live seats, last-reported locations and events, refreshed every 5 seconds.' })}
     ${renderWorldMap(data, ctx.theme)}
     <div class="rt-live" data-rt-live-strip>
       ${kpiCard({ title: 'Seats 30m', value: String(data.roi.seats30m), sub: 'unique seats last 30 min', spark: sparklineLine(k.liveSeries) })}

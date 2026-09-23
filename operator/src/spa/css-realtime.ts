@@ -17,6 +17,7 @@ export const REALTIME_CSS = `
   box-shadow: 0 8px 24px rgba(0,0,0,0.35);
 }
 .rt-map-tooltip[hidden] { display: none !important; }
+.rt-map-note { margin: 2px 0 12px; color: var(--ink2); font-size: 11px; line-height: 1.5; }
 .rt-map { position: relative; }
 .rt-map-svg { display: block; width: 100%; height: auto; background: var(--map-ocean); border-radius: var(--radius-map); }
 .rt-map .world-ocean { fill: var(--map-ocean); }

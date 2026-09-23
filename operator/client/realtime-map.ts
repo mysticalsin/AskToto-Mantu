@@ -24,9 +24,10 @@ function showPinTooltip(pin: HTMLElement, ev: MouseEvent): void {
   var city = pin.getAttribute('data-city') || ''
   var seats = pin.getAttribute('data-seats') || '0'
   var places = city || country
+  var seatLabel = seats + (seats === '1' ? ' recorded seat' : ' recorded seats')
   tip.textContent = country && city && city !== country
-    ? country + ' · ' + seats + ' devices · ' + places
-    : (city || country) + ' · ' + seats + ' devices'
+    ? country + ' · ' + seatLabel + ' · ' + places
+    : (city || country) + ' · ' + seatLabel
   tip.hidden = false
   tip.style.left = Math.round(ev.clientX + 12) + 'px'
   tip.style.top = Math.round(ev.clientY + 12) + 'px'

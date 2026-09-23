@@ -254,9 +254,9 @@ export function shoeyLandSvg(cls = 'world shoey-world'): string {
 
 export const SHOEY_LAND_SVG = shoeyLandSvg()
 
-/** Realtime map: dark ocean + grid, country flag pills, pulsing dots with city labels,
- * zoom/pan. Faithful port via ./world/map.ts (renderRealtimeMapSvg). Country rollups feed
- * pill seat totals so fleet device counts stay honest. Default theme is dark (Realtime). */
+/** Realtime map: ocean + grid, country flag pills, static last-reported location dots with
+ * city labels, zoom/pan. Port via ./world/map.ts (renderRealtimeMapSvg). Country rollups feed
+ * historical seat totals separately from Live. Default theme is dark (Realtime). */
 export function shoeyWorld(countries: MapCountry[], dots: MapDot[], theme: 'light' | 'dark' = 'dark'): string {
   const empty = countries.length === 0 && dots.length === 0
   const points = empty ? [] : groupDotsToPoints(dots)

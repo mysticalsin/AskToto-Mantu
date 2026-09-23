@@ -34,6 +34,18 @@ describe('renderRealtime (QA fixture)', () => {
 })
 
 describe('realtime map theme + live strip', () => {
+  it('distinguishes the independent heartbeat count from last-reported map locations', async () => {
+    const data = await fixtureDashboard()
+    expect(data.map.dots.length).toBeGreaterThan(0)
+    data.roi.liveSeats = 0
+    const html = renderRealtime(data, { now: data.now, theme: 'dark' })
+    expect(html).toContain('data-world-live>LIVE 0')
+    expect(html).toContain('Markers show last reported locations, not live position.')
+    expect(html).toContain('Seats without coordinates have no marker.')
+    expect(html).toContain('aria-label="Last reported seat locations"')
+    expect(html).toContain('data-location-kind="last-reported"')
+  })
+
   it('resolves system theme to dark for map paint', () => {
     expect(resolveMapTheme('system')).toBe('dark')
   })

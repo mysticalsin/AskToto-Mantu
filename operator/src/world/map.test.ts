@@ -133,9 +133,39 @@ describe('countryName', () => {
 })
 
 describe('renderRealtimeMapSvg', () => {
+  it('treats mapped pins as last-reported geography, never as proof of live position', () => {
+    const svg = renderRealtimeMapSvg({
+      points: [{ country: 'CA', city: 'Longueuil', lat: 45.53, lon: -73.52, count: 2 }]
+    })
+    expect(svg).toContain('aria-label="Last reported seat locations"')
+    expect(svg).toContain('data-location-kind="last-reported"')
+    expect(svg).toContain('aria-label="Longueuil, Canada: 2 recorded seats at last reported location"')
+    expect(svg).not.toContain('rt-pin-halo')
+    expect(svg).not.toContain('metis-rt-pulse')
+  })
+
+  it('keeps an unmappable country off the map and explains the missing coordinates', () => {
+    const svg = renderRealtimeMapSvg({ points: [], countries: [{ iso: 'CA', devices: 1 }] })
+    expect(svg).toContain('No mappable seat locations yet.')
+    expect(svg).not.toContain('data-pin')
+    expect(svg).not.toContain('data-country-pill')
+  })
+
+  it('labels country rollups as recorded seats, not live devices', () => {
+    const svg = renderRealtimeMapSvg({
+      points: [
+        { country: 'CA', city: 'Longueuil', lat: 45.53, lon: -73.52, count: 1 },
+        { country: 'CA', city: 'Montréal', lat: 45.5, lon: -73.57, count: 1 }
+      ],
+      countries: [{ iso: 'CA', devices: 2 }]
+    })
+    expect(svg).toContain('Canada · 2 recorded seats · 2 places')
+    expect(svg).not.toContain('Canada · 2 devices')
+  })
+
   it('renders land only, no pins, and an honest empty caption when there are no points', () => {
     const svg = renderRealtimeMapSvg({ points: [] })
-    expect(svg).toContain('No heartbeats yet. The map stays empty until a seat checks in.')
+    expect(svg).toContain('No mappable seat locations yet. Seats without coordinates have no marker.')
     expect(svg).not.toContain('data-pin')
     expect(svg).toContain('data-iso=')
     expect(svg).toContain('viewBox="0 0 1152 576"')
@@ -165,7 +195,7 @@ describe('renderRealtimeMapSvg', () => {
     expect(svg).toContain('rt-country-pill')
     expect(svg).toContain('data-country-pill="CA"')
     expect(svg).toContain('/assets/flags/ca.svg')
-    expect(svg).toContain('Canada · 12 devices · 2 places')
+    expect(svg).toContain('Canada · 12 recorded seats · 2 places')
     expect(svg).toContain('rt-pin-label')
     expect(svg).toContain('Longueuil')
     expect(svg).toContain('Montreal')
@@ -213,8 +243,8 @@ describe('renderRealtimeMapSvg', () => {
     expect(svg).toContain('data-seats="4"')
     expect(svg).toMatch(/data-seats="1"[^>]*>[\s\S]*?<circle class="rt-pin-dot" r="4.5"/)
     expect(svg).toMatch(/data-seats="4"[^>]*>[\s\S]*?<circle class="rt-pin-dot" r="6.5"/)
-    expect(svg).toContain('stroke: #ffffff')
-    expect(svg).toContain('stroke-width: 1.5')
+    expect(svg).toContain('fill: var(--map-dot)')
+    expect(svg).toContain('stroke: var(--map-ocean)')
   })
 
   it('carries tooltip data: country, city, seats, and asks when known', () => {
@@ -239,10 +269,14 @@ describe('renderRealtimeMapSvg', () => {
     expect(svg).toContain('data-viewport')
   })
 
-  it('includes the pulsing-halo keyframes and a reduced-motion fallback', () => {
-    const svg = renderRealtimeMapSvg({ points: [] })
-    expect(svg).toMatch(/@keyframes\s+[\w-]+/)
-    expect(svg).toMatch(/prefers-reduced-motion:\s*reduce/)
+  it('uses static neutral markers instead of a live pulse', () => {
+    const svg = renderRealtimeMapSvg({
+      points: [{ country: 'CA', city: 'Longueuil', lat: 45.53, lon: -73.52, count: 1 }]
+    })
+    expect(svg).toContain('class="rt-pin-dot"')
+    expect(svg).toContain('fill: var(--map-dot)')
+    expect(svg).not.toContain('animation:')
+    expect(svg).not.toContain('rt-pin-halo')
   })
 })
 

@@ -331,7 +331,7 @@ describe('packed console map and geo', () => {
     )
     expect(home.status).toBe(200)
     const page = await home.text()
-    expect(page).toContain('No heartbeats yet. The map stays empty until a seat checks in.')
+    expect(page).toContain('No mappable seat locations yet. Seats without coordinates have no marker.')
     // The inlined world land carries thousands of SVG coordinate pairs ("L1,344"); strip the
     // vector markup before checking the copy for sample numbers.
     const prose = page.replace(/<svg[\s\S]*?<\/svg>/g, '')
