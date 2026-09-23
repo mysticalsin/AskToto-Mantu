@@ -105,4 +105,16 @@ describe('Métis action approval card', () => {
     button(card, 'Stop voice command')?.props.onClick?.()
     expect(onStop).toHaveBeenCalledTimes(1)
   })
+
+  it('does not offer Stop or another command after confirmation has started an OS action', async () => {
+    const { MetisCommandCard } = await import('./MetisCommandCard')
+    const card = MetisCommandCard({
+      state: { proposalId: null }, micStatus: 'finalizing', executingTarget: 'Apple Notes',
+      onStart: () => undefined, onConfirm: () => undefined, onCancel: () => undefined, onStop: () => undefined
+    })
+    const markup = renderToStaticMarkup(card)
+    expect(markup).toContain('Opening Apple Notes')
+    expect(markup).not.toContain('Stop voice command')
+    expect(markup).not.toContain('Speak a voice command')
+  })
 })

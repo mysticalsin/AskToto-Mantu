@@ -155,6 +155,13 @@ describe('right-edge dock', () => {
       />
     )
     expect(pending).not.toContain('aria-label="Speak a voice command"')
+    const executing = renderToStaticMarkup(
+      <RightEdgeSidecar open onOpen={() => undefined} onClose={() => undefined}
+        onVoiceCommand={() => undefined} onStopVoiceCommand={() => undefined}
+        commandMicStatus="finalizing" commandExecuting />
+    )
+    expect(executing).toContain('data-right-edge-status="Opening app"')
+    expect(executing).not.toContain('aria-label="Stop voice command"')
   })
 
   it('keeps live meeting pause and transcript controls reachable without widening the action rail', () => {
