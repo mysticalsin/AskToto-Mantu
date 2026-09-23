@@ -477,7 +477,7 @@ describe('windowed extraction end-to-end (Task MI-4, kills D2 — mocked createS
     expect(seenPrompts[0]).toBe(expectedPrompt) // byte-identical to today's (pre-MI-4) single-slice prompt format
   })
 
-  it('a generated recap cannot supply evidence for a fact absent from the actual transcript', async () => {
+  it('MQA-361: a generated recap cannot supply evidence for a fact absent from the actual transcript', async () => {
     const fabricatedQuote = 'We approved the 9,999,999 EUR acquisition.'
     const spokenQuote = 'We will review the draft next week.'
     const file = join(meetingsFolder, 'recap-is-not-evidence.md')
