@@ -247,6 +247,23 @@ class LocalExtractionOutputLimitError extends Error {
   }
 }
 
+// The cloud-first worker pool may already have three meetings extracting when every cloud provider
+// fails. A pump-time local concurrency check cannot retract those in-flight jobs. Serialize only their
+// Local completions here: all three summary requests pin llama slot 1, while cloud work stays parallel.
+// The tail never rejects, and each completion releases it even when the stream reports an error.
+let localExtractionTail: Promise<void> = Promise.resolve()
+async function withLocalExtractionSlot<T>(run: () => Promise<T>): Promise<T> {
+  const previous = localExtractionTail
+  let release!: () => void
+  localExtractionTail = new Promise<void>((resolve) => { release = resolve })
+  await previous
+  try {
+    return await run()
+  } finally {
+    release()
+  }
+}
+
 /** Run one accumulate-the-stream completion against a SPECIFIC candidate. Rejects on stream error. */
 function runCompletionOnce(
   s: Settings,
@@ -261,7 +278,7 @@ function runCompletionOnce(
   const req: AskStart = isLocal
     ? ({ id, mode: 'summary', prompt: '', transcript: userText, history: [] } as AskStart)
     : ({ id, mode: 'answer', prompt: userText, history: [] } as AskStart)
-  return new Promise<string>((resolve, reject) => {
+  const run = (): Promise<string> => new Promise<string>((resolve, reject) => {
     let out = ''
     createStream({
       providerId: provider,
@@ -301,6 +318,7 @@ function runCompletionOnce(
       }
     })
   })
+  return isLocal ? withLocalExtractionSlot(run) : run()
 }
 
 /** Run one extraction completion, walking the ordered eligible candidates (pickProviderCandidates) on a
