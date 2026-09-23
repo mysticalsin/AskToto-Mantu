@@ -8,6 +8,7 @@ import {
   SIGN_IN_INDEX_COPY,
   clearRecoveredIntelligenceUpdateError,
   createIntelligenceUpdateAttempt,
+  intelligenceUpdateCompletionCopy,
   intelligenceUpdateViewState,
   intelligenceUpdateError,
   ipcFailureMessage,
@@ -15,6 +16,18 @@ import {
 } from './intelligence-update'
 
 describe('dashboard Update Intelligence click', () => {
+  it('MQA-396 explains a completed zero-meeting update instead of leaving the click silent', () => {
+    expect(intelligenceUpdateCompletionCopy({ meetings: 0 })).toBe(
+      'Intelligence is up to date. No meetings are indexed yet. Record or import one to get started.'
+    )
+    expect(intelligenceUpdateCompletionCopy({ meetings: 1 })).toBe(
+      'Intelligence is up to date. 1 meeting indexed.'
+    )
+    expect(intelligenceUpdateCompletionCopy({ meetings: 2 })).toBe(
+      'Intelligence is up to date. 2 meetings indexed.'
+    )
+  })
+
   it('surfaces no-provider and sign-in copy', async () => {
     expect(intelligenceUpdateError({ deferred: 'no-provider' })).toBe(NO_PROVIDER_INDEX_COPY)
     await expect(
