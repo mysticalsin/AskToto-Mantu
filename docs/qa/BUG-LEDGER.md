@@ -114,7 +114,12 @@ silently wrong · `medium` = degraded or confusing in a real scenario · `low` =
 | MQA-376 | Truncated local recap is mistaken for a content failure | Let local generation hit an output-length limit during imported recap | medium | FIXED | `src/main/import-recap-funded.test.ts` | Explicit incomplete completion now retains its capacity error rather than saving source excerpts as though model content were normally rejected. |
 | MQA-377 | Operator administrator addresses are hardcoded in public source | Inspect the Worker admin allowlist and deploy a version without a secret binding | high | OPEN | `operator/src/admin-allowlist.test.ts` | Source now requires a Worker secret and fails closed; provision exact Access-approved admins before deployment, then test authorized and outsider access. No production secret or deploy yet. |
 | MQA-378 | Operator Realtime map hides the world behind a projection frame | View Realtime with the generated BN geography and a single historical location | medium | OPEN | `operator/src/world/map.test.ts` | Projection-frame geometry removed and source previews improved; live deployment and acceptance remain pending. |
+| MQA-379 | Native-only QA approval could publish untested desktop installers | Publish both release repos with approval for native Mac but without exact DMG/EXE workflows | critical | FIXED | `scripts/publish-release-bundle.test.ts` | Publication now requires exact digests and truthful Mac, Windows, and native installed-app checks; actual customer release remains blocked pending device evidence. |
 | MQA-380 | Dual-remote push script can report success after pushing only one or the wrong destination | Push a release ref from a checkout with only GitHub `origin` or duplicated/misclassified remotes | high | FIXED | `scripts/push-both.test.ts` | A preflight verifies the effective GitHub and trusted Forgejo push URLs before the first push; explicit partial failures remain nonzero. No live remote push was made. |
+| MQA-381 | Intelligence leaves a configured API idle after unusable local content and can upload after a mid-flight privacy change | Update Intelligence with local malformed/ungrounded output, or toggle Local-only during a local transport failure | critical | FIXED | `src/main/brain/intelligence-pass.test.ts` | One consented API fallback per local-served window, with current provider/privacy recheck before any cloud stream; no installed quality claim. |
+| MQA-382 | Intelligence can run three local model extractions concurrently when an API is configured | Start Update Intelligence for three meetings on an 8–16 GB device with Local ready and cloud configured | high | OPEN | — | Route-local concurrency must be capped and verified with a held-stream regression; an isolated fix is in review. |
+| MQA-383 | Simultaneous Intelligence windows can reuse a portal metering ID | Run multiple API windows in one millisecond | high | OPEN | — | Duplicate `brain-${Date.now()}` IDs can undercount prompts/tokens; an isolated fix is in review. |
+| MQA-384 | Intelligence empty-state copy understates cloud fallback and possible API cost | View Update Intelligence with a configured API after local content fallback is enabled | medium | FIXED | `src/renderer/src/components/BrainView.intelligence-pass.test.ts` | Copy now says local-first, conditional verified-content fallback, and multiple requests on long meetings. |
 | MQA-001 | DeepSeek shipped retired model ids (`deepseek-chat`/`deepseek-reasoner`) as its defaults | pick a provider · every ask | high | FIXED | `src/shared/providers.test.ts`, `src/main/store.test.ts` | Registry moved to V4; persisted overrides heal on read |
 | MQA-002 | Windows never probed screen capture and never ran the upfront permission pass — setup readiness was macOS-only | first run · setup checklist | high | FIXED | `src/main/platform-perms.test.ts` | Probe-backed status + boot probe on win32 |
 | MQA-003 | No circuit breaker: a provider with a dead key is retried first on every single ask | live answers · every ask after a key dies | high | FIXED | `src/main/llm/provider-health.test.ts`, `src/main/provider-health-ux.contract.test.ts` | Session-scoped cooldown; demotes, never blocks |
@@ -4884,8 +4889,38 @@ Tony live `/Applications/Metis.app` 1.8.3 then shows the red Settings / Intellig
 
 **Source fix; production remains OPEN.** The map generator now discards only a full projection-frame subpath while preserving actual country rings; the regenerated world map shows real country silhouettes. Realtime-only dark/light land fills have at least 3:1 contrast against ocean, while the Overview choropleth stays unchanged. A static ring, an explicit `Last reported` place-count key, visible focus, forced-colours treatment, and responsive map height improve orientation without changing fleet data, live-window math, or implying live movement. Source screenshot fixtures cover desktop, 390 px, dark/light, and LIVE 0 plus one recorded place. Deployed visual, manual accessibility, and owner acceptance are still required.
 
+### MQA-379 — native-only QA approval could publish untested desktop installers
+
+**Repro.** The publisher previously accepted native-only approval, so a native ZIP could satisfy the attestation even when the DMG, updater ZIP, Windows Setup and Portable EXE had no exact-byte installed-app evidence. That contradicted the release requirement to verify every delivered platform and variant.
+
+**Fixed in source; public release remains OPEN.** `RELEASE_QA_APPROVAL` now binds all five artifact SHA-256 values and requires explicit Mac, Windows, and native checks for meeting/import/index, factual and speaker quality, permissions, performance, license/portal, voice/right edge, and updates, plus each installer variant. A former native-only secret no longer qualifies. CI checks the approval schema and digests, but cannot prove the human evidence is honest. This candidate has no complete current-source installed-device evidence, trusted signatures, or release approval.
+
 ### MQA-380 — dual-remote push can silently target only GitHub
 
 **Repro.** The release script unconditionally called `git push github` then `git push origin` and treated both exit codes as success. In a checkout where `origin` is GitHub and `github` is absent, or where both names point to GitHub, it could either partially push or falsely report two successful destinations. A `pushurl` override or Git URL rewrite could redirect a correctly named remote without the script noticing.
 
 **Fixed in source; release remains gated.** The script now requires an explicitly configured trusted Forgejo host and verifies one effective push URL each for `github` and `origin`, with matching source/feed repository identities. It aborts before any push on missing, duplicate, swapped, rewritten, or untrusted destinations. On a real remote failure after preflight it still attempts both remotes, returns nonzero, and reports a partial push. Seven of the initial eight synthetic-repository checks failed before the fix; a further GitHub-host-alias test also caught a preflight gap. All ten focused checks pass afterward. No real remote was contacted or release ref published.
+
+### MQA-381 — Intelligence fallback and mid-flight privacy race
+
+**Repro.** Update Intelligence tried Local first, but a normally stopped malformed JSON or valid extraction with no transcript-supported facts stayed on the local retry path despite a configured, permitted API. Separately, if the user switched to Local-only or changed redaction while Local was running, its later transport failure could continue into a cloud stream using the original policy.
+
+**Fixed in source; device quality remains OPEN.** The pass now attempts the configured API at most once per local-served window after rejected content, and refuses any cloud `createStream` unless the latest settings still permit the destination and unchanged privacy policy. Regression cases cover malformed and ungrounded output, Local-only, mid-flight transport/output-limit failures and redaction change. This is not evidence that the packaged local model produces a correct recap or index; MQA-350 remains OPEN.
+
+### MQA-382 — local Intelligence contention when cloud is configured
+
+**Repro.** Backfill concurrency is selected from the default cloud-first provider order, while Update Intelligence routes Local first. With a configured API, three meeting extractions can therefore enter the local model simultaneously on an 8–16 GB device.
+
+**OPEN.** Cap the actual local-first route at one extraction while preserving cloud concurrency, prove it with three held local streams, then measure on real 8/16 GB machines before claiming a stutter-free experience.
+
+### MQA-383 — simultaneous metering IDs collide
+
+**Repro.** Each extraction window identifies its request as `brain-${Date.now()}`. Multiple windows starting in one millisecond can share the same ID, which collides with the Operator Ask meter row identity and may undercount prompts/tokens.
+
+**OPEN.** Generate unique IDs independent of wall-clock granularity and assert three same-tick API windows produce distinct request/meter identities.
+
+### MQA-384 — Intelligence copy understates cloud fallback
+
+**Repro.** The empty-state promised API use only when Local could not run. The new content fallback also uses an allowed configured API when Local runs but cannot produce a verified extraction; long transcripts can be split into multiple paid windows.
+
+**Fixed in source.** The visible copy now states local-first, conditional cloud fallback with permission, and potential multiple API requests for long meetings. The MQA-384 source regression failed before and passed after the copy change. Installed UI acceptance remains separate.

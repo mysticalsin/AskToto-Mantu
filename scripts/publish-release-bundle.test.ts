@@ -31,6 +31,7 @@ function makeBundle() {
   return root
 }
 
+// MQA-379: every public asset and installed-device workflow must be attested, not native Mac alone.
 async function qaApproval(bundleDir: string) {
   const manifest = await localManifest(bundleDir, tag)
   const digest = (name: string) => manifest.find((asset) => asset.name === name)!.digest

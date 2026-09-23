@@ -906,7 +906,7 @@ export function BrainView({
           </div>
           <div className="max-w-[380px] text-[12px] leading-snug text-[color:var(--color-ink-3)]">
             {meetings.length > 0
-              ? 'Métis extracts people, accounts, deals, and win/loss signals from every saved transcript. Update Intelligence to run that pass now. Local AI is first, then your API if Local cannot run.'
+              ? 'Métis extracts people, accounts, deals, and win/loss signals from saved transcripts. Update Intelligence to run that pass now. Local AI runs first; if it is unavailable or cannot produce a verified extraction, Métis may use your configured API when cloud processing is allowed. Long meetings may use multiple API requests.'
               : 'Save a meeting, then use Update Intelligence to build your knowledge from the transcript.'}
           </div>
           <IntelligenceUpdateButton

@@ -28,7 +28,7 @@ vi.mock('../llm/local-runtime', () => ({
 const createStreamMock = vi.hoisted(() => vi.fn())
 vi.mock('../llm', () => ({ createStream: createStreamMock }))
 
-describe('Update Intelligence pass — local first, API once', () => {
+describe('MQA-381 Update Intelligence pass — local first, API once, privacy rechecked', () => {
   let userData: string
   let meetingsFolder: string
 

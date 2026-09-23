@@ -14,6 +14,13 @@ describe('BrainView Intelligence Update wiring', () => {
     expect(brainView).toMatch(/onClick=\{\(\) => void runIntelligencePass\(\)\}/)
   })
 
+  it('MQA-384 describes local-first cloud fallback and its possible per-window cost accurately', () => {
+    expect(brainView).toContain('Local AI runs first')
+    expect(brainView).toContain('cannot produce a verified extraction')
+    expect(brainView).toContain('cloud processing is allowed')
+    expect(brainView).toContain('Long meetings may use multiple API requests')
+  })
+
   it('does not auto-start this pass on mount or from the backlog gate', () => {
     expect(INTELLIGENCE_PASS_AUTO_START).toBe(false)
     expect(brainView).toMatch(/shouldAutoBackfill/)
