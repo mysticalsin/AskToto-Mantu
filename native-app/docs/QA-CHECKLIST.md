@@ -150,6 +150,9 @@ run `defaults delete com.mantu.metis.native` on macOS) so `metis.onboardingDoneA
 ## 6. macOS extras
 
 - [ ] **MenuBarExtra:** the Métis menu-bar item toggles recording (Start/Stop) and reflects AI-ready vs Basic mode.
+- [ ] **Menu-bar Quit while recording:** speak a final sentence, choose `Quit Métis`, relaunch, and confirm
+      History contains the finalized transcript once. If saving fails, the app must stay open with its
+      transcript and offer a save retry; manually added notes must not be discarded on Quit either.
 - [ ] `Quit Métis` from the menu bar terminates the app.
 - [ ] Window resizability behaves (`.contentSize`) and the dark theme/background reads as one cohesive surface.
 
