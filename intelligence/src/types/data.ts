@@ -278,6 +278,13 @@ export interface MeetingFeedRow {
   topics: string[]
 }
 
+/** A saved source that has not completed indexing. This is not a meeting extraction: no meeting
+ *  date, title, people, account, sentiment, or summary may be derived from an index log entry. */
+export interface UnindexedSource {
+  file: string
+  state: 'queued' | 'failed' | 'manual-retry'
+}
+
 /** A transcript that failed extraction — surfaced honestly instead of silently vanishing from counts. */
 export interface IngestError {
   file: string
@@ -315,6 +322,8 @@ export interface DashboardData {
   accounts: Account[]
   people: Person[]
   meetings_feed: MeetingFeedRow[]
+  /** Live-brain only. Optional so existing standalone data.json builds remain readable. */
+  unindexed_sources?: UnindexedSource[]
   // Brain-wide health, surfaced honestly instead of dropped on the floor.
   warnings: string[]
   ingest_errors: IngestError[]

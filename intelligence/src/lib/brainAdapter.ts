@@ -15,6 +15,7 @@ import type {
   Person,
   FieldState,
   MeetingFeedRow,
+  UnindexedSource,
   IngestError,
   StatusCounts
 } from '../types/data'
@@ -619,6 +620,20 @@ export function brainToDashboard(b: BrainRead): DashboardData {
     .filter(([, v]) => !v.ok && !!(v.error || v.exhausted || (v.attempts ?? 0) > 0))
     .map(([file, v]) => ({ file, error: v.error ?? '' }))
 
+  // This is a source-file status list, not a meeting feed. In particular, `at` is the time the index
+  // record changed, NOT the meeting date, and an incomplete extraction cannot provide a title/account.
+  const unindexedSources: UnindexedSource[] = Object.entries(b.index.ingested ?? {})
+    .filter(([, record]) => !record.ok)
+    .sort(([fileA, a], [fileB, b2]) => b2.at - a.at || fileA.localeCompare(fileB))
+    .map(([file, record]) => ({
+      file,
+      state: record.exhausted
+        ? 'manual-retry'
+        : record.error || (record.attempts ?? 0) > 0
+          ? 'failed'
+          : 'queued'
+    }))
+
   const status: StatusCounts = {
     meetings: indexedMeetings.length,
     people: b.people.length,
@@ -644,6 +659,7 @@ export function brainToDashboard(b: BrainRead): DashboardData {
     accounts: accountsOut,
     people: peopleOut,
     meetings_feed: meetingsFeed,
+    unindexed_sources: unindexedSources,
     warnings: b.index.warnings,
     ingest_errors: ingestErrors,
     status

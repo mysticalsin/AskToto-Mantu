@@ -414,6 +414,12 @@ describe('brainToDashboard — warnings, ingest errors, status', () => {
     expect(dashboard.ingest_errors).toEqual([{ file: 'm5-corrupt.md', error: 'JSON parse failure on model output' }])
   })
 
+  it('keeps a failed source visible without presenting it as an indexed meeting', () => {
+    expect(dashboard.unindexed_sources).toEqual([{ file: 'm5-corrupt.md', state: 'failed' }])
+    expect(dashboard.meetings_feed).toHaveLength(4)
+    expect(dashboard.status.meetings).toBe(4)
+  })
+
   it('does not treat a pending deferred ingest (no error, attempts 0) as an ingest error', () => {
     const data = brainToDashboard({
       ...FIXTURE,
@@ -427,6 +433,31 @@ describe('brainToDashboard — warnings, ingest errors, status', () => {
     })
     expect(data.ingest_errors.map((e) => e.file)).not.toContain('m6-pending.md')
     expect(data.ingest_errors).toEqual([{ file: 'm5-corrupt.md', error: 'JSON parse failure on model output' }])
+    expect(data.unindexed_sources).toEqual([
+      { file: 'm6-pending.md', state: 'queued' },
+      { file: 'm5-corrupt.md', state: 'failed' }
+    ])
+    expect(data.status.meetings).toBe(4)
+  })
+
+  it('distinguishes an exhausted source from one that can still be retried automatically', () => {
+    const data = brainToDashboard({
+      ...FIXTURE,
+      index: {
+        ...FIXTURE.index,
+        ingested: {
+          ...FIXTURE.index.ingested,
+          'm7-exhausted.md': { at: 7, ok: false, attempts: 3, exhausted: true, error: 'Model output could not be read' },
+          'm6-retrying.md': { at: 6, ok: false, attempts: 1, error: 'Temporary provider error' }
+        }
+      }
+    })
+    expect(data.unindexed_sources).toEqual([
+      { file: 'm7-exhausted.md', state: 'manual-retry' },
+      { file: 'm6-retrying.md', state: 'failed' },
+      { file: 'm5-corrupt.md', state: 'failed' }
+    ])
+    expect(data.unindexed_sources?.every((source) => !('date' in source || 'account' in source || 'summary' in source))).toBe(true)
   })
 
   it('computes status counts that match the fixture, and parity with entity array lengths', () => {
