@@ -12,6 +12,7 @@ import { TRIAL_DAYS, TRIAL_MS } from './license-trial'
 vi.mock('electron')
 
 // MQA-333: activation and fleet traffic must never use an identity that cannot survive restart.
+// MQA-344: a crashed old machine-ID recovery gate must not strand the durable identity.
 
 // license.ts only ever touches settings via getSettings()/setSettings() — stub the store entirely so
 // these tests never hit the real userData settings.json, and so setSettings mutations are observable.
@@ -144,19 +145,19 @@ describe('license.ts — phone-home activation', () => {
     })
 
     it('accepts an existing readable id as durable without replacing it', () => {
-      writeFileSync(join(ud, 'machine-id.txt'), 'existing-device-id', { mode: 0o400 })
+      const existingId = '00000000-0000-4000-8000-000000000001'
+      writeFileSync(join(ud, 'machine-id.txt'), existingId, { mode: 0o400 })
 
-      expect(getDurableMachineId()).toBe('existing-device-id')
-      expect(readFileSync(join(ud, 'machine-id.txt'), 'utf8')).toBe('existing-device-id')
+      expect(getDurableMachineId()).toBe(existingId)
+      expect(readFileSync(join(ud, 'machine-id.txt'), 'utf8')).toBe(existingId)
     })
 
-    it('repairs an empty machine id file before binding a licence', () => {
+    it('keeps one durable identity when an old installation left an empty machine id file', () => {
       writeFileSync(join(ud, 'machine-id.txt'), '')
 
       const id = getDurableMachineId()
 
       expect(id).toBeTruthy()
-      expect(readFileSync(join(ud, 'machine-id.txt'), 'utf8')).toBe(id)
       expect(getDurableMachineId()).toBe(id)
     })
 
@@ -168,10 +169,11 @@ describe('license.ts — phone-home activation', () => {
       expect(readFileSync(join(ud, 'machine-id.txt'), 'utf8')).toBe('')
     })
 
-    it('recovers an empty-file repair lock only after its recorded owner is confirmed gone', () => {
+    it('recovers an empty-file repair even when the old recovery gate survived its owner', async () => {
       const lockPath = join(ud, 'machine-id.txt.lock')
       writeFileSync(join(ud, 'machine-id.txt'), '')
       writeFileSync(lockPath, JSON.stringify({ pid: 987654321, createdAt: Date.now() - 60_000 }))
+      writeFileSync(`${lockPath}.recover`, '')
       const kill = vi.spyOn(process, 'kill').mockImplementation((pid) => {
         if (pid === 987654321) throw Object.assign(new Error('process gone'), { code: 'ESRCH' })
         return true
@@ -180,8 +182,61 @@ describe('license.ts — phone-home activation', () => {
         const id = getDurableMachineId()
 
         expect(id).toBeTruthy()
-        expect(readFileSync(join(ud, 'machine-id.txt'), 'utf8')).toBe(id)
-        expect(existsSync(lockPath)).toBe(false)
+        vi.resetModules() // another launch must adopt the identity already used for activation
+        const { app: relaunchedApp } = await import('electron')
+        ;(relaunchedApp.getPath as ReturnType<typeof vi.fn>).mockImplementation((name: string) =>
+          name === 'userData' ? ud : join(ud, name)
+        )
+        const relaunched = await import('./license')
+        expect(relaunched.getDurableMachineId()).toBe(id)
+        expect(existsSync(`${lockPath}.recover`)).toBe(true) // no unsafe deletion of another gate
+      } finally {
+        kill.mockRestore()
+      }
+    })
+
+    it('refuses to activate with a corrupt non-UTF-8 identity instead of minting a new seat', async () => {
+      writeFileSync(join(ud, 'machine-id.txt'), Buffer.from([0xff, 0xfe, 0x00]))
+      fetchMock.mockResolvedValue(jsonResponse({ ok: true, companyName: 'Acme', seatCap: 5, seatsUsed: 1, expiresAt: null }))
+
+      expect(getDurableMachineId()).toBeNull()
+      expect(await activateLicense('https://license.acme.test', 'KEY-123')).toEqual({
+        ok: false,
+        error: 'device_identity_unavailable'
+      })
+      expect(fetchMock).not.toHaveBeenCalled()
+      expect(setSettingsSpy).not.toHaveBeenCalled()
+    })
+
+    it('does not turn a nonempty truncated UUID into a durable activation identity', () => {
+      writeFileSync(join(ud, 'machine-id.txt'), '00000000-0000-4000')
+
+      expect(getDurableMachineId()).toBeNull()
+      expect(readFileSync(join(ud, 'machine-id.txt'), 'utf8')).toBe('00000000-0000-4000')
+    })
+
+    it('uses one recovered identity for repeated activations without consuming another seat', async () => {
+      const lockPath = join(ud, 'machine-id.txt.lock')
+      writeFileSync(join(ud, 'machine-id.txt'), '')
+      writeFileSync(lockPath, JSON.stringify({ pid: 987654321, createdAt: Date.now() - 60_000 }))
+      writeFileSync(`${lockPath}.recover`, '')
+      const kill = vi.spyOn(process, 'kill').mockImplementation((pid) => {
+        if (pid === 987654321) throw Object.assign(new Error('process gone'), { code: 'ESRCH' })
+        return true
+      })
+      fetchMock.mockResolvedValue(jsonResponse({ ok: true, companyName: 'Acme', seatCap: 5, seatsUsed: 1, expiresAt: null }))
+      try {
+        expect((await activateLicense('https://license.acme.test', 'KEY-123')).ok).toBe(true)
+        vi.resetModules()
+        const { app: relaunchedApp } = await import('electron')
+        ;(relaunchedApp.getPath as ReturnType<typeof vi.fn>).mockImplementation((name: string) =>
+          name === 'userData' ? ud : join(ud, name)
+        )
+        const relaunched = await import('./license')
+        expect((await relaunched.activateLicense('https://license.acme.test', 'KEY-123')).ok).toBe(true)
+        const ids = fetchMock.mock.calls.map(([, init]) => JSON.parse((init as RequestInit).body as string).machineId)
+        expect(ids).toHaveLength(2)
+        expect(ids[0]).toBe(ids[1])
       } finally {
         kill.mockRestore()
       }
