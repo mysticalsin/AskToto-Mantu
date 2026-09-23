@@ -4721,7 +4721,7 @@ Tony live `/Applications/Metis.app` 1.8.3 then shows the red Settings / Intellig
 
 **Repro.** `native-app/App/AudioCapture.swift` starts one `LegacySpeechSession` and treats its final/error as capture completion. Apple documents an approximately one-minute task limit for `SFSpeechRecognizer`; a two-minute meeting has no handoff into a second task. A serial rollover must avoid concurrent recognition tasks, which can produce error 1100. The intended meeting workflow is continuous, on-device transcription through Stop with no silently missing audio.
 
-**Status.** OPEN. Deterministic long-stream and boundary-dedup tests plus a consented physical recording over two minutes are required. Never silently switch to cloud speech or pretend a partial transcript is complete.
+**Status.** OPEN pending physical acceptance. Source commit `53c70be2` adds a bounded, serial on-device recognizer rollover with explicit failure on audio-buffer overflow and timestamp-aware boundary stitching; it does not switch to cloud speech. In the combined checkout, 49 Swift tests ran with one OS Speech/TCC fixture skipped, the strict Swift 6 router harness retained every synthetic PCM frame across 130-second runs and 0/3/8/11/13-second handoffs, and the macOS Release app built. A consented live recording over two minutes, boundary-word quality, tap callback latency, and OS recognizer-release behavior are not verified, so no long-meeting release claim is made.
 
 ### MQA-352 — native screen-permission copy outruns its implementation
 
