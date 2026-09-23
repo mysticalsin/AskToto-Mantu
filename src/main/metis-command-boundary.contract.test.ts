@@ -32,17 +32,24 @@ describe('Cap2 command authority boundary', () => {
   it('guards command confirmation IPC with the main-window top-frame boundary', () => {
     const confirm = between(main, 'ipcMain.handle(IPC.metisCommandConfirm', 'ipcMain.handle(IPC.metisCommandCancel')
     expect(confirm).toContain('assertMainWindow(e)')
+    expect(confirm).toContain('if (!commandAuthorized() || listeningActive)')
+    expect(confirm).toContain("revokeCommandSurface('authorization_changed')")
     expect(confirm).toContain('commandControl.confirm')
     expect(confirm).not.toContain('request')
   })
 
   it('revokes command authority when the owning window or renderer is replaced', () => {
+    const revoke = between(main, 'function revokeCommandSurface(reason: string): void {', 'const commandCaptureHandlers')
+    expect(revoke).toContain('commandCapture.revoke()')
+    expect(revoke).toContain('commandControl.revokeForLifecycleEvent(reason)')
     expect(main).toContain('const self = win')
     const closed = between(main, "win.on('closed', () => {", "win.webContents.setWindowOpenHandler(")
-    expect(closed).toMatch(/if \(win !== self\) return\s*commandControl\.revokeForLifecycleEvent\('window_closed'\)/)
+    expect(closed).toMatch(/if \(win !== self\) return\s*revokeCommandSurface\('window_closed'\)/)
     const rendererGone = between(main, "win.webContents.on('render-process-gone', (_e, details) => {", 'const rendererUrl = overlayRendererUrl()')
-    expect(rendererGone).toMatch(/if \(win !== self\) return\s*commandControl\.revokeForLifecycleEvent\('renderer_replaced'\)/)
+    expect(rendererGone).toMatch(/if \(win !== self\) return\s*revokeCommandSurface\('renderer_replaced'\)/)
     expect(rendererGone).toMatch(/if \(win !== self \|\| self\.isDestroyed\(\)\) return\s*self\.loadURL\(overlayRendererUrl\(\)\)/)
+    expect(main).toContain("powerMonitor.on('lock-screen', () => revokeCommandSurface('screen_locked'))")
+    expect(main).toContain("powerMonitor.on('suspend', () => revokeCommandSurface('system_suspended'))")
   })
 
   it('keeps the Metis command hotkey separate from meeting Listen', () => {
@@ -50,9 +57,13 @@ describe('Cap2 command authority boundary', () => {
     expect(main).toContain("'metis-command': () => sendHotkey('metis-command')")
     expect(app).toContain("a === 'metis-command'")
     expect(app).toMatch(/else if \(a === 'toggle-listen'\) toggleListen\(\)/)
-    expect(app).toMatch(
-      /else if \(a === 'metis-command'\) \{\s*rightEdgeDismissalLockRef\.current = false\s*setRightEdgeDockDismissed\(false\)\s*dispatchAutoHide\(\{ type: 'reveal-now' \}\)\s*setCollapsed\(false\)\s*\}/
-    )
+    expect(app).toContain("else if (a === 'metis-command') void startVoiceCommand()")
+    const start = between(app, 'const startVoiceCommand = useCallback', 'useEffect(() => {\n    if (commandMic.status')
+    expect(start).toContain('rightEdgeDismissalLockRef.current = false')
+    expect(start).toContain("dispatchAutoHide({ type: 'reveal-now' })")
+    expect(start).toContain('if (listen.listening)')
+    expect(start).toContain('window.toto.beginMetisCommandCapture()')
+    expect(start).not.toContain('toggleListen()')
   })
 
   it('keeps cloud STT transcript-only because renderer PCM has no hardware provenance', () => {

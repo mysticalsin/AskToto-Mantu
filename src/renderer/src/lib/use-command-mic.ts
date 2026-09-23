@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { WHISPER_WORKLET_SRC } from './whisper-worklet-src'
 
 export type CommandMicStatus = 'idle' | 'starting' | 'listening' | 'finalizing' | 'error'
-export type CommandMicStopReason = 'cancelled' | 'timeout' | 'microphone_unavailable'
+export type CommandMicStopReason = 'cancelled' | 'timeout' | 'microphone_unavailable' | 'transcription_failed'
 
 export type CommandMicSnapshot = {
   status: CommandMicStatus
@@ -13,6 +14,8 @@ export type CommandMicOptions = {
   maxDurationMs?: number
   /** Allows a short, visible terminal state before the control returns to idle. */
   finalizationMs?: number
+  /** Receives only a final microphone PCM window; command ASR and authority remain in main. */
+  onPcm?: (samples: Float32Array) => Promise<void>
 }
 
 type CommandMicControllerOptions = CommandMicOptions & {
@@ -22,12 +25,21 @@ type CommandMicControllerOptions = CommandMicOptions & {
 type ActiveCapture = {
   stream: MediaStream
   timeout: ReturnType<typeof setTimeout>
+  flushTimer?: ReturnType<typeof setTimeout>
   track: MediaStreamTrack | null
   onTrackEnded: (() => void) | null
+  audio?: { context: AudioContext; source: MediaStreamAudioSourceNode; worklet: AudioWorkletNode }
 }
 
 const DEFAULT_MAX_DURATION_MS = 8_000
 const DEFAULT_FINALIZATION_MS = 300
+let commandWorkletUrl: string | null = null
+function workletUrl(): string {
+  if (!commandWorkletUrl) {
+    commandWorkletUrl = URL.createObjectURL(new Blob([WHISPER_WORKLET_SRC], { type: 'application/javascript' }))
+  }
+  return commandWorkletUrl
+}
 const COMMAND_MIC_CONSTRAINTS = {
   audio: {
     autoGainControl: true,
@@ -104,11 +116,49 @@ export class CommandMicController {
         this.publish({ status: 'error', reason: 'microphone_unavailable' })
         return
       }
+      let audio: ActiveCapture['audio']
+      if (this.options.onPcm) {
+        const context = new AudioContext({ sampleRate: 16_000 })
+        const source = context.createMediaStreamSource(stream)
+        try {
+          await context.audioWorklet.addModule(workletUrl())
+          if (this.disposed || generation !== this.generation) {
+            source.disconnect()
+            void context.close().catch(() => {})
+            stopTracks(stream)
+            return
+          }
+          const worklet = new AudioWorkletNode(context, 'whisper-worklet', {
+            numberOfInputs: 1,
+            numberOfOutputs: 1,
+            channelCount: 1,
+            channelCountMode: 'explicit',
+            channelInterpretation: 'speakers',
+            processorOptions: { sourceSampleRate: context.sampleRate }
+          })
+          source.connect(worklet)
+          worklet.connect(context.destination)
+          worklet.port.onmessage = (event: MessageEvent): void => {
+            const data = event.data as { type?: unknown; requestId?: unknown; audio?: unknown; sampleRate?: unknown; partial?: unknown }
+            if (data.type === 'flush-ack' && data.requestId === String(generation)) {
+              this.finish('timeout', generation, true)
+              return
+            }
+            if (data.partial !== false || data.sampleRate !== 16_000 || !(data.audio instanceof Float32Array)) return
+            void this.finishWithPcm(data.audio, generation)
+          }
+          audio = { context, source, worklet }
+        } catch (error) {
+          source.disconnect()
+          void context.close().catch(() => {})
+          throw error
+        }
+      }
       const onTrackEnded = () => this.handleMicrophoneUnavailable(generation)
       const timeout = setTimeout(() => this.finish('timeout', generation), this.maxDurationMs)
       // Assign the active lease before registering the listener: some implementations can report an
       // already-ended device synchronously from addEventListener().
-      this.active = { stream, timeout, track, onTrackEnded }
+      this.active = { stream, timeout, track, onTrackEnded, audio }
       if (typeof track.addEventListener === 'function') {
         track.addEventListener('ended', onTrackEnded)
       }
@@ -127,6 +177,13 @@ export class CommandMicController {
   }
 
   cancel(): void {
+    if (this.snapshot.status === 'finalizing') {
+      const generation = ++this.generation
+      this.clearFinalizationTimer()
+      this.publish({ status: 'finalizing', reason: 'cancelled' })
+      this.settleToIdle(generation)
+      return
+    }
     if (this.snapshot.status === 'error') {
       this.generation++
       this.clearFinalizationTimer()
@@ -144,9 +201,20 @@ export class CommandMicController {
     this.releaseActiveCapture()
   }
 
-  private finish(reason: Extract<CommandMicStopReason, 'cancelled' | 'timeout'>, expectedGeneration?: number): void {
+  private finish(reason: Extract<CommandMicStopReason, 'cancelled' | 'timeout'>, expectedGeneration?: number, forced = false): void {
     if (expectedGeneration != null && expectedGeneration !== this.generation) return
     if (!this.active && this.snapshot.status !== 'starting' && this.snapshot.status !== 'listening') return
+    const active = this.active
+    const audio = active?.audio
+    if (reason === 'timeout' && !forced && active && audio) {
+      active.flushTimer = setTimeout(() => this.finish('timeout', expectedGeneration, true), 400)
+      try {
+        audio.worklet.port.postMessage({ type: 'seal-and-flush', requestId: String(this.generation) })
+      } catch {
+        this.finish('timeout', expectedGeneration, true)
+      }
+      return
+    }
     const generation = ++this.generation
     this.releaseActiveCapture()
     if (this.disposed) return
@@ -159,6 +227,7 @@ export class CommandMicController {
     this.active = null
     if (!active) return
     clearTimeout(active.timeout)
+    if (active.flushTimer) clearTimeout(active.flushTimer)
     if (active.track && active.onTrackEnded && typeof active.track.removeEventListener === 'function') {
       try {
         active.track.removeEventListener('ended', active.onTrackEnded)
@@ -166,7 +235,28 @@ export class CommandMicController {
         // A damaged track must not prevent stream teardown.
       }
     }
+    if (active.audio) {
+      active.audio.worklet.port.onmessage = null
+      active.audio.source.disconnect()
+      active.audio.worklet.disconnect()
+      void active.audio.context.close().catch(() => {})
+    }
     stopTracks(active.stream)
+  }
+
+  private async finishWithPcm(samples: Float32Array, expectedGeneration: number): Promise<void> {
+    if (expectedGeneration !== this.generation || !this.active || !this.options.onPcm) return
+    const generation = ++this.generation
+    this.releaseActiveCapture()
+    this.publish({ status: 'finalizing' })
+    try {
+      await this.options.onPcm(samples)
+      if (!this.disposed && generation === this.generation) this.settleToIdle(generation)
+    } catch {
+      if (!this.disposed && generation === this.generation) {
+        this.publish({ status: 'error', reason: 'transcription_failed' })
+      }
+    }
   }
 
   private handleMicrophoneUnavailable(expectedGeneration: number): void {

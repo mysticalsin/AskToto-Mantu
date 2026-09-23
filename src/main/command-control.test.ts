@@ -2,6 +2,17 @@ import { describe, expect, it, vi } from 'vitest'
 import { CommandControl } from './command-control'
 
 describe('CommandControl', () => {
+  it('exposes only a main-authored exact target preview for explicit approval', () => {
+    const controller = new CommandControl({
+      execute: async (request) => ({ id: request.id, ok: true, outcome: 'verified' }),
+      preview: () => ({ action: 'Open Notes', target: 'Apple Notes' })
+    })
+    controller.propose({ webContentsId: 11, revision: 1 }, { id: 'desktop.open_notes', args: {} })
+
+    expect(controller.getState()).toMatchObject({
+      preview: { action: 'Open Notes', target: 'Apple Notes' }
+    })
+  })
   it('rejects confirmation from a different renderer owner without executing', async () => {
     const execute = vi.fn(async () => ({ id: 'desktop.open_notes' as const, ok: true, outcome: 'unknown' as const }))
     const controller = new CommandControl({ execute })

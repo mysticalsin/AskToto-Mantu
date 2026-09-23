@@ -45,8 +45,8 @@ export const WINDOWS_DESKTOP_EQUIVALENTS: Record<
   { preferred: string; note: string }
 > = {
   'desktop.open_notes': {
-    preferred: 'Sticky Notes (or Notepad)',
-    note: 'Mac Notes has no silent Win twin; fail visibly if Sticky Notes / Notepad unavailable.'
+    preferred: 'Windows Notepad',
+    note: 'Open Windows Notepad only; no silent Sticky Notes fallback.'
   },
   'desktop.create_note': {
     preferred: 'Sticky Notes new note / Notepad new file titled hello',

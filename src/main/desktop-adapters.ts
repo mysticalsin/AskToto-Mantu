@@ -6,6 +6,8 @@
 import { execFile, spawn } from 'node:child_process'
 import { win32 } from 'node:path'
 import { promisify } from 'node:util'
+import { macHelperPath } from './mac-helper'
+import { WINDOWS_POWERSHELL } from './win-security'
 import {
   WINDOWS_DESKTOP_EQUIVALENTS,
   type DesktopActionRequest,
@@ -25,8 +27,36 @@ const X_URL = 'https://x.com'
 const WINDOWS_ROOT = process.env.SystemRoot || 'C:\\Windows'
 const WINDOWS_EXPLORER = win32.join(WINDOWS_ROOT, 'explorer.exe')
 const WINDOWS_NOTEPAD = win32.join(WINDOWS_ROOT, 'notepad.exe')
-const WINDOWS_STICKY_NOTES = 'shell:AppsFolder\\Microsoft.MicrosoftStickyNotes_8wekyb3d8bbwe!App'
 const WINDOWS_CAMERA = 'microsoft.windows.camera:'
+const MAC_NOTES_APP = '/System/Applications/Notes.app'
+const NOTES_BUNDLE_ID = 'com.apple.Notes'
+const WINDOWS_NOTEPAD_PACKAGE_PATH =
+  /^[a-z]:\\Program Files\\WindowsApps\\Microsoft\.WindowsNotepad_[^\\]+\\(?:[^\\]+\\)*Notepad\.exe$/i
+// Only a GUI window owned by the pinned Windows binary or the protected Microsoft Store
+// Notepad package counts as a verified result. A process-spawn event alone never does.
+const WINDOWS_NOTEPAD_WINDOW_PROBE = String.raw`
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$root = [IO.Path]::GetFullPath($env:SystemRoot).TrimEnd('\')
+$classic = [IO.Path]::Combine($root, 'notepad.exe')
+$system32 = [IO.Path]::Combine($root, 'System32', 'notepad.exe')
+$deadline = [DateTime]::UtcNow.AddMilliseconds(2500)
+do {
+  foreach ($proc in @(Get-Process -Name notepad -ErrorAction SilentlyContinue)) {
+    try {
+      $path = $proc.Path
+      $package = $path -match '^[a-z]:\\Program Files\\WindowsApps\\Microsoft\.WindowsNotepad_[^\\]+\\([^\\]+\\)*Notepad\.exe$'
+      if ($proc.MainWindowHandle -ne [IntPtr]::Zero -and $path -and
+          ($path -ieq $classic -or $path -ieq $system32 -or $package)) {
+        [Console]::Out.WriteLine(($proc.Id.ToString() + [char]9 + $path))
+        exit 0
+      }
+    } catch {}
+  }
+  Start-Sleep -Milliseconds 100
+} while ([DateTime]::UtcNow -lt $deadline)
+exit 2
+`.trim()
 const CREATE_HELLO_NOTE_SCRIPT =
   'tell application "Notes"\n' +
   'activate\n' +
@@ -41,9 +71,9 @@ const PHOTO_BOOTH_SHUTTER_SCRIPT =
   '  end if\n' +
   'end tell'
 
-type MacAppName = 'Notes' | 'Arc' | 'Photo Booth'
+type MacAppName = typeof MAC_NOTES_APP | 'Notes' | 'Arc' | 'Photo Booth'
 type MacUrl = typeof GOOGLE_NORBERT_WIENER_URL | typeof X_URL
-type WindowsShellTarget = typeof WINDOWS_STICKY_NOTES | typeof GOOGLE_NORBERT_WIENER_URL | typeof X_URL | typeof WINDOWS_CAMERA
+type WindowsShellTarget = typeof GOOGLE_NORBERT_WIENER_URL | typeof X_URL | typeof WINDOWS_CAMERA
 type MacAppleScript = typeof CREATE_HELLO_NOTE_SCRIPT | typeof PHOTO_BOOTH_SHUTTER_SCRIPT
 
 export type DesktopAdapterPlatform = 'darwin' | 'win32' | 'linux' | 'other'
@@ -104,6 +134,15 @@ async function macOpenApp(name: MacAppName): Promise<{ ok: boolean; detail: stri
   return { ok: true, detail: `Opened ${name}` }
 }
 
+async function macNotesFrontmost(): Promise<boolean> {
+  const observed = await run(macHelperPath(), ['wait-frontmost', NOTES_BUNDLE_ID, MAC_NOTES_APP, '2500'], {
+    timeoutMs: 3500
+  })
+  if (!observed.ok) return false
+  const [bundle, pid] = observed.stdout.trim().split('\t')
+  return bundle === NOTES_BUNDLE_ID && Number.isSafeInteger(Number(pid)) && Number(pid) > 0
+}
+
 async function macOpenUrl(url: MacUrl, app?: 'Arc'): Promise<{ ok: boolean; detail: string }> {
   const args = app ? ['-a', app, url] : [url]
   const r = await run('/usr/bin/open', args)
@@ -154,6 +193,33 @@ async function winOpenNotepad(): Promise<{ ok: boolean; detail: string }> {
   })
 }
 
+function trustedWindowsNotepadPath(raw: string): boolean {
+  const path = win32.normalize(raw)
+  return (
+    path.toLowerCase() === win32.normalize(WINDOWS_NOTEPAD).toLowerCase() ||
+    path.toLowerCase() === win32.join(WINDOWS_ROOT, 'System32', 'notepad.exe').toLowerCase() ||
+    WINDOWS_NOTEPAD_PACKAGE_PATH.test(path)
+  )
+}
+
+async function winNotepadGuiObserved(): Promise<boolean> {
+  const observed = await run(
+    WINDOWS_POWERSHELL,
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-EncodedCommand',
+      Buffer.from(WINDOWS_NOTEPAD_WINDOW_PROBE, 'utf16le').toString('base64')
+    ],
+    { timeoutMs: 3500 }
+  )
+  if (!observed.ok) return false
+  const [pid, path] = observed.stdout.trim().split('\t')
+  return Number.isSafeInteger(Number(pid)) && Number(pid) > 0 && !!path && trustedWindowsNotepadPath(path)
+}
+
 function fixedDemoRequestError(req: DesktopActionRequest): string | null {
   if (req.id === 'desktop.create_note' && req.args.title !== FIXED_DEMO_NOTE_TITLE) {
     return 'Unsupported fixed-demo note title'
@@ -178,8 +244,11 @@ export async function executeDesktopAction(
 async function executeMac(req: DesktopActionRequest): Promise<DesktopActionResult> {
   switch (req.id) {
     case 'desktop.open_notes': {
-      const r = await macOpenApp('Notes')
-      return r.ok ? okResult(req.id, 'unknown', r.detail) : fail(req.id, r.detail, { preferredMissing: true })
+      const r = await macOpenApp(MAC_NOTES_APP)
+      if (!r.ok) return fail(req.id, r.detail, { preferredMissing: true })
+      return (await macNotesFrontmost())
+        ? okResult(req.id, 'verified', 'Apple Notes is frontmost')
+        : okResult(req.id, 'unknown', 'Apple Notes launch accepted, but its window could not be verified')
     }
     case 'desktop.create_note': {
       const open = await macOpenApp('Notes')
@@ -229,13 +298,11 @@ async function executeWin(req: DesktopActionRequest): Promise<DesktopActionResul
   const disc = WINDOWS_DESKTOP_EQUIVALENTS[req.id]
   switch (req.id) {
     case 'desktop.open_notes': {
-      // Prefer Sticky Notes AppX; fall back Notepad with disclosure in detail.
-      const sticky = await winOpenTarget(WINDOWS_STICKY_NOTES)
-      if (sticky.ok) return okResult(req.id, 'unknown', sticky.detail)
       const notepad = await winOpenNotepad()
-      return notepad.ok
-        ? okResult(req.id, 'unknown', `${notepad.detail} (Sticky Notes missing; Notepad disclosed)`)
-        : fail(req.id, `${disc.note} ${notepad.detail}`, { preferredMissing: true })
+      if (!notepad.ok) return fail(req.id, notepad.detail, { preferredMissing: true })
+      return (await winNotepadGuiObserved())
+        ? okResult(req.id, 'verified', 'Windows Notepad GUI window observed')
+        : okResult(req.id, 'unknown', 'Windows Notepad launch accepted, but its window could not be verified')
     }
     case 'desktop.create_note': {
       // Disclosed analogue: open Notepad; title file not auto-named without user path — unknown.

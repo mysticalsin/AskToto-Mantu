@@ -599,7 +599,10 @@ import { operatorIntegrationsSnapshot, registeredOperatorMcpServers } from './op
 import { initLogging, mainLog, auditLog } from './logger'
 import { CommandControl } from './command-control'
 import { executeDesktopAction } from './desktop-adapters'
-import { ensureMetisCommandRuntime } from './metis-command-register'
+import { ensureMetisCommandRuntime, getMetisCommandRuntime } from './metis-command-register'
+import { MetisCommandCapture } from './metis-command-capture'
+import { makeMetisCommandCaptureHandlers } from './metis-command-capture-ipc'
+import { metisCommandPreview } from './metis-command-preview'
 import { consumeSecurityLimit, RATE_LIMIT_USER_MESSAGE, shouldSampleIpcDeny, takeHotPath, type SecurityLimitBucket } from './security-limits'
 import { safeMeetingBasename } from './meeting-path'
 import {
@@ -984,11 +987,48 @@ function privateViewOn(): boolean {
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
 let audioArmed = false // loopback capture only granted during an explicit user-initiated Listen
+function commandAuthorized(): boolean {
+  return requireAuth() && checkLicenseGrace().allowed && getSettings().onboardingDone
+}
 const commandControl = new CommandControl({
   execute: executeDesktopAction,
+  policyAllows: (request) => request.id === 'desktop.open_notes' && metisCommandPreview(request) !== null,
+  preview: metisCommandPreview,
   audit: (event, metadata) => auditLog(event as Parameters<typeof auditLog>[0], metadata),
   onState: (state) => {
     if (win && !win.isDestroyed()) win.webContents.send(IPC.metisCommandState, state)
+  }
+})
+const commandCapture = new MetisCommandCapture({
+  transcribe: parakeetTranscribe,
+  propose: (text) => {
+    if (!commandAuthorized() || listeningActive) return false
+    const runtime = getMetisCommandRuntime()
+    if (!runtime) return false
+    runtime.ingestTranscript(text, 'command')
+    return commandControl.getState().proposalId !== null
+  }
+})
+function revokeCommandSurface(reason: string): void {
+  commandCapture.revoke()
+  getMetisCommandRuntime()?.reset(reason)
+  commandControl.revokeForLifecycleEvent(reason)
+}
+const commandCaptureHandlers = makeMetisCommandCaptureHandlers({
+  capture: commandCapture,
+  assertMainWindow,
+  canBegin: () => {
+    if (!commandAuthorized()) return 'authorization_required'
+    if (listeningActive) return 'meeting_in_progress'
+    if (!parakeetModelReady()) return 'model_unavailable'
+    return null
+  },
+  onBegin: () => {
+    getMetisCommandRuntime()?.reset('capture_replaced')
+    commandControl.revokeForLifecycleEvent('capture_replaced')
+  },
+  onCancel: () => {
+    revokeCommandSurface('capture_cancelled')
   }
 })
 
@@ -2224,7 +2264,7 @@ function replaceTransparentOverlayWithExclusiveOnboarding(): void {
   rememberRetiringOverlaySender(dying)
   lockOnboardingAudioInRenderer(dying)
   leaveExclusiveOsFullscreen(dying)
-  commandControl.revokeForLifecycleEvent('window_replaced')
+  revokeCommandSurface('window_replaced')
   clearCompletedOnboardingExitFallback(dying)
   streams.forEach((stream) => stream.abort())
   streams.clear()
@@ -2687,7 +2727,7 @@ function createWindow(targetDisplay?: Electron.Display): void {
     // window can close after an opaque replacement has already become `win`; it must not cancel work
     // owned by that replacement.
     if (win !== self) return
-    commandControl.revokeForLifecycleEvent('window_closed')
+    revokeCommandSurface('window_closed')
     // Abort any in-flight LLM streams so their callbacks don't fire against a destroyed window.
     streams.forEach((s) => s.abort())
     streams.clear()
@@ -2736,7 +2776,7 @@ function createWindow(targetDisplay?: Electron.Display): void {
   // recovers instead of hanging forever.
   win.webContents.on('render-process-gone', (_e, details) => {
     if (win !== self) return
-    commandControl.revokeForLifecycleEvent('renderer_replaced')
+    revokeCommandSurface('renderer_replaced')
     mainLog.error(`[renderer-gone] reason=${details.reason} exitCode=${details.exitCode}`)
     auditLog('app.crash', { kind: 'render-process-gone', reason: details.reason, exitCode: details.exitCode })
     // A dead/reloading renderer cannot receive final STT messages or issue Stop. Force-close the live
@@ -3922,6 +3962,7 @@ function refreshScreenPreprocess(): void {
  * jobs stay at the handler: cancelAll() is async and this hook is not.
  */
 function revokePrivilegedSurface(): void {
+  revokeCommandSurface('session_cleared')
   refreshScreenPreprocess() // stops the watcher child, the 6s tick and the cached description
   invalidateCloudSttOwner() // closes authenticated live-speech sockets and invalidates their callbacks
   if (!requireAuth()) closeIntelligenceWindow()
@@ -4675,6 +4716,10 @@ function registerIpc(): void {
   })
   ipcMain.handle(IPC.metisCommandConfirm, async (e, raw: unknown) => {
     assertMainWindow(e)
+    if (!commandAuthorized() || listeningActive) {
+      revokeCommandSurface('authorization_changed')
+      return { ok: false, reason: 'authorization_required' }
+    }
     const parsed = MetisCommandConfirmationSchema.safeParse(raw)
     if (!parsed.success) return { ok: false, reason: 'invalid_confirmation' }
     return commandControl.confirm({ ...parsed.data, webContentsId: e.sender.id })
@@ -4685,6 +4730,9 @@ function registerIpc(): void {
     if (!parsed.success) return { ok: false, reason: 'invalid_confirmation' }
     return commandControl.cancel({ ...parsed.data, webContentsId: e.sender.id })
   })
+  ipcMain.handle(IPC.metisCommandCaptureBegin, commandCaptureHandlers.begin)
+  ipcMain.handle(IPC.metisCommandCaptureFinish, commandCaptureHandlers.finish)
+  ipcMain.handle(IPC.metisCommandCaptureCancel, commandCaptureHandlers.cancel)
   // Deep-link to the relevant macOS Privacy pane once a permission has been denied — getUserMedia never
   // re-prompts after a Deny, so without this a denied user has no in-app path back to granting it. The
   // x-apple.systempreferences scheme only exists on macOS; a no-op elsewhere.
@@ -8585,6 +8633,7 @@ function registerIpc(): void {
     releaseParakeet: parakeetRelease,
     releaseSpeakerEmbedding: () => releaseSpeakerEmbedding('live'),
     onMeetingStart: () => {
+      revokeCommandSurface('meeting_started')
       if (speakerIdProcessingEnabled()) {
         speakerIdInstance?.resetSession()
       }
@@ -9294,6 +9343,8 @@ if (!app.requestSingleInstanceLock()) {
   setImmediate(() => clearBootWatchOnce('setImmediate'))
   try {
     powerMonitor.on('unlock-screen', () => clearBootWatchOnce('unlock-screen'))
+    powerMonitor.on('lock-screen', () => revokeCommandSurface('screen_locked'))
+    powerMonitor.on('suspend', () => revokeCommandSurface('system_suspended'))
   } catch (e) {
     mainLog.warn('[boot] powerMonitor unlock-screen hook failed:', e)
   }

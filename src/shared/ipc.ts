@@ -207,6 +207,9 @@ export const IPC = {
   metisCommandState: 'metis-command:state',
   metisCommandConfirm: 'metis-command:confirm',
   metisCommandCancel: 'metis-command:cancel',
+  metisCommandCaptureBegin: 'metis-command:capture-begin',
+  metisCommandCaptureFinish: 'metis-command:capture-finish',
+  metisCommandCaptureCancel: 'metis-command:capture-cancel',
   shortcutFailures: 'shortcuts:failures',
   permissionsGet: 'permissions:get',
   permissionsOpenSettings: 'permissions:openSettings',
@@ -1836,7 +1839,7 @@ export const DEFAULT_SHORTCUTS: Record<HotkeyAction, string> = {
 /** Renderer-safe command state. It intentionally excludes transcript text and action request data. */
 export type MetisCommandState =
   | { proposalId: null }
-  | { proposalId: string; nonce: string; expiresAt: number; revision: number }
+  | { proposalId: string; nonce: string; expiresAt: number; revision: number; preview?: { action: string; target: string } }
 
 export const MetisCommandConfirmationSchema = z
   .object({ proposalId: z.string().regex(/^[a-f0-9]{32}$/), nonce: z.string().regex(/^[a-f0-9]{64}$/) })

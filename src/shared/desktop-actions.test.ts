@@ -45,5 +45,6 @@ describe('Cap2 desktop adapter contracts', () => {
       expect(WINDOWS_DESKTOP_EQUIVALENTS[id].note.length).toBeGreaterThan(0)
     }
     expect(WINDOWS_DESKTOP_EQUIVALENTS['desktop.open_arc'].note).toMatch(/silent/i)
+    expect(WINDOWS_DESKTOP_EQUIVALENTS['desktop.open_notes'].preferred).toBe('Windows Notepad')
   })
 })

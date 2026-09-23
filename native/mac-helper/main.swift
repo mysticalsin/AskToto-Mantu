@@ -1,13 +1,16 @@
 // metis-mac-helper — dependency-free macOS sidecar for Métis (compiled by scripts/build-mac-helper.mjs,
 // shipped via electron-builder's mac extraResources; mirrors the llama-server sidecar pattern).
 //
-// Two subcommands, both designed to plug into EXISTING main-process seams without new protocols:
+// Subcommands plug into EXISTING main-process seams without new protocols:
 //
 //   watch-frontmost   Long-running. Prints one TSV line per app activation — the SAME
 //                     `windowId \t pid \t title` shape foreground-watcher.ts already parses from the
 //                     Windows PowerShell watcher (windowId = bundle id on mac; app-level granularity —
 //                     intra-app tab/window switches are covered by screen-preprocess's 6s content
 //                     re-check, so AX permissions are deliberately NOT required here).
+//
+//   wait-frontmost     One-shot, bounded check that a specific bundle AND installation path is the
+//                     active app. Used after opening Apple Notes; bundle ID alone is spoofable.
 //
 //   ocr [path|-]      One-shot. Reads an image (file path, or stdin with '-'), runs Vision's
 //                     VNRecognizeTextRequest (accurate mode; GA API for years, deterministic), prints
@@ -66,6 +69,24 @@ func watchFrontmost() -> Never {
     }
     RunLoop.main.run()
     exit(0)
+}
+
+func waitFrontmost(bundleIdentifier: String, applicationPath: String, timeoutMilliseconds: Int) -> Never {
+    guard applicationPath.hasPrefix("/"), (1...5000).contains(timeoutMilliseconds) else {
+        fail("wait-frontmost: invalid timeout")
+    }
+    let expectedPath = URL(fileURLWithPath: applicationPath).standardizedFileURL.resolvingSymlinksInPath().path
+    let deadline = Date().addingTimeInterval(Double(timeoutMilliseconds) / 1000)
+    repeat {
+        if let app = NSWorkspace.shared.frontmostApplication,
+           app.bundleIdentifier == bundleIdentifier,
+           app.bundleURL?.standardizedFileURL.resolvingSymlinksInPath().path == expectedPath {
+            emitFrontmost(app)
+            exit(0)
+        }
+        _ = RunLoop.current.run(mode: .default, before: min(deadline, Date().addingTimeInterval(0.05)))
+    } while Date() < deadline
+    fail("wait-frontmost: target app not observed")
 }
 
 // MARK: - ocr
@@ -289,11 +310,16 @@ func runScreenMetrics() -> Never {
 
 let arguments = CommandLine.arguments
 guard arguments.count >= 2 else {
-    fail("usage: metis-mac-helper <watch-frontmost|ocr|transcribe|screen-metrics> [path|-]")
+    fail("usage: metis-mac-helper <watch-frontmost|wait-frontmost|ocr|transcribe|screen-metrics> [path|-]")
 }
 switch arguments[1] {
 case "watch-frontmost":
     watchFrontmost()
+case "wait-frontmost":
+    guard arguments.count >= 5, let timeout = Int(arguments[4]) else {
+        fail("usage: metis-mac-helper wait-frontmost <bundle-id> <app-path> <timeout-ms>")
+    }
+    waitFrontmost(bundleIdentifier: arguments[2], applicationPath: arguments[3], timeoutMilliseconds: timeout)
 case "ocr":
     runOcr(inputPath: arguments.count >= 3 ? arguments[2] : "-")
 case "transcribe":
