@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs'
+import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync, readdirSync, renameSync, mkdirSync } from 'node:fs'
 import { join, basename } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { Settings } from '@shared/ipc'
@@ -12,6 +12,7 @@ import {
   readGraph,
   readPerson,
   readAccount,
+  writeAccount,
   readDeal,
   readMeetingExtraction,
   listEntities,
@@ -667,6 +668,55 @@ describe('corrections engine', () => {
     const accentExtraction = MeetingExtractionSchema.parse({ account: { name: "L'Etoile Imaginaire", sector: 'retail' } })
     applyCorrections(accentExtraction, accentMap)
     expect(accentExtraction.account!.name).toBe("L'Étoile Imaginaire Group")
+  })
+
+  it('does not fork an alias when its existing entity file is temporarily unreadable', async () => {
+    await ingestExtraction(s, meeting1(), transcriptMd('2026-06-01'), join(folder, 'm1.md'))
+    const existing = readAccount(s, ACCOUNT_SLUG)!
+    // A persisted display-name change whose alias is known only from the entity file.
+    await writeAccount(s, ACCOUNT_SLUG, { ...existing, name: 'Gamma Analytics', aliases: ['Acme Corp'] })
+    const entityPath = join(brainDir(s), 'entities', 'account', `${ACCOUNT_SLUG}.json`)
+    const retainedPath = `${entityPath}.retained`
+    renameSync(entityPath, retainedPath)
+    mkdirSync(entityPath) // a directory at the listed .json path makes the OS read fail, without mocking Métis
+    const retained = readFileSync(retainedPath)
+
+    const later = MeetingExtractionSchema.parse({ account: { name: 'Gamma Analytics', sector: 'banking' } })
+    await expect(ingestExtraction(s, later, transcriptMd('2026-07-01'), join(folder, 'm4.md')))
+      .rejects.toThrow(/entity.*unavailable|entity.*unreadable/i)
+
+    expect(readFileSync(retainedPath).equals(retained)).toBe(true)
+    expect(listEntities(s, 'account')).toEqual([ACCOUNT_SLUG])
+    expect(existsSync(join(brainDir(s), 'entities', 'account', 'gamma-analytics.json'))).toBe(false)
+  })
+
+  it('does not fork an alias when a listed entity has no usable identity', async () => {
+    await ingestExtraction(s, meeting1(), transcriptMd('2026-06-01'), join(folder, 'm1.md'))
+    const entityPath = join(brainDir(s), 'entities', 'account', `${ACCOUNT_SLUG}.json`)
+    writeFileSync(entityPath, '{}', 'utf8')
+
+    const later = MeetingExtractionSchema.parse({ account: { name: 'Gamma Analytics', sector: 'banking' } })
+    await expect(ingestExtraction(s, later, transcriptMd('2026-07-01'), join(folder, 'm4.md')))
+      .rejects.toThrow(/entity.*unavailable|entity.*invalid/i)
+
+    expect(readFileSync(entityPath, 'utf8')).toBe('{}')
+    expect(existsSync(join(brainDir(s), 'entities', 'account', 'gamma-analytics.json'))).toBe(false)
+  })
+
+  it('does not overwrite an entity whose alias list is unreadable', async () => {
+    await ingestExtraction(s, meeting1(), transcriptMd('2026-06-01'), join(folder, 'm1.md'))
+    const existing = readAccount(s, ACCOUNT_SLUG)!
+    await writeAccount(s, ACCOUNT_SLUG, { ...existing, name: 'Gamma Analytics', aliases: ['Acme Corp'] })
+    const entityPath = join(brainDir(s), 'entities', 'account', `${ACCOUNT_SLUG}.json`)
+    const invalid = { ...JSON.parse(readFileSync(entityPath, 'utf8')), aliases: 'Acme Corp' }
+    const invalidBytes = JSON.stringify(invalid)
+    writeFileSync(entityPath, invalidBytes, 'utf8')
+
+    const later = MeetingExtractionSchema.parse({ account: { name: 'Acme Corp', sector: 'banking' } })
+    await expect(ingestExtraction(s, later, transcriptMd('2026-07-01'), join(folder, 'm4.md')))
+      .rejects.toThrow(/entity.*invalid/i)
+
+    expect(readFileSync(entityPath, 'utf8')).toBe(invalidBytes)
   })
 
   // ── ★ Merge -> unmerge round-trip ────────────────────────────────────────
