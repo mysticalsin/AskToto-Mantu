@@ -120,4 +120,16 @@ describe('MQA-365 imported recap completion gate', () => {
   it('accepts a currency symbol when speech used the currency word instead of an ISO code', () => {
     expect(importedRecapProblem(recap, prefix, speech.replace('million USD', 'million dollars'))).toBeNull()
   })
+
+  it('accepts a verbatim quote split across adjacent ASR lines from the same identified speaker', () => {
+    const splitSpeech = 'The project budget is three point five million USD.\nWe will send\nthe checklist tomorrow.'
+    const splitRecap = recap.replace('"Send the checklist tomorrow."', '"We will send the checklist tomorrow."')
+    expect(importedRecapProblem(splitRecap, prefix, splitSpeech, ['Speaker 1', 'Speaker 2', 'Speaker 2'])).toBeNull()
+  })
+
+  it('does not stitch words from different identified speakers into an invented quote', () => {
+    const splitSpeech = 'The project budget is three point five million USD.\nWe will send\nthe checklist tomorrow.'
+    const splitRecap = recap.replace('"Send the checklist tomorrow."', '"We will send the checklist tomorrow."')
+    expect(importedRecapProblem(splitRecap, prefix, splitSpeech, ['Speaker 1', 'Speaker 2', 'Speaker 3'])).toBe('unsupported_quote')
+  })
 })
