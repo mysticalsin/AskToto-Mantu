@@ -5,7 +5,8 @@
  * faithfully: same Mercator constants, same greedy clustering, same choropleth formula.
  *
  * Realtime uplift (Tony 2026-09-13): dark ocean + subtle grid, country flag pills
- * (`{Country} · {N} devices · {places} places` = fleet geo, not Live), city labels beside pulsing dots.
+ * (`{Country} · {N} recorded seats · {places} places` = historical fleet geo, not Live),
+ * city labels beside static last-reported location dots.
  * `clusterPins` still drives badge placement distance; country rollups supply pill text.
  */
 import { CENTROIDS_1152, CENTROIDS_520, WORLD_1152, WORLD_520 } from './paths.generated'
@@ -192,7 +193,7 @@ export interface RealtimeMapPoint {
 }
 
 /** Optional country rollup (from dashboard map.countries) so pill seat totals stay honest
- * when fleet device counts are known separately from dots. */
+ * when recorded seat counts are known separately from mappable dots. */
 export interface RealtimeCountryRollup {
   iso: string
   devices: number
@@ -204,17 +205,10 @@ export interface RealtimeMapOptions {
   countries?: RealtimeCountryRollup[]
 }
 
-const PULSE_STYLE = `
+const PIN_STYLE = `
     .rt-pin { cursor: pointer; }
-    .rt-pin-halo {
-      fill: none;
-      stroke: #10b981;
-      stroke-width: 1.5;
-      opacity: 0.6;
-      transform-origin: center;
-      animation: metis-rt-pulse 1.8s ease-out infinite;
-    }
-    .rt-pin-dot { fill: #10b981; stroke: #ffffff; stroke-width: 1.5; }
+    .rt-pin-dot { fill: var(--map-dot); stroke: var(--map-ocean); stroke-width: 2; }
+    .rt-pin:focus-visible .rt-pin-dot { stroke: var(--accent); stroke-width: 3; }
     .rt-pin-label {
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       font-size: 11px;
@@ -252,13 +246,6 @@ const PULSE_STYLE = `
       background: #3f3f46;
       flex: 0 0 auto;
     }
-    @keyframes metis-rt-pulse {
-      0% { r: 4.5; opacity: 0.6; }
-      100% { r: 14; opacity: 0; }
-    }
-    @media (prefers-reduced-motion: reduce) {
-      .rt-pin-halo { animation: none; r: 9; opacity: 0.25; }
-    }
   `
 
 const MAX_LABEL_CHARS = 22
@@ -284,6 +271,8 @@ function renderPin(point: RealtimeMapPoint, variant: MapVariant, theme: Theme): 
   const asksAttr = point.asks == null ? '' : ` data-asks="${point.asks}"`
   const lines = cityLabelLines(point.city, point.country)
   const fullTitle = lines.join(' / ')
+  const location = point.city ? `${point.city}, ${countryName(point.country)}` : countryName(point.country)
+  const seatLabel = `${point.count} recorded ${point.count === 1 ? 'seat' : 'seats'}`
   const labelFill = LABEL_FILL[theme]
   const tspans = lines
     .map((line, i) => {
@@ -291,9 +280,8 @@ function renderPin(point: RealtimeMapPoint, variant: MapVariant, theme: Theme): 
       return `<tspan x="10" dy="${dy}">${escapeXml(truncateLabel(line))}</tspan>`
     })
     .join('')
-  return `<g class="rt-pin" data-pin tabindex="0" data-country="${escapeXml(countryName(point.country))}" data-city="${escapeXml(label)}" data-seats="${point.count}"${asksAttr} transform="translate(${x.toFixed(2)} ${y.toFixed(2)})">
+  return `<g class="rt-pin" data-pin data-location-kind="last-reported" tabindex="0" role="img" aria-label="${escapeXml(`${location}: ${seatLabel} at last reported location`)}" data-country="${escapeXml(countryName(point.country))}" data-city="${escapeXml(label)}" data-seats="${point.count}"${asksAttr} transform="translate(${x.toFixed(2)} ${y.toFixed(2)})">
       <g class="rt-pin-inner" data-pin-inner>
-        <circle class="rt-pin-halo" r="4.5" />
         <circle class="rt-pin-dot" r="${dotRadius}" />
         <text class="rt-pin-label" fill="${labelFill}" title="${escapeXml(fullTitle)}">${tspans}</text>
       </g>
@@ -379,8 +367,8 @@ export function countryPillsFromPoints(
 
 function renderCountryPill(pill: CountryPill, theme: Theme): string {
   const iso = pill.iso.toLowerCase()
-  // Fleet device count (dashboard country rollup), not Live seats.
-  const label = `${pill.name} · ${pill.seats} devices · ${pill.places} places`
+  // Historical fleet seats (dashboard country rollup), not Live seats.
+  const label = `${pill.name} · ${pill.seats} recorded seats · ${pill.places} places`
   const bg = PILL_BG[theme]
   const border = PILL_BORDER[theme]
   const fg = PILL_FG[theme]
@@ -400,8 +388,8 @@ function renderCountryPill(pill: CountryPill, theme: Theme): string {
     </g>`
 }
 
-/** Full realtime map SVG: dark ocean + grid, land, country flag pills, pulsing dots with
- * city labels, zoom/pan viewport and +/- controls. */
+/** Full realtime map SVG: ocean + grid, land, country flag pills, static dots for
+ * last-reported seat locations, city labels, zoom/pan viewport and +/- controls. */
 export function renderRealtimeMapSvg(options: RealtimeMapOptions): string {
   const { points, countries = [], theme = 'dark' } = options
   const variant: MapVariant = '1152'
@@ -413,10 +401,10 @@ export function renderRealtimeMapSvg(options: RealtimeMapOptions): string {
   const pillMarkup = pills.map((p) => renderCountryPill(p, theme)).join('')
   const pins = empty ? '' : points.map((p) => renderPin(p, variant, theme)).join('')
   const caption = empty
-    ? `<div class="empty map-empty">No heartbeats yet. The map stays empty until a seat checks in. Empty is an empty world, not sample dots.</div>`
+    ? `<div class="empty map-empty">No mappable seat locations yet. Seats without coordinates have no marker.</div>`
     : ''
-  const svg = `<svg class="rt-map-svg" data-map-svg data-map-theme="${theme}" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Live seat locations">
-    <style>${PULSE_STYLE}</style>
+  const svg = `<svg class="rt-map-svg" data-map-svg data-map-theme="${theme}" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" preserveAspectRatio="xMidYMid meet" role="group" aria-label="Last reported seat locations">
+    <style>${PIN_STYLE}</style>
     <g class="rt-viewport" data-viewport transform="translate(0,0) scale(1)">
       ${ocean}
       ${land}

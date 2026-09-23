@@ -41,6 +41,7 @@ describe('hashed SPA assets — fail loud if a stub ships', () => {
     // Realtime Mission Control (#map-root svg.rt-map-svg) must skip paintShoeyMap.
     expect(SPA_JS).toContain('svg.rt-map-svg')
     expect(SPA_JS).toContain('initRealtimeMap')
+    expect(SPA_JS).toContain(' recorded seat')
     expect(SPA_WORLD_SVG).toContain('data-iso="CA"')
     expect(SPA_WORLD_SVG).toContain('path class="world-land"')
     expect((SPA_WORLD_SVG.match(/data-iso="/g) || []).length).toBeGreaterThan(50)
