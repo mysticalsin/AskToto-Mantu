@@ -10,7 +10,8 @@ import {
   compareRelease,
   expectedAssets,
   localManifest,
-  publishBundle
+  publishBundle,
+  stageBundle
 } from './publish-release-bundle.mjs'
 
 const version = JSON.parse(readFileSync(join(__dirname, '..', 'package.json'), 'utf8')).version as string
@@ -27,6 +28,23 @@ function makeBundle() {
     writeFileSync(join(root, asset.platform, asset.name), `verified bytes: ${asset.name}\n`)
   }
   return root
+}
+
+async function qaApproval(bundleDir: string) {
+  const native = (await localManifest(bundleDir, tag)).find((asset) => asset.name === `Metis-Native-${version}.zip`)
+  return JSON.stringify({
+    tag,
+    sourceSha,
+    nativeDigest: native!.digest,
+    evidenceUrl: 'https://example.test/native-release-qa/evidence',
+    checks: {
+      screenContext: true,
+      systemAudio: true,
+      offlineTranscription: true,
+      voiceTrigger: true,
+      onboarding: true
+    }
+  })
 }
 
 function fakeClient({ missingFeedTag = false, corruptFeed = false, changeFeedTag = false } = {}) {
@@ -106,10 +124,16 @@ describe('dual-repository release bundle', () => {
       .toThrow('remote digest, size, or upload state differs')
   })
 
-  it('stages and verifies both drafts before publishing source and then feed latest', async () => {
+  it('stages both drafts without publication, then publishes source before feed latest after QA', async () => {
     const { client, events } = fakeClient()
+    const bundleDir = makeBundle()
+    const staged = await stageBundle({ bundleDir, tag, sourceSha, runnerRepo: SOURCE_REPO, client })
+    expect(staged.nativeDigest).toMatch(/^sha256:[a-f0-9]{64}$/)
+    expect(events).not.toContain('publish:source')
+    expect(events).not.toContain('publish:feed')
     const result = await publishBundle({
-      bundleDir: makeBundle(), tag, sourceSha, runnerRepo: SOURCE_REPO, client
+      bundleDir, tag, sourceSha, runnerRepo: SOURCE_REPO, client,
+      approvalJson: await qaApproval(bundleDir)
     })
     expect(result.assets).toBe(10)
     const sourcePublish = events.indexOf('publish:source')
@@ -122,7 +146,7 @@ describe('dual-repository release bundle', () => {
 
   it('makes no remote mutation when the feed tag is absent', async () => {
     const { client, events } = fakeClient({ missingFeedTag: true })
-    await expect(publishBundle({
+    await expect(stageBundle({
       bundleDir: makeBundle(), tag, sourceSha, runnerRepo: SOURCE_REPO, client
     })).rejects.toThrow('feed tag')
     expect(events.some((event) => event.startsWith('draft:'))).toBe(false)
@@ -130,7 +154,7 @@ describe('dual-repository release bundle', () => {
 
   it('never publishes when either draft has corrupted bytes', async () => {
     const { client, events } = fakeClient({ corruptFeed: true })
-    await expect(publishBundle({
+    await expect(stageBundle({
       bundleDir: makeBundle(), tag, sourceSha, runnerRepo: SOURCE_REPO, client
     })).rejects.toThrow('remote digest')
     expect(events).not.toContain('publish:source')
@@ -140,7 +164,7 @@ describe('dual-repository release bundle', () => {
   it('refuses to touch an already public release', async () => {
     const { client, events, releases } = fakeClient()
     releases.set(SOURCE_REPO, { tag_name: tag, draft: false, prerelease: false, assets: [] })
-    await expect(publishBundle({
+    await expect(stageBundle({
       bundleDir: makeBundle(), tag, sourceSha, runnerRepo: SOURCE_REPO, client
     })).rejects.toThrow('unexpected draft state')
     expect(events).not.toContain(`draft:${FEED_REPO}`)
@@ -149,9 +173,44 @@ describe('dual-repository release bundle', () => {
 
   it('stops before publication if the mirrored feed tag changes during staging', async () => {
     const { client, events } = fakeClient({ changeFeedTag: true })
-    await expect(publishBundle({
+    await expect(stageBundle({
       bundleDir: makeBundle(), tag, sourceSha, runnerRepo: SOURCE_REPO, client
-    })).rejects.toThrow('tags changed before publication')
+    })).rejects.toThrow('tags changed during staging')
+    expect(events).not.toContain('publish:source')
+  })
+
+  it('keeps staged drafts private without approval for the exact native ZIP', async () => {
+    const { client, events, releases } = fakeClient()
+    const bundleDir = makeBundle()
+    await stageBundle({ bundleDir, tag, sourceSha, runnerRepo: SOURCE_REPO, client })
+    await expect(publishBundle({ bundleDir, tag, sourceSha, runnerRepo: SOURCE_REPO, client }))
+      .rejects.toThrow('NATIVE_RELEASE_QA_APPROVAL is required')
+    const wrongDigest = JSON.parse(await qaApproval(bundleDir))
+    wrongDigest.nativeDigest = 'sha256:' + '0'.repeat(64)
+    await expect(publishBundle({
+      bundleDir, tag, sourceSha, runnerRepo: SOURCE_REPO, client,
+      approvalJson: JSON.stringify(wrongDigest)
+    })).rejects.toThrow('native QA approval must match')
+    const untestedCapture = JSON.parse(await qaApproval(bundleDir))
+    untestedCapture.checks.systemAudio = false
+    await expect(publishBundle({
+      bundleDir, tag, sourceSha, runnerRepo: SOURCE_REPO, client,
+      approvalJson: JSON.stringify(untestedCapture)
+    })).rejects.toThrow('native QA approval must match')
+    expect(events).not.toContain('publish:source')
+    expect(events).not.toContain('publish:feed')
+    expect(releases.get(SOURCE_REPO)?.draft).toBe(true)
+    expect(releases.get(FEED_REPO)?.draft).toBe(true)
+  })
+
+  it('refuses approval if staged bytes changed after live QA', async () => {
+    const { client, events } = fakeClient()
+    const bundleDir = makeBundle()
+    await stageBundle({ bundleDir, tag, sourceSha, runnerRepo: SOURCE_REPO, client })
+    const approvalJson = await qaApproval(bundleDir)
+    writeFileSync(join(bundleDir, 'native', `Metis-Native-${version}.zip`), 'different native archive')
+    await expect(publishBundle({ bundleDir, tag, sourceSha, runnerRepo: SOURCE_REPO, client, approvalJson }))
+      .rejects.toThrow('native QA approval must match')
     expect(events).not.toContain('publish:source')
   })
 })

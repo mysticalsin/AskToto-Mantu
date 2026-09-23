@@ -124,7 +124,10 @@ This ad-hoc artifact is local-only and is never uploaded by tagged Release CI. C
 `scripts/build-native-mac-release.mjs` lane, which tests MetisKit, builds the SwiftUI shell with a
 Developer ID identity, notarizes and staples the app, and verifies the final ZIP before upload. A
 matching `Metis-Native-<version>.zip` filename alone is not release evidence. Neither path uses
-electron-builder.
+electron-builder. The signed ZIP is staged as a draft only. Public release also requires live QA
+approval bound to the exact ZIP digest, tag, and source commit; signing and compilation do not prove
+screen/system-audio capture, offline transcription, or product parity. See
+`docs/ENTERPRISE_RELEASE.md` for that gate.
 `npm run package:native-mac:local` runs `xcodegen generate` for you.
 
 ## Roadmap (next, in order)

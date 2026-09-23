@@ -609,7 +609,9 @@ describe('MQA-292 Metis-Releases feed rules — QA Latest only', () => {
     const workflow = readFileSync(join(__dirname, '../../.github/workflows/release.yml'), 'utf8')
     const publisher = readFileSync(join(__dirname, '../../scripts/publish-release-bundle.mjs'), 'utf8')
     expect(workflow).toContain('needs: [release-macos, release-native-macos, release-windows]')
-    expect(workflow).toContain('node scripts/publish-release-bundle.mjs release-bundle')
+    expect(workflow).toContain('node scripts/publish-release-bundle.mjs stage release-bundle')
+    expect(workflow).toContain('environment: native-release-approval')
+    expect(workflow).toContain('node scripts/publish-release-bundle.mjs publish release-bundle')
     for (const name of ['Metis-${version}.dmg', 'Metis-Setup-${version}.exe',
       'Metis-Native-${version}.zip']) {
       expect(publisher).toContain(name)

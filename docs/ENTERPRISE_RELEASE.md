@@ -1,14 +1,16 @@
 # Enterprise Release Checklist - Métis
 
-**A public tag is blocked until all three production signing lanes pass.**
+**Public release publication is blocked until all three production signing lanes and live native QA pass.**
 
 `.github/workflows/release.yml` requires Developer ID signing and notarization for both the Electron
 macOS installer and the native SwiftUI Mac ZIP, plus a trusted Authenticode identity for Windows.
-The ad-hoc native QA ZIP remains separate and cannot enter the release bundle. The workflow stages the
-same ten verified assets as drafts on both `mysticalsin/AskToto-Mantu` and
-`mysticalsin/Metis-Releases`, compares GitHub's SHA-256 digest and size to each local asset, then
-publishes the source release before marking the update feed latest. This repository holds no signing
-material, and a merged version bump is not a published release.
+The ad-hoc native QA ZIP remains separate and cannot enter the release bundle. The workflow stages
+the same ten verified assets as **drafts only** on both `mysticalsin/AskToto-Mantu` and
+`mysticalsin/Metis-Releases`, comparing GitHub's SHA-256 digest and size to each local asset.
+Publication is a separate, approval-gated job: it rechecks the original build artifacts and drafts,
+then publishes the source release before marking the update feed latest. A signed, notarized build
+does not establish product parity. This repository holds no signing material, and a merged version
+bump or staged draft is not a published release.
 
 Use this before any customer build or public tag.
 
@@ -64,7 +66,18 @@ none of the gates below execute. See `docs/MANTU-IT-REQUEST.md` for the recorded
     remote. Push through `bash scripts/push-both.sh <refspec>` (pushes GitHub and Forgejo in one
     command, fails loudly if either is unreachable), and after merging a PR in the GitHub web UI,
     fetch and push the merge to Forgejo before the next sync.
-12. Verify install, activation, heartbeat, revoke, and auto-update on a clean machine.
+12. Configure the `native-release-approval` GitHub Actions environment with required reviewers.
+    Keep `NATIVE_RELEASE_QA_APPROVAL` in that environment, not in the repository. After the draft
+    job prints the final native ZIP SHA-256, download **that exact draft ZIP** and perform live QA
+    on a clean Mac. Record the tag, triggering source commit SHA, ZIP `sha256:` digest, an HTTPS
+    evidence record URL, and explicit passing results for `screenContext`, `systemAudio`,
+    `offlineTranscription`, `voiceTrigger`, and `onboarding`. The secret is a JSON object with keys
+    `tag`, `sourceSha`, `nativeDigest`, `evidenceUrl`, and `checks` (whose five named values must be
+    `true`). A missing or mismatched secret keeps both releases as drafts. Do not approve while
+    screen/system-audio context or offline speech resources are absent or unverified. Any rebuild
+    changes the ZIP digest and requires a new live QA record; the workflow retains build artifacts
+    for seven days and the publish job downloads those same artifacts.
+13. Verify install, activation, heartbeat, revoke, and auto-update on a clean machine.
 
 ## ffmpeg Sidecar Provisioning
 
@@ -146,10 +159,15 @@ no manual seeding step for this one, unlike the ffmpeg sidecar above.
 - `release-native-macos` runs MetisKit tests, builds the SwiftUI app with a Developer ID identity
   from the configured Apple team, notarizes a submission ZIP, staples the app, then verifies the
   **final** ZIP after re-extraction. It cannot use the ad-hoc QA builder.
-- `release-verify` needs Electron macOS, native macOS, and Windows jobs. It rejects missing or
-  unexpected files, missing GitHub asset digests, changed bytes, and partial drafts before either
-  release becomes public. A retry can fill only verified missing assets in a draft; it refuses to
+- `release-stage` needs Electron macOS, native macOS, and Windows jobs. It rejects missing or
+  unexpected files, missing GitHub asset digests, changed bytes, and partial drafts; it only
+  creates/verifies drafts. A retry can fill only verified missing assets in a draft; it refuses to
   mutate an already public release.
+- `release-publish` waits for the protected approval environment and a per-release
+  `NATIVE_RELEASE_QA_APPROVAL` matching the exact tag, source SHA, native ZIP digest, HTTPS evidence
+  record, and all five live capability checks. It rechecks both drafts before either goes public.
+  Environment protection is configured on GitHub, not proven by this repository; the JSON gate
+  remains mandatory even if a reviewer rule is accidentally omitted.
 - Publishing two repositories is not an atomic GitHub transaction. If the feed publication fails
   after source publication, the source release can be public while the feed remains a draft. The
   workflow fails and requires operator reconciliation; it never reports success in that state.

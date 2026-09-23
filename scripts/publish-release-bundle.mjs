@@ -139,7 +139,7 @@ export const github = {
   }
 }
 
-export async function publishBundle({ bundleDir, tag, sourceSha, runnerRepo, client = github }) {
+async function prepareBundle({ bundleDir, tag, sourceSha, runnerRepo, client }) {
   if (runnerRepo !== SOURCE_REPO) throw new Error(`release workflow must run in ${SOURCE_REPO}`)
   if (!/^[a-f0-9]{40}$/i.test(sourceSha || '')) throw new Error('GITHUB_SHA must be a commit SHA')
   const manifest = await localManifest(bundleDir, tag)
@@ -151,6 +151,25 @@ export async function publishBundle({ bundleDir, tag, sourceSha, runnerRepo, cli
   if (!/^[a-f0-9]{40}$/i.test(feedSha || '')) {
     throw new Error(`feed tag ${tag} must exist before draft creation`)
   }
+  return { manifest, feedSha }
+}
+
+export function assertNativeQaApproval(approvalJson, { tag, sourceSha, manifest }) {
+  if (!approvalJson) throw new Error('NATIVE_RELEASE_QA_APPROVAL is required; drafts remain unpublished')
+  let approval
+  try { approval = JSON.parse(approvalJson) } catch { throw new Error('NATIVE_RELEASE_QA_APPROVAL must be valid JSON') }
+  const native = manifest.find((asset) => asset.name.startsWith('Metis-Native-') && asset.name.endsWith('.zip'))
+  const checks = ['screenContext', 'systemAudio', 'offlineTranscription', 'voiceTrigger', 'onboarding']
+  if (!native || approval?.tag !== tag || approval?.sourceSha !== sourceSha ||
+      approval?.nativeDigest !== native.digest ||
+      typeof approval?.evidenceUrl !== 'string' || !/^https:\/\/[^\s/]+\//.test(approval.evidenceUrl) ||
+      checks.some((check) => approval?.checks?.[check] !== true)) {
+    throw new Error('native QA approval must match this tag, commit, ZIP digest, HTTPS evidence, and all live capability checks')
+  }
+}
+
+export async function stageBundle({ bundleDir, tag, sourceSha, runnerRepo, client = github }) {
+  const { manifest, feedSha } = await prepareBundle({ bundleDir, tag, sourceSha, runnerRepo, client })
   for (const repo of [SOURCE_REPO, FEED_REPO]) {
     let release = await client.release(repo, tag)
     if (!release) {
@@ -162,7 +181,22 @@ export async function publishBundle({ bundleDir, tag, sourceSha, runnerRepo, cli
     if (missing.length) await client.upload(repo, tag, missing.map((asset) => asset.path))
     compareRelease(await client.release(repo, tag), manifest, repo, tag, { draft: true })
   }
-  // Recheck both drafts immediately before publication; no name-only or size-only acceptance.
+  // Recheck both drafts and tags after staging. Public state is never changed by this phase.
+  for (const repo of [SOURCE_REPO, FEED_REPO]) {
+    compareRelease(await client.release(repo, tag), manifest, repo, tag, { draft: true })
+  }
+  if ((await client.tagCommit(SOURCE_REPO, tag)) !== sourceSha ||
+      (await client.tagCommit(FEED_REPO, tag)) !== feedSha) {
+    throw new Error('release tags changed during staging')
+  }
+  const nativeDigest = manifest.find((asset) => asset.name.startsWith('Metis-Native-'))?.digest
+  return { tag, assets: manifest.length, repos: [SOURCE_REPO, FEED_REPO], nativeDigest }
+}
+
+export async function publishBundle({ bundleDir, tag, sourceSha, runnerRepo, approvalJson = '', client = github }) {
+  const { manifest, feedSha } = await prepareBundle({ bundleDir, tag, sourceSha, runnerRepo, client })
+  // A reviewer must approve live QA of these exact native ZIP bytes, not merely this version.
+  assertNativeQaApproval(approvalJson, { tag, sourceSha, manifest })
   for (const repo of [SOURCE_REPO, FEED_REPO]) {
     compareRelease(await client.release(repo, tag), manifest, repo, tag, { draft: true })
   }
@@ -192,14 +226,19 @@ const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(imp
 if (isMain) {
   try {
     if (!process.env.GH_TOKEN) throw new Error('GH_TOKEN is required for both release repositories')
-    if (!process.argv[2]) throw new Error('usage: node scripts/publish-release-bundle.mjs <bundle-directory>')
-    const result = await publishBundle({
-      bundleDir: resolve(process.argv[2] || ''),
+    const [mode, directory] = process.argv.slice(2)
+    if (!['stage', 'publish'].includes(mode) || !directory || process.argv.length !== 4) {
+      throw new Error('usage: node scripts/publish-release-bundle.mjs <stage|publish> <bundle-directory>')
+    }
+    const result = await (mode === 'stage' ? stageBundle : publishBundle)({
+      bundleDir: resolve(directory),
       tag: process.env.GITHUB_REF_NAME,
       sourceSha: process.env.GITHUB_SHA,
-      runnerRepo: process.env.GITHUB_REPOSITORY
+      runnerRepo: process.env.GITHUB_REPOSITORY,
+      approvalJson: process.env.NATIVE_RELEASE_QA_APPROVAL
     })
-    console.log(`Verified and published ${result.tag}: ${result.assets} identical assets on both repositories.`)
+    console.log(`${mode === 'stage' ? 'Staged drafts' : 'Published'} for ${result.tag}: ${result.assets} identical assets on both repositories.`)
+    if (mode === 'stage') console.log(`Native QA approval must bind to ${result.nativeDigest}.`)
   } catch (error) {
     console.error(`[publish-release-bundle] FAIL: ${error instanceof Error ? error.message : String(error)}`)
     process.exitCode = 1

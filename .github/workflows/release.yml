@@ -1,8 +1,8 @@
 name: Release
 
-# Stages the exact same verified assets as drafts on both GitHub repositories before publication.
-# The private source release is published first; the public updater feed is published and marked latest
-# only after source read-back. Missing signing inputs or an unmirrored feed tag fail before staging.
+# Stages the exact same verified assets as drafts on both GitHub repositories. Publication waits
+# for live native QA approval bound to this tag, commit, and final ZIP digest. The source release
+# goes public before the updater feed is marked latest. Missing inputs fail closed.
 on:
   push:
     tags:
@@ -188,7 +188,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: metis-release-macos
-          retention-days: 1
+          retention-days: 7
           if-no-files-found: error
           compression-level: 0
           path: |
@@ -237,7 +237,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: metis-release-native-macos
-          retention-days: 1
+          retention-days: 7
           if-no-files-found: error
           compression-level: 0
           path: release/Metis-Native-*.zip
@@ -341,7 +341,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: metis-release-windows
-          retention-days: 1
+          retention-days: 7
           if-no-files-found: error
           compression-level: 0
           path: |
@@ -349,9 +349,9 @@ jobs:
             release/*.blockmap
             release/latest.yml
 
-  # No public release is changed until all three platform lanes pass.
-  release-verify:
-    name: Publish verified dual-repository release
+  # Drafts allow live QA of the exact native ZIP. Staging never changes a public release.
+  release-stage:
+    name: Stage verified drafts on both repositories
     needs: [release-macos, release-native-macos, release-windows]
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -371,7 +371,37 @@ jobs:
           path: release-bundle/native
       - name: Verify updater metadata
         run: node scripts/check-update-metadata.mjs release-bundle/macos/latest-mac.yml release-bundle/windows/latest.yml
-      - name: Stage, verify digests, and publish source before feed
+      - name: Stage and verify both drafts; print native SHA-256
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
-        run: node scripts/publish-release-bundle.mjs release-bundle
+        run: node scripts/publish-release-bundle.mjs stage release-bundle
+
+  # Configure native-release-approval with required reviewers. Even if that protection is missing,
+  # the per-release secret must match the exact ZIP and live capability evidence or this job fails.
+  release-publish:
+    name: Publish after native live QA approval
+    needs: [release-stage]
+    environment: native-release-approval
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: metis-release-macos
+          path: release-bundle/macos
+      - uses: actions/download-artifact@v4
+        with:
+          name: metis-release-windows
+          path: release-bundle/windows
+      - uses: actions/download-artifact@v4
+        with:
+          name: metis-release-native-macos
+          path: release-bundle/native
+      - name: Verify updater metadata
+        run: node scripts/check-update-metadata.mjs release-bundle/macos/latest-mac.yml release-bundle/windows/latest.yml
+      - name: Verify QA approval, both drafts, and source/feed read-back
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          NATIVE_RELEASE_QA_APPROVAL: ${{ secrets.NATIVE_RELEASE_QA_APPROVAL }}
+        run: node scripts/publish-release-bundle.mjs publish release-bundle

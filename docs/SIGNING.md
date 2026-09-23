@@ -71,7 +71,12 @@ credentials, but `CSC_LINK` must be base64-encoded for its temporary keychain im
 fails if it cannot find exactly one matching Developer ID Application identity, if notarization is
 not accepted, or if the final `Metis-Native-<version>.zip` fails signature, stapler, or Gatekeeper
 verification. Its `MetisKit` tests cover native logic; the generated SwiftUI app is built and
-signature-checked, but this lane does not claim interactive UI automation.
+signature-checked, but this lane does not claim interactive UI automation or feature parity. The
+workflow stages the native ZIP on both repositories as a draft, then stops at the
+`native-release-approval` environment until live QA is recorded. `NATIVE_RELEASE_QA_APPROVAL`
+must bind the tag, source SHA, and **final ZIP** SHA-256 to HTTPS evidence and passing screen
+context, system audio, offline transcription, voice trigger, and onboarding checks. Without that
+record, neither repository is published. See `docs/ENTERPRISE_RELEASE.md` for the approval schema.
 
 ## Mac App Store
 
