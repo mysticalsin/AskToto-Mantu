@@ -91,7 +91,7 @@ describe('exclusive onboarding renderer recovery', () => {
       // Captured beside `const self = win`, outside this handler: reading self.webContents here would
       // throw against an already-torn-down WebContents (MQA-340).
       selfWebContentsId: 1,
-      commandControl: { revokeForLifecycleEvent },
+      revokeCommandSurface: revokeForLifecycleEvent,
       win
     })
 
