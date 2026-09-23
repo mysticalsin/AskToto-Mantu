@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { app as ElectronApp, safeStorage as ElectronSafeStorage } from 'electron'
+import { isEncryptedProfileRecoveryMessage } from '../shared/encrypted-profile-recovery'
 
 vi.mock('electron')
 
@@ -96,6 +97,28 @@ describe('store local-keystore migration', () => {
     )
     expect(readFileSync(join(userData, 'secret-key.bin'))).toEqual(wrappedKey)
     expect(readFileSync(join(userData, 'settings.json'))).toEqual(settings)
+  })
+
+  it('keeps an empty existing key and encrypted settings intact when onboarding saves', async () => {
+    const keyFile = join(userData, 'secret-key.bin')
+    const settingsFile = join(userData, 'settings.json')
+    const settings = encryptExistingSettings(randomBytes(32), { temperature: 0.42 })
+    writeFileSync(keyFile, Buffer.alloc(0), { mode: 0o600 })
+    writeFileSync(settingsFile, settings, { mode: 0o600 })
+
+    const { setSettings } = await import('./store')
+    let failure: unknown
+    try {
+      setSettings({ onboardingDone: true })
+    } catch (error) {
+      failure = error
+    }
+    expect(failure).toBeInstanceOf(Error)
+    expect(isEncryptedProfileRecoveryMessage((failure as Error).message)).toBe(true)
+    expect((failure as Error).message).toContain('local encryption key file is empty')
+    expect(readFileSync(keyFile)).toHaveLength(0)
+    expect(readFileSync(settingsFile)).toEqual(settings)
+    expect(safeStorage.isEncryptionAvailable).not.toHaveBeenCalled()
   })
 
   it('archives the encrypted profile before allowing a fresh local profile to be created', async () => {

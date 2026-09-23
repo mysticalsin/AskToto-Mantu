@@ -9,8 +9,11 @@ vi.mock('electron')
 
 describe('secrets — corrupt wrapped key recovery', () => {
   let userData: string
+  let priorLocalKeystore: string | undefined
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    priorLocalKeystore = process.env.ASKTOTO_LOCAL_KEYSTORE
+    delete process.env.ASKTOTO_LOCAL_KEYSTORE
     userData = mkdtempSync(join(tmpdir(), 'asktoto-secrets-recovery-'))
     ;(app as unknown as { isPackaged: boolean }).isPackaged = true
     ;(app.getPath as ReturnType<typeof vi.fn>).mockImplementation((name: string) =>
@@ -24,9 +27,13 @@ describe('secrets — corrupt wrapped key recovery', () => {
       const value = buffer.toString('utf8')
       return value.startsWith('enc:') ? value.slice(4) : value
     })
+    const { resetSecretKeyCache } = await import('./secrets')
+    resetSecretKeyCache()
   })
 
   afterEach(() => {
+    if (priorLocalKeystore === undefined) delete process.env.ASKTOTO_LOCAL_KEYSTORE
+    else process.env.ASKTOTO_LOCAL_KEYSTORE = priorLocalKeystore
     vi.restoreAllMocks()
     ;(app as unknown as { isPackaged: boolean }).isPackaged = false
     rmSync(userData, { recursive: true, force: true })
@@ -39,6 +46,24 @@ describe('secrets — corrupt wrapped key recovery', () => {
 
     expect(() => encryptSecret('brain-data')).toThrow('Métis could not unlock the existing encrypted profile')
     expect(readFileSync(join(userData, 'secret-key.bin'))).toEqual(original)
+  })
+
+  it('refuses to regenerate an existing zero-byte key file', async () => {
+    process.env.ASKTOTO_LOCAL_KEYSTORE = '1'
+    const keyFile = join(userData, 'secret-key.bin')
+    writeFileSync(keyFile, Buffer.alloc(0))
+    const { encryptSecret } = await import('./secrets')
+
+    expect(() => encryptSecret('brain-data')).toThrow('Métis could not unlock the existing encrypted profile')
+    expect(readFileSync(keyFile)).toHaveLength(0)
+  })
+
+  it('still creates a new key for a genuinely fresh profile', async () => {
+    process.env.ASKTOTO_LOCAL_KEYSTORE = '1'
+    const { encryptSecret, decryptSecret } = await import('./secrets')
+
+    expect(decryptSecret(encryptSecret('brain-data'))).toBe('brain-data')
+    expect(readFileSync(join(userData, 'secret-key.bin'))).toHaveLength(32)
   })
 
   it('recovers a wrapped key on an explicit write even when availability reports false', async () => {
