@@ -85,6 +85,11 @@ silently wrong · `medium` = degraded or confusing in a real scenario · `low` =
 | MQA-347 | Standalone macOS Speech helper crashes because its binary lacks its own privacy usage description | Select Apple Speech capture or request Speech authorization from the packaged helper | high | OPEN | `scripts/mac-helper-privacy.test.ts`, `scripts/check-packaged-runtime.mjs` | Source universal helper now embeds the usage description in both slices; the exact prior QA package fails the new gate. Fresh package and permission-flow acceptance remain. |
 | MQA-348 | Saving onboarding completion lets hover logic shrink and fade the still-opaque full-display window | Complete setup with Hide or Island selected while a late hover-park IPC arrives before the window swap | high | FIXED | `src/main/island/cursor-watch.test.ts`, `scripts/qa/onboarding-handoff-smoke.mjs` | Old packaged Mac app reproducibly collapses to 8×2, black, opacity 0; fresh ad-hoc-signed Mac QA package keeps the opaque stage full-display and passes the 74-step packaged onboarding/overlay walkthrough. Installed Windows acceptance remains a release gate. |
 | MQA-349 | A signed lifetime Operator license touching text can evade redaction | Echo a V2 license adjacent to letters in an upstream error or event chip | high | FIXED | `operator/src/redact.test.ts` | Exact 43-character HMAC pattern redacts the credential without deleting neighboring text. Source tests passed; no Worker deployment or live echo verification. |
+| MQA-350 | Bundled local model intermittently cannot finish automatic recap or Intelligence extraction | Import a short meeting with only bundled local AI enabled, then inspect persisted recap and settled index | high | OPEN | — | Exact Mac and Windows QA reproduced incomplete recap and failed index; source now fails faster and preserves the transcript but does not deliver a reliable local-only summary. |
+| MQA-351 | Native Mac fallback Speech task stops before a long meeting is transcribed | Record more than two minutes through the legacy on-device recognizer | critical | OPEN | — | One task is started and an early final/error ends capture; serial rollover and consented live acceptance are pending. |
+| MQA-352 | Native onboarding implies other-side audio while only a screenshot service exists | Open native Screen Recording explanation and start a meeting | high | OPEN | — | A consent-gated one-shot screenshot service exists, but is not wired to UI; system-audio capture is absent and onboarding copy is misleading. |
+| MQA-353 | macOS forced local keystore remains unsuitable as an unreviewed trusted-release default | Launch a future signed build against an existing encrypted profile | critical | OPEN | — | The ad-hoc prompt workaround forces file storage. A Keychain migration cannot be enabled by removing one line without risking pre-paint prompts or profile loss. |
+| MQA-354 | Public GitHub update feed is older than current source | Request latest published release from both configured repositories | high | OPEN | — | Live readback on 2026-09-23: source repo latest is v1.8.9, releases feed latest is v1.6.6; current local 1.9.6 integration and requested v2.0 are not published. |
 | MQA-001 | DeepSeek shipped retired model ids (`deepseek-chat`/`deepseek-reasoner`) as its defaults | pick a provider · every ask | high | FIXED | `src/shared/providers.test.ts`, `src/main/store.test.ts` | Registry moved to V4; persisted overrides heal on read |
 | MQA-002 | Windows never probed screen capture and never ran the upfront permission pass — setup readiness was macOS-only | first run · setup checklist | high | FIXED | `src/main/platform-perms.test.ts` | Probe-backed status + boot probe on win32 |
 | MQA-003 | No circuit breaker: a provider with a dead key is retried first on every single ask | live answers · every ask after a key dies | high | FIXED | `src/main/llm/provider-health.test.ts`, `src/main/provider-health-ux.contract.test.ts` | Session-scoped cooldown; demotes, never blocks |
@@ -4701,3 +4706,33 @@ Tony live `/Applications/Metis.app` 1.8.3 then shows the red Settings / Intellig
 **Repro.** A synthetic, validly signed `METIS-OP-2` license concatenated with ordinary letters on both sides returned `false` from `looksLikeSecret` and survived `redactUpstreamSnippet` intact. The prior Operator-token pattern used leading and trailing word boundaries (`a288ad6:operator/src/redact.ts:29`), while its safety contract says token-shaped strings must not reach Events HTML (`operator/src/redact.ts:1`). The signature contained underscores, so generic base64 detection did not hide the failure.
 
 **Fixed in source.** The Operator-specific pattern matches its exact 43-character HMAC-SHA256 base64url signature without requiring a word boundary. The red-first MQA-349 tests verify detection, chip omission, complete snippet redaction, and preservation of neighboring ordinary text. The Worker has not been deployed, and no live upstream echo test was run.
+
+### MQA-350 — bundled local model cannot reliably finish recap or indexing
+
+**Repro.** In an isolated packaged Mac profile, a short synthetic WAV persisted a transcript, but the bundled Qwen 0.8B returned no complete structured recap and no JSON extraction; the saved Intelligence index reported a failure and zero indexed meetings. A direct recap call reached 512 output tokens in 12.4 seconds with zero required headings; a direct extraction reached 1,536 output tokens in 73.2 seconds under CPU contention without a JSON object. Installed Windows QA also observed an intermittent successful run followed by a failed repeat. `src/main/brain/ingest.ts` requests the local extraction format; `src/main/import-recap.ts` validates recap structure. The expected behavior is an automatically saved, faithful recap and indexed meeting, not a syntactically valid fabrication or a silent success.
+
+**Status.** OPEN. Source commit `1f65f581` rejects explicit output-limit responses after one attempt, preserves the transcript, records a durable error, and leaves manual Retry. This avoids a second wasteful generation; it does not solve the local-only meeting-quality failure. Do not mark this fixed until repeated packaged runs produce faithful, grounded recap and Intelligence data on realistic 8–16 GB devices.
+
+### MQA-351 — native Mac legacy recognizer stops during long meetings
+
+**Repro.** `native-app/App/AudioCapture.swift` starts one `LegacySpeechSession` and treats its final/error as capture completion. Apple documents an approximately one-minute task limit for `SFSpeechRecognizer`; a two-minute meeting has no handoff into a second task. A serial rollover must avoid concurrent recognition tasks, which can produce error 1100. The intended meeting workflow is continuous, on-device transcription through Stop with no silently missing audio.
+
+**Status.** OPEN. Deterministic long-stream and boundary-dedup tests plus a consented physical recording over two minutes are required. Never silently switch to cloud speech or pretend a partial transcript is complete.
+
+### MQA-352 — native screen-permission copy outruns its implementation
+
+**Repro.** `native-app/App/Onboarding/OnboardingView.swift` says Screen Recording will let Métis hear the other side. The current native `ScreenContextService` only returns a silent one-shot `CGImage`, is not connected to a visible control or Private View owner, and never captures system audio. The intended behavior is an honest, opt-in screen action and separate audio capability.
+
+**Status.** OPEN. UI wiring and copy correction are in progress; live TCC-granted capture, intended-display selection, and system-audio parity are not accepted.
+
+### MQA-353 — ad-hoc Mac keystore workaround is not a reviewed release storage path
+
+**Repro.** `src/main/index.ts` sets `ASKTOTO_LOCAL_KEYSTORE` for every macOS process to avoid an unsigned app's blocking Keychain prompt before first paint. Simply removing that line for a future signed app would move synchronous `safeStorage` calls back into boot and could recreate onboarding freezes; changing backends without migration could strand existing encrypted profiles. The intended behavior is a stable, recoverable, OS-backed secret store for a trusted signed release.
+
+**Status.** OPEN. Keep ad-hoc QA profiles isolated. A tested, non-destructive migration and physical signed/notarized Keychain readback are required; do not regenerate an existing unreadable key.
+
+### MQA-354 — public update feed has not received the current application
+
+**Repro.** GitHub's latest-release readback on 2026-09-23 returns v1.6.6 from `mysticalsin/Metis-Releases` and v1.8.9 from `mysticalsin/AskToto-Mantu`, while the local integration package is 1.9.6 and Tony requested v2.0. `npm run check:release` confirms the app points its update channel at the releases feed, so an installed app cannot obtain this unpublished integration work.
+
+**Status.** OPEN. Publish only after exact Mac/Windows/native physical QA, trusted signatures and notarization, confidentiality guard, mirrored artifact hashes, and update readback pass; draft files or a source-only commit do not close this defect.
