@@ -1,7 +1,9 @@
 import type { StreamCompletion } from './llm/shared'
+import { extractNumerals } from '@shared/grounding'
 
 type RecapSection = { heading: string; body: string }
 type LocalRecapProblem = 'invalid_completion' | 'invalid_format' | 'template_echo'
+type ImportedRecapProblem = Exclude<LocalRecapProblem, 'invalid_completion'> | 'unsupported_number' | 'unsupported_quote'
 
 const normalized = (text: string): string => text.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase()
 
@@ -49,6 +51,10 @@ export function localImportRecapProblem(
   transcript: string
 ): LocalRecapProblem | null {
   if (completion?.status !== 'complete' || completion.reason !== 'stop') return 'invalid_completion'
+  return structuredRecapProblem(text, systemPrefix, transcript)
+}
+
+function structuredRecapProblem(text: string, systemPrefix: string, transcript: string): 'invalid_format' | 'template_echo' | null {
   const declared = sections(systemPrefix)
   const actual = sections(text)
   if (!declared.length || actual.length < declared.length ||
@@ -66,4 +72,74 @@ export function localImportRecapProblem(
     }
   }
   return null
+}
+
+/**
+ * Completion is a provider transport signal, not proof that a recap is usable or truthful. This
+ * deterministic gate catches unsupported stated numbers and direct quotes before the import job writes
+ * `recap_status: complete`. It does not claim to validate paraphrases, decisions, or attribution.
+ * `spokenTranscript` must contain only ASR speech, never the generated recap or speaker-label metadata.
+ */
+export function importedRecapProblem(
+  text: string,
+  systemPrefix: string,
+  spokenTranscript: string,
+  speakerLabels: ReadonlyArray<string | undefined> = []
+): ImportedRecapProblem | null {
+  const structure = structuredRecapProblem(text, systemPrefix, spokenTranscript)
+  if (structure) return structure
+  const actual = sections(text)
+  const claimed = actual.map((section) => section.body.replace(/^\s*(?:[-*+] |\d+[.)] )/gm, '')).join('\n')
+  // Reject obvious skeleton/template output, but do not reject legitimate "None" sections: the prompt
+  // explicitly asks for them where no decision or next step was recorded.
+  if (actual.some((section) => /^(?:todo|tbd|placeholder|a synthetic note|content for\s+.+|body for\s+.+)[.!\s]*$/i.test(section.body.trim()))) {
+    return 'invalid_format'
+  }
+
+  // ASR commonly spells currency names while the recap uses symbols. Normalize only those words for
+  // verification; the original speech sent to the model and saved to disk is unchanged.
+  const numericSpeech = spokenTranscript
+    .replace(/\bdollars?\b/giu, 'USD')
+    .replace(/\beuros?\b/giu, 'EUR')
+    .replace(/\bpounds?\b/giu, 'GBP')
+  const spokenNumbers = extractNumerals(numericSpeech)
+  // Diarization IDs are metadata, not claims made by the meeting. The summary is allowed to say
+  // "Speaker 1" even though the spoken transcript contains no number one.
+  const claimWithoutLabels = [...new Set(speakerLabels)].reduce<string>((body, label) => {
+    const trimmed = label?.trim()
+    if (!trimmed || !extractNumerals(trimmed).length) return body
+    return body.replace(new RegExp(trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu'), ' ')
+  }, claimed)
+  for (const claim of extractNumerals(claimWithoutLabels)) {
+    const supported = spokenNumbers.some((said) => {
+      const scale = Math.max(Math.abs(claim.value), Math.abs(said.value), 1)
+      return Math.abs(claim.value - said.value) <= 1e-9 * scale &&
+        (claim.unit === null || claim.unit === said.unit)
+    })
+    if (!supported) return 'unsupported_number'
+  }
+
+  // A quote must be contiguous speech, with only punctuation/case/spacing differences. Checking each
+  // actual ASR line avoids accidentally stitching words spoken by different people into a fake quote.
+  const speechLines = spokenTranscript.split(/\r?\n/).map((line) => ` ${wordTokens(line)} `)
+  const said = (quote: string): boolean => {
+    const words = wordTokens(quote)
+    return !!words && speechLines.some((line) => line.includes(` ${words} `))
+  }
+  for (const match of claimed.matchAll(/"([^"\n]+)"|“([^”\n]+)”|«([^»\n]+)»/gu)) {
+    if (!said(match[1] || match[2] || match[3])) return 'unsupported_quote'
+  }
+  // The requested last section is verbatim quotes, including when the model does not add quotation
+  // marks. A short one/two-word absence marker is allowed in any selected summary language.
+  const quoteSection = actual[sections(systemPrefix).length - 1]
+  for (const rawLine of quoteSection.body.split(/\r?\n/)) {
+    const line = rawLine.trim().replace(/^(?:[-*+] |\d+[.)] )/, '').replace(/^[^:：]{1,50}[:：]\s*/, '')
+    if (!line || /["“«]/u.test(line) || wordTokens(line).split(' ').length <= 2) continue
+    if (!said(line)) return 'unsupported_quote'
+  }
+  return null
+}
+
+function wordTokens(text: string): string {
+  return (text.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).join(' ')
 }
