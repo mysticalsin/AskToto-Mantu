@@ -14,9 +14,10 @@ audio and boundary-stitching tests pass, but this is **not yet accepted for long
 real-microphone recording over two minutes must prove the OS releases each task and that boundary words
 survive without duplication. Overflow or a recognizer that cannot stop fails visibly and retains captured
 lines for saving. See [Apple's recognizer guidance](https://developer.apple.com/documentation/speech/sfspeechrecognizer).
-The tap's append-and-copy cost has not been measured on an 8–16 GB device, and a recognizer that never
-delivers a final result may leave its last words incomplete even though the app warns and keeps the
-partial transcript. Both belong in the physical acceptance pass.
+The tap's append-and-copy cost has only been measured synthetically on a 32 GB Mac, not with an
+active recognizer or on the expected 8–16 GB devices. A recognizer that never delivers a final
+result may leave its last words incomplete even though the app warns and keeps the partial
+transcript. Both belong in the physical acceptance pass.
 The SwiftUI app target (`App/` + `project.yml`) is a real shell now: animated onboarding, permissions UX,
 SwiftData meeting history, Settings, and a refined main view. It still **requires Xcode on a Mac** to build
 and run (`xcodegen generate` + Xcode). This is a
@@ -139,6 +140,27 @@ swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
   Tests/LegacyAudioRouterHarness.swift -o /tmp/metis-legacy-audio-router-harness
 /tmp/metis-legacy-audio-router-harness
 ```
+
+The permission-free callback benchmark uses the production router with 48 kHz float mono PCM and
+reports p50/p95/p99/max for active and handoff paths at 256–16,384 frames. Its Speech request is
+**not** attached to a running recognition task, so these numbers do not establish live STT latency:
+
+```sh
+cd native-app
+swiftc -parse-as-library -O -swift-version 6 -strict-concurrency=complete \
+  -target "$(uname -m)-apple-macos14.0" App/LegacyAudioRouter.swift \
+  Tests/LegacyAudioRouterBenchmark.swift -o /tmp/metis-legacy-audio-router-benchmark
+/tmp/metis-legacy-audio-router-benchmark
+```
+
+On a 32 GB arm64 Mac with Xcode 27, paired 4,096-frame Speech-request runs at source
+`711323e5` and after the lock split measured p50/p95/p99/max 0.8/7.1/17.8/31.0 µs before
+and 0.8/3.6/11.2/27.9 µs after (300 callbacks each). Those small unloaded differences are noise,
+not a speedup claim. A synthetic 25 ms stalled append held the state lock and made
+`forceRollover()` take p50/p95/p99/max 33,402/35,051/35,383/35,383 µs (50 trials).
+Moving only the append outside that lock, with deferred handoff and bounded FIFO for any
+overlapping tap frame, reduced the contended result to 0.2/0.4/1.5/1.5 µs on the same machine.
+Physical mic/long-meeting and low-RAM tests remain required before release.
 
 The SwiftUI app target needs Xcode on a Mac: `brew install xcodegen`, then `cd native-app && xcodegen
 generate && open Metis.xcodeproj`. The `project.yml` spec already wraps `MetisKit` + the `App/` sources

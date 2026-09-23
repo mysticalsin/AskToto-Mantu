@@ -50,6 +50,25 @@ private struct LegacyAudioRouterHarness {
         }
     }
 
+    private final class BlockingSink: @unchecked Sendable {
+        let entered = DispatchSemaphore(value: 0)
+        let resume = DispatchSemaphore(value: 0)
+        private let recorder: Recorder
+        private let accepts: Bool
+
+        init(_ recorder: Recorder, accepts: Bool = true) {
+            self.recorder = recorder
+            self.accepts = accepts
+        }
+
+        func accept(_ buffer: AVAudioPCMBuffer) -> Bool {
+            entered.signal()
+            resume.wait()
+            if accepts { recorder.append(buffer) }
+            return accepts
+        }
+    }
+
     private static let format = AVAudioFormat(standardFormatWithSampleRate: 100, channels: 1)!
 
     private static func second(_ number: Int) -> AVAudioPCMBuffer {
@@ -207,6 +226,128 @@ private struct LegacyAudioRouterHarness {
         print("early final during replay: explicit failure, no silent continuation")
     }
 
+    private static func forcedRolloverDoesNotBlockOnRecognizerAppend() {
+        let first = Recorder()
+        let next = Recorder()
+        let sink = BlockingSink(first)
+        let router = LegacyAudioRouter(sampleRate: 100, append: sink.accept,
+                                       onRollover: {}, onFailure: { preconditionFailure("unexpected failure") })
+        let appendDone = DispatchSemaphore(value: 0)
+        let rolloverDone = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            router.accept(second(0))
+            appendDone.signal()
+        }
+        precondition(sink.entered.wait(timeout: .now() + 2) == .success)
+        DispatchQueue.global().async {
+            router.forceRollover()
+            rolloverDone.signal()
+        }
+        let rolloverReturnedWhileAppendIsBlocked = rolloverDone.wait(timeout: .now() + 1) == .success
+        sink.resume.signal()
+        precondition(appendDone.wait(timeout: .now() + 2) == .success)
+        if !rolloverReturnedWhileAppendIsBlocked {
+            precondition(rolloverDone.wait(timeout: .now() + 2) == .success)
+        }
+        precondition(rolloverReturnedWhileAppendIsBlocked,
+                     "a slow recognizer append must not stall the main actor's rollover request")
+        precondition(router.hasPendingHandoff)
+        precondition(router.replay(to: next.accept) != nil)
+        router.finish()
+        assertEveryFrame([first, next], count: 100)
+        print("forced rollover while recognizer append blocks: main actor remains responsive")
+    }
+
+    private static func overlappingCallbacksPreserveOrder() {
+        let first = Recorder()
+        let next = Recorder()
+        let sink = BlockingSink(first)
+        let router = LegacyAudioRouter(sampleRate: 100, append: sink.accept,
+                                       onRollover: {}, onFailure: { preconditionFailure("unexpected failure") })
+        let appendDone = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            router.accept(second(0))
+            appendDone.signal()
+        }
+        precondition(sink.entered.wait(timeout: .now() + 2) == .success)
+        router.accept(second(1))
+        sink.resume.signal()
+        precondition(appendDone.wait(timeout: .now() + 2) == .success)
+        precondition(router.hasPendingHandoff)
+        precondition(router.replay(to: next.accept) != nil)
+        router.finish()
+        assertEveryFrame([first, next], count: 200)
+        print("overlapping tap callbacks: bounded FIFO retained frame order")
+    }
+
+    private static func rejectedInFlightFrameReplaysBeforeQueuedCallbacks() {
+        let first = Recorder()
+        let next = Recorder()
+        let sink = BlockingSink(first, accepts: false)
+        let router = LegacyAudioRouter(sampleRate: 100, append: sink.accept,
+                                       onRollover: {}, onFailure: { preconditionFailure("unexpected failure") })
+        let appendDone = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            router.accept(second(0))
+            appendDone.signal()
+        }
+        precondition(sink.entered.wait(timeout: .now() + 2) == .success)
+        router.accept(second(1))
+        sink.resume.signal()
+        precondition(appendDone.wait(timeout: .now() + 2) == .success)
+        precondition(router.hasPendingHandoff)
+        precondition(router.replay(to: next.accept) != nil)
+        router.finish()
+        assertEveryFrame([first, next], count: 200)
+        print("rejected in-flight frame precedes queued callback in the next recognizer")
+    }
+
+    private static func stopWaitsForInFlightAppend() {
+        let first = Recorder()
+        let sink = BlockingSink(first)
+        let router = LegacyAudioRouter(sampleRate: 100, append: sink.accept,
+                                       onRollover: {}, onFailure: { preconditionFailure("unexpected failure") })
+        let appendDone = DispatchSemaphore(value: 0)
+        let stopDone = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            router.accept(second(0))
+            appendDone.signal()
+        }
+        precondition(sink.entered.wait(timeout: .now() + 2) == .success)
+        DispatchQueue.global().async {
+            router.finish()
+            stopDone.signal()
+        }
+        let stoppedBeforeAppendCompleted = stopDone.wait(timeout: .now() + .milliseconds(30)) == .success
+        sink.resume.signal()
+        precondition(appendDone.wait(timeout: .now() + 2) == .success)
+        if !stoppedBeforeAppendCompleted {
+            precondition(stopDone.wait(timeout: .now() + 2) == .success)
+        }
+        precondition(!stoppedBeforeAppendCompleted, "Stop must not close input before the active append returns")
+        assertEveryFrame([first], count: 100)
+        print("Stop while append blocks: input closes only after in-flight frame")
+    }
+
+    private static func inFlightBytesCountAgainstQueueCap() {
+        let failures = Counter()
+        let sink = BlockingSink(Recorder())
+        let router = LegacyAudioRouter(sampleRate: 100, maxBufferedBytes: 600,
+                                       append: sink.accept, onRollover: {}, onFailure: failures.increment)
+        let appendDone = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            router.accept(second(0))
+            appendDone.signal()
+        }
+        precondition(sink.entered.wait(timeout: .now() + 2) == .success)
+        router.accept(second(1))
+        sink.resume.signal()
+        precondition(appendDone.wait(timeout: .now() + 2) == .success)
+        precondition(failures.snapshot() == 1, "in-flight plus queued PCM must respect the byte cap")
+        precondition(router.replay(to: Recorder().accept) == nil)
+        print("overlapping tap callbacks: byte cap fails closed")
+    }
+
     static func main() {
         longMeeting(finalDelaySeconds: 0)
         longMeeting(finalDelaySeconds: 3)
@@ -219,5 +360,10 @@ private struct LegacyAudioRouterHarness {
         liveFramesArrivingDuringReplayStayOrdered()
         terminalBeforeMainActorHandoffKeepsRejectedFrames()
         terminalDuringReplayFailsVisibly()
+        forcedRolloverDoesNotBlockOnRecognizerAppend()
+        overlappingCallbacksPreserveOrder()
+        rejectedInFlightFrameReplaysBeforeQueuedCallbacks()
+        stopWaitsForInFlightAppend()
+        inFlightBytesCountAgainstQueueCap()
     }
 }
