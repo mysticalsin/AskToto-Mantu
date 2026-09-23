@@ -104,7 +104,13 @@ export async function buildClientBundle() {
     },
     banner: { js: BANNER }
   })
-  const code = quirkCompatFixups(result.outputFiles[0].text)
+  // esbuild's module-header comments can contain checkout-relative node_modules paths
+  // (for example in linked worktrees). Keep the committed bundle identical on every host.
+  const portableCode = result.outputFiles[0].text.replace(
+    /^(\s*\/\/ )(?:\.\.\/[^\s]*?\/)?node_modules\//gm,
+    '$1node_modules/'
+  )
+  const code = quirkCompatFixups(portableCode)
   const hash = sourceFingerprint([CHARTS_ENTRY])
   return { code, hash }
 }
