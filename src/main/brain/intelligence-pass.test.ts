@@ -180,6 +180,45 @@ describe('Update Intelligence pass — local first, API once', () => {
     expect(createStreamMock.mock.calls.every(([opts]) => opts.providerId === 'local')).toBe(true)
   })
 
+  it.each(['transport error', 'output limit'])('does not upload after a mid-flight Local-only switch and %s', async (failure) => {
+    writeFileSync(join(meetingsFolder, 'privacy-transport.md'), '---\ndate: 2026-08-02\n---\nAcme renewal.', 'utf8')
+    setApiKey('anthropic', 'fake-anthropic-key')
+    createStreamMock.mockImplementation((opts: StreamOptions & { handlers: StreamHandlers }) => {
+      if (opts.providerId !== 'local') return respondJson()(opts)
+      queueMicrotask(() => {
+        setSettings({ localLlm: { ...getSettings().localLlm, useFor: { ...getSettings().localLlm.useFor, summary: true } } })
+        if (failure === 'transport error') opts.handlers.onError('llama-server refused the load')
+        else opts.handlers.onDone({}, { status: 'incomplete', reason: 'length' })
+      })
+      return { abort: () => {} }
+    })
+
+    expect(startIntelligencePass()).toEqual({ queued: 1 })
+    await waitForIdle()
+
+    expect(readIndex(getSettings()).ingested['privacy-transport.md']?.ok).toBe(false)
+    expect(createStreamMock.mock.calls.map(([opts]) => opts.providerId)).toEqual(['local'])
+  })
+
+  it('does not upload after redaction is changed during a Local transport failure', async () => {
+    writeFileSync(join(meetingsFolder, 'redaction-change.md'), '---\ndate: 2026-08-02\n---\nAcme renewal.', 'utf8')
+    setApiKey('anthropic', 'fake-anthropic-key')
+    createStreamMock.mockImplementation((opts: StreamOptions & { handlers: StreamHandlers }) => {
+      if (opts.providerId !== 'local') return respondJson()(opts)
+      queueMicrotask(() => {
+        setSettings({ redactSensitive: !getSettings().redactSensitive })
+        opts.handlers.onError('llama-server refused the load')
+      })
+      return { abort: () => {} }
+    })
+
+    expect(startIntelligencePass()).toEqual({ queued: 1 })
+    await waitForIdle()
+
+    expect(readIndex(getSettings()).ingested['redaction-change.md']?.ok).toBe(false)
+    expect(createStreamMock.mock.calls.map(([opts]) => opts.providerId)).toEqual(['local'])
+  })
+
   it('uses the API when Local is refused (disk/RAM) and does not call Local', async () => {
     writeFileSync(join(meetingsFolder, 'ram-refused.md'), '---\ndate: 2026-08-03\n---\nAcme went quiet.', 'utf8')
     setApiKey('anthropic', 'fake-anthropic-key')

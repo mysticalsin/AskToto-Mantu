@@ -208,8 +208,16 @@ function pickProvider(s: Settings): IntelligencePassCandidate | null {
  *  last-resort candidate, so a meeting went unindexed while a ready on-device model sat one hop away. A
  *  dead credential is permanent for THAT provider and precisely why the next one must be tried. */
 function isIngestTransportFailure(err: unknown): boolean {
+  if (err instanceof IngestCloudPolicyChangedError) return false
   const message = err instanceof Error ? err.message : typeof err === 'string' ? err : ''
   return !/\babort(ed)?\b/i.test(message)
+}
+
+class IngestCloudPolicyChangedError extends Error {
+  constructor() {
+    super('Cloud processing settings changed while indexing. No further meeting content was uploaded; retry Update Intelligence with the current settings.')
+    this.name = 'IngestCloudPolicyChangedError'
+  }
 }
 
 /**
@@ -296,8 +304,9 @@ function runCompletionOnce(
 
 /** Run one extraction completion, walking the ordered eligible candidates (pickProviderCandidates) on a
  *  transport failure (isIngestTransportFailure) so one dead provider can never stall the whole backfill
- *  queue. Eligibility is fixed once by pickProviderCandidates — a failover can never reach a provider
- *  the org allowlist / local opt-in gates would have excluded. `onlyProvider`, when given, restricts the
+ *  queue. The initial candidate set is bounded, and each cloud attempt rechecks current settings and
+ *  policy immediately before streaming; a failover cannot outlive a Local-only or redaction change.
+ *  `onlyProvider`, when given, restricts the
  *  attempt to that ONE already-eligible candidate — used to pin the JSON-reminder retry (see
  *  extractMeeting) to the SAME provider that produced the malformed output, rather than restarting the
  *  waterfall. Returns the provider that actually served the completion. */
@@ -315,7 +324,19 @@ async function runCompletion(
   for (let i = 0; i < pool.length; i++) {
     const picked = pool[i]
     try {
-      const text = await runCompletionOnce(s, picked, system, userText, id)
+      // Provider and privacy eligibility are not frozen for a long Local generation. Recheck at the
+      // last synchronous point before createStream so a mid-flight Local-only/redaction/policy change
+      // cannot turn a transport failover into a transcript upload. Use the current destination/key too.
+      const latest = picked.provider === 'local' ? s : getSettings()
+      if (picked.provider !== 'local' &&
+          (latest.redactSensitive !== s.redactSensitive || intelligenceRequiresLocal(latest))) {
+        throw new IngestCloudPolicyChangedError()
+      }
+      const current = picked.provider === 'local'
+        ? picked
+        : pickProviderCandidates(latest, route).find((candidate) => candidate.provider === picked.provider)
+      if (!current) throw new IngestCloudPolicyChangedError()
+      const text = await runCompletionOnce(latest, current, system, userText, id)
       return { text, provider: picked.provider }
     } catch (e) {
       const hasNext = i < pool.length - 1
@@ -787,7 +808,7 @@ async function extractMeeting(
       return await attempt('', forcedProvider)
     } catch (e) {
       // A forced API request is the one paid fallback for this window; never retry or switch it.
-      if (forcedProvider) throw e
+      if (forcedProvider || e instanceof IngestCloudPolicyChangedError) throw e
       // A second identical call cannot enlarge this model's output budget. Keep the source and surface
       // the capacity failure instead of spending another full generation on the same truncated shape.
       if (e instanceof LocalExtractionOutputLimitError) throw e
