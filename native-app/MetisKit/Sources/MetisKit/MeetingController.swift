@@ -1,6 +1,12 @@
 import Foundation
 import Observation
 
+public enum RecordingTransitionError: LocalizedError {
+    case inProgress
+
+    public var errorDescription: String? { "Recording is already starting or stopping." }
+}
+
 /// The platform-neutral heart of the native app: owns the live `Meeting`, drives the on-device
 /// intelligence, and satisfies the App Intents seam (`MeetingActions`). The thin per-platform SwiftUI app
 /// owns ONLY audio capture + windowing and injects a recording start/stop hook; everything else lives here
@@ -13,11 +19,12 @@ import Observation
 public final class MeetingController: MeetingActions {
     public private(set) var meeting: Meeting
     public private(set) var isRecording = false
+    public private(set) var isChangingRecording = false
+    public private(set) var captureError: String?
     private let intelligence: MeetingIntelligence
 
-    /// Injected by the app target: begin/end real audio capture (ScreenCaptureKit + mic on macOS, mic on
-    /// iOS). Left nil in tests and before the app wires them — recording then just flips the state so the
-    /// intents/UI stay driveable without an audio backend.
+    /// Injected by the app target: begin/end real microphone capture. Left nil in tests and before the
+    /// app wires them, so intents/UI logic stays testable without an audio backend.
     public var audioStart: (@Sendable () async throws -> Void)?
     public var audioStop: (@Sendable () async throws -> Void)?
 
@@ -41,12 +48,24 @@ public final class MeetingController: MeetingActions {
 
     // MARK: Transcript
     public func append(_ line: TranscriptLine) { meeting.lines.append(line) }
-    public func reset(title: String = "Meeting") { meeting = Meeting(title: title, startedAt: Date()) }
+    /// The legacy on-device recognizer revises its partial text. Keep one stable line until it is final,
+    /// rather than appending the whole partial transcript on every callback.
+    public func updateLiveTranscription(id: UUID, speaker: TranscriptLine.Speaker, text: String) {
+        if let index = meeting.lines.firstIndex(where: { $0.id == id }) {
+            if meeting.lines[index].text != text { meeting.lines[index].text = text }
+        } else {
+            append(TranscriptLine(id: id, speaker: speaker, text: text, at: Date()))
+        }
+    }
+    public func reset(title: String = "Meeting") {
+        meeting = Meeting(title: title, startedAt: Date())
+        captureError = nil
+    }
+    public func reportCaptureError(_ message: String) { captureError = message }
 
     /// Start draining a live transcript stream — each recognized line is appended on the main actor.
-    /// Cancels any prior stream. The app calls this from its audio start with the real SpeechTranscriber's
-    /// output (App/SpeechTranscription.swift); tests pass a fake `AsyncStream`. Platform-neutral: no audio
-    /// or Speech types cross into MetisKit, so this stays testable + shared across all three platforms.
+    /// Cancels any prior stream. This remains available for other transcript sources; microphone capture
+    /// appends only after each finalized result. Platform-neutral: no audio or Speech types cross here.
     public func beginTranscription(_ stream: AsyncStream<TranscriptLine>) {
         transcriptionTask?.cancel()
         transcriptionTask = Task { [weak self] in
@@ -75,13 +94,20 @@ public final class MeetingController: MeetingActions {
 
     // MARK: MeetingActions — the App Intents / Siri / Shortcuts seam (MeetingIntents.swift)
     public func startRecording() async throws {
-        if isRecording { return } // idempotent: a second "start" from Siri must not restart the clock
+        if isRecording { return } // repeated Siri start is idempotent
+        guard !isChangingRecording else { throw RecordingTransitionError.inProgress }
+        isChangingRecording = true
+        defer { isChangingRecording = false }
+        captureError = nil
         try await audioStart?()
         isRecording = true
         meeting.startedAt = Date()
     }
     public func stopRecording() async throws {
         if !isRecording { return }
+        guard !isChangingRecording else { throw RecordingTransitionError.inProgress }
+        isChangingRecording = true
+        defer { isChangingRecording = false }
         try await audioStop?()
         endTranscription()
         isRecording = false

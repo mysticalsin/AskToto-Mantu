@@ -12,7 +12,6 @@ struct SettingsView: View {
 
     @State private var mic: PermissionStatus = .unknown
     @State private var speech: PermissionStatus = .unknown
-    @State private var screen: PermissionStatus = .unknown
     private let permissions = PermissionsService()
 
     private var mode: Binding<MeetingMode> {
@@ -45,7 +44,7 @@ struct SettingsView: View {
                     permissionRow("Microphone", status: mic, kind: .microphone)
                     permissionRow("Speech recognition", status: speech, kind: .speech)
                     #if os(macOS)
-                    permissionRow("Screen recording", status: screen, kind: .screenRecording)
+                    LabeledContent("Screen context", value: "Unavailable in this native build")
                     #endif
                 }
 
@@ -92,6 +91,5 @@ struct SettingsView: View {
     private func refresh() async {
         mic = await permissions.status(.microphone)
         speech = await permissions.status(.speech)
-        screen = await permissions.status(.screenRecording)
     }
 }

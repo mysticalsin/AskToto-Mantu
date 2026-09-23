@@ -1,12 +1,12 @@
 # Métis Native — On-Device QA Checklist
 
-The `MetisKit` package is verified by `swift test` (26 tests, runs on Linux/CI and macOS). The SwiftUI
+Run `swift test` for `MetisKit` first. The SwiftUI
 **app target** can only be built and run with Xcode on a Mac, so this checklist is the manual verification
 pass for everything that lives above the package: the animated onboarding, permissions UX, SwiftData
 history, Settings, and the refined main view.
 
-Work top-to-bottom. Check each box on both **macOS** and, where noted, **iOS/iPadOS** (the screen-recording
-row and the macOS restart/menu-bar paths are macOS-only by design).
+Work top-to-bottom. Check each box on both **macOS** and, where noted, **iOS/iPadOS** (the unavailable
+screen-context row and menu-bar path are macOS-only by design).
 
 ## 0. Build & generate
 
@@ -45,20 +45,22 @@ run `defaults delete com.mantu.metis.native` on macOS) so `metis.onboardingDoneA
 - [ ] Rows appear in `checking` state, then resolve to **real** verdicts (nothing is hardcoded to ready):
   - [ ] **Apple Intelligence** — `ready` on an Apple-Intelligence-capable Mac with the model present;
         otherwise a non-blocking "basic mode — works without it" (skipped, still counts as ready).
-  - [ ] **On-device transcription** — `ready` when Speech is authorized; otherwise "downloads on first use" (skipped).
+  - [ ] **On-device transcription** — `ready` only when Speech is authorized and the selected language's
+        SpeechAnalyzer asset is installed or the OS recognizer reports on-device support and availability;
+        otherwise a specific needed/blocked verdict. The app does not request speech-asset downloads.
   - [ ] **Private meeting brain** — always `ready` ("stays on this Mac").
   - [ ] **Microphone** — reflects the true OS status (see the permission paths below).
-  - [ ] **Screen context** (macOS only) — reflects the true Screen Recording status; **absent on iOS**.
+  - [ ] **Screen context** (macOS only) — explicitly unavailable in this native build; no Screen
+        Recording permission prompt or settings action for an unimplemented capture path.
 - [ ] **Mic not-determined:** the OS mic prompt fires automatically; granting flips the row to `ready` without a click.
 - [ ] **Mic action path:** if the row shows `needed`, the inline `Allow Microphone` button triggers the OS prompt.
 - [ ] **Mic denied/blocked:** the row shows `blocked`; the inline button becomes `Open Microphone Settings` and
       deep-links to the Privacy → Microphone pane (no dead-end prompt).
-- [ ] **Screen action (macOS):** `Open Screen Recording Settings` deep-links to Privacy → Screen Recording.
-- [ ] **Screen restart nuance (macOS):** toggle Screen Recording ON in System Settings while the scene is
-      open → the row flips to `restart` (not `ready`), because the grant only reaches the next launch.
-- [ ] **Restart button (macOS):** `Restart Métis` relaunches the app; after relaunch the row reads `ready`.
+- [ ] **Screen unavailable (macOS):** even when Screen Recording was already granted, the row remains
+      unavailable because no native system-audio stream exists.
 - [ ] Live refresh: flipping a permission in System Settings (split-screen) updates the row **without** clicking.
-- [ ] When every row is ready/skipped, "Everything's ready. Nothing to configure." appears.
+- [ ] On macOS, "Everything's ready" does not appear while Screen context is unavailable; Continue
+      remains enabled because no permission grant can fix it.
 - [ ] `Continue` is de-emphasized while a permission still needs attention, but is **never blocked** by it
       (permissions can be granted later); it advances to Personalize.
 
@@ -74,11 +76,11 @@ run `defaults delete com.mantu.metis.native` on macOS) so `metis.onboardingDoneA
       (onboarding does not show again; `metis.onboardingDoneAt` is set).
 - [ ] Re-clearing first-run state (see top of §1) makes onboarding show again.
 
-## 2. Permissions (grant / deny / restart)
+## 2. Permissions (grant / deny)
 
 - [ ] Fresh grant: mic/speech granted during onboarding are reflected in Settings and the main view (no mic banner).
 - [ ] Denied mic: the main view shows the "Microphone is off" banner with a working `Open Settings` deep-link.
-- [ ] macOS screen-recording restart: after granting + relaunch, screen-context features are usable (no lingering `restart`).
+- [ ] macOS screen context remains unavailable; no permission request is made for it.
 - [ ] iOS: no screen-recording row/permission anywhere (mic + speech only).
 
 ## 3. Main view
@@ -97,6 +99,25 @@ run `defaults delete com.mantu.metis.native` on macOS) so `metis.onboardingDoneA
       an empty meeting (Record then Stop with no lines) is **not** saved (no blank rows).
 - [ ] After stop, the transcript and result cards reset for the next meeting.
 
+### 3.1 Live microphone transcript (macOS 26+; repeat on iOS 26+)
+
+- [ ] With consent, Microphone and Speech Recognition granted, and either an installed SpeechAnalyzer
+      asset or an available on-device OS recognizer, press Record, speak a distinct sentence, and verify
+      a **You** line appears without manual entry.
+- [ ] Speak a short final sentence, then press Stop immediately; verify all captured words reach the saved
+      History detail. Stop must wait for finalization before saving/resetting, or warn that the text may
+      be incomplete if the OS recognizer cannot finalize in time.
+- [ ] Start/stop twice. No stale lines from the prior meeting, duplicate audio taps, or stuck "Listening…".
+- [ ] Deny Microphone or Speech Recognition, then press Record; the app stays stopped and shows a concrete
+      error. Re-enable permission and verify a retry can start.
+- [ ] Select a language with neither an installed SpeechAnalyzer asset nor an available on-device OS
+      recognizer; Record fails visibly, with no app-initiated asset download. Choose a supported language
+      and retry.
+- [ ] Remove/disable the microphone input, or force an audio conversion failure; capture stops and reports
+      the error rather than silently showing "Listening…".
+- [ ] On macOS, remote-party/system audio alone does **not** produce a Them line. This is a known gap,
+      not a two-sided-copilot pass.
+
 ## 4. History
 
 - [ ] Opening History (clock button) shows saved meetings **newest-first**.
@@ -114,7 +135,7 @@ run `defaults delete com.mantu.metis.native` on macOS) so `metis.onboardingDoneA
 - [ ] **Consent** toggle reflects/updates `metis.consent`.
 - [ ] **Permission rows** show live status (Granted/Denied/Restricted/Not requested); each non-granted row's
       `Open` button deep-links to the correct Privacy pane.
-- [ ] The screen-recording row appears on macOS only.
+- [ ] The screen-context row says unavailable on macOS; it offers no permission action.
 - [ ] **About** shows the app version (from `CFBundleShortVersionString`) and the on-device tagline.
 - [ ] `Done` dismisses the sheet.
 

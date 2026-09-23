@@ -13,7 +13,7 @@ import UIKit
 
 /// The real OS implementation of MetisKit's `OnboardingPermissions` seam. Stateless (a value type, so it
 /// is trivially `Sendable` under strict concurrency); it only reads/requests OS status and opens the
-/// relevant privacy pane. All the flow logic and the restart nuance live in `OnboardingModel` — this file
+/// relevant privacy pane. All the flow logic lives in `OnboardingModel` — this file
 /// is the thin platform edge that the package's tests replace with a mock.
 struct PermissionsService: OnboardingPermissions {
 
@@ -55,8 +55,7 @@ struct PermissionsService: OnboardingPermissions {
             #endif
         case .screenRecording:
             #if os(macOS)
-            // Prompts on first ask; returns the standing decision afterwards. The grant only reaches this
-            // process on the NEXT launch, which is why OnboardingModel surfaces "restart" once it flips.
+            // Retained for a future native screen-capture implementation. No current UI calls this path.
             return CGRequestScreenCaptureAccess() ? .granted : .notDetermined
             #else
             return .unknown
@@ -104,18 +103,4 @@ struct PermissionsService: OnboardingPermissions {
         }
     }
     #endif
-}
-
-/// Relaunch helper for the Screen Recording "restart" state (macOS applies a fresh grant only to the next
-/// launch). No-op on iOS, which has no screen row.
-enum AppRelaunch {
-    @MainActor static func relaunch() {
-        #if os(macOS)
-        let config = NSWorkspace.OpenConfiguration()
-        config.createsNewApplicationInstance = true
-        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config) { _, _ in
-            Task { @MainActor in NSApp.terminate(nil) }
-        }
-        #endif
-    }
 }
