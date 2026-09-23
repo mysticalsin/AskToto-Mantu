@@ -128,9 +128,8 @@ private final class MicrophoneCapture {
             }
         }
         let inputNode = newEngine.inputNode
-        inputNode.installTap(onBus: 0, bufferSize: 4096, format: naturalFormat) { buffer, _ in
-            bridge.accept(buffer)
-        }
+        inputNode.installTap(onBus: 0, bufferSize: 4096, format: naturalFormat,
+                             block: AudioTapForwarder.makeBlock(accept: bridge.accept))
         do {
             newEngine.prepare()
             try newEngine.start()
@@ -190,9 +189,8 @@ private final class MicrophoneCapture {
             }
         )
         let inputNode = newEngine.inputNode
-        inputNode.installTap(onBus: 0, bufferSize: 4096, format: naturalFormat) { buffer, _ in
-            router.accept(buffer)
-        }
+        inputNode.installTap(onBus: 0, bufferSize: 4096, format: naturalFormat,
+                             block: AudioTapForwarder.makeBlock(accept: router.accept))
         do {
             newEngine.prepare()
             try newEngine.start()
