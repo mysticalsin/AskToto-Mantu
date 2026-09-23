@@ -9,7 +9,7 @@ import { clearApiKey, getSettings, setApiKey, setSettings } from '../store'
 import { brainBackfillProgress, startBackfill, whenIndexWritesSettle } from './ingest'
 import { startIntelligencePass } from './intelligence-pass'
 import { INTELLIGENCE_PASS_NO_PROVIDER } from './intelligence-pass-route'
-import { readIndex } from './store'
+import { readIndex, readMeetingExtraction } from './store'
 
 vi.mock('electron')
 
@@ -114,6 +114,70 @@ describe('Update Intelligence pass — local first, API once', () => {
     expect(createStreamMock).toHaveBeenCalledTimes(2)
     expect(createStreamMock.mock.calls[0][0].providerId).toBe('local')
     expect(createStreamMock.mock.calls[1][0].providerId).toBe('anthropic')
+  })
+
+  it.each([
+    ['malformed JSON', 'not a JSON object'],
+    ['ungrounded facts', '{"title24":"Invented account","account":{"name":"GhostCo"}}']
+  ])('uses the configured API once when Local completes with %s', async (_failure, localText) => {
+    writeFileSync(join(meetingsFolder, 'local-content.md'), '---\ndate: 2026-08-02\n---\nAcme renewal.', 'utf8')
+    setApiKey('anthropic', 'fake-anthropic-key')
+    createStreamMock.mockImplementation((opts: StreamOptions & { handlers: StreamHandlers }) =>
+      respondJson(opts.providerId === 'local' ? localText : '{"title24":"Acme renewal","account":{"name":"Acme"}}')(opts))
+
+    expect(startIntelligencePass()).toEqual({ queued: 1 })
+    await waitForIdle()
+
+    expect(readIndex(getSettings()).ingested['local-content.md']?.ok).toBe(true)
+    expect(readMeetingExtraction(getSettings(), 'local-content-md')?.account?.name).toBe('Acme')
+    expect(createStreamMock.mock.calls.map(([opts]) => opts.providerId)).toEqual(['local', 'anthropic'])
+  })
+
+  it('does not retry or meter a second API when both Local and the configured API return invalid content', async () => {
+    writeFileSync(join(meetingsFolder, 'invalid-content.md'), '---\ndate: 2026-08-02\n---\nAcme renewal.', 'utf8')
+    setApiKey('anthropic', 'fake-anthropic-key')
+    setApiKey('openai', 'fake-openai-key')
+    createStreamMock.mockImplementation(respondJson('not a JSON object'))
+
+    expect(startIntelligencePass()).toEqual({ queued: 1 })
+    await waitForIdle()
+
+    expect(readIndex(getSettings()).ingested['invalid-content.md']?.ok).toBe(false)
+    expect(createStreamMock.mock.calls.map(([opts]) => opts.providerId)).toEqual(['local', 'anthropic'])
+  })
+
+  it('keeps failed Local content on-device when Local-only is selected despite a configured API', async () => {
+    writeFileSync(join(meetingsFolder, 'private-content.md'), '---\ndate: 2026-08-02\n---\nAcme renewal.', 'utf8')
+    setApiKey('anthropic', 'fake-anthropic-key')
+    setSettings({ localLlm: { ...getSettings().localLlm, useFor: { ...getSettings().localLlm.useFor, summary: true } } })
+    createStreamMock.mockImplementation(respondJson('not a JSON object'))
+
+    expect(startIntelligencePass()).toEqual({ queued: 1 })
+    await waitForIdle()
+
+    expect(readIndex(getSettings()).ingested['private-content.md']?.ok).toBe(false)
+    expect(createStreamMock.mock.calls.every(([opts]) => opts.providerId === 'local')).toBe(true)
+    expect(readMeetingExtraction(getSettings(), 'private-content-md')).toBeNull()
+  })
+
+  it('does not upload after the user switches to Local-only while Local is generating', async () => {
+    writeFileSync(join(meetingsFolder, 'privacy-change.md'), '---\ndate: 2026-08-02\n---\nAcme renewal.', 'utf8')
+    setApiKey('anthropic', 'fake-anthropic-key')
+    createStreamMock.mockImplementation((opts: StreamOptions & { handlers: StreamHandlers }) => {
+      if (opts.providerId !== 'local') return respondJson('{"account":{"name":"Acme"}}')(opts)
+      queueMicrotask(() => {
+        setSettings({ localLlm: { ...getSettings().localLlm, useFor: { ...getSettings().localLlm.useFor, summary: true } } })
+        opts.handlers.onDelta('not a JSON object')
+        opts.handlers.onDone({})
+      })
+      return { abort: () => {} }
+    })
+
+    expect(startIntelligencePass()).toEqual({ queued: 1 })
+    await waitForIdle()
+
+    expect(readIndex(getSettings()).ingested['privacy-change.md']?.ok).toBe(false)
+    expect(createStreamMock.mock.calls.every(([opts]) => opts.providerId === 'local')).toBe(true)
   })
 
   it('uses the API when Local is refused (disk/RAM) and does not call Local', async () => {

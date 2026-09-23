@@ -748,15 +748,30 @@ async function extractMeeting(
     : ''
   const windows = splitIntoWindows(preparedText + context)
 
-  const runWindow = async (window: string): Promise<MeetingExtraction> => {
+  // The button's API fallback is consented only while BOTH the job's original settings and current
+  // settings allow cloud processing. A privacy/redaction change during local generation must fail closed.
+  const configuredApiAfterLocal = (): ProviderId | undefined => {
+    if (route !== 'intelligence-pass' || intelligenceRequiresLocal(s)) return undefined
+    const latest = getSettings()
+    if (intelligenceRequiresLocal(latest) || latest.redactSensitive !== s.redactSensitive) return undefined
+    return pickProviderCandidates(s, route).find((candidate) => candidate.provider !== 'local')?.provider
+  }
+
+  const runWindow = async (
+    window: string,
+    forcedProvider?: ProviderId
+  ): Promise<{ extraction: MeetingExtraction; provider: ProviderId }> => {
     const user = `Meeting transcript (file: ${basename(sourceFile)}):\n\n"""\n${window}\n"""`
     // Set by attempt() the moment runCompletion returns text, independent of whether that text then
-    // parses — so a parse failure's reinforcement retry (below) can pin itself to the SAME provider that
-    // produced the bad output. Stays undefined only when runCompletion itself never got any text back
+    // parses — so a non-Intelligence parse failure's reinforcement retry (below) can pin itself to the
+    // SAME provider that produced the bad output. Stays undefined only when runCompletion got no text
     // (every eligible candidate failed on transport), in which case the retry falls through to a fresh
     // failover walk instead — same as a first attempt.
     let servedBy: ProviderId | undefined
-    const attempt = async (extra: string, pin?: ProviderId): Promise<MeetingExtraction> => {
+    const attempt = async (
+      extra: string,
+      pin?: ProviderId
+    ): Promise<{ extraction: MeetingExtraction; provider: ProviderId }> => {
       const { text, provider } = await runCompletion(
         s,
         buildExtractionSystem(extra),
@@ -766,15 +781,22 @@ async function extractMeeting(
         route
       )
       servedBy = provider
-      return parseExtractionPayload(text)
+      return { extraction: parseExtractionPayload(text), provider }
     }
     try {
-      return await attempt('')
+      return await attempt('', forcedProvider)
     } catch (e) {
+      // A forced API request is the one paid fallback for this window; never retry or switch it.
+      if (forcedProvider) throw e
       // A second identical call cannot enlarge this model's output budget. Keep the source and surface
       // the capacity failure instead of spending another full generation on the same truncated shape.
       if (e instanceof LocalExtractionOutputLimitError) throw e
-      // One reinforcement retry — malformed JSON is the dominant failure mode, not content. Cross-
+      // A normally completed but unusable local response is a content failure, not a transport failure.
+      // The normal candidate walk has already returned; use the button's ONE configured API only when
+      // privacy still permits it, instead of retrying the same small model and leaving a paid route idle.
+      const api = servedBy === 'local' ? configuredApiAfterLocal() : undefined
+      if (api) return attempt('', api)
+      // One reinforcement retry for routes without a consented content fallback. Cross-
       // provider failover for TRANSPORT failures already happened inside runCompletion; this retry is
       // deliberately same-provider (servedBy) so a parse-failure reminder never turns into an accidental
       // provider switch — that's the failover walk's job, not this one's.
@@ -785,13 +807,24 @@ async function extractMeeting(
 
   // Sequential, not concurrent — see the module doc / windowing comments: EXTRACT_CONCURRENCY governs
   // how many DIFFERENT FILES extract at once, never how many windows of the SAME file run at once.
-  const results: MeetingExtraction[] = []
+  const results: Array<{ extraction: MeetingExtraction; provider: ProviderId }> = []
   for (const w of windows) results.push(await runWindow(w))
 
-  const combined = combineWindowExtractions(results)
+  const combined = combineWindowExtractions(results.map((result) => result.extraction))
   // No generated recap or off-record observation can verify a spoken quote, even when the same words
   // were present in the model's context. For legacy plain transcripts, this remains the original text.
-  const extraction = verifyExtraction(combined, preparedText)
+  let extraction = verifyExtraction(combined, preparedText)
+  if (!hasExtractedContent(extraction) && results.some((result) => result.provider === 'local')) {
+    const api = configuredApiAfterLocal()
+    if (api) {
+      // Valid JSON with only unsupported facts is still unusable. Re-run only windows actually served by
+      // Local, once each; never re-bill a window already served by the configured API.
+      for (let i = 0; i < results.length; i++) {
+        if (results[i].provider === 'local') results[i] = await runWindow(windows[i], api)
+      }
+      extraction = verifyExtraction(combineWindowExtractions(results.map((result) => result.extraction)), preparedText)
+    }
+  }
   if (!hasExtractedContent(extraction)) throw new Error(EMPTY_EXTRACTION_MESSAGE)
   return { extraction, preparedText }
 }
