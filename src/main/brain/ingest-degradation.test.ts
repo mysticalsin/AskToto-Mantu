@@ -371,7 +371,7 @@ describe('brain ingest — provider-degradation paths', () => {
   // unindexed until a later reconcile happened to retry it. Now that on-device extraction is the DEFAULT
   // fallback, "usually valid JSON" is not good enough. The pinned llama-server only builds a grammar
   // for a nonempty schema; json_object alone silently permits plain prose.
-  describe('on-device extraction asks for constrained JSON decoding (MQA-100)', () => {
+  describe('on-device extraction asks for constrained JSON decoding (MQA-100, MQA-388)', () => {
     it('sends a nonempty object schema for a local extraction, so plain prose is rejected', async () => {
       writeFileSync(join(meetingsFolder, 'grammar-local.md'), '---\ndate: 2026-01-10\n---\nAcme call.', 'utf8')
       writeFileSync(join(userData, 'managed-config.json'), JSON.stringify({ allowedProviders: ['local'] }), 'utf8')
