@@ -40,7 +40,9 @@ describe('right-edge dock', () => {
     const hidden = render('hide')
     expect(hidden).toContain('aria-label="Open Métis"')
     expect(hidden).toContain('aria-expanded="false"')
-    expect(sidecar).toContain('onClick={onOpen}') // the invisible hit target still reveals on click
+    // The renderer retains its action handler; the native parked Hide window is click-through
+    // and is restored by the cursor watcher, not by this hidden button receiving a click.
+    expect(sidecar).toContain('onClick={onOpen}')
     expect(hidden).toMatch(/class="right-edge-sidecar__rail"[^>]*hidden=""/)
     expect(hidden).not.toContain('aria-label="Métis"')
     expect(hidden).not.toContain('Keep this answer')
