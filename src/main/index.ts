@@ -577,6 +577,7 @@ import {
   brainDir as brainStoreDir
 } from './brain/store'
 import { readEntityNamesForAsr } from './brain/entity-names'
+import { runIfBackgroundBrainIndexReady } from './brain/background-index-guard'
 import { buildBrainContext } from './brain/context'
 import { buildSystem, buildSystemParts } from './personas'
 import { applyCaveman } from '@shared/caveman-ask'
@@ -706,6 +707,7 @@ import {
   parseRecapMarkdown,
   recapMarkdownToHtml,
   resolveMeetingsFolder,
+  meetingsFolderPathWithoutMigration,
   ensureMeetingsFolder,
   isEncryptedFile,
   decryptToTemp,
@@ -9487,32 +9489,23 @@ if (!app.requestSingleInstanceLock()) {
   // reliably emit every watcher event. A one-minute cadence keeps Intelligence current without
   // depending on cloud-sync events; provider-free runs only repair already-saved local extractions.
   const BRAIN_RECONCILE_MS = 60 * 1000
-  setTimeout(() => {
-    // MQA-175: this timer is the boot step an unreadable `.brain` kills — it is the first thing after
-    // launch that decrypts index.json. When the previous run died before boot completed, this launch
-    // deliberately does not walk back into it: the brain resume and its reconcile interval are skipped
-    // for this session only, so the user reaches a working app instead of a sixth silent vanish. The
-    // watch is cleared in `finally` either way (FITO-185-E), so a throw from any brain step cannot leave
-    // boot-incomplete.json stuck for the next launch.
-    try {
-      if (earlyDeath) {
-        mainLog.warn(`[boot] safe start — skipping the brain backfill/reconcile resume: ${describeEarlyDeath(earlyDeath)}`)
-        auditLog('app.crash', { kind: 'safe_start', consecutive: earlyDeath.consecutive })
-      } else {
-        // Per-step isolation: one failing resume must not skip the remaining boot work or the finally clear.
+  let brainBackgroundInitialized = false
+  let brainTickInFlight = false
+  let brainIndexUnavailableLogged = false
+  const runBrainTick = async (): Promise<void> => {
+    if (brainTickInFlight) return
+    brainTickInFlight = true
+    const runSynchronousBrainWork = (): void => {
+      if (brainIndexUnavailableLogged) mainLog.info('[brain] background index became available again')
+      brainIndexUnavailableLogged = false
+      if (!brainBackgroundInitialized) {
+        // Only the first healthy tick resumes durable work. A cloud-pending first attempt must not
+        // consume the launch catch-up; the next minute gets the same chance.
         try {
           resumeBackfillIfPending()
         } catch (e) {
           mainLog.warn('[boot] resumeBackfillIfPending failed:', e)
         }
-        try {
-          reconcileMeetingsInBackground()
-        } catch (e) {
-          mainLog.warn('[boot] reconcileMeetingsInBackground failed:', e)
-        }
-        // Registered here rather than alongside the timer so safe start skips the recurring brain work too,
-        // not just the single resume — the reconcile tick reads the same index.json.
-        trackTimer(setInterval(reconcileMeetingsInBackground, BRAIN_RECONCILE_MS))
         // Product cadence is three named slots (06:00, 12:00, 18:00 America/Toronto), not an hourly
         // consolidation poll. Catch up if Métis was closed across a slot; then arm the next timeout.
         try {
@@ -9540,13 +9533,48 @@ if (!app.requestSingleInstanceLock()) {
         } catch (e) {
           mainLog.warn('[boot] runConsolidationIfDue failed:', e)
         }
+        brainBackgroundInitialized = true
       }
+      try {
+        reconcileMeetingsInBackground()
+      } catch (e) {
+        mainLog.warn('[boot] reconcileMeetingsInBackground failed:', e)
+      }
+    }
+    try {
+      const s = getSettings()
+      const indexPath = join(meetingsFolderPathWithoutMigration(s), '.brain', 'index.json')
+      // MQA-399: OneDrive can leave index.json dataless while stat() still succeeds. Hydrate and
+      // validate it asynchronously before ANY of the older synchronous Brain callers above run.
+      // A pending/invalid index skips this tick; the minute timer retries without blocking the UI.
+      const entered = await runIfBackgroundBrainIndexReady(indexPath, runSynchronousBrainWork)
+      if (!entered) {
+        if (!brainIndexUnavailableLogged) mainLog.warn('[brain] background index unavailable; retrying without blocking the main window')
+        brainIndexUnavailableLogged = true
+      }
+    } catch (e) {
+      mainLog.warn('[brain] background index preflight failed:', e)
     } finally {
-      // Power-save stays until here so the 15s brain step is not App-Napped; sentinel may already
-      // have been cleared earlier (G-SHOW/G-TIMER) — clearBootWatchOnce is idempotent.
+      brainTickInFlight = false
+    }
+  }
+  setTimeout(() => {
+    // MQA-175: a prior early death stays in safe-start for this session. No timer is installed, so
+    // it cannot accidentally re-enter the same saved Brain files on the next minute.
+    if (earlyDeath) {
+      mainLog.warn(`[boot] safe start — skipping the brain backfill/reconcile resume: ${describeEarlyDeath(earlyDeath)}`)
+      auditLog('app.crash', { kind: 'safe_start', consecutive: earlyDeath.consecutive })
       setBootPowerSaveBlock(false)
       clearBootWatchOnce('mqa-175')
+      return
     }
+    trackTimer(setInterval(() => { void runBrainTick() }, BRAIN_RECONCILE_MS))
+    void runBrainTick().finally(() => {
+      // The async preflight has a 2s deadline. Release the boot watch even if the File Provider
+      // never completes its underlying read; a later interval can retry once that request settles.
+      setBootPowerSaveBlock(false)
+      clearBootWatchOnce('mqa-175')
+    })
   }, 15_000)
 
   app.on('activate', () => {
