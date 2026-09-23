@@ -6,6 +6,14 @@ type LocalRecapProblem = 'invalid_completion' | 'invalid_format' | 'template_ech
 type ImportedRecapProblem = Exclude<LocalRecapProblem, 'invalid_completion'> | 'unsupported_number' | 'unsupported_quote'
 
 const normalized = (text: string): string => text.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase()
+const QUOTE_HEADINGS = new Set(['notable quotes', 'quotes', 'citations', 'zitate', 'citas', 'citazioni', 'citações'])
+const NO_QUOTE_MARKERS = new Set([
+  'none', 'no quotes', 'no notable quotes', 'no direct quotes', 'n a',
+  'aucune', 'aucun', 'aucune citation', 'pas de citation',
+  'keine', 'keine zitate', 'ninguna', 'sin citas',
+  'nessuna', 'nessuna citazione', 'nenhuma', 'sem citações',
+  'なし', '没有', '無', 'нет'
+])
 
 /** Top-level H2 sections only: code examples cannot satisfy the recap contract. */
 function sections(markdown: string): RecapSection[] {
@@ -89,6 +97,15 @@ export function importedRecapProblem(
   const structure = structuredRecapProblem(text, systemPrefix, spokenTranscript)
   if (structure) return structure
   const actual = sections(text)
+  const declared = sections(systemPrefix)
+  const quoteIndex = declared.length - 1
+  // The model may translate headings, but the prompt's section order is fixed. An inserted/reordered
+  // section can otherwise move unquoted quotes away from the only section we verify line by line.
+  if (actual.length !== declared.length ||
+    actual.slice(0, quoteIndex).some((section) => QUOTE_HEADINGS.has(section.heading)) ||
+    actual.some((section, index) => declared.some((expected, expectedIndex) => expected.heading === section.heading && expectedIndex !== index))) {
+    return 'invalid_format'
+  }
   const claimed = actual.map((section) => section.body.replace(/^\s*(?:[-*+] |\d+[.)] )/gm, '')).join('\n')
   // Reject obvious skeleton/template output, but do not reject legitimate "None" sections: the prompt
   // explicitly asks for them where no decision or next step was recorded.
@@ -140,12 +157,17 @@ export function importedRecapProblem(
   for (const match of claimed.matchAll(/"([^"\n]+)"|“([^”\n]+)”|«([^»\n]+)»/gu)) {
     if (!said(match[1] || match[2] || match[3])) return 'unsupported_quote'
   }
-  // The requested last section is verbatim quotes, including when the model does not add quotation
-  // marks. A short one/two-word absence marker is allowed in any selected summary language.
-  const quoteSection = actual[sections(systemPrefix).length - 1]
+  // The requested last section is verbatim quotes, including when the model omits quotation marks.
+  // Only explicit absence markers may bypass speech alignment; length or an unmatched opening quote
+  // is never evidence that a line is safe.
+  const quoteSection = actual[quoteIndex]
   for (const rawLine of quoteSection.body.split(/\r?\n/)) {
     const line = rawLine.trim().replace(/^(?:[-*+] |\d+[.)] )/, '').replace(/^[^:：]{1,50}[:：]\s*/, '')
-    if (!line || /["“«]/u.test(line) || wordTokens(line).split(' ').length <= 2) continue
+    if (!line || (!/["“”«»]/u.test(line) && NO_QUOTE_MARKERS.has(wordTokens(line)))) continue
+    // The whole line must be a balanced quotation before the global balanced-quote check above can
+    // stand in for line alignment. A dangling opening mark or extra unquoted claim still gets checked.
+    const quotedLine = /^(?:"[^"\n]+"|“[^”\n]+”|«[^»\n]+»)(?:\s*[—–-]\s*(.+))?$/u.exec(line)
+    if (quotedLine && (!quotedLine[1] || speakerLabels.some((speaker) => speaker?.trim() === quotedLine[1]?.trim()))) continue
     if (!said(line)) return 'unsupported_quote'
   }
   return null

@@ -132,4 +132,34 @@ describe('MQA-365 imported recap completion gate', () => {
     const splitRecap = recap.replace('"Send the checklist tomorrow."', '"We will send the checklist tomorrow."')
     expect(importedRecapProblem(splitRecap, prefix, splitSpeech, ['Speaker 1', 'Speaker 2', 'Speaker 3'])).toBe('unsupported_quote')
   })
+
+  it.each(['Approved.', 'Deal closed.', '“Approved merger'])(
+    'MQA-365 rejects a fabricated notable quote without relying on balanced delimiters: %s', (line) => {
+      expect(importedRecapProblem(recap.replace('"Send the checklist tomorrow."', line), prefix, speech)).toBe('unsupported_quote')
+    }
+  )
+
+  it('does not mistake an unmatched quote mark on an absence word for a valid absence marker', () => {
+    expect(importedRecapProblem(recap.replace('"Send the checklist tomorrow."', '“None'), prefix, speech)).toBe('unsupported_quote')
+  })
+
+  it('accepts a grounded quote with its known speaker attribution outside the quotation marks', () => {
+    expect(importedRecapProblem(recap.replace('"Send the checklist tomorrow."', '"Send the checklist tomorrow." — Speaker 1'), prefix, speech, ['Speaker 1'])).toBeNull()
+  })
+
+  it('allows only explicit absence markers when the notable-quotes section has no speech quote', () => {
+    expect(importedRecapProblem(recap.replace('- "Send the checklist tomorrow."', 'None.'), prefix, speech)).toBeNull()
+    expect(importedRecapProblem(recap.replace('- "Send the checklist tomorrow."', 'Aucune.'), prefix, speech)).toBeNull()
+  })
+
+  it('does not let an extra heading move an unquoted quote outside the checked section', () => {
+    const fabricated = recap.replace('- "Send the checklist tomorrow."', '- Approved.')
+    expect(importedRecapProblem(fabricated.replace('## Notable quotes', '## Appendix\nOther information.\n## Notable quotes'), prefix, speech)).toBe('invalid_format')
+  })
+
+  it('does not let reordered headings move an unquoted quote outside the checked section', () => {
+    const fabricated = recap.replace('- "Send the checklist tomorrow."', '- Approved.')
+    expect(importedRecapProblem(fabricated.replace('## Open questions\nNone.\n## Notable quotes\n- Approved.', '## Notable quotes\n- Approved.\n## Open questions\nNone.'), prefix, speech)).toBe('invalid_format')
+    expect(importedRecapProblem(fabricated.replace('## Open questions\nNone.\n## Notable quotes\n- Approved.', '## Local saying\n- Approved.\n## Open questions\nNone.'), prefix, speech)).toBe('invalid_format')
+  })
 })
