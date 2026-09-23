@@ -120,8 +120,11 @@ brew install xcodegen          # once
 npm run package:native-mac:local     # syncs version from package.json, xcodegen, xcodebuild, ditto zip
 ```
 
-This artifact is local-only and is not published by tagged Release CI until a separate Developer ID
-signing and notarization lane exists. It is not produced by electron-builder.
+This ad-hoc artifact is local-only and is never uploaded by tagged Release CI. CI runs the separate
+`scripts/build-native-mac-release.mjs` lane, which tests MetisKit, builds the SwiftUI shell with a
+Developer ID identity, notarizes and staples the app, and verifies the final ZIP before upload. A
+matching `Metis-Native-<version>.zip` filename alone is not release evidence. Neither path uses
+electron-builder.
 `npm run package:native-mac:local` runs `xcodegen generate` for you.
 
 ## Roadmap (next, in order)

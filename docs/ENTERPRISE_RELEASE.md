@@ -1,12 +1,14 @@
 # Enterprise Release Checklist - Métis
 
-**A public tag is blocked until both production signing lanes pass.**
+**A public tag is blocked until all three production signing lanes pass.**
 
-`.github/workflows/release.yml` requires the full Apple Developer ID and notarization secret set for
-the macOS Electron DMG and a trusted Authenticode identity for Windows. It does not publish an ad-hoc
-macOS artifact. The native SwiftUI ZIP is excluded from public releases until it has its own verified
-Developer ID signing and notarization pipeline. This repository holds no signing material, and a merged
-version bump is not a published release.
+`.github/workflows/release.yml` requires Developer ID signing and notarization for both the Electron
+macOS installer and the native SwiftUI Mac ZIP, plus a trusted Authenticode identity for Windows.
+The ad-hoc native QA ZIP remains separate and cannot enter the release bundle. The workflow stages the
+same ten verified assets as drafts on both `mysticalsin/AskToto-Mantu` and
+`mysticalsin/Metis-Releases`, compares GitHub's SHA-256 digest and size to each local asset, then
+publishes the source release before marking the update feed latest. This repository holds no signing
+material, and a merged version bump is not a published release.
 
 Use this before any customer build or public tag.
 
@@ -44,14 +46,16 @@ none of the gates below execute. See `docs/MANTU-IT-REQUEST.md` for the recorded
    in-app update starts working for them.
 8. Seed the `ffmpeg-sidecar-v1` release once (see "ffmpeg Sidecar Provisioning" below) — release CI cannot
    build without it.
-9. Bump `package.json`'s `version`, then tag `vX.Y.Z` from `main` — the tag must exactly match, or
+9. Ensure `CSC_LINK` is a base64-encoded Developer ID Application `.p12` for the native CI keychain
+   import. `GH_TOKEN` needs release read/write access to **both** GitHub repositories. Bump
+   `package.json`'s `version`, then tag `vX.Y.Z` from `main` — the tag must exactly match, or
    `release.yml`'s first step fails the job before any build work starts.
-10. Publish the update feed on `mysticalsin/Metis-Releases`, then **immediately push the release
-    tag to the Forgejo twin** (`ssh://forgejo/tony/Metis-Releases.git`). Forgejo push-mirrors both
-    repos to GitHub and deletes any ref it does not hold — a tag that exists only on GitHub gets
-    deleted on the next sync, which demotes the published release to a hidden draft and silently
-    rolls `/releases/latest` back to an older version (this happened to v1.6.3/v1.6.5/v1.6.6 on
-    2026-08-26). A release is not landed until its tag exists on both remotes. As a backstop, the
+10. Create the matching release tag on the `tony/Metis-Releases` Forgejo twin **before** the
+    GitHub publish job runs, and confirm that its GitHub mirror has the tag. The publisher refuses
+    to auto-create a GitHub-only feed tag. Forgejo push-mirrors both repos to GitHub and deletes any
+    ref it does not hold — a tag that exists only on GitHub gets deleted on the next sync, which can
+    demote the published release and roll `/releases/latest` back. A release is not landed until
+    its tag exists on both remotes. As a backstop, the
     GitHub ruleset `protect-release-tags` on Metis-Releases blocks tag deletion outright; to
     intentionally delete a release tag, disable the ruleset, delete, and re-arm it.
 11. The same mirror rule binds this code repo: `tony/AskToto-Mantu` on Forgejo push-mirrors to
@@ -139,10 +143,16 @@ no manual seeding step for this one, unlike the ffmpeg sidecar above.
 - `scripts/check-version-parity.mjs` runs first in every release job: the pushed tag must equal
   `v<package.json version>` exactly, and (best-effort) must not already exist as a release — otherwise
   electron-builder would publish onto/overwrite an existing release instead of creating a new one.
-- `release-verify` (needs both `release-macos` and `release-windows`) checks that the resulting GitHub
-  release actually has both platforms' installers + `latest*.yml` metadata, and marks it draft if not —
-  a single-platform failure must never leave a half-published release live. The macOS artifact must be
-  Developer ID-signed and notarized; the unsigned native SwiftUI ZIP is not a public release asset.
+- `release-native-macos` runs MetisKit tests, builds the SwiftUI app with a Developer ID identity
+  from the configured Apple team, notarizes a submission ZIP, staples the app, then verifies the
+  **final** ZIP after re-extraction. It cannot use the ad-hoc QA builder.
+- `release-verify` needs Electron macOS, native macOS, and Windows jobs. It rejects missing or
+  unexpected files, missing GitHub asset digests, changed bytes, and partial drafts before either
+  release becomes public. A retry can fill only verified missing assets in a draft; it refuses to
+  mutate an already public release.
+- Publishing two repositories is not an atomic GitHub transaction. If the feed publication fails
+  after source publication, the source release can be public while the feed remains a draft. The
+  workflow fails and requires operator reconciliation; it never reports success in that state.
 
 ## Direct Release Commands
 

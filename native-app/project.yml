@@ -26,9 +26,8 @@ packages:
 targets:
   Metis:
     type: application
-    # Local packaging (scripts/build-native-mac.mjs) builds the macOS destination only and zips
-    # Metis.app as Metis-Native-<version>.zip. It is not a public release asset until it has its own
-    # Developer ID signing and notarization lane. iOS remains a supported destination for local Xcode runs.
+    # The local QA builder produces an ad-hoc ZIP. Tagged CI uses a separate Developer ID signing,
+    # notarization, stapling, and final-ZIP verification lane. iOS remains a local Xcode destination.
     supportedDestinations: [macOS, iOS]
     sources:
       - App

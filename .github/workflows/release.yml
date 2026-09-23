@@ -1,9 +1,8 @@
 name: Release
 
-# Publishes only verified customer installers to this repository's public GitHub Releases page on a
-# version tag push (v1.2.3). macOS requires Developer ID signing plus notarization and Windows requires
-# trusted Authenticode signing. Missing signing inputs fail the workflow before artifacts can reach the
-# public draft/publish stage; local ad-hoc builds remain a separate, non-public developer workflow.
+# Stages the exact same verified assets as drafts on both GitHub repositories before publication.
+# The private source release is published first; the public updater feed is published and marked latest
+# only after source read-back. Missing signing inputs or an unmirrored feed tag fail before staging.
 on:
   push:
     tags:
@@ -198,6 +197,51 @@ jobs:
             release/*.blockmap
             release/latest-mac.yml
 
+  release-native-macos:
+    name: Native SwiftUI macOS release
+    needs: release-quality
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify tag matches package.json version
+        run: node scripts/check-version-parity.mjs
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+      - name: Require Developer ID and notarization inputs
+        run: node scripts/check-release-secrets.mjs mac
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      # CSC_LINK must be the base64-encoded Developer ID Application .p12 for this action.
+      # Its keychain is temporary and removed by the action's post step.
+      - uses: apple-actions/import-codesign-certs@v7
+        with:
+          p12-file-base64: ${{ secrets.CSC_LINK }}
+          p12-password: ${{ secrets.CSC_KEY_PASSWORD }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.3
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Test, sign, notarize, staple, and verify native ZIP
+        run: node scripts/build-native-mac-release.mjs --out-dir release
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: metis-release-native-macos
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
+          path: release/Metis-Native-*.zip
+
   release-windows:
     name: Windows release
     needs: release-quality
@@ -305,12 +349,10 @@ jobs:
             release/*.blockmap
             release/latest.yml
 
-  # Publish only after notarized Electron macOS + signed Windows installers both pass.
-  # Assets first land on an invisible draft; the draft becomes public only after the complete set
-  # is verified in that same release.
+  # No public release is changed until all three platform lanes pass.
   release-verify:
-    name: Publish verified Mac + Windows release
-    needs: [release-macos, release-windows]
+    name: Publish verified dual-repository release
+    needs: [release-macos, release-native-macos, release-windows]
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -323,106 +365,13 @@ jobs:
         with:
           name: metis-release-windows
           path: release-bundle/windows
-      - name: Resolve publish repo
-        id: publish-repo
-        run: |
-          owner=$(grep -oE '^\s*owner:\s*\S+' electron-builder.yml | awk '{print $2}')
-          repo=$(grep -oE '^\s*repo:\s*\S+' electron-builder.yml | awk '{print $2}')
-          echo "owner=$owner" >> "$GITHUB_OUTPUT"
-          echo "repo=$repo" >> "$GITHUB_OUTPUT"
-      - name: Verify bundle, upload to draft, then publish atomically
+      - uses: actions/download-artifact@v4
+        with:
+          name: metis-release-native-macos
+          path: release-bundle/native
+      - name: Verify updater metadata
+        run: node scripts/check-update-metadata.mjs release-bundle/macos/latest-mac.yml release-bundle/windows/latest.yml
+      - name: Stage, verify digests, and publish source before feed
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
-        run: |
-          set -euo pipefail
-          repo="${{ steps.publish-repo.outputs.owner }}/${{ steps.publish-repo.outputs.repo }}"
-          tag="$GITHUB_REF_NAME"
-          version="${tag#v}"
-          shopt -s nullglob
-
-          required_files=(
-            "release-bundle/macos/Metis-${version}.dmg"
-            "release-bundle/macos/Metis-${version}.dmg.blockmap"
-            "release-bundle/macos/Metis-${version}.zip"
-            "release-bundle/macos/Metis-${version}.zip.blockmap"
-            "release-bundle/macos/latest-mac.yml"
-            "release-bundle/windows/Metis-Setup-${version}.exe"
-            "release-bundle/windows/Metis-Setup-${version}.exe.blockmap"
-            "release-bundle/windows/Metis-Portable-${version}.exe"
-            "release-bundle/windows/latest.yml"
-          )
-          for file in "${required_files[@]}"; do
-            [ -f "$file" ] || { echo "::error::Missing required release asset: $file"; exit 1; }
-          done
-
-          node scripts/check-update-metadata.mjs \
-            release-bundle/macos/latest-mac.yml \
-            release-bundle/windows/latest.yml
-
-          mapfile -t files < <(
-            find release-bundle/macos release-bundle/windows -mindepth 1 -maxdepth 1 -type f -print | LC_ALL=C sort
-          )
-          [ "${#files[@]}" -eq "${#required_files[@]}" ] || {
-            echo "::error::Release bundle contains missing or unexpected files."
-            printf '  %s\n' "${files[@]}"
-            exit 1
-          }
-          expected_assets=$(printf '%s\n' "${files[@]##*/}" | LC_ALL=C sort)
-          required_assets=$(printf '%s\n' "${required_files[@]##*/}" | LC_ALL=C sort)
-          [ "$expected_assets" = "$required_assets" ] || {
-            echo "::error::Release bundle does not exactly match the allowed asset set for $tag."
-            diff -u <(printf '%s\n' "$required_assets") <(printf '%s\n' "$expected_assets") || true
-            exit 1
-          }
-
-          assert_draft() {
-            local draft
-            draft=$(gh release view "$tag" --repo "$repo" --json isDraft --jq '.isDraft')
-            [ "$draft" = "true" ] || {
-              echo "::error::Refusing to mutate public release $tag on $repo."
-              exit 1
-            }
-          }
-
-          set +e
-          lookup=$(gh api "repos/$repo/releases/tags/$tag" --jq '.draft' 2>&1)
-          lookup_status=$?
-          set -e
-          if [ "$lookup_status" -eq 0 ]; then
-            [ "$lookup" = "true" ] || { echo "::error::Refusing to overwrite public release $tag"; exit 1; }
-            # A failed prior run can leave stale assets in its draft. Delete only the confirmed draft;
-            # retain the tag, then recreate a clean draft so no unreviewed asset can survive a retry.
-            assert_draft
-            gh release delete "$tag" --repo "$repo" --yes
-          elif ! grep -qi 'HTTP 404' <<<"$lookup"; then
-            echo "::error::Could not safely determine whether $tag already exists on $repo."
-            echo "$lookup"
-            exit 1
-          fi
-
-          notes="Métis desktop installers: Developer ID-signed and notarized macOS, plus Authenticode-signed Windows."
-          gh release create "$tag" --repo "$repo" --draft --title "Métis $tag" --notes "$notes"
-
-          # Recheck immediately before both remote mutations. Tag-scoped workflow concurrency prevents
-          # another Actions retry from entering this critical section at the same time.
-          assert_draft
-          gh release upload "$tag" "${files[@]}" --repo "$repo"
-
-          actual_assets=$(gh release view "$tag" --repo "$repo" --json assets --jq '.assets[].name' | LC_ALL=C sort)
-          [ "$actual_assets" = "$expected_assets" ] || {
-            echo "::error::Draft release asset set differs from the reviewed local bundle."
-            diff -u <(printf '%s\n' "$expected_assets") <(printf '%s\n' "$actual_assets") || true
-            exit 1
-          }
-
-          assert_draft
-          # --latest is load-bearing, not belt-and-braces. GitHub resolves /releases/latest as the most
-          # recent non-prerelease by created_at, and EVERY release on Metis-Releases shares
-          # created_at=2026-07-18T14:54:45Z because all seven tags point at the same commit. The sort key
-          # is degenerate and the tie-break is undocumented. Both update paths read that one pointer —
-          # updater.ts's About check hits api.github.com/.../releases/latest, and electron-updater's
-          # GitHubProvider hits github.com/.../releases/latest — so pin it explicitly.
-          gh release edit "$tag" --repo "$repo" --draft=false --latest
-          published=$(gh release view "$tag" --repo "$repo" --json isDraft --jq '.isDraft')
-          [ "$published" = "false" ] || { echo "::error::Release $tag did not become public."; exit 1; }
-          echo "Published complete Mac + Windows release $tag on $repo with an exact ${#files[@]}-asset set."
+        run: node scripts/publish-release-bundle.mjs release-bundle

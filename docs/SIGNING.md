@@ -24,9 +24,10 @@ The repo can enforce build gates and package shapes. It cannot create Tony's cer
 | Microsoft Store | `npm run release:win:store` | AppX package builds locally; Microsoft signs Store-submitted packages after upload |
 
 The tag workflow mirrors the direct-release gates with no ad-hoc exception: missing Apple
-`CSC_*` / `APPLE_*` secrets fail the macOS job before it builds or uploads an artifact. The public
-release accepts only Developer ID-signed, notarized macOS artifacts; Windows `WIN_CSC_*` remains a
-hard fail. Local ad-hoc packages are QA-only and must never be uploaded to the public release feed.
+`CSC_*` / `APPLE_*` secrets fail both macOS jobs before they build or upload an artifact. The native
+SwiftUI job imports the Developer ID `.p12` from base64-encoded `CSC_LINK`, runs the MetisKit tests,
+and verifies the signed, notarized, stapled app after extracting the final ZIP. Windows
+`WIN_CSC_*` remains a hard fail. Local ad-hoc packages are QA-only and must never be uploaded.
 
 Every command above also runs two native-binary provisioning gates first: `scripts/check-ffmpeg-sidecar.mjs`
 (the LGPL decoder sidecar) and `scripts/check-sherpa-platform.mjs` (the Parakeet on-device ASR addon for
@@ -44,7 +45,8 @@ Needed owner inputs:
 - Developer ID Application certificate exported as `.p12`.
 - App-specific password for notarization.
 - Apple Team ID.
-- GitHub token that can publish to `mysticalsin/Metis-Releases`.
+- GitHub token that can read and publish releases in both `mysticalsin/AskToto-Mantu` and
+  `mysticalsin/Metis-Releases`.
 
 Environment:
 
@@ -58,11 +60,18 @@ export APPLE_TEAM_ID="XXXXXXXXXX"
 npm run release
 ```
 
-The release pipeline signs, notarizes, publishes to the update feed, then runs:
+The Electron release build signs and notarizes, then runs:
 
 ```bash
 node scripts/verify-signing.mjs --require-notarized
 ```
+
+The native SwiftUI release job is a separate CI lane. It uses the same Apple account and team
+credentials, but `CSC_LINK` must be base64-encoded for its temporary keychain import. The job
+fails if it cannot find exactly one matching Developer ID Application identity, if notarization is
+not accepted, or if the final `Metis-Native-<version>.zip` fails signature, stapler, or Gatekeeper
+verification. Its `MetisKit` tests cover native logic; the generated SwiftUI app is built and
+signature-checked, but this lane does not claim interactive UI automation.
 
 ## Mac App Store
 
@@ -100,7 +109,7 @@ Verified: Microsoft says public Win32 MSI/EXE Store submissions are not re-signe
 Needed owner inputs:
 
 - Authenticode `.pfx` certificate from a trusted CA, or a future wired Azure Artifact Signing flow.
-- GitHub token that can publish to `mysticalsin/Metis-Releases`.
+- GitHub token that can read and publish releases in both target GitHub repositories.
 
 Environment:
 
