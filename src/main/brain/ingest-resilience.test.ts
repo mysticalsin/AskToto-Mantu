@@ -35,7 +35,7 @@ describe('brain ingest resilience (T6 6a/6b)', () => {
     queueMicrotask(() => opts.handlers.onError(message))
     return { abort: () => {} }
   }
-  const respondJson = (json = '{}') => (opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
+  const respondJson = (json = '{"title24":"Synthetic fixture"}') => (opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
     queueMicrotask(() => {
       opts.handlers.onDelta(json)
       opts.handlers.onDone({})
@@ -132,7 +132,7 @@ describe('brain ingest resilience (T6 6a/6b)', () => {
     createStreamMock
       .mockImplementationOnce((opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
         queueMicrotask(() => {
-          opts.handlers.onDelta('{}')
+          opts.handlers.onDelta('{"title24":"Synthetic fixture"}')
           opts.handlers.onDone({}, { status: 'incomplete', reason: 'length' })
         })
         return { abort: () => {} }

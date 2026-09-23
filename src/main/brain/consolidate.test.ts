@@ -10,12 +10,12 @@ import { brainBackfillProgress, whenIndexWritesSettle } from './ingest'
 
 vi.mock('electron')
 
-// Same fake as ingest-progress.test.ts: every completion resolves instantly with an empty-but-valid
+// Same fake as ingest-progress.test.ts: every completion resolves instantly with a minimal valid
 // extraction — only startBackfill's synchronous QUEUEING is under test here, not extraction content.
 vi.mock('../llm', () => ({
   createStream: vi.fn((opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
     queueMicrotask(() => {
-      opts.handlers.onDelta('{}')
+      opts.handlers.onDelta('{"title24":"Synthetic fixture"}')
       opts.handlers.onDone({})
     })
     return { abort: () => {} }

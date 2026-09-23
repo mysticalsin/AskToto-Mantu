@@ -512,9 +512,11 @@ export function combineWindowExtractions(windows: MeetingExtraction[]): MeetingE
 
 // ── Verification (Task MI-4 — "no unverified figure ever shown") ────────────────────────────────────
 
-/** Every numeric_fact + every commitment quote is checked against the redacted canonical transcript,
- *  never generated notes, off-record debrief, or redacted-away text. Demotes confidence to AMBIGUOUS on
- *  failure; never strips the item (quarantined for human review). Pure and directly unit-testable. */
+/** Ground model-authored claims against the redacted canonical transcript, never generated notes,
+ *  off-record debrief, or redacted-away text. Unsupported identities are omitted before they can
+ *  mint entities; unsupported roles/stages are cleared. Numeric and quote-bearing claims are
+ *  retained with AMBIGUOUS confidence for review, but unsupported promises are excluded from the
+ *  unbadged ledger by ingestExtraction. Pure/exported for adversarial provider-output tests. */
 /** Language-switch markers ("_[conversation switches to X]_", written by transcripts.ts's
  *  formatTranscript) are renderer-injected prose, not speech — a quote must never VERIFY against one.
  *  Applied to the grounding reference in EVERY alignment check in this module (verifyExtraction,
@@ -527,17 +529,117 @@ function stripLanguageMarkers(text: string): string {
   return text.replace(/^_?\[conversation switches to [^\]]+\]_?$/gm, '')
 }
 
+/** Exact, whole-token mention only. A one-word name must not match part of an unrelated word, and
+ *  alignQuote's fuzzy path is intentionally too permissive for minting a person/account/deal identity. */
+function foldMention(value: string): string {
+  return value.normalize('NFKD').replace(/\p{M}/gu, '')
+    .replace(/[.'’]/gu, '') // L'Oréal/Loreal and I.B.M./IBM ASR variants
+    .toLowerCase().replace(/\s+/g, ' ').trim()
+}
+
+function containsMention(source: string, value: string): boolean {
+  const phrase = foldMention(value)
+  if (!phrase) return false
+  const word = /[\p{L}\p{N}]/u
+  let at = source.indexOf(phrase)
+  while (at !== -1) {
+    const before = source[at - 1]
+    const after = source[at + phrase.length]
+    if ((!before || !word.test(before)) && (!after || !word.test(after))) return true
+    at = source.indexOf(phrase, at + 1)
+  }
+  return false
+}
+
+/** A bare calendar word is not proof of a person's identity: "in May" and "May 2027" are common
+ *  meeting dates. Accept these single-word names only when they appear as an actual speaker label.
+ *  Other names retain normal mention matching so this guard does not change general extraction. */
+const CALENDAR_PERSON_NAMES = new Set([
+  'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september',
+  'october', 'november', 'december', 'janvier', 'fevrier', 'mars', 'avril', 'mai',
+  'juin', 'juillet', 'aout', 'septembre', 'octobre', 'novembre', 'decembre'
+])
+
+function personNameGrounded(grounding: string, foldedGrounding: string, name: string): boolean {
+  if (!containsMention(foldedGrounding, name)) return false
+  const candidate = foldMention(name)
+  if (!CALENDAR_PERSON_NAMES.has(candidate)) return true
+  return grounding.split('\n').some((line) => {
+    // Both plain "May: ..." and saved "**[00:00:01] Them (May):** ..." transcript shapes.
+    const label = /^(?:\*\*\[[^\]]+\]\s*)?([^:\n]{1,80}):(?:\*\*)?(?:\s|$)/.exec(line.trim())?.[1]
+    if (!label) return false
+    const speaker = foldMention(label)
+    return speaker === candidate || /\(([^()]+)\)$/.exec(speaker)?.[1] === candidate
+  })
+}
+
+/** A role, organization, or sales stage is a RELATIONSHIP claim, not merely a word mentioned
+ *  somewhere in a long call. Require the subject and claimed value in one source line. */
+function sameLineMentions(lines: string[], subject: string, value: string): boolean {
+  return lines.some((line) => containsMention(line, subject) && containsMention(line, value))
+}
+
+function hasExtractedContent(x: MeetingExtraction): boolean {
+  return !!(
+    x.title24.trim() || x.topics.some((topic) => topic.trim()) || x.account || x.people.length ||
+    x.deal || x.signals.some((sig) => sig.confidence !== 'AMBIGUOUS' && sig.statement.trim()) ||
+    x.missed_signals.some((sig) => sig.confidence !== 'AMBIGUOUS' && sig.statement.trim()) ||
+    x.commitments.some((c) => c.confidence !== 'AMBIGUOUS' && c.text.trim()) ||
+    x.numeric_facts.some((f) => f.confidence !== 'AMBIGUOUS') ||
+    x.feedback.some((item) => item.confidence !== 'AMBIGUOUS' && item.note.trim())
+  )
+}
+
+const EMPTY_EXTRACTION_MESSAGE = 'No meeting facts were extracted from this transcript. Retry Intelligence indexing or choose another AI provider.'
+
+function verifyQuotedClaim<T extends { quote: string; confidence: Confidence }>(item: T, grounding: string): T {
+  if (item.confidence !== 'EXTRACTED') return item
+  if (!item.quote) return { ...item, confidence: 'INFERRED' }
+  return alignQuote(item.quote, grounding) ? item : { ...item, confidence: 'AMBIGUOUS' }
+}
+
 export function verifyExtraction(x: MeetingExtraction, preparedText: string): MeetingExtraction {
   const grounding = stripLanguageMarkers(preparedText)
+  const folded = foldMention(grounding)
+  const lines = grounding.split('\n').map(foldMention)
+  const account = x.account && containsMention(folded, x.account.name)
+    ? {
+        ...x.account,
+        // Industry classification may be a useful inference, but it cannot be EXTRACTED if nobody
+        // actually said the sector. The account name being present does not prove its industry.
+        sector_confidence: x.account.sector_confidence === 'EXTRACTED' &&
+          !containsMention(folded, x.account.sector)
+          ? 'INFERRED' as const
+          : x.account.sector_confidence
+      }
+    : null
+  const people = x.people
+    .filter((p) => personNameGrounded(grounding, folded, p.name))
+    .map((p) => ({
+      ...p,
+      role: p.role && sameLineMentions(lines, p.name, p.role) ? p.role : null,
+      org: p.org && sameLineMentions(lines, p.name, p.org) ? p.org : null
+    }))
+  const deal = x.deal && x.deal.name.trim() && containsMention(folded, x.deal.name)
+    ? {
+        ...x.deal,
+        stage: x.deal.stage && sameLineMentions(lines, x.deal.name, x.deal.stage)
+          ? x.deal.stage : '',
+        velocity: x.deal.velocity.signal !== 'no-hard-date-found' &&
+          !alignQuote(x.deal.velocity.evidence, grounding)
+          ? { signal: 'no-hard-date-found' as const, evidence: '' }
+          : x.deal.velocity
+      }
+    : null
   const numeric_facts = x.numeric_facts.map((f) => {
     const outcome = verifyNumericFact({ value: f.value, quote: f.quote, unit: f.unit ?? undefined }, grounding)
     return outcome === 'verified' ? f : { ...f, confidence: 'AMBIGUOUS' as const }
   })
-  const commitments = x.commitments.map((c) => {
-    if (!c.quote) return c // '' is the documented "paraphrase-only" case — nothing to verify
-    return alignQuote(c.quote, grounding) ? c : { ...c, confidence: 'AMBIGUOUS' as const }
-  })
-  return { ...x, numeric_facts, commitments }
+  const commitments = x.commitments.map((c) => verifyQuotedClaim(c, grounding))
+  const signals = x.signals.map((sig) => verifyQuotedClaim(sig, grounding))
+  const missed_signals = x.missed_signals.map((sig) => verifyQuotedClaim(sig, grounding))
+  const feedback = x.feedback.map((item) => verifyQuotedClaim(item, grounding))
+  return { ...x, account, people, deal, numeric_facts, commitments, signals, missed_signals, feedback }
 }
 
 /** Deal amount verification: the full three-rule verifyNumericFact guarantee (quote aligns + value
@@ -684,7 +786,9 @@ async function extractMeeting(
   const combined = combineWindowExtractions(results)
   // No generated recap or off-record observation can verify a spoken quote, even when the same words
   // were present in the model's context. For legacy plain transcripts, this remains the original text.
-  return { extraction: verifyExtraction(combined, preparedText), preparedText }
+  const extraction = verifyExtraction(combined, preparedText)
+  if (!hasExtractedContent(extraction)) throw new Error(EMPTY_EXTRACTION_MESSAGE)
+  return { extraction, preparedText }
 }
 
 /** A Métis meeting's notes are generated output, not transcript evidence. External plain transcript
@@ -900,6 +1004,9 @@ export async function mergeExtraction(
     acc.sector_confidence = acc.sector_provenance.confidence
     pushUnique(acc.meetings, ref, (m) => m.file)
     for (const sig of x.signals) {
+      // Account win/loss reason rows have no confidence badge. A paraphrase or unsupported quote
+      // cannot silently become a verified historical reason there.
+      if (preparedText !== undefined && (sig.confidence !== 'EXTRACTED' || !sig.quote)) continue
       const bucket = sig.kind === 'positive' ? acc.win_reasons : sig.kind === 'objection' ? acc.loss_reasons : null
       if (bucket) pushUnique(bucket, { statement: sig.statement, quote: sig.quote, meeting: ref.file }, (r) => r.statement + r.meeting)
     }
@@ -934,7 +1041,9 @@ export async function mergeExtraction(
     // same as the deal fields), with the full history in org_provenance.superseded — this is what makes
     // lintBrain's multi-account detection below possible at all; the old "first-write-wins, never
     // overwrite" rule meant a person's account froze at whichever meeting mentioned them first.
-    const org = p.org || x.account?.name || null
+    // Co-mentioning a person and an account in one meeting does not establish employment. The model
+    // must state an org for this person; verifyExtraction has already removed an ungrounded one.
+    const org = p.org || null
     if (org) {
       person.org_provenance = mergeProvenant(
         person.org_provenance,
@@ -969,8 +1078,8 @@ export async function mergeExtraction(
     }
     addNode(`person:${pslug}`, 'person', p.name)
     addEdge(`person:${pslug}`, meetingId, 'attends', p.confidence)
-    if (accountSlug) {
-      addEdge(`person:${pslug}`, `account:${accountSlug}`, 'works-at', p.org ? 'EXTRACTED' : 'INFERRED')
+    if (accountSlug && org && resolveEntitySlug(aliasMap, 'account', org) === accountSlug) {
+      addEdge(`person:${pslug}`, `account:${accountSlug}`, 'works-at', p.confidence)
       const acc = cloneEntity(readAccount(s, accountSlug))
       if (acc) {
         pushUnique(acc.people, p.name, (n) => n)
@@ -1636,6 +1745,7 @@ export async function ingestExtraction(
   // A persisted checkpoint can predate verification plumbing. Re-run deterministic verification before
   // its merge so every recovered amount, date, commitment, and band uses the same grounding rules.
   x = preparedText === undefined ? x : verifyExtraction(x, preparedText)
+  if (preparedText !== undefined && !hasExtractedContent(x)) throw new Error(EMPTY_EXTRACTION_MESSAGE)
   const key = indexKey ?? basename(file)
   const sourceMode = readMeetingSourceMode(md)
   // Frontmatter dates aren't always bare tokens: hand-authored or vault-exported files commonly quote
@@ -1702,13 +1812,20 @@ export async function ingestExtraction(
   // file and the merged entities in agreement.
   const aliasMap = readAliasMap(s)
   applyCorrections(x, aliasMap)
+  // The stored extraction retains uncertain claims for human review, but the unbadged Commitment
+  // Ledger must contain only spoken promises backed by a source quote. Direct fixture callers that
+  // omit preparedText retain their legacy merge semantics; every production job supplies it.
+  const mergeable = preparedText === undefined ? x : {
+    ...x,
+    commitments: x.commitments.filter((c) => c.confidence === 'EXTRACTED' && !!c.quote)
+  }
   await writeMeetingExtraction(s, extractionSlug(key), x)
-  await mergeExtraction(s, x, ref, aliasMap, preparedText)
+  await mergeExtraction(s, mergeable, ref, aliasMap, preparedText)
   // Task MI-5: regenerate the touched entity pages + this meeting's note card right after every merge —
   // live AND backfill alike (index regeneration is throttled separately; see finishJob/maybeFinishDrain
   // below, which mirrors exactly how lintBrain itself batches). No-ops entirely when publishBrainPages
   // is off, so this costs nothing when the mirror isn't in use.
-  await trackedPublication(() => publishForExtraction(s, x, ref, aliasMap))
+  await trackedPublication(() => publishForExtraction(s, mergeable, ref, aliasMap))
   await updateIndex(s, (idx) => {
     const version = sourceVersion ?? meetingSourceVersion(file)
     idx.ingested[key] = { at: Date.now(), ok: true, ...(version ? { sourceVersion: version } : {}), attempts: 0 }
@@ -1761,7 +1878,7 @@ async function finishJob(result: JobResult): Promise<void> {
       auditLog('brain.ingest', { ok: true, source: job.source })
       {
         // Time saved: 2 min per captured commitment, cap 15. Only when ingest actually extracted some.
-        const n = result.x.commitments?.length ?? 0
+        const n = result.x.commitments?.filter((c) => c.confidence === 'EXTRACTED' && !!c.quote).length ?? 0
         if (n > 0) {
           appendTimeSavedEvent({
             kind: 'second-brain',

@@ -106,7 +106,7 @@ describe('startBackfill with no configured provider', () => {
     const file = 'partial-merge.md'
     writeFileSync(
       join(meetingsFolder, file),
-      '---\ndate: 2026-01-03\n---\nThe confirmed EUR 240000 budget will close on 2026-09-30.',
+      '---\ndate: 2026-01-03\n---\nRecovered Account and the Recovered renewal proposal: The confirmed EUR 240000 budget will close on 2026-09-30.',
       'utf8'
     )
     await writeMeetingExtraction(

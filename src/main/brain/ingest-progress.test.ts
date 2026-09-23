@@ -18,15 +18,15 @@ import { readAccount, readIndex, slugify, writeMeetingExtraction } from './store
 
 vi.mock('electron')
 
-// Every completion resolves instantly with an empty-but-schema-valid extraction (every
-// MeetingExtractionSchema field has a zod .default()) — the merge/index-write path runs for real,
+// Every completion resolves instantly with a minimal synthetic titled extraction — the
+// merge/index-write path runs for real (a bare {} is correctly rejected by MQA-364),
 // only the network call is faked, matching the ROOT CAUSE under test: queue/progress bookkeeping
 // across multiple backfill runs and concurrent enqueues, not extraction content. Wrapped in vi.fn()
 // (not a bare arrow function) so individual tests can override one call via mockImplementationOnce.
 vi.mock('../llm', () => ({
   createStream: vi.fn((opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
     queueMicrotask(() => {
-      opts.handlers.onDelta('{}')
+      opts.handlers.onDelta('{"title24":"Synthetic fixture"}')
       opts.handlers.onDone({})
     })
     return { abort: () => {} }
@@ -122,7 +122,7 @@ describe('backfill progress bookkeeping across runs', () => {
     const { createStream } = await import('../llm')
     vi.mocked(createStream).mockImplementationOnce((opts) => {
       void gate.then(() => {
-        opts.handlers.onDelta('{}')
+        opts.handlers.onDelta('{"title24":"Synthetic fixture"}')
         opts.handlers.onDone({})
       })
       return { abort: () => {} }
@@ -159,7 +159,7 @@ describe('backfill progress bookkeeping across runs', () => {
     vi.mocked(createStream).mockImplementationOnce((opts) => {
       liveExtractionStarted = true
       void gate.then(() => {
-        opts.handlers.onDelta('{}')
+        opts.handlers.onDelta('{"title24":"Synthetic fixture"}')
         opts.handlers.onDone({})
       })
       return { abort: () => {} }
@@ -194,7 +194,7 @@ describe('backfill progress bookkeeping across runs', () => {
     const { createStream } = await import('../llm')
     vi.mocked(createStream).mockImplementationOnce((opts) => {
       void gate.then(() => {
-        opts.handlers.onDelta('{}')
+        opts.handlers.onDelta('{"title24":"Synthetic fixture"}')
         opts.handlers.onDone({})
       })
       return { abort: () => {} }

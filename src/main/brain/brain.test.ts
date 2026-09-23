@@ -77,7 +77,7 @@ describe('brain', () => {
       topics: ['pricing', 'SAP'],
       sentiment: 'mixed',
       account: { name: "L'Oréal", sector: 'consumer-goods', sector_confidence: 'INFERRED', confidence: 'EXTRACTED' },
-      people: [{ name: 'Maria Silva', role: 'Procurement lead', org: null, confidence: 'EXTRACTED' }],
+      people: [{ name: 'Maria Silva', role: 'Procurement lead', org: "L'Oréal", confidence: 'EXTRACTED' }],
       deal: {
         name: 'LATAM SAP AMS',
         stage: 'defense',
@@ -171,7 +171,7 @@ describe('brain', () => {
       expect(ids).toContain('sector:consumer-goods')
       expect(ids).toContain(`person:${slugify('Maria Silva')}`)
       expect(graph.edges.some((e) => e.rel === 'in-sector')).toBe(true)
-      expect(graph.edges.some((e) => e.rel === 'works-at' && e.confidence === 'INFERRED')).toBe(true)
+      expect(graph.edges.some((e) => e.rel === 'works-at' && e.confidence === 'EXTRACTED')).toBe(true)
     })
 
     it('is idempotent — re-merging the same meeting does not duplicate entries', async () => {
@@ -684,13 +684,13 @@ describe('brain', () => {
     it('flags a person whose org history spans two distinct accounts', async () => {
       const x1 = sampleExtraction()
       x1.account = { name: 'Acme', sector: 'banking', sector_confidence: 'INFERRED', confidence: 'EXTRACTED' }
-      x1.people = [{ name: 'Jamie Fox', role: null, org: null, confidence: 'EXTRACTED' }]
+      x1.people = [{ name: 'Jamie Fox', role: null, org: 'Acme', confidence: 'EXTRACTED' }]
       x1.deal = null
       await mergeExtraction(s, x1, { file: 'a1.md', date: '2026-01-01', title: 't' })
 
       const x2 = sampleExtraction()
       x2.account = { name: 'Globex', sector: 'retail', sector_confidence: 'INFERRED', confidence: 'EXTRACTED' }
-      x2.people = [{ name: 'Jamie Fox', role: null, org: null, confidence: 'EXTRACTED' }]
+      x2.people = [{ name: 'Jamie Fox', role: null, org: 'Globex', confidence: 'EXTRACTED' }]
       x2.deal = null
       await mergeExtraction(s, x2, { file: 'a2.md', date: '2026-02-01', title: 't' })
 
