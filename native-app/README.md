@@ -7,6 +7,11 @@ consumer — the app's logic, unit-tested here), **`SpeechTranscription`** — t
 `SpeechAnalyzer`/`SpeechTranscriber` (macOS/iOS 26) Speech→text mapping, an explicitly on-device
 `SFSpeechRecognizer` fallback when the newer asset is not installed, and the new
 **`OnboardingModel`** five-act first-run state machine (see [Onboarding](#onboarding)).
+The OS recognizer fallback currently runs one recognition task per recording. Apple documents a
+one-minute audio-duration limit for this API, so it is **not yet suitable for long meetings**;
+the app reports an early transcription stop and retains captured lines for saving. A tested
+rolling-task handoff or an installed SpeechAnalyzer asset is required before claiming continuous
+native meeting transcription. See [Apple's recognizer guidance](https://developer.apple.com/documentation/speech/sfspeechrecognizer).
 The SwiftUI app target (`App/` + `project.yml`) is a real shell now: animated onboarding, permissions UX,
 SwiftData meeting history, Settings, and a refined main view. It still **requires Xcode on a Mac** to build
 and run (`xcodegen generate` + Xcode). This is a
@@ -61,13 +66,13 @@ native-app/
       Onboarding.swift              five-act onboarding state machine + permission/row verdicts (pure, unit-tested)
     Tests/MetisKitTests/            core + OnboardingModel + persistence Codable tests
   App/                              one SwiftUI multiplatform app target depending on MetisKit (needs Xcode/Mac)
-    MetisApp.swift                  @main App: onboarding gate (@AppStorage) + modelContainer + macOS MenuBarExtra
-    ContentView.swift               meeting screen — transcript, say-next / summarize / next-steps, save-on-stop
+    MetisApp.swift                  @main App: onboarding gate, shared durable store + macOS MenuBarExtra
+    ContentView.swift               meeting screen — transcript, say-next / summarize / next-steps, stop control
     AudioCapture.swift              microphone capture, conversion, permissions, stop/finalization
     LegacySpeechSession.swift       gated, on-device OS recognizer fallback (no asset download)
     Onboarding/     OnboardingView  the animated SwiftUI skin over MetisKit's OnboardingModel (five scenes)
     Permissions/    PermissionsService  real OS impl of MetisKit's OnboardingPermissions seam (#if os edges)
-    Store/          PersistedModels     SwiftData StoredMeeting + MeetingStore (transcript kept as a Codable blob)
+    Store/          PersistedModels     SwiftData StoredMeeting + shared RecordingStore (transcript as Codable blob)
     History/        HistoryView         on-device saved-meeting list + read-only detail + delete
     Settings/       SettingsView        mode/language, consent, live permission rows + deep-links, About
     UI/             Theme, MetisMark    visual language + the self-drawing constellation mark
@@ -105,6 +110,17 @@ a real probe/permission said so — the magic moment is never faked.
 
 ```
 cd native-app/MetisKit && swift build && swift test    # shared core
+```
+
+The app-source SwiftData save/deduplication check runs without changing real meeting history:
+
+```sh
+cd native-app
+bin="$(cd MetisKit && swift build --show-bin-path)"
+swiftc -swift-version 6 -strict-concurrency=complete -target "$(uname -m)-apple-macos14.0" \
+  -I "$bin" -L "$bin" -lMetisKit App/Store/PersistedModels.swift \
+  Tests/RecordingStoreHarness.swift -o /tmp/metis-recording-store-harness
+/tmp/metis-recording-store-harness
 ```
 
 The SwiftUI app target needs Xcode on a Mac: `brew install xcodegen`, then `cd native-app && xcodegen

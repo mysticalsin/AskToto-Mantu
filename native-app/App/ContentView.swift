@@ -8,7 +8,6 @@ import MetisKit
 /// with working/error states, and save-to-history on stop. History and Settings open as sheets.
 struct ContentView: View {
     @Bindable var controller: MeetingController
-    @Environment(\.modelContext) private var modelContext
 
     @State private var draft = ""
     @State private var draftIsMe = true
@@ -40,6 +39,9 @@ struct ContentView: View {
         .frame(minWidth: 460, minHeight: 560)
         .preferredColorScheme(.dark)
         .task { micStatus = await permissions.status(.microphone) }
+        .onChange(of: controller.meeting.id) { _, _ in
+            suggestion = ""; summary = nil; steps = []
+        }
         .sheet(isPresented: $showHistory) { HistoryView() }
         .sheet(isPresented: $showSettings) { SettingsView() }
     }
@@ -145,6 +147,18 @@ struct ContentView: View {
         if let captureError = controller.captureError {
             Text(captureError).font(.caption).foregroundStyle(.orange)
         }
+        if !controller.isRecording, controller.meeting.endedAt != nil, controller.captureError != nil {
+            Button("Retry Save") {
+                do {
+                    try controller.retrySavingStoppedRecording()
+                    errorText = nil
+                } catch {
+                    errorText = "Meeting still couldn't be saved: \(error.localizedDescription)"
+                }
+            }
+            .buttonStyle(.bordered)
+            .disabled(controller.isChangingRecording)
+        }
         if let errorText {
             Text(errorText).font(.caption).foregroundStyle(.orange)
         }
@@ -188,15 +202,15 @@ struct ContentView: View {
                 if controller.isRecording {
                     try await controller.stopRecording()
                     let captureFailure = controller.captureError
-                    MeetingStore.save(controller.meeting, summary: summary, into: modelContext)
-                    controller.reset()
                     suggestion = ""; summary = nil; steps = []; errorText = captureFailure
                 } else {
                     try await controller.startRecording()
                     errorText = nil
                 }
             } catch {
-                errorText = "Recording couldn't \(controller.isRecording ? "stop" : "start"): \(error.localizedDescription)"
+                if controller.captureError == nil {
+                    errorText = "Recording couldn't \(controller.isRecording ? "stop" : "start"): \(error.localizedDescription)"
+                }
             }
             micStatus = await permissions.status(.microphone)
         }
