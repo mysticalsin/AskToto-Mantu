@@ -63,8 +63,11 @@ public final class MeetingController: MeetingActions {
     // MARK: Transcript
     public func append(_ line: TranscriptLine) { meeting.lines.append(line) }
     /// The legacy on-device recognizer revises its partial text. Keep one stable line until it is final,
-    /// rather than appending the whole partial transcript on every callback.
-    public func updateLiveTranscription(id: UUID, speaker: TranscriptLine.Speaker, text: String) {
+    /// rather than appending the whole partial transcript on every callback. A callback from an old
+    /// capture cannot change a meeting installed after Stop/reset.
+    public func updateLiveTranscription(id: UUID, speaker: TranscriptLine.Speaker, text: String,
+                                        meetingID: UUID) {
+        guard meeting.id == meetingID else { return }
         if let index = meeting.lines.firstIndex(where: { $0.id == id }) {
             if meeting.lines[index].text != text { meeting.lines[index].text = text }
         } else {

@@ -144,14 +144,37 @@ private final class MicrophoneCapture {
                              locale: Locale, id: UUID, controller: MeetingController) throws {
         let legacy = try LegacySpeechSession(locale: locale)
         let lineID = UUID()
+        let meetingID = controller.meeting.id
         let updates = legacy.updates
-        let task = Task { [weak self, weak controller] in
+        let inputNode = newEngine.inputNode
+        let sink = legacy.sink
+        inputNode.installTap(onBus: 0, bufferSize: 4096, format: naturalFormat) { buffer, _ in
+            sink.append(buffer)
+        }
+        do {
+            newEngine.prepare()
+            try newEngine.start()
+        } catch {
+            inputNode.removeTap(onBus: 0)
+            newEngine.stop()
+            legacy.cancel()
+            throw error
+        }
+        engine = newEngine
+        self.legacy = legacy
+        legacyDidFinalize = false
+        captureID = id
+        self.controller = controller
+        isStopping = false
+        // A recognizer may already have buffered updates; establish ownership before draining them.
+        processingTask = Task { [weak self, weak controller] in
             for await update in updates {
+                guard self?.captureID == id else { return }
                 if let text = update.text?.trimmingCharacters(in: .whitespacesAndNewlines),
                    !text.isEmpty {
-                    controller?.updateLiveTranscription(id: lineID, speaker: .me, text: text)
+                    controller?.updateLiveTranscription(id: lineID, speaker: .me, text: text,
+                                                        meetingID: meetingID)
                 }
-                guard self?.captureID == id else { return }
                 if let error = update.error {
                     self?.finishInput()
                     controller?.reportCaptureError(
@@ -171,29 +194,6 @@ private final class MicrophoneCapture {
                 }
             }
         }
-
-        let inputNode = newEngine.inputNode
-        let sink = legacy.sink
-        inputNode.installTap(onBus: 0, bufferSize: 4096, format: naturalFormat) { buffer, _ in
-            sink.append(buffer)
-        }
-        do {
-            newEngine.prepare()
-            try newEngine.start()
-        } catch {
-            inputNode.removeTap(onBus: 0)
-            newEngine.stop()
-            legacy.cancel()
-            task.cancel()
-            throw error
-        }
-        engine = newEngine
-        processingTask = task
-        self.legacy = legacy
-        legacyDidFinalize = false
-        captureID = id
-        self.controller = controller
-        isStopping = false
     }
 
     /// Stop supplying audio, then wait for SpeechAnalyzer to finalize its last result. Only then may
