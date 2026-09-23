@@ -139,14 +139,110 @@ public struct HeuristicIntelligence: MeetingIntelligence {
     }
     public func suggest(transcriptTail: String) async throws -> String { fallbackSuggestion(transcriptTail) }
     public func summarize(transcriptTail: String) async throws -> MeetingSummaryText {
-        MeetingSummaryText(headline: "Summary unavailable on this device.", decisions: [], actionItems: [], openQuestions: [])
+        BasicMeetingNotes(transcriptTail: transcriptTail).summary
     }
     public func nextSteps(transcriptTail: String) async throws -> [String] {
-        transcriptTail.isEmpty ? [] : ["Confirm the owners and dates for anything promised in the meeting."]
+        BasicMeetingNotes(transcriptTail: transcriptTail).summary.actionItems
     }
     private func fallbackSuggestion(_ tail: String) -> String {
         tail.isEmpty ? "Ask an open question to move the conversation forward."
                      : "Acknowledge their last point, then ask a clarifying question."
+    }
+}
+
+/// Basic mode is deliberately extractive. It can surface a spoken request or commitment, but it cannot
+/// infer that somebody accepted a request, assign an unnamed owner, or invent a decision. Each displayed
+/// detail below is copied from one transcript sentence; richer synthesis still needs the on-device model.
+private struct BasicMeetingNotes {
+    private enum ActionKind {
+        case request, commitment, proposal
+
+        var headlineLabel: String {
+            switch self {
+            case .request: "Request raised"
+            case .commitment: "Commitment noted"
+            case .proposal: "Next step proposed"
+            }
+        }
+
+        func note(speaker: String?, text: String) -> String {
+            switch self {
+            case .request: return "Requested: \(text)"
+            case .commitment:
+                return "Commitment\(speaker.map { " (\($0))" } ?? ""): \(text)"
+            case .proposal: return "Proposed: \(text)"
+            }
+        }
+    }
+
+    private struct Segment {
+        let speaker: String?
+        let text: String
+        let action: ActionKind?
+    }
+
+    let summary: MeetingSummaryText
+
+    init(transcriptTail: String) {
+        let segments = Self.segments(in: transcriptTail)
+        let actions = Array(segments.compactMap { segment in
+            segment.action?.note(speaker: segment.speaker, text: segment.text)
+        }.prefix(5))
+        let lead = segments.first(where: { $0.action != nil }) ?? segments.first
+        let headline = lead.map { segment in
+            "\(segment.action?.headlineLabel ?? "Meeting note"): \(segment.text)"
+        } ?? "No transcript to summarize yet."
+        let decisions = Array(segments.filter { segment in
+            let lower = segment.text.lowercased()
+            return lower.hasPrefix("we decided ") || lower.hasPrefix("we agreed ")
+        }.map(\.text).prefix(5))
+        let questions = Array(segments.filter { $0.action == nil && $0.text.hasSuffix("?") }
+            .map(\.text).prefix(5))
+        summary = MeetingSummaryText(headline: headline, decisions: decisions,
+                                     actionItems: actions, openQuestions: questions)
+    }
+
+    private static func segments(in transcript: String) -> [Segment] {
+        transcript.split(whereSeparator: \.isNewline).flatMap { raw -> [Segment] in
+            let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !line.isEmpty else { return [] }
+            let separator = line.firstIndex(of: ":")
+            let label = separator.map { String(line[..<$0]) }
+            let hasSpeaker = label.map { !$0.isEmpty && $0.count <= 40 && !$0.contains(".") } ?? false
+            let speaker = hasSpeaker ? label : nil
+            let content: String
+            if hasSpeaker, let separator {
+                content = String(line[line.index(after: separator)...])
+            } else {
+                content = line
+            }
+            var result: [Segment] = []
+            content.enumerateSubstrings(in: content.startIndex..<content.endIndex, options: .bySentences) {
+                sentence, _, _, _ in
+                guard let text = sentence?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return }
+                result.append(Segment(speaker: speaker, text: text, action: actionKind(for: text)))
+            }
+            if result.isEmpty {
+                let text = content.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty { result.append(Segment(speaker: speaker, text: text, action: actionKind(for: text))) }
+            }
+            return result
+        }
+    }
+
+    private static func actionKind(for text: String) -> ActionKind? {
+        let lower = text.lowercased()
+        // A negative or conditional utterance must not become a promised action.
+        if lower.contains(" not ") || lower.contains(" don't ") || lower.contains(" won't ") ||
+            lower.contains(" never ") || lower.contains(" if ") { return nil }
+        if ["please ", "can you ", "could you ", "would you ", "will you ", "i need you to ",
+            "send ", "share ", "review ", "prepare ", "schedule ", "submit ", "follow up "]
+            .contains(where: lower.hasPrefix) { return .request }
+        if ["i'll ", "i will ", "we'll ", "we will "]
+            .contains(where: lower.hasPrefix) { return .commitment }
+        if ["let's ", "we need to ", "we should "]
+            .contains(where: lower.hasPrefix) { return .proposal }
+        return nil
     }
 }
 

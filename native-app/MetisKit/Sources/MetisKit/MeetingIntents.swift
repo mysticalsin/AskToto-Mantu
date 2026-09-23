@@ -60,11 +60,11 @@ public struct ToggleRecordingIntent: AppIntent {
     }
 }
 
-/// "Summarize my meeting" — returns the on-device Foundation Model summary as spoken/− displayed dialog.
+/// "Summarize my meeting" — on-device model when ready, extractive Basic mode otherwise.
 @available(macOS 26.0, iOS 26.0, *)
 public struct SummarizeMeetingIntent: AppIntent {
     public static let title: LocalizedStringResource = "Summarize Meeting"
-    public static let description = IntentDescription("Summarize the current meeting using on-device Apple Intelligence.")
+    public static let description = IntentDescription("Summarize the current meeting on this device.")
     public init() {}
     @MainActor
     public func perform() async throws -> some IntentResult & ProvidesDialog {

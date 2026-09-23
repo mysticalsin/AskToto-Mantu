@@ -104,6 +104,53 @@ final class MetisKitTests: XCTestCase {
         XCTAssertFalse(steps.isEmpty)
     }
 
+    func testBasicModeExtractsTheRequestedChecklistAndDeadline() async throws {
+        let intel = HeuristicIntelligence()
+        let transcript = "Them: Please send the review checklist by Friday."
+        let summary = try await intel.summarize(transcriptTail: transcript)
+        let steps = try await intel.nextSteps(transcriptTail: transcript)
+
+        XCTAssertTrue(summary.headline.localizedCaseInsensitiveContains("review checklist"))
+        XCTAssertTrue(summary.headline.localizedCaseInsensitiveContains("Friday"))
+        XCTAssertFalse(summary.headline.localizedCaseInsensitiveContains("unavailable"))
+        XCTAssertTrue(steps.contains { $0.localizedCaseInsensitiveContains("review checklist") &&
+            $0.localizedCaseInsensitiveContains("Friday") })
+        XCTAssertFalse(steps.joined().localizedCaseInsensitiveContains("owner:"),
+                       "a request is not an assigned owner or a commitment")
+    }
+
+    func testBasicModeDoesNotInventActionsOrDecisions() async throws {
+        let intel = HeuristicIntelligence()
+        let transcript = "Them: We discussed the design.\nYou: The prototype looked clear."
+        let summary = try await intel.summarize(transcriptTail: transcript)
+        let steps = try await intel.nextSteps(transcriptTail: transcript)
+
+        XCTAssertTrue(summary.headline.localizedCaseInsensitiveContains("design") ||
+            summary.headline.localizedCaseInsensitiveContains("prototype"))
+        XCTAssertTrue(summary.decisions.isEmpty)
+        XCTAssertTrue(summary.actionItems.isEmpty)
+        XCTAssertTrue(steps.isEmpty)
+    }
+
+    func testBasicModePreservesExplicitCommitmentWithoutInventingAName() async throws {
+        let intel = HeuristicIntelligence()
+        let transcript = "You: I'll send the review checklist by Friday."
+        let summary = try await intel.summarize(transcriptTail: transcript)
+        let steps = try await intel.nextSteps(transcriptTail: transcript)
+
+        XCTAssertEqual(summary.actionItems.count, 1)
+        XCTAssertTrue(summary.actionItems[0].contains("I'll send the review checklist by Friday."))
+        XCTAssertTrue((steps.first ?? "").contains("I'll send the review checklist by Friday."))
+        XCTAssertFalse(steps.joined().contains("Jane"))
+    }
+
+    func testBasicModeDoesNotTurnAConditionalOrNegationIntoACommitment() async throws {
+        let intel = HeuristicIntelligence()
+        let transcript = "You: I will not send the draft.\nThem: We will review it if legal approves."
+        let steps = try await intel.nextSteps(transcriptTail: transcript)
+        XCTAssertTrue(steps.isEmpty)
+    }
+
     @MainActor
     func testMeetingControllerRecordingTogglesIdempotently() async throws {
         let c = MeetingController(intelligence: HeuristicIntelligence())
