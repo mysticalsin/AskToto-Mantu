@@ -13,6 +13,7 @@ private final class MockPermissions: OnboardingPermissions, @unchecked Sendable 
     private var statuses: [PermissionKind: PermissionStatus]
     private var requestResults: [PermissionKind: PermissionStatus]
     private var opened: [PermissionKind] = []
+    private var requested: [PermissionKind] = []
 
     init(statuses: [PermissionKind: PermissionStatus] = [:], requestResults: [PermissionKind: PermissionStatus] = [:]) {
         self.statuses = statuses
@@ -30,11 +31,15 @@ private final class MockPermissions: OnboardingPermissions, @unchecked Sendable 
     func openedSettings() -> [PermissionKind] {
         withLock { opened }
     }
+    func requestedPermissions() -> [PermissionKind] {
+        withLock { requested }
+    }
     func status(_ kind: PermissionKind) async -> PermissionStatus {
         withLock { statuses[kind] ?? .notDetermined }
     }
     func request(_ kind: PermissionKind) async -> PermissionStatus {
         withLock {
+            requested.append(kind)
             let result = requestResults[kind] ?? .granted
             statuses[kind] = result
             return result
@@ -119,9 +124,9 @@ final class OnboardingModelTests: XCTestCase {
         XCTAssertEqual(m.currentRow("asr")?.state, .ready)
         XCTAssertEqual(m.currentRow("brain")?.state, .ready)
         XCTAssertEqual(m.currentRow("mic")?.state, .ready)
-        XCTAssertEqual(m.currentRow("screen")?.state, .skipped)
-        XCTAssertEqual(m.currentRow("screen")?.detail, "unavailable in this native build")
-        XCTAssertFalse(m.allReady, "screen capture is not implemented")
+        XCTAssertEqual(m.currentRow("screen")?.state, .ready)
+        XCTAssertEqual(m.currentRow("screen")?.detail, "Screenshots only, when you press Capture Screen")
+        XCTAssertTrue(m.allReady)
         XCTAssertFalse(m.needsPermissions)
     }
 
@@ -166,19 +171,47 @@ final class OnboardingModelTests: XCTestCase {
         XCTAssertEqual(m.currentRow("mic")?.state, .ready)
     }
 
-    func testScreenGrantCannotClaimUnavailableNativeCaptureReady() async {
+    func testScreenPermissionIsOptionalAndNeverAutoRequested() async {
         let perms = MockPermissions(statuses: [.microphone: .granted, .screenRecording: .denied])
         let m = makeModel(perms, intelligence: true, transcription: true)
         advance(m, to: .setup)
         await m.runSetupChecks()
-        XCTAssertEqual(m.currentRow("screen")?.state, .skipped)
-        // Even an existing OS grant cannot mark a feature ready when no capture stream exists.
+        XCTAssertEqual(m.currentRow("screen")?.state, .blocked)
+        XCTAssertTrue(m.allReady, "optional screen access cannot block meeting setup")
+        XCTAssertFalse(m.needsPermissions)
+        XCTAssertFalse(perms.requestedPermissions().contains(.screenRecording))
+
         perms.set(.screenRecording, .granted)
         await m.refreshPermissions()
-        XCTAssertEqual(m.currentRow("screen")?.state, .skipped)
-        XCTAssertEqual(m.currentRow("screen")?.detail, "unavailable in this native build")
-        XCTAssertFalse(m.allReady)
+        XCTAssertEqual(m.currentRow("screen")?.state, .restart, "a new grant requires relaunch")
         XCTAssertFalse(m.needsPermissions)
+    }
+
+    func testScreenRequestNeedsExplicitActionThenRelaunch() async {
+        let perms = MockPermissions(statuses: [.microphone: .granted, .screenRecording: .notDetermined],
+                                    requestResults: [.screenRecording: .granted])
+        let m = makeModel(perms, intelligence: true, transcription: true)
+        advance(m, to: .setup)
+        await m.runSetupChecks()
+        XCTAssertEqual(m.currentRow("screen")?.state, .action)
+        XCTAssertFalse(perms.requestedPermissions().contains(.screenRecording))
+
+        await m.requestScreenRecording()
+        XCTAssertEqual(perms.requestedPermissions().filter { $0 == .screenRecording }.count, 1)
+        XCTAssertEqual(m.currentRow("screen")?.state, .restart)
+    }
+
+    func testScreenRequestDeniedOffersSettingsWithoutBlockingNotes() async {
+        let perms = MockPermissions(statuses: [.microphone: .granted, .screenRecording: .notDetermined],
+                                    requestResults: [.screenRecording: .denied])
+        let m = makeModel(perms, intelligence: true, transcription: true)
+        advance(m, to: .setup)
+        await m.runSetupChecks()
+        await m.requestScreenRecording()
+        XCTAssertEqual(m.currentRow("screen")?.state, .blocked)
+        XCTAssertTrue(m.allReady)
+        m.openSettings(.screenRecording)
+        XCTAssertEqual(perms.openedSettings(), [.screenRecording])
     }
 
     func testMicSettingsDeepLinkInvoked() async {

@@ -2,6 +2,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import Observation
 import ScreenCaptureKit
 
 /// A screen frame is sensitive meeting context. Callers must opt in for each capture; this service
@@ -14,6 +15,7 @@ enum ScreenContextCaptureTrigger: Sendable {
 enum ScreenContextCaptureError: Error, LocalizedError, Equatable {
     case userActionRequired
     case privateViewEnabled
+    case displaySelectionRequired
     case permissionRequired
     case captureInProgress
     case noDisplay
@@ -25,6 +27,8 @@ enum ScreenContextCaptureError: Error, LocalizedError, Equatable {
             "Choose Capture Screen before Métis reads the screen."
         case .privateViewEnabled:
             "Screen capture is off in Private View."
+        case .displaySelectionRequired:
+            "Choose the display you want Métis to capture."
         case .permissionRequired:
             "Allow Screen Recording in System Settings, then relaunch Métis."
         case .captureInProgress:
@@ -39,19 +43,47 @@ enum ScreenContextCaptureError: Error, LocalizedError, Equatable {
 
 /// The owner of the Private View control updates this state, including when restoring its saved value.
 /// A revision catches an on-then-off toggle while an asynchronous screenshot is in flight.
+@Observable
 @MainActor
 final class ScreenContextPrivacyState {
+    static let storageKey = "metis.privateView"
     private(set) var isPrivateViewEnabled: Bool
     private(set) var revision: UInt64 = 0
+    @ObservationIgnored private let defaults: UserDefaults?
 
     init(isPrivateViewEnabled: Bool) {
         self.isPrivateViewEnabled = isPrivateViewEnabled
+        self.defaults = nil
+    }
+
+    init(restoringFrom defaults: UserDefaults) {
+        self.isPrivateViewEnabled = defaults.bool(forKey: Self.storageKey)
+        self.defaults = defaults
     }
 
     func setPrivateViewEnabled(_ enabled: Bool) {
         guard enabled != isPrivateViewEnabled else { return }
         isPrivateViewEnabled = enabled
         revision &+= 1
+        defaults?.set(enabled, forKey: Self.storageKey)
+    }
+}
+
+struct ScreenContextDisplayOption: Identifiable, Equatable {
+    let id: CGDirectDisplayID
+    let name: String
+}
+
+@MainActor
+enum ScreenContextDisplayCatalog {
+    static func available() -> [ScreenContextDisplayOption] {
+        NSScreen.screens.enumerated().compactMap { index, screen in
+            guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")]
+                as? NSNumber else { return nil }
+            return ScreenContextDisplayOption(
+                id: number.uint32Value, name: "Display \(index + 1) · \(screen.localizedName)"
+            )
+        }
     }
 }
 
@@ -62,7 +94,7 @@ protocol ScreenContextPermissionChecking {
 
 @MainActor
 protocol ScreenContextFrameCapturing {
-    func captureSingleFrame() async throws -> CGImage
+    func captureSingleFrame(displayID: CGDirectDisplayID) async throws -> CGImage
 }
 
 @MainActor
@@ -72,15 +104,13 @@ private struct SystemScreenContextPermission: ScreenContextPermissionChecking {
 
 @MainActor
 private struct ScreenCaptureKitFrameProvider: ScreenContextFrameCapturing {
-    func captureSingleFrame() async throws -> CGImage {
+    func captureSingleFrame(displayID: CGDirectDisplayID) async throws -> CGImage {
         let content = try await SCShareableContent.excludingDesktopWindows(
             false, onScreenWindowsOnly: true
         )
-        let activeDisplayID = (NSApp.keyWindow?.screen ?? NSScreen.main)?
-            .deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
         guard let display = content.displays.first(where: {
-            $0.displayID == activeDisplayID?.uint32Value
-        }) ?? content.displays.first else {
+            $0.displayID == displayID
+        }) else {
             throw ScreenContextCaptureError.noDisplay
         }
 
@@ -128,12 +158,18 @@ final class ScreenContextService {
         self.capturer = capturer
     }
 
-    func captureOnce(trigger: ScreenContextCaptureTrigger) async throws -> CGImage {
+    func captureOnce(
+        trigger: ScreenContextCaptureTrigger,
+        displayID: CGDirectDisplayID?
+    ) async throws -> CGImage {
         guard trigger == .userAction else {
             throw ScreenContextCaptureError.userActionRequired
         }
         guard !privacy.isPrivateViewEnabled else {
             throw ScreenContextCaptureError.privateViewEnabled
+        }
+        guard let displayID else {
+            throw ScreenContextCaptureError.displaySelectionRequired
         }
         guard permission.isGranted() else {
             throw ScreenContextCaptureError.permissionRequired
@@ -146,7 +182,7 @@ final class ScreenContextService {
         let privacyRevision = privacy.revision
         let image: CGImage
         do {
-            image = try await capturer.captureSingleFrame()
+            image = try await capturer.captureSingleFrame(displayID: displayID)
         } catch is CancellationError {
             throw CancellationError()
         } catch let error as ScreenContextCaptureError {

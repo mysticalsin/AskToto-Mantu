@@ -55,7 +55,7 @@ struct PermissionsService: OnboardingPermissions {
             #endif
         case .screenRecording:
             #if os(macOS)
-            // Retained for a future native screen-capture implementation. No current UI calls this path.
+            // Called only from the explicit optional Screen Recording action in onboarding.
             return CGRequestScreenCaptureAccess() ? .granted : .notDetermined
             #else
             return .unknown

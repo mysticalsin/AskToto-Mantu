@@ -224,7 +224,7 @@ private struct SetupScene: View {
             .frame(maxWidth: 460)
 
             if model.allReady {
-                Text("Everything's ready. Nothing to configure.")
+                Text("Meeting notes are ready. Screen snapshots are optional.")
                     .font(.system(size: 14, weight: .medium)).foregroundStyle(.white)
                     .transition(.opacity)
             }
@@ -288,6 +288,17 @@ private struct SetupRowView: View {
                 model.openSettings(.microphone)
             }
         }
+        #if os(macOS)
+        if row.key == "screen" && row.state == .action {
+            InlineActionRow(hint: "Screenshots only; not meeting audio.", label: "Allow Screen Recording") {
+                Task { await model.requestScreenRecording() }
+            }
+        } else if row.key == "screen" && row.state == .blocked {
+            InlineActionRow(hint: "Optional. Enable in Privacy settings.", label: "Open Screen Settings") {
+                model.openSettings(.screenRecording)
+            }
+        }
+        #endif
     }
 
     @ViewBuilder private var trailing: some View {
@@ -295,14 +306,12 @@ private struct SetupRowView: View {
         case .checking: ProgressView().controlSize(.small)
         case .ready: Image(systemName: "checkmark").foregroundStyle(MetisTheme.accent2).font(.system(size: 14, weight: .semibold))
         case .skipped:
-            if row.key == "screen" {
-                Text("unavailable").font(.system(size: 11, weight: .medium)).foregroundStyle(.orange)
-            } else {
-                Image(systemName: "checkmark").foregroundStyle(.white.opacity(0.35)).font(.system(size: 13))
-            }
-        case .action: Text("needed").font(.system(size: 11, weight: .medium)).foregroundStyle(.white.opacity(0.7))
-        case .blocked: Text("blocked").font(.system(size: 11, weight: .medium)).foregroundStyle(.orange)
-        case .restart: Text("restart").font(.system(size: 11, weight: .medium)).foregroundStyle(MetisTheme.accent2)
+            Image(systemName: "checkmark").foregroundStyle(.white.opacity(0.35)).font(.system(size: 13))
+        case .action: Text(row.key == "screen" ? "optional" : "needed")
+                .font(.system(size: 11, weight: .medium)).foregroundStyle(.white.opacity(0.7))
+        case .blocked: Text(row.key == "screen" ? "off" : "blocked")
+                .font(.system(size: 11, weight: .medium)).foregroundStyle(.orange)
+        case .restart: Text("relaunch").font(.system(size: 11, weight: .medium)).foregroundStyle(MetisTheme.accent2)
         }
     }
 }
