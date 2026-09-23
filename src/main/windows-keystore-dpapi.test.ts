@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { readFileSync as readSource } from 'node:fs'
 import { join } from 'node:path'
@@ -17,6 +17,10 @@ import { tmpdir } from 'node:os'
  */
 
 vi.mock('electron')
+
+const hostPlatform = process.platform
+beforeAll(() => Object.defineProperty(process, 'platform', { value: 'win32', configurable: true }))
+afterAll(() => Object.defineProperty(process, 'platform', { value: hostPlatform, configurable: true }))
 
 // safeStorage on Windows is DPAPI: it never prompts, and it throws for a blob belonging to another
 // Windows account. The default electron mock's decryptString passes unknown bytes through unchanged,
@@ -103,13 +107,13 @@ describe('windows keystore — the forced local keystore is darwin-only', () => 
   const source = readSource(join(__dirname, 'index.ts'), 'utf8')
 
   it('gates the forced local keystore on darwin instead of applying it to every platform', () => {
-    expect(source).toContain("if (process.platform === 'darwin') process.env.ASKTOTO_LOCAL_KEYSTORE ??= '1'")
+    expect(source).toContain("if (process.platform === 'darwin' && shouldForceLocalMacKeystore(app.isPackaged, process.resourcesPath))")
   })
 
   it('has no unconditional assignment left that would re-force it on Windows', () => {
     const assignments = source.match(/^.*process\.env\.ASKTOTO_LOCAL_KEYSTORE\s*(?:\?\?)?=(?!=).*$/gm) ?? []
     expect(assignments).toHaveLength(1)
-    expect(assignments[0]).toMatch(/process\.platform === 'darwin'/)
+    expect(source).toMatch(/process\.platform === 'darwin' && shouldForceLocalMacKeystore\(/)
   })
 
   it('still honours an explicit operator/QA override on both platforms (nullish-assign, not assign)', () => {

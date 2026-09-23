@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -13,6 +13,7 @@ describe('afterPack Windows runtime verification', () => {
 
   afterEach(() => {
     childProcess.execFileSync.mockReset()
+    vi.unstubAllEnvs()
     for (const directory of temporaryDirectories.splice(0)) {
       rmSync(directory, { recursive: true, force: true })
     }
@@ -67,5 +68,22 @@ describe('afterPack Windows runtime verification', () => {
     ).rejects.toThrow('runtime payload mismatch')
 
     expect(existsSync(appOutDir)).toBe(false)
+  })
+
+  it('seals a Keychain opt-in marker into the Mac app only when Developer ID signing is configured', async () => {
+    const appOutDir = mkdtempSync(join(tmpdir(), 'metis-after-pack-mac-'))
+    temporaryDirectories.push(appOutDir)
+    const resources = join(appOutDir, 'Metis.app', 'Contents', 'Resources')
+    mkdirSync(join(resources, 'ffmpeg', 'darwin-arm64'), { recursive: true })
+    writeFileSync(join(resources, 'ffmpeg', 'darwin-arm64', 'ffmpeg'), 'test')
+    vi.stubEnv('CSC_LINK', 'fixture-certificate')
+
+    await afterPack({
+      arch: 3,
+      electronPlatformName: 'darwin',
+      appOutDir,
+      packager: { appInfo: { productFilename: 'Metis' } }
+    })
+    expect(readFileSync(join(resources, 'mac-keychain-release-v1'), 'utf8')).toBe('v1\n')
   })
 })

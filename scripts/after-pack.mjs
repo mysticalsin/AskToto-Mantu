@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { setMacKeystoreReleaseMarker } from './lib/mac-keystore-release.mjs'
 
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = join(SCRIPTS_DIR, '..')
@@ -50,6 +51,9 @@ export default async function afterPack(context) {
   const resourceDir = isMac
     ? join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`, 'Contents', 'Resources')
     : join(context.appOutDir, 'resources')
+  // This marker is sealed by the later Developer ID signature. Ad-hoc QA builds retain the
+  // prompt-free local keystore; verified customer releases opt into the stable Keychain identity.
+  setMacKeystoreReleaseMarker(resourceDir, context.electronPlatformName, process.env)
   const sidecarDir = join(resourceDir, 'ffmpeg')
   const binary = context.electronPlatformName === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'
   if (!arch) throw new Error('afterPack could not resolve the packaging architecture')

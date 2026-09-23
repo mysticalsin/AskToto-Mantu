@@ -11,13 +11,14 @@
  *   FILE backend — when ANY of:
  *     • !app.isPackaged   (dev / electron-vite dev mode)
  *     • process.env.ASKTOTO_LOCAL_KEYSTORE is set
- *     • safeStorage.isEncryptionAvailable() returns false (Linux without secret-service, CI)
+ *     • safeStorage.isEncryptionAvailable() returns false (Windows/Linux without OS storage)
  *   → Per-install 32-byte key persisted to <userData>/secret-key.bin (mode 0o600).
  *   → AES-256-GCM; format: [12-byte IV][16-byte authTag][ciphertext].
  *   → NEVER touches the macOS Keychain → no Keychain prompts in dev.
  *
- *   SAFE-STORAGE backend — packaged app, safeStorage available, env override off.
+ *   SAFE-STORAGE backend — packaged app, env override off.
  *   → OS Keychain (macOS), Windows DPAPI, or Linux secret-service.
+ *   → Signed macOS releases never downgrade to a newly created raw key when Keychain is unavailable.
  *   → Callers continue to call safeStorage directly in the prod path; this module is the
  *     file-backend half only, imported where safeStorage was used before.
  *
@@ -79,6 +80,7 @@ export class FileKeyRecoveryError extends Error {
 
 /** Cached per-install key — module-level singleton, never re-read after first load. */
 let _key: Buffer | null = null
+let _rawMacReleaseKeyNeedsWrap = false
 
 /**
  * True when the AES-GCM file backend should be used for crypto operations.
@@ -87,7 +89,11 @@ let _key: Buffer | null = null
  */
 export function useFileBackend(): boolean {
   try {
-    return !app.isPackaged || !!process.env.ASKTOTO_LOCAL_KEYSTORE || !safeStorage.isEncryptionAvailable()
+    if (!app.isPackaged || !!process.env.ASKTOTO_LOCAL_KEYSTORE) return true
+    // The signed Mac release must never silently downgrade to a raw file key when Keychain is
+    // unavailable. Also avoid even probing Keychain on the synchronous pre-paint settings read.
+    if (process.platform === 'darwin') return false
+    return !safeStorage.isEncryptionAvailable()
   } catch {
     // app not ready (test environment) — default to file backend
     return true
@@ -102,12 +108,12 @@ export function useFileBackend(): boolean {
  * sign of an encrypted profile; replacing it with a new key would make existing ciphertext unusable.
  *
  * KEY-ENCRYPTION-KEY (KEK):
- *   When safeStorage.isEncryptionAvailable() is true the 32-byte key is wrapped with
+ *   On an explicit write, when safeStorage.isEncryptionAvailable() is true the 32-byte key is wrapped with
  *   safeStorage.encryptString(base64(key)) before writing, so a bare copy of secret-key.bin
  *   is not directly usable without this device's keychain.
- *   Legacy files (exactly 32 raw bytes, written before this change) are detected on read and
- *   migrated to the wrapped format in-place.
- *   When safeStorage is unavailable (Linux / CI), the raw key is written as before.
+ *   Legacy files (exactly 32 raw bytes) are still readable. Windows migrates them on read;
+ *   signed macOS defers the wrap until an explicit write so startup does not prompt before paint.
+ *   When safeStorage is unavailable outside signed macOS (Linux / CI), the raw key is written as before.
  *
  * WINDOWS / DPAPI BINDING (the cost of wrapping):
  *   safeStorage on Windows is DPAPI, scoped to the signed-in Windows USER. Once secret-key.bin is
@@ -153,17 +159,19 @@ function persistKeyFileAtomically(p: string, key: Buffer): void {
 }
 
 function getOrCreateKey(allowKeychainMigration = false): Buffer {
-  if (_key) return _key
+  if (_key && !(allowKeychainMigration && _rawMacReleaseKeyNeedsWrap)) return _key
 
   const p = join(app.getPath('userData'), KEY_FILE)
   // `ASKTOTO_LOCAL_KEYSTORE` is an explicit opt-out of macOS Keychain / Windows DPAPI. It is used
   // for isolated packaged QA and recovery environments specifically so first-run settings writes
   // cannot trigger a platform credential prompt. Availability alone is not consent to use it.
   const localKeystoreForced = !!process.env.ASKTOTO_LOCAL_KEYSTORE
+  const macRelease = process.platform === 'darwin' && app.isPackaged && !localKeystoreForced
   // Do not even probe Keychain when the file backend is forced. On macOS that synchronous probe can
   // display a credential dialog behind onboarding and block the first settings save before the UI can
   // explain what happened. The forced local keystore is deliberately independent of that OS service.
-  const keychainAvailable = !localKeystoreForced && isKeychainAvailable()
+  const keychainAvailable = !localKeystoreForced &&
+    (!macRelease || allowKeychainMigration || !existsSync(p)) && isKeychainAvailable()
   // The file backend is the default for unpackaged/dev runs. Never create a Keychain-wrapped key in
   // that mode: a later test/build or a different unsigned binary must remain able to use the raw local
   // keystore without inheriting a signature-bound credential it cannot unlock.
@@ -172,16 +180,20 @@ function getOrCreateKey(allowKeychainMigration = false): Buffer {
   if (existsSync(p)) {
     const buf = readFileSync(p)
     if (buf.length === 0) throw new FileKeyRecoveryError()
-    if (canWrap) {
+    if (canWrap || (macRelease && buf.length !== 32)) {
       if (buf.length === 32) {
         // Legacy raw key written before KEK support — migrate to wrapped format now. Atomic, because
         // this fires on the boot read path for every upgrading Windows user and the file is the only
         // copy of the KEK (see persistKeyFileAtomically).
         _key = buf
+        _rawMacReleaseKeyNeedsWrap = macRelease
         try {
           persistKeyFileAtomically(p, safeStorage.encryptString(buf.toString('base64')))
-        } catch {
-          // Migration is best-effort; the raw key is still usable this session and retried next launch.
+          _rawMacReleaseKeyNeedsWrap = false
+        } catch (e) {
+          // Windows keeps the original raw key and retries next launch. A signed Mac release
+          // cannot keep writing under a raw master key after a failed Keychain migration.
+          if (macRelease) throw new KeychainKeyRecoveryError()
         }
       } else {
         // safeStorage-wrapped key (new format) — unwrap. A non-empty key file is always treated as
@@ -192,7 +204,10 @@ function getOrCreateKey(allowKeychainMigration = false): Buffer {
           // AES-256 requires exactly 32 bytes. A stale, truncated, or foreign wrapped value must
           // never reach createCipheriv(), where it would crash every encrypted write with the
           // unhelpful "Invalid key length" error.
-          if (unwrapped.length === 32) _key = unwrapped
+          if (unwrapped.length === 32) {
+            _key = unwrapped
+            _rawMacReleaseKeyNeedsWrap = false
+          }
           else throw new KeychainKeyRecoveryError()
         } catch (e) {
           if (e instanceof KeychainKeyRecoveryError) throw e
@@ -203,6 +218,8 @@ function getOrCreateKey(allowKeychainMigration = false): Buffer {
       // No keychain available now. A raw 32-byte key is usable directly.
       if (buf.length === 32) {
         _key = buf
+        _rawMacReleaseKeyNeedsWrap = macRelease
+        if (macRelease && allowKeychainMigration) throw new KeychainKeyRecoveryError()
       } else if (allowKeychainMigration && !localKeystoreForced && buf.length > 0) {
         // An old signed build may have Keychain-wrapped the same file key. Try the original
         // safeStorage decrypt during an explicit user write even when availability is reporting false:
@@ -234,18 +251,24 @@ function getOrCreateKey(allowKeychainMigration = false): Buffer {
   const dir = app.getPath('userData')
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
 
-  _key = randomBytes(32)
+  if (macRelease && !canWrap) throw new KeychainKeyRecoveryError()
+
+  // Do not cache the new key until its sole persistent copy is safely written. Otherwise a failed
+  // Keychain wrap leaves an in-memory key that can encrypt new data with no way to recover it later.
+  const newKey = randomBytes(32)
   if (canWrap) {
-    writeFileSync(p, safeStorage.encryptString(_key.toString('base64')), { mode: 0o600 })
+    writeFileSync(p, safeStorage.encryptString(newKey.toString('base64')), { mode: 0o600 })
   } else {
-    writeFileSync(p, _key, { mode: 0o600 })
+    writeFileSync(p, newKey, { mode: 0o600 })
   }
+  _key = newKey
   return _key
 }
 
 /** Clear the in-memory key after an explicit profile archive so the next write creates a fresh key. */
 export function resetSecretKeyCache(): void {
   _key = null
+  _rawMacReleaseKeyNeedsWrap = false
 }
 
 /** True when this profile already holds a file key — i.e. there is existing state to protect. */
@@ -258,9 +281,9 @@ function fileKeyExists(): boolean {
 }
 
 /**
- * Prepare the file keystore for an explicit user-initiated write. This is the
- * only path allowed to ask the original Keychain to unlock and migrate a
- * legacy wrapped file key; ordinary reads remain prompt-free and fail closed.
+ * Prepare the file keystore for a write. A signed Mac release migrates a legacy raw key only here,
+ * never on the pre-paint settings read. An existing wrapped key still needs its original Keychain;
+ * if that service is unavailable, refuse the write without changing any profile bytes.
  *
  * It runs even when the file backend is NOT the active backend, provided this profile already has a
  * secret-key.bin. That is the Windows-after-DPAPI case: settings.json (ATKENC2), key-<provider>.bin
@@ -281,7 +304,7 @@ export function prepareFileKeyForWrite(): void {
  * The returned Buffer is what callers write directly to disk.
  */
 export function encryptSecret(data: string | Buffer): Buffer {
-  const key = getOrCreateKey()
+  const key = getOrCreateKey(true)
   const iv = randomBytes(IV_LEN)
   const cipher = createCipheriv(ALG, key, iv)
   const input = typeof data === 'string' ? Buffer.from(data, 'utf8') : data

@@ -67,6 +67,9 @@ describe('secrets — corrupt wrapped key recovery', () => {
   })
 
   it('recovers a wrapped key on an explicit write even when availability reports false', async () => {
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    try {
     const originalKey = randomBytes(32)
     writeFileSync(join(userData, 'secret-key.bin'), Buffer.from(`enc:${originalKey.toString('base64')}`))
     ;(safeStorage.isEncryptionAvailable as ReturnType<typeof vi.fn>).mockReturnValue(false)
@@ -75,5 +78,8 @@ describe('secrets — corrupt wrapped key recovery', () => {
     prepareFileKeyForWrite()
     expect(readFileSync(join(userData, 'secret-key.bin'))).toEqual(originalKey)
     expect(decryptSecret(encryptSecret('brain-data'))).toBe('brain-data')
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    }
   })
 })
