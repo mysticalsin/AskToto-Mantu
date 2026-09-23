@@ -1,4 +1,5 @@
 import { basename, join } from 'node:path'
+import { randomUUID } from 'node:crypto'
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import type { Settings, AskStart } from '@shared/ipc'
 import {
@@ -797,7 +798,7 @@ async function extractMeeting(
         s,
         buildExtractionSystem(extra),
         user,
-        `brain-${Date.now()}`,
+        `brain-${randomUUID()}`,
         pin,
         route
       )

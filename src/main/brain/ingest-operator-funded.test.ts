@@ -11,6 +11,8 @@ import type { StreamOptions } from '../llm/shared'
 import { brainBackfillProgress, startBackfill, whenIndexWritesSettle } from './ingest'
 import { startIntelligencePass } from './intelligence-pass'
 import { readIndex } from './store'
+import { persistProxyAsk } from '../../../operator/src/ask-meter'
+import { memoryStore } from '../../../operator/src/store'
 
 vi.mock('electron')
 const hosted = vi.hoisted(() => ({
@@ -99,6 +101,44 @@ describe('license-funded meeting extraction', () => {
     meeting()
     expect(startBackfill()).toEqual({ queued: 0, deferred: 'no-provider' })
     expect(createStream).not.toHaveBeenCalled()
+  })
+
+  it('counts three funded Intelligence requests separately when their clock time is identical', async () => {
+    const frozenNow = 1_790_000_000_000
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(frozenNow)
+    try {
+      for (const name of ['first', 'second', 'third']) {
+        writeFileSync(join(meetings, `${name}.md`),
+          '---\ndate: 2026-09-01\n---\nSynthetic team agreed to send a project checklist tomorrow.\n')
+      }
+
+      expect(startIntelligencePass()).toEqual({ queued: 3 })
+      await settle()
+      expect(createStream).toHaveBeenCalledTimes(3)
+
+      const requests = createStream.mock.calls.map(([opts]) => ({
+        id: opts.req.id,
+        prompt: opts.req.prompt
+      }))
+      expect(requests.every(({ id }) => typeof id === 'string' && id.startsWith('brain-'))).toBe(true)
+      expect(new Set(requests.map(({ id }) => id)).size).toBe(3)
+
+      // Operator uses this same client Ask id as its D1 row key. Exercise the real meter/store
+      // with distinct token counts so an accidental overwrite cannot masquerade as three asks.
+      const portal = memoryStore()
+      for (const [i, request] of requests.entries()) {
+        await persistProxyAsk(portal, {
+          deviceId: 'synthetic-device', now: frozenNow, provider: 'cloudflare', model: PORTAL_CF_DEEPSEEK_PRO,
+          inputTokens: 100 + i, outputTokens: 10 + i, outcome: 'answered', askId: request.id
+        })
+      }
+      const rows = await portal.listAsks(10)
+      expect(rows).toHaveLength(3)
+      expect(rows.map(({ input_tokens }) => input_tokens).sort()).toEqual([100, 101, 102])
+      expect(requests.map(({ prompt }) => prompt).every((prompt) => prompt.includes('project checklist'))).toBe(true)
+    } finally {
+      clock.mockRestore()
+    }
   })
 
   it('does not let a funded provider bypass the organization allowlist', () => {
