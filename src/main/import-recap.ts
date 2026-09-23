@@ -268,18 +268,18 @@ export async function runImportedRecap(
               text += delta
             },
             onDone: (_usage, completion) => {
-              if (local && localImportRecapProblem(text, completion, IMPORT_RECAP_SYSTEM_PREFIX, transcript)) {
-                rejectRecap(new LocalRecapValidationError(
-                  'Local AI did not produce a complete, structured recap. Retry the summary or explicitly choose a different AI provider in Settings → AI. This local request was not sent to the cloud.'
-                ))
-                return
-              }
               if (completion?.status === 'incomplete') {
                 rejectRecap(
                   new Error(
                     `Summary provider returned an incomplete response (${completion.reason || 'unknown reason'}). Please retry.`
                   )
                 )
+                return
+              }
+              if (local && localImportRecapProblem(text, completion, IMPORT_RECAP_SYSTEM_PREFIX, transcript)) {
+                rejectRecap(new LocalRecapValidationError(
+                  'Local AI did not produce a complete, structured recap. Retry the summary or explicitly choose a different AI provider in Settings → AI. This local request was not sent to the cloud.'
+                ))
                 return
               }
               if (importedRecapProblem(text, IMPORT_RECAP_SYSTEM_PREFIX, spokenTranscript, job.lines.map((line) => line.name))) {

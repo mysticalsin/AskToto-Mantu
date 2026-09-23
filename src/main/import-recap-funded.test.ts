@@ -92,6 +92,19 @@ describe('MQA-297 automatic summaries with a Métis license', () => {
     expect(createStream.mock.calls.map(([opts]) => opts.providerId)).toEqual(['local'])
   })
 
+  it('MQA-376 keeps a truncated local completion as a capacity error, not source-only notes', async () => {
+    localReady.mockReturnValue(true)
+    const createStream = vi.fn((opts: StreamOptions) => {
+      opts.handlers.onDelta('## Overview\nAn unfinished local result.')
+      opts.handlers.onDone({}, { status: 'incomplete', reason: 'length' })
+      return { abort: () => {} }
+    })
+    await expect(runImportedRecap({ jobId: 'local-truncated', mode: 'meeting', lines }, {
+      ...gate, getSettings: () => settings({ routingMode: 'local' }), redactSecrets, createStream
+    })).rejects.toThrow(/incomplete response \(length\)/i)
+    expect(createStream.mock.calls.map(([opts]) => opts.providerId)).toEqual(['local'])
+  })
+
   it.each(['missing metadata', 'missing sections', 'template echo'] as const)(
     'MQA-327 contains local %s as incomplete excerpts without falling through to configured licensed cloud', async (failure) => {
       localReady.mockReturnValue(true)

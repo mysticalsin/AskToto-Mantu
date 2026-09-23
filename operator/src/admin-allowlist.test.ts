@@ -23,7 +23,7 @@ function access(email: string) {
   return { getIdentity: async () => ({ email }) }
 }
 
-describe('operator admin allowlist binding', () => {
+describe('MQA-377 operator admin allowlist binding', () => {
   it('accepts only whole, normalized email matches from the configured secret', async () => {
     const request = new Request('https://operator.test/')
     expect(await resolveAdminIdentity(request, { access: access('  ADMIN.ONE@EXAMPLE.TEST  ') }, env(), NOW)).toEqual({

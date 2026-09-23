@@ -133,7 +133,7 @@ describe('countryName', () => {
 })
 
 describe('renderRealtimeMapSvg', () => {
-  it('treats mapped pins as last-reported geography, never as proof of live position', () => {
+  it('MQA-374 treats mapped pins as last-reported geography, never as proof of live position', () => {
     const svg = renderRealtimeMapSvg({
       points: [{ country: 'CA', city: 'Longueuil', lat: 45.53, lon: -73.52, count: 2 }]
     })
