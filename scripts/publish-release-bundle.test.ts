@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   FEED_REPO,
   SOURCE_REPO,
+  assertReleaseQaApproval,
   compareRelease,
   expectedAssets,
   localManifest,
@@ -31,18 +32,39 @@ function makeBundle() {
 }
 
 async function qaApproval(bundleDir: string) {
-  const native = (await localManifest(bundleDir, tag)).find((asset) => asset.name === `Metis-Native-${version}.zip`)
+  const manifest = await localManifest(bundleDir, tag)
+  const digest = (name: string) => manifest.find((asset) => asset.name === name)!.digest
+  const desktopChecks = {
+    onboarding: true,
+    liveMeeting: true,
+    audioImport: true,
+    automaticRecap: true,
+    intelligenceIndex: true,
+    transcriptQuality: true,
+    speakerAttribution: true,
+    recapFactuality: true,
+    performance: true,
+    licenseAndPortal: true,
+    screenCapture: true,
+    rightEdge: true,
+    voiceTrigger: true,
+    updates: true
+  }
   return JSON.stringify({
     tag,
     sourceSha,
-    nativeDigest: native!.digest,
-    evidenceUrl: 'https://example.test/native-release-qa/evidence',
+    artifacts: {
+      macDmg: digest(`Metis-${version}.dmg`),
+      macZip: digest(`Metis-${version}.zip`),
+      windowsSetup: digest(`Metis-Setup-${version}.exe`),
+      windowsPortable: digest(`Metis-Portable-${version}.exe`),
+      nativeMacZip: digest(`Metis-Native-${version}.zip`)
+    },
+    evidenceUrl: 'https://example.test/release-qa/evidence',
     checks: {
-      screenContext: true,
-      systemAudio: true,
-      offlineTranscription: true,
-      voiceTrigger: true,
-      onboarding: true
+      macos: { ...desktopChecks, systemAudio: true, dmgInstall: true, zipInstall: true },
+      windows: { ...desktopChecks, systemAudio: true, setupInstall: true, portableLaunch: true },
+      nativeMac: { ...desktopChecks, systemAudio: true, offlineTranscription: true, zipInstall: true }
     }
   })
 }
@@ -128,7 +150,8 @@ describe('dual-repository release bundle', () => {
     const { client, events } = fakeClient()
     const bundleDir = makeBundle()
     const staged = await stageBundle({ bundleDir, tag, sourceSha, runnerRepo: SOURCE_REPO, client })
-    expect(staged.nativeDigest).toMatch(/^sha256:[a-f0-9]{64}$/)
+    expect(Object.keys(staged.qaDigests)).toHaveLength(5)
+    expect(Object.values(staged.qaDigests).every((digest) => /^sha256:[a-f0-9]{64}$/.test(digest!))).toBe(true)
     expect(events).not.toContain('publish:source')
     expect(events).not.toContain('publish:feed')
     const result = await publishBundle({
@@ -179,28 +202,56 @@ describe('dual-repository release bundle', () => {
     expect(events).not.toContain('publish:source')
   })
 
-  it('keeps staged drafts private without approval for the exact native ZIP', async () => {
+  it('keeps staged drafts private without approval for every exact installed app', async () => {
     const { client, events, releases } = fakeClient()
     const bundleDir = makeBundle()
     await stageBundle({ bundleDir, tag, sourceSha, runnerRepo: SOURCE_REPO, client })
     await expect(publishBundle({ bundleDir, tag, sourceSha, runnerRepo: SOURCE_REPO, client }))
-      .rejects.toThrow('NATIVE_RELEASE_QA_APPROVAL is required')
+      .rejects.toThrow('RELEASE_QA_APPROVAL is required')
     const wrongDigest = JSON.parse(await qaApproval(bundleDir))
-    wrongDigest.nativeDigest = 'sha256:' + '0'.repeat(64)
+    wrongDigest.artifacts.windowsSetup = 'sha256:' + '0'.repeat(64)
     await expect(publishBundle({
       bundleDir, tag, sourceSha, runnerRepo: SOURCE_REPO, client,
       approvalJson: JSON.stringify(wrongDigest)
-    })).rejects.toThrow('native QA approval must match')
+    })).rejects.toThrow('release QA approval must match')
     const untestedCapture = JSON.parse(await qaApproval(bundleDir))
-    untestedCapture.checks.systemAudio = false
+    untestedCapture.checks.windows.systemAudio = false
     await expect(publishBundle({
       bundleDir, tag, sourceSha, runnerRepo: SOURCE_REPO, client,
       approvalJson: JSON.stringify(untestedCapture)
-    })).rejects.toThrow('native QA approval must match')
+    })).rejects.toThrow('release QA approval must match')
+    const untestedRecap = JSON.parse(await qaApproval(bundleDir))
+    untestedRecap.checks.macos.automaticRecap = false
+    await expect(publishBundle({
+      bundleDir, tag, sourceSha, runnerRepo: SOURCE_REPO, client,
+      approvalJson: JSON.stringify(untestedRecap)
+    })).rejects.toThrow('release QA approval must match')
     expect(events).not.toContain('publish:source')
     expect(events).not.toContain('publish:feed')
     expect(releases.get(SOURCE_REPO)?.draft).toBe(true)
     expect(releases.get(FEED_REPO)?.draft).toBe(true)
+  })
+
+  it('rejects every stale installer digest and every missing platform acceptance', async () => {
+    const bundleDir = makeBundle()
+    const manifest = await localManifest(bundleDir, tag)
+    const valid = JSON.parse(await qaApproval(bundleDir))
+    const check = (approval: unknown) => assertReleaseQaApproval(JSON.stringify(approval), { tag, sourceSha, manifest })
+    expect(() => check(valid)).not.toThrow()
+    for (const name of Object.keys(valid.artifacts)) {
+      const stale = structuredClone(valid)
+      stale.artifacts[name] = 'sha256:' + '0'.repeat(64)
+      expect(() => check(stale), name).toThrow('release QA approval must match')
+    }
+    for (const [platform, checks] of Object.entries(valid.checks) as [string, Record<string, boolean>][]) {
+      for (const name of Object.keys(checks)) {
+        const skipped = structuredClone(valid)
+        skipped.checks[platform][name] = false
+        expect(() => check(skipped), `${platform}.${name}`).toThrow('release QA approval must match')
+      }
+    }
+    const legacyNativeOnly = { ...valid, artifacts: undefined, checks: valid.checks.nativeMac }
+    expect(() => check(legacyNativeOnly)).toThrow('release QA approval must match')
   })
 
   it('refuses approval if staged bytes changed after live QA', async () => {
@@ -210,7 +261,7 @@ describe('dual-repository release bundle', () => {
     const approvalJson = await qaApproval(bundleDir)
     writeFileSync(join(bundleDir, 'native', `Metis-Native-${version}.zip`), 'different native archive')
     await expect(publishBundle({ bundleDir, tag, sourceSha, runnerRepo: SOURCE_REPO, client, approvalJson }))
-      .rejects.toThrow('native QA approval must match')
+      .rejects.toThrow('release QA approval must match')
     expect(events).not.toContain('publish:source')
   })
 

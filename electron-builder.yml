@@ -309,7 +309,7 @@ appx:
   publisherDisplayName: Mantu
   backgroundColor: transparent
 # ─── Auto-update feed (electron-updater is wired in src/main/updater.ts) ───────────────────
-# FLOW: push a v* tag → CI builds and stages drafts on both repositories → live native QA approval
+# FLOW: push a v* tag → CI builds and stages drafts on both repositories → exact-app live QA approval
 # → CI publishes this public feed latest → installed apps can discover the new version.
 # CODE SIGNING is required for the updater to trust artifacts (see SIGNING.md):
 #   mac/win      → CSC_LINK (path or base64 of the .p12) + CSC_KEY_PASSWORD
@@ -325,6 +325,6 @@ publish:
   owner: mysticalsin
   repo: Metis-Releases
   # electron-updater uses public, non-draft releases for discovery. The CI build uses --publish never;
-  # release.yml stages drafts and publishes only after the separate native QA approval gate.
+  # release.yml stages drafts and publishes only after exact-app Mac/Windows/native QA approval.
   releaseType: release
   # channel: latest        # (default) bump to `beta`/`alpha` for pre-release rings if you add them.

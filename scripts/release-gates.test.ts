@@ -242,7 +242,7 @@ describe('direct release signing gates', () => {
     expect(stageGate).toContain('node scripts/publish-release-bundle.mjs stage release-bundle')
     expect(publishGate).toContain('needs: [release-stage]')
     expect(publishGate).toContain('environment: native-release-approval')
-    expect(publishGate).toContain('NATIVE_RELEASE_QA_APPROVAL: ${{ secrets.NATIVE_RELEASE_QA_APPROVAL }}')
+    expect(publishGate).toContain('RELEASE_QA_APPROVAL: ${{ secrets.RELEASE_QA_APPROVAL }}')
     expect(publishGate).toContain('name: metis-release-native-macos')
     expect(publishGate).toContain('node scripts/publish-release-bundle.mjs publish release-bundle')
     const winGate = workflow.slice(workflow.indexOf('release-windows:'))

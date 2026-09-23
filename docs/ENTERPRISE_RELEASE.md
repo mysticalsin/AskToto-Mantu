@@ -1,6 +1,6 @@
 # Enterprise Release Checklist - Métis
 
-**Public release publication is blocked until all three production signing lanes and live native QA pass.**
+**Public release publication is blocked until all three production signing lanes and exact-app live QA on Mac and Windows pass.**
 
 `.github/workflows/release.yml` requires Developer ID signing and notarization for both the Electron
 macOS installer and the native SwiftUI Mac ZIP, plus a trusted Authenticode identity for Windows.
@@ -38,14 +38,11 @@ none of the gates below execute. See `docs/MANTU-IT-REQUEST.md` for the recorded
 4. Mint the customer license and seat cap.
 5. Fill `build/managed-config.enterprise.example.json`.
 6. Deploy the filled file as machine-wide `managed-config.json`.
-7. Add release secrets in GitHub Actions. When the Apple set (`CSC_LINK`, `CSC_KEY_PASSWORD`,
-   `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`) is complete, **delete the two
-   `process.platform === 'darwin'` guards in `src/main/updater.ts` in the same commit** — they exist
-   only because Squirrel.Mac cannot install over an ad-hoc-signed bundle, and leaving them in would
-   keep macOS in-app updates switched off after you have paid for the certificate. Note that
-   Squirrel validates a candidate against the *running* app, so every Mac already on an adhoc build
-   (1.8.3 / 1.8.4 / 1.8.7 and any adhoc 1.8.x) still needs one final manual DMG install before
-   in-app update starts working for them.
+7. Add release secrets in GitHub Actions. The Apple set is `CSC_LINK`, `CSC_KEY_PASSWORD`,
+   `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID`. The current updater source has
+   no blanket Darwin guard to remove; its packaged-app, distribution and managed-policy checks
+   already govern update attempts. Verify a signed/notarized DMG install, a ZIP update, and an
+   upgrade from an existing ad-hoc install on real Macs before approving the `updates` check.
 8. Seed the `ffmpeg-sidecar-v1` release once (see "ffmpeg Sidecar Provisioning" below) — release CI cannot
    build without it.
 9. Ensure `CSC_LINK` is a base64-encoded Developer ID Application `.p12` for the native CI keychain
@@ -66,18 +63,38 @@ none of the gates below execute. See `docs/MANTU-IT-REQUEST.md` for the recorded
     remote. Push through `bash scripts/push-both.sh <refspec>` (pushes GitHub and Forgejo in one
     command, fails loudly if either is unreachable), and after merging a PR in the GitHub web UI,
     fetch and push the merge to Forgejo before the next sync.
-12. Configure the `native-release-approval` GitHub Actions environment with required reviewers.
-    Keep `NATIVE_RELEASE_QA_APPROVAL` in that environment, not in the repository. After the draft
-    job prints the final native ZIP SHA-256, download **that exact draft ZIP** and perform live QA
-    on a clean Mac. Record the tag, triggering source commit SHA, ZIP `sha256:` digest, an HTTPS
-    evidence record URL, and explicit passing results for `screenContext`, `systemAudio`,
-    `offlineTranscription`, `voiceTrigger`, and `onboarding`. The secret is a JSON object with keys
-    `tag`, `sourceSha`, `nativeDigest`, `evidenceUrl`, and `checks` (whose five named values must be
-    `true`). A missing or mismatched secret keeps both releases as drafts. Do not approve while
-    screen/system-audio context or offline speech resources are absent or unverified. Any rebuild
-    changes the ZIP digest and requires a new live QA record; the workflow retains build artifacts
-    for seven days and the publish job downloads those same artifacts.
-13. Verify install, activation, heartbeat, revoke, and auto-update on a clean machine.
+12. Keep the existing `native-release-approval` GitHub Actions environment protected by required
+    reviewers, and put `RELEASE_QA_APPROVAL` in that environment, not in the repository. After
+    staging, download the **exact draft installers** and run the live acceptance matrix on a clean
+    Mac and Windows device. The JSON approval must contain `tag`, `sourceSha`, an HTTPS
+    `evidenceUrl`, `artifacts` with `sha256:` digests for `macDmg`, `macZip`, `windowsSetup`,
+    `windowsPortable`, and `nativeMacZip`, plus `checks` objects named `macos`, `windows`, and
+    `nativeMac`. Every platform must have true `onboarding`, `liveMeeting`, `audioImport`,
+    `automaticRecap`, `intelligenceIndex`, `transcriptQuality`, `speakerAttribution`,
+    `recapFactuality`, `performance`, `licenseAndPortal`, `screenCapture`, `rightEdge`,
+    `voiceTrigger`, `updates`, and `systemAudio` checks. The evidence record must include
+    English/French reference-transcript comparisons, named-speaker error counts, unsupported
+    recap/Intelligence claims, and measured 8/16 GB CPU, memory, latency and visible stutter; a
+    source-only test or a transcript-save event is not a pass. Before running the comparison,
+    record the acceptable word/speaker error and interaction-latency thresholds in the evidence
+    record, then include observed results and a reviewer sign-off. Missing thresholds or results
+    mean the quality checks stay false. The sampled runs must have no lost final words, fabricated
+    decision/number/quote, wrong action owner, visible fullscreen flash, or unresponsive Stop.
+    Mac also requires `dmgInstall` and
+    `zipInstall`; Windows requires `setupInstall` and `portableLaunch`; native Mac requires
+    `zipInstall` and `offlineTranscription`. These variant checks mean a successful DMG install
+    cannot silently stand in for the ZIP updater payload, or a Windows Setup install for Portable.
+    A missing, false, or mismatched value keeps **both**
+    releases as drafts. Record the actual installed-app results behind the evidence URL; do not
+    set a check true from source tests or a launch screen alone. Any rebuild changes a digest and
+    requires a new live QA record. The workflow retains build artifacts for seven days, and the
+    publish job downloads those same artifacts. The former native-only
+    `NATIVE_RELEASE_QA_APPROVAL` secret is deliberately not accepted; create the new secret only
+    after the full matrix is evidenced. CI verifies the approval's schema and exact digests, not
+    the contents of the HTTPS evidence record; a reviewer must inspect the device results before
+    setting the environment secret.
+13. Verify install, activation, heartbeat, revoke, and auto-update on clean devices as part of
+    that exact-app evidence before approving publication.
 
 ## ffmpeg Sidecar Provisioning
 
@@ -164,8 +181,8 @@ no manual seeding step for this one, unlike the ffmpeg sidecar above.
   creates/verifies drafts. A retry can fill only verified missing assets in a draft; it refuses to
   mutate an already public release.
 - `release-publish` waits for the protected approval environment and a per-release
-  `NATIVE_RELEASE_QA_APPROVAL` matching the exact tag, source SHA, native ZIP digest, HTTPS evidence
-  record, and all five live capability checks. It rechecks both drafts before either goes public.
+  `RELEASE_QA_APPROVAL` matching the exact tag, source SHA, five installer digests, HTTPS evidence
+  record, and every platform's live capability checks. It rechecks both drafts before either goes public.
   Environment protection is configured on GitHub, not proven by this repository; the JSON gate
   remains mandatory even if a reviewer rule is accidentally omitted.
 - Publishing two repositories is not an atomic GitHub transaction. If the feed publication fails

@@ -154,17 +154,41 @@ async function prepareBundle({ bundleDir, tag, sourceSha, runnerRepo, client }) 
   return { manifest, feedSha }
 }
 
-export function assertNativeQaApproval(approvalJson, { tag, sourceSha, manifest }) {
-  if (!approvalJson) throw new Error('NATIVE_RELEASE_QA_APPROVAL is required; drafts remain unpublished')
+const QA_ASSETS = {
+  macDmg: (version) => `Metis-${version}.dmg`,
+  macZip: (version) => `Metis-${version}.zip`,
+  windowsSetup: (version) => `Metis-Setup-${version}.exe`,
+  windowsPortable: (version) => `Metis-Portable-${version}.exe`,
+  nativeMacZip: (version) => `Metis-Native-${version}.zip`
+}
+const DESKTOP_QA_CHECKS = [
+  'onboarding', 'liveMeeting', 'audioImport', 'automaticRecap', 'intelligenceIndex',
+  'transcriptQuality', 'speakerAttribution', 'recapFactuality', 'performance',
+  'licenseAndPortal', 'screenCapture', 'rightEdge', 'voiceTrigger', 'updates'
+]
+const QA_CHECKS = {
+  macos: [...DESKTOP_QA_CHECKS, 'systemAudio', 'dmgInstall', 'zipInstall'],
+  windows: [...DESKTOP_QA_CHECKS, 'systemAudio', 'setupInstall', 'portableLaunch'],
+  nativeMac: [...DESKTOP_QA_CHECKS, 'systemAudio', 'offlineTranscription', 'zipInstall']
+}
+
+function qaDigests(manifest, tag) {
+  const version = tag.slice(1)
+  const byName = new Map(manifest.map((asset) => [asset.name, asset.digest]))
+  return Object.fromEntries(Object.entries(QA_ASSETS).map(([key, name]) => [key, byName.get(name(version))]))
+}
+
+export function assertReleaseQaApproval(approvalJson, { tag, sourceSha, manifest }) {
+  if (!approvalJson) throw new Error('RELEASE_QA_APPROVAL is required; drafts remain unpublished')
   let approval
-  try { approval = JSON.parse(approvalJson) } catch { throw new Error('NATIVE_RELEASE_QA_APPROVAL must be valid JSON') }
-  const native = manifest.find((asset) => asset.name.startsWith('Metis-Native-') && asset.name.endsWith('.zip'))
-  const checks = ['screenContext', 'systemAudio', 'offlineTranscription', 'voiceTrigger', 'onboarding']
-  if (!native || approval?.tag !== tag || approval?.sourceSha !== sourceSha ||
-      approval?.nativeDigest !== native.digest ||
+  try { approval = JSON.parse(approvalJson) } catch { throw new Error('RELEASE_QA_APPROVAL must be valid JSON') }
+  const digests = qaDigests(manifest, tag)
+  if (approval?.tag !== tag || approval?.sourceSha !== sourceSha ||
+      Object.entries(digests).some(([key, digest]) => !digest || approval?.artifacts?.[key] !== digest) ||
       typeof approval?.evidenceUrl !== 'string' || !/^https:\/\/[^\s/]+\//.test(approval.evidenceUrl) ||
-      checks.some((check) => approval?.checks?.[check] !== true)) {
-    throw new Error('native QA approval must match this tag, commit, ZIP digest, HTTPS evidence, and all live capability checks')
+      Object.entries(QA_CHECKS).some(([platform, checks]) =>
+        checks.some((check) => approval?.checks?.[platform]?.[check] !== true))) {
+    throw new Error('release QA approval must match this tag, commit, all installer digests, HTTPS evidence, and every platform check')
   }
 }
 
@@ -189,14 +213,13 @@ export async function stageBundle({ bundleDir, tag, sourceSha, runnerRepo, clien
       (await client.tagCommit(FEED_REPO, tag)) !== feedSha) {
     throw new Error('release tags changed during staging')
   }
-  const nativeDigest = manifest.find((asset) => asset.name.startsWith('Metis-Native-'))?.digest
-  return { tag, assets: manifest.length, repos: [SOURCE_REPO, FEED_REPO], nativeDigest }
+  return { tag, assets: manifest.length, repos: [SOURCE_REPO, FEED_REPO], qaDigests: qaDigests(manifest, tag) }
 }
 
 export async function publishBundle({ bundleDir, tag, sourceSha, runnerRepo, approvalJson = '', client = github }) {
   const { manifest, feedSha } = await prepareBundle({ bundleDir, tag, sourceSha, runnerRepo, client })
-  // A reviewer must approve live QA of these exact native ZIP bytes, not merely this version.
-  assertNativeQaApproval(approvalJson, { tag, sourceSha, manifest })
+  // A reviewer must approve live QA of every exact installer, not merely this version.
+  assertReleaseQaApproval(approvalJson, { tag, sourceSha, manifest })
   // Publication crosses two repositories and cannot be atomic. A retry after a network failure may
   // find the source already public while the feed is still private. Verify the exact bytes and resume
   // from that state; never require a human to bypass the QA gate with an untracked release edit.
@@ -242,10 +265,10 @@ if (isMain) {
       tag: process.env.GITHUB_REF_NAME,
       sourceSha: process.env.GITHUB_SHA,
       runnerRepo: process.env.GITHUB_REPOSITORY,
-      approvalJson: process.env.NATIVE_RELEASE_QA_APPROVAL
+      approvalJson: process.env.RELEASE_QA_APPROVAL
     })
     console.log(`${mode === 'stage' ? 'Staged drafts' : 'Published'} for ${result.tag}: ${result.assets} identical assets on both repositories.`)
-    if (mode === 'stage') console.log(`Native QA approval must bind to ${result.nativeDigest}.`)
+    if (mode === 'stage') console.log(`Release QA approval must bind to ${JSON.stringify(result.qaDigests)}.`)
   } catch (error) {
     console.error(`[publish-release-bundle] FAIL: ${error instanceof Error ? error.message : String(error)}`)
     process.exitCode = 1

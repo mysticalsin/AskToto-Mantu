@@ -1,7 +1,7 @@
 name: Release
 
 # Stages the exact same verified assets as drafts on both GitHub repositories. Publication waits
-# for live native QA approval bound to this tag, commit, and final ZIP digest. The source release
+# for live QA approval bound to this tag, commit, and every final installer digest. The source release
 # goes public before the updater feed is marked latest. Missing inputs fail closed.
 on:
   push:
@@ -380,10 +380,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
         run: node scripts/publish-release-bundle.mjs stage release-bundle
 
-  # Configure native-release-approval with required reviewers. Even if that protection is missing,
-  # the per-release secret must match the exact ZIP and live capability evidence or this job fails.
+  # Keep the existing protected environment. The per-release secret must match every exact installer
+  # and platform-specific live capability evidence even if an environment reviewer rule is missing.
   release-publish:
-    name: Publish after native live QA approval
+    name: Publish after exact-app live QA approval
     needs: [release-stage]
     environment: native-release-approval
     runs-on: ubuntu-latest
@@ -407,5 +407,5 @@ jobs:
       - name: Verify QA approval, both drafts, and source/feed read-back
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
-          NATIVE_RELEASE_QA_APPROVAL: ${{ secrets.NATIVE_RELEASE_QA_APPROVAL }}
+          RELEASE_QA_APPROVAL: ${{ secrets.RELEASE_QA_APPROVAL }}
         run: node scripts/publish-release-bundle.mjs publish release-bundle

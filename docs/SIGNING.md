@@ -72,11 +72,11 @@ fails if it cannot find exactly one matching Developer ID Application identity, 
 not accepted, or if the final `Metis-Native-<version>.zip` fails signature, stapler, or Gatekeeper
 verification. Its `MetisKit` tests cover native logic; the generated SwiftUI app is built and
 signature-checked, but this lane does not claim interactive UI automation or feature parity. The
-workflow stages the native ZIP on both repositories as a draft, then stops at the
-`native-release-approval` environment until live QA is recorded. `NATIVE_RELEASE_QA_APPROVAL`
-must bind the tag, source SHA, and **final ZIP** SHA-256 to HTTPS evidence and passing screen
-context, system audio, offline transcription, voice trigger, and onboarding checks. Without that
-record, neither repository is published. See `docs/ENTERPRISE_RELEASE.md` for the approval schema.
+workflow stages all signed installers on both repositories as drafts, then stops at the existing
+`native-release-approval` environment until exact-app live QA is recorded. `RELEASE_QA_APPROVAL`
+must bind the tag, source SHA, and **all final installer** SHA-256 digests to HTTPS evidence and
+passing Mac, Windows, and native Mac workflow checks. Without that record, neither repository is
+published. See `docs/ENTERPRISE_RELEASE.md` for the approval schema.
 
 ## Mac App Store
 
