@@ -87,12 +87,12 @@ silently wrong · `medium` = degraded or confusing in a real scenario · `low` =
 | MQA-349 | A signed lifetime Operator license touching text can evade redaction | Echo a V2 license adjacent to letters in an upstream error or event chip | high | FIXED | `operator/src/redact.test.ts` | Exact 43-character HMAC pattern redacts the credential without deleting neighboring text. Source tests passed; no Worker deployment or live echo verification. |
 | MQA-350 | Bundled local model intermittently cannot finish automatic recap or Intelligence extraction | Import a short meeting with only bundled local AI enabled, then inspect persisted recap and settled index | high | OPEN | — | Exact Mac and Windows QA reproduced incomplete recap and failed index; source now fails faster and preserves the transcript but does not deliver a reliable local-only summary. |
 | MQA-351 | Native Mac fallback Speech task stops before a long meeting is transcribed | Record more than two minutes through the legacy on-device recognizer | critical | OPEN | — | One task is started and an early final/error ends capture; serial rollover and consented live acceptance are pending. |
-| MQA-352 | Native onboarding implies other-side audio while only a screenshot service exists | Open native Screen Recording explanation and start a meeting | high | OPEN | — | A consent-gated one-shot screenshot service exists, but is not wired to UI; system-audio capture is absent and onboarding copy is misleading. |
+| MQA-352 | Native screen permission was confused with other-side audio | Open native Screen Recording explanation and start a meeting | high | OPEN | — | Source now wires optional screenshots and corrects copy; system-audio capture is absent and physical TCC acceptance remains. |
 | MQA-353 | macOS forced local keystore remains unsuitable as an unreviewed trusted-release default | Launch a future signed build against an existing encrypted profile | critical | OPEN | — | The ad-hoc prompt workaround forces file storage. A Keychain migration cannot be enabled by removing one line without risking pre-paint prompts or profile loss. |
 | MQA-354 | Public GitHub update feed is older than current source | Request latest published release from both configured repositories | high | OPEN | — | Live readback on 2026-09-23: source repo latest is v1.8.9, releases feed latest is v1.6.6; current local 1.9.6 integration and requested v2.0 are not published. |
 | MQA-355 | Native Mac Quit during recording can discard unsaved transcript | Record a native meeting, then choose menu-bar Quit before Stop | critical | OPEN | — | Source quit path now awaits stop/save and refuses termination on persistence failure; physical app-level acceptance remains. |
 | MQA-356 | Native late speech callback can write into a later meeting | Stop/reset a native meeting while recognition callback is delayed, then start another | critical | OPEN | — | Source now gates legacy and analyzer callbacks by capture and meeting ownership; physical late-callback acceptance remains. |
-| MQA-357 | Native screen action can choose the wrong monitor without an explicit target | Use Métis on multiple displays with no key window and request a screenshot | medium | OPEN | — | Standalone service falls back to main/first display; UI wiring must bind the intended display and test the selection. |
+| MQA-357 | Native screen action could choose the wrong monitor without an explicit target | Use Métis on multiple displays with no key window and request a screenshot | medium | OPEN | — | Source now requires a user-selected display and refuses a missing target; physical multi-display acceptance remains. |
 | MQA-358 | Existing empty Mac encryption key is silently replaced during onboarding | Keep an empty `secret-key.bin` beside encrypted settings, then save the final setup step | critical | FIXED | `src/main/secrets-key-recovery.test.ts`, `src/main/store-local-keystore-migration.test.ts` | Existing bytes and encrypted settings are preserved, save fails with a recoverable profile error, and a genuinely fresh profile still creates a key. |
 | MQA-001 | DeepSeek shipped retired model ids (`deepseek-chat`/`deepseek-reasoner`) as its defaults | pick a provider · every ask | high | FIXED | `src/shared/providers.test.ts`, `src/main/store.test.ts` | Registry moved to V4; persisted overrides heal on read |
 | MQA-002 | Windows never probed screen capture and never ran the upfront permission pass — setup readiness was macOS-only | first run · setup checklist | high | FIXED | `src/main/platform-perms.test.ts` | Probe-backed status + boot probe on win32 |
@@ -4725,9 +4725,9 @@ Tony live `/Applications/Metis.app` 1.8.3 then shows the red Settings / Intellig
 
 ### MQA-352 — native screen-permission copy outruns its implementation
 
-**Repro.** `native-app/App/Onboarding/OnboardingView.swift` says Screen Recording will let Métis hear the other side. The current native `ScreenContextService` only returns a silent one-shot `CGImage`, is not connected to a visible control or Private View owner, and never captures system audio. The intended behavior is an honest, opt-in screen action and separate audio capability.
+**Repro.** Earlier `native-app/App/Onboarding/OnboardingView.swift` copy said Screen Recording would let Métis hear the other side, although `ScreenContextService` returns only a silent one-shot `CGImage` and never captures system audio. The intended behavior is an honest, opt-in screen action and a separate audio capability.
 
-**Status.** OPEN. UI wiring and copy correction are in progress; live TCC-granted capture, intended-display selection, and system-audio parity are not accepted.
+**Status.** OPEN pending physical acceptance. Integrated source commits `cc410c33` and `c2344526` add an explicit display picker and Capture Screen action, persistent Private View, optional Screen Recording consent, honest screenshot-versus-audio wording, and post-grant relaunch guidance. Swift 44/44 tests (one Speech-TCC skip), screen service 10/10 tests, and macOS Release build pass. Live TCC-granted capture and system-audio parity are not accepted.
 
 ### MQA-353 — ad-hoc Mac keystore workaround is not a reviewed release storage path
 
@@ -4755,9 +4755,9 @@ Tony live `/Applications/Metis.app` 1.8.3 then shows the red Settings / Intellig
 
 ### MQA-357 — native screen service has no explicit multi-display target yet
 
-**Repro.** With two displays and no key window, the standalone `ScreenContextService` selects `NSScreen.main` or the first shareable display. That may differ from the monitor a user intended when clicking Capture Screen. Screen capture must name its target and show the user which display will be read.
+**Repro.** With two displays and no key window, the earlier standalone `ScreenContextService` selected `NSScreen.main` or the first shareable display. That may differ from the monitor a user intended when clicking Capture Screen. Screen capture must name its target and show the user which display will be read.
 
-**Status.** OPEN. Bind explicit display selection when wiring the visible action and test both display ordering and missing-display behavior. This service remains unwired and has no TCC-granted physical acceptance.
+**Status.** OPEN pending physical acceptance. Integrated source `cc410c33` binds a required visible display selection, refuses a missing or vanished display, and tests the no-target behavior. No multi-display TCC-granted user check has run on the exact packaged native app.
 
 ### MQA-358 — an existing empty encryption key was regenerated
 
