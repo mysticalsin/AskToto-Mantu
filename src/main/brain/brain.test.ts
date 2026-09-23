@@ -76,8 +76,8 @@ describe('brain', () => {
       title24: 'LATAM SAP pricing defense',
       topics: ['pricing', 'SAP'],
       sentiment: 'mixed',
-      account: { name: "L'Oréal", sector: 'consumer-goods', sector_confidence: 'INFERRED', confidence: 'EXTRACTED' },
-      people: [{ name: 'Maria Silva', role: 'Procurement lead', org: "L'Oréal", confidence: 'EXTRACTED' }],
+      account: { name: "L'Étoile Imaginaire", sector: 'consumer-goods', sector_confidence: 'INFERRED', confidence: 'EXTRACTED' },
+      people: [{ name: 'Maria Silva', role: 'Procurement lead', org: "L'Étoile Imaginaire", confidence: 'EXTRACTED' }],
       deal: {
         name: 'LATAM SAP AMS',
         stage: 'defense',
@@ -148,7 +148,7 @@ describe('brain', () => {
       const ref = { file: 'm1.md', date: '2026-07-01', title: 'LATAM SAP pricing defense' }
       await mergeExtraction(s, sampleExtraction(), ref)
 
-      const acc = readAccount(s, slugify("L'Oréal"))
+      const acc = readAccount(s, slugify("L'Étoile Imaginaire"))
       expect(acc).not.toBeNull()
       expect(acc!.sector).toBe('consumer-goods')
       expect(acc!.people).toContain('Maria Silva')
@@ -156,7 +156,7 @@ describe('brain', () => {
       expect(acc!.win_reasons.some((r) => r.statement.includes('delivery team'))).toBe(true)
 
       const person = readPerson(s, slugify('Maria Silva'))
-      expect(person?.account).toBe("L'Oréal")
+      expect(person?.account).toBe("L'Étoile Imaginaire")
       expect(person?.meetings.map((m) => m.file)).toContain('m1.md')
 
       const deal = readDeal(s, slugify('LATAM SAP AMS'))
@@ -167,7 +167,7 @@ describe('brain', () => {
 
       const graph = readGraph(s)
       const ids = graph.nodes.map((n) => n.id)
-      expect(ids).toContain(`account:${slugify("L'Oréal")}`)
+      expect(ids).toContain(`account:${slugify("L'Étoile Imaginaire")}`)
       expect(ids).toContain('sector:consumer-goods')
       expect(ids).toContain(`person:${slugify('Maria Silva')}`)
       expect(graph.edges.some((e) => e.rel === 'in-sector')).toBe(true)
@@ -178,7 +178,7 @@ describe('brain', () => {
       const ref = { file: 'm1.md', date: '2026-07-01', title: 't' }
       await mergeExtraction(s, sampleExtraction(), ref)
       await mergeExtraction(s, sampleExtraction(), ref)
-      const acc = readAccount(s, slugify("L'Oréal"))!
+      const acc = readAccount(s, slugify("L'Étoile Imaginaire"))!
       expect(acc.meetings).toHaveLength(1)
       expect(acc.loss_reasons).toHaveLength(1)
       const graph = readGraph(s)
@@ -192,7 +192,7 @@ describe('brain', () => {
       second.signals = [{ kind: 'positive', statement: 'Budget approved', quote: 'finance signed off', confidence: 'EXTRACTED' }]
       second.deal!.win_likelihood_band = 'good'
       await mergeExtraction(s, second, { file: 'm2.md', date: '', title: 't2' })
-      const acc = readAccount(s, slugify("L'Oréal"))!
+      const acc = readAccount(s, slugify("L'Étoile Imaginaire"))!
       expect(acc.meetings).toHaveLength(2)
       expect(acc.win_reasons.length).toBeGreaterThanOrEqual(2)
       const deal = readDeal(s, slugify('LATAM SAP AMS'))!
@@ -229,9 +229,9 @@ describe('brain', () => {
 
     it('matches an account and a deal named in the question', async () => {
       await mergeExtraction(s, sampleExtraction(), { file: 'm1.md', date: '2026-06-14', title: 't' })
-      const acc = buildBrainContext(s, "how is the L'Oréal relationship going?")
+      const acc = buildBrainContext(s, "how is the L'Étoile Imaginaire relationship going?")
       expect(acc.matched).toBe(true)
-      expect(acc.block).toContain("L'Oréal")
+      expect(acc.block).toContain("L'Étoile Imaginaire")
 
       const deal = buildBrainContext(s, 'give me the state of the LATAM SAP AMS deal')
       expect(deal.matched).toBe(true)
@@ -306,7 +306,7 @@ describe('brain', () => {
     it('falls back to a stable x-<hash> form, distinct from the ASCII slug path', () => {
       expect(slugify('北京公司')).toMatch(/^x-[0-9a-f]{8}$/)
       // Existing ASCII/diacritic behavior is untouched — no accidental regression on real slugs.
-      expect(slugify("L'Oréal")).toBe('l-oreal')
+      expect(slugify("L'Étoile Imaginaire")).toBe('l-etoile-imaginaire')
     })
 
     it('two Chinese-named accounts stay fully separate through the real merge pipeline', async () => {
@@ -784,7 +784,7 @@ describe('brain', () => {
       const firm = sampleExtraction()
       firm.account!.sector_confidence = 'EXTRACTED'
       await mergeExtraction(s, firm, { file: 'm1.md', date: '2026-01-01', title: 't' })
-      const accSlug = slugify("L'Oréal")
+      const accSlug = slugify("L'Étoile Imaginaire")
       expect(readAccount(s, accSlug)!.sector_confidence).toBe('EXTRACTED')
 
       const weaker = sampleExtraction()
@@ -805,7 +805,7 @@ describe('brain', () => {
       const v1 = {
         name: 'Maria Silva',
         role: 'Procurement lead',
-        account: "L'Oréal",
+        account: "L'Étoile Imaginaire",
         meetings: [{ file: 'm1.md', date: '2026-01-05', title: 't' }],
         quotes: [],
         stance_trail: [],
@@ -818,7 +818,7 @@ describe('brain', () => {
       expect(p.id).toBe('maria-silva')
       expect(p.aliases).toEqual([])
       expect(p.role).toBe('Procurement lead') // plain field untouched — buildBrainContext keeps working
-      expect(p.account).toBe("L'Oréal")
+      expect(p.account).toBe("L'Étoile Imaginaire")
       expect(p.role_provenance).toEqual({
         value: 'Procurement lead',
         source_file: '', // honest: we don't know which meeting first asserted it — never fabricate one
@@ -827,7 +827,7 @@ describe('brain', () => {
         state: 'extracted',
         superseded: []
       })
-      expect(p.org_provenance!.value).toBe("L'Oréal")
+      expect(p.org_provenance!.value).toBe("L'Étoile Imaginaire")
     })
 
     it('migrates a v1 account file to v2, reusing the REAL existing sector_confidence rather than a blind default', () => {

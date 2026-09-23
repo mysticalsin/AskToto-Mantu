@@ -80,11 +80,11 @@ describe('MQA-364 — nonnumeric Brain claims must be grounded in the meeting', 
 
   it('keeps safe accent and acronym ASR variants without accepting partial words', () => {
     const verified = verifyExtraction(MeetingExtractionSchema.parse({
-      account: { name: "L'Oréal" },
+      account: { name: "L'Étoile Imaginaire" },
       people: [{ name: 'José Martin' }],
       deal: { name: 'IBM Renewal', stage: 'proposal' }
-    }), 'Jose Martin: Loreal and I.B.M. Renewal proposal are on the agenda.')
-    expect(verified.account?.name).toBe("L'Oréal")
+    }), 'Jose Martin: Letoile Imaginaire and I.B.M. Renewal proposal are on the agenda.')
+    expect(verified.account?.name).toBe("L'Étoile Imaginaire")
     expect(verified.people.map((p) => p.name)).toEqual(['José Martin'])
     expect(verified.deal?.name).toBe('IBM Renewal')
     expect(verified.deal?.stage).toBe('proposal')
