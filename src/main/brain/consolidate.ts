@@ -10,17 +10,18 @@
  * consolidation pass and a manual rebuild can never disagree about what counts as pending work.
  */
 import { z } from 'zod'
+import { mkdir, readFile, stat } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import type { Settings } from '@shared/ipc'
 import { getSettings } from '../store'
-import { readJson, writeJson } from './store'
+import { brainDir } from './store'
 import { startBackfill, type BackfillStartResult } from './ingest'
 import { auditLog, mainLog } from '../logger'
+import { decodeSavedResult, writeSaved } from '../transcripts'
 
 const STATE_FILE = 'consolidate-state.json'
 
-// Same "unknown shape degrades to null, never throws into a routing decision" contract as every other
-// readJson caller in this file (store.ts's readIndex/readGraph) — a corrupt or hand-edited state file
-// must fail closed (treated as absent, see readState below) rather than crash the timer.
+// Invalid or unavailable state is not an empty budget: replacing it could exceed the daily cap.
 const ConsolidateStateSchema = z.object({
   /** Local calendar day the counters below apply to, 'YYYY-MM-DD'. A day change resets the budget. */
   date: z.string(),
@@ -39,24 +40,73 @@ function emptyState(now: number): ConsolidateState {
   return { date: todayKey(now), passes: 0, lastRunAt: 0 }
 }
 
-/** Durable per-day pass counter under `.brain/consolidate-state.json` — same read/write path (and the
- *  same at-rest encryption, when settings.encryptTranscripts is on) every other brain JSON file uses, so
- *  this state lives next to index.json rather than inventing a second storage convention. A stale
- *  `date` (yesterday's counters, or a corrupt/absent file) is never trusted — it degrades to a fresh
- *  empty state for today rather than either crashing or silently carrying over yesterday's budget. */
-function readState(s: Settings, now = Date.now()): ConsolidateState {
-  const v = readJson<ConsolidateState>(s, STATE_FILE, (raw) => ConsolidateStateSchema.parse(raw))
-  if (!v || v.date !== todayKey(now)) return emptyState(now)
-  return v
+const STATE_READ_TIMEOUT_MS = 2_000
+const pendingOsWork = new Map<string, Promise<unknown>>()
+
+function statePath(s: Settings): string {
+  // Explicit paths need no legacy copy-forward filesystem work on the startup status path.
+  return join(s.meetingsFolder ? join(s.meetingsFolder, '.brain') : brainDir(s), STATE_FILE)
 }
 
-/** Whether `settings.brainConsolidation` currently permits another pass: the feature is on, and today's
- *  count (readState, which itself resets on a day change) hasn't reached the daily cap. Pure and
- *  synchronous on purpose — this is the gate `runConsolidationIfDue`'s hourly timer checks on every
- *  tick, and every one of those ticks must cost nothing beyond one small JSON read. */
-export function canConsolidateToday(s: Settings, now = Date.now()): boolean {
+/** A deadline releases the event loop; the underlying OS request remains guarded until it settles. */
+async function boundedStateFs<T>(key: string, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  if (pendingOsWork.has(key)) throw new Error('consolidation state filesystem work is still pending')
+  const controller = new AbortController()
+  const work = run(controller.signal)
+  pendingOsWork.set(key, work)
+  void work.then(
+    () => { if (pendingOsWork.get(key) === work) pendingOsWork.delete(key) },
+    () => { if (pendingOsWork.get(key) === work) pendingOsWork.delete(key) }
+  )
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort()
+          reject(new Error('consolidation state filesystem operation timed out'))
+        }, STATE_READ_TIMEOUT_MS)
+      })
+    ])
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
+type StateRead = { kind: 'available'; value: ConsolidateState } | { kind: 'unavailable' }
+
+/** Read encrypted/plain state off the main thread. Only genuine absence in an available meetings
+ *  folder resets the counter; placeholders, malformed bytes and offline folders fail closed. */
+async function readState(s: Settings, now = Date.now()): Promise<StateRead> {
+  const path = statePath(s)
+  try {
+    const bytes = await boundedStateFs(path, (signal) => readFile(path, { signal }))
+    const decoded = decodeSavedResult(bytes)
+    if (!decoded.ok) return { kind: 'unavailable' }
+    const parsed = ConsolidateStateSchema.safeParse(JSON.parse(decoded.text))
+    if (!parsed.success) return { kind: 'unavailable' }
+    return { kind: 'available', value: parsed.data.date === todayKey(now) ? parsed.data : emptyState(now) }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      try {
+        const folder = dirname(dirname(path))
+        if ((await boundedStateFs(folder, () => stat(folder))).isDirectory()) {
+          return { kind: 'available', value: emptyState(now) }
+        }
+      } catch {
+        // An offline meetings folder is not a fresh budget.
+      }
+    }
+    return { kind: 'unavailable' }
+  }
+}
+
+/** Whether another pass is permitted; an unavailable budget always denies the pass. */
+export async function canConsolidateToday(s: Settings, now = Date.now()): Promise<boolean> {
   if (!s.brainConsolidation.enabled) return false
-  return readState(s, now).passes < s.brainConsolidation.maxPassesPerDay
+  const state = await readState(s, now)
+  return state.kind === 'available' && state.value.passes < s.brainConsolidation.maxPassesPerDay
 }
 
 /** Durably record that one consolidation pass just ran, and audit-log it (metrics.ts's
@@ -64,9 +114,15 @@ export function canConsolidateToday(s: Settings, now = Date.now()): boolean {
  *  WHEN to call this — `runConsolidationIfDue` only calls it after `startBackfill` actually found and
  *  queued something, so an hourly tick with nothing pending never spends the daily budget on a no-op. */
 export async function recordConsolidationPass(s: Settings, now = Date.now()): Promise<ConsolidateState> {
-  const prev = readState(s, now)
-  const next: ConsolidateState = { date: todayKey(now), passes: prev.passes + 1, lastRunAt: now }
-  await writeJson(s, STATE_FILE, next)
+  const path = statePath(s)
+  const first = await readState(s, now)
+  if (first.kind === 'unavailable') throw new Error('consolidation state is unavailable; pass not recorded')
+  await mkdir(dirname(path), { recursive: true })
+  // Re-read immediately before replacement: a cloud placeholder may have appeared while mkdir ran.
+  const current = await readState(s, now)
+  if (current.kind === 'unavailable') throw new Error('consolidation state is unavailable; pass not recorded')
+  const next: ConsolidateState = { date: todayKey(now), passes: current.value.passes + 1, lastRunAt: now }
+  await writeSaved(path, JSON.stringify(next, null, 2), !!s.encryptTranscripts)
   auditLog('brain.consolidation', { passes: next.passes, maxPerDay: s.brainConsolidation.maxPassesPerDay })
   return next
 }
@@ -74,8 +130,8 @@ export async function recordConsolidationPass(s: Settings, now = Date.now()): Pr
 export interface ConsolidationRunResult {
   ran: boolean
   queued: number
-  /** Present when brainConsolidation.enabled is false or today's pass budget is already spent. */
-  reason?: 'disabled' | 'budget-spent' | 'in-flight'
+  /** Why no work ran, including an unreadable saved budget. */
+  reason?: 'disabled' | 'budget-spent' | 'in-flight' | 'state-unavailable'
 }
 
 /** Process-wide single-flight — overlapping hourly ticks (or a manual trigger racing the timer) must
@@ -91,10 +147,17 @@ let consolidating = false
  */
 export async function runConsolidationIfDue(s: Settings = getSettings()): Promise<ConsolidationRunResult> {
   if (!s.brainConsolidation.enabled) return { ran: false, queued: 0, reason: 'disabled' }
-  if (!canConsolidateToday(s)) return { ran: false, queued: 0, reason: 'budget-spent' }
   if (consolidating) return { ran: false, queued: 0, reason: 'in-flight' }
   consolidating = true
   try {
+    const state = await readState(s)
+    if (state.kind === 'unavailable') {
+      mainLog.warn('[brain] consolidation state unavailable; pass skipped without resetting its budget')
+      return { ran: false, queued: 0, reason: 'state-unavailable' }
+    }
+    if (state.value.passes >= s.brainConsolidation.maxPassesPerDay) {
+      return { ran: false, queued: 0, reason: 'budget-spent' }
+    }
     let result: BackfillStartResult
     try {
       result = startBackfill()
@@ -119,8 +182,8 @@ export function resetConsolidationLockForTests(): void {
 /**
  * Starts the hourly check that drives twice-daily (by default) consolidation. Deliberately simple: an
  * hourly tick against a small per-day counter, not a scheduled-for-exact-noon-and-midnight cron — the
- * budget in canConsolidateToday is what actually caps the count, so checking more often than the budget
- * allows costs nothing but a JSON read that immediately says "no".
+ * the saved daily budget is what actually caps the count; its read is asynchronous so cloud placeholders
+ * cannot freeze the main process on a timer tick.
  *
  * `registerTimer` lets index.ts fold this into its own `trackTimer` shutdown-safety list (every other
  * long-lived interval in main is tracked there so will-quit can cancel them all before teardown) without
