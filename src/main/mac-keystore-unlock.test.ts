@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { EventEmitter } from 'node:events'
+import { createCipheriv } from 'node:crypto'
 import { macProfileRequiresVisibleUnlock, macUnlockHandoffIsParked, retireUnlockWindowAfterMainPaint, unlockAfterFirstPaint } from './mac-keystore-unlock'
 
 describe('macOS Keychain unlock bootstrap', () => {
@@ -64,6 +65,37 @@ describe('macOS Keychain unlock bootstrap', () => {
       writeFileSync(key, Buffer.from('ATKAES1\nfile-key-blob'))
       expect(macProfileRequiresVisibleUnlock(dir)).toBe(false)
     }
+  })
+
+  it('MQA-363: keeps a raw-AES auth and license cache on the fast startup path', () => {
+    const dir = profile()
+    const key = Buffer.alloc(32, 7)
+    const encrypt = (plain: string): Buffer => {
+      const iv = Buffer.alloc(12, 3)
+      const cipher = createCipheriv('aes-256-gcm', key, iv)
+      const ciphertext = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()])
+      return Buffer.concat([iv, cipher.getAuthTag(), ciphertext])
+    }
+    writeFileSync(join(dir, 'secret-key.bin'), key)
+    writeFileSync(join(dir, 'auth-session.bin'), encrypt('{"at":1}'))
+    writeFileSync(join(dir, 'license-cache.bin'), encrypt('{"jws":"fixture"}'))
+
+    expect(macProfileRequiresVisibleUnlock(dir)).toBe(false)
+  })
+
+  it('MQA-363: shows the unlock surface for either OS-wrapped cache even when settings and the file key are raw-AES', () => {
+    const dir = profile()
+    writeFileSync(join(dir, 'secret-key.bin'), Buffer.alloc(32, 7))
+    writeFileSync(join(dir, 'settings.json'), Buffer.from('ATKENC2\nfixture'))
+    writeFileSync(join(dir, 'auth-session.bin'), Buffer.from('keychain:session-fixture'))
+    expect(macProfileRequiresVisibleUnlock(dir)).toBe(true)
+
+    rmSync(join(dir, 'auth-session.bin'))
+    writeFileSync(join(dir, 'license-cache.bin'), Buffer.from('keychain:license-fixture'))
+    expect(macProfileRequiresVisibleUnlock(dir)).toBe(true)
+
+    rmSync(join(dir, 'secret-key.bin'))
+    expect(macProfileRequiresVisibleUnlock(dir)).toBe(true)
   })
 
   it('paints the neutral window before the first protected read', async () => {
