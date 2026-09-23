@@ -143,6 +143,18 @@ describe('right-edge dock', () => {
     expect(render(false)).toContain('aria-label="Speak a voice command"')
     expect(render(true)).not.toContain('aria-label="Speak a voice command"')
     expect(render(true)).toContain('aria-label="Stop meeting"')
+    const pending = renderToStaticMarkup(
+      <RightEdgeSidecar
+        open
+        onOpen={() => undefined}
+        onClose={() => undefined}
+        onVoiceCommand={() => undefined}
+        commandMicStatus="idle"
+        commandState={{ proposalId: 'a'.repeat(32), nonce: 'b'.repeat(64), expiresAt: Date.now() + 1000, revision: 1,
+          preview: { action: 'Open Notes', target: 'Apple Notes' } }}
+      />
+    )
+    expect(pending).not.toContain('aria-label="Speak a voice command"')
   })
 
   it('keeps live meeting pause and transcript controls reachable without widening the action rail', () => {

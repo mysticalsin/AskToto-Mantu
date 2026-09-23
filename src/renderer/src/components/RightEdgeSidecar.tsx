@@ -378,7 +378,7 @@ export function RightEdgeSidecar({
                     <AudioLines size={17} strokeWidth={1.9} />
                   </DockAction>
                 ) : null}
-                {!listening && onVoiceCommand && commandMicStatus !== 'starting' && commandMicStatus !== 'listening' && commandMicStatus !== 'finalizing' ? (
+                {!listening && !commandState.proposalId && onVoiceCommand && commandMicStatus !== 'starting' && commandMicStatus !== 'listening' && commandMicStatus !== 'finalizing' ? (
                   <DockAction label="Speak a voice command" onClick={onVoiceCommand}>
                     <Mic size={17} strokeWidth={1.9} />
                   </DockAction>
