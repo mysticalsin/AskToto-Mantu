@@ -20,7 +20,7 @@ vi.mock('../llm/local-routing', () => ({
 const createStreamMock = vi.hoisted(() =>
   vi.fn((opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
     queueMicrotask(() => {
-      opts.handlers.onDelta('{}')
+      opts.handlers.onDelta('{"title24":"Synthetic fixture"}')
       opts.handlers.onDone({})
     })
     return { abort: () => {} }

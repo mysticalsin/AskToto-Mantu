@@ -29,13 +29,13 @@ import { formatDeal } from './context'
 
 vi.mock('electron')
 
-// Default: every completion resolves instantly with an empty-but-schema-valid extraction (every
-// MeetingExtractionSchema field has a zod .default()) — matches ingest-progress.test.ts's own mock.
+// Default: every completion resolves instantly with a minimal synthetic titled extraction — a bare
+// {} is no longer indexable (MQA-364). This matches ingest-progress.test.ts's own mock.
 // Wrapped in vi.fn() so individual tests can override via mockImplementation/mockImplementationOnce.
 vi.mock('../llm', () => ({
   createStream: vi.fn((opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
     queueMicrotask(() => {
-      opts.handlers.onDelta('{}')
+      opts.handlers.onDelta('{"title24":"Synthetic fixture"}')
       opts.handlers.onDone({})
     })
     return { abort: () => {} }
@@ -461,7 +461,7 @@ describe('windowed extraction end-to-end (Task MI-4, kills D2 — mocked createS
     vi.mocked(createStream).mockImplementation((opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
       seenPrompts.push((opts.req as { prompt?: string })?.prompt ?? '')
       queueMicrotask(() => {
-        opts.handlers.onDelta('{}')
+        opts.handlers.onDelta('{"title24":"Synthetic fixture"}')
         opts.handlers.onDone({})
       })
       return { abort: () => {} }
