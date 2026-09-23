@@ -126,6 +126,26 @@ describe('brain ingest resilience (T6 6a/6b)', () => {
     expect(createStreamMock.mock.calls[1][0].providerId).toBe('anthropic') // reminder retry, NOT openai
   })
 
+  it('does not accept a parseable object from an explicitly incomplete provider response', async () => {
+    writeFileSync(join(meetingsFolder, 'partial.md'), '---\ndate: 2026-01-04\n---\nAcme discussed pricing.', 'utf8')
+    setApiKey('anthropic', 'fake-anthropic-key')
+    createStreamMock
+      .mockImplementationOnce((opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
+        queueMicrotask(() => {
+          opts.handlers.onDelta('{}')
+          opts.handlers.onDone({}, { status: 'incomplete', reason: 'length' })
+        })
+        return { abort: () => {} }
+      })
+      .mockImplementationOnce(respondJson())
+
+    expect(startBackfill()).toEqual({ queued: 1 })
+    await waitForIdle()
+
+    expect(readIndex(getSettings()).ingested['partial.md']?.ok).toBe(true)
+    expect(createStreamMock).toHaveBeenCalledTimes(2)
+  })
+
   it('propagates the last error after exhausting every eligible provider, then the reminder retry re-walks them all', async () => {
     writeFileSync(join(meetingsFolder, 'all-down.md'), '---\ndate: 2026-01-05\n---\nAcme call.', 'utf8')
     setApiKey('anthropic', 'fake-anthropic-key')
