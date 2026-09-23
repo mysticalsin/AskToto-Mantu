@@ -119,8 +119,11 @@ run `defaults delete com.mantu.metis.native` on macOS) so `metis.onboardingDoneA
       and retry.
 - [ ] With only the OS recognizer fallback available, record more than two minutes of distinct speech.
       Verify uninterrupted transcription across a rolling task handoff, no duplicated/dropped boundary
-      words, and the complete saved History transcript. **Not yet implemented or accepted:** the current
-      single-task fallback is subject to Apple's roughly one-minute limit and reports an early stop.
+      words, and the complete saved History transcript. **Not yet accepted:** the serial handoff has
+      synthetic audio/stitching coverage but no consented real-microphone >2-minute result. If the OS
+      will not release a recognizer, or the audio FIFO overflows, recording must stop with a visible error.
+      Include a delayed/no-final recognizer result: the app must warn that tail words may be incomplete.
+      Check for microphone stutter under load; the audio-tap append/copy cost is not yet device-measured.
 - [ ] Remove/disable the microphone input, or force an audio conversion failure; capture stops and reports
       the error rather than silently showing "Listening…".
 - [ ] On macOS, remote-party/system audio alone does **not** produce a Them line. This is a known gap,

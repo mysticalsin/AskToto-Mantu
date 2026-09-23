@@ -7,11 +7,16 @@ consumer — the app's logic, unit-tested here), **`SpeechTranscription`** — t
 `SpeechAnalyzer`/`SpeechTranscriber` (macOS/iOS 26) Speech→text mapping, an explicitly on-device
 `SFSpeechRecognizer` fallback when the newer asset is not installed, and the new
 **`OnboardingModel`** five-act first-run state machine (see [Onboarding](#onboarding)).
-The OS recognizer fallback currently runs one recognition task per recording. Apple documents a
-one-minute audio-duration limit for this API, so it is **not yet suitable for long meetings**;
-the app reports an early transcription stop and retains captured lines for saving. A tested
-rolling-task handoff or an installed SpeechAnalyzer asset is required before claiming continuous
-native meeting transcription. See [Apple's recognizer guidance](https://developer.apple.com/documentation/speech/sfspeechrecognizer).
+Apple documents a one-minute audio-duration limit for the OS recognizer. The fallback now has an
+**experimental** serial handoff at 45 seconds: a bounded microphone FIFO retains frames during
+finalization, then replays them with a short pre-roll into the next on-device task. Synthetic 130-second
+audio and boundary-stitching tests pass, but this is **not yet accepted for long meetings**: a consented
+real-microphone recording over two minutes must prove the OS releases each task and that boundary words
+survive without duplication. Overflow or a recognizer that cannot stop fails visibly and retains captured
+lines for saving. See [Apple's recognizer guidance](https://developer.apple.com/documentation/speech/sfspeechrecognizer).
+The tap's append-and-copy cost has not been measured on an 8–16 GB device, and a recognizer that never
+delivers a final result may leave its last words incomplete even though the app warns and keeps the
+partial transcript. Both belong in the physical acceptance pass.
 The SwiftUI app target (`App/` + `project.yml`) is a real shell now: animated onboarding, permissions UX,
 SwiftData meeting history, Settings, and a refined main view. It still **requires Xcode on a Mac** to build
 and run (`xcodegen generate` + Xcode). This is a
@@ -70,6 +75,7 @@ native-app/
     ContentView.swift               meeting screen — transcript, say-next / summarize / next-steps, stop control
     AudioCapture.swift              microphone capture, conversion, permissions, stop/finalization
     LegacySpeechSession.swift       gated, on-device OS recognizer fallback (no asset download)
+    LegacyAudioRouter.swift         bounded PCM FIFO + serial recognition-task handoff
     Onboarding/     OnboardingView  the animated SwiftUI skin over MetisKit's OnboardingModel (five scenes)
     Permissions/    PermissionsService  real OS impl of MetisKit's OnboardingPermissions seam (#if os edges)
     Store/          PersistedModels     SwiftData StoredMeeting + shared RecordingStore (transcript as Codable blob)
@@ -121,6 +127,16 @@ swiftc -swift-version 6 -strict-concurrency=complete -target "$(uname -m)-apple-
   -I "$bin" -L "$bin" -lMetisKit App/Store/PersistedModels.swift \
   Tests/RecordingStoreHarness.swift -o /tmp/metis-recording-store-harness
 /tmp/metis-recording-store-harness
+```
+
+The microphone-frame handoff check likewise needs no permission and uses generated 130-second PCM:
+
+```sh
+cd native-app
+swiftc -parse-as-library -swift-version 6 -strict-concurrency=complete \
+  -target "$(uname -m)-apple-macos14.0" App/LegacyAudioRouter.swift \
+  Tests/LegacyAudioRouterHarness.swift -o /tmp/metis-legacy-audio-router-harness
+/tmp/metis-legacy-audio-router-harness
 ```
 
 The SwiftUI app target needs Xcode on a Mac: `brew install xcodegen`, then `cd native-app && xcodegen
