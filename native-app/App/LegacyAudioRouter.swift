@@ -3,7 +3,8 @@ import Foundation
 
 /// Routes microphone frames to one on-device recognition request at a time. While a request ends,
 /// incoming frames are deep-copied into a bounded FIFO; the next request receives a short pre-roll
-/// followed by every queued frame in order. An allocation failure or overflow is terminal and visible.
+/// followed by every queued frame in order. The tap never calls the OS recognizer: one serial worker
+/// does so, and a stuck OS append cannot hold the real-time callback. Overflow is terminal and visible.
 final class LegacyAudioRouter: @unchecked Sendable {
     struct ReplayOutcome {
         let startFrame: UInt64
@@ -24,9 +25,9 @@ final class LegacyAudioRouter: @unchecked Sendable {
         case failed
     }
 
-    // A slow Speech request append must not hold the state lock while a final result asks for a
-    // rollover. Stop still waits for the in-flight append before closing input.
+    // Neither the realtime tap nor the MainActor may wait inside the OS Speech append.
     private let lock = NSCondition()
+    private let appendQueue = DispatchQueue(label: "com.mantu.metis.native.speech-append")
     private let rolloverFrames: UInt64
     private let prerollFrames: UInt64
     private let maxQueuedFrames: UInt64
@@ -41,8 +42,10 @@ final class LegacyAudioRouter: @unchecked Sendable {
     private var queued: [Frame] = []
     private var queuedFrames: UInt64 = 0
     private var queuedBytes: UInt64 = 0
-    private var appendingActive = false
+    private var workerScheduled = false
+    private var replayInProgress = false
     private var inFlightBytes: UInt64 = 0
+    private var replayBytes: UInt64 = 0
     private var rolloverRequested = false
 
     init(sampleRate: Double, rolloverSeconds: Double = 45, prerollSeconds: Double = 2,
@@ -74,6 +77,12 @@ final class LegacyAudioRouter: @unchecked Sendable {
         return sessionFrames
     }
 
+    var hasInFlightAppend: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return workerScheduled || replayInProgress
+    }
+
     var pendingReplayStartFrame: UInt64? {
         lock.lock()
         defer { lock.unlock() }
@@ -86,6 +95,7 @@ final class LegacyAudioRouter: @unchecked Sendable {
     func abort() {
         lock.lock()
         mode = .failed
+        lock.broadcast()
         lock.unlock()
     }
 
@@ -97,70 +107,13 @@ final class LegacyAudioRouter: @unchecked Sendable {
             let start = totalFrames
             let frameCount = UInt64(buffer.frameLength)
             switch mode {
-            case .active(let append):
+            case .active, .handoff, .replaying:
                 totalFrames += frameCount
-                if appendingActive {
-                    // A second callback cannot overtake an append already in flight. The next
-                    // recognizer receives it through the same bounded handoff FIFO.
-                    if let copy = Self.copy(buffer, start: start), canQueue(copy) {
-                        queued.append(copy)
-                        queuedFrames += frameCount
-                        queuedBytes += copy.bytes
-                        rolloverRequested = true
-                    } else {
-                        mode = .failed
-                        callback = onFailure
-                    }
-                    break
-                }
-                appendingActive = true
-                inFlightBytes = Self.bytes(in: buffer)
-                lock.unlock()
-                let accepted = append(buffer)
-                lock.lock()
-                appendingActive = false
-                inFlightBytes = 0
-                lock.broadcast()
-                if case .failed = mode { break }
-                if accepted {
-                    sessionFrames += frameCount
-                    if let copy = Self.copy(buffer, start: start) {
-                        Self.retain(copy, in: &preroll, upTo: prerollFrames)
-                        if Self.bytes(in: preroll) > maxBufferedBytes {
-                            mode = .failed
-                            callback = onFailure
-                        } else if sessionFrames >= rolloverFrames || rolloverRequested {
-                            mode = .handoff
-                            callback = onRollover
-                        }
-                    } else {
-                        mode = .failed
-                        callback = onFailure
-                    }
-                } else if let copy = Self.copy(buffer, start: start), canQueue(copy) {
-                    // The recognizer finalized before the MainActor saw its result. The rejected
-                    // frame is the first frame of the next task, never silently sent to a dead one.
-                    queued.insert(copy, at: 0)
-                    queuedFrames += frameCount
-                    queuedBytes += copy.bytes
-                    mode = .handoff
-                    callback = onRollover
-                } else {
-                    mode = .failed
-                    callback = onFailure
-                }
-                if inputEnded, case .active = mode {
-                    mode = .finished
-                    preroll.removeAll()
-                }
-                rolloverRequested = false
-            case .handoff, .replaying:
-                totalFrames += frameCount
-                if let copy = Self.copy(buffer, start: start),
-                   canQueue(copy) {
+                if let copy = Self.copy(buffer, start: start), canQueue(copy) {
                     queued.append(copy)
                     queuedFrames += frameCount
                     queuedBytes += copy.bytes
+                    if case .active = mode { scheduleActiveWorker() }
                 } else {
                     mode = .failed
                     callback = onFailure
@@ -172,13 +125,91 @@ final class LegacyAudioRouter: @unchecked Sendable {
         callback?()
     }
 
+    /// Called under the state lock. Exactly one worker drains accepted frames in capture order;
+    /// the tap only allocates/copies/enqueues and never enters the Speech framework.
+    private func scheduleActiveWorker() {
+        guard !workerScheduled else { return }
+        workerScheduled = true
+        appendQueue.async { [self] in drainActive() }
+    }
+
+    private func drainActive() {
+        while true {
+            var callback: (@Sendable () -> Void)?
+            lock.lock()
+            guard case .active(let append) = mode, !queued.isEmpty else {
+                if case .active = mode, rolloverRequested {
+                    mode = .handoff
+                    rolloverRequested = false
+                    callback = onRollover
+                } else if case .active = mode, inputEnded {
+                    mode = .finished
+                    preroll.removeAll()
+                }
+                workerScheduled = false
+                lock.broadcast()
+                lock.unlock()
+                callback?()
+                return
+            }
+            let frame = queued.removeFirst()
+            queuedFrames -= UInt64(frame.buffer.frameLength)
+            queuedBytes -= frame.bytes
+            inFlightBytes = frame.bytes
+            lock.unlock()
+
+            let accepted = append(frame.buffer)
+
+            lock.lock()
+            inFlightBytes = 0
+            if case .failed = mode {
+                workerScheduled = false
+                lock.broadcast()
+                lock.unlock()
+                return
+            }
+            if accepted {
+                sessionFrames += UInt64(frame.buffer.frameLength)
+                Self.retain(frame, in: &preroll, upTo: prerollFrames)
+                if Self.bytes(in: preroll) + queuedBytes + replayBytes > maxBufferedBytes {
+                    mode = .failed
+                    callback = onFailure
+                } else if sessionFrames >= rolloverFrames || rolloverRequested {
+                    mode = .handoff
+                    callback = onRollover
+                }
+            } else if canQueue(frame) {
+                // A task can finalize before the MainActor sees its result. Replay this rejected
+                // frame before all later queued callbacks, never into the closed recognizer.
+                queued.insert(frame, at: 0)
+                queuedFrames += UInt64(frame.buffer.frameLength)
+                queuedBytes += frame.bytes
+                mode = .handoff
+                callback = onRollover
+            } else {
+                mode = .failed
+                callback = onFailure
+            }
+            if case .active = mode {
+                lock.unlock()
+                continue
+            }
+            rolloverRequested = false
+            workerScheduled = false
+            lock.broadcast()
+            lock.unlock()
+            callback?()
+            return
+        }
+    }
+
     /// An OS-final result can arrive before the scheduled 45-second handoff. Reuse the same serial
     /// transition rather than silently ending a meeting that is still recording.
     func forceRollover() {
         var shouldNotify = false
         lock.lock()
         if !inputEnded, case .active = mode {
-            if appendingActive {
+            if workerScheduled {
                 rolloverRequested = true
             } else {
                 mode = .handoff
@@ -189,15 +220,24 @@ final class LegacyAudioRouter: @unchecked Sendable {
         if shouldNotify { onRollover() }
     }
 
-    func finish() {
+    /// Returns false if an active or replay append did not finish before the deadline. The owner
+    /// must not close or reuse that request; a stopped recording remains quarantined until release.
+    @discardableResult
+    func finish(waitingForAppendUpTo seconds: TimeInterval = 0.25) -> Bool {
         lock.lock()
-        while appendingActive { lock.wait() }
         inputEnded = true
+        let deadline = Date(timeIntervalSinceNow: max(0, seconds))
+        while (workerScheduled || replayInProgress), Date() < deadline { lock.wait(until: deadline) }
+        guard !workerScheduled, !replayInProgress else {
+            lock.unlock()
+            return false
+        }
         if case .active = mode {
             mode = .finished
             preroll.removeAll()
         }
         lock.unlock()
+        return true
     }
 
     /// Replays outside the lock so the tap can keep buffering. The lock is held only while swapping
@@ -209,12 +249,23 @@ final class LegacyAudioRouter: @unchecked Sendable {
             return nil
         }
         mode = .replaying
+        replayInProgress = true
         var batch = preroll + queued
         let startFrame = batch.first?.start ?? totalFrames
+        replayBytes = Self.bytes(in: batch)
+        preroll.removeAll()
         queued.removeAll()
         queuedFrames = 0
         queuedBytes = 0
         lock.unlock()
+
+        defer {
+            lock.lock()
+            replayInProgress = false
+            replayBytes = 0
+            lock.broadcast()
+            lock.unlock()
+        }
 
         var replayTail: [Frame] = []
         var replayedFrames: UInt64 = 0
@@ -246,10 +297,16 @@ final class LegacyAudioRouter: @unchecked Sendable {
                 sessionFrames = replayedFrames
                 mode = inputEnded ? .finished : .active(append)
                 let outcome = ReplayOutcome(startFrame: startFrame, inputEnded: inputEnded)
+                // Do not double-count the completed batch against new tap frames after this
+                // router becomes active again. `defer` also handles every failure exit.
+                replayBytes = 0
+                replayInProgress = false
+                lock.broadcast()
                 lock.unlock()
                 return outcome
             }
             batch = queued
+            replayBytes = Self.bytes(in: batch)
             queued.removeAll()
             queuedFrames = 0
             queuedBytes = 0
@@ -259,12 +316,7 @@ final class LegacyAudioRouter: @unchecked Sendable {
 
     private func canQueue(_ frame: Frame) -> Bool {
         queuedFrames + UInt64(frame.buffer.frameLength) <= maxQueuedFrames &&
-        queuedBytes + frame.bytes + inFlightBytes + Self.bytes(in: preroll) <= maxBufferedBytes
-    }
-
-    private static func bytes(in buffer: AVAudioPCMBuffer) -> UInt64 {
-        UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList)
-            .reduce(0) { $0 + UInt64($1.mDataByteSize) }
+        queuedBytes + frame.bytes + inFlightBytes + replayBytes + Self.bytes(in: preroll) <= maxBufferedBytes
     }
 
     private static func bytes(in frames: [Frame]) -> UInt64 {

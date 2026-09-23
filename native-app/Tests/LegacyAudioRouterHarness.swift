@@ -90,6 +90,22 @@ private struct LegacyAudioRouterHarness {
         }
     }
 
+    private static func waitFor(_ message: String, _ condition: () -> Bool) {
+        let deadline = ProcessInfo.processInfo.systemUptime + 2
+        while !condition(), ProcessInfo.processInfo.systemUptime < deadline {
+            Thread.sleep(forTimeInterval: 0.001)
+        }
+        precondition(condition(), message)
+    }
+
+    private static func acceptAndDrain(_ router: LegacyAudioRouter, _ buffer: AVAudioPCMBuffer) {
+        let target = router.currentSessionFrames + UInt64(buffer.frameLength)
+        router.accept(buffer)
+        waitFor("serial Speech worker did not drain accepted PCM") {
+            router.currentSessionFrames >= target || router.hasPendingHandoff
+        }
+    }
+
     private static func longMeeting(finalDelaySeconds delay: Int) {
         let rollovers = Counter()
         let failures = Counter()
@@ -98,7 +114,7 @@ private struct LegacyAudioRouterHarness {
                                        onRollover: rollovers.increment, onFailure: failures.increment)
         var secondIndex = 0
         while secondIndex < 130 {
-            router.accept(second(secondIndex))
+            acceptAndDrain(router, second(secondIndex))
             secondIndex += 1
             if router.hasPendingHandoff {
                 for _ in 0..<min(delay, 130 - secondIndex) {
@@ -123,7 +139,7 @@ private struct LegacyAudioRouterHarness {
         let secondRecorder = Recorder()
         let router = LegacyAudioRouter(sampleRate: 100, append: first.accept,
                                        onRollover: {}, onFailure: { preconditionFailure("unexpected overflow") })
-        for index in 0..<15 { router.accept(second(index)) }
+        for index in 0..<15 { acceptAndDrain(router, second(index)) }
         router.forceRollover()
         precondition(router.hasPendingHandoff)
         for index in 15..<18 { router.accept(second(index)) }
@@ -139,7 +155,7 @@ private struct LegacyAudioRouterHarness {
         let first = Recorder()
         let router = LegacyAudioRouter(sampleRate: 100, append: first.accept,
                                        onRollover: {}, onFailure: failures.increment)
-        for index in 0..<45 { router.accept(second(index)) }
+        for index in 0..<45 { acceptAndDrain(router, second(index)) }
         precondition(router.hasPendingHandoff)
         for index in 45..<66 { router.accept(second(index)) }
         precondition(failures.snapshot() == 1, "buffer overflow must be reported exactly once")
@@ -153,7 +169,9 @@ private struct LegacyAudioRouterHarness {
         let router = LegacyAudioRouter(sampleRate: 100, maxBufferedBytes: 1_000,
                                        append: first.accept, onRollover: {},
                                        onFailure: failures.increment)
-        for index in 0..<45 { router.accept(second(index)) }
+        for index in 0..<2 { acceptAndDrain(router, second(index)) }
+        router.accept(second(2))
+        waitFor("byte cap did not report overflow") { failures.snapshot() == 1 }
         router.accept(second(45))
         precondition(failures.snapshot() == 1, "byte cap must reject excess buffered PCM")
         precondition(router.replay(to: Recorder().accept) == nil)
@@ -168,7 +186,7 @@ private struct LegacyAudioRouterHarness {
         let replayDone = DispatchSemaphore(value: 0)
         let router = LegacyAudioRouter(sampleRate: 100, append: first.accept,
                                        onRollover: {}, onFailure: { preconditionFailure("unexpected overflow") })
-        for index in 0..<45 { router.accept(second(index)) }
+        for index in 0..<45 { acceptAndDrain(router, second(index)) }
         precondition(router.hasPendingHandoff)
         DispatchQueue.global().async {
             let outcome = router.replay { buffer in
@@ -197,10 +215,10 @@ private struct LegacyAudioRouterHarness {
         let oldSink = TerminalSink(first)
         let router = LegacyAudioRouter(sampleRate: 100, append: oldSink.accept,
                                        onRollover: {}, onFailure: { preconditionFailure("unexpected failure") })
-        for index in 0..<15 { router.accept(second(index)) }
+        for index in 0..<15 { acceptAndDrain(router, second(index)) }
         oldSink.end() // OS callback marks terminal before the MainActor receives its update.
         for index in 15..<18 { router.accept(second(index)) }
-        precondition(router.hasPendingHandoff, "the first rejected buffer must trigger handoff")
+        waitFor("the first rejected buffer must trigger handoff") { router.hasPendingHandoff }
         precondition(router.replay(to: secondRecorder.accept) != nil)
         router.finish()
         assertEveryFrame([first, secondRecorder], count: 1_800)
@@ -214,7 +232,7 @@ private struct LegacyAudioRouterHarness {
         let nextSink = TerminalSink(secondRecorder)
         let router = LegacyAudioRouter(sampleRate: 100, append: first.accept,
                                        onRollover: {}, onFailure: failures.increment)
-        for index in 0..<45 { router.accept(second(index)) }
+        for index in 0..<45 { acceptAndDrain(router, second(index)) }
         let replayed = Counter()
         let outcome = router.replay { buffer in
             replayed.increment()
@@ -251,7 +269,7 @@ private struct LegacyAudioRouterHarness {
         }
         precondition(rolloverReturnedWhileAppendIsBlocked,
                      "a slow recognizer append must not stall the main actor's rollover request")
-        precondition(router.hasPendingHandoff)
+        waitFor("forced rollover did not complete after the OS append returned") { router.hasPendingHandoff }
         precondition(router.replay(to: next.accept) != nil)
         router.finish()
         assertEveryFrame([first, next], count: 100)
@@ -260,7 +278,6 @@ private struct LegacyAudioRouterHarness {
 
     private static func overlappingCallbacksPreserveOrder() {
         let first = Recorder()
-        let next = Recorder()
         let sink = BlockingSink(first)
         let router = LegacyAudioRouter(sampleRate: 100, append: sink.accept,
                                        onRollover: {}, onFailure: { preconditionFailure("unexpected failure") })
@@ -271,13 +288,12 @@ private struct LegacyAudioRouterHarness {
         }
         precondition(sink.entered.wait(timeout: .now() + 2) == .success)
         router.accept(second(1))
-        sink.resume.signal()
+        for _ in 0..<2 { sink.resume.signal() }
         precondition(appendDone.wait(timeout: .now() + 2) == .success)
-        precondition(router.hasPendingHandoff)
-        precondition(router.replay(to: next.accept) != nil)
+        waitFor("overlapping callback did not drain in order") { first.snapshot().count == 200 }
         router.finish()
-        assertEveryFrame([first, next], count: 200)
-        print("overlapping tap callbacks: bounded FIFO retained frame order")
+        assertEveryFrame([first], count: 200)
+        print("overlapping tap callbacks: serial worker retained frame order")
     }
 
     private static func rejectedInFlightFrameReplaysBeforeQueuedCallbacks() {
@@ -295,7 +311,7 @@ private struct LegacyAudioRouterHarness {
         router.accept(second(1))
         sink.resume.signal()
         precondition(appendDone.wait(timeout: .now() + 2) == .success)
-        precondition(router.hasPendingHandoff)
+        waitFor("rejected in-flight frame did not hand off") { router.hasPendingHandoff }
         precondition(router.replay(to: next.accept) != nil)
         router.finish()
         assertEveryFrame([first, next], count: 200)
@@ -327,6 +343,80 @@ private struct LegacyAudioRouterHarness {
         precondition(!stoppedBeforeAppendCompleted, "Stop must not close input before the active append returns")
         assertEveryFrame([first], count: 100)
         print("Stop while append blocks: input closes only after in-flight frame")
+    }
+
+    private static func stopDeadlinePreservesQueuedAudioUntilAppendReturns() {
+        // MQA-360: an OS append can remain stuck beyond Stop's deadline. Stop must return with an
+        // explicit incomplete result without closing the sink beneath the append. If the OS later
+        // returns, the already-captured FIFO remains replayable in order.
+        let first = Recorder()
+        let sink = BlockingSink(first)
+        let router = LegacyAudioRouter(sampleRate: 100, append: sink.accept,
+                                       onRollover: {}, onFailure: { preconditionFailure("unexpected failure") })
+        let appendDone = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            router.accept(second(0))
+            appendDone.signal()
+        }
+        precondition(sink.entered.wait(timeout: .now() + 2) == .success)
+        router.accept(second(1))
+        let began = ProcessInfo.processInfo.systemUptime
+        let finished = router.finish(waitingForAppendUpTo: 0.05)
+        let elapsed = ProcessInfo.processInfo.systemUptime - began
+        precondition(!finished && elapsed < 0.5, "Stop must report an unresolved OS append promptly")
+        precondition(router.hasInFlightAppend, "the old request cannot be closed or reused yet")
+        for _ in 0..<2 { sink.resume.signal() }
+        precondition(appendDone.wait(timeout: .now() + 2) == .success)
+        waitFor("old worker did not release after append resumed") { !router.hasInFlightAppend }
+        assertEveryFrame([first], count: 200)
+        print("Stop deadline while OS append is stalled: bounded, explicit, FIFO retained")
+    }
+
+    private static func stopDuringBlockedReplayMustNotClaimRequestDrained() {
+        // MQA-360: the same OS append can hang during handoff replay, not only in an active tap.
+        let first = Recorder()
+        let next = Recorder()
+        let sink = BlockingSink(next)
+        let router = LegacyAudioRouter(sampleRate: 100, append: first.accept,
+                                       onRollover: {}, onFailure: { preconditionFailure("unexpected failure") })
+        for index in 0..<45 { acceptAndDrain(router, second(index)) }
+        let replayDone = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            _ = router.replay(to: sink.accept)
+            replayDone.signal()
+        }
+        precondition(sink.entered.wait(timeout: .now() + 2) == .success)
+        let claimedDrained = router.finish(waitingForAppendUpTo: 0.05)
+        precondition(router.hasInFlightAppend, "replay worker must stay quarantined through Stop")
+        for _ in 0..<8 { sink.resume.signal() }
+        precondition(replayDone.wait(timeout: .now() + 2) == .success)
+        precondition(!claimedDrained, "Stop must not close a Speech request while replay append is in flight")
+        precondition(!router.hasInFlightAppend)
+        assertEveryFrame([first, next], count: 4_500)
+        print("Stop deadline during replay append: request quarantined, FIFO survives recovery")
+    }
+
+    private static func permanentlyStalledAppendKeepsTapResponsiveAndFailsClosed() {
+        // MQA-360: no release is signaled until after both the Stop deadline and overflow checks.
+        // A truly non-returning system call cannot be killed safely; the test releases it only to
+        // avoid leaking a worker after proving quarantine and explicit failure.
+        let failures = Counter()
+        let sink = BlockingSink(Recorder())
+        let router = LegacyAudioRouter(sampleRate: 100, append: sink.accept,
+                                       onRollover: {}, onFailure: failures.increment)
+        router.accept(second(0))
+        precondition(sink.entered.wait(timeout: .now() + 2) == .success)
+        let began = ProcessInfo.processInfo.systemUptime
+        for index in 1..<22 { router.accept(second(index)) }
+        let tapElapsed = ProcessInfo.processInfo.systemUptime - began
+        precondition(tapElapsed < 0.5, "a stalled OS append must not block the microphone tap")
+        precondition(failures.snapshot() == 1, "bounded queue overflow must be visible once")
+        precondition(!router.finish(waitingForAppendUpTo: 0.05), "Stop must quarantine the hung worker")
+        precondition(router.hasInFlightAppend)
+        sink.resume.signal()
+        waitFor("OS worker did not release after the test unblocked it") { !router.hasInFlightAppend }
+        precondition(router.replay(to: Recorder().accept) == nil, "failed audio cannot resume silently")
+        print("permanent-through-deadline OS stall: tap responsive, bounded failure, no unsafe reuse")
     }
 
     private static func inFlightBytesCountAgainstQueueCap() {
@@ -364,6 +454,9 @@ private struct LegacyAudioRouterHarness {
         overlappingCallbacksPreserveOrder()
         rejectedInFlightFrameReplaysBeforeQueuedCallbacks()
         stopWaitsForInFlightAppend()
+        stopDeadlinePreservesQueuedAudioUntilAppendReturns()
+        stopDuringBlockedReplayMustNotClaimRequestDrained()
+        permanentlyStalledAppendKeepsTapResponsiveAndFailsClosed()
         inFlightBytesCountAgainstQueueCap()
     }
 }
