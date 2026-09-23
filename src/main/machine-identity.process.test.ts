@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -30,16 +30,50 @@ describe('machine identity publication', () => {
     expect(existsSync(`${path}.stable`)).toBe(false)
   })
 
-  it('keeps the published repair identity if a downgraded binary later changes the legacy file', () => {
+  it('publishes a repaired identity to the canonical file that older binaries also read', () => {
     const { path } = fixture()
     writeFileSync(path, '')
     const repaired = loadMachineIdentity(path, randomUUID())
     expect(repaired).toBeTruthy()
-
-    // A legacy binary does not understand the sidecar. Current versions must not switch seats when
-    // a valid but conflicting canonical ID appears after repair.
-    writeFileSync(path, randomUUID())
+    expect(readFileSync(path, 'utf8')).toBe(repaired)
+    expect(existsSync(`${path}.stable`)).toBe(false)
     expect(loadMachineIdentity(path, randomUUID())).toBe(repaired)
+  })
+
+  it('does not activate a second seat from a sidecar conflicting with the legacy file', () => {
+    const { path } = fixture()
+    writeFileSync(path, randomUUID())
+    writeFileSync(`${path}.stable`, randomUUID())
+
+    expect(loadMachineIdentity(path, randomUUID())).toBeNull()
+  })
+
+  it('adopts a legacy writer under its repair lock rather than publishing a competing sidecar', () => {
+    const { path } = fixture()
+    writeFileSync(path, '')
+    const oldId = randomUUID()
+    const lockPath = `${path}.lock`
+    writeFileSync(lockPath, JSON.stringify({ pid: process.pid, createdAt: Date.now() }))
+
+    expect(loadMachineIdentity(path, randomUUID())).toBeNull()
+    writeFileSync(path, oldId)
+    rmSync(lockPath)
+    expect(loadMachineIdentity(path, randomUUID())).toBe(oldId)
+    expect(existsSync(`${path}.stable`)).toBe(false)
+  })
+
+  it('fails immediately for a malformed lock instead of freezing onboarding with retries', () => {
+    const { path } = fixture()
+    writeFileSync(path, '')
+    writeFileSync(`${path}.lock`, 'not an owner record')
+    const wait = vi.spyOn(Atomics, 'wait')
+    try {
+      expect(loadMachineIdentity(path, randomUUID())).toBeNull()
+      expect(wait).not.toHaveBeenCalled()
+      expect(readFileSync(path, 'utf8')).toBe('')
+    } finally {
+      wait.mockRestore()
+    }
   })
 
   it('ignores a partial staged candidate left by a crashed writer', () => {
@@ -158,9 +192,10 @@ describe('machine identity publication', () => {
       const settled = await Promise.all(results)
       expect(settled.map(result => result.status), JSON.stringify(settled)).toEqual([0, 0])
       const ids = settled.map(result => JSON.parse(result.stdout).id)
-      expect(ids[0]).toBeTruthy()
-      expect(ids[1]).toBe(ids[0])
-      expect(loadMachineIdentity(path, randomUUID())).toBe(ids[0])
+      const persisted = readFileSync(path, 'utf8')
+      expect(persisted).toMatch(/^[0-9a-f-]{36}$/)
+      expect(ids).toEqual([persisted, persisted])
+      expect(loadMachineIdentity(path, randomUUID())).toBe(persisted)
     } finally {
       for (const child of children) if (!child.killed) child.kill()
     }

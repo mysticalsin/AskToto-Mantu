@@ -169,7 +169,7 @@ describe('license.ts — phone-home activation', () => {
       expect(readFileSync(join(ud, 'machine-id.txt'), 'utf8')).toBe('')
     })
 
-    it('recovers an empty-file repair even when the old recovery gate survived its owner', async () => {
+    it('does not guess ownership when an old recovery gate survived its owner', async () => {
       const lockPath = join(ud, 'machine-id.txt.lock')
       writeFileSync(join(ud, 'machine-id.txt'), '')
       writeFileSync(lockPath, JSON.stringify({ pid: 987654321, createdAt: Date.now() - 60_000 }))
@@ -179,8 +179,13 @@ describe('license.ts — phone-home activation', () => {
         return true
       })
       try {
+        expect(getDurableMachineId()).toBeNull()
+        expect(readFileSync(join(ud, 'machine-id.txt'), 'utf8')).toBe('')
+        expect(existsSync(`${lockPath}.recover`)).toBe(true)
+        // With no process owning the gate, a supervised recovery can remove it. The next
+        // attempt then uses the same legacy lock and publishes a canonical identity.
+        rmSync(`${lockPath}.recover`)
         const id = getDurableMachineId()
-
         expect(id).toBeTruthy()
         vi.resetModules() // another launch must adopt the identity already used for activation
         const { app: relaunchedApp } = await import('electron')
@@ -189,7 +194,7 @@ describe('license.ts — phone-home activation', () => {
         )
         const relaunched = await import('./license')
         expect(relaunched.getDurableMachineId()).toBe(id)
-        expect(existsSync(`${lockPath}.recover`)).toBe(true) // no unsafe deletion of another gate
+        expect(readFileSync(join(ud, 'machine-id.txt'), 'utf8')).toBe(id)
       } finally {
         kill.mockRestore()
       }
@@ -219,7 +224,6 @@ describe('license.ts — phone-home activation', () => {
       const lockPath = join(ud, 'machine-id.txt.lock')
       writeFileSync(join(ud, 'machine-id.txt'), '')
       writeFileSync(lockPath, JSON.stringify({ pid: 987654321, createdAt: Date.now() - 60_000 }))
-      writeFileSync(`${lockPath}.recover`, '')
       const kill = vi.spyOn(process, 'kill').mockImplementation((pid) => {
         if (pid === 987654321) throw Object.assign(new Error('process gone'), { code: 'ESRCH' })
         return true
