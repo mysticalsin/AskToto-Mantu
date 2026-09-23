@@ -69,9 +69,9 @@ export class KeychainKeyRecoveryError extends Error {
 }
 
 export class FileKeyRecoveryError extends Error {
-  constructor() {
+  constructor(reason: 'empty' | 'missing' = 'empty') {
     super(
-      `${ENCRYPTED_PROFILE_RECOVERY_ERROR_PREFIX} The local encryption key file is empty. ` +
+      `${ENCRYPTED_PROFILE_RECOVERY_ERROR_PREFIX} The local encryption key file is ${reason}. ` +
         'Restore it from a backup or use the in-app recovery action to archive the existing data. No data was changed.'
     )
     this.name = 'FileKeyRecoveryError'
@@ -162,6 +162,9 @@ function getOrCreateKey(allowKeychainMigration = false): Buffer {
   if (_key && !(allowKeychainMigration && _rawMacReleaseKeyNeedsWrap)) return _key
 
   const p = join(app.getPath('userData'), KEY_FILE)
+  // A decrypt with no key file is an unrecoverable profile read, NOT first-run key creation. Otherwise
+  // an ATKENC2 settings read can generate a foreign key beside valuable ciphertext before first paint.
+  if (!allowKeychainMigration && !existsSync(p)) throw new FileKeyRecoveryError('missing')
   // `ASKTOTO_LOCAL_KEYSTORE` is an explicit opt-out of macOS Keychain / Windows DPAPI. It is used
   // for isolated packaged QA and recovery environments specifically so first-run settings writes
   // cannot trigger a platform credential prompt. Availability alone is not consent to use it.
@@ -269,6 +272,11 @@ function getOrCreateKey(allowKeychainMigration = false): Buffer {
 export function resetSecretKeyCache(): void {
   _key = null
   _rawMacReleaseKeyNeedsWrap = false
+}
+
+/** Called only after the signed Mac unlock screen has painted. Never creates or rewrites a key. */
+export function unlockExistingFileKeyForBoot(): void {
+  if (fileKeyExists()) getOrCreateKey(false)
 }
 
 /** True when this profile already holds a file key — i.e. there is existing state to protect. */

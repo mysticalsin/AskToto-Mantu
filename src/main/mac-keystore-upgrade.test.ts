@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { EventEmitter } from 'node:events'
 
 vi.mock('electron')
 
@@ -158,5 +159,60 @@ describeMac('signed macOS file-keystore upgrade', () => {
     await boot(false, false)
     const { encryptionAvailable } = await import('./store')
     expect(encryptionAvailable()).toBe(false)
+  })
+
+  it('retains the encrypted profile when a later signed launch cannot unlock its wrapped key', async () => {
+    await seedFileProfile()
+    await boot(false)
+    const { setSettings } = await import('./store')
+    setSettings({ recordingConsent: true })
+    const wrappedKey = readFileSync(join(userData, 'secret-key.bin'))
+    const settings = readFileSync(join(userData, 'settings.json'))
+
+    const electron = await boot(false, false)
+    const { macProfileRequiresVisibleUnlock, unlockAfterFirstPaint } = await import('./mac-keystore-unlock')
+    const { unlockExistingFileKeyForBoot } = await import('./secrets')
+    const { assertExistingSettingsReadableForBoot } = await import('./store')
+    expect(macProfileRequiresVisibleUnlock(userData)).toBe(true)
+    const events: string[] = []
+    const decrypt = electron.safeStorage.decryptString as ReturnType<typeof vi.fn>
+    const originalDecrypt = decrypt.getMockImplementation() as (value: Buffer) => string
+    decrypt.mockImplementation((value: Buffer) => { events.push('keychain'); return originalDecrypt(value) })
+    const window = new EventEmitter() as EventEmitter & {
+      loadURL: (url: string) => Promise<void>
+      show: () => void
+      webContents: { executeJavaScript: (script: string) => Promise<boolean> }
+    }
+    window.loadURL = async () => { window.emit('ready-to-show') }
+    window.show = () => { events.push('show') }
+    window.webContents = { executeJavaScript: async () => { events.push('paint'); return true } }
+    const normalBoot = vi.fn()
+    const unlocked = await unlockAfterFirstPaint(window, 'data:text/html,fixture', () => {
+      unlockExistingFileKeyForBoot()
+      assertExistingSettingsReadableForBoot()
+    }, async () => false)
+    if (unlocked) normalBoot()
+
+    expect(unlocked).toBe(false)
+    expect(normalBoot).not.toHaveBeenCalled()
+    expect(events).toEqual(['show', 'paint', 'keychain'])
+    expect(readFileSync(join(userData, 'secret-key.bin'))).toEqual(wrappedKey)
+    expect(readFileSync(join(userData, 'settings.json'))).toEqual(settings)
+  })
+
+  it('does not regenerate a missing key for existing AES-encrypted settings', async () => {
+    await seedFileProfile()
+    const settings = readFileSync(join(userData, 'settings.json'))
+    rmSync(join(userData, 'secret-key.bin'))
+    const electron = await boot(false)
+    const { macProfileRequiresVisibleUnlock } = await import('./mac-keystore-unlock')
+    const { assertExistingSettingsReadableForBoot } = await import('./store')
+
+    expect(macProfileRequiresVisibleUnlock(userData)).toBe(true)
+    expect(() => assertExistingSettingsReadableForBoot()).toThrow(/Keychain|encrypted profile|recover/i)
+    expect(() => readFileSync(join(userData, 'secret-key.bin'))).toThrow()
+    expect(readFileSync(join(userData, 'settings.json'))).toEqual(settings)
+    expect(electron.safeStorage.encryptString).not.toHaveBeenCalled()
+    expect(electron.safeStorage.decryptString).not.toHaveBeenCalled()
   })
 })

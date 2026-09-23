@@ -34,6 +34,8 @@ const DEVTOOLS_ENABLED = devToolsEnabled()
 import { pathToFileURL } from 'node:url'
 import { randomBytes } from 'node:crypto'
 import { shouldForceLocalMacKeystore } from './mac-keystore-policy'
+import { macProfileRequiresVisibleUnlock, macUnlockHandoffIsParked, macUnlockWindowUrl, retireUnlockWindowAfterMainPaint, unlockAfterFirstPaint } from './mac-keystore-unlock'
+import { unlockExistingFileKeyForBoot } from './secrets'
 import { bindRendererReadiness } from './renderer-readiness'
 import { bindAct1DomProbe } from './act1-dom-probe'
 import { operatorVisionModel } from '@shared/operator-vision'
@@ -98,6 +100,7 @@ import {
 } from '@shared/ipc'
 import {
   getSettings,
+  assertExistingSettingsReadableForBoot,
   setSettings,
   getLockedKeys,
   getAllowedProviders,
@@ -195,6 +198,7 @@ import {
   normalizeRightEdgeY,
   overlayPlacementPosition,
   rightEdgeSidecarBounds,
+  RIGHT_EDGE_TAB_WIDTH,
   resolveOverlayPlacement,
   parkAfterExclusiveOnboarding,
   parkedHoverReanchor,
@@ -8838,6 +8842,72 @@ if (!app.requestSingleInstanceLock()) {
   })
   app.whenReady().then(async () => {
   initLogging() // route main-process logs to a rotated file before anything else can fail
+  // A previously Keychain-wrapped profile cannot be read without macOS potentially displaying an
+  // unlock dialog. Paint a neutral, non-onboarding window BEFORE that synchronous read; otherwise the
+  // dialog can hide behind an unpainted overlay and make Métis appear frozen. An unsuccessful unlock
+  // never proceeds with default settings, which would misidentify this profile as a fresh install.
+  let macUnlockSplash: BrowserWindow | null = null
+  if (
+    process.platform === 'darwin' && app.isPackaged && !process.env.ASKTOTO_LOCAL_KEYSTORE &&
+    macProfileRequiresVisibleUnlock(app.getPath('userData'))
+  ) {
+    let splash: BrowserWindow | null = null
+    try {
+      splash = new BrowserWindow({
+        width: 390,
+        height: 210,
+        show: false,
+        title: 'Métis — Unlocking',
+        backgroundColor: '#140a27',
+        resizable: false,
+        fullscreenable: false,
+        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, devTools: DEVTOOLS_ENABLED }
+      })
+      // The private-view setting is still encrypted; choose the conservative capture policy until unlock.
+      splash.setContentProtection(true)
+    } catch (error) {
+      mainLog.error('[boot] secure profile window construction failed:', error)
+      splash?.destroy()
+      dialog.showErrorBox('Métis could not open', 'The secure profile window could not open. Your encrypted data was not changed.')
+      app.quit()
+      return
+    }
+    let unlocked = false
+    splash.on('closed', () => { if (!unlocked) app.quit() })
+    try {
+      unlocked = await unlockAfterFirstPaint(
+        splash,
+        macUnlockWindowUrl(),
+        () => {
+          unlockExistingFileKeyForBoot()
+          assertExistingSettingsReadableForBoot()
+          getSettings() // memoise decrypted settings while the neutral window is still visible
+        },
+        async () => {
+          const result = await dialog.showMessageBox(splash, {
+            type: 'warning',
+            title: 'Métis profile locked',
+            message: 'Métis could not unlock your encrypted profile.',
+            detail: 'No data was replaced. Check your macOS login Keychain and local encryption key file, then retry or quit.',
+            buttons: ['Retry unlock', 'Quit Métis'],
+            defaultId: 0,
+            cancelId: 1,
+            noLink: true
+          })
+          return result.response === 0
+        }
+      )
+    } catch (error) {
+      mainLog.error('[boot] secure profile unlock window failed:', error)
+      dialog.showErrorBox('Métis could not open', 'The secure profile window did not paint. Your encrypted data was not changed.')
+    }
+    if (!unlocked) {
+      splash.destroy()
+      app.quit()
+      return
+    }
+    macUnlockSplash = splash
+  }
   // FITO-185-Z / AA: exclusive Act1 must appear ≤300ms from process start. Do not await
   // proxy/CLI/key seeding before first paint — hoist tray+IPC+window for wiped-profile exclusive.
   // Call createTray/registerIpc/createWindow directly (runStep/clearBootWatchOnce are declared
@@ -9328,6 +9398,21 @@ if (!app.requestSingleInstanceLock()) {
   runStep('registerIpc', registerIpc)
   clearBootWatchOnce('registerIpc')
   runStep('createWindow', createWindow)
+  if (macUnlockSplash) {
+    if (!win || win.isDestroyed()) {
+      dialog.showErrorBox('Métis could not open', 'Your encrypted profile is safe, but the main window could not open.')
+      macUnlockSplash.destroy()
+      app.quit()
+      return
+    }
+    const parkedByDesign = macUnlockHandoffIsParked(
+      !onboardingExclusiveLive(), liveOverlayLayout(), win.getBounds().width, RIGHT_EDGE_TAB_WIDTH
+    )
+    retireUnlockWindowAfterMainPaint(win, macUnlockSplash, parkedByDesign, () => {
+      dialog.showErrorBox('Métis could not open', 'Your encrypted profile is safe, but the main window did not paint.')
+      app.quit()
+    })
+  }
   // FITO-185-G-SHOW: createWindow completed → past kill zone; clear sentinel (brain stays on 15s).
   clearBootWatchOnce('createWindow')
   // FITO-185-G-TIMER: also setImmediate + unlock-screen so App Nap / locked-screen cannot leave

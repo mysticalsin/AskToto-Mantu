@@ -1,0 +1,154 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { EventEmitter } from 'node:events'
+import { macProfileRequiresVisibleUnlock, macUnlockHandoffIsParked, retireUnlockWindowAfterMainPaint, unlockAfterFirstPaint } from './mac-keystore-unlock'
+
+describe('macOS Keychain unlock bootstrap', () => {
+  const dirs: string[] = []
+  const profile = (): string => {
+    const dir = mkdtempSync(join(tmpdir(), 'metis-keychain-boot-'))
+    dirs.push(dir)
+    return dir
+  }
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('only requests a visible unlock for wrapped file keys or legacy Keychain settings', () => {
+    const dir = profile()
+    expect(macProfileRequiresVisibleUnlock(dir)).toBe(false)
+    writeFileSync(join(dir, 'secret-key.bin'), Buffer.alloc(32))
+    writeFileSync(join(dir, 'settings.json'), Buffer.from('ATKENC2\nfixture'))
+    expect(macProfileRequiresVisibleUnlock(dir)).toBe(false)
+
+    rmSync(join(dir, 'secret-key.bin'))
+    expect(macProfileRequiresVisibleUnlock(dir)).toBe(true)
+
+    writeFileSync(join(dir, 'secret-key.bin'), Buffer.from('wrapped-key'))
+    expect(macProfileRequiresVisibleUnlock(dir)).toBe(true)
+    rmSync(join(dir, 'secret-key.bin'))
+    writeFileSync(join(dir, 'settings.json'), Buffer.from('ATKENC1\nfixture'))
+    expect(macProfileRequiresVisibleUnlock(dir)).toBe(true)
+  })
+
+  it('paints the neutral window before the first protected read', async () => {
+    const events: string[] = []
+    const window = new EventEmitter() as EventEmitter & {
+      loadURL: (url: string) => Promise<void>
+      show: () => void
+      webContents: { executeJavaScript: (script: string) => Promise<boolean> }
+    }
+    window.loadURL = async () => { events.push('load'); window.emit('ready-to-show') }
+    window.show = () => { events.push('show') }
+    window.webContents = { executeJavaScript: async (script) => {
+      expect(script).toContain('requestAnimationFrame')
+      events.push('paint')
+      return true
+    } }
+
+    const unlocked = await unlockAfterFirstPaint(window, 'data:text/html,fixture', () => {
+      events.push('keychain')
+    }, async () => false)
+
+    expect(unlocked).toBe(true)
+    expect(events).toEqual(['load', 'show', 'paint', 'keychain'])
+  })
+
+  it('does not start onboarding or change encrypted bytes when unlock fails', async () => {
+    const dir = profile()
+    const keyPath = join(dir, 'secret-key.bin')
+    const settingsPath = join(dir, 'settings.json')
+    writeFileSync(keyPath, Buffer.from('wrapped-key'))
+    writeFileSync(settingsPath, Buffer.from('ATKENC2\nfixture'))
+    const originalKey = readFileSync(keyPath)
+    const originalSettings = readFileSync(settingsPath)
+    const normalBoot = vi.fn()
+    const events: string[] = []
+    const window = new EventEmitter() as EventEmitter & {
+      loadURL: (url: string) => Promise<void>
+      show: () => void
+      webContents: { executeJavaScript: (script: string) => Promise<boolean> }
+    }
+    window.loadURL = async () => { window.emit('ready-to-show') }
+    window.show = () => { events.push('show') }
+    window.webContents = { executeJavaScript: async () => { events.push('paint'); return true } }
+
+    const unlocked = await unlockAfterFirstPaint(window, 'data:text/html,fixture', () => {
+      events.push('keychain')
+      throw new Error('Keychain unavailable')
+    }, async () => { events.push('quit'); return false })
+    if (unlocked) normalBoot()
+
+    expect(unlocked).toBe(false)
+    expect(normalBoot).not.toHaveBeenCalled()
+    expect(events).toEqual(['show', 'paint', 'keychain', 'quit'])
+    expect(readFileSync(keyPath)).toEqual(originalKey)
+    expect(readFileSync(settingsPath)).toEqual(originalSettings)
+  })
+
+  it('keeps the unlock cover until the normal renderer has painted', async () => {
+    const events: string[] = []
+    const loaded = new EventEmitter() as EventEmitter & {
+      isLoadingMainFrame: () => boolean
+      executeJavaScript: (script: string) => Promise<boolean>
+    }
+    loaded.isLoadingMainFrame = () => true
+    loaded.executeJavaScript = async () => { events.push('main-paint'); return true }
+    const cover = { isDestroyed: () => false, close: () => { events.push('cover-close') } }
+
+    const failed = vi.fn()
+    retireUnlockWindowAfterMainPaint({ isVisible: () => true, webContents: loaded }, cover, false, failed)
+    expect(events).toEqual([])
+    loaded.emit('did-finish-load')
+    await vi.waitFor(() => expect(events).toEqual(['main-paint', 'cover-close']))
+    expect(failed).not.toHaveBeenCalled()
+  })
+
+  it('reports a main renderer that never paints instead of leaving the cover stuck forever', async () => {
+    vi.useFakeTimers()
+    try {
+      const loaded = new EventEmitter() as EventEmitter & {
+        isLoadingMainFrame: () => boolean
+        executeJavaScript: (script: string) => Promise<boolean>
+      }
+      loaded.isLoadingMainFrame = () => true
+      loaded.executeJavaScript = async () => true
+      const cover = { isDestroyed: () => false, close: vi.fn() }
+      const failed = vi.fn()
+      retireUnlockWindowAfterMainPaint({ isVisible: () => true, webContents: loaded }, cover, false, failed)
+
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(failed).toHaveBeenCalledOnce()
+      expect(cover.close).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('retires the cover for an intentionally parked Hide/Island or right-edge tab without waiting on throttled RAF', async () => {
+    const loaded = new EventEmitter() as EventEmitter & {
+      isLoadingMainFrame: () => boolean
+      executeJavaScript: (script: string) => Promise<boolean>
+    }
+    loaded.isLoadingMainFrame = () => true
+    loaded.executeJavaScript = vi.fn(async () => new Promise<boolean>(() => {}))
+    const cover = { isDestroyed: () => false, close: vi.fn() }
+    const failed = vi.fn()
+    retireUnlockWindowAfterMainPaint({ isVisible: () => false, webContents: loaded }, cover, true, failed)
+
+    loaded.emit('did-finish-load')
+    expect(cover.close).toHaveBeenCalledOnce()
+    expect(loaded.executeJavaScript).not.toHaveBeenCalled()
+    expect(failed).not.toHaveBeenCalled()
+  })
+
+  it('recognizes saved Hide, Island and right-edge rest without misclassifying fullscreen onboarding', () => {
+    expect(macUnlockHandoffIsParked(true, 'hide', 8, 52)).toBe(true)
+    expect(macUnlockHandoffIsParked(true, 'island', 220, 52)).toBe(true)
+    expect(macUnlockHandoffIsParked(true, 'bar', 52, 52)).toBe(true) // legacy right-edge preference
+    expect(macUnlockHandoffIsParked(true, 'bar', 880, 52)).toBe(false)
+    expect(macUnlockHandoffIsParked(false, 'hide', 8, 52)).toBe(false)
+  })
+})
