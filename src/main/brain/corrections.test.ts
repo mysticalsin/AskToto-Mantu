@@ -1205,14 +1205,20 @@ describe('corrections engine', () => {
     const journalPath = (): string => join(brainDir(s), 'corrections.json')
     const quarantineExists = (): boolean => readdirSync(brainDir(s)).some((f) => f.startsWith('corrections.corrupt-'))
 
-    it('a 0-byte / torn journal is treated as ABSENT — the mutation succeeds, nothing is locked or quarantined', async () => {
+    it('a zero-byte journal is preserved as potentially unhydrated and can recover without a durable lock', async () => {
       await ingestThreeMeetings(s)
       writeFileSync(journalPath(), '', 'utf8') // 0 raw bytes on disk
 
       const r = await updateEntityField(s, { kind: 'deal', id: DEAL_SLUG, field: 'stage', value: 'contract' })
-      expect(r.ok).toBe(true) // proceeds normally — nothing to lose in an empty file
+      expect(r.ok).toBe(false)
+      expect(r.error).toMatch(/readable|syncing|paused/i)
       expect(isJournalCorruptionBlocked(s)).toBe(false)
       expect(quarantineExists()).toBe(false)
+      expect(readFileSync(journalPath())).toHaveLength(0)
+
+      writeFileSync(journalPath(), '[]', 'utf8') // synthetic hydration/recovery
+      const recovered = await updateEntityField(s, { kind: 'deal', id: DEAL_SLUG, field: 'stage', value: 'contract' })
+      expect(recovered.ok).toBe(true)
       expect(readCorrectionsJournal(s)).toHaveLength(1)
     })
 

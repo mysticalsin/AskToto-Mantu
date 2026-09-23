@@ -143,7 +143,7 @@ type ParsedJournalFile =
  * genuine corruption. Collapsing them (the pre-fix behaviour) armed the DURABLE corruption lock on a mere
  * empty/undecryptable file and permanently blocked all corrections in the OneDrive/encryption threat model:
  *   - read throws ENOENT                          → 'absent'      (no file — an empty journal, proceed)
- *   - read throws anything else / 0 raw bytes     → 'absent'/'unreadable' (never corruption — see below)
+ *   - read throws anything else / 0 raw bytes     → 'unreadable' (never corruption — see below)
  *   - >0 raw bytes but decode yields ''           → 'unreadable'  (encrypted-undecryptable-on-this-device
  *                                                    or a OneDrive dataless placeholder: INTACT elsewhere,
  *                                                    refuse transiently, never quarantine/lock/overwrite)
@@ -152,8 +152,8 @@ type ParsedJournalFile =
  *   - decodes and parses as an array              → 'ok'          (individual unknown-kind entries set aside
  *                                                    for forward-compat — not replayed by this build, but
  *                                                    kept verbatim so a rewrite can't erase them)
- * Reads the raw buffer directly (not store.ts's cached readJson, whose single catch-all collapses every
- * outcome to `null`) so absent / unreadable / corrupt / tolerated-skip stay distinguishable.
+ * Reads the raw buffer directly (not store.ts's typed JSON cache) so absent / unreadable / corrupt /
+ * tolerated-skip stay distinguishable.
  */
 function parseJournalFile(path: string): ParsedJournalFile {
   let buf: Buffer
@@ -166,9 +166,9 @@ function parseJournalFile(path: string): ParsedJournalFile {
     // unreadable, NEVER corruption (which would arm the durable lock and permanently block corrections).
     return { status: 'unreadable' }
   }
-  // 0 raw bytes on disk: a genuinely empty/torn file has no content to preserve — an empty journal, never
-  // a corruption. (Deliberately distinct from a >0-byte file that merely DECODES to '' just below.)
-  if (buf.length === 0) return { status: 'absent' }
+  // A zero-byte cloud placeholder cannot be distinguished from a torn empty file here. Preserve the
+  // existing path and retry after hydration instead of overwriting it as a new journal.
+  if (buf.length === 0) return { status: 'unreadable' }
   const text = decodeSaved(buf)
   // Present bytes but decode yielded nothing: encrypted-but-undecryptable on THIS device (foreign
   // keychain), or a placeholder stub. The file is INTACT and will read on the owning device / once
@@ -475,8 +475,8 @@ function nextJournalSeq(gate: CorrectionsJournalGate): number {
 //
 // A merged-away entity's file is replaced by a small {schema_version, id, merged_into} tombstone that
 // does not fit PersonEntitySchema/AccountEntitySchema/DealEntitySchema (readPerson/readAccount/readDeal
-// correctly treat it as "absent" — their zod .parse() throws, and store.ts's readJson catches that as
-// null). Building the alias map needs to tell a tombstone apart from a live entity, which means reading
+// explicitly treat a matching tombstone as a non-live entity). Building the alias map needs to tell a
+// tombstone apart from a live entity, which means reading
 // the SAME file path through a DIFFERENT (schema-unchecked) parse than the typed readers use.
 //
 // That read deliberately BYPASSES store.ts's jsonCache rather than reusing the exported readJson: the
