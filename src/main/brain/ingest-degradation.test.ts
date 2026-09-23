@@ -369,10 +369,10 @@ describe('brain ingest — provider-degradation paths', () => {
   // MQA-100 (docs/qa/BUG-LEDGER.md): observed on a real physical run — the bundled 0.8B model returned an
   // unterminated object and the meeting failed with "No complete JSON object in model output", leaving it
   // unindexed until a later reconcile happened to retry it. Now that on-device extraction is the DEFAULT
-  // fallback, "usually valid JSON" is not good enough: llama-server compiles response_format into a GBNF
-  // grammar and masks any token that would break the syntax, making truncation impossible.
+  // fallback, "usually valid JSON" is not good enough. The pinned llama-server only builds a grammar
+  // for a nonempty schema; json_object alone silently permits plain prose.
   describe('on-device extraction asks for constrained JSON decoding (MQA-100)', () => {
-    it('sends response_format for a LOCAL extraction, so invalid JSON becomes unrepresentable', async () => {
+    it('sends a nonempty object schema for a local extraction, so plain prose is rejected', async () => {
       writeFileSync(join(meetingsFolder, 'grammar-local.md'), '---\ndate: 2026-01-10\n---\nAcme call.', 'utf8')
       writeFileSync(join(userData, 'managed-config.json'), JSON.stringify({ allowedProviders: ['local'] }), 'utf8')
       createStreamMock.mockImplementation(respondJson())
@@ -382,7 +382,10 @@ describe('brain ingest — provider-degradation paths', () => {
 
       const localCall = createStreamMock.mock.calls.find((c) => c[0].providerId === 'local')
       expect(localCall, 'expected a local extraction call').toBeTruthy()
-      expect(localCall![0].responseFormat).toEqual({ type: 'json_object' })
+      expect(localCall![0].responseFormat).toEqual({
+        type: 'json_object',
+        schema: { type: 'object' }
+      })
     })
 
     it('does NOT send it to a cloud provider — never risk a working path to fix one that is not broken', async () => {

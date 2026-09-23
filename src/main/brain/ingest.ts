@@ -293,11 +293,11 @@ function runCompletionOnce(
       temperature: 0, // extraction wants determinism, not creativity
       idleMs: 120_000,
       maxOutputTokens: isLocal ? 1536 : undefined,
-      // MQA-100: request JSON-mode for the small bundled model. It can still exhaust its output budget
-      // or fabricate schema-valid facts, so this is not a correctness guarantee: parse, schema, and
-      // grounding checks below must remain in force. Keep it local-only because some cloud proxies
-      // reject this option and already have their own structured-output behavior.
-      responseFormat: isLocal ? { type: 'json_object' } : undefined,
+      // MQA-388: the pinned llama-server silently ignores json_object WITHOUT a nonempty schema.
+      // The smallest object schema activates its grammar without adding a long field specification
+      // to the prompt. This constrains syntax, not factuality or completion length: keep the parse,
+      // domain schema, and grounding checks below. Cloud provider request bodies stay unchanged.
+      responseFormat: isLocal ? { type: 'json_object', schema: { type: 'object' } } : undefined,
       freshConversation: true, // Dust: never join/replace the live meeting's cached conversation
       system,
       req,

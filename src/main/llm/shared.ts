@@ -86,13 +86,13 @@ export interface StreamOptions {
    */
   llamaSlotOptions?: { id_slot?: number; cache_prompt?: boolean }
   /**
-   * OpenAI-compatible `response_format`. Set ONLY by brain/ingest.ts for the on-device extraction call
-   * (MQA-100): llama-server turns it into a GBNF grammar and masks any token that would break JSON
-   * syntax, so a small model cannot return an unterminated object. Undefined everywhere else, so every
-   * other provider's request body is unchanged; a runtime that rejects it drops the param on retry
-   * (openai.ts's rejection ladder) rather than failing the request.
+   * OpenAI-compatible `response_format`. Set ONLY by brain/ingest.ts for on-device extraction.
+   * The pinned llama-server needs a nonempty object schema to enable JSON grammar (MQA-388);
+   * json_object alone is silently ignored. This does not guarantee the model will finish within
+   * the output budget or produce grounded facts. Undefined for other providers, preserving their
+   * request bodies; a runtime that rejects it drops the param on retry.
    */
-  responseFormat?: { type: 'json_object' }
+  responseFormat?: { type: 'json_object'; schema: { type: 'object' } }
 }
 
 export const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
