@@ -29,7 +29,6 @@
  */
 import { app } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { closeSync, linkSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
@@ -40,6 +39,7 @@ import { getLicenseLeasePublicKeyRaw } from './license-lease-key'
 import { isLeaseValidNow, verifyLeaseToken, type LeasePayload } from './license-lease-verify'
 import { shouldStartTrial, trialStatus } from './license-trial'
 import { isSecureLicenseServerUrl, normalizeLicenseServerUrl } from './license/server-url'
+import { loadMachineIdentity } from './machine-identity'
 
 const ACTIVATE_TIMEOUT_MS = 10_000
 const CONFIG_FETCH_TIMEOUT_MS = 8_000
@@ -55,111 +55,12 @@ function machineIdPath(): string {
 
 let cachedMachineId: { path: string; id: string; durable: boolean } | null = null
 
-function readMachineId(path: string): string | null {
-  try {
-    return readFileSync(path, 'utf8').trim() || null
-  } catch {
-    return null
-  }
-}
-
-const STALE_REPAIR_LOCK_MS = 5_000
-
-function ownerIsGone(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return false
-  } catch (error) {
-    // EPERM and every unexpected failure are unknown, not proof that a process died.
-    return (error as NodeJS.ErrnoException).code === 'ESRCH'
-  }
-}
-
-function reclaimStaleRepairLock(lockPath: string): boolean {
-  // A separate exclusive recovery gate prevents two survivors from removing the same stale owner and
-  // then accidentally removing one another's new lock. An unidentifiable/active owner stays locked.
-  const recoveryPath = `${lockPath}.recover`
-  let recovery: number
-  try { recovery = openSync(recoveryPath, 'wx', 0o600) } catch { return false }
-  try {
-    const raw = readFileSync(lockPath, 'utf8')
-    const owner: unknown = JSON.parse(raw)
-    if (!owner || typeof owner !== 'object') return false
-    const { pid, createdAt } = owner as { pid?: unknown; createdAt?: unknown }
-    if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0) return false
-    if (typeof createdAt !== 'number' || !Number.isFinite(createdAt)) return false
-    if (Date.now() - createdAt < STALE_REPAIR_LOCK_MS || !ownerIsGone(pid)) return false
-    if (readFileSync(lockPath, 'utf8') !== raw || !ownerIsGone(pid)) return false
-    rmSync(lockPath)
-    return true
-  } catch {
-    return false
-  } finally {
-    try { closeSync(recovery) } catch { /* best effort */ }
-    try { rmSync(recoveryPath, { force: true }) } catch { /* fail closed on a stale recovery gate */ }
-  }
-}
-
-function acquireRepairLock(lockPath: string): (() => void) | null {
-  const owner = JSON.stringify({ pid: process.pid, createdAt: Date.now() })
-  const staged = `${lockPath}.${randomUUID()}.tmp`
-  try {
-    writeFileSync(staged, owner, { mode: 0o600, flag: 'wx' })
-    try {
-      // Hard-link publishes the fully-written owner record atomically, with EEXIST on contention.
-      linkSync(staged, lockPath)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || !reclaimStaleRepairLock(lockPath)) return null
-      linkSync(staged, lockPath)
-    }
-    return () => {
-      try {
-        if (readFileSync(lockPath, 'utf8') === owner) rmSync(lockPath)
-      } catch { /* fail closed if ownership changed */ }
-    }
-  } catch {
-    return null
-  } finally {
-    try { rmSync(staged, { force: true }) } catch { /* best effort */ }
-  }
-}
-
-function repairEmptyMachineId(path: string, id: string): void {
-  const release = acquireRepairLock(`${path}.lock`)
-  if (!release) return
-  const tempPath = `${path}.${randomUUID()}.tmp`
-  try {
-    if (readFileSync(path, 'utf8').trim()) return
-    writeFileSync(tempPath, id, { mode: 0o600, flag: 'wx' })
-    // A concurrent writer that established a valid ID wins; rename is atomic for other readers.
-    if (!readFileSync(path, 'utf8').trim()) renameSync(tempPath, path)
-  } catch {
-    // A missing/unwritable file is not durable. Retry on the next call without using this ID online.
-  } finally {
-    try { rmSync(tempPath, { force: true }) } catch { /* best effort */ }
-    release()
-  }
-}
-
 function machineIdentity(): { id: string; durable: boolean } {
   const path = machineIdPath()
-  const existing = readMachineId(path)
-  if (existing) {
-    cachedMachineId = { path, id: existing, durable: true }
-    return cachedMachineId
-  }
-
   // A failed first write must not create another seat on the next heartbeat. Keep the same ID in
   // memory, and retry persisting it if the data folder becomes writable later in this process.
   const id = cachedMachineId?.path === path ? cachedMachineId.id : randomUUID()
-  try {
-    writeFileSync(path, id, { mode: 0o600, flag: 'wx' })
-  } catch (error) {
-    // Another process may have created the file. Its persisted identity wins over our temporary one;
-    // a zero-byte file can be repaired only while holding a cross-process exclusive lock.
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST' && !readMachineId(path)) repairEmptyMachineId(path, id)
-  }
-  const persisted = readMachineId(path)
+  const persisted = loadMachineIdentity(path, id)
   cachedMachineId = { path, id: persisted || id, durable: Boolean(persisted) }
   return cachedMachineId
 }
