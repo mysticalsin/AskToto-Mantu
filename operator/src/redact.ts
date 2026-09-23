@@ -26,7 +26,9 @@ const SECRET_KEYS = new Set([
 ])
 
 const TOKEN_RE = [
-  /\bMETIS-OP-[12]\.[a-f0-9]{16}\.\d+\.\d+\.[A-Za-z0-9_-]{20,86}\b/i,
+  // HMAC-SHA256 base64url signatures are exactly 43 chars. No word boundaries: a copied token
+  // can touch surrounding text, which must survive after the token itself is removed.
+  /METIS-OP-[12]\.[a-f0-9]{16}\.\d+\.\d+\.[A-Za-z0-9_-]{43}/i,
   /bearer\s+[a-z0-9._\-+/=]{8,}/i,
   /\bsk-[a-z0-9_-]{10,}/i,
   /\bsk-ant-[a-z0-9_-]{8,}/i,
@@ -67,7 +69,7 @@ export function safeChips(props: Record<string, unknown> | null | undefined): Sa
 }
 
 export function tokenPatternForTests(): RegExp {
-  return /\bMETIS-OP-[12]\.[a-f0-9]{16}\.\d+\.\d+\.[A-Za-z0-9_-]{20,86}\b|bearer\s+[a-z0-9._\-+/=]{8,}|\bsk-[a-z0-9_-]{10,}|\bsk-ant-|\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.|[a-f0-9]{64}|[A-Za-z0-9+/]{40,}={0,2}/i
+  return /METIS-OP-[12]\.[a-f0-9]{16}\.\d+\.\d+\.[A-Za-z0-9_-]{43}|bearer\s+[a-z0-9._\-+/=]{8,}|\bsk-[a-z0-9_-]{10,}|\bsk-ant-|\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.|[a-f0-9]{64}|[A-Za-z0-9+/]{40,}={0,2}/i
 }
 
 export const UPSTREAM_SNIPPET_CAP = 200

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { generateOperatorLicense } from '../../src/shared/operator-license'
 import {
   looksLikeSecret,
   providerRefusedPayload,
@@ -9,6 +10,17 @@ import {
 } from './redact'
 
 describe('token-free events', () => {
+  it('MQA-349 detects a signed lifetime license touching ordinary text on both sides', async () => {
+    const { token } = await generateOperatorLicense('synthetic-mqa349-0', {
+      duration: 'lifetime', now: 1_725_000_000_000, jti: '0123456789abcdef'
+    })
+    const embedded = `context${token}tail`
+    expect(looksLikeSecret(embedded)).toBe(true)
+    expect(tokenPatternForTests().test(embedded)).toBe(true)
+    expect(safeChips({ note: embedded, mode: 'interview' })).toEqual([{ key: 'mode', value: 'interview' }])
+    expect(safeChips({ note: 'ordinary context tail' })).toEqual([{ key: 'note', value: 'ordinary context tail' }])
+  })
+
   it('detects bearer, sk-, JWT, HMAC hex, and long base64', () => {
     expect(looksLikeSecret('Bearer abcdefghijklmnop')).toBe(true)
     expect(looksLikeSecret('sk-ant-api03-abcdefghijklmnopqrstuvwxyz')).toBe(true)
@@ -33,6 +45,14 @@ describe('token-free events', () => {
 })
 
 describe('redacted upstream snippets', () => {
+  it('MQA-349 redacts a signed lifetime license touching ordinary text without dropping that text', async () => {
+    const { token } = await generateOperatorLicense('synthetic-mqa349-0', {
+      duration: 'lifetime', now: 1_725_000_000_000, jti: '0123456789abcdef'
+    })
+    expect(redactUpstreamSnippet(`context${token}tail`)).toBe('context[redacted]tail')
+    expect(redactUpstreamSnippet('context ordinary tail')).toBe('context ordinary tail')
+  })
+
   it('removes a complete Operator license instead of leaving its identifier in a snippet', () => {
     for (const version of [1, 2]) {
       const token = `METIS-OP-${version}.0123456789abcdef.1725000000.${version === 2 ? 0 : 1725086400}.ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi12345678`
