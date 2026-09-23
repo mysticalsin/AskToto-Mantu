@@ -576,12 +576,9 @@ function copyForwardLegacyMeetingsOnce(folder: string): void {
   }
 }
 
-/** The folder transcripts are written to (explicit setting, else OneDrive, else Documents). */
-export function resolveMeetingsFolder(settings: Settings): string {
-  if (settings.meetingsFolder) {
-    copyForwardLegacyMeetingsOnce(settings.meetingsFolder)
-    return settings.meetingsFolder
-  }
+/** Resolve the path without entering the synchronous legacy copy-forward migration. */
+export function meetingsFolderPathWithoutMigration(settings: Settings): string {
+  if (settings.meetingsFolder) return settings.meetingsFolder
   // `ASKTOTO_USERDATA` is the packaged-app physical-QA hook. Keep its implicit meeting store under
   // that temporary profile too: otherwise the normal OneDrive fallback would make an apparently
   // isolated test read and write the operator's real meeting data. No copy-forward here either — an
@@ -589,7 +586,13 @@ export function resolveMeetingsFolder(settings: Settings): string {
   const qaUserData = process.env.ASKTOTO_USERDATA?.trim()
   if (qaUserData) return join(qaUserData, 'Métis Meetings')
   const base = detectOneDrive() || app.getPath('documents')
-  const folder = join(base, 'Métis Meetings')
+  return join(base, 'Métis Meetings')
+}
+
+/** The folder transcripts are written to (explicit setting, else OneDrive, else Documents). */
+export function resolveMeetingsFolder(settings: Settings): string {
+  const folder = meetingsFolderPathWithoutMigration(settings)
+  if (!settings.meetingsFolder && process.env.ASKTOTO_USERDATA?.trim()) return folder
   copyForwardLegacyMeetingsOnce(folder)
   return folder
 }
