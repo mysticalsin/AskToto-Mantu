@@ -62,7 +62,13 @@ none of the gates below execute. See `docs/MANTU-IT-REQUEST.md` for the recorded
     no ruleset backstop is possible here — the only protection is never leaving a ref on one
     remote. Push through `bash scripts/push-both.sh <refspec>` (pushes GitHub and Forgejo in one
     command, fails loudly if either is unreachable), and after merging a PR in the GitHub web UI,
-    fetch and push the merge to Forgejo before the next sync.
+    fetch and push the merge to Forgejo before the next sync. Before using the push script, configure
+    `github` for the matching `github.com/mysticalsin/{AskToto-Mantu|Metis-Releases}` repository and
+    `origin` for the matching `tony/{AskToto-Mantu|Metis-Releases}` repository on your verified Forgejo
+    host. Set `METIS_FORGEJO_HOST` to that host name (no scheme or path). The script checks both
+    effective push URLs—including `pushurl` and Git URL rewrites—before its first push. An absent,
+    duplicate, swapped, or untrusted destination aborts without pushing; a partial remote failure
+    exits nonzero and must be reconciled before the mirror sync.
 12. Keep the existing `native-release-approval` GitHub Actions environment protected by required
     reviewers, and put `RELEASE_QA_APPROVAL` in that environment, not in the repository. After
     staging, download the **exact draft installers** and run the live acceptance matrix on a clean
