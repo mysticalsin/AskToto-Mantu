@@ -219,6 +219,10 @@ describe('direct release signing gates', () => {
     const nativeGate = workflow.slice(workflow.indexOf('  release-native-macos:'), workflow.indexOf('  release-windows:'))
     const stageGate = workflow.slice(workflow.indexOf('  release-stage:'), workflow.indexOf('  release-publish:'))
     const publishGate = workflow.slice(workflow.indexOf('  release-publish:'))
+    for (const gate of [macGate, nativeGate]) {
+      expect(gate).toContain('runs-on: macos-26')
+      expect(gate).toContain('DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer')
+    }
     expect(macGate).toContain('node scripts/check-release-secrets.mjs mac')
     expect(macGate).toContain('node scripts/verify-signing.mjs --require-notarized')
     expect(macGate).not.toContain('ASKTOTO_ALLOW_ADHOC_MAC')

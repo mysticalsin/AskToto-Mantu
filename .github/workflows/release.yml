@@ -50,7 +50,9 @@ jobs:
   release-macos:
     name: macOS release
     needs: release-quality
-    runs-on: macos-latest
+    runs-on: macos-26
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
     # Notarization blocks on Apple's queue, which is usually minutes but has had documented multi-hour
     # degradations; 45 min was tight enough that a slow queue killed the job with no partial-progress
     # recovery (retry re-downloads/rebuilds from scratch). 90 min gives the notarization wait real room
@@ -200,7 +202,9 @@ jobs:
   release-native-macos:
     name: Native SwiftUI macOS release
     needs: release-quality
-    runs-on: macos-latest
+    runs-on: macos-26
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4

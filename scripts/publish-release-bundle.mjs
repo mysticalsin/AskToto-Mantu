@@ -197,16 +197,23 @@ export async function publishBundle({ bundleDir, tag, sourceSha, runnerRepo, app
   const { manifest, feedSha } = await prepareBundle({ bundleDir, tag, sourceSha, runnerRepo, client })
   // A reviewer must approve live QA of these exact native ZIP bytes, not merely this version.
   assertNativeQaApproval(approvalJson, { tag, sourceSha, manifest })
-  for (const repo of [SOURCE_REPO, FEED_REPO]) {
-    compareRelease(await client.release(repo, tag), manifest, repo, tag, { draft: true })
-  }
+  // Publication crosses two repositories and cannot be atomic. A retry after a network failure may
+  // find the source already public while the feed is still private. Verify the exact bytes and resume
+  // from that state; never require a human to bypass the QA gate with an untracked release edit.
+  const source = await client.release(SOURCE_REPO, tag)
+  const feed = await client.release(FEED_REPO, tag)
+  compareRelease(source, manifest, SOURCE_REPO, tag, { draft: source?.draft })
+  compareRelease(feed, manifest, FEED_REPO, tag, { draft: feed?.draft })
+  if (source?.draft !== true && source?.draft !== false) throw new Error('source release draft state is unavailable')
+  if (feed?.draft !== true && feed?.draft !== false) throw new Error('feed release draft state is unavailable')
+  if (source.draft && !feed.draft) throw new Error('feed cannot be public while the source release is a draft')
   if ((await client.tagCommit(SOURCE_REPO, tag)) !== sourceSha ||
       (await client.tagCommit(FEED_REPO, tag)) !== feedSha) {
     throw new Error('release tags changed before publication')
   }
-  await client.publishSource(tag)
+  if (source.draft) await client.publishSource(tag)
   compareRelease(await client.release(SOURCE_REPO, tag), manifest, SOURCE_REPO, tag, { draft: false })
-  await client.publishFeed(tag)
+  if (feed.draft) await client.publishFeed(tag)
   compareRelease(await client.release(FEED_REPO, tag), manifest, FEED_REPO, tag, { draft: false })
   if ((await client.latest(FEED_REPO)).tag_name !== tag) {
     throw new Error(`feed /releases/latest does not point to ${tag}`)

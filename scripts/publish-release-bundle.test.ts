@@ -213,4 +213,60 @@ describe('dual-repository release bundle', () => {
       .rejects.toThrow('native QA approval must match')
     expect(events).not.toContain('publish:source')
   })
+
+  it('resumes a verified source-public, feed-draft release after a transient feed publish failure', async () => {
+    const { client, events, releases } = fakeClient()
+    const bundleDir = makeBundle()
+    await stageBundle({ bundleDir, tag, sourceSha, runnerRepo: SOURCE_REPO, client })
+    const approvalJson = await qaApproval(bundleDir)
+    const publishFeed = client.publishFeed
+    let failOnce = true
+    client.publishFeed = () => {
+      if (failOnce) {
+        failOnce = false
+        throw new Error('transient GitHub API failure')
+      }
+      publishFeed()
+    }
+    await expect(publishBundle({ bundleDir, tag, sourceSha, runnerRepo: SOURCE_REPO, client, approvalJson }))
+      .rejects.toThrow('transient GitHub API failure')
+    expect(releases.get(SOURCE_REPO)?.draft).toBe(false)
+    expect(releases.get(FEED_REPO)?.draft).toBe(true)
+
+    await publishBundle({ bundleDir, tag, sourceSha, runnerRepo: SOURCE_REPO, client, approvalJson })
+    expect(events.filter((event) => event === 'publish:source')).toHaveLength(1)
+    expect(events.filter((event) => event === 'publish:feed')).toHaveLength(1)
+    expect(releases.get(FEED_REPO)?.draft).toBe(false)
+  })
+
+  it('can reverify both public releases after the final latest read-back fails once', async () => {
+    const { client, events } = fakeClient()
+    const bundleDir = makeBundle()
+    await stageBundle({ bundleDir, tag, sourceSha, runnerRepo: SOURCE_REPO, client })
+    const approvalJson = await qaApproval(bundleDir)
+    const latest = client.latest
+    let failOnce = true
+    client.latest = (repo) => {
+      if (failOnce) {
+        failOnce = false
+        throw new Error('transient latest read-back failure')
+      }
+      return latest(repo)
+    }
+    await expect(publishBundle({ bundleDir, tag, sourceSha, runnerRepo: SOURCE_REPO, client, approvalJson }))
+      .rejects.toThrow('transient latest read-back failure')
+    await publishBundle({ bundleDir, tag, sourceSha, runnerRepo: SOURCE_REPO, client, approvalJson })
+    expect(events.filter((event) => event === 'publish:source')).toHaveLength(1)
+    expect(events.filter((event) => event === 'publish:feed')).toHaveLength(1)
+  })
+
+  it('rejects an impossible public-feed, draft-source state', async () => {
+    const { client, events, releases } = fakeClient()
+    const bundleDir = makeBundle()
+    await stageBundle({ bundleDir, tag, sourceSha, runnerRepo: SOURCE_REPO, client })
+    releases.get(FEED_REPO)!.draft = false
+    await expect(publishBundle({ bundleDir, tag, sourceSha, runnerRepo: SOURCE_REPO, client, approvalJson: await qaApproval(bundleDir) }))
+      .rejects.toThrow('feed cannot be public')
+    expect(events).not.toContain('publish:source')
+  })
 })
