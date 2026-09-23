@@ -260,13 +260,10 @@ function runCompletionOnce(
       temperature: 0, // extraction wants determinism, not creativity
       idleMs: 120_000,
       maxOutputTokens: isLocal ? 1536 : undefined,
-      // MQA-100: force syntactically valid JSON out of the small bundled model. Extraction parses the
-      // reply as JSON, and the 0.8B model intermittently returns an unterminated object — observed live
-      // as "No complete JSON object in model output" on a real meeting, which leaves that meeting
-      // unindexed until a later reconcile happens to retry it. llama-server compiles this into a GBNF
-      // grammar and masks every token that would break the syntax, so truncation becomes impossible
-      // rather than merely unlikely. Local only: cloud providers already return well-formed JSON, and
-      // sending them a param some proxies reject would risk a working path to fix one that isn't.
+      // MQA-100: request JSON-mode for the small bundled model. It can still exhaust its output budget
+      // or fabricate schema-valid facts, so this is not a correctness guarantee: parse, schema, and
+      // grounding checks below must remain in force. Keep it local-only because some cloud proxies
+      // reject this option and already have their own structured-output behavior.
       responseFormat: isLocal ? { type: 'json_object' } : undefined,
       freshConversation: true, // Dust: never join/replace the live meeting's cached conversation
       system,
