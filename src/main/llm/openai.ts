@@ -171,11 +171,9 @@ export function streamOpenAI(opts: StreamOptions): StreamHandle {
       // is unchanged. This is how "Kimi = light thinking by default, heavy only when Métis thinking is on"
       // reaches the wire.
       if (includeEffort && opts.reasoningEffort) params.reasoning_effort = opts.reasoningEffort
-      // MQA-100: constrained decoding for the on-device extraction path. llama-server compiles this into
-      // a GBNF grammar and masks every token that would break JSON syntax, so the output is guaranteed
-      // parseable — the 0.8B bundled model otherwise emits an unterminated object often enough to fail a
-      // real meeting ("No complete JSON object in model output"). Set ONLY by brain/ingest.ts for local;
-      // every other caller leaves it undefined and its request body is byte-identical.
+      // MQA-388: the nonempty object schema on local extraction activates the pinned llama-server's
+      // JSON grammar. It constrains syntax, not output length or factuality; ingest still validates
+      // both. Every other caller leaves it undefined and its request body is byte-identical.
       if (includeResponseFormat && opts.responseFormat) params.response_format = opts.responseFormat
       if (isOSeries) {
         params.max_completion_tokens = maxTokens
