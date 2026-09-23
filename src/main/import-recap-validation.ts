@@ -119,12 +119,23 @@ export function importedRecapProblem(
     if (!supported) return 'unsupported_number'
   }
 
-  // A quote must be contiguous speech, with only punctuation/case/spacing differences. Checking each
-  // actual ASR line avoids accidentally stitching words spoken by different people into a fake quote.
-  const speechLines = spokenTranscript.split(/\r?\n/).map((line) => ` ${wordTokens(line)} `)
+  // A quote must be contiguous speech, with only punctuation/case/spacing differences. Adjacent ASR
+  // chunks from the same identified speaker can form one quote, but different/unknown speakers cannot.
+  const speechLines: string[] = []
+  let previousSpeaker = ''
+  for (const [index, line] of spokenTranscript.split(/\r?\n/).entries()) {
+    const speaker = speakerLabels[index]?.trim() || ''
+    const words = wordTokens(line)
+    if (speaker && speaker === previousSpeaker && speechLines.length) {
+      speechLines[speechLines.length - 1] += ` ${words}`
+    } else {
+      speechLines.push(words)
+    }
+    previousSpeaker = speaker
+  }
   const said = (quote: string): boolean => {
     const words = wordTokens(quote)
-    return !!words && speechLines.some((line) => line.includes(` ${words} `))
+    return !!words && speechLines.some((line) => ` ${line} `.includes(` ${words} `))
   }
   for (const match of claimed.matchAll(/"([^"\n]+)"|“([^”\n]+)”|«([^»\n]+)»/gu)) {
     if (!said(match[1] || match[2] || match[3])) return 'unsupported_quote'
