@@ -22,16 +22,12 @@ describe('MQA-115 — brainEntityNames returns a flat { names }, not { people, a
     expect(ipcSrc).not.toMatch(/BrainEntityNamesResult \{[\s\S]*?\baccounts:/)
   })
 
-  it('the handler merges people + accounts into one deduped names array', () => {
+  it('the handler delegates the flat result to the non-blocking, read-only name loader', () => {
     const handler = indexSrc.slice(
       indexSrc.indexOf('ipcMain.handle(IPC.brainEntityNames'),
       indexSrc.indexOf('ipcMain.handle(IPC.brainSetDealOutcome')
     )
-    // Both sources feed the one array…
-    expect(handler).toMatch(/const people = listBrainEntities\(s, 'person'\)/)
-    expect(handler).toMatch(/const accounts = listBrainEntities\(s, 'account'\)/)
-    // …merged + deduped into a single { names } return, never a { people, accounts } object.
-    expect(handler).toMatch(/return \{ names: Array\.from\(new Set\(\[\.\.\.people, \.\.\.accounts\]\)\)/)
+    expect(handler).toMatch(/return readEntityNamesForAsr\(getSettings\(\)\)/)
     expect(handler).not.toMatch(/return \{\s*people,\s*accounts\s*\}/)
   })
 })
