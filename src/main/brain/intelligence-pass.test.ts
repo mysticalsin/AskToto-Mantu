@@ -153,6 +153,27 @@ describe('MQA-381 Update Intelligence pass — local first, API once, privacy re
     expect(createStreamMock.mock.calls[1][0].providerId).toBe('anthropic')
   })
 
+  it('uses the configured API once when Local exhausts its output limit', async () => {
+    writeFileSync(join(meetingsFolder, 'local-length.md'), '---\ndate: 2026-08-02\n---\nAcme renewal.', 'utf8')
+    setApiKey('anthropic', 'fake-anthropic-key')
+    createStreamMock.mockImplementation((opts: StreamOptions & { handlers: StreamHandlers }) => {
+      if (opts.providerId !== 'local') return respondJson('{"title24":"Acme renewal","account":{"name":"Acme"}}')(opts)
+      queueMicrotask(() => opts.handlers.onDone({}, { status: 'incomplete', reason: 'length' }))
+      return { abort: () => {} }
+    })
+
+    expect(startIntelligencePass()).toEqual({ queued: 1 })
+    await waitForIdle()
+
+    expect(readIndex(getSettings()).ingested['local-length.md']?.ok).toBe(true)
+    expect(readMeetingExtraction(getSettings(), 'local-length-md')?.account?.name).toBe('Acme')
+    expect(createStreamMock.mock.calls.map(([opts]) => opts.providerId)).toEqual(['local', 'anthropic'])
+  })
+
+  it('MQA-381 does not claim cloud was unused when capacity fallback may upload', () => {
+    expect(readFileSync(join(__dirname, 'ingest.ts'), 'utf8')).not.toContain('nothing was sent to the cloud.')
+  })
+
   it.each([
     ['malformed JSON', 'not a JSON object'],
     ['ungrounded facts', '{"title24":"Invented account","account":{"name":"GhostCo"}}']

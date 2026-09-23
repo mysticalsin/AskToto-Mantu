@@ -242,7 +242,7 @@ async function refreshDustAuthForIngest(): Promise<{ apiKey: string; workspaceId
 
 class LocalExtractionOutputLimitError extends Error {
   constructor() {
-    super('Local AI reached its output limit before finishing meeting indexing. The transcript is saved, but no extracted facts were added. Choose another AI provider or retry after a local model update; nothing was sent to the cloud.')
+    super('Local AI reached its output limit before finishing meeting indexing. The transcript is saved, but no facts were extracted from this attempt. Retry with a more capable model or another provider allowed by your settings.')
     this.name = 'LocalExtractionOutputLimitError'
   }
 }
