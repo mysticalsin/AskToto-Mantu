@@ -93,7 +93,7 @@ function DashboardRoutes() {
               }
             />
             <Route path="/connections" element={<ConnectionsView data={data} />} />
-            <Route path="/meetings" element={<MeetingsView data={data} />} />
+            <Route path="/meetings" element={<MeetingsView data={data} status={status} refreshStatus={refreshStatus} />} />
           </Routes>
         </ErrorBoundary>
       )}

@@ -15,10 +15,12 @@ import type { BrainStatusSnapshot } from '../lib/status-refresh'
  */
 export function IntelligenceUpdateButton({
   status,
-  refreshStatus
+  refreshStatus,
+  label = 'Update Intelligence'
 }: {
   status: BrainStatusSnapshot | null
   refreshStatus: () => Promise<BrainStatusSnapshot | null>
+  label?: string
 }): ReactElement | null {
   const [local, setLocal] = useState<IntelligenceUpdateViewState>({
     busy: false,
@@ -61,7 +63,7 @@ export function IntelligenceUpdateButton({
         title="Recap missing summaries and extract people, accounts, deals, coaching, and Today"
         className="rounded-md bg-mantu px-3 py-1.5 text-xs font-semibold text-white shadow hover:bg-mantu/90 disabled:opacity-50"
       >
-        {view.busy ? 'Updating…' : 'Update Intelligence'}
+        {view.busy ? 'Updating…' : label}
       </button>
       {view.error && (
         <div className="text-right text-[11px] text-rose-300" role="alert">
