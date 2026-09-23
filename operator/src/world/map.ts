@@ -218,6 +218,11 @@ const PIN_STYLE = `
       pointer-events: none;
       user-select: none;
     }
+    .rt-pin-label[data-label-hidden] { display: none; }
+    .rt-pin:focus-visible .rt-pin-label[data-label-hidden] { display: block; }
+    @media (hover: hover) and (pointer: fine) {
+      .rt-pin:hover .rt-pin-label[data-label-hidden] { display: block; }
+    }
     .rt-country-pill {
       display: inline-flex;
       align-items: center;
@@ -251,6 +256,12 @@ const PIN_STYLE = `
 
 const MAX_LABEL_CHARS = 22
 
+interface MapLabelBox { left: number; right: number; top: number; bottom: number }
+
+function boxesOverlap(a: MapLabelBox, b: MapLabelBox, gap = 3): boolean {
+  return a.left < b.right + gap && a.right + gap > b.left && a.top < b.bottom + gap && a.bottom + gap > b.top
+}
+
 function truncateLabel(raw: string): string {
   const s = String(raw || '').trim()
   if (s.length <= MAX_LABEL_CHARS) return s
@@ -265,7 +276,32 @@ function cityLabelLines(city: string, country: string): string[] {
   return parts.length ? parts : [raw]
 }
 
-function renderPin(point: RealtimeMapPoint, variant: MapVariant, theme: Theme): string {
+function pinLabelBox(point: RealtimeMapPoint, variant: MapVariant): MapLabelBox {
+  const [x, y] = projectPoint(point.lat, point.lon, variant)
+  const lines = cityLabelLines(point.city, point.country).map(truncateLabel)
+  return { left: x + 8, right: x + 16 + Math.max(...lines.map((line) => line.length)) * 7.2, top: y - 8, bottom: y + 12 * lines.length }
+}
+
+/** Keep projected positions fixed; only suppress overlapping text. The full pin name stays
+ * on its focusable SVG group, and hidden text reappears on pointer hover or keyboard focus. */
+function visiblePinLabels(points: RealtimeMapPoint[], variant: MapVariant): Set<number> {
+  const order = points.map((point, index) => ({ point, index, xy: projectPoint(point.lat, point.lon, variant) }))
+    .sort((a, b) => b.point.count - a.point.count || a.xy[1] - b.xy[1] || a.xy[0] - b.xy[0] || a.index - b.index)
+  const visible = new Set<number>()
+  const boxes: MapLabelBox[] = []
+  for (const { point, index, xy } of order) {
+    const box = pinLabelBox(point, variant)
+    const coversOtherPin = order.some((other) => other.index !== index &&
+      (Math.abs(other.xy[0] - xy[0]) > 1 || Math.abs(other.xy[1] - xy[1]) > 1) &&
+      boxesOverlap(box, { left: other.xy[0] - 8, right: other.xy[0] + 8, top: other.xy[1] - 8, bottom: other.xy[1] + 8 }, 0))
+    if (coversOtherPin || boxes.some((kept) => boxesOverlap(box, kept))) continue
+    visible.add(index)
+    boxes.push(box)
+  }
+  return visible
+}
+
+function renderPin(point: RealtimeMapPoint, variant: MapVariant, theme: Theme, showLabel = true): string {
   const [x, y] = projectPoint(point.lat, point.lon, variant)
   const dotRadius = point.count > 1 ? 6.5 : 4.5
   const label = point.city || countryName(point.country)
@@ -285,7 +321,7 @@ function renderPin(point: RealtimeMapPoint, variant: MapVariant, theme: Theme): 
       <g class="rt-pin-inner" data-pin-inner>
         <circle class="rt-pin-orbit" r="18" />
         <circle class="rt-pin-dot" r="${dotRadius}" />
-        <text class="rt-pin-label" fill="${labelFill}" title="${escapeXml(fullTitle)}">${tspans}</text>
+        <text class="rt-pin-label"${showLabel ? '' : ' data-label-hidden="true"'} fill="${labelFill}" title="${escapeXml(fullTitle)}">${tspans}</text>
       </g>
     </g>`
 }
@@ -390,6 +426,12 @@ function renderCountryPill(pill: CountryPill, theme: Theme): string {
     </g>`
 }
 
+function countryPillBox(pill: CountryPill): MapLabelBox {
+  const label = `${pill.name} · ${pill.seats} recorded seats · ${pill.places} places`
+  const width = Math.min(320, Math.max(160, 28 + label.length * 7.2))
+  return { left: pill.x - width / 2, right: pill.x + width / 2, top: pill.y - 14, bottom: pill.y + 14 }
+}
+
 /** Full realtime map SVG: ocean + grid, land, country flag pills, static dots for
  * last-reported seat locations, city labels, zoom/pan viewport and +/- controls. */
 export function renderRealtimeMapSvg(options: RealtimeMapOptions): string {
@@ -399,9 +441,22 @@ export function renderRealtimeMapSvg(options: RealtimeMapOptions): string {
   const empty = points.length === 0
   const ocean = oceanGrid(theme, width, height)
   const land = landPaths(WORLD_1152, theme)
-  const pills = empty ? [] : countryPillsFromPoints(points, countries, variant)
+  const visibleLabels = visiblePinLabels(points, variant)
+  const occupied = points.map((point, index) => visibleLabels.has(index) ? pinLabelBox(point, variant) : null)
+    .filter((box): box is MapLabelBox => box !== null)
+  const pinDots = points.map((point) => {
+    const [x, y] = projectPoint(point.lat, point.lon, variant)
+    const radius = point.count > 1 ? 9 : 7
+    return { left: x - radius, right: x + radius, top: y - radius, bottom: y + radius }
+  })
+  const pills = (empty ? [] : countryPillsFromPoints(points, countries, variant)).filter((pill) => {
+    const box = countryPillBox(pill)
+    if (occupied.some((kept) => boxesOverlap(box, kept)) || pinDots.some((dot) => boxesOverlap(box, dot, 0))) return false
+    occupied.push(box)
+    return true
+  })
   const pillMarkup = pills.map((p) => renderCountryPill(p, theme)).join('')
-  const pins = empty ? '' : points.map((p) => renderPin(p, variant, theme)).join('')
+  const pins = empty ? '' : points.map((p, index) => renderPin(p, variant, theme, visibleLabels.has(index))).join('')
   const caption = empty
     ? `<div class="empty map-empty">No mappable seat locations yet. Seats without coordinates have no marker.</div>`
     : ''
