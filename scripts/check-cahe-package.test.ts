@@ -55,6 +55,8 @@ async function buildPackage(name: string, caheBundle?: string): Promise<string> 
 function runGate(output: string, embedFlag?: string): { status: number | null; stdout: string; stderr: string } {
   const env = { ...process.env }
   delete env.METIS_CAHE_EMBED_KEY
+  // This gate's textual output is the contract; inherited color settings must not add a Node warning.
+  delete env.FORCE_COLOR
   if (embedFlag !== undefined) env.METIS_CAHE_EMBED_KEY = embedFlag
   const result = spawnSync(process.execPath, [script, output], { encoding: 'utf8', env })
   return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '' }
@@ -112,6 +114,25 @@ describe('Cahê packaging gate — embedded Kimi key scan (MQA-165)', () => {
     expect(stderr).toBe('')
     expect(status).toBe(0)
     expect(stdout).toContain('no embedded Kimi key')
+  })
+
+  it('MQA-372 — keeps a keyless gate quiet when inherited color settings conflict', async () => {
+    const output = await buildPackage('keyless-color-conflict')
+    const priorForceColor = process.env.FORCE_COLOR
+    const priorNoColor = process.env.NO_COLOR
+    try {
+      process.env.FORCE_COLOR = '1'
+      process.env.NO_COLOR = '1'
+      const { status, stdout, stderr } = runGate(output)
+      expect(status).toBe(0)
+      expect(stderr).toBe('')
+      expect(stdout).toContain('no embedded Kimi key')
+    } finally {
+      if (priorForceColor === undefined) delete process.env.FORCE_COLOR
+      else process.env.FORCE_COLOR = priorForceColor
+      if (priorNoColor === undefined) delete process.env.NO_COLOR
+      else process.env.NO_COLOR = priorNoColor
+    }
   })
 
   it('MQA-165 — scans the extraResources destination the Cahê builder config actually writes to', () => {
