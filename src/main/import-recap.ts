@@ -18,12 +18,15 @@ import type { TranscriptLine } from '@shared/ipc'
 import { localFallbackEligibleFor, localPrimaryEligibleFor, resolveRoutingMode } from './llm/local-routing'
 import { resolvePortalCloudflareModel } from '@shared/ask-routing'
 import { createStream } from './llm'
-import type { ImportJob } from './import-jobs'
+import type { ImportJob, ImportRecapResult } from './import-jobs'
 import { importedRecapProblem, localImportRecapProblem } from './import-recap-validation'
 
 export const IMPORT_RECAP_TIER = 'base' as const
 export const IMPORT_RECAP_MAX_ATTEMPTS = 3
 export const IMPORT_RECAP_CACHE_KEY = 'metis-import-recap-v1'
+
+/** Only model CONTENT rejection qualifies for source-only notes; runtime/capacity errors still fail. */
+class LocalRecapValidationError extends Error {}
 
 /**
  * Cached system prefix. Must stay byte-identical across meetings and days. The selected language
@@ -47,6 +50,28 @@ export const IMPORT_RECAP_SYSTEM_PREFIX =
 
 export function importedTranscriptText(lines: ReadonlyArray<Pick<TranscriptLine, 'name' | 'text'>>): string {
   return lines.map((line) => `${line.name?.trim() || 'SPEAKER'}: ${line.text}`).join('\n')
+}
+
+/** When a local model fails, show bounded, chronological evidence without inferring a single fact. */
+function extractiveImportNotes(lines: ReadonlyArray<Pick<TranscriptLine, 'name' | 'text'>>): string | null {
+  const spoken = lines.filter((line) => line.text.trim())
+  if (!spoken.length) return null
+  const count = Math.min(spoken.length, 15)
+  const excerpts = Array.from({ length: count }, (_, i) => {
+    const line = spoken[count === 1 ? 0 : Math.floor(i * (spoken.length - 1) / (count - 1))]
+    const rawLabel = line.name?.replace(/\s+/g, ' ').trim()
+    const label = rawLabel && rawLabel.length <= 80 ? rawLabel : ''
+    const text = line.text.replace(/\r\n?/g, '\n').trim()
+    const shortened = text.length > 1_000
+    const excerpt = shortened ? text.slice(0, 1_000) : text
+    return `> ${label ? `${label}: ` : ''}${excerpt.replace(/\n/g, '\n> ')}${shortened ? '\n\n[Excerpt shortened; see full transcript]' : ''}`
+  })
+  return [
+    '## Transcript excerpts (not an AI summary)',
+    'Métis could not verify an automatic summary. These are selected lines from the saved transcript in recording order, not inferred decisions or tasks. Review the full transcript or retry the summary.',
+    '',
+    ...excerpts.flatMap((excerpt) => [excerpt, ''])
+  ].join('\n').trim()
 }
 
 export function importRecapHasSpeakerNames(lines: ReadonlyArray<Pick<TranscriptLine, 'name'>>): boolean {
@@ -171,7 +196,7 @@ export interface RunImportedRecapDeps extends ImportRecapProviderGate {
 export async function runImportedRecap(
   job: Pick<ImportJob, 'jobId' | 'lines' | 'mode'>,
   deps: RunImportedRecapDeps
-): Promise<string | undefined> {
+): Promise<ImportRecapResult | undefined> {
   const settings = deps.getSettings()
   const candidates = pickImportRecapCandidates(settings, deps)
   if (!candidates.length) {
@@ -190,6 +215,7 @@ export async function runImportedRecap(
     importRecapLanguageDirective(settings.summaryLanguage, settings.outputLanguage)
   const system = IMPORT_RECAP_SYSTEM_PREFIX + systemTail
   let lastError: Error | null = null
+  let localContentRejected = false
   const attempts = candidates.slice(0, IMPORT_RECAP_MAX_ATTEMPTS)
 
   for (const provider of attempts) {
@@ -243,7 +269,7 @@ export async function runImportedRecap(
             },
             onDone: (_usage, completion) => {
               if (local && localImportRecapProblem(text, completion, IMPORT_RECAP_SYSTEM_PREFIX, transcript)) {
-                rejectRecap(new Error(
+                rejectRecap(new LocalRecapValidationError(
                   'Local AI did not produce a complete, structured recap. Retry the summary or explicitly choose a different AI provider in Settings → AI. This local request was not sent to the cloud.'
                 ))
                 return
@@ -257,7 +283,7 @@ export async function runImportedRecap(
                 return
               }
               if (importedRecapProblem(text, IMPORT_RECAP_SYSTEM_PREFIX, spokenTranscript, job.lines.map((line) => line.name))) {
-                rejectRecap(new Error(
+                rejectRecap(new (local ? LocalRecapValidationError : Error)(
                   'Summary could not be verified against the transcript or required sections. The transcript was saved; retry the summary.'
                 ))
                 return
@@ -274,6 +300,15 @@ export async function runImportedRecap(
       return recap.trim()
     } catch (error) {
       lastError = error instanceof Error ? error : new Error(String(error))
+      if (local && lastError instanceof LocalRecapValidationError) localContentRejected = true
+    }
+  }
+  if (localContentRejected && attempts.length === 1 && attempts[0] === 'local') {
+    const notes = extractiveImportNotes(job.lines)
+    if (notes) return {
+      text: settings.redactSensitive ? deps.redactSecrets(notes) : notes,
+      status: 'incomplete',
+      notice: 'Local AI did not produce a complete, structured recap. Transcript excerpts were saved for review; retry the summary. Nothing was sent to the cloud.'
     }
   }
   throw lastError ?? new Error('No configured AI provider could generate the imported summary.')

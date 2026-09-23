@@ -10,7 +10,7 @@ function gate<T>() {
 
 function harness() {
   const extraction = gate<BackfillCompletion>()
-  const recap = gate<string | undefined>()
+  const recap = gate<string | { text: string; status: 'incomplete'; notice: string } | undefined>()
   const save = vi.fn(async () => ({ ok: true }))
   const list = vi.fn(async () => [{ file: 'synthetic.md', mode: 'meeting', lines: [] }])
   let prerequisite!: Promise<unknown>
@@ -52,6 +52,16 @@ describe('complete Intelligence work', () => {
     expect(result.error).toMatch(/summar.*Retry/i)
     if (failure !== 'save-failed') expect(h.deps.save).not.toHaveBeenCalled()
     await expect(h.prerequisite()).resolves.toBeDefined()
+  })
+
+  it('MQA-350 does not promote extractive import notes to a complete Intelligence recap', async () => {
+    const h = harness()
+    const run = startIntelligenceWork(h.deps)
+    h.recap.resolve({ text: '## Transcript excerpts (not an AI summary)\n> Alex: Pilot on Friday.', status: 'incomplete', notice: 'Retry summary.' })
+    h.extraction.resolve({ ok: true, total: 1, failed: 0 })
+    await expect(run.completion).resolves.toMatchObject({ ok: false, recapped: 0, error: expect.stringMatching(/Retry/) })
+    expect(h.deps.save).not.toHaveBeenCalled()
+    expect(h.deps.logFailure).not.toHaveBeenCalled()
   })
 
   it('retains successful summaries but reports a failed extraction pass', async () => {
