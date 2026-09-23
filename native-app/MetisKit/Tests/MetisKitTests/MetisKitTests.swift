@@ -1,6 +1,25 @@
 import XCTest
 @testable import MetisKit
 
+@MainActor
+private final class RecordingSaveSpy {
+    enum Failure: Error { case diskFull }
+    var attempts = 0
+    var saved: [Meeting] = []
+    var summaries: [MeetingSummaryText?] = []
+    var failuresRemaining = 0
+
+    func save(_ meeting: Meeting, summary: MeetingSummaryText?) throws {
+        attempts += 1
+        if failuresRemaining > 0 {
+            failuresRemaining -= 1
+            throw Failure.diskFull
+        }
+        saved.append(meeting)
+        summaries.append(summary)
+    }
+}
+
 final class MetisKitTests: XCTestCase {
     func testTranscriptTailBoundsAndLabels() {
         var m = Meeting(title: "Q3 review", startedAt: Date())
@@ -143,5 +162,57 @@ final class MetisKitTests: XCTestCase {
         XCTAssertEqual(c.meeting.lines.count, 1)
         XCTAssertEqual(c.meeting.lines[0].id, id)
         XCTAssertEqual(c.meeting.lines[0].text, "The orange lantern")
+    }
+
+    @MainActor
+    func testEveryStopEntryPointPersistsFinalMeetingOnlyOnce() async throws {
+        let spy = RecordingSaveSpy()
+        let c = MeetingController(intelligence: HeuristicIntelligence())
+        c.persistFinishedMeeting = { @MainActor meeting, summary in try spy.save(meeting, summary: summary) }
+        try await c.startRecording()
+        c.append(TranscriptLine(speaker: .me, text: "Final words", at: Date()))
+        let summary = try await c.summaryText()
+
+        try await c.stopRecording() // main window
+        try await c.stopRecording() // menu bar or Siri duplicate
+        XCTAssertEqual(spy.attempts, 1)
+        XCTAssertEqual(spy.saved.count, 1)
+        XCTAssertEqual(spy.saved[0].lines.last?.text, "Final words")
+        XCTAssertNotNil(spy.saved[0].endedAt)
+        XCTAssertEqual(spy.summaries[0]?.headline, summary.headline)
+        XCTAssertTrue(c.meeting.lines.isEmpty)
+        XCTAssertNil(c.meeting.endedAt)
+    }
+
+    @MainActor
+    func testFailedSaveKeepsEndedTranscriptAndSiriStopCanRetry() async throws {
+        let spy = RecordingSaveSpy()
+        spy.failuresRemaining = 1
+        let c = MeetingController(intelligence: HeuristicIntelligence())
+        c.persistFinishedMeeting = { @MainActor meeting, summary in try spy.save(meeting, summary: summary) }
+        try await c.startRecording()
+        c.append(TranscriptLine(speaker: .me, text: "Keep this line", at: Date()))
+
+        do {
+            try await c.stopRecording()
+            XCTFail("save failure should surface")
+        } catch RecordingSaveSpy.Failure.diskFull {
+            XCTAssertFalse(c.isRecording)
+            XCTAssertEqual(c.meeting.lines.last?.text, "Keep this line")
+            XCTAssertNotNil(c.meeting.endedAt)
+            XCTAssertNotNil(c.captureError)
+            XCTAssertEqual(spy.saved.count, 0)
+        }
+        do {
+            try await c.startRecording()
+            XCTFail("new recording must not overwrite an unsaved transcript")
+        } catch RecordingTransitionError.unsavedMeeting { }
+
+        try await c.stopRecording() // repeat Siri Stop retries the same meeting ID
+        XCTAssertEqual(spy.attempts, 2)
+        XCTAssertEqual(spy.saved.count, 1)
+        XCTAssertEqual(spy.saved[0].lines.last?.text, "Keep this line")
+        XCTAssertTrue(c.meeting.lines.isEmpty)
+        XCTAssertNil(c.captureError)
     }
 }

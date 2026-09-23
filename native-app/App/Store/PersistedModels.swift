@@ -42,9 +42,14 @@ enum MeetingStore {
     /// Persist a finished meeting. Returns nil (no-op) for an empty meeting so a Record tapped by mistake
     /// never litters the history with blank rows.
     @discardableResult
-    static func save(_ meeting: Meeting, summary: MeetingSummaryText?, into context: ModelContext) -> StoredMeeting? {
+    static func save(_ meeting: Meeting, summary: MeetingSummaryText?, into context: ModelContext) throws -> StoredMeeting? {
         guard !meeting.lines.isEmpty else { return nil }
-        let data = (try? JSONEncoder().encode(meeting.lines)) ?? Data()
+        let id = meeting.id
+        let existing = try context.fetch(FetchDescriptor<StoredMeeting>(
+            predicate: #Predicate { $0.meetingID == id }
+        )).first
+        if let existing { return existing }
+        let data = try JSONEncoder().encode(meeting.lines)
         let headline = summary?.headline.isEmpty == false ? summary?.headline : nil
         let stored = StoredMeeting(
             meetingID: meeting.id,
@@ -56,7 +61,27 @@ enum MeetingStore {
             linesData: data
         )
         context.insert(stored)
-        try? context.save()
+        do {
+            try context.save()
+        } catch {
+            context.rollback()
+            throw error
+        }
         return stored
+    }
+}
+
+/// One durable container is shared by the UI and every recording entry point. Constructing it at app
+/// launch makes Siri/menu-bar stops independent of a particular window's SwiftData environment.
+@MainActor
+final class RecordingStore {
+    let container: ModelContainer
+
+    init(container: ModelContainer) { self.container = container }
+    convenience init() throws { try self.init(container: ModelContainer(for: StoredMeeting.self)) }
+
+    @discardableResult
+    func save(_ meeting: Meeting, summary: MeetingSummaryText?) throws -> StoredMeeting? {
+        try MeetingStore.save(meeting, summary: summary, into: container.mainContext)
     }
 }

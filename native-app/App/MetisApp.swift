@@ -12,19 +12,43 @@ import MetisKit
 @main
 struct MetisApp: App {
     @State private var controller: MeetingController
+    private let recordingStore: RecordingStore?
+    private let storageError: String?
 
     init() {
         let c = MeetingController()
+        var store: RecordingStore?
+        var errorText: String?
+        do {
+            let durableStore = try RecordingStore()
+            c.persistFinishedMeeting = { @MainActor meeting, summary in
+                try durableStore.save(meeting, summary: summary)
+            }
+            AudioCapture.wire(into: c) // microphone only; system audio is not wired
+            store = durableStore
+        } catch {
+            errorText = error.localizedDescription
+            c.audioStart = { throw RecordingStorageError.unavailable }
+        }
+        recordingStore = store
+        storageError = errorText
         MeetingActionsRegistry.shared = c // App Intents perform() bodies drive THIS controller
-        AudioCapture.wire(into: c)         // inject microphone start/stop; system audio is not wired
         _controller = State(initialValue: c)
     }
 
     var body: some Scene {
         WindowGroup {
-            RootView(controller: controller)
+            if let recordingStore {
+                RootView(controller: controller)
+                    .modelContainer(recordingStore.container)
+            } else {
+                ContentUnavailableView(
+                    "Meeting history unavailable",
+                    systemImage: "externaldrive.badge.exclamationmark",
+                    description: Text("Métis cannot record until its local store opens: \(storageError ?? "Unknown error")")
+                )
+            }
         }
-        .modelContainer(for: StoredMeeting.self)
         #if os(macOS)
         .windowResizability(.contentSize)
         #endif
@@ -35,6 +59,12 @@ struct MetisApp: App {
         }
         #endif
     }
+}
+
+private enum RecordingStorageError: LocalizedError {
+    case unavailable
+
+    var errorDescription: String? { "The local meeting store is unavailable; recording was not started." }
 }
 
 /// Gates first-run onboarding vs. the main app on a persisted flag. Onboarding writes its result straight
@@ -77,7 +107,14 @@ private struct MenuBarControls: View {
                 }
             }
         }
-        .disabled(controller.isChangingRecording)
+        .disabled(controller.isChangingRecording || controller.meeting.endedAt != nil)
+        if !controller.isRecording, controller.meeting.endedAt != nil {
+            Button("Retry Save") {
+                do { try controller.retrySavingStoppedRecording() }
+                catch { controller.reportCaptureError("Meeting still couldn't be saved: \(error.localizedDescription)") }
+            }
+            .disabled(controller.isChangingRecording)
+        }
         Divider()
         Text(controller.intelligenceAvailable ? "On-device AI ready" : "Basic mode")
             .foregroundStyle(.secondary)

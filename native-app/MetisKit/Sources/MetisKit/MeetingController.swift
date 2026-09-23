@@ -3,8 +3,16 @@ import Observation
 
 public enum RecordingTransitionError: LocalizedError {
     case inProgress
+    case unsavedMeeting
+    case noPendingSave
 
-    public var errorDescription: String? { "Recording is already starting or stopping." }
+    public var errorDescription: String? {
+        switch self {
+        case .inProgress: "Recording is already starting or stopping."
+        case .unsavedMeeting: "Save the previous meeting before starting another recording."
+        case .noPendingSave: "There is no stopped meeting to save."
+        }
+    }
 }
 
 /// The platform-neutral heart of the native app: owns the live `Meeting`, drives the on-device
@@ -21,12 +29,16 @@ public final class MeetingController: MeetingActions {
     public private(set) var isRecording = false
     public private(set) var isChangingRecording = false
     public private(set) var captureError: String?
+    public private(set) var latestSummary: MeetingSummaryText?
     private let intelligence: MeetingIntelligence
 
     /// Injected by the app target: begin/end real microphone capture. Left nil in tests and before the
     /// app wires them, so intents/UI logic stays testable without an audio backend.
     public var audioStart: (@Sendable () async throws -> Void)?
     public var audioStop: (@Sendable () async throws -> Void)?
+    /// The app injects one durable store. Every Stop entry point (window, menu bar, Siri) uses this
+    /// single hook after audio finalization; the package remains independent of SwiftData.
+    public var persistFinishedMeeting: (@MainActor @Sendable (Meeting, MeetingSummaryText?) throws -> Void)?
 
     /// The task draining a live transcript stream into the meeting; cancelled on stop or replace.
     private var transcriptionTask: Task<Void, Never>?
@@ -60,6 +72,7 @@ public final class MeetingController: MeetingActions {
     public func reset(title: String = "Meeting") {
         meeting = Meeting(title: title, startedAt: Date())
         captureError = nil
+        latestSummary = nil
     }
     public func reportCaptureError(_ message: String) { captureError = message }
 
@@ -86,7 +99,9 @@ public final class MeetingController: MeetingActions {
         try await intelligence.suggest(transcriptTail: meeting.transcriptTail())
     }
     public func summaryText() async throws -> MeetingSummaryText {
-        try await intelligence.summarize(transcriptTail: meeting.transcriptTail())
+        let summary = try await intelligence.summarize(transcriptTail: meeting.transcriptTail())
+        latestSummary = summary
+        return summary
     }
     public func nextSteps() async throws -> [String] {
         try await intelligence.nextSteps(transcriptTail: meeting.transcriptTail())
@@ -96,6 +111,9 @@ public final class MeetingController: MeetingActions {
     public func startRecording() async throws {
         if isRecording { return } // repeated Siri start is idempotent
         guard !isChangingRecording else { throw RecordingTransitionError.inProgress }
+        if meeting.endedAt != nil, persistFinishedMeeting != nil {
+            throw RecordingTransitionError.unsavedMeeting
+        }
         isChangingRecording = true
         defer { isChangingRecording = false }
         captureError = nil
@@ -104,7 +122,12 @@ public final class MeetingController: MeetingActions {
         meeting.startedAt = Date()
     }
     public func stopRecording() async throws {
-        if !isRecording { return }
+        if !isRecording {
+            if meeting.endedAt != nil, persistFinishedMeeting != nil {
+                try retrySavingStoppedRecording()
+            }
+            return
+        }
         guard !isChangingRecording else { throw RecordingTransitionError.inProgress }
         isChangingRecording = true
         defer { isChangingRecording = false }
@@ -112,6 +135,32 @@ public final class MeetingController: MeetingActions {
         endTranscription()
         isRecording = false
         meeting.endedAt = Date()
+        try saveFinishedMeetingIfConfigured(preserveCaptureError: true)
+    }
+
+    /// A failed SwiftData save leaves the ended transcript in memory. Retry never reopens the microphone
+    /// and the meeting ID stays the same, allowing the store to deduplicate a partially completed write.
+    public func retrySavingStoppedRecording() throws {
+        guard !isChangingRecording else { throw RecordingTransitionError.inProgress }
+        guard !isRecording, meeting.endedAt != nil, persistFinishedMeeting != nil else {
+            throw RecordingTransitionError.noPendingSave
+        }
+        isChangingRecording = true
+        defer { isChangingRecording = false }
+        try saveFinishedMeetingIfConfigured(preserveCaptureError: false)
+    }
+
+    private func saveFinishedMeetingIfConfigured(preserveCaptureError: Bool) throws {
+        guard let persistFinishedMeeting else { return }
+        let previousError = preserveCaptureError ? captureError : nil
+        do {
+            try persistFinishedMeeting(meeting, latestSummary)
+        } catch {
+            reportCaptureError("Recording stopped, but the meeting was not saved: \(error.localizedDescription). Retry Save.")
+            throw error
+        }
+        reset()
+        captureError = previousError
     }
     public func currentSummary() async throws -> String {
         let s = try await summaryText()

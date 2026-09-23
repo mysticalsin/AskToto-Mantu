@@ -98,6 +98,10 @@ run `defaults delete com.mantu.metis.native` on macOS) so `metis.onboardingDoneA
 - [ ] **Save-to-history on stop:** press Stop with a non-empty transcript → the meeting is saved (verify in History);
       an empty meeting (Record then Stop with no lines) is **not** saved (no blank rows).
 - [ ] After stop, the transcript and result cards reset for the next meeting.
+- [ ] Stop through the main window, menu bar, and Siri in separate recordings. Each non-empty final
+      transcript appears in History exactly once; a repeated Stop does not create a duplicate.
+- [ ] Simulate a storage-save failure in a controlled test. The ended transcript stays visible, a new
+      recording cannot replace it, and Retry Save persists it once before the view resets.
 
 ### 3.1 Live microphone transcript (macOS 26+; repeat on iOS 26+)
 
@@ -113,6 +117,10 @@ run `defaults delete com.mantu.metis.native` on macOS) so `metis.onboardingDoneA
 - [ ] Select a language with neither an installed SpeechAnalyzer asset nor an available on-device OS
       recognizer; Record fails visibly, with no app-initiated asset download. Choose a supported language
       and retry.
+- [ ] With only the OS recognizer fallback available, record more than two minutes of distinct speech.
+      Verify uninterrupted transcription across a rolling task handoff, no duplicated/dropped boundary
+      words, and the complete saved History transcript. **Not yet implemented or accepted:** the current
+      single-task fallback is subject to Apple's roughly one-minute limit and reports an early stop.
 - [ ] Remove/disable the microphone input, or force an audio conversion failure; capture stops and reports
       the error rather than silently showing "Listening…".
 - [ ] On macOS, remote-party/system audio alone does **not** produce a Them line. This is a known gap,
