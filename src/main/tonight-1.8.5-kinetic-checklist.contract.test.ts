@@ -63,7 +63,7 @@ describe('KineticGrid release checklist', () => {
     expect(gate).toMatch(/onboard-stage(?:\s+onboard-stage--portal-open)?\s+onboard-exclusive-lock/)
     expect(gate).not.toMatch(/windowDrag/)
     expect(index).toMatch(/movable: !onboardingLive/)
-    expect(index).toMatch(/function moveBy[\s\S]{0,200}if \(onboardingExclusiveLive\(\)\) return/)
+    expect(index).toMatch(/function moveBy[\s\S]{0,200}if \(onboardingExclusiveLive\(\) \|\| !overlayWindowTransparent\) return/)
   })
 
   it('3 Hide top-edge Ask 880×120, leave parks 8×2, re-hover keeps Ask', () => {

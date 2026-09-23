@@ -86,13 +86,21 @@ describe('cursor-in-rect (Mac Dynamic Island hover)', () => {
   })
 
   it('wires only on darwin/win32 when hide/island and onboardingDone', () => {
-    expect(shouldWatchOverlayCursor('darwin', true, 'hide')).toBe(true)
-    expect(shouldWatchOverlayCursor('win32', true, 'island')).toBe(true)
-    expect(shouldWatchOverlayCursor('linux', true, 'hide')).toBe(false)
-    expect(shouldWatchOverlayCursor('darwin', false, 'hide')).toBe(false)
-    expect(shouldWatchOverlayCursor('darwin', true, 'bar')).toBe(false)
+    expect(shouldWatchOverlayCursor('darwin', true, 'hide', true)).toBe(true)
+    expect(shouldWatchOverlayCursor('win32', true, 'island', true)).toBe(true)
+    expect(shouldWatchOverlayCursor('linux', true, 'hide', true)).toBe(false)
+    expect(shouldWatchOverlayCursor('darwin', false, 'hide', true)).toBe(false)
+    expect(shouldWatchOverlayCursor('darwin', true, 'bar', true)).toBe(false)
     expect(CURSOR_WATCH_INTERVAL_MS).toBeGreaterThanOrEqual(16)
     expect(CURSOR_WATCH_INTERVAL_MS).toBeLessThanOrEqual(32)
+  })
+
+  it('MQA-348: does not arm hover after completion persists but before the opaque onboarding window is replaced', () => {
+    // settings:set has saved onboardingDone, but onboarding:exit has not yet replaced the opaque window.
+    expect(shouldWatchOverlayCursor('darwin', true, 'hide', false)).toBe(false)
+    expect(shouldWatchOverlayCursor('win32', true, 'island', false)).toBe(false)
+    // Once the transparent successor exists, normal hover behavior resumes.
+    expect(shouldWatchOverlayCursor('darwin', true, 'hide', true)).toBe(true)
   })
 
   it('hidden LSUIElement is not revealed; stuck hovering latch still restores', () => {

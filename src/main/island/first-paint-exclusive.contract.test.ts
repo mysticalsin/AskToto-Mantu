@@ -235,7 +235,7 @@ describe('exclusive onboarding cannot be dragged off-screen', () => {
     expect(exit).toMatch(/setMovable\(true\)/)
 
     const move = index.slice(index.indexOf('function moveBy'), index.indexOf('function registerScreenListeners'))
-    expect(move).toMatch(/if \(onboardingExclusiveLive\(\)\) return/)
+    expect(move).toMatch(/if \(onboardingExclusiveLive\(\) \|\| !overlayWindowTransparent\) return/)
     expect(index).toMatch(
       /ipcMain\.handle\(IPC\.windowMoveBy[\s\S]{0,240}if \(onboardingExclusiveLive\(\)\) return/
     )

@@ -2279,7 +2279,9 @@ function replaceTransparentOverlayWithExclusiveOnboarding(): void {
 /** Exclusive hero hold, Settings glass, or transparent rest. Hide park is opacity 0. */
 function applyOverlaySurfaceChrome(): void {
   if (!win || win.isDestroyed()) return
-  if (onboardingExclusiveLive()) {
+  // The durable completion flag flips before onboarding:exit swaps the opaque native window.
+  // Keep that retiring window opaque even if a settings notification reaches this path first.
+  if (onboardingExclusiveLive() || !overlayWindowTransparent) {
     try {
       win.setBackgroundColor(EXCLUSIVE_ONBOARDING_BACKGROUND)
       win.setOpacity(1)
@@ -2341,7 +2343,7 @@ function ensureExclusiveBoundsEventGuard(w: BrowserWindow, displayId: number): v
       const display = screen.getAllDisplays().find(candidate => candidate.id === displayId) ?? screen.getPrimaryDisplay()
       return exclusiveOnboardingBounds(display.bounds, display.workArea)
     },
-    ownsDisplay: () => onboardingExclusiveLive() && !overlayWindowTransparent && win === w
+    ownsDisplay: () => !overlayWindowTransparent && win === w
   })
   exclusiveBoundsEventGuard = { window: w, displayId, stop }
 }
@@ -2390,7 +2392,7 @@ function armExclusiveBoundsWatch(w: BrowserWindow, displayId: number): void {
   const expiresAt = Date.now() + EXCLUSIVE_BOUNDS_WATCH_DURATION_MS
   let reconciliations = 0
   exclusiveBoundsWatchTimer = setInterval(() => {
-    if (!onboardingExclusiveLive() || w.isDestroyed() || win !== w) {
+    if (overlayWindowTransparent || w.isDestroyed() || win !== w) {
       stopExclusiveBoundsWatch()
       return
     }
@@ -2912,6 +2914,7 @@ function resizeTo(height: number): void {
     applyExclusiveOnboardingStage(win)
     return
   }
+  if (!overlayWindowTransparent) return
   // MQA-286 — Settings hug reports ~325px. Never keep park / bar height while Settings is open.
   // Circle rest must not take this branch: settingsSurfaceOpen leftover + isMinimized was the
   // 880×1017 gray Settings sheet under the Ask bar.
@@ -2969,7 +2972,7 @@ function resizeTo(height: number): void {
 /** Collapse to / expand from the control mini-pill by switching the window width; the renderer's
  *  auto-resize then settles the height to whichever surface is shown. */
 function setMinimizedWidth(narrow: boolean): void {
-  if (onboardingExclusiveLive()) return
+  if (onboardingExclusiveLive() || !overlayWindowTransparent) return
   // Hide/Island: ignore collapse. Do not grow a pill and do not jump layout to Bar.
   if (narrow && !overlayAllowsMinimize(liveOverlayLayout())) return
   // Flip BEFORE resizeTo so the pill's own resize reports (while narrow) never clobber lastBarHeight,
@@ -3119,7 +3122,7 @@ function queueRightEdgeYForDisplay(display: Pick<Electron.Display, 'id'>, normal
 function overlayCursorWatchWanted(): boolean {
   if (onboardingExclusiveLive()) return false
   try {
-    return shouldWatchOverlayCursor(process.platform, getSettings().onboardingDone, liveOverlayLayout())
+    return shouldWatchOverlayCursor(process.platform, getSettings().onboardingDone, liveOverlayLayout(), overlayWindowTransparent)
   } catch {
     return false
   }
@@ -3282,7 +3285,7 @@ function healHideGhostSlab(): boolean {
 
 /** Returns true only when the window was actually parked on this call. */
 function parkOverlayAfterHideSpring(force = false): boolean {
-  if (!win || win.isDestroyed() || onboardingExclusiveLive()) return false
+  if (!win || win.isDestroyed() || onboardingExclusiveLive() || !overlayWindowTransparent) return false
   if (settingsSurfaceOpen) return false
   // Do not refuse park because the hover latch is stuck. If the pointer is
   // still on the bar or the top-edge strip, stay. An explicit dock close is the exception: its cursor
@@ -3330,7 +3333,8 @@ function applyHideClickThrough(): void {
     islandResting &&
     liveOverlayLayout() === 'hide' &&
     !isMinimized &&
-    !onboardingExclusiveLive()
+    !onboardingExclusiveLive() &&
+    overlayWindowTransparent
   try {
     win.setIgnoreMouseEvents(clickThrough)
   } catch {
@@ -3346,6 +3350,7 @@ function anchorTopCenter(): void {
     applyExclusiveOnboardingStage(win)
     return
   }
+  if (!overlayWindowTransparent) return
   // Hide/island already parked: re-apply the rest rect. Do not slide a hide rest down to
   // islandSafeTop (~39) — that was the 560×103 stub at Y=39.
   if (islandResting && overlayUsesHover(liveOverlayLayout())) {
@@ -3369,7 +3374,7 @@ function anchorTopCenter(): void {
 /** Reveal from the auto-hide peek: widen to the full bar and grow height downward from the same
  *  safe Y. Leave collapse is the inverse (resizeTo with peek height, same Y). */
 function restoreBarWidth(): void {
-  if (!win || onboardingExclusiveLive()) return
+  if (!win || onboardingExclusiveLive() || !overlayWindowTransparent) return
   // Do not un-park Hide just to bounce off Settings. That left islandResting
   // false on a 880×1017 slab so mouse-away could not park 8×2.
   if (settingsSurfaceOpen) return
@@ -3426,7 +3431,7 @@ function restoreBarWidth(): void {
  * Closing Settings calls leaveSettingsSurface then setWindowMode, which re-parks Hide/Island.
  */
 function applySettingsSurface(): void {
-  if (!win || win.isDestroyed() || onboardingExclusiveLive()) return
+  if (!win || win.isDestroyed() || onboardingExclusiveLive() || !overlayWindowTransparent) return
   settingsSurfaceOpen = true
   islandResting = false
   isMinimized = false
@@ -3467,6 +3472,7 @@ function setWindowMode(): void {
     applyExclusiveOnboardingStage(win)
     return
   }
+  if (!overlayWindowTransparent) return
   if (islandResting) {
     const display = screen.getDisplayMatching(win.getBounds())
     const park = parkedOverlayBounds(liveOverlayLayout(), display)
@@ -4010,7 +4016,7 @@ function refitToDisplay(next: Electron.Rectangle, fromDisplayId: number): Electr
 
 function moveBy(dx: number, dy: number): void {
   // Exclusive onboarding owns the display. Click-hold / scroll-nudge must not drag it off-screen.
-  if (onboardingExclusiveLive()) return
+  if (onboardingExclusiveLive() || !overlayWindowTransparent) return
   // Self-heal a null win (e.g. a one-time createWindow() throw during boot) — mirrors sendHotkey/
   // toggleVisible so scroll/move hotkeys recover instead of staying permanently dead for the process life.
   const w = ensureWindow()
@@ -4075,6 +4081,7 @@ function registerScreenListeners(): void {
       applyExclusiveOnboardingStage(win)
       return
     }
+    if (!overlayWindowTransparent) return
     // Hide/island already parked: re-apply the rest rect on the new display.
     // Do not clampHeight (BAR_MIN_HEIGHT 44) or slide y into workArea (Tony live: 8×44 at Y=39).
     // Hide at bounds.y is outside a notched workArea; that is the park, not "off-screen".
@@ -4997,7 +5004,7 @@ function registerIpc(): void {
     auditLog('settings.changed', { keys: Object.keys(p) })
     // Both onboarding transitions replace the window only after this handler replies: `onboarding:enter`
     // for Replay, `onboarding:exit` for Act 6. Never destroy this renderer in the middle of its invoke.
-    if (next.onboardingDone && win && !win.isDestroyed() && !onboardingExclusiveLive()) {
+    if (next.onboardingDone && win && !win.isDestroyed() && overlayWindowTransparent) {
       const layout = resolveOverlayPresentation({
         placement: parseOverlayPlacement(next.overlayPlacement),
         layout: parseOverlayLayout(next.overlayLayout)
@@ -8670,7 +8677,7 @@ function registerIpc(): void {
     // was behind it. Floor/ceiling guard against a measurement glitch reporting something absurd — the
     // ceiling is BAR_WIDTH itself since nothing legitimately needs to be wider than the full bar (a lower
     // ceiling here once clipped a wider toast's own content that had genuinely asked for more room).
-    if (typeof payload?.width === 'number' && Number.isFinite(payload.width) && !onboardingExclusiveLive()) {
+    if (typeof payload?.width === 'number' && Number.isFinite(payload.width) && overlayWindowTransparent && !onboardingExclusiveLive()) {
       // +10 (not the height report's +2) gives the pill's own box-shadow/glow room to render without
       // being hard-clipped at the window edge — see the .aw-pill / .aw-mark-glow comments in styles.css.
       // Circle/Jarvis rest reports ~41; the old Math.max(120, …) floor left a 120 slab, never 41.
