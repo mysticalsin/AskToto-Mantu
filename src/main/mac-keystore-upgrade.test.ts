@@ -215,4 +215,20 @@ describeMac('signed macOS file-keystore upgrade', () => {
     expect(electron.safeStorage.encryptString).not.toHaveBeenCalled()
     expect(electron.safeStorage.decryptString).not.toHaveBeenCalled()
   })
+
+  it('rejects corrupt live settings with a raw key before treating the profile as fresh', async () => {
+    await seedFileProfile()
+    const settingsPath = join(userData, 'settings.json')
+    const corrupt = readFileSync(settingsPath)
+    corrupt[corrupt.length - 1] ^= 1
+    writeFileSync(settingsPath, corrupt)
+    const electron = await boot(false)
+    const { macProfileRequiresVisibleUnlock } = await import('./mac-keystore-unlock')
+    const { assertExistingSettingsReadableForBoot } = await import('./store')
+
+    expect(macProfileRequiresVisibleUnlock(userData)).toBe(false)
+    expect(() => assertExistingSettingsReadableForBoot()).toThrow(/Keychain|encrypted profile|recover/i)
+    expect(readFileSync(settingsPath)).toEqual(corrupt)
+    expect(electron.safeStorage.decryptString).not.toHaveBeenCalled()
+  })
 })

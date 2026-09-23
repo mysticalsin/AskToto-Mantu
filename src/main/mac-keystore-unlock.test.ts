@@ -33,6 +33,39 @@ describe('macOS Keychain unlock bootstrap', () => {
     expect(macProfileRequiresVisibleUnlock(dir)).toBe(true)
   })
 
+  it('MQA-362 inspects recovery settings before a pre-paint Keychain read', () => {
+    const dir = profile()
+    const recovered = join(dir, 'settings.json.recovered')
+    writeFileSync(recovered, Buffer.from('ATKENC1\nlegacy-recovery'))
+    expect(macProfileRequiresVisibleUnlock(dir)).toBe(true)
+
+    writeFileSync(join(dir, 'secret-key.bin'), Buffer.alloc(32))
+    writeFileSync(join(dir, 'settings.json'), Buffer.from('ATKENC2\nlive-file'))
+    expect(macProfileRequiresVisibleUnlock(dir)).toBe(true)
+
+    writeFileSync(recovered, Buffer.from('ATKENC2\nfile-recovery'))
+    expect(macProfileRequiresVisibleUnlock(dir)).toBe(false)
+    rmSync(join(dir, 'settings.json'))
+    expect(macProfileRequiresVisibleUnlock(dir)).toBe(true)
+  })
+
+  it('MQA-362 covers legacy provider keys that boot reads before the main window', () => {
+    const dir = profile()
+    writeFileSync(join(dir, 'secret-key.bin'), Buffer.alloc(32))
+    writeFileSync(join(dir, 'settings.json'), Buffer.from('ATKENC2\nfixture'))
+    expect(macProfileRequiresVisibleUnlock(dir)).toBe(false)
+
+    for (const provider of ['cloudflare', 'dust']) {
+      const key = join(dir, `key-${provider}.bin`)
+      writeFileSync(key, Buffer.from('legacy-safe-storage-blob'))
+      expect(macProfileRequiresVisibleUnlock(dir)).toBe(true)
+      writeFileSync(key, Buffer.from('ATKAES1\n')) // getApiKey treats a header-only blob as unmarked
+      expect(macProfileRequiresVisibleUnlock(dir)).toBe(true)
+      writeFileSync(key, Buffer.from('ATKAES1\nfile-key-blob'))
+      expect(macProfileRequiresVisibleUnlock(dir)).toBe(false)
+    }
+  })
+
   it('paints the neutral window before the first protected read', async () => {
     const events: string[] = []
     const window = new EventEmitter() as EventEmitter & {

@@ -1,9 +1,10 @@
-import { closeSync, existsSync, openSync, readFileSync, readSync } from 'node:fs'
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs'
 import { join } from 'node:path'
 import { overlayUsesHover, type OverlayLayout } from '@shared/overlay-chrome'
 
 const LEGACY_KEYCHAIN_SETTINGS = Buffer.from('ATKENC1\n')
 const FILE_ENCRYPTED_SETTINGS = Buffer.from('ATKENC2\n')
+const FILE_ENCRYPTED_API_KEY = Buffer.from('ATKAES1\n')
 const FIRST_VISIBLE_PAINT = 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))'
 
 /** Inspect bytes only. Never ask Keychain before an unlock surface is visible. */
@@ -18,21 +19,50 @@ export function macProfileRequiresVisibleUnlock(userData: string): boolean {
   } catch {
     return true // an inaccessible existing key must not look like a fresh profile
   }
-  const settingsPath = join(userData, 'settings.json')
-  let fd: number | undefined
-  try {
-    fd = openSync(settingsPath, 'r')
-    const marker = Buffer.alloc(LEGACY_KEYCHAIN_SETTINGS.length)
-    if (readSync(fd, marker, 0, marker.length, 0) !== marker.length) return false
-    return marker.equals(LEGACY_KEYCHAIN_SETTINGS) ||
-      (marker.equals(FILE_ENCRYPTED_SETTINGS) && !hasReadableFileKey)
-  } catch {
-    return existsSync(settingsPath)
-  } finally {
-    if (fd !== undefined) {
-      try { closeSync(fd) } catch { /* the marker decision above remains valid */ }
+  const markerOf = (path: string): 'missing' | 'keychain' | 'file' | 'other' | 'unreadable' => {
+    let fd: number | undefined
+    try {
+      fd = openSync(path, 'r')
+      const marker = Buffer.alloc(LEGACY_KEYCHAIN_SETTINGS.length)
+      if (readSync(fd, marker, 0, marker.length, 0) !== marker.length) return 'other'
+      if (marker.equals(LEGACY_KEYCHAIN_SETTINGS)) return 'keychain'
+      if (marker.equals(FILE_ENCRYPTED_SETTINGS)) return 'file'
+      return 'other'
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'unreadable'
+    } finally {
+      if (fd !== undefined) {
+        try { closeSync(fd) } catch { /* the marker decision above remains valid */ }
+      }
     }
   }
+  const live = markerOf(join(userData, 'settings.json'))
+  const recovered = markerOf(join(userData, 'settings.json.recovered'))
+  // These two providers are read synchronously during boot, before createWindow(). Their old
+  // unmarked safeStorage blobs (or plaintext keys that get migrated on read) can ask Keychain.
+  for (const provider of ['cloudflare', 'dust']) {
+    let fd: number | undefined
+    try {
+      fd = openSync(join(userData, `key-${provider}.bin`), 'r')
+      const marker = Buffer.alloc(FILE_ENCRYPTED_API_KEY.length)
+      if (fstatSync(fd).size <= marker.length ||
+          readSync(fd, marker, 0, marker.length, 0) !== marker.length ||
+          !marker.equals(FILE_ENCRYPTED_API_KEY)) return true
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return true
+    } finally {
+      if (fd !== undefined) {
+        try { closeSync(fd) } catch { /* the marker decision above remains valid */ }
+      }
+    }
+  }
+  // readUserRaw() can fall back to .recovered. A Keychain-backed recovery copy can therefore
+  // prompt even when the live V2 file and raw key look safe. A recovery-only profile must also
+  // pass the visible fail-closed preflight instead of appearing to be a fresh onboarding.
+  return live === 'unreadable' || recovered === 'unreadable' ||
+    (live === 'missing' && recovered !== 'missing') ||
+    live === 'keychain' || recovered === 'keychain' ||
+    (!hasReadableFileKey && (live === 'file' || recovered === 'file'))
 }
 
 /** Saved Hide/Island and the closed right-edge tab are intentionally parked after boot. */

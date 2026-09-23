@@ -8847,10 +8847,8 @@ if (!app.requestSingleInstanceLock()) {
   // dialog can hide behind an unpainted overlay and make Métis appear frozen. An unsuccessful unlock
   // never proceeds with default settings, which would misidentify this profile as a fresh install.
   let macUnlockSplash: BrowserWindow | null = null
-  if (
-    process.platform === 'darwin' && app.isPackaged && !process.env.ASKTOTO_LOCAL_KEYSTORE &&
-    macProfileRequiresVisibleUnlock(app.getPath('userData'))
-  ) {
+  const signedMacKeystore = process.platform === 'darwin' && app.isPackaged && !process.env.ASKTOTO_LOCAL_KEYSTORE
+  if (signedMacKeystore && macProfileRequiresVisibleUnlock(app.getPath('userData'))) {
     let splash: BrowserWindow | null = null
     try {
       splash = new BrowserWindow({
@@ -8907,6 +8905,19 @@ if (!app.requestSingleInstanceLock()) {
       return
     }
     macUnlockSplash = splash
+  } else if (signedMacKeystore) {
+    // A raw file key needs no Keychain prompt, so check it before continuing without a splash.
+    // Corrupt ATKENC2/plaintext settings must not be mistaken for a new onboarding profile.
+    try {
+      assertExistingSettingsReadableForBoot()
+    } catch (error) {
+      const kind = error instanceof Error ? error.name : typeof error
+      const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : 'unknown'
+      mainLog.error('[boot] existing profile settings are unreadable:', kind, code)
+      dialog.showErrorBox('Métis could not open', 'Your encrypted profile could not be read. No data was replaced. Restore the local key or settings from backup, then retry.')
+      app.quit()
+      return
+    }
   }
   // FITO-185-Z / AA: exclusive Act1 must appear ≤300ms from process start. Do not await
   // proxy/CLI/key seeding before first paint — hoist tray+IPC+window for wiped-profile exclusive.
