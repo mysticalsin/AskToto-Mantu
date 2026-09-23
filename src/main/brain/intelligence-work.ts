@@ -1,4 +1,5 @@
 import type { TranscriptLine } from '@shared/ipc'
+import type { ImportRecapResult } from '../import-jobs'
 import type { BackfillRun, BackfillStartOptions } from './ingest'
 import { backfillCompletionError, SUMMARY_INDEX_RETRY_COPY, type IntelligenceIndexRun } from './intelligence-index'
 
@@ -10,7 +11,7 @@ interface MissingSummary {
 
 interface IntelligenceWorkDependencies {
   list(): Promise<MissingSummary[]>
-  generate(meeting: MissingSummary): Promise<string | undefined>
+  generate(meeting: MissingSummary): Promise<ImportRecapResult | undefined>
   save(file: string, recap: string, recapStatus: 'complete'): Promise<{ ok: boolean }>
   backfill(options: BackfillStartOptions, beforeComplete: Promise<unknown>): BackfillRun
   logFailure(error: unknown): void
@@ -24,7 +25,7 @@ async function recapMissingMeetings(deps: IntelligenceWorkDependencies): Promise
     for (const meeting of meetings) {
       try {
         const recap = await deps.generate(meeting)
-        if (!recap?.trim() || !(await deps.save(meeting.file, recap, 'complete')).ok) {
+        if (typeof recap !== 'string' || !recap.trim() || !(await deps.save(meeting.file, recap, 'complete')).ok) {
           failed++
           continue
         }

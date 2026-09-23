@@ -667,6 +667,7 @@ import {
   decoderSlotIsStale,
   decodeSkipThrough,
   type ImportJob,
+  type ImportRecapResult,
   type ImportSpeakerAttempt
 } from './import-jobs'
 import {
@@ -1681,7 +1682,7 @@ async function runImportPolish(lines: TranscriptLine[]): Promise<TranscriptLine[
   return out
 }
 
-async function runImportedRecap(job: ImportJob): Promise<string | undefined> {
+async function runImportedRecap(job: ImportJob): Promise<ImportRecapResult | undefined> {
   return runImportedRecapJob(job, {
     getSettings,
     getApiKey,

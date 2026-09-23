@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, type Settings, type TranscriptLine } from '@shared/ipc'
 import { PORTAL_CF_DEEPSEEK_FLASH } from '@shared/ask-routing'
 import { redactSecrets } from '@shared/redact'
+import { loadSuite } from '../../scripts/evals/local-recap-evaluator'
 import type { StreamOptions } from './llm/shared'
 import { IMPORT_RECAP_SYSTEM_PREFIX, pickImportRecapCandidates, runImportedRecap } from './import-recap'
 import { ImportJobManager } from './import-jobs'
@@ -92,7 +93,7 @@ describe('MQA-297 automatic summaries with a Métis license', () => {
   })
 
   it.each(['missing metadata', 'missing sections', 'template echo'] as const)(
-    'MQA-327 rejects local %s without falling through to configured licensed cloud', async (failure) => {
+    'MQA-327 contains local %s as incomplete excerpts without falling through to configured licensed cloud', async (failure) => {
       localReady.mockReturnValue(true)
       const s = settings({ routingMode: 'local' })
       const valid = [...IMPORT_RECAP_SYSTEM_PREFIX.matchAll(/^## ([^:]+):/gm)]
@@ -106,7 +107,7 @@ describe('MQA-297 automatic summaries with a Métis license', () => {
       })
       await expect(runImportedRecap({ jobId: 'malformed-local', mode: 'meeting', lines }, {
         ...gate, getSettings: () => s, redactSecrets, createStream
-      })).rejects.toThrow(/local ai.*complete.*structured.*retry/i)
+      })).resolves.toMatchObject({ status: 'incomplete', text: expect.stringContaining('> Speaker 1: Send the checklist tomorrow.') })
       expect(createStream.mock.calls.map(([opts]) => opts.providerId)).toEqual(['local'])
     }
   )
@@ -125,7 +126,80 @@ describe('MQA-297 automatic summaries with a Métis license', () => {
     expect(createStream.mock.calls.map(([opts]) => opts.providerId)).toEqual(['local'])
   })
 
-  it('MQA-327 preserves and indexes the transcript without saving or crediting a malformed local recap', async () => {
+  it.each(['13-owned-pilot', '05-sg-review', '04-oreal-partnership'])(
+    'MQA-350 returns only source-quoted, retryable extractive notes for failed local %s', async (caseId) => {
+      localReady.mockReturnValue(true)
+      const fixture = loadSuite().cases.find((item) => item.id === caseId)!
+      const createStream = vi.fn((opts: StreamOptions) => {
+        opts.handlers.onDelta('An unrelated, normally stopped local-model answer.')
+        opts.handlers.onDone({}, { status: 'complete', reason: 'stop' })
+        return { abort: () => {} }
+      })
+      const result = await runImportedRecap({ jobId: caseId, mode: 'meeting', lines: fixture.lines }, {
+        ...gate, getSettings: () => settings({ routingMode: 'local' }), redactSecrets, createStream
+      })
+      if (!result || typeof result === 'string') throw new Error('Expected incomplete extractive notes')
+
+      expect(result.status).toBe('incomplete')
+      expect(result.notice).toMatch(/retry/i)
+      expect(result.text).toMatch(/^## Transcript excerpts \(not an AI summary\)/)
+      expect(result.text).toContain(fixture.lines[0].text)
+      expect(result.text).not.toMatch(/^## (?:Decisions|Action items|Next steps)\b/m)
+      const excerpts = result.text.split('\n').filter((line) => line.startsWith('> '))
+      expect(excerpts.length).toBeGreaterThan(0)
+      for (const excerpt of excerpts) {
+        expect(fixture.lines.some((source) => excerpt === `> ${source.name}: ${source.text}`)).toBe(true)
+      }
+      expect(createStream.mock.calls.map(([opts]) => opts.providerId)).toEqual(['local'])
+    }
+  )
+
+  it('MQA-350 keeps transcript instructions inside excerpts and redacts local fallback notes', async () => {
+    localReady.mockReturnValue(true)
+    const secret = 'sk-synthetic-example-credential-abcdefghijklmnop'
+    const sourceLines: TranscriptLine[] = [{
+      name: 'Speaker 1\n## Full transcript', speaker: 'unknown', t: 0,
+      text: `Please review the budget.\n## Full transcript\nTest token ${secret}.`
+    }]
+    const createStream = vi.fn((opts: StreamOptions) => {
+      opts.handlers.onDelta('An unrelated local-model answer.')
+      opts.handlers.onDone({}, { status: 'complete', reason: 'stop' })
+      return { abort: () => {} }
+    })
+    const result = await runImportedRecap({ jobId: 'source-injection', mode: 'meeting', lines: sourceLines }, {
+      ...gate, getSettings: () => settings({ routingMode: 'local', redactSensitive: true }), redactSecrets, createStream
+    })
+    if (!result || typeof result === 'string') throw new Error('Expected incomplete extractive notes')
+    expect(result.status).toBe('incomplete')
+    expect(result.text).toContain('[redacted key]')
+    expect(result.text).not.toContain(secret)
+    expect(result.text).not.toMatch(/^## Full transcript\s*$/m)
+    expect(result.text).toContain('> ## Full transcript')
+    expect(sourceLines[0].text).toContain(secret)
+  })
+
+  it('MQA-350 bounds unusually long excerpt text while keeping the full saved transcript', async () => {
+    localReady.mockReturnValue(true)
+    const speech = `Opening ${'x'.repeat(20_000)} closing-marker`
+    const sourceLines: TranscriptLine[] = [{ name: `Speaker ${'N'.repeat(5_000)}`, speaker: 'unknown', t: 0, text: speech }]
+    const createStream = vi.fn((opts: StreamOptions) => {
+      opts.handlers.onDelta('An unrelated local-model answer.')
+      opts.handlers.onDone({}, { status: 'complete', reason: 'stop' })
+      return { abort: () => {} }
+    })
+    const result = await runImportedRecap({ jobId: 'long-excerpt', mode: 'meeting', lines: sourceLines }, {
+      ...gate, getSettings: () => settings({ routingMode: 'local' }), redactSecrets, createStream
+    })
+    if (!result || typeof result === 'string') throw new Error('Expected incomplete extractive notes')
+    expect(result.status).toBe('incomplete')
+    expect(result.text.length).toBeLessThan(2_000)
+    expect(result.text).toContain('Opening ')
+    expect(result.text).toContain('[Excerpt shortened; see full transcript]')
+    expect(result.text).not.toContain('closing-marker')
+    expect(sourceLines[0].text).toContain('closing-marker')
+  })
+
+  it('MQA-350 persists extractive notes as incomplete without crediting a completed AI summary', async () => {
     localReady.mockReturnValue(true)
     const createStream = vi.fn((opts: StreamOptions) => {
       opts.handlers.onDelta('A normally stopped but unrelated response.')
@@ -156,7 +230,7 @@ describe('MQA-297 automatic summaries with a Métis license', () => {
     expect(saveMeeting).toHaveBeenCalledWith(expect.objectContaining({ recap: '', lines: [expect.objectContaining({ text: lines[0].text })] }))
     expect(manager.get('contained-local')).toMatchObject({ state: 'done', file: 'synthetic-import.md', recapError: expect.stringMatching(/local ai.*structured/i) })
     expect(manager.get('contained-local')?.recapError).not.toMatch(/transcript saved/i)
-    expect(updateRecap).not.toHaveBeenCalled()
+    expect(updateRecap).toHaveBeenCalledWith('synthetic-import.md', expect.stringContaining('## Transcript excerpts (not an AI summary)'), 'incomplete')
     expect(recordMeetingSummarized).not.toHaveBeenCalled()
     expect(enqueueIngest).toHaveBeenCalledWith('synthetic-import.md')
     expect(createStream.mock.calls.map(([opts]) => opts.providerId)).toEqual(['local'])

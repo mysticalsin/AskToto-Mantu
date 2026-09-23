@@ -73,6 +73,9 @@ export interface ImportJobStore {
   remove(jobId: string): Promise<void>
 }
 
+/** A source-only fallback is useful to read, but it is never a completed AI summary. */
+export type ImportRecapResult = string | { text: string; status: 'incomplete'; notice: string }
+
 /** In-memory identity for one admitted decode attempt. A retry of the same durable job gets a new ID. */
 export interface ImportSpeakerAttempt {
   readonly jobId: string
@@ -116,9 +119,9 @@ export interface ImportJobManagerDeps {
   deleteMeeting?: (file: string) => Promise<unknown>
   /** Persists the background-intelligence intent before extraction starts; may resolve after local I/O. */
   enqueueIngest: (file: string) => void | Promise<void>
-  /** Returns a persisted-meeting recap or undefined when no provider is configured. */
-  generateRecap: (job: ImportJob) => Promise<string | undefined>
-  updateRecap: (file: string, recap: string, recapStatus: 'complete') => Promise<void>
+  /** Returns a completed AI recap, retryable source excerpts, or no recap. */
+  generateRecap: (job: ImportJob) => Promise<ImportRecapResult | undefined>
+  updateRecap: (file: string, recap: string, recapStatus: 'complete' | 'incomplete') => Promise<void>
   /** Credit the durable time-saved counters for one summarized meeting (main/store.ts). Optional so the
    *  import-jobs unit tests need not wire it; the live app always provides it. */
   recordMeetingSummarized?: (durationMin: number) => void
@@ -840,12 +843,15 @@ export class ImportJobManager {
       await this.persist(job)
       let recapPersisted = false
       try {
-        const recap = await this.deps.generateRecap(copy(job))
+        const result = await this.deps.generateRecap(copy(job))
         if (await this.abandonIfCancelled(job, file)) return
+        const recap = typeof result === 'string' ? result : result?.text
+        const recapStatus = typeof result === 'string' ? 'complete' : result?.status
         if (recap?.trim()) {
-          await this.deps.updateRecap(file, recap, 'complete')
+          await this.deps.updateRecap(file, recap, recapStatus ?? 'incomplete')
           if (await this.abandonIfCancelled(job, file)) return
-          recapPersisted = true
+          recapPersisted = recapStatus === 'complete'
+          if (typeof result !== 'string') job.recapError = result?.notice
         } else {
           job.recapError = 'No AI provider is configured to create the automatic summary.'
         }
