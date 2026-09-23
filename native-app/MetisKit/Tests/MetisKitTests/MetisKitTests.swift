@@ -94,4 +94,54 @@ final class MetisKitTests: XCTestCase {
         XCTAssertEqual(c.meeting.lines.first?.text, "Hello")
         c.endTranscription() // idempotent, must not crash
     }
+
+    @MainActor
+    func testRecordingStartFailureDoesNotClaimRecording() async {
+        enum Denied: Error { case microphone }
+        let c = MeetingController(intelligence: HeuristicIntelligence())
+        c.audioStart = { @MainActor in throw Denied.microphone }
+
+        do {
+            try await c.startRecording()
+            XCTFail("start should surface the microphone failure")
+        } catch Denied.microphone {
+            XCTAssertFalse(c.isRecording)
+            XCTAssertFalse(c.isChangingRecording)
+        } catch {
+            XCTFail("unexpected error: \(error)")
+        }
+    }
+
+    @MainActor
+    func testStopWaitsForFinalTranscriptBeforeReturning() async throws {
+        let c = MeetingController(intelligence: HeuristicIntelligence())
+        let (drain, finishDrain) = AsyncStream<Void>.makeStream()
+        c.audioStop = { @MainActor in
+            for await _ in drain { }
+            c.append(TranscriptLine(speaker: .me, text: "Last words", at: Date()))
+        }
+        try await c.startRecording()
+        let stopping = Task { try await c.stopRecording() }
+        await Task.yield()
+        XCTAssertTrue(c.isRecording)
+        XCTAssertTrue(c.isChangingRecording)
+
+        finishDrain.finish()
+        try await stopping.value
+        XCTAssertFalse(c.isRecording)
+        XCTAssertFalse(c.isChangingRecording)
+        XCTAssertEqual(c.meeting.lines.last?.text, "Last words")
+        XCTAssertNotNil(c.meeting.endedAt)
+    }
+
+    @MainActor
+    func testLiveRecognizerPartialsReplaceOneStableLine() {
+        let c = MeetingController(intelligence: HeuristicIntelligence())
+        let id = UUID()
+        c.updateLiveTranscription(id: id, speaker: .me, text: "The orange")
+        c.updateLiveTranscription(id: id, speaker: .me, text: "The orange lantern")
+        XCTAssertEqual(c.meeting.lines.count, 1)
+        XCTAssertEqual(c.meeting.lines[0].id, id)
+        XCTAssertEqual(c.meeting.lines[0].text, "The orange lantern")
+    }
 }

@@ -16,7 +16,7 @@ struct MetisApp: App {
     init() {
         let c = MeetingController()
         MeetingActionsRegistry.shared = c // App Intents perform() bodies drive THIS controller
-        AudioCapture.wire(into: c)         // inject platform audio start/stop (mic; + loopback on macOS)
+        AudioCapture.wire(into: c)         // inject microphone start/stop; system audio is not wired
         _controller = State(initialValue: c)
     }
 
@@ -69,13 +69,21 @@ private struct MenuBarControls: View {
     var body: some View {
         Button(controller.isRecording ? "Stop Recording" : "Start Recording") {
             Task {
-                if controller.isRecording { try? await controller.stopRecording() }
-                else { try? await controller.startRecording() }
+                do {
+                    if controller.isRecording { try await controller.stopRecording() }
+                    else { try await controller.startRecording() }
+                } catch {
+                    controller.reportCaptureError("Recording failed: \(error.localizedDescription)")
+                }
             }
         }
+        .disabled(controller.isChangingRecording)
         Divider()
         Text(controller.intelligenceAvailable ? "On-device AI ready" : "Basic mode")
             .foregroundStyle(.secondary)
+        if let error = controller.captureError {
+            Text(error).foregroundStyle(.orange)
+        }
         Divider()
         Button("Quit Métis") { NSApplication.shared.terminate(nil) }
     }

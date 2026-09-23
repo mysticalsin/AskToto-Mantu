@@ -119,20 +119,32 @@ final class OnboardingModelTests: XCTestCase {
         XCTAssertEqual(m.currentRow("asr")?.state, .ready)
         XCTAssertEqual(m.currentRow("brain")?.state, .ready)
         XCTAssertEqual(m.currentRow("mic")?.state, .ready)
-        XCTAssertEqual(m.currentRow("screen")?.state, .ready)
-        XCTAssertTrue(m.allReady)
+        XCTAssertEqual(m.currentRow("screen")?.state, .skipped)
+        XCTAssertEqual(m.currentRow("screen")?.detail, "unavailable in this native build")
+        XCTAssertFalse(m.allReady, "screen capture is not implemented")
         XCTAssertFalse(m.needsPermissions)
     }
 
-    func testSetupWithoutIntelligenceOrModelsStaysHonestButReady() async {
+    func testMissingSpeechAssetDoesNotClaimSetupReady() async {
         let perms = MockPermissions(statuses: [.microphone: .granted, .screenRecording: .granted])
         let m = makeModel(perms, intelligence: false, transcription: false)
         advance(m, to: .setup)
         await m.runSetupChecks()
-        // Non-actionable gaps are skipped, not "needed" — the "everything ready" close stays truthful.
+        // Basic intelligence can be skipped; live transcription cannot claim readiness without its asset.
         XCTAssertEqual(m.currentRow("intelligence")?.state, .skipped)
-        XCTAssertEqual(m.currentRow("asr")?.state, .skipped)
-        XCTAssertTrue(m.allReady)
+        XCTAssertEqual(m.currentRow("asr")?.state, .blocked)
+        XCTAssertFalse(m.allReady)
+        XCTAssertTrue(m.needsPermissions)
+    }
+
+    func testDeniedSpeechPermissionDoesNotClaimReady() async {
+        let perms = MockPermissions(statuses: [.microphone: .granted, .speech: .denied])
+        let m = makeModel(perms, includeScreenRow: false, transcription: true)
+        advance(m, to: .setup)
+        await m.runSetupChecks()
+        XCTAssertEqual(m.currentRow("asr")?.state, .blocked)
+        XCTAssertEqual(m.currentRow("asr")?.detail, "speech permission denied")
+        XCTAssertFalse(m.allReady)
     }
 
     func testDeniedMicrophoneBlocksAndNeedsAttention() async {
@@ -154,16 +166,19 @@ final class OnboardingModelTests: XCTestCase {
         XCTAssertEqual(m.currentRow("mic")?.state, .ready)
     }
 
-    func testScreenGrantMidSessionShowsRestart() async {
+    func testScreenGrantCannotClaimUnavailableNativeCaptureReady() async {
         let perms = MockPermissions(statuses: [.microphone: .granted, .screenRecording: .denied])
         let m = makeModel(perms, intelligence: true, transcription: true)
         advance(m, to: .setup)
         await m.runSetupChecks()
-        XCTAssertEqual(m.currentRow("screen")?.state, .blocked)
-        // User flips Screen Recording on in System Settings; this process must relaunch to use it.
+        XCTAssertEqual(m.currentRow("screen")?.state, .skipped)
+        // Even an existing OS grant cannot mark a feature ready when no capture stream exists.
         perms.set(.screenRecording, .granted)
         await m.refreshPermissions()
-        XCTAssertEqual(m.currentRow("screen")?.state, .restart)
+        XCTAssertEqual(m.currentRow("screen")?.state, .skipped)
+        XCTAssertEqual(m.currentRow("screen")?.detail, "unavailable in this native build")
+        XCTAssertFalse(m.allReady)
+        XCTAssertFalse(m.needsPermissions)
     }
 
     func testMicSettingsDeepLinkInvoked() async {
@@ -213,13 +228,6 @@ final class OnboardingModelTests: XCTestCase {
         XCTAssertEqual(micRowState(for: .restricted).state, .blocked)
         XCTAssertEqual(micRowState(for: .notDetermined).state, .action)
         XCTAssertEqual(micRowState(for: .unknown).state, .action)
-    }
-
-    func testScreenRowStateMapping() async {
-        XCTAssertEqual(screenRowState(granted: true, justGranted: true).state, .restart)
-        XCTAssertEqual(screenRowState(granted: true, justGranted: false).state, .ready)
-        XCTAssertEqual(screenRowState(granted: false, justGranted: false, denied: true).state, .blocked)
-        XCTAssertEqual(screenRowState(granted: false, justGranted: false).state, .action)
     }
 
     func testMeetingModeCardsCoverThreeChoices() async {

@@ -59,8 +59,8 @@ public enum OnboardingScene: String, CaseIterable, Sendable {
 
 // MARK: - Permissions contract
 
-/// The OS permissions the setup scene checks. Screen recording is macOS-only (system-audio loopback / the
-/// two-sided copilot); iOS is in-person mic-only, so the app omits the screen row there.
+/// The OS permissions represented by the shared model. Native screen capture is not wired yet, so the
+/// macOS screen row is unavailable and does not request a Screen Recording grant.
 public enum PermissionKind: String, Sendable, CaseIterable {
     case microphone, speech, screenRecording
 }
@@ -85,10 +85,8 @@ public protocol OnboardingPermissions: Sendable {
 
 /// The lifecycle of a single "Your setup" row. Ported 1:1 from the Electron `SetupRowState` so the two
 /// products behave identically:
-/// - `restart`: the permission is granted, but this running process's capture handle never saw it
-///   (macOS applies a fresh Screen Recording grant only to the NEXT launch) — needs a relaunch, not a prompt.
 /// - `blocked`: the OS holds an explicit Deny, which no prompt can undo — only the privacy pane can.
-/// - `skipped`: not user-actionable and not required (e.g. on-device model absent -> heuristic fallback).
+/// - `skipped`: not user-actionable and not required (e.g. unavailable native screen capture).
 public enum SetupRowState: String, Sendable, Equatable {
     case checking, ready, action, blocked, restart, skipped
 }
@@ -118,16 +116,6 @@ public func micRowState(for status: PermissionStatus) -> (state: SetupRowState, 
     }
 }
 
-/// The screen-recording row. `justGranted` is the false->true flip observed mid-scene (the user toggled it
-/// on in System Settings just now): the grant is real but this process must relaunch before ScreenCaptureKit
-/// can use it, so the row shows `restart` rather than `ready`.
-public func screenRowState(granted: Bool, justGranted: Bool, denied: Bool = false) -> (state: SetupRowState, detail: String) {
-    if justGranted { return (.restart, "granted") }
-    if granted { return (.ready, "granted") }
-    if denied { return (.blocked, "permission denied") }
-    return (.action, "needs permission")
-}
-
 // MARK: - Model
 
 /// Drives the five-act flow. `@Observable` so the SwiftUI scenes bind directly (same pattern as
@@ -153,9 +141,6 @@ public final class OnboardingModel {
     @ObservationIgnored private let probeIntelligenceAvailable: @Sendable () -> Bool
     @ObservationIgnored private let probeTranscriptionReady: @Sendable () async -> Bool
     @ObservationIgnored private let onFinish: (@MainActor @Sendable (MeetingMode, Bool) -> Void)?
-    /// Tracks the last-seen screen-recording grant so a false->true flip can be told apart from
-    /// "already granted on mount" — only the former needs a relaunch (see `screenRowState`).
-    @ObservationIgnored private var screenPreviouslyGranted: Bool?
 
     public init(
         permissions: OnboardingPermissions,
@@ -216,7 +201,6 @@ public final class OnboardingModel {
             base.append(SetupRow(key: "screen", label: "Screen context", systemImage: "rectangle.on.rectangle", state: .checking))
         }
         rows = base
-        screenPreviouslyGranted = nil
 
         // Apple Intelligence: not user-actionable. Ready when the on-device model is present, otherwise a
         // non-blocking "basic mode" note (skipped keeps the "everything ready" close honest).
@@ -226,8 +210,7 @@ public final class OnboardingModel {
             setRow("intelligence", .skipped, "basic mode — works without it")
         }
 
-        let asrReady = await probeTranscriptionReady()
-        setRow("asr", asrReady ? .ready : .skipped, asrReady ? "ready" : "downloads on first use")
+        await refreshTranscriptionRow()
 
         // The meeting brain is local by construction on this platform — nothing to configure, nothing uploaded.
         setRow("brain", .ready, "stays on this Mac")
@@ -237,40 +220,28 @@ public final class OnboardingModel {
         setRow("mic", mic.state, mic.detail)
 
         if includeScreenRow {
-            let screenStatus = await permissions.status(.screenRecording)
-            let granted = screenStatus == .granted
-            screenPreviouslyGranted = granted
-            let screen = screenRowState(granted: granted, justGranted: false, denied: screenStatus == .denied || screenStatus == .restricted)
-            setRow("screen", screen.state, screen.detail)
+            // No ScreenCaptureKit stream is wired yet. A TCC grant cannot make this feature work.
+            setRow("screen", .skipped, "unavailable in this native build")
         }
 
-        // Proactively trigger the OS consent prompts so the pane registers Métis (macOS won't list an app
-        // in Screen Recording until it has probed once). Fire-and-forget: the poll below reflects outcomes.
+        // Prompt only for capabilities actually used by this native build. The poll reflects outcomes.
         if micStatus == .notDetermined { _ = await permissions.request(.microphone) ; await refreshPermissions() }
+        if await permissions.status(.speech) == .notDetermined {
+            _ = await permissions.request(.speech)
+            await refreshPermissions()
+        }
     }
 
     /// Re-read permission status while the setup scene stays mounted, so a grant flipped in System Settings
     /// (possibly in a split view next to the app) is reflected without the user clicking anything.
     public func refreshPermissions() async {
         guard scene == .setup, !rows.isEmpty else { return }
+        await refreshTranscriptionRow()
         let micStatus = await permissions.status(.microphone)
         let mic = micRowState(for: micStatus)
         setRow("mic", mic.state, mic.detail)
 
-        if includeScreenRow {
-            let screenStatus = await permissions.status(.screenRecording)
-            let granted = screenStatus == .granted
-            let justGranted = screenPreviouslyGranted == false && granted
-            // Once we've decided a relaunch is needed this session, keep saying so until the app restarts.
-            let stillRestart = currentRow("screen")?.state == .restart
-            screenPreviouslyGranted = granted
-            if justGranted || stillRestart {
-                setRow("screen", .restart, "granted")
-            } else {
-                let screen = screenRowState(granted: granted, justGranted: false, denied: screenStatus == .denied || screenStatus == .restricted)
-                setRow("screen", screen.state, screen.detail)
-            }
-        }
+        if includeScreenRow { setRow("screen", .skipped, "unavailable in this native build") }
     }
 
     /// Inline "Allow Microphone" action. On an explicit prior Deny the OS won't re-prompt — the row is
@@ -281,21 +252,30 @@ public final class OnboardingModel {
         setRow("mic", mic.state, mic.detail)
     }
 
+    public func requestSpeech() async {
+        _ = await permissions.request(.speech)
+        await refreshTranscriptionRow()
+    }
+
     public func openSettings(_ kind: PermissionKind) {
         permissions.openSystemSettings(kind)
     }
 
     // MARK: Derived
 
-    /// Every row is either genuinely ready or a non-blocking skip — the "Everything's ready" close.
+    /// A missing native screen-capture path never qualifies for the "Everything's ready" close, even
+    /// though it is non-actionable and does not impede continuing onboarding.
     public var allReady: Bool {
-        !rows.isEmpty && rows.allSatisfy { $0.state == .ready || $0.state == .skipped }
+        !rows.isEmpty && rows.allSatisfy {
+            ($0.state == .ready || $0.state == .skipped) && $0.key != "screen"
+        }
     }
 
     /// A permission still needs attention (drives whether Continue is primary, never whether it's allowed).
     public var needsPermissions: Bool {
         rows.contains {
-            ($0.key == "mic" || $0.key == "screen") && ($0.state == .action || $0.state == .blocked || $0.state == .restart)
+            ($0.key == "mic" || $0.key == "screen" || $0.key == "asr")
+                && ($0.state == .action || $0.state == .blocked || $0.state == .restart)
         }
     }
 
@@ -309,6 +289,21 @@ public final class OnboardingModel {
     }
 
     // MARK: Row helpers
+
+    private func refreshTranscriptionRow() async {
+        switch await permissions.status(.speech) {
+        case .granted:
+            if await probeTranscriptionReady() {
+                setRow("asr", .ready, "on-device language ready")
+            } else {
+                setRow("asr", .blocked, "on-device language unavailable; choose another language")
+            }
+        case .denied, .restricted:
+            setRow("asr", .blocked, "speech permission denied")
+        case .notDetermined, .unknown:
+            setRow("asr", .action, "needs Speech permission")
+        }
+    }
 
     private func setRow(_ key: String, _ state: SetupRowState, _ detail: String) {
         guard let i = rows.firstIndex(where: { $0.key == key }) else { return }

@@ -271,21 +271,21 @@ private struct SetupRowView: View {
     }
 
     @ViewBuilder private var actionControls: some View {
-        if row.key == "mic" && row.state == .action {
+        if row.key == "asr" && row.state == .action {
+            InlineActionRow(hint: "Required for live notes.", label: "Allow Speech Recognition") {
+                Task { await model.requestSpeech() }
+            }
+        } else if row.key == "asr" && row.state == .blocked && row.detail == "speech permission denied" {
+            InlineActionRow(hint: "Turn Speech Recognition back on in Privacy settings.", label: "Open Speech Settings") {
+                model.openSettings(.speech)
+            }
+        } else if row.key == "mic" && row.state == .action {
             InlineActionRow(hint: "Lets Métis hear your side of the call.", label: "Allow Microphone") {
                 Task { await model.requestMicrophone() }
             }
         } else if row.key == "mic" && row.state == .blocked {
             InlineActionRow(hint: "Turn the microphone back on in Privacy settings.", label: "Open Microphone Settings") {
                 model.openSettings(.microphone)
-            }
-        } else if row.key == "screen" && row.state == .action {
-            InlineActionRow(hint: "Lets Métis hear the other side of the call.", label: "Open Screen Recording Settings") {
-                model.openSettings(.screenRecording)
-            }
-        } else if row.key == "screen" && row.state == .restart {
-            InlineActionRow(hint: "Granted. Restart Métis to finish enabling it.", label: "Restart Métis", emphasized: true) {
-                AppRelaunch.relaunch()
             }
         }
     }
@@ -294,7 +294,12 @@ private struct SetupRowView: View {
         switch row.state {
         case .checking: ProgressView().controlSize(.small)
         case .ready: Image(systemName: "checkmark").foregroundStyle(MetisTheme.accent2).font(.system(size: 14, weight: .semibold))
-        case .skipped: Image(systemName: "checkmark").foregroundStyle(.white.opacity(0.35)).font(.system(size: 13))
+        case .skipped:
+            if row.key == "screen" {
+                Text("unavailable").font(.system(size: 11, weight: .medium)).foregroundStyle(.orange)
+            } else {
+                Image(systemName: "checkmark").foregroundStyle(.white.opacity(0.35)).font(.system(size: 13))
+            }
         case .action: Text("needed").font(.system(size: 11, weight: .medium)).foregroundStyle(.white.opacity(0.7))
         case .blocked: Text("blocked").font(.system(size: 11, weight: .medium)).foregroundStyle(.orange)
         case .restart: Text("restart").font(.system(size: 11, weight: .medium)).foregroundStyle(MetisTheme.accent2)
@@ -408,7 +413,18 @@ enum OnboardingProbes {
     static func transcriptionReady() async -> Bool {
         #if canImport(Speech)
         if #available(macOS 26.0, iOS 26.0, *) {
-            return SFSpeechRecognizer.authorizationStatus() == .authorized
+            let language = UserDefaults.standard.string(forKey: "metis.language") ?? "system"
+            let locale = language == "system" ? Locale.current : Locale(identifier: language)
+            if let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale) {
+                let transcriber = SpeechTranscriber(locale: supported, preset: .transcription)
+                if await AssetInventory.status(forModules: [transcriber]) == .installed {
+                    return true
+                }
+            }
+            if let recognizer = SFSpeechRecognizer(locale: locale) {
+                return recognizer.supportsOnDeviceRecognition && recognizer.isAvailable
+            }
+            return false
         }
         #endif
         return false
