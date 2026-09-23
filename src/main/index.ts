@@ -34,7 +34,7 @@ const DEVTOOLS_ENABLED = devToolsEnabled()
 import { pathToFileURL } from 'node:url'
 import { randomBytes } from 'node:crypto'
 import { shouldForceLocalMacKeystore } from './mac-keystore-policy'
-import { macOperatorSeedRequiresVisibleUnlock, macProfileRequiresVisibleUnlock, macUnlockHandoffIsParked, macUnlockWindowUrl, retireUnlockWindowAfterMainPaint, unlockAfterFirstPaint } from './mac-keystore-unlock'
+import { macEmbeddedCloudflareSeedRequiresVisibleUnlock, macOperatorSeedRequiresVisibleUnlock, macProfileRequiresVisibleUnlock, macUnlockHandoffIsParked, macUnlockWindowUrl, retireUnlockWindowAfterMainPaint, unlockAfterFirstPaint } from './mac-keystore-unlock'
 import { unlockExistingFileKeyForBoot } from './secrets'
 import { bindRendererReadiness } from './renderer-readiness'
 import { bindAct1DomProbe } from './act1-dom-probe'
@@ -8848,7 +8848,10 @@ if (!app.requestSingleInstanceLock()) {
   // never proceeds with default settings, which would misidentify this profile as a fresh install.
   let macUnlockSplash: BrowserWindow | null = null
   const signedMacKeystore = process.platform === 'darwin' && app.isPackaged && !process.env.ASKTOTO_LOCAL_KEYSTORE
-  let macNeedsVisibleUnlock = signedMacKeystore && macProfileRequiresVisibleUnlock(app.getPath('userData'))
+  let macNeedsVisibleUnlock = signedMacKeystore && (
+    macProfileRequiresVisibleUnlock(app.getPath('userData')) ||
+    macEmbeddedCloudflareSeedRequiresVisibleUnlock(app.getPath('userData'), process.resourcesPath)
+  )
   if (signedMacKeystore && !macNeedsVisibleUnlock) {
     // A raw-key or fresh profile is safe to read, but the managed Operator seed below writes settings
     // before createWindow(). That write can wrap/create a Keychain key, so keep it behind the cover.

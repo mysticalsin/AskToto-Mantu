@@ -156,8 +156,17 @@ export function importedRecapProblem(
       (!speaker || line.speaker === speaker) && ` ${line.words} `.includes(` ${words} `))
   }
   const knownSpeakers = new Set(speakerLabels.map((speaker) => speaker?.trim()).filter((speaker): speaker is string => !!speaker))
-  for (const match of claimed.matchAll(/"([^"\n]+)"|“([^”\n]+)”|«([^»\n]+)»/gu)) {
-    if (!said(match[1] || match[2] || match[3])) return 'unsupported_quote'
+  for (const line of claimed.split(/\r?\n/u)) {
+    for (const match of line.matchAll(/"([^"\n]+)"|“([^”\n]+)”|«([^»\n]+)»/gu)) {
+      const before = line.slice(0, match.index).trim()
+      const after = line.slice(match.index + match[0].length).trim()
+      const prefix = /^([^:：]{1,50})[:：]\s*$/u.exec(before)?.[1]?.trim()
+      const byline = /^[—–-]\s*(.{1,50}?)\s*[.!?]?$/u.exec(after)?.[1]?.trim()
+      const prefixSpeaker = prefix && knownSpeakers.has(prefix) ? prefix : undefined
+      const bylineSpeaker = byline && knownSpeakers.has(byline) ? byline : undefined
+      if (prefixSpeaker && bylineSpeaker && prefixSpeaker !== bylineSpeaker) return 'unsupported_quote'
+      if (!said(match[1] || match[2] || match[3], prefixSpeaker || bylineSpeaker)) return 'unsupported_quote'
+    }
   }
   // The requested last section is verbatim quotes, including when the model omits quotation marks.
   // Only explicit absence markers may bypass speech alignment; length or an unmatched opening quote

@@ -166,6 +166,15 @@ describe('MQA-365 imported recap completion gate', () => {
     expect(importedRecapProblem(wrong.replace('Speaker 1', 'Speaker 2'), prefix, utterances, ['Speaker 1', 'Speaker 2'])).toBeNull()
   })
 
+  it('MQA-370 rejects wrongly attributed quotes outside Notable quotes', () => {
+    const utterances = `${speech}\nApproved.`
+    const suffix = recap.replace('The budget is $3.5M, and the checklist is due tomorrow.', '"Approved." — Speaker 1')
+    const prefixClaim = recap.replace('The budget is $3.5M, and the checklist is due tomorrow.', 'Speaker 1: "Approved."')
+    expect(importedRecapProblem(suffix, prefix, utterances, ['Speaker 1', 'Speaker 2'])).toBe('unsupported_quote')
+    expect(importedRecapProblem(prefixClaim, prefix, utterances, ['Speaker 1', 'Speaker 2'])).toBe('unsupported_quote')
+    expect(importedRecapProblem(suffix.replace('Speaker 1', 'Speaker 2'), prefix, utterances, ['Speaker 1', 'Speaker 2'])).toBeNull()
+  })
+
   it('allows only explicit absence markers when the notable-quotes section has no speech quote', () => {
     expect(importedRecapProblem(recap.replace('- "Send the checklist tomorrow."', 'None.'), prefix, speech)).toBeNull()
     expect(importedRecapProblem(recap.replace('- "Send the checklist tomorrow."', 'Aucune.'), prefix, speech)).toBeNull()

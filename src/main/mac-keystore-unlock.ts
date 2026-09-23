@@ -110,6 +110,12 @@ export function macOperatorSeedRequiresVisibleUnlock(
     (!settings.operatorIngestSecret && !!env.METIS_OPERATOR_INGEST_SECRET)
 }
 
+/** A packaged key can write to safeStorage on first boot, even when the profile itself is local. */
+export function macEmbeddedCloudflareSeedRequiresVisibleUnlock(userData: string, resourcesPath: string): boolean {
+  return existsSync(join(resourcesPath, 'cloudflare-embed', 'key.json')) &&
+    !existsSync(join(userData, '.cloudflare-key-seeded'))
+}
+
 /** Saved Hide/Island and the closed right-edge tab are intentionally parked after boot. */
 export function macUnlockHandoffIsParked(
   onboardingDone: boolean,

@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { EventEmitter } from 'node:events'
 import { createCipheriv } from 'node:crypto'
-import { macOperatorSeedRequiresVisibleUnlock, macProfileRequiresVisibleUnlock, macUnlockHandoffIsParked, retireUnlockWindowAfterMainPaint, unlockAfterFirstPaint } from './mac-keystore-unlock'
+import { macEmbeddedCloudflareSeedRequiresVisibleUnlock, macOperatorSeedRequiresVisibleUnlock, macProfileRequiresVisibleUnlock, macUnlockHandoffIsParked, retireUnlockWindowAfterMainPaint, unlockAfterFirstPaint } from './mac-keystore-unlock'
 
 describe('macOS Keychain unlock bootstrap', () => {
   const dirs: string[] = []
@@ -99,6 +99,28 @@ describe('macOS Keychain unlock bootstrap', () => {
     const decide = boot.indexOf('macOperatorSeedRequiresVisibleUnlock(')
     const cover = boot.indexOf('unlockAfterFirstPaint(')
     const seed = boot.indexOf('setSettings({ operatorUrl:')
+    expect(decide).toBeGreaterThan(-1)
+    expect(decide).toBeLessThan(cover)
+    expect(cover).toBeLessThan(seed)
+  })
+
+  it('MQA-371 covers an optional embedded Cloudflare seed before it writes to Keychain', () => {
+    const dir = profile()
+    const resources = profile()
+    expect(macEmbeddedCloudflareSeedRequiresVisibleUnlock(dir, resources)).toBe(false)
+    mkdirSync(join(resources, 'cloudflare-embed'))
+    writeFileSync(join(resources, 'cloudflare-embed', 'key.json'), '{}')
+    expect(macEmbeddedCloudflareSeedRequiresVisibleUnlock(dir, resources)).toBe(true)
+    writeFileSync(join(dir, '.cloudflare-key-seeded'), 'already seeded')
+    expect(macEmbeddedCloudflareSeedRequiresVisibleUnlock(dir, resources)).toBe(false)
+  })
+
+  it('MQA-371 makes the embedded-key preflight decision before the neutral cover and seed', () => {
+    const source = readFileSync(join(__dirname, 'index.ts'), 'utf8')
+    const boot = source.slice(source.indexOf('app.whenReady().then(async () =>'))
+    const decide = boot.indexOf('macEmbeddedCloudflareSeedRequiresVisibleUnlock(')
+    const cover = boot.indexOf('unlockAfterFirstPaint(')
+    const seed = boot.indexOf('importEmbeddedCloudflareKey()')
     expect(decide).toBeGreaterThan(-1)
     expect(decide).toBeLessThan(cover)
     expect(cover).toBeLessThan(seed)
