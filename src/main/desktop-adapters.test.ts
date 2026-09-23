@@ -144,7 +144,7 @@ describe('desktop.open_notes observed outcome', () => {
   it('does not verify an untrusted lookalike notepad process', async () => {
     const child = persistentGui()
     spawnMock.mockReturnValueOnce(child)
-    execFileMock.mockResolvedValueOnce({ stdout: '2488\tC:\\Users\\Tony\\notepad.exe\n', stderr: '' })
+    execFileMock.mockResolvedValueOnce({ stdout: '2488\tC:\\Users\\ExampleUser\\notepad.exe\n', stderr: '' })
 
     const pending = executeDesktopAction({ id: 'desktop.open_notes', args: {} }, 'win32')
     child.emit('spawn')
