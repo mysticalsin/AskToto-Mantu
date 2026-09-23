@@ -24,6 +24,7 @@ private enum AudioCaptureError: LocalizedError {
     case requiresOS26
     case noMicrophone
     case conversionUnavailable
+    case recognizerBusy
 
     var errorDescription: String? {
         switch self {
@@ -33,6 +34,7 @@ private enum AudioCaptureError: LocalizedError {
         case .requiresOS26: "Live transcription requires macOS or iOS 26 or later."
         case .noMicrophone: "No usable microphone input is available."
         case .conversionUnavailable: "The microphone format cannot be converted for transcription."
+        case .recognizerBusy: "The previous on-device recognizer has not stopped; wait before recording again."
         }
     }
 }
@@ -45,12 +47,26 @@ private final class MicrophoneCapture {
     private var inputContinuation: AsyncStream<AnalyzerInput>.Continuation?
     private var processingTask: Task<Void, Never>?
     private var legacy: LegacySpeechSession?
+    private var legacyRouter: LegacyAudioRouter?
+    private var legacyHandoffTask: Task<Void, Never>?
+    private var legacySessionID: UUID?
+    private var legacyMeetingID: UUID?
+    private var legacyLocale: Locale?
+    private var legacySampleRate = 0.0
+    private var legacyStitcher = LegacyTranscriptStitcher()
     private var legacyDidFinalize = false
+    private var legacyFatalError = false
+    private var legacyImmediateFinalCount = 0
+    private var legacyReplaying = false
     private var isStopping = false
     private weak var controller: MeetingController?
     private var captureID: UUID?
 
     func start(into controller: MeetingController) async throws {
+        if let legacy {
+            guard await legacy.cancelAndWaitUntilCompleted() else { throw AudioCaptureError.recognizerBusy }
+            self.legacy = nil
+        }
         guard UserDefaults.standard.bool(forKey: "metis.consent") else {
             throw AudioCaptureError.consentRequired
         }
@@ -78,11 +94,11 @@ private final class MicrophoneCapture {
             try startAnalyzer(session, engine: newEngine, format: naturalFormat, id: id,
                               controller: controller)
         } catch SpeechTranscriptionError.assetNotInstalled {
-            try startLegacy(engine: newEngine, format: naturalFormat, locale: locale, id: id,
-                            controller: controller)
+            try await startLegacy(engine: newEngine, format: naturalFormat, locale: locale, id: id,
+                                  controller: controller)
         } catch SpeechTranscriptionError.unsupportedLocale {
-            try startLegacy(engine: newEngine, format: naturalFormat, locale: locale, id: id,
-                            controller: controller)
+            try await startLegacy(engine: newEngine, format: naturalFormat, locale: locale, id: id,
+                                  controller: controller)
         }
     }
 
@@ -141,15 +157,26 @@ private final class MicrophoneCapture {
     }
 
     private func startLegacy(engine newEngine: AVAudioEngine, format naturalFormat: AVAudioFormat,
-                             locale: Locale, id: UUID, controller: MeetingController) throws {
+                             locale: Locale, id: UUID, controller: MeetingController) async throws {
         let legacy = try LegacySpeechSession(locale: locale)
-        let lineID = UUID()
         let meetingID = controller.meeting.id
-        let updates = legacy.updates
+        let sessionID = UUID()
+        let router = LegacyAudioRouter(
+            sampleRate: naturalFormat.sampleRate,
+            append: legacy.sink.append,
+            onRollover: { [weak self] in
+                Task { @MainActor [weak self] in self?.beginLegacyHandoff(captureID: id) }
+            },
+            onFailure: { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard self?.captureID == id else { return }
+                    self?.failLegacy("Microphone audio could not be buffered; recording stopped before more audio was lost.")
+                }
+            }
+        )
         let inputNode = newEngine.inputNode
-        let sink = legacy.sink
         inputNode.installTap(onBus: 0, bufferSize: 4096, format: naturalFormat) { buffer, _ in
-            sink.append(buffer)
+            router.accept(buffer)
         }
         do {
             newEngine.prepare()
@@ -157,38 +184,66 @@ private final class MicrophoneCapture {
         } catch {
             inputNode.removeTap(onBus: 0)
             newEngine.stop()
-            legacy.cancel()
+            if !(await legacy.cancelAndWaitUntilCompleted()) {
+                self.legacy = legacy
+                throw AudioCaptureError.recognizerBusy
+            }
             throw error
         }
         engine = newEngine
         self.legacy = legacy
+        legacyRouter = router
+        legacySessionID = sessionID
+        legacyMeetingID = meetingID
+        legacyLocale = locale
+        legacySampleRate = naturalFormat.sampleRate
+        legacyStitcher = LegacyTranscriptStitcher()
         legacyDidFinalize = false
+        legacyFatalError = false
+        legacyImmediateFinalCount = 0
+        legacyReplaying = false
         captureID = id
         self.controller = controller
         isStopping = false
         // A recognizer may already have buffered updates; establish ownership before draining them.
-        processingTask = Task { [weak self, weak controller] in
+        processingTask = consumeLegacyUpdates(legacy.updates, captureID: id, sessionID: sessionID,
+                                              meetingID: meetingID, lineID: UUID(), controller: controller)
+    }
+
+    private func consumeLegacyUpdates(_ updates: AsyncStream<LegacySpeechUpdate>, captureID id: UUID,
+                                      sessionID: UUID, meetingID: UUID, lineID: UUID,
+                                      controller: MeetingController) -> Task<Void, Never> {
+        return Task { [weak self, weak controller] in
             for await update in updates {
-                guard self?.captureID == id else { return }
-                if let text = update.text?.trimmingCharacters(in: .whitespacesAndNewlines),
-                   !text.isEmpty {
-                    controller?.updateLiveTranscription(id: lineID, speaker: .me, text: text,
-                                                        meetingID: meetingID)
+                guard let self, self.captureID == id, self.legacySessionID == sessionID else { return }
+                if let formatted = update.text,
+                   let text = self.legacyStitcher.text(formatted, segments: update.segments) {
+                    controller?.updateLiveTranscription(id: lineID, speaker: .me,
+                                                        text: text, meetingID: meetingID)
                 }
                 if let error = update.error {
-                    self?.finishInput()
-                    controller?.reportCaptureError(
-                        "On-device transcription stopped: \(error). Press Stop to keep captured lines."
-                    )
+                    self.failLegacy("On-device transcription stopped: \(error). Press Stop to keep captured lines.")
                     return
                 }
                 if update.isFinal {
-                    self?.legacyDidFinalize = true
-                    if self?.isStopping == false {
-                        self?.finishInput()
-                        controller?.reportCaptureError(
-                            "On-device transcription ended early. Press Stop to keep captured lines."
-                        )
+                    self.legacyDidFinalize = true
+                    if let text = update.text, !text.isEmpty, !self.legacyStitcher.hasTimedWords {
+                        self.failLegacy("On-device speech returned words without timing; recording stopped to avoid duplicating them.")
+                    } else if self.legacyReplaying {
+                        self.failLegacy("On-device recognition ended while buffered audio was replaying; recording stopped to avoid losing words.")
+                    } else if !self.isStopping, self.legacyRouter?.hasPendingHandoff == false {
+                        // An early OS final is a serial handoff, not an apparent ongoing recording.
+                        guard let router = self.legacyRouter else { return }
+                        if router.currentSessionFrames < UInt64(self.legacySampleRate * 5) {
+                            self.legacyImmediateFinalCount += 1
+                        } else {
+                            self.legacyImmediateFinalCount = 0
+                        }
+                        if self.legacyImmediateFinalCount >= 3 {
+                            self.failLegacy("On-device recognition ended repeatedly before it could capture a full sentence.")
+                        } else {
+                            router.forceRollover()
+                        }
                     }
                     return
                 }
@@ -196,19 +251,102 @@ private final class MicrophoneCapture {
         }
     }
 
+    private func beginLegacyHandoff(captureID id: UUID) {
+        guard captureID == id, legacyRouter?.hasPendingHandoff == true,
+              legacyHandoffTask == nil else { return }
+        legacyHandoffTask = Task { [weak self] in await self?.performLegacyHandoff(captureID: id) }
+    }
+
+    private func performLegacyHandoff(captureID id: UUID) async {
+        defer {
+            legacyHandoffTask = nil
+            // A new recognizer can finalize while replaying buffered audio. Its rollover callback
+            // may have run while this handoff task still existed; start the pending one now.
+            if captureID == id, !isStopping, !legacyFatalError,
+               legacyRouter?.hasPendingHandoff == true { beginLegacyHandoff(captureID: id) }
+        }
+        guard captureID == id, let old = legacy, let router = legacyRouter,
+              let locale = legacyLocale, let meetingID = legacyMeetingID,
+              let controller else { return }
+        old.finishInput()
+        let timeout = old.finalizationTimeout()
+        await processingTask?.value
+        timeout.cancel()
+        guard captureID == id else { return }
+        if !legacyDidFinalize, !legacyFatalError {
+            controller.reportCaptureError("On-device speech did not finalize at a handoff; some words may be incomplete.")
+        }
+        guard await old.cancelAndWaitUntilCompleted() else {
+            failLegacy("The previous on-device recognizer did not stop; recording stopped to avoid losing audio.")
+            return
+        }
+        guard !legacyFatalError, captureID == id else { return }
+        let next: LegacySpeechSession
+        do {
+            next = try LegacySpeechSession(locale: locale)
+        } catch {
+            failLegacy("On-device recognition could not restart: \(error.localizedDescription).")
+            return
+        }
+        guard let expectedStartFrame = router.pendingReplayStartFrame else {
+            _ = await next.cancelAndWaitUntilCompleted()
+            failLegacy("Buffered microphone audio was unavailable for replay; recording stopped.")
+            return
+        }
+        legacyStitcher.beginSession(audioStartSeconds: Double(expectedStartFrame) / legacySampleRate)
+        legacy = next
+        legacyDidFinalize = false
+        legacyReplaying = true
+        let nextSessionID = UUID()
+        legacySessionID = nextSessionID
+        processingTask = consumeLegacyUpdates(next.updates, captureID: id, sessionID: nextSessionID,
+                                              meetingID: meetingID, lineID: UUID(), controller: controller)
+        let sink = next.sink
+        let replay = await Task.detached { router.replay(to: sink.append) }.value
+        legacyReplaying = false
+        guard captureID == id, let replay, replay.startFrame == expectedStartFrame,
+              !legacyFatalError else {
+            _ = await next.cancelAndWaitUntilCompleted()
+            if captureID == id { failLegacy("Buffered microphone audio could not be replayed; recording stopped.") }
+            return
+        }
+        if isStopping || replay.inputEnded { next.finishInput() }
+    }
+
+    private func failLegacy(_ message: String) {
+        guard !legacyFatalError else { return }
+        legacyFatalError = true
+        legacyRouter?.abort()
+        finishInput()
+        controller?.reportCaptureError(message)
+    }
+
     /// Stop supplying audio, then wait for SpeechAnalyzer to finalize its last result. Only then may
     /// MeetingController return to the UI, which saves the transcript to history.
     func stop() async {
         isStopping = true
         finishInput()
+        if let captureID, legacyRouter?.hasPendingHandoff == true,
+           legacyHandoffTask == nil { beginLegacyHandoff(captureID: captureID) }
+        await legacyHandoffTask?.value
         let timeout = legacy?.finalizationTimeout()
         await processingTask?.value
         timeout?.cancel()
         if legacy != nil, !legacyDidFinalize, controller?.captureError == nil {
             controller?.reportCaptureError("On-device speech did not finalize; the transcript may be incomplete.")
         }
-        legacy?.cancel()
-        legacy = nil
+        let released = await legacy?.cancelAndWaitUntilCompleted() ?? true
+        if !released {
+            controller?.reportCaptureError("The on-device recognizer has not stopped; another recording cannot begin yet.")
+        } else {
+            legacy = nil
+        }
+        legacyRouter = nil
+        legacySessionID = nil
+        legacyMeetingID = nil
+        legacyLocale = nil
+        legacyHandoffTask = nil
+        legacyReplaying = false
         processingTask = nil
         captureID = nil
         controller = nil
@@ -224,7 +362,8 @@ private final class MicrophoneCapture {
         inputBridge = nil
         inputContinuation?.finish()
         inputContinuation = nil
-        legacy?.finishInput()
+        legacyRouter?.finish()
+        if !legacyReplaying { legacy?.finishInput() }
     }
 }
 

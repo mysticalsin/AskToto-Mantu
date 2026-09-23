@@ -1,9 +1,11 @@
 import AVFAudio
 import Foundation
+import MetisKit
 import Speech
 
 struct LegacySpeechUpdate: Sendable {
     var text: String?
+    var segments: [TimedSpeechSegment] = []
     var isFinal = false
     var error: String?
 }
@@ -36,7 +38,8 @@ final class LegacySpeechSession {
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.requiresOnDeviceRecognition = true
         request.shouldReportPartialResults = true
-        sink = LegacyAudioSink(request: request)
+        let audioSink = LegacyAudioSink(request: request)
+        sink = audioSink
 
         let (updates, continuation) = AsyncStream<LegacySpeechUpdate>.makeStream(
             bufferingPolicy: .bufferingNewest(8)
@@ -46,8 +49,14 @@ final class LegacySpeechSession {
         self.recognizer = recognizer
         task = recognizer.recognitionTask(with: request) { result, error in
             if let result {
+                if result.isFinal { audioSink.markTerminal() }
                 continuation.yield(LegacySpeechUpdate(
                     text: result.bestTranscription.formattedString,
+                    segments: result.bestTranscription.segments.map {
+                        TimedSpeechSegment(start: $0.timestamp,
+                                           end: $0.timestamp + $0.duration,
+                                           utf16Location: $0.substringRange.location)
+                    },
                     isFinal: result.isFinal
                 ))
                 if result.isFinal {
@@ -56,6 +65,7 @@ final class LegacySpeechSession {
                 }
             }
             if let error {
+                audioSink.markTerminal()
                 continuation.yield(LegacySpeechUpdate(error: error.localizedDescription))
                 continuation.finish()
             }
@@ -78,21 +88,42 @@ final class LegacySpeechSession {
         task.cancel()
         continuation.finish()
     }
+
+    /// Apple rejects a new task while the prior recognition instance remains active (error 1100).
+    /// Cancellation is not the same as observing completion, so a rollover waits for terminal state.
+    func cancelAndWaitUntilCompleted() async -> Bool {
+        cancel()
+        for _ in 0..<30 {
+            if task.state == .completed { return true }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return task.state == .completed
+    }
 }
 
 /// AVAudioEngine invokes the tap on its own callback queue while Stop runs on the main actor. The lock
 /// prevents `endAudio()` from racing an in-flight append; no microphone buffer is stored after append.
 final class LegacyAudioSink: @unchecked Sendable {
-    private let lock = NSLock()
+    private let lock = NSRecursiveLock()
     private let request: SFSpeechAudioBufferRecognitionRequest
     private var finished = false
+    private var terminal = false
 
     init(request: SFSpeechAudioBufferRecognitionRequest) { self.request = request }
 
-    func append(_ buffer: AVAudioPCMBuffer) {
+    @discardableResult
+    func append(_ buffer: AVAudioPCMBuffer) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        if !finished { request.append(buffer) }
+        guard !finished, !terminal else { return false }
+        request.append(buffer)
+        return true
+    }
+
+    func markTerminal() {
+        lock.lock()
+        terminal = true
+        lock.unlock()
     }
 
     func finish() {
