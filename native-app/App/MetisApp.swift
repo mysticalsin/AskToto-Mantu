@@ -122,7 +122,17 @@ private struct MenuBarControls: View {
             Text(error).foregroundStyle(.orange)
         }
         Divider()
-        Button("Quit Métis") { NSApplication.shared.terminate(nil) }
+        Button("Quit Métis") {
+            Task {
+                do {
+                    try await controller.prepareToQuit()
+                    NSApplication.shared.terminate(nil)
+                } catch {
+                    controller.reportCaptureError("Quit canceled: \(error.localizedDescription)")
+                }
+            }
+        }
+        .disabled(controller.isChangingRecording)
     }
 }
 #endif

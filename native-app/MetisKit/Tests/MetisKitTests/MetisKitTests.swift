@@ -325,4 +325,100 @@ final class MetisKitTests: XCTestCase {
         XCTAssertTrue(rejected, "Start must not report success before Stop completes")
         XCTAssertFalse(c.isRecording)
     }
+
+    @MainActor
+    func testPrepareToQuitWaitsForFinalLineAndSave() async throws {
+        let spy = RecordingSaveSpy()
+        let c = MeetingController(intelligence: HeuristicIntelligence())
+        c.persistFinishedMeeting = { @MainActor meeting, summary in try spy.save(meeting, summary: summary) }
+        let stopEntered = expectation(description: "audio finalization started")
+        let (permitFinalization, finishFinalization) = AsyncStream<Void>.makeStream()
+        c.audioStop = { @MainActor in
+            stopEntered.fulfill()
+            for await _ in permitFinalization { break }
+            c.append(TranscriptLine(speaker: .me, text: "Final words before exit", at: Date()))
+        }
+        try await c.startRecording()
+        var quitWasAllowed = false
+        let quitting = Task {
+            try await c.prepareToQuit()
+            quitWasAllowed = true
+        }
+        await fulfillment(of: [stopEntered], timeout: 2)
+        XCTAssertFalse(quitWasAllowed)
+        XCTAssertTrue(spy.saved.isEmpty)
+
+        finishFinalization.yield(())
+        finishFinalization.finish()
+        try await quitting.value
+        XCTAssertTrue(quitWasAllowed)
+        XCTAssertEqual(spy.saved.count, 1)
+        XCTAssertEqual(spy.saved[0].lines.last?.text, "Final words before exit")
+    }
+
+    @MainActor
+    func testPrepareToQuitSaveFailureKeepsMeetingInMemory() async throws {
+        let spy = RecordingSaveSpy()
+        spy.failuresRemaining = 1
+        let c = MeetingController(intelligence: HeuristicIntelligence())
+        c.persistFinishedMeeting = { @MainActor meeting, summary in try spy.save(meeting, summary: summary) }
+        try await c.startRecording()
+        c.append(TranscriptLine(speaker: .me, text: "Do not lose this", at: Date()))
+        let id = c.meeting.id
+
+        do {
+            try await c.prepareToQuit()
+            XCTFail("Quit preparation must not succeed when saving fails")
+        } catch RecordingSaveSpy.Failure.diskFull {
+            XCTAssertFalse(c.isRecording)
+            XCTAssertEqual(c.meeting.id, id)
+            XCTAssertEqual(c.meeting.lines.last?.text, "Do not lose this")
+            XCTAssertNotNil(c.meeting.endedAt)
+            XCTAssertNotNil(c.captureError)
+        }
+
+        try await c.prepareToQuit() // a second Quit retries the same ended meeting
+        XCTAssertEqual(spy.attempts, 2)
+        XCTAssertEqual(spy.saved.count, 1)
+        XCTAssertTrue(c.meeting.lines.isEmpty)
+    }
+
+    @MainActor
+    func testPrepareToQuitSavesManualTranscriptWithoutActiveRecording() async throws {
+        let spy = RecordingSaveSpy()
+        let c = MeetingController(intelligence: HeuristicIntelligence())
+        c.persistFinishedMeeting = { @MainActor meeting, summary in try spy.save(meeting, summary: summary) }
+        c.append(TranscriptLine(speaker: .me, text: "Manually added note", at: Date()))
+
+        try await c.prepareToQuit()
+        XCTAssertEqual(spy.saved.count, 1)
+        XCTAssertEqual(spy.saved[0].lines.first?.text, "Manually added note")
+        XCTAssertNotNil(spy.saved[0].endedAt)
+        XCTAssertTrue(c.meeting.lines.isEmpty)
+    }
+
+    @MainActor
+    func testPrepareToQuitRejectsActiveMeetingWithoutStorage() async throws {
+        let c = MeetingController(intelligence: HeuristicIntelligence())
+        try await c.startRecording()
+        c.append(TranscriptLine(speaker: .me, text: "Unsaved", at: Date()))
+
+        do {
+            try await c.prepareToQuit()
+            XCTFail("Quit must not discard a transcript without a persistence hook")
+        } catch {
+            XCTAssertTrue(c.isRecording)
+            XCTAssertEqual(c.meeting.lines.last?.text, "Unsaved")
+        }
+    }
+
+    @MainActor
+    func testPrepareToQuitAllowsEmptyStoppedMeetingWithoutStorage() async throws {
+        let c = MeetingController(intelligence: HeuristicIntelligence())
+        try await c.startRecording()
+        try await c.stopRecording()
+        XCTAssertTrue(c.meeting.lines.isEmpty)
+
+        try await c.prepareToQuit()
+    }
 }

@@ -5,12 +5,14 @@ public enum RecordingTransitionError: LocalizedError {
     case inProgress
     case unsavedMeeting
     case noPendingSave
+    case persistenceUnavailable
 
     public var errorDescription: String? {
         switch self {
         case .inProgress: "Recording is already starting or stopping."
         case .unsavedMeeting: "Save the previous meeting before starting another recording."
         case .noPendingSave: "There is no stopped meeting to save."
+        case .persistenceUnavailable: "The local meeting store is unavailable; quitting would lose the transcript."
         }
     }
 }
@@ -138,6 +140,21 @@ public final class MeetingController: MeetingActions {
         isRecording = false
         meeting.endedAt = Date()
         try saveFinishedMeetingIfConfigured(preserveCaptureError: true)
+    }
+
+    /// Menu-bar Quit calls this before terminating. It waits for final audio and a confirmed save, and
+    /// also persists lines entered manually without ever starting the microphone.
+    public func prepareToQuit() async throws {
+        guard !isChangingRecording else { throw RecordingTransitionError.inProgress }
+        if isRecording || !meeting.lines.isEmpty {
+            guard persistFinishedMeeting != nil else { throw RecordingTransitionError.persistenceUnavailable }
+        }
+        if !isRecording, meeting.endedAt == nil, !meeting.lines.isEmpty {
+            meeting.endedAt = Date()
+            try saveFinishedMeetingIfConfigured(preserveCaptureError: true)
+        } else {
+            try await stopRecording()
+        }
     }
 
     /// A failed SwiftData save leaves the ended transcript in memory. Retry never reopens the microphone
