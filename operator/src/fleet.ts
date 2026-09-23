@@ -1,6 +1,6 @@
 /** Real Métis seats vs synthetic import rows. Tony-only approval for platform keys. */
 
-import { parseLicenseId } from '../../src/shared/operator-license'
+import { operatorLicenseActiveAt, parseLicenseId } from '../../src/shared/operator-license'
 import type { IssuedLicenseRow, OperatorStore } from './store'
 
 export { parseLicenseId }
@@ -144,7 +144,7 @@ export function issuedLicenseActive(
   now: number
 ): boolean {
   if (!row || row.revoked) return false
-  return row.exp * 1000 > now
+  return operatorLicenseActiveAt(row.exp, now)
 }
 
 /** Approve click or an active Operator-issued license. Revoke always wins. */

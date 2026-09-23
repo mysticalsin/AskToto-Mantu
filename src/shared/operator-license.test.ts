@@ -37,4 +37,16 @@ describe('operator license token', () => {
     expect(parseLicenseId('aabbccddeeff0011')).toBe('aabbccddeeff0011')
     expect(parseLicenseId('not-a-jti')).toBeNull()
   })
+
+  it('mints a signed V2 lifetime token without weakening V1 expiry', async () => {
+    const now = 1_725_000_000_000
+    const minted = await generateOperatorLicense(SECRET, { duration: 'lifetime', now, jti: '0123456789abcdef' })
+    expect(minted.token).toMatch(/^METIS-OP-2\.0123456789abcdef\.1725000000\.0\./)
+    expect(minted.claims.exp).toBe(0)
+    expect(isOperatorLicenseKey(minted.token)).toBe(true)
+    expect(await verifyOperatorLicense(SECRET, minted.token, now + 40 * 365 * 86_400_000)).toEqual({ ok: true, claims: minted.claims })
+    const forged = minted.token.replace('METIS-OP-2', 'METIS-OP-1')
+    expect(await verifyOperatorLicense(SECRET, forged, now)).toEqual({ ok: false, error: 'invalid' })
+    expect(parseOperatorLicense('METIS-OP-1.0123456789abcdef.1725000000.0.' + minted.token.split('.').at(-1))).toBeNull()
+  })
 })

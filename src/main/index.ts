@@ -5160,7 +5160,7 @@ function registerIpc(): void {
         operatorLicenseToken: token,
         operatorLicenseJti: result.jti!,
         operatorLicenseLast4: result.last4!,
-        operatorLicenseExpiresAt: result.expiresAt!,
+        operatorLicenseExpiresAt: result.expiresAt ?? null,
         // Clear the previous grant before applying this licence's confirmed response.
         operatorTier: null,
         operatorEntitlements: null,

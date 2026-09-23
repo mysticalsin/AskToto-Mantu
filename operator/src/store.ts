@@ -1,5 +1,6 @@
 import { type CrmSendRow } from './crm'
 import { mergeSeatLicenseLabel } from './fleet'
+import { operatorLicenseActiveAt } from '../../src/shared/operator-license'
 import { projectEventTelemetry } from './privacy'
 import { applyPulse, isSessionStale, type PulseKind, type SessionRow as SessionState } from './sessions'
 
@@ -718,7 +719,7 @@ export function memoryStore(): OperatorStore {
     },
     async bindIssuedLicense(jti, keyHash, deviceId, now) {
       const row = issued.get(jti)
-      if (!row || row.key_hash !== keyHash || row.revoked || row.exp * 1000 <= now) return false
+      if (!row || row.key_hash !== keyHash || row.revoked || !operatorLicenseActiveAt(row.exp, now)) return false
       if (row.activated_device && row.activated_device !== deviceId) return false
       if ((seats.get(deviceId)?.approval || '').trim().toLowerCase() === 'revoked') return false
       issued.set(jti, { ...row, activated_device: deviceId, activated_at: row.activated_at ?? now })

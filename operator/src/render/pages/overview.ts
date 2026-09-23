@@ -12,7 +12,7 @@ import { formatAvgDuration, geoCountryRollup } from '../../realtime-geo'
 import { esc, pageHeader, relativeTime as ago, type RenderCtx } from '../index'
 import { approvalPill, field, geoBar, kpiCard, MISSING, percentBar } from './_shared'
 
-function renderLicenseGenerateForm(): string {
+function renderLicenseGenerateForm(lifetimeIssuanceEnabled: boolean): string {
   return `<form class="key-form license-gen" data-license-generate method="post" action="/v1/admin/licenses/generate" autocomplete="off">
       <p class="sub muted">Pick how long it stays active. Paste the once-string into Métis → Settings → Operator → Operator license. Shown once. last4 after that.</p>
       <div class="row">
@@ -23,6 +23,7 @@ function renderLicenseGenerateForm(): string {
             <option value="30" selected>30 days</option>
             <option value="90">90 days</option>
             <option value="365">1 year</option>
+            ${lifetimeIssuanceEnabled ? '<option value="lifetime">Lifetime</option>' : ''}
           </select>
         </label>
         <button class="primary" type="submit">Generate license</button>
@@ -65,7 +66,7 @@ function renderInstallWorks(data: DashboardPayload): string {
       <li data-step="approve" class="${pending.length ? 'need' : approved ? 'done' : ''}"><b>Approve</b><span>Approve or license</span><small>${pending.length ? `${pending.length} pending` : approved ? `${approved} approved` : 'no seats yet'}</small></li>
       <li data-step="keys" class="${vaulted && approved ? 'done' : 'need'}"><b>Keys</b><span>Platform keys</span><small>${vaulted ? 'vault ready' : 'add a key on Keys'}</small></li>
     </ol>
-    ${renderLicenseGenerateForm()}
+    ${renderLicenseGenerateForm(data.licenses.lifetimeIssuanceEnabled)}
     ${body}
   </article>`
 }

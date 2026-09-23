@@ -124,6 +124,14 @@ describe('asks table', () => {
 })
 
 describe('licenses table', () => {
+  it('keeps a lifetime license active without exporting an epoch-zero expiry date', async () => {
+    const store = memoryStore()
+    await store.putIssuedLicense(issued({ jti: 'lic-lifetime', days: 0, exp: 0 }))
+    const rows = await collectAll(exportTableDef('licenses').rows(store, { now: NOW + 40 * 365 * 86_400_000 }))
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ jti: 'lic-lifetime', days: 0, exp: null, status: 'active' })
+  })
+
   it('carries last4 only, never a full license string, and derives status', async () => {
     const store = memoryStore()
     await store.putIssuedLicense(issued({ jti: 'lic-active' }))

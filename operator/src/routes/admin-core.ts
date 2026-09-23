@@ -13,7 +13,7 @@ import { html, json, newCspNonce } from '../http'
 import type { D1DatabaseLike } from '../d1'
 import { listKeysJson, revokeVaultKey, rotateVaultKey, writeVaultKey } from '../keys'
 import { LICENSES_EMPTY, parseApproval } from '../fleet'
-import { mintOperatorLicense } from '../licenses/generate'
+import { lifetimeIssuanceEnabled, mintOperatorLicense } from '../licenses/generate'
 import { renderConsole } from '../ui'
 import { defineRoute } from './registry'
 import { auditLog, cloudflareForDashboard, keyFlags, param, safeAuditText, stripSecrets, type AdminCtx } from './admin-ctx'
@@ -219,7 +219,7 @@ export function registerAdminCoreRoutes(): void {
     auth: 'admin',
     handler: async (request, ctx) => {
       const nonce = newCspNonce()
-      const dash = await buildDashboard(ctx.store, ctx.email, ctx.now, keyFlags(ctx.env), await cloudflareForDashboard(ctx.store, ctx.env, ctx.opts, ctx.now), await valueSettings(ctx))
+      const dash = await buildDashboard(ctx.store, ctx.email, ctx.now, keyFlags(ctx.env), await cloudflareForDashboard(ctx.store, ctx.env, ctx.opts, ctx.now), await valueSettings(ctx), lifetimeIssuanceEnabled(ctx.env))
       return html(renderConsole(dash, { theme: readThemeCookie(request) }), { nonce })
     }
   })
@@ -230,7 +230,7 @@ export function registerAdminCoreRoutes(): void {
     handler: async (_request, ctx) =>
       json(
         stripSecrets(
-          await buildDashboard(ctx.store, ctx.email, ctx.now, keyFlags(ctx.env), await cloudflareForDashboard(ctx.store, ctx.env, ctx.opts, ctx.now), await valueSettings(ctx))
+          await buildDashboard(ctx.store, ctx.email, ctx.now, keyFlags(ctx.env), await cloudflareForDashboard(ctx.store, ctx.env, ctx.opts, ctx.now), await valueSettings(ctx), lifetimeIssuanceEnabled(ctx.env))
         )
       )
   })
@@ -384,7 +384,7 @@ export function registerAdminCoreRoutes(): void {
     auth: 'admin',
     handler: async (request, ctx) => {
       const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
-      const minted = await mintOperatorLicense(ctx, { days: body.days, actor: ctx.email })
+      const minted = await mintOperatorLicense(ctx, { days: body.days, duration: body.duration, actor: ctx.email })
       if (!minted.ok) return json({ ok: false, error: minted.error }, minted.status)
       return json({
         ok: true,

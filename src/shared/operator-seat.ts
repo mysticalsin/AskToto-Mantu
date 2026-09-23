@@ -40,7 +40,7 @@ const MAX_HOSTNAME_LEN = 64
 // contains these words, and a stray secret landing in the hostname field (misconfigured env var, a
 // copy-paste mistake) must never reach the wire.
 const SECRET_WORDS = /(secret|password|passwd|api[_-]?key|apikey|private[_-]?key|bearer|credential|token)/i
-const SECRET_PREFIXES = /^(sk-|ghp_|gho_|glpat-|xox[baprs]-|akia|metis-op-1)/i
+const SECRET_PREFIXES = /^(sk-|ghp_|gho_|glpat-|xox[baprs]-|akia|metis-op-[12])/i
 
 /** Opaque, high-entropy blobs (tokens, keys) read as one long run of base64/hex-ish characters with no
  *  separators. Real hostnames almost always carry a dot or hyphen well before this length; the few that
@@ -90,7 +90,7 @@ export function sanitizeSeatLicenseLast4(raw: unknown): string | undefined {
   return alnum.slice(-4)
 }
 
-/** Operator-issued license jti (METIS-OP-1 format): 16 lowercase hex chars only. */
+/** Operator-issued license jti (METIS-OP-1/2 format): 16 lowercase hex chars only. */
 export function sanitizeSeatLicenseId(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined
   const v = raw.trim().toLowerCase()

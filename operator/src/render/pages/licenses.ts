@@ -8,7 +8,7 @@ import type { DashboardPayload } from '../../dashboard'
 import { esc, pageHeader, type RenderCtx } from '../index'
 import { approvalPill, field, when } from './_shared'
 
-function renderLicenseGenerateForm(): string {
+function renderLicenseGenerateForm(lifetimeIssuanceEnabled: boolean): string {
   return `<form class="key-form license-gen" data-license-generate method="post" action="/v1/admin/licenses/generate" autocomplete="off">
       <p class="sub muted">Pick how long it stays active. Paste the once-string into Métis → Settings → Operator → Operator license. Shown once. last4 after that.</p>
       <div class="row">
@@ -19,6 +19,7 @@ function renderLicenseGenerateForm(): string {
             <option value="30" selected>30 days</option>
             <option value="90">90 days</option>
             <option value="365">1 year</option>
+            ${lifetimeIssuanceEnabled ? '<option value="lifetime">Lifetime</option>' : ''}
           </select>
         </label>
         <button class="primary" type="submit">Generate license</button>
@@ -34,17 +35,18 @@ function renderLicenseGenerateForm(): string {
 function renderLicenseGenerate(data: DashboardPayload): string {
   const issued = (data.licenses.issued || [])
     .map((r) => {
-      const active = !r.revoked && r.exp * 1000 > Date.now()
+      const lifetime = r.days === 0 && r.exp === 0
+      const active = !r.revoked && (lifetime || r.exp * 1000 > Date.now())
       const status = r.revoked ? 'revoked' : active ? 'active' : 'expired'
       return `<tr data-license-status="${status}">
         <td class="muted" data-license-last4="${esc(r.last4)}">··${esc(r.last4)}</td>
-        <td class="muted">${r.days}d</td>
-        <td class="muted">${esc(when(r.exp * 1000))}</td>
+        <td class="muted">${lifetime ? 'Lifetime' : `${r.days}d`}</td>
+        <td class="muted">${lifetime ? 'Never' : esc(when(r.exp * 1000))}</td>
         <td>${r.revoked ? '<span class="pill">revoked</span>' : active ? '<span class="pill up">active</span>' : '<span class="muted">expired</span>'}</td>
       </tr>`
     })
     .join('')
-  return `${renderLicenseGenerateForm()}
+  return `${renderLicenseGenerateForm(data.licenses.lifetimeIssuanceEnabled)}
     ${
       issued
         ? `<table data-issued-licenses><thead><tr><th>Last4</th><th>Duration</th><th>Expires</th><th></th></tr></thead><tbody>${issued}</tbody></table>`

@@ -466,6 +466,15 @@ describe.each(['memory', 'D1'] as const)('%s atomic licence binding', (backend) 
     expect((await subject.getIssuedLicense(jti))?.activated_at).toBe(now)
   })
 
+  it('binds a lifetime license decades later without bypassing hash and revocation checks', async () => {
+    await subject.updateIssuedLicense(jti, { days: 0, exp: 0 })
+    const later = now + 40 * 365 * 86_400_000
+    expect(await subject.bindIssuedLicense(jti, 'wrong-hash', 'device-a', later)).toBe(false)
+    expect(await subject.bindIssuedLicense(jti, 'verified-token-hash', 'device-a', later)).toBe(true)
+    await subject.revokeIssuedLicense(jti, later)
+    expect(await subject.bindIssuedLicense(jti, 'verified-token-hash', 'device-a', later + 1)).toBe(false)
+  })
+
   it.each(['revoked', 'expired', 'wrong-hash', 'seat-revoked'] as const)('refuses %s at the mutation itself', async (reason) => {
     if (reason === 'revoked') await subject.revokeIssuedLicense(jti, now)
     if (reason === 'expired') await subject.updateIssuedLicense(jti, { exp: now / 1000 })

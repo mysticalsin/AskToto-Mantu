@@ -6,6 +6,40 @@ import { memoryStore } from './store'
 import { TEST_INGEST_SECRET, TEST_PROMPT_KEY, TEST_VAULT_KEY } from './test-fixtures'
 
 describe('MQA-293 desktop licence handshake with the Operator Worker', () => {
+  it('activates a V2 lifetime license decades later and still honors revocation', async () => {
+    const issuedAt = 1_725_000_000_000
+    const now = issuedAt + 40 * 365 * 86_400_000
+    const store = memoryStore()
+    const env: Env = {
+      OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET,
+      OPERATOR_PROMPT_KEY: TEST_PROMPT_KEY,
+      OPERATOR_SKILL_PRIVATE_KEY: '',
+      OPERATOR_VAULT_KEY: TEST_VAULT_KEY,
+      OPERATOR_LIFETIME_ISSUANCE_ENABLED: '1'
+    }
+    const access = { getIdentity: async () => ({ email: 'tony.walteur@gmail.com' }) }
+    const minted = await handleRequest(new Request('https://operator.test/v1/admin/licenses/generate', {
+      method: 'POST', body: JSON.stringify({ duration: 'lifetime' })
+    }), env, { access }, { store, now: issuedAt })
+    expect(minted.status).toBe(200)
+    const { license, jti } = await minted.json() as { license: string; jti: string }
+    const deviceId = hashOperatorId('synthetic-lifetime-device')
+    const heartbeat = () => {
+      const body = JSON.stringify({ os: 'win32', appVersion: '1.9.6', license: 'unlicensed' })
+      const headers = operatorHmacHeaders(license, deviceId, body, now)
+      expect(headers[OPERATOR_LICENSE_HEADER]).toBe(license)
+      return handleRequest(new Request('https://operator.test/v1/heartbeat', {
+        method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body
+      }), env, {}, { store, now })
+    }
+    expect((await heartbeat()).status).toBe(200)
+    expect(await store.getIssuedLicense(jti)).toMatchObject({ activated_device: deviceId, exp: 0 })
+    await store.revokeIssuedLicense(jti, now)
+    const refused = await heartbeat()
+    expect(refused.status).toBe(403)
+    expect(await refused.json()).toMatchObject({ code: 'license-revoked' })
+  })
+
   it.each(['text', 'screenshot'] as const)('mints, activates and streams a %s Ask using the desktop signer without a fleet secret on the device', async (kind) => {
     const now = 1_725_000_000_000
     const store = memoryStore()

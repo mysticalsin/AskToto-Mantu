@@ -1,5 +1,5 @@
 /**
- * Desktop-side Operator seat license (METIS-OP-1) activation (PLAN.md P2.2b #1).
+ * Desktop-side Operator seat license (METIS-OP-1/2) activation (PLAN.md P2.2b #1).
  *
  * This is a LOCAL, format-only parse: `parseOperatorLicense` (shared/operator-license.ts) checks the
  * five-part shape and extracts jti/iat/exp, but never verifies the HMAC signature — that needs
@@ -17,8 +17,8 @@ export interface OperatorLicenseActivateResult {
   error?: string
   jti?: string
   last4?: string
-  /** Epoch ms, from the token's own (unsigned) exp claim. */
-  expiresAt?: number
+  /** Epoch ms from the token's exp claim, or null for a V2 lifetime token. */
+  expiresAt?: number | null
 }
 
 /** `raw` is untyped because it arrives straight off an IPC payload. Trims first so a pasted string with
@@ -29,7 +29,7 @@ export function activateOperatorLicenseToken(raw: unknown, now: number = Date.no
   if (!token) return { ok: false, error: 'Enter an Operator license.' }
   const parsed = parseOperatorLicense(token)
   if (!parsed) return { ok: false, error: "That doesn't look like an Operator license." }
-  const expiresAt = parsed.exp * 1000
-  if (expiresAt <= now) return { ok: false, error: 'This Operator license has expired.' }
+  const expiresAt = parsed.exp === 0 ? null : parsed.exp * 1000
+  if (expiresAt !== null && expiresAt <= now) return { ok: false, error: 'This Operator license has expired.' }
   return { ok: true, jti: parsed.jti, last4: operatorLicenseLast4(token), expiresAt }
 }

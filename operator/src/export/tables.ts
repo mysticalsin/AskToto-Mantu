@@ -278,7 +278,7 @@ function projectLicense(row: IssuedLicenseRow, now: number): ExportRow {
     last4: row.last4,
     days: row.days,
     iat: row.iat * 1000,
-    exp: row.exp * 1000,
+    exp: row.exp === 0 ? null : row.exp * 1000,
     status: licenseStatusOf(row, now),
     tier: row.tier ?? null,
     group_id: row.group_id ?? null,

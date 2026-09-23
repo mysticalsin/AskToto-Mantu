@@ -26,6 +26,8 @@ export interface Env {
   OPERATOR_VERSION?: string
   OPERATOR_BUILT_AT?: string
   OPERATOR_ENV?: string
+  /** Opt-in only after both Worker and desktop understand METIS-OP-2. */
+  OPERATOR_LIFETIME_ISSUANCE_ENABLED?: string
   TEAM_DOMAIN?: string
   POLICY_AUD?: string
   CF_OAUTH_CLIENT_ID?: string

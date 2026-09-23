@@ -218,7 +218,7 @@ function licenseStateOf(seat: Pick<SeatRow, 'approval' | 'license'>, issued: Iss
   if (isApprovedSeat(seat)) return 'approved'
   if (issued) {
     if (issued.revoked) return 'revoked'
-    if (issued.exp * 1000 <= now) return 'expired'
+    if (!issuedLicenseActive(issued, now)) return 'expired'
     return 'licensed'
   }
   return 'pending'
@@ -532,6 +532,7 @@ export function registerGroupsRoutes(): void {
 
       const minted = await mintOperatorLicense(ctx, {
         days: body.days,
+        duration: body.duration,
         groupId: id,
         tier,
         member,

@@ -1,5 +1,5 @@
 import { OPERATOR_LICENSE_HEADER } from '../../src/shared/operator-hmac'
-import { operatorLicenseLast4, verifyOperatorLicense, type OperatorLicenseClaims } from '../../src/shared/operator-license'
+import { operatorLicenseActiveAt, operatorLicenseLast4, verifyOperatorLicense, type OperatorLicenseClaims } from '../../src/shared/operator-license'
 import { sha256Hex } from './crypto'
 import { timingSafeEqualHex, verifyIngestHmac, type HmacCheck, type HmacFail } from './hmac'
 import type { IssuedLicenseRow, OperatorStore, SeatRow } from './store'
@@ -23,7 +23,7 @@ function issuedLicenseFailure(
     return refused('license-invalid', 'This Métis licence could not be verified.', 401)
   }
   if (issued.revoked) return refused('license-revoked', 'This Métis licence has been revoked.')
-  if (issued.exp * 1000 <= now) return refused('license-expired', 'This Métis licence has expired.')
+  if (!operatorLicenseActiveAt(issued.exp, now)) return refused('license-expired', 'This Métis licence has expired.')
   if (issued.iat !== claims.iat || issued.exp !== claims.exp) {
     return refused('license-invalid', 'This Métis licence could not be verified.', 401)
   }

@@ -153,7 +153,7 @@ Every `POST` is method-checked, JSON-only, CSRF-checked, and returns `{ ok, ... 
 | `GET /v1/admin/asks`, `GET /v1/admin/asks/:id` | Redacted list; single-row Reveal is audited and returns plaintext only for that one call. |
 | `POST /v1/admin/skills/draft`, `.../:id/(approve\|reject\|push)` | Skill-pack review flow. Approve without Push does nothing to a seat. |
 | `POST /v1/admin/crm/:id/retry` | Flips a failed/expired CRM send back to pending. Never auto-sends. |
-| `POST /v1/admin/licenses/generate` | Mints an Operator license; the token string is shown once. |
+| `POST /v1/admin/licenses/generate` | Mints an Operator license; the token string is shown once. `{ days: 365 }` remains a one-year V1 license. `{ duration: "lifetime" }` mints a V2 license only when `OPERATOR_LIFETIME_ISSUANCE_ENABLED=1`. |
 | `GET /v1/admin/licenses/issued`, `GET /v1/admin/licenses` | Issued and seat-facing license views. |
 | `POST /v1/admin/licenses` , `.../:id/(approve\|revoke)` | Seat approval and license revoke actions, audited. |
 
@@ -217,6 +217,13 @@ Full step-by-step procedures live in **`docs/operator/RUNBOOKS.md`**. Summary:
   Rollback: `npx wrangler@4 rollback [--env staging]`.
 - **Migrate.** `node operator/scripts/migrate.mjs --remote [--env staging]`, idempotent,
   statement by statement.
+- **Lifetime rollout.** Keep `OPERATOR_LIFETIME_ISSUANCE_ENABLED` unset. Deploy the V2-aware
+  Worker first, then the macOS and Windows desktop builds. Verify both desktop builds and Worker
+  revocation/seat enforcement in staging before setting the flag to `1` in the target Worker environment.
+  Issue V2 only to seats confirmed to be running a V2-aware desktop; older clients cannot activate it.
+  The flag controls both the portal option and API issuance; setting anything other than `1`
+  keeps issuance off. V1 one-year licenses continue to work. V2 uses `days=0, exp=0` in the
+  existing `issued_licenses` integer columns, so no D1 schema migration is needed.
 - **Backup and restore.** `node operator/scripts/backup.mjs [--env staging]` exports D1 to
   `operator/backups/` (gitignored). D1 Time Travel covers most recovery needs without a file at
   all; `--restore <file> --yes` covers a full re-seed.

@@ -19,4 +19,49 @@ describe('renderLicenses (QA fixture)', () => {
     }
     expect(html).not.toContain('style="')
   })
+
+  it('offers one year but hides Lifetime when issuance is disabled', async () => {
+    const data = await fixtureDashboard()
+    data.licenses.lifetimeIssuanceEnabled = false
+
+    const html = renderLicenses(data, CTX)
+
+    expect(html).toContain('<option value="365">1 year</option>')
+    expect(html).not.toContain('<option value="lifetime">Lifetime</option>')
+  })
+
+  it('offers Lifetime when issuance is enabled', async () => {
+    const data = await fixtureDashboard()
+    data.licenses.lifetimeIssuanceEnabled = true
+
+    const html = renderLicenses(data, CTX)
+
+    expect(html).toContain('<option value="365">1 year</option>')
+    expect(html).toContain('<option value="lifetime">Lifetime</option>')
+  })
+
+  it('shows an unrevoked lifetime license as active with no expiry', async () => {
+    const data = await fixtureDashboard()
+    data.licenses.issued = [{ ...data.licenses.issued[0], last4: 'LT01', days: 0, exp: 0, revoked: 0 }]
+
+    const html = renderLicenses(data, CTX)
+
+    expect(html).toContain('data-license-status="active"')
+    expect(html).toContain('data-license-last4="LT01"')
+    expect(html).toContain('<td class="muted">Lifetime</td>')
+    expect(html).toContain('<td class="muted">Never</td>')
+    expect(html).toContain('<span class="pill up">active</span>')
+  })
+
+  it('keeps a revoked lifetime license revoked', async () => {
+    const data = await fixtureDashboard()
+    data.licenses.issued = [{ ...data.licenses.issued[0], last4: 'LT02', days: 0, exp: 0, revoked: 1 }]
+
+    const html = renderLicenses(data, CTX)
+
+    expect(html).toContain('data-license-status="revoked"')
+    expect(html).toContain('<span class="pill">revoked</span>')
+    expect(html).toContain('<td class="muted">Lifetime</td>')
+    expect(html).toContain('<td class="muted">Never</td>')
+  })
 })

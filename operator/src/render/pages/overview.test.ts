@@ -69,4 +69,15 @@ describe('renderOverview (QA fixture)', () => {
     expect(html).toContain('href="#events"')
     expect(html).toContain('Open Events')
   })
+
+  it('shows Lifetime only when issuance is enabled and keeps one year available', async () => {
+    const data = await fixtureDashboard()
+    data.licenses.lifetimeIssuanceEnabled = false
+    expect(renderOverview(data, CTX)).not.toContain('<option value="lifetime">Lifetime</option>')
+
+    data.licenses.lifetimeIssuanceEnabled = true
+    const html = renderOverview(data, CTX)
+    expect(html).toContain('<option value="365">1 year</option>')
+    expect(html).toContain('<option value="lifetime">Lifetime</option>')
+  })
 })

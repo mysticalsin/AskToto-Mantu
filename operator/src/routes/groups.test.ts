@@ -39,7 +39,8 @@ async function call(
   path: string,
   store: ReturnType<typeof memoryStore>,
   body?: unknown,
-  headers: Record<string, string> = {}
+  headers: Record<string, string> = {},
+  envOverrides: Partial<Env> = {}
 ) {
   return handleRequest(
     new Request(`https://operator.test${path}`, {
@@ -47,7 +48,7 @@ async function call(
       headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin', ...headers },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {})
     }),
-    env(),
+    { ...env(), ...envOverrides },
     { access: tonyAccess },
     { store, now: NOW }
   )
@@ -303,6 +304,108 @@ describe('members', () => {
 })
 
 describe('POST /v1/admin/groups/:id/licenses/generate', () => {
+  it('refuses lifetime issuance by default without storing a license', async () => {
+    const store = memoryStore()
+    const created = await json<{ group: { id: string } }>(await call('POST', '/v1/admin/groups', store, { name: 'Amaris', tier: 'metis' }))
+
+    const res = await call('POST', `/v1/admin/groups/${created.group.id}/licenses/generate`, store, { duration: 'lifetime' })
+
+    expect(res.status).toBe(403)
+    expect(await store.listIssuedLicenses()).toHaveLength(0)
+  })
+
+  it('issues a V2 lifetime group license only when enabled', async () => {
+    const store = memoryStore()
+    const created = await json<{ group: { id: string } }>(await call('POST', '/v1/admin/groups', store, { name: 'Amaris', tier: 'metis-light' }))
+    const groupId = created.group.id
+
+    const res = await call(
+      'POST',
+      `/v1/admin/groups/${groupId}/licenses/generate`,
+      store,
+      { duration: 'lifetime', member: 'a@amaris.com' },
+      {},
+      { OPERATOR_LIFETIME_ISSUANCE_ENABLED: '1' }
+    )
+
+    expect(res.status).toBe(200)
+    const body = await json<{ license: string; jti: string; days: number; exp: number; groupId: string; tier: string; member: string }>(res)
+    expect(body.license.startsWith('METIS-OP-2.')).toBe(true)
+    expect(body).toMatchObject({ days: 0, exp: 0, groupId, tier: 'metis-light', member: 'a@amaris.com' })
+    expect((await verifyOperatorLicense(TEST_INGEST_SECRET, body.license, NOW + 40 * 365 * 86_400_000)).ok).toBe(true)
+
+    const stored = await store.getIssuedLicense(body.jti)
+    expect(stored).toMatchObject({ days: 0, exp: 0, group_id: groupId, tier: 'metis-light', member: 'a@amaris.com' })
+    expect(JSON.stringify(stored)).not.toContain(body.license)
+  })
+
+  it('still treats a lifetime group license as active decades later', async () => {
+    const store = memoryStore()
+    const created = await json<{ group: { id: string } }>(await call('POST', '/v1/admin/groups', store, { name: 'Amaris', tier: 'metis' }))
+    const groupId = created.group.id
+    const issued = await call(
+      'POST',
+      `/v1/admin/groups/${groupId}/licenses/generate`,
+      store,
+      { duration: 'lifetime' },
+      {},
+      { OPERATOR_LIFETIME_ISSUANCE_ENABLED: '1' }
+    )
+    expect(issued.status).toBe(200)
+
+    const farFuture = NOW + 40 * 365 * 86_400_000
+    const groups = await handleRequest(
+      new Request('https://operator.test/v1/admin/groups'),
+      env(),
+      { access: tonyAccess },
+      { store, now: farFuture }
+    )
+    expect(groups.status).toBe(200)
+    const groupList = await json<{ groups: { id: string; licensesActive: number }[] }>(groups)
+    expect(groupList.groups.find((group) => group.id === groupId)?.licensesActive).toBe(1)
+
+    const deletion = await handleRequest(
+      new Request(`https://operator.test/v1/admin/groups/${groupId}`, { method: 'DELETE', headers: { 'sec-fetch-site': 'same-origin' } }),
+      env(),
+      { access: tonyAccess },
+      { store, now: farFuture }
+    )
+    expect(deletion.status).toBe(409)
+    expect((await json<{ code: string }>(deletion)).code).toBe('has-active-licenses')
+  })
+
+  it('keeps a 365-day group license finite and V1 when lifetime issuance is enabled', async () => {
+    const store = memoryStore()
+    const created = await json<{ group: { id: string } }>(await call('POST', '/v1/admin/groups', store, { name: 'Amaris', tier: 'metis' }))
+
+    const res = await call(
+      'POST',
+      `/v1/admin/groups/${created.group.id}/licenses/generate`,
+      store,
+      { days: 365 },
+      {},
+      { OPERATOR_LIFETIME_ISSUANCE_ENABLED: '1' }
+    )
+
+    expect(res.status).toBe(200)
+    const body = await json<{ license: string; days: number; exp: number }>(res)
+    expect(body.license.startsWith('METIS-OP-1.')).toBe(true)
+    expect(body.days).toBe(365)
+    expect(body.exp).toBe(Math.floor(NOW / 1000) + 365 * 86_400)
+    expect((await verifyOperatorLicense(TEST_INGEST_SECRET, body.license, NOW + 366 * 86_400_000)).ok).toBe(false)
+  })
+
+  it('rejects ambiguous lifetime terms and numeric zero even when enabled', async () => {
+    const store = memoryStore()
+    const created = await json<{ group: { id: string } }>(await call('POST', '/v1/admin/groups', store, { name: 'Amaris', tier: 'metis' }))
+    const path = `/v1/admin/groups/${created.group.id}/licenses/generate`
+    const enabled = { OPERATOR_LIFETIME_ISSUANCE_ENABLED: '1' }
+
+    expect((await call('POST', path, store, { duration: 'lifetime', days: 365 }, {}, enabled)).status).toBe(400)
+    expect((await call('POST', path, store, { days: 0 }, {}, enabled)).status).toBe(400)
+    expect(await store.listIssuedLicenses()).toHaveLength(0)
+  })
+
   it('mints a license that verifies, defaults tier to the group tier, and stores group_id + tier on the issued row', async () => {
     const store = memoryStore()
     const created = await json<{ group: { id: string } }>(await call('POST', '/v1/admin/groups', store, { name: 'Amaris', tier: 'metis-light' }))

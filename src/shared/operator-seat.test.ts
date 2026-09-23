@@ -24,6 +24,7 @@ describe('sanitizeSeatHostname', () => {
   it('never ships a secret-looking string', () => {
     expect(sanitizeSeatHostname('sk-ant-api03-abcdefghijklmnop')).toBeUndefined()
     expect(sanitizeSeatHostname('METIS-OP-1.abcd1234.1.2.sig')).toBeUndefined()
+    expect(sanitizeSeatHostname('METIS-OP-2.abcd1234.1.0.sig')).toBeUndefined()
     expect(sanitizeSeatHostname('my-api-key-box')).toBeUndefined()
     expect(sanitizeSeatHostname('bearer-token-host')).toBeUndefined()
     // A long opaque run with no dots/spaces reads as a token, not a hostname.

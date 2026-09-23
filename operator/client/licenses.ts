@@ -5,6 +5,7 @@
  * the click happened on, not a hardcoded one. Generate patches the once-string box in place
  * without a reload so the string stays visible either way. */
 import { api } from './api'
+import { licenseGenerateRequest } from './license-request'
 import { currentPage, rerender } from './main'
 import { toast } from './toasts'
 
@@ -37,7 +38,7 @@ export function initLicenseActions(): void {
     form.addEventListener('submit', async function (e) {
       e.preventDefault()
       var fd = new FormData(form)
-      var j = await api('/v1/admin/licenses/generate', { days: Number(fd.get('days')) })
+      var j = await api('/v1/admin/licenses/generate', licenseGenerateRequest(String(fd.get('days') ?? '')))
       var root = form.parentElement
       var box = root && root.querySelector('[data-license-once]')
       var input = root && (root.querySelector('[data-license-once-value]') as HTMLInputElement | null)

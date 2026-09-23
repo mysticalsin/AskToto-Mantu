@@ -53,6 +53,55 @@ async function signed(
 let store = memoryStore()
 
 describe('Operator generate license', () => {
+  it('reports the backend issuance capability in dashboard JSON', async () => {
+    store = memoryStore()
+    const request = () => new Request('https://operator.test/v1/admin/dashboard')
+    const disabled = await handleRequest(request(), env(), { access: tony }, { store, now: NOW })
+    const disabledBody = await disabled.json() as { licenses: { lifetimeIssuanceEnabled?: boolean } }
+    expect(disabledBody.licenses.lifetimeIssuanceEnabled).toBe(false)
+    const enabled = await handleRequest(request(), { ...env(), OPERATOR_LIFETIME_ISSUANCE_ENABLED: '1' }, { access: tony }, { store, now: NOW })
+    const enabledBody = await enabled.json() as { licenses: { lifetimeIssuanceEnabled?: boolean } }
+    expect(enabledBody.licenses.lifetimeIssuanceEnabled).toBe(true)
+  })
+
+  it('keeps lifetime issuance disabled by default and mints V2 only with the explicit backend gate', async () => {
+    store = memoryStore()
+    const request = () => new Request('https://operator.test/v1/admin/licenses/generate', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ duration: 'lifetime' })
+    })
+    const disabled = await handleRequest(request(), env(), { access: tony }, { store, now: NOW })
+    expect(disabled.status).toBe(403)
+    expect(await store.listIssuedLicenses()).toHaveLength(0)
+
+    const enabledEnv = { ...env(), OPERATOR_LIFETIME_ISSUANCE_ENABLED: '1' }
+    const enabled = await handleRequest(request(), enabledEnv, { access: tony }, { store, now: NOW })
+    expect(enabled.status).toBe(200)
+    const body = await enabled.json() as { license: string; jti: string; days: number; exp: number }
+    expect(body.license).toMatch(/^METIS-OP-2\./)
+    expect(body.days).toBe(0)
+    expect(body.exp).toBe(0)
+    expect(await verifyOperatorLicense(TEST_INGEST_SECRET, body.license, NOW + 40 * 365 * 86_400_000)).toMatchObject({ ok: true })
+    const stored = await store.getIssuedLicense(body.jti)
+    expect(stored).toMatchObject({ days: 0, exp: 0, revoked: 0 })
+    expect(JSON.stringify(stored)).not.toContain(body.license)
+    expect((await store.listAudit(10))[0].detail).toContain('lifetime')
+  })
+
+  it('does not interpret days zero or ambiguous requests as lifetime, even when enabled', async () => {
+    store = memoryStore()
+    for (const requestBody of [
+      { days: 0 },
+      { days: 365, duration: 'lifetime' },
+      { duration: 'forever' }
+    ]) {
+      const res = await handleRequest(new Request('https://operator.test/v1/admin/licenses/generate', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(requestBody)
+      }), { ...env(), OPERATOR_LIFETIME_ISSUANCE_ENABLED: '1' }, { access: tony }, { store, now: NOW })
+      expect(res.status).toBe(400)
+    }
+    expect(await store.listIssuedLicenses()).toHaveLength(0)
+  })
+
   it('mints a token Tony can paste, stores last4 only, and 401s without Access', async () => {
     store = memoryStore()
     const unauth = await handleRequest(

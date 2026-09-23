@@ -1,9 +1,10 @@
 /**
- * Operator-issued seat license (METIS-OP-1).
+ * Operator-issued seat license (METIS-OP-1 time-bound, METIS-OP-2 lifetime).
  * HMAC-SHA256 with OPERATOR_INGEST_SECRET. Not the Fly ATK- / JWS product.
  */
 
 export const OPERATOR_LICENSE_PREFIX = 'METIS-OP-1'
+export const OPERATOR_LICENSE_LIFETIME_PREFIX = 'METIS-OP-2'
 export const OPERATOR_LICENSE_MAX = 200
 export const OPERATOR_LICENSE_DAYS = [1, 7, 30, 90, 365] as const
 
@@ -13,7 +14,10 @@ export type OperatorLicenseClaims = {
   exp: number
 }
 
-export type OperatorLicenseParsed = OperatorLicenseClaims & { sig: string }
+export type OperatorLicenseParsed = OperatorLicenseClaims & {
+  sig: string
+  prefix: typeof OPERATOR_LICENSE_PREFIX | typeof OPERATOR_LICENSE_LIFETIME_PREFIX
+}
 
 export type OperatorLicenseFail = { ok: false; error: 'invalid' | 'expired' }
 export type OperatorLicenseOk = { ok: true; claims: OperatorLicenseClaims }
@@ -21,17 +25,28 @@ export type OperatorLicenseOk = { ok: true; claims: OperatorLicenseClaims }
 const enc = new TextEncoder()
 
 export function isOperatorLicenseKey(key: string): boolean {
-  return key.trim().startsWith(`${OPERATOR_LICENSE_PREFIX}.`)
+  const value = key.trim()
+  return value.startsWith(`${OPERATOR_LICENSE_PREFIX}.`) || value.startsWith(`${OPERATOR_LICENSE_LIFETIME_PREFIX}.`)
 }
 
-export function operatorLicenseCanonical(jti: string, iat: number, exp: number): string {
-  return `${OPERATOR_LICENSE_PREFIX}.${jti}.${iat}.${exp}`
+export function operatorLicenseCanonical(
+  jti: string,
+  iat: number,
+  exp: number,
+  prefix: typeof OPERATOR_LICENSE_PREFIX | typeof OPERATOR_LICENSE_LIFETIME_PREFIX = OPERATOR_LICENSE_PREFIX
+): string {
+  return `${prefix}.${jti}.${iat}.${exp}`
 }
 
 export function parseOperatorLicenseDays(raw: unknown): number | null {
   const n = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : NaN
   if (!Number.isInteger(n) || n < 1 || n > 365) return null
   return n
+}
+
+/** A signed V2 lifetime token stores zero; V1 always carries a positive expiry. */
+export function operatorLicenseActiveAt(exp: number, now: number): boolean {
+  return exp === 0 || exp * 1000 > now
 }
 
 export function parseLicenseId(raw: unknown): string | null {
@@ -51,13 +66,15 @@ export function parseOperatorLicense(token: string): OperatorLicenseParsed | nul
   const parts = raw.split('.')
   if (parts.length !== 5) return null
   const [prefix, jti, iatRaw, expRaw, sig] = parts
-  if (prefix !== OPERATOR_LICENSE_PREFIX) return null
+  if (prefix !== OPERATOR_LICENSE_PREFIX && prefix !== OPERATOR_LICENSE_LIFETIME_PREFIX) return null
   if (!/^[a-f0-9]{16}$/.test(jti)) return null
   if (!/^[A-Za-z0-9_-]{20,86}$/.test(sig)) return null
   const iat = Number(iatRaw)
   const exp = Number(expRaw)
-  if (!Number.isInteger(iat) || !Number.isInteger(exp) || exp <= iat) return null
-  return { jti, iat, exp, sig }
+  if (!Number.isInteger(iat) || !Number.isInteger(exp)) return null
+  if (prefix === OPERATOR_LICENSE_PREFIX && exp <= iat) return null
+  if (prefix === OPERATOR_LICENSE_LIFETIME_PREFIX && exp !== 0) return null
+  return { jti, iat, exp, sig, prefix }
 }
 
 export function bytesToB64url(bytes: Uint8Array): string {
@@ -89,18 +106,20 @@ export function newLicenseJti(): string {
 
 export async function generateOperatorLicense(
   secret: string,
-  opts: { days: number; now?: number; jti?: string }
+  opts: ({ days: number; duration?: never } | { duration: 'lifetime'; days?: never }) & { now?: number; jti?: string }
 ): Promise<{ token: string; claims: OperatorLicenseClaims; last4: string; days: number }> {
-  const days = parseOperatorLicenseDays(opts.days)
-  if (!days) throw new Error('days must be 1-365')
+  const lifetime = opts.duration === 'lifetime' && opts.days === undefined
+  const days = lifetime ? 0 : parseOperatorLicenseDays(opts.days)
+  if (days === null || (!lifetime && opts.duration !== undefined)) throw new Error('days must be 1-365')
   if (!secret.trim()) throw new Error('missing operator ingest secret')
   const nowSec = Math.floor((opts.now ?? Date.now()) / 1000)
   const claims: OperatorLicenseClaims = {
     jti: (opts.jti || newLicenseJti()).toLowerCase(),
     iat: nowSec,
-    exp: nowSec + days * 24 * 60 * 60
+    exp: lifetime ? 0 : nowSec + days * 24 * 60 * 60
   }
-  const canonical = operatorLicenseCanonical(claims.jti, claims.iat, claims.exp)
+  const prefix = lifetime ? OPERATOR_LICENSE_LIFETIME_PREFIX : OPERATOR_LICENSE_PREFIX
+  const canonical = operatorLicenseCanonical(claims.jti, claims.iat, claims.exp, prefix)
   const sig = await hmacSha256B64url(secret, canonical)
   const token = `${canonical}.${sig}`
   return { token, claims, last4: operatorLicenseLast4(token), days }
@@ -113,9 +132,9 @@ export async function verifyOperatorLicense(
 ): Promise<OperatorLicenseOk | OperatorLicenseFail> {
   const parsed = parseOperatorLicense(token)
   if (!parsed || !secret.trim()) return { ok: false, error: 'invalid' }
-  const canonical = operatorLicenseCanonical(parsed.jti, parsed.iat, parsed.exp)
+  const canonical = operatorLicenseCanonical(parsed.jti, parsed.iat, parsed.exp, parsed.prefix)
   const expected = await hmacSha256B64url(secret, canonical)
   if (!timingSafeEqualStr(expected, parsed.sig)) return { ok: false, error: 'invalid' }
-  if (parsed.exp * 1000 <= now) return { ok: false, error: 'expired' }
+  if (!operatorLicenseActiveAt(parsed.exp, now)) return { ok: false, error: 'expired' }
   return { ok: true, claims: { jti: parsed.jti, iat: parsed.iat, exp: parsed.exp } }
 }

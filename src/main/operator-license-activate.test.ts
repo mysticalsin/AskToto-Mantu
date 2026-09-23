@@ -12,6 +12,14 @@ describe('activateOperatorLicenseToken', () => {
     expect(result).toEqual({ ok: true, jti: claims.jti, last4, expiresAt: claims.exp * 1000 })
   })
 
+  it('accepts a V2 lifetime token and reports no expiry', async () => {
+    const now = Date.now()
+    const { token, claims, last4 } = await generateOperatorLicense(SECRET, { duration: 'lifetime', now })
+    expect(activateOperatorLicenseToken(token, now + 40 * 365 * 86_400_000)).toEqual({
+      ok: true, jti: claims.jti, last4, expiresAt: null
+    })
+  })
+
   it('trims surrounding whitespace from a pasted token', async () => {
     const now = Date.now()
     const { token, claims } = await generateOperatorLicense(SECRET, { days: 7, now })

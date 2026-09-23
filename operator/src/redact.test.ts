@@ -33,6 +33,14 @@ describe('token-free events', () => {
 })
 
 describe('redacted upstream snippets', () => {
+  it('removes a complete Operator license instead of leaving its identifier in a snippet', () => {
+    for (const version of [1, 2]) {
+      const token = `METIS-OP-${version}.0123456789abcdef.1725000000.${version === 2 ? 0 : 1725086400}.ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi12345678`
+      const snippet = redactUpstreamSnippet(`upstream echoed ${token} after error`)
+      expect(snippet).toBe('upstream echoed [redacted] after error')
+    }
+  })
+
   it('caps at 200, strips Authorization / tokens / known secrets, and omits prompts', () => {
     const secret = 'sk-cf-OPERATOR-VAULT-TEST-only-xx99'
     const long = Array.from({ length: 40 }, (_, i) => `word${i}`).join(' ')

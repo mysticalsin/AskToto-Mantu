@@ -3746,7 +3746,7 @@ const OPERATOR_ENTITLEMENT_LABELS: Record<string, string> = {
 }
 
 /**
- * Operator seat license (METIS-OP-1) activation, PLAN.md P2.2b #1. Paste-once: the field clears after a
+ * Operator seat license (METIS-OP-1/2) activation, PLAN.md P2.2b #1. Paste-once: the field clears after a
  * successful activate — the desktop keeps the token, but there's nothing more to type or re-paste.
  * Polls IPC.operatorStatus (local settings + in-memory state only, no network) rather than reading off
  * `settings` directly, since tier/entitlements/integrations live outside the normal settings push here.
@@ -3820,7 +3820,7 @@ function OperatorLicenseCard({ refreshSettings, showIdentity = false }: {
           }}
           spellCheck={false}
           autoComplete="off"
-          placeholder="METIS-OP-1...."
+          placeholder="METIS-OP-...."
           className={`${ctl} w-full`}
         />
         <button
@@ -3844,7 +3844,7 @@ function OperatorLicenseCard({ refreshSettings, showIdentity = false }: {
           <div className="flex items-center gap-2 text-[11px] text-[color:var(--cl-muted-foreground)]">
             <span>
               Ending {status?.licenseLast4}
-              {status?.licenseExpiresAt ? `, expires ${new Date(status.licenseExpiresAt).toLocaleDateString()}` : ''}
+              {status?.licenseExpiresAt === null ? ', lifetime' : status?.licenseExpiresAt ? `, expires ${new Date(status.licenseExpiresAt).toLocaleDateString()}` : ''}
             </span>
             <button
               type="button"

@@ -799,7 +799,7 @@ export function d1Store(db: D1DatabaseLike): OperatorStore {
       const result = await db
         .prepare(
           `UPDATE issued_licenses SET activated_device = ?, activated_at = COALESCE(activated_at, ?)
-           WHERE jti = ? AND key_hash = ? AND revoked = 0 AND exp > ?
+           WHERE jti = ? AND key_hash = ? AND revoked = 0 AND (exp = 0 OR exp > ?)
              AND (activated_device IS NULL OR activated_device = '' OR activated_device = ?)
              AND NOT EXISTS (
                SELECT 1 FROM seats WHERE device_id = ? AND LOWER(TRIM(COALESCE(approval, ''))) = 'revoked'

@@ -208,6 +208,7 @@ export interface DashboardPayload {
       keysAuthorized: boolean
     }[]
     issued: { jti: string; last4: string; days: number; exp: number; revoked: number; createdAt: number }[]
+    lifetimeIssuanceEnabled: boolean
   }
   roi: {
     costToday: string | null
@@ -729,7 +730,8 @@ export async function buildDashboard(
     oauthBound: false
   },
   cloudflare: CloudflareOverview = missingCloudflareOverview(),
-  valueSettings: DashboardValueSettings = NO_VALUE_SETTINGS
+  valueSettings: DashboardValueSettings = NO_VALUE_SETTINGS,
+  lifetimeIssuanceEnabled = false
 ): Promise<DashboardPayload> {
   const [seatsRaw, asksRaw, pulses, proposals, audit, crmRaw, packs, storedEventsRaw, vault, issued, sessionsPage] = await Promise.all([
     store.listSeats(),
@@ -1056,6 +1058,7 @@ export async function buildDashboard(
         empty: rows.length === 0,
         error: rows.length === 0 ? LICENSES_EMPTY : null,
         rows,
+        lifetimeIssuanceEnabled,
         issued: issued.map((r) => ({
           jti: r.jti,
           last4: r.last4,

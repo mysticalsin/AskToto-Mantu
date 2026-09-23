@@ -5,6 +5,8 @@
  * members list and lives in the store layer (OperatorStore#listGroupMembers), not here.
  */
 
+import { operatorLicenseActiveAt } from '../../src/shared/operator-license'
+
 export interface SeatGroupInput {
   device_id: string
   license_jti?: string | null
@@ -33,7 +35,7 @@ export function resolveSeatGroup(
 ): ResolvedGroup | null {
   if (!seat || !issued) return null
   if (issued.revoked) return null
-  if (issued.exp * 1000 <= now) return null
+  if (!operatorLicenseActiveAt(issued.exp, now)) return null
   if (!issued.group_id) return null
   return { groupId: issued.group_id, tier: issued.tier || DEFAULT_TIER }
 }
