@@ -122,7 +122,7 @@ describe('smoke.mjs pure checkers (fake fetch)', () => {
     expect(r.ok).toBe(true)
   })
 
-  it('checkAccessRedirect reports the expected target without logging Access credentials', async () => {
+  it('MQA-386 reports the expected target without logging Access credentials', async () => {
     const location = `${DEFAULT_TEAM_DOMAIN}/cdn-cgi/access/login/x?kid=synthetic-kid&meta=SYNTHETIC_JWT&redirect_url=%2F#state`
     const fetchImpl = fakeFetch([
       { url: `${BASE}/`, response: fakeResponse({ status: 302, headers: { location } }) }
@@ -140,6 +140,15 @@ describe('smoke.mjs pure checkers (fake fetch)', () => {
     const r = await checkAccessRedirect(fetchImpl, BASE, DEFAULT_TEAM_DOMAIN)
     expect(r.ok).toBe(false)
     expect(r.detail).toBe('status=302 redirect=unexpected target')
+  })
+
+  it('MQA-387 rejects a lookalike host that merely starts with the Access team domain', async () => {
+    const location = `${DEFAULT_TEAM_DOMAIN}.attacker.invalid/cdn-cgi/access/login?token=synthetic-secret`
+    const fetchImpl = vi.fn(async () => new Response('', { status: 302, headers: { location } }))
+    const r = await checkAccessRedirect(fetchImpl, BASE, DEFAULT_TEAM_DOMAIN)
+    expect(r.ok).toBe(false)
+    expect(r.detail).toBe('status=302 redirect=unexpected target')
+    expect(r.detail).not.toContain('synthetic-secret')
   })
 
   it('checkAccessRedirect fails on a 302 to somewhere else', async () => {
