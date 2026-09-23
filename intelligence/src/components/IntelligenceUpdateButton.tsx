@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactElement } from 'react'
 import {
   clearRecoveredIntelligenceUpdateError,
   createIntelligenceUpdateAttempt,
+  intelligenceUpdateCompletionCopy,
   intelligenceUpdateViewState,
   type IntelligenceUpdateViewState
 } from '../lib/intelligence-update'
@@ -27,6 +28,7 @@ export function IntelligenceUpdateButton({
     error: null,
     errorKind: null
   })
+  const [updateRequested, setUpdateRequested] = useState(false)
   const attemptRef = useRef<ReturnType<typeof createIntelligenceUpdateAttempt> | null>(null)
   if (!attemptRef.current) attemptRef.current = createIntelligenceUpdateAttempt(setLocal)
 
@@ -40,7 +42,9 @@ export function IntelligenceUpdateButton({
     local,
     status?.error ? { running: false, lastError: status.error } : status?.intelligenceIndex
   )
+  const completed = updateRequested && !view.busy && !view.error && status?.intelligenceIndex?.running === false
   const onClick = (): void => {
+    setUpdateRequested(false)
     void attemptRef.current!.run(
       () => window.intelligence!.backfill(),
       async () => {
@@ -49,11 +53,13 @@ export function IntelligenceUpdateButton({
           ? { running: false, lastError: refreshed.error }
           : refreshed?.intelligenceIndex ?? null
       }
-    )
+    ).then((outcome) => {
+      if (outcome === 'running' || outcome === 'complete') setUpdateRequested(true)
+    })
   }
 
   return (
-    <div className="win-no-drag flex max-w-[280px] flex-col items-end gap-1">
+    <div className="win-no-drag relative flex max-w-[280px] flex-col items-end gap-1">
       <button
         type="button"
         data-intelligence-update=""
@@ -68,6 +74,11 @@ export function IntelligenceUpdateButton({
       {view.error && (
         <div className="text-right text-[11px] text-rose-300" role="alert">
           {view.error}
+        </div>
+      )}
+      {completed && (
+        <div className="absolute right-0 top-full z-30 mt-2 w-[280px] rounded-lg border border-white/10 bg-[var(--color-mantu-bg)] px-3 py-2 text-right text-xs text-white/80 shadow-lg" role="status">
+          {intelligenceUpdateCompletionCopy(status)}
         </div>
       )}
     </div>

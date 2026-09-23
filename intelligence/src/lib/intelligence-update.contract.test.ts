@@ -17,6 +17,14 @@ describe('Intelligence window Update control', () => {
     expect(nav).not.toMatch(/Run agent|Trigger pass/)
   })
 
+  it('MQA-396 announces a successful zero-work result only after the pass settles', () => {
+    const btn = readFileSync(resolve(__dirname, '../components/IntelligenceUpdateButton.tsx'), 'utf8')
+    expect(btn).toContain("outcome === 'running' || outcome === 'complete'")
+    expect(btn).toContain('!view.busy && !view.error')
+    expect(btn).toContain('intelligenceUpdateCompletionCopy(status)')
+    expect(btn).toContain('role="status"')
+  })
+
   it('does not auto-start or auto-send', () => {
     expect(nav).not.toMatch(/useEffect/)
     expect(nav).not.toMatch(/mcpPush|sendMail|autoSend/)

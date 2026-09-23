@@ -1,5 +1,6 @@
 export interface BrainStatusSnapshot {
   revision?: number
+  meetings?: number
   backfill?: { running?: boolean }
   live?: { running?: boolean }
   intelligenceIndex?: { running?: boolean; lastError?: string | null }

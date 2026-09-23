@@ -45,6 +45,17 @@ export interface IntelligenceIndexStatus {
   lastError?: string | null
 }
 
+/** A successful pass can queue no new work; still tell the user what their index contains. */
+export function intelligenceUpdateCompletionCopy(status: { meetings?: number }): string {
+  if (status.meetings === 0) {
+    return 'Intelligence is up to date. No meetings are indexed yet. Record or import one to get started.'
+  }
+  if (typeof status.meetings === 'number' && status.meetings > 0) {
+    return `Intelligence is up to date. ${status.meetings} meeting${status.meetings === 1 ? '' : 's'} indexed.`
+  }
+  return 'Intelligence update finished.'
+}
+
 export interface IntelligenceUpdateViewState {
   busy: boolean
   error: string | null
