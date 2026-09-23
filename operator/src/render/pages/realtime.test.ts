@@ -34,6 +34,21 @@ describe('renderRealtime (QA fixture)', () => {
 })
 
 describe('realtime map theme + live strip', () => {
+  // MQA-392: per-profile IDs must not be presented as a count of people or physical computers.
+  it('does not present multiple profiles on one computer as multiple people', async () => {
+    const data = await fixtureDashboard()
+    const profile = data.profiles[0]
+    data.profiles = [
+      { ...profile, device: 'profile-a', hostname: 'same-mac.local', live: false },
+      { ...profile, device: 'profile-b', hostname: 'same-mac.local', live: false }
+    ]
+    data.roi.liveSeats = 0
+    const html = renderRealtime(data, { now: data.now, theme: 'light' })
+    expect(html).toContain('App profiles · 2')
+    expect(html).toContain('One computer can appear more than once after a fresh setup or QA test.')
+    expect(html).not.toContain('People · 2 seats')
+  })
+
   it('distinguishes the independent heartbeat count from last-reported map locations', async () => {
     const data = await fixtureDashboard()
     expect(data.map.dots.length).toBeGreaterThan(0)
