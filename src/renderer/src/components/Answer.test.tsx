@@ -18,6 +18,21 @@ describe('Answer capture recovery', () => {
   })
 })
 
+describe('Answer right-edge rendering', () => {
+  it('MQA-373 shows sidecar text sharply on its first frame without the blur entrance', () => {
+    const sidecar = renderToStaticMarkup(
+      <Answer text="The transcript is ready." streaming={false} error={null} variant="sidecar" />
+    )
+    const fullBar = renderToStaticMarkup(
+      <Answer text="The transcript is ready." streaming={false} error={null} variant="default" />
+    )
+
+    expect(sidecar).toContain('The transcript is ready.')
+    expect(sidecar).not.toContain('class="develop-in"')
+    expect(fullBar).toContain('class="develop-in"')
+  })
+})
+
 describe('Answer provider attribution', () => {
   // MQA-053: a successful failover must not be silent. state.ts keeps the previous answer on screen while
   // the next request streams, so from the second ask of a session the "thinking" branch never renders —

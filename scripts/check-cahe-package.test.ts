@@ -94,9 +94,11 @@ describe('Cahê packaging gate — embedded Kimi key scan (MQA-165)', () => {
   it('MQA-165 — names the packaged key file in the extractability warning when METIS_CAHE_EMBED_KEY=1', async () => {
     const output = await buildPackage('keyed-allowed', KEYED_BUNDLE)
 
-    const { status, stdout } = runGate(output, '1')
+    const { status, stdout, stderr } = runGate(output, '1')
 
-    expect(status).toBe(0)
+    if (status !== 0) {
+      throw new Error(`Cahê keyed-allowed fixture gate exited ${status}: ${(stderr || stdout).replace(/sk-kimi-[A-Za-z0-9_-]+/g, '[redacted]').slice(0, 1000)}`)
+    }
     expect(stdout).toContain('Found in: kimi.json')
     expect(stdout).toContain('embedded Kimi key explicitly allowed')
     expect(stdout).not.toContain('no embedded Kimi key')

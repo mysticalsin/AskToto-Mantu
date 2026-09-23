@@ -358,7 +358,7 @@ export const Answer = memo(function Answer({
       {header}
       {notice}
       {attribution}
-      <div className="develop-in" aria-live="polite" aria-atomic="false" aria-busy={streaming}>
+      <div className={variant === 'sidecar' ? undefined : 'develop-in'} aria-live="polite" aria-atomic="false" aria-busy={streaming}>
         {verdict ? (
           <div className="flex flex-col gap-2">
             <span
