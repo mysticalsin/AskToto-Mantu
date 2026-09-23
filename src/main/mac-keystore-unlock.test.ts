@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { EventEmitter } from 'node:events'
 import { createCipheriv } from 'node:crypto'
-import { macProfileRequiresVisibleUnlock, macUnlockHandoffIsParked, retireUnlockWindowAfterMainPaint, unlockAfterFirstPaint } from './mac-keystore-unlock'
+import { macOperatorSeedRequiresVisibleUnlock, macProfileRequiresVisibleUnlock, macUnlockHandoffIsParked, retireUnlockWindowAfterMainPaint, unlockAfterFirstPaint } from './mac-keystore-unlock'
 
 describe('macOS Keychain unlock bootstrap', () => {
   const dirs: string[] = []
@@ -65,6 +65,43 @@ describe('macOS Keychain unlock bootstrap', () => {
       writeFileSync(key, Buffer.from('ATKAES1\nfile-key-blob'))
       expect(macProfileRequiresVisibleUnlock(dir)).toBe(false)
     }
+  })
+
+  it('MQA-368 covers an unmarked Dust OAuth refresh file before startup can read Keychain', () => {
+    const dir = profile()
+    writeFileSync(join(dir, 'secret-key.bin'), Buffer.alloc(32))
+    writeFileSync(join(dir, 'settings.json'), Buffer.from('ATKENC2\nfixture'))
+    const refresh = join(dir, 'dust-refresh.bin')
+    expect(macProfileRequiresVisibleUnlock(dir)).toBe(false)
+
+    writeFileSync(refresh, Buffer.from('legacy-safe-storage-blob'))
+    expect(macProfileRequiresVisibleUnlock(dir)).toBe(true)
+    writeFileSync(refresh, Buffer.from('ATKAES1\n'))
+    expect(macProfileRequiresVisibleUnlock(dir)).toBe(true)
+    writeFileSync(refresh, Buffer.from('ATKAES1\nfile-refresh-blob'))
+    expect(macProfileRequiresVisibleUnlock(dir)).toBe(false)
+  })
+
+  it('MQA-368 only requests a visible unlock when managed Operator values will be seeded', () => {
+    const env = {
+      METIS_OPERATOR_URL: 'https://operator.example.test',
+      METIS_OPERATOR_INGEST_SECRET: 'fixture-secret'
+    }
+    expect(macOperatorSeedRequiresVisibleUnlock({ operatorUrl: '', operatorIngestSecret: '' }, env)).toBe(true)
+    expect(macOperatorSeedRequiresVisibleUnlock({ operatorUrl: env.METIS_OPERATOR_URL, operatorIngestSecret: env.METIS_OPERATOR_INGEST_SECRET }, env)).toBe(false)
+    expect(macOperatorSeedRequiresVisibleUnlock({ operatorUrl: '', operatorIngestSecret: 'existing' }, { METIS_OPERATOR_URL: 'http://unsafe.example.test' })).toBe(false)
+    expect(macOperatorSeedRequiresVisibleUnlock({ operatorUrl: 'existing', operatorIngestSecret: '' }, { METIS_OPERATOR_INGEST_SECRET: 'fixture-secret' })).toBe(true)
+  })
+
+  it('MQA-368 decides on a pending Operator seed before the neutral cover, not after a pre-window save', () => {
+    const source = readFileSync(join(__dirname, 'index.ts'), 'utf8')
+    const boot = source.slice(source.indexOf('app.whenReady().then(async () =>'))
+    const decide = boot.indexOf('macOperatorSeedRequiresVisibleUnlock(')
+    const cover = boot.indexOf('unlockAfterFirstPaint(')
+    const seed = boot.indexOf('setSettings({ operatorUrl:')
+    expect(decide).toBeGreaterThan(-1)
+    expect(decide).toBeLessThan(cover)
+    expect(cover).toBeLessThan(seed)
   })
 
   it('MQA-363: keeps a raw-AES auth and license cache on the fast startup path', () => {

@@ -54,12 +54,12 @@ export function macProfileRequiresVisibleUnlock(userData: string): boolean {
   }
   const live = markerOf(join(userData, 'settings.json'))
   const recovered = markerOf(join(userData, 'settings.json.recovered'))
-  // These two providers are read synchronously during boot, before createWindow(). Their old
-  // unmarked safeStorage blobs (or plaintext keys that get migrated on read) can ask Keychain.
-  for (const provider of ['cloudflare', 'dust']) {
+  // Provider keys and the Dust OAuth refresh file can be read before createWindow(). Their old
+  // unmarked safeStorage blobs (or plaintext provider keys migrated on read) can ask Keychain.
+  for (const name of ['key-cloudflare.bin', 'key-dust.bin', 'dust-refresh.bin']) {
     let fd: number | undefined
     try {
-      fd = openSync(join(userData, `key-${provider}.bin`), 'r')
+      fd = openSync(join(userData, name), 'r')
       const marker = Buffer.alloc(FILE_ENCRYPTED_API_KEY.length)
       if (fstatSync(fd).size <= marker.length ||
           readSync(fd, marker, 0, marker.length, 0) !== marker.length ||
@@ -99,6 +99,15 @@ export function macProfileRequiresVisibleUnlock(userData: string): boolean {
     }
   }
   return false
+}
+
+/** An automatic settings write must remain behind the painted unlock cover on signed Macs. */
+export function macOperatorSeedRequiresVisibleUnlock(
+  settings: { operatorUrl: string; operatorIngestSecret: string },
+  env: { METIS_OPERATOR_URL?: string; METIS_OPERATOR_INGEST_SECRET?: string }
+): boolean {
+  return (!settings.operatorUrl && !!env.METIS_OPERATOR_URL && /^https:\/\//i.test(env.METIS_OPERATOR_URL)) ||
+    (!settings.operatorIngestSecret && !!env.METIS_OPERATOR_INGEST_SECRET)
 }
 
 /** Saved Hide/Island and the closed right-edge tab are intentionally parked after boot. */
