@@ -122,6 +122,26 @@ describe('smoke.mjs pure checkers (fake fetch)', () => {
     expect(r.ok).toBe(true)
   })
 
+  it('checkAccessRedirect reports the expected target without logging Access credentials', async () => {
+    const location = `${DEFAULT_TEAM_DOMAIN}/cdn-cgi/access/login/x?kid=synthetic-kid&meta=SYNTHETIC_JWT&redirect_url=%2F#state`
+    const fetchImpl = fakeFetch([
+      { url: `${BASE}/`, response: fakeResponse({ status: 302, headers: { location } }) }
+    ])
+    const r = await checkAccessRedirect(fetchImpl, BASE, DEFAULT_TEAM_DOMAIN)
+    expect(r.ok).toBe(true)
+    expect(r.detail).toBe('status=302 redirect=expected Access team domain')
+  })
+
+  it('checkAccessRedirect reports a wrong target without logging its URL', async () => {
+    const location = 'https://wrong.example/secret-path?token=SYNTHETIC_TOKEN#state'
+    const fetchImpl = fakeFetch([
+      { url: `${BASE}/`, response: fakeResponse({ status: 302, headers: { location } }) }
+    ])
+    const r = await checkAccessRedirect(fetchImpl, BASE, DEFAULT_TEAM_DOMAIN)
+    expect(r.ok).toBe(false)
+    expect(r.detail).toBe('status=302 redirect=unexpected target')
+  })
+
   it('checkAccessRedirect fails on a 302 to somewhere else', async () => {
     const fetchImpl = fakeFetch([
       { url: `${BASE}/`, response: fakeResponse({ status: 302, headers: { location: 'https://evil.example/' } }) }

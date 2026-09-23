@@ -123,7 +123,8 @@ export async function checkAccessRedirect(fetchImpl, baseUrl, teamDomain) {
     const res = await timedFetch(fetchImpl, `${baseUrl}/`, { redirect: 'manual' })
     const location = res.headers.get('location') || ''
     const ok = res.status === 302 && location.startsWith(teamDomain)
-    return result(name, ok, `status=${res.status} location=${location || 'missing'}`)
+    const redirect = !location ? 'missing' : location.startsWith(teamDomain) ? 'expected Access team domain' : 'unexpected target'
+    return result(name, ok, `status=${res.status} redirect=${redirect}`)
   } catch (err) {
     return result(name, false, `request failed: ${err.message}`)
   }
