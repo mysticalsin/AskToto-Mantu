@@ -8,6 +8,7 @@ interface MetisCommandCardProps {
   onCancel: () => void
   onStop: () => void
   onStart?: () => void
+  executingTarget?: string | null
   message?: string | null
 }
 
@@ -19,6 +20,7 @@ export function MetisCommandCard({
   onCancel,
   onStop,
   onStart,
+  executingTarget,
   message
 }: MetisCommandCardProps): JSX.Element {
   const hasProposal = state.proposalId !== null
@@ -27,7 +29,13 @@ export function MetisCommandCard({
 
   return (
     <section className="metis-command-card" aria-label="Voice command" role="status">
-      {hasProposal ? (
+      {executingTarget ? (
+        <>
+          <p className="metis-command-card__eyebrow">Computer action · verifying</p>
+          <h2>Opening {executingTarget}…</h2>
+          <p>I’ll confirm when the app is actually visible.</p>
+        </>
+      ) : hasProposal ? (
         <>
           <p className="metis-command-card__eyebrow">Approve a computer action</p>
           <h2>{preview?.action ?? 'Action unavailable'}</h2>

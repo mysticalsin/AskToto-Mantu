@@ -692,6 +692,8 @@ export function App(): JSX.Element {
   const commandTurnRef = useRef(0)
   const commandBeginPendingRef = useRef(false)
   const [commandNotice, setCommandNotice] = useState<string | null>(null)
+  const commandExecutingRef = useRef(false)
+  const [commandExecutingTarget, setCommandExecutingTarget] = useState<string | null>(null)
   const commandMic = useCommandMic({
     onPcm: async (samples) => {
       const captureId = commandCaptureIdRef.current
@@ -715,6 +717,7 @@ export function App(): JSX.Element {
     }
   })
   const stopVoiceCommand = useCallback((): void => {
+    if (commandExecutingRef.current) return // an already-confirmed OS action cannot be cancelled here
     commandTurnRef.current++
     commandMic.cancel()
     const captureId = commandCaptureIdRef.current ?? lastCompletedCommandCaptureIdRef.current
@@ -729,6 +732,7 @@ export function App(): JSX.Element {
     dispatchAutoHide({ type: 'reveal-now' })
     setCollapsed(false)
     setView('command')
+    if (commandExecutingRef.current) return
     if (listen.listening) {
       setCommandNotice('Stop the meeting before using a voice command. Your meeting microphone stays uninterrupted.')
       return
@@ -787,12 +791,16 @@ export function App(): JSX.Element {
     lastCompletedCommandCaptureIdRef.current = null
   }, [])
   const confirmVoiceCommand = useCallback(async (): Promise<void> => {
+    if (commandExecutingRef.current) return
     if (!commandState.proposalId || !commandState.preview || Date.now() >= commandState.expiresAt) {
       setCommandNotice('That action expired. Please speak it again.')
       return
     }
     const target = commandState.preview.target
     lastCompletedCommandCaptureIdRef.current = null
+    commandExecutingRef.current = true
+    setCommandExecutingTarget(target)
+    setCommandNotice(null)
     try {
       const result = await window.toto.confirmMetisCommand({ proposalId: commandState.proposalId, nonce: commandState.nonce })
       setCommandNotice(result.ok && result.outcome === 'verified'
@@ -802,9 +810,13 @@ export function App(): JSX.Element {
           : `Could not open ${target}. No success was assumed.`)
     } catch {
       setCommandNotice(`Could not open ${target}. No success was assumed.`)
+    } finally {
+      commandExecutingRef.current = false
+      setCommandExecutingTarget(null)
     }
   }, [commandState])
   const cancelVoiceProposal = useCallback(async (): Promise<void> => {
+    if (commandExecutingRef.current) return
     if (!commandState.proposalId) return
     lastCompletedCommandCaptureIdRef.current = null
     try {
@@ -3736,6 +3748,7 @@ export function App(): JSX.Element {
         ? <MetisCommandCard
             state={commandState}
             micStatus={commandMic.status}
+            executingTarget={commandExecutingTarget}
             message={commandNotice}
             onStart={() => { void startVoiceCommand() }}
             onStop={stopVoiceCommand}
@@ -4078,6 +4091,7 @@ export function App(): JSX.Element {
             onVoiceCommand={() => { void startVoiceCommand() }}
             onStopVoiceCommand={stopVoiceCommand}
             commandMicStatus={commandMic.status}
+            commandExecuting={commandExecutingTarget !== null}
             onTogglePause={onTogglePause}
             onTranscript={toggleTranscript}
             transcriptShown={view === 'copilot' && !collapsed && transcriptShown}
@@ -4145,6 +4159,7 @@ export function App(): JSX.Element {
               onVoiceCommand={() => { void startVoiceCommand() }}
               onStopVoiceCommand={stopVoiceCommand}
               commandMicStatus={commandMic.status}
+              commandExecuting={commandExecutingTarget !== null}
               onTogglePause={onTogglePause}
               onTranscript={toggleTranscript}
               transcriptShown={view === 'copilot' && !collapsed && transcriptShown}

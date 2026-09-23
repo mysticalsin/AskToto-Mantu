@@ -139,6 +139,7 @@ export interface RightEdgeDockActions {
   onVoiceCommand?: () => void
   onStopVoiceCommand?: () => void
   commandMicStatus?: CommandMicStatus
+  commandExecuting?: boolean
   onTogglePause?: () => void
   onTranscript?: () => void
   transcriptShown?: boolean
@@ -179,6 +180,7 @@ export function RightEdgeSidecar({
   onVoiceCommand,
   onStopVoiceCommand,
   commandMicStatus = 'idle',
+  commandExecuting = false,
   onTogglePause,
   onTranscript,
   transcriptShown = false,
@@ -224,8 +226,8 @@ export function RightEdgeSidecar({
 
   const close = (): void => {
     // A proposal with no verified preview must never survive an edge-panel dismissal.
-    cancelPendingCommand()
-    if (commandMicStatus === 'starting' || commandMicStatus === 'listening' || commandMicStatus === 'finalizing') onStopVoiceCommand?.()
+    if (!commandExecuting) cancelPendingCommand()
+    if (!commandExecuting && (commandMicStatus === 'starting' || commandMicStatus === 'listening' || commandMicStatus === 'finalizing')) onStopVoiceCommand?.()
     onClose()
   }
 
@@ -241,7 +243,7 @@ export function RightEdgeSidecar({
     commandState.proposalId !== null && pendingCancel.proposalId === commandState.proposalId
       ? pendingCancel.status
       : 'idle'
-  const status = capturing ? 'Capturing screen' : listening ? (paused ? 'Paused' : 'Listening') :
+  const status = commandExecuting ? 'Opening app' : capturing ? 'Capturing screen' : listening ? (paused ? 'Paused' : 'Listening') :
     commandMicStatus === 'starting' || commandMicStatus === 'listening' ? 'Voice command' : busy ? 'Thinking' : 'Ready'
 
   return (
@@ -378,12 +380,12 @@ export function RightEdgeSidecar({
                     <AudioLines size={17} strokeWidth={1.9} />
                   </DockAction>
                 ) : null}
-                {!listening && !commandState.proposalId && onVoiceCommand && commandMicStatus !== 'starting' && commandMicStatus !== 'listening' && commandMicStatus !== 'finalizing' ? (
+                {!listening && !commandExecuting && !commandState.proposalId && onVoiceCommand && commandMicStatus !== 'starting' && commandMicStatus !== 'listening' && commandMicStatus !== 'finalizing' ? (
                   <DockAction label="Speak a voice command" onClick={onVoiceCommand}>
                     <Mic size={17} strokeWidth={1.9} />
                   </DockAction>
                 ) : null}
-                {(commandMicStatus === 'starting' || commandMicStatus === 'listening' || commandMicStatus === 'finalizing') && onStopVoiceCommand ? (
+                {!commandExecuting && (commandMicStatus === 'starting' || commandMicStatus === 'listening' || commandMicStatus === 'finalizing') && onStopVoiceCommand ? (
                   <DockAction label="Stop voice command" onClick={onStopVoiceCommand} active>
                     <Square size={16} strokeWidth={1.9} />
                   </DockAction>
@@ -413,7 +415,7 @@ export function RightEdgeSidecar({
             </div>
 
             {intelligence.status === 'error' ? <p className="right-edge-sidecar__notice" role="status">{intelligence.error}</p> : null}
-            {commandState.proposalId && !commandState.preview ? (
+            {!commandExecuting && commandState.proposalId && !commandState.preview ? (
               <section className="right-edge-sidecar__pending" aria-label="Pending command without a verified preview" role="status">
                 <p>A pending external action has no verified summary. It cannot be approved here.</p>
                 <button
