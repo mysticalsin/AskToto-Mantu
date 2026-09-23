@@ -24,7 +24,9 @@ final class LegacyAudioRouter: @unchecked Sendable {
         case failed
     }
 
-    private let lock = NSLock()
+    // A slow Speech request append must not hold the state lock while a final result asks for a
+    // rollover. Stop still waits for the in-flight append before closing input.
+    private let lock = NSCondition()
     private let rolloverFrames: UInt64
     private let prerollFrames: UInt64
     private let maxQueuedFrames: UInt64
@@ -39,6 +41,9 @@ final class LegacyAudioRouter: @unchecked Sendable {
     private var queued: [Frame] = []
     private var queuedFrames: UInt64 = 0
     private var queuedBytes: UInt64 = 0
+    private var appendingActive = false
+    private var inFlightBytes: UInt64 = 0
+    private var rolloverRequested = false
 
     init(sampleRate: Double, rolloverSeconds: Double = 45, prerollSeconds: Double = 2,
          maxBufferedSeconds: Double = 20, maxBufferedBytes: UInt64 = 16 * 1024 * 1024,
@@ -94,14 +99,37 @@ final class LegacyAudioRouter: @unchecked Sendable {
             switch mode {
             case .active(let append):
                 totalFrames += frameCount
-                if append(buffer) {
+                if appendingActive {
+                    // A second callback cannot overtake an append already in flight. The next
+                    // recognizer receives it through the same bounded handoff FIFO.
+                    if let copy = Self.copy(buffer, start: start), canQueue(copy) {
+                        queued.append(copy)
+                        queuedFrames += frameCount
+                        queuedBytes += copy.bytes
+                        rolloverRequested = true
+                    } else {
+                        mode = .failed
+                        callback = onFailure
+                    }
+                    break
+                }
+                appendingActive = true
+                inFlightBytes = Self.bytes(in: buffer)
+                lock.unlock()
+                let accepted = append(buffer)
+                lock.lock()
+                appendingActive = false
+                inFlightBytes = 0
+                lock.broadcast()
+                if case .failed = mode { break }
+                if accepted {
                     sessionFrames += frameCount
                     if let copy = Self.copy(buffer, start: start) {
                         Self.retain(copy, in: &preroll, upTo: prerollFrames)
                         if Self.bytes(in: preroll) > maxBufferedBytes {
                             mode = .failed
                             callback = onFailure
-                        } else if sessionFrames >= rolloverFrames {
+                        } else if sessionFrames >= rolloverFrames || rolloverRequested {
                             mode = .handoff
                             callback = onRollover
                         }
@@ -109,11 +137,10 @@ final class LegacyAudioRouter: @unchecked Sendable {
                         mode = .failed
                         callback = onFailure
                     }
-                } else if let copy = Self.copy(buffer, start: start),
-                          canQueue(copy) {
+                } else if let copy = Self.copy(buffer, start: start), canQueue(copy) {
                     // The recognizer finalized before the MainActor saw its result. The rejected
                     // frame is the first frame of the next task, never silently sent to a dead one.
-                    queued.append(copy)
+                    queued.insert(copy, at: 0)
                     queuedFrames += frameCount
                     queuedBytes += copy.bytes
                     mode = .handoff
@@ -122,6 +149,11 @@ final class LegacyAudioRouter: @unchecked Sendable {
                     mode = .failed
                     callback = onFailure
                 }
+                if inputEnded, case .active = mode {
+                    mode = .finished
+                    preroll.removeAll()
+                }
+                rolloverRequested = false
             case .handoff, .replaying:
                 totalFrames += frameCount
                 if let copy = Self.copy(buffer, start: start),
@@ -146,8 +178,12 @@ final class LegacyAudioRouter: @unchecked Sendable {
         var shouldNotify = false
         lock.lock()
         if !inputEnded, case .active = mode {
-            mode = .handoff
-            shouldNotify = true
+            if appendingActive {
+                rolloverRequested = true
+            } else {
+                mode = .handoff
+                shouldNotify = true
+            }
         }
         lock.unlock()
         if shouldNotify { onRollover() }
@@ -155,6 +191,7 @@ final class LegacyAudioRouter: @unchecked Sendable {
 
     func finish() {
         lock.lock()
+        while appendingActive { lock.wait() }
         inputEnded = true
         if case .active = mode {
             mode = .finished
@@ -222,7 +259,12 @@ final class LegacyAudioRouter: @unchecked Sendable {
 
     private func canQueue(_ frame: Frame) -> Bool {
         queuedFrames + UInt64(frame.buffer.frameLength) <= maxQueuedFrames &&
-        queuedBytes + frame.bytes + Self.bytes(in: preroll) <= maxBufferedBytes
+        queuedBytes + frame.bytes + inFlightBytes + Self.bytes(in: preroll) <= maxBufferedBytes
+    }
+
+    private static func bytes(in buffer: AVAudioPCMBuffer) -> UInt64 {
+        UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList)
+            .reduce(0) { $0 + UInt64($1.mDataByteSize) }
     }
 
     private static func bytes(in frames: [Frame]) -> UInt64 {
