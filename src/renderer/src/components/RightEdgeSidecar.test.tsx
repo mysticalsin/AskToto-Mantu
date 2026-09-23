@@ -23,6 +23,49 @@ function findElement(node: ReactNode, type: string): ReactElement<Record<string,
 
 describe('right-edge dock', () => {
   afterEach(() => vi.useRealTimers())
+  it('parks Hidden without a painted rail or drawer while Island keeps its reveal rail', () => {
+    const render = (rest: 'hide' | 'island', open = false): string => renderToStaticMarkup(
+      <RightEdgeSidecar
+        rest={rest}
+        open={open}
+        onOpen={() => undefined}
+        onClose={() => undefined}
+        value="Keep this draft"
+        onChange={() => undefined}
+        onSubmit={() => undefined}
+        body={<p>Keep this answer</p>}
+      />
+    )
+
+    const hidden = render('hide')
+    expect(hidden).toContain('aria-label="Open Métis"')
+    expect(hidden).toContain('aria-expanded="false"')
+    expect(sidecar).toContain('onClick={onOpen}') // the invisible hit target still reveals on click
+    expect(hidden).toMatch(/class="right-edge-sidecar__rail"[^>]*hidden=""/)
+    expect(hidden).not.toContain('aria-label="Métis"')
+    expect(hidden).not.toContain('Keep this answer')
+
+    const island = render('island')
+    expect(island).toContain('class="right-edge-sidecar__rail"')
+    expect(island).not.toMatch(/class="right-edge-sidecar__rail"[^>]*\shidden=/)
+
+    const revealed = render('hide', true)
+    expect(revealed).toContain('aria-expanded="true"')
+    expect(revealed).toContain('aria-label="Métis"')
+    expect(revealed).toContain('Keep this draft')
+    expect(revealed).toContain('Keep this answer')
+  })
+
+  it('routes parked right-edge Hidden through the closed dock, not the clipped open drawer', () => {
+    const peekDecision = app.slice(app.indexOf('const overlayPeeked ='), app.indexOf('const springIdleRef ='))
+    expect(peekDecision).toContain('overlayRestsHidden(overlayLayout) && !rightEdgePresentation')
+    const dockCalls = app.match(/<RightEdgeSidecar[\s\S]*?\/>/g) ?? []
+    expect(dockCalls).toHaveLength(2)
+    for (const call of dockCalls) {
+      expect(call).toContain("rest={overlayRestsHidden(overlayLayout) ? 'hide' : 'island'}")
+    }
+  })
+
   it('uses the supplied controlled conversation route and sends an uncomposed Enter exactly once', () => {
     const changes: string[] = []
     let submissions = 0
