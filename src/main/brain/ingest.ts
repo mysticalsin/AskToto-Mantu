@@ -512,12 +512,9 @@ export function combineWindowExtractions(windows: MeetingExtraction[]): MeetingE
 
 // ── Verification (Task MI-4 — "no unverified figure ever shown") ────────────────────────────────────
 
-/** Every numeric_fact + every commitment quote checked against the EXACT prepared text sent to the
- *  model (post-redaction, post-window-concatenation) — never the raw transcript (defect D10): a
- *  redacted-away or fabricated quote must fail verification even if it happens to appear in the
- *  original file. Demotes confidence to AMBIGUOUS on failure; never strips the item (quarantined, not
- *  dropped, so a human can still review and pin it). Pure and exported so it is directly unit-testable
- *  without going through the full createStream/runCompletion machinery. */
+/** Every numeric_fact + every commitment quote is checked against the redacted canonical transcript,
+ *  never generated notes, off-record debrief, or redacted-away text. Demotes confidence to AMBIGUOUS on
+ *  failure; never strips the item (quarantined for human review). Pure and directly unit-testable. */
 /** Language-switch markers ("_[conversation switches to X]_", written by transcripts.ts's
  *  formatTranscript) are renderer-injected prose, not speech — a quote must never VERIFY against one.
  *  Applied to the grounding reference in EVERY alignment check in this module (verifyExtraction,
@@ -635,10 +632,14 @@ async function extractMeeting(
   sourceFile: string,
   route: IngestRoute = 'default'
 ): Promise<{ extraction: MeetingExtraction; preparedText: string }> {
-  // Same redaction discipline as the live ask path (index.ts's askStart handler): the locally-saved
-  // transcript file keeps the verbatim original on disk — only the copy sent to the cloud model for
-  // extraction is stripped of high-confidence secrets, and only when the user has redaction enabled.
-  const windows = prepareMeetingWindows(s, transcriptMd)
+  // Generated notes must never become their own evidence. The model may receive the user's off-record
+  // debrief as inference context, but quote/number verification uses only the actual transcript section.
+  const source = meetingExtractionSource(transcriptMd)
+  const preparedText = s.redactSensitive ? redactSecrets(source.transcript) : source.transcript
+  const context = source.debrief
+    ? `\n\n${s.redactSensitive ? redactSecrets(source.debrief) : source.debrief}`
+    : ''
+  const windows = splitIntoWindows(preparedText + context)
 
   const runWindow = async (window: string): Promise<MeetingExtraction> => {
     const user = `Meeting transcript (file: ${basename(sourceFile)}):\n\n"""\n${window}\n"""`
@@ -681,21 +682,41 @@ async function extractMeeting(
   for (const w of windows) results.push(await runWindow(w))
 
   const combined = combineWindowExtractions(results)
-  // For a single window this is `windows[0]` unchanged (Array.prototype.join on a 1-element array
-  // returns that element verbatim, no separator inserted) — the exact text the (sole) completion call
-  // saw, preserving byte-identical single-window verification behavior.
-  const preparedText = windows.join('\n')
+  // No generated recap or off-record observation can verify a spoken quote, even when the same words
+  // were present in the model's context. For legacy plain transcripts, this remains the original text.
   return { extraction: verifyExtraction(combined, preparedText), preparedText }
 }
 
-/** The exact redacted/windowed transcript representation used for extraction-grounding checks. */
-function prepareMeetingWindows(s: Settings, transcriptMd: string): string[] {
-  return splitIntoWindows(s.redactSensitive ? redactSecrets(transcriptMd) : transcriptMd)
+/** A Métis meeting's notes are generated output, not transcript evidence. External plain transcript
+ * files without Métis section markers retain their existing whole-file interpretation. */
+function meetingExtractionSource(md: string): { transcript: string; debrief: string } {
+  const metadata = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(md)?.[1] ?? ''
+  if (/^type:[ \t]*meeting-summary[ \t]*$/m.test(metadata)) {
+    throw new Error('Cannot index this summary-only meeting as transcript evidence: its full transcript was not retained. The saved summary is unchanged.')
+  }
+  const headings = [...md.matchAll(/^## Full transcript[ \t]*\r?\n/gm)]
+  const full = headings[headings.length - 1]
+  if (!full) {
+    if (/^type:[ \t]*meeting-transcript[ \t]*$/m.test(metadata) || /^## Notes & follow-ups[ \t]*$/m.test(md)) {
+      throw new Error('Cannot index this meeting as transcript evidence: its full transcript section is missing. The saved meeting is unchanged.')
+    }
+    return { transcript: md, debrief: '' }
+  }
+  const body = md.slice(full.index! + full[0].length)
+  // A spoken/edited transcript can itself contain a heading-shaped line. Only the appendix emitted by
+  // appendDebrief (heading plus its fixed off-record introduction) is a real section boundary.
+  const debriefStart = body.search(/\r?\n## Debrief \(off the record\)[ \t]*\r?\n\r?\n_Captured right after the meeting — impressions, not transcript\._/)
+  const transcript = (debriefStart < 0 ? body : body.slice(0, debriefStart)).trim()
+  if (!transcript || transcript === '_No speech captured._') {
+    throw new Error('Cannot index this meeting as transcript evidence: no speech was saved in its full transcript. The saved meeting is unchanged.')
+  }
+  return { transcript, debrief: debriefStart < 0 ? '' : body.slice(debriefStart + 1).trim() }
 }
 
-/** Exported for checkpoint repair: it must verify against the same text a normal extraction receives. */
+/** Exported for checkpoint repair: never turn a recovered generated recap into transcript evidence. */
 export function prepareMeetingText(s: Settings, transcriptMd: string): string {
-  return prepareMeetingWindows(s, transcriptMd).join('\n')
+  const transcript = meetingExtractionSource(transcriptMd).transcript
+  return s.redactSensitive ? redactSecrets(transcript) : transcript
 }
 
 // ── Deterministic merge ──────────────────────────────────────────────────────
@@ -831,8 +852,8 @@ export async function mergeExtraction(
   // slugify(its current display name)) still resolves to the right file instead of silently forking a
   // second one.
   aliasMap?: Map<string, { kind: EntityKind; id: string; displayName: string }>,
-  // MI-4: the exact prepared text extractMeeting sent the model (post-redaction, post-window-
-  // concatenation) — needed to compute the deal's band/amount/close_date merge confidence below.
+  // MI-4: the redacted canonical transcript extracted from the saved meeting — needed to compute the
+  // deal's band/amount/close_date confidence without treating generated notes as evidence.
   // Omitted, this function's behavior for every OTHER field is byte-identical to pre-MI-4 (every
   // existing direct caller/test omits it); band_evidence's confidence keeps its old hardcoded
   // 'EXTRACTED' default in that case, and amount/close_date simply never populate (their raw
@@ -1602,7 +1623,7 @@ export async function ingestExtraction(
   x: MeetingExtraction,
   md: string,
   file: string,
-  // MI-4: the exact prepared text extractMeeting sent the model — threaded straight through to
+  // MI-4: the redacted canonical transcript extractMeeting used for quote verification — threaded to
   // mergeExtraction for the deal band/amount/close_date verification-driven merge. Optional so every
   // existing direct caller (tests driving fixtures without going through extractMeeting) is unaffected.
   preparedText?: string,

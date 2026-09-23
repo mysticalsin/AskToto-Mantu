@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { app } from 'electron'
@@ -15,7 +15,7 @@ import {
   mergeExtraction,
   parseExtractionPayload,
   enqueueIngest, whenIndexWritesSettle, SELF_PERSON_SLUG } from './ingest'
-import { readDeal, readMeetingExtraction, readPerson, slugify } from './store'
+import { readDeal, readIndex, readMeetingExtraction, readPerson, slugify } from './store'
 import { formatDeal } from './context'
 
 /**
@@ -475,6 +475,70 @@ describe('windowed extraction end-to-end (Task MI-4, kills D2 — mocked createS
     expect(seenPrompts).toHaveLength(1) // exactly one completion call — no windowing overhead below the threshold
     const expectedPrompt = `Meeting transcript (file: ${basename(file)}):\n\n"""\n${transcript}\n"""`
     expect(seenPrompts[0]).toBe(expectedPrompt) // byte-identical to today's (pre-MI-4) single-slice prompt format
+  })
+
+  it('a generated recap cannot supply evidence for a fact absent from the actual transcript', async () => {
+    const fabricatedQuote = 'We approved the 9,999,999 EUR acquisition.'
+    const spokenQuote = 'We will review the draft next week.'
+    const file = join(meetingsFolder, 'recap-is-not-evidence.md')
+    writeFileSync(file, [
+      '---', 'type: meeting-transcript', 'date: 2026-04-01', '---',
+      '# Draft review', '', '## Notes & follow-ups', '',
+      '## Decisions', fabricatedQuote, 'type: meeting-summary', '',
+      '## Full transcript', '', '**[09:00:00] Speaker 1:** The next line is a spoken heading.',
+      '## Debrief (off the record)', `**[09:00:01] Speaker 1:** ${spokenQuote}`
+    ].join('\n'), 'utf8')
+
+    const { createStream } = await import('../llm')
+    const seenPrompts: string[] = []
+    vi.mocked(createStream).mockImplementation((opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
+      seenPrompts.push((opts.req as { prompt?: string })?.prompt ?? '')
+      queueMicrotask(() => {
+        opts.handlers.onDelta(JSON.stringify({
+          numeric_facts: [{ kind: 'amount', value: 9_999_999, unit: 'EUR', quote: fabricatedQuote, confidence: 'EXTRACTED' }],
+          commitments: [
+            { text: 'approve the acquisition', by: 'them', quote: fabricatedQuote, confidence: 'EXTRACTED' },
+            { text: 'review the draft', by: 'them', quote: spokenQuote, confidence: 'EXTRACTED' }
+          ]
+        }))
+        opts.handlers.onDone({})
+      })
+      return { abort: () => {} }
+    })
+
+    enqueueIngest(file)
+    await waitForStoredExtraction(file)
+
+    expect(seenPrompts).toHaveLength(1)
+    expect(seenPrompts[0]).toContain(spokenQuote)
+    expect(seenPrompts[0]).not.toContain(fabricatedQuote)
+    const stored = readMeetingExtraction({ meetingsFolder } as Settings, slugify(basename(file)))!
+    expect(stored.numeric_facts[0].confidence).toBe('AMBIGUOUS')
+    expect(stored.commitments.map((c) => c.confidence)).toEqual(['AMBIGUOUS', 'EXTRACTED'])
+  })
+
+  it('a summary-only meeting stays saved but is not indexed as transcript-evidenced', async () => {
+    const file = join(meetingsFolder, 'summary-only.md')
+    const markdown = [
+      '---', 'type: meeting-summary', 'date: 2026-04-01', '---',
+      '# Draft review', '', '## Notes & follow-ups', '',
+      '## Decisions', 'We approved a 9,999,999 EUR acquisition.', '',
+      '## Retention', '', '_Full transcript not retained._'
+    ].join('\n')
+    writeFileSync(file, markdown, 'utf8')
+
+    const { createStream } = await import('../llm')
+    const callsBefore = vi.mocked(createStream).mock.calls.length
+    enqueueIngest(file)
+    await vi.waitFor(() => {
+      const record = readIndex({ meetingsFolder } as Settings).ingested[basename(file)]
+      expect(record?.ok).toBe(false)
+      expect(record?.error).toMatch(/full transcript/i)
+    }, { timeout: 10_000 })
+
+    expect(vi.mocked(createStream).mock.calls.length).toBe(callsBefore)
+    expect(readMeetingExtraction({ meetingsFolder } as Settings, slugify(basename(file)))).toBeNull()
+    expect(readFileSync(file, 'utf8')).toBe(markdown)
   })
 })
 
