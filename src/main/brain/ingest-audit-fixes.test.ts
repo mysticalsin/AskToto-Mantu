@@ -453,6 +453,83 @@ describe('brain ingest — audited fixes', () => {
     expect(createStreamMock).toHaveBeenCalledTimes(4)
   })
 
+  it('MQA-385: serializes Local streams when three concurrent cloud extractions fail over', async () => {
+    for (const name of ['a.md', 'b.md', 'c.md']) writeMeeting(name)
+    allowProviders(['anthropic', 'local'])
+    setApiKey('anthropic', 'fake-anthropic-key')
+    let cloudCalls = 0
+    let localInFlight = 0
+    let localPeak = 0
+    createStreamMock.mockImplementation((opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
+      if (opts.providerId !== 'local') {
+        cloudCalls++
+        queueMicrotask(() => opts.handlers.onError('503 Service Unavailable'))
+        return { abort: () => {} }
+      }
+      localInFlight++
+      localPeak = Math.max(localPeak, localInFlight)
+      held.push({
+        ...opts.handlers,
+        onDone: (usage, completion) => {
+          localInFlight--
+          opts.handlers.onDone(usage, completion)
+        },
+        onError: (message) => {
+          localInFlight--
+          opts.handlers.onError(message)
+        }
+      })
+      return { abort: () => {} }
+    })
+
+    expect(startBackfill()).toEqual({ queued: 3 })
+    try {
+      await vi.waitFor(() => expect(cloudCalls).toBe(3), { timeout: 10_000 })
+      // Hold the first Local request long enough to expose the other two failovers.
+      await settle(30)
+      expect(localPeak).toBe(1)
+      expect(localInFlight).toBe(1)
+      expect(held).toHaveLength(1)
+    } finally {
+      const finish = setInterval(() => releaseHeld(), 10)
+      try {
+        await waitForIdle()
+      } finally {
+        clearInterval(finish)
+      }
+    }
+    expect(okCount()).toBe(3)
+    expect(localPeak).toBe(1)
+  })
+
+  it('MQA-385: releases the Local slot after a stream error so queued meetings can settle', async () => {
+    for (const name of ['a.md', 'b.md', 'c.md']) writeMeeting(name)
+    allowProviders(['anthropic', 'local'])
+    setApiKey('anthropic', 'fake-anthropic-key')
+    let localStarts = 0
+    let firstLocal: StreamHandlers | undefined
+    createStreamMock.mockImplementation((opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
+      if (opts.providerId !== 'local') {
+        queueMicrotask(() => opts.handlers.onError('503 Service Unavailable'))
+      } else if (++localStarts === 1) {
+        firstLocal = opts.handlers
+      } else {
+        queueMicrotask(() => {
+          opts.handlers.onDelta('{"title24":"Synthetic fixture","account":{"name":"Acme"}}')
+          opts.handlers.onDone({})
+        })
+      }
+      return { abort: () => {} }
+    })
+
+    expect(startBackfill()).toEqual({ queued: 3 })
+    await vi.waitFor(() => expect(firstLocal).toBeDefined(), { timeout: 10_000 })
+    firstLocal!.onError('Local runtime failed')
+    await waitForIdle()
+    expect(okCount()).toBe(3)
+    expect(localStarts).toBe(4) // failed first attempt plus its bounded retry, and two other meetings
+  })
+
   it('MQA-048: background extraction yields the sidecar to a live local stream, and resumes after it', async () => {
     writeMeeting('during-a-meeting.md')
     allowProviders(['local'])
