@@ -30,7 +30,14 @@ vi.mock('../llm/local-routing', () => ({
 }))
 const createStream = vi.hoisted(() => vi.fn((opts: StreamOptions) => {
   queueMicrotask(() => {
-    opts.handlers.onDelta('{"title24":"Synthetic fixture"}')
+    opts.handlers.onDelta(JSON.stringify({
+      title24: 'Synthetic fixture',
+      signals: [{
+        kind: 'neutral',
+        statement: 'Synthetic team agreed to send a project checklist tomorrow.',
+        quote: 'Synthetic team agreed to send a project checklist tomorrow.'
+      }]
+    }))
     opts.handlers.onDone({})
   })
   return { abort: () => {} }

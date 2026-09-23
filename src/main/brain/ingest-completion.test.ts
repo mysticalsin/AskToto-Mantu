@@ -24,12 +24,22 @@ function gate() {
   return { promise, release }
 }
 
+// The generic successful model stub quotes a line from the supplied transcript, never prompt
+// instructions or generated notes. That makes the persisted fixture a real grounded extraction.
+function groundedFixture(opts: StreamOptions): string {
+  const transcript = (opts.req.transcript ?? opts.req.prompt).split('"""')[1] ?? ''
+  const spoken = transcript.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')
+  const quote = spoken.split(/\r?\n/).map((line) => line.trim()).find((line) => line && !line.startsWith('#'))
+  if (!quote) throw new Error('Synthetic meeting is missing transcript speech')
+  return JSON.stringify({ title24: 'Synthetic fixture', signals: [{ kind: 'neutral', statement: quote, quote }] })
+}
+
 describe('backfill run completion observes real work', () => {
   let profile: string
   let folder: string
   let releases: Array<() => void>
   const success = (opts: StreamOptions & { handlers: StreamHandlers }) => {
-    queueMicrotask(() => { opts.handlers.onDelta('{"title24":"Synthetic fixture"}'); opts.handlers.onDone({}) })
+    queueMicrotask(() => { opts.handlers.onDelta(groundedFixture(opts)); opts.handlers.onDone({}) })
     return { abort: () => {} }
   }
   const meeting = (name: string) => {
@@ -159,7 +169,10 @@ describe('backfill run completion observes real work', () => {
   it('repairs a local checkpoint without requiring a provider', async () => {
     meeting('checkpoint.md')
     clearApiKey('anthropic')
-    await brainStore.writeMeetingExtraction(getSettings(), brainStore.slugify('checkpoint.md'), MeetingExtractionSchema.parse({ title24: 'Synthetic repair' }))
+    await brainStore.writeMeetingExtraction(getSettings(), brainStore.slugify('checkpoint.md'), MeetingExtractionSchema.parse({
+      title24: 'Synthetic repair',
+      signals: [{ kind: 'neutral', statement: 'Synthetic meeting transcript.', quote: 'Synthetic meeting transcript.' }]
+    }))
     await expect(requestBackfillRun({ force: true }).completion).resolves.toEqual({ ok: true, total: 1, failed: 0 })
     expect(createStream).not.toHaveBeenCalled()
   })

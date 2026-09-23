@@ -11,6 +11,14 @@ import { readIndex, readMeetingExtraction } from './store'
 
 vi.mock('electron')
 
+function groundedFixture(opts: StreamOptions): string {
+  const transcript = (opts.req.transcript ?? opts.req.prompt).split('"""')[1] ?? ''
+  const spoken = transcript.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')
+  const quote = spoken.split(/\r?\n/).map((line) => line.trim()).find((line) => line && !line.startsWith('#'))
+  if (!quote) throw new Error('Synthetic meeting is missing transcript speech')
+  return JSON.stringify({ title24: 'Synthetic fixture', signals: [{ kind: 'neutral', statement: quote, quote }] })
+}
+
 const localBaseReadyMock = vi.hoisted(() => vi.fn(() => true))
 vi.mock('../llm/local-routing', () => ({
   localBaseReady: localBaseReadyMock,
@@ -20,7 +28,7 @@ vi.mock('../llm/local-routing', () => ({
 const createStreamMock = vi.hoisted(() =>
   vi.fn((opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
     queueMicrotask(() => {
-      opts.handlers.onDelta('{"title24":"Synthetic fixture"}')
+      opts.handlers.onDelta(groundedFixture(opts))
       opts.handlers.onDone({})
     })
     return { abort: () => {} }
@@ -105,6 +113,7 @@ describe('automatic brain ingest with Métis Local', () => {
       queueMicrotask(() => {
         opts.handlers.onDelta(JSON.stringify({
           title24: 'Offline follow-up',
+          signals: [{ kind: 'neutral', statement: 'Customer asked for an offline follow-up next Tuesday.', quote: 'Customer asked for an offline follow-up next Tuesday.' }],
           numeric_facts: [
             { kind: 'date', value: null, unit: null, quote: 'next Tuesday' },
             { kind: 'headcount', value: 1, unit: null, quote: 'one follow-up' }

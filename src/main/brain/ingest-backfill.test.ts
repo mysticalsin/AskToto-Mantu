@@ -150,7 +150,10 @@ describe('startBackfill with no configured provider', () => {
     await writeMeetingExtraction(
       getSettings(),
       slugify(file),
-      MeetingExtractionSchema.parse({ title24: 'Background checkpoint repair' })
+      MeetingExtractionSchema.parse({
+        title24: 'Background checkpoint repair',
+        signals: [{ kind: 'neutral', statement: 'Background repair is local.', quote: 'Background repair is local.' }]
+      })
     )
 
     reconcileMeetingsInBackground()

@@ -20,14 +20,22 @@ import { renameEntity } from './corrections'
 
 vi.mock('electron')
 
-// Every completion resolves instantly with a minimal synthetic titled extraction — matches
+function groundedFixture(opts: StreamOptions): string {
+  const transcript = (opts.req.transcript ?? opts.req.prompt).split('"""')[1] ?? ''
+  const spoken = transcript.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')
+  const quote = spoken.split(/\r?\n/).map((line) => line.trim()).find((line) => line && !line.startsWith('#'))
+  if (!quote) throw new Error('Synthetic meeting is missing transcript speech')
+  return JSON.stringify({ title24: 'Synthetic fixture', signals: [{ kind: 'neutral', statement: quote, quote }] })
+}
+
+// Every completion resolves instantly with a transcript-grounded synthetic extraction — matches
 // ingest-progress.test.ts's own convention. The second describe block below needs SOME backfill work to
 // actually run through the real queue/pump machinery; the first uses ingestExtraction directly instead
 // (no LLM call at all), so it can assert a SPECIFIC entity got renamed back by the replay.
 vi.mock('../llm', () => ({
   createStream: vi.fn((opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
     queueMicrotask(() => {
-      opts.handlers.onDelta('{"title24":"Synthetic fixture"}')
+      opts.handlers.onDelta(groundedFixture(opts))
       opts.handlers.onDone({})
     })
     return { abort: () => {} }

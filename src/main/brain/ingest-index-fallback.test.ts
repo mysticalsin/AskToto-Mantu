@@ -53,7 +53,7 @@ describe('brain ingest — local last-resort index fallback', () => {
     queueMicrotask(() => opts.handlers.onError(message))
     return { abort: () => {} }
   }
-  const respondJson = (json = '{"title24":"Synthetic fixture"}') => (opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
+  const respondJson = (json = '{"title24":"Synthetic fixture","account":{"name":"Acme"}}') => (opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
     queueMicrotask(() => {
       opts.handlers.onDelta(json)
       opts.handlers.onDone({})

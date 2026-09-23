@@ -581,12 +581,13 @@ function sameLineMentions(lines: string[], subject: string, value: string): bool
 
 function hasExtractedContent(x: MeetingExtraction): boolean {
   return !!(
-    x.title24.trim() || x.topics.some((topic) => topic.trim()) || x.account || x.people.length ||
-    x.deal || x.signals.some((sig) => sig.confidence !== 'AMBIGUOUS' && sig.statement.trim()) ||
-    x.missed_signals.some((sig) => sig.confidence !== 'AMBIGUOUS' && sig.statement.trim()) ||
-    x.commitments.some((c) => c.confidence !== 'AMBIGUOUS' && c.text.trim()) ||
-    x.numeric_facts.some((f) => f.confidence !== 'AMBIGUOUS') ||
-    x.feedback.some((item) => item.confidence !== 'AMBIGUOUS' && item.note.trim())
+    // A generated title or topic is navigation metadata, not proof that a spoken fact was extracted.
+    x.account || x.people.length || x.deal ||
+    x.signals.some((sig) => sig.confidence === 'EXTRACTED' && sig.statement.trim()) ||
+    x.missed_signals.some((sig) => sig.confidence === 'EXTRACTED' && sig.statement.trim()) ||
+    x.commitments.some((c) => c.confidence === 'EXTRACTED' && c.text.trim()) ||
+    x.numeric_facts.some((f) => f.confidence === 'EXTRACTED') ||
+    x.feedback.some((item) => item.confidence === 'EXTRACTED' && item.note.trim())
   )
 }
 
@@ -601,7 +602,11 @@ function verifyQuotedClaim<T extends { quote: string; confidence: Confidence }>(
 export function verifyExtraction(x: MeetingExtraction, preparedText: string): MeetingExtraction {
   const grounding = stripLanguageMarkers(preparedText)
   const folded = foldMention(grounding)
-  const lines = grounding.split('\n').map(foldMention)
+  // Speaker labels identify who spoke; they do not make the following words about that speaker.
+  // In "Alice: Bob is CFO at Acme", Alice's label must not ground Alice=CFO or Alice@Acme.
+  const lines = grounding.split('\n').map((line) => foldMention(
+    line.replace(/^(?:\*\*\[[^\]\n]+\]\s*)?[^:\n]{1,80}:(?:\*\*)?\s*/, '')
+  ))
   const account = x.account && containsMention(folded, x.account.name)
     ? {
         ...x.account,
@@ -1062,6 +1067,9 @@ export async function mergeExtraction(
     }
     pushUnique(person.meetings, ref, (m) => m.file)
     for (const sig of x.signals) {
+      // The person trail has no confidence badge. Never persist a demoted or unquoted model claim
+      // as if it were a verified historical stance.
+      if (preparedText !== undefined && (sig.confidence !== 'EXTRACTED' || !sig.quote)) continue
       if (sig.quote) pushUnique(person.stance_trail, { meeting: ref.file, kind: sig.kind, statement: sig.statement }, (t) => t.meeting + t.statement)
     }
     // Commitments spoken BY this person (matched by name) join their personal ledger — over time this

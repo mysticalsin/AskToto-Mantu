@@ -89,7 +89,7 @@ describe('brain ingest — audited fixes', () => {
     await whenIndexWritesSettle()
   }
 
-  const respondJson = (json = '{"title24":"Synthetic fixture"}') => (opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
+  const respondJson = (json = '{"title24":"Synthetic fixture","account":{"name":"Acme"}}') => (opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
     queueMicrotask(() => {
       opts.handlers.onDelta(json)
       opts.handlers.onDone({})
@@ -104,7 +104,7 @@ describe('brain ingest — audited fixes', () => {
     held.push(opts.handlers)
     return { abort: () => {} }
   }
-  const releaseHeld = (json = '{"title24":"Synthetic fixture"}'): void => {
+  const releaseHeld = (json = '{"title24":"Synthetic fixture","account":{"name":"Acme"}}'): void => {
     for (const handlers of held.splice(0, held.length)) {
       handlers.onDelta(json)
       handlers.onDone({} as never)

@@ -29,8 +29,8 @@ import { formatDeal } from './context'
 
 vi.mock('electron')
 
-// Default: every completion resolves instantly with a minimal synthetic titled extraction — a bare
-// {} is no longer indexable (MQA-364). This matches ingest-progress.test.ts's own mock.
+// Default: every completion resolves instantly with a title-only synthetic extraction. Such an
+// output is not indexable (MQA-364); tests requiring success supply grounded facts explicitly.
 // Wrapped in vi.fn() so individual tests can override via mockImplementation/mockImplementationOnce.
 vi.mock('../llm', () => ({
   createStream: vi.fn((opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
@@ -461,7 +461,7 @@ describe('windowed extraction end-to-end (Task MI-4, kills D2 — mocked createS
     vi.mocked(createStream).mockImplementation((opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
       seenPrompts.push((opts.req as { prompt?: string })?.prompt ?? '')
       queueMicrotask(() => {
-        opts.handlers.onDelta('{"title24":"Synthetic fixture"}')
+        opts.handlers.onDelta('{"title24":"Synthetic fixture","people":[{"name":"Sarah"}]}')
         opts.handlers.onDone({})
       })
       return { abort: () => {} }

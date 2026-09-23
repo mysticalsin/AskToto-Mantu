@@ -39,7 +39,14 @@ vi.mock('../llm/local-models', () => ({ verifyIntegrity: verifyIntegrityMock }))
 const createStreamMock = vi.hoisted(() =>
   vi.fn((opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
     queueMicrotask(() => {
-      opts.handlers.onDelta('{"title24":"Synthetic fixture"}')
+      opts.handlers.onDelta(JSON.stringify({
+        title24: 'Synthetic fixture',
+        signals: [{
+          kind: 'neutral',
+          statement: 'Customer asked for an offline follow-up next Tuesday.',
+          quote: 'Customer asked for an offline follow-up next Tuesday.'
+        }]
+      }))
       opts.handlers.onDone({})
     })
     return { abort: () => {} }

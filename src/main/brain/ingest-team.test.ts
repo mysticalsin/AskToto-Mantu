@@ -66,7 +66,10 @@ describe('team-transcript ingest', () => {
     setSettings({ meetingsFolder, teamTranscriptFolders: [teamFolder] })
     // Pre-write the saved extraction under the NAMESPACED slug so startBackfill merges it locally (no LLM).
     const key = `team/alice/${file}`
-    await writeMeetingExtraction(getSettings(), extractionSlug(key), MeetingExtractionSchema.parse({ title24: 'Alice sync' }))
+    await writeMeetingExtraction(getSettings(), extractionSlug(key), MeetingExtractionSchema.parse({
+      title24: 'Alice sync',
+      signals: [{ kind: 'neutral', statement: 'Alice weekly sync notes.', quote: 'Alice weekly sync notes.' }]
+    }))
 
     startBackfill()
 
@@ -87,8 +90,14 @@ describe('team-transcript ingest', () => {
     writeFileSync(join(meetingsFolder, file), '---\ndate: 2026-02-02\n---\nMy own standup.', 'utf8')
     writeFileSync(join(teamFolder, file), '---\ndate: 2026-02-02\n---\nBob standup.', 'utf8')
     setSettings({ meetingsFolder, teamTranscriptFolders: [teamFolder] })
-    await writeMeetingExtraction(getSettings(), extractionSlug(file), MeetingExtractionSchema.parse({ title24: 'My standup' }))
-    await writeMeetingExtraction(getSettings(), extractionSlug(`team/bob/${file}`), MeetingExtractionSchema.parse({ title24: 'Bob standup' }))
+    await writeMeetingExtraction(getSettings(), extractionSlug(file), MeetingExtractionSchema.parse({
+      title24: 'My standup',
+      signals: [{ kind: 'neutral', statement: 'My own standup.', quote: 'My own standup.' }]
+    }))
+    await writeMeetingExtraction(getSettings(), extractionSlug(`team/bob/${file}`), MeetingExtractionSchema.parse({
+      title24: 'Bob standup',
+      signals: [{ kind: 'neutral', statement: 'Bob standup.', quote: 'Bob standup.' }]
+    }))
 
     startBackfill()
 

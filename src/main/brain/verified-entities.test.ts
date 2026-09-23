@@ -169,7 +169,8 @@ describe('MQA-364 — an empty extraction cannot become an indexed meeting', () 
       deal: { name: 'Secret Merger', stage: 'Signed' },
       commitments: [{ text: 'Approve the merger', by: 'them', quote: 'The board approved the merger', confidence: 'EXTRACTED' }]
     })
-    await ingestExtraction(settings, extracted, `---\ndate: 2026-09-23\n---\n${transcript}`, file, transcript)
+    await expect(ingestExtraction(settings, extracted, `---\ndate: 2026-09-23\n---\n${transcript}`, file, transcript))
+      .rejects.toThrow(/no meeting facts/i)
 
     expect(readAccount(settings, slugify('Contoso'))).toBeNull()
     expect(readPerson(settings, slugify('Bob Martin'))).toBeNull()
@@ -189,6 +190,56 @@ describe('MQA-364 — an empty extraction cannot become an indexed meeting', () 
     await ingestExtraction(settings, extracted, `---\ndate: 2026-09-23\n---\n${transcript}`, file, transcript)
 
     expect(readPerson(settings, slugify('Alice Chen'))?.account).toBeNull()
+    expect(readGraph(settings).edges.some((edge) => edge.from === 'person:alice-chen' && edge.rel === 'works-at')).toBe(false)
+  })
+
+  it('does not write an unsupported signal into an unbadged person stance trail', async () => {
+    const file = join(folder, 'stance.md')
+    const transcript = 'Alice Chen: We discussed the rollout.'
+    const extracted = MeetingExtractionSchema.parse({
+      people: [{ name: 'Alice Chen' }],
+      signals: [{ kind: 'positive', statement: 'Board approved the merger', quote: 'Board approved the merger', confidence: 'EXTRACTED' }]
+    })
+    await ingestExtraction(settings, extracted, `---\ndate: 2026-09-23\n---\n${transcript}`, file, transcript)
+
+    expect(readPerson(settings, slugify('Alice Chen'))?.stance_trail).toEqual([])
+  })
+
+  it('keeps a directly spoken signal in the person stance trail', async () => {
+    const file = join(folder, 'spoken-stance.md')
+    const transcript = 'Alice Chen: The Acme rollout is on track.'
+    const extracted = MeetingExtractionSchema.parse({
+      people: [{ name: 'Alice Chen' }],
+      signals: [{ kind: 'positive', statement: 'The Acme rollout is on track', quote: 'The Acme rollout is on track', confidence: 'EXTRACTED' }]
+    })
+    await ingestExtraction(settings, extracted, `---\ndate: 2026-09-23\n---\n${transcript}`, file, transcript)
+
+    expect(readPerson(settings, slugify('Alice Chen'))?.stance_trail).toEqual([
+      { meeting: 'spoken-stance.md', kind: 'positive', statement: 'The Acme rollout is on track' }
+    ])
+  })
+
+  it('does not mark a title-and-topics-only provider response as a successful index', async () => {
+    const file = join(folder, 'title-only.md')
+    const transcript = 'Alice Chen: We discussed the rollout.'
+    const extracted = MeetingExtractionSchema.parse({ title24: 'Secret merger approved', topics: ['Signed deal'] })
+    await expect(ingestExtraction(settings, extracted, `---\ndate: 2026-09-23\n---\n${transcript}`, file, transcript))
+      .rejects.toThrow(/no meeting facts/i)
+    expect(readIndex(settings).ingested['title-only.md']?.ok).not.toBe(true)
+  })
+
+  it('does not treat a speaker label as proof of that speaker\'s role or employer', async () => {
+    const file = join(folder, 'other-person.md')
+    const transcript = 'Alice Chen: Bob is CFO at Acme.'
+    const extracted = MeetingExtractionSchema.parse({
+      people: [{ name: 'Alice Chen', role: 'CFO', org: 'Acme' }],
+      account: { name: 'Acme' }
+    })
+    await ingestExtraction(settings, extracted, `---\ndate: 2026-09-23\n---\n${transcript}`, file, transcript)
+
+    const alice = readPerson(settings, slugify('Alice Chen'))
+    expect(alice?.role).toBeNull()
+    expect(alice?.account).toBeNull()
     expect(readGraph(settings).edges.some((edge) => edge.from === 'person:alice-chen' && edge.rel === 'works-at')).toBe(false)
   })
 })
