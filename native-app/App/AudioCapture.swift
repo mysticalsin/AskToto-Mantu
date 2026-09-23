@@ -63,10 +63,16 @@ private final class MicrophoneCapture {
     private var captureID: UUID?
 
     func start(into controller: MeetingController) async throws {
+        // A canceled Speech task is not proof its synchronous append has returned. Keep the old
+        // router alive and reject a new meeting until that OS call releases its request.
+        if legacyRouter?.hasInFlightAppend == true || legacyHandoffTask != nil {
+            throw AudioCaptureError.recognizerBusy
+        }
         if let legacy {
             guard await legacy.cancelAndWaitUntilCompleted() else { throw AudioCaptureError.recognizerBusy }
             self.legacy = nil
         }
+        legacyRouter = nil
         guard UserDefaults.standard.bool(forKey: "metis.consent") else {
             throw AudioCaptureError.consentRequired
         }
@@ -252,7 +258,7 @@ private final class MicrophoneCapture {
     }
 
     private func beginLegacyHandoff(captureID id: UUID) {
-        guard captureID == id, legacyRouter?.hasPendingHandoff == true,
+        guard captureID == id, !legacyFatalError, legacyRouter?.hasPendingHandoff == true,
               legacyHandoffTask == nil else { return }
         legacyHandoffTask = Task { [weak self] in await self?.performLegacyHandoff(captureID: id) }
     }
@@ -325,34 +331,82 @@ private final class MicrophoneCapture {
     /// MeetingController return to the UI, which saves the transcript to history.
     func stop() async {
         isStopping = true
-        finishInput()
-        if let captureID, legacyRouter?.hasPendingHandoff == true,
+        let inputClosed = finishInput()
+        var timedOut = false
+        if !inputClosed, let router = legacyRouter {
+            // Wait off the MainActor so a stuck system append does not freeze the window. This
+            // preserves the queued PCM if Speech recovers within the bounded grace period.
+            let drained = await Task.detached { router.finish(waitingForAppendUpTo: 2) }.value
+            if drained {
+                if !legacyReplaying, !router.hasPendingHandoff, legacyHandoffTask == nil {
+                    legacy?.finishInput()
+                }
+            } else {
+                timedOut = true
+                legacyFatalError = true
+                router.abort()
+                controller?.reportCaptureError(
+                    "On-device speech stopped responding while receiving audio. The transcript may be incomplete; restart Métis if recording remains unavailable."
+                )
+            }
+        }
+        if !timedOut, let captureID, legacyRouter?.hasPendingHandoff == true,
            legacyHandoffTask == nil { beginLegacyHandoff(captureID: captureID) }
-        await legacyHandoffTask?.value
-        let timeout = legacy?.finalizationTimeout()
-        await processingTask?.value
-        timeout?.cancel()
-        if legacy != nil, !legacyDidFinalize, controller?.captureError == nil {
-            controller?.reportCaptureError("On-device speech did not finalize; the transcript may be incomplete.")
+        if !timedOut, legacyHandoffTask != nil,
+           !(await waitForLegacyHandoff(seconds: 12)) {
+            timedOut = true
+            legacyFatalError = true
+            legacyRouter?.abort()
+            controller?.reportCaptureError(
+                "On-device speech did not complete its handoff. The transcript may be incomplete; restart Métis if recording remains unavailable."
+            )
         }
-        let released = await legacy?.cancelAndWaitUntilCompleted() ?? true
-        if !released {
-            controller?.reportCaptureError("The on-device recognizer has not stopped; another recording cannot begin yet.")
+        if timedOut {
+            // Do not call Speech cancellation while its synchronous append is still inside the OS.
+            // The old request remains owned by this capture and Start rejects another meeting.
+            processingTask?.cancel()
         } else {
-            legacy = nil
+            let timeout = legacy?.finalizationTimeout()
+            await processingTask?.value
+            timeout?.cancel()
+            if legacy != nil, !legacyDidFinalize, controller?.captureError == nil {
+                controller?.reportCaptureError("On-device speech did not finalize; the transcript may be incomplete.")
+            }
+            let released = await legacy?.cancelAndWaitUntilCompleted() ?? true
+            if !released {
+                controller?.reportCaptureError("The on-device recognizer has not stopped; another recording cannot begin yet.")
+            } else {
+                legacy = nil
+            }
         }
-        legacyRouter = nil
+        // A still-blocked OS append owns the old request. Retain its router so Start cannot
+        // create another recognizer against the same system resource until it unwinds.
+        if !timedOut, legacyRouter?.hasInFlightAppend != true, legacyHandoffTask == nil {
+            legacyRouter = nil
+        }
         legacySessionID = nil
         legacyMeetingID = nil
         legacyLocale = nil
-        legacyHandoffTask = nil
         legacyReplaying = false
         processingTask = nil
         captureID = nil
         controller = nil
     }
 
-    private func finishInput() {
+    /// Polling the MainActor-owned task handle is intentional: racing `Task.value` against a
+    /// timeout in a task group would still wait for an uncooperative OS append on group exit.
+    private func waitForLegacyHandoff(seconds: Double) async -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while legacyHandoffTask != nil, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        return legacyHandoffTask == nil
+    }
+
+    @discardableResult
+    private func finishInput() -> Bool {
+        // Mark input ended before stopping the engine: any late callback returns without writing.
+        let appendDrained = legacyRouter?.finish(waitingForAppendUpTo: 0) ?? true
         if let engine {
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()
@@ -362,8 +416,8 @@ private final class MicrophoneCapture {
         inputBridge = nil
         inputContinuation?.finish()
         inputContinuation = nil
-        legacyRouter?.finish()
-        if !legacyReplaying { legacy?.finishInput() }
+        if appendDrained, !legacyReplaying { legacy?.finishInput() }
+        return appendDrained
     }
 }
 

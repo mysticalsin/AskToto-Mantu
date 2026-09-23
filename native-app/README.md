@@ -14,8 +14,10 @@ audio and boundary-stitching tests pass, but this is **not yet accepted for long
 real-microphone recording over two minutes must prove the OS releases each task and that boundary words
 survive without duplication. Overflow or a recognizer that cannot stop fails visibly and retains captured
 lines for saving. See [Apple's recognizer guidance](https://developer.apple.com/documentation/speech/sfspeechrecognizer).
-The tap's append-and-copy cost has only been measured synthetically on a 32 GB Mac, not with an
-active recognizer or on the expected 8–16 GB devices. A recognizer that never delivers a final
+The tap now copies PCM into a bounded FIFO; a serial worker performs the OS Speech appends. Stop
+has a deadline and quarantines a worker that never returns, without closing or reusing its request.
+This has only been measured synthetically on a 32 GB Mac, not with an active recognizer or on the
+expected 8–16 GB devices. A recognizer that never delivers a final
 result may leave its last words incomplete even though the app warns and keeps the partial
 transcript. Both belong in the physical acceptance pass.
 The SwiftUI app target (`App/` + `project.yml`) is a real shell now: animated onboarding, permissions UX,
@@ -160,6 +162,11 @@ not a speedup claim. A synthetic 25 ms stalled append held the state lock and ma
 `forceRollover()` take p50/p95/p99/max 33,402/35,051/35,383/35,383 µs (50 trials).
 Moving only the append outside that lock, with deferred handoff and bounded FIFO for any
 overlapping tap frame, reduced the contended result to 0.2/0.4/1.5/1.5 µs on the same machine.
+The newer serial-worker design moves the OS append off the realtime tap entirely. Its synthetic
+4,096-frame Speech-request callback benchmark measured p50/p95/p99/max 5.2/22.0/35.5/47.0 µs
+(300 callbacks, request without recognition task). This is a different benchmark path, not a
+comparable live-transcription speedup claim. Stalled active and replay appends now have bounded
+Stop/quarantine tests, but OS-level hangs and actual microphone quality remain unverified.
 Physical mic/long-meeting and low-RAM tests remain required before release.
 
 The SwiftUI app target needs Xcode on a Mac: `brew install xcodegen`, then `cd native-app && xcodegen

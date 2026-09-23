@@ -50,13 +50,30 @@ private enum LegacyAudioRouterBenchmark {
         print("\(name): n=\(ordered.count) p50=\(percentile(0.50))us p95=\(percentile(0.95))us p99=\(percentile(0.99))us max=\(percentile(1.0))us")
     }
 
+    private static func waitFor(_ condition: () -> Bool) {
+        let deadline = ProcessInfo.processInfo.systemUptime + 5
+        while !condition(), ProcessInfo.processInfo.systemUptime < deadline {
+            Thread.sleep(forTimeInterval: 0.0005)
+        }
+        precondition(condition(), "Speech worker did not drain the benchmark fixture")
+    }
+
     private static func active(_ frames: AVAudioFrameCount, sink: @escaping @Sendable (AVAudioPCMBuffer) -> Bool,
                                label: String, count: Int) {
         let sample = buffer(frames)
         let router = LegacyAudioRouter(sampleRate: rate, rolloverSeconds: 1_000,
                                        append: sink, onRollover: {}, onFailure: {})
-        for _ in 0..<30 { router.accept(sample) }
-        let values = (0..<count).map { _ in micros { router.accept(sample) } }
+        for _ in 0..<30 {
+            let target = router.currentSessionFrames + UInt64(frames)
+            router.accept(sample)
+            waitFor { router.currentSessionFrames >= target }
+        }
+        let values = (0..<count).map { _ -> Double in
+            let target = router.currentSessionFrames + UInt64(frames)
+            let duration = micros { router.accept(sample) }
+            waitFor { router.currentSessionFrames >= target }
+            return duration
+        }
         report("active \(label) \(frames)f", values)
     }
 
@@ -66,7 +83,7 @@ private enum LegacyAudioRouterBenchmark {
                                        maxBufferedSeconds: 120, maxBufferedBytes: 256 * 1024 * 1024,
                                        append: { _ in true }, onRollover: {}, onFailure: {})
         router.accept(sample)
-        precondition(router.hasPendingHandoff)
+        waitFor { router.hasPendingHandoff }
         let values = (0..<count).map { _ in micros { router.accept(sample) } }
         report("handoff buffer \(frames)f", values)
     }
@@ -88,6 +105,7 @@ private enum LegacyAudioRouterBenchmark {
             }
             values.append(micros { router.forceRollover() })
             precondition(callbackDone.wait(timeout: .now() + 5) == .success)
+            precondition(router.finish(waitingForAppendUpTo: 1))
         }
         report("contended handoff \(frames)f, 25ms blocked append", values)
     }

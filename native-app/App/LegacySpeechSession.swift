@@ -101,8 +101,8 @@ final class LegacySpeechSession {
     }
 }
 
-/// AVAudioEngine invokes the tap on its own callback queue while Stop runs on the main actor. The lock
-/// prevents `endAudio()` from racing an in-flight append; no microphone buffer is stored after append.
+/// The router copies tap frames into a bounded FIFO and invokes this sink off the realtime callback.
+/// The lock prevents `endAudio()` from racing an in-flight Speech append.
 final class LegacyAudioSink: @unchecked Sendable {
     private let lock = NSRecursiveLock()
     private let request: SFSpeechAudioBufferRecognitionRequest
