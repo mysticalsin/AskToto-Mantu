@@ -115,6 +115,56 @@ describe('explicit Métis command capture', () => {
     expect(await completion).toEqual({ ok: true, proposed: true })
   })
 
+  it('bounds a stalled local decode without proposing late text or starting another native decode', async () => {
+    vi.useFakeTimers()
+    const { MetisCommandCapture } = await import('./metis-command-capture')
+    let resolveDecode!: (text: string) => void
+    const proposals: string[] = []
+    const capture = new MetisCommandCapture({
+      transcribe: () => new Promise<string>((resolve) => { resolveDecode = resolve }),
+      propose: (text) => { proposals.push(text); return true }
+    })
+    const lease = capture.begin(7)
+    expect(lease.ok).toBe(true)
+    if (!lease.ok) return
+    const completion = capture.finish(7, lease.captureId, new Float32Array(16_000).fill(0.1))
+
+    await vi.advanceTimersByTimeAsync(15_001)
+    expect(await completion).toEqual({ ok: false, reason: 'transcription_timeout' })
+    expect(capture.begin(7)).toEqual({ ok: false, reason: 'busy' })
+    resolveDecode('open notes')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(proposals).toEqual([])
+    expect(capture.begin(7).ok).toBe(true)
+  })
+
+  it('cancels a pending decode immediately but keeps its native decoder reserved until settled', async () => {
+    vi.useFakeTimers()
+    const { MetisCommandCapture } = await import('./metis-command-capture')
+    let resolveDecode!: (text: string) => void
+    const proposals: string[] = []
+    const capture = new MetisCommandCapture({
+      transcribe: () => new Promise<string>((resolve) => { resolveDecode = resolve }),
+      propose: (text) => { proposals.push(text); return true }
+    })
+    const lease = capture.begin(7)
+    expect(lease.ok).toBe(true)
+    if (!lease.ok) return
+    const completion = capture.finish(7, lease.captureId, new Float32Array(16_000).fill(0.1))
+    let result: unknown
+    void completion.then((value) => { result = value })
+
+    expect(capture.cancel(7, lease.captureId)).toEqual({ ok: true })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(result).toEqual({ ok: false, reason: 'capture_cancelled' })
+    expect(capture.begin(9)).toEqual({ ok: false, reason: 'busy' })
+
+    resolveDecode('open notes')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(proposals).toEqual([])
+    expect(capture.begin(9).ok).toBe(true)
+  })
+
   it('fails closed if proposal creation throws after a valid local transcription', async () => {
     const { MetisCommandCapture } = await import('./metis-command-capture')
     const capture = new MetisCommandCapture({
