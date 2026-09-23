@@ -7,6 +7,13 @@ import SwiftData
 @main
 private struct RecordingStoreHarness {
     @MainActor static func main() throws {
+        precondition(RecordingStore.configuration(for: "com.mantu.metis.native.qa.recap20260923").isStoredInMemoryOnly)
+        let productionConfiguration = RecordingStore.configuration(for: "com.mantu.metis.native")
+        precondition(!productionConfiguration.isStoredInMemoryOnly)
+        let defaultStore = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("default.store")
+        precondition(productionConfiguration.url == defaultStore)
+        print("Production native store resolves to: \(productionConfiguration.url.path)")
         let configuration = ModelConfiguration(isStoredInMemoryOnly: true)
         let container = try ModelContainer(for: StoredMeeting.self, configurations: configuration)
         let store = RecordingStore(container: container)

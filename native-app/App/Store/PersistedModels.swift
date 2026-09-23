@@ -78,7 +78,17 @@ final class RecordingStore {
     let container: ModelContainer
 
     init(container: ModelContainer) { self.container = container }
-    convenience init() throws { try self.init(container: ModelContainer(for: StoredMeeting.self)) }
+    /// QA builds use an in-memory store so a physical test cannot open the unsandboxed app's existing
+    /// default.store. A normal Métis bundle keeps its current persistent location unchanged.
+    static func configuration(for bundleIdentifier: String?) -> ModelConfiguration {
+        ModelConfiguration(isStoredInMemoryOnly:
+            bundleIdentifier?.hasPrefix("com.mantu.metis.native.qa.") == true)
+    }
+
+    convenience init() throws {
+        let configuration = RecordingStore.configuration(for: Bundle.main.bundleIdentifier)
+        try self.init(container: ModelContainer(for: StoredMeeting.self, configurations: configuration))
+    }
 
     @discardableResult
     func save(_ meeting: Meeting, summary: MeetingSummaryText?) throws -> StoredMeeting? {
