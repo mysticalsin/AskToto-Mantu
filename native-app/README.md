@@ -92,8 +92,9 @@ shipped in the Electron app (`docs/ONBOARDING-EXPERIENCE.md`):
 2. **Problem story** — the emotional core, staged one line at a time (auto-advance + tap-to-advance), then `Continue`.
 3. **Reveal** — a blurred-to-sharp example answer grounded in a meeting; `Set me up`.
 4. **Your setup** — live checks (Apple Intelligence, on-device transcription, private brain,
-   Microphone) with real verdicts and permission actions. Mac screen context is explicitly unavailable
-   in this build; the app does not request Screen Recording for a feature it cannot use.
+   Microphone) with real verdicts and permission actions. On Mac, optional Screen Recording enables
+   a single on-request screenshot preview; it does not capture other participants' audio. No screen
+   permission is requested automatically.
 5. **Personalize + consent** — a `General`/`Sales`/`Recruiting` mode card, a language picker, and the
    required recording-consent gate before `Start`.
 

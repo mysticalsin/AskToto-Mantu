@@ -1,6 +1,9 @@
 import SwiftUI
 import SwiftData
 import MetisKit
+#if os(macOS)
+import CoreGraphics
+#endif
 
 /// The main meeting experience — the same layout on macOS, iPad, and iOS (the platform difference is
 /// audio, not UI). Refined from the early prototype into a cohesive shell: branded header, live transcript
@@ -20,6 +23,16 @@ struct ContentView: View {
     @State private var micStatus: PermissionStatus = .unknown
     @State private var showHistory = false
     @State private var showSettings = false
+    #if os(macOS)
+    @State private var screenPrivacy = ScreenContextPrivacyState(restoringFrom: .standard)
+    @State private var screenService: ScreenContextService?
+    @State private var displays: [ScreenContextDisplayOption] = []
+    @State private var selectedDisplayID: CGDirectDisplayID?
+    @State private var capturedScreen: CGImage?
+    @State private var isCapturingScreen = false
+    @State private var screenMessage: String?
+    @State private var screenNeedsPermission = false
+    #endif
 
     private let permissions = PermissionsService()
 
@@ -32,6 +45,9 @@ struct ContentView: View {
                 transcript
                 composer
                 actions
+                #if os(macOS)
+                screenContext
+                #endif
                 results
                 Spacer(minLength: 0)
             }
@@ -43,9 +59,24 @@ struct ContentView: View {
         .onChange(of: controller.meeting.id) { _, _ in
             suggestion = ""; summary = nil; steps = []
             activeRunID = nil; working = false; errorText = nil
+            #if os(macOS)
+            capturedScreen = nil; screenMessage = nil; screenNeedsPermission = false
+            #endif
         }
         .sheet(isPresented: $showHistory) { HistoryView() }
-        .sheet(isPresented: $showSettings) { SettingsView() }
+        .sheet(isPresented: $showSettings) {
+            #if os(macOS)
+            SettingsView(screenPrivacy: screenPrivacy)
+            #else
+            SettingsView()
+            #endif
+        }
+        #if os(macOS)
+        .task { refreshDisplays() }
+        .onChange(of: screenPrivacy.isPrivateViewEnabled) { _, enabled in
+            if enabled { capturedScreen = nil; screenMessage = nil; screenNeedsPermission = false }
+        }
+        #endif
     }
 
     private var header: some View {
@@ -144,6 +175,84 @@ struct ContentView: View {
         }
         .disabled(working || controller.meeting.lines.isEmpty)
     }
+
+    #if os(macOS)
+    private var screenContext: some View {
+        GlassCard {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    Picker("Display", selection: $selectedDisplayID) {
+                        Text("Choose a display").tag(Optional<CGDirectDisplayID>.none)
+                        ForEach(displays) { display in
+                            Text(display.name).tag(Optional(display.id))
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    Button { refreshDisplays() } label: { Image(systemName: "arrow.clockwise") }
+                        .help("Refresh displays")
+                }
+                HStack(spacing: 10) {
+                    Button("Capture Screen") { captureScreen() }
+                        .disabled(selectedDisplayID == nil || screenPrivacy.isPrivateViewEnabled || isCapturingScreen)
+                    if isCapturingScreen { ProgressView().controlSize(.small) }
+                }
+                Text(screenPrivacy.isPrivateViewEnabled
+                     ? "Private View is on. Screen capture is disabled."
+                     : "Preview only, on request. Not saved or uploaded; screenshots do not capture meeting audio.")
+                    .font(.caption).foregroundStyle(.white.opacity(0.55))
+                if let screenMessage {
+                    Text(screenMessage).font(.caption).foregroundStyle(.orange)
+                }
+                if screenNeedsPermission {
+                    Button("Open Screen Settings") { permissions.openSystemSettings(.screenRecording) }
+                        .font(.caption)
+                }
+                if let capturedScreen, !screenPrivacy.isPrivateViewEnabled {
+                    Image(decorative: capturedScreen, scale: 1)
+                        .resizable().scaledToFit().frame(maxHeight: 160)
+                        .accessibilityLabel("Captured display preview")
+                    Button("Clear preview") { self.capturedScreen = nil }
+                        .font(.caption).buttonStyle(.plain)
+                }
+            }
+            .padding(10)
+        }
+    }
+
+    private func refreshDisplays() {
+        displays = ScreenContextDisplayCatalog.available()
+        if let selectedDisplayID, !displays.contains(where: { $0.id == selectedDisplayID }) {
+            self.selectedDisplayID = nil
+            capturedScreen = nil
+        }
+    }
+
+    private func captureScreen() {
+        guard let selectedDisplayID, !screenPrivacy.isPrivateViewEnabled, !isCapturingScreen else { return }
+        let service = screenService ?? ScreenContextService(privacy: screenPrivacy)
+        screenService = service
+        let meetingID = controller.meeting.id
+        isCapturingScreen = true
+        screenMessage = nil
+        screenNeedsPermission = false
+        capturedScreen = nil
+        Task {
+            defer { isCapturingScreen = false }
+            do {
+                let frame = try await service.captureOnce(trigger: .userAction, displayID: selectedDisplayID)
+                guard controller.meeting.id == meetingID,
+                      self.selectedDisplayID == selectedDisplayID,
+                      !screenPrivacy.isPrivateViewEnabled else { return }
+                capturedScreen = frame
+            } catch {
+                guard controller.meeting.id == meetingID else { return }
+                screenNeedsPermission = (error as? ScreenContextCaptureError) == .permissionRequired
+                screenMessage = (error as? LocalizedError)?.errorDescription ??
+                    "Métis could not capture the screen. Try again."
+            }
+        }
+    }
+    #endif
 
     @ViewBuilder private var results: some View {
         if let captureError = controller.captureError {

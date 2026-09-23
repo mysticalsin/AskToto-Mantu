@@ -59,8 +59,8 @@ public enum OnboardingScene: String, CaseIterable, Sendable {
 
 // MARK: - Permissions contract
 
-/// The OS permissions represented by the shared model. Native screen capture is not wired yet, so the
-/// macOS screen row is unavailable and does not request a Screen Recording grant.
+/// The OS permissions represented by the shared model. Screen Recording is optional and requested only
+/// when the user chooses to enable on-request screenshots.
 public enum PermissionKind: String, Sendable, CaseIterable {
     case microphone, speech, screenRecording
 }
@@ -86,7 +86,7 @@ public protocol OnboardingPermissions: Sendable {
 /// The lifecycle of a single "Your setup" row. Ported 1:1 from the Electron `SetupRowState` so the two
 /// products behave identically:
 /// - `blocked`: the OS holds an explicit Deny, which no prompt can undo — only the privacy pane can.
-/// - `skipped`: not user-actionable and not required (e.g. unavailable native screen capture).
+/// - `skipped`: not user-actionable and not required (e.g. basic on-device intelligence mode).
 public enum SetupRowState: String, Sendable, Equatable {
     case checking, ready, action, blocked, restart, skipped
 }
@@ -141,6 +141,8 @@ public final class OnboardingModel {
     @ObservationIgnored private let probeIntelligenceAvailable: @Sendable () -> Bool
     @ObservationIgnored private let probeTranscriptionReady: @Sendable () async -> Bool
     @ObservationIgnored private let onFinish: (@MainActor @Sendable (MeetingMode, Bool) -> Void)?
+    @ObservationIgnored private var screenStartedGranted: Bool?
+    @ObservationIgnored private var screenRequestAttempted = false
 
     public init(
         permissions: OnboardingPermissions,
@@ -198,7 +200,7 @@ public final class OnboardingModel {
             SetupRow(key: "mic", label: "Microphone", systemImage: "mic", state: .checking)
         ]
         if includeScreenRow {
-            base.append(SetupRow(key: "screen", label: "Screen context", systemImage: "rectangle.on.rectangle", state: .checking))
+            base.append(SetupRow(key: "screen", label: "Optional screen snapshots", systemImage: "rectangle.on.rectangle", state: .checking))
         }
         rows = base
 
@@ -220,8 +222,9 @@ public final class OnboardingModel {
         setRow("mic", mic.state, mic.detail)
 
         if includeScreenRow {
-            // No ScreenCaptureKit stream is wired yet. A TCC grant cannot make this feature work.
-            setRow("screen", .skipped, "unavailable in this native build")
+            let screenStatus = await permissions.status(.screenRecording)
+            if screenStartedGranted == nil { screenStartedGranted = screenStatus == .granted }
+            refreshScreenRow(for: screenStatus)
         }
 
         // Prompt only for capabilities actually used by this native build. The poll reflects outcomes.
@@ -241,7 +244,9 @@ public final class OnboardingModel {
         let mic = micRowState(for: micStatus)
         setRow("mic", mic.state, mic.detail)
 
-        if includeScreenRow { setRow("screen", .skipped, "unavailable in this native build") }
+        if includeScreenRow {
+            refreshScreenRow(for: await permissions.status(.screenRecording))
+        }
     }
 
     /// Inline "Allow Microphone" action. On an explicit prior Deny the OS won't re-prompt — the row is
@@ -257,24 +262,31 @@ public final class OnboardingModel {
         await refreshTranscriptionRow()
     }
 
+    /// The setup screen never auto-prompts for screen access. A screenshot cannot capture remote audio.
+    public func requestScreenRecording() async {
+        guard includeScreenRow, currentRow("screen")?.state == .action else { return }
+        screenRequestAttempted = true
+        let status = await permissions.request(.screenRecording)
+        refreshScreenRow(for: status)
+    }
+
     public func openSettings(_ kind: PermissionKind) {
         permissions.openSystemSettings(kind)
     }
 
     // MARK: Derived
 
-    /// A missing native screen-capture path never qualifies for the "Everything's ready" close, even
-    /// though it is non-actionable and does not impede continuing onboarding.
+    /// Core meeting notes may be ready even when optional screen snapshots remain off.
     public var allReady: Bool {
         !rows.isEmpty && rows.allSatisfy {
-            ($0.state == .ready || $0.state == .skipped) && $0.key != "screen"
+            $0.key == "screen" || $0.state == .ready || $0.state == .skipped
         }
     }
 
     /// A permission still needs attention (drives whether Continue is primary, never whether it's allowed).
     public var needsPermissions: Bool {
         rows.contains {
-            ($0.key == "mic" || $0.key == "screen" || $0.key == "asr")
+            ($0.key == "mic" || $0.key == "asr")
                 && ($0.state == .action || $0.state == .blocked || $0.state == .restart)
         }
     }
@@ -302,6 +314,25 @@ public final class OnboardingModel {
             setRow("asr", .blocked, "speech permission denied")
         case .notDetermined, .unknown:
             setRow("asr", .action, "needs Speech permission")
+        }
+    }
+
+    private func refreshScreenRow(for status: PermissionStatus) {
+        switch status {
+        case .granted:
+            if screenStartedGranted == false {
+                setRow("screen", .restart, "Relaunch to use screenshots; this does not capture meeting audio")
+            } else {
+                setRow("screen", .ready, "Screenshots only, when you press Capture Screen")
+            }
+        case .notDetermined, .unknown:
+            if screenRequestAttempted {
+                setRow("screen", .blocked, "Screen Recording is off; open Privacy settings if wanted")
+            } else {
+                setRow("screen", .action, "Optional screenshots only; does not hear others")
+            }
+        case .denied, .restricted:
+            setRow("screen", .blocked, "Screen Recording is off; open Privacy settings if wanted")
         }
     }
 

@@ -6,6 +6,10 @@ import MetisKit
 /// deep-links, and an About panel. Everything on-device; nothing here reaches a network.
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
+    #if os(macOS)
+    @Bindable var screenPrivacy: ScreenContextPrivacyState
+    @State private var screenRecording: PermissionStatus = .unknown
+    #endif
     @AppStorage("metis.mode") private var modeRaw = MeetingMode.general.rawValue
     @AppStorage("metis.language") private var language = "system"
     @AppStorage("metis.consent") private var consent = false
@@ -36,6 +40,14 @@ struct SettingsView: View {
 
                 Section("Privacy") {
                     Toggle("Confirm recording consent by default", isOn: $consent)
+                    #if os(macOS)
+                    Toggle("Private View", isOn: Binding(
+                        get: { screenPrivacy.isPrivateViewEnabled },
+                        set: { screenPrivacy.setPrivateViewEnabled($0) }
+                    ))
+                    Text("Private View disables screen snapshots and clears any preview. This preference stays on until you turn it off.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    #endif
                     Text("Métis runs on-device. Transcripts and summaries stay on this Mac; nothing is uploaded.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -44,7 +56,9 @@ struct SettingsView: View {
                     permissionRow("Microphone", status: mic, kind: .microphone)
                     permissionRow("Speech recognition", status: speech, kind: .speech)
                     #if os(macOS)
-                    LabeledContent("Screen context", value: "Unavailable in this native build")
+                    permissionRow("Screen Recording (snapshots)", status: screenRecording, kind: .screenRecording)
+                    Text("Capture Screen takes one on-request screenshot. It does not hear other meeting participants.")
+                        .font(.caption).foregroundStyle(.secondary)
                     #endif
                 }
 
@@ -91,5 +105,8 @@ struct SettingsView: View {
     private func refresh() async {
         mic = await permissions.status(.microphone)
         speech = await permissions.status(.speech)
+        #if os(macOS)
+        screenRecording = await permissions.status(.screenRecording)
+        #endif
     }
 }

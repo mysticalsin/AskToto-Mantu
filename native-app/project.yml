@@ -51,9 +51,9 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: "Métis"
         INFOPLIST_KEY_LSApplicationCategoryType: "public.app-category.productivity"
         INFOPLIST_KEY_NSMicrophoneUsageDescription: "Métis transcribes meeting audio on-device to give you live suggestions and summaries."
-        # Speech recognition drives the on-device live transcript. Screen Recording (system-audio loopback,
-        # the two-sided macOS copilot) is TCC-managed with no Info.plist usage key — the OS shows its own
-        # prompt when ScreenCaptureKit first runs; onboarding explains it before that happens.
+        # Speech recognition drives the on-device live transcript. Optional Screen Recording access
+        # enables user-requested screenshots only, not system-audio loopback or two-sided capture.
+        # The OS manages its consent prompt; onboarding never requests it automatically.
         INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "Métis converts meeting audio to text on-device so it can suggest what to say and summarize the call."
   MetisScreenContextTests:
     type: bundle.unit-test

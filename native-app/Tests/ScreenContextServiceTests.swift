@@ -19,13 +19,15 @@ final class ScreenContextServiceTests: XCTestCase {
 
     private final class Capturer: ScreenContextFrameCapturing {
         var captures = 0
+        var capturedDisplayIDs: [CGDirectDisplayID] = []
         var started: AsyncStream<Void>.Continuation?
         var pending: CheckedContinuation<CGImage, Error>?
         var suspend = false
         var failure: Error?
 
-        func captureSingleFrame() async throws -> CGImage {
+        func captureSingleFrame(displayID: CGDirectDisplayID) async throws -> CGImage {
             captures += 1
+            capturedDisplayIDs.append(displayID)
             started?.yield(())
             if suspend {
                 return try await withCheckedThrowingContinuation { pending = $0 }
@@ -69,7 +71,7 @@ final class ScreenContextServiceTests: XCTestCase {
         let capturer = Capturer()
         let service = ScreenContextService(privacy: privacy, permission: permission, capturer: capturer)
 
-        await expect(.userActionRequired) { try await service.captureOnce(trigger: .background) }
+        await expect(.userActionRequired) { try await service.captureOnce(trigger: .background, displayID: 7) }
         XCTAssertEqual(permission.checks, 0)
         XCTAssertEqual(capturer.captures, 0)
     }
@@ -80,7 +82,7 @@ final class ScreenContextServiceTests: XCTestCase {
         let capturer = Capturer()
         let service = ScreenContextService(privacy: privacy, permission: permission, capturer: capturer)
 
-        await expect(.privateViewEnabled) { try await service.captureOnce(trigger: .userAction) }
+        await expect(.privateViewEnabled) { try await service.captureOnce(trigger: .userAction, displayID: 7) }
         XCTAssertEqual(permission.checks, 0)
         XCTAssertEqual(capturer.captures, 0)
     }
@@ -93,7 +95,7 @@ final class ScreenContextServiceTests: XCTestCase {
             permission: permission, capturer: capturer
         )
 
-        await expect(.permissionRequired) { try await service.captureOnce(trigger: .userAction) }
+        await expect(.permissionRequired) { try await service.captureOnce(trigger: .userAction, displayID: 7) }
         XCTAssertEqual(permission.checks, 1)
         XCTAssertEqual(capturer.captures, 0)
     }
@@ -106,11 +108,27 @@ final class ScreenContextServiceTests: XCTestCase {
             permission: permission, capturer: capturer
         )
 
-        let image = try await service.captureOnce(trigger: .userAction)
+        let image = try await service.captureOnce(trigger: .userAction, displayID: 7)
         XCTAssertEqual(image.width, 1)
         XCTAssertEqual(image.height, 1)
         XCTAssertEqual(capturer.captures, 1)
+        XCTAssertEqual(capturer.capturedDisplayIDs, [7])
         XCTAssertEqual(permission.checks, 2)
+    }
+
+    func testMissingDisplaySelectionNeverChecksPermissionOrCaptures() async {
+        let permission = Permission(granted: true)
+        let capturer = Capturer()
+        let service = ScreenContextService(
+            privacy: ScreenContextPrivacyState(isPrivateViewEnabled: false),
+            permission: permission, capturer: capturer
+        )
+
+        await expect(.displaySelectionRequired) {
+            try await service.captureOnce(trigger: .userAction, displayID: nil)
+        }
+        XCTAssertEqual(permission.checks, 0)
+        XCTAssertEqual(capturer.captures, 0)
     }
 
     func testPrivateViewToggleDuringCaptureDiscardsFrameEvenIfToggledBack() async {
@@ -121,7 +139,7 @@ final class ScreenContextServiceTests: XCTestCase {
         let (started, signal) = AsyncStream<Void>.makeStream()
         capturer.started = signal
         let service = ScreenContextService(privacy: privacy, permission: permission, capturer: capturer)
-        let capture = Task { try await service.captureOnce(trigger: .userAction) }
+        let capture = Task { try await service.captureOnce(trigger: .userAction, displayID: 7) }
         for await _ in started { break }
 
         privacy.setPrivateViewEnabled(true)
@@ -141,7 +159,7 @@ final class ScreenContextServiceTests: XCTestCase {
             privacy: ScreenContextPrivacyState(isPrivateViewEnabled: false),
             permission: permission, capturer: capturer
         )
-        let capture = Task { try await service.captureOnce(trigger: .userAction) }
+        let capture = Task { try await service.captureOnce(trigger: .userAction, displayID: 7) }
         for await _ in started { break }
 
         permission.granted = false
@@ -159,17 +177,18 @@ final class ScreenContextServiceTests: XCTestCase {
             privacy: ScreenContextPrivacyState(isPrivateViewEnabled: false),
             permission: Permission(granted: true), capturer: capturer
         )
-        let first = Task { try await service.captureOnce(trigger: .userAction) }
+        let first = Task { try await service.captureOnce(trigger: .userAction, displayID: 7) }
         for await _ in started { break }
 
-        await expect(.captureInProgress) { try await service.captureOnce(trigger: .userAction) }
+        await expect(.captureInProgress) { try await service.captureOnce(trigger: .userAction, displayID: 7) }
         XCTAssertEqual(capturer.captures, 1)
         capturer.resume()
         _ = try await first.value
         capturer.suspend = false
-        let later = try await service.captureOnce(trigger: .userAction)
+        let later = try await service.captureOnce(trigger: .userAction, displayID: 9)
         XCTAssertEqual(later.width, 1)
         XCTAssertEqual(capturer.captures, 2)
+        XCTAssertEqual(capturer.capturedDisplayIDs, [7, 9])
     }
 
     func testCaptureErrorDoesNotExposeOSDetails() async {
@@ -180,7 +199,19 @@ final class ScreenContextServiceTests: XCTestCase {
             permission: Permission(granted: true), capturer: capturer
         )
 
-        await expect(.captureFailed) { try await service.captureOnce(trigger: .userAction) }
+        await expect(.captureFailed) { try await service.captureOnce(trigger: .userAction, displayID: 7) }
+    }
+
+    func testPrivateViewPreferenceRestoresAndPersists() {
+        let suiteName = "metis.screen-context-test.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let first = ScreenContextPrivacyState(restoringFrom: defaults)
+        XCTAssertFalse(first.isPrivateViewEnabled)
+        first.setPrivateViewEnabled(true)
+        XCTAssertTrue(ScreenContextPrivacyState(restoringFrom: defaults).isPrivateViewEnabled)
+        first.setPrivateViewEnabled(false)
+        XCTAssertFalse(ScreenContextPrivacyState(restoringFrom: defaults).isPrivateViewEnabled)
     }
 }
 #endif
