@@ -128,6 +128,23 @@ describe('right-edge dock', () => {
     expect(markup).toContain('History')
   })
 
+  it('offers a separate one-shot voice command control without taking the live meeting microphone', () => {
+    const render = (listening: boolean): string => renderToStaticMarkup(
+      <RightEdgeSidecar
+        open
+        onOpen={() => undefined}
+        onClose={() => undefined}
+        listening={listening}
+        onToggleListen={() => undefined}
+        onVoiceCommand={() => undefined}
+        commandMicStatus="idle"
+      />
+    )
+    expect(render(false)).toContain('aria-label="Speak a voice command"')
+    expect(render(true)).not.toContain('aria-label="Speak a voice command"')
+    expect(render(true)).toContain('aria-label="Stop meeting"')
+  })
+
   it('keeps live meeting pause and transcript controls reachable without widening the action rail', () => {
     vi.useFakeTimers()
     vi.setSystemTime(120_000)
@@ -364,7 +381,8 @@ describe('right-edge dock', () => {
     expect(app).toContain('if (rightEdgePresentation && rightEdgeDismissalLockRef.current && !d.restoredFromParkedRail) return')
     expect(app).toContain('if (rightEdgePresentation && d.restoredFromParkedRail) rightEdgeDismissalLockRef.current = false')
     expect(app).toMatch(/const onOverlayPointerLeave = useCallback\(\(\) => \{[\s\S]*?rightEdgeDismissalLockRef\.current = false/)
-    expect(app).toMatch(/else if \(a === 'metis-command'\) \{[\s\S]*?rightEdgeDismissalLockRef\.current = false/)
+    expect(app).toContain("else if (a === 'metis-command') void startVoiceCommand()")
+    expect(app).toMatch(/const startVoiceCommand = useCallback\(async \(\): Promise<void> => \{[\s\S]*?rightEdgeDismissalLockRef\.current = false/)
     expect(app).toMatch(/\{showWideMeetingChrome && \(\s*<QuickActions/)
     expect(app).toMatch(/\{showWideMeetingChrome && listen\.error/)
     expect(e2eSmoke).toContain('verifyRightEdgeReferenceLayout')
@@ -388,9 +406,10 @@ describe('right-edge dock', () => {
   })
 
   it('summons a parked right-edge dock immediately without switching to top-center Bar chrome', () => {
-    const commandHotkeyAt = app.indexOf("else if (a === 'metis-command')")
-    expect(commandHotkeyAt).toBeGreaterThan(-1)
-    const commandHotkey = app.slice(commandHotkeyAt, commandHotkeyAt + 240)
+    expect(app).toContain("else if (a === 'metis-command') void startVoiceCommand()")
+    const commandStartAt = app.indexOf('const startVoiceCommand = useCallback')
+    expect(commandStartAt).toBeGreaterThan(-1)
+    const commandHotkey = app.slice(commandStartAt, commandStartAt + 400)
 
     expect(commandHotkey).toContain("dispatchAutoHide({ type: 'reveal-now' })")
     expect(commandHotkey).toContain('setCollapsed(false)')

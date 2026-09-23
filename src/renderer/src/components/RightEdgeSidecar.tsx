@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
-import { AudioLines, Brain, ChevronLeft, CornerDownLeft, FileSearch, Image, LoaderCircle, Pause, Play, Settings, Square, X } from 'lucide-react'
+import { AudioLines, Brain, ChevronLeft, CornerDownLeft, FileSearch, Image, LoaderCircle, Mic, Pause, Play, Settings, Square, X } from 'lucide-react'
 import type { MetisCommandState } from '@shared/ipc'
+import type { CommandMicStatus } from '../lib/use-command-mic'
 import { ElapsedClock } from './Bar'
 import { MantuMark } from './MantuMark'
 
@@ -135,6 +136,9 @@ export interface RightEdgeDockActions {
   pausedMs?: number
   pausedAt?: number | null
   onToggleListen?: () => void
+  onVoiceCommand?: () => void
+  onStopVoiceCommand?: () => void
+  commandMicStatus?: CommandMicStatus
   onTogglePause?: () => void
   onTranscript?: () => void
   transcriptShown?: boolean
@@ -172,6 +176,9 @@ export function RightEdgeSidecar({
   pausedMs = 0,
   pausedAt = null,
   onToggleListen,
+  onVoiceCommand,
+  onStopVoiceCommand,
+  commandMicStatus = 'idle',
   onTogglePause,
   onTranscript,
   transcriptShown = false,
@@ -189,7 +196,7 @@ export function RightEdgeSidecar({
   onClose: () => void
   /** The dock only offers dismissal when the current overlay state can actually park. */
   canClose?: boolean
-  /** Opaque state only. Main has not supplied a verified action preview in this version. */
+  /** Main-authored preview is rendered by the shared command card; this dock retains the blind-cancel fallback. */
   commandState?: MetisCommandState
 } & SidecarChatProps & RightEdgeDockActions): JSX.Element {
   const [pendingCancel, setPendingCancel] = useState<{
@@ -218,6 +225,7 @@ export function RightEdgeSidecar({
   const close = (): void => {
     // A proposal with no verified preview must never survive an edge-panel dismissal.
     cancelPendingCommand()
+    if (commandMicStatus === 'starting' || commandMicStatus === 'listening' || commandMicStatus === 'finalizing') onStopVoiceCommand?.()
     onClose()
   }
 
@@ -233,7 +241,8 @@ export function RightEdgeSidecar({
     commandState.proposalId !== null && pendingCancel.proposalId === commandState.proposalId
       ? pendingCancel.status
       : 'idle'
-  const status = capturing ? 'Capturing screen' : listening ? (paused ? 'Paused' : 'Listening') : busy ? 'Thinking' : 'Ready'
+  const status = capturing ? 'Capturing screen' : listening ? (paused ? 'Paused' : 'Listening') :
+    commandMicStatus === 'starting' || commandMicStatus === 'listening' ? 'Voice command' : busy ? 'Thinking' : 'Ready'
 
   return (
     <div className={'right-edge-sidecar' + (open ? ' right-edge-sidecar--open' : '')}>
@@ -369,6 +378,16 @@ export function RightEdgeSidecar({
                     <AudioLines size={17} strokeWidth={1.9} />
                   </DockAction>
                 ) : null}
+                {!listening && onVoiceCommand && commandMicStatus !== 'starting' && commandMicStatus !== 'listening' && commandMicStatus !== 'finalizing' ? (
+                  <DockAction label="Speak a voice command" onClick={onVoiceCommand}>
+                    <Mic size={17} strokeWidth={1.9} />
+                  </DockAction>
+                ) : null}
+                {(commandMicStatus === 'starting' || commandMicStatus === 'listening' || commandMicStatus === 'finalizing') && onStopVoiceCommand ? (
+                  <DockAction label="Stop voice command" onClick={onStopVoiceCommand} active>
+                    <Square size={16} strokeWidth={1.9} />
+                  </DockAction>
+                ) : null}
                 {listening && onTranscript ? (
                   <button
                     type="button"
@@ -394,7 +413,7 @@ export function RightEdgeSidecar({
             </div>
 
             {intelligence.status === 'error' ? <p className="right-edge-sidecar__notice" role="status">{intelligence.error}</p> : null}
-            {commandState.proposalId ? (
+            {commandState.proposalId && !commandState.preview ? (
               <section className="right-edge-sidecar__pending" aria-label="Pending command without a verified preview" role="status">
                 <p>A pending external action has no verified summary. It cannot be approved here.</p>
                 <button

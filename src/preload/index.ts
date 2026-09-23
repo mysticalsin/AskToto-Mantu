@@ -462,6 +462,12 @@ const api = {
     ipcRenderer.invoke(IPC.metisCommandConfirm, confirmation),
   cancelMetisCommand: (confirmation: MetisCommandConfirmation): Promise<{ ok: boolean; reason?: string }> =>
     ipcRenderer.invoke(IPC.metisCommandCancel, confirmation),
+  beginMetisCommandCapture: (): Promise<{ ok: true; captureId: string } | { ok: false; reason: string }> =>
+    ipcRenderer.invoke(IPC.metisCommandCaptureBegin),
+  finishMetisCommandCapture: (captureId: string, samples: Float32Array): Promise<{ ok: true; proposed: boolean } | { ok: false; reason: string }> =>
+    ipcRenderer.invoke(IPC.metisCommandCaptureFinish, { captureId, samples }),
+  cancelMetisCommandCapture: (captureId: string): Promise<{ ok: boolean; reason?: string }> =>
+    ipcRenderer.invoke(IPC.metisCommandCaptureCancel, { captureId }),
 
   onUpdateReady: (cb: (d: { version?: string; notes?: string }) => void): Unsub => sub(IPC.updateDownloaded, cb),
   onUpdateProgress: (cb: (d: { percent?: number }) => void): Unsub => sub(IPC.updateProgress, cb),

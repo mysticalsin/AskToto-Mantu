@@ -21,6 +21,101 @@ afterEach(() => {
 })
 
 describe('bounded command microphone capture', () => {
+  it('lets the user cancel while local transcription is pending and ignores its late completion', async () => {
+    let finishTranscription: (() => void) | undefined
+    const onPcm = vi.fn(() => new Promise<void>((resolve) => { finishTranscription = resolve }))
+    let workletPort: { onmessage: ((event: { data: unknown }) => void) | null } | null = null
+    vi.stubGlobal('AudioContext', class {
+      sampleRate = 16_000
+      destination = {}
+      audioWorklet = { addModule: async () => undefined }
+      createMediaStreamSource() { return { connect: () => undefined, disconnect: () => undefined } }
+      close = async () => undefined
+    })
+    vi.stubGlobal('AudioWorkletNode', class {
+      port = { onmessage: null, postMessage: () => undefined }
+      constructor() { workletPort = this.port }
+      connect() {}
+      disconnect() {}
+    })
+    vi.stubGlobal('URL', { createObjectURL: () => 'blob:command-worklet' })
+    const capture = createCommandMicController({ onPcm })
+    await capture.start()
+    workletPort?.onmessage?.({ data: { audio: new Float32Array(16_000).fill(0.1), sampleRate: 16_000, partial: false } })
+    expect(capture.getSnapshot().status).toBe('finalizing')
+
+    capture.cancel()
+    expect(capture.getSnapshot()).toMatchObject({ status: 'finalizing', reason: 'cancelled' })
+    finishTranscription?.()
+    await Promise.resolve()
+    await vi.advanceTimersByTimeAsync(301)
+    expect(capture.getSnapshot().status).toBe('idle')
+  })
+
+  it('hands only a final 16 kHz microphone window to the command sink and releases the device', async () => {
+    const onPcm = vi.fn(async (_samples: Float32Array) => undefined)
+    let workletPort: { onmessage: ((event: { data: unknown }) => void) | null } | null = null
+    const close = vi.fn(async () => undefined)
+    vi.stubGlobal('AudioContext', class {
+      sampleRate = 16_000
+      destination = {}
+      audioWorklet = { addModule: async () => undefined }
+      createMediaStreamSource() { return { connect: () => undefined, disconnect: () => undefined } }
+      close = close
+    })
+    vi.stubGlobal('AudioWorkletNode', class {
+      port = { onmessage: null, postMessage: () => undefined }
+      constructor() { workletPort = this.port }
+      connect() {}
+      disconnect() {}
+    })
+    vi.stubGlobal('URL', { createObjectURL: () => 'blob:command-worklet' })
+    const capture = createCommandMicController({ onPcm })
+    await capture.start()
+    const samples = new Float32Array(16_000).fill(0.1)
+
+    workletPort?.onmessage?.({ data: { audio: samples, sampleRate: 16_000, partial: true } })
+    workletPort?.onmessage?.({ data: { audio: samples, sampleRate: 48_000, partial: false } })
+    expect(onPcm).not.toHaveBeenCalled()
+    workletPort?.onmessage?.({ data: { audio: samples, sampleRate: 16_000, partial: false } })
+    await Promise.resolve()
+
+    expect(onPcm).toHaveBeenCalledExactlyOnceWith(samples)
+    expect(stopTracks).toHaveBeenCalledTimes(1)
+    expect(close).toHaveBeenCalledTimes(1)
+  })
+
+  it('flushes the last spoken window at the eight-second cap instead of discarding it', async () => {
+    const onPcm = vi.fn(async (_samples: Float32Array) => undefined)
+    vi.stubGlobal('AudioContext', class {
+      sampleRate = 16_000
+      destination = {}
+      audioWorklet = { addModule: async () => undefined }
+      createMediaStreamSource() { return { connect: () => undefined, disconnect: () => undefined } }
+      close = async () => undefined
+    })
+    vi.stubGlobal('AudioWorkletNode', class {
+      port = {
+        onmessage: null as ((event: { data: unknown }) => void) | null,
+        postMessage: (message: { type?: string; requestId?: string }) => {
+          if (message.type !== 'seal-and-flush') return
+          this.port.onmessage?.({ data: { audio: new Float32Array(16_000).fill(0.1), sampleRate: 16_000, partial: false } })
+          this.port.onmessage?.({ data: { type: 'flush-ack', requestId: message.requestId } })
+        }
+      }
+      connect() {}
+      disconnect() {}
+    })
+    vi.stubGlobal('URL', { createObjectURL: () => 'blob:command-worklet' })
+    const capture = createCommandMicController({ onPcm, maxDurationMs: 8_000 })
+    await capture.start()
+
+    await vi.advanceTimersByTimeAsync(8_001)
+
+    expect(onPcm).toHaveBeenCalledTimes(1)
+    expect(stopTracks).toHaveBeenCalledTimes(1)
+  })
+
   it('stops its microphone track at the command timeout without retaining audio', async () => {
     const capture = createCommandMicController({ maxDurationMs: 8_000 })
 

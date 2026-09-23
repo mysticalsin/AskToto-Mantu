@@ -5,6 +5,7 @@ import { OnboardingV2 } from './components/OnboardingExperience'
 import { ControlPill } from './components/ControlPill'
 import { OverlayPeek } from './components/OverlayPeek'
 import { RightEdgeSidecar } from './components/RightEdgeSidecar'
+import { MetisCommandCard } from './components/MetisCommandCard'
 import { Panel } from './components/Panel'
 import {
   isOnboardingBoot,
@@ -74,6 +75,7 @@ import {
   type OverlaySpring
 } from './lib/overlay-motion'
 import { useListen, playListenChime } from './lib/listen'
+import { useCommandMic } from './lib/use-command-mic'
 import { freshMeetingPauseClock, setMeetingPaused } from './lib/meeting-clock'
 import { shouldUseCloudSttEngine } from '@shared/cloud-stt-provider'
 import { resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
@@ -124,7 +126,7 @@ function recapWriteKey(ownerId: string, runId: string): string {
   return `${ownerId}\u0000${runId}`
 }
 
-type View = 'answer' | 'copilot' | 'settings' | 'review' | 'history' | 'agenda' | 'brain'
+type View = 'answer' | 'copilot' | 'settings' | 'review' | 'history' | 'agenda' | 'brain' | 'command'
 
 /** Main uses this one-shot launch hint only when Act 6 chose "set up AI" after the save had replied. */
 function initialViewFromLaunch(): View {
@@ -273,8 +275,7 @@ export function App(): JSX.Element {
   const windowDrag = useWindowDrag(onWindowDragStart, { noTouch: true })
 
   const { settings, bootError: settingsBootError, patch, saveKey, recoverEncryptedProfile, clearKey, testKey, refresh } = useSettings()
-  // This is deliberately an opaque main-owned capability. Until main provides a verified allowlisted
-  // consequence, the right edge lets the user cancel it but will never invite confirmation blind.
+  // Main owns action intent, the exact target preview, expiry, and confirmation authority.
   const [commandState, setCommandState] = useState<MetisCommandState>({ proposalId: null })
   useEffect(() => window.toto.onMetisCommandState(setCommandState), [])
   // The live, user-rebindable Capture accelerator — Bar/Answer's tooltip must reflect an override or a
@@ -686,6 +687,131 @@ export function App(): JSX.Element {
   // dismissal. Do not let that stale “hovering” sample immediately reopen the dock the user just closed.
   // A subsequent real mouse-enter on the parked rail or an explicit Open action clears this latch.
   const rightEdgeDismissalLockRef = useRef(false)
+  const commandCaptureIdRef = useRef<string | null>(null)
+  const lastCompletedCommandCaptureIdRef = useRef<string | null>(null)
+  const commandTurnRef = useRef(0)
+  const commandBeginPendingRef = useRef(false)
+  const [commandNotice, setCommandNotice] = useState<string | null>(null)
+  const commandMic = useCommandMic({
+    onPcm: async (samples) => {
+      const captureId = commandCaptureIdRef.current
+      if (!captureId) return
+      try {
+        const result = await window.toto.finishMetisCommandCapture(captureId, samples)
+        if (commandCaptureIdRef.current !== captureId) return // cancelled or superseded while ASR ran
+        commandCaptureIdRef.current = null
+        lastCompletedCommandCaptureIdRef.current = result.ok && result.proposed ? captureId : null
+        if (!result.ok) {
+          setCommandNotice(result.reason === 'capture_cancelled' ? 'Voice command cancelled.' : 'Could not process that command. Please try again.')
+        } else if (!result.proposed) {
+          setCommandNotice('I only heard an unsupported or unclear action. Try “Open Notes.”')
+        }
+      } catch {
+        if (commandCaptureIdRef.current === captureId) {
+          commandCaptureIdRef.current = null
+          setCommandNotice('Could not process that command. Please try again.')
+        }
+      }
+    }
+  })
+  const stopVoiceCommand = useCallback((): void => {
+    commandTurnRef.current++
+    commandMic.cancel()
+    const captureId = commandCaptureIdRef.current ?? lastCompletedCommandCaptureIdRef.current
+    commandCaptureIdRef.current = null
+    lastCompletedCommandCaptureIdRef.current = null
+    if (captureId) void window.toto.cancelMetisCommandCapture(captureId).catch(() => undefined)
+    setCommandNotice('Voice command stopped. No action was run.')
+  }, [commandMic.cancel])
+  const startVoiceCommand = useCallback(async (): Promise<void> => {
+    rightEdgeDismissalLockRef.current = false
+    setRightEdgeDockDismissed(false)
+    dispatchAutoHide({ type: 'reveal-now' })
+    setCollapsed(false)
+    setView('command')
+    if (listen.listening) {
+      setCommandNotice('Stop the meeting before using a voice command. Your meeting microphone stays uninterrupted.')
+      return
+    }
+    if (commandState.proposalId) return // keep the pending approval visible; never replace it implicitly
+    if (commandCaptureIdRef.current) {
+      stopVoiceCommand() // the shortcut toggles an active one-shot capture off
+      return
+    }
+    if (commandBeginPendingRef.current) return
+    commandBeginPendingRef.current = true
+    lastCompletedCommandCaptureIdRef.current = null
+    const turn = ++commandTurnRef.current
+    setCommandNotice(null)
+    try {
+      const begun = await window.toto.beginMetisCommandCapture()
+      if (turn !== commandTurnRef.current) {
+        if (begun.ok) void window.toto.cancelMetisCommandCapture(begun.captureId).catch(() => undefined)
+        return
+      }
+      if (!begun.ok) {
+        setCommandNotice(begun.reason === 'meeting_in_progress'
+          ? 'Stop the meeting before using a voice command.'
+          : begun.reason === 'model_unavailable'
+            ? 'The local speech model is not ready yet. Check transcription in Settings.'
+            : 'Voice commands are unavailable right now. Check setup and try again.')
+        return
+      }
+      commandCaptureIdRef.current = begun.captureId
+      await commandMic.start()
+    } catch {
+      setCommandNotice('Could not start a voice command. Please try again.')
+    } finally {
+      commandBeginPendingRef.current = false
+    }
+  }, [commandMic.start, commandState.proposalId, listen.listening, setView, stopVoiceCommand])
+  useEffect(() => {
+    if (commandMic.status !== 'error' && !(commandMic.status === 'finalizing' && commandMic.reason === 'timeout')) return
+    const captureId = commandCaptureIdRef.current
+    commandCaptureIdRef.current = null
+    if (captureId) void window.toto.cancelMetisCommandCapture(captureId).catch(() => undefined)
+    setCommandNotice(commandMic.reason === 'microphone_unavailable'
+      ? 'Microphone unavailable. Check its permission and input device, then try again.'
+      : commandMic.reason === 'timeout'
+        ? 'No clear command was heard in eight seconds. Try again.'
+        : 'Could not transcribe that command. Please try again.')
+  }, [commandMic.status, commandMic.reason])
+  useEffect(() => {
+    if (listen.listening && (commandCaptureIdRef.current || commandBeginPendingRef.current)) stopVoiceCommand()
+  }, [listen.listening, stopVoiceCommand])
+  useEffect(() => () => {
+    commandTurnRef.current++
+    const captureId = commandCaptureIdRef.current
+    if (captureId) void window.toto.cancelMetisCommandCapture(captureId).catch(() => undefined)
+    commandCaptureIdRef.current = null
+    lastCompletedCommandCaptureIdRef.current = null
+  }, [])
+  const confirmVoiceCommand = useCallback(async (): Promise<void> => {
+    if (!commandState.proposalId || !commandState.preview || Date.now() >= commandState.expiresAt) {
+      setCommandNotice('That action expired. Please speak it again.')
+      return
+    }
+    const target = commandState.preview.target
+    lastCompletedCommandCaptureIdRef.current = null
+    try {
+      const result = await window.toto.confirmMetisCommand({ proposalId: commandState.proposalId, nonce: commandState.nonce })
+      setCommandNotice(result.ok && result.outcome === 'verified'
+        ? `${target} opened and verified.`
+        : result.reason === 'outcome_unverified'
+          ? `I could not verify that ${target} opened. Please check your desktop.`
+          : `Could not open ${target}. No success was assumed.`)
+    } catch {
+      setCommandNotice(`Could not open ${target}. No success was assumed.`)
+    }
+  }, [commandState])
+  const cancelVoiceProposal = useCallback(async (): Promise<void> => {
+    if (!commandState.proposalId) return
+    lastCompletedCommandCaptureIdRef.current = null
+    try {
+      await window.toto.cancelMetisCommand({ proposalId: commandState.proposalId, nonce: commandState.nonce })
+    } catch { /* an expired proposal is already revoked in main */ }
+    setCommandNotice('Pending action cancelled. No action was run.')
+  }, [commandState])
   const parkCurrentOverlayAfterHide = useCallback((): void => {
     const force = forceParkAfterHideRef.current
     forceParkAfterHideRef.current = false
@@ -2153,6 +2279,8 @@ export function App(): JSX.Element {
       setOperatorGateNotice(gate.reason || 'Listen is not available.')
       return
     }
+    // One microphone owner at a time. Explicitly end a one-shot command before meeting capture starts.
+    if (commandCaptureIdRef.current || commandBeginPendingRef.current) stopVoiceCommand()
     stoppingRef.current = false // a fresh session can be stopped again — clear any latch left by the last one
     // A rapid Stop -> New meeting can start a fresh session while the previous endReview's recap is still
     // waiting on that old session's drain (pendingRecapRef) — drop it so it can't fire into (or read the
@@ -2218,6 +2346,7 @@ export function App(): JSX.Element {
     listen.lines,
     listen.clear,
     listen.start,
+    stopVoiceCommand,
     ask.cancel,
     suggest.clear,
     followup.clear,
@@ -3030,15 +3159,9 @@ export function App(): JSX.Element {
       void window.toto.toggle()
     } else if (a === 'reset') guardReviewNav(reset)
     else if (a === 'toggle-listen') toggleListen()
-    // Summon only surfaces the command UI. Command capture is a later, separate capability.
-    // `reveal-now` is intentionally immediate: a parked right-edge sidecar must open for a keyboard
-    // summon instead of waiting for hover dwell.
-    else if (a === 'metis-command') {
-      rightEdgeDismissalLockRef.current = false
-      setRightEdgeDockDismissed(false)
-      dispatchAutoHide({ type: 'reveal-now' })
-      setCollapsed(false)
-    }
+    // Explicit one-shot microphone, separate from the live meeting lane. Main still owns ASR,
+    // the action proposal, and the eventual OS adapter; this shortcut cannot execute an action.
+    else if (a === 'metis-command') void startVoiceCommand()
     // capture/factcheck/whatnext/explain/summarize/spotlight-ref all navigate the view (setView) just like
     // 'ask'/'reset' above, so they're wrapped in guardReviewNav too — previously only 'ask'/'reset'/
     // 'settings'/'agenda' were guarded, letting these six silently discard an unsaved Review recap edit.
@@ -3609,6 +3732,16 @@ export function App(): JSX.Element {
   const body: JSX.Element | null =
     DEMO === 'answer' || DEMO === 'copilot' || DEMO === 'history'
       ? demoBody
+      : view === 'command'
+        ? <MetisCommandCard
+            state={commandState}
+            micStatus={commandMic.status}
+            message={commandNotice}
+            onStart={() => { void startVoiceCommand() }}
+            onStop={stopVoiceCommand}
+            onConfirm={() => { void confirmVoiceCommand() }}
+            onCancel={() => { void cancelVoiceProposal() }}
+          />
       : overlayShowsSettingsSheet(view === 'settings' || DEMO === 'settings' ? 'settings' : view, minimized) &&
           settings
         ? settingsBody
@@ -3800,7 +3933,7 @@ export function App(): JSX.Element {
   // answer, no history/settings/review open) means toggling `collapsed` flips a bit nothing reads —
   // a click that visibly does nothing reads as a broken button, so disable it instead.
   const canTogglePanel = body != null || DEMO != null
-  const answerView = view === 'answer' || view === 'copilot' || DEMO === 'answer' || DEMO === 'copilot'
+  const answerView = view === 'answer' || view === 'copilot' || view === 'command' || DEMO === 'answer' || DEMO === 'copilot'
   // Answer / live-copilot render INSIDE the expanded bar (one surface: big input → body → toolbar at the
   // bottom). Only the full views (settings / history / review / agenda) render as a panel below the bar.
   const barBody = answerView && !collapsed ? body : undefined
@@ -3942,6 +4075,9 @@ export function App(): JSX.Element {
             pausedMs={meetingPauseRef.current.pausedMs}
             pausedAt={meetingPauseRef.current.pausedAt}
             onToggleListen={toggleListen}
+            onVoiceCommand={() => { void startVoiceCommand() }}
+            onStopVoiceCommand={stopVoiceCommand}
+            commandMicStatus={commandMic.status}
             onTogglePause={onTogglePause}
             onTranscript={toggleTranscript}
             transcriptShown={view === 'copilot' && !collapsed && transcriptShown}
@@ -4006,6 +4142,9 @@ export function App(): JSX.Element {
               pausedMs={meetingPauseRef.current.pausedMs}
               pausedAt={meetingPauseRef.current.pausedAt}
               onToggleListen={toggleListen}
+              onVoiceCommand={() => { void startVoiceCommand() }}
+              onStopVoiceCommand={stopVoiceCommand}
+              commandMicStatus={commandMic.status}
               onTogglePause={onTogglePause}
               onTranscript={toggleTranscript}
               transcriptShown={view === 'copilot' && !collapsed && transcriptShown}

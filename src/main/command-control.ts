@@ -4,9 +4,10 @@ import { isDesktopAdapterId, type DesktopActionRequest, type DesktopActionResult
 export const COMMAND_PROPOSAL_TTL_MS = 10_000
 
 export type CommandControlProposal = { proposalId: string; nonce: string }
+export type CommandPreview = { action: string; target: string }
 export type CommandControlState =
   | { proposalId: null }
-  | { proposalId: string; nonce: string; expiresAt: number; revision: number }
+  | { proposalId: string; nonce: string; expiresAt: number; revision: number; preview?: CommandPreview }
 export type CommandControlReason =
   | 'proposal_missing'
   | 'owner_mismatch'
@@ -29,6 +30,7 @@ type CommandControlDeps = {
   policyAllows?: (request: DesktopActionRequest) => boolean
   audit?: (event: 'command.confirmed' | 'command.revoked', metadata: Record<string, string>) => void
   onState?: (state: CommandControlState) => void
+  preview?: (request: DesktopActionRequest) => CommandPreview | null
   now?: () => number
   ttlMs?: number
 }
@@ -74,11 +76,13 @@ export class CommandControl {
   getState(): CommandControlState {
     const proposal = this.current
     if (!proposal) return { proposalId: null }
+    const preview = this.deps.preview?.(proposal.request)
     return {
       proposalId: proposal.proposalId,
       nonce: proposal.nonce,
       expiresAt: proposal.expiresAt,
-      revision: proposal.revision
+      revision: proposal.revision,
+      ...(preview ? { preview } : {})
     }
   }
 
