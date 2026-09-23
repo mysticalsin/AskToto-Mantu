@@ -1,19 +1,35 @@
 import { closeSync, existsSync, openSync, readFileSync, readSync } from 'node:fs'
 import { join } from 'node:path'
+import { createDecipheriv } from 'node:crypto'
 import { overlayUsesHover, type OverlayLayout } from '@shared/overlay-chrome'
 
 const LEGACY_KEYCHAIN_SETTINGS = Buffer.from('ATKENC1\n')
 const FILE_ENCRYPTED_SETTINGS = Buffer.from('ATKENC2\n')
 const FIRST_VISIBLE_PAINT = 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))'
+const MAX_LOCAL_CACHE_PROBE_BYTES = 2 * 1024 * 1024
+
+/** Unmarked legacy caches can be proved local only by their AES-GCM tag, never by their prefix. */
+function isLocallyEncryptedCache(buf: Buffer, key: Buffer): boolean {
+  if (buf.length < 28 || buf.length > MAX_LOCAL_CACHE_PROBE_BYTES) return false
+  try {
+    const decipher = createDecipheriv('aes-256-gcm', key, buf.subarray(0, 12))
+    decipher.setAuthTag(buf.subarray(12, 28))
+    decipher.update(buf.subarray(28))
+    decipher.final()
+    return true
+  } catch {
+    return false
+  }
+}
 
 /** Inspect bytes only. Never ask Keychain before an unlock surface is visible. */
 export function macProfileRequiresVisibleUnlock(userData: string): boolean {
   const keyPath = join(userData, 'secret-key.bin')
-  let hasReadableFileKey = false
+  let rawFileKey: Buffer | null = null
   try {
     if (existsSync(keyPath)) {
-      hasReadableFileKey = true
-      if (readFileSync(keyPath).length !== 32) return true
+      rawFileKey = readFileSync(keyPath)
+      if (rawFileKey.length !== 32) return true
     }
   } catch {
     return true // an inaccessible existing key must not look like a fresh profile
@@ -23,16 +39,29 @@ export function macProfileRequiresVisibleUnlock(userData: string): boolean {
   try {
     fd = openSync(settingsPath, 'r')
     const marker = Buffer.alloc(LEGACY_KEYCHAIN_SETTINGS.length)
-    if (readSync(fd, marker, 0, marker.length, 0) !== marker.length) return false
-    return marker.equals(LEGACY_KEYCHAIN_SETTINGS) ||
-      (marker.equals(FILE_ENCRYPTED_SETTINGS) && !hasReadableFileKey)
+    if (readSync(fd, marker, 0, marker.length, 0) === marker.length &&
+      (marker.equals(LEGACY_KEYCHAIN_SETTINGS) ||
+        (marker.equals(FILE_ENCRYPTED_SETTINGS) && !rawFileKey))) return true
   } catch {
-    return existsSync(settingsPath)
+    if (existsSync(settingsPath)) return true
   } finally {
     if (fd !== undefined) {
       try { closeSync(fd) } catch { /* the marker decision above remains valid */ }
     }
   }
+  // The old local-keystore package and the signed package both wrote unmarked cache blobs. A
+  // healthy raw-AES cache authenticates against the local 32-byte key without a macOS prompt.
+  // Anything else may be safeStorage-wrapped and must wait for a visible surface before it is read.
+  for (const name of ['auth-session.bin', 'license-cache.bin']) {
+    const path = join(userData, name)
+    if (!existsSync(path)) continue
+    try {
+      if (!rawFileKey || !isLocallyEncryptedCache(readFileSync(path), rawFileKey)) return true
+    } catch {
+      return true
+    }
+  }
+  return false
 }
 
 /** Saved Hide/Island and the closed right-edge tab are intentionally parked after boot. */
