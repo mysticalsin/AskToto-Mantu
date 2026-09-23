@@ -823,15 +823,19 @@ async function verifyRightEdgeSurface() {
   // The dock deliberately carries an eight-pixel breathing margin within its fixed native host.
   // Its useful surface must still be essentially the full host height; otherwise a layout sibling
   // has collapsed it back to the thin parked rail shown in the regression report.
-  if (!expanded || expanded.drawer.width < 336 || nativeHeight < expanded.viewport.height * 0.95 || expanded.drawer.height < expanded.viewport.height * 0.95) {
+  if (!expanded || expanded.drawer.width < 500 || expanded.drawer.width <= expanded.drawer.height || nativeHeight < expanded.viewport.height * 0.95 || expanded.drawer.height < expanded.viewport.height * 0.95) {
     throw new Error(`Right-edge drawer did not occupy its native surface: ${JSON.stringify(expanded)}`)
   }
-  ok('right-edge drawer fills its native sidecar surface')
+  ok('right-edge drawer fills a compact card rather than a tall strip')
 
   await verifyRightEdgeReferenceLayout()
 
   const composer = win.getByRole('textbox', { name: 'Ask Métis anything' })
   await composer.waitFor({ state: 'visible', timeout: 8_000 })
+  if (!(await composer.evaluate((element) => document.activeElement === element))) {
+    throw new Error('Opening the sidecar did not focus its composer for immediate typing.')
+  }
+  ok('opening the right-edge card focuses its composer')
   await composer.fill('Draft without sending')
   if (await composer.inputValue() !== 'Draft without sending') {
     throw new Error('Right-edge composer did not retain typed text.')
