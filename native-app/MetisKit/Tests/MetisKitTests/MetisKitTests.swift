@@ -211,6 +211,20 @@ final class MetisKitTests: XCTestCase {
     }
 
     @MainActor
+    func testLateAnalyzerLineCannotEnterNextMeeting() {
+        let c = MeetingController(intelligence: HeuristicIntelligence())
+        let oldMeetingID = c.meeting.id
+        c.appendCaptureLine(TranscriptLine(speaker: .me, text: "First meeting", at: Date()),
+                            meetingID: oldMeetingID)
+        XCTAssertEqual(c.meeting.lines.first?.text, "First meeting")
+        c.reset()
+
+        c.appendCaptureLine(TranscriptLine(speaker: .me, text: "Late first-meeting line", at: Date()),
+                            meetingID: oldMeetingID)
+        XCTAssertTrue(c.meeting.lines.isEmpty, "a late analyzer result must not alter the next meeting")
+    }
+
+    @MainActor
     func testEveryStopEntryPointPersistsFinalMeetingOnlyOnce() async throws {
         let spy = RecordingSaveSpy()
         let c = MeetingController(intelligence: HeuristicIntelligence())

@@ -103,20 +103,6 @@ private final class MicrophoneCapture {
                 controller?.reportCaptureError("\(message) Press Stop to keep captured lines.")
             }
         }
-        let task = Task { [weak self, weak controller] in
-            do {
-                for try await line in session.transcribe(input: inputs, speaker: .me) {
-                    controller?.append(line)
-                }
-            } catch {
-                guard !Task.isCancelled, self?.captureID == id else { return }
-                self?.finishInput()
-                controller?.reportCaptureError(
-                    "Transcription stopped: \(error.localizedDescription). Press Stop to keep captured lines."
-                )
-            }
-        }
-
         let inputNode = newEngine.inputNode
         inputNode.installTap(onBus: 0, bufferSize: 4096, format: naturalFormat) { buffer, _ in
             bridge.accept(buffer)
@@ -128,16 +114,30 @@ private final class MicrophoneCapture {
             inputNode.removeTap(onBus: 0)
             newEngine.stop()
             continuation.finish()
-            task.cancel()
             throw error
         }
         engine = newEngine
         inputBridge = bridge
         inputContinuation = continuation
-        processingTask = task
         captureID = id
         self.controller = controller
         isStopping = false
+        let meetingID = controller.meeting.id
+        // Establish ownership before consuming buffered analyzer results from the started microphone.
+        processingTask = Task { [weak self, weak controller] in
+            do {
+                for try await line in session.transcribe(input: inputs, speaker: .me) {
+                    guard self?.captureID == id else { return }
+                    controller?.appendCaptureLine(line, meetingID: meetingID)
+                }
+            } catch {
+                guard !Task.isCancelled, self?.captureID == id else { return }
+                self?.finishInput()
+                controller?.reportCaptureError(
+                    "Transcription stopped: \(error.localizedDescription). Press Stop to keep captured lines."
+                )
+            }
+        }
     }
 
     private func startLegacy(engine newEngine: AVAudioEngine, format naturalFormat: AVAudioFormat,
