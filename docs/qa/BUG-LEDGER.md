@@ -90,6 +90,9 @@ silently wrong · `medium` = degraded or confusing in a real scenario · `low` =
 | MQA-352 | Native onboarding implies other-side audio while only a screenshot service exists | Open native Screen Recording explanation and start a meeting | high | OPEN | — | A consent-gated one-shot screenshot service exists, but is not wired to UI; system-audio capture is absent and onboarding copy is misleading. |
 | MQA-353 | macOS forced local keystore remains unsuitable as an unreviewed trusted-release default | Launch a future signed build against an existing encrypted profile | critical | OPEN | — | The ad-hoc prompt workaround forces file storage. A Keychain migration cannot be enabled by removing one line without risking pre-paint prompts or profile loss. |
 | MQA-354 | Public GitHub update feed is older than current source | Request latest published release from both configured repositories | high | OPEN | — | Live readback on 2026-09-23: source repo latest is v1.8.9, releases feed latest is v1.6.6; current local 1.9.6 integration and requested v2.0 are not published. |
+| MQA-355 | Native Mac Quit during recording can discard unsaved transcript | Record a native meeting, then choose menu-bar Quit before Stop | critical | OPEN | — | Source quit path now awaits stop/save and refuses termination on persistence failure; physical app-level acceptance remains. |
+| MQA-356 | Native late speech callback can write into a later meeting | Stop/reset a native meeting while recognition callback is delayed, then start another | critical | OPEN | — | Source now gates legacy and analyzer callbacks by capture and meeting ownership; physical late-callback acceptance remains. |
+| MQA-357 | Native screen action can choose the wrong monitor without an explicit target | Use Métis on multiple displays with no key window and request a screenshot | medium | OPEN | — | Standalone service falls back to main/first display; UI wiring must bind the intended display and test the selection. |
 | MQA-001 | DeepSeek shipped retired model ids (`deepseek-chat`/`deepseek-reasoner`) as its defaults | pick a provider · every ask | high | FIXED | `src/shared/providers.test.ts`, `src/main/store.test.ts` | Registry moved to V4; persisted overrides heal on read |
 | MQA-002 | Windows never probed screen capture and never ran the upfront permission pass — setup readiness was macOS-only | first run · setup checklist | high | FIXED | `src/main/platform-perms.test.ts` | Probe-backed status + boot probe on win32 |
 | MQA-003 | No circuit breaker: a provider with a dead key is retried first on every single ask | live answers · every ask after a key dies | high | FIXED | `src/main/llm/provider-health.test.ts`, `src/main/provider-health-ux.contract.test.ts` | Session-scoped cooldown; demotes, never blocks |
@@ -4736,3 +4739,21 @@ Tony live `/Applications/Metis.app` 1.8.3 then shows the red Settings / Intellig
 **Repro.** GitHub's latest-release readback on 2026-09-23 returns v1.6.6 from `mysticalsin/Metis-Releases` and v1.8.9 from `mysticalsin/AskToto-Mantu`, while the local integration package is 1.9.6 and Tony requested v2.0. `npm run check:release` confirms the app points its update channel at the releases feed, so an installed app cannot obtain this unpublished integration work.
 
 **Status.** OPEN. Publish only after exact Mac/Windows/native physical QA, trusted signatures and notarization, confidentiality guard, mirrored artifact hashes, and update readback pass; draft files or a source-only commit do not close this defect.
+
+### MQA-355 — native Quit could lose a recording
+
+**Repro.** In the native app, record speech and choose menu-bar Quit without first pressing Stop. The previous `native-app/App/MetisApp.swift` action called `NSApplication.shared.terminate(nil)` without finalizing or persisting `MeetingController`'s in-memory transcript, so captured lines could be lost. A quit action must either durably save the meeting or refuse termination while retaining recoverable state.
+
+**Status.** OPEN pending physical app-level acceptance. Integrated source commit `be048c73` routes Quit through `prepareToQuit`, waits for final speech and storage, retries an ended unsaved meeting, and refuses termination on a transition or save error. Its deterministic Swift tests pass, but no TCC-granted live Quit test has run on the exact packaged native app.
+
+### MQA-356 — stale native speech output could cross meeting ownership
+
+**Repro.** Delay an Apple Speech callback from meeting A until after Stop/reset and the start of meeting B. Previously, the legacy and analyzer paths could update live text before checking capture identity or could append through a controller that no longer represented A. The expected invariant is that transcript lines never cross meetings.
+
+**Status.** OPEN pending consented live acceptance. Integrated source commits `beef2ed4` and `843600c8` install capture ownership before callback consumers and reject late updates by capture and meeting ID; synthetic red-first tests pass. A physical macOS Speech path and long-meeting handoff remain unverified.
+
+### MQA-357 — native screen service has no explicit multi-display target yet
+
+**Repro.** With two displays and no key window, the standalone `ScreenContextService` selects `NSScreen.main` or the first shareable display. That may differ from the monitor a user intended when clicking Capture Screen. Screen capture must name its target and show the user which display will be read.
+
+**Status.** OPEN. Bind explicit display selection when wiring the visible action and test both display ordering and missing-display behavior. This service remains unwired and has no TCC-granted physical acceptance.
