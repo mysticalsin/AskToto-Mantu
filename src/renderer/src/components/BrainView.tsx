@@ -806,7 +806,9 @@ export function BrainView({
             {record
               ? 'Record'
               : status?.lastIndexedAt
-                ? `Last indexed ${new Date(status.lastIndexedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
+                ? `${status.intelligenceIndex?.state === 'stale' ? 'Last known index' : 'Last indexed'} ${new Date(status.lastIndexedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
+                : status?.intelligenceIndex?.state === 'loading'
+                  ? 'Checking saved index…'
                 : 'Your meeting knowledge, compounding. Grounded in transcripts, never invented.'}
           </div>
         </div>
