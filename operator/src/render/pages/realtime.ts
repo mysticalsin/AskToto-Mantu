@@ -28,9 +28,9 @@ function renderPeopleStrip(rows: ProfileRow[], liveCount: number): string {
     })
     .join('')
   const hint = liveCount
-    ? `${liveCount} live · heartbeat &lt; 2 min`
+    ? `${liveCount} live · heartbeat &lt; 2 min.`
     : 'No heartbeat in the last two minutes. Showing last-seen seats with city.'
-  return `<div class="sub muted pad-b8">${hint}</div>${body}`
+  return `<div class="sub muted pad-b8">${hint} One computer can appear more than once after a fresh setup or QA test.</div>${body}`
 }
 
 function renderEvents(events: ConsoleEvent[], now: number): string {
@@ -148,7 +148,7 @@ export function renderRealtime(data: DashboardPayload, ctx: RenderCtx): string {
     </div>
     ${renderRealtimeGeo(data)}
     <article class="card pad-b10" data-live-presence>
-      <p class="eyebrow">People · ${data.profiles.length} seats${liveSeats.length ? ` · ${liveSeats.length} live` : ''}</p>
+      <p class="eyebrow">App profiles · ${data.profiles.length} IDs${liveSeats.length ? ` · ${liveSeats.length} live` : ''}</p>
       ${
         data.profiles.length
           ? renderPeopleStrip(data.profiles, liveSeats.length)

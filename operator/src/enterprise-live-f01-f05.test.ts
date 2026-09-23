@@ -67,7 +67,7 @@ describe('realtime every real seat', () => {
     for (let i = 0; i < 20; i++) {
       expect(html).toContain(`host-${i}.local`)
     }
-    expect(html).toContain('People · 20 seats · 3 live')
+    expect(html).toContain('App profiles · 20 IDs · 3 live')
     expect(html).toContain('refreshed every 5 seconds')
     expect(html).toContain('rt-map-svg')
   })
