@@ -160,6 +160,7 @@ export interface RightEdgeDockActions {
 
 export function RightEdgeSidecar({
   open,
+  rest = 'island',
   onOpen,
   onClose,
   canClose = true,
@@ -194,6 +195,8 @@ export function RightEdgeSidecar({
   onSettings
 }: {
   open: boolean
+  /** Hidden has an invisible parked hit target; Island keeps the visible rail. */
+  rest?: 'hide' | 'island'
   onOpen: () => void
   onClose: () => void
   /** The dock only offers dismissal when the current overlay state can actually park. */
@@ -258,7 +261,7 @@ export function RightEdgeSidecar({
         className="right-edge-sidecar__tab no-drag focus-ring"
         style={{ width: RIGHT_EDGE_TAB_WIDTH }}
       >
-        <span className="right-edge-sidecar__rail" aria-hidden="true" />
+        <span className="right-edge-sidecar__rail" aria-hidden="true" hidden={rest === 'hide'} />
       </button>
       {open ? (
         <aside

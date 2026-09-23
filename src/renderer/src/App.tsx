@@ -908,13 +908,13 @@ export function App(): JSX.Element {
   const edgeDockParked = rightEdgePresentation && rightEdgeDockDismissed
   const [overlaySpring, setOverlaySpring] = useState<OverlaySpring>('rest')
   const [circleRestSpring, setCircleRestSpring] = useState<CircleRestSpring>('idle')
-  // Hide pad / island peek only when fully parked. Bar stays mounted during the spring (in / out).
-  // Hide keeps Bar mounted (park is window size only). Island may swap to OverlayPeek.
+  // Park only after the spring. Top-center Hide keeps Bar mounted for its native restore path;
+  // right-edge Hide parks as a closed dock so a 52px window never clips an open drawer.
   const overlayPeeked = (edgeDockParked && overlaySpring === 'rest') || overlayShowPeek(
     overlayIdle,
     overlaySurfaceRevealed,
     overlaySpring,
-    overlayRestsHidden(overlayLayout)
+    overlayRestsHidden(overlayLayout) && !rightEdgePresentation
   )
   const springIdleRef = useRef(false)
   const wasRevealedRef = useRef(overlaySurfaceRevealed)
@@ -4077,6 +4077,7 @@ export function App(): JSX.Element {
         rightEdgeDockVisible ? (
           <RightEdgeSidecar
             open={false}
+            rest={overlayRestsHidden(overlayLayout) ? 'hide' : 'island'}
             onOpen={revealOverlay}
             onClose={closeRightEdgeDock}
             canClose={overlayIdle && !autoHideForced}
@@ -4145,6 +4146,7 @@ export function App(): JSX.Element {
           {rightEdgeDockVisible ? (
             <RightEdgeSidecar
               open={true}
+              rest={overlayRestsHidden(overlayLayout) ? 'hide' : 'island'}
               onOpen={revealOverlay}
               onClose={closeRightEdgeDock}
               canClose={overlayIdle && !autoHideForced}
