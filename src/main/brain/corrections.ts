@@ -518,7 +518,10 @@ function listAliasEntityFiles(s: Settings, kind: EntityKind): string[] {
  *  invalidates store.ts's cache for this path, which is exactly what every later typed reader needs. */
 function writeRawEntityFile(s: Settings, kind: EntityKind, slug: string, value: unknown): Promise<void> {
   ensureV1Backup(s)
-  return writeJson(s, join('entities', kind, `${slug}.json`), value)
+  return writeJson(s, join('entities', kind, `${slug}.json`), value, (existing) => {
+    assertValidExistingEntity(kind, slug, existing, asTombstone(value)?.merged_into ?? null)
+    return existing
+  })
 }
 
 interface Tombstone {
@@ -537,6 +540,26 @@ function asTombstone(v: unknown): Tombstone | null {
     return v as Tombstone
   }
   return null
+}
+
+/** Snapshot restores and tombstone writes must not replace a present but unusable cloud copy. */
+function assertValidExistingEntity(kind: EntityKind, slug: string, raw: unknown, expectedTombstoneTarget: string | null): void {
+  if (raw && typeof raw === 'object' && 'merged_into' in raw) {
+    const tomb = asTombstone(raw)
+    if (expectedTombstoneTarget && tomb?.id === slug && tomb.merged_into === expectedTombstoneTarget &&
+      typeof tomb.schema_version === 'number' && !('name' in raw)) return
+  } else {
+    const parsed = ENTITY_SCHEMA_BY_KIND[kind].safeParse(raw)
+    if (parsed.success && (!parsed.data.id || parsed.data.id === slug)) return
+  }
+  throw new Error(`Brain ${kind} entity ${slug} is invalid; correction paused to preserve existing data.`)
+}
+
+function assertExistingRestoreTargets(s: Settings, kind: EntityKind, fromId: string, intoId: string): void {
+  for (const slug of [fromId, intoId]) {
+    const raw = readRawEntityFile(s, kind, slug)
+    if (raw !== null) assertValidExistingEntity(kind, slug, raw, slug === fromId ? intoId : null)
+  }
 }
 
 /** Follow a chain of tombstones to the current live id, cycle-guarded. Merges only ever tombstone a
@@ -1232,6 +1255,7 @@ async function applyUnmerge(
   const resolved = resolveUnmergeRestore(payload, journal)
   if (!resolved.ok) return { ok: false, error: resolved.error }
   const { entry, fromEntity, intoEntity } = resolved.resolved
+  assertExistingRestoreTargets(s, entry.payload.kind, entry.payload.fromId, entry.payload.intoId)
   await writeTypedEntity(s, entry.payload.kind, entry.payload.fromId, fromEntity)
   await writeTypedEntity(s, entry.payload.kind, entry.payload.intoId, intoEntity)
   return { ok: true }
@@ -1262,6 +1286,7 @@ export async function unmergeEntities(
     if (!gate.ok) return { ok: false, error: gate.error }
     const resolved = resolveUnmergeRestore(payload, gate.entries)
     if (!resolved.ok) return { ok: false, error: resolved.error }
+    assertExistingRestoreTargets(s, resolved.resolved.entry.payload.kind, resolved.resolved.entry.payload.fromId, resolved.resolved.entry.payload.intoId)
     await appendCorrectionEntry(s, { seq: 0, at, kind: 'entity_unmerge', payload }, gate)
     const r = await applyUnmerge(s, payload, gate.entries)
     if (!r.ok) return { ok: false, error: r.error }
