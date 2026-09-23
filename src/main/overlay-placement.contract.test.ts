@@ -188,6 +188,7 @@ describe('MQA-197 — the overlay height is re-clamped whenever it changes displ
       'const win = { getBounds: () => ({ ...current }), setBounds: (b) => { current = { ...current, ...b } } }',
       'const ensureWindow = () => win',
       'const onboardingExclusiveLive = () => false',
+      'const overlayWindowTransparent = true',
       'const islandResting = false',
       'const settingsSurfaceOpen = false',
       'const liveOverlayLayout = () => "bar"',
@@ -277,6 +278,7 @@ describe('MQA-197 — the overlay height is re-clamped whenever it changes displ
       'const BAR_IDLE_HEIGHT_PX = 84',
       'const OVERLAY_REST_BACKGROUND = "#00000000"',
       'const onboardingExclusiveLive = () => false',
+      'const overlayWindowTransparent = true',
       'const islandResting = false',
       'const resolvedOverlayPlacementForDisplay = () => "top-center"',
       ''

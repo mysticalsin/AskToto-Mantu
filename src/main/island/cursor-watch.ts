@@ -165,9 +165,12 @@ export function decideCursorWatch(input: {
 export function shouldWatchOverlayCursor(
   platform: NodeJS.Platform,
   onboardingDone: boolean,
-  layout: OverlayLayout
+  layout: OverlayLayout,
+  windowTransparent: boolean
 ): boolean {
-  if (!onboardingDone) return false
+  // Saving onboardingDone precedes onboarding:exit. Until the opaque BrowserWindow is replaced,
+  // hover must not resize or park the full-display stage.
+  if (!onboardingDone || !windowTransparent) return false
   if (!overlayUsesHover(layout)) return false
   return platform === 'darwin' || platform === 'win32'
 }
