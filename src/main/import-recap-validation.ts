@@ -85,7 +85,7 @@ function structuredRecapProblem(text: string, systemPrefix: string, transcript: 
 /**
  * Completion is a provider transport signal, not proof that a recap is usable or truthful. This
  * deterministic gate catches unsupported stated numbers and direct quotes before the import job writes
- * `recap_status: complete`. It does not claim to validate paraphrases, decisions, or attribution.
+ * `recap_status: complete`. It does not claim to validate paraphrases, decisions, or inferred attribution.
  * `spokenTranscript` must contain only ASR speech, never the generated recap or speaker-label metadata.
  */
 export function importedRecapProblem(
@@ -138,22 +138,24 @@ export function importedRecapProblem(
 
   // A quote must be contiguous speech, with only punctuation/case/spacing differences. Adjacent ASR
   // chunks from the same identified speaker can form one quote, but different/unknown speakers cannot.
-  const speechLines: string[] = []
+  const speechLines: Array<{ words: string; speaker: string }> = []
   let previousSpeaker = ''
   for (const [index, line] of spokenTranscript.split(/\r?\n/).entries()) {
     const speaker = speakerLabels[index]?.trim() || ''
     const words = wordTokens(line)
     if (speaker && speaker === previousSpeaker && speechLines.length) {
-      speechLines[speechLines.length - 1] += ` ${words}`
+      speechLines[speechLines.length - 1].words += ` ${words}`
     } else {
-      speechLines.push(words)
+      speechLines.push({ words, speaker })
     }
     previousSpeaker = speaker
   }
-  const said = (quote: string): boolean => {
+  const said = (quote: string, speaker?: string): boolean => {
     const words = wordTokens(quote)
-    return !!words && speechLines.some((line) => ` ${line} `.includes(` ${words} `))
+    return !!words && speechLines.some((line) =>
+      (!speaker || line.speaker === speaker) && ` ${line.words} `.includes(` ${words} `))
   }
+  const knownSpeakers = new Set(speakerLabels.map((speaker) => speaker?.trim()).filter((speaker): speaker is string => !!speaker))
   for (const match of claimed.matchAll(/"([^"\n]+)"|“([^”\n]+)”|«([^»\n]+)»/gu)) {
     if (!said(match[1] || match[2] || match[3])) return 'unsupported_quote'
   }
@@ -162,13 +164,24 @@ export function importedRecapProblem(
   // is never evidence that a line is safe.
   const quoteSection = actual[quoteIndex]
   for (const rawLine of quoteSection.body.split(/\r?\n/)) {
-    const line = rawLine.trim().replace(/^(?:[-*+] |\d+[.)] )/, '').replace(/^[^:：]{1,50}[:：]\s*/, '')
+    let line = rawLine.trim().replace(/^(?:[-*+] |\d+[.)] )/, '')
+    let attributedSpeaker: string | undefined
+    const prefix = /^([^:：]{1,50})[:：]\s*(.+)$/u.exec(line)
+    if (prefix && knownSpeakers.has(prefix[1].trim())) {
+      attributedSpeaker = prefix[1].trim()
+      line = prefix[2]
+    }
     if (!line || (!/["“”«»]/u.test(line) && NO_QUOTE_MARKERS.has(wordTokens(line)))) continue
     // The whole line must be a balanced quotation before the global balanced-quote check above can
     // stand in for line alignment. A dangling opening mark or extra unquoted claim still gets checked.
-    const quotedLine = /^(?:"[^"\n]+"|“[^”\n]+”|«[^»\n]+»)(?:\s*[—–-]\s*(.+))?$/u.exec(line)
-    if (quotedLine && (!quotedLine[1] || speakerLabels.some((speaker) => speaker?.trim() === quotedLine[1]?.trim()))) continue
-    if (!said(line)) return 'unsupported_quote'
+    const quotedLine = /^(?:"([^"\n]+)"|“([^”\n]+)”|«([^»\n]+)»)(?:\s*[—–-]\s*(.+))?$/u.exec(line)
+    if (quotedLine) {
+      const byline = quotedLine[4]?.trim()
+      if (byline && (!knownSpeakers.has(byline) || (attributedSpeaker && attributedSpeaker !== byline))) return 'unsupported_quote'
+      if (!said(quotedLine[1] || quotedLine[2] || quotedLine[3], attributedSpeaker || byline)) return 'unsupported_quote'
+      continue
+    }
+    if (!said(line, attributedSpeaker)) return 'unsupported_quote'
   }
   return null
 }

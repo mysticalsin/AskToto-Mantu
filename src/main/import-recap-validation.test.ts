@@ -147,6 +147,25 @@ describe('MQA-365 imported recap completion gate', () => {
     expect(importedRecapProblem(recap.replace('"Send the checklist tomorrow."', '"Send the checklist tomorrow." — Speaker 1'), prefix, speech, ['Speaker 1'])).toBeNull()
   })
 
+  it('MQA-369 rejects an invented colon prefix even when the trailing word was spoken', () => {
+    const attributed = recap.replace('"Send the checklist tomorrow."', 'The board approved: yes')
+    expect(importedRecapProblem(attributed, prefix, `${speech}\nYes.`, ['Speaker 1', 'Speaker 2'])).toBe('unsupported_quote')
+  })
+
+  it('MQA-369 rejects a real quote assigned to a different identified speaker', () => {
+    const attributed = recap.replace('"Send the checklist tomorrow."', 'Speaker 1: Approved.')
+    const utterances = `${speech}\nApproved.`
+    expect(importedRecapProblem(attributed, prefix, utterances, ['Speaker 1', 'Speaker 2'])).toBe('unsupported_quote')
+    expect(importedRecapProblem(attributed.replace('Speaker 1:', 'Speaker 2:'), prefix, utterances, ['Speaker 1', 'Speaker 2'])).toBeNull()
+  })
+
+  it('MQA-369 binds quoted speaker bylines to the matching speech line', () => {
+    const utterances = `${speech}\nApproved.`
+    const wrong = recap.replace('"Send the checklist tomorrow."', '"Approved." — Speaker 1')
+    expect(importedRecapProblem(wrong, prefix, utterances, ['Speaker 1', 'Speaker 2'])).toBe('unsupported_quote')
+    expect(importedRecapProblem(wrong.replace('Speaker 1', 'Speaker 2'), prefix, utterances, ['Speaker 1', 'Speaker 2'])).toBeNull()
+  })
+
   it('allows only explicit absence markers when the notable-quotes section has no speech quote', () => {
     expect(importedRecapProblem(recap.replace('- "Send the checklist tomorrow."', 'None.'), prefix, speech)).toBeNull()
     expect(importedRecapProblem(recap.replace('- "Send the checklist tomorrow."', 'Aucune.'), prefix, speech)).toBeNull()
