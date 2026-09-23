@@ -704,7 +704,11 @@ export function App(): JSX.Element {
         commandCaptureIdRef.current = null
         lastCompletedCommandCaptureIdRef.current = result.ok && result.proposed ? captureId : null
         if (!result.ok) {
-          setCommandNotice(result.reason === 'capture_cancelled' ? 'Voice command cancelled.' : 'Could not process that command. Please try again.')
+          setCommandNotice(result.reason === 'capture_cancelled'
+            ? 'Voice command cancelled.'
+            : result.reason === 'transcription_timeout'
+              ? 'The local speech recognizer took too long. Try again shortly.'
+              : 'Could not process that command. Please try again.')
         } else if (!result.proposed) {
           setCommandNotice('I only heard an unsupported or unclear action. Try “Open Notes.”')
         }
@@ -754,7 +758,9 @@ export function App(): JSX.Element {
         return
       }
       if (!begun.ok) {
-        setCommandNotice(begun.reason === 'meeting_in_progress'
+        setCommandNotice(begun.reason === 'busy'
+          ? 'The local speech recognizer is still finishing. Try again shortly.'
+          : begun.reason === 'meeting_in_progress'
           ? 'Stop the meeting before using a voice command.'
           : begun.reason === 'model_unavailable'
             ? 'The local speech model is not ready yet. Check transcription in Settings.'
