@@ -34,6 +34,7 @@ import { DUST_EMPTY_AGENTS_ERROR } from '@shared/dust-validate'
 import { mainLog } from './logger'
 import { caheEditionPolicy, isCaheEdition } from './cahe-edition'
 import {
+  FileKeyRecoveryError,
   KeychainKeyRecoveryError,
   decryptSecret,
   encryptSecret,
@@ -770,7 +771,7 @@ export function setSettings(patch: Partial<Settings>): Settings {
   try {
     prepareFileKeyForWrite()
   } catch (e) {
-    if (e instanceof KeychainKeyRecoveryError) throw e
+    if (e instanceof FileKeyRecoveryError || e instanceof KeychainKeyRecoveryError) throw e
     throw new Error(
       `Couldn't save settings — Métis can't write to its data folder${
         e instanceof Error && e.message ? ` (${e.message})` : ''

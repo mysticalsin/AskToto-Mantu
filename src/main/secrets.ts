@@ -67,6 +67,16 @@ export class KeychainKeyRecoveryError extends Error {
   }
 }
 
+export class FileKeyRecoveryError extends Error {
+  constructor() {
+    super(
+      `${ENCRYPTED_PROFILE_RECOVERY_ERROR_PREFIX} The local encryption key file is empty. ` +
+        'Restore it from a backup or use the in-app recovery action to archive the existing data. No data was changed.'
+    )
+    this.name = 'FileKeyRecoveryError'
+  }
+}
+
 /** Cached per-install key — module-level singleton, never re-read after first load. */
 let _key: Buffer | null = null
 
@@ -88,7 +98,8 @@ export function useFileBackend(): boolean {
  * Load or generate the per-install AES-256-GCM key.
  * Persisted to <userData>/secret-key.bin with mode 0o600.
  * Created once on first use; stable for the lifetime of the userData directory.
- * If the file is present but has the wrong length (truncated / corrupt), it is regenerated.
+ * An existing file is never silently regenerated. Even a zero-byte file may be the only remaining
+ * sign of an encrypted profile; replacing it with a new key would make existing ciphertext unusable.
  *
  * KEY-ENCRYPTION-KEY (KEK):
  *   When safeStorage.isEncryptionAvailable() is true the 32-byte key is wrapped with
@@ -160,6 +171,7 @@ function getOrCreateKey(allowKeychainMigration = false): Buffer {
 
   if (existsSync(p)) {
     const buf = readFileSync(p)
+    if (buf.length === 0) throw new FileKeyRecoveryError()
     if (canWrap) {
       if (buf.length === 32) {
         // Legacy raw key written before KEK support — migrate to wrapped format now. Atomic, because
@@ -207,15 +219,14 @@ function getOrCreateKey(allowKeychainMigration = false): Buffer {
           if (e instanceof KeychainKeyRecoveryError) throw e
           throw new KeychainKeyRecoveryError()
         }
-      } else if (buf.length > 0) {
+      } else {
         // Non-empty but not a raw key — almost certainly a safeStorage-WRAPPED key written
         // when the keychain WAS available (availability has since flipped to false). Regenerating
         // here would silently destroy every existing encrypted secret, session, and transcript
         // content-key. Fail-closed: refuse to overwrite so the data stays recoverable once the
-        // keychain returns. (A genuinely zero-byte file falls through to regeneration below.)
+        // keychain returns.
         throw new KeychainKeyRecoveryError()
       }
-      // else (empty file): fall through to regenerate.
     }
     if (_key) return _key
   }
