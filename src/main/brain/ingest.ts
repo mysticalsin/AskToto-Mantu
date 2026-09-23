@@ -1609,8 +1609,8 @@ function hasActiveBackfill(): boolean {
  * zero throughput while occupying the slot the live meeting's own summary/recap needs. One at a time is
  * all the sidecar can actually do, and it leaves the live path a slot to land on.
  */
-function extractConcurrency(s: Settings): number {
-  return pickProviderCandidates(s)[0]?.provider === 'local' ? 1 : EXTRACT_CONCURRENCY
+function extractConcurrency(s: Settings, route: IngestRoute = 'default'): number {
+  return pickProviderCandidates(s, route)[0]?.provider === 'local' ? 1 : EXTRACT_CONCURRENCY
 }
 
 /**
@@ -1624,8 +1624,8 @@ function extractConcurrency(s: Settings): number {
  * revived by exactly the paths that revive a no-provider stall: a finishing job's pump(), the 60s
  * reconcile tick, and Retry index (MQA-023).
  */
-function localExtractionShouldYield(s: Settings): boolean {
-  return pickProviderCandidates(s)[0]?.provider === 'local' && localActiveStreams() > extracting.size
+function localExtractionShouldYield(s: Settings, route: IngestRoute = 'default'): boolean {
+  return pickProviderCandidates(s, route)[0]?.provider === 'local' && localActiveStreams() > extracting.size
 }
 
 /** MQA-023: is any job actually being worked on right now? A job pump() parked in `queue` because no
@@ -2225,14 +2225,14 @@ function pump(): void {
     const idx = queue.findIndex((j) => {
       if (j.origin !== 'backfill' || j.strategy === 'reconcile') return true
       s ??= getSettings()
-      return hasUsableProvider(s) && !localExtractionShouldYield(s)
+      return pickProviderCandidates(s, j.route).length > 0 && !localExtractionShouldYield(s, j.route)
     })
     if (idx === -1) {
       // Every queued backfill job is blocked. Two different reasons land here and they need different
       // handling: no configured provider is something only the user can fix (say so, once per stall),
       // while MQA-048's yield to a live local stream clears itself within one meeting — logging that
       // would be noise, and claiming "no configured AI provider" for it would be wrong.
-      if (queue.length > 0 && !hasUsableProvider(s ?? getSettings()) && !loggedNoProviderStall) {
+      if (queue.length > 0 && !queue.some((job) => pickProviderCandidates(s ?? getSettings(), job.route).length > 0) && !loggedNoProviderStall) {
         loggedNoProviderStall = true
         mainLog.warn('[brain] backfill paused: no configured AI provider — will resume next time one is available')
       }
@@ -2241,7 +2241,7 @@ function pump(): void {
     // MQA-048: the sidecar cannot run two extractions at once, so starting a second only steals the live
     // meeting's slot. Checked after the search, not in the while condition, so the single-job path never
     // pays for a Settings read it cannot act on.
-    if (extracting.size > 0 && extractConcurrency(s ?? getSettings()) <= extracting.size) break
+    if (extracting.size > 0 && extractConcurrency(s ?? getSettings(), queue[idx].route) <= extracting.size) break
     loggedNoProviderStall = false
     const [job] = queue.splice(idx, 1)
     extracting.add(job)
