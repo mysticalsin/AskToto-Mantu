@@ -608,6 +608,16 @@ export const readIndex = (s: Settings): BrainIndex => {
   if (idx) return idx
   // null means absent OR unusable — readJson collapses both.
   const p = join(brainDir(s), 'index.json')
+  // W0-HERMETIC round 3 (validator finding F1) — sessionOnlyIndex shadows a file this device could not
+  // read a moment ago; it must never survive that file becoming ABSENT (purged, deleted, or never
+  // written). Absent means the foreign/unusable bytes the shadow stood in for are simply gone — serving
+  // the shadow here would resurrect exactly the state a purge (rebuild, "Delete all Métis data") or a
+  // meeting delete just erased. Only when the file still EXISTS but remains unreadable does the shadow
+  // still stand for something real.
+  if (!existsSync(p)) {
+    sessionOnlyIndex.delete(p)
+    return BrainIndexSchema.parse({})
+  }
   const sessionIdx = sessionOnlyIndex.get(p)
   if (sessionIdx) return sessionIdx // round 2 (V5) — serve this session's own in-memory mutations first
   quarantineUnusableIndex(s) // only the genuinely-unusable, not-foreign-and-unusable case renames anything
@@ -632,9 +642,12 @@ const indexForeignWriteWarned = new Set<string>()
 // owner is foreign AND the CURRENT on-disk index.json is unusable to this device — i.e. precisely the
 // state quarantineUnusableIndex itself declined to touch. Foreign-but-readable falls through to the
 // normal write-and-restamp path below, unchanged from before round 1 ever existed.
-function isIndexForeignAndUnusable(s: Settings): boolean {
-  const owner = readIndexOwner(s)
-  if (!owner || owner.installId === peekThisInstallId()) return false
+// W0-HERMETIC round 3 (validator finding F2) — split out of isIndexForeignAndUnusable so the write gate
+// below can ask "can THIS DEVICE actually read what's on disk right now" independently of what the owner
+// sidecar currently claims. The sidecar is what makes a foreign file's unreadability EXPECTED (someone
+// else's keychain), but the device's own readability is ground truth either way, and — unlike the
+// sidecar — it cannot itself be torn, regenerated, or removed by a third party mid-session.
+function isIndexUnusableHere(s: Settings): boolean {
   const p = join(brainDir(s), 'index.json')
   let buf: Buffer
   try {
@@ -645,6 +658,12 @@ function isIndexForeignAndUnusable(s: Settings): boolean {
   if (buf.length === 0) return false // torn to zero bytes — no content to protect either
   // Same collapse readIndex/readJson already use: null means this device cannot parse/decrypt it.
   return readJson(s, 'index.json', (v) => BrainIndexSchema.parse(v)) === null
+}
+
+function isIndexForeignAndUnusable(s: Settings): boolean {
+  const owner = readIndexOwner(s)
+  if (!owner || owner.installId === peekThisInstallId()) return false
+  return isIndexUnusableHere(s)
 }
 
 export const writeIndex = async (s: Settings, v: BrainIndex): Promise<void> => {
@@ -669,6 +688,26 @@ export const writeIndex = async (s: Settings, v: BrainIndex): Promise<void> => {
     // Settings-surfaced action, out of this task's scope).
     sessionOnlyIndex.set(p, v)
     return
+  }
+  // W0-HERMETIC round 3 (validator finding F2) — the check above only blocks while the owner sidecar is
+  // CURRENTLY, VALIDLY foreign. That sidecar lives in the same synced folder as index.json and can go
+  // missing, get torn, or get rewritten between an earlier readIndex (which found it foreign-and-unusable
+  // and correctly left the file untouched) and this write — isIndexForeignAndUnusable would then read as
+  // false even though the on-disk bytes are exactly as unreadable to this device as they were a moment
+  // ago. Never let a vanished/changed owner record read as permission to overwrite bytes this device still
+  // cannot parse: preserve them first (same corrupt-file protocol quarantineUnusableIndex uses on the read
+  // side) so the fresh write below can never destroy a live index with no copy kept (probe P3).
+  if (isIndexUnusableHere(s)) {
+    const to = join(brainDir(s), `index.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}.json`)
+    try {
+      renameSync(p, to)
+      jsonCache.delete(p)
+      mainLog.warn(
+        `[brain] index.json was unreadable here and its ownership could not be confirmed at write time — preserved to ${to} before writing a fresh index`
+      )
+    } catch (e) {
+      mainLog.warn('[brain] could not preserve an unreadable index.json before writing:', e)
+    }
   }
   await writeJson(s, 'index.json', v)
   sessionOnlyIndex.delete(p) // the file is usable/ours again — stop shadowing it with stale in-memory state
@@ -797,6 +836,20 @@ export function removeMeetingExtraction(s: Settings, fileSlug: string): { gone: 
  */
 export function purgeBrain(settings: Settings, opts: { preserveCorrections?: boolean } = {}): { ok: boolean } {
   const root = brainDir(settings)
+  // W0-HERMETIC round 3 (validator finding F1) — a purge (brain:rebuildAll's performStartRebuild, or
+  // "Delete all Métis data") must not let this session's in-memory shadow of a foreign-owned index (see
+  // sessionOnlyIndex above) survive it: readIndex would keep serving that stale ledger once index.json is
+  // absent, so a rebuild replays entries for meetings whose extraction files this very call deletes,
+  // persisting them as `ok` on disk with nothing behind them (countUnextractedMeetings wrongly stays 0),
+  // and a "Delete all" re-persists the filenames of meetings the user just erased. Clearing here — before
+  // the wipe is even attempted — also resets this path's one-shot quarantine/foreign-write-warned guards,
+  // since whatever replaces this `.brain` folder is not the same on-disk file they were tracking.
+  // readIndex's own existsSync(p) check above is the second, independent layer of the same fix: even if a
+  // future caller reached sessionOnlyIndex some other way, an absent index.json can never serve it.
+  const indexPath = join(root, 'index.json')
+  sessionOnlyIndex.delete(indexPath)
+  indexQuarantineAttempted.delete(indexPath)
+  indexForeignWriteWarned.delete(indexPath)
   const journalPath = join(root, 'corrections.json')
   const preserveTo = `${root}.corrections-preserve.json`
   let preserve = false
