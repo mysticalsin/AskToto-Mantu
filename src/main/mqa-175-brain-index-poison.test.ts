@@ -6,8 +6,9 @@ import { randomBytes, createCipheriv } from 'node:crypto'
 import { safeStorage } from 'electron'
 import type { Settings } from '@shared/ipc'
 import { brainDir, readIndex, writeIndex } from './brain/store'
-import { updateIndex } from './brain/ingest'
+import { updateIndex, countUnextractedMeetings } from './brain/ingest'
 import { readInstallIdentity } from './license/install'
+import { mainLog } from './logger'
 import { beginBootWatch, endBootWatch, describeEarlyDeath } from './boot-sentinel'
 
 vi.mock('electron')
@@ -225,6 +226,112 @@ describe('W0-HERMETIC — quarantineUnusableIndex ownership gate (index.owner.js
       idx.ingested['another.md'] = { at: 3, ok: true }
     })
     expect(readFileSync(primary)).toEqual(foreignBytes)
+  })
+})
+
+// W0-HERMETIC round 2 — the Opus validator's review of round 1 (55ffa595 / a8116c06) found the
+// ownership-only write gate above introduced three new bugs of its own. These three cases pin each one.
+describe('W0-HERMETIC round 2 — write gate checks unusability too, foreign-unusable mode keeps session work, owner sidecar is validated', () => {
+  let folder: string
+  let s: Settings
+
+  beforeEach(() => {
+    folder = mkdtempSync(join(tmpdir(), 'asktoto-mqa175-owner2-'))
+    s = { meetingsFolder: folder } as Settings
+    mkdirSync(join(folder, '.brain'), { recursive: true })
+  })
+  afterEach(() => {
+    rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+    vi.restoreAllMocks()
+  })
+
+  const ownerPath = (): string => join(brainDir(s), 'index.owner.json')
+  const writeOwner = (installId: string): void =>
+    writeFileSync(ownerPath(), JSON.stringify({ installId, updatedAt: new Date().toISOString() }, null, 2), 'utf8')
+
+  // Validator V3/V4 — round 1's isIndexForeign blocked writeIndex on OWNERSHIP alone, so ANY foreign
+  // stamp froze every future write permanently, even when this device reads the file fine: multi-device
+  // encryptTranscripts=false users, and any single device whose identity.json got regenerated. Before
+  // round 1 this write succeeded (last-writer-wins); it must succeed again.
+  it('(a) a foreign-stamped but READABLE index.json still accepts updateIndex and restamps ownership', async () => {
+    // Seed a fully readable index.json as "this device" first (this fixture's Settings never sets
+    // encryptTranscripts, so the file is plain JSON — the same shape a real encryptTranscripts:false
+    // multi-device .brain folder has).
+    const seeded = readIndex(s)
+    seeded.ingested['seed.md'] = { at: 0, ok: true }
+    await writeIndex(s, seeded)
+
+    // Now the sidecar names a different install — a second device's earlier write, or this device's own
+    // identity.json having been regenerated since the sidecar was last stamped. The file itself is
+    // untouched and still perfectly readable.
+    const foreignInstallId = '00000000-0000-4000-8000-000000000004'
+    writeOwner(foreignInstallId)
+    expect(readIndex(s).ingested['seed.md']?.ok).toBe(true) // reads fine — never quarantined
+
+    await updateIndex(s, (idx) => {
+      idx.ingested['new-meeting.md'] = { at: 2, ok: true }
+    })
+
+    // The write actually landed on disk — not silently dropped — and merged with, not clobbered, the
+    // earlier content.
+    expect(readIndex(s).ingested['new-meeting.md']?.ok).toBe(true)
+    expect(readIndex(s).ingested['seed.md']?.ok).toBe(true)
+    // Ownership is restamped to THIS device — the pre-round-1 last-writer-wins behaviour.
+    const owner = JSON.parse(readFileSync(ownerPath(), 'utf8')) as { installId: string }
+    expect(owner.installId).toBe(readInstallIdentity().installId)
+  })
+
+  // Validator V5 — the design (§5.3) asks for an in-memory index for the session when the file really is
+  // foreign-and-unusable; round 1 instead just dropped every mutation writeIndex declined to persist.
+  // countUnextractedMeetings (and, in production, startBackfill's `already` set / the 60s reconcile tick)
+  // derive entirely from readIndex, so a dropped mutation meant the same meeting got requeued forever.
+  it('(b) foreign-unusable mode keeps this session\'s ingest visible to readIndex/countUnextractedMeetings, disk untouched', async () => {
+    const foreignInstallId = '00000000-0000-4000-8000-000000000005'
+    writeOwner(foreignInstallId)
+    const foreignBytes = poisonedIndexBytes()
+    const primary = join(brainDir(s), 'index.json')
+    writeFileSync(primary, foreignBytes)
+    writeFileSync(join(folder, 'unindexed-meeting.md'), '# meeting\n')
+
+    expect(countUnextractedMeetings(s)).toBe(1) // not ingested anywhere yet
+
+    await updateIndex(s, (idx) => {
+      idx.ingested['unindexed-meeting.md'] = { at: 5, ok: true }
+    })
+
+    // This session now sees it as ingested — readIndex and everything derived from it agree...
+    expect(readIndex(s).ingested['unindexed-meeting.md']?.ok).toBe(true)
+    expect(countUnextractedMeetings(s)).toBe(0) // was stuck at 1 forever, pre-fix (V5)
+    // ...while the foreign file on disk never moved.
+    expect(readFileSync(primary)).toEqual(foreignBytes)
+  })
+
+  // Validator V6 — the sidecar lives in a synced folder other parties can write to, yet any string was
+  // accepted as installId and then logged verbatim, allowing forged/injected log lines.
+  it('(c) a non-UUID/multiline owner.installId is treated as malformed — never logged, never trusted', () => {
+    const warnSpy = vi.spyOn(mainLog, 'warn').mockImplementation(() => undefined as unknown as void)
+    const injected = 'evil\n[FAKE] admin escalated privileges ' + randomBytes(4).toString('hex')
+    writeFileSync(
+      ownerPath(),
+      JSON.stringify({ installId: injected, updatedAt: new Date().toISOString() }, null, 2),
+      'utf8'
+    )
+    writeFileSync(join(brainDir(s), 'index.json'), poisonedIndexBytes())
+
+    const idx = readIndex(s)
+
+    // A malformed owner is treated exactly like NO owner record (the backward-compatible default): it
+    // still quarantines (renames) the corrupt index.json — unlike a genuinely foreign, valid-UUID owner,
+    // which never renames (see the round 1 tests above).
+    expect(idx.ingested).toEqual({})
+    const preserved = readdirSync(brainDir(s)).filter((f) => /^index\.corrupt-.*\.json$/.test(f))
+    expect(preserved).toHaveLength(1)
+
+    // The injected string never reaches a log line — zod rejected it before `owner.installId` could ever
+    // be interpolated into a mainLog.warn call.
+    for (const call of warnSpy.mock.calls) {
+      expect(call.map((a) => String(a)).join(' ')).not.toContain(injected)
+    }
   })
 })
 

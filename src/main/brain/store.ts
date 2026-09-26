@@ -11,6 +11,7 @@ import {
 } from 'node:fs'
 import { join, basename } from 'node:path'
 import { createHash, randomBytes } from 'node:crypto'
+import { z } from 'zod'
 import type { Settings } from '@shared/ipc'
 import { invalidateMatchKeyDir, resetMatchKeyCacheForTests } from './match-key-cache'
 import {
@@ -452,6 +453,18 @@ interface IndexOwner {
   updatedAt: string
 }
 
+// W0-HERMETIC round 2 (validator finding V6) — this sidecar lives inside the synced `.brain` folder,
+// which other parties (another device, a Dust agent, anything else with OneDrive write access) can write
+// to. Before this schema, `readIndexOwner` accepted ANY string as `installId` and it was later
+// interpolated verbatim into a `mainLog.warn(...)` call (quarantineUnusableIndex / writeIndex below) —
+// a multiline or crafted string could forge additional log lines. `installId` is always minted by
+// license/install.ts's `IdentityFileSchema` (`z.string().uuid()`), so anything that doesn't parse as a
+// UUID cannot be a real installId and is rejected here, matching that schema exactly.
+const IndexOwnerSchema = z.object({
+  installId: z.string().uuid(),
+  updatedAt: z.string().min(1)
+})
+
 function indexOwnerPath(s: Settings): string {
   return join(brainDir(s), 'index.owner.json')
 }
@@ -459,10 +472,9 @@ function indexOwnerPath(s: Settings): string {
 function readIndexOwner(s: Settings): IndexOwner | null {
   try {
     const raw = JSON.parse(readFileSync(indexOwnerPath(s), 'utf8')) as unknown
-    if (raw && typeof raw === 'object' && typeof (raw as IndexOwner).installId === 'string') {
-      return raw as IndexOwner
-    }
-    return null // present but malformed — treated the same as absent (no ownership record)
+    const parsed = IndexOwnerSchema.safeParse(raw)
+    return parsed.success ? parsed.data : null // malformed (incl. a non-UUID installId) — treated the
+    // same as absent (no ownership record), and never reaches a log line.
   } catch {
     return null // absent, or unreadable — no ownership record (pre-fix install, or first run)
   }
@@ -578,11 +590,27 @@ function quarantineUnusableIndex(s: Settings): void {
   }
 }
 
+// W0-HERMETIC round 2 (validator findings V3/V4/V5) — session-scoped, IN-MEMORY ONLY view of the index
+// for a `.brain` folder currently stuck in "foreign owner, and the on-disk file is unusable to this
+// device" mode (see isIndexForeignAndUnusable below). Design §5.3: "return an in-memory index for this
+// session ... so the app keeps working." Never written to or read from disk, and never cleared mid-process
+// (a session that starts in this mode stays in it until restart, same as quarantineUnusableIndex's own
+// one-warning-per-process convention) — nothing here survives, or needs to survive, past this run.
+//
+// Without this, every mutation writeIndex declined to persist was simply dropped: startBackfill's
+// `already` bookkeeping and countUnextractedMeetings both derive from readIndex's return value, and
+// reconcileMeetingsInBackground's 60s tick calls them repeatedly, so a session that never got to persist
+// would requeue and re-attempt the ENTIRE meeting corpus forever, every tick, instead of once.
+const sessionOnlyIndex = new Map<string, BrainIndex>()
+
 export const readIndex = (s: Settings): BrainIndex => {
   const idx = readJson(s, 'index.json', (v) => BrainIndexSchema.parse(v))
   if (idx) return idx
-  // null means absent OR unusable — readJson collapses both. Only the unusable case renames anything.
-  quarantineUnusableIndex(s)
+  // null means absent OR unusable — readJson collapses both.
+  const p = join(brainDir(s), 'index.json')
+  const sessionIdx = sessionOnlyIndex.get(p)
+  if (sessionIdx) return sessionIdx // round 2 (V5) — serve this session's own in-memory mutations first
+  quarantineUnusableIndex(s) // only the genuinely-unusable, not-foreign-and-unusable case renames anything
   return BrainIndexSchema.parse({})
 }
 // W0-HERMETIC round 1 (validator finding #1) — one warning per path per process; a background backfill
@@ -590,34 +618,60 @@ export const readIndex = (s: Settings): BrainIndex => {
 // line on every single one of them.
 const indexForeignWriteWarned = new Set<string>()
 
-/** True when the CURRENT on-disk index.json (if any) is stamped as owned by a different install than
- *  this one. Re-read fresh on every call (cheap — one small sidecar read), never cached: a future
- *  "take ownership" action can change the sidecar mid-session, and writeIndex must notice that without
- *  requiring a restart. */
-function isIndexForeign(s: Settings): boolean {
+// W0-HERMETIC round 2 (validator findings V3/V4) — the round-1 gate blocked writeIndex on OWNERSHIP
+// alone, which silently froze every future write the first time ANY foreign owner stamp existed, even
+// when this device reads the current index.json just fine. Two real cases hit that: multi-device users
+// running `encryptTranscripts: false` (the documented opt-out for Dust pipelines, where every device's
+// index really is mutually readable and last-writer-wins is the correct, pre-round-1 behaviour), and any
+// single device whose own `identity.json` was regenerated (userData wiped, the index.ts profile
+// migration's own-documented "worst case is a fresh profile", or a corrupt identity.json) — for that
+// device the sidecar now permanently reads as "foreign" even though nothing about the shared file
+// changed, and a blocked write can never restamp itself back into being "ours" again.
+//
+// The fix mirrors quarantineUnusableIndex's OWN read-side gate exactly: block a write only when the
+// owner is foreign AND the CURRENT on-disk index.json is unusable to this device — i.e. precisely the
+// state quarantineUnusableIndex itself declined to touch. Foreign-but-readable falls through to the
+// normal write-and-restamp path below, unchanged from before round 1 ever existed.
+function isIndexForeignAndUnusable(s: Settings): boolean {
   const owner = readIndexOwner(s)
-  return owner != null && owner.installId !== peekThisInstallId()
+  if (!owner || owner.installId === peekThisInstallId()) return false
+  const p = join(brainDir(s), 'index.json')
+  let buf: Buffer
+  try {
+    buf = readFileSync(p)
+  } catch {
+    return false // absent (or transiently unreadable) — nothing on disk to protect; let the write proceed
+  }
+  if (buf.length === 0) return false // torn to zero bytes — no content to protect either
+  // Same collapse readIndex/readJson already use: null means this device cannot parse/decrypt it.
+  return readJson(s, 'index.json', (v) => BrainIndexSchema.parse(v)) === null
 }
 
 export const writeIndex = async (s: Settings, v: BrainIndex): Promise<void> => {
-  // W0-HERMETIC round 1 — quarantineUnusableIndex (above) already refuses to touch an index.json owned
-  // by another install when READING it; without this same gate here, the very next writeIndex (every
-  // ingest/backfill routes through this — see ingest.ts's updateIndex) would silently overwrite that
-  // untouched foreign file in place, with no copy kept — undoing MQA-175's "never destroy, always
-  // preserve a recoverable copy" guarantee and breaking design §5.3's "never persisted, never
-  // overwriting the real file". Skip the disk write entirely: the caller's mutation lives only in this
-  // session's in-memory view (readIndex will keep re-deriving the same empty index from the still-intact
-  // foreign file), and index.owner.json is not restamped as ours either — nothing shared is touched until
-  // a user explicitly takes ownership (future Settings-surfaced action, out of this task's scope).
-  if (isIndexForeign(s)) {
-    const p = join(brainDir(s), 'index.json')
+  // W0-HERMETIC round 1/2 — quarantineUnusableIndex (above) already refuses to touch an index.json that
+  // is foreign-owned AND unusable to this device when READING it; without this same gate here, the very
+  // next writeIndex (every ingest/backfill routes through this — see ingest.ts's updateIndex) would
+  // silently overwrite that untouched foreign file in place, with no copy kept — undoing MQA-175's
+  // "never destroy, always preserve a recoverable copy" guarantee and breaking design §5.3's "never
+  // persisted, never overwriting the real file". A foreign owner whose file this device CAN read falls
+  // through to the normal write below instead (round 2 V3/V4) — see isIndexForeignAndUnusable's own
+  // comment for why blocking on ownership alone was wrong.
+  const p = join(brainDir(s), 'index.json')
+  if (isIndexForeignAndUnusable(s)) {
     if (!indexForeignWriteWarned.has(p)) {
       indexForeignWriteWarned.add(p)
-      mainLog.warn('[brain] index.json belongs to another install — skipping write, keeping this session in-memory-only')
+      mainLog.warn('[brain] index.json belongs to another install and is unusable here — skipping write, keeping this session in-memory-only')
     }
+    // Round 2 (V5) — keep the caller's mutation visible to THIS session (readIndex, and everything that
+    // derives from it: countUnextractedMeetings, startBackfill's `already` set, the 60s reconcile tick)
+    // instead of dropping it, per design §5.3. Nothing here ever reaches disk, and index.owner.json is
+    // not restamped either — nothing shared is touched until a user explicitly takes ownership (future
+    // Settings-surfaced action, out of this task's scope).
+    sessionOnlyIndex.set(p, v)
     return
   }
   await writeJson(s, 'index.json', v)
+  sessionOnlyIndex.delete(p) // the file is usable/ours again — stop shadowing it with stale in-memory state
   // W0-HERMETIC — stamp ownership only on index.json itself (see quarantineUnusableIndex's gate above),
   // not on writeGraph/entity writes, which don't need it.
   writeIndexOwner(s, resolveThisInstallId())
