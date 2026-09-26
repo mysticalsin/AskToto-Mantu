@@ -178,6 +178,10 @@ export type AuditEvent =
   | 'brain.commitment.rejected'
   | 'brain.rebuild.aborted'
   | 'brain.corrections.lock_cleared'
+  // M2-0003: an existing index.json cannot be read/decrypted/recognised on this device (cause only — no
+  // path, no reason string) — and, separately, decoded-but-invalid bytes were set aside (bounded, capped).
+  | 'brain.index.unavailable'
+  | 'brain.index.quarantined'
   // Task MI-5: the markdown mirror (main/brain/publish.ts).
   | 'transcript.confidential_set'
   | 'brain.publish.consent'

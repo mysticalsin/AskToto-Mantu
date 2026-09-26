@@ -422,60 +422,185 @@ export function ensureV1Backup(settings: Settings): void {
 
 // ── Typed accessors ──────────────────────────────────────────────────────────
 
-// MQA-175: one quarantine attempt per path per process. The rename below normally makes the primary
-// absent (so this never fires twice anyway); the set only bounds the case where the rename itself keeps
-// failing — a OneDrive/AV hold on the file — so a 3-10s poller cannot spin on it or spam the log. The
-// next launch retries from scratch.
-const indexQuarantineAttempted = new Set<string>()
+// ── Brain index (index.json) ─ M2-0003 read/replace invariant ─────────────────────────────────────
+// index.json is renamed or overwritten ONLY when this process fully decoded its current bytes (plaintext,
+// or an envelope that authenticated under a key this device holds), or when no file exists. Bytes that
+// could not be read, decrypted (another device's key, an unavailable keystore, damaged ciphertext — not
+// distinguishable, so never distinguished) or parsed by this build's schema_version are left byte-identical
+// and the index is read-only for the session. Decoded-but-invalid bytes are set aside, capped. Mirrors
+// corrections.ts parseJournalFile (absent / unreadable / corrupt / ok).
 
-/**
- * MQA-175 — preserve an `index.json` that can never produce an index on this device, and let the app
- * carry on with a rebuildable empty one.
- *
- * Same protocol as the corrections journal's own corrupt-input handling (corrections.ts: quarantine
- * under a `<name>.corrupt-<ISO>.json` sibling, log it, never delete), with one deliberate difference
- * that follows from what the two files ARE: corrections.json is irreplaceable human input, so an
- * undecryptable one is refused TRANSIENTLY and left untouched. index.json is DERIVED state — every byte
- * of it is rebuildable from the transcripts — and leaving it in place meant every single read paid to
- * decrypt the same poison again, forever, with no trace of why the brain looked empty.
- *
- * Nothing is destroyed: the bytes are renamed, not removed, so a file that is merely intact-elsewhere
- * (encrypted under another device's keychain on a shared OneDrive `.brain`) can still be recovered by
- * hand. That is strictly better than the previous behaviour, which silently read it as an empty index
- * and then OVERWROTE it on the next ingest.
- */
-function quarantineUnusableIndex(s: Settings): void {
-  const p = join(brainDir(s), 'index.json')
-  if (indexQuarantineAttempted.has(p)) return
-  let buf: Buffer
-  try {
-    buf = readFileSync(p)
-  } catch {
-    return // absent, or transiently unreadable — nothing to preserve, and never a corruption
+const INDEX_REL = 'index.json'
+/** Only snapshots made by this scheme are counted. Legacy `index.corrupt-<ISO>.json` files are never
+ *  counted, renamed or deleted. Keeps the `.corrupt-` infix every .brain reader already excludes. */
+const INDEX_AUTO_SNAPSHOT_PREFIX = 'index.corrupt-auto-'
+export const INDEX_AUTO_SNAPSHOT_CAP = 5
+/** Only an I/O failure is retried on a timer (e.g. a OneDrive dataless placeholder hydrating). A decode
+ *  failure is not: retrying safeStorage on a timer risks Keychain prompts, and the bytes have not changed. */
+export const INDEX_IO_RETRY_MS = 30_000
+
+type IndexLoad =
+  | { kind: 'ready'; index: BrainIndex }
+  | { kind: 'absent' }
+  | { kind: 'corrupt' } // decoded, but not a valid index for this build
+  | { kind: 'unavailable'; cause: IndexUnavailableCause; detail?: string } // detail: log-only (errno / decode reason)
+type ResolvedIndex = Exclude<IndexLoad, { kind: 'corrupt' }>
+
+export class BrainIndexUnavailableError extends Error {
+  override readonly name = 'BrainIndexUnavailableError'
+  // NOT `cause` — that is Error.cause (ES2022).
+  constructor(readonly unavailable: IndexUnavailableCause) {
+    super(`brain index is read-only on this device (${unavailable})`)
   }
-  if (buf.length === 0) return // torn to zero bytes: no content to preserve, treated as an empty index
-  indexQuarantineAttempted.add(p)
+}
+
+/** Pure classification of index.json bytes. No filesystem writes. M2-0031 can call it after an async
+ *  read without changing semantics. */
+export function classifyIndexBytes(buf: Buffer): IndexLoad {
+  if (buf.length === 0) return { kind: 'absent' } // torn to zero bytes: nothing to preserve (unchanged)
   const decoded = decodeSavedResult(buf)
-  const to = join(brainDir(s), `index.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}.json`)
+  if (!decoded.ok) return { kind: 'unavailable', cause: 'undecryptable', detail: decoded.reason }
+  let raw: unknown
+  try {
+    raw = JSON.parse(decoded.text)
+  } catch {
+    return { kind: 'corrupt' }
+  }
+  const parsed = BrainIndexSchema.safeParse(raw)
+  if (parsed.success) return { kind: 'ready', index: parsed.data }
+  const v = (raw as { schema_version?: unknown } | null)?.schema_version
+  if (typeof v === 'number' && v > BRAIN_SCHEMA_VERSION) return { kind: 'unavailable', cause: 'unsupported' }
+  return { kind: 'corrupt' }
+}
+
+// Stat-keyed memo, one entry per brain dir. It is NOT session state: an entry is used only while
+// (mtimeMs,size) still match the file on disk. ENOENT drops it, and writeIndex / set-aside delete it.
+// The -1/-1 key stands for "stat itself failed (non-ENOENT)".
+const indexCache = new Map<string, { mtimeMs: number; size: number; at: number; load: ResolvedIndex }>()
+
+/** Set aside decoded-but-invalid bytes, capped. Only called when classifyIndexBytes already proved the
+ *  bytes decode (plaintext, or an authenticated envelope) — never for anything this device couldn't
+ *  decrypt. Mirrors corrections.ts's quarantine, minus the auto-quarantine of undecryptable bytes MQA-175
+ *  used to do (A4: that class is no longer distinguishable from a foreign key, so it is never quarantined). */
+function setAsideCorruptIndex(p: string): ResolvedIndex {
+  const dir = dirname(p)
+  let kept: number
+  try {
+    kept = readdirSync(dir).filter((f) => f.startsWith(INDEX_AUTO_SNAPSHOT_PREFIX)).length
+  } catch (e) {
+    return { kind: 'unavailable', cause: 'corrupt-kept', detail: (e as NodeJS.ErrnoException).code }
+  }
+  if (kept >= INDEX_AUTO_SNAPSHOT_CAP) {
+    return { kind: 'unavailable', cause: 'corrupt-kept', detail: 'snapshot cap reached' }
+  }
+  const to = join(dir, `${INDEX_AUTO_SNAPSHOT_PREFIX}${new Date().toISOString().replace(/[:.]/g, '-')}-${randomBytes(3).toString('hex')}.json`)
   try {
     renameSync(p, to)
-    jsonCache.delete(p)
-    mainLog.warn(
-      `[brain] index.json was ${decoded.ok ? 'unparseable' : `undecryptable (${decoded.reason})`} — preserved to ${to}; the brain index will be rebuilt from the transcripts`
-    )
   } catch (e) {
-    mainLog.warn('[brain] could not set aside an unusable index.json:', e)
+    return { kind: 'unavailable', cause: 'corrupt-kept', detail: (e as NodeJS.ErrnoException).code }
   }
+  indexCache.delete(p)
+  mainLog.warn(
+    `[brain] index.json decoded but was not a valid index — preserved as ${basename(to)} (${kept + 1}/${INDEX_AUTO_SNAPSHOT_CAP}); it will be rebuilt from the transcripts`
+  )
+  auditLog('brain.index.quarantined', { kept: kept + 1, cap: INDEX_AUTO_SNAPSHOT_CAP })
+  return { kind: 'absent' }
 }
 
-export const readIndex = (s: Settings): BrainIndex => {
-  const idx = readJson(s, 'index.json', (v) => BrainIndexSchema.parse(v))
-  if (idx) return idx
-  // null means absent OR unusable — readJson collapses both. Only the unusable case renames anything.
-  quarantineUnusableIndex(s)
-  return BrainIndexSchema.parse({})
+/** Log+audit an unavailable classification once — not on every poll — by comparing against what the
+ *  cache already held for this path before this call. `priorLoad` is the entry's load BEFORE this read
+ *  (undefined on a first-ever read of this path). */
+function cacheLoad(p: string, mtimeMs: number, size: number, load: ResolvedIndex, priorLoad?: ResolvedIndex): ResolvedIndex {
+  if (load.kind === 'unavailable') {
+    const alreadyLogged = priorLoad?.kind === 'unavailable' && priorLoad.cause === load.cause
+    if (!alreadyLogged) {
+      mainLog.warn(
+        `[brain] index.json can't be used on this device (${load.cause}${load.detail ? `: ${load.detail}` : ''}) — left untouched; indexing is paused until it can be read`
+      )
+      auditLog('brain.index.unavailable', { cause: load.cause })
+    }
+  }
+  indexCache.set(p, { mtimeMs, size, at: Date.now(), load })
+  return load
 }
-export const writeIndex = (s: Settings, v: BrainIndex): Promise<void> => writeJson(s, 'index.json', v)
+
+function loadIndex(s: Settings): ResolvedIndex {
+  const p = join(brainDir(s), INDEX_REL)
+  let mtimeMs: number
+  let size: number
+  try {
+    const st = statSync(p)
+    mtimeMs = st.mtimeMs
+    size = st.size
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') {
+      indexCache.delete(p)
+      return { kind: 'absent' }
+    }
+    // Stat itself failed for a reason other than "no file". Not comparable to any real (mtime,size), so
+    // this state's cache key is the fixed (-1,-1) sentinel.
+    return cacheLoad(p, -1, -1, { kind: 'unavailable', cause: 'io', detail: (e as NodeJS.ErrnoException).code }, indexCache.get(p)?.load)
+  }
+
+  const hit = indexCache.get(p)
+  const hitExpired = hit?.load.kind === 'unavailable' && hit.load.cause === 'io' && Date.now() - hit.at >= INDEX_IO_RETRY_MS
+  if (hit && hit.mtimeMs === mtimeMs && hit.size === size && !hitExpired) return hit.load
+
+  let load: IndexLoad
+  try {
+    load = classifyIndexBytes(readFileSync(p))
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') {
+      indexCache.delete(p)
+      return { kind: 'absent' }
+    }
+    // Never swallow a genuine read failure into "absent" — that would let writeIndex overwrite bytes
+    // this process never actually saw.
+    load = { kind: 'unavailable', cause: 'io', detail: (e as NodeJS.ErrnoException).code }
+  }
+  if (load.kind === 'corrupt') load = setAsideCorruptIndex(p)
+  if (load.kind === 'absent') {
+    indexCache.delete(p)
+    return load
+  }
+  return cacheLoad(p, mtimeMs, size, load, hit?.load)
+}
+
+/** The index, or an empty stand-in when there is none or it is read-only (see indexUnavailable). The
+ *  stand-in can never be persisted over unreadable bytes: writeIndex refuses. It returns the same cached
+ *  object for an unchanged file, so callers still clone before mutating (see updateIndex). */
+export const readIndex = (s: Settings): BrainIndex => {
+  const load = loadIndex(s)
+  return load.kind === 'ready' ? load.index : BrainIndexSchema.parse({})
+}
+
+/** Non-null while an existing index.json cannot be used here: the index is read-only for the session. */
+export function indexUnavailable(s: Settings): IndexUnavailableCause | null {
+  const load = loadIndex(s)
+  return load.kind === 'unavailable' ? load.cause : null
+}
+
+/** Fail-closed write: never replaces bytes this process could not fully decode. */
+export async function writeIndex(s: Settings, v: BrainIndex): Promise<void> {
+  const blocked = indexUnavailable(s)
+  if (blocked) throw new BrainIndexUnavailableError(blocked)
+  await writeJson(s, INDEX_REL, v)
+  indexCache.delete(join(brainDir(s), INDEX_REL))
+}
+
+/** User-facing, content-free explanation for brainStatus.error. */
+export function indexUnavailableMessage(cause: IndexUnavailableCause): string {
+  switch (cause) {
+    case 'undecryptable':
+      return "Mantu Intelligence can't read its index on this device: it was encrypted with a key this device doesn't have (another device, or a keychain that is unavailable). Nothing was changed or deleted. Indexing is paused on this device."
+    case 'io':
+      return "Mantu Intelligence couldn't read its index file just now (it may still be downloading from OneDrive). Nothing was changed. Indexing resumes automatically once the file can be read."
+    case 'unsupported':
+      return "Mantu Intelligence's index was written by a newer version of Métis. Nothing was changed. Update Métis on this device to resume indexing."
+    case 'corrupt-kept':
+      return "Mantu Intelligence's index is damaged and the automatic repair limit for this folder has been reached. Nothing was deleted. Indexing is paused on this device."
+  }
+}
 
 export const readGraph = (s: Settings): BrainGraph =>
   readJson(s, 'graph.json', (v) => BrainGraphSchema.parse(v)) ?? BrainGraphSchema.parse({})

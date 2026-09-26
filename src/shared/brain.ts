@@ -528,6 +528,9 @@ export const BrainIndexSchema = z.object({
 })
 export type BrainIndex = z.infer<typeof BrainIndexSchema>
 
+/** Why an existing .brain/index.json is read-only for this session (M2-0003). Content-free. */
+export type IndexUnavailableCause = 'io' | 'undecryptable' | 'unsupported' | 'corrupt-kept'
+
 /** Full assembled dataset returned by IPC brain:read — everything the Intelligence dashboard renders. */
 export interface BrainRead {
   index: BrainIndex
@@ -598,6 +601,9 @@ export interface BrainStatus {
   intelligenceIndex?: { running: boolean; lastError?: string }
   /** requireAuth / provider failures must surface here instead of a silent null. */
   error?: string
+  /** Set while index.json exists but cannot be used on this device (M2-0003). Indexing is paused and
+   *  nothing was changed. */
+  indexUnavailable?: IndexUnavailableCause
 }
 
 /**
