@@ -6,6 +6,7 @@ import { randomBytes, createCipheriv } from 'node:crypto'
 import { safeStorage } from 'electron'
 import type { Settings } from '@shared/ipc'
 import { brainDir, readIndex, writeIndex } from './brain/store'
+import { readInstallIdentity } from './license/install'
 import { beginBootWatch, endBootWatch, describeEarlyDeath } from './boot-sentinel'
 
 vi.mock('electron')
@@ -119,6 +120,106 @@ describe('MQA-175 — a poisoned .brain/index.json must degrade, not kill the ap
   })
 })
 
+// W0-HERMETIC §5.5 — the ownership gate quarantineUnusableIndex checks before ever renaming index.json.
+// "No sidecar present" (a pre-fix install, or the very first quarantine ever) is already proven by the
+// "preserves an undecryptable index.json aside..." case above — it never writes an index.owner.json, and
+// still renames, which is the backward-compatible default this gate must never change. These three cases
+// cover what that test doesn't: an index.owner.json that names THIS device (still renames — genuinely our
+// own, merely torn, file) versus one that names a DIFFERENT device (never renames — the file is intact
+// elsewhere), plus writeIndex's own side of the contract (it stamps the sidecar it reads).
+describe('W0-HERMETIC — quarantineUnusableIndex ownership gate (index.owner.json)', () => {
+  let folder: string
+  let s: Settings
+
+  beforeEach(() => {
+    folder = mkdtempSync(join(tmpdir(), 'asktoto-mqa175-owner-'))
+    s = { meetingsFolder: folder } as Settings
+    mkdirSync(join(folder, '.brain'), { recursive: true })
+  })
+  afterEach(() => {
+    rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+  })
+
+  const ownerPath = (): string => join(brainDir(s), 'index.owner.json')
+  const writeOwner = (installId: string): void =>
+    writeFileSync(ownerPath(), JSON.stringify({ installId, updatedAt: new Date().toISOString() }, null, 2), 'utf8')
+
+  it('a sidecar naming THIS device still quarantines a corrupt index.json (own file, genuinely torn)', () => {
+    writeOwner(readInstallIdentity().installId)
+    writeFileSync(join(brainDir(s), 'index.json'), poisonedIndexBytes())
+
+    const idx = readIndex(s)
+    expect(idx.ingested).toEqual({})
+    const preserved = readdirSync(brainDir(s)).filter((f) => /^index\.corrupt-.*\.json$/.test(f))
+    expect(preserved).toHaveLength(1)
+  })
+
+  it('a sidecar naming a DIFFERENT device never quarantines — the file is left byte-identical', () => {
+    const foreignInstallId = '00000000-0000-4000-8000-000000000001'
+    expect(foreignInstallId).not.toBe(readInstallIdentity().installId)
+    writeOwner(foreignInstallId)
+    const poisoned = poisonedIndexBytes()
+    const primary = join(brainDir(s), 'index.json')
+    writeFileSync(primary, poisoned)
+
+    const idx = readIndex(s)
+    expect(idx.ingested).toEqual({}) // in-memory-only empty index for this session
+    expect(existsSync(primary)).toBe(true) // never renamed away
+    expect(readFileSync(primary)).toEqual(poisoned) // byte-identical — untouched
+    expect(readdirSync(brainDir(s)).filter((f) => /^index\.corrupt-.*\.json$/.test(f))).toHaveLength(0)
+
+    // A second read must not touch it again either (no per-poll spam, no second attempt).
+    readIndex(s)
+    expect(readFileSync(primary)).toEqual(poisoned)
+  })
+
+  it('writeIndex stamps index.owner.json with this device\'s own installId on every successful write', async () => {
+    expect(existsSync(ownerPath())).toBe(false)
+    const idx = readIndex(s)
+    idx.ingested['meeting-a.md'] = { at: 1, ok: true }
+    await writeIndex(s, idx)
+
+    expect(existsSync(ownerPath())).toBe(true)
+    const owner = JSON.parse(readFileSync(ownerPath(), 'utf8')) as { installId: string; updatedAt: string }
+    expect(owner.installId).toBe(readInstallIdentity().installId)
+    expect(Number.isNaN(Date.parse(owner.updatedAt))).toBe(false)
+  })
+})
+
+// W0-HERMETIC §4.2 (item 7) — the same ownership gate exercised through the REAL default-resolution
+// chain (no explicit meetingsFolder, no ASKTOTO_USERDATA), the exact path the original incident took.
+// Proves both halves at once: the resolved location never leaves the hermetic sandbox, AND the gate
+// still protects a corrupt index.json once execution gets there. No other test file in this suite writes
+// through this same default-resolved `.brain/` directory (every other caller pins an explicit
+// meetingsFolder — see HERMETIC-TESTS.md §2's file-by-file audit), so this is the only writer touching it.
+describe('W0-HERMETIC — quarantine gate reached through the default (unset) meetings folder', () => {
+  const s = { meetingsFolder: '' } as Settings
+
+  beforeEach(() => {
+    delete process.env.ASKTOTO_USERDATA
+  })
+  afterEach(() => {
+    rmSync(brainDir(s), { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+  })
+
+  it('resolves and quarantines only inside the hermetic sandbox, never CloudStorage/OneDrive', () => {
+    const dir = brainDir(s)
+    expect(process.env.ASKTOTO_TEST_SANDBOX_ROOT).toBeTruthy()
+    expect(dir.startsWith(process.env.ASKTOTO_TEST_SANDBOX_ROOT!)).toBe(true)
+    expect(dir).not.toMatch(/CloudStorage|OneDrive/)
+
+    mkdirSync(dir, { recursive: true })
+    const primary = join(dir, 'index.json')
+    writeFileSync(primary, poisonedIndexBytes())
+
+    const idx = readIndex(s)
+    expect(idx.ingested).toEqual({})
+    const preserved = readdirSync(dir).filter((f) => /^index\.corrupt-.*\.json$/.test(f))
+    expect(preserved).toHaveLength(1)
+    expect(join(dir, preserved[0]).startsWith(process.env.ASKTOTO_TEST_SANDBOX_ROOT!)).toBe(true)
+    expect(existsSync(primary)).toBe(false)
+  })
+})
 
 describe('MQA-175 — an early death must leave a trace and route the next launch to safety', () => {
   let userData: string

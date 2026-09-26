@@ -1,4 +1,14 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, renameSync, statSync, cpSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  renameSync,
+  statSync,
+  cpSync,
+  writeFileSync
+} from 'node:fs'
 import { join, basename } from 'node:path'
 import { createHash, randomBytes } from 'node:crypto'
 import type { Settings } from '@shared/ipc'
@@ -21,6 +31,7 @@ import {
 } from '@shared/brain'
 import { resolveMeetingsFolder, readSavedFile, writeSaved, decodeSavedResult } from '../transcripts'
 import { mainLog } from '../logger'
+import { readInstallIdentity } from '../license/install'
 
 /**
  * Brain store — plain JSON files under `<meetings folder>/.brain/`.
@@ -425,8 +436,49 @@ export function ensureV1Backup(settings: Settings): void {
 // MQA-175: one quarantine attempt per path per process. The rename below normally makes the primary
 // absent (so this never fires twice anyway); the set only bounds the case where the rename itself keeps
 // failing — a OneDrive/AV hold on the file — so a 3-10s poller cannot spin on it or spam the log. The
-// next launch retries from scratch.
+// next launch retries from scratch. W0-HERMETIC also routes the "foreign install, never touch it" branch
+// through this same set, for the identical anti-spam reason (see quarantineUnusableIndex below).
 const indexQuarantineAttempted = new Set<string>()
+
+// W0-HERMETIC — plaintext (never encrypted) sidecar recording which install last wrote a GOOD
+// index.json. Deliberately NOT read/written through readJson/writeJson: those transparently encrypt via
+// writeSaved when settings.encryptTranscripts is on, and this sidecar must stay plaintext — it reveals
+// only "which install wrote this," never meeting content. `installId` is the stable, non-secret,
+// per-device UUID license/install.ts already persists at <userData>/identity.json — per-device, never
+// inside the synced `.brain` folder, so it's exactly the right "which real instance is this" signal with
+// zero new secret material.
+interface IndexOwner {
+  installId: string
+  updatedAt: string
+}
+
+function indexOwnerPath(s: Settings): string {
+  return join(brainDir(s), 'index.owner.json')
+}
+
+function readIndexOwner(s: Settings): IndexOwner | null {
+  try {
+    const raw = JSON.parse(readFileSync(indexOwnerPath(s), 'utf8')) as unknown
+    if (raw && typeof raw === 'object' && typeof (raw as IndexOwner).installId === 'string') {
+      return raw as IndexOwner
+    }
+    return null // present but malformed — treated the same as absent (no ownership record)
+  } catch {
+    return null // absent, or unreadable — no ownership record (pre-fix install, or first run)
+  }
+}
+
+function writeIndexOwner(s: Settings, installId: string): void {
+  const p = indexOwnerPath(s)
+  try {
+    ensureDirs(s)
+    const tmp = `${p}.tmp-${randomBytes(6).toString('hex')}`
+    writeFileSync(tmp, JSON.stringify({ installId, updatedAt: new Date().toISOString() }, null, 2), 'utf8')
+    renameSync(tmp, p)
+  } catch (e) {
+    mainLog.warn('[brain] could not stamp index.owner.json:', e)
+  }
+}
 
 /**
  * MQA-175 — preserve an `index.json` that can never produce an index on this device, and let the app
@@ -443,6 +495,15 @@ const indexQuarantineAttempted = new Set<string>()
  * (encrypted under another device's keychain on a shared OneDrive `.brain`) can still be recovered by
  * hand. That is strictly better than the previous behaviour, which silently read it as an empty index
  * and then OVERWROTE it on the next ingest.
+ *
+ * W0-HERMETIC — before touching anything, check the plaintext `index.owner.json` sidecar (stamped by
+ * writeIndex below): no record (first run, or a pre-fix install) or a record matching THIS device's own
+ * installId means the file really is our own — genuinely corrupt or, for "no record", the safe
+ * backward-compatible default — so proceed with the rename exactly as before. A record naming a
+ * DIFFERENT installId means the file is intact on another device sharing this synced `.brain` folder
+ * (this device's mocked/foreign keychain simply can't open it) — renaming it would force that other
+ * device to silently lose its live index on its own next read. Never touch the file in that case: log a
+ * metadata-only warning and let the caller fall back to an in-memory-only empty index for this session.
  */
 function quarantineUnusableIndex(s: Settings): void {
   const p = join(brainDir(s), 'index.json')
@@ -454,6 +515,16 @@ function quarantineUnusableIndex(s: Settings): void {
     return // absent, or transiently unreadable — nothing to preserve, and never a corruption
   }
   if (buf.length === 0) return // torn to zero bytes: no content to preserve, treated as an empty index
+
+  const owner = readIndexOwner(s)
+  if (owner && owner.installId !== readInstallIdentity().installId) {
+    indexQuarantineAttempted.add(p) // one warning per process — never rename, and never re-check, again this run
+    mainLog.warn(
+      `[brain] index.json belongs to another install (${owner.installId}) — leaving it untouched and using an in-memory-only index for this session`
+    )
+    return
+  }
+
   indexQuarantineAttempted.add(p)
   const decoded = decodeSavedResult(buf)
   const to = join(brainDir(s), `index.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}.json`)
@@ -475,7 +546,12 @@ export const readIndex = (s: Settings): BrainIndex => {
   quarantineUnusableIndex(s)
   return BrainIndexSchema.parse({})
 }
-export const writeIndex = (s: Settings, v: BrainIndex): Promise<void> => writeJson(s, 'index.json', v)
+export const writeIndex = async (s: Settings, v: BrainIndex): Promise<void> => {
+  await writeJson(s, 'index.json', v)
+  // W0-HERMETIC — stamp ownership only on index.json itself (see quarantineUnusableIndex's gate above),
+  // not on writeGraph/entity writes, which don't need it.
+  writeIndexOwner(s, readInstallIdentity().installId)
+}
 
 export const readGraph = (s: Settings): BrainGraph =>
   readJson(s, 'graph.json', (v) => BrainGraphSchema.parse(v)) ?? BrainGraphSchema.parse({})
