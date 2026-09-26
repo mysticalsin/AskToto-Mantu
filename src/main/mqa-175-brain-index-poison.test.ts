@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { randomBytes, createCipheriv } from 'node:crypto'
 import { safeStorage } from 'electron'
 import type { Settings } from '@shared/ipc'
-import { brainDir, readIndex, writeIndex } from './brain/store'
+import { brainDir, readIndex, writeIndex, purgeBrain } from './brain/store'
 import { updateIndex, countUnextractedMeetings } from './brain/ingest'
 import { readInstallIdentity } from './license/install'
 import { mainLog } from './logger'
@@ -332,6 +332,122 @@ describe('W0-HERMETIC round 2 — write gate checks unusability too, foreign-unu
     for (const call of warnSpy.mock.calls) {
       expect(call.map((a) => String(a)).join(' ')).not.toContain(injected)
     }
+  })
+})
+
+// W0-HERMETIC round 3 — the Opus validator's review of round 2 (df125ef5) found two more bugs: F1 (the
+// in-memory session shadow outliving a purge/rebuild) and F2 (the write-side foreign-unusable gate
+// re-checking a mutable owner sidecar that can go stale between an earlier read and a later write).
+describe('W0-HERMETIC round 3 — session shadow does not survive a purge, write gate does not trust a stale sidecar', () => {
+  let folder: string
+  let s: Settings
+
+  beforeEach(() => {
+    folder = mkdtempSync(join(tmpdir(), 'asktoto-mqa175-owner3-'))
+    s = { meetingsFolder: folder } as Settings
+    mkdirSync(join(folder, '.brain'), { recursive: true })
+  })
+  afterEach(() => {
+    rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+    vi.restoreAllMocks()
+  })
+
+  const ownerPath = (): string => join(brainDir(s), 'index.owner.json')
+  const writeOwner = (installId: string): void =>
+    writeFileSync(ownerPath(), JSON.stringify({ installId, updatedAt: new Date().toISOString() }, null, 2), 'utf8')
+
+  // F1(a) — a purge (rebuild, or "Delete all Métis data") must drop this session's in-memory shadow of a
+  // foreign-and-unusable index, not just the on-disk file. Pre-fix, readIndex kept serving the shadow
+  // (sessionOnlyIndex outlived purgeBrain), so the very next write re-persisted the pre-purge ledger.
+  it('(F1a) purgeBrain drops the session-only shadow — readIndex is empty after, and the next write persists no stale keys', async () => {
+    const foreignInstallId = '00000000-0000-4000-8000-000000000006'
+    writeOwner(foreignInstallId)
+    writeFileSync(join(brainDir(s), 'index.json'), poisonedIndexBytes())
+
+    // A meeting gets "ingested" during this foreign-owned, unusable session — writeIndex declines to
+    // persist it and keeps it in the in-memory shadow instead (round 2 behaviour).
+    await updateIndex(s, (idx) => {
+      idx.ingested['stale-meeting.md'] = { at: 1, ok: true }
+    })
+    expect(readIndex(s).ingested['stale-meeting.md']?.ok).toBe(true) // the shadow is live
+
+    // The user rebuilds (or deletes all data): purgeBrain wipes the whole `.brain` folder, including the
+    // foreign index.json the shadow stood in for.
+    expect(purgeBrain(s).ok).toBe(true)
+
+    // F1: the shadow must not outlive the wipe.
+    expect(readIndex(s).ingested).toEqual({})
+
+    // ...and the very next write (the rebuild's own fresh ingest) must not resurrect the stale entry.
+    await updateIndex(s, (idx) => {
+      idx.ingested['real-meeting.md'] = { at: 2, ok: true }
+    })
+    const after = readIndex(s)
+    expect(after.ingested['real-meeting.md']?.ok).toBe(true)
+    expect(after.ingested['stale-meeting.md']).toBeUndefined()
+  })
+
+  // F1(b) — the probe the validator specified: countUnextractedMeetings (and everything that derives from
+  // readIndex — startBackfill's `already` set, the 60s reconcile tick) must reflect the purge, not the
+  // stale shadow that marked the meeting 'ok' with its extraction file about to be deleted underneath it.
+  it('(F1b) countUnextractedMeetings returns to 1 after the rebuild purge, not stuck at 0', async () => {
+    const foreignInstallId = '00000000-0000-4000-8000-000000000007'
+    writeOwner(foreignInstallId)
+    writeFileSync(join(brainDir(s), 'index.json'), poisonedIndexBytes())
+    writeFileSync(join(folder, 'meeting-one.md'), '# meeting\n')
+
+    expect(countUnextractedMeetings(s)).toBe(1) // not ingested anywhere yet
+
+    // Ingested during the foreign-owned session — the shadow marks it 'ok', so it drops out of the count.
+    await updateIndex(s, (idx) => {
+      idx.ingested['meeting-one.md'] = { at: 1, ok: true }
+    })
+    expect(countUnextractedMeetings(s)).toBe(0)
+
+    // Rebuild purges the derived store (its extraction file for meeting-one.md is deleted with it) even
+    // though the stale shadow still claims the meeting is 'ok'.
+    purgeBrain(s)
+
+    // F1: the purge must be visible — the meeting is unextracted again, ready for the rebuild's own fresh
+    // backfill, not silently skipped forever (pre-fix: stuck at 0).
+    expect(countUnextractedMeetings(s)).toBe(1)
+  })
+
+  // F2 — once quarantineUnusableIndex has declined a foreign-owned file during a read, the write gate must
+  // keep protecting those same bytes even if the owner sidecar that justified the decision is itself torn,
+  // regenerated, or removed before the next write. Pre-fix, the write gate re-checked ownership fresh, saw
+  // no owner, and overwrote the still-unreadable foreign bytes in place with no copy kept (probe P3).
+  it('(F2) a torn/removed owner sidecar must never license overwriting bytes still unreadable here', async () => {
+    const foreignInstallId = '00000000-0000-4000-8000-000000000008'
+    writeOwner(foreignInstallId)
+    const foreignBytes = poisonedIndexBytes()
+    const primary = join(brainDir(s), 'index.json')
+    writeFileSync(primary, foreignBytes)
+
+    // First read: correctly declines to touch it — sets up the realistic sequence (round 1/2 behaviour).
+    expect(readIndex(s).ingested).toEqual({})
+    expect(readFileSync(primary)).toEqual(foreignBytes)
+
+    // The sidecar is then torn (a partial sync, a concurrent writer) — malformed, so it now reads as NO
+    // ownership record at all.
+    writeFileSync(ownerPath(), 'not json{{{')
+
+    // A real ingest now runs (updateIndex — always read-then-write, exactly like production).
+    await updateIndex(s, (idx) => {
+      idx.ingested['new-meeting.md'] = { at: 2, ok: true }
+    })
+
+    // F2: the foreign bytes must still exist somewhere — either untouched at the primary path, or
+    // preserved under an index.corrupt-* sibling. They must never simply be gone.
+    const stillAtPrimary = existsSync(primary) && readFileSync(primary).equals(foreignBytes)
+    const preserved = readdirSync(brainDir(s))
+      .filter((f) => /^index\.corrupt-.*\.json$/.test(f))
+      .map((f) => readFileSync(join(brainDir(s), f)))
+    const preservedElsewhere = preserved.some((b) => b.equals(foreignBytes))
+    expect(stillAtPrimary || preservedElsewhere).toBe(true)
+
+    // And this session's own write must still have landed somewhere useful.
+    expect(readIndex(s).ingested['new-meeting.md']?.ok).toBe(true)
   })
 })
 
