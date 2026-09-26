@@ -31,7 +31,7 @@ import {
 } from '@shared/brain'
 import { resolveMeetingsFolder, readSavedFile, writeSaved, decodeSavedResult } from '../transcripts'
 import { mainLog } from '../logger'
-import { readInstallIdentity } from '../license/install'
+import { readInstallIdentity, peekInstallId } from '../license/install'
 
 /**
  * Brain store — plain JSON files under `<meetings folder>/.brain/`.
@@ -480,6 +480,43 @@ function writeIndexOwner(s: Settings, installId: string): void {
   }
 }
 
+// W0-HERMETIC round 1 (validator finding #2) — "this device's installId" resolved and memoised exactly
+// ONCE per process, then reused by both the read side (quarantineUnusableIndex, via peekThisInstallId)
+// and the write side (writeIndexOwner, via resolveThisInstallId). Two problems this fixes together:
+//
+// 1. `readInstallIdentity()` persists a freshly-minted identity.json the first time it finds none — a
+//    side effect that must never fire on a plain READ (quarantineUnusableIndex runs inside readIndex).
+//    peekThisInstallId() only ever consults a non-writing peek, never readInstallIdentity(), so a read
+//    that never goes through a write in this process can never create identity.json as a side effect.
+// 2. If userData can never be written, `readInstallIdentity()` hands back a brand-new `randomUUID()` on
+//    EVERY call — so without memoisation, writeIndexOwner would stamp a different id on every write, and
+//    quarantineUnusableIndex's own comparison call would mint yet another id that could never match what
+//    was just stamped, misreading this device's own (merely torn) index.json as foreign and leaving it
+//    quarantined forever. Caching the FIRST resolved value (even an unpersisted, in-memory-only one) for
+//    the rest of the process's life keeps every call in this process — read or write — comparing against
+//    the same id, so a device whose storage is unwritable still heals its own corruption correctly; it
+//    just can't be told apart from a fresh device across a restart, which is the best any device with
+//    unwritable storage can offer.
+let cachedInstallId: string | undefined // undefined = not yet resolved in this process
+
+/** Read-side: never writes. `null` means nothing has been persisted for this device yet (and nothing
+ *  resolved earlier in this process either) — which the caller must read as "this device has never
+ *  stamped anything, so any owner sidecar it finds cannot be its own." */
+function peekThisInstallId(): string | null {
+  if (cachedInstallId !== undefined) return cachedInstallId
+  const peeked = peekInstallId()
+  if (peeked) cachedInstallId = peeked // a value already durably persisted by SOME process — safe to cache
+  return peeked
+}
+
+/** Write-side: may persist (writeIndex is already writing index.json in the same call). Resolves through
+ *  the same cache as peekThisInstallId, so whatever this call stamps is exactly what a same-process read
+ *  will compare against next, even before — or if never — anything actually reaches disk. */
+function resolveThisInstallId(): string {
+  if (cachedInstallId === undefined) cachedInstallId = readInstallIdentity().installId
+  return cachedInstallId
+}
+
 /**
  * MQA-175 — preserve an `index.json` that can never produce an index on this device, and let the app
  * carry on with a rebuildable empty one.
@@ -504,6 +541,8 @@ function writeIndexOwner(s: Settings, installId: string): void {
  * (this device's mocked/foreign keychain simply can't open it) — renaming it would force that other
  * device to silently lose its live index on its own next read. Never touch the file in that case: log a
  * metadata-only warning and let the caller fall back to an in-memory-only empty index for this session.
+ * The own-vs-foreign comparison uses peekThisInstallId() (never writes — see its own doc comment) rather
+ * than readInstallIdentity(), so this READ path can never create identity.json as a side effect.
  */
 function quarantineUnusableIndex(s: Settings): void {
   const p = join(brainDir(s), 'index.json')
@@ -517,7 +556,7 @@ function quarantineUnusableIndex(s: Settings): void {
   if (buf.length === 0) return // torn to zero bytes: no content to preserve, treated as an empty index
 
   const owner = readIndexOwner(s)
-  if (owner && owner.installId !== readInstallIdentity().installId) {
+  if (owner && owner.installId !== peekThisInstallId()) {
     indexQuarantineAttempted.add(p) // one warning per process — never rename, and never re-check, again this run
     mainLog.warn(
       `[brain] index.json belongs to another install (${owner.installId}) — leaving it untouched and using an in-memory-only index for this session`
@@ -546,11 +585,42 @@ export const readIndex = (s: Settings): BrainIndex => {
   quarantineUnusableIndex(s)
   return BrainIndexSchema.parse({})
 }
+// W0-HERMETIC round 1 (validator finding #1) — one warning per path per process; a background backfill
+// can call writeIndex once per ingested meeting, and a foreign .brain folder doesn't need a fresh log
+// line on every single one of them.
+const indexForeignWriteWarned = new Set<string>()
+
+/** True when the CURRENT on-disk index.json (if any) is stamped as owned by a different install than
+ *  this one. Re-read fresh on every call (cheap — one small sidecar read), never cached: a future
+ *  "take ownership" action can change the sidecar mid-session, and writeIndex must notice that without
+ *  requiring a restart. */
+function isIndexForeign(s: Settings): boolean {
+  const owner = readIndexOwner(s)
+  return owner != null && owner.installId !== peekThisInstallId()
+}
+
 export const writeIndex = async (s: Settings, v: BrainIndex): Promise<void> => {
+  // W0-HERMETIC round 1 — quarantineUnusableIndex (above) already refuses to touch an index.json owned
+  // by another install when READING it; without this same gate here, the very next writeIndex (every
+  // ingest/backfill routes through this — see ingest.ts's updateIndex) would silently overwrite that
+  // untouched foreign file in place, with no copy kept — undoing MQA-175's "never destroy, always
+  // preserve a recoverable copy" guarantee and breaking design §5.3's "never persisted, never
+  // overwriting the real file". Skip the disk write entirely: the caller's mutation lives only in this
+  // session's in-memory view (readIndex will keep re-deriving the same empty index from the still-intact
+  // foreign file), and index.owner.json is not restamped as ours either — nothing shared is touched until
+  // a user explicitly takes ownership (future Settings-surfaced action, out of this task's scope).
+  if (isIndexForeign(s)) {
+    const p = join(brainDir(s), 'index.json')
+    if (!indexForeignWriteWarned.has(p)) {
+      indexForeignWriteWarned.add(p)
+      mainLog.warn('[brain] index.json belongs to another install — skipping write, keeping this session in-memory-only')
+    }
+    return
+  }
   await writeJson(s, 'index.json', v)
   // W0-HERMETIC — stamp ownership only on index.json itself (see quarantineUnusableIndex's gate above),
   // not on writeGraph/entity writes, which don't need it.
-  writeIndexOwner(s, readInstallIdentity().installId)
+  writeIndexOwner(s, resolveThisInstallId())
 }
 
 export const readGraph = (s: Settings): BrainGraph =>

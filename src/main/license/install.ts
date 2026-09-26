@@ -59,6 +59,29 @@ export function readInstallIdentity(userData?: string): InstallIdentity {
 }
 
 /**
+ * W0-HERMETIC round 1 — a non-writing counterpart to `readInstallIdentity`, for call sites that must
+ * never persist as a side effect of what is conceptually a READ (`brain/store.ts`'s
+ * `quarantineUnusableIndex`, reached from `readIndex`). `readInstallIdentity` mints and PERSISTS a fresh
+ * identity the first time it finds none — correct for its own callers, wrong for a read path that only
+ * wants to know "do I already have a stamped identity," and if userData can never be written it hands
+ * back a brand-new `randomUUID()` on EVERY call, which a caller comparing against a previously-stamped
+ * value would never match twice in a row.
+ *
+ * Returns `null` when no identity has been persisted for this device yet — which a caller comparing
+ * against a recorded owner should read as "this device cannot be that owner" (it has never stamped
+ * anything), not as a reason to mint one. Never writes `identity.json`.
+ */
+export function peekInstallId(userData?: string): string | null {
+  try {
+    const raw = JSON.parse(readFileSync(identityPath(userData), 'utf8')) as unknown
+    const parsed = IdentityFileSchema.safeParse(raw)
+    return parsed.success ? parsed.data.installId : null
+  } catch {
+    return null // missing, or corrupt — either way, nothing persisted to report
+  }
+}
+
+/**
  * Persist a first-seen identity. `installedAt` and `installId` from disk always win.
  * A real member number (positive int) is cached once and never replaced by null.
  * A fake / pending write cannot overwrite an assigned number.

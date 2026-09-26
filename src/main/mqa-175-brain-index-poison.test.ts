@@ -6,6 +6,7 @@ import { randomBytes, createCipheriv } from 'node:crypto'
 import { safeStorage } from 'electron'
 import type { Settings } from '@shared/ipc'
 import { brainDir, readIndex, writeIndex } from './brain/store'
+import { updateIndex } from './brain/ingest'
 import { readInstallIdentity } from './license/install'
 import { beginBootWatch, endBootWatch, describeEarlyDeath } from './boot-sentinel'
 
@@ -183,6 +184,47 @@ describe('W0-HERMETIC — quarantineUnusableIndex ownership gate (index.owner.js
     const owner = JSON.parse(readFileSync(ownerPath(), 'utf8')) as { installId: string; updatedAt: string }
     expect(owner.installId).toBe(readInstallIdentity().installId)
     expect(Number.isNaN(Date.parse(owner.updatedAt))).toBe(false)
+  })
+
+  // W0-HERMETIC round 1 (validator finding #1) — pins the exact regression the validator caught: base
+  // MQA-175 kept a poisoned file's bytes recoverable under `index.corrupt-*` forever; the first cut of
+  // the ownership gate left a FOREIGN file untouched on readIndex but then let the very next writeIndex
+  // (every real ingest/backfill goes through updateIndex, which always reads-then-writes) overwrite it in
+  // place with no copy kept at all — worse than doing nothing, because it destroyed a live, recoverable,
+  // other-device index instead of merely declining to rebuild it.
+  it('a foreign-owned index.json survives readIndex AND the next real ingest (updateIndex) byte-identical', async () => {
+    const foreignInstallId = '00000000-0000-4000-8000-000000000002'
+    expect(foreignInstallId).not.toBe(readInstallIdentity().installId)
+    writeOwner(foreignInstallId)
+    const foreignBytes = poisonedIndexBytes()
+    const primary = join(brainDir(s), 'index.json')
+    writeFileSync(primary, foreignBytes)
+
+    // Read side (already covered above) — repeated here only to set up the realistic sequence: an
+    // in-memory empty index for this session, real bytes on disk left alone.
+    expect(readIndex(s).ingested).toEqual({})
+    expect(readFileSync(primary)).toEqual(foreignBytes)
+
+    // Write side — this is the call the validator's probe proved was destructive: a real ingest/backfill
+    // mutating the (empty, in-memory) index and persisting it, exactly as ingest.ts does on every file.
+    await updateIndex(s, (idx) => {
+      idx.ingested['new-meeting.md'] = { at: 2, ok: true }
+    })
+
+    // The foreign device's real index is still there, still exactly the bytes it had — never renamed,
+    // never overwritten, never touched.
+    expect(existsSync(primary)).toBe(true)
+    expect(readFileSync(primary)).toEqual(foreignBytes)
+    expect(readdirSync(brainDir(s)).filter((f) => /^index\.corrupt-.*\.json$/.test(f))).toHaveLength(0)
+    // This device never claims the shared slot as its own either.
+    const owner = JSON.parse(readFileSync(ownerPath(), 'utf8')) as { installId: string }
+    expect(owner.installId).toBe(foreignInstallId)
+
+    // A second ingest in the same session behaves identically — not a one-shot fluke.
+    await updateIndex(s, (idx) => {
+      idx.ingested['another.md'] = { at: 3, ok: true }
+    })
+    expect(readFileSync(primary)).toEqual(foreignBytes)
   })
 })
 
