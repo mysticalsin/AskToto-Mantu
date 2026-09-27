@@ -10,9 +10,14 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { BASELINE, REASONS, extractSkippedTests, reasonFor, relFileFromVitestName } from '../skip-reasons.mjs'
+import { BASELINE, extractSkippedTests, isSkippedStatus, reasonFor, relFileFromVitestName } from '../skip-reasons.mjs'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
+
+/**
+ * @typedef {{ total: number, passed: number, failed: number, skipped: number, failedIds?: string[] }} SuiteCounts
+ * @typedef {{ suite: string, status: 'PASS' | 'FAIL' | 'UNAVAILABLE', exitCode: number | null, counts: SuiteCounts | null, note?: string }} BaselineEntry
+ */
 
 /**
  * Summarizes a Vitest JSON-reporter object shaped as:
@@ -26,9 +31,11 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
  */
 export function summarizeVitestReport(report) {
   const counts = { total: 0, passed: 0, failed: 0, skipped: 0, failedIds: [] }
-  if (!report || typeof report !== 'object' || !Array.isArray(report.testResults)) return counts
+  if (!report || typeof report !== 'object') return counts
+  const testResults = /** @type {{ testResults?: unknown }} */ (report).testResults
+  if (!Array.isArray(testResults)) return counts
 
-  for (const file of report.testResults) {
+  for (const file of testResults) {
     if (!file || typeof file !== 'object') continue
     const relFile = relFileFromVitestName(file.name)
     if (!Array.isArray(file.assertionResults) || file.assertionResults.length === 0) {
@@ -47,7 +54,7 @@ export function summarizeVitestReport(report) {
       } else if (status === 'failed') {
         counts.failed += 1
         counts.failedIds.push(`${relFile} :: ${assertion.title}`)
-      } else {
+      } else if (isSkippedStatus(status)) {
         counts.skipped += 1
       }
     }
@@ -62,13 +69,7 @@ export function summarizeVitestReport(report) {
  * PASS and FAIL entries render status, exit code, and Vitest counts. UNAVAILABLE or command-only
  * entries render notes without fabricated counts. Named failed tests are listed after the table.
  *
- * @param {Array<{
- *   suite: string,
- *   status: 'PASS' | 'FAIL' | 'UNAVAILABLE',
- *   exitCode: number | null,
- *   counts: { total: number, passed: number, failed: number, skipped: number, failedIds?: string[] } | null,
- *   note?: string
- * }>} entries
+ * @param {BaselineEntry[]} entries
  * @returns {string}
  */
 export function renderBaselineReport(entries) {
@@ -81,21 +82,22 @@ export function renderBaselineReport(entries) {
 
   for (const entry of entries) {
     const counts = entry.counts
-    lines.push(
-      [
-        escapeTableCell(entry.suite),
-        entry.status,
-        entry.exitCode === null ? '' : String(entry.exitCode),
-        counts ? String(counts.total) : '',
-        counts ? String(counts.passed) : '',
-        counts ? String(counts.failed) : '',
-        counts ? String(counts.skipped) : '',
-        escapeTableCell(entry.note ?? '')
-      ].join(' | ').replace(/^/, '| ').replace(/$/, ' |')
-    )
+    const cells = [
+      escapeTableCell(entry.suite),
+      entry.status,
+      entry.exitCode === null ? '' : String(entry.exitCode),
+      counts ? String(counts.total) : '',
+      counts ? String(counts.passed) : '',
+      counts ? String(counts.failed) : '',
+      counts ? String(counts.skipped) : '',
+      escapeTableCell(entry.note ?? '')
+    ]
+    lines.push(`| ${cells.join(' | ')} |`)
   }
 
-  const failedIds = entries.flatMap((entry) => (entry.counts?.failedIds ?? []).map((id) => ({ suite: entry.suite, id })))
+  const failedIds = entries.flatMap((entry) =>
+    (entry.counts?.failedIds ?? []).map((id) => ({ suite: entry.suite, id: redactAbsolutePaths(id) }))
+  )
   if (failedIds.length > 0) {
     lines.push('', '## Failing tests', '')
     for (const entry of failedIds) lines.push(`- ${entry.suite}: ${entry.id}`)
@@ -133,6 +135,7 @@ export function redactAbsolutePaths(text) {
 
 function main() {
   let tmp
+  /** @type {BaselineEntry[]} */
   const entries = []
   let skipInventory = []
 
@@ -151,6 +154,20 @@ function main() {
     const bugs = runCommand('npm', ['run', 'check:bugs'])
     entries.push(
       commandEntry('check:bugs', bugs.exitCode, 'no per-test counts; command does not emit a test report')
+    )
+
+    const licenseServer = runCommand(process.execPath, [
+      '../scripts/hermetic/run-with-sandbox.mjs',
+      '--',
+      process.execPath,
+      '--test'
+    ], { cwd: join(REPO_ROOT, 'license-server') })
+    entries.push(
+      commandEntry(
+        'license-server node --test',
+        licenseServer.exitCode,
+        'M2-0190 hermetic wrapper used; node:test TAP output does not emit JSON counts'
+      )
     )
 
     const root = runCommand('npx', ['vitest', 'run', '--reporter=json', `--outputFile=${rootReportPath}`])
@@ -181,10 +198,27 @@ function main() {
     ])
     entries.push(vitestEntry('operator vitest', operator.exitCode, operatorReportPath))
 
+    entries.push(swiftEntry())
+
     mkdirSync(outputDir, { recursive: true })
     const markdown = `${renderBaselineReport(entries)}${renderSkipInventory(skipInventory)}`
     writeFileSync(join(outputDir, 'verification-baseline.md'), markdown)
-    writeFileSync(join(outputDir, 'verification-baseline.json'), `${JSON.stringify(entries, null, 2)}\n`)
+    writeFileSync(
+      join(outputDir, 'verification-baseline.json'),
+      `${JSON.stringify(
+        {
+          metadata: {
+            commit: process.env.GITHUB_SHA ?? null,
+            platform: process.platform,
+            nodeVersion: process.version
+          },
+          suites: entries,
+          skipInventory
+        },
+        null,
+        2
+      )}\n`
+    )
     process.stdout.write(markdown)
   } finally {
     if (tmp) rmSync(tmp, { recursive: true, force: true })
@@ -192,32 +226,59 @@ function main() {
 }
 
 function commandEntry(suite, exitCode, note) {
-  return { suite, status: exitCode === 0 ? 'PASS' : 'FAIL', exitCode, counts: null, note }
+  /** @type {BaselineEntry} */
+  const entry = {
+    suite,
+    status: exitCode === 0 ? 'PASS' : 'FAIL',
+    exitCode,
+    counts: null,
+    note
+  }
+  return entry
 }
 
 function vitestEntry(suite, exitCode, reportPath) {
   const report = readJsonReport(reportPath)
   if (!report) {
-    return {
+    /** @type {BaselineEntry} */
+    const unavailable = {
       suite,
       status: 'UNAVAILABLE',
       exitCode,
       counts: null,
       note: 'vitest JSON report was not readable'
     }
+    return unavailable
   }
-  return {
+  /** @type {BaselineEntry} */
+  const entry = {
     suite,
     status: exitCode === 0 ? 'PASS' : 'FAIL',
     exitCode,
     counts: summarizeVitestReport(report)
   }
+  return entry
+}
+
+export function buildSkipSummary(report, platform = process.platform) {
+  const skipped = extractSkippedTests(report)
+  const undeclared = skipped.filter((skip) => !reasonFor(skip.id))
+  const allowed = BASELINE[platform]
+  const baselineNote =
+    allowed === undefined ? `no declared baseline for ${platform}` : `declared baseline ceiling ${allowed}`
+  const inventory = skipped.map((skip) => ({
+    id: redactAbsolutePaths(skip.id),
+    reason: reasonFor(skip.id) ?? 'UNDECLARED'
+  }))
+
+  return { skipped, undeclared, baselineNote, inventory }
 }
 
 function skipEntry(exitCode, reportPath) {
   const report = readJsonReport(reportPath)
   if (!report) {
-    return {
+    /** @type {{ entry: BaselineEntry, inventory: Array<{ id: string, reason: string }> }} */
+    const unreadable = {
       entry: {
         suite: 'check:skips',
         status: exitCode === 0 ? 'PASS' : 'FAIL',
@@ -227,18 +288,12 @@ function skipEntry(exitCode, reportPath) {
       },
       inventory: []
     }
+    return unreadable
   }
-  const skipped = extractSkippedTests(report)
-  const undeclared = skipped.filter((skip) => !reasonFor(skip.id))
-  const allowed = BASELINE[process.platform]
-  const baselineNote =
-    allowed === undefined ? `no declared baseline for ${process.platform}` : `declared baseline ceiling ${allowed}`
-  const inventory = skipped.map((skip) => ({
-    id: redactAbsolutePaths(skip.id),
-    reason: reasonFor(skip.id) ?? 'UNDECLARED'
-  }))
+  const { skipped, undeclared, baselineNote, inventory } = buildSkipSummary(report)
 
-  return {
+  /** @type {{ entry: BaselineEntry, inventory: Array<{ id: string, reason: string }> }} */
+  const summary = {
     entry: {
       suite: 'check:skips',
       status: exitCode === 0 ? 'PASS' : 'FAIL',
@@ -246,10 +301,31 @@ function skipEntry(exitCode, reportPath) {
       counts: null,
       note:
         `${skipped.length} skipped tests found in the root vitest report; ${baselineNote}; ` +
-        `${undeclared.length} undeclared; ${REASONS.length} declared reason patterns available`
+        `${undeclared.length} undeclared`
     },
     inventory
   }
+  return summary
+}
+
+function swiftEntry() {
+  if (process.platform !== 'darwin') {
+    /** @type {BaselineEntry} */
+    const unavailable = {
+      suite: 'native-app/MetisKit swift test',
+      status: 'UNAVAILABLE',
+      exitCode: null,
+      counts: null,
+      note: 'M2-0190 swift wrapper is macOS-only; this runner is not darwin'
+    }
+    return unavailable
+  }
+  const swift = runCommand('bash', ['scripts/hermetic/run-swift-tests.sh', 'native-app/MetisKit'])
+  return commandEntry(
+    'native-app/MetisKit swift test',
+    swift.exitCode,
+    'M2-0190 hermetic swift wrapper used; swift test output does not emit JSON counts'
+  )
 }
 
 function readJsonReport(reportPath) {
@@ -261,9 +337,13 @@ function readJsonReport(reportPath) {
   }
 }
 
-function runCommand(file, args) {
+function runCommand(file, args, options = {}) {
   try {
-    execFileSync(file, args, { cwd: REPO_ROOT, stdio: 'inherit', shell: process.platform === 'win32' })
+    execFileSync(file, args, {
+      cwd: options.cwd ?? REPO_ROOT,
+      stdio: 'inherit',
+      shell: process.platform === 'win32'
+    })
     return { exitCode: 0 }
   } catch (error) {
     return { exitCode: typeof error.status === 'number' ? error.status : 1 }

@@ -3,6 +3,7 @@ import {
   redactAbsolutePaths,
   renderBaselineReport,
   renderSkipInventory,
+  buildSkipSummary,
   summarizeVitestReport
 } from './verification-baseline.mjs'
 
@@ -74,7 +75,7 @@ describe('summarizeVitestReport', () => {
     expect(summary.total).toBe(summary.passed + summary.failed + summary.skipped)
   })
 
-  it('buckets todo assertions into skipped so counts always balance', () => {
+  it('uses the shared non-running status definition for todo assertions', () => {
     const report = {
       testResults: [
         {
@@ -87,7 +88,6 @@ describe('summarizeVitestReport', () => {
     const summary = summarizeVitestReport(report)
 
     expect(summary).toEqual({ total: 1, passed: 0, failed: 0, skipped: 1, failedIds: [] })
-    expect(summary.total).toBe(summary.passed + summary.failed + summary.skipped)
   })
 })
 
@@ -244,5 +244,37 @@ describe('renderSkipInventory', () => {
 
   it("renders an empty string when there isn't a skip inventory", () => {
     expect(renderSkipInventory([])).toBe('')
+  })
+})
+
+describe('buildSkipSummary', () => {
+  it('returns undeclared skips and a redacted inventory for the given report and platform', () => {
+    const report = {
+      testResults: [
+        {
+          name: '/Users/example/repo/src/dustcli.test.ts',
+          assertionResults: [{ title: 'uses /Users/example/.dust/session', status: 'pending' }]
+        },
+        {
+          name: '/repo/src/unexplained.test.ts',
+          assertionResults: [{ title: 'future work', status: 'todo' }]
+        }
+      ]
+    }
+
+    const summary = buildSkipSummary(report, 'darwin')
+
+    expect(summary.skipped).toHaveLength(2)
+    expect(summary.undeclared).toEqual([
+      { id: 'src/unexplained.test.ts :: future work', file: 'src/unexplained.test.ts' }
+    ])
+    expect(summary.baselineNote).toBe('declared baseline ceiling 2')
+    expect(summary.inventory).toEqual([
+      {
+        id: 'src/dustcli.test.ts :: uses ~/.dust/session',
+        reason: expect.stringContaining('REAL macOS login keychain')
+      },
+      { id: 'src/unexplained.test.ts :: future work', reason: 'UNDECLARED' }
+    ])
   })
 })

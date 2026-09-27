@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { extractSkippedTests, reasonFor, REASONS } from './skip-reasons.mjs'
+import { extractSkippedTests, isSkippedStatus, reasonFor, REASONS } from './skip-reasons.mjs'
 
 describe('extractSkippedTests', () => {
   it('returns exact skipped and pending assertion ids from a Vitest JSON report', () => {
@@ -10,6 +10,7 @@ describe('extractSkippedTests', () => {
           assertionResults: [
             { title: 'loads settings', status: 'passed' },
             { title: 'mac-only keychain path', status: 'pending' },
+            { title: 'future coverage item', status: 'todo' },
             { title: 'rejects bad settings', status: 'failed' }
           ]
         },
@@ -25,8 +26,19 @@ describe('extractSkippedTests', () => {
 
     expect(extractSkippedTests(report)).toEqual([
       { id: 'scripts/alpha.test.ts :: mac-only keychain path', file: 'scripts/alpha.test.ts' },
+      { id: 'scripts/alpha.test.ts :: future coverage item', file: 'scripts/alpha.test.ts' },
       { id: 'src/beta.test.ts :: windows-only ACL path', file: 'src/beta.test.ts' }
     ])
+  })
+})
+
+describe('isSkippedStatus', () => {
+  it('treats pending, skipped, and todo as the shared non-running statuses', () => {
+    expect(isSkippedStatus('pending')).toBe(true)
+    expect(isSkippedStatus('skipped')).toBe(true)
+    expect(isSkippedStatus('todo')).toBe(true)
+    expect(isSkippedStatus('passed')).toBe(false)
+    expect(isSkippedStatus('failed')).toBe(false)
   })
 })
 

@@ -6,7 +6,8 @@ name: verification-baseline
 on:
   push:
     branches:
-      - '**'
+      - main
+      - m2/integration
     tags-ignore:
       - 'v*'
       - 'ffmpeg-sidecar-*'

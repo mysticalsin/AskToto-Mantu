@@ -66,19 +66,31 @@ export function relFileFromVitestName(name) {
 }
 
 /**
- * Extracts skipped and pending assertion ids from a Vitest JSON report.
+ * Returns true for Vitest assertion statuses that represent non-running tests.
+ *
+ * @param {unknown} status
+ * @returns {boolean}
+ */
+export function isSkippedStatus(status) {
+  return status === 'pending' || status === 'skipped' || status === 'todo'
+}
+
+/**
+ * Extracts non-running assertion ids from a Vitest JSON report.
  *
  * @param {unknown} report
  * @returns {Array<{ id: string, file: string }>}
  */
 export function extractSkippedTests(report) {
   const skipped = []
-  if (!report || typeof report !== 'object' || !Array.isArray(report.testResults)) return skipped
+  if (!report || typeof report !== 'object') return skipped
+  const testResults = /** @type {{ testResults?: unknown }} */ (report).testResults
+  if (!Array.isArray(testResults)) return skipped
 
-  for (const file of report.testResults) {
+  for (const file of testResults) {
     if (!file || typeof file !== 'object' || !Array.isArray(file.assertionResults)) continue
     for (const t of file.assertionResults) {
-      if (t.status === 'pending' || t.status === 'skipped') {
+      if (isSkippedStatus(t.status)) {
         const rel = relFileFromVitestName(file.name)
         skipped.push({ id: `${rel} :: ${t.title}`, file: rel })
       }
