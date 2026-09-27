@@ -30,15 +30,17 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22.22.3
-          cache: npm
-      - run: npm ci
-      # bar-toolbar.layout.test.ts launches a real Playwright Chromium; npm ci does not install it.
-      - name: Install Playwright Chromium
-        run: npx playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
-      - run: node scripts/ci/verification-baseline.mjs verification-baseline-report
+      - name: Collect pinned baseline
+        env:
+          METIS_BASELINE_REF: 2bf21f1c
+          METIS_BASELINE_PATCH_REFS: 40a94207e65e4829641492c40aaf4a83da539f62 6579470314320924d049baedea9858be54afffb5
+          METIS_PLAYWRIGHT_ARGS: ${{ runner.os == 'Linux' && '--with-deps chromium' || 'chromium' }}
+        run: node scripts/ci/verification-baseline.mjs verification-baseline-report
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: verification-baseline-${{ matrix.os }}

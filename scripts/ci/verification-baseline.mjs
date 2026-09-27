@@ -13,10 +13,15 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { BASELINE, extractSkippedTests, isSkippedStatus, reasonFor, relFileFromVitestName } from '../skip-reasons.mjs'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
+const DEFAULT_BASELINE_REF = '2bf21f1c'
+const DEFAULT_PATCH_REFS = [
+  '40a94207e65e4829641492c40aaf4a83da539f62',
+  '6579470314320924d049baedea9858be54afffb5'
+]
 
 /**
  * @typedef {{ total: number, passed: number, failed: number, skipped: number, failedIds?: string[] }} SuiteCounts
- * @typedef {{ suite: string, status: 'PASS' | 'FAIL' | 'UNAVAILABLE', exitCode: number | null, counts: SuiteCounts | null, note?: string }} BaselineEntry
+ * @typedef {{ suite: string, command?: string, status: 'PASS' | 'FAIL' | 'UNAVAILABLE', exitCode: number | null, counts: SuiteCounts | null, note?: string }} BaselineEntry
  */
 
 /**
@@ -76,14 +81,15 @@ export function renderBaselineReport(entries) {
   const lines = [
     '# Verification baseline',
     '',
-    '| Suite | Status | Exit code | Total | Passed | Failed | Skipped | Note |',
-    '| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |'
+    '| Suite | Command | Status | Exit code | Total | Passed | Failed | Skipped | Note |',
+    '| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |'
   ]
 
   for (const entry of entries) {
     const counts = entry.counts
     const cells = [
       escapeTableCell(entry.suite),
+      escapeTableCell(entry.command ?? ''),
       entry.status,
       entry.exitCode === null ? '' : String(entry.exitCode),
       counts ? String(counts.total) : '',
@@ -135,6 +141,8 @@ export function redactAbsolutePaths(text) {
 
 function main() {
   let tmp
+  let baselineRoot = REPO_ROOT
+  let baselineMetadata = null
   /** @type {BaselineEntry[]} */
   const entries = []
   let skipInventory = []
@@ -142,18 +150,67 @@ function main() {
   try {
     const outputDir = resolve(process.argv[2] ?? process.cwd())
     tmp = mkdtempSync(join(tmpdir(), 'metis-verification-baseline-'))
+    const prepared = prepareBaselineWorktree(tmp)
+    baselineRoot = prepared.root
+    baselineMetadata = prepared.metadata
+
+    const install = runCommand('npm', ['ci'], { cwd: baselineRoot })
+    if (install.exitCode !== 0) {
+      entries.push(
+        unavailableEntry('baseline setup', 'npm ci', install.exitCode, 'dependency installation failed in pinned worktree')
+      )
+      writeReports(outputDir, entries, skipInventory, baselineMetadata)
+      process.stdout.write(renderBaselineReport(entries))
+      return
+    }
+
+    const playwrightArgs = splitArgs(process.env.METIS_PLAYWRIGHT_ARGS)
+    if (playwrightArgs.length > 0) {
+      const playwright = runCommand('npx', ['playwright', 'install', ...playwrightArgs], { cwd: baselineRoot })
+      if (playwright.exitCode !== 0) {
+        entries.push(
+          unavailableEntry(
+            'baseline setup',
+            `npx playwright install ${playwrightArgs.join(' ')}`,
+            playwright.exitCode,
+            'Playwright Chromium installation failed in pinned worktree'
+          )
+        )
+      }
+    }
+
     const rootReportPath = join(tmp, 'root.json')
     const proxyReportPath = join(tmp, 'proxy.json')
     const operatorReportPath = join(tmp, 'operator.json')
 
-    const typecheck = runCommand('npm', ['run', 'typecheck'])
+    const typecheck = runCommand('npm', ['run', 'typecheck'], { cwd: baselineRoot })
     entries.push(
-      commandEntry('typecheck', typecheck.exitCode, 'no per-test counts; command does not emit a test report')
+      commandEntry(
+        'npm run typecheck',
+        'npm run typecheck',
+        typecheck.exitCode,
+        'no per-test counts; command does not emit a test report'
+      )
     )
 
-    const bugs = runCommand('npm', ['run', 'check:bugs'])
+    const rootNpmTest = runCommand('npm', ['test'], { cwd: baselineRoot })
     entries.push(
-      commandEntry('check:bugs', bugs.exitCode, 'no per-test counts; command does not emit a test report')
+      commandEntry(
+        'npm test aggregate',
+        'npm test',
+        rootNpmTest.exitCode,
+        'aggregate root/proxy/operator gate; per-suite counts are recorded by the JSON reporter rows below'
+      )
+    )
+
+    const bugs = runCommand('npm', ['run', 'check:bugs'], { cwd: baselineRoot })
+    entries.push(
+      commandEntry(
+        'npm run check:bugs',
+        'npm run check:bugs',
+        bugs.exitCode,
+        'no per-test counts; command does not emit a test report'
+      )
     )
 
     const licenseServer = runCommand(process.execPath, [
@@ -161,19 +218,23 @@ function main() {
       '--',
       process.execPath,
       '--test'
-    ], { cwd: join(REPO_ROOT, 'license-server') })
+    ], { cwd: join(baselineRoot, 'license-server') })
     entries.push(
-      commandEntry(
+      tapEntry(
         'license-server node --test',
+        'node ../scripts/hermetic/run-with-sandbox.mjs -- node --test',
         licenseServer.exitCode,
+        licenseServer.output,
         'M2-0190 hermetic wrapper used; node:test TAP output does not emit JSON counts'
       )
     )
 
-    const root = runCommand('npx', ['vitest', 'run', '--reporter=json', `--outputFile=${rootReportPath}`])
-    entries.push(vitestEntry('root vitest', root.exitCode, rootReportPath))
+    const root = runCommand('npx', ['vitest', 'run', '--reporter=json', `--outputFile=${rootReportPath}`], {
+      cwd: baselineRoot
+    })
+    entries.push(vitestEntry('root npm test suite', 'npx vitest run --reporter=json', root.exitCode, rootReportPath))
 
-    const skips = runCommand('node', ['scripts/check-skipped-tests.mjs', rootReportPath])
+    const skips = runCommand('npm', ['run', 'check:skips', '--', rootReportPath], { cwd: baselineRoot })
     const skipSummary = skipEntry(skips.exitCode, rootReportPath)
     entries.push(skipSummary.entry)
     skipInventory = skipSummary.inventory
@@ -185,8 +246,15 @@ function main() {
       'cloudflare-proxy/vitest.config.ts',
       '--reporter=json',
       `--outputFile=${proxyReportPath}`
-    ])
-    entries.push(vitestEntry('cloudflare-proxy vitest', proxy.exitCode, proxyReportPath))
+    ], { cwd: baselineRoot })
+    entries.push(
+      vitestEntry(
+        'proxy npm test suite',
+        'npx vitest run --config cloudflare-proxy/vitest.config.ts --reporter=json',
+        proxy.exitCode,
+        proxyReportPath
+      )
+    )
 
     const operator = runCommand('npx', [
       'vitest',
@@ -195,40 +263,37 @@ function main() {
       'operator/vitest.config.ts',
       '--reporter=json',
       `--outputFile=${operatorReportPath}`
-    ])
-    entries.push(vitestEntry('operator vitest', operator.exitCode, operatorReportPath))
-
-    entries.push(swiftEntry())
-
-    mkdirSync(outputDir, { recursive: true })
-    const markdown = `${renderBaselineReport(entries)}${renderSkipInventory(skipInventory)}`
-    writeFileSync(join(outputDir, 'verification-baseline.md'), markdown)
-    writeFileSync(
-      join(outputDir, 'verification-baseline.json'),
-      `${JSON.stringify(
-        {
-          metadata: {
-            commit: process.env.GITHUB_SHA ?? null,
-            platform: process.platform,
-            nodeVersion: process.version
-          },
-          suites: entries,
-          skipInventory
-        },
-        null,
-        2
-      )}\n`
+    ], { cwd: baselineRoot })
+    entries.push(
+      vitestEntry(
+        'operator npm test suite',
+        'npx vitest run --config operator/vitest.config.ts --reporter=json',
+        operator.exitCode,
+        operatorReportPath
+      )
     )
+
+    entries.push(swiftEntry(baselineRoot))
+
+    const markdown = writeReports(outputDir, entries, skipInventory, baselineMetadata)
     process.stdout.write(markdown)
   } finally {
+    if (baselineRoot !== REPO_ROOT) {
+      try {
+        execFileSync('git', ['worktree', 'remove', '--force', baselineRoot], { cwd: REPO_ROOT, stdio: 'ignore' })
+      } catch {
+        /* best-effort cleanup only */
+      }
+    }
     if (tmp) rmSync(tmp, { recursive: true, force: true })
   }
 }
 
-function commandEntry(suite, exitCode, note) {
+function commandEntry(suite, command, exitCode, note) {
   /** @type {BaselineEntry} */
   const entry = {
     suite,
+    command,
     status: exitCode === 0 ? 'PASS' : 'FAIL',
     exitCode,
     counts: null,
@@ -237,12 +302,26 @@ function commandEntry(suite, exitCode, note) {
   return entry
 }
 
-function vitestEntry(suite, exitCode, reportPath) {
+function unavailableEntry(suite, command, exitCode, note) {
+  /** @type {BaselineEntry} */
+  const entry = {
+    suite,
+    command,
+    status: 'UNAVAILABLE',
+    exitCode,
+    counts: null,
+    note
+  }
+  return entry
+}
+
+function vitestEntry(suite, command, exitCode, reportPath) {
   const report = readJsonReport(reportPath)
   if (!report) {
     /** @type {BaselineEntry} */
     const unavailable = {
       suite,
+      command,
       status: 'UNAVAILABLE',
       exitCode,
       counts: null,
@@ -253,6 +332,7 @@ function vitestEntry(suite, exitCode, reportPath) {
   /** @type {BaselineEntry} */
   const entry = {
     suite,
+    command,
     status: exitCode === 0 ? 'PASS' : 'FAIL',
     exitCode,
     counts: summarizeVitestReport(report)
@@ -281,6 +361,7 @@ function skipEntry(exitCode, reportPath) {
     const unreadable = {
       entry: {
         suite: 'check:skips',
+        command: 'npm run check:skips',
         status: exitCode === 0 ? 'PASS' : 'FAIL',
         exitCode,
         counts: null,
@@ -296,6 +377,7 @@ function skipEntry(exitCode, reportPath) {
   const summary = {
     entry: {
       suite: 'check:skips',
+      command: 'npm run check:skips',
       status: exitCode === 0 ? 'PASS' : 'FAIL',
       exitCode,
       counts: null,
@@ -308,11 +390,12 @@ function skipEntry(exitCode, reportPath) {
   return summary
 }
 
-function swiftEntry() {
+function swiftEntry(baselineRoot) {
   if (process.platform !== 'darwin') {
     /** @type {BaselineEntry} */
     const unavailable = {
       suite: 'native-app/MetisKit swift test',
+      command: 'bash scripts/hermetic/run-swift-tests.sh native-app/MetisKit',
       status: 'UNAVAILABLE',
       exitCode: null,
       counts: null,
@@ -320,10 +403,12 @@ function swiftEntry() {
     }
     return unavailable
   }
-  const swift = runCommand('bash', ['scripts/hermetic/run-swift-tests.sh', 'native-app/MetisKit'])
-  return commandEntry(
+  const swift = runCommand('bash', ['scripts/hermetic/run-swift-tests.sh', 'native-app/MetisKit'], { cwd: baselineRoot })
+  return swiftOutputEntry(
     'native-app/MetisKit swift test',
+    'bash scripts/hermetic/run-swift-tests.sh native-app/MetisKit',
     swift.exitCode,
+    swift.output,
     'M2-0190 hermetic swift wrapper used; swift test output does not emit JSON counts'
   )
 }
@@ -339,19 +424,117 @@ function readJsonReport(reportPath) {
 
 function runCommand(file, args, options = {}) {
   try {
-    execFileSync(file, args, {
+    const output = execFileSync(file, args, {
       cwd: options.cwd ?? REPO_ROOT,
-      stdio: 'inherit',
+      encoding: 'utf8',
+      maxBuffer: 100 * 1024 * 1024,
       shell: process.platform === 'win32'
     })
-    return { exitCode: 0 }
+    return { exitCode: 0, output }
   } catch (error) {
-    return { exitCode: typeof error.status === 'number' ? error.status : 1 }
+    const stdout = Buffer.isBuffer(error.stdout) ? error.stdout.toString('utf8') : String(error.stdout ?? '')
+    const stderr = Buffer.isBuffer(error.stderr) ? error.stderr.toString('utf8') : String(error.stderr ?? '')
+    return { exitCode: typeof error.status === 'number' ? error.status : 1, output: `${stdout}${stderr}` }
   }
 }
 
 function escapeTableCell(value) {
   return String(value).replaceAll('|', '\\|').replace(/\r?\n/g, '<br>')
+}
+
+function prepareBaselineWorktree(tmp) {
+  const baselineRef = process.env.METIS_BASELINE_REF || DEFAULT_BASELINE_REF
+  const patchRefs = splitArgs(process.env.METIS_BASELINE_PATCH_REFS).length
+    ? splitArgs(process.env.METIS_BASELINE_PATCH_REFS)
+    : DEFAULT_PATCH_REFS
+  const root = join(tmp, 'baseline-worktree')
+
+  execFileSync('git', ['worktree', 'add', '--detach', root, baselineRef], { cwd: REPO_ROOT, stdio: 'inherit' })
+  for (const ref of patchRefs) {
+    execFileSync('git', ['cherry-pick', '--no-commit', ref], { cwd: root, stdio: 'inherit' })
+  }
+
+  return {
+    root,
+    metadata: {
+      collectorCommit: process.env.GITHUB_SHA ?? null,
+      baselineRef,
+      patchRefs,
+      baselineHead: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
+      baselineStatus: execFileSync('git', ['status', '--short'], { cwd: root, encoding: 'utf8' }).trim(),
+      platform: process.platform,
+      nodeVersion: process.version
+    }
+  }
+}
+
+function writeReports(outputDir, entries, skipInventory, metadata) {
+  mkdirSync(outputDir, { recursive: true })
+  const markdown = `${renderBaselineReport(entries)}${renderSkipInventory(skipInventory)}`
+  writeFileSync(join(outputDir, 'verification-baseline.md'), markdown)
+  writeFileSync(
+    join(outputDir, 'verification-baseline.json'),
+    `${JSON.stringify(
+      {
+        metadata,
+        suites: entries,
+        skipInventory
+      },
+      null,
+      2
+    )}\n`
+  )
+  return markdown
+}
+
+function tapEntry(suite, command, exitCode, output, note) {
+  const counts = summarizeTap(output)
+  return {
+    suite,
+    command,
+    status: exitCode === 0 ? 'PASS' : 'FAIL',
+    exitCode,
+    counts,
+    note
+  }
+}
+
+function swiftOutputEntry(suite, command, exitCode, output, note) {
+  const counts = summarizeSwiftOutput(output)
+  return {
+    suite,
+    command,
+    status: exitCode === 0 ? 'PASS' : 'FAIL',
+    exitCode,
+    counts,
+    note
+  }
+}
+
+function summarizeTap(output) {
+  const text = String(output ?? '')
+  const total = Number(text.match(/^# tests\s+(\d+)/m)?.[1] ?? 0)
+  const passed = Number(text.match(/^# pass\s+(\d+)/m)?.[1] ?? 0)
+  const failed = Number(text.match(/^# fail\s+(\d+)/m)?.[1] ?? 0)
+  const skipped = Number(text.match(/^# skipped\s+(\d+)/m)?.[1] ?? 0)
+  const failedIds = [...text.matchAll(/^not ok \d+\s+-\s+(.+)$/gm)].map((match) => redactAbsolutePaths(match[1]))
+  return { total, passed, failed, skipped, failedIds }
+}
+
+function summarizeSwiftOutput(output) {
+  const text = String(output ?? '')
+  const match = text.match(/Executed\s+(\d+)\s+tests?,\s+with\s+(\d+)\s+failures?/)
+  if (!match) return null
+  const total = Number(match[1])
+  const failed = Number(match[2])
+  return { total, passed: total - failed, failed, skipped: 0, failedIds: [] }
+}
+
+function splitArgs(value) {
+  return String(value ?? '')
+    .split(/\s+/)
+    .map((part) => part.trim())
+    .filter(Boolean)
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main()

@@ -119,11 +119,11 @@ describe('renderBaselineReport', () => {
       [
         '# Verification baseline',
         '',
-        '| Suite | Status | Exit code | Total | Passed | Failed | Skipped | Note |',
-        '| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |',
-        '| root vitest | PASS | 0 | 128 | 127 | 0 | 1 |  |',
-        '| operator tests | FAIL | 1 | 9 | 8 | 1 | 0 |  |',
-        '| swift MetisKit | UNAVAILABLE |  |  |  |  |  | swift toolchain unavailable on this runner |',
+        '| Suite | Command | Status | Exit code | Total | Passed | Failed | Skipped | Note |',
+        '| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |',
+        '| root vitest |  | PASS | 0 | 128 | 127 | 0 | 1 |  |',
+        '| operator tests |  | FAIL | 1 | 9 | 8 | 1 | 0 |  |',
+        '| swift MetisKit |  | UNAVAILABLE |  |  |  |  |  | swift toolchain unavailable on this runner |',
         ''
       ].join('\n')
     )
@@ -144,9 +144,9 @@ describe('renderBaselineReport', () => {
       [
         '# Verification baseline',
         '',
-        '| Suite | Status | Exit code | Total | Passed | Failed | Skipped | Note |',
-        '| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |',
-        '| operator tests | FAIL | 1 |  |  |  |  | see suite A \\| suite B |',
+        '| Suite | Command | Status | Exit code | Total | Passed | Failed | Skipped | Note |',
+        '| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |',
+        '| operator tests |  | FAIL | 1 |  |  |  |  | see suite A \\| suite B |',
         ''
       ].join('\n')
     )
@@ -172,9 +172,9 @@ describe('renderBaselineReport', () => {
       [
         '# Verification baseline',
         '',
-        '| Suite | Status | Exit code | Total | Passed | Failed | Skipped | Note |',
-        '| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |',
-        '| root vitest | FAIL | 1 | 2 | 1 | 1 | 0 |  |',
+        '| Suite | Command | Status | Exit code | Total | Passed | Failed | Skipped | Note |',
+        '| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |',
+        '| root vitest |  | FAIL | 1 | 2 | 1 | 1 | 0 |  |',
         '',
         '## Failing tests',
         '',
