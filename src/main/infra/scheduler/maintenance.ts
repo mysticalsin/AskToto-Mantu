@@ -43,6 +43,7 @@ let windowOpenAudited = false
 let interactiveRecheckArmed = false
 let listenerGeneration = 0
 let listenersNotifiedForOpenWindow = false
+let listenerNotificationQueued = false
 const windowWaiters: Array<() => void> = []
 const waiters: Waiter[] = []
 const listeners = new Set<() => void>()
@@ -153,6 +154,7 @@ export function resetMaintenanceGateForTests(): void {
   interactiveRecheckArmed = false
   listenerGeneration += 1
   listenersNotifiedForOpenWindow = false
+  listenerNotificationQueued = false
   windowWaiters.splice(0, windowWaiters.length)
   waiters.splice(0, waiters.length)
   listeners.clear()
@@ -188,11 +190,13 @@ function wake(): void {
   }
   const open = maintenanceDeferral() === null
   if (!open) listenersNotifiedForOpenWindow = false
-  if (open && !listenersNotifiedForOpenWindow) {
+  if (open && !listenersNotifiedForOpenWindow && !listenerNotificationQueued) {
     listenersNotifiedForOpenWindow = true
+    listenerNotificationQueued = true
     const generation = listenerGeneration
     queueMicrotask(() => {
       if (generation !== listenerGeneration) return
+      listenerNotificationQueued = false
       if (maintenanceDeferral() !== null) {
         listenersNotifiedForOpenWindow = false
         return
