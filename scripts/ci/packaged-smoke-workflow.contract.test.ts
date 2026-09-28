@@ -17,11 +17,24 @@ interface WorkflowDispatchEvent {
   changedPaths?: string[]
 }
 
-type GitHubEvent = PushEvent | WorkflowDispatchEvent
+interface PullRequestEvent {
+  eventName: 'pull_request'
+  baseRef: string
+  action: string
+  changedPaths?: string[]
+}
+
+type GitHubEvent = PushEvent | WorkflowDispatchEvent | PullRequestEvent
 
 interface PushFilters {
   branches: string[]
   tagsIgnore: string[]
+  paths: string[]
+}
+
+interface PullRequestFilters {
+  branches: string[]
+  types: string[]
   paths: string[]
 }
 
@@ -71,6 +84,15 @@ function pushFilters(): PushFilters {
   }
 }
 
+function pullRequestFilters(): PullRequestFilters {
+  const block = eventBlock('pull_request')
+  return {
+    branches: listValue(block, 'branches'),
+    types: listValue(block, 'types'),
+    paths: listValue(block, 'paths')
+  }
+}
+
 function globMatches(pattern: string, value: string): boolean {
   if (pattern === '**') return true
   if (!pattern.includes('*')) return pattern === value
@@ -85,6 +107,14 @@ function globMatches(pattern: string, value: string): boolean {
 
 function packagedSmokeRuns(event: GitHubEvent): boolean {
   if (event.eventName === 'workflow_dispatch') return true
+
+  if (event.eventName === 'pull_request') {
+    const filters = pullRequestFilters()
+    if (filters.types.length > 0 && !filters.types.includes(event.action)) return false
+    if (filters.branches.length > 0 && !filters.branches.some((pattern) => globMatches(pattern, event.baseRef))) return false
+    if (filters.paths.length > 0 && !(event.changedPaths ?? []).some((path) => filters.paths.some((pattern) => globMatches(pattern, path)))) return false
+    return true
+  }
 
   const filters = pushFilters()
   const branch = event.ref.startsWith('refs/heads/') ? event.ref.slice('refs/heads/'.length) : null
@@ -127,5 +157,23 @@ describe('packaged-smoke workflow trigger', () => {
       eventName: 'workflow_dispatch',
       ref: 'refs/heads/m2/M2-0229-packaged-smoke'
     })).toBe(true)
+  })
+
+  it('runs on ready-for-review pull requests into m2/integration', () => {
+    expect(packagedSmokeRuns({
+      eventName: 'pull_request',
+      baseRef: 'm2/integration',
+      action: 'ready_for_review',
+      changedPaths: ['src/main/index.ts']
+    })).toBe(true)
+  })
+
+  it('does not run on draft pull request synchronization before ready_for_review', () => {
+    expect(packagedSmokeRuns({
+      eventName: 'pull_request',
+      baseRef: 'm2/integration',
+      action: 'synchronize',
+      changedPaths: ['src/main/index.ts']
+    })).toBe(false)
   })
 })
