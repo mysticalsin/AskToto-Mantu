@@ -7,15 +7,20 @@ name: Packaged smoke
 # cleanly through its own Quit path, and nothing it started is alive 5 s after it exits. Each job uploads a
 # content-free report with the RV matrix and the tested installer's sha256.
 #
-# Runs on every push to m2/integration, and on demand for any branch once this file is on the default
-# branch: gh workflow run packaged-smoke.yml --ref <branch>. Never on tags. Both hosted runners give
-# the app a real window session, so no virtual display is needed.
+# Runs on every push to m2/integration, on ready-for-review PRs into m2/integration, and on demand for
+# any branch once this file is on the default branch: gh workflow run packaged-smoke.yml --ref <branch>.
+# Never on tags. Both hosted runners give the app a real window session, so no virtual display is needed.
 on:
   push:
     branches:
       - m2/integration
     tags-ignore:
       - '**'
+  pull_request:
+    branches:
+      - m2/integration
+    types:
+      - ready_for_review
   workflow_dispatch:
 
 permissions:
@@ -34,7 +39,7 @@ jobs:
     name: Packaged smoke (macOS)
     runs-on: macos-latest
     timeout-minutes: 120
-    if: startsWith(github.ref, 'refs/heads/')
+    if: github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/')
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -94,7 +99,7 @@ jobs:
     name: Packaged smoke (Windows)
     runs-on: windows-latest
     timeout-minutes: 90
-    if: startsWith(github.ref, 'refs/heads/')
+    if: github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/')
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
