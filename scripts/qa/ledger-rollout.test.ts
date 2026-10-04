@@ -1,0 +1,335 @@
+import { createHash } from 'node:crypto'
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import {
+  ARTIFACT_CONTRACT,
+  MODES,
+  REVIEWED_SELECTOR,
+  SOURCES,
+  addUnackedSource,
+  evaluateRollout,
+  launchEnv,
+  parseArgs,
+  runPackaged,
+  seedProfile,
+  selectorObservation,
+  selectorProblem,
+  userDataLedgerPath
+} from './ledger-rollout.mjs'
+
+type Entry = Record<string, unknown>
+type Ledger = { exists: boolean; readable: boolean; sha256: string | null; entries: Record<string, Entry> | null }
+type Snapshot = { legacy: Ledger; userData: Ledger; quarantineCount: number; userDataLedgerCount: number }
+type Boot = {
+  mode: string
+  before: Snapshot
+  after: Snapshot
+  modeAuditObserved: boolean
+  modeAuditConflict: boolean
+  ready: boolean
+  profileMatched: boolean
+  settingsMatched: boolean
+  readObserved: boolean
+  promptObserved: boolean
+  promptMonitorAvailable: boolean
+  modelWorkObserved: boolean
+  quitRequested: boolean
+  quitClean: boolean
+  timings: { readyMs: number; modeAuditMs: number; writeMs: number; durationMs: number; quitMs: number }
+}
+
+const NOW = 1_780_000_000_000
+const COMMIT = 'a'.repeat(40)
+const SHA256 = 'b'.repeat(64)
+const completed = { at: NOW, ok: true, sourceVersion: '100:32', attempts: 0 }
+const exhausted = { at: NOW, ok: false, error: 'synthetic exhausted', sourceVersion: '101:32', attempts: 6, retryAfter: NOW - 1, exhausted: true }
+const acknowledged = (n: number) => ({ at: NOW + n, ok: true, sourceVersion: `${101 + n}:32`, attempts: 0 })
+const absent = (): Ledger => ({ exists: false, readable: false, sha256: null, entries: null })
+const ledger = (entries: Record<string, Entry>): Ledger => ({
+  exists: true,
+  readable: true,
+  sha256: createHash('sha256').update(JSON.stringify({ ingested: entries })).digest('hex'),
+  entries: structuredClone(entries)
+})
+const snapshot = (legacyEntries: Record<string, Entry>, userDataEntries?: Record<string, Entry>): Snapshot => ({
+  legacy: ledger(legacyEntries),
+  userData: userDataEntries ? ledger(userDataEntries) : absent(),
+  quarantineCount: 0,
+  userDataLedgerCount: userDataEntries ? 1 : 0
+})
+
+/** Real record/hash fixtures: a wrong write is reflected in the bytes, rather than a verdict flag. */
+function cleanFixture() {
+  const seededEntries = { [SOURCES.completed]: completed, [SOURCES.exhausted]: exhausted }
+  const legacyEntries = { ...seededEntries, [SOURCES.legacy]: acknowledged(1) }
+  const expandEntries = { ...legacyEntries, [SOURCES.expand]: acknowledged(2) }
+  const switchEntries = { ...expandEntries, [SOURCES.switch]: acknowledged(3) }
+  const seeded = snapshot(seededEntries)
+  const snapshots = [
+    snapshot(legacyEntries),
+    snapshot(expandEntries, expandEntries),
+    snapshot(expandEntries, switchEntries),
+    // Rollback may acknowledge the switch checkpoint too. Its ability to write is not required.
+    snapshot(switchEntries, switchEntries)
+  ]
+  const boots: Boot[] = MODES.map((mode: string, i: number) => ({
+    mode,
+    before: structuredClone(i === 0 ? seeded : snapshots[i - 1]),
+    after: structuredClone(snapshots[i]),
+    modeAuditObserved: mode !== 'rollback',
+    modeAuditConflict: false,
+    ready: true,
+    profileMatched: true,
+    settingsMatched: true,
+    readObserved: true,
+    promptObserved: false,
+    promptMonitorAvailable: true,
+    modelWorkObserved: false,
+    quitRequested: true,
+    quitClean: true,
+    timings: { readyMs: 100, modeAuditMs: 90, writeMs: 200, durationMs: 6_000, quitMs: 100 }
+  }))
+  return { seeded, boots, failures: [] as string[], preconditions: [] as string[] }
+}
+
+// This is a test event, never a proposed or accepted production event.
+const fixtureContract = () => ({
+  ...REVIEWED_SELECTOR,
+  candidateCommit: COMMIT,
+  candidateSha256: SHA256,
+  audit: { event: 'fixture.selector.mode', modeField: 'mode' }
+})
+
+describe('evaluateRollout', () => {
+  it('passes only the ordered legacy, expand, switch and rollback evidence', () => {
+    const verdict = evaluateRollout(cleanFixture())
+    expect(verdict.result).toBe('PASS')
+    expect(verdict.exitCode).toBe(0)
+    expect(verdict.failures).toEqual([])
+    expect(verdict.preconditions).toEqual([])
+    expect(verdict.launches.map((boot: { mode: string; legacyEntryCount: number; userDataEntryCount: number }) => [boot.mode, boot.legacyEntryCount, boot.userDataEntryCount])).toEqual([
+      ['legacy', 3, 0], ['expand', 4, 4], ['switch', 4, 5], ['rollback', 5, 5]
+    ])
+    expect(verdict.launches[2].legacySha256Unchanged).toBe(true)
+    expect(verdict.launches[3].expandEntriesUnchanged).toBe(true)
+  })
+
+  it('fails when a launch deletes the legacy file', () => {
+    const evidence = cleanFixture()
+    evidence.boots[2].after.legacy = absent()
+    const verdict = evaluateRollout(evidence)
+    expect(verdict.result).toBe('FAIL')
+    expect(verdict.exitCode).toBe(1)
+    expect(verdict.failures).toContain('switch:legacy-file-missing')
+  })
+
+  it('fails if legacy creates a userData ledger at another filename', () => {
+    const evidence = cleanFixture()
+    evidence.boots[0].after.userDataLedgerCount = 1
+    const verdict = evaluateRollout(evidence)
+    expect(verdict.result).toBe('FAIL')
+    expect(verdict.failures).toContain('legacy:unexpected-userdata-ledger')
+  })
+
+  it('fails if 1.9.6 quarantines the legacy file, even if an index is recreated', () => {
+    const evidence = cleanFixture()
+    evidence.boots[3].after.quarantineCount = 1
+    const verdict = evaluateRollout(evidence)
+    expect(verdict.result).toBe('FAIL')
+    expect(verdict.failures).toContain('rollback:index-quarantined')
+  })
+
+  it('fails if switch still writes the legacy file', () => {
+    const evidence = cleanFixture()
+    evidence.boots[2].after.legacy = ledger(evidence.boots[2].after.userData.entries!)
+    const verdict = evaluateRollout(evidence)
+    expect(verdict.result).toBe('FAIL')
+    expect(verdict.failures).toContain('switch:legacy-sha256-changed')
+    expect(verdict.failures).toContain('switch:legacy-gained-switch-entry')
+  })
+
+  it('fails when expand writes legacy but omits its new userData entry', () => {
+    const evidence = cleanFixture()
+    evidence.boots[1].after.userData = ledger(evidence.boots[0].after.legacy.entries!)
+    const verdict = evaluateRollout(evidence)
+    expect(verdict.result).toBe('FAIL')
+    expect(verdict.failures).toContain('expand:userdata-new-entry-missing')
+    expect(verdict.failures).toContain('expand:entries-differ')
+  })
+
+  it('fails when expand drops the completed-unacked entry acknowledged by legacy', () => {
+    const evidence = cleanFixture()
+    const entries = structuredClone(evidence.boots[1].after.legacy.entries!)
+    delete entries[SOURCES.legacy]
+    evidence.boots[1].after = snapshot(entries, entries)
+    const verdict = evaluateRollout(evidence)
+    expect(verdict.result).toBe('FAIL')
+    expect(verdict.failures).toContain('expand:prior-entries-changed')
+  })
+
+  it('returns PRECONDITION when the packaged selector was not audited', () => {
+    const evidence = cleanFixture()
+    evidence.boots[1].modeAuditObserved = false
+    const verdict = evaluateRollout(evidence)
+    expect(verdict.result).toBe('PRECONDITION')
+    expect(verdict.exitCode).toBe(2)
+    expect(verdict.preconditions).toContain('expand:selector-mode-audit-unobserved')
+  })
+
+  it('returns PRECONDITION when a candidate launch makes no observed write', () => {
+    const evidence = cleanFixture()
+    evidence.boots = [evidence.boots[0]]
+    evidence.boots[0].after = structuredClone(evidence.seeded)
+    const verdict = evaluateRollout(evidence)
+    expect(verdict.result).toBe('PRECONDITION')
+    expect(verdict.failures).toEqual([])
+    expect(verdict.preconditions).toContain('legacy:no-observed-ledger-write')
+  })
+
+  it('does not require rollback to write the ledger', () => {
+    const evidence = cleanFixture()
+    evidence.boots[3].after = structuredClone(evidence.boots[3].before)
+    const verdict = evaluateRollout(evidence)
+    expect(verdict.result).toBe('PASS')
+    expect(verdict.launches[3].ledgerWriteObserved).toBe(false)
+  })
+
+  it('fails when rollback changes any seeded or expand-merged record', () => {
+    const evidence = cleanFixture()
+    const entries = structuredClone(evidence.boots[3].after.legacy.entries!)
+    entries[SOURCES.expand] = { ...entries[SOURCES.expand], attempts: 1 }
+    evidence.boots[3].after.legacy = ledger(entries)
+    const verdict = evaluateRollout(evidence)
+    expect(verdict.result).toBe('FAIL')
+    expect(verdict.failures).toContain('rollback:expand-entries-changed')
+  })
+
+  it('rejects wrong-file writes even when there is no active-ledger write', () => {
+    const evidence = cleanFixture()
+    evidence.boots[2].after.legacy = ledger(evidence.boots[2].after.userData.entries!)
+    evidence.boots[2].after.userData = structuredClone(evidence.boots[2].before.userData)
+    const verdict = evaluateRollout(evidence)
+    expect(verdict.result).toBe('FAIL')
+    expect(verdict.preconditions).toContain('switch:no-observed-ledger-write')
+  })
+
+  it.each(['promptObserved', 'promptMonitorAvailable', 'readObserved', 'quitClean'] as const)('cannot pass missing or blocked observation: %s', (field) => {
+    const evidence = cleanFixture()
+    evidence.boots[1][field] = field === 'promptObserved'
+    expect(evaluateRollout(evidence).result).toBe('PRECONDITION')
+  })
+
+  it('rejects an incorrect audited mode and model work', () => {
+    const evidence = cleanFixture()
+    evidence.boots[1].modeAuditConflict = true
+    evidence.boots[1].modelWorkObserved = true
+    const verdict = evaluateRollout(evidence)
+    expect(verdict.result).toBe('FAIL')
+    expect(verdict.failures).toContain('expand:selector-mode-audit-conflict')
+    expect(verdict.failures).toContain('expand:model-work-observed')
+  })
+
+  it('does not accept incomplete, reordered or discontinuous launches', () => {
+    const incomplete = cleanFixture()
+    incomplete.boots.pop()
+    expect(evaluateRollout(incomplete).result).toBe('PRECONDITION')
+    const reordered = cleanFixture()
+    reordered.boots.reverse()
+    expect(evaluateRollout(reordered).result).toBe('FAIL')
+    const changedBetweenBoots = cleanFixture()
+    changedBetweenBoots.boots[1].before.legacy = ledger({})
+    expect(evaluateRollout(changedBetweenBoots).failures).toContain('expand:baseline-discontinuity')
+  })
+
+  it('projects only booleans, counts, timings and fixed cause codes', () => {
+    const evidence = cleanFixture()
+    evidence.boots[3].after.legacy.entries![SOURCES.completed].privateProbe = 'never-export-this-content'
+    const text = JSON.stringify(evaluateRollout(evidence))
+    expect(text).not.toContain('never-export-this-content')
+    for (const name of Object.values(SOURCES)) expect(text).not.toContain(name)
+    for (const boot of evidence.boots) expect(text).not.toContain(boot.after.legacy.sha256!)
+    expect(evidence.boots[0].after.legacy.entries![SOURCES.completed]).toEqual(completed)
+  })
+})
+
+describe('the reviewed selector boundary', () => {
+  it('pins the observed M2-0205 selector and refuses its absent audit contract', () => {
+    expect(REVIEWED_SELECTOR.env).toBe('ASKTOTO_LEDGER_USERDATA')
+    expect(REVIEWED_SELECTOR.sourceCommit).toBe('ab3535fb3b119b7289933dae1ed677f7e9c99b2a')
+    expect(REVIEWED_SELECTOR.audit).toBeNull()
+    expect(selectorProblem(REVIEWED_SELECTOR, { candidateCommit: COMMIT, candidateSha256: SHA256 })).toBe('selector-mode-audit-unavailable')
+    expect(ARTIFACT_CONTRACT).toMatchObject({ variant: 'mac', bundleId: 'com.mantu.asktoto', rollbackTag: 'v1.9.6-unsigned', rollbackVersion: '1.9.6' })
+  })
+
+  it('requires the injected reviewed contract to bind to candidate commit and DMG hash', () => {
+    const identity = { candidateCommit: COMMIT, candidateSha256: SHA256 }
+    expect(selectorProblem(fixtureContract(), identity)).toBeNull()
+    expect(selectorProblem({ ...fixtureContract(), candidateCommit: 'c'.repeat(40) }, identity)).toBe('selector-candidate-identity-mismatch')
+    expect(selectorProblem({ ...fixtureContract(), candidateSha256: 'd'.repeat(64) }, identity)).toBe('selector-candidate-identity-mismatch')
+    expect(selectorProblem({ ...fixtureContract(), env: 'MADE_UP_SELECTOR' }, identity)).toBe('selector-contract-mismatch')
+  })
+
+  it('requires an actual matching record, detects another mode, and ignores unrelated events', () => {
+    const contract = fixtureContract()
+    expect(selectorObservation([{ event: 'fixture.selector.mode', mode: 'expand' }], 'expand', contract)).toEqual({ observed: true, conflict: false, count: 1 })
+    expect(selectorObservation([{ event: 'fixture.selector.mode', mode: 'legacy' }], 'expand', contract)).toEqual({ observed: false, conflict: true, count: 1 })
+    expect(selectorObservation([{ event: 'app.renderer.ready', mode: 'expand' }], 'expand', contract)).toEqual({ observed: false, conflict: false, count: 0 })
+  })
+
+  it('has no CLI option for arbitrary audit events or selector contracts', () => {
+    const args = ['--candidate-app', 'candidate.app', '--rollback-app', 'rollback.app', '--candidate-sha256', SHA256, '--rollback-sha256', 'c'.repeat(64), '--candidate-commit', COMMIT, '--candidate-version', '1.9.7', '--report', 'report.json']
+    expect(parseArgs(args)).toMatchObject({ candidateApp: 'candidate.app', rollbackApp: 'rollback.app', candidateCommit: COMMIT, candidateVersion: '1.9.7', reportPath: 'report.json' })
+    expect(() => parseArgs([...args, '--mode-audit-event', 'fixture.selector.mode'])).toThrow()
+    expect(() => parseArgs([...args, '--selector-contract', 'fixture.json'])).toThrow()
+    expect(() => parseArgs(args.filter((_, i) => i !== 2 && i !== 3))).toThrow()
+  })
+})
+
+describe('fresh profile and production precondition', () => {
+  let root: string
+  beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'ledger-rollout-test-')) })
+  afterEach(() => rmSync(root, { recursive: true, force: true }))
+
+  it('seeds completed/exhausted records and an unacknowledged saved extraction without keys or a model', () => {
+    const seeded = seedProfile(root, NOW)
+    const settings = JSON.parse(readFileSync(join(seeded.profile, 'settings.json'), 'utf8'))
+    expect(settings).toMatchObject({ encryptTranscripts: false, meetingsFolder: seeded.meetingsFolder, teamTranscriptFolders: [], localLlm: { enabled: false, fallback: false }, onboardingDone: true })
+    const index = JSON.parse(readFileSync(seeded.legacyPath, 'utf8'))
+    expect(Object.keys(index.ingested).sort()).toEqual([SOURCES.completed, SOURCES.exhausted].sort())
+    expect(index.ingested[SOURCES.exhausted]).toMatchObject({ ok: false, attempts: 6, exhausted: true })
+    expect(index.ingested[SOURCES.completed]).toMatchObject({ ok: true, attempts: 0 })
+    const stats = statSync(join(seeded.meetingsFolder, SOURCES.completed))
+    expect(index.ingested[SOURCES.completed].sourceVersion).toBe(`${Math.round(stats.mtimeMs)}:${stats.size}`)
+    expect(existsSync(join(seeded.meetingsFolder, '.brain', 'meetings', 'legacy-unacked-md.json'))).toBe(true)
+    expect(existsSync(seeded.userDataPath)).toBe(false)
+    expect(seeded.userDataPath).toBe(userDataLedgerPath(seeded.profile, seeded.meetingsFolder))
+    const legacyBytes = readFileSync(seeded.legacyPath)
+    addUnackedSource(seeded, 'expand')
+    addUnackedSource(seeded, 'switch')
+    expect(readFileSync(seeded.legacyPath)).toEqual(legacyBytes)
+    expect(existsSync(join(seeded.meetingsFolder, '.brain', 'meetings', 'expand-unacked-md.json'))).toBe(true)
+    expect(existsSync(join(seeded.meetingsFolder, '.brain', 'meetings', 'switch-unacked-md.json'))).toBe(true)
+  })
+
+  it('sets only the documented selector, and clears keys and inherited QA hooks on rollback too', () => {
+    const base = { PATH: '/bin', OPENAI_API_KEY: 'secret', GITHUB_TOKEN: 'secret', AZURE_CLIENT_ID: 'secret', ASKTOTO_LEDGER_USERDATA: 'switch', METIS_LEDGER_USERDATA: 'expand', ASKTOTO_FEATURE_LEDGER_USERDATA: 'expand', METIS_HK_M_SCENARIO: 'idle', ELECTRON_RUN_AS_NODE: '1' }
+    expect(launchEnv(base, 'fresh-profile', 'expand')).toEqual({ PATH: '/bin', ASKTOTO_USERDATA: 'fresh-profile', METIS_DISABLE_APPLE_FM: '1', ASKTOTO_LEDGER_USERDATA: 'expand' })
+    expect(launchEnv(base, 'fresh-profile', 'rollback')).toEqual({ PATH: '/bin', ASKTOTO_USERDATA: 'fresh-profile', METIS_DISABLE_APPLE_FM: '1' })
+  })
+
+  it('writes an honest production PRECONDITION before reading app paths or making a profile', async () => {
+    const reportPath = join(root, 'report.json')
+    const report = await runPackaged({ candidateApp: '/unavailable/candidate.app', rollbackApp: '/unavailable/rollback.app', candidateSha256: SHA256, rollbackSha256: 'c'.repeat(64), candidateCommit: COMMIT, candidateVersion: '1.9.7', reportPath }, {
+      platform: 'darwin', env: { CI: 'true', GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', RUNNER_TEMP: root }
+    })
+    expect(report.result).toBe('PRECONDITION')
+    expect(report.exitCode).toBe(2)
+    expect(report.preconditions).toEqual(['selector-mode-audit-unavailable'])
+    expect(report.launches).toEqual([])
+    const written = readFileSync(reportPath, 'utf8')
+    expect(written).not.toContain('/unavailable/')
+    expect(written).not.toContain(SHA256)
+  })
+})
