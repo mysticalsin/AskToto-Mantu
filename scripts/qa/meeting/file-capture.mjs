@@ -15,6 +15,7 @@ import { homedir, tmpdir } from 'node:os'
 import { basename, isAbsolute, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { writeRepresentativeProfile } from '../census/profile.mjs'
+import { pinnedExpression, releaseExpression } from '../lib/st-1-core.mjs'
 import { englishSentences, writeCaptureWav } from './capture-wav.mjs'
 
 export const AUDIT_EVENT = 'qa.capture.file_source'
@@ -24,6 +25,8 @@ export const LISTEN_MS = 90_000
 export const SAVE_TIMEOUT_MS = 30_000
 export const LIVE_LINES_NEEDED = 2
 export const CDP_STEP_TIMEOUT_MS = 5_000
+const CDP_RELEASE_TIMEOUT_MS = 100
+let nextCaptureEvaluation = 0
 
 const STOPWORDS = new Set(['please', 'about', 'their', 'there', 'which', 'would', 'could', 'okay', "let's", 'switch', 'three', 'point'])
 
@@ -292,59 +295,88 @@ export function describeOverlayPoll(targets, targetResults = []) {
 
 /** The capture protocol client over an already connected socket. */
 export function createCaptureCdpClient(socket) {
-    const pending = new Map()
-    const diagnostics = {
-      whisperEngineMessages: 0,
-      asrLoadFailedMessages: 0,
-      microphoneCaptureFailedMessages: 0,
-      backpressureMessages: 0
-    }
-    const countDiagnosticText = (text) => {
-      if (text.includes('[whisper] engine:')) diagnostics.whisperEngineMessages += 1
-      if (text.includes('ASR load failed')) diagnostics.asrLoadFailedMessages += 1
-      if (text.includes('[listen] microphone capture failed')) diagnostics.microphoneCaptureFailedMessages += 1
-      if (/backpressure/i.test(text)) diagnostics.backpressureMessages += 1
-    }
-    let nextId = 1
-    socket.addEventListener('message', (event) => {
-      const message = JSON.parse(event.data)
-      if (message.method === 'Runtime.consoleAPICalled') {
-        for (const arg of message.params?.args ?? []) {
-          if (typeof arg.value === 'string') countDiagnosticText(arg.value)
-        }
-      } else if (message.method === 'Log.entryAdded') {
-        const text = message.params?.entry?.text
-        if (typeof text === 'string') countDiagnosticText(text)
+  const pending = new Map()
+  const diagnostics = {
+    whisperEngineMessages: 0,
+    asrLoadFailedMessages: 0,
+    microphoneCaptureFailedMessages: 0,
+    backpressureMessages: 0
+  }
+  const countDiagnosticText = (text) => {
+    if (text.includes('[whisper] engine:')) diagnostics.whisperEngineMessages += 1
+    if (text.includes('ASR load failed')) diagnostics.asrLoadFailedMessages += 1
+    if (text.includes('[listen] microphone capture failed')) diagnostics.microphoneCaptureFailedMessages += 1
+    if (/backpressure/i.test(text)) diagnostics.backpressureMessages += 1
+  }
+  let nextId = 1
+  socket.addEventListener('message', (event) => {
+    const message = JSON.parse(event.data)
+    if (message.method === 'Runtime.consoleAPICalled') {
+      for (const arg of message.params?.args ?? []) {
+        if (typeof arg.value === 'string') countDiagnosticText(arg.value)
       }
-      pending.get(message.id)?.(message)
-      pending.delete(message.id)
-    })
-    const send = (method, params = {}) => {
-      const id = nextId++
-      const answer = new Promise((resolve) => pending.set(id, resolve))
+    } else if (message.method === 'Log.entryAdded') {
+      const text = message.params?.entry?.text
+      if (typeof text === 'string') countDiagnosticText(text)
+    }
+    pending.get(message.id)?.(message)
+    pending.delete(message.id)
+  })
+  const send = async (method, params = {}, timeoutMs = CDP_STEP_TIMEOUT_MS) => {
+    const id = nextId++
+    const answer = new Promise((resolve) => pending.set(id, resolve))
+    try {
       socket.send(JSON.stringify({ id, method, params }))
-      return answer.then((message) => {
-        if (message.error) throw new Error(message.error.message ?? `${method} failed`)
-        return message.result
-      })
+      const message = await withTimeout(answer, timeoutMs, `CDP ${method}`)
+      if (message.error) throw new Error(`CDP ${method} failed`)
+      return message.result
+    } finally {
+      pending.delete(id)
     }
-    return {
-      send,
-      diagnostics,
-      async enableDiagnostics() {
-        await Promise.allSettled([send('Runtime.enable'), send('Log.enable')])
-      },
-      evaluate(expression, { timeoutMs = CDP_STEP_TIMEOUT_MS, awaitPromise = false, releaseTimeoutMs = CDP_STEP_TIMEOUT_MS } = {}) {
-        const id = nextId++
-        const answer = new Promise((resolve) => pending.set(id, resolve))
-        socket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } }))
-        return withTimeout(answer.then((message) => {
-          if (message.error || message.result?.exceptionDetails) throw new Error('evaluate failed')
-          return message.result?.result?.value
-        }), timeoutMs, 'CDP evaluate')
-      },
-      close: () => socket.close()
+  }
+  /** Sync expressions never await a weak wrapper. Async callers pin their bounded promise until release. */
+  const evaluate = async (expression, { timeoutMs = CDP_STEP_TIMEOUT_MS, awaitPromise = false, releaseTimeoutMs = CDP_RELEASE_TIMEOUT_MS } = {}) => {
+    const deadline = performance.now() + timeoutMs
+    const key = awaitPromise ? `capture-${nextCaptureEvaluation++}` : null
+    const reserveMs = Math.min(releaseTimeoutMs, timeoutMs / 2)
+    let value
+    let failure = null
+    try {
+      const result = await send('Runtime.evaluate', {
+        expression: key ? pinnedExpression(key, expression, Math.max(0, timeoutMs - reserveMs)) : expression,
+        ...(awaitPromise ? { awaitPromise: true } : {}),
+        returnByValue: true
+      }, timeoutMs)
+      if (result?.exceptionDetails || result?.result?.subtype === 'promise') throw new Error('CDP evaluate failed')
+      const answer = result?.result?.value
+      if (!key) return answer
+      if (answer?.ok === true) value = answer.value
+      else if (answer?.timedOut === true) throw timeoutError('CDP evaluate')
+      else throw new Error('CDP evaluate failed')
+    } catch (error) {
+      failure = error
     }
+    if (key) {
+      try {
+        const remainingMs = Math.max(1, Math.min(releaseTimeoutMs, deadline - performance.now()))
+        const released = await send('Runtime.evaluate', { expression: releaseExpression(key), returnByValue: true }, remainingMs)
+        if (released?.exceptionDetails) throw new Error('CDP release failed')
+      } catch (error) {
+        failure ??= error
+      }
+    }
+    if (failure) throw failure
+    return value
+  }
+  return {
+    send,
+    diagnostics,
+    async enableDiagnostics() {
+      await Promise.allSettled([send('Runtime.enable'), send('Log.enable')])
+    },
+    evaluate,
+    close: () => socket.close()
+  }
 }
 
 async function cdpPage(port) {
@@ -514,7 +546,8 @@ export async function waitFor(probe, timeoutMs, intervalMs = 1000) {
 }
 
 /** Drives the real Listen and transcript controls before counting live lines. */
-export async function driveLiveCapture(page, observed, { listenMs = LISTEN_MS, now = Date.now, poll = waitFor } = {}) {
+export async function driveLiveCapture(page, observed, { listenMs = LISTEN_MS, now = () => performance.now(), poll = waitFor } = {}) {
+  const listenStarted = now()
   if (!(await page.evaluate(LISTEN_CLICK))) throw new Error('Listen control vanished before the click')
   if (!(await poll(() => page.evaluate(STOP_PRESENT), 10_000, 250))) throw new Error('Listen did not enter active capture')
   const transcriptVisible = await poll(async () => {
@@ -523,7 +556,6 @@ export async function driveLiveCapture(page, observed, { listenMs = LISTEN_MS, n
     return page.evaluate(TRANSCRIPT_PRESENT).catch(() => false)
   }, 10_000, 250)
   if (!transcriptVisible) throw new Error('Transcript panel did not open')
-  const listenStarted = now()
   await poll(async () => {
     let count
     try {
@@ -538,7 +570,7 @@ export async function driveLiveCapture(page, observed, { listenMs = LISTEN_MS, n
       observed.diagnostics.firstLineMs = observed.linesReachedMs
     }
     return observed.linesReachedMs !== null && now() - listenStarted >= listenMs
-  }, LINES_TIMEOUT_MS)
+  }, Math.max(0, LINES_TIMEOUT_MS - (now() - listenStarted)))
 }
 
 export async function revealCollapsedOverlay(page) {
@@ -676,8 +708,8 @@ async function runFileCaptureInProfile({ installer, workDir, listenMs, reportDir
   const before = meetingFiles(meetingsFolder)
   const port = await freePort()
   const spec = launchSpec({ executable, profileDir, wavPath, port })
-  const launched = Date.now()
-  const since = () => Date.now() - launched
+  const launched = performance.now()
+  const since = () => performance.now() - launched
   const stderrPath = reportDir ? join(reportDir, 'app-stderr.log') : null
   if (reportDir) mkdirSync(reportDir, { recursive: true })
   let stderrFd = stderrPath ? openSync(stderrPath, 'w') : null
@@ -772,13 +804,13 @@ async function runFileCaptureInProfile({ installer, workDir, listenMs, reportDir
       drive: async () => {
         await page.enableDiagnostics()
         mainLog = await locateMainLog(page)
-        observed.asrEngine = (await page.evaluate(ASR_ENGINE).catch(() => null)) ?? null
-        const fakeMic = await page.evaluate(PIN_FAKE_MIC_DEVICE).catch(() => null)
+        observed.asrEngine = (await page.evaluate(ASR_ENGINE, { awaitPromise: true }).catch(() => null)) ?? null
+        const fakeMic = await page.evaluate(PIN_FAKE_MIC_DEVICE, { awaitPromise: true }).catch(() => null)
         if (fakeMic) {
           observed.diagnostics.fakeDevice = fakeMic.fakeDevice === true
           observed.diagnostics.fakeMicPinned = fakeMic.pinned === true
         }
-        const probe = await page.evaluate(CAPTURE_DIAGNOSTIC_PROBE).catch(() => null)
+        const probe = await page.evaluate(CAPTURE_DIAGNOSTIC_PROBE, { awaitPromise: true }).catch(() => null)
         if (probe) {
           observed.diagnostics.fakeDevice = probe.fakeDevice === true
           observed.diagnostics.getUserMediaFailed = probe.getUserMediaFailed === true
