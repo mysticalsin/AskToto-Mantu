@@ -515,6 +515,46 @@ function diagnosticSource(observed) {
 }
 
 /**
+ * Runs the capture phases that begin only after the overlay is usable. Every failure here is evidence that the
+ * candidate failed its smoke, not that the host lacked a precondition. Cleanup remains ordered and exhaustive:
+ * one failed diagnostic or filesystem operation does not prevent later process and workspace cleanup.
+ */
+export async function runPostReadySteps(observed, { drive, harvest, cleanup = [] }) {
+  let captured = null
+  try {
+    captured = await drive()
+  } catch {
+    observed.driverError = true
+  }
+  try {
+    await harvest(captured)
+  } catch {
+    observed.driverError = true
+  }
+  for (const step of cleanup) {
+    try {
+      await step()
+    } catch {
+      observed.driverError = true
+    }
+  }
+  return observed
+}
+
+/** Run every pre-ready cleanup step, then surface the first failure as a precondition error. */
+async function runPreReadyCleanup(steps) {
+  let firstError = null
+  for (const step of steps) {
+    try {
+      await step()
+    } catch (error) {
+      firstError ??= error
+    }
+  }
+  if (firstError) throw firstError
+}
+
+/**
  * One file-fed capture. Returns counts and booleans only (`ready: false` when the app never became usable;
  * `driverError` when a step failed after it was ready; `pageStoppedAnswering` when a live-line probe failed).
  * `timings` are milliseconds since the launch.
@@ -579,6 +619,39 @@ export async function runFileCapture({ installer, workDir = mkdtempSync(join(tmp
   }
   let page = null
   let mainLog = null
+  const cleanupSteps = () => [
+    () => Object.assign(observed.diagnostics, page?.diagnostics ?? {}),
+    () => page?.close(),
+    () => { observed.totalMs = since() },
+    () => child.kill('SIGTERM'),
+    () => Promise.race([childExited, sleep(2000)]),
+    () => child.kill('SIGKILL'),
+    () => Promise.race([childExited, sleep(1000)]),
+    () => {
+      if (stderrFd !== null) {
+        closeSync(stderrFd)
+        stderrFd = null
+      }
+    },
+    () => {
+      observed.diagnostics.engine = observed.diagnostics.asrLoadFailedMessages > 0
+        ? 'load-failed'
+        : observed.diagnostics.whisperEngineMessages > 0
+          ? 'ready'
+          : observed.diagnostics.loadingModel
+            ? 'loading'
+            : 'no-signal'
+    },
+    () => {
+      if (stderrPath && existsSync(stderrPath)) {
+        observed.diagnostics.stderrFakeDeviceInput = /as input to the fake device/.test(readFileSync(stderrPath, 'utf8'))
+      }
+    },
+    () => { observed.diagnostics.source = diagnosticSource(observed) },
+    () => copyCaptureLogs({ profileDir, reportDir, mainLog }),
+    () => rmSync(workDir, { recursive: true, force: true })
+  ]
+  let postReadyOwnsCleanup = false
   try {
     const overlay = await overlayPage(port, READY_TIMEOUT_MS)
     page = overlay.page
@@ -586,83 +659,62 @@ export async function runFileCapture({ installer, workDir = mkdtempSync(join(tmp
       observed.reason = overlay.reason
       return observed
     }
-    await page.enableDiagnostics()
-    mainLog = await locateMainLog(page)
+    // Finding the real Listen control is the readiness boundary; everything after it is a smoke failure.
     observed.ready = true
-    observed.asrEngine = (await page.evaluate(ASR_ENGINE).catch(() => null)) ?? null
-    const fakeMic = await page.evaluate(PIN_FAKE_MIC_DEVICE).catch(() => null)
-    if (fakeMic) {
-      observed.diagnostics.fakeDevice = fakeMic.fakeDevice === true
-      observed.diagnostics.fakeMicPinned = fakeMic.pinned === true
-    }
-    const probe = await page.evaluate(CAPTURE_DIAGNOSTIC_PROBE).catch(() => null)
-    if (probe) {
-      observed.diagnostics.fakeDevice = probe.fakeDevice === true
-      observed.diagnostics.getUserMediaFailed = probe.getUserMediaFailed === true
-      observed.diagnostics.framesFed = Number(probe.nonSilentFrames ?? 0)
-      observed.diagnostics.peakRms = Number(probe.peakRms ?? 0)
-      observed.diagnostics.loadingModel = probe.loadingModel === true
-    }
-    if (!(await page.evaluate(LISTEN_CLICK))) throw new Error('Listen control vanished before the click')
-    if (!(await waitFor(() => page.evaluate(STOP_PRESENT), 10_000, 250))) throw new Error('Listen did not enter active capture')
-    const transcriptVisible = await waitFor(async () => {
-      if (await page.evaluate(TRANSCRIPT_PRESENT).catch(() => false)) return true
-      await page.evaluate(TRANSCRIPT_CLICK).catch(() => false)
-      return page.evaluate(TRANSCRIPT_PRESENT).catch(() => false)
-    }, 10_000, 250)
-    if (!transcriptVisible) throw new Error('Transcript panel did not open')
-    const listenStarted = Date.now()
-    await waitFor(async () => {
-      let count
-      try {
-        count = Number(await page.evaluate(LINE_COUNT))
-      } catch (error) {
-        observed.pageStoppedAnswering = true
-        throw error
-      }
-      observed.maxLines = Math.max(observed.maxLines, count)
-      if (count >= LIVE_LINES_NEEDED && observed.linesReachedMs === null) {
-        observed.linesReachedMs = Date.now() - listenStarted
-        observed.diagnostics.firstLineMs = observed.linesReachedMs
-      }
-      return observed.linesReachedMs !== null && Date.now() - listenStarted >= listenMs
-    }, LINES_TIMEOUT_MS)
-    if (!(await page.evaluate(STOP_CLICK))) throw new Error('Stop control vanished before the click')
-    const saved = await waitFor(() => {
-      const now = meetingFiles(meetingsFolder).filter((file) => !before.includes(file))
-      return now.length > 0 ? now : null
-    }, SAVE_TIMEOUT_MS)
-    return harvestCaptureArtifacts(observed, { profileDir, meetingsFolder, before, saved })
-  } catch (error) {
-    // Only a failure before the app was ready is a precondition; once ready, a driver error is a failed run.
-    if (!observed.ready) throw error
-    observed.driverError = true
-    harvestCaptureArtifacts(observed, { profileDir, meetingsFolder, before })
-    return observed
+    postReadyOwnsCleanup = true
+    return await runPostReadySteps(observed, {
+      drive: async () => {
+        await page.enableDiagnostics()
+        mainLog = await locateMainLog(page)
+        observed.asrEngine = (await page.evaluate(ASR_ENGINE).catch(() => null)) ?? null
+        const fakeMic = await page.evaluate(PIN_FAKE_MIC_DEVICE).catch(() => null)
+        if (fakeMic) {
+          observed.diagnostics.fakeDevice = fakeMic.fakeDevice === true
+          observed.diagnostics.fakeMicPinned = fakeMic.pinned === true
+        }
+        const probe = await page.evaluate(CAPTURE_DIAGNOSTIC_PROBE).catch(() => null)
+        if (probe) {
+          observed.diagnostics.fakeDevice = probe.fakeDevice === true
+          observed.diagnostics.getUserMediaFailed = probe.getUserMediaFailed === true
+          observed.diagnostics.framesFed = Number(probe.nonSilentFrames ?? 0)
+          observed.diagnostics.peakRms = Number(probe.peakRms ?? 0)
+          observed.diagnostics.loadingModel = probe.loadingModel === true
+        }
+        if (!(await page.evaluate(LISTEN_CLICK))) throw new Error('Listen control vanished before the click')
+        if (!(await waitFor(() => page.evaluate(STOP_PRESENT), 10_000, 250))) throw new Error('Listen did not enter active capture')
+        const transcriptVisible = await waitFor(async () => {
+          if (await page.evaluate(TRANSCRIPT_PRESENT).catch(() => false)) return true
+          await page.evaluate(TRANSCRIPT_CLICK).catch(() => false)
+          return page.evaluate(TRANSCRIPT_PRESENT).catch(() => false)
+        }, 10_000, 250)
+        if (!transcriptVisible) throw new Error('Transcript panel did not open')
+        const listenStarted = Date.now()
+        await waitFor(async () => {
+          let count
+          try {
+            count = Number(await page.evaluate(LINE_COUNT))
+          } catch (error) {
+            observed.pageStoppedAnswering = true
+            throw error
+          }
+          observed.maxLines = Math.max(observed.maxLines, count)
+          if (count >= LIVE_LINES_NEEDED && observed.linesReachedMs === null) {
+            observed.linesReachedMs = Date.now() - listenStarted
+            observed.diagnostics.firstLineMs = observed.linesReachedMs
+          }
+          return observed.linesReachedMs !== null && Date.now() - listenStarted >= listenMs
+        }, LINES_TIMEOUT_MS)
+        if (!(await page.evaluate(STOP_CLICK))) throw new Error('Stop control vanished before the click')
+        const saved = await waitFor(() => {
+          const now = meetingFiles(meetingsFolder).filter((file) => !before.includes(file))
+          return now.length > 0 ? now : null
+        }, SAVE_TIMEOUT_MS)
+        return saved
+      },
+      harvest: (saved) => harvestCaptureArtifacts(observed, { profileDir, meetingsFolder, before, saved }),
+      cleanup: cleanupSteps()
+    })
   } finally {
-    Object.assign(observed.diagnostics, page?.diagnostics ?? {})
-    page?.close()
-    observed.totalMs = since()
-    child.kill('SIGTERM')
-    await Promise.race([childExited, sleep(2000)])
-    child.kill('SIGKILL')
-    await Promise.race([childExited, sleep(1000)])
-    if (stderrFd !== null) {
-      closeSync(stderrFd)
-      stderrFd = null
-    }
-    observed.diagnostics.engine = observed.diagnostics.asrLoadFailedMessages > 0
-      ? 'load-failed'
-      : observed.diagnostics.whisperEngineMessages > 0
-        ? 'ready'
-        : observed.diagnostics.loadingModel
-          ? 'loading'
-          : 'no-signal'
-    if (stderrPath && existsSync(stderrPath)) {
-      observed.diagnostics.stderrFakeDeviceInput = /as input to the fake device/.test(readFileSync(stderrPath, 'utf8'))
-    }
-    observed.diagnostics.source = diagnosticSource(observed)
-    copyCaptureLogs({ profileDir, reportDir, mainLog })
-    rmSync(workDir, { recursive: true, force: true })
+    if (!postReadyOwnsCleanup) await runPreReadyCleanup(cleanupSteps())
   }
 }

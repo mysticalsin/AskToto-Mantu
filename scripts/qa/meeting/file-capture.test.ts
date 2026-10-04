@@ -35,6 +35,7 @@ import {
   meetingFiles,
   reduceCdpTarget,
   revealCollapsedOverlay,
+  runPostReadySteps,
   withTimeout,
   seedProfile
 } from './file-capture.mjs'
@@ -472,6 +473,40 @@ describe('verdicts', () => {
     const outcome = judge(observed({ driverError: true, auditEvent: false, linesReachedMs: null }))
     expect(outcome).toMatchObject({ verdict: 'FAIL', exitCode: 1 })
     expect(outcome.checks?.driverCompleted).toBe(false)
+  })
+
+  it('returns FAIL observations when saved-file harvest throws after readiness', async () => {
+    const observedState = observed()
+    const completedCleanup: string[] = []
+
+    const returned = await runPostReadySteps(observedState, {
+      drive: async () => ['saved.md'],
+      harvest: async () => { throw new Error('saved meeting became unreadable') },
+      cleanup: [async () => { completedCleanup.push('removed work directory') }]
+    })
+
+    expect(returned).toBe(observedState)
+    expect(returned).toMatchObject({ ready: true, driverError: true })
+    expect(completedCleanup).toEqual(['removed work directory'])
+    expect(judge(returned)).toMatchObject({ verdict: 'FAIL', exitCode: 1 })
+  })
+
+  it('contains one post-ready cleanup failure and still runs later cleanup steps', async () => {
+    const observedState = observed()
+    const completedCleanup: string[] = []
+
+    const returned = await runPostReadySteps(observedState, {
+      drive: async () => ['saved.md'],
+      harvest: async () => {},
+      cleanup: [
+        async () => { throw new Error('diagnostic copy failed') },
+        async () => { completedCleanup.push('removed work directory') }
+      ]
+    })
+
+    expect(returned).toMatchObject({ ready: true, driverError: true })
+    expect(completedCleanup).toEqual(['removed work directory'])
+    expect(judge(returned)).toMatchObject({ verdict: 'FAIL', exitCode: 1 })
   })
 
   it('PRECONDITION (exit 2) when the app never became ready', () => {
