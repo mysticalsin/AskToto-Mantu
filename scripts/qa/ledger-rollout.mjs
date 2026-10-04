@@ -90,6 +90,9 @@ class Failure extends Error {
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const canonical = (value) => JSON.stringify(value, (_key, child) => child && typeof child === 'object' && !Array.isArray(child)
   ? Object.fromEntries(Object.keys(child).sort().map((key) => [key, child[key]])) : child)
+// Only profiles this harness created have a restore snapshot. Immutable JSON stays in memory and never
+// enters the public report; the app may normally encrypt its on-disk settings between launches.
+const syntheticSettings = new WeakMap()
 const count = (ledger) => ledger?.readable ? Object.keys(ledger.entries ?? {}).length : 0
 const unchanged = (expected, actual) => !!expected && !!actual && Object.entries(expected).every(([key, entry]) => canonical(entry) === canonical(actual[key]))
 const acknowledged = (ledger, key) => ledger?.readable === true && ledger.entries?.[key]?.ok === true
@@ -260,14 +263,17 @@ export function seedProfile(root, now = Date.now()) {
   }
   const legacyPath = join(meetingsFolder, '.brain', 'index.json')
   writeFileSync(legacyPath, JSON.stringify(index, null, 2), 'utf8')
-  writeFileSync(join(profile, 'settings.json'), JSON.stringify({
+  const settings = JSON.stringify({
     meetingsFolder, teamTranscriptFolders: [], encryptTranscripts: false,
     localLlm: { enabled: false, useFor: { suggest: false, summary: false, vision: false }, fallback: false },
     onboardingDone: true, onboardingDoneAt: now, recordingConsent: false,
     autoSuggest: false, instantSuggestions: false, screenAsk: false, meetingNotifications: false,
     autoSaveTranscripts: false, launchAtLogin: false
-  }, null, 2), { mode: 0o600 })
-  return { profile, meetingsFolder, legacyPath, userDataPath: userDataLedgerPath(profile, meetingsFolder) }
+  }, null, 2)
+  const seeded = Object.freeze({ profile, meetingsFolder, legacyPath, userDataPath: userDataLedgerPath(profile, meetingsFolder) })
+  syntheticSettings.set(seeded, settings)
+  restoreSyntheticSettings(seeded)
+  return seeded
 }
 
 /** Deliberately writes only a transcript/checkpoint, so the next app launch must perform the ledger mutation. */
@@ -276,13 +282,20 @@ export function addUnackedSource(seeded, mode) {
   writeSource(seeded.meetingsFolder, SOURCES[mode], mode === 'expand' ? 4 : 5, true)
 }
 
+/** Restore only the fresh profile's known synthetic settings. No decrypt, keystore access or ledger write. */
+function restoreSyntheticSettings(seeded, mode = undefined) {
+  const snapshot = syntheticSettings.get(seeded)
+  if (typeof snapshot !== 'string') throw new Precondition('input-invalid')
+  const settingsPath = join(seeded.profile, REVIEWED_SELECTOR.settingsFile)
+  const settings = JSON.parse(snapshot)
+  if (mode !== undefined) settings[REVIEWED_SELECTOR.setting] = mode
+  writeFileSync(settingsPath, JSON.stringify(settings, null, 2), { mode: 0o600 })
+}
+
 /** Set only the reviewed profile setting while no app is running; ledger state is never edited here. */
 export function setProfileMode(seeded, mode) {
   if (!REVIEWED_SELECTOR.modes.includes(mode)) throw new Precondition('input-invalid')
-  const settingsPath = join(seeded.profile, REVIEWED_SELECTOR.settingsFile)
-  const settings = JSON.parse(readFileSync(settingsPath, 'utf8'))
-  settings[REVIEWED_SELECTOR.setting] = mode
-  writeFileSync(settingsPath, JSON.stringify(settings, null, 2), { mode: 0o600 })
+  restoreSyntheticSettings(seeded, mode)
 }
 
 export function launchEnv(baseEnv, profile, mode) {
@@ -410,11 +423,15 @@ export async function probeApp(port, seeded, snapshot, mode, contract) {
   try {
     browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 2_000 })
     const expectedCompleted = Object.entries(snapshot.entries ?? {}).filter(([, entry]) => entry.ok).map(([key]) => key)
-    const expectedFailed = Object.values(snapshot.entries ?? {}).filter((entry) => !entry.ok).length
+    // Match ingestFailureCounts/isPendingIngestRecord: pending checkpoints are not failures, and the
+    // retrying and exhausted counts are disjoint. The synthetic seed has failed=0, exhausted=1.
+    const unresolved = Object.values(snapshot.entries ?? {}).filter((entry) => !entry.ok && (entry.error || entry.exhausted || (entry.attempts ?? 0) !== 0))
+    const expectedFailed = unresolved.filter((entry) => !entry.exhausted).length
+    const expectedExhausted = unresolved.filter((entry) => entry.exhausted).length
     return await deadline((async () => {
       for (const context of browser.contexts()) for (const page of context.pages()) {
         try {
-          const observed = await page.evaluate(async ({ folder, completedKeys, failedCount, modeSetting, activeMode }) => {
+          const observed = await page.evaluate(async ({ folder, completedKeys, failedCount, exhaustedCount, modeSetting, activeMode }) => {
             if (!window.toto?.getSettings || !window.toto?.brainStatus) return null
             const settings = await window.toto.getSettings()
             if (settings.resolvedMeetingsFolder !== folder) return { profileMatched: false, settingsMatched: false, readObserved: false }
@@ -422,9 +439,9 @@ export async function probeApp(port, seeded, snapshot, mode, contract) {
             return {
               profileMatched: true,
               settingsMatched: settings.encryptTranscripts === false && settings.localLlm?.enabled === false && (settings.teamTranscriptFolders ?? []).length === 0 && (!modeSetting || settings[modeSetting] === activeMode),
-              readObserved: !!status && !status.error && !status.indexUnavailable && Array.isArray(status.ingestedFiles) && completedKeys.every((key) => status.ingestedFiles.includes(key)) && status.meetings >= completedKeys.length && status.failed >= failedCount && status.exhausted >= 1
+              readObserved: !!status && !status.error && !status.indexUnavailable && Array.isArray(status.ingestedFiles) && completedKeys.every((key) => status.ingestedFiles.includes(key)) && status.meetings >= completedKeys.length && status.failed >= failedCount && status.exhausted >= exhaustedCount
             }
-          }, { folder: seeded.meetingsFolder, completedKeys: expectedCompleted, failedCount: expectedFailed, modeSetting: mode === 'rollback' ? null : contract.setting, activeMode: mode })
+          }, { folder: seeded.meetingsFolder, completedKeys: expectedCompleted, failedCount: expectedFailed, exhaustedCount: expectedExhausted, modeSetting: mode === 'rollback' ? null : contract.setting, activeMode: mode })
           if (observed) return observed
         } catch { /* retry until the bounded launch deadline; never print IPC payloads/errors */ }
       }
@@ -508,6 +525,7 @@ async function quitCleanly({ ownership, exit, port, env, seeded, mode }) {
 async function runLaunch({ mode, target, seeded, env, contract }) {
   if (installedResidents(target).length) throw new Precondition('install-root-in-use')
   if (mode !== 'rollback') setProfileMode(seeded, mode)
+  else restoreSyntheticSettings(seeded)
   const before = readSnapshot(seeded)
   const port = await freePort()
   const auditFrom = readAudit(seeded.profile).length
