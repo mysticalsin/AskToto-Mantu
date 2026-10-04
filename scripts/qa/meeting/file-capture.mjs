@@ -290,19 +290,8 @@ export function describeOverlayPoll(targets, targetResults = []) {
   return `no overlay page; targets=${targets.length}${parts.length ? `; ${parts.join('; ')}` : ''}`
 }
 
-async function cdpPage(port) {
-  const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()
-  const connect = async (wsUrl) => {
-    const socket = new WebSocket(wsUrl)
-    try {
-      await withTimeout(new Promise((resolve, reject) => {
-        socket.addEventListener('open', () => resolve())
-        socket.addEventListener('error', () => reject(new Error('CDP socket failed')))
-      }), CDP_STEP_TIMEOUT_MS, 'CDP connect')
-    } catch (error) {
-      socket.close()
-      throw error
-    }
+/** The capture protocol client over an already connected socket. */
+export function createCaptureCdpClient(socket) {
     const pending = new Map()
     const diagnostics = {
       whisperEngineMessages: 0,
@@ -345,17 +334,33 @@ async function cdpPage(port) {
       async enableDiagnostics() {
         await Promise.allSettled([send('Runtime.enable'), send('Log.enable')])
       },
-      evaluate(expression) {
+      evaluate(expression, { timeoutMs = CDP_STEP_TIMEOUT_MS, awaitPromise = false, releaseTimeoutMs = CDP_STEP_TIMEOUT_MS } = {}) {
         const id = nextId++
         const answer = new Promise((resolve) => pending.set(id, resolve))
         socket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } }))
         return withTimeout(answer.then((message) => {
           if (message.error || message.result?.exceptionDetails) throw new Error('evaluate failed')
           return message.result?.result?.value
-        }), CDP_STEP_TIMEOUT_MS, 'CDP evaluate')
+        }), timeoutMs, 'CDP evaluate')
       },
       close: () => socket.close()
     }
+}
+
+async function cdpPage(port) {
+  const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()
+  const connect = async (wsUrl) => {
+    const socket = new WebSocket(wsUrl)
+    try {
+      await withTimeout(new Promise((resolve, reject) => {
+        socket.addEventListener('open', () => resolve())
+        socket.addEventListener('error', () => reject(new Error('CDP socket failed')))
+      }), CDP_STEP_TIMEOUT_MS, 'CDP connect')
+    } catch (error) {
+      socket.close()
+      throw error
+    }
+    return createCaptureCdpClient(socket)
   }
   return { targets, connect }
 }
@@ -506,6 +511,34 @@ export async function waitFor(probe, timeoutMs, intervalMs = 1000) {
     if (Date.now() >= deadline) return null
     await sleep(intervalMs)
   }
+}
+
+/** Drives the real Listen and transcript controls before counting live lines. */
+export async function driveLiveCapture(page, observed, { listenMs = LISTEN_MS, now = Date.now, poll = waitFor } = {}) {
+  if (!(await page.evaluate(LISTEN_CLICK))) throw new Error('Listen control vanished before the click')
+  if (!(await poll(() => page.evaluate(STOP_PRESENT), 10_000, 250))) throw new Error('Listen did not enter active capture')
+  const transcriptVisible = await poll(async () => {
+    if (await page.evaluate(TRANSCRIPT_PRESENT).catch(() => false)) return true
+    await page.evaluate(TRANSCRIPT_CLICK).catch(() => false)
+    return page.evaluate(TRANSCRIPT_PRESENT).catch(() => false)
+  }, 10_000, 250)
+  if (!transcriptVisible) throw new Error('Transcript panel did not open')
+  const listenStarted = now()
+  await poll(async () => {
+    let count
+    try {
+      count = Number(await page.evaluate(LINE_COUNT))
+    } catch (error) {
+      observed.pageStoppedAnswering = true
+      throw error
+    }
+    observed.maxLines = Math.max(observed.maxLines, count)
+    if (count >= LIVE_LINES_NEEDED && observed.linesReachedMs === null) {
+      observed.linesReachedMs = now() - listenStarted
+      observed.diagnostics.firstLineMs = observed.linesReachedMs
+    }
+    return observed.linesReachedMs !== null && now() - listenStarted >= listenMs
+  }, LINES_TIMEOUT_MS)
 }
 
 export async function revealCollapsedOverlay(page) {
@@ -753,30 +786,7 @@ async function runFileCaptureInProfile({ installer, workDir, listenMs, reportDir
           observed.diagnostics.peakRms = Number(probe.peakRms ?? 0)
           observed.diagnostics.loadingModel = probe.loadingModel === true
         }
-        if (!(await page.evaluate(LISTEN_CLICK))) throw new Error('Listen control vanished before the click')
-        if (!(await waitFor(() => page.evaluate(STOP_PRESENT), 10_000, 250))) throw new Error('Listen did not enter active capture')
-        const transcriptVisible = await waitFor(async () => {
-          if (await page.evaluate(TRANSCRIPT_PRESENT).catch(() => false)) return true
-          await page.evaluate(TRANSCRIPT_CLICK).catch(() => false)
-          return page.evaluate(TRANSCRIPT_PRESENT).catch(() => false)
-        }, 10_000, 250)
-        if (!transcriptVisible) throw new Error('Transcript panel did not open')
-        const listenStarted = Date.now()
-        await waitFor(async () => {
-          let count
-          try {
-            count = Number(await page.evaluate(LINE_COUNT))
-          } catch (error) {
-            observed.pageStoppedAnswering = true
-            throw error
-          }
-          observed.maxLines = Math.max(observed.maxLines, count)
-          if (count >= LIVE_LINES_NEEDED && observed.linesReachedMs === null) {
-            observed.linesReachedMs = Date.now() - listenStarted
-            observed.diagnostics.firstLineMs = observed.linesReachedMs
-          }
-          return observed.linesReachedMs !== null && Date.now() - listenStarted >= listenMs
-        }, LINES_TIMEOUT_MS)
+        await driveLiveCapture(page, observed, { listenMs })
         if (!(await page.evaluate(STOP_CLICK))) throw new Error('Stop control vanished before the click')
         const saved = await waitFor(() => {
           const now = meetingFiles(meetingsFolder).filter((file) => !before.includes(file))

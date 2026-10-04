@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   CAPTURE_SAMPLE_RATE,
   CAPTURE_WAV_NAME,
@@ -19,7 +19,10 @@ import {
 } from './capture-wav.mjs'
 import {
   EXPAND_CLICK,
+  ASR_ENGINE,
+  LINE_COUNT,
   LISTEN_CLICK,
+  LISTEN_PRESENT,
   PIN_FAKE_MIC_DEVICE,
   STOP_PRESENT,
   STOP_CLICK,
@@ -27,10 +30,12 @@ import {
   TRANSCRIPT_CLICK,
   appSpawnOptions,
   auditHasEvent,
+  createCaptureCdpClient,
   createCaptureProfile,
   countTokenMatches,
   describeOverlayPoll,
   distinctiveTokens,
+  driveLiveCapture,
   harvestCaptureArtifacts,
   launchSpec,
   meetingFiles,
@@ -545,6 +550,177 @@ describe('CDP overlay discovery diagnostics', () => {
       name: 'TimeoutError',
       message: 'CDP evaluate timed out'
     })
+  })
+})
+
+describe('Listen deadline through the actual driver controls', () => {
+  function scenario(firstLineAtMs: number) {
+    let clock = 0
+    let listenAt = 0
+    const evaluated: string[] = []
+    const page = {
+      evaluate: async (expression: string) => {
+        evaluated.push(expression)
+        if (expression === LISTEN_CLICK) { listenAt = clock; return true }
+        if (expression === STOP_PRESENT) return clock - listenAt >= 9_000
+        if (expression === TRANSCRIPT_PRESENT) return clock - listenAt >= 18_000
+        if (expression === TRANSCRIPT_CLICK) return true
+        if (expression === LINE_COUNT) return clock - listenAt >= firstLineAtMs ? 2 : 0
+        throw new Error('unexpected synthetic control')
+      }
+    }
+    const poll = async (probe: () => Promise<unknown>, timeoutMs: number, intervalMs = 1000) => {
+      const deadline = clock + timeoutMs
+      for (;;) {
+        const value = await probe()
+        if (value) return value
+        if (clock >= deadline) return null
+        clock = Math.min(deadline, clock + intervalMs)
+      }
+    }
+    const state = observed({ linesReachedMs: null, maxLines: 0, diagnostics: { ...observed().diagnostics, firstLineMs: null } })
+    return { page, poll, state, now: () => clock, evaluated }
+  }
+
+  it('rejects two lines first seen at 130 s even when Stop and transcript readiness consumed 18 s', async () => {
+    const run = scenario(130_000)
+    await driveLiveCapture(run.page, run.state, { now: run.now, poll: run.poll })
+    expect(run.evaluated[0]).toBe(LISTEN_CLICK)
+    expect(run.evaluated).toContain(STOP_PRESENT)
+    expect(run.evaluated).toContain(TRANSCRIPT_CLICK)
+    expect(run.state.linesReachedMs).toBeNull()
+    expect(run.now()).toBe(120_000)
+    expect(judge(run.state)).toMatchObject({ verdict: 'FAIL', checks: { liveLines: false } })
+  })
+
+  it.each([119_000, 120_000])('records lines at %s ms against the Listen action without resetting after delayed UI', async (firstLineAtMs) => {
+    const run = scenario(firstLineAtMs)
+    await driveLiveCapture(run.page, run.state, { now: run.now, poll: run.poll })
+    expect(run.state.linesReachedMs).toBe(firstLineAtMs)
+    expect(run.state.diagnostics.firstLineMs).toBe(firstLineAtMs)
+    expect(judge(run.state)).toMatchObject({ verdict: 'PASS', checks: { liveLines: true } })
+  })
+})
+
+describe('capture CDP evaluation under collected and late results', () => {
+  type Request = { id: number; method: string; params: { expression?: string; awaitPromise?: boolean; returnByValue?: boolean } }
+  class FakeSocket {
+    requests: Request[] = []
+    world: Record<string, unknown> = { window: { toto: { getSettings: async () => ({ asrEngine: 'whisper' }) } } }
+    holdRelease = false
+    private listeners: Array<(event: { data: string }) => void> = []
+
+    addEventListener(_name: string, listener: (event: { data: string }) => void) { this.listeners.push(listener) }
+    close() {}
+    private reply(message: Record<string, unknown>) {
+      for (const listener of this.listeners) listener({ data: JSON.stringify(message) })
+    }
+    send(raw: string) {
+      const request = JSON.parse(raw) as Request
+      this.requests.push(request)
+      void Promise.resolve().then(() => {
+        if (request.method !== 'Runtime.evaluate') { this.reply({ id: request.id, result: {} }); return }
+        try {
+          const expression = request.params.expression ?? ''
+          const controls = new Map<string, unknown>([[LISTEN_PRESENT, true], [STOP_PRESENT, true], [LINE_COUNT, 2]])
+          const value = controls.has(expression)
+            ? controls.get(expression)
+            : Function('globalThis', 'window', `return (${expression})`)(this.world, this.world.window)
+          if (this.holdRelease && expression.startsWith('void (globalThis.')) return
+          if (request.params.awaitPromise) {
+            const pins = this.world.__st1pending as Record<string, unknown> | undefined
+            if (!(value instanceof Promise) || !Object.values(pins ?? {}).includes(value)) {
+              this.reply({ id: request.id, error: { code: -32000, message: 'Promise was collected' } })
+              return
+            }
+            void value.then(
+              (answer) => this.reply({ id: request.id, result: { result: { value: answer } } }),
+              () => this.reply({ id: request.id, result: { exceptionDetails: { text: 'synthetic rejected result' } } })
+            )
+          } else {
+            this.reply({ id: request.id, result: { result: value instanceof Promise ? { subtype: 'promise' } : { value } } })
+          }
+        } catch {
+          this.reply({ id: request.id, result: { exceptionDetails: { text: 'synthetic evaluation failure' } } })
+        }
+      })
+    }
+  }
+
+  it.each([[LISTEN_PRESENT, true], [STOP_PRESENT, true], [LINE_COUNT, 2]])('does not await a weak wrapper for synchronous control %s', async (expression, expected) => {
+    const socket = new FakeSocket()
+    const client = createCaptureCdpClient(socket)
+    await expect(client.evaluate(expression)).resolves.toBe(expected)
+    expect(socket.requests[0].params).not.toHaveProperty('awaitPromise')
+  })
+
+  it('keeps the async ASR evaluation pinned until its answer, unwraps it, then releases synchronously', async () => {
+    const socket = new FakeSocket()
+    const client = createCaptureCdpClient(socket)
+    await expect(client.evaluate(ASR_ENGINE, { awaitPromise: true })).resolves.toBe('whisper')
+    expect(socket.requests).toHaveLength(2)
+    expect(socket.requests[0].params.awaitPromise).toBe(true)
+    expect(socket.requests[1].params).not.toHaveProperty('awaitPromise')
+    expect(socket.world.__st1pending).toEqual({})
+  })
+
+  it('holds concurrent async pins separately and releases each answer independently', async () => {
+    const socket = new FakeSocket()
+    let resolveFirst!: (value: number) => void
+    let resolveSecond!: (value: number) => void
+    socket.world.first = new Promise<number>((resolve) => { resolveFirst = resolve })
+    socket.world.second = new Promise<number>((resolve) => { resolveSecond = resolve })
+    const client = createCaptureCdpClient(socket)
+    const first = client.evaluate('globalThis.first', { awaitPromise: true })
+    const second = client.evaluate('globalThis.second', { awaitPromise: true })
+    await Promise.resolve()
+    expect(Object.keys(socket.world.__st1pending as object)).toHaveLength(2)
+    resolveFirst(1)
+    await expect(first).resolves.toBe(1)
+    expect(Object.keys(socket.world.__st1pending as object)).toHaveLength(1)
+    resolveSecond(2)
+    await expect(second).resolves.toBe(2)
+    expect(socket.world.__st1pending).toEqual({})
+  })
+
+  it('unwraps a rejected async result as an error and still releases its pin', async () => {
+    const socket = new FakeSocket()
+    const client = createCaptureCdpClient(socket)
+    await expect(client.evaluate('Promise.reject(new Error("synthetic failure"))', { awaitPromise: true })).rejects.toThrow()
+    expect(socket.requests).toHaveLength(2)
+    expect(socket.world.__st1pending).toEqual({})
+  })
+
+  it('bounds an unanswered release instead of hanging after a valid async result', async () => {
+    vi.useFakeTimers()
+    try {
+      const socket = new FakeSocket()
+      socket.holdRelease = true
+      const client = createCaptureCdpClient(socket)
+      const rejected = expect(client.evaluate('Promise.resolve(42)', { awaitPromise: true, timeoutMs: 100, releaseTimeoutMs: 20 }))
+        .rejects.toMatchObject({ name: 'TimeoutError' })
+      await vi.advanceTimersByTimeAsync(200)
+      await rejected
+      expect(socket.world.__st1pending).toEqual({})
+    } finally { vi.useRealTimers() }
+  })
+
+  it('bounds a never-settling evaluation, releases it and contains a later rejection before the next sync answer', async () => {
+    vi.useFakeTimers()
+    try {
+      const socket = new FakeSocket()
+      let rejectLate!: (error: Error) => void
+      socket.world.late = new Promise((_resolve, reject) => { rejectLate = reject })
+      const client = createCaptureCdpClient(socket)
+      const rejected = expect(client.evaluate('globalThis.late', { awaitPromise: true, timeoutMs: 100, releaseTimeoutMs: 20 }))
+        .rejects.toMatchObject({ name: 'TimeoutError' })
+      await vi.advanceTimersByTimeAsync(200)
+      await rejected
+      expect(socket.world.__st1pending).toEqual({})
+      rejectLate(new Error('late synthetic rejection'))
+      await Promise.resolve()
+      await expect(client.evaluate('42')).resolves.toBe(42)
+    } finally { vi.useRealTimers() }
   })
 })
 
