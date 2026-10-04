@@ -23,6 +23,7 @@ import { basename, isAbsolute, join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { writeRepresentativeProfile } from './census/profile.mjs'
 import { LOCAL_LLM_SETTINGS } from './lib/local-llm-settings.mjs'
+import { REVIEWED_SELECTOR, selectorSourceProblem } from './ledger-rollout.mjs'
 import { VARIANTS } from './provenance.mjs'
 
 export const LANE_SCHEMA = 1
@@ -101,6 +102,31 @@ export const SCENARIOS = Object.freeze({
           return ['--packaged', app, report, '--relaunches', '3']
         },
         report: 'ex-suite.json'
+      })
+    })
+  }),
+  // M2-0561: one isolated synthetic profile across legacy, expand, switch and the published rollback.
+  // The lane verifies both DMGs before either installation; the harness owns every launch and quit.
+  'ledger-rollout': Object.freeze({
+    ticket: 'M2-0561',
+    qaOnlyHook: false,
+    exits: Object.freeze({ 0: 'PASS', 1: 'FAIL', 2: 'PRECONDITION' }),
+    reportAssessment: 'ledger-rollout',
+    rollback: Object.freeze({ repository: 'mysticalsin/Metis-Releases', tag: 'v1.9.6-unsigned', version: '1.9.6' }),
+    platforms: Object.freeze({
+      mac: Object.freeze({
+        variant: 'mac',
+        artifact: 'candidate-mac',
+        installerKind: 'mac-dmg',
+        installerSuffix: '.dmg',
+        script: 'scripts/qa/ledger-rollout.mjs',
+        args: ({ app, sha256, report, candidateCommit, candidateVersion, rollback }) => [
+          '--candidate-app', app, '--rollback-app', rollback.app,
+          '--candidate-sha256', sha256, '--rollback-sha256', rollback.sha256,
+          '--candidate-commit', candidateCommit, '--candidate-version', candidateVersion, '--report', report
+        ],
+        report: 'ledger-rollout.json',
+        isolatedProfiles: true
       })
     })
   }),
@@ -334,12 +360,12 @@ function platformEntry(scenario, platform) {
  * Checks the dispatch inputs against the registry: the scenario must exist, every platform it runs on
  * needs a 64-hex sha256, and a sha256 for a platform it does not run on is refused rather than ignored.
  * Returns the normalized plan per platform; throws listing every problem.
- * @returns {Record<string, { variant: string, artifact: string, sha256: string, timeoutMinutes: number, stepTimeoutMinutes: number }>}
+ * @returns {Record<string, { variant: string, artifact: string, sha256: string, timeoutMinutes: number, stepTimeoutMinutes: number, rollback?: { repository: string, tag: string, version: string } }>}
  */
 export function resolveScenario({ scenario, sha256 }) {
   const entry = scenarioEntry(scenario)
   const problems = []
-  /** @type {Record<string, { variant: string, artifact: string, sha256: string, timeoutMinutes: number, stepTimeoutMinutes: number }>} */
+  /** @type {Record<string, { variant: string, artifact: string, sha256: string, timeoutMinutes: number, stepTimeoutMinutes: number, rollback?: { repository: string, tag: string, version: string } }>} */
   const plan = {}
   for (const platform of PLATFORMS) {
     const given = String(sha256[platform] ?? '').trim().toLowerCase()
@@ -367,6 +393,7 @@ export function resolveScenario({ scenario, sha256 }) {
       item.timeoutMinutes = target.timeoutMinutes ?? 60
       item.stepTimeoutMinutes = target.stepTimeoutMinutes ?? 40
     }
+    if (entry.rollback) item.rollback = entry.rollback
     plan[platform] = item
   }
   if (problems.length) throw new Error(problems.join('\n'))
@@ -384,6 +411,11 @@ export function resolveOutputs(plan) {
       lines.push(`${platform}_sha256=${plan[platform].sha256}`)
       lines.push(`${platform}_timeout_minutes=${plan[platform].timeoutMinutes}`)
       lines.push(`${platform}_step_timeout_minutes=${plan[platform].stepTimeoutMinutes}`)
+      if (plan[platform].rollback) {
+        lines.push(`${platform}_rollback_repository=${plan[platform].rollback.repository}`)
+        lines.push(`${platform}_rollback_tag=${plan[platform].rollback.tag}`)
+        lines.push(`${platform}_rollback_version=${plan[platform].rollback.version}`)
+      }
     }
   }
   return `${lines.join('\n')}\n`
@@ -502,18 +534,59 @@ export function assessPackagedSmokeReport(report, platform) {
 function assessScenarioReport({ scenario, platform, report }) {
   const entry = scenarioEntry(scenario)
   if (entry.reportAssessment === 'packaged-smoke') return assessPackagedSmokeReport(report, platform)
+  if (entry.reportAssessment === 'ledger-rollout') {
+    const problems = []
+    if (report?.schema !== 1 || report.ticket !== 'M2-0561' || report.mode !== 'packaged' || report.result !== 'PASS' || report.exitCode !== 0) {
+      problems.push('ledger-rollout report is not a schema-1 packaged PASS measurement.')
+    }
+    if (!Array.isArray(report?.failures) || report.failures.length || !Array.isArray(report?.preconditions) || report.preconditions.length) {
+      problems.push('ledger-rollout report has missing or unresolved measurement causes.')
+    }
+    const launches = report?.launches
+    const modes = ['legacy', 'expand', 'switch', 'rollback']
+    if (!Array.isArray(launches) || launches.length !== modes.length || modes.some((mode, index) => launches[index]?.mode !== mode)) {
+      problems.push('ledger-rollout report does not contain all four ordered launches.')
+    } else {
+      const observed = ['legacyFilePresent', 'legacyReadable', 'seededEntriesUnchanged', 'priorEntriesUnchanged', 'ready', 'profileMatched', 'settingsMatched', 'readObserved', 'promptMonitorAvailable', 'quitRequested', 'quitClean']
+      for (const launch of launches) {
+        if (observed.some((key) => launch[key] !== true) || launch.promptObserved !== false || launch.modelWorkObserved !== false || launch.quarantineCount !== 0) {
+          problems.push(`${launch.mode}:ledger-rollout required observations did not pass.`)
+        }
+        if (launch.mode !== 'rollback' && (launch.modeAuditObserved !== true || launch.modeAuditConflict !== false || launch.ledgerWriteObserved !== true || launch.newEntryAcknowledged !== true)) {
+          problems.push(`${launch.mode}:ledger-rollout mode or write was not measured.`)
+        }
+        if (launch.mode === 'legacy' && (launch.userDataFilePresent !== false || launch.userDataLedgerCount !== 0)) problems.push('legacy:unexpected-userdata-ledger')
+        if (launch.mode !== 'legacy' && (launch.userDataFilePresent !== true || launch.userDataReadable !== true || launch.userDataLedgerCount !== 1)) problems.push(`${launch.mode}:userdata-ledger-unobserved`)
+        if (launch.mode === 'expand' && launch.entriesMatch !== true) problems.push('expand:entries-differ')
+        if (launch.mode === 'switch' && launch.legacySha256Unchanged !== true) problems.push('switch:legacy-sha256-changed')
+        if (['switch', 'rollback'].includes(launch.mode) && launch.expandEntriesUnchanged !== true) problems.push(`${launch.mode}:expand-entries-changed`)
+      }
+    }
+    return { problems, row_verdicts: undefined, notCovered: [] }
+  }
   return { problems: [], row_verdicts: undefined, notCovered: [] }
+}
+
+function assertRollbackInputs(scenario, rollback) {
+  if (!scenarioEntry(scenario).rollback) return
+  if (!rollback?.app || typeof rollback.installer !== 'string' || !/^Metis-.*\.dmg$/.test(basename(rollback.installer)) || !SHA256.test(rollback.sha256 ?? '')) {
+    throw new Error('ledger-rollout needs the installed rollback app and a verified rollback DMG identity.')
+  }
 }
 
 /** The argv (after `node`) that runs a scenario. Every argument is repository-relative, so the recorded
  *  command never names the runner's home or temp directory.
- *  @param {{ scenario: string, platform: string, installer: string, sha256: string, outDir: string, app?: string }} options */
-export function scenarioCommand({ scenario, platform, installer, sha256, outDir, app }) {
+ *  @param {{ scenario: string, platform: string, installer: string, sha256: string, outDir: string, app?: string, candidateCommit?: string, candidateVersion?: string, rollback?: { app: string, installer: string, sha256: string } }} options */
+export function scenarioCommand({ scenario, platform, installer, sha256, outDir, app, candidateCommit, candidateVersion, rollback }) {
   const target = platformEntry(scenario, platform)
   if (target.installerSuffix && !installer.toLowerCase().endsWith(target.installerSuffix)) {
     throw new Error(`${scenario} installs a ${target.installerSuffix} installer; the selected installer is ${basename(installer)}.`)
   }
-  const argv = [target.script, ...target.args({ installer, sha256, report: join(outDir, target.report).replaceAll('\\', '/'), app })]
+  assertRollbackInputs(scenario, rollback)
+  if (scenarioEntry(scenario).rollback && (!/^[a-f0-9]{40}$/.test(candidateCommit ?? '') || !/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/.test(candidateVersion ?? '') || !SHA256.test(sha256))) {
+    throw new Error('ledger-rollout needs the verified candidate provenance commit, version and DMG identity.')
+  }
+  const argv = [target.script, ...target.args({ installer, sha256, report: join(outDir, target.report).replaceAll('\\', '/'), app, candidateCommit, candidateVersion, rollback })]
   if (argv.some((arg) => typeof arg !== 'string' || arg === '')) {
     throw new Error(`The ${scenario} command is missing an argument; pass the installed app with --app.`)
   }
@@ -546,6 +619,8 @@ export function assertCandidateProvenance(provenance, candidateRun) {
  *   exitCode: number | null,
  *   detail: string,
  *   reportWritten: boolean,
+ *   reportData?: any,
+ *   rollback?: { app: string, installer: string, sha256: string },
  *   reportAssessment?: any
  * }} input
  */
@@ -562,10 +637,15 @@ export function laneRecord({
   detail,
   reportWritten,
   reportData = null,
-  reportAssessment = undefined
+  reportAssessment = undefined,
+  rollback = undefined
 }) {
   const target = platformEntry(scenario, platform)
   assertCandidateProvenance(provenance, candidateRun)
+  assertRollbackInputs(scenario, rollback)
+  if (scenarioEntry(scenario).reportAssessment === 'ledger-rollout' && reportWritten && !reportAssessment) {
+    reportAssessment = assessScenarioReport({ scenario, platform, report: reportData })
+  }
   const mappedOutcome = outcomeForExit(scenario, exitCode)
   const assessmentProblems = [
     ...(scenarioEntry(scenario).reportAssessment && !reportWritten ? [`${target.report} was not written.`] : []),
@@ -599,6 +679,12 @@ export function laneRecord({
     outcome,
     report: reportWritten ? target.report : null,
     detail: outcome === 'PASS' ? null : assessmentProblems.join('\n') || detail || null,
+    ...(scenarioEntry(scenario).rollback ? {
+      version: provenance.version,
+      selector_source_commit: REVIEWED_SELECTOR.sourceCommit,
+      selector_source_sha256: REVIEWED_SELECTOR.sourceSha256,
+      rollback: { ...scenarioEntry(scenario).rollback, installer: basename(rollback.installer), artifact_sha256: rollback.sha256 }
+    } : {}),
     ...reportFields,
     ...(reportAssessment?.row_verdicts ? { row_verdicts: reportAssessment.row_verdicts } : {}),
     ...(notCovered.length ? { not_covered: notCovered } : {})
@@ -624,6 +710,11 @@ export function laneSummary(lane) {
     ['report', lane.report ?? 'none']
   ]
   if (lane.detail) rows.push(['detail', lane.detail])
+  if (lane.rollback) {
+    rows.push(['version', lane.version])
+    rows.push(['selector_source_commit', lane.selector_source_commit], ['selector_source_sha256', lane.selector_source_sha256])
+    for (const [key, value] of Object.entries(lane.rollback)) rows.push([`rollback ${key}`, value])
+  }
   for (const { row, reason } of lane.not_covered ?? []) rows.push([`not covered: ${row}`, reason])
   for (const [group, verdicts] of Object.entries(lane.row_verdicts ?? {})) {
     for (const row of verdicts) rows.push([`${group}: ${row.id}`, row.status])
@@ -746,8 +837,12 @@ function run(values) {
   // The installed app sits outside the checkout (under the runner's temp directory); it is recorded relative
   // to the working directory so the command stays free of absolute paths.
   const app = values.app ? relative(process.cwd(), values.app).replaceAll('\\', '/') : undefined
-
-  const argv = scenarioCommand({ scenario, platform, installer, sha256, outDir, app })
+  const rollback = scenarioEntry(scenario).rollback ? {
+    app: relative(process.cwd(), required(values, 'rollback-app')).replaceAll('\\', '/'),
+    installer: required(values, 'rollback-installer'),
+    sha256: required(values, 'rollback-sha256').trim().toLowerCase()
+  } : undefined
+  const argv = scenarioCommand({ scenario, platform, installer, sha256, outDir, app, candidateCommit: provenance.commit, candidateVersion: provenance.version, rollback })
   mkdirSync(outDir, { recursive: true })
   const child = spawnSync(process.execPath, argv, { stdio: ['ignore', 'inherit', 'pipe'], encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
   process.stderr.write(child.stderr ?? '')
@@ -778,7 +873,8 @@ function run(values) {
     detail,
     reportWritten,
     reportData,
-    reportAssessment
+    reportAssessment,
+    rollback
   })
   writeFileSync(join(outDir, 'lane.json'), `${JSON.stringify(lane, null, 2)}\n`)
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, laneSummary(lane))
@@ -825,6 +921,18 @@ function main(argv) {
     case 'installer-kind':
       console.log(installerKindForScenario(required(values, 'scenario'), required(values, 'platform')))
       return 0
+    case 'ledger-selector-source':
+      if (!/^[a-f0-9]{40}$/.test(REVIEWED_SELECTOR.sourceCommit ?? '') || !SHA256.test(REVIEWED_SELECTOR.sourceSha256 ?? '') || !REVIEWED_SELECTOR.audit) throw new Error('selector-source-unreviewed')
+      console.log(REVIEWED_SELECTOR.sourceCommit)
+      return 0
+    case 'verify-ledger-selector-source': {
+      const [sourcePath] = positional
+      if (!sourcePath) throw new Error('usage: verify-ledger-selector-source <source-file>')
+      const problem = selectorSourceProblem(readFileSync(sourcePath))
+      if (problem) throw new Error(problem)
+      console.log('Candidate selector source matches the independently reviewed bytes.')
+      return 0
+    }
     case 'run':
       return run(values)
     case 'scan': {

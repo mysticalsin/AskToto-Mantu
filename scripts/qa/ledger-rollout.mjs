@@ -12,13 +12,12 @@
  * verify-sha256sums.mjs BEFORE installing it into another fresh directory, and record BOTH artifact
  * hashes plus candidate provenance in lane.json. The supplied hashes identify those verified installs;
  * this harness does not download/install artifacts or establish installer-to-app provenance.
- * Registry/workflow/provenance wiring is outside this file and remains a required owner integration.
+ * The candidate lane verifies the reviewed selector source file at that exact provenance commit before
+ * installation. Its hash survives a squash merge; the source commit records independent review identity.
  *
- * Reviewed M2-0205 head ab3535fb provides the selector and path below, but NO mode audit event.
- * Therefore production CLI currently returns PRECONDITION selector-mode-audit-unavailable, before
- * any app launch. There is deliberately no CLI flag for an arbitrary event or contract file.
- * Owner unblock: review an actual M2-0205 audit emission, pin its source commit and exact event/mode
- * field here, and bind that reviewed contract to the candidate provenance commit and artifact sha256.
+ * M2-0205 supplies a profile-scoped mode setting and one content-free mode audit event per launch.
+ * The independently reviewed source commit and file hash are pinned below. Candidates missing those
+ * exact selector bytes fail closed. There is no CLI flag for an arbitrary event or contract file.
  * runPackaged's verifiedSelectorContract is a trusted internal integration/test seam, not a verifier
  * of caller-authored event names. It must come from that source review; identity association, installed
  * selector/event bytes, and the actual per-launch audit record are additional checks, not replacements.
@@ -46,11 +45,17 @@ export const ARTIFACT_CONTRACT = Object.freeze({
   variant: 'mac', bundleId: 'com.mantu.asktoto', packageName: 'asktoto',
   rollbackTag: 'v1.9.6-unsigned', rollbackVersion: '1.9.6'
 })
+/** @typedef {{ sourceCommit: string | null, sourceSha256: string | null, sourcePath: string, settingsFile: string, setting: string, modes: readonly string[], audit: { event: string, modeField: string } | null, candidateCommit?: string, candidateSha256?: string }} SelectorContract */
+/** @type {Readonly<SelectorContract>} */
 export const REVIEWED_SELECTOR = Object.freeze({
-  sourceCommit: 'ab3535fb3b119b7289933dae1ed677f7e9c99b2a',
-  env: 'ASKTOTO_LEDGER_USERDATA',
+  // Independent Codex review: PASS, required changes none, at this exact M2-0205 source commit.
+  sourceCommit: '4b802065dc930046c8901319b4c9d3897f307bb6',
+  sourceSha256: 'd43e6040d3c0cbb1b5a3377fb5efe584ac5abb1b557632e3e4103741898d624d',
+  sourcePath: 'src/main/infra/storage/ingest-ledger.ts',
+  settingsFile: 'settings.json',
+  setting: 'ingestLedgerMode',
   modes: Object.freeze(['legacy', 'expand', 'switch']),
-  audit: null
+  audit: Object.freeze({ event: 'brain.ingest_ledger.mode', modeField: 'mode' })
 })
 /** Private synthetic source identities; never copy these into the public report. */
 export const SOURCES = Object.freeze({
@@ -68,6 +73,7 @@ export const RUN_BUDGET_MS = 4 * (LAUNCH_TIMEOUT_MS + QUIT_TIMEOUT_MS + OWNED_EX
 
 const PRECONDITIONS = new Set([
   'ci-only', 'mac-only', 'runner-temp-unavailable', 'selector-mode-audit-unavailable',
+  'selector-source-unreviewed',
   'selector-contract-mismatch', 'selector-candidate-identity-mismatch', 'candidate-input-invalid',
   'app-bundle-unavailable', 'app-executable-unavailable', 'app-resources-unavailable',
   'selector-missing-in-packaged-bytes', 'selector-audit-missing-in-packaged-bytes',
@@ -201,16 +207,25 @@ export function evaluateRollout(evidence) {
 /** The audit shape must be source-reviewed by the owner; production has no caller-controlled override. */
 export function selectorProblem(contract, identity) {
   if (!contract?.audit) return 'selector-mode-audit-unavailable'
-  if (contract.sourceCommit !== REVIEWED_SELECTOR.sourceCommit || contract.env !== REVIEWED_SELECTOR.env || canonical(contract.modes) !== canonical(REVIEWED_SELECTOR.modes) || !/^[a-z][a-z0-9_.-]{1,100}$/.test(contract.audit.event ?? '') || !/^[a-zA-Z][a-zA-Z0-9_]{0,40}$/.test(contract.audit.modeField ?? '')) return 'selector-contract-mismatch'
+  if (!/^[a-f0-9]{40}$/.test(contract.sourceCommit ?? '') || !/^[a-f0-9]{64}$/.test(contract.sourceSha256 ?? '')) return 'selector-source-unreviewed'
+  if (contract.sourceCommit !== REVIEWED_SELECTOR.sourceCommit || contract.sourceSha256 !== REVIEWED_SELECTOR.sourceSha256 || contract.sourcePath !== REVIEWED_SELECTOR.sourcePath || contract.settingsFile !== REVIEWED_SELECTOR.settingsFile || contract.setting !== REVIEWED_SELECTOR.setting || canonical(contract.modes) !== canonical(REVIEWED_SELECTOR.modes) || canonical(contract.audit) !== canonical(REVIEWED_SELECTOR.audit)) return 'selector-contract-mismatch'
   if (!/^[a-f0-9]{40}$/.test(identity.candidateCommit ?? '') || !/^[a-f0-9]{64}$/.test(identity.candidateSha256 ?? '') || contract.candidateCommit !== identity.candidateCommit || contract.candidateSha256 !== identity.candidateSha256) return 'selector-candidate-identity-mismatch'
   return null
+}
+
+/** Candidate source is read at provenance.commit by the workflow token, never from an unbound checkout.
+ * @param {string | Buffer} sourceBytes
+ * @param {SelectorContract} contract */
+export function selectorSourceProblem(sourceBytes, contract = REVIEWED_SELECTOR) {
+  if (!/^[a-f0-9]{40}$/.test(contract?.sourceCommit ?? '') || !/^[a-f0-9]{64}$/.test(contract?.sourceSha256 ?? '')) return 'selector-source-unreviewed'
+  return hash(sourceBytes) === contract.sourceSha256 ? null : 'selector-source-hash-mismatch'
 }
 
 export function selectorObservation(records, mode, contract) {
   const matches = contract?.audit ? records.filter((record) => record?.event === contract.audit.event) : []
   return {
-    observed: matches.some((record) => record[contract.audit.modeField] === mode),
-    conflict: matches.some((record) => record[contract.audit.modeField] !== mode), count: matches.length
+    observed: matches.length === 1 && matches[0][contract.audit.modeField] === mode,
+    conflict: matches.length > 1 || matches.some((record) => record[contract.audit.modeField] !== mode), count: matches.length
   }
 }
 
@@ -261,6 +276,15 @@ export function addUnackedSource(seeded, mode) {
   writeSource(seeded.meetingsFolder, SOURCES[mode], mode === 'expand' ? 4 : 5, true)
 }
 
+/** Set only the reviewed profile setting while no app is running; ledger state is never edited here. */
+export function setProfileMode(seeded, mode) {
+  if (!REVIEWED_SELECTOR.modes.includes(mode)) throw new Precondition('input-invalid')
+  const settingsPath = join(seeded.profile, REVIEWED_SELECTOR.settingsFile)
+  const settings = JSON.parse(readFileSync(settingsPath, 'utf8'))
+  settings[REVIEWED_SELECTOR.setting] = mode
+  writeFileSync(settingsPath, JSON.stringify(settings, null, 2), { mode: 0o600 })
+}
+
 export function launchEnv(baseEnv, profile, mode) {
   const env = { ...baseEnv }
   for (const key of Object.keys(env)) {
@@ -268,7 +292,6 @@ export function launchEnv(baseEnv, profile, mode) {
   }
   env.ASKTOTO_USERDATA = profile
   env.METIS_DISABLE_APPLE_FM = '1'
-  if (mode !== 'rollback') env[REVIEWED_SELECTOR.env] = mode
   return env
 }
 
@@ -362,7 +385,7 @@ async function inspectBundle(path, version, contract, runnerTemp) {
   } catch { throw new Precondition('app-resources-unavailable') }
   if (packageJson.name !== ARTIFACT_CONTRACT.packageName || packageJson.version !== version) throw new Failure('artifact-identity-mismatch')
   if (!mainBytes.includes(Buffer.from('ASKTOTO_USERDATA'))) throw new Precondition('selector-missing-in-packaged-bytes')
-  if (contract && !mainBytes.includes(Buffer.from(contract.env))) throw new Precondition('selector-missing-in-packaged-bytes')
+  if (contract && !mainBytes.includes(Buffer.from(contract.setting))) throw new Precondition('selector-missing-in-packaged-bytes')
   if (contract && !mainBytes.includes(Buffer.from(contract.audit.event))) throw new Precondition('selector-audit-missing-in-packaged-bytes')
   if (ownedProcesses(listProcesses('darwin'), { mainPid: null, installRoot, platform: 'darwin' }).length) throw new Precondition('install-root-in-use')
   return { installRoot, executable, version }
@@ -381,7 +404,7 @@ function nativePrompt() {
   try { const value = JSON.parse(result.stdout); return typeof value.blocked === 'boolean' ? value.blocked : null } catch { return null }
 }
 
-async function probeApp(port, seeded, snapshot) {
+async function probeApp(port, seeded, snapshot, mode, contract) {
   const { chromium } = await import('playwright-core')
   let browser
   try {
@@ -391,17 +414,17 @@ async function probeApp(port, seeded, snapshot) {
     return await deadline((async () => {
       for (const context of browser.contexts()) for (const page of context.pages()) {
         try {
-          const observed = await page.evaluate(async ({ folder, completedKeys, failedCount }) => {
+          const observed = await page.evaluate(async ({ folder, completedKeys, failedCount, modeSetting, activeMode }) => {
             if (!window.toto?.getSettings || !window.toto?.brainStatus) return null
             const settings = await window.toto.getSettings()
             if (settings.resolvedMeetingsFolder !== folder) return { profileMatched: false, settingsMatched: false, readObserved: false }
             const status = await window.toto.brainStatus()
             return {
               profileMatched: true,
-              settingsMatched: settings.encryptTranscripts === false && settings.localLlm?.enabled === false && (settings.teamTranscriptFolders ?? []).length === 0,
+              settingsMatched: settings.encryptTranscripts === false && settings.localLlm?.enabled === false && (settings.teamTranscriptFolders ?? []).length === 0 && (!modeSetting || settings[modeSetting] === activeMode),
               readObserved: !!status && !status.error && !status.indexUnavailable && Array.isArray(status.ingestedFiles) && completedKeys.every((key) => status.ingestedFiles.includes(key)) && status.meetings >= completedKeys.length && status.failed >= failedCount && status.exhausted >= 1
             }
-          }, { folder: seeded.meetingsFolder, completedKeys: expectedCompleted, failedCount: expectedFailed })
+          }, { folder: seeded.meetingsFolder, completedKeys: expectedCompleted, failedCount: expectedFailed, modeSetting: mode === 'rollback' ? null : contract.setting, activeMode: mode })
           if (observed) return observed
         } catch { /* retry until the bounded launch deadline; never print IPC payloads/errors */ }
       }
@@ -484,6 +507,7 @@ async function quitCleanly({ ownership, exit, port, env, seeded, mode }) {
 
 async function runLaunch({ mode, target, seeded, env, contract }) {
   if (installedResidents(target).length) throw new Precondition('install-root-in-use')
+  if (mode !== 'rollback') setProfileMode(seeded, mode)
   const before = readSnapshot(seeded)
   const port = await freePort()
   const auditFrom = readAudit(seeded.profile).length
@@ -530,7 +554,7 @@ async function runLaunch({ mode, target, seeded, env, contract }) {
       if (writeObserved && mode !== 'rollback') boot.timings.writeMs ??= Date.now() - started
       const checkpointReady = mode === 'rollback' || (writeObserved && acknowledged(activeAfter, SOURCES[mode]))
       if (boot.ready && checkpointReady && (mode === 'rollback' || boot.modeAuditObserved) && !boot.readObserved) {
-        const observed = await probeApp(port, seeded, activeAfter)
+        const observed = await probeApp(port, seeded, activeAfter, mode, contract)
         if (observed) Object.assign(boot, observed)
       }
       if (boot.promptObserved || !boot.promptMonitorAvailable || boot.modeAuditConflict || boot.modelWorkObserved || !current.legacy.exists || current.quarantineCount > 0) break
@@ -563,19 +587,22 @@ async function runLaunch({ mode, target, seeded, env, contract }) {
  * Runs real packaged bytes. Only internal reviewed integration/tests may inject a selector contract.
  * `env` and `platform` are test seams; production CLI always uses the actual process environment.
  * Returns the same content-free schema-1 report it writes to options.reportPath.
+ * @param {{ candidateApp: string, rollbackApp: string, candidateSha256: string, rollbackSha256: string, candidateCommit: string, candidateVersion: string, reportPath: string }} options
+ * @param {{ verifiedSelectorContract?: SelectorContract, env?: Record<string, string | undefined>, platform?: string }} dependencies
  */
-export async function runPackaged(options, { verifiedSelectorContract = REVIEWED_SELECTOR, env = process.env, platform = process.platform } = {}) {
+export async function runPackaged(options, { verifiedSelectorContract = undefined, env = process.env, platform = process.platform } = {}) {
   const evidence = { seeded: null, boots: [], failures: [], preconditions: [] }
+  const contract = verifiedSelectorContract ?? { ...REVIEWED_SELECTOR, candidateCommit: options.candidateCommit, candidateSha256: options.candidateSha256 }
   let root = null
   try {
     if (env.CI !== 'true' || env.GITHUB_ACTIONS !== 'true' || env.RUNNER_ENVIRONMENT !== 'github-hosted') throw new Precondition('ci-only')
     if (platform !== 'darwin') throw new Precondition('mac-only')
     if (inputProblem(options)) throw new Precondition('candidate-input-invalid')
-    const problem = selectorProblem(verifiedSelectorContract, options)
+    const problem = selectorProblem(contract, options)
     if (problem) throw new Precondition(problem)
     if (!env.RUNNER_TEMP || !existsSync(env.RUNNER_TEMP) || !statSync(env.RUNNER_TEMP).isDirectory()) throw new Precondition('runner-temp-unavailable')
     const runnerTemp = realpathSync.native(env.RUNNER_TEMP)
-    const candidate = await inspectBundle(options.candidateApp, options.candidateVersion, verifiedSelectorContract, runnerTemp)
+    const candidate = await inspectBundle(options.candidateApp, options.candidateVersion, contract, runnerTemp)
     const rollback = await inspectBundle(options.rollbackApp, ARTIFACT_CONTRACT.rollbackVersion, null, runnerTemp)
     if (candidate.installRoot === rollback.installRoot) throw new Precondition('isolated-install-required')
     const prompt = nativePrompt()
@@ -586,7 +613,7 @@ export async function runPackaged(options, { verifiedSelectorContract = REVIEWED
     evidence.seeded = readSnapshot(seeded)
     for (const mode of MODES) {
       if (mode === 'expand' || mode === 'switch') addUnackedSource(seeded, mode)
-      evidence.boots.push(await runLaunch({ mode, target: mode === 'rollback' ? rollback : candidate, seeded, env, contract: verifiedSelectorContract }))
+      evidence.boots.push(await runLaunch({ mode, target: mode === 'rollback' ? rollback : candidate, seeded, env, contract }))
       const partial = evaluateRollout(evidence)
       if (partial.failures.length || partial.preconditions.some((code) => code !== 'launch-sequence-incomplete')) break
     }
