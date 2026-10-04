@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -27,6 +27,7 @@ import {
   TRANSCRIPT_CLICK,
   appSpawnOptions,
   auditHasEvent,
+  createCaptureProfile,
   countTokenMatches,
   describeOverlayPoll,
   distinctiveTokens,
@@ -35,6 +36,7 @@ import {
   meetingFiles,
   reduceCdpTarget,
   revealCollapsedOverlay,
+  runWithCaptureProfile,
   runPostReadySteps,
   withTimeout,
   seedProfile
@@ -295,6 +297,109 @@ describe('profile seeding and launch', () => {
     expect(observedState.savedBytes).toBeGreaterThan(0)
     expect(observedState.tokenMatches).toBe(5)
     expect(observedState.tokenTotal).toBe(5)
+  })
+})
+
+describe('capture profile ownership and sandbox readability', () => {
+  const hosted = { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted' }
+
+  it('keeps a hosted Mac fixture in its fresh sandbox-readable profile and preserves the app and neighboring plugins', () => {
+    const home = tempDir()
+    const work = tempDir()
+    const audio = join(realpathSync(home), 'Library', 'Audio', 'Plug-Ins')
+    mkdirSync(audio, { recursive: true })
+    const neighbor = join(audio, 'existing-plugin.component')
+    writeFileSync(neighbor, 'existing plugin')
+    const app = join(work, 'app')
+    mkdirSync(app)
+    const installed = join(app, 'verified-app-bytes')
+    writeFileSync(installed, 'verified app')
+
+    const owned = createCaptureProfile(work, { platform: 'darwin', userHome: home, env: hosted })
+    const second = createCaptureProfile(work, { platform: 'darwin', userHome: home, env: hosted })
+    expect(owned.profileDir.startsWith(join(audio, 'metis-qa-capture-'))).toBe(true)
+    expect(owned.profileDir).not.toBe(second.profileDir)
+    expect(owned.profileDir.startsWith(work)).toBe(false)
+    const { run } = fakeTools()
+    const wav = writeCaptureWav(owned.profileDir, { sentences: ['one'], run })
+    expect(wav.path).toBe(join(owned.profileDir, CAPTURE_WAV_NAME))
+
+    owned.cleanup()
+    owned.cleanup()
+    expect(existsSync(owned.profileDir)).toBe(false)
+    expect(existsSync(second.profileDir)).toBe(true)
+    expect(readFileSync(neighbor, 'utf8')).toBe('existing plugin')
+    expect(readFileSync(installed, 'utf8')).toBe('verified app')
+    second.cleanup()
+  })
+
+  it.each([
+    ['local execution', {}],
+    ['a self-hosted runner', { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'self-hosted' }],
+    ['an unverified runner', { RUNNER_ENVIRONMENT: 'github-hosted' }]
+  ])('refuses %s before touching the injected Mac home', (_label, env) => {
+    const home = tempDir()
+    expect(() => createCaptureProfile(tempDir(), { platform: 'darwin', userHome: home, env }))
+      .toThrow('capture-profile-hosted-ci-required')
+    expect(existsSync(join(home, 'Library'))).toBe(false)
+  })
+
+  it('refuses an audio-directory symlink before creating files outside the allowed root', () => {
+    const home = tempDir()
+    const outside = tempDir()
+    mkdirSync(join(home, 'Library'))
+    symlinkSync(outside, join(home, 'Library', 'Audio'), process.platform === 'win32' ? 'junction' : 'dir')
+    expect(() => createCaptureProfile(tempDir(), { platform: 'darwin', userHome: home, env: hosted }))
+      .toThrow('capture-profile-parent-untrusted')
+    expect(existsSync(join(outside, 'Plug-Ins'))).toBe(false)
+  })
+
+  it('refuses to clean a replaced profile and leaves the replacement and original data intact', () => {
+    const home = tempDir()
+    const owned = createCaptureProfile(tempDir(), { platform: 'darwin', userHome: home, env: hosted })
+    const original = `${owned.profileDir}-moved`
+    writeFileSync(join(owned.profileDir, 'original'), 'owned synthetic data')
+    renameSync(owned.profileDir, original)
+    mkdirSync(owned.profileDir)
+    const replacement = join(owned.profileDir, 'replacement')
+    writeFileSync(replacement, 'unowned data')
+
+    expect(() => owned.cleanup()).toThrow('capture-profile-cleanup-unowned')
+    expect(readFileSync(replacement, 'utf8')).toBe('unowned data')
+    expect(readFileSync(join(original, 'original'), 'utf8')).toBe('owned synthetic data')
+  })
+
+  it('preserves the work-directory profile location on nonmac platforms without touching the injected home', () => {
+    const home = tempDir()
+    const work = tempDir()
+    const owned = createCaptureProfile(work, { platform: 'linux', userHome: home, env: {} })
+    expect(owned.profileDir).toBe(join(work, 'profile'))
+    expect(existsSync(owned.profileDir)).toBe(true)
+    expect(existsSync(join(home, 'Library'))).toBe(false)
+    owned.cleanup()
+  })
+
+  it('cleans the owned profile even when installer or WAV setup fails before readiness', async () => {
+    const calls: string[] = []
+    const setupError = new Error('synthetic setup failed')
+    const profile = { profileDir: '/injected/profile', cleanup: () => { calls.push('cleanup') } }
+    await expect(runWithCaptureProfile(profile, async () => { throw setupError })).rejects.toBe(setupError)
+    expect(calls).toEqual(['cleanup'])
+  })
+
+  it('keeps an owned-profile cleanup failure after readiness as FAIL', async () => {
+    const state = observed()
+    const profile = { profileDir: '/injected/profile', cleanup: () => { throw new Error('capture-profile-cleanup-unowned') } }
+    const returned = await runWithCaptureProfile(profile, async () => state)
+    expect(returned).toBe(state)
+    expect(returned.driverError).toBe(true)
+    expect(judge(returned)).toMatchObject({ verdict: 'FAIL', exitCode: 1 })
+  })
+
+  it('surfaces an owned-profile cleanup failure before readiness as a precondition error', async () => {
+    const cleanupError = new Error('capture-profile-cleanup-unowned')
+    const profile = { profileDir: '/injected/profile', cleanup: () => { throw cleanupError } }
+    await expect(runWithCaptureProfile(profile, async () => ({ ready: false }))).rejects.toBe(cleanupError)
   })
 })
 
@@ -568,7 +673,7 @@ describe('the report', () => {
 })
 
 describe('smoke runner workspace', () => {
-  it('places the app profile and capture WAV under the artifact workspace, not the macOS temp directory', () => {
+  it('keeps the installed app work directory under the artifact workspace', () => {
     const workspace = process.platform === 'win32' ? 'D:\\workspace\\repo' : '/workspace/repo'
     expect(smokeWorkDir('capture-report', workspace)).toBe(resolve(workspace, 'capture-report', 'work'))
   })
