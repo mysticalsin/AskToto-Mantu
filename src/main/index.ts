@@ -940,14 +940,11 @@ function makeRefreshDustAuth(current: {
 freezeAsciiUserAgent(app)
 if (process.platform === 'darwin') process.env.ASKTOTO_LOCAL_KEYSTORE ??= '1'
 
-// Self-test must own a throwaway userData before anything resolves userData; no-op unless
-// devEnv(ASKTOTO_SELFTEST). Setting ASKTOTO_USERDATA lets the ASKTOTO_USERDATA handling immediately
-// below, and resolveMeetingsFolder()'s own ASKTOTO_USERDATA check (transcripts.ts), apply the throwaway
-// directory through the one QA-isolation mechanism instead of a second, self-test-only one (M2-0004).
+// devEnv(ASKTOTO_SELFTEST) alone selects throwaway userData before any path resolves. ASKTOTO_USERDATA
+// then isolates the profile and resolveMeetingsFolder through the existing QA mechanism (M2-0004).
 redirectSelfTestUserData()
 
-// Select the final user-data profile before crashReporter (or any other Electron service) can resolve
-// a default path. In particular, ASKTOTO_USERDATA must isolate physical QA from a real encrypted profile.
+// Select the final profile before Electron services resolve paths; ASKTOTO_USERDATA isolates physical QA from real encrypted data.
 if (process.env.ASKTOTO_USERDATA) app.setPath('userData', process.env.ASKTOTO_USERDATA)
 
 // Unpackaged (npm run dev / QA) runs must never share the packaged app's userData: its settings.json

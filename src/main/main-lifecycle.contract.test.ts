@@ -23,6 +23,17 @@ function sliceBetween(from: string, to: string): string {
   return indexSrc.slice(start, end)
 }
 
+describe('M2-0205 — one ledger mode audit after profile override and logging setup', () => {
+  it('initializes the audit from the effective profile before other startup work', () => {
+    const ready = indexSrc.indexOf('app.whenReady().then(async () => {')
+    const override = indexSrc.indexOf("if (process.env.ASKTOTO_USERDATA) app.setPath('userData', process.env.ASKTOTO_USERDATA)")
+    expect(override).toBeGreaterThan(-1)
+    expect(ready).toBeGreaterThan(override)
+    expect(indexSrc.match(/auditIngestLedgerModeOnce\(getSettings\(\)\)/g)).toHaveLength(1)
+    expect(indexSrc.slice(ready)).toMatch(/^app\.whenReady\(\)\.then\(async \(\) => \{\s+initLogging\(\)[^\n]*\n\s*(?:\/\/[^\n]*\n\s*)*auditIngestLedgerModeOnce\(getSettings\(\)\)/)
+  })
+})
+
 describe('MQA-155 — a failed post-sweep source refresh is observed, never fabricated into an app.crash', () => {
   type Deps = {
     sweepExpiredMeetings: (days: number) => Promise<{ deleted: number }>

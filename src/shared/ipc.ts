@@ -1064,22 +1064,18 @@ export const BaseSettingsSchema = z.object({
   // the final recap/summary + answers are written in this language ('auto' = match the conversation).
   outputLanguage: z.string().max(40).default('auto'),
   summaryLanguage: z.string().max(40).default('auto'), // recap/summary language ('auto' = follow outputLanguage)
-  // Encrypt saved transcripts/notes at rest (OS keychain). On by default: recorded third-party speech
-  // usually lands in a OneDrive-synced folder, so plaintext should be the opt-out, not the opt-in. Turn
-  // this off only if something outside Métis (a separate Dust/knowledge-graph pipeline pointed directly
-  // at the meetings folder) needs to read the raw markdown — Métis's own recall/search already decrypts
-  // transparently either way. See main/transcripts.ts.
+  // Encrypt saved transcripts/notes at rest by default: third-party speech often lands in a synced folder.
+  // Disable only for external pipelines that need raw markdown; Métis recall/search decrypt either way.
+  // See main/transcripts.ts.
   encryptTranscripts: z.boolean().default(true),
   // M2-0205: rollout mode belongs to this userData profile. Legacy remains the shipped T1 default;
   // expand mirrors writes, switch uses userData while retaining the legacy rollback ledger.
   ingestLedgerMode: z.enum(['legacy', 'expand', 'switch']).default('legacy'),
-  // Task MI-5 — publish a plaintext markdown mirror (entity pages + per-meeting note cards + an
-  // llms.txt-shaped index) under `<meetingsFolder>/wiki/` so Dust/graphify/any agent can read the
-  // CRM-corrected brain even while encryptTranscripts keeps the raw transcripts locked. First-run
-  // default is derived from `!encryptTranscripts` (see main/store.ts's getSettings — computed once,
-  // only while the key has never been explicitly chosen); the schema default below only matters for a
-  // brand-new BaseSettingsSchema.parse() call site that doesn't go through that derivation (e.g. tests).
-  // Every publish.ts entry point re-checks this flag itself, so it's always safe to leave off.
+  // Task MI-5 — publish plaintext entity pages, meeting note cards and llms.txt under `<meetingsFolder>/wiki/`
+  // for external readers while raw transcripts stay encrypted. getSettings (main/store.ts) derives the
+  // first-run default from !encryptTranscripts only while the key has never been explicitly chosen.
+  // The schema default serves raw BaseSettingsSchema.parse() callers (e.g. tests).
+  // Every publish.ts entry point rechecks this flag, so leaving it off is safe.
   publishBrainPages: z.boolean().default(false),
   // Auto-delete saved meetings older than N days (GDPR/CCPA storage-limitation control). 0 = off, keep
   // forever (the historical default — an explicit choice, not a silent one, since flipping this on is

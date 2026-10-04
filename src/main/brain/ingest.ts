@@ -2100,20 +2100,18 @@ function maybeFinishDrain(): void {
 }
 
 function pump(): void {
-  // Keep starting extractions until EXTRACT_CONCURRENCY are in flight or nothing left qualifies. Each
-  // iteration re-finds the first job pump() can actually act on: a live job and a local reconcile job
-  // always qualify, while a model-backed backfill job only qualifies while a provider is configured. A provider can be removed (cleared key, CLI
-  // disconnected) after startBackfill() already queued jobs — re-checking here, not just at queue time,
-  // stops a mid-backfill provider loss from burning every remaining job on a guaranteed "No configured AI
-  // provider" failure (each with its one reinforcement retry, i.e. 2 doomed calls per job). Backfill jobs
-  // stay AT THE FRONT of the queue (never removed here) so a live job enqueued behind a stalled backfill
-  // still gets picked and processed — the stall must never starve normal per-meeting ingests.
-  while (extracting.size < EXTRACT_CONCURRENCY) {
-    let s: Settings | null = null
+  // Availability can change after admission while a scan or pending write awaits. Suspend queued work
+  // before starting another extraction. Live/reconcile jobs may bypass a missing provider, never an
+  // unavailable ledger; provider-stalled backfill stays queued without starving live saves.
+  while (extracting.size < EXTRACT_CONCURRENCY && queue.length > 0) {
+    const s = getSettings()
+    if (indexUnavailable(s)) {
+      reportDeferred(queue[0].origin === 'backfill' ? 'backfill' : 'ingest', 'ledger_unavailable')
+      break
+    }
     const deferral = maintenanceDeferral()
     const idx = queue.findIndex((j) => {
       if (j.origin !== 'backfill' || j.strategy === 'reconcile') return true
-      s ??= getSettings()
       return hasUsableProvider(s) &&
         !localExtractionShouldYield(s) &&
         (j.trigger === 'user' || deferral === null)
@@ -2123,16 +2121,14 @@ function pump(): void {
       // handling: no configured provider is something only the user can fix (say so, once per stall),
       // while MQA-048's yield to a live local stream clears itself within one meeting — logging that
       // would be noise, and claiming "no configured AI provider" for it would be wrong.
-      if (queue.length > 0 && !hasUsableProvider(s ?? getSettings()) && !loggedNoProviderStall) {
+      if (queue.length > 0 && !hasUsableProvider(s) && !loggedNoProviderStall) {
         loggedNoProviderStall = true
         mainLog.warn('[brain] backfill paused: no configured AI provider — will resume next time one is available')
       }
       break
     }
-    // MQA-048: the sidecar cannot run two extractions at once, so starting a second only steals the live
-    // meeting's slot. Checked after the search, not in the while condition, so the single-job path never
-    // pays for a Settings read it cannot act on.
-    if (extracting.size > 0 && extractConcurrency(s ?? getSettings()) <= extracting.size) break
+    // MQA-048: starting a second local extraction would steal the live meeting's sidecar slot.
+    if (extracting.size > 0 && extractConcurrency(s) <= extracting.size) break
     loggedNoProviderStall = false
     const [job] = queue.splice(idx, 1)
     const endMaintenance = isUnattendedModelWork(job) ? beginMaintenance() : undefined

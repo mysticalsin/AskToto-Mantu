@@ -6,7 +6,7 @@ import { invalidateMatchKeyDir, resetMatchKeyCacheForTests } from './match-key-c
 import { BrainIndexSchema, BrainGraphSchema, PersonEntitySchema, AccountEntitySchema, DealEntitySchema, MeetingExtractionSchema, BRAIN_SCHEMA_VERSION, type BrainIndex, type BrainGraph, type PersonEntity, type AccountEntity, type DealEntity, type MeetingExtraction, type Confidence, type ProvenantField, type IndexUnavailableCause } from '@shared/brain'
 import { resolveMeetingsFolder, readSavedFile, writeSaved, decodeSavedResult, envelopeKeyKind } from '../transcripts'
 import { classifyAll, storageAt } from '../infra/storage/meetings-storage'
-import { activeIngestLedgerPath, classifyIngestLedgerBytes, ingestLedgerMode, readUserDataIngestLedger, seedUserDataIngestLedgerFromLegacy, type IngestLedgerLoad, userDataIngestLedgerPath, writeIngestLedger } from '../infra/storage/ingest-ledger'
+import { activeIngestLedgerPath, classifyIngestLedgerBytes, deleteAllUserDataIngestLedgers, deleteCurrentUserDataIngestLedger, ingestLedgerMode, readIngestLedgerPath, readIngestLedgerPathSync, seedUserDataIngestLedgerFromLegacy, type IngestLedgerLoad, userDataIngestLedgerPath, writeIngestLedger } from '../infra/storage/ingest-ledger'
 import { mainLog, auditLog } from '../logger'
 import { fileKeyState, isKeychainAvailable } from '../secrets'
 
@@ -33,26 +33,6 @@ const WIN_RESERVED_NAMES = new Set([
   'com1', 'com2', 'com3', 'com4', 'com5', 'com6', 'com7', 'com8', 'com9',
   'lpt1', 'lpt2', 'lpt3', 'lpt4', 'lpt5', 'lpt6', 'lpt7', 'lpt8', 'lpt9'
 ])
-
-const removePathTreeSync = rmSync
-const readDirectoryEntriesSync = readdirSync
-
-function deleteCurrentUserDataIngestLedger(settings: Settings): void {
-  removePathTreeSync(userDataIngestLedgerPath(settings), { force: true })
-}
-
-function deleteAllUserDataIngestLedgers(settings: Settings): void {
-  const current = userDataIngestLedgerPath(settings)
-  deleteCurrentUserDataIngestLedger(settings)
-  let names: string[], dir = dirname(current)
-  try {
-    names = readDirectoryEntriesSync(dir)
-  } catch (e) {
-    if (errnoCode(e) === 'ENOENT') return
-    throw e
-  }
-  for (const name of names) if (/^index-[0-9a-f]{16}\.json$/i.test(name)) removePathTreeSync(join(dir, name), { force: true })
-}
 
 export function slugify(s: string): string {
   const full = s
@@ -538,7 +518,7 @@ export function classifyIndexBytes(buf: Buffer): IndexLoad {
   return classifyIngestLedgerBytes(buf)
 }
 
-// Stat-keyed memo, one entry per `.brain` dir's index.json. NOT session state: an entry is used only
+// Stat-keyed memo, one entry per ledger path in the meetings folder or userData. An entry is used only
 // while (mtimeMs,size) still match the file on disk — it ends by itself the moment the bytes change
 // (another device/owner rewrites them, an explicit purge), so nothing in memory ever outlives the file.
 // The (-1,-1) key stands for "stat itself failed (non-ENOENT)".
@@ -604,32 +584,18 @@ function setAsideCorruptIndex(p: string): ResolvedIndex {
 }
 function readIndexPathSync(p: string): { load: IndexLoad; mtimeMs: number; size: number; hit: IndexCacheEntry | undefined } {
   const hit = indexCache.get(p)
-  let mtimeMs: number
-  let size: number
-  try {
-    const st = statSync(p)
-    mtimeMs = st.mtimeMs
-    size = st.size
-  } catch (e) {
-    if (errnoCode(e) === 'ENOENT') { indexCache.delete(p); return { load: { kind: 'absent' }, mtimeMs: -1, size: -1, hit } }
-    const load = recordUnavailable(p, hit, -1, -1, { kind: 'unavailable', cause: 'io', detail: errnoCode(e) })
-    return { load, mtimeMs: -1, size: -1, hit }
-  }
-  if (hit && hit.mtimeMs === mtimeMs && hit.size === size && !ioRetryDue(hit)) return { load: hit.load, mtimeMs, size, hit }
-  let buf: Buffer
-  try {
-    buf = readFileSync(p)
-  } catch (e) {
-    const code = errnoCode(e)
-    if (code === 'ENOENT') { indexCache.delete(p); return { load: { kind: 'absent' }, mtimeMs: -1, size: -1, hit } }
-    const load = recordUnavailable(p, hit, mtimeMs, size, { kind: 'unavailable', cause: 'io', detail: code })
-    return { load, mtimeMs, size, hit }
-  }
-  return { load: classifyIndexBytes(buf), mtimeMs, size, hit }
+  return { ...readIngestLedgerPathSync(p, hit && !ioRetryDue(hit) ? hit : undefined), hit }
+}
+
+async function readIndexPathAsync(p: string): Promise<ReturnType<typeof readIndexPathSync>> {
+  const hit = indexCache.get(p)
+  return { ...await readIngestLedgerPath(p, hit && !ioRetryDue(hit) ? hit : undefined), hit }
 }
 
 function finishIndexLoad(p: string, read: ReturnType<typeof readIndexPathSync>): ResolvedIndex {
   const { load: classified, mtimeMs, size, hit } = read
+  // Polling a cached classification must not restart its I/O retry window.
+  if (hit && classified === hit.load) return hit.load
   const load: ResolvedIndex = classified.kind === 'corrupt' ? setAsideCorruptIndex(p) : classified
   if (load.kind === 'absent') {
     indexCache.delete(p); return load
@@ -641,6 +607,7 @@ function finishIndexLoad(p: string, read: ReturnType<typeof readIndexPathSync>):
 
 function finishReadOnlyIndexLoad(p: string, read: ReturnType<typeof readIndexPathSync>): ResolvedIndex {
   const { load: classified, mtimeMs, size, hit } = read
+  if (hit && classified === hit.load) return hit.load
   const load: ResolvedIndex = classified.kind === 'corrupt' ? { kind: 'unavailable', cause: 'corrupt-kept' } : classified
   if (load.kind === 'absent') {
     indexCache.delete(p); return load
@@ -652,6 +619,11 @@ function finishReadOnlyIndexLoad(p: string, read: ReturnType<typeof readIndexPat
 
 function loadIndex(s: Settings): ResolvedIndex {
   const legacyPath = join(brainDir(s), INDEX_REL)
+  if (ingestLedgerMode(s) === 'expand') {
+    const mirrorPath = userDataIngestLedgerPath(s)
+    const mirror = finishReadOnlyIndexLoad(mirrorPath, readIndexPathSync(mirrorPath))
+    if (mirror.kind === 'unavailable') return mirror
+  }
   const p = activeIngestLedgerPath(s, legacyPath)
   const current = finishIndexLoad(p, readIndexPathSync(p))
   if (current.kind !== 'absent' || ingestLedgerMode(s) !== 'switch') return current
@@ -660,15 +632,18 @@ function loadIndex(s: Settings): ResolvedIndex {
 
 async function loadIndexAsync(s: Settings): Promise<ResolvedIndex> {
   const legacyPath = join(brainDir(s), INDEX_REL), p = activeIngestLedgerPath(s, legacyPath)
+  if (ingestLedgerMode(s) === 'expand') {
+    const mirrorPath = userDataIngestLedgerPath(s)
+    const mirror = finishReadOnlyIndexLoad(mirrorPath, await readIndexPathAsync(mirrorPath))
+    if (mirror.kind === 'unavailable') return mirror
+  }
   if (ingestLedgerMode(s) === 'switch') {
-    const hit = indexCache.get(p)
-    const current = await readUserDataIngestLedger(s)
-    const resolved = current.load.kind === 'absent' ? await seedUserDataIngestLedgerFromLegacy(s, legacyPath) : current
-    const load: ResolvedIndex = resolved.load.kind === 'corrupt' ? setAsideCorruptIndex(p) : resolved.load
-    if (load.kind === 'absent') { indexCache.delete(p); return load }
-    if (load.kind === 'unavailable') return recordUnavailable(p, hit, resolved.mtimeMs, resolved.size, load)
-    indexCache.set(p, { mtimeMs: resolved.mtimeMs, size: resolved.size, at: Date.now(), load })
-    return load
+    const current = finishIndexLoad(p, await readIndexPathAsync(p))
+    if (current.kind !== 'absent') return current
+    const legacy = finishReadOnlyIndexLoad(legacyPath, await readIndexPathAsync(legacyPath))
+    if (legacy.kind !== 'ready') return legacy
+    const seeded = await seedUserDataIngestLedgerFromLegacy(s, legacyPath, legacy.index)
+    return finishIndexLoad(p, { ...seeded, hit: indexCache.get(p) })
   }
   const hit = indexCache.get(p)
   const gateway = storageAt(resolveMeetingsFolder(s))

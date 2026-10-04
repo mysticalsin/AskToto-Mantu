@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { app } from 'electron'
 import type { Settings } from '@shared/ipc'
@@ -77,13 +75,4 @@ describe('one content-free active-mode audit per launch', () => {
     expect(audit).toHaveBeenLastCalledWith('brain.ingest_ledger.mode', { mode: 'switch' })
   })
 
-  it('initializes the audit from effective settings after profile override and logging setup', () => {
-    const source = readFileSync(join(__dirname, '../../index.ts'), 'utf8').replace(/\r\n/g, '\n')
-    const ready = source.indexOf('app.whenReady().then(async () => {')
-    const override = source.indexOf("if (process.env.ASKTOTO_USERDATA) app.setPath('userData', process.env.ASKTOTO_USERDATA)")
-    expect(override).toBeGreaterThan(-1)
-    expect(ready).toBeGreaterThan(override)
-    expect(source.match(/auditIngestLedgerModeOnce\(getSettings\(\)\)/g)).toHaveLength(1)
-    expect(source.slice(ready)).toMatch(/^app\.whenReady\(\)\.then\(async \(\) => \{\s+initLogging\(\)[^\n]*\n\s*(?:\/\/[^\n]*\n\s*)*auditIngestLedgerModeOnce\(getSettings\(\)\)/)
-  })
 })

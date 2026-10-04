@@ -1,4 +1,5 @@
 import { mkdir, readFile, rm, stat } from 'node:fs/promises'
+import { readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { app } from 'electron'
@@ -47,6 +48,28 @@ export function userDataIngestLedgerPath(settings: Settings): string {
   return join(app.getPath('userData'), 'brain', `index-${folderKey}.json`)
 }
 
+export function deleteCurrentUserDataIngestLedger(settings: Settings): void {
+  rmSync(userDataIngestLedgerPath(settings), { force: true })
+}
+
+/** Erase only filenames owned by the ledger rollout; rebuild keeps its quarantine copies. */
+export function deleteAllUserDataIngestLedgers(settings: Settings): void {
+  const dir = dirname(userDataIngestLedgerPath(settings))
+  deleteCurrentUserDataIngestLedger(settings)
+  let names: string[]
+  try {
+    names = readdirSync(dir)
+  } catch (e) {
+    if (errnoCode(e) === 'ENOENT') return
+    throw e
+  }
+  const ledgerName = /^index-[0-9a-f]{16}\.json$/i
+  const snapshotName = /^index\.corrupt-auto-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[0-9a-f]{6}\.json$/
+  for (const name of names) {
+    if (ledgerName.test(name) || snapshotName.test(name)) rmSync(join(dir, name), { force: true })
+  }
+}
+
 export function activeIngestLedgerPath(settings: Settings, legacyPath: string, mode = ingestLedgerMode(settings)): string {
   return mode === 'switch' ? userDataIngestLedgerPath(settings) : legacyPath
 }
@@ -72,8 +95,25 @@ function errnoCode(e: unknown): string | undefined {
   return (e as NodeJS.ErrnoException).code
 }
 
-export async function readUserDataIngestLedger(settings: Settings): Promise<IngestLedgerResolved> {
-  const p = userDataIngestLedgerPath(settings)
+/** The caller excludes expired I/O failures from cached; unchanged decode failures never retry. */
+export function readIngestLedgerPathSync(p: string, cached?: IngestLedgerResolved): IngestLedgerResolved {
+  let current: ReturnType<typeof statSync>
+  try {
+    current = statSync(p)
+  } catch (e) {
+    if (errnoCode(e) === 'ENOENT') return { load: { kind: 'absent' }, mtimeMs: -1, size: -1 }
+    return { load: { kind: 'unavailable', cause: 'io', detail: errnoCode(e) }, mtimeMs: -1, size: -1 }
+  }
+  if (cached && cached.mtimeMs === current.mtimeMs && cached.size === current.size) return cached
+  try {
+    return { load: classifyIngestLedgerBytes(readFileSync(p)), mtimeMs: current.mtimeMs, size: current.size }
+  } catch (e) {
+    if (errnoCode(e) === 'ENOENT') return { load: { kind: 'absent' }, mtimeMs: -1, size: -1 }
+    return { load: { kind: 'unavailable', cause: 'io', detail: errnoCode(e) }, mtimeMs: current.mtimeMs, size: current.size }
+  }
+}
+
+export async function readIngestLedgerPath(p: string, cached?: IngestLedgerResolved): Promise<IngestLedgerResolved> {
   let current: Awaited<ReturnType<typeof stat>>
   try {
     current = await stat(p)
@@ -81,6 +121,7 @@ export async function readUserDataIngestLedger(settings: Settings): Promise<Inge
     if (errnoCode(e) === 'ENOENT') return { load: { kind: 'absent' }, mtimeMs: -1, size: -1 }
     return { load: { kind: 'unavailable', cause: 'io', detail: errnoCode(e) }, mtimeMs: -1, size: -1 }
   }
+  if (cached && cached.mtimeMs === current.mtimeMs && cached.size === current.size) return cached
   try {
     return {
       load: classifyIngestLedgerBytes(await readFile(p)),
@@ -93,28 +134,29 @@ export async function readUserDataIngestLedger(settings: Settings): Promise<Inge
   }
 }
 
+export async function readUserDataIngestLedger(settings: Settings, cached?: IngestLedgerResolved): Promise<IngestLedgerResolved> {
+  return readIngestLedgerPath(userDataIngestLedgerPath(settings), cached)
+}
+
 export async function seedUserDataIngestLedgerFromLegacy(
   settings: Settings,
-  legacyPath: string
+  legacyPath: string,
+  legacyIndex?: BrainIndex
 ): Promise<IngestLedgerResolved> {
-  let legacyBytes: Buffer
-  try {
-    legacyBytes = await readFile(legacyPath)
-  } catch (e) {
-    if (errnoCode(e) === 'ENOENT') return { load: { kind: 'absent' }, mtimeMs: -1, size: -1 }
-    return { load: { kind: 'unavailable', cause: 'io', detail: errnoCode(e) }, mtimeMs: -1, size: -1 }
-  }
-  const legacyLoad = classifyIngestLedgerBytes(legacyBytes)
-  if (legacyLoad.kind !== 'ready') {
-    const load = legacyLoad.kind === 'corrupt' ? { kind: 'unavailable', cause: 'corrupt-kept' } as const : legacyLoad
-    return { load, mtimeMs: -1, size: -1 }
+  if (!legacyIndex) {
+    const legacy = await readIngestLedgerPath(legacyPath)
+    if (legacy.load.kind !== 'ready') {
+      const load = legacy.load.kind === 'corrupt' ? { kind: 'unavailable', cause: 'corrupt-kept' } as const : legacy.load
+      return { ...legacy, load }
+    }
+    legacyIndex = legacy.load.index
   }
   const userDataPath = userDataIngestLedgerPath(settings)
   try {
     await mkdir(dirname(userDataPath), { recursive: true })
-    await writeSaved(userDataPath, JSON.stringify(legacyLoad.index, null, 2), !!settings.encryptTranscripts)
+    await writeSaved(userDataPath, JSON.stringify(legacyIndex, null, 2), !!settings.encryptTranscripts)
     const current = await stat(userDataPath)
-    return { load: { kind: 'ready', index: legacyLoad.index }, mtimeMs: current.mtimeMs, size: current.size }
+    return { load: { kind: 'ready', index: legacyIndex }, mtimeMs: current.mtimeMs, size: current.size }
   } catch (e) {
     return { load: { kind: 'unavailable', cause: 'io', detail: errnoCode(e) }, mtimeMs: -1, size: -1 }
   }
