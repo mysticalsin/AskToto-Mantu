@@ -49,8 +49,8 @@ export const ARTIFACT_CONTRACT = Object.freeze({
 /** @type {Readonly<SelectorContract>} */
 export const REVIEWED_SELECTOR = Object.freeze({
   // Independent Codex review: PASS, required changes none, at this exact M2-0205 source commit.
-  sourceCommit: '4b802065dc930046c8901319b4c9d3897f307bb6',
-  sourceSha256: 'd43e6040d3c0cbb1b5a3377fb5efe584ac5abb1b557632e3e4103741898d624d',
+  sourceCommit: 'bd8a74a6badbbfbc09b725173dc1725fdebd76cd',
+  sourceSha256: 'e2393a47824033466247061d8cddcda837d35f181b7fa090327f35dc8b1343d0',
   sourcePath: 'src/main/infra/storage/ingest-ledger.ts',
   settingsFile: 'settings.json',
   setting: 'ingestLedgerMode',
