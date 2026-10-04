@@ -9,10 +9,10 @@
  * meeting-history driver.
  */
 import { execFileSync, spawn } from 'node:child_process'
-import { closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
-import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { homedir, tmpdir } from 'node:os'
+import { basename, isAbsolute, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { writeRepresentativeProfile } from '../census/profile.mjs'
 import { englishSentences, writeCaptureWav } from './capture-wav.mjs'
@@ -75,6 +75,74 @@ export function seedProfile(profileDir) {
   }
   writeFileSync(join(profileDir, 'settings.json'), `${JSON.stringify(seeded, null, 2)}\n`, { mode: 0o600 })
   return { settings: seeded, meetingsFolder }
+}
+
+/**
+ * The unchanged macOS audio sandbox reads the per-user audio directory. Hosted CI puts only its fresh
+ * synthetic profile there; the verified installed app stays in the artifact workspace. Other platforms
+ * keep the existing work-directory profile. Existing directories and plug-ins are never changed.
+ */
+export function createCaptureProfile(workDir, { platform = process.platform, userHome = homedir(), env = process.env } = {}) {
+  let profileDir = join(workDir, 'profile')
+  let trustedParent = null
+  if (platform === 'darwin') {
+    if (env.GITHUB_ACTIONS !== 'true' || env.RUNNER_ENVIRONMENT !== 'github-hosted') {
+      throw new Error('capture-profile-hosted-ci-required')
+    }
+    if (!isAbsolute(userHome)) throw new Error('capture-profile-parent-untrusted')
+    const home = realpathSync(userHome)
+    const parents = [join(home, 'Library'), join(home, 'Library', 'Audio'), join(home, 'Library', 'Audio', 'Plug-Ins')]
+    const assertParent = (path) => {
+      const info = lstatSync(path)
+      if (!info.isDirectory() || info.isSymbolicLink() || realpathSync(path) !== path) {
+        throw new Error('capture-profile-parent-untrusted')
+      }
+    }
+    for (const path of parents) {
+      try {
+        lstatSync(path)
+      } catch (error) {
+        if (error?.code !== 'ENOENT') throw error
+        mkdirSync(path, { mode: 0o700 })
+      }
+      assertParent(path)
+    }
+    trustedParent = () => {
+      for (const path of parents) assertParent(path)
+    }
+    profileDir = mkdtempSync(join(parents[2], 'metis-qa-capture-'))
+  } else {
+    mkdirSync(profileDir, { recursive: true })
+  }
+  const identity = lstatSync(profileDir)
+  return {
+    profileDir,
+    cleanup() {
+      if (!existsSync(profileDir)) return
+      trustedParent?.()
+      const current = lstatSync(profileDir)
+      if (!current.isDirectory() || current.isSymbolicLink() || current.dev !== identity.dev || current.ino !== identity.ino) {
+        throw new Error('capture-profile-cleanup-unowned')
+      }
+      rmSync(profileDir, { recursive: true, force: true })
+    }
+  }
+}
+
+/** Always clean the owned profile; a cleanup failure after readiness remains a failed capture. */
+export async function runWithCaptureProfile(profile, run) {
+  let observed = null
+  try {
+    observed = await run(profile.profileDir)
+    return observed
+  } finally {
+    try {
+      profile.cleanup()
+    } catch (error) {
+      if (!observed?.ready) throw error
+      observed.driverError = true
+    }
+  }
 }
 
 /** The environment and arguments of the launch; the profile is the only place the hook reads the WAV from. */
@@ -518,6 +586,8 @@ function diagnosticSource(observed) {
  * Runs the capture phases that begin only after the overlay is usable. Every failure here is evidence that the
  * candidate failed its smoke, not that the host lacked a precondition. Cleanup remains ordered and exhaustive:
  * one failed diagnostic or filesystem operation does not prevent later process and workspace cleanup.
+ * @param {any} observed
+ * @param {{ drive: () => unknown, harvest: (captured: unknown) => unknown, cleanup?: Array<() => unknown> }} steps
  */
 export async function runPostReadySteps(observed, { drive, harvest, cleanup = [] }) {
   let captured = null
@@ -560,10 +630,13 @@ async function runPreReadyCleanup(steps) {
  * `timings` are milliseconds since the launch.
  */
 export async function runFileCapture({ installer, workDir = mkdtempSync(join(tmpdir(), 'metis-file-capture-')), listenMs = LISTEN_MS, reportDir = null }) {
+  const profile = createCaptureProfile(workDir)
+  return runWithCaptureProfile(profile, (profileDir) => runFileCaptureInProfile({ installer, workDir, listenMs, reportDir, profileDir }))
+}
+
+async function runFileCaptureInProfile({ installer, workDir, listenMs, reportDir, profileDir }) {
   const installDir = join(workDir, 'app')
-  const profileDir = join(workDir, 'profile')
   mkdirSync(installDir, { recursive: true })
-  mkdirSync(profileDir, { recursive: true })
   const executable = installQaZip(installer, installDir)
   const { meetingsFolder } = seedProfile(profileDir)
   const { path: wavPath } = writeCaptureWav(profileDir)
