@@ -404,7 +404,7 @@ function nativePrompt() {
   try { const value = JSON.parse(result.stdout); return typeof value.blocked === 'boolean' ? value.blocked : null } catch { return null }
 }
 
-async function probeApp(port, seeded, snapshot, mode, contract) {
+export async function probeApp(port, seeded, snapshot, mode, contract) {
   const { chromium } = await import('playwright-core')
   let browser
   try {

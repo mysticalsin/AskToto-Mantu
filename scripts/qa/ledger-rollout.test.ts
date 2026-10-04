@@ -1,8 +1,9 @@
-import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { createCipheriv, createHash } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { chromium, type Browser } from 'playwright-core'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   ARTIFACT_CONTRACT,
   MODES,
@@ -13,6 +14,7 @@ import {
   launchEnv,
   observeLaunchProcesses,
   parseArgs,
+  probeApp,
   runPackaged,
   seedProfile,
   setProfileMode,
@@ -22,6 +24,8 @@ import {
   signalCapturedProcesses,
   userDataLedgerPath
 } from './ledger-rollout.mjs'
+
+vi.mock('playwright-core', () => ({ chromium: { connectOverCDP: vi.fn() } }))
 
 type Entry = Record<string, unknown>
 type Ledger = { exists: boolean; readable: boolean; sha256: string | null; entries: Record<string, Entry> | null }
@@ -434,6 +438,34 @@ describe('fresh profile and production precondition', () => {
     expect(() => setProfileMode(seeded, 'invented')).toThrow()
   })
 
+  it.each(['ATKENC1', 'ATKENC2'])('restores only harness-owned synthetic settings after an encrypted %s startup write', (marker) => {
+    const seeded = seedProfile(root, NOW)
+    const settingsPath = join(seeded.profile, 'settings.json')
+    const baselineSettings = JSON.parse(readFileSync(settingsPath, 'utf8'))
+    const legacyBytes = readFileSync(seeded.legacyPath)
+    const key = Buffer.alloc(32, 0x31)
+    const keyPath = join(seeded.profile, 'secret-key.bin')
+    writeFileSync(keyPath, key)
+    mkdirSync(join(seeded.profile, 'brain'), { recursive: true })
+    const userDataBytes = Buffer.from(JSON.stringify({ ingested: { [SOURCES.completed]: completed } }))
+    writeFileSync(seeded.userDataPath, userDataBytes)
+    for (const mode of ['legacy', 'expand', 'switch']) {
+      // ATKENC2 uses the real envelope layout from secrets.ts. ATKENC1 is opaque OS ciphertext;
+      // neither needs decrypting to restore the harness's known synthetic, key-free settings.
+      const cipher = createCipheriv('aes-256-gcm', key, Buffer.alloc(12, 0x42))
+      const ciphertext = Buffer.concat([cipher.update(JSON.stringify({ ...baselineSettings, ingestLedgerMode: 'legacy' })), cipher.final()])
+      const encoded = marker === 'ATKENC2'
+        ? Buffer.concat([Buffer.from('ATKENC2\n'), Buffer.alloc(12, 0x42), cipher.getAuthTag(), ciphertext])
+        : Buffer.concat([Buffer.from('ATKENC1\n'), Buffer.from('opaque synthetic safeStorage ciphertext')])
+      writeFileSync(settingsPath, encoded)
+      expect(() => setProfileMode(seeded, mode)).not.toThrow()
+      expect(JSON.parse(readFileSync(settingsPath, 'utf8'))).toEqual({ ...baselineSettings, ingestLedgerMode: mode })
+      expect(readFileSync(keyPath)).toEqual(key)
+      expect(readFileSync(seeded.legacyPath)).toEqual(legacyBytes)
+      expect(readFileSync(seeded.userDataPath)).toEqual(userDataBytes)
+    }
+  })
+
   it('sets no ledger environment selector and clears keys and inherited QA hooks on rollback too', () => {
     const base = { PATH: '/bin', OPENAI_API_KEY: 'secret', GITHUB_TOKEN: 'secret', AZURE_CLIENT_ID: 'secret', ASKTOTO_LEDGER_USERDATA: 'switch', METIS_LEDGER_USERDATA: 'expand', ASKTOTO_FEATURE_LEDGER_USERDATA: 'expand', METIS_HK_M_SCENARIO: 'idle', ELECTRON_RUN_AS_NODE: '1' }
     expect(launchEnv(base, 'fresh-profile', 'expand')).toEqual({ PATH: '/bin', ASKTOTO_USERDATA: 'fresh-profile', METIS_DISABLE_APPLE_FM: '1' })
@@ -452,5 +484,52 @@ describe('fresh profile and production precondition', () => {
     const written = readFileSync(reportPath, 'utf8')
     expect(written).not.toContain('/unavailable/')
     expect(written).not.toContain(SHA256)
+  })
+})
+
+describe('the actual packaged status probe', () => {
+  const folder = 'synthetic-meetings'
+  const settings = {
+    resolvedMeetingsFolder: folder, encryptTranscripts: false, localLlm: { enabled: false },
+    teamTranscriptFolders: [], ingestLedgerMode: 'expand'
+  }
+  const status = (extra: Record<string, unknown> = {}) => ({
+    meetings: 1, ingestedFiles: [SOURCES.completed], failed: 0, exhausted: 1, ...extra
+  })
+  const entries = { [SOURCES.completed]: completed, [SOURCES.exhausted]: exhausted }
+  const invoke = async (inputEntries: Record<string, Entry>, brainStatus: Record<string, unknown>) => {
+    vi.stubGlobal('window', { toto: { getSettings: async () => settings, brainStatus: async () => brainStatus } })
+    // Invoke probeApp's real page.evaluate callback; only the transport is synthetic.
+    const evaluate = vi.fn(async <T>(callback: (args: T) => unknown, args: T) => callback(args))
+    const close = vi.fn(async () => {})
+    const browser = { contexts: () => [{ pages: () => [{ evaluate }] }], close }
+    vi.mocked(chromium.connectOverCDP).mockResolvedValue(browser as unknown as Browser)
+    const observed = await probeApp(9222, { meetingsFolder: folder }, ledger(inputEntries), 'expand', REVIEWED_SELECTOR)
+    expect(evaluate).toHaveBeenCalledTimes(1)
+    expect(close).toHaveBeenCalledTimes(1)
+    return observed
+  }
+  afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks() })
+
+  it('reads the real disjoint failed=0/exhausted=1 status for the seeded ledger', async () => {
+    expect(await invoke(entries, status())).toEqual({ profileMatched: true, settingsMatched: true, readObserved: true })
+  })
+
+  it('keeps retrying failures, exhausted records and pending checkpoints separate', async () => {
+    const mixed = {
+      ...entries,
+      retrying: { ok: false, attempts: 1, error: 'synthetic retry' },
+      pending: { ok: false, attempts: 0 }
+    }
+    expect(await invoke(mixed, status({ failed: 1 }))).toMatchObject({ readObserved: true })
+    expect(await invoke(mixed, status({ failed: 0 }))).toMatchObject({ readObserved: false })
+    expect(await invoke({ ...entries, exhaustedAgain: { ...exhausted } }, status())).toMatchObject({ readObserved: false })
+    expect(await invoke({ ...entries, exhaustedAgain: { ...exhausted } }, status({ exhausted: 2 }))).toMatchObject({ readObserved: true })
+  })
+
+  it('does not accept missing completed sources, an unreadable index or an error', async () => {
+    expect(await invoke(entries, status({ ingestedFiles: [] }))).toMatchObject({ readObserved: false })
+    expect(await invoke(entries, status({ indexUnavailable: true }))).toMatchObject({ readObserved: false })
+    expect(await invoke(entries, status({ error: 'synthetic unavailable' }))).toMatchObject({ readObserved: false })
   })
 })
