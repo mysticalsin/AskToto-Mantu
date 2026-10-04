@@ -38,7 +38,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, posix } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { MAX_INGEST_ATTEMPTS, SEED_EXTRACTION, sourceObservation } from './ex-suite.mjs'
-import { isInside, listProcesses, ownedProcesses } from './owned-processes.mjs'
+import { isInside, listProcesses, ownedProcesses, survivors } from './owned-processes.mjs'
 
 const QUIT_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'quit-app.mjs')
 export const MODES = Object.freeze(['legacy', 'expand', 'switch', 'rollback'])
@@ -412,17 +412,61 @@ async function probeApp(port, seeded, snapshot) {
   return null
 }
 
-function owned(target, mainPid = null) {
-  return ownedProcesses(listProcesses('darwin'), { mainPid, installRoot: target.installRoot, platform: 'darwin' })
+const sameProcess = (a, b) => !!a && !!b && a.pid === b.pid && a.startedMs === b.startedMs
+const processKey = (entry) => `${entry.pid}:${entry.startedMs}`
+
+/**
+ * Pure launch census. Pin the original main identity only while it has not exited and its executable
+ * resides under this fresh install. Traverse descendants only when that exact identity is still in
+ * the current table. Historical identities preserve reparented external descendants after main exits;
+ * a reused PID can neither replace main nor introduce another process tree into the captured scope.
+ */
+export function observeLaunchProcesses(previous, table, { mainPid, mainExited, installRoot, platform = 'darwin' }) {
+  const closed = previous?.mainExited === true || mainExited === true
+  let main = previous?.main ?? null
+  if (!main && !closed) {
+    const original = table.find((entry) => entry.pid === mainPid && Number.isSafeInteger(entry.pid) && entry.pid > 0 && Number.isFinite(entry.startedMs) && entry.startedMs >= 0 && typeof entry.exe === 'string' && entry.exe.length > 0 && isInside(installRoot, entry.exe, platform))
+    if (original) main = { pid: original.pid, startedMs: original.startedMs }
+  }
+  const originalMainPresent = !closed && main && table.some((entry) => sameProcess(entry, main))
+  const current = ownedProcesses(table, { mainPid: originalMainPresent ? main.pid : null, installRoot, platform })
+  const captured = new Map((previous?.captured ?? []).map((entry) => [processKey(entry), entry]))
+  for (const entry of current) captured.set(processKey(entry), entry)
+  const identities = [...captured.values()]
+  return { main, mainExited: closed, captured: identities, owned: survivors(identities, table, { installRoot, platform }) }
 }
-function stopOwned(target, mainPid) {
-  // Only this fresh install's descendants/residents. Never a process group or a process-name match.
-  for (const entry of owned(target, mainPid)) { try { process.kill(entry.pid, 'SIGKILL') } catch { /* already gone */ } }
+
+/** Fresh identity check immediately before every signal; injectable census/signal keep fixtures synthetic. */
+export function signalCapturedProcesses(readOwned, signal) {
+  let requested = 0
+  const selected = readOwned()
+  for (const entry of selected) {
+    const current = readOwned().find((candidate) => sameProcess(candidate, entry))
+    if (!current) continue
+    try { signal(current.pid, 'SIGKILL'); requested += 1 } catch { /* already gone */ }
+  }
+  return requested
 }
-async function quitCleanly({ target, child, exit, port, env, seeded, mode }) {
+
+function installedResidents(target) {
+  return ownedProcesses(listProcesses('darwin'), { mainPid: null, installRoot: target.installRoot, platform: 'darwin' })
+}
+function launchOwnership(target, child, exit) {
+  let scope = null
+  const read = () => {
+    scope = observeLaunchProcesses(scope, listProcesses('darwin'), {
+      mainPid: child.pid, mainExited: exit.settled, installRoot: target.installRoot, platform: 'darwin'
+    })
+    return scope.owned
+  }
+  // Only captured identities and this fresh install's residents; no process groups or name matches.
+  return { read, stop: () => signalCapturedProcesses(read, (pid, signal) => process.kill(pid, signal)) }
+}
+async function quitCleanly({ ownership, exit, port, env, seeded, mode }) {
   const started = Date.now()
   let quitRequested = false
   while (!exit.settled && Date.now() - started < QUIT_TIMEOUT_MS) {
+    ownership.read()
     const result = spawnSync(process.execPath, [QUIT_SCRIPT], {
       env: { ...launchEnv(env, seeded.profile, mode), METIS_CDP: `http://127.0.0.1:${port}` },
       encoding: 'utf8', timeout: Math.max(1, QUIT_TIMEOUT_MS - (Date.now() - started)), stdio: ['ignore', 'pipe', 'pipe']
@@ -432,14 +476,14 @@ async function quitCleanly({ target, child, exit, port, env, seeded, mode }) {
   }
   await waitFor(() => exit.settled, Math.max(0, QUIT_TIMEOUT_MS - (Date.now() - started)))
   const exitedThroughQuit = quitRequested && exit.settled && exit.code === 0
-  if (!exit.settled) stopOwned(target, child.pid)
-  const empty = await waitFor(() => owned(target).length === 0, OWNED_EXIT_TIMEOUT_MS)
-  if (!empty) stopOwned(target, child.pid)
+  if (!exit.settled) ownership.stop()
+  const empty = await waitFor(() => ownership.read().length === 0, OWNED_EXIT_TIMEOUT_MS)
+  if (!empty) ownership.stop()
   return { quitRequested, quitClean: exitedThroughQuit && empty, quitMs: Date.now() - started }
 }
 
 async function runLaunch({ mode, target, seeded, env, contract }) {
-  if (owned(target).length) throw new Precondition('install-root-in-use')
+  if (installedResidents(target).length) throw new Precondition('install-root-in-use')
   const before = readSnapshot(seeded)
   const port = await freePort()
   const auditFrom = readAudit(seeded.profile).length
@@ -448,6 +492,7 @@ async function runLaunch({ mode, target, seeded, env, contract }) {
   const exit = { settled: false, code: null }
   child.once('exit', (code) => Object.assign(exit, { settled: true, code }))
   child.once('error', () => Object.assign(exit, { settled: true }))
+  const ownership = launchOwnership(target, child, exit)
   const boot = {
     mode, before, after: before, modeAuditObserved: false, modeAuditConflict: false,
     ready: false, profileMatched: false, settingsMatched: false, readObserved: false,
@@ -459,6 +504,7 @@ async function runLaunch({ mode, target, seeded, env, contract }) {
   let quietSince = started
   try {
     while (!exit.settled && Date.now() - started < LAUNCH_TIMEOUT_MS) {
+      const processes = ownership.read()
       const prompt = nativePrompt()
       if (prompt === null) boot.promptMonitorAvailable = false
       if (prompt) boot.promptObserved = true
@@ -473,7 +519,7 @@ async function runLaunch({ mode, target, seeded, env, contract }) {
         boot.ready = true
         boot.timings.readyMs ??= Date.now() - started
       }
-      boot.modelWorkObserved ||= records.some((record) => record?.event === 'provider.request' || record?.event === 'local.runtime.start' || (record?.event === 'sidecar.spawn' && record.name === 'llama-server')) || owned(target, child.pid).some((entry) => /llama-server/i.test(entry.role))
+      boot.modelWorkObserved ||= records.some((record) => record?.event === 'provider.request' || record?.event === 'local.runtime.start' || (record?.event === 'sidecar.spawn' && record.name === 'llama-server')) || processes.some((entry) => /llama-server/i.test(entry.role))
       const current = readSnapshot(seeded)
       boot.after = current
       const stamp = `${current.legacy.sha256}:${current.userData.sha256}`
@@ -494,12 +540,12 @@ async function runLaunch({ mode, target, seeded, env, contract }) {
   } catch { boot.harnessError = true }
   finally {
     try {
-      const quit = await quitCleanly({ target, child, exit, port, env, seeded, mode })
+      const quit = await quitCleanly({ ownership, exit, port, env, seeded, mode })
       boot.quitRequested = quit.quitRequested
       boot.quitClean = quit.quitClean
       boot.timings.quitMs = quit.quitMs
-    } catch { boot.harnessError = true; stopOwned(target, child.pid) }
-    if (!exit.settled) stopOwned(target, child.pid)
+    } catch { boot.harnessError = true; ownership.stop() }
+    if (!exit.settled) ownership.stop()
     boot.after = readSnapshot(seeded)
     const records = readAudit(seeded.profile).slice(auditFrom)
     if (mode !== 'rollback') {
