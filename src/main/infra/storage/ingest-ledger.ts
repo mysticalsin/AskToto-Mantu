@@ -10,9 +10,10 @@ import {
   type IndexUnavailableCause
 } from '@shared/brain'
 import { decodeSavedResult, writeSaved } from '../../transcripts'
+import { auditLog } from '../../logger'
 import { resolveMeetingsFolder } from './paths'
 
-export type IngestLedgerMode = 'legacy' | 'expand' | 'switch'
+export type IngestLedgerMode = Settings['ingestLedgerMode']
 
 export type IngestLedgerLoad =
   | { kind: 'ready'; index: BrainIndex }
@@ -26,23 +27,19 @@ export type IngestLedgerResolved = {
   size: number
 }
 
-const FLAG_VALUES = new Map<string, IngestLedgerMode>([
-  ['legacy', 'legacy'],
-  ['off', 'legacy'],
-  ['0', 'legacy'],
-  ['false', 'legacy'],
-  ['expand', 'expand'],
-  ['1', 'expand'],
-  ['true', 'expand'],
-  ['switch', 'switch']
-])
+/** Shipped selection uses the effective profile settings; environment aliases never select a mode. */
+export function ingestLedgerMode(settings: Pick<Settings, 'ingestLedgerMode'>): IngestLedgerMode {
+  const mode = settings.ingestLedgerMode
+  return mode === 'expand' || mode === 'switch' ? mode : 'legacy'
+}
 
-export function ingestLedgerMode(): IngestLedgerMode {
-  const raw =
-    process.env.ASKTOTO_LEDGER_USERDATA ??
-    process.env.METIS_LEDGER_USERDATA ??
-    process.env.ASKTOTO_FEATURE_LEDGER_USERDATA
-  return FLAG_VALUES.get(String(raw ?? 'legacy').trim().toLowerCase()) ?? 'legacy'
+let modeAudited = false
+
+/** Call after userData setup and initLogging. A failed initialization may retry without losing the record. */
+export function auditIngestLedgerModeOnce(settings: Pick<Settings, 'ingestLedgerMode'>): void {
+  if (modeAudited) return
+  auditLog('brain.ingest_ledger.mode', { mode: ingestLedgerMode(settings) })
+  modeAudited = true
 }
 
 export function userDataIngestLedgerPath(settings: Settings): string {
@@ -50,7 +47,7 @@ export function userDataIngestLedgerPath(settings: Settings): string {
   return join(app.getPath('userData'), 'brain', `index-${folderKey}.json`)
 }
 
-export function activeIngestLedgerPath(settings: Settings, legacyPath: string, mode = ingestLedgerMode()): string {
+export function activeIngestLedgerPath(settings: Settings, legacyPath: string, mode = ingestLedgerMode(settings)): string {
   return mode === 'switch' ? userDataIngestLedgerPath(settings) : legacyPath
 }
 
@@ -128,7 +125,7 @@ export async function deleteUserDataIngestLedger(settings: Settings): Promise<vo
 }
 
 export async function writeIngestLedger(settings: Settings, legacyPath: string, value: BrainIndex): Promise<void> {
-  const mode = ingestLedgerMode()
+  const mode = ingestLedgerMode(settings)
   const body = JSON.stringify(value, null, 2)
   const userDataPath = userDataIngestLedgerPath(settings)
   if (mode === 'switch') {

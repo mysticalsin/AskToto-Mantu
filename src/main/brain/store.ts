@@ -654,13 +654,13 @@ function loadIndex(s: Settings): ResolvedIndex {
   const legacyPath = join(brainDir(s), INDEX_REL)
   const p = activeIngestLedgerPath(s, legacyPath)
   const current = finishIndexLoad(p, readIndexPathSync(p))
-  if (current.kind !== 'absent' || ingestLedgerMode() !== 'switch') return current
+  if (current.kind !== 'absent' || ingestLedgerMode(s) !== 'switch') return current
   return finishReadOnlyIndexLoad(legacyPath, readIndexPathSync(legacyPath))
 }
 
 async function loadIndexAsync(s: Settings): Promise<ResolvedIndex> {
   const legacyPath = join(brainDir(s), INDEX_REL), p = activeIngestLedgerPath(s, legacyPath)
-  if (ingestLedgerMode() === 'switch') {
+  if (ingestLedgerMode(s) === 'switch') {
     const hit = indexCache.get(p)
     const current = await readUserDataIngestLedger(s)
     const resolved = current.load.kind === 'absent' ? await seedUserDataIngestLedgerFromLegacy(s, legacyPath) : current

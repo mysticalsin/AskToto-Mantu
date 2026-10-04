@@ -194,6 +194,8 @@ export type AuditEvent =
   | 'brain.index.quarantined'
   | 'brain.index.preserved_restore'
   | 'brain.index.preserved_delete'
+  // M2-0205: once per launch after profile setup; detail is the active rollout mode only.
+  | 'brain.ingest_ledger.mode'
   // Task MI-5: the markdown mirror (main/brain/publish.ts).
   | 'transcript.confidential_set'
   | 'brain.publish.consent'

@@ -1070,6 +1070,9 @@ export const BaseSettingsSchema = z.object({
   // at the meetings folder) needs to read the raw markdown — Métis's own recall/search already decrypts
   // transparently either way. See main/transcripts.ts.
   encryptTranscripts: z.boolean().default(true),
+  // M2-0205: rollout mode belongs to this userData profile. Legacy remains the shipped T1 default;
+  // expand mirrors writes, switch uses userData while retaining the legacy rollback ledger.
+  ingestLedgerMode: z.enum(['legacy', 'expand', 'switch']).default('legacy'),
   // Task MI-5 — publish a plaintext markdown mirror (entity pages + per-meeting note cards + an
   // llms.txt-shaped index) under `<meetingsFolder>/wiki/` so Dust/graphify/any agent can read the
   // CRM-corrected brain even while encryptTranscripts keeps the raw transcripts locked. First-run
@@ -1704,6 +1707,7 @@ export const DEFAULT_SETTINGS: Settings = {
   outputLanguage: 'auto',
   summaryLanguage: 'auto',
   encryptTranscripts: true,
+  ingestLedgerMode: 'legacy',
   publishBrainPages: false,
   transcriptRetentionDays: 0,
   systemPrompt:

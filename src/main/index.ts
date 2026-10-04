@@ -612,6 +612,7 @@ import {
   slugify as brainSlugify,
   brainDir as brainStoreDir
 } from './brain/store'
+import { auditIngestLedgerModeOnce } from './infra/storage/ingest-ledger'
 import { brainStatusCounts, readBrainDashboard } from './brain/dashboard-read'
 import { buildBrainContext } from './brain/context'
 import { buildSystem, buildSystemParts } from './personas'
@@ -9226,6 +9227,8 @@ if (!app.requestSingleInstanceLock()) {
   })
   app.whenReady().then(async () => {
   initLogging() // route main-process logs to a rotated file before anything else can fail
+  // M2-0205: profile override/adoption is complete; record its active rollout mode once per launch.
+  auditIngestLedgerModeOnce(getSettings())
   const bootWork = createBootWork() // M2-0031: non-first-paint fs work starts after the first show, under the pool cap
   configureSidecarRegistry(createSidecarRegistry(app.getPath('userData')))
   // M2-0518: child processes first paint does not need; the reaper spares this launch's own sidecars, the memory gate reads freemem() meanwhile.
