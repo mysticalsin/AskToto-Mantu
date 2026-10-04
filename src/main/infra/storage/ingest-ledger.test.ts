@@ -68,7 +68,7 @@ describe('ingest ledger userData rollout', () => {
       if (name === 'userData') return userData
       return join(userData, name)
     })
-    settings = { meetingsFolder, encryptTranscripts: false } as Settings
+    settings = { meetingsFolder, encryptTranscripts: false, ingestLedgerMode: 'legacy' } as Settings
     await mkdir(store.brainDir(settings), { recursive: true })
     legacyPath = join(store.brainDir(settings), 'index.json')
   })
@@ -84,7 +84,7 @@ describe('ingest ledger userData rollout', () => {
   })
 
   it('expand writes the userData ledger alongside the legacy ledger while reads still come from legacy', async () => {
-    process.env.ASKTOTO_LEDGER_USERDATA = 'expand'
+    settings.ingestLedgerMode = 'expand'
     const idx = BrainIndexSchema.parse({})
     idx.ingested['legacy-primary.md'] = { at: 1, ok: true, sourceVersion: 'meeting-a:v1' }
 
@@ -108,7 +108,7 @@ describe('ingest ledger userData rollout', () => {
     await writeFile(legacyPath, JSON.stringify(legacy), 'utf8')
     const beforeLegacy = await readBytes(legacyPath)
 
-    process.env.ASKTOTO_LEDGER_USERDATA = 'switch'
+    settings.ingestLedgerMode = 'switch'
     const current = BrainIndexSchema.parse({})
     current.ingested['current.md'] = { at: 2, ok: true, sourceVersion: 'meeting-a:v2' }
     await mkdir(join(userData, 'brain'), { recursive: true })
@@ -121,7 +121,7 @@ describe('ingest ledger userData rollout', () => {
     await store.writeIndex(settings, current)
 
     expect(await readBytes(legacyPath)).toEqual(beforeLegacy)
-    process.env.ASKTOTO_LEDGER_USERDATA = 'legacy'
+    settings.ingestLedgerMode = 'legacy'
     expect(store.readIndex(settings).ingested['rollback.md']?.sourceVersion).toBe('meeting-a:v1')
   })
 
@@ -135,7 +135,7 @@ describe('ingest ledger userData rollout', () => {
     const beforeLegacy = await readBytes(legacyPath)
     const beforeUserData = await readBytes(userDataPath)
 
-    process.env.ASKTOTO_LEDGER_USERDATA = 'switch'
+    settings.ingestLedgerMode = 'switch'
 
     expect(store.indexUnavailable(settings)).toBe('undecryptable')
     await expect(store.writeIndex(settings, BrainIndexSchema.parse({}))).rejects.toMatchObject({ unavailable: 'undecryptable' })
@@ -153,8 +153,33 @@ describe('ingest ledger userData rollout', () => {
     expect(await exists(ledger.userDataIngestLedgerPath(settings))).toBe(false)
   })
 
-  it('keys the userData ledger by resolved meetings folder', async () => {
+  it('selects each caller settings for both read paths and writes despite a conflicting environment selector', async () => {
     process.env.ASKTOTO_LEDGER_USERDATA = 'switch'
+    const legacySettings: Settings = { ...settings, ingestLedgerMode: 'legacy' }
+    const switchSettings: Settings = { ...settings, ingestLedgerMode: 'switch' }
+    const expandSettings: Settings = { ...settings, ingestLedgerMode: 'expand' }
+    const legacy = BrainIndexSchema.parse({ ingested: { legacy: { at: 1, ok: true } } })
+    await store.writeIndex(legacySettings, legacy)
+    const beforeLegacy = await readBytes(legacyPath)
+    const userDataPath = ledger.userDataIngestLedgerPath(settings)
+    expect(await exists(userDataPath)).toBe(false)
+
+    const switched = BrainIndexSchema.parse({ ingested: { switched: { at: 2, ok: true } } })
+    await store.writeIndex(switchSettings, switched)
+    expect(await readBytes(legacyPath)).toEqual(beforeLegacy)
+    expect(store.readIndex(legacySettings).ingested).toEqual(legacy.ingested)
+    expect((await store.readIndexAsync(legacySettings)).ingested).toEqual(legacy.ingested)
+    expect(store.readIndex(switchSettings).ingested).toEqual(switched.ingested)
+    expect((await store.readIndexAsync(switchSettings)).ingested).toEqual(switched.ingested)
+
+    const expanded = BrainIndexSchema.parse({ ingested: { expanded: { at: 3, ok: true } } })
+    await store.writeIndex(expandSettings, expanded)
+    expect(BrainIndexSchema.parse(readIndexJson(legacyPath)).ingested).toEqual(expanded.ingested)
+    expect(BrainIndexSchema.parse(readIndexJson(userDataPath)).ingested).toEqual(expanded.ingested)
+  })
+
+  it('keys the userData ledger by resolved meetings folder', async () => {
+    settings.ingestLedgerMode = 'switch'
     const otherMeetingsFolder = await mkdtemp(join(tmpdir(), 'metis-ledger-other-meetings-'))
     const otherSettings = { ...settings, meetingsFolder: otherMeetingsFolder } as Settings
     await mkdir(store.brainDir(otherSettings), { recursive: true })
@@ -179,7 +204,7 @@ describe('ingest ledger userData rollout', () => {
     await writeBrainIndex(legacyPath, { 'legacy-seeded.md': { at: 1, ok: true, sourceVersion: 'meeting-a:v1' } })
     const beforeLegacy = await readBytes(legacyPath)
     const userDataPath = ledger.userDataIngestLedgerPath(settings)
-    process.env.ASKTOTO_LEDGER_USERDATA = 'switch'
+    settings.ingestLedgerMode = 'switch'
 
     expect((await store.readIndexAsync(settings)).ingested['legacy-seeded.md']?.sourceVersion).toBe('meeting-a:v1')
 
@@ -189,7 +214,7 @@ describe('ingest ledger userData rollout', () => {
 
   it('switch refuses to seed from an unreadable legacy ledger when the userData ledger is missing', async () => {
     await writeFile(legacyPath, foreignKeyIndexBytes())
-    process.env.ASKTOTO_LEDGER_USERDATA = 'switch'
+    settings.ingestLedgerMode = 'switch'
 
     expect(store.indexUnavailable(settings)).toBe('undecryptable')
     expect(await exists(ledger.userDataIngestLedgerPath(settings))).toBe(false)
@@ -198,7 +223,7 @@ describe('ingest ledger userData rollout', () => {
   it('switch treats a corrupt legacy fallback as read-only when the userData ledger is missing', async () => {
     await writeFile(legacyPath, '{not-json', 'utf8')
     const beforeLegacy = await readBytes(legacyPath)
-    process.env.ASKTOTO_LEDGER_USERDATA = 'switch'
+    settings.ingestLedgerMode = 'switch'
 
     expect(store.indexUnavailable(settings)).toBe('corrupt-kept')
     expect(await exists(ledger.userDataIngestLedgerPath(settings))).toBe(false)
@@ -206,7 +231,7 @@ describe('ingest ledger userData rollout', () => {
   })
 
   it('purge clears the userData mirror in expand mode and every userData ledger in erase mode', async () => {
-    process.env.ASKTOTO_LEDGER_USERDATA = 'expand'
+    settings.ingestLedgerMode = 'expand'
     await store.writeIndex(settings, BrainIndexSchema.parse({ ingested: { 'expand.md': { at: 1, ok: true } } }))
     const expandMirror = ledger.userDataIngestLedgerPath(settings)
     expect(await exists(expandMirror)).toBe(true)
@@ -215,7 +240,7 @@ describe('ingest ledger userData rollout', () => {
     expect(await exists(expandMirror)).toBe(false)
 
     await mkdir(store.brainDir(settings), { recursive: true })
-    process.env.ASKTOTO_LEDGER_USERDATA = 'switch'
+    settings.ingestLedgerMode = 'switch'
     await store.writeIndex(settings, BrainIndexSchema.parse({ ingested: { 'switch.md': { at: 2, ok: true } } }))
     const switchLedger = ledger.userDataIngestLedgerPath(settings)
     const staleLedger = join(dirname(switchLedger), 'index-0123456789abcdef.json')
@@ -251,7 +276,7 @@ describe('ingest ledger userData rollout', () => {
       await mkdir(store.brainDir(settings), { recursive: true })
       if (row.legacy === 'ready') await writeBrainIndex(legacyPath, { 'rollback.md': { at: 1, ok: true, sourceVersion: `${row.mode}:v1` } })
       if (row.legacy === 'unreadable') await writeFile(legacyPath, foreignKeyIndexBytes())
-      process.env.ASKTOTO_LEDGER_USERDATA = row.mode
+      settings.ingestLedgerMode = row.mode
       if (row.mode === 'expand' || row.mode === 'switch') {
         const rollout = BrainIndexSchema.parse({ ingested: { 'rollout-write.md': { at: 2, ok: true, sourceVersion: `${row.mode}:v2` } } })
         try {
@@ -262,14 +287,14 @@ describe('ingest ledger userData rollout', () => {
         }
       }
 
-      process.env.ASKTOTO_LEDGER_USERDATA = 'legacy'
+      settings.ingestLedgerMode = 'legacy'
       const rollback = store.indexUnavailable(settings) === null ? store.readIndex(settings) : BrainIndexSchema.parse({})
       expect(row.rollbackKey === null ? Object.keys(rollback.ingested).length === 0 : !!rollback.ingested[row.rollbackKey]).toBe(true)
     }
   })
 
   it('two device userData ledgers over one shared brain skip the same sourceVersion after legacy seeding', async () => {
-    process.env.ASKTOTO_LEDGER_USERDATA = 'expand'
+    settings.ingestLedgerMode = 'expand'
     await store.writeIndex(settings, BrainIndexSchema.parse({
       ingested: { 'same-meeting.md': { at: 1, ok: true, sourceVersion: 'meeting-123:v1' } }
     }))
@@ -281,7 +306,7 @@ describe('ingest ledger userData rollout', () => {
       if (name === 'userData') return deviceTwoUserData
       return join(deviceTwoUserData, name)
     })
-    process.env.ASKTOTO_LEDGER_USERDATA = 'switch'
+    settings.ingestLedgerMode = 'switch'
     try {
       expect((await store.readIndexAsync(settings)).ingested['same-meeting.md']?.sourceVersion).toBe('meeting-123:v1')
       const deviceTwoPath = ledger.userDataIngestLedgerPath(settings)
@@ -298,7 +323,7 @@ describe('ingest ledger userData rollout', () => {
   })
 
   it('expand refuses to overwrite a foreign-key userData mirror', async () => {
-    process.env.ASKTOTO_LEDGER_USERDATA = 'expand'
+    settings.ingestLedgerMode = 'expand'
     const userDataPath = ledger.userDataIngestLedgerPath(settings)
     await mkdir(dirname(userDataPath), { recursive: true })
     await writeFile(userDataPath, foreignKeyIndexBytes())

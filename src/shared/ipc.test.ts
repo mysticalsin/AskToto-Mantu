@@ -35,6 +35,23 @@ import {
 } from './ipc'
 import type { TranscriptLine } from './ipc'
 
+describe('M2-0205 profile ingest ledger mode', () => {
+  it('keeps the shipped and pre-existing-profile defaults at legacy', () => {
+    expect(DEFAULT_SETTINGS.ingestLedgerMode).toBe('legacy')
+    const raw: Record<string, unknown> = { ...DEFAULT_SETTINGS }
+    delete raw.ingestLedgerMode
+    expect(SettingsSchema.parse(raw).ingestLedgerMode).toBe('legacy')
+  })
+
+  it.each(['legacy', 'expand', 'switch'])('accepts the exact mode %s', (mode) => {
+    expect(SettingsSchema.parse({ ...DEFAULT_SETTINGS, ingestLedgerMode: mode }).ingestLedgerMode).toBe(mode)
+  })
+
+  it.each(['off', '0', 'false', '1', 'true', 'SWITCH', ' switch ', '', null, 1])('rejects the invalid mode %s', (mode) => {
+    expect(SettingsSchema.safeParse({ ...DEFAULT_SETTINGS, ingestLedgerMode: mode }).success).toBe(false)
+  })
+})
+
 /** process.platform is configurable in Node — flip it for the duration of a platform-specific test. */
 function setPlatform(p: NodeJS.Platform): void {
   Object.defineProperty(process, 'platform', { value: p, configurable: true })

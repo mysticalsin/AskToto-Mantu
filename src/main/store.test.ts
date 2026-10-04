@@ -129,6 +129,36 @@ describe('store', () => {
     vi.restoreAllMocks()
   })
 
+  it('persists ledger mode in the selected profile and uses legacy on an independent fresh profile', () => {
+    expect(getSettings().ingestLedgerMode).toBe('legacy')
+    setSettings({ ingestLedgerMode: 'expand' })
+    expect(readPersisted(join(userData, 'settings.json')).ingestLedgerMode).toBe('expand')
+    resetSettingsCacheForTests()
+    expect(getSettings().ingestLedgerMode).toBe('expand')
+
+    const secondProfile = mkdtempSync(join(tmpdir(), 'asktoto-ledger-profile-two-'))
+    mockAppGetPath.mockImplementation((name: string) => name === 'userData' ? secondProfile : join(secondProfile, name))
+    try {
+      expect(getSettings().ingestLedgerMode).toBe('legacy')
+      setSettings({ ingestLedgerMode: 'switch' })
+      expect(getSettings().ingestLedgerMode).toBe('switch')
+      expect(readPersisted(join(secondProfile, 'settings.json')).ingestLedgerMode).toBe('switch')
+    } finally {
+      mockAppGetPath.mockImplementation((name: string) => name === 'userData' ? userData : join(userData, name))
+      rmSync(secondProfile, { recursive: true, force: true })
+    }
+    expect(getSettings().ingestLedgerMode).toBe('expand')
+  })
+
+  it('loads a valid sparse profile mode and ignores an invalid persisted mode', () => {
+    const path = join(userData, 'settings.json')
+    writeFileSync(path, JSON.stringify({ ingestLedgerMode: 'switch' }))
+    expect(getSettings().ingestLedgerMode).toBe('switch')
+    writeFileSync(path, JSON.stringify({ ingestLedgerMode: 'unexpected' }))
+    resetSettingsCacheForTests()
+    expect(getSettings().ingestLedgerMode).toBe('legacy')
+  })
+
   it('recordMeetingSummarized bumps the durable time-saved counters once per meeting', () => {
     expect(getSettings().usageStats).toEqual({ meetingsSummarized: 0, conversationMinutes: 0, firstMeetingAt: 0 })
 

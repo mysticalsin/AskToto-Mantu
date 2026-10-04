@@ -107,10 +107,9 @@ describe('team-transcript ingest', () => {
   })
 
   it('switch-mode devices reuse a shared saved extraction instead of requiring model work for the same sourceVersion', async () => {
-    process.env.ASKTOTO_LEDGER_USERDATA = 'switch'
     const file = 'same-meeting.md'
     writeFileSync(join(meetingsFolder, file), '---\ndate: 2026-02-03\n---\nShared meeting text.', 'utf8')
-    setSettings({ meetingsFolder })
+    setSettings({ meetingsFolder, ingestLedgerMode: 'switch' })
     await writeMeetingExtraction(getSettings(), extractionSlug(file), MeetingExtractionSchema.parse({ title24: 'Shared meeting' }))
     await writeIndex(getSettings(), BrainIndexSchema.parse({ ingested: { [file]: { at: 1, ok: true, sourceVersion: 'device-one:v1' } } }))
 
@@ -119,7 +118,7 @@ describe('team-transcript ingest', () => {
       name === 'userData' ? deviceTwoUserData : join(deviceTwoUserData, name)
     )
     try {
-      setSettings({ meetingsFolder })
+      setSettings({ meetingsFolder, ingestLedgerMode: 'switch' })
       expect((await startBackfill()).queued).toBe(1)
       await vi.waitFor(() => {
         expect(readIndex(getSettings()).ingested[file]?.ok).toBe(true)

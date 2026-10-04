@@ -460,7 +460,8 @@ describe('rebuild preserves unreadable indexes', () => {
   })
 
   it('restores into the active userData ledger in switch mode without rewriting the legacy rollback ledger', async () => {
-    process.env.ASKTOTO_LEDGER_USERDATA = 'switch'
+    settings.ingestLedgerMode = 'switch'
+    setSettings({ ingestLedgerMode: 'switch' })
     writeFileSync(primary, JSON.stringify(BrainIndexSchema.parse({ ingested: { 'rollback.md': { at: 1, ok: true } } })))
     const legacyBefore = sha256(readFileSync(primary))
     const active = userDataIngestLedgerPath(settings)
