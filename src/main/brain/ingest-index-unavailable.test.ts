@@ -4,10 +4,12 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createHash, randomBytes } from 'node:crypto'
 import { app, safeStorage } from 'electron'
+import { BrainIndexSchema } from '@shared/brain'
 import type { StreamHandlers, StreamOptions, StreamHandle } from '../llm/shared'
 import { getSettings, setApiKey, setSettings } from '../store'
 import {
   brainBackfillProgress,
+  brainLiveIngestProgress,
   enqueueIngest,
   markBrainChanged,
   reconcileMeetingsInBackground,
@@ -17,13 +19,19 @@ import {
   startRebuild,
   updateIndex
 } from './ingest'
-import { brainDir, indexUnavailable, readIndex } from './store'
+import { BrainIndexUnavailableError, brainDir, indexUnavailable, indexUnavailableAsync, readIndex, writeIndex } from './store'
+import { userDataIngestLedgerPath } from '../infra/storage/ingest-ledger'
 import { writeSaved } from '../transcripts'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
 import { resetSecretKeyCache } from '../secrets'
+import * as maintenance from '../infra/scheduler/maintenance'
 
 vi.mock('electron')
+vi.mock('./store', async (original) => {
+  const actual = await original<typeof import('./store')>()
+  return { ...actual, writeIndex: vi.fn(actual.writeIndex) }
+})
 
 const createStreamMock = vi.hoisted(() => vi.fn())
 vi.mock('../llm', () => ({ createStream: createStreamMock }))
@@ -171,6 +179,73 @@ describe('brain ingest — gated behind an unreadable index.json', () => {
     expect(createStreamMock).not.toHaveBeenCalled()
     expect(sha256(readFileSync(primary))).toBe(beforeIndex)
     expect(readIndex(s).ingested['unreachable-a.md']).toBeUndefined()
+  })
+
+  it.each([
+    { legacy: 'ready', mirror: 'foreign-key' },
+    { legacy: 'missing', mirror: 'foreign-key' },
+    { legacy: 'ready', mirror: 'keystore-unavailable' },
+    { legacy: 'missing', mirror: 'keystore-unavailable' }
+  ] as const)('expand blocks live and backfill model work with $legacy legacy and $mirror mirror', async ({ legacy, mirror }) => {
+    setSettings({ ingestLedgerMode: 'expand' })
+    s = getSettings()
+    if (legacy === 'ready') writeFileSync(primary, JSON.stringify(BrainIndexSchema.parse({})), 'utf8')
+    else rmSync(primary)
+    const mirrorPath = userDataIngestLedgerPath(s)
+    mkdirSync(join(userData, 'brain'), { recursive: true })
+    if (mirror === 'foreign-key') writeFileSync(mirrorPath, foreignKeyIndexBytes())
+    else {
+      ;(app as typeof app & { isPackaged?: boolean }).isPackaged = true
+      await writeSaved(mirrorPath, JSON.stringify(BrainIndexSchema.parse({})), true)
+      makeKeychainUnavailable()
+    }
+    const beforeLegacy = legacy === 'ready' ? readFileSync(primary) : null
+    const beforeMirror = readFileSync(mirrorPath)
+    const beforeSentinel = readFileSync(sentinelPath)
+
+    expect(indexUnavailable(s)).toBe('undecryptable')
+    expect(await indexUnavailableAsync(s)).toBe('undecryptable')
+    await enqueueIngest(join(meetingsFolder, 'unreachable-a.md'))
+    expect(await startBackfill()).toEqual({ queued: 0 })
+    await waitForIdle()
+
+    expect(createStreamMock).not.toHaveBeenCalled()
+    expect(readFileSync(mirrorPath)).toEqual(beforeMirror)
+    expect(readFileSync(sentinelPath)).toEqual(beforeSentinel)
+    if (beforeLegacy) expect(readFileSync(primary)).toEqual(beforeLegacy)
+    else expect(existsSync(primary)).toBe(false)
+  })
+
+  it('keeps already-admitted live work suspended if its mirror becomes unreadable during the intent write', async () => {
+    const deferred = vi.spyOn(maintenance, 'reportDeferred')
+    setSettings({ ingestLedgerMode: 'expand' })
+    s = getSettings()
+    const valid = JSON.stringify(BrainIndexSchema.parse({}))
+    writeFileSync(primary, valid, 'utf8')
+    const mirrorPath = userDataIngestLedgerPath(s)
+    mkdirSync(join(userData, 'brain'), { recursive: true })
+    writeFileSync(mirrorPath, valid, 'utf8')
+    const blocked = foreignKeyIndexBytes()
+    vi.mocked(writeIndex).mockImplementationOnce(async () => {
+      writeFileSync(mirrorPath, blocked)
+      throw new BrainIndexUnavailableError('undecryptable')
+    })
+
+    try {
+      await enqueueIngest(join(meetingsFolder, 'unreachable-a.md'))
+      expect(deferred).toHaveBeenCalledWith('ingest', 'ledger_unavailable')
+      expect(createStreamMock).not.toHaveBeenCalled()
+      expect(brainLiveIngestProgress().pending).toBe(1)
+      expect(readFileSync(mirrorPath)).toEqual(blocked)
+      expect(readFileSync(primary)).toEqual(Buffer.from(valid))
+    } finally {
+      // Recovery wakes the suspended queue through the existing backfill path; no fixture work leaks.
+      writeFileSync(mirrorPath, valid, 'utf8')
+      await startBackfill(undefined, { force: true, trigger: 'user' })
+      await waitForIdle()
+      await vi.waitFor(() => { expect(brainLiveIngestProgress().pending).toBe(0) }, { timeout: 10_000 })
+    }
+    expect(createStreamMock).toHaveBeenCalled()
   })
 
   it('I4: updateIndex and markBrainChanged resolve without persisting anything over an unreadable index', async () => {

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { app } from 'electron'
-import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { app, safeStorage } from 'electron'
+import { access, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { randomBytes } from 'node:crypto'
@@ -11,6 +11,27 @@ import { readSavedFile } from '../../transcripts'
 import type { IngestLedgerMode } from './ingest-ledger'
 
 vi.mock('electron')
+
+let faultPath: string | null = null
+let readUnavailable = false
+const faultPathReads = vi.hoisted(() => vi.fn())
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  return {
+    ...actual,
+    readFile: async (...args: Parameters<typeof actual.readFile>) => {
+      if (args[0] === faultPath) {
+        faultPathReads()
+        if (readUnavailable) {
+          const error = new Error('synthetic read unavailable') as NodeJS.ErrnoException
+          error.code = 'EIO'
+          throw error
+        }
+      }
+      return actual.readFile(...args)
+    }
+  }
+})
 
 const store = await import('../../brain/store')
 const ledger = await import('./ingest-ledger')
@@ -58,6 +79,9 @@ describe('ingest ledger userData rollout', () => {
   let legacyPath: string
 
   beforeEach(async () => {
+    faultPath = null
+    readUnavailable = false
+    faultPathReads.mockClear()
     delete process.env.ASKTOTO_LEDGER_USERDATA
     delete process.env.METIS_LEDGER_USERDATA
     delete process.env.ASKTOTO_FEATURE_LEDGER_USERDATA
@@ -74,6 +98,10 @@ describe('ingest ledger userData rollout', () => {
   })
 
   afterEach(async () => {
+    vi.useRealTimers()
+    vi.unstubAllEnvs()
+    faultPath = null
+    readUnavailable = false
     delete process.env.ASKTOTO_LEDGER_USERDATA
     delete process.env.METIS_LEDGER_USERDATA
     delete process.env.ASKTOTO_FEATURE_LEDGER_USERDATA
@@ -142,6 +170,70 @@ describe('ingest ledger userData rollout', () => {
     expect(await readBytes(legacyPath)).toEqual(beforeLegacy)
     expect(await readBytes(userDataPath)).toEqual(beforeUserData)
   })
+
+  it.each(['current', 'legacy-fallback'] as const)(
+    'switch caches unchanged undecryptable %s bytes across async and sync reads, then recovers when bytes change',
+    async (source) => {
+      vi.stubEnv('ASKTOTO_LOCAL_KEYSTORE', undefined)
+      settings.ingestLedgerMode = 'switch'
+      const userDataPath = ledger.userDataIngestLedgerPath(settings)
+      await mkdir(dirname(userDataPath), { recursive: true })
+      const path = source === 'current' ? userDataPath : legacyPath
+      const blocked = Buffer.concat([marker, Buffer.from(JSON.stringify({
+        v: 2,
+        iv: randomBytes(12).toString('base64'),
+        tag: randomBytes(16).toString('base64'),
+        ct: randomBytes(64).toString('base64'),
+        kLocal: 'S:' + randomBytes(72).toString('base64')
+      }))])
+      await writeFile(path, blocked)
+      const decrypt = vi.spyOn(safeStorage, 'decryptString').mockImplementation(() => { throw new Error('synthetic unavailable keystore') })
+
+      for (let i = 0; i < 3; i++) {
+        expect(await store.indexUnavailableAsync(settings)).toBe('undecryptable')
+        expect((await store.readIndexAsync(settings)).ingested).toEqual({})
+      }
+      expect(store.indexUnavailable(settings)).toBe('undecryptable')
+      expect(decrypt).toHaveBeenCalledTimes(1)
+      expect(await readBytes(path)).toEqual(blocked)
+      if (source === 'legacy-fallback') expect(await exists(userDataPath)).toBe(false)
+
+      await writeBrainIndex(path, { recovered: { at: 1, ok: true, sourceVersion: 'changed:v1' } })
+      expect(await store.indexUnavailableAsync(settings)).toBeNull()
+      expect((await store.readIndexAsync(settings)).ingested.recovered?.sourceVersion).toBe('changed:v1')
+      expect(decrypt).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it.each(['current', 'legacy-fallback', 'expand-mirror'] as const)(
+    'retries an unchanged %s I/O failure after the original retry window despite intervening polls',
+    async (source) => {
+      settings.ingestLedgerMode = source === 'expand-mirror' ? 'expand' : 'switch'
+      const userDataPath = ledger.userDataIngestLedgerPath(settings)
+      await writeBrainIndex(legacyPath, { legacy: { at: 1, ok: true } })
+      if (source !== 'legacy-fallback') await writeBrainIndex(userDataPath, { local: { at: 2, ok: true } })
+      faultPath = source === 'legacy-fallback' ? legacyPath : userDataPath
+      readUnavailable = true
+      vi.useFakeTimers({ toFake: ['Date'] })
+      const failedAt = Date.now()
+
+      expect(await store.indexUnavailableAsync(settings)).toBe('io')
+      expect(faultPathReads).toHaveBeenCalledTimes(1)
+      readUnavailable = false
+      for (const elapsed of [10_000, 20_000, store.INDEX_IO_RETRY_MS - 1]) {
+        vi.setSystemTime(failedAt + elapsed)
+        expect(await store.indexUnavailableAsync(settings)).toBe('io')
+        expect(store.indexUnavailable(settings)).toBe('io')
+        expect(faultPathReads).toHaveBeenCalledTimes(1)
+      }
+
+      vi.setSystemTime(failedAt + store.INDEX_IO_RETRY_MS + 1)
+      expect(await store.indexUnavailableAsync(settings)).toBeNull()
+      expect(faultPathReads).toHaveBeenCalledTimes(2)
+      const readable = await store.readIndexAsync(settings)
+      expect(readable.ingested[source === 'current' ? 'local' : 'legacy']?.ok).toBe(true)
+    }
+  )
 
   it('legacy mode never creates a userData ledger', async () => {
     const idx = BrainIndexSchema.parse({})
@@ -253,6 +345,35 @@ describe('ingest ledger userData rollout', () => {
     expect(await exists(staleLedger)).toBe(false)
   })
 
+  it('full erase removes owned userData ledger quarantine snapshots while rebuild and neighboring files preserve them', async () => {
+    settings.ingestLedgerMode = 'switch'
+    const current = ledger.userDataIngestLedgerPath(settings)
+    const dir = dirname(current)
+    await mkdir(dir, { recursive: true })
+    const corruptBytes = Buffer.from('{not-json', 'utf8')
+    await writeFile(current, corruptBytes)
+
+    expect(store.indexUnavailable(settings)).toBeNull()
+    const [quarantined] = (await readdir(dir)).filter((name) => name.startsWith('index.corrupt-auto-'))
+    expect(quarantined).toMatch(/^index\.corrupt-auto-.*\.json$/)
+    const snapshot = join(dir, quarantined)
+    expect(await readBytes(snapshot)).toEqual(corruptBytes)
+    expect(store.purgeBrain(settings, { mode: 'rebuild', preserveCorrections: false }).ok).toBe(true)
+    expect(await readBytes(snapshot)).toEqual(corruptBytes)
+
+    const staleLedger = join(dir, 'index-0123456789abcdef.json')
+    const staleSnapshot = join(dir, 'index.corrupt-auto-2026-10-01T00-00-00-000Z-abcdef.json')
+    const sentinels = ['neighbor.json', 'index-not-a-folder-hash.json', 'index.corrupt-auto-neighbor.json']
+    await writeBrainIndex(current, { current: { at: 1, ok: true } })
+    await writeBrainIndex(staleLedger, { stale: { at: 2, ok: true } })
+    await writeFile(staleSnapshot, 'stale owned quarantine')
+    for (const name of sentinels) await writeFile(join(dir, name), 'neighbor data')
+
+    expect(store.purgeBrain(settings, { mode: 'erase' }).ok).toBe(true)
+    for (const path of [current, staleLedger, snapshot, staleSnapshot]) expect(await exists(path)).toBe(false)
+    for (const name of sentinels) expect(await readBytes(join(dir, name))).toEqual(Buffer.from('neighbor data'))
+  })
+
   it('restores rollback truth table: legacy file remains the only 1.9.6 ledger across rollout modes', async () => {
     const cases: Array<{
       mode: IngestLedgerMode
@@ -329,7 +450,7 @@ describe('ingest ledger userData rollout', () => {
     await writeFile(userDataPath, foreignKeyIndexBytes())
     const beforeMirror = await readBytes(userDataPath)
 
-    await expect(store.writeIndex(settings, BrainIndexSchema.parse({}))).rejects.toThrow('userData ingest ledger is read-only')
+    await expect(store.writeIndex(settings, BrainIndexSchema.parse({}))).rejects.toMatchObject({ unavailable: 'undecryptable' })
     expect(await exists(legacyPath)).toBe(false)
     expect(await readBytes(userDataPath)).toEqual(beforeMirror)
   })
