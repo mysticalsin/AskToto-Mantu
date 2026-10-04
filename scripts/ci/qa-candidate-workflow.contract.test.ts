@@ -235,6 +235,14 @@ describe('QA candidate workflow: the file-fed capture smoke (M2-0495)', () => {
   const job = jobBlocks.get('capture-file-smoke-mac') ?? ''
   const jobSteps = jobBlocks.has('capture-file-smoke-mac') ? steps('capture-file-smoke-mac') : []
 
+  it('pins capture downloads to the action that rejects interrupted streams', () => {
+    const downloads = jobSteps.filter((step) => step.includes('actions/download-artifact@'))
+    expect(downloads.length).toBeGreaterThan(0)
+    for (const download of downloads) {
+      expect(download).toContain('actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53')
+    }
+  })
+
   it('waits for provenance and runs on macOS', () => {
     expect(job).toMatch(/^    needs: provenance$/m)
     expect(job).toMatch(/^    runs-on: macos-latest$/m)
