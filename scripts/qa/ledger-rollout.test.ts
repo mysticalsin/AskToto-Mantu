@@ -11,11 +11,13 @@ import {
   addUnackedSource,
   evaluateRollout,
   launchEnv,
+  observeLaunchProcesses,
   parseArgs,
   runPackaged,
   seedProfile,
   selectorObservation,
   selectorProblem,
+  signalCapturedProcesses,
   userDataLedgerPath
 } from './ledger-rollout.mjs'
 
@@ -284,6 +286,96 @@ describe('the reviewed selector boundary', () => {
     expect(() => parseArgs([...args, '--mode-audit-event', 'fixture.selector.mode'])).toThrow()
     expect(() => parseArgs([...args, '--selector-contract', 'fixture.json'])).toThrow()
     expect(() => parseArgs(args.filter((_, i) => i !== 2 && i !== 3))).toThrow()
+  })
+})
+
+describe('launch process identity ownership', () => {
+  const installRoot = '/runner-temp/candidate.app'
+  const mainPid = 41
+  const options = { mainPid, mainExited: false, installRoot, platform: 'darwin' }
+  const entry = (pid: number, ppid: number, startedMs: number, exe: string | null) => ({ pid, ppid, startedMs, exe, role: 'synthetic' })
+  const main = entry(mainPid, 1, 1_000, `${installRoot}/Contents/MacOS/candidate`)
+  const child = entry(42, mainPid, 1_100, '/external/worker')
+  const grandchild = entry(43, child.pid, 1_200, '/external/helper')
+  const unrelated = entry(44, 1, 1_300, '/external/unrelated')
+  const live = [main, child, grandchild, unrelated]
+  const pids = (entries: Array<{ pid: number }>) => entries.map((process) => process.pid).sort((a, b) => a - b)
+
+  it('pins the original main identity and captures its external descendants', () => {
+    const scope = observeLaunchProcesses(null, live, options)
+    expect(scope.main).toEqual({ pid: mainPid, startedMs: main.startedMs })
+    expect(pids(scope.owned)).toEqual([41, 42, 43])
+    expect(pids(scope.captured)).toEqual([41, 42, 43])
+  })
+
+  it.each([false, true])('never roots the reused main PID, even when exit notification is pending: exited=%s', (mainExited) => {
+    const original = observeLaunchProcesses(null, live, options)
+    const reusedMain = entry(mainPid, 1, 5_000, '/external/reused-pid')
+    const alienChild = entry(51, mainPid, 5_100, '/external/alien-child')
+    const orphan = { ...child, ppid: 1 }
+    const scope = observeLaunchProcesses(original, [reusedMain, alienChild, orphan, grandchild], { ...options, mainExited })
+    expect(scope.main).toEqual(original.main)
+    expect(pids(scope.owned)).toEqual([42, 43])
+    expect(pids(scope.captured)).not.toContain(51)
+  })
+
+  it('requires install-root residence for first capture and never accepts a first-seen PID after exit', () => {
+    const outsideMain = { ...main, exe: '/external/reused-pid' }
+    const refused = observeLaunchProcesses(null, [outsideMain, child], options)
+    expect(refused.main).toBeNull()
+    expect(refused.owned).toEqual([])
+    const exited = observeLaunchProcesses(refused, [main, child], { ...options, mainExited: true })
+    expect(exited.main).toBeNull()
+    // The root resident itself remains independently owned; its external PID tree is never promoted.
+    expect(pids(exited.owned)).toEqual([41])
+    const later = observeLaunchProcesses(exited, [main, child], options)
+    expect(later.main).toBeNull()
+    expect(pids(later.owned)).toEqual([41])
+  })
+
+  it('keeps captured reparented external descendants in the quit-survivor census', () => {
+    const original = observeLaunchProcesses(null, live, options)
+    const orphans = [{ ...child, ppid: 1 }, { ...grandchild, ppid: 1 }, unrelated]
+    const scope = observeLaunchProcesses(original, orphans, { ...options, mainExited: true })
+    expect(pids(scope.owned)).toEqual([42, 43])
+    expect(scope.owned.length === 0).toBe(false)
+    const gone = observeLaunchProcesses(scope, [unrelated], { ...options, mainExited: true })
+    expect(gone.owned).toEqual([])
+  })
+
+  it('excludes a reused descendant PID and its unrelated descendants', () => {
+    const original = observeLaunchProcesses(null, live, options)
+    const reusedChild = entry(child.pid, 1, 6_000, '/external/reused-worker')
+    const alienChild = entry(52, child.pid, 6_100, '/external/alien-helper')
+    const orphan = { ...grandchild, ppid: 1 }
+    const scope = observeLaunchProcesses(original, [reusedChild, alienChild, orphan], { ...options, mainExited: true })
+    expect(pids(scope.owned)).toEqual([43])
+  })
+
+  it('rechecks a fresh identity before every signal and still selects surviving original orphans', () => {
+    let scope = observeLaunchProcesses(null, live, options)
+    const orphanChild = { ...child, ppid: 1 }
+    const orphanGrandchild = { ...grandchild, ppid: 1 }
+    const rootResident = entry(60, 1, 4_000, `${installRoot}/Contents/Frameworks/helper`)
+    const selected = [orphanChild, orphanGrandchild, rootResident, unrelated]
+    // PID 42 is reused between initial selection and its signal. PID 60 is reused before its signal.
+    const reusedChild = entry(child.pid, 1, 8_000, '/external/reused-worker')
+    const reusedResident = entry(rootResident.pid, 1, 9_000, rootResident.exe)
+    const tables = [
+      selected,
+      [reusedChild, orphanGrandchild, rootResident, unrelated],
+      [reusedChild, orphanGrandchild, rootResident, unrelated],
+      [reusedChild, reusedResident, unrelated]
+    ]
+    let reads = 0
+    const signals: Array<[number, string]> = []
+    const requested = signalCapturedProcesses(() => {
+      scope = observeLaunchProcesses(scope, tables[reads++], { ...options, mainExited: true })
+      return scope.owned
+    }, (pid: number, signal: string) => { signals.push([pid, signal]) })
+    expect(reads).toBe(4)
+    expect(requested).toBe(1)
+    expect(signals).toEqual([[43, 'SIGKILL']])
   })
 })
 
