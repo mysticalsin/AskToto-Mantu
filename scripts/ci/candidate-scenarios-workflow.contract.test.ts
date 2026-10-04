@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { RUNNER_LABELS, SCENARIOS, resolveScenario } from '../qa/candidate-scenarios.mjs'
 import { LAUNCH_MIN_MS, worstCaseRunMs } from '../qa/ex-suite.mjs'
+import { RUN_BUDGET_MS } from '../qa/ledger-rollout.mjs'
 import { VARIANTS } from '../qa/provenance.mjs'
 import { findUnpinnedUses } from './check-workflow-pins.mjs'
 
@@ -168,6 +169,64 @@ describe('candidate-scenarios.yml', () => {
     expect(dmgArm.indexOf('mkdir -p "$volume"')).toBeLessThan(dmgArm.indexOf('hdiutil attach'))
     expect(dmgArm).toContain('-mountpoint "$volume"')
     expect(workflow).toContain('-f scenario=renderer-kill -f mac_sha256=<Metis DMG sha256 from SHA256SUMS.txt>')
+  })
+
+  it('verifies both ledger-rollout artifacts before installing or launching either app', () => {
+    const mac = steps('mac')
+    const candidate = stepIndex(mac, 'node scripts/qa/provenance.mjs verify')
+    const rollback = stepIndex(mac, 'Download and verify the ledger rollback release')
+    const candidateInstall = stepIndex(mac, 'Install into a fresh directory and verify the signature')
+    const rollbackInstall = stepIndex(mac, 'Install the verified rollback into its own fresh directory')
+    const run = stepIndex(mac, 'candidate-scenarios.mjs run')
+    expect([candidate, rollback, candidateInstall, rollbackInstall, run]).toEqual(
+      [candidate, rollback, candidateInstall, rollbackInstall, run].sort((a, b) => a - b)
+    )
+    expect(mac[candidate]).toContain('node scripts/qa/verify-sha256sums.mjs assets provenance/SHA256SUMS.txt')
+    expect(mac[rollback]).toContain("if: inputs.scenario == 'ledger-rollout'")
+    expect(mac[rollback]).toContain('GH_TOKEN: ${{ github.token }}')
+    expect(mac[rollback]).toContain('gh release download "$ROLLBACK_TAG" --repo "$ROLLBACK_REPOSITORY"')
+    expect(mac[rollback]).toContain("--pattern 'Metis-*.dmg' --dir rollback-assets")
+    expect(mac[rollback]).toContain("--pattern 'SHA256SUMS*' --dir rollback-sums")
+    expect(mac[rollback]).toContain('node scripts/qa/verify-sha256sums.mjs rollback-assets "${sums[0]}"')
+    expect(mac[rollback]).toContain('[ "${#sums[@]}" -eq 1 ]')
+    expect(mac[rollback]).toContain('[ "${#installers[@]}" -eq 1 ]')
+    expect(mac[rollback].indexOf('verify-sha256sums.mjs')).toBeLessThan(mac[rollback].indexOf('shasum -a 256'))
+    expect(mac[rollback]).not.toContain('continue-on-error')
+    expect(mac[rollback]).not.toContain('secrets.')
+    expect(mac[rollback]).not.toContain('hdiutil attach')
+    const source = stepIndex(mac, 'Bind the candidate to the reviewed ledger selector source')
+    expect(source).toBeGreaterThan(candidate)
+    expect(source).toBeLessThan(candidateInstall)
+    expect(source).toBeLessThan(rollbackInstall)
+    expect(mac[source]).toContain("if: inputs.scenario == 'ledger-rollout'")
+    expect(mac[source]).toContain('GH_TOKEN: ${{ github.token }}')
+    expect(mac[source]).toContain('source_commit=$(node scripts/qa/candidate-scenarios.mjs ledger-selector-source)')
+    // Queue merges squash owner commits, so source byte identity survives without owner-SHA ancestry.
+    expect(mac[source]).not.toContain('compare/')
+    expect(mac[source]).toContain('contents/src/main/infra/storage/ingest-ledger.ts?ref=$candidate_commit')
+    expect(mac[source]).toContain('node scripts/qa/candidate-scenarios.mjs verify-ledger-selector-source selector-source/ingest-ledger.ts')
+    expect(mac[source]).not.toContain('continue-on-error')
+    const env = block(job('mac'), '    env:', 4).join('\n')
+    expect(env).toContain('ROLLBACK_REPOSITORY: ${{ needs.guard.outputs.mac_rollback_repository }}')
+    expect(env).toContain('ROLLBACK_TAG: ${{ needs.guard.outputs.mac_rollback_tag }}')
+    expect(env).toContain('ROLLBACK_VERSION: ${{ needs.guard.outputs.mac_rollback_version }}')
+    expect(mac[candidateInstall]).toContain('target="$RUNNER_TEMP/ledger-candidate-install"')
+    expect(mac[rollbackInstall]).toContain('target="$RUNNER_TEMP/ledger-rollback-install"')
+    expect(mac[rollbackInstall]).toContain('codesign --verify --deep --strict "$app"')
+    expect(mac[rollbackInstall]).not.toContain('continue-on-error')
+    expect(mac[run]).toContain('ROLLBACK_APP: ${{ steps.rollback-install.outputs.app }}')
+    expect(mac[run]).toContain('ROLLBACK_INSTALLER: ${{ steps.rollback.outputs.path }}')
+    expect(mac[run]).toContain('ROLLBACK_SHA256: ${{ steps.rollback.outputs.sha256 }}')
+    expect(mac[run]).toContain('--rollback-app "$ROLLBACK_APP" --rollback-installer "$ROLLBACK_INSTALLER" --rollback-sha256 "$ROLLBACK_SHA256"')
+    expect(workflow).toContain('-f scenario=ledger-rollout -f mac_sha256=<T1 DMG sha256>')
+    expect(workflow).toContain('LEAD_ACTION M2-0561')
+    expect(steps('win').join('\n')).not.toContain('rollback-')
+  })
+
+  it('allows the four bounded rollout launches, clean quit and upload within the job timeout', () => {
+    const plan = resolveScenario({ scenario: 'ledger-rollout', sha256: { mac: 'a'.repeat(64) } })
+    expect(plan.mac.stepTimeoutMinutes * 60_000).toBeGreaterThanOrEqual(RUN_BUDGET_MS)
+    expect(plan.mac.timeoutMinutes).toBeGreaterThan(plan.mac.stepTimeoutMinutes)
   })
 
   it('authorises System Events GUI scripting from the registry after the install and before the scenario', () => {

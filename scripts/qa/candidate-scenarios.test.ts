@@ -80,6 +80,7 @@ describe('the scenario registry', () => {
     expect(Object.keys(SCENARIOS)).toEqual([
       'fault-fatal-relaunch',
       'ex-suite',
+      'ledger-rollout',
       'stall-sampler',
       'idle-soak',
       'sidecar-boot-reaper',
@@ -119,6 +120,52 @@ describe('the scenario registry', () => {
     })
     expect(() => resolveScenario({ scenario: 'ex-suite', sha256: { mac: MAC_SHA, win: MAC_SHA } })).toThrow(/does not run on win/)
     expect(outcomeForExit('ex-suite', 2)).toBe('PRECONDITION')
+  })
+
+  it('declares ledger-rollout on the promotable macOS DMG with the published rollback identity', () => {
+    const entry = SCENARIOS['ledger-rollout']
+    expect(entry).toMatchObject({
+      ticket: 'M2-0561',
+      qaOnlyHook: false,
+      reportAssessment: 'ledger-rollout',
+      exits: { 0: 'PASS', 1: 'FAIL', 2: 'PRECONDITION' },
+      rollback: { repository: 'mysticalsin/Metis-Releases', tag: 'v1.9.6-unsigned', version: '1.9.6' }
+    })
+    expect(Object.keys(entry.platforms)).toEqual(['mac'])
+    expect(entry.platforms.mac).toMatchObject({
+      variant: 'mac', artifact: 'candidate-mac', installerKind: 'mac-dmg', installerSuffix: '.dmg',
+      script: 'scripts/qa/ledger-rollout.mjs', report: 'ledger-rollout.json', isolatedProfiles: true
+    })
+    const plan = resolveScenario({ scenario: 'ledger-rollout', sha256: { mac: STALL_SHA } })
+    expect(resolveOutputs(plan)).toContain('mac_rollback_repository=mysticalsin/Metis-Releases\n')
+    expect(resolveOutputs(plan)).toContain('mac_rollback_tag=v1.9.6-unsigned\n')
+    expect(resolveOutputs(plan)).toContain('mac_rollback_version=1.9.6\n')
+    expect(resolveOutputs(plan)).toContain('win=false\n')
+    expect(() => resolveScenario({ scenario: 'ledger-rollout', sha256: { mac: STALL_SHA, win: WIN_SHA } })).toThrow(/does not run on win/)
+    expect(outcomeForExit('ledger-rollout', 0)).toBe('PASS')
+    expect(outcomeForExit('ledger-rollout', 1)).toBe('FAIL')
+    expect(outcomeForExit('ledger-rollout', 2)).toBe('PRECONDITION')
+    expect(outcomeForExit('ledger-rollout', null)).toBe('FAIL')
+  })
+
+  it('binds the rollout command to both verified DMGs and the candidate provenance', () => {
+    const base = {
+      scenario: 'ledger-rollout', platform: 'mac', installer: 'assets/Metis-1.9.7.dmg',
+      app: '../_temp/ledger-candidate-install/Metis.app', sha256: STALL_SHA, outDir: 'candidate-scenario',
+      candidateCommit: COMMIT, candidateVersion: '1.9.7',
+      rollback: { installer: 'rollback-assets/Metis-1.9.6.dmg', app: '../_temp/ledger-rollback-install/Metis.app', sha256: WIN_SHA }
+    }
+    expect(scenarioCommand(base)).toEqual([
+      'scripts/qa/ledger-rollout.mjs', '--candidate-app', base.app, '--rollback-app', base.rollback.app,
+      '--candidate-sha256', STALL_SHA, '--rollback-sha256', WIN_SHA, '--candidate-commit', COMMIT,
+      '--candidate-version', '1.9.7', '--report', 'candidate-scenario/ledger-rollout.json'
+    ])
+    expect(() => scenarioCommand({ ...base, rollback: undefined })).toThrow(/rollback/)
+    expect(() => scenarioCommand({ ...base, rollback: { ...base.rollback, sha256: 'unverified' } })).toThrow(/rollback/)
+    expect(() => scenarioCommand({ ...base, rollback: { ...base.rollback, installer: 'rollback-assets/Metis-1.9.6.zip' } })).toThrow(/rollback/)
+    expect(() => scenarioCommand({ ...base, candidateCommit: '' })).toThrow(/provenance/)
+    expect(() => scenarioCommand({ ...base, candidateVersion: '' })).toThrow(/provenance/)
+    expect(() => scenarioCommand({ ...base, rollback: { ...base.rollback, app: '/tmp/Metis.app' } })).toThrow(/repository-relative/)
   })
 
   it('runs ex-suite --packaged on the installed app, relative to the checkout, with 3 launches, and only from a DMG', () => {
@@ -673,6 +720,59 @@ describe('outcomeForExit', () => {
     expect(outcomeForExit('stall-sampler', 2)).toBe('PRECONDITION')
     expect(outcomeForExit('fault-fatal-relaunch', 3)).toBe('FAIL')
     expect(outcomeForExit('fault-fatal-relaunch', null)).toBe('FAIL')
+  })
+})
+
+describe('ledger-rollout lane evidence', () => {
+  const rollback = { installer: 'rollback-assets/Metis-1.9.6.dmg', app: '../_temp/ledger-rollback-install/Metis.app', sha256: WIN_SHA }
+  const report = () => ({
+    schema: 1, ticket: 'M2-0561', mode: 'packaged', result: 'PASS', exitCode: 0, failures: [], preconditions: [],
+    launches: ['legacy', 'expand', 'switch', 'rollback'].map((mode) => ({
+      mode, legacyFilePresent: true, legacyReadable: true, seededEntriesUnchanged: true, priorEntriesUnchanged: true,
+      ready: true, profileMatched: true, settingsMatched: true, readObserved: true, promptMonitorAvailable: true,
+      quitRequested: true, quitClean: true, promptObserved: false, modelWorkObserved: false, quarantineCount: 0,
+      modeAuditObserved: mode === 'rollback' ? null : true, modeAuditConflict: mode === 'rollback' ? null : false,
+      ledgerWriteObserved: mode !== 'rollback', newEntryAcknowledged: mode === 'rollback' ? null : true,
+      userDataFilePresent: mode !== 'legacy', userDataReadable: mode !== 'legacy', userDataLedgerCount: mode === 'legacy' ? 0 : 1,
+      entriesMatch: mode === 'expand' ? true : null, legacySha256Unchanged: mode === 'switch',
+      expandEntriesUnchanged: mode === 'switch' || mode === 'rollback' ? true : null
+    }))
+  })
+  const lane = (extra: Record<string, unknown> = {}) => laneRecord({
+    scenario: 'ledger-rollout', platform: 'mac', env: { GITHUB_RUN_ID: '5151' },
+    provenance: { run: { id: 4242 }, commit: COMMIT, version: '1.9.7' }, candidateRun: '4242',
+    installer: 'assets/Metis-1.9.7.dmg', sha256: STALL_SHA, rollback,
+    argv: scenarioCommand({
+      scenario: 'ledger-rollout', platform: 'mac', installer: 'assets/Metis-1.9.7.dmg', sha256: STALL_SHA,
+      app: '../_temp/ledger-candidate-install/Metis.app', outDir: 'candidate-scenario',
+      candidateCommit: COMMIT, candidateVersion: '1.9.7', rollback
+    }), exitCode: 0, detail: '', reportWritten: true, reportData: report(), ...extra
+  })
+
+  it('records both immutable artifact identities without exporting the profile or meeting names', () => {
+    const record = lane()
+    expect(record).toMatchObject({
+      outcome: 'PASS', version: '1.9.7', commit: COMMIT, artifact_sha256: STALL_SHA,
+      rollback: { repository: 'mysticalsin/Metis-Releases', tag: 'v1.9.6-unsigned', version: '1.9.6', installer: 'Metis-1.9.6.dmg', artifact_sha256: WIN_SHA }
+    })
+    expect(laneSummary(record)).toContain('| rollback artifact_sha256 |')
+    expect(contentProblems(JSON.stringify(record), { account: 'runner' })).toEqual([])
+    expect(() => lane({ rollback: undefined })).toThrow(/rollback/)
+  })
+
+  it('rejects green exit wrappers with no complete PASS measurement report', () => {
+    expect(lane({ reportWritten: false, reportData: null }).outcome).toBe('FAIL')
+    expect(lane({ reportData: { ...report(), result: 'PRECONDITION', exitCode: 2 } }).outcome).toBe('FAIL')
+    expect(lane({ reportData: { ...report(), preconditions: ['switch:no-observed-ledger-write'] } }).outcome).toBe('FAIL')
+    expect(lane({ reportData: { ...report(), launches: report().launches.slice(0, 3) } }).outcome).toBe('FAIL')
+    const unmeasured = report()
+    unmeasured.launches[2].ledgerWriteObserved = false
+    expect(lane({ reportData: unmeasured }).outcome).toBe('FAIL')
+    const unquit = report()
+    unquit.launches[3].quitClean = false
+    expect(lane({ reportData: unquit }).outcome).toBe('FAIL')
+    expect(lane({ exitCode: 2 }).outcome).toBe('PRECONDITION')
+    expect(lane({ exitCode: 1 }).outcome).toBe('FAIL')
   })
 })
 

@@ -15,8 +15,10 @@ import {
   parseArgs,
   runPackaged,
   seedProfile,
+  setProfileMode,
   selectorObservation,
   selectorProblem,
+  selectorSourceProblem,
   signalCapturedProcesses,
   userDataLedgerPath
 } from './ledger-rollout.mjs'
@@ -96,12 +98,11 @@ function cleanFixture() {
   return { seeded, boots, failures: [] as string[], preconditions: [] as string[] }
 }
 
-// This is a test event, never a proposed or accepted production event.
+// Identity association is synthetic; the selector and audit shape remain the immutable reviewed ones.
 const fixtureContract = () => ({
   ...REVIEWED_SELECTOR,
   candidateCommit: COMMIT,
-  candidateSha256: SHA256,
-  audit: { event: 'fixture.selector.mode', modeField: 'mode' }
+  candidateSha256: SHA256
 })
 
 describe('evaluateRollout', () => {
@@ -257,11 +258,15 @@ describe('evaluateRollout', () => {
 })
 
 describe('the reviewed selector boundary', () => {
-  it('pins the observed M2-0205 selector and refuses its absent audit contract', () => {
-    expect(REVIEWED_SELECTOR.env).toBe('ASKTOTO_LEDGER_USERDATA')
-    expect(REVIEWED_SELECTOR.sourceCommit).toBe('ab3535fb3b119b7289933dae1ed677f7e9c99b2a')
-    expect(REVIEWED_SELECTOR.audit).toBeNull()
-    expect(selectorProblem(REVIEWED_SELECTOR, { candidateCommit: COMMIT, candidateSha256: SHA256 })).toBe('selector-mode-audit-unavailable')
+  it('pins the reviewed profile selector source and refuses an absent mode audit contract', () => {
+    expect(REVIEWED_SELECTOR.settingsFile).toBe('settings.json')
+    expect(REVIEWED_SELECTOR.setting).toBe('ingestLedgerMode')
+    expect(REVIEWED_SELECTOR.sourceCommit).toMatch(/^[a-f0-9]{40}$/)
+    expect(REVIEWED_SELECTOR.sourceSha256).toMatch(/^[a-f0-9]{64}$/)
+    expect(REVIEWED_SELECTOR.sourcePath).toBe('src/main/infra/storage/ingest-ledger.ts')
+    expect(REVIEWED_SELECTOR.audit).toEqual({ event: 'brain.ingest_ledger.mode', modeField: 'mode' })
+    expect('env' in REVIEWED_SELECTOR).toBe(false)
+    expect(selectorProblem({ ...fixtureContract(), audit: null }, { candidateCommit: COMMIT, candidateSha256: SHA256 })).toBe('selector-mode-audit-unavailable')
     expect(ARTIFACT_CONTRACT).toMatchObject({ variant: 'mac', bundleId: 'com.mantu.asktoto', rollbackTag: 'v1.9.6-unsigned', rollbackVersion: '1.9.6' })
   })
 
@@ -270,13 +275,24 @@ describe('the reviewed selector boundary', () => {
     expect(selectorProblem(fixtureContract(), identity)).toBeNull()
     expect(selectorProblem({ ...fixtureContract(), candidateCommit: 'c'.repeat(40) }, identity)).toBe('selector-candidate-identity-mismatch')
     expect(selectorProblem({ ...fixtureContract(), candidateSha256: 'd'.repeat(64) }, identity)).toBe('selector-candidate-identity-mismatch')
-    expect(selectorProblem({ ...fixtureContract(), env: 'MADE_UP_SELECTOR' }, identity)).toBe('selector-contract-mismatch')
+    expect(selectorProblem({ ...fixtureContract(), setting: 'MADE_UP_SELECTOR' }, identity)).toBe('selector-contract-mismatch')
+    expect(selectorProblem({ ...fixtureContract(), audit: { event: 'caller.invented.event', modeField: 'mode' } }, identity)).toBe('selector-contract-mismatch')
+    expect(selectorProblem({ ...fixtureContract(), sourceCommit: null }, identity)).toBe('selector-source-unreviewed')
+  })
+
+  it('rejects candidate source drift from the independently reviewed selector bytes', () => {
+    const bytes = Buffer.from('synthetic reviewed selector source')
+    const contract = { ...REVIEWED_SELECTOR, sourceSha256: createHash('sha256').update(bytes).digest('hex') }
+    expect(selectorSourceProblem(bytes, contract)).toBeNull()
+    expect(selectorSourceProblem(Buffer.from('a later altered selector'), contract)).toBe('selector-source-hash-mismatch')
+    expect(selectorSourceProblem(bytes, { ...contract, sourceCommit: null })).toBe('selector-source-unreviewed')
   })
 
   it('requires an actual matching record, detects another mode, and ignores unrelated events', () => {
     const contract = fixtureContract()
-    expect(selectorObservation([{ event: 'fixture.selector.mode', mode: 'expand' }], 'expand', contract)).toEqual({ observed: true, conflict: false, count: 1 })
-    expect(selectorObservation([{ event: 'fixture.selector.mode', mode: 'legacy' }], 'expand', contract)).toEqual({ observed: false, conflict: true, count: 1 })
+    expect(selectorObservation([{ event: 'brain.ingest_ledger.mode', mode: 'expand' }], 'expand', contract)).toEqual({ observed: true, conflict: false, count: 1 })
+    expect(selectorObservation([{ event: 'brain.ingest_ledger.mode', mode: 'legacy' }], 'expand', contract)).toEqual({ observed: false, conflict: true, count: 1 })
+    expect(selectorObservation([{ event: 'brain.ingest_ledger.mode', mode: 'expand' }, { event: 'brain.ingest_ledger.mode', mode: 'expand' }], 'expand', contract)).toEqual({ observed: false, conflict: true, count: 2 })
     expect(selectorObservation([{ event: 'app.renderer.ready', mode: 'expand' }], 'expand', contract)).toEqual({ observed: false, conflict: false, count: 0 })
   })
 
@@ -405,16 +421,29 @@ describe('fresh profile and production precondition', () => {
     expect(existsSync(join(seeded.meetingsFolder, '.brain', 'meetings', 'switch-unacked-md.json'))).toBe(true)
   })
 
-  it('sets only the documented selector, and clears keys and inherited QA hooks on rollback too', () => {
+  it('sets candidate mode through the profile only and leaves ledger bytes unchanged', () => {
+    const seeded = seedProfile(root, NOW)
+    const legacyBytes = readFileSync(seeded.legacyPath)
+    for (const mode of ['legacy', 'expand', 'switch']) {
+      setProfileMode(seeded, mode)
+      expect(JSON.parse(readFileSync(join(seeded.profile, 'settings.json'), 'utf8'))).toMatchObject({ ingestLedgerMode: mode, encryptTranscripts: false })
+      expect(readFileSync(seeded.legacyPath)).toEqual(legacyBytes)
+      expect(existsSync(seeded.userDataPath)).toBe(false)
+    }
+    expect(() => setProfileMode(seeded, 'rollback')).toThrow()
+    expect(() => setProfileMode(seeded, 'invented')).toThrow()
+  })
+
+  it('sets no ledger environment selector and clears keys and inherited QA hooks on rollback too', () => {
     const base = { PATH: '/bin', OPENAI_API_KEY: 'secret', GITHUB_TOKEN: 'secret', AZURE_CLIENT_ID: 'secret', ASKTOTO_LEDGER_USERDATA: 'switch', METIS_LEDGER_USERDATA: 'expand', ASKTOTO_FEATURE_LEDGER_USERDATA: 'expand', METIS_HK_M_SCENARIO: 'idle', ELECTRON_RUN_AS_NODE: '1' }
-    expect(launchEnv(base, 'fresh-profile', 'expand')).toEqual({ PATH: '/bin', ASKTOTO_USERDATA: 'fresh-profile', METIS_DISABLE_APPLE_FM: '1', ASKTOTO_LEDGER_USERDATA: 'expand' })
+    expect(launchEnv(base, 'fresh-profile', 'expand')).toEqual({ PATH: '/bin', ASKTOTO_USERDATA: 'fresh-profile', METIS_DISABLE_APPLE_FM: '1' })
     expect(launchEnv(base, 'fresh-profile', 'rollback')).toEqual({ PATH: '/bin', ASKTOTO_USERDATA: 'fresh-profile', METIS_DISABLE_APPLE_FM: '1' })
   })
 
   it('writes an honest production PRECONDITION before reading app paths or making a profile', async () => {
     const reportPath = join(root, 'report.json')
     const report = await runPackaged({ candidateApp: '/unavailable/candidate.app', rollbackApp: '/unavailable/rollback.app', candidateSha256: SHA256, rollbackSha256: 'c'.repeat(64), candidateCommit: COMMIT, candidateVersion: '1.9.7', reportPath }, {
-      platform: 'darwin', env: { CI: 'true', GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', RUNNER_TEMP: root }
+      verifiedSelectorContract: { ...fixtureContract(), audit: null }, platform: 'darwin', env: { CI: 'true', GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', RUNNER_TEMP: root }
     })
     expect(report.result).toBe('PRECONDITION')
     expect(report.exitCode).toBe(2)
