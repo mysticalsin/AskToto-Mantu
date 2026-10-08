@@ -401,7 +401,15 @@ describe('owned direct-launch endpoint handshakes', () => {
     ['absent process info', {}],
     ['non-array process info', { processInfo: {} }],
     ['empty process info', { processInfo: [] }],
-    ['multiple browser processes', { processInfo: [{ type: 'browser', id: 42 }, { type: 'browser', id: 42 }] }],
+    [
+      'multiple browser processes',
+      {
+        processInfo: [
+          { type: 'browser', id: 42 },
+          { type: 'browser', id: 42 }
+        ]
+      }
+    ],
     ['non-safe-integer browser id', { processInfo: [{ type: 'browser', id: 42.5 }] }]
   ])('closes a CDP transport with %s without accepting its pages', async (_case, answer) => {
     const close = vi.fn(async () => true)
