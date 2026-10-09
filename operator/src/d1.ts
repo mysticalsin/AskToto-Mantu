@@ -474,11 +474,25 @@ export function d1Store(db: D1DatabaseLike): OperatorStore {
         await db.prepare('UPDATE asks SET rating = ? WHERE id = ?').bind(rating, id).run()
       }
     },
-    async listAsks(limit, since) {
+    async listAsks(limit, since, until) {
+      if (since != null && until != null) {
+        const r = await db
+          .prepare('SELECT * FROM asks WHERE ts >= ? AND ts <= ? ORDER BY ts DESC LIMIT ?')
+          .bind(since, until, limit)
+          .all<AskRow>()
+        return r.results
+      }
       if (since != null) {
         const r = await db
           .prepare('SELECT * FROM asks WHERE ts >= ? ORDER BY ts DESC LIMIT ?')
           .bind(since, limit)
+          .all<AskRow>()
+        return r.results
+      }
+      if (until != null) {
+        const r = await db
+          .prepare('SELECT * FROM asks WHERE ts <= ? ORDER BY ts DESC LIMIT ?')
+          .bind(until, limit)
           .all<AskRow>()
         return r.results
       }

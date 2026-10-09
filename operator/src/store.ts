@@ -358,7 +358,8 @@ export interface OperatorStore {
   /** True only when this device inserted or updated its own Ask id. */
   insertAsk(row: AskRow): Promise<boolean>
   updateAskRating(id: string, rating: string): Promise<void>
-  listAsks(limit: number, since?: number): Promise<AskRow[]>
+  /** Optional inclusive timestamp bounds are applied before the row limit. */
+  listAsks(limit: number, since?: number, until?: number): Promise<AskRow[]>
   /** Indexed range aggregate in D1; never fetch Ask rows or prompt bodies for a total. */
   aggregateAsks(since: number, until: number): Promise<AskTotals>
   getAsk(id: string): Promise<AskRow | null>
@@ -625,9 +626,10 @@ export function memoryStore(): OperatorStore {
         if (rating === 'down') row.outcome = 'thumbs-down'
       }
     },
-    async listAsks(limit, since) {
+    async listAsks(limit, since, until) {
       let rows = [...asks.values()]
       if (since != null) rows = rows.filter((a) => a.ts >= since)
+      if (until != null) rows = rows.filter((a) => a.ts <= until)
       return rows.sort((a, b) => b.ts - a.ts).slice(0, limit)
     },
     async aggregateAsks(since, until) {

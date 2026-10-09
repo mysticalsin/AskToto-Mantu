@@ -737,7 +737,7 @@ export async function buildDashboard(
     crmRaw, packs, storedEventsRaw, vault, issued, sessionsPage
   ] = await Promise.all([
     store.listSeats(),
-    store.listAsks(2000),
+    store.listAsks(2000, undefined, now),
     store.aggregateAsks(now - DAY, now),
     store.aggregateAsks(now - 7 * DAY, now),
     store.listPulses(now - 7 * DAY),
@@ -1370,7 +1370,7 @@ export async function buildLiveSnapshot(store: OperatorStore, now: number, opts:
     store.listSeats(),
     store.listSessions({ since: now - DAY, limit: 500 }),
     store.listEvents(40),
-    store.listAsks(500, now - DAY),
+    store.listAsks(500, now - DAY, now),
     store.aggregateAsks(now - DAY, now),
     store.listCrm(50),
     store.listProposals(50),
