@@ -17,20 +17,23 @@ const HARNESS = `
 import { createElement } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
-import { RightEdgeSidecar } from ${modulePath('components/RightEdgeSidecar.tsx')}
+import { RightEdgeAnswerSummary, RightEdgeSidecar } from ${modulePath('components/RightEdgeSidecar.tsx')}
+import { RIGHT_EDGE_STRINGS } from ${modulePath('lib/right-edge/strings.ts')}
 import ${modulePath('styles/right-edge-sidecar.css')}
 
 const AnswerBody = () => createElement('div', { className: 'develop-in' }, 'Synthetic dock answer.')
 const root = createRoot(document.getElementById('root'))
-let state = { open: false, answer: false, liveNotice: null }
+let state = { open: false, answer: false, liveNotice: null, input: '', preview: null }
 const render = () => flushSync(() => root.render(createElement(RightEdgeSidecar, {
   open: state.open,
   onOpen: () => {},
   onClose: () => {},
-  value: '',
-  onChange: () => {},
+  value: state.input,
+  onChange: (input) => { state = { ...state, input }; render() },
   onSubmit: () => {},
-  body: state.answer ? createElement(AnswerBody) : null,
+  body: state.preview !== null
+    ? createElement(RightEdgeAnswerSummary, { text: state.preview, streaming: false, strings: RIGHT_EDGE_STRINGS.en })
+    : state.answer ? createElement(AnswerBody) : null,
   liveNotice: state.liveNotice
 })))
 window.__dock = { set: (patch) => { state = { ...state, ...patch }; render() } }
@@ -102,7 +105,13 @@ describe('right-edge dock renders as one element (M2-0431)', () => {
     await browser?.close()
   })
 
-  const setDock = (patch: { open?: boolean; answer?: boolean; liveNotice?: string | null }): Promise<void> =>
+  const setDock = (patch: {
+    open?: boolean
+    answer?: boolean
+    liveNotice?: string | null
+    input?: string
+    preview?: string | null
+  }): Promise<void> =>
     page.evaluate((next) => (window as unknown as { __dock: { set(p: object): void } }).__dock.set(next), patch)
 
   const probe = (): Promise<DockProbe> =>
@@ -436,5 +445,69 @@ describe('right-edge dock renders as one element (M2-0431)', () => {
     if (failures.length > 1) {
       throw new AggregateError(failures, 'Right-edge notice check collected multiple failures.')
     }
+  })
+
+  it('keeps a long answer preview to one line while a typed follow-up and its controls fit the drawer', async () => {
+    const question = 'What did the synthetic meeting decide?'
+    const preview = 'Synthetic summary: ' + 'long context '.repeat(18)
+    let failure: unknown
+    await setDock({ open: true, answer: false, liveNotice: null, input: '', preview })
+    try {
+      await page.locator('.right-edge-sidecar__chat-input').fill(question)
+      const layout = await page.evaluate(() => {
+        const drawer = document.querySelector('.right-edge-sidecar__drawer')
+        const summary = document.querySelector('[data-re-answer-summary]')
+        const composer = document.querySelector('.right-edge-sidecar__chat')
+        const input = document.querySelector('.right-edge-sidecar__chat-input')
+        const submit = document.querySelector('.right-edge-sidecar__chat-submit')
+        const hide = document.querySelector('.right-edge-sidecar__header-back')
+        if (
+          !(drawer instanceof HTMLElement) ||
+          !(summary instanceof HTMLElement) ||
+          !(composer instanceof HTMLElement) ||
+          !(input instanceof HTMLInputElement) ||
+          !(submit instanceof HTMLElement) ||
+          !(hide instanceof HTMLElement)
+        ) {
+          throw new Error('The synthetic dock did not render its answer, composer and controls.')
+        }
+        const contained = (element: HTMLElement): boolean => {
+          const outer = drawer.getBoundingClientRect()
+          const inner = element.getBoundingClientRect()
+          return inner.left >= outer.left - 1 && inner.right <= outer.right + 1 &&
+            inner.top >= outer.top - 1 && inner.bottom <= outer.bottom + 1
+        }
+        const textRange = document.createRange()
+        textRange.selectNodeContents(summary)
+        return {
+          inputValue: input.value,
+          previewLineRects: textRange.getClientRects().length,
+          summaryContained: contained(summary),
+          composerContained: contained(composer),
+          inputContained: contained(input),
+          submitContained: contained(submit),
+          hideContained: contained(hide),
+          drawerScrollWidth: drawer.scrollWidth,
+          drawerClientWidth: drawer.clientWidth
+        }
+      })
+      expect(layout.inputValue).toBe(question)
+      expect(layout.previewLineRects).toBe(1)
+      expect(layout.summaryContained).toBe(true)
+      expect(layout.composerContained).toBe(true)
+      expect(layout.inputContained).toBe(true)
+      expect(layout.submitContained).toBe(true)
+      expect(layout.hideContained).toBe(true)
+      expect(layout.drawerScrollWidth).toBeLessThanOrEqual(layout.drawerClientWidth)
+    } catch (error) {
+      failure = error
+    }
+    try {
+      await setDock({ open: false, answer: false, liveNotice: null, input: '', preview: null })
+    } catch (cleanupError) {
+      if (failure) throw new AggregateError([failure, cleanupError], 'Right-edge preview check and cleanup failed.')
+      throw cleanupError
+    }
+    if (failure) throw failure
   })
 })
