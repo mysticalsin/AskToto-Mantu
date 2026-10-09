@@ -64,6 +64,21 @@ describe('operatorGate (configured seat)', () => {
     expect(mod.operatorGate('operator_keys').allowed).toBe(true)
   })
 
+  it('applies and persists Worker list entitlements for a licence-only seat', async () => {
+    const mod = await importFresh()
+    mockSettings = { ...BASE_SETTINGS, operatorIngestSecret: '', operatorLicenseToken: 'METIS-OP-1.licensed-seat' }
+    mod.recordOperatorHeartbeatResult(true, {
+      tier: 'metis',
+      entitlements: ['ask', 'operator_keys', 'unknown'],
+      integrationsVersion: 0
+    })
+    expect(mod.operatorGate('operator_keys').allowed).toBe(true)
+    expect(mod.operatorGate('listen').allowed).toBe(false)
+
+    const relaunched = await importFresh()
+    expect(relaunched.operatorGate('operator_keys').allowed).toBe(true)
+  })
+
   it('does not carry a previous licence grant into a new licence', async () => {
     const mod = await importFresh()
     mod.recordOperatorHeartbeatResult(true, { tier: 'metis', entitlements: { operator_keys: true }, integrationsVersion: 0 })

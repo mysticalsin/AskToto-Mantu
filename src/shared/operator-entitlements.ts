@@ -47,15 +47,20 @@ export function askOnlyOperatorEntitlements(): OperatorEntitlements {
   return { ...emptyOperatorEntitlements(), ask: true }
 }
 
-/** Fail closed: a non-object, or any key that isn't the literal boolean `true`, reads as false. An
- *  absent key is the documented "off" value on the wire, not an error — but neither is a truthy
- *  non-boolean (e.g. the string "true") ever trusted. */
+/** Accept the Worker's list of entitlement names and legacy boolean-keyed objects. Only catalogued
+ *  names in a list or own keys with literal `true` in an object grant access; everything else is off. */
 export function parseOperatorEntitlements(raw: unknown): OperatorEntitlements {
   const out = emptyOperatorEntitlements()
+  if (Array.isArray(raw)) {
+    for (const key of OPERATOR_ENTITLEMENT_KEYS) {
+      if (raw.includes(key)) out[key] = true
+    }
+    return out
+  }
   if (!raw || typeof raw !== 'object') return out
   const obj = raw as Record<string, unknown>
   for (const key of OPERATOR_ENTITLEMENT_KEYS) {
-    if (obj[key] === true) out[key] = true
+    if (Object.prototype.hasOwnProperty.call(obj, key) && obj[key] === true) out[key] = true
   }
   return out
 }
