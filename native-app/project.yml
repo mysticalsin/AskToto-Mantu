@@ -61,7 +61,9 @@ targets:
     platform: macOS
     sources:
       - path: App/Store/PersistedModels.swift
+      - path: App/AudioCapture.swift
       - path: Tests/MeetingPersistenceTests.swift
+      - path: Tests/AudioCaptureTests.swift
     dependencies:
       - package: MetisKit
     settings:
