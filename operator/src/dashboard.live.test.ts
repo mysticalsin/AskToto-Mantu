@@ -103,6 +103,28 @@ describe('buildLiveSnapshot', () => {
     expect((await buildLiveSnapshot(store, NOW)).kpis.asksToday).toBe(2001)
     expect((await buildDashboard(store, 'owner@example.test', NOW)).roi.asksToday).toBe(2001)
   })
+
+  it('does not let future Ask rows saturate the dashboard and live samples', async () => {
+    const store = memoryStore()
+    await store.insertAsk(ask({
+      id: 'valid', provider: 'deepseek', model: 'deepseek-v4-flash',
+      input_tokens: 1_000_000, output_tokens: 1_000_000
+    }))
+    for (let i = 0; i < 2001; i++) {
+      await store.insertAsk(ask({ id: `future-${i}`, ts: NOW + 1000 + i }))
+    }
+
+    const dash = await buildDashboard(store, 'owner@example.test', NOW)
+    const live = await buildLiveSnapshot(store, NOW)
+    expect(dash.asks.map((a) => a.id)).toEqual(['valid'])
+    expect(dash.roi.asksToday).toBe(1)
+    expect(dash.kpis.costToday).not.toBeNull()
+    expect(dash.kpis.costToday).not.toContain('sample')
+    expect(dash.cost.sampled).toBe(false)
+    expect(live.kpis.asksToday).toBe(1)
+    expect(live.kpis.costToday).not.toBeNull()
+    expect(live.kpis.costToday).not.toContain('sample')
+  })
 })
 
 describe('DashboardPayload.questions', () => {

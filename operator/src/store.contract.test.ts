@@ -103,6 +103,18 @@ describe.each(BACKENDS)('OperatorStore contract: %s', (_name, make) => {
     expect(await store.getAsk('missing')).toBeNull()
   })
 
+  it('applies an inclusive upper timestamp bound before limiting Ask rows', async () => {
+    await store.insertAsk(ask('old', { ts: 999 }))
+    await store.insertAsk(ask('lower', { ts: 1000 }))
+    await store.insertAsk(ask('upper', { ts: 2000 }))
+    await store.insertAsk(ask('future-1', { ts: 2001 }))
+    await store.insertAsk(ask('future-2', { ts: 3000 }))
+
+    expect((await store.listAsks(2, 1000, 2000)).map((a) => a.id)).toEqual(['upper', 'lower'])
+    expect((await store.listAsks(2, undefined, 2000)).map((a) => a.id)).toEqual(['upper', 'lower'])
+    expect((await store.listAsks(2, 1000)).map((a) => a.id)).toEqual(['future-2', 'future-1'])
+  })
+
   it('records audit rows newest first with an action filter', async () => {
     await store.audit('e-1', 1000, 'system', 'platform.heartbeat', null, 'first')
     await store.audit('e-2', 2000, 'admin@example.test', 'approve', null, 'second')
