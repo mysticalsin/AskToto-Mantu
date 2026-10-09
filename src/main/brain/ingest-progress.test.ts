@@ -271,8 +271,14 @@ describe('backfill progress bookkeeping across runs', () => {
     expect(readIndex(getSettings()).ingested[file]?.ok).toBe(false)
 
     await reconcileMeetingsInBackground()
+    await vi.waitFor(() => {
+      expect(readIndex(getSettings()).ingested[file]?.ok).toBe(true)
+    }, { timeout: 10_000 })
+    await vi.waitFor(() => {
+      expect(brainLiveIngestProgress().running).toBe(false)
+    }, { timeout: 10_000 })
     await waitForIdle()
-    expect(readIndex(getSettings()).ingested[file]?.ok).toBe(true)
+    expect(readIndex(getSettings()).dailyRunCount).toBe(3)
   })
 
   it('returns a preparing state before scanning a historical meeting folder', async () => {
