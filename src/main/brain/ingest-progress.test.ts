@@ -257,6 +257,10 @@ describe('backfill progress bookkeeping across runs', () => {
     // A later saved meeting still needs prompt indexing without weakening the bulk-scan cap.
     for (let i = 0; i < 3; i++) {
       await reconcileMeetingsInBackground()
+      await vi.waitFor(() => {
+        expect(readIndex(getSettings()).dailyRunCount).toBe(i + 1)
+      }, { timeout: 10_000 })
+      await new Promise<void>((resolve) => setImmediate(resolve))
       await waitForIdle()
     }
 
