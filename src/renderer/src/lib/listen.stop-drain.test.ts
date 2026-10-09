@@ -83,6 +83,7 @@ type WorkletMessage = {
   audio?: Float32Array
   sampleRate?: number
   partial?: boolean
+  windowId?: number
 }
 type SealMode = {
   delayMs: number
@@ -1067,6 +1068,20 @@ describe('worklet seal-and-flush protocol', () => {
     worklet.process([[modulatedTone(20_800)]]) // crosses the 1.2s partial threshold when unsealed
 
     expect(messages).toHaveLength(0)
+  })
+
+  it('tags an early partial and its final with the same worklet-window identity', () => {
+    const messages: WorkletMessage[] = []
+    const worklet = instantiate(messages)
+    worklet.process([[modulatedTone(20_800)]])
+    worklet.port.onmessage?.({ data: 'flush' } as MessageEvent)
+
+    const partial = messages.find((message) => message.partial === true)
+    const final = messages.find((message) => message.partial === false)
+    expect(partial?.audio).toBeInstanceOf(Float32Array)
+    expect(final?.audio).toBeInstanceOf(Float32Array)
+    expect(partial?.windowId).toBeTypeOf('number')
+    expect(final?.windowId).toBe(partial?.windowId)
   })
 })
 
