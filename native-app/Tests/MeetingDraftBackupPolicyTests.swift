@@ -36,11 +36,13 @@ private final class DirectorySyncFailureProbe: @unchecked Sendable {
     private let lock = NSLock()
     private let rejectedDirectoryName: String
     private var rejectedOnce = false
+    private var attempts = 0
 
     init(rejectingDirectoryNamed name: String) { rejectedDirectoryName = name }
 
     func synchronizeOrReject(_ url: URL) throws {
         lock.lock()
+        if url.lastPathComponent == rejectedDirectoryName { attempts += 1 }
         let shouldReject = url.lastPathComponent == rejectedDirectoryName && !rejectedOnce
         if shouldReject { rejectedOnce = true }
         lock.unlock()
@@ -52,6 +54,12 @@ private final class DirectorySyncFailureProbe: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return rejectedOnce
+    }
+
+    var synchronizationAttempts: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return attempts
     }
 }
 
@@ -281,6 +289,32 @@ final class MeetingDraftBackupPolicyTests: XCTestCase {
             XCTFail("Expected the injected delete sync failure, got \(type(of: error))")
         }
         XCTAssertTrue(probe.sawDirectorySync)
+    }
+
+    @MainActor func testRetriedDeleteSynchronizesParentEvenWhenDraftPathIsAlreadyAbsent() async throws {
+        let directory = try ownedDraftsDirectory()
+        let current = meeting()
+        try await EncryptedDraftJournal(draftsDirectory: directory, key: key()).append(line(1), to: current)
+
+        let probe = DirectorySyncFailureProbe(rejectingDirectoryNamed: directory.lastPathComponent)
+        let journal = EncryptedDraftJournal(draftsDirectory: directory, key: key(),
+            directorySynchronize: { try probe.synchronizeOrReject($0) })
+        do {
+            try await journal.deleteDraft(meetingID: current.id)
+            XCTFail("The first delete must fail when the parent directory sync fails")
+        } catch DraftBackupTestError.injectedDirectoryFailure {
+            // The unlink succeeded, but the parent directory entry was not yet acknowledged.
+        }
+
+        XCTAssertEqual(probe.synchronizationAttempts, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath:
+            directory.appendingPathComponent(current.id.uuidString).path))
+
+        try await journal.deleteDraft(meetingID: current.id)
+        XCTAssertEqual(probe.synchronizationAttempts, 2,
+            "A retry must flush the parent even when the draft path is already absent")
+        let restored = try await journal.restoreUnfinished()
+        XCTAssertTrue(restored.isEmpty)
     }
 
     @MainActor func testUncommittedCiphertextTempIsExcludedButNeverRestoredAsSpeech() async throws {
