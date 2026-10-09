@@ -332,7 +332,7 @@ describe('packed console map and geo', () => {
     )
     expect(home.status).toBe(200)
     const page = await home.text()
-    expect(page).toContain('No heartbeats yet. The map stays empty until a seat checks in.')
+    expect(page).toContain('No mapped live seats yet. Country totals appear after a seat checks in with country information.')
     // The inlined world land carries thousands of SVG coordinate pairs ("L1,344"); strip the
     // vector markup before checking the copy for sample numbers.
     const prose = page.replace(/<svg[\s\S]*?<\/svg>/g, '')
@@ -344,10 +344,10 @@ describe('packed console map and geo', () => {
       { access: ownerAccess },
       { store, now: NOW }
     )
-    const body = (await dash.json()) as { map: { empty: boolean; countries: unknown[]; dots: unknown[] } }
+    const body = (await dash.json()) as { map: { empty: boolean; countries: unknown[] } }
     expect(body.map.empty).toBe(true)
     expect(body.map.countries).toEqual([])
-    expect(body.map.dots).toEqual([])
+    expect(body.map).not.toHaveProperty('dots')
   })
 
   it('stores Cloudflare cf geo on heartbeat and ignores client coordinates and IP', async () => {

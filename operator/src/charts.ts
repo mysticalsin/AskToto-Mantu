@@ -1,6 +1,6 @@
 import { WORLD_PATHS } from './world-paths'
 import { stripMapBands } from './map-bands'
-import { projectPoint, renderCornerMapSvg, renderRealtimeMapSvg, type RealtimeMapPoint } from './world/map'
+import { projectPoint, renderCornerMapSvg, renderRealtimeMapSvg } from './world/map'
 import type { MapCountry, MapDot, MixBar, SeriesPoint, TokenPoint } from './dashboard'
 
 const MONO = ['#2a2a2e', '#3f3f46', '#71717a', '#a1a1aa', '#e4e4e7']
@@ -254,27 +254,9 @@ export function shoeyLandSvg(cls = 'world shoey-world'): string {
 
 export const SHOEY_LAND_SVG = shoeyLandSvg()
 
-/** Realtime map: dark ocean + grid, country flag pills, pulsing dots with city labels,
- * zoom/pan. Faithful port via ./world/map.ts (renderRealtimeMapSvg). Country rollups feed
- * pill seat totals so fleet device counts stay honest. Default theme is dark (Realtime). */
-export function shoeyWorld(countries: MapCountry[], dots: MapDot[], theme: 'light' | 'dark' = 'dark'): string {
-  const empty = countries.length === 0 && dots.length === 0
-  const points = empty ? [] : groupDotsToPoints(dots)
-  const rollup = countries.map((c) => ({ iso: c.iso, devices: c.devices }))
-  return renderRealtimeMapSvg({ points, theme, countries: rollup })
-}
-
-/** Seats sharing a country, city, and lat/lon (to 2 decimals, ~1km) render as one dot whose
- * count is the number of seats there — never a duplicate dot per seat at the same spot. */
-function groupDotsToPoints(dots: MapDot[]): RealtimeMapPoint[] {
-  const groups = new Map<string, RealtimeMapPoint>()
-  for (const d of dots) {
-    const key = `${d.country}:${d.city ?? ''}:${d.lat.toFixed(2)}:${d.lon.toFixed(2)}`
-    const prev = groups.get(key)
-    if (prev) prev.count += 1
-    else groups.set(key, { country: d.country, city: d.city ?? '', lat: d.lat, lon: d.lon, count: 1 })
-  }
-  return [...groups.values()]
+/** Realtime map is a country-only live aggregate. No seat coordinates enter its renderer. */
+export function shoeyWorld(countries: MapCountry[], theme: 'light' | 'dark' = 'dark'): string {
+  return renderRealtimeMapSvg({ points: [], theme, countries })
 }
 
 function escapeXml(s: string): string {

@@ -5,8 +5,8 @@
  * indicator to "Reconnecting"; a hidden tab always shows "Paused" regardless of connection
  * health. Every successful 200 updates the rail live indicator, the rail badges the payload
  * already carries (notifications only, see operator/src/spa/live-client.ts), any `[data-world-
- * live]` LIVE pill already on the page, and dispatches `metis:live` so a future page module can
- * re-render from the same payload (plan D2/P1). All state transitions are pure functions in
+ * live]` LIVE pill and the country-only map without replacing its zoomed viewport. It dispatches
+ * `metis:live` for other page modules. All state transitions are pure functions in
  * operator/src/spa/live-client.ts, unit-tested there (operator/vitest.config.ts does not cover
  * operator/client/**).
  */
@@ -21,6 +21,7 @@ import {
   type LiveSnapshotLike,
   type PollState
 } from '../src/spa/live-client'
+import { updateRealtimeMap } from './realtime-map'
 
 const LIVE_URL = '/v1/admin/live.json'
 
@@ -72,6 +73,7 @@ function updateLivePills(snapshot: LiveSnapshotLike): void {
   document.querySelectorAll<HTMLElement>('[data-world-live]').forEach(function (el) {
     el.textContent = 'LIVE ' + snapshot.liveSeats
   })
+  if (snapshot.map?.countries) updateRealtimeMap(snapshot.map.countries)
 }
 
 function schedule(): void {

@@ -478,7 +478,7 @@ describe('profiles hostname and SSO email', () => {
 })
 
 describe('realtime and map use live heartbeats, not leftover OpenPanel', () => {
-  it('paints real seats on the pre-Shoey map and fleet, never shoe SKUs', async () => {
+  it('paints live country totals on the map while keeping fleet details separate', async () => {
     const store = memoryStore()
     await store.upsertSeat({
       device_id: 'mac-a',
@@ -497,6 +497,14 @@ describe('realtime and map use live heartbeats, not leftover OpenPanel', () => {
       license: 'licensed',
       approval: 'approved'
     })
+    await store.recordPulseSession({
+      id: 'synthetic-realtime-map-pulse',
+      device_id: 'mac-a',
+      ts: NOW,
+      kind: 'heartbeat',
+      country: 'CA',
+      city: 'Longueuil'
+    }, { os: 'darwin', app_version: '1.8.3' })
     const html = await page(store)
     expect(html).toContain('Example-MacBook-Pro')
     expect(html).toContain('data-iso="CA"')
@@ -517,9 +525,10 @@ describe('realtime and map use live heartbeats, not leftover OpenPanel', () => {
     expect(realtime).toContain('data-rt-live-strip')
     expect(realtime).toContain('Seats 30m')
     expect(realtime).toContain('GeoTable')
-    expect(realtime).toContain('class="rt-pin"')
-    expect(realtime).toContain('data-country="Canada"')
-    expect(realtime).toContain('data-city="Longueuil"')
+    const map = mapRootHtml(realtime)
+    expect(map).toContain('data-live-country="CA"')
+    expect(map).toContain('Canada · 1 live device')
+    expect(map).not.toContain('data-city="Longueuil"')
     expect(realtime).not.toContain('data-geo-corner')
     expect(html).toContain('data-page="sessions"')
     expect(html).toContain('<th>City</th>')

@@ -20,6 +20,18 @@ export const REALTIME_CSS = `
 .rt-map { position: relative; }
 .rt-map-svg { display: block; width: 100%; height: auto; background: var(--map-ocean); border-radius: var(--radius-map); }
 .rt-map .world-ocean { fill: var(--map-ocean); }
+.rt-country-summary { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 4px 4px; }
+.rt-country-summary .map-empty { width: 100%; }
+.rt-live-country {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--hair);
+  border-radius: 999px;
+  padding: 6px 10px;
+  background: var(--map-pill);
+  color: var(--ink);
+  font: 500 12px/1.3 var(--mono);
+}
 .rt-map-grid-layer { pointer-events: none; }
 .rt-country-pill-g { pointer-events: none; }
 .rt-country-pill {

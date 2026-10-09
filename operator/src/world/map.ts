@@ -4,9 +4,8 @@
  * (WorldMap.tsx, shared/MapCanvas.tsx, shared/ZoomPan.tsx, demo-shoey-0c94a954/CountryMap.tsx)
  * faithfully: same Mercator constants, same greedy clustering, same choropleth formula.
  *
- * Realtime uplift (the owner 2026-09-13): dark ocean + subtle grid, country flag pills
- * (`{Country} · {N} devices · {places} places` = fleet geo, not Live), city labels beside pulsing dots.
- * `clusterPins` still drives badge placement distance; country rollups supply pill text.
+ * Operator Realtime uses live country totals only; the older point renderer remains available
+ * for non-Operator callers. `clusterPins` still drives point-mode badge placement.
  */
 import { CENTROIDS_1152, CENTROIDS_520, WORLD_1152, WORLD_520 } from './paths.generated'
 import { MAP_DIMENSIONS, MERCATOR_VARIANTS, projectPoint, type MapVariant } from './mercator'
@@ -148,14 +147,20 @@ function escapeXml(s: string): string {
     .replace(/"/g, '&quot;')
 }
 
-function landPaths(entries: { id: string; alpha2: string; d: string }[], theme: Theme): string {
+function landPaths(
+  entries: { id: string; alpha2: string; d: string }[],
+  theme: Theme,
+  liveCountries: Map<string, number> = new Map()
+): string {
   const fill = LAND_FILL[theme]
   const stroke = LAND_STROKE[theme]
   return entries
-    .map(
-      (c) =>
-        `<path class="world-land" data-iso="${escapeXml(c.alpha2 || c.id)}" d="${c.d}" fill="${fill}" stroke="${stroke}" stroke-width="0.5" />`
-    )
+    .map((c) => {
+      const iso = c.alpha2 || c.id
+      const devices = liveCountries.get(iso)
+      const live = devices ? ` data-live-country="${escapeXml(iso)}" data-live-devices="${devices}"` : ''
+      return `<path class="world-land" data-iso="${escapeXml(iso)}"${live} d="${c.d}" fill="${devices ? 'var(--accent)' : fill}" stroke="${stroke}" stroke-width="0.5" />`
+    })
     .join('')
 }
 
@@ -196,6 +201,20 @@ export interface RealtimeMapPoint {
 export interface RealtimeCountryRollup {
   iso: string
   devices: number
+}
+
+/** Country totals are the only live geography shown on the Operator map. */
+export function renderLiveCountrySummary(countries: RealtimeCountryRollup[]): string {
+  if (!countries.length) {
+    return '<div class="empty map-empty">No mapped live seats yet. Country totals appear after a seat checks in with country information.</div>'
+  }
+  return countries
+    .map((country) => {
+      const devices = country.devices
+      const label = `${countryName(country.iso)} · ${devices} live ${devices === 1 ? 'device' : 'devices'}`
+      return `<span class="rt-live-country" data-country-total="${escapeXml(country.iso)}" data-devices="${devices}">${escapeXml(label)}</span>`
+    })
+    .join('')
 }
 
 export interface RealtimeMapOptions {
@@ -400,22 +419,22 @@ function renderCountryPill(pill: CountryPill, theme: Theme): string {
     </g>`
 }
 
-/** Full realtime map SVG: dark ocean + grid, land, country flag pills, pulsing dots with
- * city labels, zoom/pan viewport and +/- controls. */
+/** Country-only mode highlights live countries and lists totals; legacy point mode remains for
+ * non-Operator callers. Both share the same zoom/pan viewport and controls. */
 export function renderRealtimeMapSvg(options: RealtimeMapOptions): string {
   const { points, countries = [], theme = 'dark' } = options
   const variant: MapVariant = '1152'
   const { width, height } = MAP_DIMENSIONS[variant]
-  const empty = points.length === 0
+  const countryOnly = points.length === 0
   const ocean = oceanGrid(theme, width, height)
-  const land = landPaths(WORLD_1152, theme)
-  const pills = empty ? [] : countryPillsFromPoints(points, countries, variant)
+  const liveCountries = new Map<string, number>(
+    countryOnly ? countries.map((c): [string, number] => [c.iso, c.devices]) : []
+  )
+  const land = landPaths(WORLD_1152, theme, liveCountries)
+  const pills = countryOnly ? [] : countryPillsFromPoints(points, countries, variant)
   const pillMarkup = pills.map((p) => renderCountryPill(p, theme)).join('')
-  const pins = empty ? '' : points.map((p) => renderPin(p, variant, theme)).join('')
-  const caption = empty
-    ? `<div class="empty map-empty">No heartbeats yet. The map stays empty until a seat checks in. Empty is an empty world, not sample dots.</div>`
-    : ''
-  const svg = `<svg class="rt-map-svg" data-map-svg data-map-theme="${theme}" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Live seat locations">
+  const pins = countryOnly ? '' : points.map((p) => renderPin(p, variant, theme)).join('')
+  const svg = `<svg class="rt-map-svg" data-map-svg data-map-theme="${theme}" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Live devices by country">
     <style>${PULSE_STYLE}</style>
     <g class="rt-viewport" data-viewport transform="translate(0,0) scale(1)">
       ${ocean}
@@ -429,7 +448,10 @@ export function renderRealtimeMapSvg(options: RealtimeMapOptions): string {
     <button type="button" class="rt-map-zoom" data-zoom-out aria-label="Zoom out">&minus;</button>
   </div>`
   const fade = `<div class="rt-map-fade" aria-hidden="true"></div>`
-  return `${caption}<div class="rt-map" data-map-root style="position:relative">${svg}${controls}${fade}</div>`
+  const summary = countryOnly
+    ? `<div class="rt-country-summary" data-country-summary role="status" aria-live="polite">${renderLiveCountrySummary(countries)}</div>`
+    : ''
+  return `<div class="rt-map" data-map-root style="position:relative">${svg}${controls}${fade}</div>${summary}`
 }
 
 // ---------------------------------------------------------------------------------------

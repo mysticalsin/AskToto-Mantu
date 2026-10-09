@@ -15,6 +15,7 @@ export interface LiveSnapshotLike {
   generation: number
   liveSeats: number
   notices: number
+  map?: { countries: { iso: string; devices: number }[] }
 }
 
 export interface PollState {

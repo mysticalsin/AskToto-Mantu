@@ -3,6 +3,7 @@
  * Realtime uses renderRealtimeMapSvg (#map-root [data-map-root]) + attachMapInteraction.
  */
 import { attachMapInteraction, type MapInteractionHandle } from '../src/world/map-dom'
+import { renderLiveCountrySummary, type RealtimeCountryRollup } from '../src/world/map'
 import { MAP_DIMENSIONS } from '../src/world/mercator'
 
 var handle: MapInteractionHandle | null = null
@@ -58,6 +59,43 @@ export function initRealtimeMap(): void {
   })
 }
 
+/** Update only country fill and summary; replacing the SVG would reset the operator's zoom/pan. */
+export function updateRealtimeMap(countries: RealtimeCountryRollup[]): void {
+  var root = document.getElementById('map-root')
+  var summary = root?.querySelector<HTMLElement>('[data-country-summary]')
+  if (!root || !summary || !Array.isArray(countries)) return
+  var totals = new Map<string, number>()
+  for (var country of countries) {
+    if (
+      !country ||
+      typeof country.iso !== 'string' ||
+      !Number.isSafeInteger(country.devices) ||
+      country.devices < 1
+    ) continue
+    var iso = country.iso.trim().toUpperCase()
+    if (!/^[A-Z]{2}$/.test(iso) || totals.has(iso)) continue
+    totals.set(iso, country.devices)
+  }
+  var rows = [...totals.entries()]
+    .map(([iso, devices]) => ({ iso, devices }))
+    .sort((a, b) => b.devices - a.devices || a.iso.localeCompare(b.iso))
+  var markup = renderLiveCountrySummary(rows)
+  if (summary.innerHTML === markup) return
+  summary.innerHTML = markup
+  root.querySelectorAll<SVGPathElement>('path.world-land').forEach(function (path) {
+    var iso = path.getAttribute('data-iso') || ''
+    var devices = totals.get(iso)
+    if (devices) {
+      path.setAttribute('data-live-country', iso)
+      path.setAttribute('data-live-devices', String(devices))
+    } else {
+      path.removeAttribute('data-live-country')
+      path.removeAttribute('data-live-devices')
+    }
+  })
+  paintRealtimeMapTheme()
+}
+
 /** Theme restyle for realtime ocean/land/grid/labels without swapping SVG. */
 export function paintRealtimeMapTheme(): void {
   var root = document.getElementById('map-root')
@@ -86,7 +124,7 @@ export function paintRealtimeMapTheme(): void {
     l.setAttribute('stroke', grid)
   })
   root.querySelectorAll<SVGPathElement>('path.world-land').forEach(function (p) {
-    p.setAttribute('fill', land)
+    p.setAttribute('fill', p.hasAttribute('data-live-country') ? 'var(--accent)' : land)
     p.setAttribute('stroke', stroke)
     p.setAttribute('stroke-width', '0.5')
   })

@@ -60,7 +60,7 @@ function renderWorldMap(data: DashboardPayload, theme: 'light' | 'dark' | 'syste
   const mapThemeAttr = theme === 'system' ? 'system' : mapTheme
   return `<article class="card rt-world" data-world-map data-map-theme="${mapThemeAttr}">
     <div class="kpi-top"><p class="eyebrow">WorldMap</p><span class="live" data-world-live>LIVE ${data.roi.liveSeats}</span></div>
-    <div id="map-root" data-geo-widget data-map-theme="${mapThemeAttr}">${shoeyWorld(data.map.countries, data.map.dots, mapTheme)}</div>
+    <div id="map-root" data-geo-widget data-map-theme="${mapThemeAttr}">${shoeyWorld(data.map.countries, mapTheme)}</div>
   </article>`
 }
 

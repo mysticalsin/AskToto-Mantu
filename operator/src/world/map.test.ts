@@ -135,7 +135,7 @@ describe('countryName', () => {
 describe('renderRealtimeMapSvg', () => {
   it('renders land only, no pins, and an honest empty caption when there are no points', () => {
     const svg = renderRealtimeMapSvg({ points: [] })
-    expect(svg).toContain('No heartbeats yet. The map stays empty until a seat checks in.')
+    expect(svg).toContain('No mapped live seats yet. Country totals appear after a seat checks in with country information.')
     expect(svg).not.toContain('data-pin')
     expect(svg).toContain('data-iso=')
     expect(svg).toContain('viewBox="0 0 1152 576"')

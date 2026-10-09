@@ -73,6 +73,61 @@ export interface MapCountry {
   devices: number
 }
 
+function countryIso(value: string | null): string | null {
+  const iso = value?.trim().toUpperCase() ?? ''
+  return /^[A-Z]{2}$/.test(iso) ? iso : null
+}
+
+function sortedCountryTotals(byCountry: Map<string, number>): MapCountry[] {
+  return [...byCountry.entries()]
+    .map(([iso, devices]) => ({ iso, devices }))
+    .sort((a, b) => b.devices - a.devices || a.iso.localeCompare(b.iso))
+}
+
+/** One device contributes to one country; callers choose a live or historical seat set. */
+function countryTotals(seats: SeatRow[]): MapCountry[] {
+  const latestByDevice = new Map<string, SeatRow>()
+  for (const seat of seats) {
+    const previous = latestByDevice.get(seat.device_id)
+    if (
+      !previous ||
+      seat.last_seen > previous.last_seen ||
+      (seat.last_seen === previous.last_seen && (seat.country ?? '') > (previous.country ?? ''))
+    ) {
+      latestByDevice.set(seat.device_id, seat)
+    }
+  }
+  const byCountry = new Map<string, number>()
+  for (const seat of latestByDevice.values()) {
+    const iso = countryIso(seat.country)
+    if (!iso) continue
+    byCountry.set(iso, (byCountry.get(iso) ?? 0) + 1)
+  }
+  return sortedCountryTotals(byCountry)
+}
+
+/** Live geography comes from the latest trusted pulse, never a retained seat location. */
+function liveCountryTotals(liveSeats: SeatRow[], pulses: PulseRow[], now: number): MapCountry[] {
+  const liveIds = new Set(liveSeats.map((seat) => seat.device_id))
+  const latest = new Map<string, { ts: number; iso: string | null; ambiguous: boolean }>()
+  for (const pulse of pulses) {
+    if (!liveIds.has(pulse.device_id) || !Number.isFinite(pulse.ts) || pulse.ts <= now - ONLINE_MS || pulse.ts > now) continue
+    const iso = countryIso(pulse.country)
+    const previous = latest.get(pulse.device_id)
+    if (!previous || pulse.ts > previous.ts) {
+      latest.set(pulse.device_id, { ts: pulse.ts, iso, ambiguous: false })
+    } else if (pulse.ts === previous.ts && iso !== previous.iso) {
+      previous.ambiguous = true
+    }
+  }
+  const byCountry = new Map<string, number>()
+  for (const { iso, ambiguous } of latest.values()) {
+    if (!iso || ambiguous) continue
+    byCountry.set(iso, (byCountry.get(iso) ?? 0) + 1)
+  }
+  return sortedCountryTotals(byCountry)
+}
+
 export interface MapDot {
   lat: number
   lon: number
@@ -146,9 +201,10 @@ export interface DashboardPayload {
   }
   map: {
     countries: MapCountry[]
-    dots: MapDot[]
     empty: boolean
   }
+  /** Historical country totals for Overview; the Realtime map uses `map.countries` instead. */
+  fleetCountries: MapCountry[]
   asks: { id: string; ts: number; mode: string; preview: string; cache_status: string; provider: string }[]
   proposals: {
     id: string
@@ -776,7 +832,8 @@ export async function buildDashboard(
   }
   const seatsById = new Map(seats.map((s) => [s.device_id, s]))
 
-  const live = seats.filter((s) => now - s.last_seen < ONLINE_MS).length
+  const liveSeats = seats.filter((s) => now - s.last_seen < ONLINE_MS)
+  const live = liveSeats.length
   const live30 = seats.filter((s) => now - s.last_seen < 30 * 60 * 1000).length
   const dau = uniqueSeats(seats, now - DAY)
   const wau = uniqueSeats(seats, now - 7 * DAY)
@@ -873,19 +930,8 @@ export async function buildDashboard(
     estimate: r.anyCost ? formatUsdEstimate(r.usd) : null
   }))
 
-  const countryMap = new Map<string, Set<string>>()
-  for (const s of seats) {
-    if (!s.country) continue
-    const set = countryMap.get(s.country) ?? new Set<string>()
-    set.add(s.device_id)
-    countryMap.set(s.country, set)
-  }
-  const countries: MapCountry[] = [...countryMap.entries()]
-    .map(([iso, set]) => ({ iso, devices: set.size }))
-    .sort((a, b) => b.devices - a.devices)
-  const dots: MapDot[] = seats
-    .filter((s) => s.lat != null && s.lon != null && s.country)
-    .map((s) => ({ lat: s.lat as number, lon: s.lon as number, city: s.city, country: s.country as string }))
+  const countries = liveCountryTotals(liveSeats, pulses, now)
+  const fleetCountries = countryTotals(seats)
 
   const heatStart = now - 17 * 7 * DAY
   const heatmap = Array.from({ length: 17 * 7 }, () => 0)
@@ -955,9 +1001,9 @@ export async function buildDashboard(
     },
     map: {
       countries,
-      dots,
-      empty: countries.length === 0 && dots.length === 0
+      empty: countries.length === 0
     },
+    fleetCountries,
     asks: asks.slice(0, 40).map((a) => ({
       id: a.id,
       ts: a.ts,
@@ -1292,6 +1338,8 @@ export interface LiveSnapshot {
     cacheHit: string | null
   }
   geo: RealtimeGeoRow[]
+  /** Country-only map, derived from unique devices with a heartbeat in the last two minutes. */
+  map: { countries: MapCountry[] }
   liveSeatsTable: LiveSeatRow[]
   /** Rail badge counts (task B7). Seats whose approval is `pending` (fleet.ts `approvalOf`). */
   pendingApprovals: number
@@ -1362,8 +1410,9 @@ function isExpiringSoon(row: IssuedLicenseRow, now: number): boolean {
  * secrets: only the fields the Realtime/Overview live strip needs.
  */
 export async function buildLiveSnapshot(store: OperatorStore, now: number, opts: LiveSnapshotOpts = {}): Promise<LiveSnapshot> {
-  const [seatsRaw, sessionsPage, eventsRaw, todayAsksRaw, crmRaw, proposals, integrations, issuedLicenses] = await Promise.all([
+  const [seatsRaw, recentPulses, sessionsPage, eventsRaw, todayAsksRaw, crmRaw, proposals, integrations, issuedLicenses] = await Promise.all([
     store.listSeats(),
+    store.listPulses(now - ONLINE_MS),
     store.listSessions({ since: now - DAY, limit: 500 }),
     store.listEvents(40),
     store.listAsks(500, now - DAY),
@@ -1378,6 +1427,7 @@ export async function buildLiveSnapshot(store: OperatorStore, now: number, opts:
   const seats = seatsRaw.filter(isRealSeat)
   const seatsById = new Map(seats.map((s) => [s.device_id, s]))
   const liveSeats = seats.filter((s) => now - s.last_seen < ONLINE_MS)
+  const map = { countries: liveCountryTotals(liveSeats, recentPulses, now) }
   const live30 = seats.filter((s) => now - s.last_seen < 30 * 60 * 1000).length
   const dau = uniqueSeats(seats, now - DAY)
   const sliceToday = aggregateCacheSlice(todayAsks.map(askLine))
@@ -1437,6 +1487,7 @@ export async function buildLiveSnapshot(store: OperatorStore, now: number, opts:
       cacheHit: sliceToday.hitRate == null ? null : `${Math.round(sliceToday.hitRate * 100)}%`
     },
     geo,
+    map,
     liveSeatsTable,
     pendingApprovals,
     unseenNotices,

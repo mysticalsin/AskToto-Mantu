@@ -175,8 +175,7 @@ describe('quality bar: map data contract', () => {
       { store, now: NOW }
     )
     const emptyHtml = await emptyHome.text()
-    expect(emptyHtml).toContain('No heartbeats yet. The map stays empty until a seat checks in.')
-    expect(emptyHtml).toContain('not sample dots')
+    expect(emptyHtml).toContain('No mapped live seats yet. Country totals appear after a seat checks in with country information.')
     expect(emptyHtml).not.toContain('class="dot"')
     expect(emptyHtml).not.toMatch(/Unique Visitors|visitor traffic|\$6,525|\b1,344\b/)
     const emptyDash = (await (
@@ -186,8 +185,8 @@ describe('quality bar: map data contract', () => {
         { access: access('owner@example.test') },
         { store, now: NOW }
       )
-    ).json()) as { map: { empty: boolean; countries: unknown[]; dots: unknown[] } }
-    expect(emptyDash.map).toEqual({ empty: true, countries: [], dots: [] })
+    ).json()) as { map: { empty: boolean; countries: unknown[] } }
+    expect(emptyDash.map).toEqual({ empty: true, countries: [] })
 
     const spoof = await signedRequest(
       '/v1/heartbeat',
@@ -251,10 +250,10 @@ describe('quality bar: map data contract', () => {
         { access: access('admin@example.test') },
         { store, now: NOW }
       )
-    ).json()) as { map: { empty: boolean; countries: { iso: string; devices: number }[]; dots: { country: string }[] } }
+    ).json()) as { map: { empty: boolean; countries: { iso: string; devices: number }[] } }
     expect(dash.map.empty).toBe(false)
     expect(dash.map.countries).toEqual([{ iso: 'CA', devices: 1 }])
-    expect(dash.map.dots.every((d) => d.country === 'CA')).toBe(true)
+    expect(dash.map).not.toHaveProperty('dots')
   })
 })
 

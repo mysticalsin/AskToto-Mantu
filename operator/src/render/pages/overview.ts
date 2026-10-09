@@ -151,7 +151,7 @@ function renderGeoCorner(data: DashboardPayload): string {
     </article>
     <article class="card geo-map-card" data-geo-widget>
       <p class="eyebrow">Map</p>
-      ${choroplethMini(data.map.countries)}
+      ${choroplethMini(data.fleetCountries)}
     </article>
   </div>`
 }

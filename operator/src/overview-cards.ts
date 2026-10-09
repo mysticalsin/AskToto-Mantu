@@ -117,7 +117,7 @@ function chip(label: string, value: string): string {
 /** Issue 106: exactly 10 Bklit mini KPI cards from live heartbeats. 0 LLM tokens. */
 export function renderOverviewMini10(data: DashboardPayload): string {
   const ops = data.ops
-  const countries = data.map.countries
+  const countries = data.fleetCountries
   const countryCount = countries.length
   const cli = ops.cliAsks
   const op = ops.operatorAsks

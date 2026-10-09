@@ -60,7 +60,16 @@ describe('GET /v1/admin/live.json', () => {
     expect(await second.text()).toBe('')
 
     // A heartbeat (any store mutation) changes buildLiveSnapshot's generation hash.
-    await store.upsertSeat(seat({ device_id: 'dev-a' }))
+    const liveSeat = seat({ device_id: 'dev-a' })
+    await store.upsertSeat(liveSeat)
+    await store.recordPulseSession({
+      id: 'synthetic-live-map-heartbeat',
+      device_id: liveSeat.device_id,
+      ts: NOW,
+      kind: 'heartbeat',
+      country: 'CA',
+      city: null
+    }, { os: liveSeat.os, app_version: liveSeat.app_version })
 
     const third = await handleRequest(
       new Request('https://operator.test/v1/admin/live.json', { headers: { 'if-none-match': etag! } }),
@@ -70,6 +79,9 @@ describe('GET /v1/admin/live.json', () => {
     )
     expect(third.status).toBe(200)
     expect(third.headers.get('etag')).not.toBe(etag)
+    const body3 = (await third.json()) as { map: { countries: { iso: string; devices: number }[] } }
+    expect(body3.map.countries).toEqual([{ iso: 'CA', devices: 1 }])
+    expect(JSON.stringify(body3.map)).not.toMatch(/"(?:city|lat|lon)"/)
   })
 })
 
