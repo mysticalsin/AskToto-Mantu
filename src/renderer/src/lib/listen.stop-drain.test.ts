@@ -752,6 +752,72 @@ describe('live audio transport identity', () => {
     expect(window.toto.setListeningState).toHaveBeenLastCalledWith(false, 123)
   })
 
+  it('keeps a cloud final without provider timing anonymous after a newer remote window', async () => {
+    let onFinal: Parameters<typeof window.toto.onCloudSttFinal>[0] | null = null
+    vi.mocked(window.toto.onCloudSttFinal).mockImplementation((cb) => {
+      onFinal = cb
+      return () => void (onFinal = null)
+    })
+    vi.mocked(window.toto.speakerEmbed).mockResolvedValue({ name: 'Blair' })
+
+    await start('cloud', 123)
+    const remoteWorklet = worklets.at(-1)
+    if (!remoteWorklet) throw new Error('test remote worklet did not open')
+    remoteWorklet.emit({ audio: Float32Array.from([0.2]), partial: false })
+    remoteWorklet.emit({ audio: Float32Array.from([0.8]), partial: false })
+    await settle()
+
+    // No provider offset means neither arrival order nor the last VAD window identifies
+    // this speaker. Keep the original session label rather than guessing a person.
+    onFinal?.({ id: 'older-untimed-final', speaker: 'them', text: 'Ava owns the action.', name: 'Speaker 1' })
+    await settle()
+
+    expect(window.toto.speakerEmbed).not.toHaveBeenCalled()
+    expect(render('cloud').lines.map((line) => line.name)).toEqual(['Speaker 1'])
+  })
+
+  it('applies a timed older cloud final speaker update only to that final after newer audio', async () => {
+    type SpeakerUpdate = { id: string; name?: string; echo?: boolean; source?: 'profile' | 'cluster' }
+    type CloudFinal = Parameters<Parameters<typeof window.toto.onCloudSttFinal>[0]>[0]
+    type TimedFinal = CloudFinal & { startMs: number; endMs: number }
+    let onFinal: ((line: TimedFinal) => void) | null = null
+    let onSpeakerUpdate: ((update: SpeakerUpdate) => void) | null = null
+    vi.mocked(window.toto.onCloudSttFinal).mockImplementation((cb) => {
+      onFinal = cb
+      return () => void (onFinal = null)
+    })
+    const cloudSpeakerApi = window.toto as typeof window.toto & {
+      onCloudSttSpeakerUpdate: (cb: (update: SpeakerUpdate) => void) => () => void
+    }
+    cloudSpeakerApi.onCloudSttSpeakerUpdate = vi.fn((cb) => {
+      onSpeakerUpdate = cb
+      return () => void (onSpeakerUpdate = null)
+    })
+    // The existing renderer's latest-window embedding would falsely name both finals Blair.
+    vi.mocked(window.toto.speakerEmbed).mockResolvedValue({ name: 'Blair' })
+
+    await start('cloud', 123)
+    const remoteWorklet = worklets.at(-1)
+    if (!remoteWorklet) throw new Error('test remote worklet did not open')
+    remoteWorklet.emit({ audio: Float32Array.from([0.2]), partial: false })
+    remoteWorklet.emit({ audio: Float32Array.from([0.8]), partial: false })
+    await settle()
+
+    // Main's provider-time ledger resolves the older 0-1s audio, then reports only that
+    // final's enrolled-profile match over this event. The renderer must not infer from B.
+    onFinal?.({ id: 'newer-timed-final', speaker: 'them', text: 'Blair will review.', name: 'Speaker 2', startMs: 1_000, endMs: 2_000 })
+    onFinal?.({ id: 'older-timed-final', speaker: 'them', text: 'Ava owns the action.', name: 'Speaker 1', startMs: 0, endMs: 1_000 })
+    await settle()
+    onSpeakerUpdate?.({ id: 'older-timed-final', name: 'Ava', source: 'profile' })
+
+    const lines = render('cloud').lines
+    expect(lines.map((line) => [line.text, line.name])).toEqual([
+      ['Blair will review.', 'Speaker 2'],
+      ['Ava owns the action.', 'Ava']
+    ])
+    expect(window.toto.speakerEmbed).not.toHaveBeenCalled()
+  })
+
   it('a superseded cloud push cannot hold the next meeting Stop hostage', async () => {
     let resolveOldPush!: () => void
     vi.mocked(window.toto.cloudSttPush).mockImplementationOnce(

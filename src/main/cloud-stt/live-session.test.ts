@@ -9,7 +9,7 @@ import {
   stopCloudSttLive
 } from './live-session'
 import { CLOUD_STT_CREDENTIALS_MISSING } from './credentials'
-import { mapCloudFinalsToLines } from '../../shared/cloud-stt-line-map'
+import { mapCloudFinalsToLines, type CloudSttMappedLine } from '../../shared/cloud-stt-line-map'
 import { normalizeNova3ResultsMessage } from './adapter'
 
 class MockWs extends EventEmitter {
@@ -110,6 +110,53 @@ class FailingCloseFrameWs extends MockWs {
 }
 
 describe('CloudSttLiveSession', () => {
+  it('correlates out-of-order provider finals with accepted PCM by stream time', async () => {
+    type Evidence = { samples: Float32Array } | null
+    const finals: Array<{ line: CloudSttMappedLine; evidence: Evidence | undefined }> = []
+    const session = new CloudSttLiveSession(
+      {
+        provider: 'cloudflare-nova3',
+        cloudflareToken: 'test-token',
+        cloudflareAccountId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        gatewayId: 'default',
+        WebSocketImpl: MockWs as unknown as typeof WebSocket
+      },
+      {
+        // This is an observable future callback contract. The cast keeps the RED fixture
+        // type-checkable against the existing single-argument callback without a fake API import.
+        onFinal: ((line: CloudSttMappedLine, evidence?: Evidence) => {
+          finals.push({ line, evidence })
+        }) as (line: CloudSttMappedLine) => void
+      }
+    )
+    await expect(session.start()).resolves.toEqual({ ok: true })
+    const tracks = (session as unknown as { tracks: Map<string, { ws: MockWs }> }).tracks
+    const them = tracks.get('them')!.ws
+    const olderAudio = new Float32Array(16_000).fill(0.1)
+    const newerAudio = new Float32Array(16_000).fill(0.8)
+    session.pushFloat32('them', olderAudio)
+    session.pushFloat32('them', newerAudio)
+
+    const final = (text: string, start: number, end: number): Buffer => Buffer.from(JSON.stringify({
+      type: 'Results',
+      is_final: true,
+      channel: { alternatives: [{ words: [{ punctuated_word: text, start, end, speaker: 0, language: 'en' }] }] }
+    }))
+    // Deepgram word start/end are seconds on this channel's accepted audio stream, not
+    // the wall clock or the order in which final WebSocket messages arrive.
+    them.emit('message', final('Blair.', 1, 2))
+    them.emit('message', final('Ava.', 0, 1))
+
+    expect(finals.map(({ line }) => [line.text, line.startMs, line.endMs])).toEqual([
+      ['Blair.', 1_000, 2_000],
+      ['Ava.', 0, 1_000]
+    ])
+    expect(finals[0].evidence).toBeDefined()
+    expect(finals[0].evidence?.samples[0]).toBeCloseTo(0.8)
+    expect(finals[1].evidence?.samples[0]).toBeCloseTo(0.1)
+    session.close()
+  })
+
   it('returns honest CREDENTIALS error without opening sockets when Nova creds missing', async () => {
     const onFinal = vi.fn()
     const session = new CloudSttLiveSession(
