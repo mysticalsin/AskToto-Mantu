@@ -252,6 +252,25 @@ describe('backfill progress bookkeeping across runs', () => {
     await waitForIdle()
   })
 
+  it('indexes a deferred meeting after three empty background checks', async () => {
+    // A long-lived app may spend its three bulk-scan slots on an empty folder before its first meeting.
+    // A later saved meeting still needs prompt indexing without weakening the bulk-scan cap.
+    for (let i = 0; i < 3; i++) {
+      await reconcileMeetingsInBackground()
+      await waitForIdle()
+    }
+
+    const file = 'saved-after-empty-checks.md'
+    const path = join(meetingsFolder, file)
+    writeFileSync(path, '---\ndate: 2026-01-06\n---\nA later meeting needs background indexing.', 'utf8')
+    await enqueueIngest(path, { deferred: true })
+    expect(readIndex(getSettings()).ingested[file]?.ok).toBe(false)
+
+    await reconcileMeetingsInBackground()
+    await waitForIdle()
+    expect(readIndex(getSettings()).ingested[file]?.ok).toBe(true)
+  })
+
   it('returns a preparing state before scanning a historical meeting folder', async () => {
     writeFileSync(join(meetingsFolder, 'queued-from-ui.md'), '---\ndate: 2026-01-04\n---\nprepare the folder before mapping', 'utf8')
 
