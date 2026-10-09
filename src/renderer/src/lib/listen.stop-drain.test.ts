@@ -785,6 +785,30 @@ describe('live audio transport identity', () => {
     expect(render('cloud').lines.map((line) => line.text)).toEqual(['Ava owns the action.'])
   })
 
+  it('keeps an un-timed cloud final anonymous instead of borrowing the newest remote audio', async () => {
+    let onFinal: Parameters<typeof window.toto.onCloudSttFinal>[0] | null = null
+    vi.mocked(window.toto.onCloudSttFinal).mockImplementation((cb) => {
+      onFinal = cb
+      return () => void (onFinal = null)
+    })
+    vi.mocked(window.toto.speakerEmbed).mockResolvedValue({ name: 'Blair' })
+
+    await start('cloud', 123)
+    const remoteWorklet = worklets.at(-1)
+    if (!remoteWorklet) throw new Error('test remote worklet did not open')
+    remoteWorklet.emit({ audio: Float32Array.from([0.2]), partial: false, windowId: 1 })
+    remoteWorklet.emit({ audio: Float32Array.from([0.8]), partial: false, windowId: 2 })
+    await settle()
+
+    // A late A final has no provider offset. Neither arrival order nor the latest local VAD
+    // window proves which voice produced it, so its session label must remain unresolved.
+    onFinal?.({ id: 'older-final-without-offset', speaker: 'them', text: 'Ava owns the action.', name: 'Speaker 1' })
+    await settle()
+
+    expect(window.toto.speakerEmbed).not.toHaveBeenCalled()
+    expect(render('cloud').lines.map((line) => line.name)).toEqual(['Speaker 1'])
+  })
+
   it('a superseded cloud push cannot hold the next meeting Stop hostage', async () => {
     let resolveOldPush!: () => void
     vi.mocked(window.toto.cloudSttPush).mockImplementationOnce(
