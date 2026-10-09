@@ -1,7 +1,6 @@
 import SwiftUI
 import SwiftData
 import MetisKit
-import Observation
 
 /// The single multiplatform SwiftUI app target (macOS · iPadOS · iOS) wrapping MetisKit. One
 /// `MeetingController` is created at launch, installed into the App Intents registry so "Hey Siri,
@@ -77,52 +76,6 @@ struct MetisApp: App {
     }
 }
 
-/// A single journal and recovery inventory for all windows that share the meeting controller.
-/// Separate WindowGroup roots must not race independent actor caches against the same draft files.
-@Observable
-@MainActor
-final class DraftRecoveryState {
-    private var journal: EncryptedDraftJournal?
-    private var preparationInProgress = false
-    private(set) var recoveredDrafts: [Meeting] = []
-    private(set) var setupFailed = false
-
-    func prepare(controller: MeetingController) async {
-        guard journal == nil, !preparationInProgress else { return }
-        preparationInProgress = true
-        defer { preparationInProgress = false }
-        do {
-            let directory = try EncryptedDraftJournal.applicationSupportDraftsDirectory()
-            let key = try DraftKeychainProvider.loadOrCreate(draftsDirectory: directory)
-            let opened = EncryptedDraftJournal(draftsDirectory: directory, key: key)
-            let recovered = try await opened.restoreUnfinished()
-            controller.bindDraftJournal(
-                append: { line, meeting in try await opened.append(line, to: meeting) },
-                delete: { id in try await opened.deleteDraft(meetingID: id) },
-                hasPendingRecovery: !recovered.isEmpty
-            )
-            journal = opened
-            recoveredDrafts = recovered
-            setupFailed = false
-            if recovered.isEmpty { controller.completeRecoveryWithoutResume() }
-        } catch {
-            // Never expose Keychain status, filesystem paths, or transcript material in the UI.
-            setupFailed = true
-            controller.reportDraftUnavailable()
-        }
-    }
-
-    func markResumed(_ id: UUID) {
-        recoveredDrafts.removeAll { $0.id == id }
-    }
-
-    func delete(_ draft: Meeting) async throws {
-        guard let journal else { throw DraftJournalError.invalidEntry }
-        try await journal.deleteDraft(meetingID: draft.id)
-        recoveredDrafts.removeAll { $0.id == draft.id }
-    }
-}
-
 /// Gates first-run onboarding vs. the main app on a persisted flag. Onboarding writes its result straight
 /// to `UserDefaults` (rather than through captured view state) so the finish closure stays side-effect
 /// clean under strict concurrency, and the `@AppStorage` here observes that write to flip the view.
@@ -134,7 +87,7 @@ struct RootView: View {
     @AppStorage("metis.onboardingDoneAt") private var onboardingDoneAt: Double = 0
     @State private var showDraftRecovery = false
     @State private var recoveryError: String?
-    @State private var draftToDelete: Meeting?
+    @State private var draftToDelete: UUID?
     @State private var showDeleteConfirmation = false
 
     var body: some View {
@@ -148,7 +101,7 @@ struct RootView: View {
                 .transition(.opacity)
             } else {
                 ContentView(controller: controller,
-                            recoverableDraftCount: draftState.recoveredDrafts.count,
+                            recoverableDraftCount: draftState.unresolvedCount,
                             onShowDraftRecovery: { showDraftRecovery = true },
                             draftSetupFailed: draftState.setupFailed,
                             onRetryDraftSetup: { Task { await prepareDrafts() } })
@@ -157,9 +110,9 @@ struct RootView: View {
         }
         .animation(.easeInOut(duration: 0.5), value: onboardingDoneAt == 0)
         .onChange(of: onboardingDoneAt) { _, value in
-            if value != 0 && !draftState.recoveredDrafts.isEmpty { showDraftRecovery = true }
+            if value != 0 && draftState.unresolvedCount > 0 { showDraftRecovery = true }
         }
-        .onChange(of: draftState.recoveredDrafts.count) { previous, count in
+        .onChange(of: draftState.unresolvedCount) { previous, count in
             if onboardingDoneAt != 0 && previous == 0 && count > 0 {
                 showDraftRecovery = true
             }
@@ -167,9 +120,9 @@ struct RootView: View {
         .sheet(isPresented: $showDraftRecovery) { draftRecoverySheet }
         .confirmationDialog("Delete this local recovery draft?",
                             isPresented: $showDeleteConfirmation,
-                            presenting: draftToDelete) { draft in
+                            presenting: draftToDelete) { id in
             Button("Delete draft", role: .destructive) {
-                Task { await deleteRecoveredDraft(draft) }
+                Task { await deleteRecoveredDraft(id) }
             }
         } message: { _ in
             Text("This permanently removes the unfinished transcript from this device.")
@@ -205,16 +158,39 @@ struct RootView: View {
                         Text("\(draft.lines.count) saved lines · \(draft.startedAt.formatted())")
                             .font(.caption).foregroundStyle(.secondary)
                         HStack {
-                            Button("Resume") { resumeRecoveredDraft(draft) }
+                            Button("Resume") { resumeRecoveredDraft(draft.id) }
                                 .disabled(!controller.canResumeDraft)
                             Button("Delete", role: .destructive) {
-                                draftToDelete = draft
+                                draftToDelete = draft.id
                                 showDeleteConfirmation = true
                             }
                         }
                         .buttonStyle(.borderless)
                     }
                     .padding(.vertical, 4)
+                }
+                ForEach(draftState.unreadableDraftIDs, id: \.self) { id in
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Unreadable encrypted draft").font(.headline)
+                        Text("Draft \(id.uuidString.prefix(8)) cannot be opened. Its files are intact.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Button("Delete unreadable draft", role: .destructive) {
+                            draftToDelete = id
+                            showDeleteConfirmation = true
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                    .padding(.vertical, 4)
+                }
+                if draftState.unrecognizedEntryCount > 0 {
+                    Text("Unrecognized secure-draft items remain on this device. " +
+                         "They were not changed; contact support to resolve them.")
+                        .foregroundStyle(.orange)
+                }
+                if !draftState.keyVerified && !draftState.unreadableDraftIDs.isEmpty {
+                    Text("No draft could verify this device's encryption key. " +
+                         "Recording stays paused until these drafts are explicitly resolved.")
+                        .foregroundStyle(.orange)
                 }
             }
             .navigationTitle("Unfinished meetings")
@@ -228,29 +204,29 @@ struct RootView: View {
     @MainActor private func prepareDrafts() async {
         await draftState.prepare(controller: controller)
         if !draftState.setupFailed { recoveryError = nil }
-        if onboardingDoneAt != 0 && !draftState.recoveredDrafts.isEmpty {
+        if onboardingDoneAt != 0 && draftState.unresolvedCount > 0 {
             showDraftRecovery = true
         }
     }
 
-    private func resumeRecoveredDraft(_ draft: Meeting) {
-        guard controller.resumeDraft(draft) else {
+    private func resumeRecoveredDraft(_ id: UUID) {
+        guard draftState.resume(id, controller: controller) else {
             recoveryError = "Finish or save the current meeting before resuming this draft."
             return
         }
-        draftState.markResumed(draft.id)
         recoveryError = nil
         showDraftRecovery = false
     }
 
-    @MainActor private func deleteRecoveredDraft(_ draft: Meeting) async {
+    @MainActor private func deleteRecoveredDraft(_ id: UUID) async {
         do {
-            try await draftState.delete(draft)
+            try await draftState.delete(id, controller: controller)
             recoveryError = nil
-            if draftState.recoveredDrafts.isEmpty {
-                controller.completeRecoveryWithoutResume()
+            if draftState.unresolvedCount == 0 {
                 showDraftRecovery = false
             }
+        } catch DraftRecoverySelectionError.staleSelection {
+            recoveryError = "That draft was already resumed or removed. It was not deleted."
         } catch {
             recoveryError = "That draft could not be deleted. It remains on this device."
         }
@@ -262,10 +238,7 @@ struct RootView: View {
 private struct MenuBarControls: View {
     @Environment(\.openWindow) private var openWindow
     @Bindable var controller: MeetingController
-    private var shouldStopOrSave: Bool {
-        controller.isRecording || controller.needsSaveRetry ||
-            (!controller.isDraftReady && !controller.meeting.lines.isEmpty)
-    }
+    private var shouldStopOrRetry: Bool { controller.isRecording || controller.needsSaveRetry }
     var body: some View {
         Button("Open Métis") { openWindow(id: "main") }
         if !controller.isDraftReady {
@@ -273,11 +246,11 @@ private struct MenuBarControls: View {
                 .foregroundStyle(.secondary)
         }
         Divider()
-        Button(controller.needsSaveRetry ? "Retry save" : controller.isRecording ? "Stop Recording" :
-               shouldStopOrSave ? "Save transcript" : "Start Recording") {
+        Button(controller.needsSaveRetry ? "Retry save" :
+               controller.isRecording ? "Stop Recording" : "Start Recording") {
             Task {
                 do {
-                    if shouldStopOrSave { try await controller.stopRecording() }
+                    if shouldStopOrRetry { try await controller.stopRecording() }
                     else { try await controller.startRecording() }
                 } catch {
                     // Shared fixed error below; never acknowledge a failed stop/save or discard its data.
@@ -285,7 +258,16 @@ private struct MenuBarControls: View {
             }
         }
         .disabled(controller.isTransitioning || !controller.isPersistenceReady ||
-                  (!controller.isDraftReady && !shouldStopOrSave))
+                  (!controller.isDraftReady && !shouldStopOrRetry))
+        if !controller.isRecording && !controller.needsSaveRetry && !controller.meeting.lines.isEmpty {
+            Button("Save transcript") {
+                Task {
+                    do { try await controller.stopRecording() }
+                    catch { /* The draft remains available and the controller shows its retry error. */ }
+                }
+            }
+            .disabled(controller.isTransitioning || !controller.isPersistenceReady)
+        }
         if let message = controller.operationError?.errorDescription {
             Text(message).foregroundStyle(.orange)
         }

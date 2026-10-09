@@ -51,6 +51,11 @@ private actor DraftStopProbe {
     func stop() { calls += 1 }
 }
 
+private actor DraftStartProbe {
+    private(set) var calls = 0
+    func start() { calls += 1 }
+}
+
 final class MeetingDraftDurabilityTests: XCTestCase {
     private func line(_ text: String = "Synthetic line") -> TranscriptLine {
         TranscriptLine(speaker: .me, text: text, at: Date(timeIntervalSince1970: 110))
@@ -208,6 +213,43 @@ final class MeetingDraftDurabilityTests: XCTestCase {
         try await c.startRecording()
         XCTAssertEqual(c.meeting.startedAt, Date(timeIntervalSince1970: 42))
         XCTAssertEqual(c.meeting.lines, recovered.lines)
+    }
+
+    @MainActor func testRecoveredDraftCanBeSavedWithoutStartingMicrophone() async throws {
+        let c = controller()
+        c.bindDraftJournal(append: { _, _ in }, delete: { _ in })
+        let recovered = Meeting(title: "Recovered", startedAt: Date(timeIntervalSince1970: 42),
+                                lines: [line("Recovered speech")])
+        XCTAssertTrue(c.resumeDraft(recovered))
+        let microphone = DraftStartProbe()
+        c.audioStart = { await microphone.start() }
+        var saved: [Meeting] = []
+        c.bindPersistence { meeting, _ in saved.append(meeting) }
+
+        try await c.stopRecording()
+
+        let startCalls = await microphone.calls
+        XCTAssertEqual(startCalls, 0)
+        XCTAssertEqual(saved.first?.lines, recovered.lines)
+        XCTAssertEqual(saved.first?.startedAt, recovered.startedAt)
+    }
+
+    @MainActor func testManualOnlyTranscriptCanBeSavedWithoutStartingMicrophone() async throws {
+        let c = controller()
+        c.bindDraftJournal(append: { _, _ in }, delete: { _ in })
+        let microphone = DraftStartProbe()
+        c.audioStart = { await microphone.start() }
+        var saved: [Meeting] = []
+        c.bindPersistence { meeting, _ in saved.append(meeting) }
+        let accepted = line("Typed while microphone was unavailable")
+        let appended = await c.appendDurably(accepted)
+        XCTAssertTrue(appended)
+
+        try await c.stopRecording()
+
+        let startCalls = await microphone.calls
+        XCTAssertEqual(startCalls, 0)
+        XCTAssertEqual(saved.first?.lines, [accepted])
     }
 
     @MainActor func testUnresolvedRecoveredDraftBlocksNewRecordingUntilUserChooses() async throws {

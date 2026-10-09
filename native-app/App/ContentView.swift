@@ -29,9 +29,9 @@ struct ContentView: View {
     @State private var showSettings = false
 
     private let permissions = PermissionsService()
-    private var shouldStopOrSave: Bool {
-        controller.isRecording || controller.needsSaveRetry ||
-            (!controller.isDraftReady && !controller.meeting.lines.isEmpty)
+    private var shouldStopOrRetry: Bool { controller.isRecording || controller.needsSaveRetry }
+    private var canSaveWithoutRecording: Bool {
+        !controller.isRecording && !controller.needsSaveRetry && !controller.meeting.lines.isEmpty
     }
 
     var body: some View {
@@ -85,16 +85,21 @@ struct ContentView: View {
             }
             Button { showSettings = true } label: { Image(systemName: "gearshape") }
                 .buttonStyle(.plain).help("Settings")
+            if canSaveWithoutRecording {
+                Button("Save transcript") { saveTranscript() }
+                    .buttonStyle(.bordered)
+                    .disabled(controller.isTransitioning || !controller.isPersistenceReady)
+            }
             Button(action: toggleRecording) {
                 Label(controller.needsSaveRetry ? "Retry save" : controller.isRecording ? "Stop" :
-                      shouldStopOrSave ? "Save transcript" : "Record",
+                      "Record",
                       systemImage: controller.needsSaveRetry ? "arrow.clockwise" :
-                      shouldStopOrSave ? "stop.fill" : "record.circle")
+                      controller.isRecording ? "stop.fill" : "record.circle")
             }
             .buttonStyle(.borderedProminent)
             .tint(controller.isRecording ? .red : MetisTheme.accent)
             .disabled(controller.isTransitioning || !controller.isPersistenceReady ||
-                      (!controller.isDraftReady && !shouldStopOrSave))
+                      (!controller.isDraftReady && !shouldStopOrRetry))
         }
         .foregroundStyle(.white.opacity(0.85))
     }
@@ -227,7 +232,7 @@ struct ContentView: View {
     private func toggleRecording() {
         Task {
             do {
-                if shouldStopOrSave {
+                if shouldStopOrRetry {
                     try await controller.stopRecording()
                 } else {
                     try await controller.startRecording()
@@ -239,6 +244,13 @@ struct ContentView: View {
                 // The shared controller exposes the fixed stop/save error and retains the transcript.
                 // Do not clear results or replace its error with an unfiltered platform exception.
             }
+        }
+    }
+
+    private func saveTranscript() {
+        Task {
+            do { try await controller.stopRecording() }
+            catch { /* The controller retains the draft and presents its fixed retry error. */ }
         }
     }
 

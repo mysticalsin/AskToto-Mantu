@@ -14,6 +14,20 @@ enum DraftJournalError: Error {
     case meetingChanged
     case invalidCiphertext
     case cleanupFailed
+    case unreadableDrafts
+}
+
+struct DraftRestoreInventory: Sendable {
+    let meetings: [Meeting]
+    let unreadableIDs: [UUID]
+    let unrecognizedEntryCount: Int
+
+    /// A successful authenticated header proves that the loaded key opens this installation's
+    /// drafts. If none opens, a wrong or lost key cannot be distinguished from corruption.
+    var keyVerified: Bool { !meetings.isEmpty }
+    var hasUnresolvedEntries: Bool {
+        !meetings.isEmpty || !unreadableIDs.isEmpty || unrecognizedEntryCount > 0
+    }
 }
 
 /// The backup flag is guidance to Apple's backup services, not protection against third-party
@@ -160,26 +174,49 @@ actor EncryptedDraftJournal {
     /// Authenticated files detect corruption, swaps and interior gaps, but not removal of an
     /// entire valid suffix. Rollback detection needs a separately protected high-water mark.
     func restoreUnfinished() throws -> [Meeting] {
+        let inventory = try restoreInventory()
+        guard inventory.unreadableIDs.isEmpty, inventory.unrecognizedEntryCount == 0
+        else { throw DraftJournalError.unreadableDrafts }
+        return inventory.meetings
+    }
+
+    /// Isolate a damaged draft rather than hiding healthy meetings. Never erase unreadable
+    /// ciphertext. If no header authenticates, the caller must keep capture paused until the
+    /// user explicitly resolves the entries, because key loss and corruption look identical.
+    func restoreInventory() throws -> DraftRestoreInventory {
         try ensureDirectory(draftsDirectory)
         let entries = try FileManager.default.contentsOfDirectory(
             at: draftsDirectory, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]
         )
         var restored: [Meeting] = []
+        var unreadable: [UUID] = []
+        var unrecognized = 0
         for entry in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
             if entry.lastPathComponent == ".DS_Store" { continue }
             guard let id = UUID(uuidString: entry.lastPathComponent) else {
-                throw DraftJournalError.invalidEntry
-            }
-            if !FileManager.default.fileExists(atPath: entry.appendingPathComponent("header.mtd").path) {
-                guard try containsOnlyUncommittedTemporaries(entry)
-                else { throw DraftJournalError.missingHeader }
+                unrecognized += 1
                 continue
             }
-            let meeting = try readMeeting(at: entry, id: id)
-            loaded[id] = meeting
-            restored.append(meeting)
+            do {
+                guard FileManager.default.fileExists(atPath: entry.appendingPathComponent("header.mtd").path)
+                else {
+                    // Even an uncommitted ciphertext temp belongs to an unresolved draft. It
+                    // must not silently disappear from recovery or prove the current key.
+                    _ = try containsOnlyUncommittedTemporaries(entry)
+                    loaded.removeValue(forKey: id)
+                    unreadable.append(id)
+                    continue
+                }
+                let meeting = try readMeeting(at: entry, id: id)
+                loaded[id] = meeting
+                restored.append(meeting)
+            } catch {
+                loaded.removeValue(forKey: id)
+                unreadable.append(id)
+            }
         }
-        return restored
+        return DraftRestoreInventory(meetings: restored, unreadableIDs: unreadable,
+                                     unrecognizedEntryCount: unrecognized)
     }
 
     /// Must be called only after explicit user deletion or verified final-save reconciliation.

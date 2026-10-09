@@ -82,6 +82,7 @@ describe('native hosted persistence tests', () => {
       '      - path: App/Store/PersistedModels.swift',
       '      - path: App/Store/EncryptedDraftJournal.swift',
       '      - path: App/Store/DraftKeychainProvider.swift',
+      '      - path: App/Store/DraftRecoveryState.swift',
       '      - path: Tests/MeetingPersistenceTests.swift',
       '      - path: Tests/MeetingDraftBackupPolicyTests.swift'
     ])

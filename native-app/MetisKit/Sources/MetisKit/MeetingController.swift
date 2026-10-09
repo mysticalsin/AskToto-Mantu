@@ -80,6 +80,7 @@ public final class MeetingController: MeetingActions {
         draftAppend = append
         draftDelete = delete
         recoveryDecisionPending = hasPendingRecovery
+        if operationError == .draftUnavailable { operationError = nil }
     }
 
     /// Recovery is explicit: never replace a live transcript or a save awaiting retry.

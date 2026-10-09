@@ -285,15 +285,18 @@ final class MeetingDraftBackupPolicyTests: XCTestCase {
 
     @MainActor func testUncommittedCiphertextTempIsExcludedButNeverRestoredAsSpeech() async throws {
         let directory = try ownedDraftsDirectory()
-        let meetingDirectory = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let id = UUID()
+        let meetingDirectory = directory.appendingPathComponent(id.uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: meetingDirectory, withIntermediateDirectories: true)
         let temporary = meetingDirectory.appendingPathComponent(".\(UUID().uuidString).tmp")
         let ciphertext = try XCTUnwrap(AES.GCM.seal(Data("synthetic".utf8), using: key()).combined)
         try ciphertext.write(to: temporary, options: .withoutOverwriting)
 
         let journal = EncryptedDraftJournal(draftsDirectory: directory, key: key())
-        let restored = try await journal.restoreUnfinished()
-        XCTAssertTrue(restored.isEmpty)
+        let inventory = try await journal.restoreInventory()
+        XCTAssertTrue(inventory.meetings.isEmpty)
+        XCTAssertEqual(inventory.unreadableIDs, [id])
+        XCTAssertFalse(inventory.keyVerified)
         try assertBackupExcluded(directory)
         try assertBackupExcluded(meetingDirectory)
         try assertBackupExcluded(temporary)
@@ -303,7 +306,8 @@ final class MeetingDraftBackupPolicyTests: XCTestCase {
 
     @MainActor func testTemporarySymlinkIsRejectedBeforeItsTargetCanBeChmodded() async throws {
         let directory = try ownedDraftsDirectory()
-        let meetingDirectory = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let id = UUID()
+        let meetingDirectory = directory.appendingPathComponent(id.uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: meetingDirectory, withIntermediateDirectories: true)
         let sentinel = directory.deletingLastPathComponent().appendingPathComponent("synthetic-sentinel.bin")
         let original = Data("synthetic sentinel".utf8)
@@ -313,14 +317,10 @@ final class MeetingDraftBackupPolicyTests: XCTestCase {
         try FileManager.default.createSymbolicLink(at: symlink, withDestinationURL: sentinel)
 
         let journal = EncryptedDraftJournal(draftsDirectory: directory, key: key())
-        do {
-            _ = try await journal.restoreUnfinished()
-            XCTFail("A temporary symlink must fail closed")
-        } catch DraftJournalError.invalidEntry {
-            // The protected directory remains, but the symlink target is not touched.
-        } catch {
-            XCTFail("Expected the symlink type rejection, got \(type(of: error))")
-        }
+        let inventory = try await journal.restoreInventory()
+        XCTAssertEqual(inventory.unreadableIDs, [id])
+        XCTAssertFalse(inventory.keyVerified)
+        // The protected directory remains, but the symlink target is not touched.
         let attributes = try FileManager.default.attributesOfItem(atPath: sentinel.path)
         let permissions = try XCTUnwrap(attributes[.posixPermissions] as? NSNumber)
         XCTAssertEqual(permissions.intValue & 0o777, 0o644)
@@ -417,5 +417,181 @@ final class MeetingDraftBackupPolicyTests: XCTestCase {
             try assertBackupExcluded(fileURL)
         }
         try assertBackupExcluded(directory)
+    }
+
+    @MainActor func testDamagedDraftDoesNotHideHealthyDraftOrEraseCiphertext() async throws {
+        let directory = try ownedDraftsDirectory()
+        let writer = EncryptedDraftJournal(draftsDirectory: directory, key: key())
+        let healthy = meeting()
+        let damaged = meeting()
+        let healthyLine = line(1)
+        try await writer.append(healthyLine, to: healthy)
+        try await writer.append(line(2), to: damaged)
+        let damagedFile = try XCTUnwrap(regularFiles(in: directory).first {
+            $0.deletingLastPathComponent().lastPathComponent == damaged.id.uuidString &&
+                $0.lastPathComponent != "header.mtd"
+        })
+        var ciphertext = try Data(contentsOf: damagedFile)
+        ciphertext[ciphertext.index(before: ciphertext.endIndex)] ^= 0x01
+        try ciphertext.write(to: damagedFile, options: .atomic)
+
+        let journal = EncryptedDraftJournal(draftsDirectory: directory, key: key())
+        let inventory = try await journal.restoreInventory()
+        XCTAssertEqual(inventory.meetings.map(\.id), [healthy.id])
+        XCTAssertEqual(inventory.unreadableIDs, [damaged.id])
+        XCTAssertTrue(inventory.keyVerified)
+        XCTAssertEqual(try Data(contentsOf: damagedFile), ciphertext)
+
+        let controller = MeetingController(intelligence: HeuristicIntelligence(),
+            meeting: Meeting(title: "Fresh", startedAt: Date()), requiresDurableDrafts: true)
+        let state = DraftRecoveryState()
+        state.install(inventory: inventory, controller: controller,
+            append: { line, meeting in try await journal.append(line, to: meeting) },
+            delete: { id in try await journal.deleteDraft(meetingID: id) })
+        XCTAssertFalse(controller.isDraftReady)
+        XCTAssertTrue(state.resume(healthy.id, controller: controller))
+        XCTAssertTrue(controller.isDraftReady)
+        XCTAssertEqual(controller.meeting.lines, [healthyLine])
+        XCTAssertEqual(state.unreadableDraftIDs, [damaged.id])
+        XCTAssertEqual(try Data(contentsOf: damagedFile), ciphertext)
+    }
+
+    @MainActor func testOnlyUnreadableDraftBlocksCaptureUntilExplicitDelete() async throws {
+        let directory = try ownedDraftsDirectory()
+        let damaged = meeting()
+        try await EncryptedDraftJournal(draftsDirectory: directory, key: key())
+            .append(line(1), to: damaged)
+        let lineFile = try XCTUnwrap(regularFiles(in: directory).first {
+            $0.lastPathComponent != "header.mtd"
+        })
+        var ciphertext = try Data(contentsOf: lineFile)
+        ciphertext[ciphertext.index(before: ciphertext.endIndex)] ^= 0x01
+        try ciphertext.write(to: lineFile, options: .atomic)
+
+        let journal = EncryptedDraftJournal(draftsDirectory: directory, key: key())
+        let inventory = try await journal.restoreInventory()
+        XCTAssertTrue(inventory.meetings.isEmpty)
+        XCTAssertEqual(inventory.unreadableIDs, [damaged.id])
+        XCTAssertFalse(inventory.keyVerified)
+        let controller = MeetingController(intelligence: HeuristicIntelligence(),
+            meeting: Meeting(title: "Fresh", startedAt: Date()), requiresDurableDrafts: true)
+        let state = DraftRecoveryState()
+        state.install(inventory: inventory, controller: controller,
+            append: { line, meeting in try await journal.append(line, to: meeting) },
+            delete: { id in try await journal.deleteDraft(meetingID: id) })
+        XCTAssertFalse(controller.isDraftReady)
+        XCTAssertEqual(try Data(contentsOf: lineFile), ciphertext)
+
+        try await state.delete(damaged.id, controller: controller)
+
+        XCTAssertTrue(controller.isDraftReady)
+        XCTAssertTrue(state.unreadableDraftIDs.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: lineFile.path))
+    }
+
+    @MainActor func testStaleDeleteFromSecondWindowCannotEraseResumedDraft() async throws {
+        let directory = try ownedDraftsDirectory()
+        let recovered = meeting()
+        let journal = EncryptedDraftJournal(draftsDirectory: directory, key: key())
+        let recoveredLine = line(1)
+        try await journal.append(recoveredLine, to: recovered)
+        let inventory = try await journal.restoreInventory()
+        let controller = MeetingController(intelligence: HeuristicIntelligence(),
+            meeting: Meeting(title: "Fresh", startedAt: Date()), requiresDurableDrafts: true)
+        let state = DraftRecoveryState()
+        var deleteCalls = 0
+        state.install(inventory: inventory, controller: controller,
+            append: { line, meeting in try await journal.append(line, to: meeting) },
+            delete: { id in
+                deleteCalls += 1
+                try await journal.deleteDraft(meetingID: id)
+            })
+
+        let staleConfirmationID = recovered.id // window A opened confirmation
+        XCTAssertTrue(state.resume(recovered.id, controller: controller)) // window B resumed
+        do {
+            try await state.delete(staleConfirmationID, controller: controller)
+            XCTFail("A stale confirmation must not delete the active draft")
+        } catch DraftRecoverySelectionError.staleSelection {
+            XCTAssertEqual(deleteCalls, 0)
+        }
+        let stillPresent = try await EncryptedDraftJournal(draftsDirectory: directory, key: key())
+            .restoreUnfinished()
+        XCTAssertEqual(stillPresent.first?.id, recovered.id)
+        XCTAssertEqual(controller.meeting.lines, [recoveredLine])
+    }
+
+    @MainActor func testResumeCannotRaceAnInFlightDeleteFromAnotherWindow() async throws {
+        let recovered = meeting()
+        let inventory = DraftRestoreInventory(meetings: [recovered], unreadableIDs: [],
+                                              unrecognizedEntryCount: 0)
+        let controller = MeetingController(intelligence: HeuristicIntelligence(),
+            meeting: Meeting(title: "Fresh", startedAt: Date()), requiresDurableDrafts: true)
+        let state = DraftRecoveryState()
+        let entered = expectation(description: "Delete reached its async file operation")
+        var release: CheckedContinuation<Void, Never>?
+        state.install(inventory: inventory, controller: controller,
+            append: { _, _ in }, delete: { _ in
+                await withCheckedContinuation { continuation in
+                    release = continuation
+                    entered.fulfill()
+                }
+            })
+
+        let deletion = Task { try await state.delete(recovered.id, controller: controller) }
+        await fulfillment(of: [entered], timeout: 5)
+        XCTAssertFalse(state.resume(recovered.id, controller: controller))
+        XCTAssertTrue(controller.meeting.lines.isEmpty)
+        let unblock = try XCTUnwrap(release)
+        unblock.resume()
+        try await deletion.value
+        XCTAssertTrue(state.recoveredDrafts.isEmpty)
+    }
+
+    @MainActor func testFailedDeleteLeavesUnreadableDraftAvailableForExplicitRetry() async throws {
+        let id = UUID()
+        let inventory = DraftRestoreInventory(meetings: [], unreadableIDs: [id],
+                                              unrecognizedEntryCount: 0)
+        let controller = MeetingController(intelligence: HeuristicIntelligence(),
+            meeting: Meeting(title: "Fresh", startedAt: Date()), requiresDurableDrafts: true)
+        let state = DraftRecoveryState()
+        var attempts = 0
+        state.install(inventory: inventory, controller: controller,
+            append: { _, _ in }, delete: { _ in
+                attempts += 1
+                if attempts == 1 { throw DraftBackupTestError.injectedDirectoryFailure }
+            })
+        do {
+            try await state.delete(id, controller: controller)
+            XCTFail("A failed deletion must remain unresolved")
+        } catch DraftBackupTestError.injectedDirectoryFailure {
+            XCTAssertEqual(state.unreadableDraftIDs, [id])
+            XCTAssertFalse(controller.isDraftReady)
+        }
+
+        try await state.delete(id, controller: controller)
+        XCTAssertEqual(attempts, 2)
+        XCTAssertTrue(state.unreadableDraftIDs.isEmpty)
+        XCTAssertTrue(controller.isDraftReady)
+    }
+
+    @MainActor func testUnknownEntryRemainsUnresolvedAndBlocksUnverifiedCapture() async throws {
+        let directory = try ownedDraftsDirectory()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let unknown = directory.appendingPathComponent("unrecognized-entry.bin")
+        try Data([0xA7]).write(to: unknown, options: .withoutOverwriting)
+        let journal = EncryptedDraftJournal(draftsDirectory: directory, key: key())
+        let inventory = try await journal.restoreInventory()
+        XCTAssertEqual(inventory.unrecognizedEntryCount, 1)
+        XCTAssertFalse(inventory.keyVerified)
+        let controller = MeetingController(intelligence: HeuristicIntelligence(),
+            meeting: Meeting(title: "Fresh", startedAt: Date()), requiresDurableDrafts: true)
+        let state = DraftRecoveryState()
+        state.install(inventory: inventory, controller: controller,
+            append: { line, meeting in try await journal.append(line, to: meeting) },
+            delete: { id in try await journal.deleteDraft(meetingID: id) })
+        XCTAssertFalse(controller.isDraftReady)
+        XCTAssertEqual(state.unresolvedCount, 1)
+        XCTAssertEqual(try Data(contentsOf: unknown), Data([0xA7]))
     }
 }
