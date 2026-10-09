@@ -8,9 +8,14 @@ import MetisKit
 /// with working/error states, and save-to-history on stop. History and Settings open as sheets.
 struct ContentView: View {
     @Bindable var controller: MeetingController
+    var recoverableDraftCount = 0
+    var onShowDraftRecovery: (() -> Void)?
+    var draftSetupFailed = false
+    var onRetryDraftSetup: (() -> Void)?
 
     @State private var draft = ""
     @State private var draftIsMe = true
+    @State private var manualAppendPending = false
     @State private var suggestion = ""
     @State private var summary: MeetingSummaryText?
     @State private var steps: [String] = []
@@ -24,6 +29,10 @@ struct ContentView: View {
     @State private var showSettings = false
 
     private let permissions = PermissionsService()
+    private var shouldStopOrSave: Bool {
+        controller.isRecording || controller.needsSaveRetry ||
+            (!controller.isDraftReady && !controller.meeting.lines.isEmpty)
+    }
 
     var body: some View {
         ZStack {
@@ -68,15 +77,24 @@ struct ContentView: View {
             Spacer()
             Button { showHistory = true } label: { Image(systemName: "clock.arrow.circlepath") }
                 .buttonStyle(.plain).help("Meeting history")
+            if recoverableDraftCount > 0 {
+                Button { onShowDraftRecovery?() } label: {
+                    Image(systemName: "arrow.counterclockwise.circle")
+                }
+                .buttonStyle(.plain).help("Recover \(recoverableDraftCount) unfinished meetings")
+            }
             Button { showSettings = true } label: { Image(systemName: "gearshape") }
                 .buttonStyle(.plain).help("Settings")
             Button(action: toggleRecording) {
-                Label(controller.needsSaveRetry ? "Retry save" : controller.isRecording ? "Stop" : "Record",
-                      systemImage: controller.needsSaveRetry ? "arrow.clockwise" : controller.isRecording ? "stop.fill" : "record.circle")
+                Label(controller.needsSaveRetry ? "Retry save" : controller.isRecording ? "Stop" :
+                      shouldStopOrSave ? "Save transcript" : "Record",
+                      systemImage: controller.needsSaveRetry ? "arrow.clockwise" :
+                      shouldStopOrSave ? "stop.fill" : "record.circle")
             }
             .buttonStyle(.borderedProminent)
             .tint(controller.isRecording ? .red : MetisTheme.accent)
-            .disabled(controller.isTransitioning || !controller.isPersistenceReady)
+            .disabled(controller.isTransitioning || !controller.isPersistenceReady ||
+                      (!controller.isDraftReady && !shouldStopOrSave))
         }
         .foregroundStyle(.white.opacity(0.85))
     }
@@ -139,9 +157,10 @@ struct ContentView: View {
             .pickerStyle(.segmented).frame(width: 140).labelsHidden()
             TextField("Add a line…", text: $draft)
                 .textFieldStyle(.roundedBorder).onSubmit(addLine)
-            Button("Add", action: addLine).disabled(draft.isEmpty)
+            Button("Add", action: addLine).disabled(draft.isEmpty || manualAppendPending)
         }
-        .disabled(controller.isTransitioning || controller.needsSaveRetry)
+        .disabled(controller.isTransitioning || controller.needsSaveRetry ||
+                  !controller.isDraftReady || manualAppendPending)
     }
 
     private var actions: some View {
@@ -163,6 +182,10 @@ struct ContentView: View {
     @ViewBuilder private var results: some View {
         if let message = controller.operationError?.errorDescription {
             Text(message).font(.caption).foregroundStyle(.orange)
+        }
+        if draftSetupFailed {
+            Button("Retry secure draft storage") { onRetryDraftSetup?() }
+                .font(.caption).buttonStyle(.bordered)
         }
         if let errorText {
             Text(errorText).font(.caption).foregroundStyle(.orange)
@@ -204,7 +227,7 @@ struct ContentView: View {
     private func toggleRecording() {
         Task {
             do {
-                if controller.isRecording || controller.needsSaveRetry {
+                if shouldStopOrSave {
                     try await controller.stopRecording()
                 } else {
                     try await controller.startRecording()
@@ -220,9 +243,16 @@ struct ContentView: View {
     }
 
     private func addLine() {
-        guard !draft.isEmpty else { return }
-        if controller.append(TranscriptLine(speaker: draftIsMe ? .me : .them, text: draft, at: Date())) {
-            draft = ""
+        guard !draft.isEmpty, !manualAppendPending else { return }
+        manualAppendPending = true
+        let text = draft
+        let speaker: TranscriptLine.Speaker = draftIsMe ? .me : .them
+        Task {
+            defer { manualAppendPending = false }
+            if await controller.appendDurably(TranscriptLine(speaker: speaker, text: text, at: Date())),
+               draft == text {
+                draft = ""
+            }
         }
     }
 

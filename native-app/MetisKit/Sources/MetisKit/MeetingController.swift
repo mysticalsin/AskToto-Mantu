@@ -3,6 +3,7 @@ import Observation
 
 public enum MeetingOperationError: Error, LocalizedError, Equatable, Sendable {
     case operationInProgress, savePending, saveUnavailable, saveFailed, stopFailed, startFailed, staleAction
+    case draftUnavailable, draftWriteFailed, draftStopFailed, draftCleanupFailed
 
     public var errorDescription: String? {
         switch self {
@@ -13,6 +14,10 @@ public enum MeetingOperationError: Error, LocalizedError, Equatable, Sendable {
         case .stopFailed: return "Your transcript is retained. Capture could not be stopped; try Stop again."
         case .startFailed: return "Recording could not start. Your transcript is retained; try Record again."
         case .staleAction: return "The meeting changed before this action finished. Please try again."
+        case .draftUnavailable: return "Secure draft storage is unavailable. Recording is paused; your existing drafts are untouched."
+        case .draftWriteFailed: return "Recording paused because a transcript line could not be saved securely. Save earlier lines, then restart Métis."
+        case .draftStopFailed: return "Secure saving failed and capture could not be stopped. Choose Stop and check microphone access."
+        case .draftCleanupFailed: return "The meeting was saved, but its recovery draft could not be cleared. Choose Retry save."
         }
     }
 }
@@ -34,16 +39,71 @@ public final class MeetingController: MeetingActions {
     public private(set) var actionRevision = UUID()
     private var acceptedSummary: MeetingSummaryText?
     private var pendingSave: (meeting: Meeting, summary: MeetingSummaryText?)?
+    private var pendingSaveCommitted = false
     private var persistence: (@MainActor (Meeting, MeetingSummaryText?) async throws -> Void)?
+    private let requiresDurableDrafts: Bool
+    private var draftAppend: (@MainActor (TranscriptLine, Meeting) async throws -> Void)?
+    private var draftDelete: (@MainActor (UUID) async throws -> Void)?
+    private var draftWriteTail: Task<Bool, Never>?
+    private var draftWritesInFlight = 0
+    private var draftFaulted = false
+    private var recoveryDecisionPending = false
+    private var isResumedDraft = false
     private let intelligence: MeetingIntelligence
 
     public var needsSaveRetry: Bool { pendingSave != nil }
     public var isPersistenceReady: Bool { persistence != nil }
+    public var isDraftReady: Bool {
+        !requiresDurableDrafts ||
+            (draftAppend != nil && draftDelete != nil && !draftFaulted && !recoveryDecisionPending)
+    }
+    public var canResumeDraft: Bool {
+        draftAppend != nil && draftDelete != nil && !draftFaulted &&
+            !isRecording && !isTransitioning && pendingSave == nil &&
+            draftWritesInFlight == 0 && !isResumedDraft && meeting.lines.isEmpty
+    }
 
     /// Bind once to the application's existing container; retries cannot silently switch stores.
     public func bindPersistence(_ save: @escaping @MainActor (Meeting, MeetingSummaryText?) async throws -> Void) {
         guard persistence == nil else { return }
         persistence = save
+    }
+
+    /// The native app binds a local-only encrypted journal after Keychain access and restore succeed.
+    /// An existing binding cannot be replaced mid-meeting with a different key or directory.
+    public func bindDraftJournal(
+        append: @escaping @MainActor (TranscriptLine, Meeting) async throws -> Void,
+        delete: @escaping @MainActor (UUID) async throws -> Void,
+        hasPendingRecovery: Bool = false
+    ) {
+        guard draftAppend == nil, draftDelete == nil else { return }
+        draftAppend = append
+        draftDelete = delete
+        recoveryDecisionPending = hasPendingRecovery
+    }
+
+    /// Recovery is explicit: never replace a live transcript or a save awaiting retry.
+    @discardableResult public func resumeDraft(_ recovered: Meeting) -> Bool {
+        guard canResumeDraft else { return false }
+        endTranscription()
+        actionRevision = UUID()
+        acceptedSummary = nil
+        operationError = nil
+        meeting = recovered
+        isResumedDraft = true
+        recoveryDecisionPending = false
+        return true
+    }
+
+    /// Called only after the user explicitly deletes every initially recovered draft.
+    public func completeRecoveryWithoutResume() {
+        recoveryDecisionPending = false
+        if operationError == .draftUnavailable { operationError = nil }
+    }
+
+    public func reportDraftUnavailable() {
+        guard requiresDurableDrafts else { return }
+        operationError = .draftUnavailable
     }
 
     /// Injected by the app target: begin/end real audio capture (ScreenCaptureKit + mic on macOS, mic on
@@ -58,10 +118,12 @@ public final class MeetingController: MeetingActions {
 
     public init(
         intelligence: MeetingIntelligence = makeMeetingIntelligence(),
-        meeting: Meeting = Meeting(title: "Meeting", startedAt: Date())
+        meeting: Meeting = Meeting(title: "Meeting", startedAt: Date()),
+        requiresDurableDrafts: Bool = false
     ) {
         self.intelligence = intelligence
         self.meeting = meeting
+        self.requiresDurableDrafts = requiresDurableDrafts
     }
 
     /// True on an Apple-Intelligence device where the on-device Foundation Model is ready; false when the
@@ -75,14 +137,75 @@ public final class MeetingController: MeetingActions {
     @discardableResult
     public func append(_ line: TranscriptLine) -> Bool {
         guard !isTransitioning, pendingSave == nil else { return false }
+        guard !requiresDurableDrafts else {
+            operationError = .draftUnavailable
+            return false
+        }
         if meeting.endedAt != nil, meeting.lines.isEmpty { newMeeting() }
         meeting.lines.append(line)
         return true
     }
 
+    /// The app uses this for both manual and streamed lines. The UI does not see a line until the
+    /// encrypted file, backup-exclusion metadata and directory entry have been acknowledged.
+    @discardableResult public func appendDurably(_ line: TranscriptLine) async -> Bool {
+        await appendDurably(line, allowingTransition: false)
+    }
+
+    private func appendDurably(_ line: TranscriptLine, allowingTransition: Bool) async -> Bool {
+        guard (!isTransitioning || allowingTransition), pendingSave == nil else { return false }
+        if meeting.endedAt != nil, meeting.lines.isEmpty { newMeeting() }
+        guard requiresDurableDrafts else { return append(line) }
+        guard isDraftReady, let draftAppend else {
+            operationError = .draftUnavailable
+            return false
+        }
+        let snapshot = meeting
+        let predecessor = draftWriteTail
+        draftWritesInFlight += 1
+        let writing = Task { [weak self] in
+            defer { if let self { self.draftWritesInFlight -= 1 } }
+            if let predecessor { _ = await predecessor.value }
+            guard let self, !self.draftFaulted else { return false }
+            guard !self.meeting.lines.contains(where: { $0.id == line.id }) else { return false }
+            do {
+                try await draftAppend(line, snapshot)
+                guard self.meeting.id == snapshot.id else { return false }
+                self.meeting.lines.append(line)
+                return true
+            } catch {
+                await self.pauseForDraftFailure()
+                return false
+            }
+        }
+        draftWriteTail = writing
+        return await writing.value
+    }
+
+    private func pauseForDraftFailure() async {
+        draftFaulted = true
+        transcriptionRevision = UUID()
+        if isRecording && !isTransitioning {
+            isTransitioning = true
+            defer { isTransitioning = false }
+            do {
+                try await audioStop?()
+                isRecording = false
+                operationError = .draftWriteFailed
+            } catch {
+                operationError = .draftStopFailed
+            }
+        } else {
+            operationError = .draftWriteFailed
+        }
+        transcriptionTask?.cancel()
+        transcriptionTask = nil
+    }
+
     @discardableResult
     public func reset(title: String = "Meeting") -> Bool {
         guard !isRecording, !isTransitioning, pendingSave == nil else { return false }
+        guard !requiresDurableDrafts || (meeting.lines.isEmpty && draftWritesInFlight == 0) else { return false }
         newMeeting(title: title)
         return true
     }
@@ -92,6 +215,7 @@ public final class MeetingController: MeetingActions {
         actionRevision = UUID()
         acceptedSummary = nil
         operationError = nil
+        isResumedDraft = false
         meeting = Meeting(title: title, startedAt: Date())
     }
 
@@ -111,7 +235,11 @@ public final class MeetingController: MeetingActions {
                       self.pendingSave == nil
                 else { break }
                 // Keep collecting during audio shutdown, until stop acknowledges and closes this stream.
-                self.meeting.lines.append(line)
+                if self.requiresDurableDrafts {
+                    guard await self.appendDurably(line, allowingTransition: true) else { break }
+                } else {
+                    self.meeting.lines.append(line)
+                }
             }
         }
     }
@@ -160,16 +288,40 @@ public final class MeetingController: MeetingActions {
     public func startRecording() async throws {
         guard !isTransitioning else { throw MeetingOperationError.operationInProgress }
         guard pendingSave == nil else { throw MeetingOperationError.savePending }
+        guard isDraftReady else {
+            operationError = .draftUnavailable
+            throw MeetingOperationError.draftUnavailable
+        }
         if isRecording { return } // idempotent: a second "start" from Siri must not restart the clock
         isTransitioning = true
         actionRevision = UUID()
         operationError = nil
         defer { isTransitioning = false }
         if meeting.endedAt != nil, meeting.lines.isEmpty { newMeeting() }
+        if let draftWriteTail { _ = await draftWriteTail.value }
+        guard isDraftReady else {
+            operationError = .draftUnavailable
+            throw MeetingOperationError.draftUnavailable
+        }
+        if meeting.lines.isEmpty && !isResumedDraft { meeting.startedAt = Date() }
         do {
             try await audioStart?()
             isRecording = true
-            meeting.startedAt = Date()
+            if draftFaulted {
+                do {
+                    try await audioStop?()
+                    isRecording = false
+                    operationError = .draftWriteFailed
+                    throw MeetingOperationError.draftWriteFailed
+                } catch let failure as MeetingOperationError {
+                    throw failure
+                } catch {
+                    operationError = .draftStopFailed
+                    throw MeetingOperationError.draftStopFailed
+                }
+            }
+        } catch let failure as MeetingOperationError {
+            throw failure
         } catch {
             operationError = .startFailed
             throw MeetingOperationError.startFailed
@@ -177,7 +329,8 @@ public final class MeetingController: MeetingActions {
     }
     public func stopRecording() async throws {
         guard !isTransitioning else { throw MeetingOperationError.operationInProgress }
-        guard isRecording || pendingSave != nil || !meeting.lines.isEmpty else { return }
+        guard isRecording || pendingSave != nil || !meeting.lines.isEmpty || draftWritesInFlight > 0
+        else { return }
         isTransitioning = true
         actionRevision = UUID()
         operationError = nil
@@ -193,23 +346,41 @@ public final class MeetingController: MeetingActions {
             }
             endTranscription()
             isRecording = false
+            if let draftWriteTail { _ = await draftWriteTail.value }
+            draftWriteTail = nil
             meeting.endedAt = Date()
             guard !meeting.lines.isEmpty else { return }
             pendingSave = (meeting, acceptedSummary)
         }
 
         guard let pendingSave else { return }
-        guard let persistence else {
-            operationError = .saveUnavailable
-            throw MeetingOperationError.saveUnavailable
+        if !pendingSaveCommitted {
+            guard let persistence else {
+                operationError = .saveUnavailable
+                throw MeetingOperationError.saveUnavailable
+            }
+            do { try await persistence(pendingSave.meeting, pendingSave.summary) }
+            catch {
+                operationError = .saveFailed
+                throw MeetingOperationError.saveFailed
+            }
+            pendingSaveCommitted = true
         }
-        do { try await persistence(pendingSave.meeting, pendingSave.summary) }
-        catch {
-            operationError = .saveFailed
-            throw MeetingOperationError.saveFailed
+        if requiresDurableDrafts {
+            guard let draftDelete else {
+                operationError = .draftCleanupFailed
+                throw MeetingOperationError.draftCleanupFailed
+            }
+            do { try await draftDelete(pendingSave.meeting.id) }
+            catch {
+                operationError = .draftCleanupFailed
+                throw MeetingOperationError.draftCleanupFailed
+            }
         }
         self.pendingSave = nil
+        pendingSaveCommitted = false
         newMeeting()
+        if draftFaulted { operationError = .draftWriteFailed }
     }
     public func currentSummary() async throws -> String {
         let revision = actionRevision

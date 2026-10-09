@@ -80,7 +80,10 @@ describe('native hosted persistence tests', () => {
     expect(target).toContain('    type: bundle.unit-test\n    platform: macOS')
     expect(target.match(/^ {6}- path: .*$/gm)).toEqual([
       '      - path: App/Store/PersistedModels.swift',
-      '      - path: Tests/MeetingPersistenceTests.swift'
+      '      - path: App/Store/EncryptedDraftJournal.swift',
+      '      - path: App/Store/DraftKeychainProvider.swift',
+      '      - path: Tests/MeetingPersistenceTests.swift',
+      '      - path: Tests/MeetingDraftBackupPolicyTests.swift'
     ])
     expect(target).toContain('    dependencies:\n      - package: MetisKit\n')
     expect(target.match(/^ {8}SWIFT_VERSION:.*$/gm)).toEqual(['        SWIFT_VERSION: "6.0"'])
