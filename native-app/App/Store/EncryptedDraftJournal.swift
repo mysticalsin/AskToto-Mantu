@@ -226,8 +226,10 @@ actor EncryptedDraftJournal {
         if FileManager.default.fileExists(atPath: meetingDirectory.path) {
             try verifyDirectory(meetingDirectory)
             try FileManager.default.removeItem(at: meetingDirectory)
-            try directorySynchronize(draftsDirectory)
         }
+        // A prior attempt may have unlinked the draft but failed to flush its parent entry.
+        // Re-sync even when the path is absent before acknowledging a retry.
+        try directorySynchronize(draftsDirectory)
         loaded.removeValue(forKey: meetingID)
     }
 
