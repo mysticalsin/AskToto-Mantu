@@ -163,7 +163,7 @@ export function renderOverviewMini10(data: DashboardPayload): string {
       id: 'tokens',
       title: 'Tokens',
       value: reported(ops.tokens),
-      unit: 'tokens',
+      unit: ops.askBreakdownsSampled ? 'tokens · sampled trend' : 'tokens',
       kind: 'area',
       series: ops.tokenSeries,
       chart: sparklineArea(ops.tokenSeries, 280, 72)
@@ -220,7 +220,7 @@ export function renderOverviewMini10(data: DashboardPayload): string {
     chip('Cost by provider', cost),
     chip('CRM fail', formatPct(ops.crmFailRate)),
     chip('Version mix', data.scale.versions.map((v) => `${v.label} ${v.value}`).join(' · ') || '0'),
-    chip('Duration', formatDuration(ops.durationMs)),
+    chip('Duration', `${formatDuration(ops.durationMs)}${ops.askBreakdownsSampled ? ' · sample' : ''}`),
     chip('Meetings', formatCompact(ops.meetings)),
     chip('Live · 30 min', formatCompact(ops.live30)),
     chip('CLI asks', formatCompact(cli)),

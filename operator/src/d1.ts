@@ -4,6 +4,7 @@ import { PRIVATE_EVENT_DETAIL_KINDS } from './privacy'
 import { applyPulse, isSessionStale, type SessionRow as SessionState } from './sessions'
 import type {
   AskRow,
+  AskTotals,
   AuditQueryOpts,
   AuditRow,
   EventRow,
@@ -28,7 +29,7 @@ import type {
   VaultKeyRow,
   VaultWriteAudit
 } from './store'
-import { toIntegrationMeta, toVaultMeta } from './store'
+import { CLI_ASK_PROVIDERS, toIntegrationMeta, toVaultMeta } from './store'
 
 interface D1Stmt {
   bind(...values: unknown[]): D1Stmt
@@ -483,6 +484,42 @@ export function d1Store(db: D1DatabaseLike): OperatorStore {
       }
       const r = await db.prepare('SELECT * FROM asks ORDER BY ts DESC LIMIT ?').bind(limit).all<AskRow>()
       return r.results
+    },
+    async aggregateAsks(since, until) {
+      // asks_ts indexes this range. The CTE projects only provider and token metadata, never prompt fields;
+      // the result is one scalar row regardless of the number of Ask ids in the window.
+      const r = await db.prepare(`
+        WITH windowed AS (
+          SELECT provider,
+            CASE
+              WHEN input_tokens IS NOT NULL OR output_tokens IS NOT NULL
+                THEN COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)
+              WHEN cache_read IS NOT NULL OR cache_write IS NOT NULL OR cache_uncached IS NOT NULL
+                THEN COALESCE(cache_read, 0) + COALESCE(cache_write, 0) + COALESCE(cache_uncached, 0)
+              ELSE NULL
+            END AS reported_tokens
+          FROM asks WHERE ts >= ? AND ts <= ?
+        )
+        SELECT COUNT(*) AS asks, SUM(reported_tokens) AS tokens,
+          COALESCE(SUM(reported_tokens IS NOT NULL), 0) AS asksWithTokens,
+          COALESCE(SUM(CASE WHEN provider NOT IN (${CLI_ASK_PROVIDERS.map(() => '?').join(', ')})
+            AND EXISTS (SELECT 1 FROM vault_keys WHERE vault_keys.provider = windowed.provider
+              AND vault_keys.status = 'active') THEN 1 ELSE 0 END), 0) AS operatorAsks
+        FROM windowed
+      `)
+        .bind(since, until, ...CLI_ASK_PROVIDERS)
+        .first<Pick<AskTotals, 'asks' | 'tokens' | 'asksWithTokens' | 'operatorAsks'>>()
+      const asks = r?.asks ?? 0
+      const asksWithTokens = r?.asksWithTokens ?? 0
+      const operatorAsks = r?.operatorAsks ?? 0
+      return {
+        asks,
+        tokens: asksWithTokens ? r?.tokens ?? 0 : null,
+        asksWithTokens,
+        asksMissingTokens: asks - asksWithTokens,
+        cliAsks: asks - operatorAsks,
+        operatorAsks
+      }
     },
     async getAsk(id) {
       return (await db.prepare('SELECT * FROM asks WHERE id = ?').bind(id).first<AskRow>()) ?? null

@@ -139,6 +139,30 @@ export interface AskRow {
   path_tag?: string | null
 }
 
+/** Complete Ask counts for an inclusive rolling window. Each stored id contributes once. */
+export interface AskTotals {
+  asks: number
+  /** Null when no Ask reported any token field; zero is a reported value. */
+  tokens: number | null
+  asksWithTokens: number
+  asksMissingTokens: number
+  cliAsks: number
+  operatorAsks: number
+}
+
+/** CLI-shaped providers for the Overview split; other providers require an active vault key. */
+export const CLI_ASK_PROVIDERS = ['claude-cli', 'codex-cli', 'dust'] as const
+
+function reportedAskTokens(row: AskRow): number | null {
+  if (row.input_tokens != null || row.output_tokens != null) {
+    return (row.input_tokens ?? 0) + (row.output_tokens ?? 0)
+  }
+  if (row.cache_read != null || row.cache_write != null || row.cache_uncached != null) {
+    return (row.cache_read ?? 0) + (row.cache_write ?? 0) + (row.cache_uncached ?? 0)
+  }
+  return null
+}
+
 function isDeliveredAsk(row: AskRow): boolean {
   return row.outcome === 'answered' || row.outcome === 'thumbs-down'
 }
@@ -335,6 +359,8 @@ export interface OperatorStore {
   insertAsk(row: AskRow): Promise<boolean>
   updateAskRating(id: string, rating: string): Promise<void>
   listAsks(limit: number, since?: number): Promise<AskRow[]>
+  /** Indexed range aggregate in D1; never fetch Ask rows or prompt bodies for a total. */
+  aggregateAsks(since: number, until: number): Promise<AskTotals>
   getAsk(id: string): Promise<AskRow | null>
   listSeats(): Promise<SeatRow[]>
   /** True only when this pulse id was newly inserted; Ask retries use it to avoid double-counting sessions. */
@@ -603,6 +629,37 @@ export function memoryStore(): OperatorStore {
       let rows = [...asks.values()]
       if (since != null) rows = rows.filter((a) => a.ts >= since)
       return rows.sort((a, b) => b.ts - a.ts).slice(0, limit)
+    },
+    async aggregateAsks(since, until) {
+      const funded = new Set([...vault.values()].filter((v) => v.status === 'active').map((v) => v.provider))
+      let count = 0
+      let tokens = 0
+      let asksWithTokens = 0
+      let operatorAsks = 0
+      for (const row of asks.values()) {
+        if (row.ts < since || row.ts > until) continue
+        count++
+        const reported = reportedAskTokens(row)
+        if (reported != null) {
+          asksWithTokens++
+          tokens += reported
+        }
+        if (
+          row.provider != null &&
+          !CLI_ASK_PROVIDERS.some((provider) => provider === row.provider) &&
+          funded.has(row.provider)
+        ) {
+          operatorAsks++
+        }
+      }
+      return {
+        asks: count,
+        tokens: asksWithTokens ? tokens : null,
+        asksWithTokens,
+        asksMissingTokens: count - asksWithTokens,
+        cliAsks: count - operatorAsks,
+        operatorAsks
+      }
     },
     async getAsk(id) {
       return asks.get(id) ?? null

@@ -25,6 +25,7 @@ import { geoRegionRows, realtimeGeoRows, type GeoRegionRow, type RealtimeGeoRow 
 import { readIntegrationExtra } from './connectors/data'
 import type {
   AskRow,
+  AskTotals,
   EventRow,
   IntegrationRow,
   IssuedLicenseRow,
@@ -92,6 +93,8 @@ export interface DashboardOps {
   timeSaved: number | null
   tokens: number | null
   tokenSeries: number[]
+  /** The token trend and per-Ask breakdowns use capped recent rows, unlike scalar totals. */
+  askBreakdownsSampled?: boolean
   apiCalls: number
   apiSeries: number[]
   listenMinutes: number | null
@@ -138,6 +141,8 @@ export interface DashboardPayload {
   cost: {
     tokens: TokenPoint[]
     table: CostRow[]
+    /** Cost rows and token series come from the capped recent-Ask sample. */
+    sampled?: boolean
   }
   change: {
     timeline: { ts: number; actor: string; action: string; detail: string }[]
@@ -233,6 +238,7 @@ export interface DashboardPayload {
   }
   gateway: {
     rows: { provider: string; asks: number; tokens: number | null; estimate: string | null; funded: boolean }[]
+    sampled?: boolean
   }
   notices: {
     id: string
@@ -267,6 +273,7 @@ export interface QuestionsPayload {
   mix: QuestionTypeMix
   byMode: { mode: string; mix: QuestionTypeMix }[]
   coverage: number | null
+  sampled?: boolean
 }
 
 export interface ConsoleEvent {
@@ -407,6 +414,10 @@ function costForAsks(
   return any ? formatUsdEstimate(usd) : null
 }
 
+function labelSampledEstimate(value: string | null, sampled: boolean): string | null {
+  return value && sampled ? `${value} · sample` : value
+}
+
 export function emptyCrmLanding(): CrmLanding {
   return { landedToday: 0, failRatePct: null, retries: 0, deadLetters: 0 }
 }
@@ -519,10 +530,6 @@ function recapMeetings(events: EventRow[]): { durationMin: number }[] {
   return out
 }
 
-/** CLI-shaped providers per the Overview cliAsks/operatorAsks split. Distinct from vault's
- *  FORBIDDEN_VAULT_PROVIDERS (which also blocks 'local'); this is only about ask attribution. */
-const CLI_ASK_PROVIDERS = new Set(['claude-cli', 'codex-cli', 'dust'])
-
 function uniqueDevicesPerBucket(pulses: PulseRow[], starts: number[], step: number, now: number): number[] {
   return starts.map((t, i) => {
     const end = i === starts.length - 1 ? now + 1 : t + step
@@ -574,9 +581,10 @@ function matchesPortalPath(a: AskRow, tag: 'portal-cf' | 'portal-direct'): boole
 
 /** Fleet aggregate for one portal path. Tokens sum across licenses/devices.
  *  Never paint `N tok · not reported` — valued metrics stay valued; missing stays alone. */
-function portalPathSpend(asks: AskRow[], tag: 'portal-cf' | 'portal-direct'): string {
+function portalPathSpend(asks: AskRow[], tag: 'portal-cf' | 'portal-direct', sampled = false): string {
   const rows = asks.filter((a) => matchesPortalPath(a, tag))
-  if (!rows.length) return 'not reported'
+  const sampleNote = sampled ? `sample, latest ${asks.length} asks` : null
+  if (!rows.length) return sampleNote ? `not reported · ${sampleNote}` : 'not reported'
   let usd = 0
   let anyCost = false
   let tokens = 0
@@ -598,20 +606,8 @@ function portalPathSpend(asks: AskRow[], tag: 'portal-cf' | 'portal-direct'): st
     parts.push(formatUsdEstimate(usd))
     parts.push('estimate, list price')
   }
-  if (!parts.length) return 'not reported'
-  return parts.join(' · ')
-}
-
-function tokensReported(asks: AskRow[]): number | null {
-  let total = 0
-  let any = false
-  for (const a of asks) {
-    const t = askTokenTotal(a)
-    if (t == null) continue
-    any = true
-    total += t
-  }
-  return any ? total : null
+  if (!parts.length) return sampleNote ? `not reported · ${sampleNote}` : 'not reported'
+  return sampleNote ? `${parts.join(' · ')} · ${sampleNote}` : parts.join(' · ')
 }
 
 function minutesFromDetail(detail: string | null): number | null {
@@ -649,27 +645,17 @@ function buildOverviewOps(args: {
   hours24: SeriesPoint[]
   pulses: PulseRow[]
   weekAsks: AskRow[]
+  weekTotals: AskTotals
+  weekSampled: boolean
   storedEvents: EventRow[]
   crmFailRate: number | null
-  vault: VaultKeyMeta[]
 }): DashboardOps {
-  const { now, wau, dau, live, live30, hourStarts, dayStarts, hours24, pulses, weekAsks, storedEvents, crmFailRate, vault } = args
+  const {
+    now, wau, dau, live, live30, hourStarts, dayStarts, hours24, pulses,
+    weekAsks, weekTotals, weekSampled, storedEvents, crmFailRate
+  } = args
   const dailyUnique = uniqueDevicesPerBucket(pulses, dayStarts, DAY, now)
   const recapEvents = storedEvents.filter((e) => e.kind === 'recap')
-  const fundedProviders = new Set(vault.filter((v) => v.status === 'active').map((v) => v.provider))
-  let cliAsks = 0
-  let operatorAsks = 0
-  for (const a of weekAsks) {
-    const provider = a.provider || ''
-    if (!CLI_ASK_PROVIDERS.has(provider) && fundedProviders.has(provider)) operatorAsks++
-    else cliAsks++
-  }
-  let asksWithTokens = 0
-  let asksMissingTokens = 0
-  for (const a of weekAsks) {
-    if (askTokenTotal(a) == null) asksMissingTokens++
-    else asksWithTokens++
-  }
   return {
     uniqueSessions: wau,
     uniqueSeries: dailyUnique,
@@ -679,7 +665,8 @@ function buildOverviewOps(args: {
     liveSeries: hours24.map((p) => p.heartbeats),
     live30,
     timeSaved: recapEvents.length ? timeSavedFromMeetings(recapMeetings(storedEvents)).savedMinutes : null,
-    tokens: tokensReported(weekAsks),
+    tokens: weekTotals.tokens,
+    askBreakdownsSampled: weekSampled,
     tokenSeries: hourStarts.map((t, i) => {
       const end = i === hourStarts.length - 1 ? now + 1 : t + HOUR
       let total = 0
@@ -689,20 +676,20 @@ function buildOverviewOps(args: {
       }
       return total
     }),
-    apiCalls: weekAsks.length,
+    apiCalls: weekTotals.asks,
     apiSeries: hours24.map((p) => p.asks),
     listenMinutes: listenMinutesReported(storedEvents),
     recapCount: recapEvents.length,
     recapSeries: countPerBucket(storedEvents, 'recap', dayStarts, DAY, now),
-    cliAsks,
-    operatorAsks,
-    portalCf: portalPathSpend(weekAsks, 'portal-cf'),
-    portalDirect: portalPathSpend(weekAsks, 'portal-direct'),
+    cliAsks: weekTotals.cliAsks,
+    operatorAsks: weekTotals.operatorAsks,
+    portalCf: portalPathSpend(weekAsks, 'portal-cf', weekSampled),
+    portalDirect: portalPathSpend(weekAsks, 'portal-direct', weekSampled),
     crmFailRate,
     durationMs: averageDurationMs(weekAsks),
     meetings: recapEvents.length,
-    asksWithTokens,
-    asksMissingTokens
+    asksWithTokens: weekTotals.asksWithTokens,
+    asksMissingTokens: weekTotals.asksMissingTokens
   }
 }
 
@@ -745,9 +732,14 @@ export async function buildDashboard(
   valueSettings: DashboardValueSettings = NO_VALUE_SETTINGS,
   modelPolicy: DashboardModelPolicyInput = NO_MODEL_POLICY
 ): Promise<DashboardPayload> {
-  const [seatsRaw, asksRaw, pulses, proposals, audit, crmRaw, packs, storedEventsRaw, vault, issued, sessionsPage] = await Promise.all([
+  const [
+    seatsRaw, asksRaw, todayTotals, weekTotals, pulses, proposals, audit,
+    crmRaw, packs, storedEventsRaw, vault, issued, sessionsPage
+  ] = await Promise.all([
     store.listSeats(),
     store.listAsks(2000),
+    store.aggregateAsks(now - DAY, now),
+    store.aggregateAsks(now - 7 * DAY, now),
     store.listPulses(now - 7 * DAY),
     store.listProposals(100),
     store.listAudit(80),
@@ -758,7 +750,7 @@ export async function buildDashboard(
     store.listIssuedLicenses(200),
     store.listSessions({ since: now - 7 * DAY, limit: 1000 })
   ])
-  const asks = asksRaw.map(projectAskTelemetry)
+  const asks = asksRaw.filter((a) => a.ts <= now).map(projectAskTelemetry)
   const crm = crmRaw.map(normalizeCrmRow)
   const storedEvents = storedEventsRaw.map(projectEventTelemetry)
   const seats = seatsRaw.filter(isRealSeat)
@@ -808,9 +800,14 @@ export async function buildDashboard(
 
   const todayAsks = asks.filter((a) => a.ts >= now - DAY)
   const weekAsks = asks.filter((a) => a.ts >= now - 7 * DAY)
+  const todaySampled = todayTotals.asks > todayAsks.length
+  const weekSampled = weekTotals.asks > weekAsks.length
   const sliceToday = aggregateCacheSlice(todayAsks.map(askLine))
-  const costToday = costForAsks(todayAsks)
-  const cost7d = costForAsks(weekAsks)
+  const cacheHit = sliceToday.hitRate == null
+    ? null
+    : `${Math.round(sliceToday.hitRate * 100)}%${todaySampled ? ' · sample' : ''}`
+  const costToday = labelSampledEstimate(costForAsks(todayAsks), todaySampled)
+  const cost7d = labelSampledEstimate(costForAsks(weekAsks), weekSampled)
 
   const tokens: TokenPoint[] = hourStarts.map((t) => {
     let read = 0
@@ -913,7 +910,7 @@ export async function buildDashboard(
       dau,
       wau,
       versions,
-      cacheHit: sliceToday.hitRate == null ? null : `${Math.round(sliceToday.hitRate * 100)}%`,
+      cacheHit,
       costToday,
       cost7d,
       pendingDiffs,
@@ -937,9 +934,10 @@ export async function buildDashboard(
       hours24,
       pulses,
       weekAsks,
+      weekTotals,
+      weekSampled,
       storedEvents,
-      crmFailRate: crmLanding.failRatePct,
-      vault
+      crmFailRate: crmLanding.failRatePct
     }),
     scale: {
       hours24,
@@ -947,7 +945,7 @@ export async function buildDashboard(
       versions: mix(seats.map((s) => s.app_version)),
       os: mix(seats.map((s) => s.os))
     },
-    cost: { tokens, table },
+    cost: { tokens, table, sampled: weekSampled },
     change: {
       timeline: audit.map((a) => ({ ts: a.ts, actor: a.actor, action: a.action, detail: a.detail })),
       heatmap,
@@ -1085,8 +1083,8 @@ export async function buildDashboard(
       cost7d,
       liveSeats: live,
       seats30m: live30,
-      cacheHit: sliceToday.hitRate == null ? null : `${Math.round(sliceToday.hitRate * 100)}%`,
-      asksToday: todayAsks.length,
+      cacheHit,
+      asksToday: todayTotals.asks,
       licensed: seats.filter((s) => {
         const lic = (licenseLabel(s) || '').toLowerCase()
         return lic.includes('licensed') || lic === 'approved' || lic === 'trial' || lic === 'grace'
@@ -1101,7 +1099,9 @@ export async function buildDashboard(
         return n ? `${n} recaps · estimate` : 'no recaps ingested'
       })(),
       value: costToday ?? cost7d ?? 'not reported',
-      valueSub: costToday ? 'asks today · list price' : cost7d ? 'asks 7d · list price' : 'D1 asks · not reported',
+      valueSub: costToday
+        ? `asks today · list price${todaySampled ? ' · sample' : ''}`
+        : cost7d ? `asks 7d · list price${weekSampled ? ' · sample' : ''}` : 'D1 asks · not reported',
       valueMinor:
         valueSettings.hourlyRate == null
           ? null
@@ -1111,10 +1111,11 @@ export async function buildDashboard(
       currency: valueSettings.currency,
       hourlyRate: valueSettings.hourlyRate,
       source: 'd1.asks+d1.seats',
-      portalCf: portalPathSpend(weekAsks, 'portal-cf'),
-      portalDirect: portalPathSpend(weekAsks, 'portal-direct')
+      portalCf: portalPathSpend(weekAsks, 'portal-cf', weekSampled),
+      portalDirect: portalPathSpend(weekAsks, 'portal-direct', weekSampled)
     },
     gateway: {
+      sampled: weekSampled,
       rows: (() => {
         const funded = new Set(vault.filter((v) => v.status === 'active').map((v) => v.provider))
         const by = new Map<string, { asks: number; tokens: number; anyTok: boolean; usd: number; anyCost: boolean }>()
@@ -1179,7 +1180,7 @@ export async function buildDashboard(
     },
     geo: realtimeGeoRows(seats, sessions),
     geoRegions: geoRegionRows(seats),
-    questions: buildQuestionsPayload(weekAsks),
+    questions: { ...buildQuestionsPayload(weekAsks), sampled: weekSampled },
     modelPolicy: {
       ...modelPolicy,
       history: audit
@@ -1362,26 +1363,34 @@ function isExpiringSoon(row: IssuedLicenseRow, now: number): boolean {
  * secrets: only the fields the Realtime/Overview live strip needs.
  */
 export async function buildLiveSnapshot(store: OperatorStore, now: number, opts: LiveSnapshotOpts = {}): Promise<LiveSnapshot> {
-  const [seatsRaw, sessionsPage, eventsRaw, todayAsksRaw, crmRaw, proposals, integrations, issuedLicenses] = await Promise.all([
+  const [
+    seatsRaw, sessionsPage, eventsRaw, todayAsksRaw, todayTotals,
+    crmRaw, proposals, integrations, issuedLicenses
+  ] = await Promise.all([
     store.listSeats(),
     store.listSessions({ since: now - DAY, limit: 500 }),
     store.listEvents(40),
     store.listAsks(500, now - DAY),
+    store.aggregateAsks(now - DAY, now),
     store.listCrm(50),
     store.listProposals(50),
     store.listIntegrationRows(),
     store.listIssuedLicenses()
   ])
   const events = eventsRaw.map(projectEventTelemetry)
-  const todayAsks = todayAsksRaw.map(projectAskTelemetry)
+  const todayAsks = todayAsksRaw.filter((a) => a.ts <= now).map(projectAskTelemetry)
   const crm = crmRaw.map(normalizeCrmRow)
   const seats = seatsRaw.filter(isRealSeat)
   const seatsById = new Map(seats.map((s) => [s.device_id, s]))
   const liveSeats = seats.filter((s) => now - s.last_seen < ONLINE_MS)
   const live30 = seats.filter((s) => now - s.last_seen < 30 * 60 * 1000).length
   const dau = uniqueSeats(seats, now - DAY)
+  const todaySampled = todayTotals.asks > todayAsks.length
   const sliceToday = aggregateCacheSlice(todayAsks.map(askLine))
-  const costToday = costForAsks(todayAsks)
+  const cacheHit = sliceToday.hitRate == null
+    ? null
+    : `${Math.round(sliceToday.hitRate * 100)}%${todaySampled ? ' · sample' : ''}`
+  const costToday = labelSampledEstimate(costForAsks(todayAsks), todaySampled)
 
   const openSessionByDevice = new Map<string, SessionRow>()
   for (const s of sessionsPage.rows) {
@@ -1432,9 +1441,9 @@ export async function buildLiveSnapshot(store: OperatorStore, now: number, opts:
     kpis: {
       live: liveSeats.length,
       dau,
-      asksToday: todayAsks.length,
+      asksToday: todayTotals.asks,
       costToday,
-      cacheHit: sliceToday.hitRate == null ? null : `${Math.round(sliceToday.hitRate * 100)}%`
+      cacheHit
     },
     geo,
     liveSeatsTable,
