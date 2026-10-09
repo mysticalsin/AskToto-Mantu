@@ -89,6 +89,20 @@ describe('buildLiveSnapshot', () => {
     const snap = await buildLiveSnapshot(store, NOW)
     expect(snap.kpis.asksToday).toBe(0)
   })
+
+  it('reports the complete 24h Ask total beyond the live and dashboard row caps', async () => {
+    const store = memoryStore()
+    for (let i = 0; i < 2001; i++) {
+      await store.insertAsk(ask({ id: `recent-${i}`, ts: NOW - 60_000 - i }))
+    }
+    await store.insertAsk(ask({ id: 'recent-0', ts: NOW - 60_000 }))
+    await store.insertAsk(ask({ id: 'old', ts: NOW - 2 * 24 * 60 * 60 * 1000 }))
+    await store.insertAsk(ask({ id: 'future', ts: NOW + 1 }))
+
+    expect(await store.listAsks(500, NOW - 24 * 60 * 60 * 1000)).toHaveLength(500)
+    expect((await buildLiveSnapshot(store, NOW)).kpis.asksToday).toBe(2001)
+    expect((await buildDashboard(store, 'owner@example.test', NOW)).roi.asksToday).toBe(2001)
+  })
 })
 
 describe('DashboardPayload.questions', () => {

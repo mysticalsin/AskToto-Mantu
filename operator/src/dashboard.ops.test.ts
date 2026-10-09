@@ -328,4 +328,56 @@ describe('ROI and licenses from real D1 ingest only', () => {
     expect(dash.roi.value).not.toBe('not reported')
     expect(dash.roi.value).not.toBe('$0')
   })
+
+  it('uses complete 7d counts and token coverage while identifying capped cost samples', async () => {
+    const store = memoryStore()
+    const day = 24 * 60 * 60 * 1000
+    await store.putVaultKey({
+      id: 'funded-deepseek', provider: 'deepseek', label: 'fixture', last4: 'test',
+      cipher: 'fixture', iv: 'fixture', status: 'active', created_at: NOW,
+      created_by: 'owner@example.test', rotated_at: null, revoked_at: null
+    })
+    for (let i = 0; i < 2000; i++) {
+      await store.insertAsk(ask({
+        id: `recent-${i}`, ts: NOW - i,
+        provider: i === 0 ? 'deepseek' : 'claude-cli',
+        model: i === 0 ? 'deepseek-v4-flash' : 'no-list-price-model',
+        input_tokens: i === 0 ? 1_000_000 : null,
+        output_tokens: i === 0 ? 1_000_000 : null,
+        cache_read: null, cache_write: null, cache_uncached: null, cache_status: null
+      }))
+    }
+    await store.insertAsk(ask({
+      id: 'hidden-known', ts: NOW - 60_000, provider: 'deepseek',
+      model: 'deepseek-v4-flash', input_tokens: 10, output_tokens: 5,
+      cache_read: null, cache_write: null, cache_uncached: null, cache_status: null
+    }))
+    await store.insertAsk(ask({
+      id: 'week-only', ts: NOW - 2 * day, provider: 'claude-cli',
+      input_tokens: null, output_tokens: null,
+      cache_read: null, cache_write: null, cache_uncached: null, cache_status: null
+    }))
+    await store.insertAsk(ask({ id: 'old', ts: NOW - 8 * day, provider: 'claude-cli' }))
+    await store.insertAsk(ask({ id: 'future', ts: NOW + 1, provider: 'claude-cli' }))
+    await store.insertAsk(ask({
+      id: 'recent-0', ts: NOW, provider: 'deepseek', mode: 'answer', model: null,
+      input_tokens: null, output_tokens: null,
+      cache_read: null, cache_write: null, cache_uncached: null, cache_status: null
+    }))
+
+    const dash = await buildDashboard(store, 'owner@example.test', NOW)
+    expect(dash.roi.asksToday).toBe(2001)
+    expect(dash.ops.apiCalls).toBe(2002)
+    expect(dash.ops.tokens).toBe(2_000_015)
+    expect(dash.ops.asksWithTokens).toBe(2)
+    expect(dash.ops.asksMissingTokens).toBe(2000)
+    expect(dash.ops.asksWithTokens + dash.ops.asksMissingTokens).toBe(dash.ops.apiCalls)
+    expect(dash.ops.cliAsks).toBe(2000)
+    expect(dash.ops.operatorAsks).toBe(2)
+    expect(dash.kpis.cost7d).toContain('sample')
+    expect(dash.roi.valueSub).toContain('sample')
+    expect(dash.roi.portalDirect).toContain('sample')
+    expect(dash.cost.sampled).toBe(true)
+    expect(dash.gateway.sampled).toBe(true)
+  })
 })

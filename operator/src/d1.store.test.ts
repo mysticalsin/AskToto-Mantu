@@ -138,6 +138,52 @@ describe('listAsks with since', () => {
   })
 })
 
+describe('aggregateAsks', () => {
+  it('counts complete rolling windows once per stored Ask id with D1 and memory parity', async () => {
+    const now = 1_725_000_000_000
+    const day = 24 * 60 * 60 * 1000
+    for (const subject of [store, memoryStore()]) {
+      await subject.putVaultKey({
+        id: 'funded-anthropic', provider: 'anthropic', label: 'fixture', last4: 'test',
+        cipher: 'fixture', iv: 'fixture', status: 'active', created_at: now,
+        created_by: 'owner@example.test', rotated_at: null, revoked_at: null
+      })
+      for (let i = 0; i < 2001; i++) {
+        const known = i % 2 === 0
+        await subject.insertAsk(ask({
+          id: `recent-${i}`, ts: now - 60_000 - i,
+          provider: known ? 'anthropic' : 'claude-cli',
+          input_tokens: known ? 10 : null, output_tokens: known ? 5 : null
+        }))
+      }
+      await subject.insertAsk(ask({ id: 'recent-0', ts: now - 60_000, input_tokens: null }))
+      expect(await subject.insertAsk(ask({ id: 'recent-0', device_id: 'foreign' }))).toBe(false)
+      await subject.insertAsk(ask({ id: 'week-only', ts: now - 2 * day, provider: 'claude-cli' }))
+      await subject.insertAsk(ask({ id: 'old', ts: now - 8 * day, input_tokens: 999 }))
+      await subject.insertAsk(ask({ id: 'future', ts: now + 1, input_tokens: 999 }))
+
+      expect(await subject.aggregateAsks(now - day, now)).toEqual({
+        asks: 2001, tokens: 15015, asksWithTokens: 1001, asksMissingTokens: 1000,
+        cliAsks: 1000, operatorAsks: 1001
+      })
+      expect(await subject.aggregateAsks(now - 7 * day, now)).toEqual({
+        asks: 2002, tokens: 15015, asksWithTokens: 1001, asksMissingTokens: 1001,
+        cliAsks: 1001, operatorAsks: 1001
+      })
+    }
+  })
+
+  it('keeps unreported tokens null and includes exact window boundaries', async () => {
+    await store.insertAsk(ask({ id: 'lower', ts: 1000 }))
+    await store.insertAsk(ask({ id: 'upper', ts: 2000 }))
+    await store.insertAsk(ask({ id: 'future', ts: 2001, input_tokens: 50 }))
+    expect(await store.aggregateAsks(1000, 2000)).toEqual({
+      asks: 2, tokens: null, asksWithTokens: 0, asksMissingTokens: 2,
+      cliAsks: 2, operatorAsks: 0
+    })
+  })
+})
+
 describe('listEvents overload', () => {
   beforeEach(async () => {
     await store.upsertSeat(seat({ device_id: 'dev-a', os: 'darwin', app_version: '1.8.5' }))
