@@ -8,6 +8,7 @@ import {
   startCloudSttLive,
   stopCloudSttLive
 } from './live-session'
+import type { CloudSttMappedLine } from '../../shared/cloud-stt-line-map'
 import { CLOUD_STT_CREDENTIALS_MISSING } from './credentials'
 import { mapCloudFinalsToLines } from '../../shared/cloud-stt-line-map'
 import { normalizeNova3ResultsMessage } from './adapter'
@@ -109,7 +110,119 @@ class FailingCloseFrameWs extends MockWs {
   }
 }
 
+type CloudWindowIdentity = { sourceId: number; windowId: number; partial: boolean }
+type FinalEvidence = { samples: Float32Array } | null
+
+function pushIdentifiedWindow(
+  session: CloudSttLiveSession,
+  samples: Float32Array,
+  identity: CloudWindowIdentity
+): void {
+  // The cast keeps this behavior test type-checkable against the old two-argument API. The test must
+  // fail on the observable evidence/stream contract until the implementation accepts this identity.
+  const push = session.pushFloat32 as unknown as (
+    channel: 'them',
+    pcm: Float32Array,
+    window: CloudWindowIdentity
+  ) => void
+  push.call(session, 'them', samples, identity)
+}
+
+function novaFinal(text: string, startSeconds: number, endSeconds: number): Buffer {
+  return Buffer.from(
+    JSON.stringify({
+      type: 'Results',
+      is_final: true,
+      channel: {
+        alternatives: [
+          {
+            words: [{ punctuated_word: text, start: startSeconds, end: endSeconds, speaker: 0, language: 'en' }]
+          }
+        ]
+      }
+    })
+  )
+}
+
+function evidenceSession(
+  finals: Array<{ line: CloudSttMappedLine; evidence: FinalEvidence }>
+): CloudSttLiveSession {
+  return new CloudSttLiveSession(
+    {
+      provider: 'cloudflare-nova3',
+      cloudflareToken: 'test-token',
+      cloudflareAccountId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      gatewayId: 'default',
+      WebSocketImpl: MockWs as unknown as typeof WebSocket
+    },
+    {
+      onFinal: ((line: CloudSttMappedLine, evidence: FinalEvidence) => {
+        finals.push({ line, evidence })
+      }) as unknown as (line: CloudSttMappedLine) => void
+    }
+  )
+}
+
 describe('CloudSttLiveSession', () => {
+  it('correlates a delayed older final with the older accepted remote PCM, not the latest window', async () => {
+    const finals: Array<{ line: CloudSttMappedLine; evidence: FinalEvidence }> = []
+    const session = evidenceSession(finals)
+    await expect(session.start()).resolves.toEqual({ ok: true })
+    const tracks = (session as unknown as { tracks: Map<string, { ws: MockWs }> }).tracks
+    const them = tracks.get('them')!.ws
+    const ava = new Float32Array(16_000).fill(0.1)
+    const blair = new Float32Array(16_000).fill(0.8)
+
+    pushIdentifiedWindow(session, ava, { sourceId: 1, windowId: 0, partial: false })
+    pushIdentifiedWindow(session, blair, { sourceId: 1, windowId: 1, partial: false })
+    them.emit('message', novaFinal('Blair.', 1, 2))
+    them.emit('message', novaFinal('Ava.', 0, 1))
+
+    expect(finals.map(({ line }) => line.text)).toEqual(['Blair.', 'Ava.'])
+    expect(finals[0].evidence?.samples).toEqual(blair)
+    expect(finals[1].evidence?.samples).toEqual(ava)
+    session.close()
+  })
+
+  it('streams a partial prefix and its final remainder once, so provider times match accepted PCM', async () => {
+    const finals: Array<{ line: CloudSttMappedLine; evidence: FinalEvidence }> = []
+    const session = evidenceSession(finals)
+    await expect(session.start()).resolves.toEqual({ ok: true })
+    const tracks = (session as unknown as { tracks: Map<string, { ws: MockWs }> }).tracks
+    const them = tracks.get('them')!.ws
+    const complete = new Float32Array(32_000).fill(0.3)
+    const prefix = complete.slice(0, 16_000)
+
+    pushIdentifiedWindow(session, prefix, { sourceId: 3, windowId: 4, partial: true })
+    pushIdentifiedWindow(session, complete, { sourceId: 3, windowId: 4, partial: false })
+    them.emit('message', novaFinal('One turn.', 0, 2))
+
+    const pcmBytes = them.sent.filter(Buffer.isBuffer).reduce((sum, chunk) => sum + chunk.byteLength, 0)
+    expect(pcmBytes).toBe(complete.length * Int16Array.BYTES_PER_ELEMENT)
+    expect(finals[0].evidence?.samples).toEqual(complete)
+    session.close()
+  })
+
+  it('leaves an unmatched provider final without voice evidence even when newer remote audio exists', async () => {
+    const finals: Array<{ line: CloudSttMappedLine; evidence: FinalEvidence }> = []
+    const session = evidenceSession(finals)
+    await expect(session.start()).resolves.toEqual({ ok: true })
+    const tracks = (session as unknown as { tracks: Map<string, { ws: MockWs }> }).tracks
+    const them = tracks.get('them')!.ws
+    pushIdentifiedWindow(session, new Float32Array(16_000).fill(0.8), {
+      sourceId: 4,
+      windowId: 1,
+      partial: false
+    })
+
+    them.emit('message', novaFinal('Unmatched older speech.', 5, 6))
+
+    expect(finals).toHaveLength(1)
+    expect(finals[0].line.name).toBe('Speaker 1')
+    expect(finals[0].evidence).toBeNull()
+    session.close()
+  })
+
   it('returns honest CREDENTIALS error without opening sockets when Nova creds missing', async () => {
     const onFinal = vi.fn()
     const session = new CloudSttLiveSession(
