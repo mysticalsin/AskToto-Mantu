@@ -49,18 +49,19 @@ jobs:
       - name: Checkout pinned test-only fixture
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ffdf5937e8b8df431074df663a1b5e027a6eaa64
+          ref: 47213b8d62006d14e2a34faa2707c62fc1eb2349
           path: fixture
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
       - name: Refuse stale or mutated fixture inputs
         shell: bash
         run: |
           set -euo pipefail
-          fixture_sha='ffdf5937e8b8df431074df663a1b5e027a6eaa64'
-          fixture_parent='7582185569628a2d2a698e630e81fa95b3d8f0b6'
+          fixture_sha='47213b8d62006d14e2a34faa2707c62fc1eb2349'
+          fixture_parent='ffdf5937e8b8df431074df663a1b5e027a6eaa64'
+          fixture_grandparent='7582185569628a2d2a698e630e81fa95b3d8f0b6'
           fixture_base='41d94bb80b0d8694755aa444d1d1073603db3713'
-          fixture_tree='428d4e91150becc1f048a6233ba65fe2b5542755'
+          fixture_tree='c118d972977320e891f4c1a188fd04456692755b'
           base_tree='04f3fac1d394d5c186bf217e18ee42dd5c6f7d26'
           test_path='operator/src/realtime-map.country-contract.test.ts'
           if [ "$(git -C base rev-parse HEAD 2>/dev/null)" != "$GITHUB_SHA" ]; then
@@ -69,18 +70,20 @@ jobs:
           fi
           if [ "$(git -C fixture rev-parse HEAD 2>/dev/null)" != "$fixture_sha" ] ||
              [ "$(git -C fixture rev-parse HEAD^ 2>/dev/null)" != "$fixture_parent" ] ||
-             [ "$(git -C fixture rev-parse HEAD^^ 2>/dev/null)" != "$fixture_base" ] ||
+             [ "$(git -C fixture rev-parse HEAD^^ 2>/dev/null)" != "$fixture_grandparent" ] ||
+             [ "$(git -C fixture rev-parse HEAD^^^ 2>/dev/null)" != "$fixture_base" ] ||
              [ "$(git -C fixture rev-parse HEAD^{tree} 2>/dev/null)" != "$fixture_tree" ] ||
-             [ "$(git -C fixture rev-parse HEAD^^^{tree} 2>/dev/null)" != "$base_tree" ]; then
+             [ "$(git -C fixture rev-parse HEAD~3^{tree} 2>/dev/null)" != "$base_tree" ]; then
             echo 'map-red:FIXTURE_MISMATCH'
             exit 1
           fi
           if [ "$(git -C fixture diff-tree --no-commit-id --name-only -r HEAD 2>/dev/null)" != "$test_path" ] ||
-             [ "$(git -C fixture diff-tree --no-commit-id --name-only -r HEAD^ 2>/dev/null)" != "$test_path" ]; then
+             [ "$(git -C fixture diff-tree --no-commit-id --name-only -r HEAD^ 2>/dev/null)" != "$test_path" ] ||
+             [ "$(git -C fixture diff-tree --no-commit-id --name-only -r HEAD^^ 2>/dev/null)" != "$test_path" ]; then
             echo 'map-red:FIXTURE_SCOPE_MISMATCH'
             exit 1
           fi
-          if [ "$(git -C base rev-parse HEAD:operator 2>/dev/null)" != "$(git -C fixture rev-parse HEAD^^:operator 2>/dev/null)" ]; then
+          if [ "$(git -C base rev-parse HEAD:operator 2>/dev/null)" != "$(git -C fixture rev-parse HEAD~3:operator 2>/dev/null)" ]; then
             echo 'map-red:CONTRACT_STALE'
             exit 1
           fi
@@ -167,7 +170,23 @@ jobs:
             }) ||
             new Set(ran.map((assertion) => assertion.title)).size !== expected.size
           ) {
-            console.error('map-red:UNEXPECTED_TEST_RESULT')
+            // Fixed predicate identifiers only; never emit the report, assertion values or stack.
+            const failedChecks = [
+              ['report', report.success === false],
+              ['count', report.numFailedTests === 2 && report.numPassedTests === 0],
+              ['suite', suites?.length === 1 && suites?.[0]?.name?.endsWith('/operator/src/realtime-map.country-contract.test.ts') === true],
+              ['executed', ran.length === expected.size],
+              ['titles', new Set(ran.map((assertion) => assertion.title)).size === expected.size],
+              ['aggregation', ran.some((assertion) => assertion.title === aggregation &&
+                assertion.status === 'failed' && assertion.failureMessages?.length === 1 &&
+                /^AssertionError: expected /.test(assertion.failureMessages[0]) &&
+                expected.get(aggregation)(assertion.failureMessages[0]))],
+              ['browser', ran.some((assertion) => assertion.title === browser &&
+                assertion.status === 'failed' && assertion.failureMessages?.length === 1 &&
+                /^AssertionError: expected /.test(assertion.failureMessages[0]) &&
+                expected.get(browser)(assertion.failureMessages[0]))]
+            ].filter(([, ok]) => !ok).map(([name]) => name)
+            console.error(`map-red:UNEXPECTED_TEST_RESULT:${failedChecks.join(',')}`)
             process.exit(1)
           }
           console.log('map-red:EXPECTED_COUNTRY_AGGREGATION_FAILURE')
