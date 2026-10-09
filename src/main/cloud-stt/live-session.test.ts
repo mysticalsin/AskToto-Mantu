@@ -8,9 +8,8 @@ import {
   startCloudSttLive,
   stopCloudSttLive
 } from './live-session'
-import type { CloudSttMappedLine } from '../../shared/cloud-stt-line-map'
 import { CLOUD_STT_CREDENTIALS_MISSING } from './credentials'
-import { mapCloudFinalsToLines } from '../../shared/cloud-stt-line-map'
+import { mapCloudFinalsToLines, type CloudSttMappedLine } from '../../shared/cloud-stt-line-map'
 import { normalizeNova3ResultsMessage } from './adapter'
 
 class MockWs extends EventEmitter {
@@ -106,6 +105,18 @@ class SynchronouslyFinishingSonioxWs extends MockWs {
 class FailingCloseFrameWs extends MockWs {
   send(data: unknown): void {
     if (typeof data === 'string') throw new Error('synthetic close-frame failure')
+    super.send(data)
+  }
+}
+
+class FailingFirstPcmWs extends MockWs {
+  private failedPcm = false
+
+  send(data: unknown): void {
+    if (Buffer.isBuffer(data) && !this.failedPcm) {
+      this.failedPcm = true
+      throw new Error('synthetic PCM send failure')
+    }
     super.send(data)
   }
 }
@@ -220,6 +231,63 @@ describe('CloudSttLiveSession', () => {
     expect(finals).toHaveLength(1)
     expect(finals[0].line.name).toBe('Speaker 1')
     expect(finals[0].evidence).toBeNull()
+    session.close()
+  })
+
+  it('does not advance speaker audio offsets when a PCM send fails before reaching the socket', async () => {
+    const finals: Array<{ line: CloudSttMappedLine; evidence: FinalEvidence }> = []
+    const session = new CloudSttLiveSession(
+      {
+        provider: 'cloudflare-nova3',
+        cloudflareToken: 'test-token',
+        cloudflareAccountId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        gatewayId: 'default',
+        WebSocketImpl: FailingFirstPcmWs as unknown as typeof WebSocket
+      },
+      {
+        onFinal: ((line: CloudSttMappedLine, evidence: FinalEvidence) => {
+          finals.push({ line, evidence })
+        }) as unknown as (line: CloudSttMappedLine) => void
+      }
+    )
+    await expect(session.start()).resolves.toEqual({ ok: true })
+    const tracks = (session as unknown as { tracks: Map<string, { ws: MockWs }> }).tracks
+    const them = tracks.get('them')!.ws
+    pushIdentifiedWindow(session, new Float32Array(16_000).fill(0.1), {
+      sourceId: 5,
+      windowId: 1,
+      partial: false
+    })
+    const accepted = new Float32Array(16_000).fill(0.8)
+    pushIdentifiedWindow(session, accepted, { sourceId: 5, windowId: 2, partial: false })
+
+    them.emit('message', novaFinal('Accepted speech.', 0, 1))
+
+    expect(finals).toHaveLength(1)
+    expect(finals[0].evidence?.samples).toEqual(accepted)
+    session.close()
+  })
+
+  it('forgets old PCM evidence after the bounded retention window without losing new final text', async () => {
+    const finals: Array<{ line: CloudSttMappedLine; evidence: FinalEvidence }> = []
+    const session = evidenceSession(finals)
+    await expect(session.start()).resolves.toEqual({ ok: true })
+    const tracks = (session as unknown as { tracks: Map<string, { ws: MockWs }> }).tracks
+    const them = tracks.get('them')!.ws
+    for (let i = 0; i < 65; i++) {
+      pushIdentifiedWindow(session, new Float32Array(16_000).fill(i / 100), {
+        sourceId: 6,
+        windowId: i,
+        partial: false
+      })
+    }
+
+    them.emit('message', novaFinal('Recent.', 64, 65))
+    them.emit('message', novaFinal('Old.', 0, 1))
+
+    expect(finals.map(({ line }) => line.text)).toEqual(['Recent.', 'Old.'])
+    expect(finals[0].evidence?.samples).toEqual(new Float32Array(16_000).fill(0.64))
+    expect(finals[1].evidence).toBeNull()
     session.close()
   })
 
