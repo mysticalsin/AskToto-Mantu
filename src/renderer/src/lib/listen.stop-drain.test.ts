@@ -752,6 +752,35 @@ describe('live audio transport identity', () => {
     expect(window.toto.setListeningState).toHaveBeenLastCalledWith(false, 123)
   })
 
+  it('applies a delayed cloud speaker correction only to its final when two rows share one millisecond', async () => {
+    let onFinal: Parameters<typeof window.toto.onCloudSttFinal>[0] | null = null
+    let onSpeakerUpdate: ((update: { id: string; name?: string; echo?: boolean }) => void) | null = null
+    vi.mocked(window.toto.onCloudSttFinal).mockImplementation((cb) => {
+      onFinal = cb
+      return () => void (onFinal = null)
+    })
+    const cloudSpeakerApi = window.toto as typeof window.toto & {
+      onCloudSttSpeakerUpdate: (
+        cb: (update: { id: string; name?: string; echo?: boolean }) => void
+      ) => () => void
+    }
+    cloudSpeakerApi.onCloudSttSpeakerUpdate = vi.fn((cb) => {
+      onSpeakerUpdate = cb
+      return () => void (onSpeakerUpdate = null)
+    })
+
+    await start('cloud', 123)
+    onFinal?.({ id: 'older-final', speaker: 'them', text: 'Ava owns the action.', name: 'Speaker 1' })
+    onFinal?.({ id: 'newer-final', speaker: 'them', text: 'Blair will review.', name: 'Speaker 2' })
+    expect(render('cloud').lines.map((line) => line.t)).toEqual([1_700_000_000_000, 1_700_000_000_000])
+
+    onSpeakerUpdate?.({ id: 'older-final', name: 'Ava' })
+    expect(render('cloud').lines.map((line) => line.name)).toEqual(['Ava', 'Speaker 2'])
+
+    onSpeakerUpdate?.({ id: 'newer-final', echo: true })
+    expect(render('cloud').lines.map((line) => line.text)).toEqual(['Ava owns the action.'])
+  })
+
   it('a superseded cloud push cannot hold the next meeting Stop hostage', async () => {
     let resolveOldPush!: () => void
     vi.mocked(window.toto.cloudSttPush).mockImplementationOnce(
