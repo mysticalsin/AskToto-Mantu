@@ -105,6 +105,25 @@ describe('Operator realtime map country-only contract', () => {
     expect(snapshot.map.countries).toEqual([])
   })
 
+  it('ignores client-timestamped Ask pulses when selecting live geography', async () => {
+    const store = memoryStore()
+    const original = seat('moving-a', 'CA', NOW)
+    await report(store, original)
+    await store.recordPulseSession({
+      id: 'ask:spoof-country',
+      device_id: original.device_id,
+      ts: NOW + 1,
+      kind: 'ask',
+      country: 'US',
+      city: null,
+      region: null
+    }, { os: original.os, app_version: original.app_version })
+
+    const snapshot = await buildLiveSnapshot(store, NOW + 1)
+    expect(snapshot.map.countries).toEqual([{ iso: 'CA', devices: 1 }])
+    expect(await store.listPulses(NOW - ONLINE_MS, 'heartbeat')).toHaveLength(1)
+  })
+
   it('sends country totals in the live-poll map payload without seat-level coordinates', async () => {
     const store = memoryStore()
     await report(store, seat('ca-live', 'CA', NOW - 1, 'SyntheticCityAlpha'))
@@ -187,6 +206,9 @@ describe('Operator realtime map country-only contract', () => {
       await page.waitForFunction(() => document.querySelector('[data-world-live]')?.textContent === 'LIVE 3', undefined, { timeout: 3_000 })
       expect(await page.locator('#map-root').textContent()).toContain('United States')
       expect(await page.locator('#map-root').textContent()).not.toMatch(/SyntheticCityAlpha|SyntheticCityBeta/)
+      expect(await page.locator('[data-map-svg] [data-iso="US"]').getAttribute('data-live-country')).toBe('US')
+      expect(await page.locator('[data-map-svg] [data-iso="US"]').getAttribute('data-live-devices')).toBe('3')
+      expect(await page.locator('[data-map-svg] [data-iso="CA"]').getAttribute('data-live-country')).toBeNull()
       expect(await page.locator('[data-viewport]').getAttribute('transform')).toBe(position)
       await page.close()
     } finally {

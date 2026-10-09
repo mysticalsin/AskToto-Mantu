@@ -111,6 +111,7 @@ function liveCountryTotals(liveSeats: SeatRow[], pulses: PulseRow[], now: number
   const liveIds = new Set(liveSeats.map((seat) => seat.device_id))
   const latest = new Map<string, { ts: number; iso: string | null; ambiguous: boolean }>()
   for (const pulse of pulses) {
+    if (pulse.kind !== 'heartbeat') continue
     if (!liveIds.has(pulse.device_id) || !Number.isFinite(pulse.ts) || pulse.ts <= now - ONLINE_MS || pulse.ts > now) continue
     const iso = countryIso(pulse.country)
     const previous = latest.get(pulse.device_id)
@@ -1412,7 +1413,7 @@ function isExpiringSoon(row: IssuedLicenseRow, now: number): boolean {
 export async function buildLiveSnapshot(store: OperatorStore, now: number, opts: LiveSnapshotOpts = {}): Promise<LiveSnapshot> {
   const [seatsRaw, recentPulses, sessionsPage, eventsRaw, todayAsksRaw, crmRaw, proposals, integrations, issuedLicenses] = await Promise.all([
     store.listSeats(),
-    store.listPulses(now - ONLINE_MS),
+    store.listPulses(now - ONLINE_MS, 'heartbeat'),
     store.listSessions({ since: now - DAY, limit: 500 }),
     store.listEvents(40),
     store.listAsks(500, now - DAY),

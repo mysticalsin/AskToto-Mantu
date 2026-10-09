@@ -556,11 +556,11 @@ export function d1Store(db: D1DatabaseLike): OperatorStore {
         throw error
       }
     },
-    async listPulses(since) {
-      const r = await db
-        .prepare('SELECT * FROM pulses WHERE ts >= ? ORDER BY ts ASC')
-        .bind(since)
-        .all<PulseRow>()
+    async listPulses(since, kind) {
+      const statement = kind == null
+        ? db.prepare('SELECT * FROM pulses WHERE ts >= ? ORDER BY ts ASC').bind(since)
+        : db.prepare('SELECT * FROM pulses WHERE kind = ? AND ts >= ? ORDER BY ts ASC').bind(kind, since)
+      const r = await statement.all<PulseRow>()
       return r.results
     },
     async listProposals(limit) {

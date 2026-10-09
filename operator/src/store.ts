@@ -341,7 +341,7 @@ export interface OperatorStore {
   insertPulse(row: PulseRow): Promise<boolean>
   /** Commit the pulse and its session aggregate together; false means this pulse id was already recorded. */
   recordPulseSession(row: PulseRow, seatMeta: { os: string | null; app_version: string | null }): Promise<boolean>
-  listPulses(since: number): Promise<PulseRow[]>
+  listPulses(since: number, kind?: PulseRow['kind']): Promise<PulseRow[]>
   listProposals(limit?: number): Promise<ProposalRow[]>
   getProposal(id: string): Promise<ProposalRow | null>
   putProposal(row: ProposalRow): Promise<void>
@@ -624,8 +624,8 @@ export function memoryStore(): OperatorStore {
       await this.touchSession(row.device_id, row.ts, row.kind, row, seatMeta)
       return true
     },
-    async listPulses(since) {
-      return pulses.filter((p) => p.ts >= since)
+    async listPulses(since, kind) {
+      return pulses.filter((p) => p.ts >= since && (kind == null || p.kind === kind))
     },
     async listProposals(limit) {
       const rows = [...proposals.values()].sort((a, b) => b.created_at - a.created_at)
