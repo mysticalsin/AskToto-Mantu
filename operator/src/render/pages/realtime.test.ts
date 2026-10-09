@@ -17,6 +17,19 @@ describe('renderRealtime (QA fixture)', () => {
     expect(html).toContain('>Realtime<')
   })
 
+  it('shows only the country total on the live map, not seat-level cities', async () => {
+    const data = await fixtureDashboard()
+    data.map.countries = [{ iso: 'CA', devices: 2 }]
+    data.map.dots = [
+      { country: 'CA', city: 'SyntheticCityAlpha', lat: 45, lon: -73 },
+      { country: 'CA', city: 'SyntheticCityBeta', lat: 46, lon: -72 }
+    ]
+    const html = renderRealtime(data, CTX)
+    expect(html).toContain('2 devices')
+    expect(html).not.toContain('SyntheticCityAlpha')
+    expect(html).not.toContain('SyntheticCityBeta')
+  })
+
   // operator/src/world/map.ts:232 (dev-analytics/P1.2, not this file) still bakes
   // `style="position:relative"` into its `data-map-root` div; this page's own code adds none.
   // See the task report for the one-line patch (move `position:relative` into a `.rt-map` CSS
