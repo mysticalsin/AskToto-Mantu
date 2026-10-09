@@ -752,6 +752,50 @@ describe('live audio transport identity', () => {
     expect(window.toto.setListeningState).toHaveBeenLastCalledWith(false, 123)
   })
 
+  it('keeps an older cloud final under its provider speaker when a newer audio window exists', async () => {
+    let onFinal: Parameters<typeof window.toto.onCloudSttFinal>[0] | null = null
+    vi.mocked(window.toto.onCloudSttFinal).mockImplementation((cb) => {
+      onFinal = cb
+      return () => void (onFinal = null)
+    })
+    vi.mocked(window.toto.speakerEmbed).mockResolvedValue({ name: 'Blair' })
+
+    await start('cloud', 123)
+    const worklet = worklets.at(-1)!
+    worklet.emit({ audio: Float32Array.from([0.2]), partial: false }) // Ava's older window
+    worklet.emit({ audio: Float32Array.from([0.8]), partial: false }) // Blair's newer window
+    await settle()
+    expect(window.toto.cloudSttPush).toHaveBeenCalledTimes(2)
+
+    onFinal?.({ id: 'older-final', speaker: 'them', text: 'Ava owns the follow-up.', name: 'Speaker 1' })
+    await settle()
+
+    expect(render('cloud').text()).toBe('THEM (Speaker 1): Ava owns the follow-up.')
+    expect(window.toto.speakerEmbed).not.toHaveBeenCalled()
+  })
+
+  it('does not erase a cloud final using an echo verdict from newer unrelated audio', async () => {
+    let onFinal: Parameters<typeof window.toto.onCloudSttFinal>[0] | null = null
+    vi.mocked(window.toto.onCloudSttFinal).mockImplementation((cb) => {
+      onFinal = cb
+      return () => void (onFinal = null)
+    })
+    vi.mocked(window.toto.speakerEmbed).mockResolvedValue({ echo: true })
+
+    await start('cloud', 123)
+    const worklet = worklets.at(-1)!
+    worklet.emit({ audio: Float32Array.from([0.2]), partial: false }) // older provider final
+    worklet.emit({ audio: Float32Array.from([0.8]), partial: false }) // newer echo-like sample
+    await settle()
+    expect(window.toto.cloudSttPush).toHaveBeenCalledTimes(2)
+
+    onFinal?.({ id: 'older-final', speaker: 'them', text: 'The decision remains.', name: 'Unknown speaker 1' })
+    await settle()
+
+    expect(render('cloud').text()).toBe('THEM (Unknown speaker 1): The decision remains.')
+    expect(window.toto.speakerEmbed).not.toHaveBeenCalled()
+  })
+
   it('a superseded cloud push cannot hold the next meeting Stop hostage', async () => {
     let resolveOldPush!: () => void
     vi.mocked(window.toto.cloudSttPush).mockImplementationOnce(

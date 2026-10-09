@@ -641,7 +641,7 @@ describe('speakerEmbedResultIsStale — late Whisper labels stay in their meetin
   })
 })
 
-describe('cloud them named WHO — attach upgrades + embed after final', () => {
+describe('speaker names — only audio matched to a final may upgrade it', () => {
   it('attachSpeakerName upgrades session/unknown placeholders via canUpgradeSpeakerLabel', () => {
     expect(listenSrc).toMatch(
       /l\.t === t && l\.speaker === 'them' && canUpgradeSpeakerLabel\(l\.name\)/
@@ -649,21 +649,19 @@ describe('cloud them named WHO — attach upgrades + embed after final', () => {
     expect(listenSrc).toMatch(/import \{ canUpgradeSpeakerLabel \} from '@shared\/speaker-names'/)
   })
 
-  it('cloud pump stashes lastThemEmbedRef for them windows', () => {
-    expect(listenSrc).toMatch(/lastThemEmbedRef\.current = \{\s*audio: job\.audio\.slice\(\)/)
+  it('cloud pump sends audio without retaining an unmatched voiceprint copy', () => {
+    expect(listenSrc).not.toMatch(/lastThemEmbedRef/)
     expect(listenSrc).toMatch(
       /cloudSttPush\(job\.audio, job\.speaker === 'them' \? 'them' : 'you', cloudCaptureId\)/
     )
   })
 
-  it('onCloudSttFinal voiceprints them session/unknown lines then attachSpeakerName', () => {
-    expect(listenSrc).toMatch(
-      /const committedAt = commitLine\(line\.text, line\.speaker, line\.name\)/
+  it('onCloudSttFinal commits provider text and label without unmatched audio enrichment', () => {
+    const finalHandler = listenSrc.slice(
+      listenSrc.indexOf('const offFinal = window.toto.onCloudSttFinal'),
+      listenSrc.indexOf('const offErr = window.toto.onCloudSttError')
     )
-    expect(listenSrc).toMatch(/\.speakerEmbed\(emb\.audio, 'them', emb\.startedAt\)/)
-    expect(listenSrc).toMatch(/if \(res\?\.name\) attachSpeakerName\(committedAt, res\.name\)/)
-    expect(listenSrc).toMatch(
-      /canUpgradeSpeakerLabel\(line\.name\)[\s\S]{0,800}?speakerEmbed\(emb\.audio, 'them', emb\.startedAt\)/
-    )
+    expect(finalHandler).toMatch(/commitLine\(line\.text, line\.speaker, line\.name\)/)
+    expect(finalHandler).not.toMatch(/speakerEmbed|attachSpeakerName|res\?\.echo/)
   })
 })
