@@ -4209,9 +4209,9 @@ export function App(): JSX.Element {
           />
         </div>
       ) : overlayPeeked && !rightEdgeDockVisible ? (
-        // Hide: 8×2 hairline (cursor watch is the sensor). Island: visible peek (hug-width).
         <OverlayPeek
           rest={overlayRestsHidden(overlayLayout) ? 'hide' : 'island'}
+          listening={!showListeningChrome ? 'off' : listen.captureDegraded ? 'degraded' : 'on'}
           onReveal={revealOverlay}
           stealth={settings?.contentProtection ?? true}
         />

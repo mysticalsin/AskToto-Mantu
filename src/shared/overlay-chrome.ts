@@ -119,19 +119,12 @@ export function overlayHoverIdle(input: {
   capturing: boolean
 }): boolean {
   return (
-    input.usesHover &&
-    input.onboardingDone &&
-    (input.view === 'answer' || input.view === 'copilot') &&
-    !input.capturing
+    input.usesHover && input.onboardingDone && (input.view === 'answer' || input.view === 'copilot') && !input.capturing
   )
 }
 
 /** Toasts and typed input force the bar open. Listening and a standing answer do not. */
-export function overlayHoverForced(input: {
-  updateReady: boolean
-  toast: boolean
-  typedInput: boolean
-}): boolean {
+export function overlayHoverForced(input: { updateReady: boolean; toast: boolean; typedInput: boolean }): boolean {
   return input.updateReady || input.toast || input.typedInput
 }
 
@@ -162,11 +155,7 @@ export function overlayHugWidthFloor(circleRest: boolean): number {
  * IPC.windowResize hug. A 41 Circle used to become Math.max(120, 41+10) = 120.
  * Circle rest hugs to 41+pad. Hide/Island still use the 120 floor when they hug.
  */
-export function overlayHugNextWidth(input: {
-  reportedWidth: number
-  maxWidth: number
-  circleRest: boolean
-}): number {
+export function overlayHugNextWidth(input: { reportedWidth: number; maxWidth: number; circleRest: boolean }): number {
   const pad = CIRCLE_REST_SHADOW_PAD_PX
   const floor = overlayHugWidthFloor(input.circleRest)
   return Math.max(floor, Math.min(Math.ceil(input.reportedWidth) + pad, input.maxWidth))
@@ -213,11 +202,7 @@ export function overlayActivateOpensSettings(layout: string): boolean {
  * Top-edge Ask height. Never Math.max with a leftover Settings 800+ slab.
  * Ultron: 880×1017 + Expand Métis while Hide should have been 880×120.
  */
-export function askRevealHeight(input: {
-  currentHeight: number
-  lastBarHeight: number
-  minReveal?: number
-}): number {
+export function askRevealHeight(input: { currentHeight: number; lastBarHeight: number; minReveal?: number }): number {
   const min = input.minReveal ?? ASK_REVEAL_MIN_HEIGHT_PX
   const last = rememberBarContentHeight(input.lastBarHeight, min)
   const current = rememberBarContentHeight(input.currentHeight, min)
@@ -231,10 +216,7 @@ export function isSettingsSlabInsteadOfAsk(input: {
   hasAsk: boolean
   buttons?: readonly string[]
 }): boolean {
-  const onlyExpand =
-    !!input.buttons &&
-    input.buttons.length > 0 &&
-    input.buttons.every((b) => b === 'Expand Métis')
+  const onlyExpand = !!input.buttons && input.buttons.length > 0 && input.buttons.every((b) => b === 'Expand Métis')
   if (isFullAskReveal({ width: input.width, height: input.height, hasAsk: input.hasAsk })) {
     return false
   }
@@ -300,22 +282,14 @@ export function isShowMetisOnlyStub(input: {
   if (input.hasAsk) return false
   const onlyShowMetis =
     input.buttons.length > 0 &&
-    input.buttons.every((b) => b === 'Show Métis')
+    // G52: the Island peek's label is a sentence that starts "Show Métis." and adds read-only status.
+    input.buttons.every((b) => b === 'Show Métis' || b.startsWith('Show Métis.'))
   if (onlyShowMetis && input.height <= 44) return true
   return isIncompleteAskReveal(input)
 }
 
-export function isFullAskReveal(input: {
-  width: number
-  height: number
-  hasAsk: boolean
-}): boolean {
-  return (
-    input.hasAsk &&
-    input.width >= 800 &&
-    input.height > 44 &&
-    input.height >= ASK_REVEAL_MIN_HEIGHT_PX
-  )
+export function isFullAskReveal(input: { width: number; height: number; hasAsk: boolean }): boolean {
+  return input.hasAsk && input.width >= 800 && input.height > 44 && input.height >= ASK_REVEAL_MIN_HEIGHT_PX
 }
 
 /**

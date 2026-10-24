@@ -10,7 +10,11 @@ const app = readFileSync(join(__dirname, '../App.tsx'), 'utf8')
 describe('OverlayPeek hide rest is invisible', () => {
   it('hide is a transparent hairline; island keeps the visible peek', () => {
     expect(peek).toMatch(/overlay-hide-target/)
-    expect(peek).toMatch(/data-hug-width=\{hidden \? undefined/)
+    // G52 split the rests: the hide branch never hugs width; the Island body does.
+    const hideBranch = peek.slice(peek.indexOf("if (rest === 'hide')"), peek.indexOf('<IslandPeek'))
+    expect(hideBranch).toContain('overlay-hide-target')
+    expect(hideBranch).not.toContain('data-hug-width')
+    expect(peek.slice(peek.indexOf('export function OverlayPeekBody'))).toContain('data-hug-width')
     expect(app).toMatch(/overlayHoverIdle/)
     expect(app).toMatch(/overlayHoverForced/)
     expect(app).toMatch(/reveal-now/)
@@ -24,7 +28,9 @@ describe('OverlayPeek hide rest is invisible', () => {
     expect(hide).not.toMatch(/min-height:\s*28px/)
     expect(app).toMatch(/overlayPeeked/)
     expect(app).toMatch(/p-0/)
-    expect(app).toMatch(/function parkOverlayAfterHide\(force = false\): void \{\s*void window\.toto\.parkAfterHide\(force\)\.catch\(\(\) => \{\}\)/)
+    expect(app).toMatch(
+      /function parkOverlayAfterHide\(force = false\): void \{\s*void window\.toto\.parkAfterHide\(force\)\.catch\(\(\) => \{\}\)/
+    )
     expect(app).toContain('const parkCurrentOverlayAfterHide = useCallback')
     expect(app).toMatch(/overlayShowPeek/)
     expect(app).toMatch(/overlay-spring/)

@@ -7,19 +7,13 @@ import {
   type DictationStatusInput,
   type SpokenReplyStatusInput
 } from './activity-pill-model'
-import { createSnapshotOrder } from './snapshot-order'
+import { pickBridge, totoMembers, useBridgeState, type StateBridge } from './use-bridge-state'
 
 /**
  * The top-edge activity pill (G30): dictation, a continuous conversation and a spoken reply, in the V05 pill's place
  * and shape. It is a status, not a dialog: it never takes focus; its only control is the one Stop that works now.
  * Each feature's bridge is optional — a feature that is not built or not enabled simply never shows.
  */
-
-type Unsub = () => void
-interface StateBridge<T> {
-  getState(): Promise<T | null>
-  onState(cb: (state: T) => void): Unsub
-}
 
 interface ActivityBridges {
   dictation?: StateBridge<DictationStatusInput>
@@ -28,39 +22,12 @@ interface ActivityBridges {
 }
 
 function liveBridges(): ActivityBridges {
-  if (typeof window === 'undefined') return {}
-  const toto = (window as unknown as { toto?: Record<string, unknown> }).toto ?? {}
-  const pick = <T,>(value: unknown): T | undefined =>
-    value && typeof (value as { onState?: unknown }).onState === 'function' ? (value as T) : undefined
+  const toto = totoMembers()
   return {
-    dictation: pick(toto.dictationStatus),
-    conversation: pick(toto.conversation),
-    spokenReply: pick(toto.spokenReplies)
+    dictation: pickBridge(toto.dictationStatus),
+    conversation: pickBridge(toto.conversation),
+    spokenReply: pickBridge(toto.spokenReplies)
   }
-}
-
-function useBridgeState<T>(bridge: StateBridge<T> | undefined): T | null {
-  const [state, setState] = useState<T | null>(null)
-  useEffect(() => {
-    if (!bridge) return
-    let live = true
-    // A late getState reply must not overwrite a newer push (Codex G30 review P1).
-    const order = createSnapshotOrder()
-    const off = bridge.onState((next) => {
-      if (live && order.push(next)) setState(next)
-    })
-    void bridge
-      .getState()
-      .then((next) => {
-        if (live && order.pull(next)) setState(next)
-      })
-      .catch(() => {})
-    return () => {
-      live = false
-      off()
-    }
-  }, [bridge])
-  return state
 }
 
 /** Re-renders once a second only while a countdown is on screen; otherwise it does no work (no idle CPU). */
