@@ -10,7 +10,7 @@ import { auditLog } from '../../logger'
 import { estimateMcpPushMinutes } from '@shared/time-saved-events'
 import { appendTimeSavedEvent } from '../../time-saved-log'
 import { OUTLOOK_DRAFT_CONSENT_COPY, OUTLOOK_EVENT_CONSENT_COPY, type OutlookWriteResult } from '../../outlook-write'
-import type { AccountResolver } from './account-ref'
+import type { ExecutorAccountResolver } from './account-ref'
 import type { ConnectorAccountRegistry } from './account-registry'
 import type { AccountChoiceRunResult, AccountChoiceState } from '@shared/connector-account-choice'
 import { createAccountChoiceBroker, type AccountChoiceBroker, type PendingAccountChoice } from './account-choice-broker'
@@ -80,10 +80,13 @@ export async function ensureCurrentConnectorAccount(kind: ConnectorKind): Promis
   return accountRuntime.ensureCurrentAccount(kind)
 }
 
-const registeredAccounts: AccountResolver = {
-  candidates: (kind) => accountRuntime?.registry.candidates(kind) ?? [],
-  isReady: (kind, ref, effect) => accountRuntime?.registry.isReady(kind, ref, effect) ?? false,
-  observe: async (kind, ref, signal) => accountRuntime?.registry.observe(kind, ref, signal) ?? false
+// The built-in catalog has no `custom-mcp` operations: those run through their own per-registration executors.
+const registeredAccounts: ExecutorAccountResolver = {
+  candidates: (kind) => (kind === 'custom-mcp' ? [] : (accountRuntime?.registry.candidates(kind) ?? [])),
+  isReady: (kind, ref, effect) =>
+    kind === 'custom-mcp' ? false : (accountRuntime?.registry.isReady(kind, ref, effect) ?? false),
+  observe: async (kind, ref, signal) =>
+    kind === 'custom-mcp' ? false : (accountRuntime?.registry.observe(kind, ref, signal) ?? false)
 }
 
 /** Whether the account is currently usable for a plain read (G60/G61 readiness). The read-only research pipeline asks again at accept time. */
@@ -99,7 +102,7 @@ export function connectorExecutor(): ConnectorExecutor {
     grants: connectorGrants,
     accounts: registeredAccounts,
     executableAccounts: async (kind) => {
-      const ref = await ensureCurrentConnectorAccount(kind)
+      const ref = kind === 'custom-mcp' ? null : await ensureCurrentConnectorAccount(kind)
       return ref ? [ref] : []
     },
     writeGate: createActionGuardWriteGate(),
@@ -168,8 +171,9 @@ export function connectorConfirmBroker(): ConnectorConfirmBroker {
   return confirmBroker
 }
 
-const CONNECTOR_LABELS: Readonly<Record<ConnectorKind, string>> = {
+const CONNECTOR_LABELS: Readonly<Record<ExecutorConnectorKind, string>> = {
   outlook: 'Outlook',
+  'custom-mcp': 'Custom MCP',
   apple_calendar: 'Apple Calendar'
 }
 
@@ -260,7 +264,7 @@ export async function runConnectorWriteDetailed(
   }
   let accountRef: AccountRef | null = null
   try {
-    accountRef = await ensureCurrentConnectorAccount(op.kind)
+    accountRef = op.kind === 'custom-mcp' ? null : await ensureCurrentConnectorAccount(op.kind)
   } catch {
     accountRef = null
   }
