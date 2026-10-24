@@ -34,6 +34,9 @@ export type DataStoreId =
   | 'user-memory'
   | 'onboarding-interview'
   | 'suggestions'
+  | 'routines'
+  | 'conversations'
+  | 'conversation-workspace'
   | 'context-snapshots'
   | 'connector-accounts'
   | 'desktop-tasks'
@@ -272,6 +275,48 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     names: ['suggestions'],
     owner: 'lifecycle/suggestions-wiring.ts',
     partitionPaths: ['suggestions/{pid}.bin']
+  }),
+  row({
+    id: 'routines',
+    label: 'Your routines and their run history',
+    dataClass: 'task',
+    location: 'user-data',
+    encryptedAtRest: 'always',
+    scope: 'owner-partition',
+    exportable: false,
+    phase: 3,
+    recreatedBy: ['routine engine write'],
+    names: ['routines'],
+    owner: 'lifecycle/routines-wiring.ts',
+    partitionPaths: ['routines/{pid}.bin']
+  }),
+  row({
+    id: 'conversations',
+    label: 'Your conversations, threads and drafts',
+    dataClass: 'meeting-content',
+    location: 'user-data',
+    encryptedAtRest: 'always',
+    scope: 'owner-partition',
+    exportable: false,
+    phase: 3,
+    recreatedBy: ['conversation append', 'draft save'],
+    names: ['conversations'],
+    owner: 'lifecycle/conversations-wiring.ts',
+    partitionPaths: ['conversations/{pid}.bin', 'conversations/{pid}']
+  }),
+  row({
+    id: 'conversation-workspace',
+    label: 'Your conversation workspace (selection, read state, pins, archive)',
+    dataClass: 'memory',
+    location: 'user-data',
+    encryptedAtRest: 'always',
+    scope: 'owner-partition',
+    exportable: false,
+    phase: 3,
+    recreatedBy: ['workspace update'],
+    names: ['conversation-workspace'],
+    owner: 'lifecycle/conversations-wiring.ts',
+    partitionPaths: ['conversation-workspace/{pid}.bin']
   }),
   row({
     id: 'assistants',

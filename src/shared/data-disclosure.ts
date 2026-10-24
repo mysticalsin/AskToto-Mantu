@@ -211,7 +211,7 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     leavesDevice: 'never',
     leavesDeviceDetail: '',
     retention: NOT_YET_STATED,
-    howToDelete: NOT_YET_STATED,
+    howToDelete: 'Erase in Settings › Meetings › Your data removes it together with the rest of your data.',
     userDataEntries: ['onboarding'],
     evidence: ['src/main/lifecycle/onboarding-interview-wiring']
   },
@@ -225,9 +225,52 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     leavesDevice: 'never',
     leavesDeviceDetail: '',
     retention: 'Routines stay until you remove them. Run history: not yet stated.',
-    howToDelete: 'Remove a routine in its controls. Removing its file: not yet stated.',
+    howToDelete:
+      'Remove a routine in its controls. Erase in Settings › Meetings › Your data removes all routines with the rest of your data.',
     userDataEntries: ['routines'],
     evidence: ['src/main/lifecycle/routines-wiring']
+  },
+  {
+    id: 'conversations',
+    kind: 'personal',
+    title: 'Conversations',
+    reads: 'Your questions and Métis answers in each conversation, and unsent drafts.',
+    storedAt: 'Métis app data on this Mac, sealed, one file for each signed-in owner.',
+    privacyClass: 'P2',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'Drafts expire after 7 days. Conversations: not yet stated.',
+    howToDelete: 'Erase in Settings › Meetings › Your data removes it together with the rest of your data.',
+    userDataEntries: ['conversations'],
+    evidence: ['src/main/lifecycle/conversations-wiring']
+  },
+  {
+    id: 'conversation-workspace',
+    kind: 'personal',
+    title: 'Conversation list state',
+    reads: 'Which conversation is open, what you have read, pins and archive.',
+    storedAt: 'Métis app data on this Mac, sealed, one file for each signed-in owner.',
+    privacyClass: 'P2',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: NOT_YET_STATED,
+    howToDelete: 'Erase in Settings › Meetings › Your data removes it together with the rest of your data.',
+    userDataEntries: ['conversation-workspace'],
+    evidence: ['src/main/lifecycle/conversations-wiring']
+  },
+  {
+    id: 'data-rights-receipts',
+    kind: 'personal',
+    title: 'Data export and erase records',
+    reads: 'A record of each export or erase you ran: when, which stores and the counts, never their contents.',
+    storedAt: 'Métis app data on this Mac, sealed, one file for each signed-in owner.',
+    privacyClass: 'P2',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'Kept after an erase on purpose, as the proof that it ran.',
+    howToDelete: NOT_YET_STATED,
+    userDataEntries: ['data-rights'],
+    evidence: ['src/main/features/data-rights/receipt-log']
   },
   {
     id: 'suggestions',
@@ -239,7 +282,7 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     leavesDevice: 'never',
     leavesDeviceDetail: '',
     retention: NOT_YET_STATED,
-    howToDelete: NOT_YET_STATED,
+    howToDelete: 'Erase in Settings › Meetings › Your data removes it together with the rest of your data.',
     userDataEntries: ['suggestions'],
     evidence: ['src/main/lifecycle/suggestions-wiring']
   },
