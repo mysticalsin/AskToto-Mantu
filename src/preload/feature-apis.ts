@@ -30,6 +30,7 @@ import { createAttachmentsPreloadApi } from './attachments'
 import { createSuggestionsPreloadApi } from './suggestions'
 import { createLiveTranslationPreloadApi } from './live-translation'
 import { createRoutinesPreloadApi } from './routines'
+import { createUpdateLifecyclePreloadApi } from './update-lifecycle'
 
 /** The preload bridges that are one self-contained feature each, composed here so index.ts stays under its size cap. */
 export function createFeaturePreloadApis(ipc: IpcRenderer) {
@@ -64,6 +65,7 @@ export function createFeaturePreloadApis(ipc: IpcRenderer) {
     ...createEntitlementPlanPreloadApi(ipc),
     ...createSuggestionsPreloadApi(ipc),
     ...createLiveTranslationPreloadApi(ipc),
-    ...createRoutinesPreloadApi(ipc)
+    ...createRoutinesPreloadApi(ipc),
+    ...createUpdateLifecyclePreloadApi(ipc)
   }
 }
