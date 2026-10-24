@@ -24,6 +24,8 @@ import type { RendererResetSource } from '../features/meetings/session-closure'
 import { readQuietPolicy, showQuietNotification } from '../quiet-output'
 import { bootstrapAssistants } from './assistants-wiring'
 import { bootstrapRoutines } from './routines-wiring'
+import { bootstrapConversations } from './conversations-wiring'
+import { dustConversationState } from '../llm/dust-conversation-state'
 import { bootstrapDictationMemory } from './dictation-memory-wiring'
 import { bootstrapUserMemory } from './user-memory-wiring'
 import { bootstrapMeetingRecord } from './meeting-record-wiring'
@@ -205,6 +207,21 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     notify: showQuietNotification,
     audit: (record) => auditLog('routine.engine', { ...record }),
     onWillQuit: (listener) => app.once('will-quit', listener)
+  })
+
+  // G49 conversations: sealed, owner- and tenant-scoped threads with dead-thread linkage, drafts and paged history.
+  bootstrapConversations({
+    ipcMain,
+    authorizeSender,
+    requireAuth: () => requireAuth(),
+    ownerSession,
+    userDataPath: () => app.getPath('userData'),
+    seal: encryptSecret,
+    open: decryptSecret,
+    assistants,
+    meetings: async () => (await listMeetings()).map((row) => ({ file: row.file })),
+    remote: dustConversationState,
+    audit: (record) => auditLog('conversation.store', { ...record })
   })
   // G57 user memory: durable preferences and expiring project context, owner-scoped and sealed.
   bootstrapUserMemory({

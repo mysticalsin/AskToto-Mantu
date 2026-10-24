@@ -20,6 +20,7 @@ const ROUTINE_REQUEST_CHANNELS = [
   ROUTINE_IPC.runNow,
   ROUTINE_IPC.remove
 ]
+import { CONVERSATION_IPC } from '@shared/conversations'
 import { DICTATION_MEMORY_IPC } from '@shared/dictation-memory'
 import { USER_MEMORY_IPC } from '@shared/user-memory'
 import { MEETING_RECORD_IPC } from '@shared/meeting-record'
@@ -114,6 +115,7 @@ describe('owner session wiring', () => {
       ...Object.values(ASSISTANT_IPC),
       ...Object.values(ONBOARDING_INTERVIEW_IPC),
       ...ROUTINE_REQUEST_CHANNELS,
+      ...Object.values(CONVERSATION_IPC),
       ...Object.values(USER_MEMORY_IPC),
       ...Object.values(MEETING_RECORD_IPC),
       ...Object.values(SUGGESTION_IPC)
@@ -170,6 +172,7 @@ describe('owner session wiring', () => {
             Object.values(ASSISTANT_IPC).length +
             Object.values(ONBOARDING_INTERVIEW_IPC).length +
             ROUTINE_REQUEST_CHANNELS.length +
+            Object.values(CONVERSATION_IPC).length +
             Object.values(USER_MEMORY_IPC).length +
             Object.values(MEETING_RECORD_IPC).length +
             Object.values(SUGGESTION_IPC).length
