@@ -14,6 +14,9 @@ import type { ConnectorEffectClass } from './connector-effects'
 export const CONNECTOR_KINDS = ['outlook', 'apple_calendar'] as const
 export type ConnectorKind = (typeof CONNECTOR_KINDS)[number]
 
+/** Kinds the executor can run. `custom-mcp` (G63) is registered by the owner at runtime, so it is not in CONNECTOR_KINDS. */
+export type ExecutorConnectorKind = ConnectorKind | 'custom-mcp'
+
 /** What an operation does to the account. Everything except `read` must pass the ActionGuard. */
 export const CONNECTOR_EFFECTS = ['read', 'create', 'send', 'modify', 'delete'] as const
 export type ConnectorEffect = (typeof CONNECTOR_EFFECTS)[number]
@@ -27,7 +30,7 @@ export type AccountRef = string & { readonly __brand: 'ConnectorAccountRef' }
 
 export interface ConnectorOperation {
   opId: string
-  kind: ConnectorKind
+  kind: ExecutorConnectorKind
   effect: ConnectorEffect
   /** G64: what the call does to the outside world; requiresConfirm decides whether a card is needed. */
   effectClass: ConnectorEffectClass
@@ -176,7 +179,7 @@ export type AccountResolutionRule = (typeof ACCOUNT_RESOLUTION_RULES)[number]
 
 /** Where a result came from. Carried on every successful and failed call. */
 export interface ConnectorProvenance {
-  connectorKind: ConnectorKind
+  connectorKind: ExecutorConnectorKind
   accountRef: AccountRef
   /** Which rule chose `accountRef`. */
   accountRule: AccountResolutionRule

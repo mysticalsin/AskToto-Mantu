@@ -39,6 +39,7 @@ import { bootMainMemoryPartitions } from './memory-partition-wiring'
 import { createMainOwnerSessionAuthority, type OwnerSessionAuthority } from './owner-session-authority'
 import { bootstrapConnectorAccounts } from '../features/connectors'
 import { bootstrapHome } from '../features/home'
+import { bootstrapCustomMcp } from '../features/custom-mcp'
 
 export interface OwnerSessionWiringDeps {
   ipcMain: Pick<IpcMain, 'handle' | 'on'>
@@ -107,6 +108,13 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     userDataPath: () => app.getPath('userData'),
     onWillQuit: (listener) => app.once('will-quit', listener),
     sendToWebContents: (id, channel, state) => webContents.fromId(id)?.send(channel, state)
+  })
+  bootstrapCustomMcp({
+    ipcMain,
+    assertMainWindow,
+    requireAuth: () => requireAuth(),
+    ownerSession,
+    userDataPath: () => app.getPath('userData')
   })
   const transcriptRevision = createMainTranscriptRevision(
     (frame) => ownerSession.current(frame),

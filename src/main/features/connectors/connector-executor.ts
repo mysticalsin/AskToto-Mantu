@@ -1,6 +1,6 @@
 import {
   type AccountRef,
-  type ConnectorKind,
+  type ExecutorConnectorKind,
   type ConnectorProvenance,
   type ConnectorRefusalReason,
   type AccountResolutionRule,
@@ -17,7 +17,7 @@ import {
 } from './recipient-gate'
 import type { ConnectorAccountHealthSignal } from '@shared/connector-accounts'
 import { ACTION_OBSERVATION_MAX_CHARS, actionDigest, actionIdempotencyKey, isArgsHash } from '../../action-guard'
-import type { AccountResolver } from './account-ref'
+import type { ExecutorAccountResolver } from './account-ref'
 import { isAccountSelectable, resolveAccount } from './account-resolver'
 import type { CatalogPublisher } from './catalog-publisher'
 
@@ -64,7 +64,7 @@ export type ConnectorHandlers = Readonly<Record<string, ConnectorHandler>>
 /** Typed seam for G31 grants: does the account still hold the scopes this op needs, right now? */
 export interface ConnectorGrantSeam {
   check(input: {
-    connectorKind: ConnectorKind
+    connectorKind: ExecutorConnectorKind
     opId: string
     scopes: readonly string[]
     accountRef: AccountRef
@@ -101,13 +101,13 @@ export interface ConnectorExecutorDeps {
   catalog: CatalogPublisher
   handlers: ConnectorHandlers
   grants: ConnectorGrantSeam
-  accounts: AccountResolver
+  accounts: ExecutorAccountResolver
   /**
    * The accounts the handlers will actually act as right now (built-in Graph handlers use the
    * signed-in session). A call resolved to any other account is refused: a choice never has a different effect than
    * the one shown. Absent means every resolved account is executable (tests, handlers that take `ctx.accountRef`).
    */
-  executableAccounts?: (kind: ConnectorKind) => Promise<readonly AccountRef[]>
+  executableAccounts?: (kind: ExecutorConnectorKind) => Promise<readonly AccountRef[]>
   writeGate: ConnectorWriteGate
   /** Trusted recipient addresses (G64). Absent means nobody is trusted: a write that names someone is refused. */
   recipients?: TrustedRecipientSource
