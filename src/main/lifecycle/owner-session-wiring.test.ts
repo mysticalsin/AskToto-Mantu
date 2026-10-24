@@ -24,6 +24,7 @@ import { WORKSPACE_IPC } from '@shared/conversation-workspace'
 import { HOME_IPC, HOME_WINDOW_CHANNELS } from '@shared/home'
 import { CONVERSATION_IPC } from '@shared/conversations'
 import { DATA_RIGHTS_IPC } from '@shared/data-rights'
+import { CUSTOM_MCP_IPC } from '@shared/custom-mcp'
 import { DICTATION_MEMORY_IPC } from '@shared/dictation-memory'
 import { USER_MEMORY_IPC } from '@shared/user-memory'
 import { MEETING_RECORD_IPC } from '@shared/meeting-record'
@@ -107,6 +108,7 @@ describe('owner session wiring', () => {
       CONNECTOR_CONFIRM_IPC.decide,
       CONNECTOR_CONFIRM_IPC.cancel,
       ...Object.values(APPLE_CALENDAR_IPC),
+      ...Object.values(CUSTOM_MCP_IPC),
       SESSION_CONTEXT_IPC.appendLine,
       IPC.appendMeetingJournal,
       ...Object.values(DICTATION_MEMORY_IPC),
@@ -177,6 +179,7 @@ describe('owner session wiring', () => {
             3 +
             3 +
             Object.values(APPLE_CALENDAR_IPC).length +
+            Object.values(CUSTOM_MCP_IPC).length +
             Object.values(DICTATION_MEMORY_IPC).length +
             6 +
             Object.values(ASSISTANT_IPC).length +
