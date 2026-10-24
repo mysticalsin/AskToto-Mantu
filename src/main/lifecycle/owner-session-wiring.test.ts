@@ -22,6 +22,7 @@ const ROUTINE_REQUEST_CHANNELS = [
 ]
 import { WORKSPACE_IPC } from '@shared/conversation-workspace'
 import { CONVERSATION_IPC } from '@shared/conversations'
+import { DATA_RIGHTS_IPC } from '@shared/data-rights'
 import { DICTATION_MEMORY_IPC } from '@shared/dictation-memory'
 import { USER_MEMORY_IPC } from '@shared/user-memory'
 import { MEETING_RECORD_IPC } from '@shared/meeting-record'
@@ -120,7 +121,8 @@ describe('owner session wiring', () => {
       ...Object.values(WORKSPACE_IPC),
       ...Object.values(USER_MEMORY_IPC),
       ...Object.values(MEETING_RECORD_IPC),
-      ...Object.values(SUGGESTION_IPC)
+      ...Object.values(SUGGESTION_IPC),
+      ...Object.values(DATA_RIGHTS_IPC)
     ])
     expect(ipcMain.on.mock.calls.map((call) => call[0])).toEqual([ARTIFACT_IPC.dragStart])
   })
@@ -178,7 +180,8 @@ describe('owner session wiring', () => {
             Object.values(WORKSPACE_IPC).length +
             Object.values(USER_MEMORY_IPC).length +
             Object.values(MEETING_RECORD_IPC).length +
-            Object.values(SUGGESTION_IPC).length
+            Object.values(SUGGESTION_IPC).length +
+            Object.values(DATA_RIGHTS_IPC).length
         },
         () => true
       )

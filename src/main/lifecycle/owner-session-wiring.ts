@@ -26,6 +26,8 @@ import { bootstrapAssistants } from './assistants-wiring'
 import { bootstrapRoutines } from './routines-wiring'
 import { bootstrapConversations } from './conversations-wiring'
 import { dustConversationState } from '../llm/dust-conversation-state'
+import { bootstrapDataRights } from './data-rights-wiring'
+import { createProductionDataRights } from './data-rights-host'
 import { bootstrapDictationMemory } from './dictation-memory-wiring'
 import { bootstrapUserMemory } from './user-memory-wiring'
 import { bootstrapMeetingRecord } from './meeting-record-wiring'
@@ -253,6 +255,20 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     enabled: () => getPublishedSettingsObservation()?.settings.suggestionsEnabled === true,
     notify: showQuietNotification,
     audit: (record) => auditLog('suggestion.research', { ...record })
+  })
+
+  // G82 data rights: the store inventory's erasure with receipts, the erasure fence and the export.
+  const dataRights = createProductionDataRights({ artifacts: artifacts.registry, assistants })
+  bootstrapDataRights({
+    ipcMain,
+    authorizeSender,
+    requireAuth: () => requireAuth(),
+    ownerSession,
+    userDataPath: () => app.getPath('userData'),
+    hasOpenSession: () => transcriptRevision.store.hasOpenSession(),
+    ...dataRights,
+    audit: (event, record) =>
+      event === 'data.erasure' ? auditLog('data.erasure', { ...record }) : auditLog('data.export', { ...record })
   })
   return {
     ownerSession,
