@@ -42,4 +42,22 @@ describe('ConnectorConfirmCard (G64)', () => {
     expect(effectClassNote('irreversible_write')).toBe('This cannot be undone.')
     expect(effectClassNote('send')).toMatch(/sends a message/)
   })
+
+  it('G63: shows the main-supplied detail lines (host, tools, argument value previews) as plain text', () => {
+    const withDetails: Card = {
+      ...card,
+      purpose: 'enable',
+      details: [
+        { label: 'Endpoint host', value: 'mcp.example.com' },
+        { label: 'Tool: create_note', value: '<img src=x onerror=alert(1)>' }
+      ]
+    }
+    const out = renderToStaticMarkup(<ConnectorConfirmCard card={withDetails} onConfirm={vi.fn()} onCancel={vi.fn()} />)
+    expect(out).toContain('mcp.example.com')
+    expect(out).toContain('Tool: create_note')
+    expect(out).toContain('&lt;img src=x onerror=alert(1)&gt;')
+    expect(out).not.toContain('<img')
+    expect(out).toContain('Enabling lets')
+    expect(out).not.toContain('This can be undone.')
+  })
 })

@@ -3,7 +3,8 @@ import {
   CONNECTOR_CATALOG_REVISION,
   type AccountRef,
   type ConnectorKind,
-  type ConnectorResult
+  type ConnectorResult,
+  type ExecutorConnectorKind
 } from '@shared/connector-catalog'
 import { getGraphTokenOutcome } from '../../auth'
 import { auditLog } from '../../logger'

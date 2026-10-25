@@ -4,6 +4,13 @@ import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import type { OwnerSessionAuthority } from '../../lifecycle/owner-session-authority'
 import { auditLog } from '../../logger'
 import { clearMcpApiKey, getMcpApiKey, hasMcpApiKey, setMcpApiKey } from '../../mcp/mcpSecrets'
+import {
+  connectorCatalog,
+  connectorConfirmBroker,
+  registerMcpEffectClassifier,
+  type ConnectorConfirmRequest,
+  type ConfirmOutcome
+} from '../connectors'
 import { registerCustomMcpIpc } from '../../ipc/custom-mcp-ipc'
 import { adminManagedContent, managedPolicyAuthority } from '../../store'
 import { createCustomMcpService, type CustomMcpSecrets, type CustomMcpWire } from './custom-mcp-service'
@@ -22,6 +29,8 @@ export interface CustomMcpBootstrapDeps {
   secrets?: CustomMcpSecrets
   wire?: CustomMcpWire
   store?: CustomMcpStore
+  confirm?: { issue(request: ConnectorConfirmRequest): Promise<ConfirmOutcome> }
+  catalogRevision?(): number
 }
 
 /** The per-user managed file can only restrict; an unreadable or absent file means "no restriction from this source". */
@@ -67,9 +76,14 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
         },
     secrets,
     wire: deps.wire ?? createHttpsWire(),
+    // The shared G64 broker: main mints the proposal, draws the card and takes the owner's decision. Never a renderer id.
+    confirm: deps.confirm ?? connectorConfirmBroker(),
+    catalogRevision: deps.catalogRevision ?? (() => connectorCatalog.current().revision),
     scope,
     audit: (event, metadata) => auditLog(event as never, metadata as never)
   })
+  // G64 asks the custom source how to classify a tool; unknown tools are irreversible writes.
+  registerMcpEffectClassifier('custom', (input) => service.classify(input))
   registerCustomMcpIpc(deps.ipcMain, {
     assertMainWindow: deps.assertMainWindow,
     requireAuth: deps.requireAuth,

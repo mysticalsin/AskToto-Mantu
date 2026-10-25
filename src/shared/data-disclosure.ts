@@ -302,6 +302,22 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     evidence: ['src/main/features/connectors/account-store', 'src/main/mcp/pushQueue']
   },
   {
+    id: 'custom-mcp',
+    kind: 'personal',
+    title: 'Custom MCP servers',
+    reads:
+      'The https servers you register (name, address, the tools Métis checked) and what you choose to send them. Their access keys are kept apart from this list.',
+    storedAt: ON_THIS_MAC,
+    privacyClass: 'P2',
+    leavesDevice: 'on-your-action',
+    leavesDeviceDetail:
+      'Métis contacts the server you registered when you add it, refresh it or run one of its tools. Anything that changes something there waits for your confirmation first.',
+    retention: 'Kept until you remove the server or sign out turns it off.',
+    howToDelete: NOT_YET_STATED,
+    userDataEntries: ['custom-mcp'],
+    evidence: ['src/main/features/custom-mcp/registry']
+  },
+  {
     id: 'desktop-tasks',
     kind: 'personal',
     title: 'Desktop tasks',

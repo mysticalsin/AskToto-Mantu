@@ -2,9 +2,23 @@ import { describe, expect, it, vi } from 'vitest'
 import { createCustomMcpPreloadApi } from './custom-mcp'
 
 describe('custom MCP preload bridge (G63-1)', () => {
-  it('exposes no approval surface: no confirm, proposeCall or confirmCall', () => {
+  it('exposes no approval surface: no confirm, proposeCall or confirmCall; requestEnable only asks main for its card', () => {
     const { customMcp } = createCustomMcpPreloadApi({ invoke: vi.fn() })
-    expect(Object.keys(customMcp).sort()).toEqual(['disable', 'draft', 'list', 'refresh', 'remove'])
+    expect(Object.keys(customMcp).sort()).toEqual(['disable', 'draft', 'list', 'refresh', 'remove', 'requestEnable'])
+  })
+
+  it('requestEnable sends only the registration id and tool names, never an approval id', async () => {
+    const invoke = vi.fn(async () => ({ ok: true }))
+    const { customMcp } = createCustomMcpPreloadApi({ invoke })
+    const id = `cmcp-${'a'.repeat(24)}`
+    await customMcp.requestEnable(id, ['search_docs'])
+    expect(invoke).toHaveBeenCalledWith('custom-mcp:request-enable', { id, allowedTools: ['search_docs'] })
+    // A hand-built payload with extra fields (an id that "authorises") is dropped before it leaves the preload.
+    const forged = { id, proposalId: 'a'.repeat(32), nonce: 'b'.repeat(64) } as never
+    expect(await (customMcp.requestEnable as (...a: unknown[]) => Promise<unknown>)(forged)).toEqual({
+      ok: false,
+      error: 'invalid_input'
+    })
   })
 
   it('forwards only the management channels, validated', async () => {
