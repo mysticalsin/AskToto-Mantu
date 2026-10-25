@@ -2,14 +2,21 @@
  * Production composition of computer control (G38). One helper host and one port per process, created with the
  * confirmation runtime (command-confirm-runtime.ts) and released with it: Stop, sign-out, lock and quit end the helper,
  * so no element token and no Accessibility child outlives the step that asked for it. The helper is started lazily by
- * the first request, so nothing runs until the action-selection loop (G42) or the supervisor (G39) uses the port.
+ * the first request, so nothing runs until the action-selection loop (G42) uses the port. G39's supervisor sits between the two: callers
+ * only ever see the supervised port.
  *
  * Electron, the mac helper binary and the audit log are touched only here.
  */
+import { join } from 'node:path'
+import { app } from 'electron'
 import { auditLog } from '../logger'
 import { macHelperPath, macHelperPresent } from '../mac-helper'
+import { currentPartitionId } from '../memory-partition/memory-access'
 import { createJsonLineHelperHost } from '../infra/process/json-line-helper-host'
-import { createComputerControl, type ComputerControlPort, type ComputerReleaseReason } from './computer-control'
+import { createComputerControl, type ComputerReleaseReason } from './computer-control'
+import { superviseComputerControl, type SupervisedComputerControl } from './helper-supervisor'
+import { createFileReceiptIo } from './receipt-file-io'
+import { createComputerReceiptLog } from './receipt-log'
 
 export interface ComputerControlRuntimeOptions {
   /** True while Métis records a meeting: computer control refuses and the helper stays out of the capture path. */
@@ -17,30 +24,41 @@ export interface ComputerControlRuntimeOptions {
   platform?: NodeJS.Platform
 }
 
-export function createComputerControlRuntime(options: ComputerControlRuntimeOptions): ComputerControlPort {
+export function createComputerControlRuntime(options: ComputerControlRuntimeOptions): SupervisedComputerControl {
   const platform = options.platform ?? process.platform
   const host = createJsonLineHelperHost({
     spec: () =>
       platform === 'darwin' && macHelperPresent() ? { command: macHelperPath(), args: ['ax-control'] } : null
   })
-  return createComputerControl({
+  const inner = createComputerControl({
     platform,
     host,
     isRecordingMeeting: options.isRecordingMeeting,
     audit: (event, metadata) => auditLog(event, metadata)
   })
+  // G39: bounded restarts, a durable content-free receipt before every act, reconcile before any replay.
+  return superviseComputerControl({
+    inner,
+    receipts: createComputerReceiptLog({
+      io: createFileReceiptIo(join(app.getPath('userData'), 'computer-control-receipts')),
+      scope: currentPartitionId,
+      now: Date.now
+    }),
+    now: Date.now,
+    audit: (event, metadata) => auditLog(event, metadata)
+  })
 }
 
-let shared: ComputerControlPort | null = null
+let shared: SupervisedComputerControl | null = null
 
 /** Installed by createCommandConfirmRuntime; cleared when it is disposed. */
-export function setComputerControl(port: ComputerControlPort | null): void {
+export function setComputerControl(port: SupervisedComputerControl | null): void {
   shared?.release('quit')
   shared = port
 }
 
 /** The one port the action-selection loop (G42) and the helper supervisor (G39) use. Null until the runtime exists. */
-export function computerControl(): ComputerControlPort | null {
+export function computerControl(): SupervisedComputerControl | null {
   return shared
 }
 

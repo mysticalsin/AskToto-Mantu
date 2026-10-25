@@ -23,7 +23,14 @@ function body(source: string, signature: string): string {
 }
 
 describe('computer control stays out of the capture path and off the renderer surface (G38)', () => {
-  const modules = ['./computer-control', './ax-protocol', './computer-control-runtime']
+  const modules = [
+    './computer-control',
+    './ax-protocol',
+    './computer-control-runtime',
+    './helper-supervisor',
+    './receipt-log',
+    './receipt-file-io'
+  ]
 
   it.each(modules)('%s imports nothing from capture, ASR, transcripts, the renderer or IPC', (specifier) => {
     const { text } = readModuleSource(__dirname, specifier)
@@ -40,7 +47,14 @@ describe('computer control stays out of the capture path and off the renderer su
   })
 
   it('only the infra process host spawns, and the port never logs application text', () => {
-    for (const specifier of ['./computer-control', './ax-protocol', './computer-control-runtime']) {
+    for (const specifier of [
+      './computer-control',
+      './ax-protocol',
+      './computer-control-runtime',
+      './helper-supervisor',
+      './receipt-log',
+      './receipt-file-io'
+    ]) {
       const { text } = readModuleSource(__dirname, specifier)
       expect(text).not.toMatch(/child_process|\bspawn\(|execFile|console\.|mainLog/)
     }

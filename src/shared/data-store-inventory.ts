@@ -41,6 +41,7 @@ export type DataStoreId =
   | 'connector-accounts'
   | 'desktop-tasks'
   | 'desktop-task-acks'
+  | 'computer-control-receipts'
   | 'voiceprints'
   | 'artifacts-registry'
   | 'task-browser-profile'
@@ -397,6 +398,19 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     names: ['desktop-action-acks.json'],
     owner: 'tasks/desktop-action-task-runtime.ts',
     paths: ['desktop-action-acks.json']
+  }),
+  row({
+    id: 'computer-control-receipts',
+    label: 'Computer control receipt log',
+    dataClass: 'receipt',
+    location: 'user-data',
+    encryptedAtRest: 'never',
+    scope: 'owner-partition',
+    phase: 3,
+    recreatedBy: ['computer control act'],
+    names: ['computer-control-receipts'],
+    owner: 'computer-control/computer-control-runtime.ts',
+    partitionPaths: ['computer-control-receipts/{pid}.json']
   }),
   row({
     id: 'voiceprints',

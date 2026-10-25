@@ -273,6 +273,21 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     evidence: ['src/main/features/data-rights/receipt-log']
   },
   {
+    id: 'computer-control-receipts',
+    kind: 'app-component',
+    title: 'Computer control step record',
+    reads:
+      'Nothing from other apps: only the kind of step Métis took there (press, focus, type, select), whether it worked, and when.',
+    storedAt: 'Métis app data on this Mac, one small file for each signed-in owner.',
+    privacyClass: 'P1',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'The latest 200 steps are kept.',
+    howToDelete: 'Erase in Settings › Meetings › Your data removes it together with the rest of your data.',
+    userDataEntries: ['computer-control-receipts'],
+    evidence: ['src/main/computer-control/receipt-log']
+  },
+  {
     id: 'suggestions',
     kind: 'personal',
     title: 'Suggestions',
