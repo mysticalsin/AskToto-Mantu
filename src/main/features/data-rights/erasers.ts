@@ -201,6 +201,7 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
     'connector-accounts': pathEraser(entry('connector-accounts'), host),
     'desktop-tasks': pathEraser(entry('desktop-tasks'), host),
     'desktop-task-acks': pathEraser(entry('desktop-task-acks'), host),
+    'computer-control-receipts': pathEraser(entry('computer-control-receipts'), host),
     voiceprints: pathEraser(entry('voiceprints'), host),
     'artifacts-registry': hook(() => host.clearArtifacts()),
     'task-browser-profile': {

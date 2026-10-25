@@ -95,7 +95,9 @@ export const COMPUTER_REFUSAL_REASONS = [
   /** The approval does not bind this exact act. */
   'not_confirmed',
   'cancelled',
-  'released'
+  'released',
+  /** The durable receipt of the act could not be written first, so nothing was sent (G39). */
+  'receipt_unavailable'
 ] as const
 export type ComputerRefusalReason = (typeof COMPUTER_REFUSAL_REASONS)[number]
 
@@ -161,5 +163,6 @@ export const COMPUTER_REFUSAL_COPY: Readonly<Record<ComputerRefusalReason, strin
   replay_blocked: 'That step already ran. Checking whether it completed.',
   not_confirmed: 'That step was not the one you confirmed.',
   cancelled: 'Stopped before anything was done.',
-  released: 'Control was given back before anything was done.'
+  released: 'Control was given back before anything was done.',
+  receipt_unavailable: 'Métis could not keep a record of that step, so it did not do it.'
 }

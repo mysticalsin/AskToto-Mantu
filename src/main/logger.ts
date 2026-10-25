@@ -448,6 +448,8 @@ export type AuditEvent =
   // G38: a computer-control snapshot or act (closed words: outcome, reason, action, evidence, an element count; never a label, a value, a token, an app or a window).
   | 'computer.snapshot'
   | 'computer.act'
+  // G39: the helper supervisor held a call (backoff or restart budget spent) or reconciled an uncertain act (closed words only).
+  | 'computer.supervisor'
   // G37: a scoped handoff envelope was shown for review, or refused. Origin (allowlisted) and kind, or a closed reason; never payload text.
   | 'handoff.accepted'
   | 'handoff.rejected'
