@@ -268,11 +268,11 @@ expect_exit "ax-control rejects an argument" 1 "$code"
 HELPER="$helper" /usr/bin/python3 - <<'PYEOF'
 import json, os, subprocess, sys
 
-TOKEN = "0123456789abcdef0123456789abcdef"
+STALE_ELEMENT = "0" * 32  # synthetic: never issued by the helper
 WINDOW = "w0123456789abcdef"
 def act(i, **kw):
     base = {"v": 1, "id": i, "op": "act", "pid": 4242, "processStartMs": 1700000000000, "windowId": WINDOW,
-            "revision": 1, "token": TOKEN, "action": "press"}
+            "revision": 1, "token": STALE_ELEMENT, "action": "press"}
     base.update(kw)
     return base
 
