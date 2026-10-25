@@ -79,7 +79,9 @@ describe('metis-mac-helper ax-control: privacy and authority by construction', (
   it('is dispatched from main.swift and listed in the usage line, with the implementation in its own file', () => {
     expect(mainSwift).toMatch(/case "ax-control":\s*\n\s*runAxControl\(/)
     expect(mainSwift).toMatch(/usage: metis-mac-helper <[^>\r\n]*ax-control/)
-    expect(mainSwift).not.toMatch(/AXUIElementPerformAction|AXUIElementCopyAttributeValue/)
+    // main.swift may read AX attributes for dictation insertion (G23); ax-control's acting and its symbols stay in their own file.
+    expect(mainSwift).not.toMatch(/AXUIElementPerformAction/)
+    expect(mainSwift).not.toMatch(/^(?:func|struct|enum|final class|class|let|var)\s+(?:cc|Cc)[A-Z]/m)
   })
 
   it('prefixes every top-level symbol so it cannot collide with other helpers in the binary', () => {
