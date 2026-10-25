@@ -28,11 +28,9 @@ describe('screen OCR engine selection', () => {
     expect(ocr.availability()).toEqual({ state: 'unavailable', reason: 'helper-missing' })
   })
 
-  describe.runIf(process.platform === 'win32')('on a real Windows host', () => {
-    it('createScreenOcr({platform: process.platform}) reports unavailable', () => {
-      const ocr = createScreenOcr({ platform: process.platform, helperPresent: () => false, extract: async () => null })
-      expect(ocr.availability().state).toBe('unavailable')
-      expect(ocr.read).toBeUndefined()
-    })
+  it('a Windows host reports unavailable and exposes no read (platform injected, runs on every OS)', () => {
+    const ocr = createScreenOcr({ platform: 'win32', helperPresent: () => false, extract: async () => null })
+    expect(ocr.availability().state).toBe('unavailable')
+    expect(ocr.read).toBeUndefined()
   })
 })
