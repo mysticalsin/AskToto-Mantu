@@ -666,6 +666,19 @@ jobs:
           # dist applies a complete ad-hoc signature for runtime verification; it is not Developer ID
           # signed/notarized and must never be substituted for release.yml's customer artifacts.
           ASKTOTO_DISABLE_CP: '1'
+      # G90: measure the package this job just built against scripts/qa/packaged-budgets.json and bind the
+      # report to the exact bytes (commit, run, app.asar and installer sha256). Runs the app on a throwaway
+      # profile with provider keys stripped. Values it cannot measure are NOT_MEASURED, never a pass.
+      - name: Measure packaged budgets
+        run: node scripts/qa/measure-packaged.mjs release/mac-universal/Metis.app --installer "$(ls release/*.dmg | head -n 1)" --out measure-report/packaged-measurements.json --launch --require-binding
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        with:
+          name: metis-macos-measurements
+          retention-days: 3
+          if-no-files-found: warn
+          path: measure-report/packaged-measurements.json
       # Upload installers only — never release/* wholesale. The unpacked mac-arm64/ app dir pushed a
       # single run's artifact to ~6 GB and repeated runs blew the org's Actions storage quota, which
       # then failed every packaging job at the upload step. Installers + update metadata are all a PR
@@ -756,6 +769,19 @@ jobs:
       # AppX packaging only works on Windows runners (needs the Windows SDK). This verification job sets
       # no Windows certificate, so its EXE/AppX artifacts are unsigned and are not customer releases.
       - run: npm run dist:win:appx
+      # G90: size budgets and the exact-artifact binding. Launch, idle CPU and memory are reported
+      # NOT_MEASURED on Windows (no headless process sampler in this repository), never as a pass.
+      - name: Measure packaged budgets
+        shell: bash
+        run: node scripts/qa/measure-packaged.mjs release/win-unpacked/Metis.exe --installer "$(ls release/*.exe | head -n 1)" --out measure-report/packaged-measurements.json --launch --require-binding
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        with:
+          name: metis-windows-measurements
+          retention-days: 3
+          if-no-files-found: warn
+          path: measure-report/packaged-measurements.json
       # Installers only, same rationale as the macOS job (win-unpacked/ was ~7.5 GB per run).
       # continue-on-error is about WHAT THIS JOB PROVES. Everything that verifies the package — the
       # predist asset gates, the build, electron-builder, check-packaged-runtime and
