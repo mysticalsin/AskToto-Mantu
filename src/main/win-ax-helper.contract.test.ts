@@ -12,7 +12,9 @@ vi.mock('./mac-helper', () => ({
 import { WINDOWS_POWERSHELL } from './win-security'
 import { parseAxFocusSnapshot, parseAxInsert } from './mac-ax-helper'
 import {
+  WIN_AX_INSERT_TIMEOUT_MS,
   WIN_AX_SCRIPT_RELATIVE,
+  WIN_AX_SNAPSHOT_TIMEOUT_MS,
   winAxFocusSnapshotSpawnSpec,
   winAxHelperClient,
   winAxHelperPresent,
@@ -68,6 +70,7 @@ describe('win-ax-helper client (G24)', () => {
   it('writes the insert request, text included, to stdin only', async () => {
     const request = {
       pid: 4242,
+      processStartMs: 1_700_000_000_000,
       windowId: 'w100',
       token: '42.100.4',
       valueHash: HASH,
@@ -141,7 +144,17 @@ describe('the script speaks the macOS helper JSON (G24 parity)', () => {
     // Swift's snapshot struct names its fields as in the JSON; the insert struct likewise.
     expect(emitted(snapshotBlock)).toEqual(Object.keys(snapshot).sort())
     expect(emitted(insertBlock)).toEqual(
-      ['clipboard', 'method', 'outcome', 'reason', 'textHash', 'textLength', 'sanitized', 'terminal'].sort()
+      [
+        'attempted',
+        'clipboard',
+        'method',
+        'outcome',
+        'reason',
+        'textHash',
+        'textLength',
+        'sanitized',
+        'terminal'
+      ].sort()
     )
     expect(keys('AxInsertResult')).toEqual(emitted(insertBlock))
   })
@@ -162,7 +175,8 @@ describe('the script speaks the macOS helper JSON (G24 parity)', () => {
       sanitized: false,
       textHash: outcome === 'refused' ? null : HASH,
       textLength: 3,
-      clipboard: 'not_used'
+      clipboard: 'not_used',
+      attempted: false
     }
     expect(parseAxInsert(JSON.stringify(body))).toMatchObject({ outcome, reason, method, clipboard: 'not_used' })
   })
@@ -272,6 +286,111 @@ describe('the script keeps the insertion invariants (G24)', () => {
     expect(inertText('ok \u2028', true)).toBe('ok')
     expect(inertText('ok ', false)).toBe('ok ')
     expect(inertText('\ud83d\ude00 \ud83d', false)).toBe('\ud83d\ude00 ')
+  })
+})
+
+describe('the script reaches the macOS safety bar (G24 hardening)', () => {
+  const compare = script.slice(script.indexOf('function Compare-Target'), script.indexOf('$first = Resolve-Focus'))
+  const resolve = script.slice(script.indexOf('function Resolve-Focus'), script.indexOf('function Test-StillBound'))
+
+  it('binds the process start time: required in the request, refused when unknown or reused', () => {
+    expect(script).toContain("'processStartMs'")
+    expect(script).toMatch(/\$reqStart -gt 0/)
+    expect(compare).toContain('$s.processStartMs -ne $reqStart')
+    expect(resolve).toMatch(/\$null -eq \$startMs -or \$startMs -le 0\) \{ return @\{ kind = 'no_focus' \} \}/)
+  })
+
+  it('binds the top-level window handle of the element itself, failing closed when it cannot be determined', () => {
+    expect(script).toContain('function Get-RootHwnd')
+    expect(script).toContain('GetAncestor')
+    expect(resolve).toMatch(/\$root -eq \[IntPtr\]::Zero -or \$root -ne \$fg\) \{ return @\{ kind = 'no_focus' \} \}/)
+  })
+
+  it('every answer carries attempted, true as soon as the OS accepted any input', () => {
+    const emit = /function Emit-Insert[\s\S]*?\n}\n/.exec(script)?.[0] ?? ''
+    expect(emit).toContain('attempted = [bool]$script:SentAny')
+    expect(script).toMatch(/if \(\$accepted -gt 0\) \{ \$acceptedAny = \$true; \$script:SentAny = \$true \}/)
+  })
+
+  it('never reports transformed text as verified and never reads back what it changed', () => {
+    expect(script).toMatch(/if \(\$sanitized\) \{ Emit-Insert 'unverified'/)
+    expect(script.indexOf("if ($sanitized) { Emit-Insert 'unverified'")).toBeLessThan(
+      script.indexOf('$verified = $false')
+    )
+  })
+
+  it('re-checks identity, password state, foreground window and modifier keys before every chunk', () => {
+    const fn = /function Test-StillBound[\s\S]*?\n}\n/.exec(script)?.[0] ?? ''
+    for (const needle of ['GetForegroundWindow', 'IsPassword', 'ProcessId', 'Get-Token', 'ModifiersDown'])
+      expect(fn).toContain(needle)
+    const loop = script.slice(script.indexOf('while ($pos -lt $text.Length)'))
+    expect(loop.indexOf('Test-StillBound')).toBeGreaterThan(-1)
+    expect(loop.indexOf('Test-StillBound')).toBeLessThan(loop.indexOf('[MetisWin]::SendUnits($chunk)'))
+  })
+
+  it('the readback re-binds process, start and window, and the last look keeps the terminal class', () => {
+    const readback = script.slice(script.indexOf('$verified = $false'))
+    for (const needle of [
+      '$now.pid -eq $reqPid',
+      '$now.processStartMs -eq $reqStart',
+      '$now.windowId -eq $req.windowId'
+    ])
+      expect(readback).toContain(needle)
+    expect(script).toMatch(/\$last\.terminal -ne \$terminal/)
+  })
+
+  it('terminal and unknown hosts take the terminal path: wider host list, name heuristics, fail closed', () => {
+    for (const name of [
+      'windowsterminal',
+      'conhost',
+      'openconsole',
+      'powershell_ise',
+      'pwsh',
+      'cmd',
+      'wsl',
+      'wslhost',
+      'bash',
+      'putty',
+      'mobaxterm',
+      'hyper',
+      'termius'
+    ])
+      expect(script).toContain(`'${name}'`)
+    expect(script).toMatch(/terminal\|console/)
+    const fn = /function Test-Terminal[\s\S]*?\n}\n/.exec(script)?.[0] ?? ''
+    expect(fn).toMatch(/catch \{ return \$true \}/)
+    expect(fn).toMatch(/\[string\]::IsNullOrEmpty\(\$cls\)/)
+  })
+
+  it('refuses a field that names itself a password even when it does not set IsPassword', () => {
+    expect(resolve).toMatch(/pass\(word\|code\|phrase\)/)
+    expect(resolve).toMatch(/\$s\.secure = /)
+  })
+
+  it('has a watchdog armed before stdin is read, which answers from a preset line and exits', () => {
+    expect(script).toContain('[MetisWin]::Arm(')
+    expect(script.indexOf('[MetisWin]::Arm(')).toBeLessThan(script.indexOf('[Console]::OpenStandardInput()'))
+    expect(script).toContain('Environment.Exit(0)')
+    expect(script).toContain('ClaimOutput')
+    // The line is replaced by an "attempted, unverified" one just before the first key.
+    expect(script.indexOf('[MetisWin]::SetTimeoutJson(')).toBeLessThan(script.indexOf('[MetisWin]::SendUnits($chunk)'))
+    expect(script).toMatch(/SetTimeoutJson\([^)]*unverified/)
+  })
+
+  it('its internal deadlines stay below the TypeScript kill, so the script answers first', () => {
+    const budget = (name: string): number => Number(new RegExp(`\\$${name} = (\\d+)`).exec(script)?.[1])
+    expect(budget('SnapshotBudgetMs')).toBeGreaterThan(0)
+    expect(budget('InsertBudgetMs')).toBeGreaterThan(0)
+    // Leaves room for the PowerShell start and the first Add-Type compile.
+    expect(budget('SnapshotBudgetMs') + 2_000).toBeLessThanOrEqual(WIN_AX_SNAPSHOT_TIMEOUT_MS)
+    expect(budget('InsertBudgetMs') + 4_000).toBeLessThanOrEqual(WIN_AX_INSERT_TIMEOUT_MS)
+  })
+
+  it('writes nothing but its one JSON line: no host, error, verbose or file output, no text in argv', () => {
+    expect(script).not.toMatch(
+      /Write-(Host|Output|Error|Warning|Verbose|Debug|Information)|Out-File|Start-Transcript|Add-Content|Set-Content|\[Console\]::Error|\$PSBoundParameters|\$MyInvocation\.Line/
+    )
+    expect(script).not.toMatch(/\$args\b/)
   })
 })
 

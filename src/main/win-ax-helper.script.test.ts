@@ -38,4 +38,55 @@ describe('metis-win-ax.ps1 under the real Windows PowerShell (G24)', () => {
       method: 'none'
     })
   })
+
+  it.skipIf(!onWindows)('an ax-insert request without a process start time is refused before anything is typed', () => {
+    const body = JSON.stringify({
+      pid: 4242,
+      windowId: 'w1',
+      token: '1.2',
+      valueHash: 'a'.repeat(64),
+      valueLength: 0,
+      selectionLocation: 0,
+      selectionLength: 0,
+      text: 'synthetic dictated sentence'
+    })
+    const result = spawnSync(WINDOWS_POWERSHELL, [...BASE, '-File', SCRIPT, 'ax-insert'], {
+      encoding: 'utf8',
+      timeout: 60_000,
+      input: body
+    })
+    expect(result.status).toBe(0)
+    expect(JSON.parse(result.stdout.trim())).toMatchObject({
+      outcome: 'refused',
+      reason: 'invalid_request',
+      attempted: false
+    })
+  })
+
+  it.skipIf(!onWindows)('a complete request that matches no focused field types nothing and echoes no text', () => {
+    const body = JSON.stringify({
+      pid: 4242,
+      processStartMs: 1_700_000_000_000,
+      windowId: 'w1',
+      token: '1.2',
+      valueHash: 'a'.repeat(64),
+      valueLength: 0,
+      selectionLocation: 0,
+      selectionLength: 0,
+      text: 'synthetic dictated sentence',
+      allowPaste: true
+    })
+    const result = spawnSync(WINDOWS_POWERSHELL, [...BASE, '-File', SCRIPT, 'ax-insert'], {
+      encoding: 'utf8',
+      timeout: 60_000,
+      input: body
+    })
+    expect(result.status).toBe(0)
+    // One line of JSON, nothing typed, nothing of the dictation on stdout or stderr.
+    expect(result.stdout.trim().split('\n')).toHaveLength(1)
+    const answer = JSON.parse(result.stdout.trim())
+    expect(['refused', 'unsupported']).toContain(answer.outcome)
+    expect(answer.attempted).toBe(false)
+    expect(result.stdout + result.stderr).not.toContain('synthetic dictated')
+  })
 })
