@@ -10,6 +10,7 @@
  */
 import { dialog, globalShortcut } from 'electron'
 import type { DesktopActionRequest } from '@shared/desktop-actions'
+import { releaseComputerControl } from '../computer-control/computer-control-runtime'
 import { auditLog } from '../logger'
 import { createConfirmFocus, type PreviousApp } from '../voice/confirm-focus'
 import { createEscapeRelease, type EscapeKeySource, type EscapeRelease } from './escape-release'
@@ -43,6 +44,24 @@ export function createGlobalShortcutEscapeSource(
         }
       }
     }
+  }
+}
+
+/**
+ * G38: Escape also ends the Accessibility helper, so a hold and any element token the helper issued go together. The
+ * release runs first and is a signal only: it never waits.
+ */
+export function releasingEscapeSource(source: EscapeKeySource, release: () => void): EscapeKeySource {
+  return {
+    arm: (onEscape) =>
+      source.arm(() => {
+        try {
+          release()
+        } catch {
+          /* the hold still releases */
+        }
+        onEscape()
+      })
   }
 }
 
@@ -117,7 +136,7 @@ export interface DesktopActionFocusHost {
 let sharedEscape: EscapeRelease | null = null
 function escapeRelease(): EscapeRelease {
   sharedEscape ??= createEscapeRelease({
-    source: createGlobalShortcutEscapeSource(),
+    source: releasingEscapeSource(createGlobalShortcutEscapeSource(), () => releaseComputerControl('escape')),
     now: () => performance.now(),
     timers: {
       set: (callback, ms) => setTimeout(callback, ms),

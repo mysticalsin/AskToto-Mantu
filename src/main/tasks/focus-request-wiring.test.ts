@@ -2,8 +2,13 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('electron', () => ({ dialog: {}, globalShortcut: {} }))
 vi.mock('../logger', () => ({ auditLog: vi.fn() }))
+vi.mock('../computer-control/computer-control-runtime', () => ({ releaseComputerControl: vi.fn() }))
 
-import { createFocusDecisionDialog, createGlobalShortcutEscapeSource } from './focus-request-wiring'
+import {
+  createFocusDecisionDialog,
+  createGlobalShortcutEscapeSource,
+  releasingEscapeSource
+} from './focus-request-wiring'
 
 describe('Escape source on Electron globalShortcut (G40)', () => {
   it('registers Escape only while armed and releases it on disarm', () => {
@@ -33,6 +38,32 @@ describe('Escape source on Electron globalShortcut (G40)', () => {
       unregister: vi.fn()
     }
     expect(createGlobalShortcutEscapeSource(throws).arm(() => undefined)).toBeNull()
+  })
+})
+
+describe('Escape also ends computer control (G38)', () => {
+  it('releases the helper first, then runs the hold, and keeps the hold when the release throws', () => {
+    const order: string[] = []
+    let fire: () => void = () => undefined
+    const inner = { arm: (cb: () => void) => ((fire = cb), () => order.push('disarmed')) }
+    const source = releasingEscapeSource(inner, () => order.push('released'))
+    const disarm = source.arm(() => order.push('hold'))
+    fire()
+    expect(order).toEqual(['released', 'hold'])
+    disarm?.()
+    expect(order).toEqual(['released', 'hold', 'disarmed'])
+
+    const throwing = releasingEscapeSource(inner, () => {
+      throw new Error('gone')
+    })
+    const held: string[] = []
+    throwing.arm(() => held.push('hold'))
+    fire()
+    expect(held).toEqual(['hold'])
+  })
+
+  it('stays unarmed when Escape cannot be armed', () => {
+    expect(releasingEscapeSource({ arm: () => null }, () => undefined).arm(() => undefined)).toBeNull()
   })
 })
 
