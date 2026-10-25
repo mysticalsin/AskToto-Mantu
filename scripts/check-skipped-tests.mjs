@@ -126,7 +126,7 @@ const REASONS = [
   },
   {
     match: 'win-ax-helper.script.test.ts',
-    why: 'Runs the real Windows PowerShell 5.1 (pinned System32 powershell.exe) to parse resources/win-ax/metis-win-ax.ps1 and to start it with an invalid command word (G24). Only a Windows host has that binary; hosted windows-latest runs both cases, so the win32 baseline is unchanged and darwin and linux are raised by exactly two.'
+    why: 'Runs the real Windows PowerShell 5.1 (pinned System32 powershell.exe) to parse resources/win-ax/metis-win-ax.ps1 and to start it with an invalid command word, a request without a process start time, and a request that matches no focused field (G24). Only a Windows host has that binary; hosted windows-latest runs all four cases, so the win32 baseline is unchanged and darwin and linux are raised by exactly four.'
   },
   {
     match: 'sandbox-acceptance/session.test.ts',
@@ -181,8 +181,8 @@ const hostedCi = process.env.CI === 'true' && process.env.GITHUB_ACTIONS === 'tr
 // Q06 added the POSIX read-only Open-copy case to history-actions.test.ts: +1 on win32 only.
 // Q12 added the POSIX-only canned-stderr ffmpeg stand-in case: +1 on win32 only.
 // V08 added three real-FIFO cases to qa-voice-hooks.test.ts (POSIX named pipes): +3 on win32 only.
-// G24 added two win32-only powershell.exe script cases (win-ax-helper.script.test.ts): +2 on darwin and linux.
-const BASELINE = { win32: 49, darwin: hostedCi ? 36 : 11, linux: hostedCi ? 31 : 34 }
+// G24 added four win32-only powershell.exe script cases (win-ax-helper.script.test.ts): +4 on darwin and linux.
+const BASELINE = { win32: 49, darwin: hostedCi ? 38 : 13, linux: hostedCi ? 33 : 36 }
 // windows/baseline.contract.test.ts skips its four pwsh-driven cases only off hosted CI on a host with no
 // `pwsh`; on hosted CI they must run, so the allowance never applies there.
 const PWSH_BASELINE_SKIPS = 4

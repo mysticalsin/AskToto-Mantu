@@ -32,6 +32,7 @@ const snapshot = (patch: Partial<AxFocusSnapshot> = {}): AxFocusSnapshot => ({
   ...patch
 })
 
+// A refusal before any key is `attempted: false`; an insertion that reached the field is `attempted: true`.
 const inserted = (patch: Partial<AxInsertResult> = {}): AxInsertResult => ({
   outcome: 'verified',
   reason: null,
@@ -41,6 +42,7 @@ const inserted = (patch: Partial<AxInsertResult> = {}): AxInsertResult => ({
   textHash: sha(TEXT),
   textLength: TEXT.length,
   clipboard: 'not_used',
+  attempted: (patch.outcome ?? 'verified') === 'verified' || patch.outcome === 'unverified',
   ...patch
 })
 
@@ -116,6 +118,7 @@ describe('createWinDictationPorts: insertion outcomes (G24)', () => {
     expect(requests).toEqual([
       {
         pid: 5150,
+        processStartMs: 1_700_000_000_000,
         windowId: 'w263950',
         token: '42.263950.4.1',
         valueHash: VALUE_HASH,
@@ -213,6 +216,90 @@ describe('createWinDictationPorts: insertion outcomes (G24)', () => {
       })
     }
     expect(client.insert).not.toHaveBeenCalled()
+  })
+
+  it('a write that may have reached the field is never a "nothing happened" receipt, so a retry cannot type twice', async () => {
+    for (const reason of ['target_changed', 'permission', 'secure_field'] as const) {
+      const { client } = fakeClient({
+        insert: inserted({ outcome: 'refused', reason, textHash: null, method: 'none', attempted: true })
+      })
+      expect(await ports(client).insertion.insert(request())).toEqual({
+        outcome: 'uncertain',
+        evidenceId: 'ax:attempted'
+      })
+    }
+    const { client } = fakeClient({
+      insert: inserted({
+        outcome: 'unsupported',
+        reason: 'unsupported',
+        method: 'none',
+        textHash: null,
+        attempted: true
+      })
+    })
+    expect(await ports(client).insertion.insert(request())).toEqual({
+      outcome: 'uncertain',
+      evidenceId: 'ax:attempted'
+    })
+  })
+
+  it('a refusal before any key is still no_effect when the script reports nothing attempted', async () => {
+    const { client } = fakeClient({
+      insert: inserted({ outcome: 'refused', reason: 'secure_field', textHash: null, method: 'none', attempted: false })
+    })
+    expect(await ports(client).insertion.insert(request())).toEqual({
+      outcome: 'no_effect',
+      evidenceId: 'ax:refused:secure_field'
+    })
+  })
+
+  it('transformed text is never verified: a script that rewrote the dictation settles uncertain', async () => {
+    const text = 'line one\nline two'
+    const inert = 'line one line two'
+    for (const terminal of [false, true]) {
+      const { client } = fakeClient({ insert: inserted({ textHash: sha(inert), sanitized: true, terminal }) })
+      const result = await ports(client).insertion.insert(request(text))
+      expect(result.outcome).toBe('uncertain')
+    }
+  })
+
+  it('a terminal can never be verified, even by a script that claims a readback', async () => {
+    const { client } = fakeClient({ insert: inserted({ outcome: 'verified', terminal: true }) })
+    const audits: WinInsertAudit[] = []
+    expect(await ports(client, (a) => audits.push(a)).insertion.insert(request())).toEqual({
+      outcome: 'uncertain',
+      evidenceId: 'ax:unverified:ax'
+    })
+    expect(audits[0]).toMatchObject({ outcome: 'inserted_unverified', terminal: true })
+  })
+
+  it('Windows never pastes or touches the clipboard: a script claiming either is not verified', async () => {
+    for (const patch of [{ method: 'paste' as const }, { clipboard: 'restored' as const }]) {
+      const { client } = fakeClient({ insert: inserted(patch) })
+      const result = await ports(client).insertion.insert(request())
+      expect(result.outcome).toBe('uncertain')
+    }
+  })
+
+  it('a process start of zero or a missing start binds no target and no request', async () => {
+    for (const processStartMs of [0, null, -1]) {
+      const { client } = fakeClient({ snapshots: [snapshot({ processStartMs })] })
+      expect(await ports(client).target.captureTarget()).toEqual({ kind: 'unavailable', reason: 'unsupported' })
+    }
+    const { client } = fakeClient()
+    const req = request()
+    const reused = { ...req, args: { ...req.args, target: { ...req.args.target, processInstanceId: 'p5150.0' } } }
+    expect(await ports(client).insertion.insert(reused)).toEqual({
+      outcome: 'no_effect',
+      evidenceId: 'ax:refused:target_changed'
+    })
+    expect(client.insert).not.toHaveBeenCalled()
+  })
+
+  it('a different process start (a reused pid) is a different target to the script', async () => {
+    const { client, requests } = fakeClient()
+    await ports(client).insertion.insert(request(TEXT, { processStartMs: 1_700_000_999_000 }))
+    expect(requests[0]).toMatchObject({ pid: 5150, processStartMs: 1_700_000_999_000 })
   })
 
   it('is unsupported off Windows or without the script: the script is never asked', async () => {

@@ -10,12 +10,15 @@
  * - a password field (IsPassword) is refused first and never read;
  * - text is typed as KEYEVENTF_UNICODE input (no clipboard), line breaks, control and bidi characters are made inert
  *   for every target (a Unicode packet carrying a line feed may submit a form) and Enter is never sent;
+ * - the target is also bound by the process start time (a reused pid is another process), the element's own
+ *   top-level window and a password-like label; transformed text and terminal or unknown hosts are never `verified`;
+ *   `attempted` is true once the OS took any input, so a later refusal is never a "nothing happened" receipt;
  * - a target in a higher integrity level (an elevated window: UIPI would silently drop the input) is refused as
  *   `permission`; a terminal cannot be read back, so it is `inserted_unverified`.
  */
 import type { DictationHostPorts } from './dictation-ports'
 import { winAxHelperClient, winAxHelperPresent } from '../../win-ax-helper'
-import type { AxHelperClient } from '../../mac-ax-helper'
+import type { AxHelperClient, AxInsertResult } from '../../mac-ax-helper'
 import { createMacDictationPorts, type MacInsertAudit } from './dictation-insert-mac'
 
 export type WinInsertAudit = MacInsertAudit
@@ -28,10 +31,29 @@ export interface WinDictationPortsDeps {
   audit?: (detail: WinInsertAudit) => void
 }
 
+/**
+ * Defence in depth over whatever the script answers. Windows types KEYEVENTF_UNICODE input: it never pastes and never
+ * touches the clipboard, and a terminal (or any host classified like one) cannot be read back. So a "verified" answer
+ * that names a terminal, a paste or a clipboard action is not a verified insertion; it is downgraded to unverified,
+ * which the shared adapter settles as uncertain (journals nothing, never retried).
+ */
+export function trustWindowsAnswer(result: AxInsertResult | null): AxInsertResult | null {
+  if (result === null || result.outcome !== 'verified') return result
+  if (result.terminal || result.method !== 'ax' || result.clipboard !== 'not_used') {
+    return { ...result, outcome: 'unverified' }
+  }
+  return result
+}
+
 export function createWinDictationPorts(deps: WinDictationPortsDeps = {}): DictationHostPorts {
   const platform = deps.platform ?? process.platform
+  const inner = deps.client ?? winAxHelperClient
+  const client: AxHelperClient = {
+    snapshot: () => inner.snapshot(),
+    insert: async (request) => trustWindowsAnswer(await inner.insert(request))
+  }
   return createMacDictationPorts({
-    client: deps.client ?? winAxHelperClient,
+    client,
     platform,
     expectedPlatform: 'win32',
     helperPresent: deps.helperPresent ?? (() => winAxHelperPresent({ platform })),

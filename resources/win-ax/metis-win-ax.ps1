@@ -11,6 +11,13 @@
 # drop the input), wait for Ctrl/Alt/Win to be released, re-resolve and re-compare as the last step before the first
 # key, then send UTF-16 code units as KEYEVENTF_UNICODE (no clipboard, never Enter), re-checking the foreground window
 # between chunks, then read the value back. Anything that cannot be read back is reported "unverified".
+#
+# Safety bar (same as the reviewed macOS helper): the target is bound by process id + process start time (> 0) + the
+# element's own top-level window handle + UI Automation runtime id; password fields (IsPassword or a password-like
+# label) are refused first and never read; text the sink changed or typed into a terminal/unknown host is never
+# "verified"; "attempted" is true as soon as the OS accepted any input, so a later refusal is never a "nothing
+# happened" receipt; the clipboard is never used; a watchdog answers from a preset JSON line and exits before the
+# caller's kill, so nothing hangs and nothing is typed after the answer.
 
 param([Parameter(Position = 0)][string]$Command = '')
 
@@ -20,8 +27,14 @@ $script:SentAny = $false
 $utf8 = New-Object System.Text.UTF8Encoding $false
 $MaxValueChars = 1000000
 $MaxTextChars = 8000
+# Internal deadlines, below the TypeScript kill (win-ax-helper.ts) which also covers PowerShell start and Add-Type.
+$SnapshotBudgetMs = 7000
+$InsertBudgetMs = 14000
+$script:WatchdogArmed = $false
 
 function Emit($object) {
+  # The watchdog may already have answered; one JSON line only.
+  if ($script:WatchdogArmed -and -not [MetisWin]::ClaimOutput()) { Start-Sleep -Seconds 30; return }
   $json = ($object | ConvertTo-Json -Compress -Depth 6)
   $bytes = $utf8.GetBytes($json + "`n")
   $out = [Console]::OpenStandardOutput()
@@ -42,7 +55,7 @@ function Emit-Snapshot($status, $s) {
 function Emit-Insert($outcome, $reason, $method, $terminal, $sanitized, $textHash, $textLength) {
   Emit ([ordered]@{
       outcome = $outcome; reason = $reason; method = $method; terminal = [bool]$terminal; sanitized = [bool]$sanitized
-      textHash = $textHash; textLength = [int]$textLength; clipboard = 'not_used'
+      textHash = $textHash; textLength = [int]$textLength; clipboard = 'not_used'; attempted = [bool]$script:SentAny
     })
 }
 
@@ -95,6 +108,7 @@ try {
 using System;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.IO;
 public static class MetisWin {
   [StructLayout(LayoutKind.Sequential)] public struct MOUSEINPUT { public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
   [StructLayout(LayoutKind.Sequential)] public struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
@@ -105,6 +119,7 @@ public static class MetisWin {
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
   [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
   [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
   [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr p, uint access, out IntPtr token);
@@ -112,6 +127,25 @@ public static class MetisWin {
   [DllImport("advapi32.dll")] static extern IntPtr GetSidSubAuthority(IntPtr sid, uint n);
   [DllImport("advapi32.dll")] static extern IntPtr GetSidSubAuthorityCount(IntPtr sid);
 
+  public static IntPtr RootOf(IntPtr h) { return GetAncestor(h, 2); }
+  // Watchdog: if the script has not answered by the deadline, write the preset JSON line (once) and exit 0. The line
+  // is replaced by an "attempted, unverified" one just before input is sent. ClaimOutput() makes the answer exclusive.
+  static int claimed = 0;
+  static string timeoutJson = null;
+  static System.Threading.Timer timer;
+  public static bool ClaimOutput() { return System.Threading.Interlocked.Exchange(ref claimed, 1) == 0; }
+  public static void SetTimeoutJson(string json) { timeoutJson = json; }
+  public static void Arm(int ms, string json) {
+    timeoutJson = json;
+    timer = new System.Threading.Timer(delegate(object state) {
+      if (System.Threading.Interlocked.Exchange(ref claimed, 1) != 0) return;
+      try {
+        byte[] b = new UTF8Encoding(false).GetBytes(timeoutJson + "\n");
+        Stream o = Console.OpenStandardOutput(); o.Write(b, 0, b.Length); o.Flush();
+      } catch { }
+      Environment.Exit(0);
+    }, null, ms, System.Threading.Timeout.Infinite);
+  }
   public static string ClassName(IntPtr h) { StringBuilder sb = new StringBuilder(256); GetClassName(h, sb, 256); return sb.ToString(); }
   public static bool ModifiersDown() {
     // Ctrl, Alt (Menu), left/right Windows. Shift does not change a Unicode packet.
@@ -163,9 +197,51 @@ public static class MetisWin {
 "@
 } catch { Fail-Unsupported }
 
-$TerminalProcesses = @('windowsterminal', 'wt', 'openconsole', 'conhost', 'cmd', 'powershell', 'powershell_ise', 'pwsh', 'wezterm-gui', 'alacritty', 'mintty', 'conemu', 'conemu64', 'kitty', 'tabby')
+[MetisWin]::Arm($(if ($isInsert) { $InsertBudgetMs } else { $SnapshotBudgetMs }), $(if ($isInsert) { '{"outcome":"refused","reason":"target_changed","method":"none","terminal":false,"sanitized":false,"textHash":null,"textLength":0,"clipboard":"not_used","attempted":false}' } else { '{"status":"no_focus","secure":false,"editable":false,"terminal":false,"valueTooLarge":false}' }))
+$script:WatchdogArmed = $true
+
+$TerminalProcesses = @('windowsterminal', 'wt', 'openconsole', 'conhost', 'cmd', 'powershell', 'powershell_ise', 'pwsh', 'wsl', 'wslhost', 'bash', 'ssh', 'putty', 'kitty', 'mobaxterm', 'securecrt', 'hyper', 'termius', 'terminus', 'wezterm-gui', 'alacritty', 'mintty', 'conemu', 'conemu64', 'tabby', 'fluent-terminal')
 $TerminalClasses = @('CASCADIA_HOSTING_WINDOW_CLASS', 'ConsoleWindowClass', 'PseudoConsoleWindow', 'mintty', 'VirtualConsoleClass', 'org.wezfurlong.wezterm')
 $TerminalElementClasses = @('TermControl', 'TerminalControl')
+
+# Terminal path = inert text, trailing blanks trimmed, no readback ("unverified"), never Return. Unknown hosts (no process
+# name, no window class, or anything that throws while classifying) and embedded terminals (an element whose name,
+# automation id or class says terminal/console/shell/xterm) take it too: it is the fail-closed choice.
+function Test-Terminal($procName, $cls, $info) {
+  try {
+    if ([string]::IsNullOrEmpty($procName) -or [string]::IsNullOrEmpty($cls)) { return $true }
+    if ($TerminalProcesses -contains $procName.ToLowerInvariant()) { return $true }
+    if ($TerminalClasses -contains $cls) { return $true }
+    if ($TerminalElementClasses -contains [string]$info.ClassName) { return $true }
+    $label = ([string]$info.Name) + ' ' + ([string]$info.AutomationId) + ' ' + ([string]$info.ClassName)
+    if ($label.Length -le 400 -and $label -match '(?i)terminal|console|\bshell\b|xterm|\bpty\b|konsole') { return $true }
+    return $false
+  } catch { return $true }
+}
+
+# The opaque element handle: the UI Automation runtime id (hashed when long). Never the text.
+function Get-Token($element) {
+  $runtime = $null
+  try { $runtime = ($element.GetRuntimeId() -join '.') } catch { }
+  if ([string]::IsNullOrEmpty($runtime)) { return $null }
+  if ($runtime.Length -gt 150) { return 'h' + (Sha256Hex $runtime) }
+  return $runtime
+}
+
+# The top-level window that owns the element itself: the first ancestor with a window handle, then its root. Zero when
+# it cannot be determined (the caller fails closed).
+function Get-RootHwnd($element) {
+  try {
+    $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+    $node = $element
+    for ($depth = 0; $depth -lt 64 -and $null -ne $node; $depth++) {
+      $handle = [int64]$node.Current.NativeWindowHandle
+      if ($handle -ne 0) { return [MetisWin]::RootOf([IntPtr]$handle) }
+      $node = $walker.GetParent($node)
+    }
+  } catch { }
+  return [IntPtr]::Zero
+}
 
 function Get-Pattern($element, $pattern) {
   $obj = $null
@@ -215,6 +291,9 @@ function Resolve-Focus() {
   if ($null -eq $element) { return @{ kind = 'no_focus' } }
   $info = $element.Current
   if ([int]$info.ProcessId -ne [int]$fgPid) { return @{ kind = 'no_focus' } }
+  # The element must live in the foreground window itself, not merely in the same process.
+  $root = Get-RootHwnd $element
+  if ($root -eq [IntPtr]::Zero -or $root -ne $fg) { return @{ kind = 'no_focus' } }
   $pidValue = [int]$fgPid
   $proc = $null; $procName = ''; $startMs = $null
   try {
@@ -222,15 +301,13 @@ function Resolve-Focus() {
     $procName = $proc.ProcessName
     $startMs = [long]([DateTimeOffset]$proc.StartTime).ToUnixTimeMilliseconds()
   } catch { }
+  # A process whose start time is unknown cannot be told from a reused pid.
+  if ($null -eq $startMs -or $startMs -le 0) { return @{ kind = 'no_focus' } }
   $safeName = ($procName -replace '[^A-Za-z0-9_.-]', '_')
   if ($safeName.Length -gt 100) { $safeName = $safeName.Substring(0, 100) }
-  $runtime = $null
-  try { $runtime = ($element.GetRuntimeId() -join '.') } catch { }
-  if ([string]::IsNullOrEmpty($runtime)) { $token = $null }
-  elseif ($runtime.Length -gt 150) { $token = 'h' + (Sha256Hex $runtime) }
-  else { $token = $runtime }
+  $token = Get-Token $element
   $cls = [MetisWin]::ClassName($fg)
-  $terminal = ($TerminalProcesses -contains $procName.ToLowerInvariant()) -or ($TerminalClasses -contains $cls) -or ($TerminalElementClasses -contains [string]$info.ClassName)
+  $terminal = Test-Terminal $procName $cls $info
   $role = ([string]$info.ControlType.ProgrammaticName) -replace '^ControlType\.', ''
   $s = @{
     kind = 'ok'; pid = $pidValue
@@ -241,6 +318,11 @@ function Resolve-Focus() {
     secure = [bool]$info.IsPassword
     editable = $false; terminal = [bool]$terminal
     valueHash = $null; valueLength = $null; valueTooLarge = $false; selection = $null; text = $null
+  }
+  # A field that names itself a password is secure even when the app does not set IsPassword.
+  if (-not $s.secure -and $role -eq 'Edit') {
+    $label = ([string]$info.Name) + ' ' + ([string]$info.AutomationId)
+    if ($label.Length -le 160 -and $label -match '(?i)pass(word|code|phrase)|\bpin\b|secret|\bcvv\b|security code|card number') { $s.secure = $true }
   }
   if ($s.secure) { return $s }   # a password field is never read
   $f = Read-Field $element
@@ -256,6 +338,21 @@ function Resolve-Focus() {
     $s.editable = ($f.hasValue -and -not $f.readOnly) -or (-not $f.hasValue -and $f.hasText -and $kindEditable)
   }
   return $s
+}
+
+# Between chunks: same process, same foreground window, same focused element, still not a password field, no modifier
+# held. Anything else stops the typing (what was already typed stays "attempted").
+function Test-StillBound() {
+  try {
+    if ([MetisWin]::GetForegroundWindow() -ne $fgNow) { return $false }
+    if ([MetisWin]::ModifiersDown()) { return $false }
+    $el = [System.Windows.Automation.AutomationElement]::FocusedElement
+    if ($null -eq $el) { return $false }
+    $i = $el.Current
+    if ($i.IsPassword) { return $false }
+    if ([int]$i.ProcessId -ne $reqPid) { return $false }
+    return ((Get-Token $el) -eq [string]$req.token)
+  } catch { return $false }
 }
 
 try {
@@ -276,7 +373,7 @@ try {
   $valid = $false
   if ($null -ne $req) {
     $names = @($req.PSObject.Properties.Name)
-    $valid = @(@('pid', 'windowId', 'token', 'valueHash', 'valueLength', 'selectionLocation', 'selectionLength', 'text') | Where-Object { $names -notcontains $_ }).Count -eq 0
+    $valid = @(@('pid', 'processStartMs', 'windowId', 'token', 'valueHash', 'valueLength', 'selectionLocation', 'selectionLength', 'text') | Where-Object { $names -notcontains $_ }).Count -eq 0
   }
   if ($valid) {
     $valid = ($req.text -is [string]) -and ($req.windowId -is [string]) -and ($req.token -is [string]) -and ($req.valueHash -is [string]) `
@@ -285,8 +382,8 @@ try {
   }
   if ($valid) {
     try {
-      $reqPid = [int]$req.pid; $reqLen = [int]$req.valueLength; $reqLoc = [int]$req.selectionLocation; $reqSelLen = [int]$req.selectionLength
-      $valid = $reqPid -gt 0 -and $reqLen -ge 0 -and $reqLoc -ge 0 -and $reqSelLen -ge 0 -and ($reqLoc + $reqSelLen) -le $reqLen
+      $reqPid = [int]$req.pid; $reqStart = [long]$req.processStartMs; $reqLen = [int]$req.valueLength; $reqLoc = [int]$req.selectionLocation; $reqSelLen = [int]$req.selectionLength
+      $valid = $reqPid -gt 0 -and $reqStart -gt 0 -and $reqLen -ge 0 -and $reqLoc -ge 0 -and $reqSelLen -ge 0 -and ($reqLoc + $reqSelLen) -le $reqLen
     } catch { $valid = $false }
   }
   if (-not $valid) { Emit-Insert 'refused' 'invalid_request' 'none' $false $false $null 0; exit 0 }
@@ -296,7 +393,7 @@ try {
     if ($s.kind -eq 'permission') { return 'permission' }
     if ($s.kind -ne 'ok') { return 'target_changed' }
     if ($s.secure) { return 'secure_field' }
-    if ($s.pid -ne $reqPid -or $s.windowId -ne $req.windowId -or $s.token -ne $req.token) { return 'target_changed' }
+    if ($s.pid -ne $reqPid -or $s.processStartMs -ne $reqStart -or $s.windowId -ne $req.windowId -or $s.token -ne $req.token) { return 'target_changed' }
     if ($s.valueTooLarge -or $null -eq $s.valueHash -or $null -eq $s.selection) { return 'unsupported' }
     if ($s.valueHash -ne $req.valueHash -or $s.valueLength -ne $reqLen -or $s.selection.location -ne $reqLoc -or $s.selection.length -ne $reqSelLen) { return 'target_changed' }
     if (-not $s.editable) { return 'unsupported' }
@@ -324,34 +421,41 @@ try {
   # The last look before the first key: same checks again on a fresh resolve.
   $last = Resolve-Focus
   $refusal = Compare-Target $last
+  if ($null -eq $refusal -and $last.terminal -ne $terminal) { $refusal = 'target_changed' }
   if ($null -ne $refusal) {
     $outcome = $(if ($refusal -eq 'unsupported') { 'unsupported' } else { 'refused' })
     Emit-Insert $outcome $refusal 'none' $terminal $sanitized $null 0
     exit 0
   }
   $fgNow = [MetisWin]::GetForegroundWindow()
+  if (('w' + $fgNow.ToInt64().ToString()) -ne $req.windowId) { Emit-Insert 'refused' 'target_changed' 'none' $terminal $sanitized $null 0; exit 0 }
   $expected = $first.text.Substring(0, $reqLoc) + $text + $first.text.Substring($reqLoc + $reqSelLen)
 
   # Chunks of at most 32 UTF-16 units, never splitting a surrogate pair; the foreground window is re-checked between them.
-  $pos = 0; $complete = $true; $acceptedAny = $false
+  $pos = 0; $complete = $true; $acceptedAny = $false; $stopped = $false
   while ($pos -lt $text.Length) {
     $take = [Math]::Min(32, $text.Length - $pos)
     if (($pos + $take) -lt $text.Length -and [char]::IsHighSurrogate($text[$pos + $take - 1])) { $take-- }
     if ($take -le 0) { $take = 1 }
-    if ($pos -gt 0 -and [MetisWin]::GetForegroundWindow() -ne $fgNow) { $complete = $false; break }
+    if (-not (Test-StillBound)) { $complete = $false; $stopped = $true; break }
     $chunk = $text.Substring($pos, $take)
+    # From here a timeout means "may have been typed": the watchdog answers unverified, attempted.
+    [MetisWin]::SetTimeoutJson('{"outcome":"unverified","reason":null,"method":"ax","terminal":false,"sanitized":false,"textHash":null,"textLength":0,"clipboard":"not_used","attempted":true}')
     $accepted = [MetisWin]::SendUnits($chunk)
     if ($accepted -gt 0) { $acceptedAny = $true; $script:SentAny = $true }
     if ($accepted -ne [uint32]($chunk.Length * 2)) { $complete = $false; break }
     $pos += $take
   }
   if (-not $acceptedAny) {
-    # The OS accepted nothing: UIPI or an input hook blocked it. Nothing was typed.
+    # Nothing was typed: the target moved before the first key, or the OS (UIPI, an input hook) blocked it.
+    if ($stopped) { Emit-Insert 'refused' 'target_changed' 'none' $terminal $sanitized $null 0; exit 0 }
     Emit-Insert 'refused' 'permission' 'none' $terminal $sanitized $null 0
     exit 0
   }
   if (-not $complete) { Emit-Insert 'unverified' $null 'ax' $terminal $sanitized $textHash $text.Length; exit 0 }
   if ($terminal) { Emit-Insert 'unverified' $null 'ax' $true $sanitized $textHash $text.Length; exit 0 }
+  # Text the sink changed is not the dictation: it is never verified, so it is never read back either.
+  if ($sanitized) { Emit-Insert 'unverified' $null 'ax' $false $true $textHash $text.Length; exit 0 }
 
   # Read the value back (the app may need a moment to process the queued input).
   $verified = $false
@@ -359,7 +463,7 @@ try {
   do {
     Start-Sleep -Milliseconds 60
     $now = Resolve-Focus
-    if ($now.kind -eq 'ok' -and -not $now.secure -and $now.token -eq $req.token -and $null -ne $now.text -and $now.valueHash -eq (Sha256Hex $expected)) { $verified = $true; break }
+    if ($now.kind -eq 'ok' -and -not $now.secure -and $now.pid -eq $reqPid -and $now.processStartMs -eq $reqStart -and $now.windowId -eq $req.windowId -and $now.token -eq $req.token -and $null -ne $now.text -and $now.valueHash -eq (Sha256Hex $expected)) { $verified = $true; break }
   } while ([DateTime]::UtcNow -lt $until)
   Emit-Insert $(if ($verified) { 'verified' } else { 'unverified' }) $null 'ax' $false $sanitized $textHash $text.Length
   exit 0

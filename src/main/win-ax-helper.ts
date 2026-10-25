@@ -24,9 +24,9 @@ import { runHelperOnce } from './mac-helper'
 import { WINDOWS_POWERSHELL } from './win-security'
 
 /** Windows PowerShell start, Add-Type and one UI Automation walk; a cold machine needs seconds. */
-const WIN_AX_SNAPSHOT_TIMEOUT_MS = 10_000
+export const WIN_AX_SNAPSHOT_TIMEOUT_MS = 10_000
 /** Modifier wait (1.5 s) + chunked send + a 0.6 s readback, plus start-up and slack. */
-const WIN_AX_INSERT_TIMEOUT_MS = 20_000
+export const WIN_AX_INSERT_TIMEOUT_MS = 20_000
 
 export const WIN_AX_SCRIPT_RELATIVE = join('win-ax', 'metis-win-ax.ps1')
 
