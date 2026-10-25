@@ -96,7 +96,9 @@ export default defineConfig({
           // C32 Part D: the guided grant helper window (src/main/windows/permission-helper-window.ts).
           'permission-helper': resolve(__dirname, 'src/preload/permission-helper.ts'),
           // G43: the annotation window's receive-only preload (src/main/windows/annotation-window.ts).
-          annotation: resolve(__dirname, 'src/preload/annotation.ts')
+          annotation: resolve(__dirname, 'src/preload/annotation.ts'),
+          // G51: the Home window's preload; it reaches the home:* channels only (src/main/windows/home-window.ts).
+          home: resolve(__dirname, 'src/preload/home.ts')
         }
       }
     },

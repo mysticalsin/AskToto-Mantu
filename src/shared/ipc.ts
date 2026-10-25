@@ -1734,25 +1734,6 @@ export const DEFAULT_SETTINGS: Settings = {
   permissionState: DEFAULT_PERMISSION_STATE
 }
 
-export const HOTKEY_ACTIONS: HotkeyAction[] = [
-  'ask',
-  'hide',
-  'reset',
-  'toggle-listen',
-  'metis-command',
-  'capture',
-  'factcheck',
-  'whatnext',
-  'explain',
-  'summarize',
-  'spotlight-ref',
-  'scroll-up',
-  'scroll-down',
-  'scroll-left',
-  'scroll-right',
-  'settings'
-]
-
 export type HotkeyAction =
   | 'ask'
   | 'hide'
@@ -1772,6 +1753,7 @@ export type HotkeyAction =
   | 'scroll-left'
   | 'scroll-right'
   | 'settings'
+  | 'home'
   | 'agenda'
 
 // This file is bundled into main (real Node `process`), preload (same), and the sandboxed renderer
@@ -1806,10 +1788,14 @@ export const DEFAULT_SHORTCUTS: Record<HotkeyAction, string> = {
   'scroll-left': isWindowsPlatform() ? 'Alt+Shift+Left' : 'CommandOrControl+Alt+Left',
   'scroll-right': isWindowsPlatform() ? 'Alt+Shift+Right' : 'CommandOrControl+Alt+Right',
   settings: '', // no global shortcut by default; opened from bar or tray
+  home: isWindowsPlatform() ? 'Alt+Shift+H' : 'Control+Command+A', // G51 Home (Clicky's Control+Command+A on macOS)
   // Agenda is reached from the tray only (the Cluely bar redesign dropped its toolbar button). Kept out
   // of HOTKEY_ACTIONS so it gets no global key / no Settings row, but typed so the tray can trigger it.
   agenda: ''
 }
+
+/** Every bindable global shortcut, in Settings order: the DEFAULT_SHORTCUTS keys except the tray-only agenda. */
+export const HOTKEY_ACTIONS = (Object.keys(DEFAULT_SHORTCUTS) as HotkeyAction[]).filter((a) => a !== 'agenda')
 
 export * from './command-speech'
 

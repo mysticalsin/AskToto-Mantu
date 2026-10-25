@@ -18,5 +18,6 @@ export const SHORTCUT_LABELS: Record<HotkeyAction, string> = {
   'scroll-left': 'Move left',
   'scroll-right': 'Move right',
   settings: 'Open settings',
+  home: 'Open Home',
   agenda: "Today's agenda" // tray-only action; not listed in HOTKEY_ACTIONS so it renders no shortcut row
 }

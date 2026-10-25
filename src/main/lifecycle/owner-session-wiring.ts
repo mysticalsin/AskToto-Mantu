@@ -38,6 +38,7 @@ import { bindMeetingSpeechInvalidation, bootstrapMeetingSpeech } from './meeting
 import { bootMainMemoryPartitions } from './memory-partition-wiring'
 import { createMainOwnerSessionAuthority, type OwnerSessionAuthority } from './owner-session-authority'
 import { bootstrapConnectorAccounts } from '../features/connectors'
+import { bootstrapHome } from '../features/home'
 
 export interface OwnerSessionWiringDeps {
   ipcMain: Pick<IpcMain, 'handle' | 'on'>
@@ -47,6 +48,8 @@ export interface OwnerSessionWiringDeps {
   privateView(): boolean
   /** G73: the provider seam live translation calls through (the same deps as the imported recap). */
   translationProviderDeps(): TranslationCallDeps
+  /** G51: true while main holds a live listening session (the Home window's meeting cue). */
+  listening(): boolean
 }
 
 export interface OwnerSessionWiring {
@@ -212,7 +215,7 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
   })
 
   // G49 conversations: sealed, owner- and tenant-scoped threads with dead-thread linkage, drafts and paged history.
-  bootstrapConversations({
+  const conversations = bootstrapConversations({
     ipcMain,
     authorizeSender,
     requireAuth: () => requireAuth(),
@@ -225,6 +228,18 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     remote: dustConversationState,
     audit: (record) => auditLog('conversation.store', { ...record }),
     workspaceAudit: (record) => auditLog('conversation.workspace', { ...record })
+  })
+  // G51 Home: the window that composes the workspace, the assistants and the role cues; one entry per entry point.
+  bootstrapHome({
+    ipcMain,
+    assertMainWindow,
+    requireAuth: () => requireAuth(),
+    workspace: conversations.workspace,
+    conversations: conversations.service,
+    assistants,
+    listening: deps.listening,
+    audit: (record) => auditLog('home.window', { ...record }),
+    warn: (message) => mainLog.warn(message)
   })
   // G57 user memory: durable preferences and expiring project context, owner-scoped and sealed.
   const userMemory = bootstrapUserMemory({

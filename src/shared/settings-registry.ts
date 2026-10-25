@@ -9,6 +9,7 @@
 import { z } from 'zod'
 import { BaseSettingsSchema, DEFAULT_SETTINGS } from './ipc'
 import { CLOUD_SPEECH_FEATURE } from './broker-speech-settings'
+import { HOME_WINDOW_FEATURE } from './home-window-settings'
 import { OPERATOR_REPORTING_FEATURE } from './operator-reporting-settings'
 import { PROACTIVE_CONTROLS_FEATURE } from './proactive-settings'
 import { SCREEN_OBSERVATION_FEATURE } from './screen-observation-settings'
@@ -48,7 +49,8 @@ export const SETTINGS_FEATURE_MODULES: readonly SettingsFeatureModule[] = [
   SPOKEN_REPLIES_FEATURE,
   SUGGESTIONS_FEATURE,
   VOICE_ACTIONS_FEATURE,
-  LIVE_TRANSLATION_FEATURE
+  LIVE_TRANSLATION_FEATURE,
+  HOME_WINDOW_FEATURE
 ]
 
 const ACRONYMS = new Set(['asr', 'stt', 'llm', 'mcp', 'url', 'id', 'ai', 'cf', 'api', 'cli', 'ui', 'sso', 'jti', 'ocr'])

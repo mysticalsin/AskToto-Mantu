@@ -21,6 +21,7 @@ const ROUTINE_REQUEST_CHANNELS = [
   ROUTINE_IPC.remove
 ]
 import { WORKSPACE_IPC } from '@shared/conversation-workspace'
+import { HOME_IPC, HOME_WINDOW_CHANNELS } from '@shared/home'
 import { CONVERSATION_IPC } from '@shared/conversations'
 import { DATA_RIGHTS_IPC } from '@shared/data-rights'
 import { DICTATION_MEMORY_IPC } from '@shared/dictation-memory'
@@ -87,7 +88,8 @@ function wire() {
     assertMainWindow: vi.fn(),
     currentInputSessionContext: () => ({ authSessionGeneration: 1, contextRevision: 3 }),
     privateView: () => false,
-    translationProviderDeps: () => ({}) as never
+    translationProviderDeps: () => ({}) as never,
+    listening: () => false
   })
   return { ipcMain, wiring }
 }
@@ -119,6 +121,8 @@ describe('owner session wiring', () => {
       ...ROUTINE_REQUEST_CHANNELS,
       ...Object.values(WORKSPACE_IPC),
       ...Object.values(CONVERSATION_IPC),
+      HOME_IPC.open,
+      ...HOME_WINDOW_CHANNELS,
       ...Object.values(USER_MEMORY_IPC),
       ...Object.values(MEETING_RECORD_IPC),
       ...Object.values(SUGGESTION_IPC),
@@ -139,7 +143,8 @@ describe('owner session wiring', () => {
       assertMainWindow: vi.fn(),
       currentInputSessionContext: () => ({ authSessionGeneration: 1, contextRevision: 3 }),
       privateView: () => false,
-      translationProviderDeps: () => ({}) as never
+      translationProviderDeps: () => ({}) as never,
+      listening: () => false
     })
     expect(bootedWith).toEqual([wiring.ownerSession])
     expect(ipcMain.handle).toHaveBeenCalled()
@@ -159,7 +164,8 @@ describe('owner session wiring', () => {
       assertMainWindow: vi.fn(),
       currentInputSessionContext: () => ({ authSessionGeneration: 1, contextRevision: 3 }),
       privateView: () => false,
-      translationProviderDeps: () => ({}) as never
+      translationProviderDeps: () => ({}) as never,
+      listening: () => false
     })
     // Every handler (including owner session, connector accounts, ledger, journal and feature seams) follows policy setup.
     expect(installedAtFirstHandler).toEqual(
@@ -178,6 +184,8 @@ describe('owner session wiring', () => {
             ROUTINE_REQUEST_CHANNELS.length +
             Object.values(CONVERSATION_IPC).length +
             Object.values(WORKSPACE_IPC).length +
+            1 +
+            HOME_WINDOW_CHANNELS.length +
             Object.values(USER_MEMORY_IPC).length +
             Object.values(MEETING_RECORD_IPC).length +
             Object.values(SUGGESTION_IPC).length +

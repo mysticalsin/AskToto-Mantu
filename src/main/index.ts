@@ -232,7 +232,7 @@ import {
   shouldParkHoverRestAfterLeavingSurface,
   topClamp
 } from './island/geometry'
-import { observeExclusiveBounds } from './island/exclusive-bounds-repair'
+import { observeExclusiveBounds, sameRect } from './island/exclusive-bounds-repair'
 import {
   applyRestChrome,
   fitSettingsSurface,
@@ -625,6 +625,7 @@ import { runConsolidationIfDue } from './brain/consolidate'
 import { isJournalCorruptionBlocked } from './brain/corrections'
 import { publishAll, publishMeetingCard, removeWiki } from './brain/publish'
 import { closeIntelligenceWindow, isIntelligenceSender, syncIntelContentProtection } from './intelligence'
+import { homeHandlesActivate, openHome, syncHomeAfterSettings } from './features/home'
 import {
   writeIndex as writeBrainIndex,
   writeGraph as writeBrainGraph,
@@ -2784,25 +2785,13 @@ function ensureExclusiveBoundsEventGuard(w: BrowserWindow, displayId: number): v
   exclusiveBoundsEventGuard = { window: w, displayId, stop }
 }
 
-function hasExclusiveOnboardingBounds(
-  actual: { x: number; y: number; width: number; height: number },
-  expected: { x: number; y: number; width: number; height: number }
-): boolean {
-  return (
-    actual.x === expected.x &&
-    actual.y === expected.y &&
-    actual.width === expected.width &&
-    actual.height === expected.height
-  )
-}
-
 /** A replay only retires its transparent predecessor after the opaque successor already covers its display. */
 function coversExclusiveOnboardingDisplay(w: BrowserWindow, expectedDisplay?: Electron.Display): boolean {
   try {
     if (w.isDestroyed() || !w.isVisible()) return false
     const bounds = w.getBounds()
     const display = expectedDisplay ?? screen.getDisplayMatching(bounds)
-    return hasExclusiveOnboardingBounds(bounds, exclusiveOnboardingBounds(display.bounds, display.workArea))
+    return sameRect(bounds, exclusiveOnboardingBounds(display.bounds, display.workArea))
   } catch {
     return false
   }
@@ -2813,7 +2802,7 @@ function reconcileExclusiveOnboardingBounds(w: BrowserWindow, display: Electron.
   const stage = exclusiveOnboardingBounds(display.bounds, display.workArea)
   try {
     w.setBounds(stage, false)
-    if (!hasExclusiveOnboardingBounds(w.getBounds(), stage)) {
+    if (!sameRect(w.getBounds(), stage)) {
       w.setBounds(stage, false)
       w.setPosition(stage.x, stage.y, false)
     }
@@ -2836,7 +2825,7 @@ function armExclusiveBoundsWatch(w: BrowserWindow, displayId: number): void {
       screen.getAllDisplays().find((candidate) => candidate.id === displayId) ?? screen.getPrimaryDisplay()
     const stage = exclusiveOnboardingBounds(display.bounds, display.workArea)
     try {
-      if (hasExclusiveOnboardingBounds(w.getBounds(), stage)) {
+      if (sameRect(w.getBounds(), stage)) {
         if (Date.now() >= expiresAt) stopExclusiveBoundsWatch()
         return
       }
@@ -5033,6 +5022,7 @@ const shortcutActions: Record<string, () => void> = {
   // a silent no-op with no failure banner either. The tray's own Settings item already sends this same
   // 'settings' hotkey (sendHotkey('settings') above), so this mirrors that.
   settings: () => sendHotkey('settings'),
+  home: () => openHome('shortcut'), // G51: Home opens beside the overlay; the overlay itself is left as it is
   'scroll-up': () => moveBy(0, -60),
   'scroll-down': () => moveBy(0, 60),
   'scroll-left': () => moveBy(-60, 0),
@@ -5240,6 +5230,7 @@ function buildTrayMenu(): Menu {
       }
     },
     { label: label('New', 'reset'), click: () => sendHotkey('reset') },
+    { label: label('Open Home', 'home'), click: () => openHome('tray') },
     { type: 'separator' },
     {
       label: 'Copy diagnostics summary',
@@ -5488,7 +5479,8 @@ function registerIpc(): void {
     assertMainWindow,
     currentInputSessionContext,
     privateView: privateViewOn,
-    translationProviderDeps: transcriptProviderDeps
+    translationProviderDeps: transcriptProviderDeps,
+    listening: () => listeningActive
   })
   contextGrants = composeContextGrants({
     ipcMain,
@@ -5523,6 +5515,7 @@ function registerIpc(): void {
     if (lastAppliedManagedSnapshot !== null && managedSnap !== lastAppliedManagedSnapshot) {
       win?.setContentProtection(contentProtectionOn())
       syncIntelContentProtection() // keep the dashboard window's Private View in lockstep with the overlay
+      syncHomeAfterSettings() // G51: and the Home window's, with its role and quiet cues
       registerShortcuts()
       rebuildTrayMenu()
     }
@@ -5945,6 +5938,7 @@ function registerIpc(): void {
     }
     win?.setContentProtection(contentProtectionOn())
     syncIntelContentProtection() // keep the dashboard window's Private View in lockstep with the overlay
+    syncHomeAfterSettings() // G51: and the Home window's, with its role and quiet cues
     // Only reconfigure the OS login item when that setting actually changed. Calling it on every
     // unrelated save is wasteful and, on unsigned/dev builds, logs a noisy "Operation not permitted".
     // The cache is re-read from the OS after the write, so a refused login item never shows as on (HIG).
@@ -9647,6 +9641,7 @@ if (
 
       app.on('activate', () => {
         if (quitTrace.quitRequested) quitTrace.mark('APP_ACTIVATE_DURING_QUIT')
+        if (homeHandlesActivate()) return // G51: with Home open, the Dock brings Home forward and leaves the overlay parked
         reveal('activate', { focus: true })
         // Bar dock click still opens Settings. Hide/Island launch must stay parked
         // 8×2 — Ultron fresh userdata was 880×1017 Settings / Expand Métis.

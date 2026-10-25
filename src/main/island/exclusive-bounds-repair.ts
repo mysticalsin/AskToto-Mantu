@@ -3,7 +3,8 @@ type Rect = { x: number; y: number; width: number; height: number }
 const MAX_REPAIRS_PER_UNSETTLED_EPISODE = 4
 const STABLE_DWELL_MS = 1_000
 
-function sameRect(a: Rect, b: Rect): boolean {
+/** Exact geometry equality (also the exclusive onboarding stage's own-bounds check in index.ts). */
+export function sameRect(a: Rect, b: Rect): boolean {
   return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
 }
 

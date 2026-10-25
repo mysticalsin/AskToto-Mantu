@@ -120,8 +120,9 @@ export function pendingBadge(count: number): string {
 }
 
 /** The button's full VoiceOver sentence. Glyphs stay aria-hidden; this is the only spoken text. */
-export function peekAriaLabel(v: PeekView, now = Date.now()): string {
-  const parts = ['Show Métis.']
+export function peekAriaLabel(v: PeekView, now = Date.now(), action: 'show' | 'home' = 'show'): string {
+  // The label names what a click does: reveal the bar, or open Home when the Home window is available (G51).
+  const parts = [action === 'home' ? 'Open Home.' : 'Show Métis.']
   const p = v.primary
   if (p.kind === 'activity') parts.push(ACTIVITY_PHRASE[p.source])
   else if (p.kind === 'confirm') parts.push('Confirmation waiting.')
