@@ -1226,6 +1226,22 @@ let axTerminalBundleIds: Set<String> = [
     "io.alacritty", "org.alacritty", "dev.warp.Warp-Stable", "dev.warp.Warp", "com.mitchellh.ghostty",
     "co.zeit.hyper", "org.tabby", "com.raphaelamorim.rio", "com.cmuxterm.app", "net.sourceforge.iTerm"
 ]
+/// Applications positively known to host plain text fields (no shell, no embedded terminal). Terminal-safe is the
+/// DEFAULT: an application that is neither listed here nor showing a single-line field is sanitised and paste-only.
+/// Browsers and editors that embed terminals (VS Code, web consoles) are deliberately not listed.
+let axPlainTextBundleIds: Set<String> = [
+    "com.apple.TextEdit", "com.apple.Notes", "com.apple.mail", "com.apple.iChat", "com.apple.MobileSMS",
+    "com.apple.iWork.Pages", "com.apple.iWork.Keynote", "com.apple.reminders", "com.apple.stickies",
+    "com.microsoft.Word", "com.microsoft.Outlook", "notion.id", "md.obsidian", "com.tinyspeck.slackmacgap"
+]
+/// AX calls to a hung application block for the system default (about 6 s). One second per call, an internal clock:
+/// the clipboard is not touched once 3 s are used, and every wait after it is over by 5 s, well before the 8 s kill.
+let axMessagingTimeout: Float = 1.0
+let axClipboardGateSeconds: TimeInterval = 3.0
+let axPasteDeadlineSeconds: TimeInterval = 5.0
+/// Statuses that mean the attribute was NOT written. Anything else (a messaging timeout, an unknown error) may
+/// still be applied late by the application: that is "attempted", never "nothing written".
+let axDefiniteRefusals: Set<AXError> = [.attributeUnsupported, .notImplemented, .illegalArgument]
 let axMaxValueUnits = 4_000_000
 let axMaxInsertUnits = 32_768
 let axMaxClipboardBytes = 16 * 1_024 * 1_024
@@ -1290,9 +1306,11 @@ func resolveFocusedElement() -> AxResolution {
     guard AXIsProcessTrusted() else { return .permission }
     guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier > 0 else { return .noFocus }
     let appElement = AXUIElementCreateApplication(app.processIdentifier)
+    _ = AXUIElementSetMessagingTimeout(appElement, axMessagingTimeout)
     guard let raw = axCopy(appElement, kAXFocusedUIElementAttribute as String),
           CFGetTypeID(raw) == AXUIElementGetTypeID() else { return .noFocus }
     let element = raw as! AXUIElement
+    _ = AXUIElementSetMessagingTimeout(element, axMessagingTimeout)
     var owner: pid_t = 0
     guard AXUIElementGetPid(element, &owner) == .success, owner == app.processIdentifier else { return .noFocus }
 
@@ -1306,8 +1324,14 @@ func resolveFocusedElement() -> AxResolution {
         || subrole.localizedCaseInsensitiveContains("secure")
         || roleDescription.contains("secure")
         || IsSecureEventInputEnabled()
-    let terminal = axTerminalBundleIds.contains(bundleId)
+    // Terminal-safe is the default. Only a positively known plain-text host skips the sink: a listed application,
+    // or a single-line field (a shell is never one). A terminal signal always wins over a positive one.
+    let terminalHost = axTerminalBundleIds.contains(bundleId)
         || description.contains("terminal") || roleDescription.contains("terminal") || description == "shell"
+        || subrole.localizedCaseInsensitiveContains("terminal") || subrole.localizedCaseInsensitiveContains("console")
+    let singleLine = role == (kAXTextFieldRole as String) || role == (kAXComboBoxRole as String)
+    let plainHost = !terminalHost && (axPlainTextBundleIds.contains(bundleId) || singleLine)
+    let terminal = !plainHost
 
     var windowHash = "none"
     if let windowRaw = axCopy(element, kAXWindowAttribute as String), CFGetTypeID(windowRaw) == AXUIElementGetTypeID() {
@@ -1317,7 +1341,7 @@ func resolveFocusedElement() -> AxResolution {
     let token = String(sha256Hex("\(owner)|\(windowHash)|\(role)|\(subrole)|\(CFHash(element))").prefix(32))
     let textRole = role == (kAXTextFieldRole as String) || role == (kAXTextAreaRole as String)
         || role == (kAXComboBoxRole as String)
-    let editable = textRole && axSettable(element, kAXValueAttribute as String) || terminal && textRole
+    let editable = textRole && axSettable(element, kAXValueAttribute as String) || terminalHost && textRole
 
     var value: String?
     var tooLarge = false
@@ -1436,15 +1460,18 @@ struct AxInsertResult: Encodable {
     let textLength: Int
     /// not_used | restored | kept_newer | left_unrestored
     let clipboard: String
+    /// A write (an AX set or the paste key) may have reached the application, whatever the outcome says.
+    let attempted: Bool
 }
 
 func axInsertResult(
     _ outcome: String, reason: String? = nil, method: String = "none", terminal: Bool = false,
-    sanitized: Bool = false, text: String = "", clipboard: String = "not_used"
+    sanitized: Bool = false, text: String = "", clipboard: String = "not_used", attempted: Bool = false
 ) -> AxInsertResult {
     AxInsertResult(
         outcome: outcome, reason: reason, method: method, terminal: terminal, sanitized: sanitized,
-        textHash: text.isEmpty ? nil : sha256Hex(text), textLength: text.utf16.count, clipboard: clipboard
+        textHash: text.isEmpty ? nil : sha256Hex(text), textLength: text.utf16.count, clipboard: clipboard,
+        attempted: attempted
     )
 }
 
@@ -1464,6 +1491,25 @@ func axWaitForValue(_ element: AXUIElement, expectedHash: String, seconds: TimeI
         RunLoop.current.run(until: Date().addingTimeInterval(0.03))
     } while Date() < deadline
     return false
+}
+
+/// After the paste key: polls until the field shows the paste was handled (the value is the expected one, or the
+/// value or the selection moved) or the deadline passes. `verified` is only the exact expected value.
+func axPollPaste(
+    _ element: AXUIElement, originalHash: String, selection: CFRange?, expectedHash: String, deadline: Date
+) -> (verified: Bool, consumed: Bool) {
+    var consumed = false
+    repeat {
+        if let now = axCopy(element, kAXValueAttribute as String) as? String {
+            let hash = sha256Hex(now)
+            if hash == expectedHash { return (true, true) }
+            if hash != originalHash { consumed = true }
+        }
+        if let range = axRange(element), let before = selection,
+           range.location != before.location || range.length != before.length { consumed = true }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.03))
+    } while Date() < deadline
+    return (false, consumed)
 }
 
 struct SavedPasteboard {
@@ -1515,6 +1561,7 @@ func axStillBound(_ snapshot: AxSnapshot, _ request: AxInsertRequest) -> Bool {
 }
 
 func runAxInsert() -> Never {
+    let axStarted = Date()
     let input = FileHandle.standardInput.readDataToEndOfFile()
     guard let request = try? JSONDecoder().decode(AxInsertRequest.self, from: input),
           request.pid > 0, request.processStartMs > 0, request.selectionLocation >= 0, request.selectionLength >= 0, !request.text.isEmpty,
@@ -1553,13 +1600,15 @@ func runAxInsert() -> Never {
     //    scrollback, not the shell, so only a paste reaches the command line.
     if !terminal, axSettable(snapshot.element, kAXSelectedTextAttribute as String) {
         let status = AXUIElementSetAttributeValue(snapshot.element, kAXSelectedTextAttribute as CFString, text as CFString)
-        if status == .success {
-            let verified = axWaitForValue(snapshot.element, expectedHash: expectedHash, seconds: 0.5)
-            // A success the field does not show is NOT retried by paste: it may still apply late.
-            emitJson(axInsertResult(verified ? "verified" : "unverified", method: "ax", sanitized: sanitized, text: text),
-                     command: "ax-insert")
+        if status == .success || !axDefiniteRefusals.contains(status) {
+            // Only a definite refusal means nothing was written. A success, a messaging timeout or any other status
+            // may still be applied (late) by the application: never retried and never pasted over.
+            let verified = status == .success
+                && axWaitForValue(snapshot.element, expectedHash: expectedHash, seconds: 0.5)
+            emitJson(axInsertResult(verified ? "verified" : "unverified", method: "ax", sanitized: sanitized, text: text,
+                                    attempted: true), command: "ax-insert")
         }
-        // Any other status means nothing was written: only then may the paste fallback run.
+        // A definite refusal: nothing was written, so the paste fallback may run.
     }
     guard request.allowPaste else {
         emitJson(axInsertResult("unsupported", reason: "unsupported", terminal: terminal), command: "ax-insert")
@@ -1585,6 +1634,10 @@ func runAxInsert() -> Never {
     guard pasteboard.changeCount == saved.changeCount else {
         emitJson(axInsertResult("refused", reason: "target_changed", terminal: terminal), command: "ax-insert")
     }
+    // A slow application: leave the clipboard alone once the internal clock says the rest could outlive the kill.
+    guard Date().timeIntervalSince(axStarted) < axClipboardGateSeconds else {
+        emitJson(axInsertResult("refused", reason: "target_changed", terminal: terminal), command: "ax-insert")
+    }
     let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
     let transient = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
     let token = pasteboard.declareTypes([.string, concealed, transient], owner: nil)
@@ -1595,26 +1648,40 @@ func runAxInsert() -> Never {
         if pasteboard.changeCount == token { restorePasteboard(pasteboard, saved) }
         emitJson(axInsertResult("refused", reason: "target_changed", terminal: terminal), command: "ax-insert")
     }
+    // Every exit from here on restores the user's clipboard first, and only while it is still the helper's own.
+    func restoreOwned() -> String {
+        if pasteboard.changeCount == token {
+            restorePasteboard(pasteboard, saved)
+            return "restored"
+        }
+        return "kept_newer"
+    }
     guard let source = CGEventSource(stateID: .hidSystemState),
           let down = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: true),
           let up = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: false) else {
-        if pasteboard.changeCount == token { restorePasteboard(pasteboard, saved) }
-        emitJson(axInsertResult("unsupported", reason: "unsupported", terminal: terminal), command: "ax-insert")
+        let clipboard = restoreOwned()
+        emitJson(axInsertResult("unsupported", reason: "unsupported", terminal: terminal, clipboard: clipboard), command: "ax-insert")
+    }
+    // The last look before the key: focus can move to a password prompt within the same process.
+    guard !IsSecureEventInputEnabled() else {
+        let clipboard = restoreOwned()
+        emitJson(axInsertResult("refused", reason: "secure_field", terminal: terminal, clipboard: clipboard), command: "ax-insert")
     }
     down.flags = .maskCommand
     up.flags = .maskCommand
     down.postToPid(request.pid)
     up.postToPid(request.pid)
-    let verified = terminal ? false : axWaitForValue(snapshot.element, expectedHash: expectedHash, seconds: 0.6)
-    if terminal { RunLoop.current.run(until: Date().addingTimeInterval(0.4)) }
-    // Restore only while the clipboard is still exactly what this helper wrote. A newer copy is never touched.
-    var clipboard = "kept_newer"
-    if pasteboard.changeCount == token {
-        restorePasteboard(pasteboard, saved)
-        clipboard = "restored"
-    }
+    // The clipboard goes back only once the field shows the paste was handled, so a slow application is not left to
+    // paste the user's earlier clipboard. If that is never seen, the result is unverified (never a second paste) and
+    // the clipboard is still restored. A terminal has no readback worth trusting: it waits longer and is never verified.
+    let window: TimeInterval = terminal ? 1.5 : 2.5
+    let deadline = min(Date().addingTimeInterval(window), axStarted.addingTimeInterval(axPasteDeadlineSeconds))
+    let polled = axPollPaste(snapshot.element, originalHash: request.valueHash, selection: snapshot.selection,
+                             expectedHash: expectedHash, deadline: deadline)
+    let verified = !terminal && polled.verified
+    let clipboard = restoreOwned()
     emitJson(axInsertResult(verified ? "verified" : "unverified", method: "paste", terminal: terminal,
-                            sanitized: sanitized, text: text, clipboard: clipboard), command: "ax-insert")
+                            sanitized: sanitized, text: text, clipboard: clipboard, attempted: true), command: "ax-insert")
 }
 
 // MARK: - entry point

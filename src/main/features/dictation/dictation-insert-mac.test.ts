@@ -46,6 +46,7 @@ const inserted = (patch: Partial<AxInsertResult> = {}): AxInsertResult => ({
   textHash: sha(TEXT),
   textLength: TEXT.length,
   clipboard: 'not_used',
+  attempted: false,
   ...patch
 })
 
@@ -215,6 +216,35 @@ describe('createMacDictationPorts: insertion outcomes (G23)', () => {
       evidenceId: `ax:refused:${reason}`
     })
     expect(audits[0]).toMatchObject({ outcome: 'refused', reason })
+  })
+
+  it.each([
+    { outcome: 'refused', reason: 'target_changed', method: 'none' },
+    { outcome: 'refused', reason: 'secure_field', method: 'none' },
+    { outcome: 'unsupported', reason: 'unsupported', method: 'none' }
+  ] as const)('a %j result after a write was attempted is uncertain, never no_effect (G23-1)', async (patch) => {
+    const { client } = fakeClient({ insert: inserted({ ...patch, textHash: null, attempted: true }) })
+    expect(await ports(client).insertion.insert(request())).toEqual({
+      outcome: 'uncertain',
+      evidenceId: 'ax:attempted'
+    })
+    expect(client.insert).toHaveBeenCalledTimes(1)
+  })
+
+  it('a refusal where nothing was attempted stays no_effect', async () => {
+    const { client } = fakeClient({
+      insert: inserted({
+        outcome: 'refused',
+        reason: 'target_changed',
+        method: 'none',
+        textHash: null,
+        attempted: false
+      })
+    })
+    expect(await ports(client).insertion.insert(request())).toEqual({
+      outcome: 'no_effect',
+      evidenceId: 'ax:refused:target_changed'
+    })
   })
 
   it('an element Accessibility cannot write to is unsupported', async () => {

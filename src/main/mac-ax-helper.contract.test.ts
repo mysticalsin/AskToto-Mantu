@@ -62,7 +62,8 @@ const insertJson = {
   sanitized: false,
   textHash: HASH,
   textLength: 3,
-  clipboard: 'not_used'
+  clipboard: 'not_used',
+  attempted: false
 }
 
 describe('ax helper gateway (G23)', () => {
@@ -146,7 +147,8 @@ describe('ax helper gateway (G23)', () => {
           terminal: false,
           sanitized: false,
           textLength: 0,
-          clipboard: 'not_used'
+          clipboard: 'not_used',
+          attempted: false
         })
       )
     ).toMatchObject({ textHash: null })
@@ -271,8 +273,10 @@ describe('metis-mac-helper ax-*: privacy and safety by construction (G23)', () =
     const paste = insert.indexOf('NSPasteboard.general')
     expect(ax).toBeGreaterThan(-1)
     expect(paste).toBeGreaterThan(ax)
-    // A success is final (verified or unverified): there is no path from it to the paste.
-    expect(insert).toMatch(/if status == \.success \{[\s\S]*?command: "ax-insert"\)\n {8}\}/)
+    // A success or an ambiguous status is final (verified or unverified): there is no path from it to the paste.
+    expect(insert).toMatch(
+      /if status == \.success \|\| !axDefiniteRefusals\.contains\(status\) \{[\s\S]*?command: "ax-insert"\)\n {8}\}/
+    )
     expect(insert.slice(paste)).toMatch(/resolveFocusedElement\(\)/)
     expect(insert).toMatch(/guard request\.allowPaste/)
   })
@@ -333,10 +337,100 @@ describe('metis-mac-helper ax-*: privacy and safety by construction (G23)', () =
     )
   })
 
-  it('classifies terminals by bundle id and by what the element says it is', () => {
+  it('G23-4: terminal-safe is the default; only a positively known plain-text host skips it', () => {
+    const resolve = block('func resolveFocusedElement')
+    // A deny-list result alone no longer decides: unknown hosts are sanitised.
+    expect(resolve).toMatch(/let terminalHost = axTerminalBundleIds\.contains\(bundleId\)/)
+    expect(resolve).toMatch(/description\.contains\("terminal"\)/)
+    expect(resolve).toMatch(
+      /let plainHost = !terminalHost && \(axPlainTextBundleIds\.contains\(bundleId\) \|\| singleLine\)/
+    )
+    expect(resolve).toMatch(/let terminal = !plainHost/)
     expect(swift).toContain('"com.apple.Terminal"')
     expect(swift).toContain('"com.googlecode.iterm2"')
-    expect(block('func resolveFocusedElement')).toMatch(/description\.contains\("terminal"\)/)
+    expect(swift).toContain('"com.apple.TextEdit"')
+    // A terminal-only exemption (non-settable text area) must not widen to every unknown app.
+    expect(resolve).toMatch(/terminalHost && textRole/)
+    expect(resolve).not.toMatch(/terminal && textRole/)
+  })
+
+  it('G23-4: every sanitised target is paste-only, so an AX write into a scrollback is never a "verified" insert', () => {
+    expect(block('func runAxInsert')).toMatch(/if !terminal, axSettable/)
+  })
+})
+
+describe('metis-mac-helper ax-insert: ambiguous AX statuses, messaging timeout, safe restore (G23 security review)', () => {
+  const insert = (): string => block('func runAxInsert')
+
+  it('G23-1: only definite refusals fall through to paste; every other status is unverified with no paste', () => {
+    const body = insert()
+    const definite = body.slice(body.indexOf('AXUIElementSetAttributeValue'), body.indexOf('guard request.allowPaste'))
+    expect(swift).toMatch(
+      /let axDefiniteRefusals: Set<AXError> = \[\.attributeUnsupported, \.notImplemented, \.illegalArgument\]/
+    )
+    expect(definite).toMatch(/if status == \.success \|\| !axDefiniteRefusals\.contains\(status\)/)
+    expect(definite).toMatch(/"unverified"/)
+    expect(definite).toMatch(/attempted: true/)
+    // The ambiguous branch emits (Never returns) before the paste fallback is reachable.
+    expect(definite.indexOf('emitJson')).toBeGreaterThan(-1)
+    expect(block('struct AxInsertResult')).toMatch(/let attempted: Bool/)
+  })
+
+  it('G23-3: an AX messaging timeout is set on the system, the app and the element', () => {
+    const resolve = block('func resolveFocusedElement')
+    expect(swift).toMatch(/let axMessagingTimeout: Float = 1\.0/)
+    expect(resolve).toMatch(/AXUIElementSetMessagingTimeout\(appElement, axMessagingTimeout\)/)
+    expect(resolve).toMatch(/AXUIElementSetMessagingTimeout\(element, axMessagingTimeout\)/)
+    expect(resolve.indexOf('AXUIElementSetMessagingTimeout(appElement')).toBeLessThan(
+      resolve.indexOf('kAXFocusedUIElementAttribute')
+    )
+  })
+
+  it('G23-3: an internal deadline keeps the clipboard untouched when slow, and bounds every wait after it', () => {
+    const body = insert()
+    expect(swift).toMatch(/let axClipboardGateSeconds: TimeInterval = 3\.0/)
+    expect(swift).toMatch(/let axPasteDeadlineSeconds: TimeInterval = 5\.0/)
+    const gate = body.indexOf('axClipboardGateSeconds')
+    expect(gate).toBeGreaterThan(body.indexOf('axStillBound(again, request)'))
+    expect(gate).toBeLessThan(body.indexOf('declareTypes('))
+    expect(body).toMatch(/axPasteDeadlineSeconds/)
+  })
+
+  it('G23-3: every exit after the clipboard was overwritten restores first', () => {
+    const body = insert()
+    const after = body.slice(body.indexOf('declareTypes('))
+    // Past the successful write, each emitJson is preceded by a restore call.
+    const posted = after.slice(after.indexOf('guard let source'))
+    const emits = [...posted.matchAll(/emitJson\(/g)]
+    expect(emits.length).toBeGreaterThanOrEqual(3)
+    for (const emit of emits) {
+      expect(posted.slice(0, emit.index).split('restoreOwned()').length - 1, 'restore before emit').toBeGreaterThan(0)
+    }
+    expect(body).toMatch(/func restoreOwned\(\) -> String/)
+  })
+
+  it('G23-2: the key is posted only after a last secure-input check, and nothing ever pastes the saved clipboard', () => {
+    const body = insert()
+    const post = body.indexOf('down.postToPid')
+    expect(body.slice(0, post)).toMatch(/IsSecureEventInputEnabled\(\)[\s\S]*$/)
+    expect(body.lastIndexOf('IsSecureEventInputEnabled()', post)).toBeGreaterThan(body.indexOf('guard let source'))
+    // Exactly one paste is ever posted: one down, one up. The restore path never posts a key.
+    expect([...body.matchAll(/postToPid\(/g)].length).toBe(2)
+    const restore = body.slice(body.indexOf('func restoreOwned'), body.indexOf('guard let source'))
+    expect(restore).not.toMatch(/postToPid|CGEvent/)
+  })
+
+  it('G23-2: the restore waits for the paste to be consumed (value or selection moved) within the deadline', () => {
+    const poll = block('func axPollPaste')
+    expect(poll).toMatch(/kAXValueAttribute/)
+    expect(poll).toMatch(/originalHash/)
+    expect(poll).toMatch(/deadline/)
+    const body = insert()
+    expect(body).toMatch(/axPollPaste\(/)
+    expect(body.indexOf('axPollPaste(')).toBeGreaterThan(body.indexOf('up.postToPid'))
+    expect(body.indexOf('axPollPaste(')).toBeLessThan(body.lastIndexOf('restoreOwned()'))
+    // An unconfirmed paste is reported unverified, never verified.
+    expect(body).toMatch(/verified \? "verified" : "unverified"/)
   })
 })
 
