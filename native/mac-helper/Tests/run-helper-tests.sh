@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Behavioural tests for the metis-mac-helper sidecar: compiles native/mac-helper/main.swift for the host
+# Behavioural tests for the metis-mac-helper sidecar: compiles native/mac-helper/*.swift for the host
 # architecture and drives the real binary through its argument parsing, proc-info, screen-metrics and ocr
 # subcommands. Black-box on purpose: main.swift is top-level script code, so the contract worth pinning is
 # the stdout/stderr/exit-code protocol the TypeScript consumers parse. macOS only.
@@ -19,7 +19,7 @@ fail() { echo "FAIL - $1"; failures=$((failures + 1)); }
 expect_exit() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1 (exit $3, wanted $2)"; fi; }
 py() { /usr/bin/python3 -c "$1"; }
 
-swiftc -O -o "$helper" "$here/../main.swift" || { echo "FAIL - compile main.swift"; exit 1; }
+swiftc -O -o "$helper" "$here/../main.swift" "$here/../ComputerControl.swift" || { echo "FAIL - compile main.swift"; exit 1; }
 
 # --- entry-point argument parsing ------------------------------------------------------------------
 err="$("$helper" 2>&1 >/dev/null)"; code=$?
@@ -255,6 +255,93 @@ if printf '%s' "$out" | py 'import json,sys; d=json.load(sys.stdin); assert d["o
 out="$(printf '{"pid":1,"processStartMs":1,"windowId":"w","token":"t","valueHash":"%s","valueLength":0,"selectionLocation":0,"selectionLength":0,"text":"synthetic","allowPaste":true}' "$(printf 'a%.0s' $(seq 64))" | "$helper" ax-insert 2>/dev/null)"; code=$?
 expect_exit "ax-insert with a request that matches no field exits 0" 0 "$code"
 if printf '%s' "$out" | py 'import json,sys; d=json.load(sys.stdin); assert d["outcome"]=="refused" and d["reason"] in ("permission","target_changed","secure_field") and d["method"]=="none" and d["attempted"] is False'; then pass "ax-insert writes nothing for a field it cannot match"; else fail "ax-insert unmatched: $out"; fi
+
+# --- ax-control (G38; the Métis-owned Accessibility helper). None of this needs the Accessibility grant and nothing
+# --- here snapshots or acts on a real window: malformed requests, the never-drive list and stale tokens are all
+# --- refused before any Accessibility call, and a snapshot of pid 1 (never frontmost) is refused with permission or
+# --- not_frontmost, whichever the host's grant state is.
+err="$("$helper" 2>&1 >/dev/null)"
+case "$err" in *usage:*ax-control*) pass "usage lists ax-control" ;; *) fail "usage lists ax-control: $err" ;; esac
+"$helper" ax-control --bogus >/dev/null 2>&1; code=$?
+expect_exit "ax-control rejects an argument" 1 "$code"
+
+HELPER="$helper" /usr/bin/python3 - <<'PYEOF'
+import json, os, subprocess, sys
+
+TOKEN = "0123456789abcdef0123456789abcdef"
+WINDOW = "w0123456789abcdef"
+def act(i, **kw):
+    base = {"v": 1, "id": i, "op": "act", "pid": 4242, "processStartMs": 1700000000000, "windowId": WINDOW,
+            "revision": 1, "token": TOKEN, "action": "press"}
+    base.update(kw)
+    return base
+
+cases = [
+    # (name, request line, expected id, expected fields)
+    ("hello", {"v": 1, "id": "h1", "op": "hello"}, "h1", {"op": "hello", "status": "ok"}),
+    ("not json", "this is not json", "invalid", {"op": "error", "status": "refused", "reason": "invalid_request"}),
+    ("wrong version", {"v": 2, "id": "a1", "op": "hello"}, "a1", {"status": "refused", "reason": "invalid_request"}),
+    ("unknown op", {"v": 1, "id": "a2", "op": "click"}, "a2", {"status": "refused", "reason": "invalid_request"}),
+    ("bad id", {"v": 1, "id": "has space", "op": "hello"}, "invalid", {"status": "refused", "reason": "invalid_request"}),
+    ("snapshot without a pid", {"v": 1, "id": "s1", "op": "snapshot", "bundleId": "com.apple.finder"}, "s1",
+     {"op": "snapshot", "status": "refused", "reason": "invalid_request"}),
+    ("snapshot of Metis itself", {"v": 1, "id": "s2", "op": "snapshot", "bundleId": "com.mantu.asktoto", "pid": 4242}, "s2",
+     {"status": "refused", "reason": "denied_app"}),
+    ("snapshot of a credential prompt", {"v": 1, "id": "s3", "op": "snapshot", "bundleId": "com.apple.SecurityAgent", "pid": 4242}, "s3",
+     {"status": "refused", "reason": "denied_app"}),
+    ("act with no snapshot is stale", act("t1"), "t1", {"op": "act", "status": "refused", "reason": "stale_token"}),
+    ("act without a token", {k: v for k, v in act("t2").items() if k != "token"}, "t2", {"status": "refused", "reason": "invalid_request"}),
+    ("act with a non-hex token", act("t3", token="zzzz"), "t3", {"status": "refused", "reason": "invalid_request"}),
+    ("act with an unknown action", act("t4", action="drag"), "t4", {"status": "refused", "reason": "invalid_request"}),
+    ("press carrying a value", act("t5", value="x"), "t5", {"status": "refused", "reason": "invalid_request"}),
+    ("set-value without a value", act("t6", action="set-value"), "t6", {"status": "refused", "reason": "invalid_request"}),
+    ("set-value that is too long", act("t7", action="set-value", value="a" * 4001), "t7", {"status": "refused", "reason": "value_too_large"}),
+    ("act with a zero revision", act("t8", revision=0), "t8", {"status": "refused", "reason": "invalid_request"}),
+    ("release", {"v": 1, "id": "r1", "op": "release"}, "r1", {"op": "release", "status": "ok"}),
+]
+lines = [c[1] if isinstance(c[1], str) else json.dumps(c[1]) for c in cases]
+# A snapshot of pid 1 (launchd is never the frontmost app); then an act that must still be stale.
+extra = [json.dumps({"v": 1, "id": "p1", "op": "snapshot", "bundleId": "com.apple.finder", "pid": 1}),
+         json.dumps(act("t9"))]
+proc = subprocess.Popen([os.environ["HELPER"], "ax-control"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE, text=True)
+try:
+    out, err = proc.communicate("\n".join(lines + extra) + "\n", timeout=30)
+except subprocess.TimeoutExpired:
+    proc.kill()
+    print("FAIL - ax-control did not exit when stdin closed")
+    sys.exit(1)
+failed = 0
+def check(name, ok, detail=""):
+    global failed
+    if ok:
+        print("ok   - ax-control " + name)
+    else:
+        failed += 1
+        print("FAIL - ax-control " + name + (": " + str(detail) if detail else ""))
+check("exits 0 when stdin closes", proc.returncode == 0, proc.returncode)
+check("writes nothing to stderr", err == "", err)
+replies = [json.loads(l) for l in out.splitlines()]
+check("answers every request exactly once, in order", len(replies) == len(cases) + len(extra), len(replies))
+for (name, _, want_id, want), reply in zip(cases, replies):
+    ok = reply.get("v") == 1 and reply.get("id") == want_id and all(reply.get(k) == v for k, v in want.items())
+    check(name, ok, reply)
+if len(replies) == len(cases) + len(extra):
+    hello = replies[0]
+    check("hello reports trusted and secureInput booleans without prompting",
+          isinstance(hello.get("trusted"), bool) and isinstance(hello.get("secureInput"), bool), hello)
+    snap = replies[len(cases)]
+    check("snapshot of a process that is not in front is refused", snap.get("status") == "refused"
+          and snap.get("reason") in ("permission", "not_frontmost") and "nodes" not in snap, snap)
+    check("act after a refused snapshot is stale", replies[len(cases) + 1].get("reason") == "stale_token", replies[-1])
+sys.exit(1 if failed else 0)
+PYEOF
+code=$?
+if [ "$code" -ne 0 ]; then failures=$((failures + 1)); fi
+
+# Closing stdin is the way Métis stops the helper; it must not linger.
+sleep_probe="$(printf '' | "$helper" ax-control >/dev/null 2>&1; echo $?)"
+expect_exit "ax-control exits 0 on an empty stdin" 0 "$sleep_probe"
 
 if [ "$failures" -eq 0 ]; then echo "all helper tests passed"; exit 0; fi
 echo "$failures helper test(s) failed"

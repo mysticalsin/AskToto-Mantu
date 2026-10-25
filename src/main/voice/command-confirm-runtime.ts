@@ -20,6 +20,11 @@ import {
 } from '../tasks/desktop-action-task-runtime'
 import { taskBrowserRuntime, releaseAllTaskBrowserWindows } from '../task-browser/task-browser-runtime'
 import type { TaskBrowserIpcRuntime } from '../ipc/task-browser-ipc'
+import {
+  createComputerControlRuntime,
+  releaseComputerControl,
+  setComputerControl
+} from '../computer-control/computer-control-runtime'
 import { createGestureBindings } from './gesture-binding'
 import { createCommandPreflight } from './command-preflight'
 import { createConfirmFocus } from './confirm-focus'
@@ -84,6 +89,8 @@ export function createCommandConfirmRuntime(options: CommandConfirmRuntimeOption
     idleTimer.unref?.()
     return watcher
   }
+  // G38: the Accessibility helper's port. Lazy: no process runs until the action-selection loop uses it.
+  setComputerControl(createComputerControlRuntime({ isRecordingMeeting: options.isRecordingMeeting }))
   const gestures = createGestureBindings({ frontmost: () => ensureWatcher().current() })
   setDesktopActionGestureSource({
     bindingFor: (webContentsId) => gestures.current(webContentsId),
@@ -129,6 +136,8 @@ export function createCommandConfirmRuntime(options: CommandConfirmRuntimeOption
         tasks.stopTasks(reason)
         // G41: Stop, sign-out and lock also close the task windows, so a browser never outlives its task.
         releaseAllTaskBrowserWindows()
+        // G38: ...and end the Accessibility helper, so no element token outlives the step that asked for it.
+        releaseComputerControl('stop')
       },
       preflight: (request, stage) => {
         ensureWatcher()
@@ -152,6 +161,7 @@ export function createCommandConfirmRuntime(options: CommandConfirmRuntimeOption
       setDesktopActionFocusHost(null)
       gestures.clear()
       releaseAllTaskBrowserWindows()
+      setComputerControl(null)
       stopWatcher()
     }
   }

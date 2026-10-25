@@ -96,6 +96,10 @@
 //                     a paste: it writes the clipboard, keeps the change count as an ownership token, pastes, and
 //                     restores the previous clipboard only if the change count is still its token. Terminals take
 //                     the paste only, with control characters removed and no Return. Prints ONE JSON object.
+//   ax-control        Long-running (G38). The Métis-owned Accessibility helper for computer control: a JSON-lines
+//                     request/response loop on stdin/stdout (hello, snapshot, act, release) with opaque per-snapshot
+//                     element tokens, one confirmed action per call, readback and typed stale-token refusals. The
+//                     whole implementation is native/mac-helper/ComputerControl.swift; this file only dispatches.
 //   watch-modifiers [--interval-ms N]  Long-running, permission-free (V01, the voice hold chord). Polls two idle
 //                     state queries every N ms (default 40, clamped to 20-200): which modifier keys are down
 //                     (CGEventSource.flagsState, device-dependent bits kept so Right Command differs from Left)
@@ -1688,11 +1692,13 @@ func runAxInsert() -> Never {
 
 let arguments = CommandLine.arguments
 guard arguments.count >= 2 else {
-    fail("usage: metis-mac-helper <watch-frontmost|ocr|transcribe|screen-metrics|stat-flags|proc-info|supervise|stall-watch|code-identity|bundle-copies|tcc-status|automation-ask|activate-pid|ax-focus-snapshot|ax-insert|watch-modifiers|speak|speak-voices|calendar-status|calendar-access-ask|calendar-event-create|calendar-event-read> [path|-]")
+    fail("usage: metis-mac-helper <watch-frontmost|ocr|transcribe|screen-metrics|stat-flags|proc-info|supervise|stall-watch|code-identity|bundle-copies|tcc-status|automation-ask|activate-pid|ax-focus-snapshot|ax-insert|ax-control|watch-modifiers|speak|speak-voices|calendar-status|calendar-access-ask|calendar-event-create|calendar-event-read> [path|-]")
 }
 switch arguments[1] {
 case "watch-frontmost":
     watchFrontmost()
+case "ax-control":
+    runAxControl(Array(arguments.dropFirst(2)))
 case "watch-modifiers":
     watchModifiers(Array(arguments.dropFirst(2)))
 case "ocr":

@@ -449,6 +449,9 @@ export type AuditEvent =
   // G40: the separate decision before Métis takes foreground control, and Escape giving it back. Action id and closed enums only.
   | 'task.focus_requested'
   | 'task.escape_release'
+  // G38: a computer-control snapshot or act (closed words: outcome, reason, action, evidence, an element count; never a label, a value, a token, an app or a window).
+  | 'computer.snapshot'
+  | 'computer.act'
   // G37: a scoped handoff envelope was shown for review, or refused. Origin (allowlisted) and kind, or a closed reason; never payload text.
   | 'handoff.accepted'
   | 'handoff.rejected'
