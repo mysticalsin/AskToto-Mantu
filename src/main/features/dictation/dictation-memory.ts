@@ -57,7 +57,8 @@ export interface DictationMemoryAuditRecord {
 
 /** What a dictation session reports. Every call is synchronous, contained and fire-and-forget. */
 export interface DictationMemorySink {
-  segmentRecognized(turnId: string, text: string): void
+  /** `text` is what is inserted and recovered; `raw` (the recognizer's own text) is kept beside it when it differs. */
+  segmentRecognized(turnId: string, text: string, raw?: string): void
   draftPreserved(turnId: string, draft: PriorDraft): void
   inserted(turnId: string, text: string): void
   turnEnded(turnId: string): void
@@ -209,9 +210,9 @@ export function createDictationMemory(deps: DictationMemoryDeps): DictationMemor
   }
 
   const sink: DictationMemorySink = {
-    segmentRecognized(turnId, text) {
+    segmentRecognized(turnId, text, raw) {
       try {
-        background(() => journal.appendSegment(turnId, text))
+        background(() => journal.appendSegment(turnId, text, raw))
       } catch {
         /* never reaches the dictation */
       }

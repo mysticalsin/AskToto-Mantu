@@ -69,7 +69,11 @@ export interface DictationJournalDeps {
 }
 
 export interface DictationJournal {
-  appendSegment(turnId: string, text: string): Promise<JournalOutcome>
+  /**
+   * `text` is what the person gets back; `raw` (the recognizer's own text, G25 revision 1) is kept beside it when it
+   * differs and is never offered.
+   */
+  appendSegment(turnId: string, text: string, raw?: string): Promise<JournalOutcome>
   preserveDraft(
     turnId: string,
     draft: Pick<PriorDraft, 'text' | 'reason' | 'state' | 'preservedAtMs'>
@@ -99,7 +103,12 @@ const EntrySchema = z
     updatedAtMs: z.number().int().nonnegative(),
     offered: z.boolean(),
     segments: z.array(
-      z.object({ seq: z.number().int().nonnegative(), text: z.string(), atMs: z.number().int().nonnegative() })
+      z.object({
+        seq: z.number().int().nonnegative(),
+        text: z.string(),
+        raw: z.string().optional(),
+        atMs: z.number().int().nonnegative()
+      })
     ),
     prior: z
       .object({
@@ -274,7 +283,7 @@ export function createDictationJournal(deps: DictationJournalDeps): DictationJou
   return {
     idFor: fileIdFor,
 
-    async appendSegment(turnId, text) {
+    async appendSegment(turnId, text, raw) {
       const refusal = precheck(turnId, text)
       if (refusal) return { status: 'refused', reason: refusal }
       const id = fileIdFor(turnId)
@@ -286,7 +295,15 @@ export function createDictationJournal(deps: DictationJournalDeps): DictationJou
         return {
           ...entry,
           updatedAtMs: deps.now(),
-          segments: [...entry.segments, { seq: entry.segments.length, text, atMs: deps.now() }]
+          segments: [
+            ...entry.segments,
+            {
+              seq: entry.segments.length,
+              text,
+              ...(raw !== undefined && raw !== text && raw.length <= limits.maxSegmentChars ? { raw } : {}),
+              atMs: deps.now()
+            }
+          ]
         }
       })
     },

@@ -6,7 +6,7 @@ import type { DictationMemorySink } from './dictation-memory'
 import { DictationSession, type DictationSessionDeps } from './dictation-session'
 
 // Synthetic fixtures only: no real application, window or text.
-const TEXT = 'synthetic dictated sentence for the guard'
+const TEXT = 'Synthetic dictated sentence for the guard'
 const NOW = 5_000_000
 
 const target = (patch: Partial<DictationTarget> = {}, now = NOW): DictationTarget => ({
@@ -40,6 +40,7 @@ function setup(
     mint?: boolean
     enabled?: boolean
     memory?: DictationMemorySink
+    language?: () => string
   } = {}
 ) {
   const calls = {
@@ -63,7 +64,7 @@ function setup(
   const flags = { enabled: over.enabled ?? true, mint: over.mint ?? true }
   let n = 0
   const deps: DictationSessionDeps = {
-    settings: () => ({ enabled: flags.enabled }),
+    settings: () => ({ enabled: flags.enabled, language: over.language?.() }),
     gate: {
       signedIn: () => true,
       meetingReserved: () => false,
@@ -528,14 +529,18 @@ describe('DictationSession: the recognized text and the typed insertion port (G2
 
 function recordingMemory(over: Partial<DictationMemorySink> = {}) {
   const events: Array<[string, ...unknown[]]> = []
+  const raws: Array<[string, string, string]> = []
   const sink: DictationMemorySink = {
-    segmentRecognized: (turnId, text) => events.push(['segment', turnId, text]),
+    segmentRecognized: (turnId, text, raw) => {
+      events.push(['segment', turnId, text])
+      if (raw !== undefined && raw !== text) raws.push([turnId, text, raw])
+    },
     draftPreserved: (turnId, draft) => events.push(['preserved', turnId, draft.text, draft.reason]),
     inserted: (turnId, text) => events.push(['inserted', turnId, text]),
     turnEnded: (turnId) => events.push(['ended', turnId]),
     ...over
   }
-  return { events, sink }
+  return { events, raws, sink }
 }
 
 const verifiedPort = (request: DictationInsertRequest): Promise<DictationInsertionResult> =>
@@ -684,27 +689,70 @@ describe('DictationSession: reject only exact empty recognizer sentinels (G25)',
   })
 
   it.each([
-    'Thank you for watching',
-    'Thank you for watching 2',
-    'Please subscribe',
-    'Do not rename McDonald',
-    '谢谢观看',
-    'ご視聴ありがとうございました',
-    'ขอบคุณที่รับชม',
-    'um',
-    'er',
-    '123?!',
-    '.',
-    '(music)',
-    '<|unknown|>',
-    '[BLANK_AUDIO] spoken words',
-    'spoken words <|nospeech|>'
-  ])('passes legitimate or mixed-marker text byte-identically: %j', async (transcript) => {
+    ['Thank you for watching', 'Thank you for watching'],
+    ['Please subscribe', 'Please subscribe'],
+    ['Do not rename McDonald', 'Do not rename McDonald'],
+    ['谢谢观看', '谢谢观看'],
+    ['ご視聴ありがとうございました', 'ご視聴ありがとうございました'],
+    ['ขอบคุณที่รับชม', 'ขอบคุณที่รับชม'],
+    ['123?!', '123?!'],
+    ['[BLANK_AUDIO] spoken words', 'Spoken words'],
+    ['spoken words <|nospeech|>', 'Spoken words'],
+    ['um  we do not ship , uh friday', 'We do not ship, friday'],
+    ['私は 田中 さん に 会いました', '私は田中さんに会いました']
+  ])('inserts the corrected text for %j, never a changed word', async (transcript, inserted) => {
     const ctx = setup({ insert: { outcome: 'unsupported' } })
     await listenAndRelease(ctx)
     ctx.session.onTranscript(transcript)
     await flush()
     expect(ctx.insert).toHaveBeenCalledTimes(1)
-    expect(ctx.insert.mock.calls[0]![0].args.text).toBe(transcript)
+    expect(ctx.insert.mock.calls[0]![0].args.text).toBe(inserted)
+  })
+
+  it.each([
+    'um',
+    'er',
+    '.',
+    '...',
+    'えっと',
+    'เอ่อ'
+  ])('a near-empty capture %j inserts nothing and never observes a target (silence gate)', async (transcript) => {
+    const ctx = setup()
+    await listenAndRelease(ctx)
+    ctx.session.onTranscript(transcript)
+    await flush()
+    expect(ctx.captureTarget).toHaveBeenCalledTimes(1)
+    expect(ctx.insert).not.toHaveBeenCalled()
+    expect(ctx.session.snapshot()).toMatchObject({ state: 'failed', reason: 'no_speech' })
+    expect(ctx.session.revisionsOf('turn-1')).toBeNull()
+  })
+
+  it('keeps the raw and corrected revisions side by side, journals both and recovers the corrected one', async () => {
+    const memory = recordingMemory()
+    const ctx = setup({ memory: memory.sink, insert: { outcome: 'unsupported' } })
+    await listenAndRelease(ctx)
+    ctx.session.onTranscript('um  hello ,  world')
+    await flush()
+    expect(ctx.session.revisionsOf('turn-1')).toEqual({ raw: 'um  hello ,  world', corrected: 'Hello, world' })
+    expect(ctx.insert.mock.calls[0]![0].args.text).toBe('Hello, world')
+    expect(memory.raws).toEqual([['turn-1', 'Hello, world', 'um  hello ,  world']])
+    // The guard keeps the corrected draft for the person; the raw is in the journal and in revisionsOf.
+    ctx.session.dispose()
+    expect(ctx.session.priorDrafts().map((draft) => draft.text)).toEqual(['Hello, world'])
+    expect(ctx.session.revisionsOf('turn-1')).toBeNull()
+  })
+
+  it('a pinned dictation language wins over detection, read for each turn', async () => {
+    const lang = { value: 'en' }
+    const ctx = setup({ insert: { outcome: 'unsupported' }, language: () => lang.value })
+    await listenAndRelease(ctx)
+    ctx.session.onTranscript('we said i am here')
+    await flush()
+    expect(ctx.insert.mock.calls[0]![0].args.text).toBe('We said I am here')
+    lang.value = 'fr'
+    await listenAndRelease(ctx)
+    ctx.session.onTranscript('we said i am here')
+    await flush()
+    expect(ctx.insert.mock.calls[1]![0].args.text).toBe('We said i am here')
   })
 })
