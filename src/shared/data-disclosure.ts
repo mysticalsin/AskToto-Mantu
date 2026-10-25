@@ -386,6 +386,20 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     ]
   },
   {
+    id: 'handoff-replay-guard',
+    kind: 'app-component',
+    title: 'Link handoff replay guard',
+    reads: 'Nothing personal: the one-time codes of metis:// links Métis already accepted, and when each expires.',
+    storedAt: ON_THIS_MAC,
+    privacyClass: 'P0',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'Each code is kept until it expires.',
+    howToDelete: NOT_YET_STATED,
+    userDataEntries: ['handoff-nonces.json'],
+    evidence: ['src/main/features/handoff/handoff-wiring']
+  },
+  {
     id: 'app-components',
     kind: 'app-component',
     title: 'Speech and AI models',

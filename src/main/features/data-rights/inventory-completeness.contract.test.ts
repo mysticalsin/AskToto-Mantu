@@ -146,6 +146,10 @@ describe('data store inventory completeness (G82)', () => {
 
 /** Filename literals in feature code that are not stores of owner data: reviewed, with the reason. */
 const REVIEWED_FILE_LITERALS: ReadonlyMap<string, string> = new Map([
+  [
+    'handoff-nonces.json',
+    'single-use metis:// handoff nonces and their expiry (G37): replay protection, no owner content'
+  ],
   ['key.v1', 'sealing key of the user-memory / dictation stores, not owner content'],
   ['receipts.v1.json', 'the file inside the transcript-receipts folder the save-receipts row erases'],
   ['${id}.dj1', 'a file inside the dictation-memory/journal folder the dictation-memory row erases'],
