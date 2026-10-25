@@ -13,6 +13,7 @@ import { auditLog } from '../logger'
 import { macHelperPath, macHelperPresent } from '../mac-helper'
 import { currentPartitionId } from '../memory-partition/memory-access'
 import { createJsonLineHelperHost } from '../infra/process/json-line-helper-host'
+import { runActionLoop, type ActionLoopRequest, type ActionLoopResult } from './action-loop'
 import { createComputerControl, type ComputerReleaseReason } from './computer-control'
 import { superviseComputerControl, type SupervisedComputerControl } from './helper-supervisor'
 import { createFileReceiptIo } from './receipt-file-io'
@@ -65,4 +66,25 @@ export function computerControl(): SupervisedComputerControl | null {
 /** Stop, sign-out, lock and quit: end the helper and drop every token. Safe before the runtime exists. */
 export function releaseComputerControl(reason: ComputerReleaseReason): void {
   shared?.release(reason)
+}
+
+/**
+ * G42: runs a confirmed plan through the bounded action-selection loop on the one supervised port. The step lease (G06)
+ * and the Escape hold (G40) of the calling task arrive as `lease`; the meeting guard is the port's own (it refuses every
+ * snapshot and act while a meeting records, and the loop stops on that refusal). Without a runtime nothing is attempted.
+ */
+export function runComputerPlan(request: ActionLoopRequest): Promise<ActionLoopResult> {
+  const port = shared
+  if (!port) {
+    return Promise.resolve({
+      status: 'stopped',
+      reason: 'port_refused',
+      detail: 'helper_unavailable',
+      stepIndex: 0,
+      idempotencyKey: null,
+      actInFlight: false,
+      steps: []
+    })
+  }
+  return runActionLoop({ port, now: Date.now, audit: (event, metadata) => auditLog(event, metadata) }, request)
 }

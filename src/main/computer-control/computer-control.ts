@@ -136,7 +136,8 @@ export function cleanApplicationText(text: string, max: number): string {
   return out.trimEnd()
 }
 
-function deniedBundle(bundleId: string): boolean {
+/** Métis itself and credential or security prompts: never driven, whatever a plan or a grant says. */
+export function isDeniedComputerApp(bundleId: string): boolean {
   return DENIED_BUNDLE_IDS.has(bundleId) || DENIED_BUNDLE_PREFIXES.some((prefix) => bundleId.startsWith(prefix))
 }
 
@@ -250,7 +251,7 @@ export function createComputerControl(deps: ComputerControlDeps): ComputerContro
       if (!BUNDLE_ID.test(grant.bundleId) || !Number.isSafeInteger(grant.pid) || grant.pid <= 0) {
         return Promise.resolve(refuse('invalid_request'))
       }
-      if (deniedBundle(grant.bundleId)) return Promise.resolve(refuse('denied_app'))
+      if (isDeniedComputerApp(grant.bundleId)) return Promise.resolve(refuse('denied_app'))
       return enqueue<ComputerSnapshotResult>(
         async (startedEpoch) => {
           if (deps.isRecordingMeeting()) return refuse('meeting_active')

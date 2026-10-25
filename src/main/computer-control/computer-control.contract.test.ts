@@ -29,7 +29,9 @@ describe('computer control stays out of the capture path and off the renderer su
     './computer-control-runtime',
     './helper-supervisor',
     './receipt-log',
-    './receipt-file-io'
+    './receipt-file-io',
+    './action-loop',
+    './action-selection'
   ]
 
   it.each(modules)('%s imports nothing from capture, ASR, transcripts, the renderer or IPC', (specifier) => {
@@ -53,7 +55,9 @@ describe('computer control stays out of the capture path and off the renderer su
       './computer-control-runtime',
       './helper-supervisor',
       './receipt-log',
-      './receipt-file-io'
+      './receipt-file-io',
+      './action-loop',
+      './action-selection'
     ]) {
       const { text } = readModuleSource(__dirname, specifier)
       expect(text).not.toMatch(/child_process|\bspawn\(|execFile|console\.|mainLog/)
