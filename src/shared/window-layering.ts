@@ -20,6 +20,7 @@ export type NativeWindowId =
   | 'import-decoder'
   | 'recap-pdf'
   | 'task-browser'
+  | 'home'
 
 /** `screen-saver` keeps the bar above full-screen apps; `floating` sits above System Settings, below system alerts. */
 export type AlwaysOnTopLevel = 'screen-saver' | 'floating' | null
@@ -91,6 +92,16 @@ export const NATIVE_WINDOW_MATRIX: readonly NativeWindowPolicy[] = [
     appearsInCaptureWhenUnprotected: true
   },
   {
+    // G51: the Home window. A normal titled window (no always-on-top), hidden from capture by the setting.
+    id: 'home',
+    site: { module: 'windows/home-window', variable: 'win' },
+    composited: true,
+    contentProtection: 'follows-setting',
+    alwaysOnTop: null,
+    appearsInCaptureWhenProtected: false,
+    appearsInCaptureWhenUnprotected: true
+  },
+  {
     id: 'import-decoder',
     site: { module: 'index', variable: 'decoderWin' },
     composited: false,
@@ -122,6 +133,7 @@ export type UiSurfaceId =
   | 'review-and-history'
   | 'intelligence-dashboard'
   | 'permission-guide'
+  | 'home-workspace'
 
 /**
  * Which native window draws each UI surface. Everything the user sees on the bar, the sidecar, the panels, the
@@ -141,7 +153,8 @@ export const UI_SURFACE_HOST: Readonly<Record<UiSurfaceId, NativeWindowId>> = {
   'settings-and-onboarding': 'overlay',
   'review-and-history': 'overlay',
   'intelligence-dashboard': 'intelligence',
-  'permission-guide': 'permission-helper'
+  'permission-guide': 'permission-helper',
+  'home-workspace': 'home'
 }
 
 export function windowPolicy(id: NativeWindowId): NativeWindowPolicy {

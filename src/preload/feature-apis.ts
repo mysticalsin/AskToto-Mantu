@@ -36,6 +36,7 @@ import { createRoutinesPreloadApi } from './routines'
 import { createUpdateLifecyclePreloadApi } from './update-lifecycle'
 import { createDataRightsPreloadApi } from './data-rights'
 import { createConversationPreloadApi } from './conversation'
+import { createHomeOpenPreloadApi } from './home-open'
 
 /** The preload bridges that are one self-contained feature each, composed here so index.ts stays under its size cap. */
 export function createFeaturePreloadApis(ipc: IpcRenderer) {
@@ -76,6 +77,7 @@ export function createFeaturePreloadApis(ipc: IpcRenderer) {
     ...createRoutinesPreloadApi(ipc),
     ...createUpdateLifecyclePreloadApi(ipc),
     ...createDataRightsPreloadApi(ipc),
+    ...createHomeOpenPreloadApi(ipc),
     ...createConversationPreloadApi(
       ipc,
       (globalThis as typeof globalThis & { document?: Parameters<typeof createConversationPreloadApi>[1] }).document

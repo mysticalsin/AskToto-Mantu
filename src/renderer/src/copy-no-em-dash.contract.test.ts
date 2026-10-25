@@ -12,7 +12,12 @@ import { readModuleSource } from '../../test-helpers/module-source'
  * Add a file here when it becomes user-facing; do not add an exception list.
  */
 const root = join(__dirname, '..', '..', '..')
-const DIRECTORIES = ['src/renderer/src/components/history', 'src/renderer/src/features/settings', 'src/renderer/src/ui']
+const DIRECTORIES = [
+  'src/renderer/src/components/history',
+  'src/renderer/src/features/settings',
+  'src/renderer/src/ui',
+  'src/renderer/src/home'
+]
 /** Module specifiers resolved by readModuleSource (FF-07: no `.tsx` path literals in a test that reads files). */
 const MODULES = [
   './App',

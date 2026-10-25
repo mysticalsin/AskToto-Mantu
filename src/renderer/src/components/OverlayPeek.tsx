@@ -1,6 +1,25 @@
-import { memo } from 'react'
+import { memo, useState } from 'react'
 import { PeekContent, usePeekView, type PeekBridges } from './peek/PeekContent'
 import { peekAriaLabel, type PeekView } from './peek/peek-model'
+import { totoMembers } from './voice/use-bridge-state'
+
+type OpenHome = () => Promise<boolean>
+
+/** The overlay's one Home capability (G51), or undefined where the bridge is missing (tests, an older preload). */
+export function liveOpenHome(): OpenHome | undefined {
+  const openHome = totoMembers().openHome
+  return typeof openHome === 'function' ? (openHome as OpenHome) : undefined
+}
+
+/** A click that opens Home, and reveals the bar instead when main says Home cannot open yet (onboarding not done). */
+export function openHomeOrReveal(openHome: OpenHome, onReveal: () => void): () => void {
+  return () =>
+    void openHome()
+      .then((opened) => {
+        if (!opened) onReveal()
+      })
+      .catch(onReveal)
+}
 
 /**
  * Auto-hide rest surface. Hide: invisible 1–8px hairline (cursor watch is the sensor).
@@ -12,7 +31,8 @@ export const OverlayPeek = memo(function OverlayPeek({
   stealth,
   rest = 'island',
   listening = 'off',
-  bridges
+  bridges,
+  openHome
 }: {
   /** Reveal on hover/click/focus. Hide relies on main-process cursor watch, not this pad. */
   onReveal: () => void
@@ -24,6 +44,8 @@ export const OverlayPeek = memo(function OverlayPeek({
   listening?: 'off' | 'on' | 'degraded'
   /** Tests pass bridges; the app reads `window.toto`. */
   bridges?: PeekBridges
+  /** Click on the Island peek opens Home (G51). Tests pass it; the app reads `window.toto.openHome`. */
+  openHome?: OpenHome
 }): JSX.Element {
   if (rest === 'hide') {
     return (
@@ -39,7 +61,9 @@ export const OverlayPeek = memo(function OverlayPeek({
       </div>
     )
   }
-  return <IslandPeek onReveal={onReveal} stealth={stealth} listening={listening} bridges={bridges} />
+  return (
+    <IslandPeek onReveal={onReveal} stealth={stealth} listening={listening} bridges={bridges} openHome={openHome} />
+  )
 })
 
 function IslandPeek(props: {
@@ -47,31 +71,47 @@ function IslandPeek(props: {
   stealth: boolean
   listening: 'off' | 'on' | 'degraded'
   bridges?: PeekBridges
+  openHome?: OpenHome
 }): JSX.Element {
   const { view, reducedMotion } = usePeekView(props.listening !== 'off', props.listening === 'degraded', props.bridges)
-  return <OverlayPeekBody view={view} reducedMotion={reducedMotion} onReveal={props.onReveal} stealth={props.stealth} />
+  const [bridge] = useState(() => props.openHome ?? liveOpenHome())
+  const openHome = bridge ? openHomeOrReveal(bridge, props.onReveal) : undefined
+  return (
+    <OverlayPeekBody
+      view={view}
+      reducedMotion={reducedMotion}
+      onReveal={props.onReveal}
+      onOpenHome={openHome}
+      stealth={props.stealth}
+    />
+  )
 }
 
-/** The Island capsule itself: one button whose only effect is reveal, labelled with the peek's full sentence. */
+/**
+ * The Island capsule itself: one button labelled with the peek's full sentence. Hover and focus reveal the bar; a
+ * click opens Home when the Home bridge is there (G51), and otherwise reveals the bar as before.
+ */
 export function OverlayPeekBody({
   view,
   reducedMotion,
   onReveal,
+  onOpenHome,
   stealth
 }: {
   view: PeekView
   reducedMotion: boolean
   onReveal: () => void
+  onOpenHome?: () => void
   stealth: boolean
 }): JSX.Element {
-  const label = peekAriaLabel(view)
+  const label = peekAriaLabel(view, Date.now(), onOpenHome ? 'home' : 'show')
   return (
     <div className="flex w-full justify-center">
       <button
         type="button"
         data-hug-width
         onPointerEnter={onReveal}
-        onClick={onReveal}
+        onClick={onOpenHome ?? onReveal}
         onFocus={onReveal}
         title={label}
         aria-label={label}
