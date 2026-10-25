@@ -13,6 +13,13 @@ export const CONNECTOR_CONFIRM_IPC = Object.freeze({
   cancel: 'connector-confirm:cancel'
 })
 
+/** One labelled line the owner reads before deciding (an argument value preview, a tool name). Plain text only. */
+export const ConnectorConfirmDetailSchema = z
+  .object({ label: z.string().min(1).max(120), value: z.string().max(2000) })
+  .strict()
+export type ConnectorConfirmDetail = z.infer<typeof ConnectorConfirmDetailSchema>
+export const CONNECTOR_CONFIRM_MAX_DETAILS = 80
+
 const Hex32 = z.string().regex(/^[a-f0-9]{32}$/)
 const Hex64 = z.string().regex(/^[a-f0-9]{64}$/)
 
@@ -29,6 +36,10 @@ export const ConnectorConfirmStateSchema = z.union([
       maskedHint: z.string().max(120).optional(),
       effectClass: z.enum(CONNECTOR_EFFECT_CLASSES),
       subjectPreview: z.string().max(80).optional(),
+      /** G63: `enable` is the card that switches a custom MCP server on; absent means a call. */
+      purpose: z.literal('enable').optional(),
+      /** Main-rendered lines the owner reads (endpoint host, tool list, bounded argument value previews). */
+      details: z.array(ConnectorConfirmDetailSchema).max(CONNECTOR_CONFIRM_MAX_DETAILS).optional(),
       /** Verified recipients only: addresses main matched against trusted state. */
       recipients: z
         .array(z.object({ address: z.string().min(3).max(254), source: z.string().min(1).max(40) }).strict())

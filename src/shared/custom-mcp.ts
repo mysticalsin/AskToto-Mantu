@@ -13,6 +13,8 @@ export const CUSTOM_MCP_IPC = {
   list: 'custom-mcp:list',
   draft: 'custom-mcp:draft',
   refresh: 'custom-mcp:refresh',
+  /** Asks main to draw the enable card. Returns after the owner's decision; carries and returns no authorising id. */
+  requestEnable: 'custom-mcp:request-enable',
   disable: 'custom-mcp:disable',
   remove: 'custom-mcp:remove'
 } as const
@@ -83,6 +85,11 @@ export const CustomMcpDraftPayloadSchema = z
 export type CustomMcpDraftPayload = z.infer<typeof CustomMcpDraftPayloadSchema>
 
 export const CustomMcpIdPayloadSchema = z.object({ id: CustomMcpIdSchema }).strict()
+
+export const CustomMcpRequestEnablePayloadSchema = z
+  .object({ id: CustomMcpIdSchema, allowedTools: z.array(ToolNameSchema).max(CUSTOM_MCP_MAX_TOOLS).optional() })
+  .strict()
+export type CustomMcpRequestEnablePayload = z.infer<typeof CustomMcpRequestEnablePayloadSchema>
 
 export interface CustomMcpToolView {
   name: string

@@ -3,6 +3,7 @@ import { COMMAND_RETURN_GUARD_MS } from '@shared/command-return-guard'
 import type { ConnectorEffectClass } from '@shared/connector-effects'
 import type {
   ConnectorConfirmCard,
+  ConnectorConfirmDetail,
   ConnectorConfirmDecision,
   ConnectorConfirmDecisionResponse,
   ConnectorConfirmState
@@ -27,6 +28,10 @@ export interface ConnectorConfirmRequest {
   accountLabel?: string
   maskedHint?: string
   subjectPreview?: string
+  /** G63: the card switches a custom MCP server on instead of running one call. */
+  purpose?: 'enable'
+  /** Main-rendered lines (host, tool list, argument value previews). Plain text; the renderer shows them verbatim. */
+  details?: readonly ConnectorConfirmDetail[]
   /** Verified recipients only. */
   recipients?: readonly { address: string; source: string }[]
 }
@@ -131,6 +136,10 @@ export function createConnectorConfirmBroker(deps: ConnectorConfirmBrokerDeps): 
         ...(request.maskedHint ? { maskedHint: request.maskedHint } : {}),
         effectClass: request.effectClass,
         ...(request.subjectPreview ? { subjectPreview: request.subjectPreview.slice(0, 80) } : {}),
+        ...(request.purpose ? { purpose: request.purpose } : {}),
+        ...(request.details?.length
+          ? { details: request.details.map((d) => ({ label: d.label, value: d.value })) }
+          : {}),
         ...(request.recipients?.length
           ? { recipients: request.recipients.map((r) => ({ address: r.address, source: r.source })) }
           : {}),

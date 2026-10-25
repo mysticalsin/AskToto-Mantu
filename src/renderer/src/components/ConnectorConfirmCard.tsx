@@ -17,6 +17,9 @@ export function effectClassNote(effectClass: ConnectorEffectClass): string {
   }
 }
 
+/** The enable card's effect line: switching a server on is not the call itself. */
+export const ENABLE_NOTE = 'Enabling lets Métis call these tools. Anything that changes something asks you again first.'
+
 const neutralButton =
   'no-drag focus-ring flex items-center gap-1.5 rounded-[10px] border border-white/12 bg-white/[0.03] px-3 py-2 text-[12px] font-semibold text-[color:var(--color-ink-2)] hover:bg-white/[0.08]'
 const confirmButton =
@@ -80,10 +83,24 @@ export function ConnectorConfirmCard({
         </h2>
         <p id={detailId} className="m-0 mt-1 text-[12px] leading-snug text-[color:var(--color-ink-2)]">
           {where}
-          {card.maskedHint ? ` (${card.maskedHint})` : ''}. {effectClassNote(card.effectClass)}
+          {card.maskedHint ? ` (${card.maskedHint})` : ''}.{' '}
+          {card.purpose === 'enable' ? ENABLE_NOTE : effectClassNote(card.effectClass)}
         </p>
         {card.subjectPreview ? (
           <p className="m-0 mt-2 text-[12px] text-[color:var(--color-ink)]">{card.subjectPreview}</p>
+        ) : null}
+        {card.details?.length ? (
+          <dl
+            data-connector-confirm-details="1"
+            className="m-0 mt-2 flex max-h-[220px] flex-col gap-1.5 overflow-y-auto p-0 text-[11px]"
+          >
+            {card.details.map((detail, index) => (
+              <div key={`${index}:${detail.label}`} className="flex flex-col">
+                <dt className="text-[color:var(--color-ink-3)]">{detail.label}</dt>
+                <dd className="m-0 whitespace-pre-wrap break-words text-[color:var(--color-ink)]">{detail.value}</dd>
+              </div>
+            ))}
+          </dl>
         ) : null}
         {card.recipients?.length ? (
           <ul className="m-0 mt-2 flex list-none flex-col gap-1 p-0 text-[11px] text-[color:var(--color-ink-3)]">

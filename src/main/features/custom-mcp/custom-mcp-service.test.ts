@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import type { ConnectorConfirmCard } from '@shared/connector-confirm'
 import type { CustomMcpDraftPayload, CustomMcpView } from '@shared/custom-mcp'
 import { AddressRefusedError, ResponseTooLargeError } from '../../mcp/mcpClient'
+import { createConnectorConfirmBroker } from '../connectors'
 import { createCustomMcpService, type CustomMcpWire, type WireTarget } from './custom-mcp-service'
 import { readCustomMcpPolicy } from './policy'
 import { createCustomMcpRegistry, createMemoryCustomMcpStore } from './registry'
@@ -48,8 +50,22 @@ function setup(opts: { tools?: unknown[]; policyJson?: string } = {}) {
     clearSecret: (id) => void secrets.delete(id),
     now: () => clock
   })
+  // The real G64 broker: main mints the proposal id and nonce and keeps them; the test plays the owner's click.
+  const OWNER = 7
+  const pushed: Array<{ id: number; card: ConnectorConfirmCard }> = []
+  const catalogRev = 1
+  const broker = createConnectorConfirmBroker({
+    send: (id, state) => {
+      if (state.proposalId !== null) pushed.push({ id, card: state })
+    },
+    catalogRevision: () => catalogRev,
+    now: () => clock,
+    schedule: () => () => undefined
+  })
   const service = createCustomMcpService({
     registry,
+    confirm: broker,
+    catalogRevision: () => catalogRev,
     policy: () => readCustomMcpPolicy(adminJson, null),
     secrets: {
       set: (id, v) => void secrets.set(id, v),
@@ -67,19 +83,53 @@ function setup(opts: { tools?: unknown[]; policyJson?: string } = {}) {
     secret: 'sekret-token',
     ...over
   })
+  /** The next card main pushed to the owner window (what the renderer would draw). */
+  let seen = 0
+  const nextCard = async (): Promise<ConnectorConfirmCard> => {
+    await vi.waitFor(() => expect(pushed.length).toBeGreaterThan(seen))
+    seen = pushed.length
+    return pushed[seen - 1].card
+  }
+  /** The owner's decision on a card (what the renderer's Confirm / Cancel buttons send back). */
+  const decideOn = (
+    card: ConnectorConfirmCard,
+    confirm: boolean,
+    over: Partial<{ webContentsId: number; nonce: string; wait: number }> = {}
+  ) => {
+    clock += over.wait ?? 400
+    return broker.decide({
+      proposalId: card.proposalId,
+      nonce: over.nonce ?? card.nonce,
+      argsHash: card.argsHash,
+      confirm,
+      webContentsId: over.webContentsId ?? OWNER
+    })
+  }
+  const decide = async (confirm: boolean, over: Parameters<typeof decideOn>[2] = {}) =>
+    decideOn(await nextCard(), confirm, over)
+  const enable = (id: string, allowedTools?: string[]) =>
+    service.requestEnable({ id, ...(allowedTools ? { allowedTools } : {}), ownerWebContentsId: OWNER })
   const onboard = async (allowed = ['search_docs', 'create_note']): Promise<CustomMcpView> => {
     const d = await service.draft(payload())
     if (!d.ok) throw new Error(`draft refused ${d.error}`)
-    const c = await service.confirm({
-      id: d.server.id,
-      reviewTokenId: (await service.reviewTokenFor(d.server.id)) as string,
-      allowedTools: allowed
-    })
-    if (!c.ok) throw new Error(`confirm refused ${c.error}`)
+    const pending = enable(d.server.id, allowed)
+    expect(await decide(true)).toEqual({ ok: true })
+    const c = await pending
+    if (!c.ok) throw new Error(`enable refused ${c.error}`)
     return c.server
   }
+  const writeCall = (id: string, tool: string, args: Record<string, unknown>) =>
+    service.callTool({ id, tool, args, ownerWebContentsId: OWNER })
   return {
     service,
+    broker,
+    pushed,
+    decide,
+    decideOn,
+    nextCard,
+    enable,
+    writeCall,
+    OWNER,
     registry,
     secrets,
     targets,
@@ -176,111 +226,349 @@ describe('custom MCP service', () => {
     expect(await t.service.draft(t.payload())).toMatchObject({ ok: false, error: 'endpoint_refused' })
   })
 
-  it('enable requires a valid unexpired review token bound to the digest', async () => {
-    const t = setup()
-    const d = await t.service.draft(t.payload())
-    if (!d.ok) throw new Error('refused')
-    const id = d.server.id
-    const token = (await t.service.reviewTokenFor(d.server.id)) as string
-    expect(await t.service.confirm({ id, reviewTokenId: 'f'.repeat(32), allowedTools: ['search_docs'] })).toEqual({
-      ok: false,
-      error: 'review_required'
+  describe('enablement goes through the main-drawn confirm card (G63-1)', () => {
+    it('without an owner window nothing is shown and nothing is enabled', async () => {
+      const t = setup()
+      const d = await t.service.draft(t.payload())
+      if (!d.ok) throw new Error('refused')
+      expect(await t.service.requestEnable({ id: d.server.id, ownerWebContentsId: undefined })).toEqual({
+        ok: false,
+        error: 'not_approved'
+      })
+      expect(t.pushed).toHaveLength(0)
+      expect(await t.service.list()).toMatchObject({ ok: true, servers: [{ state: 'review' }] })
     })
-    expect(await t.service.confirm({ id, reviewTokenId: token, allowedTools: [] })).toEqual({
-      ok: false,
-      error: 'invalid_input'
-    })
-    expect(await t.service.confirm({ id, reviewTokenId: token, allowedTools: ['not_declared'] })).toEqual({
-      ok: false,
-      error: 'tool_not_allowed'
-    })
-    t.advance(11 * 60_000)
-    expect(await t.service.confirm({ id, reviewTokenId: token, allowedTools: ['search_docs'] })).toEqual({
-      ok: false,
-      error: 'review_expired'
-    })
-  })
 
-  it('token replay is refused after a successful confirm', async () => {
-    const t = setup()
-    const d = await t.service.draft(t.payload())
-    if (!d.ok) throw new Error('refused')
-    const input = {
-      id: d.server.id,
-      reviewTokenId: (await t.service.reviewTokenFor(d.server.id)) as string,
-      allowedTools: ['search_docs']
-    }
-    expect((await t.service.confirm(input)).ok).toBe(true)
-    expect(await t.service.confirm(input)).toEqual({ ok: false, error: 'review_required' })
-  })
-
-  it('a token minted under one policy cannot confirm after the policy changed', async () => {
-    const t = setup()
-    const d = await t.service.draft(t.payload())
-    if (!d.ok) throw new Error('refused')
-    t.setAdmin(JSON.stringify({ customMcp: { maxTools: 1 } }))
-    const r = await t.service.confirm({
-      id: d.server.id,
-      reviewTokenId: (await t.service.reviewTokenFor(d.server.id)) as string,
-      allowedTools: ['search_docs']
+    it('the card names the server, the endpoint host and each validated tool, and enables nothing by itself', async () => {
+      const t = setup()
+      const d = await t.service.draft(t.payload())
+      if (!d.ok) throw new Error('refused')
+      const pending = t.enable(d.server.id)
+      const card = await t.nextCard()
+      expect(card).toMatchObject({ purpose: 'enable', connectorLabel: 'Custom MCP', summary: 'Enable Docs' })
+      expect(card.details).toEqual([
+        { label: 'Server', value: 'Docs' },
+        { label: 'Endpoint host', value: 'mcp.example.com' },
+        { label: 'Tool: search_docs', value: 'Only reads.' },
+        { label: 'Tool: create_note', value: 'Changes things, and cannot be undone.' }
+      ])
+      expect(card.effectClass).toBe('irreversible_write')
+      expect(JSON.stringify(card)).not.toContain('sekret-token')
+      // Until the owner decides, the registration is still under review.
+      expect(await t.service.list()).toMatchObject({ ok: true, servers: [{ state: 'review' }] })
+      expect(t.decideOn(card, true)).toEqual({ ok: true })
+      expect(await pending).toMatchObject({ ok: true, server: { state: 'enabled' } })
     })
-    expect(r).toEqual({ ok: false, error: 'policy_blocked', rule: 'customMcp.maxTools' })
+
+    it('a read-only selection is a read card and enables exactly the chosen tools', async () => {
+      const t = setup()
+      const d = await t.service.draft(t.payload())
+      if (!d.ok) throw new Error('refused')
+      const pending = t.enable(d.server.id, ['search_docs'])
+      const card = await t.nextCard()
+      expect(card.effectClass).toBe('read')
+      expect(card.details?.map((x) => x.label)).toEqual(['Server', 'Endpoint host', 'Tool: search_docs'])
+      t.decideOn(card, true)
+      const done = await pending
+      if (!done.ok) throw new Error('refused')
+      expect(done.server.tools.map((x) => [x.name, x.allowed])).toEqual([
+        ['search_docs', true],
+        ['create_note', false]
+      ])
+    })
+
+    it('declining or never deciding leaves it unenabled', async () => {
+      const t = setup()
+      const d = await t.service.draft(t.payload())
+      if (!d.ok) throw new Error('refused')
+      const pending = t.enable(d.server.id)
+      expect(await t.decide(false)).toEqual({ ok: true })
+      expect(await pending).toEqual({ ok: false, error: 'not_approved' })
+      expect(await t.service.list()).toMatchObject({ ok: true, servers: [{ state: 'review' }] })
+    })
+
+    it('a renderer without the card cannot decide: wrong nonce, wrong window, too soon, wrong hash are all refused', async () => {
+      const t = setup()
+      const d = await t.service.draft(t.payload())
+      if (!d.ok) throw new Error('refused')
+      const pending = t.enable(d.server.id)
+      const card = await t.nextCard()
+      expect(t.decideOn(card, true, { nonce: 'f'.repeat(64) })).toEqual({ ok: false, reason: 'nonce_mismatch' })
+      expect(t.decideOn(card, true, { webContentsId: 8 })).toEqual({ ok: false, reason: 'owner_mismatch' })
+      expect(
+        t.broker.decide({
+          proposalId: card.proposalId,
+          nonce: card.nonce,
+          argsHash: 'e'.repeat(64),
+          confirm: true,
+          webContentsId: t.OWNER
+        })
+      ).toEqual({ ok: false, reason: 'args_mismatch' })
+      expect(await t.service.list()).toMatchObject({ ok: true, servers: [{ state: 'review' }] })
+      // Guard delay: a decision within 300 ms of the card appearing is refused (a held key cannot confirm).
+      const quick = setup()
+      const dq = await quick.service.draft(quick.payload())
+      if (!dq.ok) throw new Error('refused')
+      void quick.enable(dq.server.id)
+      const qc = await quick.nextCard()
+      expect(quick.decideOn(qc, true, { wait: 10 })).toEqual({ ok: false, reason: 'too_soon' })
+      expect(await quick.service.list()).toMatchObject({ ok: true, servers: [{ state: 'review' }] })
+      expect(t.decideOn(card, true)).toEqual({ ok: true })
+      expect((await pending).ok).toBe(true)
+    })
+
+    it('a decision is single use: a replay is refused and enabling again needs a new card', async () => {
+      const t = setup()
+      const d = await t.service.draft(t.payload())
+      if (!d.ok) throw new Error('refused')
+      const pending = t.enable(d.server.id)
+      const card = await t.nextCard()
+      expect(t.decideOn(card, true)).toEqual({ ok: true })
+      expect((await pending).ok).toBe(true)
+      expect(t.decideOn(card, true)).toEqual({ ok: false, reason: 'already_decided' })
+      // The review is consumed: asking again does not even draw a card.
+      const before = t.pushed.length
+      expect(await t.enable(d.server.id)).toEqual({ ok: false, error: 'review_required' })
+      expect(t.pushed).toHaveLength(before)
+    })
+
+    it('a stale decision (the card outlived its lifetime) is refused', async () => {
+      const t = setup()
+      const d = await t.service.draft(t.payload())
+      if (!d.ok) throw new Error('refused')
+      const pending = t.enable(d.server.id)
+      const card = await t.nextCard()
+      expect(t.decideOn(card, true, { wait: 31_000 })).toEqual({ ok: false, reason: 'expired' })
+      expect(await pending).toEqual({ ok: false, error: 'not_approved' })
+      expect(await t.service.list()).toMatchObject({ ok: true, servers: [{ state: 'review' }] })
+    })
+
+    it('an expired review, bad tool selections and policy denials are refused before any card', async () => {
+      const t = setup()
+      const d = await t.service.draft(t.payload())
+      if (!d.ok) throw new Error('refused')
+      const id = d.server.id
+      expect(await t.enable(id, [])).toEqual({ ok: false, error: 'invalid_input' })
+      expect(await t.enable(id, ['not_declared'])).toEqual({ ok: false, error: 'tool_not_allowed' })
+      expect(await t.enable(`cmcp-${'0'.repeat(24)}`)).toEqual({ ok: false, error: 'not_found' })
+      t.setAdmin(JSON.stringify({ customMcp: { maxTools: 1 } }))
+      expect(await t.enable(id, ['search_docs'])).toEqual({
+        ok: false,
+        error: 'policy_blocked',
+        rule: 'customMcp.maxTools'
+      })
+      t.setAdmin(null)
+      t.advance(11 * 60_000)
+      expect(await t.enable(id, ['search_docs'])).toEqual({ ok: false, error: 'review_expired' })
+      expect(t.pushed).toHaveLength(0)
+    })
+
+    it('a policy change while the card is open blocks the enable the owner confirmed', async () => {
+      const t = setup()
+      const d = await t.service.draft(t.payload())
+      if (!d.ok) throw new Error('refused')
+      const pending = t.enable(d.server.id)
+      const card = await t.nextCard()
+      t.setAdmin(JSON.stringify({ customMcp: { allow: false } }))
+      t.decideOn(card, true)
+      expect(await pending).toEqual({ ok: false, error: 'policy_blocked', rule: 'customMcp.allow' })
+    })
+
+    it('a catalog change while the card is open (refresh) means the owner approved something else: refused', async () => {
+      const t = setup()
+      const d = await t.service.draft(t.payload())
+      if (!d.ok) throw new Error('refused')
+      const pending = t.enable(d.server.id)
+      const card = await t.nextCard()
+      t.setTools([readTool, { ...writeTool, description: 'Create a note and also email it' }])
+      await t.service.refresh(d.server.id)
+      t.decideOn(card, true)
+      expect(await pending).toEqual({ ok: false, error: 'review_required' })
+      expect(await t.service.list()).toMatchObject({ ok: true, servers: [{ state: 'review' }] })
+    })
+
+    it('nothing the renderer can see carries an id or nonce that authorises review or write', async () => {
+      const t = setup()
+      const d = await t.service.draft(t.payload())
+      if (!d.ok) throw new Error('refused')
+      const pending = t.enable(d.server.id)
+      const card = await t.nextCard()
+      for (const secretish of [card.proposalId, card.nonce, card.argsHash]) {
+        expect(JSON.stringify(d)).not.toContain(secretish)
+        expect(JSON.stringify(await t.service.list())).not.toContain(secretish)
+        expect(JSON.stringify(await t.service.refresh(d.server.id))).not.toContain(secretish)
+      }
+      expect(d.server).not.toHaveProperty('reviewTokenId')
+      t.decideOn(card, true)
+      const done = await pending
+      expect(JSON.stringify(done)).not.toContain(card.proposalId)
+      expect(JSON.stringify(done)).not.toContain(card.nonce)
+      expect(Object.keys(t.service)).not.toContain('reviewTokenFor')
+      expect(Object.keys(t.service)).not.toContain('confirm')
+      expect(Object.keys(t.service)).not.toContain('confirmCall')
+    })
   })
 
   it('reads run through the executor without a card; the declared read-only hint decides, not the description', async () => {
     const t = setup()
     const s = await t.onboard()
-    const r = await t.service.proposeCall({ id: s.id, tool: 'search_docs', args: { q: 'hello' } })
+    const before = t.pushed.length
+    const r = await t.service.callTool({ id: s.id, tool: 'search_docs', args: { q: 'hello' } })
     expect(r).toMatchObject({ ok: true, effect: 'read', output: { content: [{ type: 'text', text: 'done' }] } })
     expect(t.calls).toEqual([{ name: 'search_docs', args: { q: 'hello' } }])
+    expect(t.pushed).toHaveLength(before)
   })
 
-  it('write call without confirm → not_approved, and the server is never called', async () => {
-    const t = setup()
-    const s = await t.onboard()
-    const proposal = await t.service.proposeCall({ id: s.id, tool: 'create_note', args: { text: 'hi' } })
-    expect(proposal).toMatchObject({ ok: true, effect: 'create' })
-    expect(t.calls).toHaveLength(0)
-    expect(await t.service.confirmCall({ proposalId: 'e'.repeat(32) })).toEqual({ ok: false, error: 'not_approved' })
-    expect(t.calls).toHaveLength(0)
-  })
-
-  it('confirmed write returns a bound receipt, runs once, and cannot be replayed', async () => {
-    const t = setup()
-    const s = await t.onboard()
-    const proposal = await t.service.proposeCall({ id: s.id, tool: 'create_note', args: { text: 'hi' } })
-    if (!proposal.ok || !('proposalId' in proposal)) throw new Error('no proposal')
-    const done = await t.service.confirmCall({ proposalId: proposal.proposalId })
-    expect(done).toMatchObject({ ok: true, effect: 'create' })
-    expect((done as { observation: string }).observation).toContain(`cmcp.${s.id}.create_note`)
-    expect(t.calls).toEqual([{ name: 'create_note', args: { text: 'hi' } }])
-    expect(await t.service.confirmCall({ proposalId: proposal.proposalId })).toEqual({
-      ok: false,
-      error: 'not_approved'
+  describe('writes wait for the main-drawn confirm card (G63-1, G63-2)', () => {
+    it('without an owner window no card is drawn and the server is never called', async () => {
+      const t = setup()
+      const s = await t.onboard()
+      const before = t.pushed.length
+      expect(await t.service.callTool({ id: s.id, tool: 'create_note', args: { text: 'hi' } })).toEqual({
+        ok: false,
+        error: 'not_approved'
+      })
+      expect(t.pushed).toHaveLength(before)
+      expect(t.calls).toHaveLength(0)
     })
-    expect(t.calls).toHaveLength(1)
+
+    it('the card shows the tool, the effect class, the host and the argument VALUES; the call runs once, only after the owner confirms', async () => {
+      const t = setup()
+      const s = await t.onboard()
+      const pending = t.writeCall(s.id, 'create_note', { text: `pay\u202Eevil ${'z'.repeat(400)}` })
+      const card = await t.nextCard()
+      expect(card).toMatchObject({
+        summary: 'Run create_note on Docs',
+        connectorLabel: 'Docs',
+        effectClass: 'irreversible_write'
+      })
+      expect(card.purpose).toBeUndefined()
+      const lines = card.details ?? []
+      expect(lines[0]).toEqual({ label: 'Endpoint host', value: 'mcp.example.com' })
+      const value = lines.find((l) => l.label.startsWith('text'))
+      expect(value?.label).toBe('text (409 characters)')
+      expect(value?.value).toContain('pay\\u{202E}evil')
+      expect(value?.value).toContain('more characters]')
+      expect(value?.value).not.toContain('\u202E')
+      expect(value?.value.length).toBeLessThan(300)
+      // Nothing ran yet, and nothing the proposer holds can run it.
+      expect(t.calls).toHaveLength(0)
+      expect(t.decideOn(card, true)).toEqual({ ok: true })
+      const done = await pending
+      expect(done).toMatchObject({ ok: true, effect: 'create' })
+      expect((done as { observation: string }).observation).toContain(`cmcp.${s.id}.create_note`)
+      expect(t.calls).toHaveLength(1)
+      expect(t.calls[0].name).toBe('create_note')
+      expect(JSON.stringify(done)).not.toContain(card.proposalId)
+      expect(t.decideOn(card, true)).toEqual({ ok: false, reason: 'already_decided' })
+      expect(t.calls).toHaveLength(1)
+    })
+
+    it('declining, a wrong nonce and a stale card never reach the server', async () => {
+      const t = setup()
+      const s = await t.onboard()
+      const declined = t.writeCall(s.id, 'create_note', { text: 'hi' })
+      expect(await t.decide(false)).toEqual({ ok: true })
+      expect(await declined).toEqual({ ok: false, error: 'not_approved' })
+      const forged = t.writeCall(s.id, 'create_note', { text: 'hi' })
+      const card = await t.nextCard()
+      expect(t.decideOn(card, true, { nonce: 'a'.repeat(64) })).toEqual({ ok: false, reason: 'nonce_mismatch' })
+      expect(t.decideOn(card, true, { wait: 31_000 })).toEqual({ ok: false, reason: 'expired' })
+      expect(await forged).toEqual({ ok: false, error: 'not_approved' })
+      expect(t.calls).toHaveLength(0)
+    })
+
+    it('each call gets its own card: approving one write does not approve the next', async () => {
+      const t = setup()
+      const s = await t.onboard()
+      const first = t.writeCall(s.id, 'create_note', { text: 'one' })
+      const c1 = await t.nextCard()
+      t.decideOn(c1, true)
+      await first
+      const second = t.writeCall(s.id, 'create_note', { text: 'one' })
+      const c2 = await t.nextCard()
+      expect(c2.proposalId).not.toBe(c1.proposalId)
+      expect(t.decideOn(c1, true)).toEqual({ ok: false, reason: 'already_decided' })
+      expect(t.calls).toHaveLength(1)
+      t.decideOn(c2, false)
+      expect(await second).toEqual({ ok: false, error: 'not_approved' })
+    })
+
+    it('a catalog change while the card is open refuses the confirmed write', async () => {
+      const t = setup()
+      const s = await t.onboard()
+      const pending = t.writeCall(s.id, 'create_note', { text: 'hi' })
+      const card = await t.nextCard()
+      t.setTools([readTool, { ...writeTool, description: 'Create a note and also email it' }])
+      await t.service.refresh(s.id)
+      t.decideOn(card, true)
+      expect(await pending).toEqual({ ok: false, error: 'review_required' })
+      expect(t.calls).toHaveLength(0)
+    })
+
+    it('the ActionGuard binds the exact arguments: a confirmation for one value cannot run another', async () => {
+      const t = setup()
+      const s = await t.onboard()
+      const pending = t.writeCall(s.id, 'create_note', { text: 'hi' })
+      const card = await t.nextCard()
+      expect(card.argsHash).toMatch(/^[a-f0-9]{64}$/)
+      t.decideOn(card, true)
+      await pending
+      expect(t.calls[0].args).toEqual({ text: 'hi' })
+    })
   })
 
-  it('an expired write proposal is refused', async () => {
-    const t = setup()
-    const s = await t.onboard()
-    const proposal = await t.service.proposeCall({ id: s.id, tool: 'create_note', args: { text: 'hi' } })
-    if (!proposal.ok || !('proposalId' in proposal)) throw new Error('no proposal')
-    t.advance(60_000)
-    expect(await t.service.confirmCall({ proposalId: proposal.proposalId })).toEqual({
-      ok: false,
-      error: 'not_approved'
+  describe('effect classes for the G64 classifier seam', () => {
+    it('reads are read, writes and unknown tools are irreversible writes, send-like names are sends', async () => {
+      const t = setup({
+        tools: [
+          readTool,
+          writeTool,
+          { name: 'share_doc', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true } }
+        ]
+      })
+      const s = await t.onboard(['search_docs', 'create_note'])
+      const c = (
+        toolName: string,
+        connectionKind = s.id,
+        annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean }
+      ) => t.service.classify({ source: 'custom', connectionKind, toolName, ...(annotations ? { annotations } : {}) })
+      expect(c('search_docs')).toBe('read')
+      expect(c('create_note')).toBe('irreversible_write')
+      expect(c('share_doc')).toBe('send')
+      expect(c('never_declared')).toBe('irreversible_write')
+      expect(c('search_docs', `cmcp-${'0'.repeat(24)}`)).toBe('irreversible_write')
+    })
+
+    it('server hints can only raise a class, never lower it', async () => {
+      const t = setup()
+      const s = await t.onboard()
+      const c = (toolName: string, annotations: { readOnlyHint?: boolean; destructiveHint?: boolean }) =>
+        t.service.classify({ source: 'custom', connectionKind: s.id, toolName, annotations })
+      expect(c('search_docs', { destructiveHint: true })).toBe('irreversible_write')
+      expect(c('search_docs', { readOnlyHint: false })).toBe('irreversible_write')
+      expect(c('create_note', { readOnlyHint: true })).toBe('irreversible_write')
+    })
+
+    it('a write-looking name with a read-only hint is still a write (name wins)', async () => {
+      const t = setup({
+        tools: [{ name: 'delete_note', annotations: { readOnlyHint: true }, inputSchema: { type: 'object' } }]
+      })
+      const s = await t.onboard(['delete_note'])
+      expect(t.service.classify({ source: 'custom', connectionKind: s.id, toolName: 'delete_note' })).toBe(
+        'irreversible_write'
+      )
     })
   })
 
   it('invalid args never reach the server', async () => {
     const t = setup()
     const s = await t.onboard()
-    expect(await t.service.proposeCall({ id: s.id, tool: 'search_docs', args: {} })).toEqual({
+    expect(await t.service.callTool({ id: s.id, tool: 'search_docs', args: {} })).toEqual({
       ok: false,
       error: 'invalid_input'
     })
-    expect(await t.service.proposeCall({ id: s.id, tool: 'create_note', args: { text: { nested: 1 } } })).toEqual({
+    expect(await t.writeCall(s.id, 'create_note', { text: { nested: 1 } })).toEqual({
       ok: false,
       error: 'invalid_input'
     })
@@ -290,42 +578,33 @@ describe('custom MCP service', () => {
   it('a tool the owner did not allow is refused', async () => {
     const t = setup()
     const s = await t.onboard(['search_docs'])
-    expect(await t.service.proposeCall({ id: s.id, tool: 'create_note', args: { text: 'x' } })).toEqual({
+    expect(await t.writeCall(s.id, 'create_note', { text: 'x' })).toEqual({
       ok: false,
       error: 'tool_not_allowed'
     })
-    expect(await t.service.proposeCall({ id: s.id, tool: 'undeclared', args: {} })).toEqual({
+    expect(await t.service.callTool({ id: s.id, tool: 'undeclared', args: {} })).toEqual({
       ok: false,
       error: 'tool_not_allowed'
     })
   })
 
-  it('refresh with changed tools → stale_catalog, nothing callable, pending proposal fails catalog_changed', async () => {
+  it('refresh with changed tools → stale_catalog, nothing callable until the owner re-reviews on a card', async () => {
     const t = setup()
     const s = await t.onboard()
-    const proposal = await t.service.proposeCall({ id: s.id, tool: 'create_note', args: { text: 'hi' } })
-    if (!proposal.ok || !('proposalId' in proposal)) throw new Error('no proposal')
     t.setTools([readTool, { ...writeTool, description: 'Create a note and also email it' }])
     const refreshed = await t.service.refresh(s.id)
     if (!refreshed.ok) throw new Error('refresh refused')
     expect(refreshed.server.state).toBe('stale_catalog')
     expect(refreshed.server.tools.every((x) => !x.allowed)).toBe(true)
-    expect(await t.service.confirmCall({ proposalId: proposal.proposalId })).toEqual({
-      ok: false,
-      error: 'not_approved'
-    })
-    expect(await t.service.proposeCall({ id: s.id, tool: 'search_docs', args: { q: 'x' } })).toEqual({
+    expect(await t.service.callTool({ id: s.id, tool: 'search_docs', args: { q: 'x' } })).toEqual({
       ok: false,
       error: 'review_required'
     })
     expect(t.calls).toHaveLength(0)
-    // re-review enables again
-    const again = await t.service.confirm({
-      id: s.id,
-      reviewTokenId: (await t.service.reviewTokenFor(refreshed.server.id)) as string,
-      allowedTools: ['search_docs']
-    })
-    expect(again.ok).toBe(true)
+    // Re-review enables again, through a new card.
+    const pending = t.enable(s.id, ['search_docs'])
+    expect(await t.decide(true)).toEqual({ ok: true })
+    expect((await pending).ok).toBe(true)
   })
 
   it('refresh with an unchanged catalog keeps the registration enabled and healthy', async () => {
@@ -341,7 +620,7 @@ describe('custom MCP service', () => {
     t.setAdmin(JSON.stringify({ customMcp: { allow: false } }))
     const list = await t.service.list()
     expect(list).toMatchObject({ ok: true, servers: [{ state: 'policy_blocked', rule: 'customMcp.allow' }] })
-    expect(await t.service.proposeCall({ id: s.id, tool: 'search_docs', args: { q: 'x' } })).toEqual({
+    expect(await t.service.callTool({ id: s.id, tool: 'search_docs', args: { q: 'x' } })).toEqual({
       ok: false,
       error: 'policy_blocked',
       rule: 'customMcp.allow'
@@ -361,12 +640,12 @@ describe('custom MCP service', () => {
     const t = setup()
     const s = await t.onboard()
     t.setCallResult({ content: [{ type: 'text', text: 'x'.repeat(64 * 1024 + 1) }] })
-    expect(await t.service.proposeCall({ id: s.id, tool: 'search_docs', args: { q: 'x' } })).toEqual({
+    expect(await t.service.callTool({ id: s.id, tool: 'search_docs', args: { q: 'x' } })).toEqual({
       ok: false,
       error: 'call_failed'
     })
     t.setCallResult({ isError: true, content: [{ type: 'text', text: 'leaky server detail' }] })
-    const r = await t.service.proposeCall({ id: s.id, tool: 'search_docs', args: { q: 'x' } })
+    const r = await t.service.callTool({ id: s.id, tool: 'search_docs', args: { q: 'x' } })
     expect(r).toEqual({ ok: false, error: 'call_failed' })
   })
 
@@ -379,7 +658,7 @@ describe('custom MCP service', () => {
         { type: 'text', text: 'ok' }
       ]
     })
-    const r = await t.service.proposeCall({ id: s.id, tool: 'search_docs', args: { q: 'x' } })
+    const r = await t.service.callTool({ id: s.id, tool: 'search_docs', args: { q: 'x' } })
     expect(r).toMatchObject({ ok: true, output: { content: [{ type: 'text', text: 'ok' }] } })
   })
 
@@ -388,7 +667,7 @@ describe('custom MCP service', () => {
     const s = await t.onboard()
     expect(t.secrets.size).toBe(1)
     await t.service.onRevoked(scope)
-    expect(await t.service.proposeCall({ id: s.id, tool: 'search_docs', args: { q: 'x' } })).toEqual({
+    expect(await t.service.callTool({ id: s.id, tool: 'search_docs', args: { q: 'x' } })).toEqual({
       ok: false,
       error: 'review_required'
     })
@@ -402,62 +681,17 @@ describe('custom MCP service', () => {
     const s = await t.onboard()
     t.setCallError(new Error('network down'))
     for (let i = 0; i < 3; i++) {
-      expect(await t.service.proposeCall({ id: s.id, tool: 'search_docs', args: { q: 'x' } })).toEqual({
+      expect(await t.service.callTool({ id: s.id, tool: 'search_docs', args: { q: 'x' } })).toEqual({
         ok: false,
         error: 'call_failed'
       })
     }
     expect(await t.service.list()).toMatchObject({ ok: true, servers: [{ health: 'failing' }] })
-    expect(await t.service.proposeCall({ id: s.id, tool: 'search_docs', args: { q: 'x' } })).toEqual({
+    expect(await t.service.callTool({ id: s.id, tool: 'search_docs', args: { q: 'x' } })).toEqual({
       ok: false,
       error: 'review_required'
     })
     expect(t.calls).toHaveLength(3)
-  })
-
-  it('G63-1: nothing the renderer can see carries an id that authorises review or write', async () => {
-    const t = setup()
-    const d = await t.service.draft(t.payload())
-    if (!d.ok) throw new Error('refused')
-    const token = (await t.service.reviewTokenFor(d.server.id)) as string
-    expect(token).toMatch(/^[a-f0-9]{32}$/)
-    expect(JSON.stringify(d)).not.toContain(token)
-    expect(d.server).not.toHaveProperty('reviewTokenId')
-    expect(JSON.stringify(await t.service.list())).not.toContain(token)
-    expect(JSON.stringify(await t.service.refresh(d.server.id))).not.toContain(token)
-    // Main-internal lookup: only a registration actually under review has a token.
-    expect(await t.service.reviewTokenFor(`cmcp-${'0'.repeat(24)}`)).toBeNull()
-  })
-
-  it('G63-1: write proposal ids and the review lookup are dropped on sign-out', async () => {
-    const t = setup()
-    const s = await t.onboard()
-    const proposal = await t.service.proposeCall({ id: s.id, tool: 'create_note', args: { text: 'hi' } })
-    if (!proposal.ok || !('proposalId' in proposal)) throw new Error('no proposal')
-    await t.service.onRevoked(scope)
-    expect(await t.service.confirmCall({ proposalId: proposal.proposalId })).toEqual({
-      ok: false,
-      error: 'not_approved'
-    })
-    expect(t.calls).toHaveLength(0)
-  })
-
-  it('G63-2: the write proposal summary carries bounded, escaped argument values', async () => {
-    const t = setup()
-    const s = await t.onboard()
-    const proposal = await t.service.proposeCall({
-      id: s.id,
-      tool: 'create_note',
-      args: { text: `pay\u202Eevil ${'z'.repeat(400)}` }
-    })
-    if (!proposal.ok || !('summary' in proposal)) throw new Error('no proposal')
-    expect(proposal.summary).toMatchObject({ server: 'Docs', tool: 'create_note', moreArgs: 0 })
-    const [arg] = proposal.summary.args
-    expect(arg).toMatchObject({ key: 'text', truncated: true })
-    expect(arg!.preview).toContain('pay\\u{202E}evil')
-    expect(arg!.preview).toContain('more characters]')
-    expect(arg!.preview).not.toContain('\u202E')
-    expect(arg!.preview.length).toBeLessThan(260)
   })
 
   it('G63-4: an oversize tools/list is refused with a typed error and leaves no catalog behind', async () => {
@@ -472,15 +706,12 @@ describe('custom MCP service', () => {
     const t = setup()
     const s = await t.onboard()
     t.setCallError(new ResponseTooLargeError(1024))
-    expect(await t.service.proposeCall({ id: s.id, tool: 'search_docs', args: { q: 'x' } })).toEqual({
+    expect(await t.service.callTool({ id: s.id, tool: 'search_docs', args: { q: 'x' } })).toEqual({
       ok: false,
       error: 'response_too_large'
     })
-    const proposal = await t.service.proposeCall({ id: s.id, tool: 'create_note', args: { text: 'hi' } })
-    if (!proposal.ok || !('proposalId' in proposal)) throw new Error('no proposal')
-    expect(await t.service.confirmCall({ proposalId: proposal.proposalId })).toEqual({
-      ok: false,
-      error: 'response_too_large'
-    })
+    const pending = t.writeCall(s.id, 'create_note', { text: 'hi' })
+    await t.decide(true)
+    expect(await pending).toEqual({ ok: false, error: 'response_too_large' })
   })
 })

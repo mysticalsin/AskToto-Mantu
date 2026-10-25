@@ -3,6 +3,7 @@ import {
   CUSTOM_MCP_IPC,
   CustomMcpDraftPayloadSchema,
   CustomMcpIdPayloadSchema,
+  CustomMcpRequestEnablePayloadSchema,
   type CustomMcpDraftPayload,
   type CustomMcpResponse,
   type CustomMcpView
@@ -15,6 +16,8 @@ export function createCustomMcpPreloadApi(ipc: Pick<IpcRenderer, 'invoke'>): {
   customMcp: {
     list(): Promise<CustomMcpResponse<{ servers: CustomMcpView[] }>>
     draft(input: CustomMcpDraftPayload): Promise<CustomMcpResponse<{ server: CustomMcpView }>>
+    /** Asks main to show the confirm card; resolves with the owner's decision. The renderer never sees an approval id. */
+    requestEnable(id: string, allowedTools?: string[]): Promise<CustomMcpResponse<{ server: CustomMcpView }>>
     refresh(id: string): Promise<CustomMcpResponse<{ server: CustomMcpView }>>
     disable(id: string): Promise<CustomMcpResponse<{ server: CustomMcpView }>>
     remove(id: string): Promise<CustomMcpResponse>
@@ -38,6 +41,11 @@ export function createCustomMcpPreloadApi(ipc: Pick<IpcRenderer, 'invoke'>): {
     customMcp: {
       list: () => call(null, CUSTOM_MCP_IPC.list, {}),
       draft: (input) => call(CustomMcpDraftPayloadSchema, CUSTOM_MCP_IPC.draft, input),
+      requestEnable: (id, allowedTools) =>
+        call(CustomMcpRequestEnablePayloadSchema, CUSTOM_MCP_IPC.requestEnable, {
+          id,
+          ...(allowedTools ? { allowedTools } : {})
+        }),
       refresh: (id) => call(CustomMcpIdPayloadSchema, CUSTOM_MCP_IPC.refresh, { id }),
       disable: (id) => call(CustomMcpIdPayloadSchema, CUSTOM_MCP_IPC.disable, { id }),
       remove: (id) => call(CustomMcpIdPayloadSchema, CUSTOM_MCP_IPC.remove, { id })

@@ -12,7 +12,8 @@ function setup(over: { signedIn?: boolean; mainWindow?: boolean } = {}) {
     draft: vi.fn(async () => ({ ok: true })),
     refresh: vi.fn(async () => ({ ok: true })),
     disable: vi.fn(async () => ({ ok: true })),
-    remove: vi.fn(async () => ({ ok: true }))
+    remove: vi.fn(async () => ({ ok: true })),
+    requestEnable: vi.fn(async () => ({ ok: true }))
   }
   registerCustomMcpIpc(
     { handle: (channel, handler) => void handlers.set(channel, handler as Handler) },
@@ -24,7 +25,8 @@ function setup(over: { signedIn?: boolean; mainWindow?: boolean } = {}) {
       service: service as never
     }
   )
-  const call = (channel: string, raw?: unknown) => (handlers.get(channel) as Handler)({} as IpcMainInvokeEvent, raw)
+  const call = (channel: string, raw?: unknown) =>
+    (handlers.get(channel) as Handler)({ sender: { id: 41 } } as unknown as IpcMainInvokeEvent, raw)
   return { service, call, handlers }
 }
 
@@ -65,17 +67,42 @@ describe('custom MCP IPC', () => {
     expect(service.draft).not.toHaveBeenCalled()
   })
 
-  it('G63-1: no channel lets the renderer approve a write or enable a server', async () => {
+  it('G63-1: no channel lets the renderer approve a write or enable a server by itself', async () => {
     const { handlers, call, service } = setup()
     const channels = [...handlers.keys()]
-    expect(channels.filter((c) => /confirm|propose|approve|enable/i.test(c))).toEqual([])
-    expect(Object.keys(CUSTOM_MCP_IPC).sort()).toEqual(['disable', 'draft', 'list', 'refresh', 'remove'])
-    // Even a hand-written invoke on the old channel names reaches nothing.
+    // The only enable-ish channel asks main to draw its confirm card; there is no confirm / propose / approve channel.
+    expect(channels.filter((c) => /confirm|propose|approve/i.test(c))).toEqual([])
+    expect(Object.keys(CUSTOM_MCP_IPC).sort()).toEqual([
+      'disable',
+      'draft',
+      'list',
+      'refresh',
+      'remove',
+      'requestEnable'
+    ])
     for (const legacy of ['custom-mcp:confirm', 'custom-mcp:propose-call', 'custom-mcp:confirm-call']) {
       expect(handlers.has(legacy)).toBe(false)
     }
-    expect(Object.keys(service).sort()).toEqual(['disable', 'draft', 'list', 'refresh', 'remove'])
+    expect(Object.keys(service).sort()).toEqual(['disable', 'draft', 'list', 'refresh', 'remove', 'requestEnable'])
     await call(CUSTOM_MCP_IPC.list)
+  })
+
+  it('requestEnable takes the owner window from the IPC sender, never from the payload, and rejects extra fields', async () => {
+    const { call, service } = setup()
+    expect(
+      await call(CUSTOM_MCP_IPC.requestEnable, { id, allowedTools: ['search_docs'], ownerWebContentsId: 99 })
+    ).toEqual({ ok: false, error: 'invalid_input' })
+    expect(await call(CUSTOM_MCP_IPC.requestEnable, { id, proposalId: 'a'.repeat(32) })).toEqual({
+      ok: false,
+      error: 'invalid_input'
+    })
+    expect(service.requestEnable).not.toHaveBeenCalled()
+    await call(CUSTOM_MCP_IPC.requestEnable, { id, allowedTools: ['search_docs'] })
+    expect(service.requestEnable).toHaveBeenCalledWith({
+      id,
+      allowedTools: ['search_docs'],
+      ownerWebContentsId: 41
+    })
   })
 
   it('a thrown service error is replaced by a generic code, never forwarded', async () => {

@@ -5,6 +5,7 @@ export {
   configureAccountChoiceDelivery,
   configureConnectorAccountRuntime,
   connectorCatalog,
+  connectorConfirmBroker,
   connectorExecutor,
   connectorReadReady,
   ensureCurrentConnectorAccount,
@@ -19,3 +20,6 @@ export { within, writeJsonAtomic } from './account-store'
 export { createCatalogPublisher } from './catalog-publisher'
 export { createActionGuardWriteGate, createConnectorExecutor, writeArgsHash } from './connector-executor'
 export type { ConnectorGrantSeam, ConnectorHandlers } from './connector-executor'
+export { createConnectorConfirmBroker } from './connector-confirm-broker'
+export type { ConfirmOutcome, ConnectorConfirmRequest } from './connector-confirm-broker'
+export { registerMcpEffectClassifier } from './mcp-call-runtime'

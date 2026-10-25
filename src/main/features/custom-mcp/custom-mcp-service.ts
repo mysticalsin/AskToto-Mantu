@@ -1,6 +1,9 @@
 import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import type { ConnectorOperation, ConnectorRefusalReason } from '@shared/connector-catalog'
+import type { ConnectorEffectClass } from '@shared/connector-effects'
+import type { ConnectorConfirmDetail } from '@shared/connector-confirm'
+import type { McpEffectInput } from '@shared/mcp-effects'
 import type {
   CustomMcpDraftPayload,
   CustomMcpRefusal,
@@ -16,12 +19,15 @@ import {
   createConnectorExecutor,
   deriveConnectorAccountRef,
   writeArgsHash,
+  type ConfirmOutcome,
   type ConnectorAccountScope,
+  type ConnectorConfirmRequest,
   type ConnectorGrantSeam,
   type ConnectorHandlers,
   type ExecutorAccountResolver
 } from '../connectors'
-import { previewArgs, type ArgPreview } from './arg-preview'
+import { previewArgs } from './arg-preview'
+import { customToolEffectClass, raiseWithHints } from './effect-class'
 import { checkHttpsEndpoint, customAddressGuard } from './endpoint-guard'
 import { policyDigest, type CustomMcpPolicy } from './policy'
 import type { CustomMcpRegistry, Registration } from './registry'
@@ -60,10 +66,15 @@ export interface CustomMcpServiceDeps {
   /** Metadata only (opId, revision, outcome); never input or output content. */
   audit?(event: string, metadata: Record<string, string | number | boolean>): void
   now?(): number
-  /** Owner reading the review card: long enough to read a tool list. */
+  /**
+   * The one connector confirm card broker (G64). Main mints and keeps the proposal id and nonce, pushes the card to
+   * the owner window and resolves only on the owner's decision. Enabling a server and every write go through it.
+   */
+  confirm: { issue(request: ConnectorConfirmRequest): Promise<ConfirmOutcome> }
+  /** The connector catalog revision the broker compares at decision time (the broker's own stale check). */
+  catalogRevision(): number
+  /** Owner reading the review: long enough to read a tool list. */
   reviewTtlMs?: number
-  /** Confirm card for one write call. */
-  callTtlMs?: number
 }
 
 export const CUSTOM_MCP_REVIEW_TTL_MS = 10 * 60_000
@@ -77,29 +88,11 @@ const OutputSchema = z.object({
 
 const hex = (bytes: number): string => randomBytes(bytes).toString('hex')
 
-export type ProposeCallData =
-  | { effect: 'read'; output: unknown }
-  | {
-      effect: 'create'
-      proposalId: string
-      /** Main-internal: the id never crosses to the renderer; the main-drawn card holds it. */
-      summary: { server: string; tool: string; args: ArgPreview[]; moreArgs: number }
-      expiresAt: number
-    }
-export interface ConfirmCallData {
-  effect: 'create'
+export interface CallData {
+  effect: 'read' | 'create'
   output: unknown
-  observation: string
-}
-
-interface CallProposal {
-  proposalId: string
-  scopeKey: string
-  registrationId: string
-  tool: string
-  input: unknown
-  revision: number
-  expiresAt: number
+  /** Present for a confirmed write: what the ActionGuard receipt recorded. */
+  observation?: string
 }
 
 const REFUSAL_FOR: Partial<Record<ConnectorRefusalReason, CustomMcpRefusal>> = {
@@ -115,10 +108,13 @@ const REFUSAL_FOR: Partial<Record<ConnectorRefusalReason, CustomMcpRefusal>> = {
 export function createCustomMcpService(deps: CustomMcpServiceDeps) {
   const now = deps.now ?? Date.now
   const reviewTtl = deps.reviewTtlMs ?? CUSTOM_MCP_REVIEW_TTL_MS
-  const callTtl = deps.callTtlMs ?? 12_000
   const writeGate = createActionGuardWriteGate()
-  const proposals = new Map<string, CallProposal>()
   const failures = new Map<string, number>()
+  /** Sync lookup for the G64 classifier seam: registration id -> tool -> class, filled from every registration main reads. */
+  const classes = new Map<string, Map<string, ConnectorEffectClass>>()
+  const remember = (reg: Registration): void => {
+    classes.set(reg.id, new Map(reg.tools.map((t) => [t.name, customToolEffectClass(t)])))
+  }
 
   const fail = (error: CustomMcpRefusal, rule?: string): { ok: false; error: CustomMcpRefusal; rule?: string } =>
     rule ? { ok: false, error, rule } : { ok: false, error }
@@ -202,6 +198,7 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
         next =
           (await deps.registry.update(reg.id, (r) => ({ ...r, state: 'stale_catalog', reviewToken: undefined }))) ?? reg
       }
+      remember(next)
       out.push(next)
     }
     return out
@@ -285,7 +282,7 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
       }
       return { ...next, reviewToken: mintToken(next, policy) }
     })
-    for (const [pid, p] of proposals) if (p.registrationId === id) proposals.delete(pid)
+    if (updated) remember(updated)
     return updated ? { ok: true, server: toView(updated) } : fail('not_found')
   }
 
@@ -320,44 +317,107 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     return probeAndReview(created.registration.id)
   }
 
-  async function confirm(input: {
-    id: string
-    reviewTokenId: string
-    allowedTools: string[]
-  }): Promise<CustomMcpResponse<{ server: CustomMcpView }>> {
-    await deps.refreshPolicy?.()
-    const reg = await deps.registry.get(input.id)
+  /** What an enable decision binds: the exact review (digest and fingerprint) and the exact tools being switched on. */
+  const enableDigest = (reg: Registration, allowed: readonly string[]): string =>
+    actionDigest({
+      kind: 'custom-mcp-enable',
+      id: reg.id,
+      reviewDigest: reg.reviewToken?.digest ?? '',
+      toolsFingerprint: reg.toolsFingerprint,
+      allowed: [...allowed].sort()
+    })
+
+  /** A registration that can be enabled right now, or the reason it cannot. Used before the card and again after it. */
+  function reviewable(
+    reg: Registration | null,
+    policy: CustomMcpPolicy
+  ): { ok: true; reg: Registration } | { ok: false; error: CustomMcpRefusal; rule?: string } {
     if (!reg) return fail('not_found')
-    if (
-      (reg.state !== 'review' && reg.state !== 'stale_catalog') ||
-      !reg.reviewToken ||
-      reg.reviewToken.id !== input.reviewTokenId
-    ) {
-      return fail('review_required')
-    }
-    if (reg.reviewToken.expiresAt <= now()) {
-      await deps.registry.update(reg.id, (r) => ({ ...r, reviewToken: undefined }))
-      return fail('review_expired')
-    }
-    const policy = deps.policy()
+    if ((reg.state !== 'review' && reg.state !== 'stale_catalog') || !reg.reviewToken) return fail('review_required')
+    if (reg.reviewToken.expiresAt <= now()) return fail('review_expired')
     const rule = admits(reg, policy)
     if (rule) return fail('policy_blocked', rule)
     if (reg.reviewToken.digest !== reviewDigest(reg, policy)) return fail('review_required')
-    const allowed = [...new Set(input.allowedTools)]
-    if (allowed.length === 0) return fail('invalid_input')
+    return { ok: true, reg }
+  }
+
+  const toolLine = (tool: Registration['tools'][number]): ConnectorConfirmDetail => {
+    const cls = customToolEffectClass(tool)
+    return {
+      label: `Tool: ${tool.name}`,
+      value:
+        cls === 'read'
+          ? 'Only reads.'
+          : cls === 'send'
+            ? 'Sends, and cannot be taken back.'
+            : 'Changes things, and cannot be undone.'
+    }
+  }
+
+  /**
+   * Switch a reviewed server on. Nothing is enabled by this call: main mints the proposal on the shared confirm card
+   * (server name, endpoint host, the validated tool list) and enables only if the owner decides yes there. The
+   * renderer neither receives nor sends an id that authorises anything; `ownerWebContentsId` is the IPC sender.
+   */
+  async function requestEnable(input: {
+    id: string
+    allowedTools?: string[]
+    ownerWebContentsId: number | undefined
+  }): Promise<CustomMcpResponse<{ server: CustomMcpView }>> {
+    if (!deps.registry.scopeKey()) return fail('auth_required')
+    if (input.ownerWebContentsId === undefined) return fail('not_approved')
+    await deps.refreshPolicy?.()
+    const policy = deps.policy()
+    const first = reviewable(await deps.registry.get(input.id), policy)
+    if (!first.ok) return first
+    const reg = first.reg
+    const requested = input.allowedTools ? [...new Set(input.allowedTools)] : reg.tools.map((t) => t.name)
+    if (requested.length === 0) return fail('invalid_input')
     const known = new Set(reg.tools.map((t) => t.name))
-    if (allowed.length > policy.maxTools || allowed.some((name) => !known.has(name))) return fail('tool_not_allowed')
+    if (requested.length > policy.maxTools || requested.some((name) => !known.has(name)))
+      return fail('tool_not_allowed')
+    const chosen = reg.tools.filter((t) => requested.includes(t.name))
+    const argsHash = enableDigest(reg, requested)
+    const writes = chosen.some((t) => customToolEffectClass(t) !== 'read')
+    const outcome = await deps.confirm.issue({
+      ownerWebContentsId: input.ownerWebContentsId,
+      opId: 'cmcp.enable',
+      revision: deps.catalogRevision(),
+      argsHash,
+      effectClass: writes ? 'irreversible_write' : 'read',
+      summary: `Enable ${reg.label}`.slice(0, 200),
+      connectorLabel: 'Custom MCP',
+      purpose: 'enable',
+      details: [
+        { label: 'Server', value: reg.label },
+        {
+          label: 'Endpoint host',
+          value: reg.transport.kind === 'https' ? safeHost(reg.transport.url) : 'local process'
+        },
+        ...chosen.map(toolLine)
+      ]
+    })
+    if (!outcome.confirmed) return fail('not_approved')
+    if (!writeGate.verify(outcome.approval, argsHash)) return fail('not_approved')
+
+    // The card was open for a while: re-read everything and require that it is still exactly what the owner saw.
+    await deps.refreshPolicy?.()
+    const policyNow = deps.policy()
+    const again = reviewable(await deps.registry.get(input.id), policyNow)
+    if (!again.ok) return again
+    if (enableDigest(again.reg, requested) !== argsHash) return fail('review_required')
     const updated = await deps.registry.update(reg.id, (r) => ({
       ...r,
       state: 'enabled',
       health: 'unknown',
-      allowedTools: allowed,
+      allowedTools: requested,
       catalogRevision: r.catalogRevision + 1,
-      policyDigest: policyDigest(policy),
+      policyDigest: policyDigest(policyNow),
       reviewToken: undefined,
       lastError: undefined,
       rule: undefined
     }))
+    if (updated) remember(updated)
     return updated ? { ok: true, server: toView(updated) } : fail('not_found')
   }
 
@@ -365,18 +425,28 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
 
   function buildExecutor(reg: Registration, scope: ConnectorAccountScope) {
     let oversize = false
+    remember(reg)
     const accountRef = deriveConnectorAccountRef(scope, 'custom-mcp', reg.id)
     const operations: ConnectorOperation[] = reg.tools
       .filter((t) => reg.allowedTools.includes(t.name))
-      .map((t) => ({
-        opId: opIdFor(reg.id, t.name),
-        kind: 'custom-mcp',
-        effect: t.effect,
-        summary: `${reg.label}: ${t.name}`,
-        scopes: [],
-        input: boundedArgsSchema(t),
-        output: OutputSchema
-      }))
+      .map((t) => {
+        const effectClass = customToolEffectClass(t)
+        return {
+          opId: opIdFor(reg.id, t.name),
+          kind: 'custom-mcp' as const,
+          effect:
+            effectClass === 'read'
+              ? ('read' as const)
+              : effectClass === 'send'
+                ? ('send' as const)
+                : ('create' as const),
+          effectClass,
+          summary: `${reg.label}: ${t.name}`,
+          scopes: [],
+          input: boundedArgsSchema(t),
+          output: OutputSchema
+        }
+      })
     const handlers: Record<string, ConnectorHandlers[string]> = {}
     for (const op of operations) {
       const tool = op.opId.slice(opIdFor(reg.id, '').length)
@@ -415,8 +485,16 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
       }
     }
     const accounts: ExecutorAccountResolver = {
-      resolve: (kind, requested) =>
-        kind === 'custom-mcp' && (!requested || requested === accountRef) ? accountRef : null,
+      candidates: (kind) =>
+        kind === 'custom-mcp'
+          ? [
+              {
+                accountRef,
+                label: reg.label.slice(0, 60),
+                health: reg.state === 'enabled' ? 'healthy' : 'disconnected'
+              }
+            ]
+          : [],
       isReady: (kind) => kind === 'custom-mcp' && reg.state === 'enabled' && reg.health !== 'failing',
       async observe(kind, _ref, signal) {
         if (kind !== 'custom-mcp') return false
@@ -456,12 +534,17 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     return { ok: true as const, ...buildExecutor(reg, scope), reg }
   }
 
-  /** Reads run now; writes return a main-minted proposal the owner must confirm. The renderer never supplies approval. */
-  async function proposeCall(input: {
+  /**
+   * Call one allowed tool (main-internal; no IPC or preload surface reaches it). Reads run now. Every other class
+   * waits for the shared confirm card: main mints the proposal id and nonce, shows the tool, its effect class and
+   * bounded previews of the argument values, and runs the call only on the owner's decision there.
+   */
+  async function callTool(input: {
     id: string
     tool: string
     args: Record<string, unknown>
-  }): Promise<CustomMcpResponse<ProposeCallData>> {
+    ownerWebContentsId?: number
+  }): Promise<CustomMcpResponse<CallData>> {
     const prepared = await prepare(input.id, input.tool)
     if (!prepared.ok) return prepared
     const opId = opIdFor(input.id, input.tool)
@@ -469,7 +552,8 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     if (!planned.ok) return fail('tool_not_allowed')
     const tool = prepared.reg.tools.find((t) => t.name === input.tool)
     if (!tool) return fail('tool_not_allowed')
-    if (tool.effect === 'read') {
+    const effectClass = customToolEffectClass(tool)
+    if (effectClass === 'read') {
       const result = await prepared.executor.execute({
         opId,
         revision: planned.revision,
@@ -481,44 +565,45 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     }
     const parsed = boundedArgsSchema(tool).safeParse(input.args)
     if (!parsed.success) return fail('invalid_input')
-    for (const [pid, p] of proposals) if (p.expiresAt <= now()) proposals.delete(pid)
-    const proposal: CallProposal = {
-      proposalId: hex(16),
-      scopeKey: deps.registry.scopeKey() as string,
-      registrationId: input.id,
-      tool: input.tool,
-      input: parsed.data,
-      revision: planned.revision,
-      expiresAt: now() + callTtl
-    }
-    proposals.set(proposal.proposalId, proposal)
-    return {
-      ok: true as const,
-      effect: 'create' as const,
-      proposalId: proposal.proposalId,
-      summary: { server: prepared.reg.label, tool: input.tool, ...previewArgs(parsed.data as Record<string, unknown>) },
-      expiresAt: proposal.expiresAt
-    }
-  }
-
-  async function confirmCall(input: { proposalId: string }): Promise<CustomMcpResponse<ConfirmCallData>> {
-    const proposal = proposals.get(input.proposalId)
-    proposals.delete(input.proposalId)
-    if (!proposal || proposal.expiresAt <= now() || proposal.scopeKey !== deps.registry.scopeKey()) {
-      return fail('not_approved')
-    }
-    const prepared = await prepare(proposal.registrationId, proposal.tool)
-    if (!prepared.ok) return prepared
-    const opId = opIdFor(proposal.registrationId, proposal.tool)
-    const result = await prepared.executor.execute({
-      opId,
-      revision: proposal.revision,
-      input: proposal.input,
-      accountRef: prepared.accountRef,
-      // The hash is recomputed from the stored, schema-parsed input: the renderer has no say in it.
-      approval: { proposalId: proposal.proposalId, argsHash: writeArgsHash(opId, proposal.revision, proposal.input) }
+    // Without a window to draw the card in, nothing runs.
+    if (input.ownerWebContentsId === undefined) return fail('not_approved')
+    const stored = parsed.data as Record<string, unknown>
+    const argsHash = writeArgsHash(opId, planned.revision, stored)
+    const previews = previewArgs(stored)
+    const outcome = await deps.confirm.issue({
+      ownerWebContentsId: input.ownerWebContentsId,
+      opId: opId.slice(0, 64),
+      revision: deps.catalogRevision(),
+      argsHash,
+      effectClass,
+      summary: `Run ${tool.name} on ${prepared.reg.label}`.slice(0, 200),
+      connectorLabel: prepared.reg.label.slice(0, 60),
+      details: [
+        {
+          label: 'Endpoint host',
+          value: prepared.reg.transport.kind === 'https' ? safeHost(prepared.reg.transport.url) : 'local process'
+        },
+        ...previews.args.map((a) => ({
+          label: `${a.key} (${a.length} characters)`.slice(0, 120),
+          value: a.preview.slice(0, 2000)
+        })),
+        ...(previews.moreArgs > 0 ? [{ label: 'More arguments', value: `${previews.moreArgs} not shown` }] : [])
+      ]
     })
-    if (!result.ok) return fail(prepared.wasOversize() ? 'response_too_large' : refusalOf(result.reason))
+    if (!outcome.confirmed) return fail('not_approved')
+
+    // The registration may have changed while the card was open: prepare again and require the same catalog revision.
+    const fresh = await prepare(input.id, input.tool)
+    if (!fresh.ok) return fresh
+    if (fresh.revision !== planned.revision) return fail('catalog_changed')
+    const result = await fresh.executor.execute({
+      opId,
+      revision: planned.revision,
+      input: stored,
+      accountRef: fresh.accountRef,
+      approval: outcome.approval
+    })
+    if (!result.ok) return fail(fresh.wasOversize() ? 'response_too_large' : refusalOf(result.reason))
     return {
       ok: true as const,
       effect: 'create' as const,
@@ -527,9 +612,13 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     }
   }
 
+  /** The G64 seam: what class a custom tool has. Unknown is an irreversible write; server hints can only raise it. */
+  function classify(input: McpEffectInput): ConnectorEffectClass {
+    return raiseWithHints(classes.get(input.connectionKind)?.get(input.toolName) ?? 'irreversible_write', input)
+  }
+
   return {
     draft,
-    confirm,
     refresh: async (id: string): Promise<CustomMcpResponse<{ server: CustomMcpView }>> => {
       if (!deps.registry.scopeKey()) return fail('auth_required')
       return probeAndReview(id)
@@ -540,29 +629,20 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     },
     disable: async (id: string): Promise<CustomMcpResponse<{ server: CustomMcpView }>> => {
       const updated = await deps.registry.update(id, (r) => ({ ...r, state: 'disabled', reviewToken: undefined }))
-      for (const [pid, p] of proposals) if (p.registrationId === id) proposals.delete(pid)
+      if (updated) remember(updated)
       return updated ? { ok: true, server: toView(updated) } : fail('not_found')
     },
     remove: async (id: string): Promise<CustomMcpResponse> => {
-      for (const [pid, p] of proposals) if (p.registrationId === id) proposals.delete(pid)
+      classes.delete(id)
       return (await deps.registry.remove(id)) ? { ok: true } : fail('not_found')
     },
-    /**
-     * MAIN-INTERNAL, by design not on any IPC or preload surface. The review token and write proposal ids authorise
-     * execution, so only the main-drawn confirm card (focused owner window, minimum delay, single use) may hold
-     * them; the renderer is never handed one.
-     */
-    reviewTokenFor: async (id: string): Promise<string | null> => {
-      const reg = await deps.registry.get(id)
-      const reviewing = reg && (reg.state === 'review' || reg.state === 'stale_catalog')
-      return reviewing && reg.reviewToken && reg.reviewToken.expiresAt > now() ? reg.reviewToken.id : null
-    },
-    proposeCall,
-    confirmCall,
-    /** Owner signed out: switch the scope's registrations off and drop pending proposals. */
+    requestEnable,
+    callTool,
+    classify,
+    /** Owner signed out: switch the scope's registrations off. Pending cards are revoked by the broker itself. */
     async onRevoked(scope: ConnectorAccountScope): Promise<void> {
       await deps.registry.disableAll(scope)
-      proposals.clear()
+      classes.clear()
     },
     reconcile
   }

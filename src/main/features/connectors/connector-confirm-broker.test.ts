@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { ConnectorConfirmCard, ConnectorConfirmState } from '@shared/connector-confirm'
+import {
+  ConnectorConfirmStateSchema,
+  type ConnectorConfirmCard,
+  type ConnectorConfirmState
+} from '@shared/connector-confirm'
 import { createConnectorConfirmBroker, type ConnectorConfirmRequest } from './connector-confirm-broker'
 
 const ARGS = 'a'.repeat(64)
@@ -170,5 +174,39 @@ describe('connector confirm broker', () => {
     broker.revokeAll('test')
     await outcome
     expect(JSON.stringify(audit.mock.calls)).not.toContain('example.test')
+  })
+
+  it('G63: carries main-supplied detail lines and the enable purpose on the card, and binds nothing extra', async () => {
+    const h = harness()
+    const outcome = h.broker.issue(
+      request({
+        purpose: 'enable',
+        details: [
+          { label: 'Endpoint host', value: 'mcp.example.com' },
+          { label: 'Tool: create_note', value: 'Changes things, and cannot be undone.' }
+        ]
+      })
+    )
+    const c = h.card()
+    expect(c.purpose).toBe('enable')
+    expect(c.details).toEqual([
+      { label: 'Endpoint host', value: 'mcp.example.com' },
+      { label: 'Tool: create_note', value: 'Changes things, and cannot be undone.' }
+    ])
+    expect(ConnectorConfirmStateSchema.safeParse(c).success).toBe(true)
+    h.advance(400)
+    expect(
+      h.broker.decide({ proposalId: c.proposalId, nonce: c.nonce, argsHash: ARGS, confirm: true, webContentsId: 7 })
+    ).toEqual({
+      ok: true
+    })
+    expect(await outcome).toMatchObject({ confirmed: true, approval: { argsHash: ARGS } })
+  })
+
+  it('G63: a card without details or purpose is unchanged', () => {
+    const h = harness()
+    void h.broker.issue(request())
+    expect(h.card()).not.toHaveProperty('details')
+    expect(h.card()).not.toHaveProperty('purpose')
   })
 })
