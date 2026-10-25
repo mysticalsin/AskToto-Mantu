@@ -1,0 +1,131 @@
+/** AudioVocab.tsx — the vocabulary corrections editor and its suggestions, moved out of AudioTab (size cap). */
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { PublicSettings } from '@shared/ipc'
+import { TextButton } from '../../components/ui'
+import { parseAsrCorrections, sameAsrCorrections, serializeAsrCorrections } from '../../lib/asr-corrections'
+
+type AsrCorrection = PublicSettings['asrCorrections'][number]
+
+/** Keeps in-progress typing intact while lossy correction parsing round-trips through settings. */
+export function VocabCorrectionsTextarea({
+  corrections,
+  onCommit,
+  disabled,
+  placeholder,
+  className
+}: {
+  corrections: AsrCorrection[]
+  onCommit: (next: AsrCorrection[]) => void
+  disabled?: boolean
+  placeholder?: string
+  className?: string
+}): JSX.Element {
+  const [local, setLocal] = useState(() => serializeAsrCorrections(corrections))
+  const lastCommitted = useRef(corrections)
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    if (!sameAsrCorrections(corrections, lastCommitted.current)) {
+      lastCommitted.current = corrections
+      setLocal(serializeAsrCorrections(corrections))
+    }
+  }, [corrections])
+
+  const commit = (raw: string): void => {
+    const parsed = parseAsrCorrections(raw)
+    lastCommitted.current = parsed
+    onCommit(parsed)
+  }
+  const onChange = (v: string): void => {
+    setLocal(v)
+    if (timer.current) clearTimeout(timer.current)
+    timer.current = setTimeout(() => commit(v), 350)
+  }
+  const onBlur = (): void => {
+    if (timer.current) clearTimeout(timer.current)
+    commit(local)
+  }
+
+  return (
+    <textarea
+      value={local}
+      disabled={disabled}
+      placeholder={placeholder}
+      onChange={(e) => onChange(e.target.value)}
+      onBlur={onBlur}
+      rows={3}
+      className={className}
+    />
+  )
+}
+/**
+ * "Suggest names from your meetings" — one-click seeding of the vocabulary-corrections list from the
+ * brain's known people/account names (brain:entityNames). Fetches lazily on first click (not on every
+ * Settings open), then shows names not already covered by an existing correction (same `from`, folded to
+ * lowercase) or already present byte-identical as a correction's `to`. Clicking a chip appends
+ * `<lowercased name> => <Canonical Name>`, respecting the same 100-entry cap the textarea itself enforces.
+ */
+export function VocabSuggestions({
+  settings,
+  patch
+}: {
+  settings: PublicSettings
+  patch: (p: Partial<PublicSettings>) => void
+}): JSX.Element {
+  const [names, setNames] = useState<string[] | null>(null)
+  const [loading, setLoading] = useState(false)
+  const locked = settings.managedKeys.includes('asrCorrections')
+
+  const load = useCallback((): void => {
+    setLoading(true)
+    void window.toto
+      .brainEntityNames()
+      .then((r) => setNames(r.names))
+      .catch(() => setNames([]))
+      .finally(() => setLoading(false))
+  }, [])
+
+  if (names === null) {
+    return (
+      <div className="mt-0.5">
+        <TextButton onClick={load} disabled={loading || locked}>
+          {loading ? 'Looking…' : 'Suggest names from your meetings'}
+        </TextButton>
+      </div>
+    )
+  }
+
+  const covered = new Set(settings.asrCorrections.flatMap((c) => [c.from.trim().toLowerCase(), c.to.trim()]))
+  const suggestions = names.filter((n) => !covered.has(n.toLowerCase()) && !covered.has(n))
+  const atCap = settings.asrCorrections.length >= 100
+
+  if (suggestions.length === 0) {
+    return (
+      <div className="mt-0.5 text-[11px] text-[color:var(--cl-muted-foreground)]">
+        No new names to suggest from your meetings.
+      </div>
+    )
+  }
+
+  return (
+    <div className="mt-1 flex flex-wrap gap-1.5">
+      {suggestions.slice(0, 20).map((name) => (
+        <button
+          key={name}
+          type="button"
+          disabled={locked || atCap}
+          title={`Add "${name.toLowerCase()} => ${name}"`}
+          onClick={() =>
+            patch({
+              asrCorrections: [...settings.asrCorrections, { from: name.toLowerCase(), to: name }].slice(0, 100)
+            })
+          }
+          className="no-drag focus-ring rounded-full border border-[var(--cl-border)] bg-white/[0.04] px-2 py-0.5 text-[11px] text-[color:var(--cl-foreground)] hover:bg-white/[0.09] disabled:opacity-40"
+        >
+          + {name}
+        </button>
+      ))}
+    </div>
+  )
+}
+/** Seat Soniox API key for cloud STT (optional; Nova is the default transcript source). */
