@@ -450,6 +450,8 @@ export type AuditEvent =
   | 'computer.act'
   // G39: the helper supervisor held a call (backoff or restart budget spent) or reconciled an uncertain act (closed words only).
   | 'computer.supervisor'
+  // G42: one line per action-loop run (closed words: status, stop reason, step count).
+  | 'computer.loop'
   // G37: a scoped handoff envelope was shown for review, or refused. Origin (allowlisted) and kind, or a closed reason; never payload text.
   | 'handoff.accepted'
   | 'handoff.rejected'
