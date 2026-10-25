@@ -1,0 +1,88 @@
+{
+  "schema": 1,
+  "note": "G90 (CAP-39). basis: PROVIDED = a number the rebuild spec section 6 states (an initial engineering target, not a measured vendor result); PROPOSED = a number chosen here for the owner to confirm. enforced=false metrics are measured and reported, and an over-budget value is reported as OVER_BUDGET_REPORT_ONLY instead of failing the job. Hosted runners are not the declared baseline device, so reference-hardware numbers (Intel, Windows, 8 GB) stay with the owner.",
+  "platforms": {
+    "darwin": {
+      "installerBytes": {
+        "max": 314572800,
+        "basis": "PROVIDED",
+        "source": "spec 6: cloud core installer, 300 MiB per architecture target",
+        "enforced": false,
+        "reason": "the hosted package is the full profile (bundled ASR models), not the cloud core"
+      },
+      "appAsarBytes": {
+        "max": 157286400,
+        "basis": "PROPOSED",
+        "enforced": false,
+        "reason": "no baseline measurement yet"
+      },
+      "coldLaunchMs": {
+        "max": 5000,
+        "basis": "PROVIDED",
+        "source": "spec 6: first usable window p95 <= 5 s on the declared baseline device",
+        "enforced": false,
+        "reason": "single hosted-runner sample, not p95 on the baseline device"
+      },
+      "idleCpuPercent": {
+        "max": 5,
+        "basis": "PROPOSED",
+        "source": "MASTER-PLAN-2.12 C30 gate: <= 5% of one core idle",
+        "enforced": false,
+        "reason": "C30 idle-CPU target PROPOSED; current ~35% known, tracked as a release gap"
+      },
+      "residentMemoryBytes": {
+        "max": 1258291200,
+        "basis": "PROPOSED",
+        "enforced": false,
+        "reason": "spec says report RSS by process; no number stated"
+      },
+      "helperProcessCount": {
+        "max": 8,
+        "basis": "PROPOSED",
+        "enforced": false,
+        "reason": "spec says no abandoned helpers; no number stated"
+      }
+    },
+    "win32": {
+      "installerBytes": {
+        "max": 314572800,
+        "basis": "PROVIDED",
+        "source": "spec 6: cloud core installer, 300 MiB per architecture target",
+        "enforced": false,
+        "reason": "the hosted package is the full profile (bundled ASR models), not the cloud core"
+      },
+      "appAsarBytes": {
+        "max": 157286400,
+        "basis": "PROPOSED",
+        "enforced": false,
+        "reason": "no baseline measurement yet"
+      },
+      "coldLaunchMs": {
+        "max": 5000,
+        "basis": "PROVIDED",
+        "source": "spec 6: first usable window p95 <= 5 s on the declared baseline device",
+        "enforced": false,
+        "reason": "single hosted-runner sample, not p95 on the baseline device"
+      },
+      "idleCpuPercent": {
+        "max": 5,
+        "basis": "PROPOSED",
+        "source": "MASTER-PLAN-2.12 C30 gate: <= 5% of one core idle",
+        "enforced": false,
+        "reason": "C30 idle-CPU target PROPOSED; current ~35% known, tracked as a release gap"
+      },
+      "residentMemoryBytes": {
+        "max": 1258291200,
+        "basis": "PROPOSED",
+        "enforced": false,
+        "reason": "spec says report RSS by process; no number stated"
+      },
+      "helperProcessCount": {
+        "max": 8,
+        "basis": "PROPOSED",
+        "enforced": false,
+        "reason": "spec says no abandoned helpers; no number stated"
+      }
+    }
+  }
+}
