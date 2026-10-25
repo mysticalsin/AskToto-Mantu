@@ -12,12 +12,9 @@ export const CUSTOM_MCP_MAX_TOOLS = 64
 export const CUSTOM_MCP_IPC = {
   list: 'custom-mcp:list',
   draft: 'custom-mcp:draft',
-  confirm: 'custom-mcp:confirm',
   refresh: 'custom-mcp:refresh',
   disable: 'custom-mcp:disable',
-  remove: 'custom-mcp:remove',
-  proposeCall: 'custom-mcp:propose-call',
-  confirmCall: 'custom-mcp:confirm-call'
+  remove: 'custom-mcp:remove'
 } as const
 
 export const CUSTOM_MCP_REFUSALS = [
@@ -34,7 +31,8 @@ export const CUSTOM_MCP_REFUSALS = [
   'catalog_changed',
   'tool_not_allowed',
   'not_approved',
-  'call_failed'
+  'call_failed',
+  'response_too_large'
 ] as const
 export type CustomMcpRefusal = (typeof CUSTOM_MCP_REFUSALS)[number]
 
@@ -85,17 +83,6 @@ export const CustomMcpDraftPayloadSchema = z
 export type CustomMcpDraftPayload = z.infer<typeof CustomMcpDraftPayloadSchema>
 
 export const CustomMcpIdPayloadSchema = z.object({ id: CustomMcpIdSchema }).strict()
-export const CustomMcpConfirmPayloadSchema = z
-  .object({
-    id: CustomMcpIdSchema,
-    reviewTokenId: z.string().regex(/^[a-f0-9]{32}$/),
-    allowedTools: z.array(ToolNameSchema).max(CUSTOM_MCP_MAX_TOOLS)
-  })
-  .strict()
-export const CustomMcpProposeCallPayloadSchema = z
-  .object({ id: CustomMcpIdSchema, tool: ToolNameSchema, args: z.record(z.string(), z.unknown()) })
-  .strict()
-export const CustomMcpConfirmCallPayloadSchema = z.object({ proposalId: z.string().regex(/^[a-f0-9]{32}$/) }).strict()
 
 export interface CustomMcpToolView {
   name: string
@@ -118,7 +105,6 @@ export interface CustomMcpView {
   tools: CustomMcpToolView[]
   lastError?: CustomMcpRefusal
   rule?: string
-  reviewTokenId?: string
 }
 
 export type CustomMcpResponse<T extends object = object> =

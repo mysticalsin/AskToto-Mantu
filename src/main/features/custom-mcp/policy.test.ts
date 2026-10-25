@@ -63,4 +63,11 @@ describe('custom MCP policy', () => {
     expect(a).not.toBe(b)
     expect(a).toBe(policyDigest(readCustomMcpPolicy(null, null)))
   })
+
+  it('G63-3: an admin file that is present but unusable denies; an absent one does not', () => {
+    expect(readCustomMcpPolicy(null, null, false).allow).toBe(true)
+    expect(readCustomMcpPolicy(null, null, true)).toMatchObject({ allow: false, deniedRule: 'customMcp.invalid' })
+    // Even when content survived (e.g. it failed a different validation), unusable still wins.
+    expect(readCustomMcpPolicy(admin({ allow: true }), null, true).allow).toBe(false)
+  })
 })

@@ -91,9 +91,15 @@ function parseAdmin(b: Record<string, unknown>): CustomMcpPolicy | null {
 /**
  * Admin managed config (trusted) can grant; the per-user managed file can only restrict: `allow:false`, a
  * smaller `maxTools`, or an `allowedHosts` list that narrows (never widens) the admin's. A malformed block in
- * either source fails closed naming `customMcp.invalid`.
+ * either source fails closed naming `customMcp.invalid`. `adminUnusable` means an admin file exists but could not be
+ * read, trusted or validated: that is not "no admin policy", so it denies (null content alone means absent).
  */
-export function readCustomMcpPolicy(adminRaw: string | null, userRaw: string | null): CustomMcpPolicy {
+export function readCustomMcpPolicy(
+  adminRaw: string | null,
+  userRaw: string | null,
+  adminUnusable = false
+): CustomMcpPolicy {
+  if (adminUnusable) return DENY_INVALID
   const adminBlock = block(adminRaw)
   if (adminBlock === null) return DENY_INVALID
   let policy: CustomMcpPolicy = DEFAULT_POLICY

@@ -84,7 +84,7 @@ import { isProfileRecoveryFileName } from './profile-recovery-files'
 const dir = () => app.getPath('userData')
 const freshLeanSpeechAuthority = new FreshLeanSpeechAuthority()
 const speechAuthorityIdentities = freshLeanSpeechAuthority.identityReaders(getSettings)
-const managedPolicyAuthority = new ManagedPolicyAuthority()
+export const managedPolicyAuthority = new ManagedPolicyAuthority()
 function adminPolicyIdentity(): AdminPolicyIdentity {
   const path = adminManagedConfigPath()
   try {

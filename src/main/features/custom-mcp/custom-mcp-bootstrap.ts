@@ -5,7 +5,7 @@ import type { OwnerSessionAuthority } from '../../lifecycle/owner-session-author
 import { auditLog } from '../../logger'
 import { clearMcpApiKey, getMcpApiKey, hasMcpApiKey, setMcpApiKey } from '../../mcp/mcpSecrets'
 import { registerCustomMcpIpc } from '../../ipc/custom-mcp-ipc'
-import { adminManagedContent } from '../../store'
+import { adminManagedContent, managedPolicyAuthority } from '../../store'
 import { createCustomMcpService, type CustomMcpSecrets, type CustomMcpWire } from './custom-mcp-service'
 import { readCustomMcpPolicy, type CustomMcpPolicy } from './policy'
 import { createCustomMcpRegistry, createFileCustomMcpStore, type CustomMcpStore } from './registry'
@@ -53,7 +53,13 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
   })
   const service = createCustomMcpService({
     registry,
-    policy: deps.policy ?? (() => readCustomMcpPolicy(adminManagedContent(), userManaged)),
+    policy:
+      deps.policy ??
+      (() => {
+        // An admin file that exists but is unreadable, untrusted or invalid denies; only a missing one is "no policy".
+        const content = adminManagedContent() // also records a present-but-unreadable/untrusted/invalid file
+        return readCustomMcpPolicy(content, userManaged, !managedPolicyAuthority.adminUsable)
+      }),
     refreshPolicy: deps.policy
       ? undefined
       : async () => {

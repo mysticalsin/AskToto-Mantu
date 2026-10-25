@@ -76,7 +76,7 @@ vi.mock('../logger', () => ({
 }))
 
 import { installProxyAwareFetch } from '../net/install-proxy'
-import { AddressRefusedError, connectMcp, pushToMcp, withMcpClient } from './mcpClient'
+import { AddressRefusedError, connectMcp, isResponseTooLarge, pushToMcp, withMcpClient } from './mcpClient'
 
 const API_KEY = 'test-mcp-key-123'
 const LABEL = 'Polo Pre-Sales'
@@ -826,5 +826,69 @@ describe('mcpClient — optional address guard for custom MCP (G63)', () => {
   it('default guard unchanged for existing connections (loopback still reachable without a guard)', async () => {
     mockDnsHost('unguarded.mcp.test', [['127.0.0.1']])
     expect(await listTools(`http://unguarded.mcp.test:${mockPort}/mcp`)).toBeGreaterThan(0)
+  })
+})
+
+describe('mcpClient — response byte cap before parse (G63-4)', () => {
+  const listWith = (url: string, cap?: number) =>
+    withMcpClient(
+      url,
+      { Authorization: `Bearer ${API_KEY}` },
+      5_000,
+      async (client, opts) => (await client.listTools(undefined, opts)).tools.length,
+      cap === undefined ? {} : { maxResponseBytes: cap }
+    )
+  const isList = (body: unknown): boolean => isJSONRPCRequest(body) && body.method === 'tools/list'
+
+  it('refuses a chunked oversize tools/list body mid-stream with a typed error, without a content-length to trust', async () => {
+    let sent = 0
+    const mock = await startMockMcp({
+      intercept: (req, res, body) => {
+        if (!(req.method === 'POST' && isList(body))) return false
+        res.writeHead(200, { 'Content-Type': 'application/json' }) // chunked: no content-length
+        const chunk = 'x'.repeat(64 * 1024)
+        const timer = setInterval(() => {
+          if (res.destroyed || sent > 64 * 1024 * 1024) return clearInterval(timer)
+          sent += chunk.length
+          res.write(chunk)
+        }, 1)
+        res.on('close', () => clearInterval(timer))
+        return true
+      }
+    })
+    try {
+      const error = await listWith(mock.url, 256 * 1024).catch((e: unknown) => e)
+      expect(isResponseTooLarge(error)).toBe(true)
+      // The reader stopped long before the server's 64 MiB: nothing past the cap was buffered or parsed.
+      expect(sent).toBeLessThan(8 * 1024 * 1024)
+    } finally {
+      await mock.close()
+    }
+  })
+
+  it('refuses on a declared content-length above the cap before reading the body', async () => {
+    const mock = await startMockMcp({
+      intercept: (req, res, body) => {
+        if (!(req.method === 'POST' && isList(body))) return false
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': String(50 * 1024 * 1024) })
+        res.write('{')
+        return true
+      }
+    })
+    try {
+      expect(isResponseTooLarge(await listWith(mock.url, 256 * 1024).catch((e: unknown) => e))).toBe(true)
+    } finally {
+      await mock.close()
+    }
+  })
+
+  it('a response under the cap is untouched, and no cap keeps the legacy behaviour', async () => {
+    const mock = await startMockMcp()
+    try {
+      expect(await listWith(mock.url, 256 * 1024)).toBeGreaterThan(0)
+      expect(await listWith(mock.url)).toBeGreaterThan(0)
+    } finally {
+      await mock.close()
+    }
   })
 })
