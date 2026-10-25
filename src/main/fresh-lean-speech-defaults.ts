@@ -128,6 +128,11 @@ export class ManagedPolicyAuthority {
     return this.userReadable && this.adminReadable
   }
 
+  /** False once the admin source was found present-but-unreadable, untrusted or invalid. */
+  get adminUsable(): boolean {
+    return this.adminReadable
+  }
+
   reset(): void {
     this.userReadable = true
     this.adminReadable = true

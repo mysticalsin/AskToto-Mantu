@@ -10,12 +10,9 @@ function setup(over: { signedIn?: boolean; mainWindow?: boolean } = {}) {
   const service = {
     list: vi.fn(async () => ({ ok: true, servers: [] })),
     draft: vi.fn(async () => ({ ok: true })),
-    confirm: vi.fn(async () => ({ ok: true })),
     refresh: vi.fn(async () => ({ ok: true })),
     disable: vi.fn(async () => ({ ok: true })),
-    remove: vi.fn(async () => ({ ok: true })),
-    proposeCall: vi.fn(async () => ({ ok: true })),
-    confirmCall: vi.fn(async () => ({ ok: true }))
+    remove: vi.fn(async () => ({ ok: true }))
   }
   registerCustomMcpIpc(
     { handle: (channel, handler) => void handlers.set(channel, handler as Handler) },
@@ -68,23 +65,17 @@ describe('custom MCP IPC', () => {
     expect(service.draft).not.toHaveBeenCalled()
   })
 
-  it('renderer-supplied approval is ignored: confirm-call takes a proposal id and nothing else', async () => {
-    const { call, service } = setup()
-    const proposalId = 'c'.repeat(32)
-    expect(await call(CUSTOM_MCP_IPC.confirmCall, { proposalId, argsHash: 'f'.repeat(64), approval: true })).toEqual({
-      ok: false,
-      error: 'invalid_input'
-    })
-    expect(
-      await call(CUSTOM_MCP_IPC.proposeCall, { id, tool: 'create_note', args: {}, approval: { proposalId } })
-    ).toEqual({
-      ok: false,
-      error: 'invalid_input'
-    })
-    expect(service.confirmCall).not.toHaveBeenCalled()
-    expect(service.proposeCall).not.toHaveBeenCalled()
-    await call(CUSTOM_MCP_IPC.confirmCall, { proposalId })
-    expect(service.confirmCall).toHaveBeenCalledWith({ proposalId })
+  it('G63-1: no channel lets the renderer approve a write or enable a server', async () => {
+    const { handlers, call, service } = setup()
+    const channels = [...handlers.keys()]
+    expect(channels.filter((c) => /confirm|propose|approve|enable/i.test(c))).toEqual([])
+    expect(Object.keys(CUSTOM_MCP_IPC).sort()).toEqual(['disable', 'draft', 'list', 'refresh', 'remove'])
+    // Even a hand-written invoke on the old channel names reaches nothing.
+    for (const legacy of ['custom-mcp:confirm', 'custom-mcp:propose-call', 'custom-mcp:confirm-call']) {
+      expect(handlers.has(legacy)).toBe(false)
+    }
+    expect(Object.keys(service).sort()).toEqual(['disable', 'draft', 'list', 'refresh', 'remove'])
+    await call(CUSTOM_MCP_IPC.list)
   })
 
   it('a thrown service error is replaced by a generic code, never forwarded', async () => {

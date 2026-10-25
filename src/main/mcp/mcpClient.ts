@@ -246,13 +246,53 @@ function classifyError(e: unknown, endpointUrl: string, label: string): string {
   return `${label} connection failed for an unknown reason. Check the endpoint and API key.`
 }
 
+/** A response body went past the caller's byte cap; nothing beyond the cap was buffered or parsed. */
+export class ResponseTooLargeError extends Error {
+  constructor(readonly limit: number) {
+    super(`MCP response exceeded ${limit} bytes`)
+    this.name = 'ResponseTooLargeError'
+  }
+}
+
+/** True when `e` or one of its causes is a response-size refusal. */
+export function isResponseTooLarge(e: unknown): boolean {
+  return errorChain(e).some((c) => c instanceof ResponseTooLargeError)
+}
+
+/**
+ * Bound one response before the SDK reads or parses it: a declared content-length above the cap is refused up
+ * front, and an undeclared (chunked, event-stream) body is counted as it streams and errored past the cap.
+ */
+function capResponseBytes(response: Response, limit: number): Response {
+  const declared = Number(response.headers.get('content-length'))
+  if (Number.isFinite(declared) && declared > limit) {
+    void response.body?.cancel().catch(() => undefined)
+    throw new ResponseTooLargeError(limit)
+  }
+  if (!response.body) return response
+  let seen = 0
+  const counted = response.body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        seen += chunk.byteLength
+        if (seen > limit) {
+          controller.error(new ResponseTooLargeError(limit))
+          return
+        }
+        controller.enqueue(chunk)
+      }
+    })
+  )
+  return new Response(counted, { status: response.status, statusText: response.statusText, headers: response.headers })
+}
+
 async function withClient<T>(
   endpointUrl: string,
   apiKey: string,
   extraHeaders: Record<string, string>,
   timeoutMs: number,
   fn: (client: Client, opts: RequestOptions) => Promise<T>,
-  options: { headers?: Record<string, string>; addressGuard?: AddressGuard } = {}
+  options: { headers?: Record<string, string>; addressGuard?: AddressGuard; maxResponseBytes?: number } = {}
 ): Promise<T> {
   // MCP SDK statically imported (NOT `await import()`): the main process is bytecode-compiled and dynamic
   // import throws "A dynamic import callback was not specified" under bytecode, which broke every BidStack
@@ -276,14 +316,16 @@ async function withClient<T>(
     // `requestInit` above), refuses a redirect — forced here, not left to `requestInit`, so it actually
     // covers that GET too. `fetch` stays the global one (patched by net/egress-guard.ts) so the managed
     // egress allowlist still applies; `dispatcher` rides through untouched.
-    fetch: (url, init) =>
-      fetch(url, {
+    fetch: async (url, init) => {
+      const response = await fetch(url, {
         ...init,
         redirect: 'error',
         // Type-only skew: @types/node's RequestInit.dispatcher predates undici 7's Dispatcher shape,
         // which Node's fetch accepts at runtime. Cast once, here only — never widen this to a repo-wide `any`.
         dispatcher: dispatcher as unknown as NonNullable<RequestInit['dispatcher']>
       })
+      return options.maxResponseBytes === undefined ? response : capResponseBytes(response, options.maxResponseBytes)
+    }
   })
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
@@ -322,9 +364,13 @@ export function withMcpClient<T>(
   headers: Record<string, string>,
   timeoutMs: number,
   fn: (client: Client, opts: RequestOptions) => Promise<T>,
-  options: { addressGuard?: AddressGuard } = {}
+  options: { addressGuard?: AddressGuard; maxResponseBytes?: number } = {}
 ): Promise<T> {
-  return withClient(endpointUrl, '', {}, timeoutMs, fn, { headers, addressGuard: options.addressGuard })
+  return withClient(endpointUrl, '', {}, timeoutMs, fn, {
+    headers,
+    addressGuard: options.addressGuard,
+    maxResponseBytes: options.maxResponseBytes
+  })
 }
 
 /** True when `e` or one of its causes is an address-guard refusal. */

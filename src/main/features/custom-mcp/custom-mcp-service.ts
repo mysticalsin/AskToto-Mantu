@@ -9,7 +9,7 @@ import type {
   CustomMcpView
 } from '@shared/custom-mcp'
 import { actionDigest } from '../../action-guard'
-import { isAddressRefusal } from '../../mcp/mcpClient'
+import { isAddressRefusal, isResponseTooLarge } from '../../mcp/mcpClient'
 import {
   createActionGuardWriteGate,
   createCatalogPublisher,
@@ -21,6 +21,7 @@ import {
   type ConnectorHandlers,
   type ExecutorAccountResolver
 } from '../connectors'
+import { previewArgs, type ArgPreview } from './arg-preview'
 import { checkHttpsEndpoint, customAddressGuard } from './endpoint-guard'
 import { policyDigest, type CustomMcpPolicy } from './policy'
 import type { CustomMcpRegistry, Registration } from './registry'
@@ -81,7 +82,8 @@ export type ProposeCallData =
   | {
       effect: 'create'
       proposalId: string
-      summary: { server: string; tool: string; argKeys: string[] }
+      /** Main-internal: the id never crosses to the renderer; the main-drawn card holds it. */
+      summary: { server: string; tool: string; args: ArgPreview[]; moreArgs: number }
       expiresAt: number
     }
 export interface ConfirmCallData {
@@ -162,7 +164,6 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
       effect: t.effect,
       allowed: reg.allowedTools.includes(t.name)
     }))
-    const reviewing = reg.state === 'review' || reg.state === 'stale_catalog'
     return {
       id: reg.id,
       label: reg.label,
@@ -174,10 +175,7 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
       health: reg.health,
       tools,
       ...(reg.lastError ? { lastError: reg.lastError } : {}),
-      ...(reg.rule ? { rule: reg.rule } : {}),
-      ...(reviewing && reg.reviewToken && reg.reviewToken.expiresAt > now()
-        ? { reviewTokenId: reg.reviewToken.id }
-        : {})
+      ...(reg.rule ? { rule: reg.rule } : {})
     }
   }
 
@@ -225,6 +223,7 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     try {
       raw = await deps.wire.listTools(target)
     } catch (e) {
+      if (isResponseTooLarge(e)) return fail('response_too_large')
       return isAddressRefusal(e) ? fail('endpoint_refused', 'customMcp.allowPrivateNetwork') : fail('probe_failed')
     }
     const validated = validateToolList(raw, { maxTools: policy.maxTools })
@@ -365,6 +364,7 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
   const opIdFor = (id: string, tool: string): string => `cmcp.${id}.${tool}`
 
   function buildExecutor(reg: Registration, scope: ConnectorAccountScope) {
+    let oversize = false
     const accountRef = deriveConnectorAccountRef(scope, 'custom-mcp', reg.id)
     const operations: ConnectorOperation[] = reg.tools
       .filter((t) => reg.allowedTools.includes(t.name))
@@ -383,7 +383,14 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
       handlers[op.opId] = async (input: never) => {
         const target = targetFor(reg, deps.policy())
         if (!target) return { ok: false }
-        const result = await deps.wire.callTool(target, tool, input as Record<string, unknown>)
+        let result: Awaited<ReturnType<CustomMcpWire['callTool']>>
+        try {
+          result = await deps.wire.callTool(target, tool, input as Record<string, unknown>)
+        } catch (e) {
+          // Typed so the caller can say "too large"; still a failed call (the executor records the failure).
+          if (isResponseTooLarge(e)) oversize = true
+          throw e
+        }
         if (result.isError) return { ok: false }
         const parts = Array.isArray(result.content) ? result.content : []
         // Only text is carried across; anything else a server sends is dropped, and size caps are enforced by the output schema.
@@ -433,7 +440,7 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
       writeGate,
       audit: deps.audit
     })
-    return { executor, accountRef, revision: reg.catalogRevision }
+    return { executor, accountRef, revision: reg.catalogRevision, wasOversize: () => oversize }
   }
 
   const refusalOf = (reason: ConnectorRefusalReason): CustomMcpRefusal => REFUSAL_FOR[reason] ?? 'call_failed'
@@ -469,9 +476,8 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
         input: input.args,
         accountRef: prepared.accountRef
       })
-      return result.ok
-        ? { ok: true as const, effect: 'read' as const, output: result.output }
-        : fail(refusalOf(result.reason))
+      if (result.ok) return { ok: true as const, effect: 'read' as const, output: result.output }
+      return fail(prepared.wasOversize() ? 'response_too_large' : refusalOf(result.reason))
     }
     const parsed = boundedArgsSchema(tool).safeParse(input.args)
     if (!parsed.success) return fail('invalid_input')
@@ -490,7 +496,7 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
       ok: true as const,
       effect: 'create' as const,
       proposalId: proposal.proposalId,
-      summary: { server: prepared.reg.label, tool: input.tool, argKeys: Object.keys(parsed.data as object) },
+      summary: { server: prepared.reg.label, tool: input.tool, ...previewArgs(parsed.data as Record<string, unknown>) },
       expiresAt: proposal.expiresAt
     }
   }
@@ -512,14 +518,13 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
       // The hash is recomputed from the stored, schema-parsed input: the renderer has no say in it.
       approval: { proposalId: proposal.proposalId, argsHash: writeArgsHash(opId, proposal.revision, proposal.input) }
     })
-    return result.ok
-      ? {
-          ok: true as const,
-          effect: 'create' as const,
-          output: result.output,
-          observation: result.receipt?.observation ?? ''
-        }
-      : fail(refusalOf(result.reason))
+    if (!result.ok) return fail(prepared.wasOversize() ? 'response_too_large' : refusalOf(result.reason))
+    return {
+      ok: true as const,
+      effect: 'create' as const,
+      output: result.output,
+      observation: result.receipt?.observation ?? ''
+    }
   }
 
   return {
@@ -541,6 +546,16 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     remove: async (id: string): Promise<CustomMcpResponse> => {
       for (const [pid, p] of proposals) if (p.registrationId === id) proposals.delete(pid)
       return (await deps.registry.remove(id)) ? { ok: true } : fail('not_found')
+    },
+    /**
+     * MAIN-INTERNAL, by design not on any IPC or preload surface. The review token and write proposal ids authorise
+     * execution, so only the main-drawn confirm card (focused owner window, minimum delay, single use) may hold
+     * them; the renderer is never handed one.
+     */
+    reviewTokenFor: async (id: string): Promise<string | null> => {
+      const reg = await deps.registry.get(id)
+      const reviewing = reg && (reg.state === 'review' || reg.state === 'stale_catalog')
+      return reviewing && reg.reviewToken && reg.reviewToken.expiresAt > now() ? reg.reviewToken.id : null
     },
     proposeCall,
     confirmCall,

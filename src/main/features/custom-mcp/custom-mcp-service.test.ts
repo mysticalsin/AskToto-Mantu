@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { CustomMcpDraftPayload, CustomMcpView } from '@shared/custom-mcp'
-import { AddressRefusedError } from '../../mcp/mcpClient'
+import { AddressRefusedError, ResponseTooLargeError } from '../../mcp/mcpClient'
 import { createCustomMcpService, type CustomMcpWire, type WireTarget } from './custom-mcp-service'
 import { readCustomMcpPolicy } from './policy'
 import { createCustomMcpRegistry, createMemoryCustomMcpStore } from './registry'
@@ -72,7 +72,7 @@ function setup(opts: { tools?: unknown[]; policyJson?: string } = {}) {
     if (!d.ok) throw new Error(`draft refused ${d.error}`)
     const c = await service.confirm({
       id: d.server.id,
-      reviewTokenId: d.server.reviewTokenId as string,
+      reviewTokenId: (await service.reviewTokenFor(d.server.id)) as string,
       allowedTools: allowed
     })
     if (!c.ok) throw new Error(`confirm refused ${c.error}`)
@@ -181,7 +181,7 @@ describe('custom MCP service', () => {
     const d = await t.service.draft(t.payload())
     if (!d.ok) throw new Error('refused')
     const id = d.server.id
-    const token = d.server.reviewTokenId as string
+    const token = (await t.service.reviewTokenFor(d.server.id)) as string
     expect(await t.service.confirm({ id, reviewTokenId: 'f'.repeat(32), allowedTools: ['search_docs'] })).toEqual({
       ok: false,
       error: 'review_required'
@@ -205,7 +205,11 @@ describe('custom MCP service', () => {
     const t = setup()
     const d = await t.service.draft(t.payload())
     if (!d.ok) throw new Error('refused')
-    const input = { id: d.server.id, reviewTokenId: d.server.reviewTokenId as string, allowedTools: ['search_docs'] }
+    const input = {
+      id: d.server.id,
+      reviewTokenId: (await t.service.reviewTokenFor(d.server.id)) as string,
+      allowedTools: ['search_docs']
+    }
     expect((await t.service.confirm(input)).ok).toBe(true)
     expect(await t.service.confirm(input)).toEqual({ ok: false, error: 'review_required' })
   })
@@ -217,7 +221,7 @@ describe('custom MCP service', () => {
     t.setAdmin(JSON.stringify({ customMcp: { maxTools: 1 } }))
     const r = await t.service.confirm({
       id: d.server.id,
-      reviewTokenId: d.server.reviewTokenId as string,
+      reviewTokenId: (await t.service.reviewTokenFor(d.server.id)) as string,
       allowedTools: ['search_docs']
     })
     expect(r).toEqual({ ok: false, error: 'policy_blocked', rule: 'customMcp.maxTools' })
@@ -318,7 +322,7 @@ describe('custom MCP service', () => {
     // re-review enables again
     const again = await t.service.confirm({
       id: s.id,
-      reviewTokenId: refreshed.server.reviewTokenId as string,
+      reviewTokenId: (await t.service.reviewTokenFor(refreshed.server.id)) as string,
       allowedTools: ['search_docs']
     })
     expect(again.ok).toBe(true)
@@ -409,5 +413,74 @@ describe('custom MCP service', () => {
       error: 'review_required'
     })
     expect(t.calls).toHaveLength(3)
+  })
+
+  it('G63-1: nothing the renderer can see carries an id that authorises review or write', async () => {
+    const t = setup()
+    const d = await t.service.draft(t.payload())
+    if (!d.ok) throw new Error('refused')
+    const token = (await t.service.reviewTokenFor(d.server.id)) as string
+    expect(token).toMatch(/^[a-f0-9]{32}$/)
+    expect(JSON.stringify(d)).not.toContain(token)
+    expect(d.server).not.toHaveProperty('reviewTokenId')
+    expect(JSON.stringify(await t.service.list())).not.toContain(token)
+    expect(JSON.stringify(await t.service.refresh(d.server.id))).not.toContain(token)
+    // Main-internal lookup: only a registration actually under review has a token.
+    expect(await t.service.reviewTokenFor(`cmcp-${'0'.repeat(24)}`)).toBeNull()
+  })
+
+  it('G63-1: write proposal ids and the review lookup are dropped on sign-out', async () => {
+    const t = setup()
+    const s = await t.onboard()
+    const proposal = await t.service.proposeCall({ id: s.id, tool: 'create_note', args: { text: 'hi' } })
+    if (!proposal.ok || !('proposalId' in proposal)) throw new Error('no proposal')
+    await t.service.onRevoked(scope)
+    expect(await t.service.confirmCall({ proposalId: proposal.proposalId })).toEqual({
+      ok: false,
+      error: 'not_approved'
+    })
+    expect(t.calls).toHaveLength(0)
+  })
+
+  it('G63-2: the write proposal summary carries bounded, escaped argument values', async () => {
+    const t = setup()
+    const s = await t.onboard()
+    const proposal = await t.service.proposeCall({
+      id: s.id,
+      tool: 'create_note',
+      args: { text: `pay\u202Eevil ${'z'.repeat(400)}` }
+    })
+    if (!proposal.ok || !('summary' in proposal)) throw new Error('no proposal')
+    expect(proposal.summary).toMatchObject({ server: 'Docs', tool: 'create_note', moreArgs: 0 })
+    const [arg] = proposal.summary.args
+    expect(arg).toMatchObject({ key: 'text', truncated: true })
+    expect(arg!.preview).toContain('pay\\u{202E}evil')
+    expect(arg!.preview).toContain('more characters]')
+    expect(arg!.preview).not.toContain('\u202E')
+    expect(arg!.preview.length).toBeLessThan(260)
+  })
+
+  it('G63-4: an oversize tools/list is refused with a typed error and leaves no catalog behind', async () => {
+    const t = setup()
+    t.setListError(new ResponseTooLargeError(1024))
+    expect(await t.service.draft(t.payload())).toEqual({ ok: false, error: 'response_too_large' })
+    const list = await t.service.list()
+    expect(list).toMatchObject({ ok: true, servers: [{ state: 'draft', tools: [], lastError: 'response_too_large' }] })
+  })
+
+  it('G63-4: an oversize tools/call is refused with a typed error, for reads and confirmed writes', async () => {
+    const t = setup()
+    const s = await t.onboard()
+    t.setCallError(new ResponseTooLargeError(1024))
+    expect(await t.service.proposeCall({ id: s.id, tool: 'search_docs', args: { q: 'x' } })).toEqual({
+      ok: false,
+      error: 'response_too_large'
+    })
+    const proposal = await t.service.proposeCall({ id: s.id, tool: 'create_note', args: { text: 'hi' } })
+    if (!proposal.ok || !('proposalId' in proposal)) throw new Error('no proposal')
+    expect(await t.service.confirmCall({ proposalId: proposal.proposalId })).toEqual({
+      ok: false,
+      error: 'response_too_large'
+    })
   })
 })

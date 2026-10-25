@@ -26,7 +26,10 @@ import {
   getSpeechPackSelectionIdentity,
   getSpeechPackPolicyIdentity,
   resetAsrHardwarePreferenceForTests,
-  resetSettingsCacheForTests
+  resetSettingsCacheForTests,
+  resetAdminManagedCacheForTests,
+  adminManagedContent,
+  managedPolicyAuthority
 } from './store'
 import { decryptSecret } from './secrets'
 import * as winSecurity from './win-security'
@@ -213,6 +216,67 @@ describe('store', () => {
     } finally {
       reader.mockRestore()
     }
+  })
+
+  describe('admin policy read distinguishes no admin file from a bad one (G63-3)', () => {
+    // Exactly what the custom MCP bootstrap reads: content, then whether the admin source is trustworthy.
+    const adminPolicyRead = () => ({
+      content: adminManagedContent(),
+      unusable: !managedPolicyAuthority.adminUsable
+    })
+    const useAdminPath = (path: string) => {
+      resetAdminManagedCacheForTests()
+      const pathSpy = vi.spyOn(winSecurity, 'adminManagedConfigPath').mockReturnValue(path)
+      // The real reader resolves its own default path internally, so point it at the same file.
+      const readSpy = vi.spyOn(winSecurity, 'readTrustedAdminManaged').mockImplementation(() => {
+        try {
+          return readFileSync(path, 'utf8')
+        } catch {
+          return null
+        }
+      })
+      return {
+        mockRestore: () => {
+          pathSpy.mockRestore()
+          readSpy.mockRestore()
+        }
+      }
+    }
+
+    it('absent file: no content, but usable (nothing to enforce)', () => {
+      const spy = useAdminPath(join(userData, 'no-such-admin-config.json'))
+      try {
+        expect(adminPolicyRead()).toEqual({ content: null, unusable: false })
+      } finally {
+        spy.mockRestore()
+      }
+    })
+
+    it('present and readable file: its content, usable', () => {
+      const path = join(userData, 'admin-config.json')
+      writeFileSync(path, JSON.stringify({ customMcp: { allow: false } }), 'utf8')
+      const spy = useAdminPath(path)
+      try {
+        expect(adminPolicyRead()).toEqual({
+          content: JSON.stringify({ customMcp: { allow: false } }),
+          unusable: false
+        })
+      } finally {
+        spy.mockRestore()
+      }
+    })
+
+    it('present but unreadable file: no content AND unusable, so a consumer must not default-allow', () => {
+      const path = join(userData, 'admin-config-dir')
+      mkdirSync(path)
+      const spy = useAdminPath(path)
+      try {
+        expect(adminPolicyRead()).toEqual({ content: null, unusable: true })
+      } finally {
+        spy.mockRestore()
+        resetAdminManagedCacheForTests()
+      }
+    })
   })
 
   it('treats a known profile marker directory as an existing profile', async () => {
