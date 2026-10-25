@@ -10,7 +10,10 @@ import { z } from 'zod'
 import { macHelperPath, macHelperPresent, runHelperOnce } from './mac-helper'
 
 const AX_SNAPSHOT_TIMEOUT_MS = 4_000
-/** The AX write polls its readback for 0.5 s and a paste for 0.6 s; the rest is process start and slack. */
+/**
+ * The helper's own deadline (AX messaging timeout 1 s per call, clipboard untouched after 3 s, every wait over by 5 s)
+ * keeps it under this kill, so the clipboard is restored before it can fire.
+ */
 const AX_INSERT_TIMEOUT_MS = 8_000
 
 const OPAQUE = /^[A-Za-z0-9_.:@-]{1,160}$/
@@ -56,7 +59,9 @@ const InsertSchema = z.object({
   sanitized: z.boolean(),
   textHash: nul(z.string().regex(HEX_HASH)),
   textLength: z.number().int().nonnegative(),
-  clipboard: z.enum(['not_used', 'restored', 'kept_newer', 'left_unrestored'])
+  clipboard: z.enum(['not_used', 'restored', 'kept_newer', 'left_unrestored']),
+  /** A write (an AX set or a paste key) may have reached the application, whatever the outcome says. */
+  attempted: z.boolean()
 })
 
 export type AxInsertResult = z.infer<typeof InsertSchema>

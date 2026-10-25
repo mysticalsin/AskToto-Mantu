@@ -241,6 +241,11 @@ export function createMacDictationPorts(deps: MacDictationPortsDeps = {}): Dicta
       }
       const outcome = classify(result)
       auditOnly(outcome, request, result)
+      // A write may have reached the application even though the helper then refused or gave up: that is never a
+      // "nothing happened" receipt (a retry would insert twice).
+      if (result.attempted && (outcome.kind === 'refused' || result.outcome === 'unsupported')) {
+        return { outcome: 'uncertain', evidenceId: 'ax:attempted' }
+      }
       if (outcome.kind === 'refused') {
         return outcome.reason === 'unsupported'
           ? { outcome: 'unsupported' }
