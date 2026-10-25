@@ -70,7 +70,8 @@ export const CONNECTOR_CONFIRM_REFUSALS = [
   'already_decided',
   'expired',
   'too_soon',
-  'stale'
+  'stale',
+  'not_attended'
 ] as const
 
 export const ConnectorConfirmDecisionResponseSchema = z.discriminatedUnion('ok', [
