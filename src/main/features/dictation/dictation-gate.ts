@@ -9,3 +9,13 @@ export function isEmptyOrRecognizerSentinel(text: string): boolean {
   const utterance = text.trim()
   return utterance.length === 0 || SENTINEL_UTTERANCE.test(utterance)
 }
+
+const MARKER_ANYWHERE = /\[BLANK_AUDIO\]|<\|NOSPEECH\|>|<\|ENDOFTEXT\|>/giu
+
+/**
+ * The same three recognizer markers, removed wherever they stand (a marker inside real speech is an artefact of the
+ * recognizer, never something the person said). Only these exact tokens: no other bracketed text is touched.
+ */
+export function stripRecognizerMarkers(text: string): string {
+  return text.replace(MARKER_ANYWHERE, ' ')
+}

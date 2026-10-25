@@ -72,4 +72,13 @@ describe('dictation settings (G22)', () => {
       resolveDictationLatch(VoiceActionsSettingsSchema.parse({ dictation: { handsFreeLatch: false } }).dictation)
     ).toBe(false)
   })
+
+  it('the dictation language is auto by default and accepts a language tag, nothing else (G25)', () => {
+    expect(DEFAULT_VOICE_ACTIONS_SETTINGS.dictation.language).toBe('auto')
+    expect(VoiceActionsSettingsSchema.parse({ dictation: {} }).dictation.language).toBe('auto')
+    for (const language of ['auto', 'en', 'zh-TW', 'pt-BR', 'yue'])
+      expect(VoiceActionsSettingsSchema.parse({ dictation: { language } }).dictation.language).toBe(language)
+    for (const language of ['', 'English', 'e', 'en_US', 'zh-', 'en us'])
+      expect(VoiceActionsSettingsSchema.safeParse({ dictation: { language } }).success).toBe(false)
+  })
 })

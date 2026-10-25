@@ -18,6 +18,10 @@ import { VOICE_CHORD_TOKENS, voiceChordMask, type VoiceChordToken } from './voic
  */
 export const DICTATION_RELEASE_DEFAULT_ON = false
 
+/** `auto` detects the language per utterance; a language tag pins it (G25). */
+export const DICTATION_LANGUAGE_AUTO = 'auto'
+export const DICTATION_LANGUAGE_PATTERN = /^(?:auto|[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*)$/
+
 const ChordSchema = z.array(z.enum(VOICE_CHORD_TOKENS)).min(1).max(4)
 
 /**
@@ -43,14 +47,17 @@ export const DictationSettingsSchema = z.object({
     })
     .default(DICTATION_CHORD_DEFAULTS),
   /** Hands-free dictation by a quick double press of the chord (the Clicky gesture). On by default. */
-  handsFreeLatch: z.boolean().default(true)
+  handsFreeLatch: z.boolean().default(true),
+  /** `auto` detects per utterance; a language tag (`en`, `fr`, `zh-TW`, ...) pins it and wins over detection (G25). */
+  language: z.string().regex(DICTATION_LANGUAGE_PATTERN).default(DICTATION_LANGUAGE_AUTO)
 })
 export type DictationSettings = z.infer<typeof DictationSettingsSchema>
 
 export const DEFAULT_DICTATION_SETTINGS: DictationSettings = {
   enabled: null,
   chord: { mac: [...DICTATION_CHORD_DEFAULTS.mac], win: [...DICTATION_CHORD_DEFAULTS.win] },
-  handsFreeLatch: true
+  handsFreeLatch: true,
+  language: DICTATION_LANGUAGE_AUTO
 }
 
 /** Whether dictation is on for this build and profile. Pure: the caller names the build. */

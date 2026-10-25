@@ -83,18 +83,32 @@ describe('dictation boundary (G22)', () => {
     )
   })
 
-  it('journals and revises before the narrow empty/sentinel gate, which runs before observing a target', () => {
+  it('runs the pure text pipeline, then journals and revises the raw text, before the gate drops silence and before observing a target', () => {
     const session = readModuleSource(__dirname, './dictation-session').text
-    const journal = session.indexOf('sink.segmentRecognized(turn.id, text)')
-    const revised = session.indexOf('this.#guard.revise(lease, { actor, revision: 1, text })')
-    const gate = session.indexOf('isEmptyOrRecognizerSentinel(text)')
+    const pipeline = session.indexOf('runDictationPipeline(text, {')
+    const journal = session.indexOf('sink.segmentRecognized(turn.id, piped.text, text)')
+    const revised = session.indexOf('this.#guard.revise(lease, { actor, revision: 1, text: raw })')
+    const dropped = session.indexOf("piped.kind === 'dropped'")
+    const corrected = session.indexOf('this.#guard.revise(lease, { actor, revision: 2, text: piped.text })')
     const observe = session.indexOf('const first = await this.#observe()')
-    expect(journal).toBeGreaterThanOrEqual(0)
+    for (const at of [pipeline, journal, revised, dropped, corrected, observe]) expect(at).toBeGreaterThanOrEqual(0)
+    expect(pipeline).toBeLessThan(journal)
     expect(journal).toBeLessThan(revised)
-    expect(revised).toBeLessThan(gate)
-    expect(gate).toBeLessThan(observe)
+    expect(revised).toBeLessThan(dropped)
+    expect(dropped).toBeLessThan(corrected)
+    expect(corrected).toBeLessThan(observe)
+    // The reviewed marker slice stays a narrow, whole-token gate: no phrase or word blacklist.
     const gateModule = readModuleSource(__dirname, './dictation-gate').text
     expect(gateModule).not.toMatch(/thank you|subscribe|\bum\b|\ber\b|hallucination|word blacklist/i)
+  })
+
+  it('the text pipeline is pure: no I/O, no logging, no clock, and nothing that sends or inserts', () => {
+    for (const spec of ['./dictation-script', './dictation-cleanup', './dictation-language', './dictation-pipeline']) {
+      const text = readModuleSource(__dirname, spec).text
+      expect(text, spec).not.toMatch(
+        /from 'node:|from 'fs'|from 'electron'|console\.|auditLog\(|mainLog|Date\.now|fetch\(/
+      )
+    }
   })
 
   it('the dictation memory (G26) uses async fs only, never imports electron or the meeting folders, and never logs text', () => {

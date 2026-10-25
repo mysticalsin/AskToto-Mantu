@@ -416,3 +416,26 @@ describe('dictation journal after erasure (G82)', () => {
     }
   })
 })
+
+describe('dictation journal: the raw text beside the corrected one (G25)', () => {
+  it('keeps the recognizer text encrypted beside the corrected segment, and offers and resolves only the corrected text', async () => {
+    const { journal, journalDir } = setup()
+    expect(await journal.appendSegment('turn-1', 'Hello, world', 'um  hello ,  world')).toEqual({ status: 'durable' })
+    const bytes = await readFile(join(journalDir, (await files(journalDir))[0] as string))
+    expect(bytes.includes(Buffer.from('hello ,  world'))).toBe(false)
+    journal.endTurn('turn-1')
+    const [item] = await journal.take()
+    expect(item).toMatchObject({ text: 'Hello, world' })
+    expect(JSON.stringify(item)).not.toContain('um  hello')
+    const resolved = await journal.resolve((item as { id: string }).id)
+    expect(resolved).toMatchObject({ status: 'resolved', text: 'Hello, world' })
+    expect(JSON.stringify(resolved)).not.toContain('um  hello')
+  })
+
+  it('a raw text equal to the corrected one, or too long to keep, is not stored twice', async () => {
+    const { journal } = setup()
+    expect(await journal.appendSegment('turn-1', 'same words', 'same words')).toEqual({ status: 'durable' })
+    const tooLong = 'x'.repeat(DICTATION_JOURNAL_LIMITS.maxSegmentChars + 1)
+    expect(await journal.appendSegment('turn-1', 'short corrected', tooLong)).toEqual({ status: 'durable' })
+  })
+})

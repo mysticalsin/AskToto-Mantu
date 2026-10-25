@@ -318,9 +318,26 @@ describe('dictation runtime: the recognized text (G22)', () => {
     await flush()
     expect(h.ports.insertion.insert).toHaveBeenCalledTimes(1)
     expect(h.ports.insertion.insert).toHaveBeenCalledWith(
-      expect.objectContaining({ args: expect.objectContaining({ text: 'synthetic words' }) })
+      expect.objectContaining({ args: expect.objectContaining({ text: 'Synthetic words' }) })
     )
     expect(h.runtime.snapshot()).toMatchObject({ state: 'failed', reason: 'insertion_unsupported' })
+  })
+
+  it('the stored dictation language reaches the text pipeline and wins over detection (G25)', async () => {
+    const dictate = async (language: string): Promise<string> => {
+      const h = setup({ stored: { dictation: { ...DEFAULT_VOICE_ACTIONS_SETTINGS.dictation, language } } })
+      h.runtime.start()
+      h.wiring().onChordEvent?.(armed)
+      await flush()
+      h.state.lease = lease('dictation')
+      h.runtime.report({ turnId: 'turn-a', phase: 'capturing' })
+      h.wiring().onChordEvent?.({ type: 'released', reason: 'release' })
+      h.runtime.onTranscript('we said i am here')
+      await flush()
+      return (h.ports.insertion.insert as ReturnType<typeof vi.fn>).mock.calls[0]![0].args.text
+    }
+    expect(await dictate('en')).toBe('We said I am here')
+    expect(await dictate('fr')).toBe('We said i am here')
   })
 
   it('speech-finished is taken only for the matching dictation lease', async () => {
@@ -440,7 +457,7 @@ describe('dictation runtime: the encrypted segment journal (G26)', () => {
     const h = setup({ memory: () => current.value as never })
     current.value = { sink }
     await dictate(h)
-    expect(sink.segmentRecognized).toHaveBeenCalledWith('turn-a', 'synthetic words')
+    expect(sink.segmentRecognized).toHaveBeenCalledWith('turn-a', 'Synthetic words', 'synthetic words')
     expect(sink.draftPreserved).not.toHaveBeenCalled()
     expect(sink.turnEnded).toHaveBeenCalledWith('turn-a')
   })
@@ -456,6 +473,6 @@ describe('dictation runtime: the encrypted segment journal (G26)', () => {
     const h = setup({ memory: () => ({ sink }) as never })
     await dictate(h)
     h.runtime.dispose()
-    expect(sink.draftPreserved).toHaveBeenCalledWith('turn-a', expect.objectContaining({ text: 'synthetic words' }))
+    expect(sink.draftPreserved).toHaveBeenCalledWith('turn-a', expect.objectContaining({ text: 'Synthetic words' }))
   })
 })

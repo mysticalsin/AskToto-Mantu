@@ -29,9 +29,8 @@ import type { CommandSpeechResult } from '@shared/command-speech'
 import type { InputSessionStopReason } from '@shared/input-session'
 import type { VoiceBegin, VoiceReport } from '@shared/voice/voice-turn'
 import { VOICE_TURN_MAX_MS } from '@shared/voice/voice-turn'
-import type { ChordRevokeCause, ChordWatcherEvent } from '../../voice/chord-watcher'
+import type { ChordWatcherEvent } from '../../voice/chord-watcher'
 import {
-  DesktopContractError,
   DictationTargetGuard,
   type DictationInsertRequest,
   type DictationLease,
@@ -40,49 +39,21 @@ import {
   type PriorDraft
 } from '../desktop-contract'
 import { DICTATION_ACTOR, DictationSessionContext } from './dictation-context'
-import { isEmptyOrRecognizerSentinel } from './dictation-gate'
 import type { DictationMemorySink } from './dictation-memory'
-import type {
-  DictationHostPorts,
-  DictationInsertionResult,
-  DictationTargetObservation,
-  DictationTargetUnavailable
-} from './dictation-ports'
+import { runDictationPipeline, type DictationRevisions } from './dictation-pipeline'
+import type { DictationHostPorts, DictationInsertionResult, DictationTargetObservation } from './dictation-ports'
+import {
+  reasonForGuardError,
+  reasonForHardStop,
+  reasonForRevoke,
+  reasonForTarget,
+  reasonForUnavailable,
+  type DictationReason
+} from './dictation-reasons'
 
 export type DictationUiState = 'off' | 'idle' | 'starting' | 'listening' | 'thinking' | 'inserting' | 'done' | 'failed'
 
-/** Why a dictation was refused before a microphone opened, or stopped or failed afterwards. Machine reasons only. */
-export type DictationReason =
-  | 'meeting_recording'
-  | 'signed_out'
-  | 'session_ended'
-  | 'onboarding_active'
-  | 'speech_unavailable'
-  | 'policy_blocked'
-  | 'window_hidden'
-  | 'capture_busy'
-  | 'busy'
-  | 'target_unsupported'
-  | 'no_target'
-  | 'target_not_editable'
-  | 'secure_field'
-  | 'permission_needed'
-  | 'target_changed'
-  | 'reconcile_required'
-  | 'not_ready'
-  | 'microphone_unavailable'
-  | 'device_missing'
-  | 'device_lost'
-  | 'device_busy'
-  | 'no_speech'
-  | 'recognition_unavailable'
-  | 'meeting_started'
-  | 'screen_locked'
-  | 'system_suspend'
-  | 'renderer_reset'
-  | 'timeout'
-  | 'insertion_unsupported'
-  | 'insertion_failed'
+export type { DictationReason } from './dictation-reasons'
 
 export interface DictationSnapshot {
   readonly revision: number
@@ -95,8 +66,11 @@ export interface DictationSnapshot {
 export type DictationAuditPhase = 'started' | 'refused' | 'cancelled' | 'finished'
 
 export interface DictationSessionDeps {
-  /** The effective setting: `enabled` already resolves the build default, the chord and the managed policy. */
-  settings(): { enabled: boolean }
+  /**
+   * The effective setting: `enabled` already resolves the build default, the chord and the managed policy.
+   * `language` is `auto` (or absent) or a language tag; a tag wins over detection (G25).
+   */
+  settings(): { enabled: boolean; language?: string }
   gate: {
     signedIn(): boolean
     meetingReserved(): boolean
@@ -152,89 +126,10 @@ const OPERATION_MEMORY = 32
 const START_WATCHDOG_MS = 5_000
 const FLASH_MS = 4_000
 
-function reasonForHardStop(reason: InputSessionStopReason): DictationReason | null {
-  switch (reason) {
-    case 'screen-locked':
-      return 'screen_locked'
-    case 'system-suspend':
-      return 'system_suspend'
-    case 'sign-out':
-    case 'auth-revoked':
-      return 'session_ended'
-    case 'renderer-reset':
-    case 'owner-replaced':
-      return 'renderer_reset'
-    case 'cancelled':
-      return 'timeout'
-    default:
-      return null
-  }
-}
-
-function reasonForRevoke(cause: ChordRevokeCause): DictationReason | null {
-  switch (cause) {
-    case 'lock':
-      return 'screen_locked'
-    case 'suspend':
-      return 'system_suspend'
-    case 'sign-out':
-      return 'session_ended'
-    case 'meeting-started':
-      return 'meeting_started'
-    case 'helper-lost':
-      return 'not_ready'
-    default:
-      return null
-  }
-}
-
-function reasonForUnavailable(reason: DictationTargetUnavailable): DictationReason {
-  switch (reason) {
-    case 'unsupported':
-      return 'target_unsupported'
-    case 'no_focus':
-      return 'no_target'
-    case 'secure_field':
-      return 'secure_field'
-    case 'permission':
-      return 'permission_needed'
-  }
-}
-
-function reasonForGuardError(error: unknown): DictationReason {
-  const code = error instanceof DesktopContractError ? error.code : ''
-  switch (code) {
-    case 'DICTATION_TARGET_CHANGED':
-      return 'target_changed'
-    case 'TARGET_STALE':
-    case 'TARGET_SCHEMA':
-    case 'TARGET_ID':
-    case 'TARGET_REVISION':
-      return 'no_target'
-    case 'TARGET_NOT_ALLOWED':
-      return 'target_not_editable'
-    case 'INSERTION_RECONCILIATION_REQUIRED':
-      return 'reconcile_required'
-    case 'PERMISSION_DENIED':
-      return 'permission_needed'
-    case 'CONTEXT_CHANGED':
-    case 'DICTATION_REVOKED':
-      return 'session_ended'
-    default:
-      return 'not_ready'
-  }
-}
-
-/** A secure or non-editable field is named for what it is before the guard sees it. */
-function reasonForTarget(target: DictationTarget): DictationReason | null {
-  if (target.secure) return 'secure_field'
-  if (!target.editable) return 'target_not_editable'
-  return null
-}
-
 export class DictationSession {
   #enabled = false
   #turn: Turn | null = null
+  readonly #revisions = new Map<string, DictationRevisions>()
   #stopping = false
   #state: DictationUiState = 'off'
   #reason: DictationReason | null = null
@@ -280,6 +175,11 @@ export class DictationSession {
     return this.#guard.priorDrafts({ actor: DICTATION_ACTOR })
   }
 
+  /** The raw and corrected texts of a recent turn (this launch only, in memory), or null for a dropped or unknown turn. */
+  revisionsOf(turnId: string): DictationRevisions | null {
+    return this.#revisions.get(turnId) ?? null
+  }
+
   /** Apply the current effective setting. Idempotent and synchronous. */
   refresh(): void {
     if (this.#disposed) return
@@ -300,6 +200,7 @@ export class DictationSession {
     this.#cancelTurn(null, 'disabled')
     this.#clearFlash()
     this.#disposed = true
+    this.#revisions.clear()
     this.#guard.dispose()
   }
 
@@ -428,9 +329,19 @@ export class DictationSession {
     turn.claimed = true
     turn.phase = 'inserting'
     this.#set('inserting', null)
-    // Journaled before any insertion is attempted, so an interruption from here on loses nothing.
-    this.#journal((sink) => sink.segmentRecognized(turn.id, text))
-    void this.#deliver(turn, turn.lease, text)
+    // G25: silence and wrappers are dropped; the rest is cleaned. Raw (revision 1) and corrected (revision 2) stay side by side.
+    const piped = runDictationPipeline(text, { language: this.deps.settings().language })
+    if (piped.kind === 'text') {
+      this.#revisions.set(turn.id, piped.revisions)
+      if (this.#revisions.size > OPERATION_MEMORY) this.#revisions.delete(this.#revisions.keys().next().value as string)
+    }
+    // Journaled before any insertion is attempted, so an interruption from here on loses nothing. What is inserted
+    // and recovered is the corrected text; the journal keeps the raw text beside it. A dropped capture keeps its raw
+    // text only (the reviewed G25 slice: a nonempty rejected capture is never lost).
+    this.#journal((sink) =>
+      piped.kind === 'text' ? sink.segmentRecognized(turn.id, piped.text, text) : sink.segmentRecognized(turn.id, text)
+    )
+    void this.#deliver(turn, turn.lease, text, piped)
   }
 
   #refusal(): DictationReason | null {
@@ -553,7 +464,12 @@ export class DictationSession {
     this.deps.push.end({ turnId: turn.id, cancelled: false })
   }
 
-  async #deliver(turn: Turn, lease: DictationLease, text: string): Promise<void> {
+  async #deliver(
+    turn: Turn,
+    lease: DictationLease,
+    raw: string,
+    piped: ReturnType<typeof runDictationPipeline>
+  ): Promise<void> {
     const actor = DICTATION_ACTOR
     const settleFailure = (reason: DictationReason): void => {
       if (this.#turn !== turn) return
@@ -562,16 +478,23 @@ export class DictationSession {
       this.#flash(reason)
     }
     try {
-      this.#guard.revise(lease, { actor, revision: 1, text })
+      this.#guard.revise(lease, { actor, revision: 1, text: raw })
     } catch (error) {
       this.#abandonDraft()
       settleFailure(reasonForGuardError(error))
       return
     }
 
-    if (isEmptyOrRecognizerSentinel(text)) {
+    if (piped.kind === 'dropped') {
       this.#abandonDraft()
       settleFailure('no_speech')
+      return
+    }
+    try {
+      this.#guard.revise(lease, { actor, revision: 2, text: piped.text })
+    } catch (error) {
+      this.#abandonDraft()
+      settleFailure(reasonForGuardError(error))
       return
     }
 
@@ -642,7 +565,7 @@ export class DictationSession {
       }
     }
     if (verified) {
-      this.#journal((sink) => sink.inserted(turn.id, text))
+      this.#journal((sink) => sink.inserted(turn.id, piped.text))
       this.#audit('finished')
       this.#endTurn()
       this.#flash(null, 'done')

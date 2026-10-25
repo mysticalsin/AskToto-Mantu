@@ -13,7 +13,7 @@ import {
 } from './dictation-insert-mac'
 
 // Synthetic fixtures only: no real application, window or text.
-const TEXT = 'synthetic dictated sentence'
+const TEXT = 'Synthetic dictated sentence'
 const NOW = 7_000_000
 const sha = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex')
 const VALUE_HASH = sha('synthetic existing field text')

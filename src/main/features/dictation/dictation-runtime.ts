@@ -131,13 +131,13 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
     })
   const memory = deps.memory ?? currentDictationMemory
   const memorySink: DictationMemorySink = {
-    segmentRecognized: (turnId, text) => memory()?.sink.segmentRecognized(turnId, text),
+    segmentRecognized: (turnId, text, raw) => memory()?.sink.segmentRecognized(turnId, text, raw),
     draftPreserved: (turnId, draft) => memory()?.sink.draftPreserved(turnId, draft),
     inserted: (turnId, text) => memory()?.sink.inserted(turnId, text),
     turnEnded: (turnId) => memory()?.sink.turnEnded(turnId)
   }
   const session: DictationSession = new DictationSession({
-    settings: () => ({ enabled: effectiveEnabled() }),
+    settings: () => ({ enabled: effectiveEnabled(), language: dictation()?.language }),
     gate: {
       signedIn: () => deps.requireAuth(),
       meetingReserved: () => deps.authority.hasMeetingReservation,
