@@ -5,7 +5,7 @@ import { registerConnectorConfirmIpc } from './connector-confirm-ipc'
 type Handler = (event: unknown, payload?: unknown) => unknown
 const DECISION = { proposalId: 'a'.repeat(32), nonce: 'b'.repeat(64), argsHash: 'c'.repeat(64), confirm: true }
 
-function setup(over: { auth?: boolean; reject?: boolean } = {}) {
+function setup(over: { auth?: boolean; reject?: boolean; attended?: boolean } = {}) {
   const handlers = new Map<string, Handler>()
   const ipcMain = { handle: vi.fn((channel: string, h: Handler) => handlers.set(channel, h)) }
   const assertMainWindow = vi.fn(() => {
@@ -19,6 +19,7 @@ function setup(over: { auth?: boolean; reject?: boolean } = {}) {
   registerConnectorConfirmIpc(ipcMain as never, {
     assertMainWindow,
     requireAuth: () => over.auth ?? true,
+    isAttended: () => over.attended ?? true,
     broker: broker as never
   })
   const invoke = (channel: string, payload?: unknown, senderId = 7) =>
@@ -55,6 +56,12 @@ describe('connector confirm IPC', () => {
     expect(s.invoke(CONNECTOR_CONFIRM_IPC.current)).toEqual({ proposalId: null })
     expect(await s.invoke(CONNECTOR_CONFIRM_IPC.decide, DECISION)).toEqual({ ok: false, reason: 'auth_required' })
     expect(s.broker.current).not.toHaveBeenCalled()
+    expect(s.broker.decide).not.toHaveBeenCalled()
+  })
+
+  it('accepts a decision only from an attended owner window (visible and focused)', async () => {
+    const s = setup({ attended: false })
+    expect(await s.invoke(CONNECTOR_CONFIRM_IPC.decide, DECISION)).toEqual({ ok: false, reason: 'not_attended' })
     expect(s.broker.decide).not.toHaveBeenCalled()
   })
 })
