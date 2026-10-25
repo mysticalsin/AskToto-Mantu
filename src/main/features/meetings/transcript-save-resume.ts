@@ -32,13 +32,13 @@ export interface ResumeDeps {
 }
 
 export interface ResumeOutcome {
-  /** Records whose resumable stages all finished; their records are removed. */
+  /** Records whose resumable stages finished and terminal saved identity matched; their records were removed. */
   finished: number
   /** Records left for a later launch: another meetings folder, or a stage that failed. */
   kept: number
   /** Records whose saved file is gone (deleted or discarded); removed without running anything. */
   dropped: number
-  /** Session-only stages that never completed before the kill, summed over finished records. */
+  /** Session-only stages that never completed before the kill, summed over successfully removed records. */
   abandoned: number
   error?: 'corrupt' | 'unreadable'
 }
@@ -61,9 +61,10 @@ function withStage(rec: SaveReceiptRecord, stage: SaveReceiptStage, now: number)
 
 /**
  * Launch resumption of durable save receipts (WP03-S09/S11). Each incomplete stage is attempted at least once, after
- * the current saved document is checked against its receipt. A durably recorded stage is skipped after restart, but
- * a process can die after an external effect and before its completion marker, so that effect may be repeated. A
- * corrupt or unreadable journal fails closed: nothing runs and nothing is rewritten.
+ * the current saved document is checked against its receipt; the identity is checked again before receipt removal.
+ * A durably recorded stage is skipped after restart, but a process can die after an external effect and before its
+ * completion marker, so that effect may be repeated. A corrupt or unreadable journal fails closed: nothing runs and
+ * nothing is rewritten.
  */
 export async function resumeJournaledSaves(deps: ResumeDeps): Promise<ResumeOutcome> {
   const outcome: ResumeOutcome = { finished: 0, kept: 0, dropped: 0, abandoned: 0 }
@@ -118,9 +119,19 @@ export async function resumeJournaledSaves(deps: ResumeDeps): Promise<ResumeOutc
         completedDuringResume = true
       }
       if (stopped) continue
-      outcome.abandoned += SESSION_STAGES.filter((stage) => !rec.completed.includes(stage)).length
+      let terminalIdentity: SavedReceiptIdentityCheck
+      try {
+        terminalIdentity = await deps.folder.verifySavedIdentity(savedBasename, rec.meetingStartedAt, rec.revision)
+      } catch {
+        terminalIdentity = 'unavailable'
+      }
+      if (terminalIdentity !== 'match') {
+        outcome.kept++
+        continue
+      }
       await deps.journal.remove(rec.receiptId)
       outcome.finished++
+      outcome.abandoned += SESSION_STAGES.filter((stage) => !rec.completed.includes(stage)).length
     } catch {
       // the record stays with every stage that did finish; the next launch resumes the rest
       outcome.kept++

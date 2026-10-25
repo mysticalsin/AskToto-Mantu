@@ -64,6 +64,20 @@ function journalRecord(folder: string, overrides: Partial<SaveReceiptRecord> = {
   }
 }
 
+function allResumableStagesComplete(folder: string, revision: number): SaveReceiptRecord {
+  return journalRecord(folder, {
+    revision,
+    completed: ['draft-cleanup', 'rebuild', 'ingest'],
+    stages: {
+      draftSealed: true,
+      savedWritten: true,
+      brainIngestQueued: true,
+      draftsUnlinked: true,
+      receiptsDeleted: false
+    }
+  })
+}
+
 function memoryJournal(initial: SaveReceiptRecord): { journal: ReceiptJournalPort; records(): SaveReceiptRecord[] } {
   let records = [initial]
   return {
@@ -219,6 +233,132 @@ describe('main transcript save receipts', () => {
     } finally {
       unbind()
     }
+  })
+
+  it.each([
+    ['meeting date', 2, savedDocument(new Date(STARTED_AT + 1_000).toISOString(), 2)],
+    ['transcript revision', 2, savedDocument(new Date(STARTED_AT).toISOString(), 1)]
+  ] as const)('revalidates an all-complete receipt when the saved %s changed', async (_label, revision, replacement) => {
+    const storage = await import('../../infra/storage/meetings-storage')
+    storage.useStorageForTests()
+    const folder = join(root, 'meetings')
+    await mkdir(folder)
+    const name = '2023-11-14_221320-planning.md'
+    const saved = join(folder, name)
+    const original = savedDocument(new Date(STARTED_AT).toISOString(), revision)
+    await writeFile(saved, original)
+    const originalBytes = await readFile(saved)
+    const gateway = storage.storageAt(folder)
+    const read = vi.spyOn(gateway, 'read')
+    const state = memoryJournal(allResumableStagesComplete(folder, revision))
+    const settings = { meetingsFolder: folder, brainConsolidation: { enabled: true } } as Settings
+    const { resumeMainJournaledSaves } = await import('./main-save-receipts')
+
+    await writeFile(saved, replacement)
+    const replacementBytes = await readFile(saved)
+    const refused = await resumeMainJournaledSaves(state.journal, settings)
+
+    expect(refused).toEqual({ finished: 0, kept: 1, dropped: 0, abandoned: 0 })
+    expect(state.records()).toHaveLength(1)
+    expect(state.records()[0].completed).toEqual(['draft-cleanup', 'rebuild', 'ingest'])
+    expect(state.journal.remove).not.toHaveBeenCalled()
+    expect(graph.scheduleRebuild).not.toHaveBeenCalled()
+    expect(ingest.enqueueIngest).not.toHaveBeenCalled()
+    expect(await readFile(saved)).toEqual(replacementBytes)
+    expect(read).toHaveBeenCalledWith(name, { maxBytes: TEST_SPEECH_LIMITS.maxPayloadBytes })
+
+    await writeFile(saved, originalBytes)
+    const restored = await resumeMainJournaledSaves(state.journal, settings)
+    expect(restored).toEqual({ finished: 1, kept: 0, dropped: 0, abandoned: 4 })
+    expect(state.records()).toEqual([])
+    expect(state.journal.remove).toHaveBeenCalledOnce()
+    expect(graph.scheduleRebuild).not.toHaveBeenCalled()
+    expect(ingest.enqueueIngest).not.toHaveBeenCalled()
+    expect(read).toHaveBeenCalledTimes(2)
+
+    expect(await resumeMainJournaledSaves(state.journal, settings)).toEqual({
+      finished: 0,
+      kept: 0,
+      dropped: 0,
+      abandoned: 0
+    })
+    expect(state.journal.remove).toHaveBeenCalledOnce()
+    expect(read).toHaveBeenCalledTimes(2)
+  })
+
+  it('revalidates after a pending last ingest and retries from the persisted completion marker', async () => {
+    const storage = await import('../../infra/storage/meetings-storage')
+    storage.useStorageForTests()
+    const folder = join(root, 'meetings')
+    await mkdir(folder)
+    const name = '2023-11-14_221320-planning.md'
+    const saved = join(folder, name)
+    const original = savedDocument(new Date(STARTED_AT).toISOString(), 2)
+    await writeFile(saved, original)
+    const originalBytes = await readFile(saved)
+    const gateway = storage.storageAt(folder)
+    const read = vi.spyOn(gateway, 'read')
+    const state = memoryJournal(
+      journalRecord(folder, {
+        revision: 2,
+        deferredIngest: false,
+        completed: ['draft-cleanup', 'rebuild'],
+        stages: {
+          draftSealed: true,
+          savedWritten: true,
+          brainIngestQueued: false,
+          draftsUnlinked: true,
+          receiptsDeleted: false
+        }
+      })
+    )
+    const settings = { meetingsFolder: folder, brainConsolidation: { enabled: true } } as Settings
+    const { resumeMainJournaledSaves } = await import('./main-save-receipts')
+    let releaseIngest!: () => void
+    let ingestStarted!: () => void
+    const started = new Promise<void>((resolve) => (ingestStarted = resolve))
+    const ingestGate = new Promise<void>((resolve) => (releaseIngest = resolve))
+    ingest.enqueueIngest.mockImplementationOnce(async () => {
+      ingestStarted()
+      await ingestGate
+    })
+
+    const running = resumeMainJournaledSaves(state.journal, settings)
+    await started
+    const replacement = savedDocument(new Date(STARTED_AT + 1_000).toISOString(), 2)
+    await writeFile(saved, replacement)
+    const replacementBytes = await readFile(saved)
+    releaseIngest()
+    const refused = await running
+
+    expect(refused).toEqual({ finished: 0, kept: 1, dropped: 0, abandoned: 0 })
+    expect(state.records()).toHaveLength(1)
+    expect(state.records()[0].completed).toEqual(['draft-cleanup', 'rebuild', 'ingest'])
+    expect(state.records()[0].stages.brainIngestQueued).toBe(true)
+    expect(state.journal.remove).not.toHaveBeenCalled()
+    expect(ingest.enqueueIngest).toHaveBeenCalledOnce()
+    expect(graph.scheduleRebuild).not.toHaveBeenCalled()
+    expect(await readFile(saved)).toEqual(replacementBytes)
+    expect(read).toHaveBeenCalledTimes(2)
+
+    await writeFile(saved, originalBytes)
+    const restored = await resumeMainJournaledSaves(state.journal, settings)
+    expect(restored).toEqual({ finished: 1, kept: 0, dropped: 0, abandoned: 4 })
+    expect(state.records()).toEqual([])
+    expect(state.journal.remove).toHaveBeenCalledOnce()
+    expect(ingest.enqueueIngest).toHaveBeenCalledOnce()
+    expect(graph.scheduleRebuild).not.toHaveBeenCalled()
+    expect(read).toHaveBeenCalledTimes(3)
+
+    expect(await resumeMainJournaledSaves(state.journal, settings)).toEqual({
+      finished: 0,
+      kept: 0,
+      dropped: 0,
+      abandoned: 0
+    })
+    expect(ingest.enqueueIngest).toHaveBeenCalledOnce()
+    expect(state.journal.remove).toHaveBeenCalledOnce()
+    expect(read).toHaveBeenCalledTimes(3)
   })
 
   it('does not journal a save outside the meetings folder', async () => {
