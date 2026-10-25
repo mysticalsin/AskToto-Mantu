@@ -202,6 +202,48 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     evidence: ['src/main/lifecycle/assistants-wiring']
   },
   {
+    id: 'onboarding-interview',
+    kind: 'personal',
+    title: 'Onboarding interview',
+    reads: 'Your answers to the setup interview and your setup progress.',
+    storedAt: 'Métis app data on this Mac, sealed, one file for each signed-in owner.',
+    privacyClass: 'P2',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: NOT_YET_STATED,
+    howToDelete: NOT_YET_STATED,
+    userDataEntries: ['onboarding'],
+    evidence: ['src/main/lifecycle/onboarding-interview-wiring']
+  },
+  {
+    id: 'routines',
+    kind: 'personal',
+    title: 'Routines',
+    reads: 'Routines you create, their schedules and what happened when they ran.',
+    storedAt: 'Métis app data on this Mac, sealed, one file for each signed-in owner.',
+    privacyClass: 'P2',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'Routines stay until you remove them. Run history: not yet stated.',
+    howToDelete: 'Remove a routine in its controls. Removing its file: not yet stated.',
+    userDataEntries: ['routines'],
+    evidence: ['src/main/lifecycle/routines-wiring']
+  },
+  {
+    id: 'suggestions',
+    kind: 'personal',
+    title: 'Suggestions',
+    reads: 'Suggestions Métis prepares from sources you already allowed, and which ones you acted on.',
+    storedAt: 'Métis app data on this Mac, sealed, one file for each signed-in owner.',
+    privacyClass: 'P2',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: NOT_YET_STATED,
+    howToDelete: NOT_YET_STATED,
+    userDataEntries: ['suggestions'],
+    evidence: ['src/main/lifecycle/suggestions-wiring']
+  },
+  {
     id: 'connected-tools',
     kind: 'personal',
     title: 'Connected tools',
@@ -319,9 +361,11 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
       'managed-cli',
       'vcredist',
       'skills-overrides',
-      'run'
+      'run',
+      'component-offload-receipts.json'
     ],
     evidence: [
+      'src/main/speech-pack-bootstrap',
       'src/main/asr-model-download',
       'src/main/llm/local-models',
       'src/main/managed-node',

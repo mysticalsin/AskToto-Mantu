@@ -5,6 +5,7 @@ import { OWNER_SESSION_IPC } from '@shared/contracts/owner-session'
 import { ACCOUNT_CHOICE_IPC } from '@shared/connector-account-choice'
 import { CONNECTOR_CONFIRM_IPC } from '@shared/connector-confirm'
 import { CONNECTOR_ACCOUNTS_IPC } from '@shared/connector-accounts'
+import { APPLE_CALENDAR_IPC } from '@shared/apple-calendar'
 import { ASSISTANT_IPC } from '@shared/assistants'
 import { ONBOARDING_INTERVIEW_IPC } from '@shared/onboarding-interview'
 import { ROUTINE_IPC } from '@shared/routines'
@@ -100,6 +101,7 @@ describe('owner session wiring', () => {
       CONNECTOR_CONFIRM_IPC.current,
       CONNECTOR_CONFIRM_IPC.decide,
       CONNECTOR_CONFIRM_IPC.cancel,
+      ...Object.values(APPLE_CALENDAR_IPC),
       SESSION_CONTEXT_IPC.appendLine,
       IPC.appendMeetingJournal,
       ...Object.values(DICTATION_MEMORY_IPC),
@@ -162,6 +164,7 @@ describe('owner session wiring', () => {
             Object.values(CONNECTOR_ACCOUNTS_IPC).length +
             3 +
             3 +
+            Object.values(APPLE_CALENDAR_IPC).length +
             Object.values(DICTATION_MEMORY_IPC).length +
             6 +
             Object.values(ASSISTANT_IPC).length +
