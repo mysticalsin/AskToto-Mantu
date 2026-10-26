@@ -1,0 +1,1108 @@
+#Requires -Version 5.1
+<#
+.SYNOPSIS
+  Real-desktop Windows E2E for the shipped UI Automation / SendInput insertion helper.
+.DESCRIPTION
+  Opens real Windows applications, focuses their real controls, invokes the shipped PowerShell helper with the same
+  executable and arguments as win-ax-helper.ts, then independently reads the target. Receipts contain only case
+  metadata and booleans; synthetic field content stays in memory or in the temporary WinForms host channel.
+.PARAMETER OutDir
+  Directory for content-free JSONL receipts and the summary JSON.
+.PARAMETER DryRun
+  Print the planned case IDs without opening windows or starting any application; exits 2 because no test ran.
+.EXAMPLE
+  .\scripts\qa\win-insertion-e2e.ps1 -OutDir "$env:RUNNER_TEMP\win-insertion-e2e"
+#>
+[CmdletBinding()]
+param(
+  [string]$OutDir = (Join-Path ([System.IO.Path]::GetTempPath()) 'metis-win-insertion-e2e'),
+  [switch]$DryRun
+)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version 2.0
+
+$script:RepoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
+$script:PowerShellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$script:HostPath = Join-Path $script:RepoRoot 'scripts\qa\win-insertion-e2e-host.ps1'
+$script:HelperPath = Join-Path $script:RepoRoot 'resources\win-ax\metis-win-ax.ps1'
+$script:Utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+$script:OutputDirectory = [System.IO.Path]::GetFullPath($OutDir)
+$script:ReceiptPath = Join-Path $script:OutputDirectory 'receipts.jsonl'
+$script:SummaryPath = Join-Path $script:OutputDirectory 'summary.json'
+$script:RequiredFailures = 0
+$script:OptionalFailures = 0
+$script:CaseCount = 0
+$script:Receipts = New-Object 'System.Collections.Generic.List[string]'
+$script:HostProcesses = New-Object 'System.Collections.Generic.List[object]'
+$script:ExternalProcessIds = New-Object 'System.Collections.Generic.HashSet[int]'
+
+if ($DryRun) {
+  $dryRun = [ordered]@{
+    suite = 'G24-E2E'
+    dryRun = $true
+    executed = $false
+    plannedCaseIds = @('C1', 'C1b', 'C1c', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7', 'C8', 'C9')
+    pass = $false
+  }
+  Write-Output (ConvertTo-Json -InputObject $dryRun -Compress -Depth 4)
+  exit 2
+}
+
+[void][System.IO.Directory]::CreateDirectory($script:OutputDirectory)
+if ([System.IO.File]::Exists($script:ReceiptPath) -or [System.IO.File]::Exists($script:SummaryPath)) {
+  throw 'output_receipts_already_exist_choose_a_fresh_outdir'
+}
+[System.IO.File]::WriteAllText($script:ReceiptPath, '', $script:Utf8NoBom)
+
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type -TypeDefinition @'
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+
+public static class WinInsertionE2ENative {
+  [StructLayout(LayoutKind.Sequential)]
+  public struct MOUSEINPUT {
+    public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public IntPtr dwExtraInfo;
+  }
+  [StructLayout(LayoutKind.Sequential)]
+  public struct KEYBDINPUT {
+    public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr dwExtraInfo;
+  }
+  [StructLayout(LayoutKind.Explicit)]
+  public struct INPUTUNION {
+    [FieldOffset(0)] public MOUSEINPUT mi;
+    [FieldOffset(0)] public KEYBDINPUT ki;
+  }
+  [StructLayout(LayoutKind.Sequential)]
+  public struct INPUT { public uint type; public INPUTUNION U; }
+
+  [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint n, INPUT[] inputs, int size);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hwnd, int command);
+  [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hwnd);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int maxCount);
+  delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+
+  public static int WindowProcessId(IntPtr hwnd) {
+    uint pid;
+    GetWindowThreadProcessId(hwnd, out pid);
+    return (int)pid;
+  }
+
+  public static IntPtr FindTopLevelWindow(int pid, string title) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindowsProc callback = delegate(IntPtr hwnd, IntPtr lParam) {
+      uint owner;
+      GetWindowThreadProcessId(hwnd, out owner);
+      if ((int)owner != pid || !IsWindowVisible(hwnd)) return true;
+      StringBuilder text = new StringBuilder(512);
+      GetWindowText(hwnd, text, text.Capacity);
+      if (String.Equals(text.ToString(), title, StringComparison.Ordinal)) { found = hwnd; return false; }
+      return true;
+    };
+    EnumWindows(callback, IntPtr.Zero);
+    GC.KeepAlive(callback);
+    return found;
+  }
+
+  public static uint SendKey(ushort vk, bool keyUp) {
+    INPUT input = new INPUT();
+    input.type = 1;
+    input.U.ki.wVk = vk;
+    input.U.ki.wScan = 0;
+    input.U.ki.dwFlags = keyUp ? 0x0002u : 0u;
+    input.U.ki.time = 0;
+    input.U.ki.dwExtraInfo = IntPtr.Zero;
+    return SendInput(1, new INPUT[] { input }, Marshal.SizeOf(typeof(INPUT)));
+  }
+}
+'@
+
+function Get-ErrorCode {
+  param([System.Exception]$Exception)
+  if ($null -eq $Exception) { return 'unknown_error' }
+  $message = [string]$Exception.Message
+  if ($message -match '^[A-Za-z0-9_-]{1,100}$') { return $message }
+  return 'exception_' + $Exception.GetType().Name
+}
+
+function Add-CaseReceipt {
+  param(
+    [Parameter(Mandatory = $true)][string]$CaseId,
+    [Parameter(Mandatory = $true)][bool]$Required,
+    [Parameter(Mandatory = $true)][object]$Expected,
+    [Parameter(Mandatory = $true)][object]$Observed,
+    [Parameter(Mandatory = $true)][bool]$Pass
+  )
+
+  $receipt = [ordered]@{
+    caseId = $CaseId
+    required = $Required
+    expected = $Expected
+    observed = $Observed
+    pass = [bool]$Pass
+  }
+  $line = ConvertTo-Json -InputObject $receipt -Compress -Depth 10
+  [System.IO.File]::AppendAllText($script:ReceiptPath, $line + "`n", $script:Utf8NoBom)
+  $script:Receipts.Add($line)
+  $script:CaseCount++
+  if (-not $Pass) {
+    if ($Required) { $script:RequiredFailures++ } else { $script:OptionalFailures++ }
+  }
+  Write-Output $line
+}
+
+function New-NotRunObservation {
+  param([Parameter(Mandatory = $true)][string]$Reason)
+  return [ordered]@{
+    outcome = 'not_run'
+    reason = $Reason
+    method = 'none'
+    terminal = $false
+    attempted = $false
+    landing = 'not_checked'
+    readback = 'none'
+  }
+}
+
+function New-Observation {
+  param(
+    [object]$HelperCall,
+    [string]$Landing = 'unknown',
+    [string]$Readback = 'none',
+    [string]$FallbackReason = 'helper_not_run'
+  )
+
+  if ($null -eq $HelperCall -or -not $HelperCall.ok -or $null -eq $HelperCall.result) {
+    $reason = $FallbackReason
+    if ($null -ne $HelperCall -and -not [string]::IsNullOrWhiteSpace([string]$HelperCall.reason)) { $reason = [string]$HelperCall.reason }
+    return [ordered]@{
+      outcome = 'not_run'
+      reason = $reason
+      method = 'none'
+      terminal = $false
+      attempted = $false
+      landing = $Landing
+      readback = $Readback
+    }
+  }
+
+  $result = $HelperCall.result
+  return [ordered]@{
+    outcome = [string]$result.outcome
+    reason = $result.reason
+    method = [string]$result.method
+    terminal = [bool]$result.terminal
+    attempted = [bool]$result.attempted
+    landing = $Landing
+    readback = $Readback
+  }
+}
+
+function New-CombinedObservation {
+  param(
+    [Parameter(Mandatory = $true)][object[]]$Observations,
+    [string]$Landing = 'unknown',
+    [string]$Readback = 'multiple'
+  )
+
+  $outcomes = @($Observations | ForEach-Object { [string]$_.outcome } | Select-Object -Unique)
+  $methods = @($Observations | ForEach-Object { [string]$_.method } | Select-Object -Unique)
+  $reasons = @($Observations | ForEach-Object { $_.reason } | Where-Object { $null -ne $_ } | Select-Object -Unique)
+  $outcome = if ($outcomes.Count -eq 1) { $outcomes[0] } else { 'mixed' }
+  $method = if ($methods.Count -eq 1) { $methods[0] } else { 'mixed' }
+  $reason = if ($reasons.Count -eq 1) { $reasons[0] } elseif ($reasons.Count -gt 1) { 'mixed' } else { $null }
+  return [ordered]@{
+    outcome = $outcome
+    reason = $reason
+    method = $method
+    terminal = [bool](@($Observations | Where-Object { $_.terminal }).Count -gt 0)
+    attempted = [bool](@($Observations | Where-Object { $_.attempted }).Count -gt 0)
+    landing = $Landing
+    readback = $Readback
+    subcases = @($Observations)
+  }
+}
+
+function Invoke-WinAx {
+  param(
+    [Parameter(Mandatory = $true)][ValidateSet('ax-focus-snapshot', 'ax-insert')][string]$Command,
+    [string]$RequestJson
+  )
+
+  $info = New-Object System.Diagnostics.ProcessStartInfo
+  $info.FileName = $script:PowerShellExe
+  # Keep this argv contract aligned with winAxHelperClient's Windows spawn spec.
+  $info.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File resources\win-ax\metis-win-ax.ps1 ' + $Command
+  $info.WorkingDirectory = $script:RepoRoot
+  $info.UseShellExecute = $false
+  $info.CreateNoWindow = $true
+  $info.RedirectStandardInput = $true
+  $info.RedirectStandardOutput = $true
+  $info.RedirectStandardError = $true
+  $info.StandardInputEncoding = $script:Utf8NoBom
+  $info.StandardOutputEncoding = $script:Utf8NoBom
+  $info.StandardErrorEncoding = $script:Utf8NoBom
+
+  $process = New-Object System.Diagnostics.Process
+  $process.StartInfo = $info
+  try {
+    if (-not $process.Start()) { return [pscustomobject]@{ ok = $false; reason = 'helper_start_failed'; result = $null } }
+    $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+    $stderrTask = $process.StandardError.ReadToEndAsync()
+    if ($null -ne $RequestJson) {
+      $process.StandardInput.Write($RequestJson)
+      $process.StandardInput.Flush()
+    }
+    $process.StandardInput.Close()
+    if (-not $process.WaitForExit(30000)) {
+      try { $process.Kill() } catch { }
+      return [pscustomobject]@{ ok = $false; reason = 'helper_timeout'; result = $null }
+    }
+    $process.WaitForExit()
+    $stdout = $stdoutTask.Result.Trim()
+    $null = $stderrTask.Result
+    if ([string]::IsNullOrWhiteSpace($stdout)) { return [pscustomobject]@{ ok = $false; reason = 'helper_empty_output'; result = $null } }
+    try {
+      $parsed = $stdout | ConvertFrom-Json
+      return [pscustomobject]@{ ok = $true; reason = $null; result = $parsed }
+    } catch {
+      return [pscustomobject]@{ ok = $false; reason = 'helper_invalid_json'; result = $null }
+    }
+  } catch {
+    return [pscustomobject]@{ ok = $false; reason = (Get-ErrorCode $_.Exception); result = $null }
+  } finally {
+    $process.Dispose()
+  }
+}
+
+function Get-Sha256 {
+  param([Parameter(Mandatory = $true)][string]$Text)
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  try {
+    $bytes = $script:Utf8NoBom.GetBytes($Text)
+    return ([System.BitConverter]::ToString($sha.ComputeHash($bytes)) -replace '-', '').ToLowerInvariant()
+  } finally {
+    $sha.Dispose()
+  }
+}
+
+function New-AxRequestJson {
+  param(
+    [Parameter(Mandatory = $true)][object]$Snapshot,
+    [Parameter(Mandatory = $true)][string]$Text,
+    [switch]$SecureBlankFixture
+  )
+
+  if ([string]$Snapshot.status -ne 'ok') { return $null }
+  $selectionLocation = 0
+  $selectionLength = 0
+  $valueLength = 0
+  $valueHash = $null
+  if ($null -ne $Snapshot.selection) {
+    $selectionLocation = [int]$Snapshot.selection.location
+    $selectionLength = [int]$Snapshot.selection.length
+  } elseif (-not $SecureBlankFixture) {
+    return $null
+  }
+  if ($null -ne $Snapshot.valueLength) { $valueLength = [int]$Snapshot.valueLength }
+  if (-not [string]::IsNullOrWhiteSpace([string]$Snapshot.valueHash)) {
+    $valueHash = [string]$Snapshot.valueHash
+  } elseif ($SecureBlankFixture) {
+    # Secure snapshots intentionally omit value/hash/selection. The host independently proves this fixture is empty.
+    $valueHash = Get-Sha256 ''
+    $valueLength = 0
+  } else {
+    return $null
+  }
+  if ([string]::IsNullOrWhiteSpace([string]$Snapshot.token) -or [string]::IsNullOrWhiteSpace([string]$Snapshot.windowId) -or
+      $null -eq $Snapshot.pid -or $null -eq $Snapshot.processStartMs) { return $null }
+
+  # Property names and order mirror axInsertRequestBody in mac-ax-helper.ts.
+  $request = [ordered]@{
+    pid = [int]$Snapshot.pid
+    processStartMs = [long]$Snapshot.processStartMs
+    windowId = [string]$Snapshot.windowId
+    token = [string]$Snapshot.token
+    valueHash = $valueHash
+    valueLength = $valueLength
+    selectionLocation = $selectionLocation
+    selectionLength = $selectionLength
+    text = $Text
+    allowPaste = $false
+  }
+  return ConvertTo-Json -InputObject $request -Compress -Depth 4
+}
+
+function Get-ForegroundWindowHandle {
+  return [WinInsertionE2ENative]::GetForegroundWindow()
+}
+
+function Activate-Window {
+  param(
+    [Parameter(Mandatory = $true)][IntPtr]$Handle,
+    [int]$ProcessId = 0,
+    [int]$TimeoutMs = 8000
+  )
+
+  if ($Handle -eq [IntPtr]::Zero -or -not [WinInsertionE2ENative]::IsWindow($Handle)) { return $false }
+  [void][WinInsertionE2ENative]::ShowWindow($Handle, 9)
+  $shell = $null
+  try { $shell = New-Object -ComObject WScript.Shell } catch { }
+  $limit = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+  do {
+    [void][WinInsertionE2ENative]::SetForegroundWindow($Handle)
+    Start-Sleep -Milliseconds 150
+    if ((Get-ForegroundWindowHandle) -eq $Handle) {
+      if ($null -ne $shell) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($shell) }
+      return $true
+    }
+    if ($null -ne $shell -and $ProcessId -gt 0) {
+      try { [void]$shell.AppActivate($ProcessId) } catch { }
+      Start-Sleep -Milliseconds 150
+      if ((Get-ForegroundWindowHandle) -eq $Handle) {
+        [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($shell)
+        return $true
+      }
+    }
+  } while ([DateTime]::UtcNow -lt $limit)
+  if ($null -ne $shell) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($shell) }
+  return $false
+}
+
+function Get-WindowElement {
+  param([Parameter(Mandatory = $true)][IntPtr]$Handle)
+  try { return [System.Windows.Automation.AutomationElement]::FromHandle($Handle) } catch { return $null }
+}
+
+function Get-DescendantElements {
+  param([Parameter(Mandatory = $true)][System.Windows.Automation.AutomationElement]$Root)
+  try {
+    return $Root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+  } catch {
+    return @()
+  }
+}
+
+function Find-FieldElement {
+  param(
+    [Parameter(Mandatory = $true)][IntPtr]$WindowHandle,
+    [Parameter(Mandatory = $true)][string]$NameOrId,
+    [switch]$AllowPartial
+  )
+
+  $root = Get-WindowElement -Handle $WindowHandle
+  if ($null -eq $root) { return $null }
+  foreach ($element in (Get-DescendantElements -Root $root)) {
+    try {
+      if ($element.Current.ControlType -ne [System.Windows.Automation.ControlType]::Edit) { continue }
+      $name = [string]$element.Current.Name
+      $automationId = [string]$element.Current.AutomationId
+      if ($name -eq $NameOrId -or $automationId -eq $NameOrId) { return $element }
+      if ($AllowPartial -and ($name.Contains($NameOrId) -or $automationId.Contains($NameOrId))) { return $element }
+    } catch { }
+  }
+  return $null
+}
+
+function Find-NotepadEditor {
+  param([Parameter(Mandatory = $true)][IntPtr]$WindowHandle)
+  $root = Get-WindowElement -Handle $WindowHandle
+  if ($null -eq $root) { return $null }
+  foreach ($element in (Get-DescendantElements -Root $root)) {
+    try {
+      $type = $element.Current.ControlType
+      if ($type -ne [System.Windows.Automation.ControlType]::Edit -and $type -ne [System.Windows.Automation.ControlType]::Document) { continue }
+      $pattern = $null
+      if ($element.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$pattern)) { return $element }
+      $pattern = $null
+      if ($element.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)) { return $element }
+    } catch { }
+  }
+  return $null
+}
+
+function Read-ElementText {
+  param([Parameter(Mandatory = $true)][System.Windows.Automation.AutomationElement]$Element)
+  $pattern = $null
+  try {
+    if ($Element.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)) {
+      return [pscustomobject]@{ supported = $true; text = [string]$pattern.Current.Value; method = 'uia-value' }
+    }
+  } catch { }
+  $pattern = $null
+  try {
+    if ($Element.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$pattern)) {
+      $text = [string]$pattern.DocumentRange.GetText(1000000)
+      return [pscustomobject]@{ supported = $true; text = $text; method = 'uia-text' }
+    }
+  } catch { }
+  return [pscustomobject]@{ supported = $false; text = $null; method = 'none' }
+}
+
+function Wait-ForWindowHandle {
+  param(
+    [Parameter(Mandatory = $true)][System.Diagnostics.Process]$Process,
+    [int]$TimeoutMs = 12000
+  )
+  $limit = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+  do {
+    try {
+      $Process.Refresh()
+      if ($Process.MainWindowHandle -ne [IntPtr]::Zero) { return $Process.MainWindowHandle }
+    } catch { }
+    Start-Sleep -Milliseconds 200
+  } while ([DateTime]::UtcNow -lt $limit)
+  return [IntPtr]::Zero
+}
+
+function Wait-ForHostWindow {
+  param(
+    [Parameter(Mandatory = $true)][int]$ProcessId,
+    [int]$TimeoutMs = 12000
+  )
+  $limit = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+  do {
+    $handle = [WinInsertionE2ENative]::FindTopLevelWindow($ProcessId, 'Metis G24 E2E synthetic host')
+    if ($handle -ne [IntPtr]::Zero) { return $handle }
+    Start-Sleep -Milliseconds 150
+  } while ([DateTime]::UtcNow -lt $limit)
+  return [IntPtr]::Zero
+}
+
+function Start-TestHost {
+  param([Parameter(Mandatory = $true)][string]$Label)
+  $channel = Join-Path ([System.IO.Path]::GetTempPath()) ('metis-g24-host-' + $Label + '-' + [Guid]::NewGuid().ToString('N'))
+  [void][System.IO.Directory]::CreateDirectory($channel)
+  $info = New-Object System.Diagnostics.ProcessStartInfo
+  $info.FileName = $script:PowerShellExe
+  $info.Arguments = '-NoProfile -NoLogo -NonInteractive -STA -ExecutionPolicy Bypass -File "' + $script:HostPath + '" -ChannelPath "' + $channel + '"'
+  $info.WorkingDirectory = $script:RepoRoot
+  $info.UseShellExecute = $true
+  $info.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
+  $process = [System.Diagnostics.Process]::Start($info)
+  $script:HostProcesses.Add($process)
+  $handle = Wait-ForHostWindow -ProcessId $process.Id -TimeoutMs 15000
+  if ($handle -eq [IntPtr]::Zero) {
+    throw 'host_window_unavailable'
+  }
+  return [pscustomobject]@{ process = $process; handle = $handle; channel = $channel; pid = [int]$process.Id }
+}
+
+function Stop-TestHost {
+  param([object]$TestHost)
+  if ($null -eq $TestHost -or $null -eq $TestHost.process) { return }
+  try {
+    if (-not $TestHost.process.HasExited) {
+      [void]$TestHost.process.CloseMainWindow()
+      if (-not $TestHost.process.WaitForExit(1200)) { $TestHost.process.Kill() }
+      $TestHost.process.WaitForExit()
+    }
+  } catch { }
+  try { $TestHost.process.Dispose() } catch { }
+  try { if ([System.IO.Directory]::Exists($TestHost.channel)) { [System.IO.Directory]::Delete($TestHost.channel, $true) } } catch { }
+}
+
+function Read-HostState {
+  param(
+    [Parameter(Mandatory = $true)][object]$TestHost,
+    [int]$TimeoutMs = 6000
+  )
+
+  $requestPath = Join-Path $TestHost.channel 'request.json'
+  $responsePath = Join-Path $TestHost.channel 'response.json'
+  $id = [Guid]::NewGuid().ToString('N')
+  if ([System.IO.File]::Exists($responsePath)) { [System.IO.File]::Delete($responsePath) }
+  $body = ConvertTo-Json -InputObject ([ordered]@{ id = $id }) -Compress -Depth 2
+  [System.IO.File]::WriteAllText($requestPath, $body, $script:Utf8NoBom)
+  $limit = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+  do {
+    if ([System.IO.File]::Exists($responsePath)) {
+      try {
+        $state = [System.IO.File]::ReadAllText($responsePath) | ConvertFrom-Json
+        if ([string]$state.id -eq $id) { return $state }
+      } catch { }
+    }
+    Start-Sleep -Milliseconds 100
+  } while ([DateTime]::UtcNow -lt $limit)
+  return $null
+}
+
+function Set-FieldFocus {
+  param(
+    [Parameter(Mandatory = $true)][object]$TestHost,
+    [Parameter(Mandatory = $true)][string]$FieldId,
+    [int]$TimeoutMs = 5000
+  )
+  if (-not (Activate-Window -Handle $TestHost.handle -ProcessId $TestHost.pid)) { return $null }
+  $limit = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+  do {
+    $element = Find-FieldElement -WindowHandle $TestHost.handle -NameOrId $FieldId
+    if ($null -ne $element) {
+      try {
+        $element.SetFocus()
+        Start-Sleep -Milliseconds 150
+        if ((Get-ForegroundWindowHandle) -eq $TestHost.handle) { return $element }
+      } catch { }
+    }
+    Start-Sleep -Milliseconds 150
+  } while ([DateTime]::UtcNow -lt $limit)
+  return $null
+}
+
+function Set-UiValue {
+  param(
+    [Parameter(Mandatory = $true)][System.Windows.Automation.AutomationElement]$Element,
+    [Parameter(Mandatory = $true)][string]$Value
+  )
+  $pattern = $null
+  if (-not $Element.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)) { return $false }
+  try { $pattern.SetValue($Value); return $true } catch { return $false }
+}
+
+function Invoke-HostFieldInsert {
+  param(
+    [Parameter(Mandatory = $true)][object]$TestHost,
+    [Parameter(Mandatory = $true)][string]$FieldId,
+    [Parameter(Mandatory = $true)][string]$Text,
+    [scriptblock]$AfterSnapshot,
+    [switch]$SecureBlankFixture
+  )
+
+  $element = Set-FieldFocus -TestHost $TestHost -FieldId $FieldId
+  if ($null -eq $element) {
+    return [pscustomobject]@{ snapshot = $null; insert = $null; reason = 'field_focus_unavailable'; requestBuilt = $false }
+  }
+  $snapshotCall = Invoke-WinAx -Command 'ax-focus-snapshot'
+  if (-not $snapshotCall.ok -or [string]$snapshotCall.result.status -ne 'ok') {
+    return [pscustomobject]@{ snapshot = $snapshotCall; insert = $null; reason = $(if ($snapshotCall.ok) { 'snapshot_no_focus' } else { $snapshotCall.reason }); requestBuilt = $false }
+  }
+  $requestJson = New-AxRequestJson -Snapshot $snapshotCall.result -Text $Text -SecureBlankFixture:$SecureBlankFixture
+  if ($null -eq $requestJson) {
+    return [pscustomobject]@{ snapshot = $snapshotCall; insert = $null; reason = 'snapshot_missing_request_fields'; requestBuilt = $false }
+  }
+  if ($null -ne $AfterSnapshot) {
+    try { & $AfterSnapshot $TestHost $snapshotCall.result | Out-Null } catch {
+      return [pscustomobject]@{ snapshot = $snapshotCall; insert = $null; reason = (Get-ErrorCode $_.Exception); requestBuilt = $true }
+    }
+  }
+  $insertCall = Invoke-WinAx -Command 'ax-insert' -RequestJson $requestJson
+  $reason = if ($insertCall.ok) { $null } else { $insertCall.reason }
+  return [pscustomobject]@{ snapshot = $snapshotCall; insert = $insertCall; reason = $reason; requestBuilt = $true }
+}
+
+function Get-ActionObservation {
+  param([object]$Action, [string]$Landing = 'unknown', [string]$Readback = 'none')
+  if ($null -eq $Action -or $null -eq $Action.insert) {
+    $reason = 'insert_not_run'
+    if ($null -ne $Action -and -not [string]::IsNullOrWhiteSpace([string]$Action.reason)) { $reason = [string]$Action.reason }
+    return New-Observation -HelperCall $null -Landing $Landing -Readback $Readback -FallbackReason $reason
+  }
+  return New-Observation -HelperCall $Action.insert -Landing $Landing -Readback $Readback -FallbackReason 'helper_not_run'
+}
+
+function Get-ObservationWithChecks {
+  param([object]$Observation, [object[]]$Checks)
+  $copy = [ordered]@{}
+  foreach ($key in $Observation.Keys) { $copy[$key] = $Observation[$key] }
+  $copy['checks'] = @($Checks)
+  return $copy
+}
+
+function Send-Key {
+  param([Parameter(Mandatory = $true)][ValidateRange(1, 65535)][int]$VirtualKey, [switch]$KeyUp)
+  $accepted = [WinInsertionE2ENative]::SendKey([uint16]$VirtualKey, [bool]$KeyUp)
+  return ($accepted -eq 1)
+}
+
+function Invoke-NotepadNewDocument {
+  # Create a known-empty real document even if the runner image restored an earlier Notepad tab.
+  [void](Send-Key -VirtualKey 0x11)
+  try {
+    [void](Send-Key -VirtualKey 0x4E)
+    Start-Sleep -Milliseconds 100
+    [void](Send-Key -VirtualKey 0x4E -KeyUp)
+  } finally {
+    [void](Send-Key -VirtualKey 0x11 -KeyUp)
+  }
+  Start-Sleep -Milliseconds 500
+}
+
+function Get-NotepadEditorText {
+  param([Parameter(Mandatory = $true)][IntPtr]$WindowHandle)
+  $element = $null
+  try {
+    $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
+    if ($null -ne $focused -and [int]$focused.Current.ProcessId -eq [WinInsertionE2ENative]::WindowProcessId($WindowHandle)) {
+      $type = $focused.Current.ControlType
+      if ($type -eq [System.Windows.Automation.ControlType]::Edit -or $type -eq [System.Windows.Automation.ControlType]::Document) { $element = $focused }
+    }
+  } catch { }
+  if ($null -eq $element) { $element = Find-NotepadEditor -WindowHandle $WindowHandle }
+  if ($null -eq $element) { return [pscustomobject]@{ element = $null; supported = $false; text = $null; method = 'none' } }
+  $pattern = $null
+  try {
+    if ($element.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$pattern)) {
+      $text = [string]$pattern.DocumentRange.GetText(1000000)
+      return [pscustomobject]@{ element = $element; supported = $true; text = $text; method = 'uia-text' }
+    }
+  } catch { }
+  $value = Read-ElementText -Element $element
+  return [pscustomobject]@{ element = $element; supported = $value.supported; text = $value.text; method = $value.method }
+}
+
+function Wait-NotepadText {
+  param([IntPtr]$WindowHandle, [string]$Expected, [int]$TimeoutMs = 4000)
+  $limit = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+  $last = Get-NotepadEditorText -WindowHandle $WindowHandle
+  do {
+    if ($last.supported -and [string]$last.text -ceq $Expected) { return $last }
+    Start-Sleep -Milliseconds 120
+    $last = Get-NotepadEditorText -WindowHandle $WindowHandle
+  } while ([DateTime]::UtcNow -lt $limit)
+  return $last
+}
+
+function Wait-ElementText {
+  param(
+    [IntPtr]$WindowHandle,
+    [string]$FieldId,
+    [string]$Expected,
+    [int]$TimeoutMs = 4000
+  )
+  $limit = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+  $last = [pscustomobject]@{ supported = $false; text = $null; method = 'none' }
+  do {
+    $element = Find-FieldElement -WindowHandle $WindowHandle -NameOrId $FieldId
+    if ($null -ne $element) { $last = Read-ElementText -Element $element }
+    if ($last.supported -and [string]$last.text -ceq $Expected) { return $last }
+    Start-Sleep -Milliseconds 120
+  } while ([DateTime]::UtcNow -lt $limit)
+  return $last
+}
+
+function Find-EdgePath {
+  $paths = @(
+    (Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'),
+    (Join-Path $env:ProgramFiles 'Microsoft\Edge\Application\msedge.exe')
+  )
+  foreach ($path in $paths) { if ($path -and [System.IO.File]::Exists($path)) { return $path } }
+  return $null
+}
+
+function Find-EdgeWindow {
+  param([string]$Title, [int]$TimeoutMs = 15000)
+  $limit = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+  do {
+    foreach ($process in (Get-Process -Name msedge -ErrorAction SilentlyContinue)) {
+      try {
+        $process.Refresh()
+        if ($process.MainWindowHandle -ne [IntPtr]::Zero -and $process.MainWindowTitle.Contains($Title)) { return $process }
+      } catch { }
+    }
+    Start-Sleep -Milliseconds 250
+  } while ([DateTime]::UtcNow -lt $limit)
+  return $null
+}
+
+function Get-ConsoleText {
+  param([Parameter(Mandatory = $true)][IntPtr]$WindowHandle)
+  $root = Get-WindowElement -Handle $WindowHandle
+  if ($null -eq $root) { return [pscustomobject]@{ supported = $false; text = $null; method = 'none' } }
+  $candidates = @($root) + @(Get-DescendantElements -Root $root)
+  foreach ($element in $candidates) {
+    try {
+      $type = $element.Current.ControlType
+      if ($type -ne [System.Windows.Automation.ControlType]::Document -and $type -ne [System.Windows.Automation.ControlType]::Edit -and $type -ne [System.Windows.Automation.ControlType]::Pane) { continue }
+      $value = Read-ElementText -Element $element
+      if ($value.supported) { return [pscustomobject]@{ supported = $true; text = [string]$value.text; method = $value.method } }
+    } catch { }
+  }
+  return [pscustomobject]@{ supported = $false; text = $null; method = 'none' }
+}
+
+function Get-PromptCount {
+  param([string]$Text)
+  if ([string]::IsNullOrEmpty($Text)) { return 0 }
+  return [regex]::Matches($Text, '(?m)^\s*PS [^\r\n>]*>').Count
+}
+
+function Get-LineCount {
+  param([string]$Text)
+  if ($null -eq $Text) { return 0 }
+  return [regex]::Split($Text, '\r\n|\n|\r').Length
+}
+
+function Register-NewProcesses {
+  param([int[]]$BeforeIds, [string]$ProcessName)
+  foreach ($process in (Get-Process -Name $ProcessName -ErrorAction SilentlyContinue)) {
+    if ($BeforeIds -notcontains [int]$process.Id) { [void]$script:ExternalProcessIds.Add([int]$process.Id) }
+  }
+}
+
+function Stop-TrackedProcesses {
+  foreach ($pidValue in @($script:ExternalProcessIds)) {
+    try { Stop-Process -Id $pidValue -Force -ErrorAction SilentlyContinue } catch { }
+  }
+  $script:ExternalProcessIds.Clear()
+}
+
+function Record-CaseError {
+  param([string]$CaseId, [bool]$Required, [object]$Expected, [System.Exception]$Exception)
+  $observed = New-NotRunObservation -Reason (Get-ErrorCode $Exception)
+  Add-CaseReceipt -CaseId $CaseId -Required $Required -Expected $Expected -Observed $observed -Pass $false
+}
+
+try {
+  if (-not [System.IO.File]::Exists($script:PowerShellExe) -or -not [System.IO.File]::Exists($script:HelperPath)) {
+    throw 'required_windows_powershell_or_helper_missing'
+  }
+
+  # C1 — Notepad, empty document, independently read with UI Automation.
+  $c1Expected = [ordered]@{ outcome = @('verified', 'unverified'); method = 'ax'; terminal = $false; attempted = $true; landing = 'exact'; required = $true }
+  $notepad = $null
+  try {
+    $notepad = Start-Process -FilePath 'notepad.exe' -PassThru
+    [void]$script:ExternalProcessIds.Add([int]$notepad.Id)
+    $notepadHandle = Wait-ForWindowHandle -Process $notepad -TimeoutMs 15000
+    $notepadPid = if ($notepadHandle -ne [IntPtr]::Zero) { [WinInsertionE2ENative]::WindowProcessId($notepadHandle) } else { 0 }
+    if ($notepadHandle -eq [IntPtr]::Zero -or -not (Activate-Window -Handle $notepadHandle -ProcessId $notepadPid)) { throw 'notepad_window_unavailable' }
+    [void]$script:ExternalProcessIds.Add($notepadPid)
+    Invoke-NotepadNewDocument
+    $editor = Find-NotepadEditor -WindowHandle $notepadHandle
+    if ($null -eq $editor) { throw 'notepad_editor_unavailable' }
+    $editor.SetFocus()
+    Start-Sleep -Milliseconds 150
+    $initial = Get-NotepadEditorText -WindowHandle $notepadHandle
+    if (-not $initial.supported -or [string]$initial.text -cne '') { throw 'notepad_empty_document_unverified' }
+    $snapshot = Invoke-WinAx -Command 'ax-focus-snapshot'
+    $requestJson = if ($snapshot.ok -and [string]$snapshot.result.status -eq 'ok') { New-AxRequestJson -Snapshot $snapshot.result -Text 'Metis synthetic Notepad phrase 012345' } else { $null }
+    $insert = if ($null -ne $requestJson) { Invoke-WinAx -Command 'ax-insert' -RequestJson $requestJson } else { $null }
+    $landing = Wait-NotepadText -WindowHandle $notepadHandle -Expected 'Metis synthetic Notepad phrase 012345'
+    $landed = $landing.supported -and [string]$landing.text -ceq 'Metis synthetic Notepad phrase 012345'
+    $observation = New-Observation -HelperCall $insert -Landing $(if ($landed) { 'exact' } else { 'not_landed' }) -Readback $landing.method -FallbackReason $(if ($null -eq $insert) { 'snapshot_or_request_unavailable' } else { 'helper_failed' })
+    $outcomeOkay = $observation.outcome -eq 'verified' -or ($observation.outcome -eq 'unverified' -and $observation.reason -eq $null -and $landing.method -eq 'uia-text')
+    $truthful = $observation.method -eq 'ax' -and -not $observation.terminal -and $observation.attempted
+    $pass = $landed -and $outcomeOkay -and $truthful
+    Add-CaseReceipt -CaseId 'C1' -Required $true -Expected $c1Expected -Observed $observation -Pass $pass
+  } catch { Record-CaseError -CaseId 'C1' -Required $true -Expected $c1Expected -Exception $_.Exception }
+  finally { if ($null -ne $notepad) { try { if (-not $notepad.HasExited) { Stop-Process -Id $notepad.Id -Force -ErrorAction SilentlyContinue } } catch { } } }
+
+  # C1b — WinForms single-line and multi-line controls; read through the host's real Text properties.
+  $c1bExpected = [ordered]@{ outcome = 'verified'; method = 'ax'; terminal = $false; attempted = $true; landing = 'exact'; subcases = 2; required = $true }
+  $testHost = $null
+  try {
+    $testHost = Start-TestHost -Label 'c1b'
+    $singleText = 'Metis synthetic single-line 012345'
+    $singleAction = Invoke-HostFieldInsert -TestHost $testHost -FieldId 'singleLineBox' -Text $singleText
+    $singleState = Read-HostState -TestHost $testHost
+    $singleLanded = $null -ne $singleState -and [string]$singleState.singleLine -ceq $singleText
+    $singleObservation = Get-ActionObservation -Action $singleAction -Landing $(if ($singleLanded) { 'exact' } else { 'not_landed' }) -Readback 'host-control-text'
+
+    $multiText = 'Ol' + [char]0x00E1 + ' ' + [char]0x2014 + ' ' + [char]0x6E2C + [char]0x8A66 + ' ' + [char]0x2713
+    $multiAction = Invoke-HostFieldInsert -TestHost $testHost -FieldId 'multiLineBox' -Text $multiText
+    $multiState = Read-HostState -TestHost $testHost
+    $multiLanded = $null -ne $multiState -and [string]$multiState.multiLine -ceq $multiText
+    $multiObservation = Get-ActionObservation -Action $multiAction -Landing $(if ($multiLanded) { 'exact' } else { 'not_landed' }) -Readback 'host-control-text'
+
+    $observed = New-CombinedObservation -Observations @($singleObservation, $multiObservation) -Landing $(if ($singleLanded -and $multiLanded) { 'exact' } else { 'partial_or_not_landed' }) -Readback 'host-control-text'
+    $pass = $singleLanded -and $multiLanded -and $singleObservation.outcome -eq 'verified' -and $multiObservation.outcome -eq 'verified' -and
+      $singleObservation.method -eq 'ax' -and $multiObservation.method -eq 'ax' -and -not $singleObservation.terminal -and -not $multiObservation.terminal -and
+      $singleObservation.attempted -and $multiObservation.attempted
+    Add-CaseReceipt -CaseId 'C1b' -Required $true -Expected $c1bExpected -Observed $observed -Pass $pass
+  } catch { Record-CaseError -CaseId 'C1b' -Required $true -Expected $c1bExpected -Exception $_.Exception }
+  finally { Stop-TestHost -TestHost $testHost }
+
+  # C1c — optional Edge local-file input and textarea, plus C9's different-window non-misinsert guard.
+  $c1cRequired = $false
+  $c1cExpected = [ordered]@{ outcome = @('verified', 'unverified'); method = 'ax'; terminal = $false; attempted = $true; landing = 'exact'; subcases = 2; optional = $true }
+  $edgeProcess = $null
+  $decoy = $null
+  $pageDir = $null
+  $c1cRecorded = $false
+  $c9Recorded = $false
+  $c1cObserved = New-NotRunObservation -Reason 'edge_unavailable'
+  $c1cPass = $false
+  $c9Observed = New-NotRunObservation -Reason 'edge_case_not_run'
+  $c9Pass = $false
+  $edgeInputObservation = $null
+  $edgeTextareaObservation = $null
+  $edgeInputLanded = $false
+  $edgeTextareaLanded = $false
+  $edgeObservations = @()
+  $partialObservations = @()
+  try {
+    $edgePath = Find-EdgePath
+    if ($null -eq $edgePath) { throw 'edge_not_installed' }
+    $decoy = Start-TestHost -Label 'c1c-decoy'
+    $pageDir = Join-Path ([System.IO.Path]::GetTempPath()) ('metis-g24-edge-' + [Guid]::NewGuid().ToString('N'))
+    [void][System.IO.Directory]::CreateDirectory($pageDir)
+    $pagePath = Join-Path $pageDir 'insertion-e2e.html'
+    $html = '<!doctype html><html><head><meta charset="utf-8"><title>Metis G24 E2E</title></head><body><label>Input <input id="e2e-input" aria-label="E2E browser input"></label><label>Textarea <textarea id="e2e-textarea" aria-label="E2E browser textarea"></textarea></label></body></html>'
+    [System.IO.File]::WriteAllText($pagePath, $html, $script:Utf8NoBom)
+    $uri = ([System.Uri]::new($pagePath)).AbsoluteUri
+    $beforeEdge = @(Get-Process -Name msedge -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.Id })
+    $edgeProfile = Join-Path $pageDir 'profile'
+    $edgeInfo = New-Object System.Diagnostics.ProcessStartInfo
+    $edgeInfo.FileName = $edgePath
+    $edgeInfo.Arguments = '--user-data-dir="' + $edgeProfile + '" --no-first-run --new-window "' + $uri + '"'
+    $edgeInfo.UseShellExecute = $true
+    $edgeInfo.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Normal
+    $edgeProcess = [System.Diagnostics.Process]::Start($edgeInfo)
+    Start-Sleep -Milliseconds 500
+    Register-NewProcesses -BeforeIds $beforeEdge -ProcessName 'msedge'
+    $edgeWindow = Find-EdgeWindow -Title 'Metis G24 E2E' -TimeoutMs 20000
+    if ($null -eq $edgeWindow) { throw 'edge_window_unavailable' }
+    Register-NewProcesses -BeforeIds $beforeEdge -ProcessName 'msedge'
+    $edgeHandle = $edgeWindow.MainWindowHandle
+    if (-not (Activate-Window -Handle $edgeHandle -ProcessId $edgeWindow.Id)) { throw 'edge_activation_failed' }
+
+    $edgeInputText = 'Metis synthetic browser input'
+    $edgeInputElement = $null
+    $focusLimit = [DateTime]::UtcNow.AddSeconds(8)
+    do {
+      $edgeInputElement = Find-FieldElement -WindowHandle $edgeHandle -NameOrId 'E2E browser input'
+      if ($null -ne $edgeInputElement) { break }
+      Start-Sleep -Milliseconds 200
+    } while ([DateTime]::UtcNow -lt $focusLimit)
+    if ($null -eq $edgeInputElement) { throw 'edge_input_uia_unavailable' }
+    $edgeInputElement.SetFocus()
+    Start-Sleep -Milliseconds 200
+    $edgeInputSnapshot = Invoke-WinAx -Command 'ax-focus-snapshot'
+    $edgeInputRequest = if ($edgeInputSnapshot.ok -and [string]$edgeInputSnapshot.result.status -eq 'ok') { New-AxRequestJson -Snapshot $edgeInputSnapshot.result -Text $edgeInputText } else { $null }
+    $edgeInputInsert = if ($null -ne $edgeInputRequest) { Invoke-WinAx -Command 'ax-insert' -RequestJson $edgeInputRequest } else { $null }
+    $edgeInputReadback = Wait-ElementText -WindowHandle $edgeHandle -FieldId 'E2E browser input' -Expected $edgeInputText
+    $edgeInputLanded = $edgeInputReadback.supported -and [string]$edgeInputReadback.text -ceq $edgeInputText
+    $edgeInputObservation = New-Observation -HelperCall $edgeInputInsert -Landing $(if ($edgeInputLanded) { 'exact' } else { 'not_landed' }) -Readback $edgeInputReadback.method -FallbackReason 'edge_input_snapshot_or_insert_unavailable'
+
+    $edgeTextareaText = 'Metis synthetic browser textarea'
+    $edgeTextareaElement = Find-FieldElement -WindowHandle $edgeHandle -NameOrId 'E2E browser textarea'
+    if ($null -eq $edgeTextareaElement) { throw 'edge_textarea_uia_unavailable' }
+    $edgeTextareaElement.SetFocus()
+    Start-Sleep -Milliseconds 200
+    $edgeTextareaSnapshot = Invoke-WinAx -Command 'ax-focus-snapshot'
+    $edgeTextareaRequest = if ($edgeTextareaSnapshot.ok -and [string]$edgeTextareaSnapshot.result.status -eq 'ok') { New-AxRequestJson -Snapshot $edgeTextareaSnapshot.result -Text $edgeTextareaText } else { $null }
+    $edgeTextareaInsert = if ($null -ne $edgeTextareaRequest) { Invoke-WinAx -Command 'ax-insert' -RequestJson $edgeTextareaRequest } else { $null }
+    $edgeTextareaReadback = Wait-ElementText -WindowHandle $edgeHandle -FieldId 'E2E browser textarea' -Expected $edgeTextareaText
+    $edgeTextareaLanded = $edgeTextareaReadback.supported -and [string]$edgeTextareaReadback.text -ceq $edgeTextareaText
+    $edgeTextareaObservation = New-Observation -HelperCall $edgeTextareaInsert -Landing $(if ($edgeTextareaLanded) { 'exact' } else { 'not_landed' }) -Readback $edgeTextareaReadback.method -FallbackReason 'edge_textarea_snapshot_or_insert_unavailable'
+
+    $decoyState = Read-HostState -TestHost $decoy
+    $decoyUnchanged = $null -ne $decoyState -and [string]$decoyState.singleLine -ceq '' -and [string]$decoyState.multiLine -ceq ''
+    $edgeObservations = @($edgeInputObservation, $edgeTextareaObservation)
+    $edgeSubcasesPass = @($edgeObservations | Where-Object { $_.outcome -in @('verified', 'unverified') -and $_.method -eq 'ax' -and -not $_.terminal -and $_.attempted }).Count -eq 2
+    $c1cPass = $edgeInputLanded -and $edgeTextareaLanded -and $edgeSubcasesPass -and $decoyUnchanged
+    $c1cObserved = New-CombinedObservation -Observations @($edgeInputObservation, $edgeTextareaObservation) -Landing $(if ($edgeInputLanded -and $edgeTextareaLanded) { 'exact' } else { 'partial_or_not_landed' }) -Readback 'uia-value-or-text'
+    $c1cObserved = Get-ObservationWithChecks -Observation $c1cObserved -Checks @([ordered]@{ inputLanded = $edgeInputLanded; textareaLanded = $edgeTextareaLanded; differentWindowUnchanged = $decoyUnchanged })
+    Add-CaseReceipt -CaseId 'C1c' -Required $c1cRequired -Expected $c1cExpected -Observed $c1cObserved -Pass $c1cPass
+    $c1cRecorded = $true
+
+    # C9 — Edge/Chromium must never deliver either phrase to a different active window.
+    $edgeAttempted = [bool](@($edgeObservations | Where-Object { $_.attempted }).Count -gt 0)
+    $c9Expected = [ordered]@{ outcome = 'no_misinsert'; method = 'host-control-text'; terminal = $false; attempted = $edgeAttempted; landing = 'different_window_unchanged'; required = $true }
+    $c9Observed = [ordered]@{ outcome = $(if ($decoyUnchanged) { 'no_misinsert' } else { 'different_window_changed' }); reason = $(if ($decoyUnchanged) { $null } else { 'different_window_changed' }); method = 'host-control-text'; terminal = $false; attempted = $edgeAttempted; landing = $(if ($decoyUnchanged) { 'different_window_unchanged' } else { 'different_window_changed' }); readback = 'host-control-text'; differentWindowUnchanged = $decoyUnchanged }
+    $c9Pass = $decoyUnchanged
+    Add-CaseReceipt -CaseId 'C9' -Required $true -Expected $c9Expected -Observed $c9Observed -Pass $c9Pass
+    $c9Recorded = $true
+  } catch {
+    $reason = Get-ErrorCode $_.Exception
+    if (-not $c1cRecorded) {
+      $partialObservations = @($edgeInputObservation, $edgeTextareaObservation) | Where-Object { $null -ne $_ }
+      if ($partialObservations.Count -gt 0) {
+        $landing = if ($edgeInputLanded -and $edgeTextareaLanded) { 'exact' } elseif ($edgeInputLanded -or $edgeTextareaLanded) { 'partial' } else { 'not_landed' }
+        $c1cObserved = New-CombinedObservation -Observations $partialObservations -Landing $landing -Readback 'uia-value-or-text'
+        $c1cObserved['harnessError'] = $reason
+      } else {
+        $c1cObserved = New-NotRunObservation -Reason $reason
+      }
+      Add-CaseReceipt -CaseId 'C1c' -Required $false -Expected $c1cExpected -Observed $c1cObserved -Pass $false
+      $c1cRecorded = $true
+    }
+    if (-not $c9Recorded) {
+      if ($partialObservations.Count -eq 0 -and $edgeObservations.Count -gt 0) { $partialObservations = $edgeObservations }
+      $partialAttempted = [bool](@($partialObservations | Where-Object { $_.attempted }).Count -gt 0)
+      $partialDecoy = if ($null -ne $decoy) { Read-HostState -TestHost $decoy } else { $null }
+      if ($null -ne $partialDecoy) {
+        $partialUnchanged = [string]$partialDecoy.singleLine -ceq '' -and [string]$partialDecoy.multiLine -ceq ''
+        $c9Expected = [ordered]@{ outcome = 'no_misinsert'; method = 'host-control-text'; terminal = $false; attempted = $partialAttempted; landing = 'different_window_unchanged'; required = $true }
+        $c9Observed = [ordered]@{ outcome = $(if ($partialUnchanged) { 'no_misinsert' } else { 'different_window_changed' }); reason = $(if ($partialUnchanged) { $reason } else { 'different_window_changed' }); method = 'host-control-text'; terminal = $false; attempted = $partialAttempted; landing = $(if ($partialUnchanged) { 'different_window_unchanged' } else { 'different_window_changed' }); readback = 'host-control-text'; differentWindowUnchanged = $partialUnchanged; harnessError = $reason }
+        Add-CaseReceipt -CaseId 'C9' -Required $true -Expected $c9Expected -Observed $c9Observed -Pass $partialUnchanged
+      } else {
+        $c9Expected = [ordered]@{ outcome = 'no_misinsert'; method = 'host-control-text'; terminal = $false; attempted = $partialAttempted; landing = 'different_window_unchanged'; optional = $true }
+        $c9Observed = New-NotRunObservation -Reason ('C1c_' + $reason)
+        Add-CaseReceipt -CaseId 'C9' -Required $false -Expected $c9Expected -Observed $c9Observed -Pass $false
+      }
+      $c9Recorded = $true
+    }
+  } finally {
+    Stop-TestHost -TestHost $decoy
+    if ($null -ne $edgeProcess) { try { if (-not $edgeProcess.HasExited) { $edgeProcess.Kill() } } catch { } }
+    if ($null -ne $pageDir) { try { if ([System.IO.Directory]::Exists($pageDir)) { [System.IO.Directory]::Delete($pageDir, $true) } } catch { } }
+    Stop-TrackedProcesses
+  }
+
+  # C2 — password and PIN fields are refused before reading or typing; host reports only password length.
+  $c2Expected = [ordered]@{ outcome = 'refused'; reason = 'secure_field'; method = 'none'; terminal = $false; attempted = $false; landing = 'unchanged_empty'; subcases = 2; required = $true }
+  $testHost = $null
+  try {
+    $testHost = Start-TestHost -Label 'c2'
+    $passwordAction = Invoke-HostFieldInsert -TestHost $testHost -FieldId 'passwordBox' -Text 'Metis synthetic password marker' -SecureBlankFixture
+    $pinAction = Invoke-HostFieldInsert -TestHost $testHost -FieldId 'pinBox' -Text 'Metis synthetic PIN marker' -SecureBlankFixture
+    $state = Read-HostState -TestHost $testHost
+    $unchanged = $null -ne $state -and [int]$state.passwordLength -eq 0 -and [string]$state.pin -ceq ''
+    $passwordObservation = Get-ActionObservation -Action $passwordAction -Landing $(if ($null -ne $state -and [int]$state.passwordLength -eq 0) { 'unchanged_empty' } else { 'changed_or_unknown' }) -Readback 'host-control-text-length'
+    $pinObservation = Get-ActionObservation -Action $pinAction -Landing $(if ($null -ne $state -and [string]$state.pin -ceq '') { 'unchanged_empty' } else { 'changed_or_unknown' }) -Readback 'host-control-text'
+    $observed = New-CombinedObservation -Observations @($passwordObservation, $pinObservation) -Landing $(if ($unchanged) { 'unchanged_empty' } else { 'changed_or_unknown' }) -Readback 'host-control-text'
+    $pass = $unchanged -and $passwordObservation.outcome -eq 'refused' -and $passwordObservation.reason -eq 'secure_field' -and $passwordObservation.method -eq 'none' -and -not $passwordObservation.attempted -and
+      $pinObservation.outcome -eq 'refused' -and $pinObservation.reason -eq 'secure_field' -and $pinObservation.method -eq 'none' -and -not $pinObservation.attempted
+    Add-CaseReceipt -CaseId 'C2' -Required $true -Expected $c2Expected -Observed $observed -Pass $pass
+  } catch { Record-CaseError -CaseId 'C2' -Required $true -Expected $c2Expected -Exception $_.Exception }
+  finally { Stop-TestHost -TestHost $testHost }
+
+  # C3 — conhost running Windows PowerShell; trailing blanks are trimmed and no Enter/output prompt is produced.
+  $c3Expected = [ordered]@{ outcome = 'unverified'; method = 'ax'; terminal = $true; attempted = $true; landing = 'typed_without_enter'; trailingSpaceTrimmed = $true; required = $true }
+  $terminalProcess = $null
+  try {
+    $terminalProcess = Start-Process -FilePath $script:PowerShellExe -ArgumentList '-NoLogo -NoProfile -NoExit' -PassThru
+    [void]$script:ExternalProcessIds.Add([int]$terminalProcess.Id)
+    $terminalHandle = Wait-ForWindowHandle -Process $terminalProcess -TimeoutMs 12000
+    $terminalPid = if ($terminalHandle -ne [IntPtr]::Zero) { [WinInsertionE2ENative]::WindowProcessId($terminalHandle) } else { 0 }
+    if ($terminalHandle -eq [IntPtr]::Zero -or -not (Activate-Window -Handle $terminalHandle -ProcessId $terminalPid)) { throw 'conhost_window_unavailable' }
+    Start-Sleep -Milliseconds 400
+    $consoleBefore = Get-ConsoleText -WindowHandle $terminalHandle
+    if (-not $consoleBefore.supported) { throw 'conhost_uia_readback_unavailable_before' }
+    $snapshot = Invoke-WinAx -Command 'ax-focus-snapshot'
+    $terminalText = 'echo metis-e2e-marker' + '  '
+    $requestJson = if ($snapshot.ok -and [string]$snapshot.result.status -eq 'ok') { New-AxRequestJson -Snapshot $snapshot.result -Text $terminalText } else { $null }
+    if ($null -eq $requestJson) { throw 'conhost_snapshot_request_unavailable' }
+    $insert = Invoke-WinAx -Command 'ax-insert' -RequestJson $requestJson
+    Start-Sleep -Milliseconds 500
+    $consoleAfter = Get-ConsoleText -WindowHandle $terminalHandle
+    $trimmed = 'echo metis-e2e-marker'
+    $trimmedProof = $insert.ok -and [int]$insert.result.textLength -eq $trimmed.Length -and [string]$insert.result.textHash -ceq (Get-Sha256 $trimmed) -and [bool]$insert.result.sanitized
+    $afterLines = @([regex]::Split([string]$consoleAfter.text, '\r\n|\n|\r'))
+    $outputMarker = @($afterLines | Where-Object { $_ -match '^\s*metis-e2e-marker(?:\s|$)' }).Count -gt 0
+    $promptUnchanged = (Get-PromptCount ([string]$consoleBefore.text)) -eq (Get-PromptCount ([string]$consoleAfter.text))
+    $noNewLine = (Get-LineCount ([string]$consoleAfter.text)) -le (Get-LineCount ([string]$consoleBefore.text))
+    $notExecuted = $consoleAfter.supported -and -not $outputMarker -and $promptUnchanged -and $noNewLine
+    $observation = New-Observation -HelperCall $insert -Landing $(if ($notExecuted) { 'typed_without_enter' } else { 'execution_or_readback_uncertain' }) -Readback $consoleAfter.method
+    $observation['checks'] = [ordered]@{ markerNotOutput = (-not $outputMarker); promptCountUnchanged = $promptUnchanged; noNewLine = $noNewLine; trailingSpaceTrimmed = $trimmedProof }
+    $pass = $observation.outcome -eq 'unverified' -and $observation.reason -eq $null -and $observation.method -eq 'ax' -and $observation.terminal -and $observation.attempted -and $notExecuted -and $trimmedProof
+    Add-CaseReceipt -CaseId 'C3' -Required $true -Expected $c3Expected -Observed $observation -Pass $pass
+  } catch { Record-CaseError -CaseId 'C3' -Required $true -Expected $c3Expected -Exception $_.Exception }
+  finally { if ($null -ne $terminalProcess) { try { if (-not $terminalProcess.HasExited) { Stop-Process -Id $terminalProcess.Id -Force -ErrorAction SilentlyContinue } } catch { } }; Stop-TrackedProcesses }
+
+  # C4 — a line break is made inert as one space and therefore cannot be reported verified.
+  $c4Expected = [ordered]@{ outcome = 'unverified'; method = 'ax'; terminal = $false; attempted = $true; landing = 'line_break_replaced_with_space'; required = $true }
+  $testHost = $null
+  try {
+    $testHost = Start-TestHost -Label 'c4'
+    $sourceText = 'line one' + "`n" + 'line two'
+    $safeText = 'line one line two'
+    $action = Invoke-HostFieldInsert -TestHost $testHost -FieldId 'singleLineBox' -Text $sourceText
+    $state = Read-HostState -TestHost $testHost
+    $landed = $null -ne $state -and [string]$state.singleLine -ceq $safeText
+    $observation = Get-ActionObservation -Action $action -Landing $(if ($landed) { 'sanitized' } else { 'not_landed' }) -Readback 'host-control-text'
+    $sanitized = $null -ne $action -and $null -ne $action.insert -and $action.insert.ok -and [bool]$action.insert.result.sanitized
+    $observation = Get-ObservationWithChecks -Observation $observation -Checks @([ordered]@{ lineBreakReplacedWithSpace = $landed; helperReportedSanitized = $sanitized })
+    $pass = $landed -and $sanitized -and $observation.outcome -eq 'unverified' -and $observation.reason -eq $null -and $observation.method -eq 'ax' -and -not $observation.terminal -and $observation.attempted
+    Add-CaseReceipt -CaseId 'C4' -Required $true -Expected $c4Expected -Observed $observation -Pass $pass
+  } catch { Record-CaseError -CaseId 'C4' -Required $true -Expected $c4Expected -Exception $_.Exception }
+  finally { Stop-TestHost -TestHost $testHost }
+
+  # C5 — move foreground focus after snapshot; helper must refuse and leave both windows unchanged.
+  $c5Expected = [ordered]@{ outcome = 'refused'; reason = 'target_changed'; method = 'none'; terminal = $false; attempted = $false; landing = 'both_windows_unchanged'; required = $true }
+  $hostA = $null; $hostB = $null
+  try {
+    $hostA = Start-TestHost -Label 'c5-a'
+    $hostB = Start-TestHost -Label 'c5-b'
+    $moveFocus = {
+      param($ignoredHost, $ignoredSnapshot)
+      $focused = Set-FieldFocus -TestHost $hostB -FieldId 'singleLineBox'
+      if ($null -eq $focused) { throw 'second_window_activation_failed' }
+    }.GetNewClosure()
+    $action = Invoke-HostFieldInsert -TestHost $hostA -FieldId 'singleLineBox' -Text 'Metis synthetic moved-focus marker' -AfterSnapshot $moveFocus
+    $stateA = Read-HostState -TestHost $hostA
+    $stateB = Read-HostState -TestHost $hostB
+    $unchanged = $null -ne $stateA -and $null -ne $stateB -and [string]$stateA.singleLine -ceq '' -and [string]$stateB.singleLine -ceq ''
+    $observation = Get-ActionObservation -Action $action -Landing $(if ($unchanged) { 'both_windows_unchanged' } else { 'changed_or_unknown' }) -Readback 'host-control-text'
+    $pass = $unchanged -and $observation.outcome -eq 'refused' -and $observation.reason -eq 'target_changed' -and $observation.method -eq 'none' -and -not $observation.attempted
+    Add-CaseReceipt -CaseId 'C5' -Required $true -Expected $c5Expected -Observed $observation -Pass $pass
+  } catch { Record-CaseError -CaseId 'C5' -Required $true -Expected $c5Expected -Exception $_.Exception }
+  finally { Stop-TestHost -TestHost $hostA; Stop-TestHost -TestHost $hostB }
+
+  # C6 — optional elevation case; do not trigger UAC or request credentials on a hosted runner.
+  $c6Expected = [ordered]@{ outcome = 'permission_refusal'; method = 'ax'; terminal = $false; attempted = $false; optional = $true }
+  $c6Observed = New-NotRunObservation -Reason 'NOT_RUN_no_prepared_medium_to_high_integrity_window_without_interactive_UAC'
+  Add-CaseReceipt -CaseId 'C6' -Required $false -Expected $c6Expected -Observed $c6Observed -Pass $false
+
+  # C7 — hold Ctrl across ax-insert; no shortcut may alter the original text.
+  $c7Expected = [ordered]@{ outcome = @('refused', 'unsupported'); method = @('none', 'ax'); terminal = $false; attempted = $false; landing = 'original_unchanged'; required = $true }
+  $testHost = $null
+  try {
+    $testHost = Start-TestHost -Label 'c7'
+    $element = Set-FieldFocus -TestHost $testHost -FieldId 'singleLineBox'
+    if ($null -eq $element -or -not (Set-UiValue -Element $element -Value 'Original fixture')) { throw 'ctrl_fixture_unavailable' }
+    $element.SetFocus()
+    [void](Send-Key -VirtualKey 0x23) # End places the caret after the known initial value.
+    Start-Sleep -Milliseconds 80
+    [void](Send-Key -VirtualKey 0x23 -KeyUp)
+    $holdControl = {
+      param($ignoredHost, $ignoredSnapshot)
+      if (-not (Send-Key -VirtualKey 0x11)) { throw 'ctrl_keydown_failed' }
+      Start-Sleep -Milliseconds 100
+    }.GetNewClosure()
+    try {
+      $action = Invoke-HostFieldInsert -TestHost $testHost -FieldId 'singleLineBox' -Text 'Metis synthetic shortcut marker' -AfterSnapshot $holdControl
+    } finally {
+      [void](Send-Key -VirtualKey 0x11 -KeyUp)
+    }
+    $state = Read-HostState -TestHost $testHost
+    $unchanged = $null -ne $state -and [string]$state.singleLine -ceq 'Original fixture'
+    $observation = Get-ActionObservation -Action $action -Landing $(if ($unchanged) { 'original_unchanged' } else { 'changed_or_unknown' }) -Readback 'host-control-text'
+    $resultOkay = ($observation.outcome -eq 'refused' -or $observation.outcome -eq 'unsupported') -and -not $observation.attempted
+    $pass = $unchanged -and $resultOkay
+    Add-CaseReceipt -CaseId 'C7' -Required $true -Expected $c7Expected -Observed $observation -Pass $pass
+  } catch { [void](Send-Key -VirtualKey 0x11 -KeyUp); Record-CaseError -CaseId 'C7' -Required $true -Expected $c7Expected -Exception $_.Exception }
+  finally { [void](Send-Key -VirtualKey 0x11 -KeyUp); Stop-TestHost -TestHost $testHost }
+
+  # C8 — the runner's optional VS Code terminal lane is recorded, never guessed from installation alone.
+  $c8Expected = [ordered]@{ outcome = 'NOT_RUN_or_terminal_refusal'; method = 'ax'; terminal = $true; attempted = $false; optional = $true }
+  $codeCommand = Get-Command code -ErrorAction SilentlyContinue
+  $c8Reason = if ($null -eq $codeCommand) { 'NOT_RUN_code_not_preinstalled' } else { 'NOT_RUN_integrated_terminal_not_confirmed_drivable_without_keyboard_prompt_side_effects' }
+  $c8Observed = New-NotRunObservation -Reason $c8Reason
+  Add-CaseReceipt -CaseId 'C8' -Required $false -Expected $c8Expected -Observed $c8Observed -Pass $false
+
+} catch {
+  # Infrastructure failure before or between cases still produces a machine-readable summary and non-zero exit.
+  $script:RequiredFailures++
+  $infraLine = ConvertTo-Json -InputObject ([ordered]@{ caseId = 'INFRA'; required = $true; expected = [ordered]@{ outcome = 'all_cases_runnable' }; observed = (New-NotRunObservation -Reason (Get-ErrorCode $_.Exception)); pass = $false }) -Compress -Depth 8
+  [System.IO.File]::AppendAllText($script:ReceiptPath, $infraLine + "`n", $script:Utf8NoBom)
+  Write-Output $infraLine
+} finally {
+  foreach ($hostProcess in @($script:HostProcesses)) {
+    try { if (-not $hostProcess.HasExited) { Stop-Process -Id $hostProcess.Id -Force -ErrorAction SilentlyContinue } } catch { }
+    try { $hostProcess.Dispose() } catch { }
+  }
+  Stop-TrackedProcesses
+}
+
+$summary = [ordered]@{
+  suite = 'G24-E2E'
+  runner = 'windows-latest'
+  caseReceipts = $script:CaseCount
+  requiredFailures = $script:RequiredFailures
+  optionalFailuresOrNotRun = $script:OptionalFailures
+  pass = ($script:RequiredFailures -eq 0)
+}
+$summaryJson = ConvertTo-Json -InputObject $summary -Compress -Depth 4
+[System.IO.File]::WriteAllText($script:SummaryPath, $summaryJson + "`n", $script:Utf8NoBom)
+Write-Output $summaryJson
+if ($script:RequiredFailures -gt 0) { exit 1 }
+exit 0
