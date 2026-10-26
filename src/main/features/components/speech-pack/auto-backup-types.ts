@@ -46,8 +46,8 @@ export interface AutoBackupPorts {
   engineState: () => SpeechPackState
   isReady: () => Promise<boolean>
   freeBytes: () => Promise<number>
-  /** Stops the transfer but keeps its partial bytes, so resuming (or the next launch) continues with Range. */
-  pauseTransfer: () => void
+  /** Cancels any transfer and removes the partial download (never the verified pack). */
+  discardPartial: () => Promise<void>
   subscribe: (listener: (progress: SpeechPackProgress) => void) => () => void
   audit: (event: BackupAuditEvent, detail: Record<string, unknown>) => void
 }

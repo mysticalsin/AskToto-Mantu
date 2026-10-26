@@ -73,11 +73,19 @@ export function createAutoBackup(ports: AutoBackupPorts) {
     setStatus({ state: 'waiting' })
     schedule(SOON_MS)
   }
+  /** Drops the partial download (no resume) and gives the next transfer a new scope; the verified pack is never touched. */
+  const discard = async (): Promise<void> => {
+    await ports.discardPartial().catch(() => undefined)
+    await persist({ resumeScope: freshBackupState(ports.newScope).resumeScope })
+  }
+  /** The status of a verified pack: off when the user turned the backup off, otherwise ready. */
+  const readyStatus = (): void =>
+    setStatus(state?.userDisabled ? { state: 'off' } : { state: 'ready', bytesDone: ports.bytesTotal })
   const markReady = async (announce: boolean): Promise<void> => {
     inFlight = false
     ready = true
     diskWaitBytes = null
-    setStatus({ state: 'ready', bytesDone: ports.bytesTotal })
+    readyStatus()
     await persist({ attempts: 0, consecutiveTamper: 0, lastErrorKind: null, nextAttemptAt: null })
     if (announce) ports.audit('speech.backup.ready', { componentId: ports.componentId })
   }
@@ -87,10 +95,11 @@ export function createAutoBackup(ports: AutoBackupPorts) {
     if (blocked !== reason) {
       blocked = reason
       clearTimer()
-      if (inFlight) ports.pauseTransfer()
+      // A block means the partial may not be kept: drop it. (A policy change that still allows the transfer only pauses.)
+      if (!ready) void discard()
       ports.audit('speech.backup.blocked', { reason })
     }
-    if (!ready) setStatus({ state: 'blocked-by-policy' })
+    setStatus({ state: 'blocked-by-policy', bytesDone: ready ? ports.bytesTotal : status.bytesDone })
     return true
   }
 
@@ -225,8 +234,8 @@ export function createAutoBackup(ports: AutoBackupPorts) {
       }
       unsubscribe = ports.subscribe(onProgress)
       if (state.userDisabled) setStatus({ state: 'off' })
-      if (await ports.isReady().catch(() => false)) return markReady(false)
-      if (stopped || state.userDisabled || applyBlock()) return
+      if (await ports.isReady().catch(() => false)) await markReady(false)
+      if (stopped || ready || applyBlock() || state.userDisabled) return
       const wait = Math.max(BACKUP_MIN_FIRST_ATTEMPT_MS, (state.nextAttemptAt ?? 0) - ports.now())
       setStatus({ state: state.lastErrorKind ? 'retrying' : 'waiting', nextAttemptAt: state.nextAttemptAt })
       schedule(wait)
@@ -237,24 +246,26 @@ export function createAutoBackup(ports: AutoBackupPorts) {
       if (applyBlock()) return
       if (blocked === null) return
       blocked = null
-      if (state.userDisabled) setStatus({ state: 'off' })
-      else if (!ready && !inFlight) soon()
+      if (ready || state.userDisabled) readyStatus()
+      else if (!inFlight) soon()
     },
     async action(action: BackupAction): Promise<BackupActionResult> {
       if (!state || stopped) return { ok: false, reason: 'unavailable' }
       if (ports.blockReason() !== null) return { ok: false, reason: 'policy-blocked' }
       if (action === 'backup-disable') {
         clearTimer()
-        if (inFlight) ports.pauseTransfer()
-        if (!ready) setStatus({ state: 'off' })
+        setStatus({ state: 'off', bytesDone: ready ? ports.bytesTotal : 0 })
+        // Persist first: state.userDisabled is set synchronously, so the cancel event that follows is not mistaken for a failure.
         await persist({ userDisabled: true })
+        if (!ready) await discard()
         ports.audit('speech.backup.disabled_by_user', {})
         return { ok: true }
       }
       if (action === 'backup-enable') {
         if (state.userDisabled) {
           await persist({ userDisabled: false })
-          if (!ready && !inFlight) soon()
+          if (ready) readyStatus()
+          else if (!inFlight) soon()
         }
         return { ok: true }
       }
@@ -275,4 +286,7 @@ export function createAutoBackup(ports: AutoBackupPorts) {
     }
   }
 }
+/** Whether the on-device backup may be used for fallback or command speech: only a verified, enabled, allowed pack. */
+export const backupUsable = (status: Pick<BackupStatus, 'state'>): boolean => status.state === 'ready'
+
 export type AutoBackup = ReturnType<typeof createAutoBackup>

@@ -5,7 +5,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakePackServer, type FakePackServer } from '../../../../test-helpers/fake-pack-server'
-import { createAutoBackup, shouldArmAutoBackup, type AutoBackup, type BackupBlockReason } from './auto-backup'
+import {
+  backupUsable,
+  createAutoBackup,
+  shouldArmAutoBackup,
+  type AutoBackup,
+  type BackupBlockReason
+} from './auto-backup'
 import { createSpeechPackEngine } from './engine'
 import { PARAKEET_TDT_V3_INT8, componentBytes, type SpeechPackComponent } from './manifest'
 import type { PackageRuntimeContract } from './package-contract'
@@ -103,6 +109,7 @@ afterEach(async () => {
 })
 
 const packsRoot = (): string => join(dir, 'speech-packs')
+const stagingDir = (): string => join(packsRoot(), '.staging', component.id)
 const statePath = (): string => speechBackupStatePath(dir)
 const readState = async (): Promise<SpeechBackupState> => JSON.parse(await readFile(statePath(), 'utf8'))
 const aRequests = (): FakePackServer['requests'] => server.requests.filter((request) => request.path.endsWith('/a.bin'))
@@ -221,8 +228,10 @@ async function boot(options: { contract?: PackageRuntimeContract; random?: () =>
     engineState: () => service.autoBackupEngineState(),
     isReady: async () => (await resolveSpeechPack(packsRoot(), component)).status === 'ready',
     freeBytes: async () => env.free,
-    pauseTransfer: () =>
-      void service.action({ componentId: component.id, action: 'pause', manifestIdentity: IDENTITY }),
+    discardPartial: async () => {
+      await service.action({ componentId: component.id, action: 'cancel', manifestIdentity: IDENTITY })
+      await rm(stagingDir(), { recursive: true, force: true })
+    },
     subscribe: (listener) => service.subscribe(listener),
     audit: (event, detail) => audits.push([event, detail])
   })
@@ -537,7 +546,7 @@ describe('automatic Parakeet backup', () => {
   })
 
   describe('user control', () => {
-    it('disable cancels the transfer and persists, enable re-arms and the transfer resumes', async () => {
+    it('disable discards the partial and persists, and enable starts the download again from zero', async () => {
       env.stallAfterBytes = 20_000
       const { backup, sched } = await boot()
       await backup.start()
@@ -551,13 +560,50 @@ describe('automatic Parakeet backup', () => {
       await new Promise((resolve) => setTimeout(resolve, 50))
       expect(backup.status().state).toBe('off')
       expect(sched.pending()).toHaveLength(0)
+      expect(existsSync(stagingDir())).toBe(false)
+      expect((await readState()).resumeScope).not.toBe('scope-1')
 
       expect(await backup.action('backup-enable')).toEqual({ ok: true })
       expect((await readState()).userDisabled).toBe(false)
       expect(sched.pending().map((timer) => timer.ms)).toEqual([5_000])
       sched.fire()
       await reachReady(backup)
-      expect(rangeStart(aRequests().at(-1)?.range ?? null)).toBeGreaterThan(0)
+      expect(aRequests().at(-1)?.range).toBeNull()
+    })
+
+    it('disable while ready turns the backup off, keeps the verified pack, and enable returns to ready with no download', async () => {
+      const { backup, sched } = await boot()
+      await backup.start()
+      sched.fire()
+      await reachReady(backup)
+      expect(backupUsable(backup.status())).toBe(true)
+      server.requests.length = 0
+      expect(await backup.action('backup-disable')).toEqual({ ok: true })
+      expect(backup.status().state).toBe('off')
+      expect(backupUsable(backup.status())).toBe(false)
+      expect((await resolveSpeechPack(packsRoot(), component)).status).toBe('ready')
+      expect(await backup.action('backup-enable')).toEqual({ ok: true })
+      expect(backup.status().state).toBe('ready')
+      expect(backupUsable(backup.status())).toBe(true)
+      expect(sched.pending()).toHaveLength(0)
+      expect(server.requests).toHaveLength(0)
+    })
+
+    it('stays off after a restart even though the pack is ready, and is not usable', async () => {
+      const first = await boot()
+      await first.backup.start()
+      first.sched.fire()
+      await reachReady(first.backup)
+      await first.backup.action('backup-disable')
+      await worlds.pop()?.shutdown()
+      const second = await boot()
+      await second.backup.start()
+      expect(second.backup.status().state).toBe('off')
+      expect(backupUsable(second.backup.status())).toBe(false)
+      expect(server.requests.length).toBeGreaterThan(0)
+      const before = server.requests.length
+      expect(second.sched.pending()).toHaveLength(0)
+      expect(server.requests).toHaveLength(before)
     })
 
     it('stays off across a restart: no timer and no request', async () => {
@@ -597,7 +643,7 @@ describe('automatic Parakeet backup', () => {
       expect((await readState()).userDisabled).toBe(false)
     })
 
-    it('stops a running transfer when policy turns blocked and resumes after it clears', async () => {
+    it('discards the partial when policy turns blocked, and downloads afresh after it clears', async () => {
       env.stallAfterBytes = 20_000
       const { backup, sched, service } = await boot()
       await backup.start()
@@ -610,13 +656,92 @@ describe('automatic Parakeet backup', () => {
       await new Promise((resolve) => setTimeout(resolve, 50))
       expect(backup.status().state).toBe('blocked-by-policy')
       expect(sched.pending()).toHaveLength(0)
+      expect(existsSync(stagingDir())).toBe(false)
       env.policyBlocked = false
       service.policyChanged()
       backup.refresh()
       expect(sched.pending().map((timer) => timer.ms)).toEqual([5_000])
       sched.fire()
       await reachReady(backup)
+      expect(aRequests().at(-1)?.range).toBeNull()
     })
+
+    it.each([
+      ['cloud-only'],
+      ['egress']
+    ] as const)('discards the partial when %s turns blocked mid-download', async (kind) => {
+      env.stallAfterBytes = 20_000
+      const { backup, sched } = await boot()
+      await backup.start()
+      sched.fire()
+      await waitFor(() => backup.status().bytesDone >= 20_000, 'a partial')
+      expect(existsSync(stagingDir())).toBe(true)
+      if (kind === 'cloud-only') env.cloudOnly = true
+      else env.egressBlocked = true
+      backup.refresh()
+      await waitFor(() => !existsSync(stagingDir()), 'the partial to be removed')
+      expect(backup.status().state).toBe('blocked-by-policy')
+    })
+
+    it('a block on a ready backup shows blocked and makes it unusable, keeping the pack', async () => {
+      const { backup, sched } = await boot()
+      await backup.start()
+      sched.fire()
+      await reachReady(backup)
+      env.policyBlocked = true
+      backup.refresh()
+      expect(backup.status().state).toBe('blocked-by-policy')
+      expect(backupUsable(backup.status())).toBe(false)
+      expect((await resolveSpeechPack(packsRoot(), component)).status).toBe('ready')
+      env.policyBlocked = false
+      backup.refresh()
+      expect(backup.status().state).toBe('ready')
+    })
+  })
+
+  it('backupUsable is true only for the ready state', () => {
+    for (const state of [
+      'waiting',
+      'downloading',
+      'verifying',
+      'retrying',
+      'failed',
+      'needs-space',
+      'blocked-by-policy',
+      'off',
+      'not-applicable'
+    ] as const)
+      expect(backupUsable({ state })).toBe(false)
+    expect(backupUsable({ state: 'ready' })).toBe(true)
+  })
+
+  it('stop resolves even when the state write rejects', async () => {
+    const sched = fakeScheduler()
+    const backup = createAutoBackup({
+      componentId: component.id,
+      manifestIdentity: IDENTITY,
+      bytesTotal: 1,
+      store: {
+        load: async () => ({ ...(await createSpeechBackupStateStore(statePath()).load()), manifestIdentity: IDENTITY }),
+        save: async () => {
+          throw new Error('disk full')
+        }
+      },
+      arm: sched.arm,
+      now: () => clock.t,
+      random: () => 0.5,
+      blockReason: () => null,
+      captureActive: () => false,
+      admit: async () => ({ ok: false, reason: 'closing' }),
+      engineState: () => ({ status: 'not-installed' }),
+      isReady: async () => false,
+      freeBytes: async () => 0,
+      discardPartial: async () => undefined,
+      subscribe: () => () => undefined,
+      audit: () => undefined
+    })
+    await backup.start()
+    await expect(backup.stop()).resolves.toBeUndefined()
   })
 
   it('writes its state and cancels its timer on stop, before the service shuts down', async () => {

@@ -428,6 +428,18 @@ describe('speech-pack desktop lifecycle', () => {
       expect(order).toEqual(['backup-stop', 'service-shutdown'])
     })
 
+    it('still shuts the service down, and the quit chain settles, when stopping the backup rejects', async () => {
+      const backup = fakeBackup()
+      backup.stop.mockRejectedValueOnce(new Error('state write failed'))
+      const desktop = startSpeechPackDesktop({ ...options(), autoBackup: () => backup as never })
+      await expect(desktop.shutdown()).resolves.toBeUndefined()
+      expect(mocks.service.shutdown).toHaveBeenCalledOnce()
+      const event = { preventDefault: vi.fn() }
+      const quit = vi.fn()
+      desktop.beforeQuit(event, quit)
+      await vi.waitFor(() => expect(quit).toHaveBeenCalledOnce())
+    })
+
     it('registers no backup handler and shuts down synchronously when no backup exists', async () => {
       const desktop = startSpeechPackDesktop(options())
       expect(

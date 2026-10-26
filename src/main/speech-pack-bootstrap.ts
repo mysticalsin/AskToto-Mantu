@@ -46,6 +46,7 @@ import {
 } from './features/components/speech-pack/speech-backup-state'
 import { armOnce } from './infra/scheduler/speech-backup-schedule'
 import { localModelFactsFromMain, startComponentOffload } from './component-offload-bootstrap'
+import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { startSpeechPackPoll, waitForSpeechPackQuitFlush } from './infra/scheduler/speech-pack-poll'
 import type { QuitTrace } from './lifecycle/quit-trace'
@@ -184,7 +185,10 @@ export function startSpeechPackDesktopFromMain(options: {
               engineRuntimeClosureReady('parakeet', options.verifiedPackageContract) &&
               (await resolveSpeechPack(options.rootDir, component)).status === 'ready',
             freeBytes: async () => availableBytesAtPath(await nearestExistingPath(options.rootDir)),
-            pauseTransfer: () => void service.action({ componentId: component.id, action: 'pause', manifestIdentity }),
+            discardPartial: async () => {
+              await service.action({ componentId: component.id, action: 'cancel', manifestIdentity })
+              await rm(join(options.rootDir, '.staging', component.id), { recursive: true, force: true })
+            },
             subscribe: (listener) => service.subscribe(listener),
             audit: (event, detail) => auditLog(event, detail)
           })
@@ -342,7 +346,15 @@ export function startSpeechPackDesktop(options: {
         options.quitTrace.mark(service.hasEngine() ? 'PACK_ENGINE_PRESENT' : 'PACK_ENGINE_NONE')
       }
       // The backup cancels its timer and writes its state first; only then does the service cancel the transfer.
-      const serviceShutdown = backup ? backup.stop().then(() => service.shutdown()) : service.shutdown()
+      const serviceShutdown = backup
+        ? // The service shuts down whatever the backup's stop does, so a failed state write can never strand quit.
+          backup
+            .stop()
+            .then(
+              () => service.shutdown(),
+              () => service.shutdown()
+            )
+        : service.shutdown()
       closing = serviceShutdown
       if (cleanupFailed)
         closing = closing.then(() => {
