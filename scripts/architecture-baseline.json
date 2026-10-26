@@ -61,7 +61,7 @@
   },
   "FF-05a": {
     "src/main/apple-speech.ts": 2,
-    "src/main/asr-bundled-ensure.ts": 18,
+    "src/main/asr-bundled-ensure.ts": 10,
     "src/main/asr-manifest.ts": 1,
     "src/main/asr-model-download.ts": 10,
     "src/main/asr-model-path.ts": 1,
@@ -311,7 +311,6 @@
   },
   "FF-10": {
     "src/main/apple-speech.ts": 1,
-    "src/main/asr-bundled-ensure.ts": 1,
     "src/main/cli-installer.ts": 1,
     "src/main/cli.ts": 1,
     "src/main/dust-cli-chat.ts": 1,

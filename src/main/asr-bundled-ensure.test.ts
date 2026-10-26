@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { PackageRuntimeContract } from './features/components/speech-pack/package-contract'
@@ -44,7 +44,7 @@ import { net } from 'electron'
 import { BUNDLE_GOT_LOGIN_HTML } from '@shared/bundle-response'
 import { ASR_REQUIRED_FILES } from './asr-manifest'
 import * as SpeechPackResolver from './features/components/speech-pack/resolver'
-import { WHISPER_BASE_Q8 } from './features/components/speech-pack/manifest'
+import { PARAKEET_TDT_V3_INT8, WHISPER_BASE_Q8 } from './features/components/speech-pack/manifest'
 import { componentManifestIdentity } from './features/components/speech-pack/resolver'
 import {
   ASR_ASSETS_MISSING,
@@ -588,5 +588,27 @@ describe('asr-bundled-ensure', () => {
     expect(snap.error).toMatch(/login page|connection|files/)
     expect(snap.error).toBe(BUNDLE_GOT_LOGIN_HTML)
     expect(dest.endsWith('encoder.int8.onnx')).toBe(true)
+  })
+
+  it('downloads only commit-pinned URLs and never activates a file whose sha256 does not match its pin', async () => {
+    const first = PARAKEET_TDT_V3_INT8.files[0]
+    const requested: string[] = []
+    vi.mocked(net.fetch).mockImplementation(async (input) => {
+      requested.push(String(input))
+      return new Response(new Uint8Array(first.bytes).fill(7), {
+        status: 200,
+        headers: { 'content-type': 'application/octet-stream', 'content-length': String(first.bytes) }
+      })
+    })
+
+    await expect(ensureImportAsrAssets()).rejects.toThrow()
+
+    expect(requested.length).toBeGreaterThan(0)
+    for (const url of requested) {
+      expect(url).toMatch(/\/resolve\/[0-9a-f]{40}\//)
+      expect(url).not.toContain('/resolve/main')
+    }
+    await expect(parakeetFilesReady(parakeetUserDir())).resolves.toBe(false)
+    expect(existsSync(join(parakeetUserDir(), first.path))).toBe(false)
   })
 })

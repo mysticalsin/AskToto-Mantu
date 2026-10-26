@@ -6,33 +6,18 @@
  * not yet been provisioned.
  */
 import { app, net } from 'electron'
-import {
-  closeSync,
-  createWriteStream,
-  existsSync,
-  mkdirSync,
-  openSync,
-  readSync,
-  renameSync,
-  rmSync,
-  statSync
-} from 'node:fs'
-import { dirname, join } from 'node:path'
-import { execFile } from 'node:child_process'
-import { pipeline } from 'node:stream/promises'
-import { promisify } from 'node:util'
-import { Readable } from 'node:stream'
+import { closeSync, existsSync, mkdirSync, openSync, readSync, renameSync, rmSync, statSync } from 'node:fs'
+import { join } from 'node:path'
 import {
   BUNDLE_GOT_LOGIN_HTML,
   BUNDLE_NETWORK,
   bundleFailureUserMessage,
-  bundleKindForUrl,
-  inspectBundleResponse,
   looksLikeAccessRedirect,
   looksLikeHtmlBytes
 } from '@shared/bundle-response'
 import { mainLog } from './logger'
-import { extractParakeetArchiveWindows } from './parakeet-extract'
+import { downloadPinnedComponent } from './asr-pinned-download'
+import { PARAKEET_TDT_V3_INT8, WHISPER_BASE_Q8 } from './features/components/speech-pack/manifest'
 import { asrManifestComplete } from './asr-manifest'
 import {
   asrMetadataStatusReady,
@@ -52,6 +37,10 @@ import {
   userDataSpeechPackRoot
 } from './asr-lean-pack'
 
+// The Windows archive extractor is no longer used by the pinned per-file download; it stays reachable for a future
+// archive-pinned Parakeet mirror (see PARAKEET_ARCHIVE_PIN) until the owner decides to delete it.
+export { extractParakeetArchiveWindows } from './parakeet-extract'
+
 export {
   ASR_SPEECH_PACK_MISSING,
   ASR_SPEECH_PROFILE_INVALID,
@@ -60,8 +49,6 @@ export {
   userDataSpeechPackRoot
 }
 
-const execFileAsync = promisify(execFile)
-
 export const PARAKEET_MODEL_NAME = 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8'
 export const PARAKEET_REQUIRED_FILES = [
   'encoder.int8.onnx',
@@ -69,7 +56,6 @@ export const PARAKEET_REQUIRED_FILES = [
   'joiner.int8.onnx',
   'tokens.txt'
 ] as const
-export const PARAKEET_ARCHIVE_URL = `https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/${PARAKEET_MODEL_NAME}.tar.bz2`
 
 export const WHISPER_FLOOR_ID = 'Xenova/whisper-base'
 export const WHISPER_FLOOR_REQUIRED_FILES = [
@@ -82,9 +68,6 @@ export const WHISPER_FLOOR_REQUIRED_FILES = [
   'preprocessor_config.json'
 ] as const
 
-const HF_BASE = `https://huggingface.co/${WHISPER_FLOOR_ID}/resolve/main`
-const REQUEST_TIMEOUT_MS = 60_000
-const IDLE_TIMEOUT_MS = 120_000
 const MAX_REDIRECTS = 8
 
 /** Follow https hops. Access 302 HTML is never a bundle. */
@@ -417,82 +400,6 @@ function publish(next: AsrAssetsProgress, onProgress?: AsrProgressReporter): voi
     onProgress?.(Math.round(next.progress * 100), next.label)
 }
 
-async function downloadTo(url: string, dest: string, onChunk?: (n: number, total: number) => void): Promise<void> {
-  mkdirSync(dirname(dest), { recursive: true })
-  const partial = `${dest}.partial`
-  rmSync(partial, { force: true })
-
-  const ctrl = new AbortController()
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const arm = (ms: number, why: string): void => {
-    clearTimeout(timer)
-    timer = setTimeout(() => ctrl.abort(new Error(why)), ms)
-  }
-  arm(REQUEST_TIMEOUT_MS, `request timeout for ${url}`)
-
-  try {
-    const res = await fetchBundleResponse(url, ctrl.signal)
-    const inspected = inspectBundleResponse({
-      status: res.status,
-      contentType: res.headers.get('content-type'),
-      location: res.headers.get('location'),
-      expected: bundleKindForUrl(url)
-    })
-    if (!inspected.ok) throw new Error(inspected.message)
-    if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`)
-    if (!res.body) throw new Error(`empty body for ${url}`)
-    const declared = Number(res.headers.get('content-length') || 0)
-    const reader = res.body.getReader()
-    const first = await reader.read()
-    if (first.value && looksLikeHtmlBytes(first.value)) {
-      await reader.cancel().catch(() => undefined)
-      throw new Error(BUNDLE_GOT_LOGIN_HTML)
-    }
-    arm(IDLE_TIMEOUT_MS, `stalled downloading ${url}`)
-    let got = first.value?.byteLength ?? 0
-    if (first.value) onChunk?.(got, declared)
-    await pipeline(
-      Readable.from(
-        (async function* () {
-          if (first.value) yield first.value
-          if (first.done) return
-          for (;;) {
-            const { done, value } = await reader.read()
-            if (done) return
-            if (!value) continue
-            got += value.byteLength
-            arm(IDLE_TIMEOUT_MS, `stalled downloading ${url}`)
-            onChunk?.(got, declared)
-            yield value
-          }
-        })()
-      ),
-      createWriteStream(partial)
-    )
-    const size = statSync(partial).size
-    if (declared && size !== declared) throw new Error(`incomplete download: got ${size} of ${declared} bytes`)
-    if (size <= 0) throw new Error(`empty download for ${url}`)
-    renameSync(partial, dest)
-  } catch (err) {
-    ctrl.abort()
-    rmSync(partial, { force: true })
-    throw err
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
-const EXTRACTION_TIMEOUT_MS = 10 * 60_000
-
-async function extractTarBz2(archive: string, destDir: string): Promise<void> {
-  mkdirSync(destDir, { recursive: true })
-  if (process.platform === 'win32') {
-    await extractParakeetArchiveWindows(archive, destDir)
-    return
-  }
-  await execFileAsync('tar', ['xjf', archive, '-C', destDir], { timeout: EXTRACTION_TIMEOUT_MS })
-}
-
 async function fetchParakeetToUserData(onProgress?: AsrProgressReporter): Promise<void> {
   const destDir = parakeetUserDir()
   if (await parakeetFilesReady(destDir)) return
@@ -503,24 +410,25 @@ async function fetchParakeetToUserData(onProgress?: AsrProgressReporter): Promis
   }
 
   mkdirSync(userDataAsrRoot(), { recursive: true })
-  const archive = join(userDataAsrRoot(), `${PARAKEET_MODEL_NAME}.tar.bz2`)
-  const stagingRoot = join(userDataAsrRoot(), `.${PARAKEET_MODEL_NAME}.extracting`)
-  const stagedModelDir = join(stagingRoot, PARAKEET_MODEL_NAME)
+  const stagingRoot = join(userDataAsrRoot(), `.${PARAKEET_MODEL_NAME}.staging`)
   publish({ status: 'downloading', progress: 0.02, label: 'Getting transcription files…' }, onProgress)
-  await downloadTo(PARAKEET_ARCHIVE_URL, archive, (got, total) => {
-    const frac = total ? Math.min(0.9, got / total) : 0.3
-    publish({ status: 'downloading', progress: frac, label: 'Getting transcription files…' }, onProgress)
-  })
-  publish({ status: 'downloading', progress: 0.92, label: 'Preparing transcription files…' }, onProgress)
   rmSync(stagingRoot, { recursive: true, force: true })
   try {
-    await extractTarBz2(archive, stagingRoot)
-    if (!(await parakeetFilesReady(stagedModelDir))) throw new Error(ASR_ASSETS_MISSING)
-    // Only replace the incomplete fallback after the complete staged model passes the same readiness
-    // predicate as the live engine. A stalled/corrupt archive can never become a half-ready model.
+    // Commit-pinned per-file URLs; every file is length + sha256 verified by downloadVerified before it is
+    // renamed inside staging. A wrong or truncated file throws and the staging directory is discarded.
+    await downloadPinnedComponent({
+      component: PARAKEET_TDT_V3_INT8,
+      destRoot: stagingRoot,
+      only: [...PARAKEET_REQUIRED_FILES],
+      fetchImpl: net.fetch as typeof fetch,
+      onProgress: (fraction) =>
+        publish({ status: 'downloading', progress: fraction * 0.95, label: 'Getting transcription files…' }, onProgress)
+    })
+    if (!(await parakeetFilesReady(stagingRoot))) throw new Error(ASR_ASSETS_MISSING)
+    // Only replace the incomplete fallback after the complete verified staged model passes the same
+    // readiness predicate as the live engine.
     rmSync(destDir, { recursive: true, force: true })
-    renameSync(stagedModelDir, destDir)
-    rmSync(archive, { force: true })
+    renameSync(stagingRoot, destDir)
   } finally {
     rmSync(stagingRoot, { recursive: true, force: true })
   }
@@ -536,31 +444,15 @@ async function fetchWhisperFloorToUserData(onProgress?: AsrProgressReporter): Pr
     return
   }
 
-  const destDir = join(destRoot, ...WHISPER_FLOOR_ID.split('/'))
-  mkdirSync(destDir, { recursive: true })
-  let done = 0
-  const total = WHISPER_FLOOR_REQUIRED_FILES.length
-  for (const rel of WHISPER_FLOOR_REQUIRED_FILES) {
-    const dest = join(destDir, rel)
-    if (filePresent(dest)) {
-      done += 1
-      publish({ status: 'downloading', progress: done / total, label: 'Getting transcription files…' }, onProgress)
-      continue
-    }
-    await downloadTo(`${HF_BASE}/${rel}`, dest, (got, bytes) => {
-      const fraction = bytes > 0 ? Math.min(1, got / bytes) : 0
-      publish(
-        {
-          status: 'downloading',
-          progress: (done + fraction) / total,
-          label: `Getting transcription files… (${done + 1}/${total})`
-        },
-        onProgress
-      )
-    })
-    done += 1
-    publish({ status: 'downloading', progress: done / total, label: 'Getting transcription files…' }, onProgress)
-  }
+  // Commit-pinned URLs; each file is length + sha256 verified before it is renamed into place.
+  await downloadPinnedComponent({
+    component: WHISPER_BASE_Q8,
+    destRoot,
+    only: WHISPER_FLOOR_REQUIRED_FILES.map((rel) => `${WHISPER_FLOOR_ID}/${rel}`),
+    fetchImpl: net.fetch as typeof fetch,
+    onProgress: (fraction) =>
+      publish({ status: 'downloading', progress: fraction, label: 'Getting transcription files…' }, onProgress)
+  })
   if (!(await whisperFloorReady(destRoot))) throw new Error(ASR_ASSETS_MISSING)
 }
 
