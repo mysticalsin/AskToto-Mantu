@@ -898,6 +898,7 @@ import { devEnv, devToolsEnabled } from './dev-env'
 import { importDustCliSession, refreshDustCliSession } from './dustcli'
 import { ensureManagedDustCli } from './dust-cli-chat'
 import { credentialLifecycle, disconnectProvider } from './lifecycle/credential-lifecycle-wiring'
+import { applySettingsSetGuards } from './settings/settings-set-guards'
 import { redactCredentialSettings } from '@shared/credential-inventory'
 import { abortAllAskStreams, askTiming, boundedAnswerAskId } from './ask-stream-registry'
 import {
@@ -5807,9 +5808,8 @@ function registerIpc(): void {
       auditLog('brain.publish.consent', { granted, at: 'encryption-enabled' })
       if (!granted) delete (p as Record<string, unknown>).encryptTranscripts
     }
+    await applySettingsSetGuards(p, cur, disconnectProvider)
     if ('operatorUrl' in p && resolveOperatorBaseUrl({ operatorUrl: p.operatorUrl }) !== resolveOperatorBaseUrl(cur)) {
-      // The renderer may choose an address, never move a stored credential to that address.
-      // Require deliberate re-entry/verification for the new service, as with managed MCP endpoints.
       Object.assign(p, {
         operatorLicenseToken: '',
         operatorLicenseJti: '',
