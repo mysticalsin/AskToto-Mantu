@@ -81,6 +81,8 @@ describe('write paths cannot bypass the ActionGuard', () => {
 
   it('G97 (S-08): only the confirm broker mints into the approval ledger the write gate spends', () => {
     const minters = files
+      // Files that reach the approval ledger at all (an unrelated `ledger.mint` elsewhere is not this ledger).
+      .filter((f) => /from '\.{1,2}\/[\w/.-]*approval-ledger'/.test(f.text))
       .filter((f) => /\bconnectorApprovalLedger\(\)\.mint\(|\bledger\.mint\(/.test(f.text))
       .map((f) => f.rel)
     expect(minters).toEqual(['features/connectors/connector-confirm-broker'])
