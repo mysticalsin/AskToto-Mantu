@@ -10,6 +10,7 @@ import {
   NO_HOLDER_END_GRACE_MS,
   OBJECTION_COOLDOWN_MS,
   TICK_BATCH_LIMIT,
+  auditStmt,
   endStatements,
   fenceGuard,
   getSession,
@@ -229,6 +230,51 @@ export async function objection(
       .bind(now, now, now, ...guard.params)
   ])
   return (await isFenced(db, claimId, epoch)) ? { ok: true } : { ok: false, error: 'fenced' }
+}
+
+export type ObjectionByClaimResult =
+  | { ok: true; alreadyDeleted: boolean; gone: boolean }
+  | { ok: false; error: 'invalid_kind' }
+
+/**
+ * Unfenced objection (CAP41-H1 G1). The bot's claim token is enough: the claim may be any claim of the session, at any
+ * epoch, fenced (replaced) or not, even after the lease changed. It deletes exactly what the fenced `objection` deletes
+ * and leaves the same tombstone, so no standby rejoins and a re-intent is refused for the window. Idempotent: a repeat
+ * on a deleted session (or on a session already purged, where the claim row is gone too) answers ok and changes nothing.
+ */
+export async function objectionByClaim(
+  db: D1DatabaseLike,
+  input: { now: number; claimId: string; kind: ObjectionKind }
+): Promise<ObjectionByClaimResult> {
+  if (input.kind !== 'chat' && input.kind !== 'host_removed') return { ok: false, error: 'invalid_kind' }
+  const { now, claimId, kind } = input
+  const claim = await db
+    .prepare('SELECT meeting_key FROM meeting_claims WHERE claim_id = ?')
+    .bind(claimId)
+    .first<{ meeting_key: string }>()
+  const session = claim ? await getSession(db, claim.meeting_key) : null
+  if (!claim || !session) return { ok: true, alreadyDeleted: false, gone: true }
+  if (session.state === 'deleted') return { ok: true, alreadyDeleted: true, gone: false }
+  const key = claim.meeting_key
+  const actor = `bot:${claimId}`
+  await runBatch(db, [
+    auditStmt(db, key, now, actor, 'objection', { kind }),
+    auditStmt(db, key, now, actor, 'delete', { reason: 'objection' }),
+    db.prepare('DELETE FROM meeting_transcript_chunks WHERE meeting_key = ?').bind(key),
+    db.prepare('DELETE FROM meeting_deliveries WHERE meeting_key = ?').bind(key),
+    db.prepare('DELETE FROM meeting_gaps WHERE meeting_key = ?').bind(key),
+    db.prepare(`UPDATE meeting_claims SET status = 'revoked' WHERE meeting_key = ?`).bind(key),
+    db
+      .prepare(
+        `UPDATE meeting_sessions
+            SET state = 'deleted', active_claim_id = NULL, in_meeting_at = NULL, join_url_sealed = NULL, objected_at = ?,
+                ended_at = COALESCE(ended_at, ?), summary_ready_at = NULL,
+                retention_until = MAX(COALESCE(scheduled_end_at, 0), ?) + ${OBJECTION_COOLDOWN_MS}
+          WHERE meeting_key = ?`
+      )
+      .bind(now, now, now, key)
+  ])
+  return { ok: true, alreadyDeleted: false, gone: false }
 }
 
 /**

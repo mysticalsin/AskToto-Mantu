@@ -364,11 +364,13 @@ describe('bot routes: lifecycle and fencing', () => {
     expect(await stale.json()).toMatchObject({ ok: false, error: 'fenced' })
     expect((await botCall(w, 'heartbeat', a, { epoch: first.epoch }, later + SEC)).status).toBe(409)
     expect((await botCall(w, 'leave', a, { epoch: first.epoch, reason: 'bot_error' }, later + SEC)).status).toBe(409)
-    expect((await botCall(w, 'objection', a, { epoch: first.epoch, kind: 'chat' }, later + SEC)).status).toBe(409)
     expect(rows(w.kit.raw, 'SELECT * FROM meeting_transcript_chunks')).toHaveLength(0)
     expect((await botCall(w, 'chunks', b, { epoch: 2, seq: 0, startMs: 0, endMs: 10, text: 'fresh' }, later + 2 * SEC)).status).toBe(200)
     expect((await botCall(w, 'in-meeting', b, { epoch: 2 }, later + 3 * SEC)).status).toBe(200)
     expect(one(w.kit.raw, 'SELECT to_at FROM meeting_gaps')).toMatchObject({ to_at: later + 3 * SEC })
+    // CAP41-H1 G1 supersedes the old "a fenced objection is 409": an objection is never fenced, it deletes for any claim.
+    expect((await botCall(w, 'objection', a, { epoch: first.epoch, kind: 'chat' }, later + 4 * SEC)).status).toBe(200)
+    expect(rows(w.kit.raw, 'SELECT * FROM meeting_transcript_chunks')).toHaveLength(0)
   })
 
   it('the epoch must match: a lower or higher epoch on a live claim is fenced', async () => {

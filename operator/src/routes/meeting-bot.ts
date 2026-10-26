@@ -9,7 +9,7 @@
  *   POST /v1/meeting-bot/in-meeting  {claimId, epoch}
  *   POST /v1/meeting-bot/chunks      {claimId, epoch, seq, speaker?, startMs, endMs, text}
  *   POST /v1/meeting-bot/leave       {claimId, epoch, reason}
- *   POST /v1/meeting-bot/objection   {claimId, epoch, kind}
+ *   POST /v1/meeting-bot/objection   {claimId, epoch?, kind}  UNFENCED: any claim of the session, any epoch; idempotent; deletes + tombstones
  *   POST /v1/meeting-bot/summary     {claimId, epoch, title, notes, markdown} -> queues ONE package per enrolled recipient
  *                                    (ended session only; not fenced by a lease, which is gone by then, but accepted only
  *                                    from the claim that held the FINAL lease at that epoch, else 403 not_final_holder)
@@ -23,7 +23,7 @@ import {
   heartbeat,
   leave,
   markInMeeting,
-  objection,
+  objectionByClaim,
   publicMeetingKey
 } from '../meeting-claims'
 import { verifyBotToken } from '../meeting-bot-token'
@@ -61,7 +61,8 @@ const Leave = z.strictObject({
   epoch: EPOCH,
   reason: z.enum(['meeting_ended', 'kill_switch', 'org_disabled', 'bot_error'])
 })
-const Objection = z.strictObject({ claimId: CLAIM_ID, epoch: EPOCH, kind: z.enum(['chat', 'host_removed']) })
+// The epoch is optional and ignored: an objection is authorised by the claim token alone (CAP41-H1 G1).
+const Objection = z.strictObject({ claimId: CLAIM_ID, epoch: EPOCH.optional(), kind: z.enum(['chat', 'host_removed']) })
 
 const Summary = z.strictObject({
   claimId: CLAIM_ID,
@@ -190,6 +191,12 @@ export async function handleMeetingBot(ctx: MeetingBotCtx): Promise<Response> {
     return json({ ok: true, recipients: r.recipients, queued: r.queued, alreadyQueued: r.alreadyQueued, email: r.email })
   }
 
+  if (action === 'objection') {
+    // Never fenced and never blocked by a switch: the objection must delete even when the bot was just replaced.
+    const r = await objectionByClaim(db, { now, claimId, kind: (body as z.infer<typeof Objection>).kind })
+    return r.ok ? json({ ok: true, alreadyDeleted: r.alreadyDeleted }) : json({ ok: false, error: 'invalid request' }, 400)
+  }
+
   const epoch = body.epoch as number
   switch (action) {
     case 'heartbeat': {
@@ -227,9 +234,7 @@ export async function handleMeetingBot(ctx: MeetingBotCtx): Promise<Response> {
       const r = await leave(db, { now, claimId, epoch, reason: (body as z.infer<typeof Leave>).reason })
       return r.ok ? json({ ok: true, ended: r.ended, summaryReady: r.summaryReady }) : fenced()
     }
-    default: {
-      const r = await objection(db, { now, claimId, epoch, kind: (body as z.infer<typeof Objection>).kind })
-      return r.ok ? json({ ok: true }) : fenced()
-    }
+    default:
+      return json({ ok: false, error: 'not found' }, 404)
   }
 }
