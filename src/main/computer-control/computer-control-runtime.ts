@@ -19,6 +19,7 @@ import { superviseComputerControl, type SupervisedComputerControl } from './help
 import { createFileReceiptIo } from './receipt-file-io'
 import { createComputerReceiptLog } from './receipt-log'
 import { computerPlanApprovals } from './plan-approvals'
+import { confirmComputerPlan, type ComputerPlanConfirmRequest } from './plan-confirm'
 
 export interface ComputerControlRuntimeOptions {
   /** True while Métis records a meeting: computer control refuses and the helper stays out of the capture path. */
@@ -99,4 +100,37 @@ export function runComputerPlan(request: ActionLoopRequest): Promise<ActionLoopR
     },
     request
   )
+}
+
+/**
+ * G97 (S-01): the one entry CAP-24 wires. The owner confirms the exact plan on the connector confirm card (dedicated
+ * window, user gesture); only then is the plan run, once, with the proposal id the card minted. A plan nobody
+ * confirmed never reaches the port.
+ */
+export async function confirmAndRunComputerPlan(
+  request: ComputerPlanConfirmRequest,
+  lease?: ActionLoopRequest['lease']
+): Promise<ActionLoopResult> {
+  // Loaded on use: the connector runtime (with its auth and Graph imports) is not part of starting computer control.
+  const { connectorCatalog, connectorConfirmBroker } = await import('../features/connectors/connector-runtime')
+  const confirmed = await confirmComputerPlan(
+    { broker: connectorConfirmBroker(), catalogRevision: () => connectorCatalog.current().revision },
+    request
+  )
+  if (!confirmed.ok) {
+    return {
+      status: 'stopped',
+      reason: 'not_confirmed',
+      detail: null,
+      stepIndex: 0,
+      idempotencyKey: null,
+      actInFlight: false,
+      steps: []
+    }
+  }
+  return runComputerPlan({
+    grant: request.grant,
+    steps: request.steps.map((step) => ({ ...step, proposalId: confirmed.proposalId })),
+    ...(lease ? { lease } : {})
+  })
 }

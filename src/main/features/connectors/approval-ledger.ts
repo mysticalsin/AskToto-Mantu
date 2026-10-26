@@ -1,5 +1,10 @@
 import { timingSafeEqual } from 'node:crypto'
-import type { ConnectorApproval } from './connector-executor'
+
+/** What the owner approved (the same shape as the executor's ConnectorApproval, declared here so there is no cycle). */
+export interface MintedApproval {
+  proposalId: string
+  argsHash: string
+}
 
 /**
  * The minted, unconsumed approvals (G97, S-08). Only the confirm broker mints, and only when the owner confirmed a
@@ -8,9 +13,9 @@ import type { ConnectorApproval } from './connector-executor'
  */
 export interface ApprovalLedger {
   /** The confirm broker's half: record what the owner just confirmed. */
-  mint(approval: ConnectorApproval): void
+  mint(approval: MintedApproval): void
   /** The write gate's half: true and spent when this exact approval is live, otherwise false and untouched. */
-  consume(approval: ConnectorApproval): boolean
+  consume(approval: MintedApproval): boolean
   /** Sign-out and auth change: nothing confirmed under the old session can run. */
   clear(): void
 }
