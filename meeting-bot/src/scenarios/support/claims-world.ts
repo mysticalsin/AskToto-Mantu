@@ -4,7 +4,7 @@
 import type { D1DatabaseLike } from '../../../../operator/src/d1'
 import { SCHEDULER_TICK_MS, schedulerTick, status, topLiveClaim, type MeetingStatus } from '../../../../operator/src/meeting-claims'
 import { meetingKeyFromJoinUrl } from '../../../../src/shared/meeting-participant/meeting-key'
-import { enrol, meetingKit, type Kit } from '../../../../operator/src/meeting-claims-test-kit'
+import { POLICY, enrol, meetingKit, sk, type Kit } from '../../../../operator/src/meeting-claims-test-kit'
 import { BotRunner } from '../../core/bot-runner'
 import type { BotOutcome } from '../../core/bot-runner'
 import type { Cancel, Clock, LeaseClient, Participant, Scheduler, TranscriptChunk } from '../../core/types'
@@ -377,6 +377,8 @@ export interface ClaimsWorld {
     isOrganizer?: boolean
     delivery?: Recipient['delivery']
     email?: string
+    /** The organisation the person belongs to; default is the kit's POLICY org. One bot runs per (meeting, org). */
+    orgId?: string
   }): Promise<{ meetingKey: string; claimId: string; desktop: Desktop }>
   /** Ada, Ben and Cleo in the call; Ada and Ben talk in turn for about 100 s; the meeting ends at `endAtMs`. */
   scriptMeeting(endAtMs?: number): void
@@ -407,13 +409,15 @@ export function buildClaimsWorld(options: Omit<FakeMeetingOptions, 'clock'> = {}
         meetingKey: key.meetingKey,
         displayName: u.name,
         isOrganizer: u.isOrganizer ?? false,
-        delivery: u.delivery ?? 'vault'
+        delivery: u.delivery ?? 'vault',
+        ...(u.orgId ? { policy: { ...POLICY, orgId: u.orgId } } : {})
       })
       const desktop = new Desktop(kit.db, clock, u.userId, claimId)
       desktop.startPolling()
       desktops.push(desktop)
       enrolled.push({ userId: u.userId, claimId, email: u.email, delivery: u.delivery ?? 'vault' })
-      return { meetingKey: key.meetingKey, claimId, desktop }
+      // The stored session key (`<meeting key>@<org id>`): scenarios address sessions, chunks and gaps by it.
+      return { meetingKey: sk(key.meetingKey, u.orgId ?? POLICY.orgId), claimId, desktop }
     },
     scriptMeeting(endAtMs) {
       room.participantJoins(0, ADA)

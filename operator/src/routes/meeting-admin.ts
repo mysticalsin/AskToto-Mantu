@@ -101,11 +101,12 @@ export function registerMeetingAdminRoutes(): void {
       if (!Number.isInteger(limit) || limit < 1 || limit > 200) return json({ ok: false, error: 'invalid limit' }, 400)
       if (!ctx.env.DB) return json({ ok: false, error: 'db unbound' }, 503)
       try {
-        const where = key ? 'WHERE meeting_key = ?' : ''
+        // A public meeting key covers the sessions of every organisation that had one (`<key>@<org>`).
+        const where = key ? `WHERE (meeting_key = ? OR meeting_key LIKE ? || '@%')` : ''
         const stmt = ctx.env.DB.prepare(
           `SELECT id, meeting_key, at, actor, event, detail FROM meeting_audit ${where} ORDER BY id DESC LIMIT ?`
         )
-        const res = await (key ? stmt.bind(key, limit) : stmt.bind(limit)).all()
+        const res = await (key ? stmt.bind(key, key, limit) : stmt.bind(limit)).all()
         return json({ ok: true, rows: res.results ?? [] })
       } catch {
         return json({ ok: false, error: 'not migrated' }, 503)

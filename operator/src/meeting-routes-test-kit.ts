@@ -84,6 +84,12 @@ export async function addSeat(w: Pick<RouteWorld, 'store'>, deviceId: string, ve
   })
 }
 
+/** Devices named like this are never given a verified identity (the unverified-seat tests). */
+export const UNVERIFIED_DEVICE_PREFIX = 'device-unverified'
+
+/** The verified address a test seat gets when it was not registered explicitly: one distinct person per device. */
+export const defaultIdentity = (device: string): string => `${device}@example.test`
+
 export async function seatRequest(
   w: Pick<RouteWorld, 'store' | 'env'>,
   method: 'GET' | 'POST',
@@ -92,6 +98,9 @@ export async function seatRequest(
   body?: unknown,
   now = ROUTE_NOW
 ): Promise<Response> {
+  if (!device.startsWith(UNVERIFIED_DEVICE_PREFIX) && !(await w.store.getSeat(device))) {
+    await addSeat(w, device, defaultIdentity(device), now)
+  }
   const bodyText = method === 'GET' ? '' : body === undefined ? '' : JSON.stringify(body)
   const nonce = `n-${Math.random().toString(16).slice(2)}`
   const sig = await hmacHex(TEST_INGEST_SECRET, ingestCanonical(String(now), nonce, device, await sha256Hex(bodyText)))

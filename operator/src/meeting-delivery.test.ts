@@ -8,7 +8,7 @@ import { MeetingPackageSchema } from '../../src/shared/meeting-participant/packa
 import { TEST_VAULT_KEY } from './test-fixtures'
 import { DAY_MS, acquire, appendTranscriptChunk, leave, markInMeeting, retentionSweep } from './meeting-claims'
 import { END_AT, SUMMARY, endedMeeting } from './meeting-delivery-test-kit'
-import { T0, enrol, meetingKit, mkey, one, rows } from './meeting-claims-test-kit'
+import { T0, enrol, meetingKit, mkey, one, rows, sk } from './meeting-claims-test-kit'
 import { seatObjection, withdrawClaim } from './meeting-claims-seat'
 import {
   ackPackage,
@@ -123,9 +123,9 @@ describe('packaging per recipient', () => {
     await deliver(s)
     const pkgs: Record<string, ReturnType<typeof MeetingPackageSchema.parse>> = {}
     for (const u of ['ada', 'bob']) {
-      const [item] = await listPendingPackages(s.db, { now: NOW, deviceId: dev(`${u}@example.test`) })
+      const [item] = await listPendingPackages(s.db, { now: NOW, userId: `${u}@example.test` })
       if (!item) continue
-      const p = await fetchPackage(s.db, { now: NOW, deviceId: dev(`${u}@example.test`), packageId: item.packageId, vaultKey: TEST_VAULT_KEY })
+      const p = await fetchPackage(s.db, { now: NOW, userId: `${u}@example.test`, packageId: item.packageId, vaultKey: TEST_VAULT_KEY })
       pkgs[u] = MeetingPackageSchema.parse(p)
     }
     expect(pkgs.ada.yourActionItems).toEqual([{ text: 'Send the launch checklist' }])
@@ -196,8 +196,8 @@ describe('packaging per recipient', () => {
     await deliver(s)
     const again = await deliver(s, { summary: { ...SUMMARY, title: 'Changed' } })
     expect(again).toMatchObject({ ok: true, queued: 0, alreadyQueued: 4 })
-    const [item] = await listPendingPackages(s.db, { now: NOW, deviceId: dev('ada@example.test') })
-    const p = await fetchPackage(s.db, { now: NOW, deviceId: dev('ada@example.test'), packageId: item.packageId, vaultKey: TEST_VAULT_KEY })
+    const [item] = await listPendingPackages(s.db, { now: NOW, userId: 'ada@example.test' })
+    const p = await fetchPackage(s.db, { now: NOW, userId: 'ada@example.test', packageId: item.packageId, vaultKey: TEST_VAULT_KEY })
     expect(p?.title).toBe('Launch sync')
   })
 
@@ -263,32 +263,32 @@ describe('seat side: list, fetch, ack, expiry', () => {
   it('lists only this device\'s pending packages and returns nothing for another device', async () => {
     const s = await setup()
     await deliver(s)
-    const ada = await listPendingPackages(s.db, { now: NOW, deviceId: dev('ada@example.test') })
+    const ada = await listPendingPackages(s.db, { now: NOW, userId: 'ada@example.test' })
     expect(ada).toHaveLength(1)
     expect(ada[0].packageId).toBe(await derivePackageId(s.meetingKey, 'ada@example.test'))
-    expect(await listPendingPackages(s.db, { now: NOW, deviceId: 'device-stranger-0001' })).toEqual([])
-    const asStranger = await fetchPackage(s.db, { now: NOW, deviceId: 'device-stranger-0001', packageId: ada[0].packageId, vaultKey: TEST_VAULT_KEY })
+    expect(await listPendingPackages(s.db, { now: NOW, userId: 'stranger@example.test' })).toEqual([])
+    const asStranger = await fetchPackage(s.db, { now: NOW, userId: 'stranger@example.test', packageId: ada[0].packageId, vaultKey: TEST_VAULT_KEY })
     expect(asStranger).toBeNull()
     // Bob chose email only, so he has no vault package; Dee chose both, so she has one.
-    expect(await listPendingPackages(s.db, { now: NOW, deviceId: dev('bob@example.test') })).toEqual([])
-    expect(await listPendingPackages(s.db, { now: NOW, deviceId: dev('dee@example.test') })).toHaveLength(1)
+    expect(await listPendingPackages(s.db, { now: NOW, userId: 'bob@example.test' })).toEqual([])
+    expect(await listPendingPackages(s.db, { now: NOW, userId: 'dee@example.test' })).toHaveLength(1)
   })
 
   it('ack deletes the server copy, keeps a content-free row, and repeating it is harmless', async () => {
     const s = await setup()
     await deliver(s)
-    const d = dev('ada@example.test')
-    const [item] = await listPendingPackages(s.db, { now: NOW, deviceId: d })
-    expect(await ackPackage(s.db, { now: NOW + 1, deviceId: d, packageId: item.packageId })).toEqual({ ok: true, alreadyAcked: false })
+    const d = 'ada@example.test'
+    const [item] = await listPendingPackages(s.db, { now: NOW, userId: d })
+    expect(await ackPackage(s.db, { now: NOW + 1, userId: d, packageId: item.packageId })).toEqual({ ok: true, alreadyAcked: false })
     const row = one<{ status: string; package_sealed: unknown }>(s.raw, "SELECT status, package_sealed FROM meeting_deliveries WHERE user_id = 'ada@example.test'")!
     expect(row).toEqual({ status: 'pulled', package_sealed: null })
-    expect(await listPendingPackages(s.db, { now: NOW + 2, deviceId: d })).toEqual([])
-    expect(await fetchPackage(s.db, { now: NOW + 2, deviceId: d, packageId: item.packageId, vaultKey: TEST_VAULT_KEY })).toBeNull()
-    expect(await ackPackage(s.db, { now: NOW + 3, deviceId: d, packageId: item.packageId })).toEqual({ ok: true, alreadyAcked: true })
-    expect(await ackPackage(s.db, { now: NOW + 3, deviceId: 'device-stranger-0001', packageId: item.packageId })).toEqual({ ok: false, error: 'unknown_package' })
+    expect(await listPendingPackages(s.db, { now: NOW + 2, userId: d })).toEqual([])
+    expect(await fetchPackage(s.db, { now: NOW + 2, userId: d, packageId: item.packageId, vaultKey: TEST_VAULT_KEY })).toBeNull()
+    expect(await ackPackage(s.db, { now: NOW + 3, userId: d, packageId: item.packageId })).toEqual({ ok: true, alreadyAcked: true })
+    expect(await ackPackage(s.db, { now: NOW + 3, userId: 'stranger@example.test', packageId: item.packageId })).toEqual({ ok: false, error: 'unknown_package' })
     // Delivering again does not resurrect an acked package.
     await deliver(s)
-    expect(await listPendingPackages(s.db, { now: NOW + 4, deviceId: d })).toEqual([])
+    expect(await listPendingPackages(s.db, { now: NOW + 4, userId: d })).toEqual([])
     const audit = rows<{ actor: string; detail: string }>(s.raw, "SELECT actor, detail FROM meeting_audit WHERE event = 'deliver' AND detail LIKE '%acked%'")
     expect(audit).toHaveLength(1)
   })
@@ -296,12 +296,12 @@ describe('seat side: list, fetch, ack, expiry', () => {
   it('expires at retention: not listed, not fetchable, and the sweep deletes the rows', async () => {
     const s = await setup()
     await deliver(s)
-    const d = dev('ada@example.test')
-    const [item] = await listPendingPackages(s.db, { now: NOW, deviceId: d })
+    const d = 'ada@example.test'
+    const [item] = await listPendingPackages(s.db, { now: NOW, userId: d })
     const after = END_AT + 30 * DAY_MS + 1
-    expect(await listPendingPackages(s.db, { now: after, deviceId: d })).toEqual([])
-    expect(await fetchPackage(s.db, { now: after, deviceId: d, packageId: item.packageId, vaultKey: TEST_VAULT_KEY })).toBeNull()
-    expect(await ackPackage(s.db, { now: after, deviceId: d, packageId: item.packageId })).toEqual({ ok: false, error: 'unknown_package' })
+    expect(await listPendingPackages(s.db, { now: after, userId: d })).toEqual([])
+    expect(await fetchPackage(s.db, { now: after, userId: d, packageId: item.packageId, vaultKey: TEST_VAULT_KEY })).toBeNull()
+    expect(await ackPackage(s.db, { now: after, userId: d, packageId: item.packageId })).toEqual({ ok: false, error: 'unknown_package' })
     await retentionSweep(s.db, { now: after })
     expect(rows(s.raw, 'SELECT * FROM meeting_deliveries')).toHaveLength(0)
   })
@@ -309,9 +309,9 @@ describe('seat side: list, fetch, ack, expiry', () => {
   it('a stop-and-delete after delivery removes every package', async () => {
     const s = await setup()
     await deliver(s)
-    await seatObjection(s.db, { now: NOW + 5, claimId: s.claims['ada@example.test'], deviceId: dev('ada@example.test') })
+    await seatObjection(s.db, { now: NOW + 5, claimId: s.claims['ada@example.test'], userId: 'ada@example.test' })
     expect(rows(s.raw, 'SELECT * FROM meeting_deliveries')).toHaveLength(0)
-    expect(await listPendingPackages(s.db, { now: NOW + 6, deviceId: dev('dee@example.test') })).toEqual([])
+    expect(await listPendingPackages(s.db, { now: NOW + 6, userId: 'dee@example.test' })).toEqual([])
   })
 
   it('the sealed package is readable only with the vault key', async () => {
@@ -331,7 +331,7 @@ async function endedMeetingWithWithdrawal(kit: ReturnType<typeof meetingKit>, cl
   if (!won.acquired) throw new Error('setup')
   await markInMeeting(kit.db, { now: T0 + 3000, claimId: claims.ada, epoch: won.epoch })
   await appendTranscriptChunk(kit.db, { now: T0 + 4000, claimId: claims.ada, epoch: won.epoch, seq: 0, startMs: 0, endMs: 900, textSealed: new TextEncoder().encode('x') })
-  expect(await withdrawClaim(kit.db, { now: T0 + 5000, claimId: claims.bob, deviceId: dev('bob@example.test') })).toMatchObject({ ok: true })
+  expect(await withdrawClaim(kit.db, { now: T0 + 5000, claimId: claims.bob, userId: 'bob@example.test' })).toMatchObject({ ok: true })
   await leave(kit.db, { now: END_AT, claimId: claims.ada, epoch: won.epoch, reason: 'meeting_ended' })
-  return mkey(1)
+  return sk(mkey(1))
 }

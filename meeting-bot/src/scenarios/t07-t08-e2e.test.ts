@@ -2,7 +2,7 @@
 // one shared fake meeting, a virtual clock. T-07 two-user claim, T-08 kill the winner, T-10 kill switch, T-05 objection.
 import { describe, expect, it } from 'vitest'
 import { intentInput, one, rows, mkey } from '../../../operator/src/meeting-claims-test-kit'
-import { registerIntent } from '../../../operator/src/meeting-claims'
+import { publicMeetingKey, registerIntent } from '../../../operator/src/meeting-claims'
 import { HEARTBEAT_MS, LEASE_TTL_MS } from '../core/types'
 import { ADA, BEN, CLEO, MEET_URL_A, MEET_URL_B, buildClaimsWorld, summarizeFromStore, storedChunks } from './support/claims-world'
 import type { ClaimsWorld } from './support/claims-world'
@@ -321,12 +321,12 @@ describe('T-05 e2e: objection by a non-enrolled participant', () => {
 
     // a later intent for the same meeting (either spelling) is refused
     const again = await meetingKeyFromJoinUrl(MEET_URL_B)
-    expect(again.ok && again.meetingKey).toBe(key)
+    expect(again.ok && again.meetingKey).toBe(publicMeetingKey(key))
     const refused = await registerIntent(
       w.kit.db,
-      intentInput({ userId: 'u-dee', now: w.clock.now(), meetingKey: key })
+      intentInput({ userId: 'u-dee', now: w.clock.now(), meetingKey: publicMeetingKey(key) })
     )
     expect(refused).toEqual({ ok: false, reason: 'meeting_objected' })
-    expect(mkey(1)).not.toBe(key) // sanity: the helper key is a different synthetic key
+    expect(mkey(1)).not.toBe(publicMeetingKey(key)) // sanity: the helper key is a different synthetic key
   })
 })

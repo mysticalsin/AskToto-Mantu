@@ -4,6 +4,7 @@ import type { D1DatabaseLike } from './d1'
 import {
   MEETING_CLAIM_MIGRATIONS,
   registerIntent,
+  sessionKey,
   type OrgPolicy,
   type RegisterIntentInput,
   type RegisterIntentResult
@@ -30,6 +31,11 @@ export function mkey(n: number): string {
 }
 
 export const POLICY: OrgPolicy = { orgId: 'org-example', region: 'eu', meetingBotEnabled: true }
+
+/** The stored session key (`<meeting key>@<org id>`) of a public meeting key; the default org is POLICY's. */
+export function sk(meetingKey: string, orgId: string = POLICY.orgId): string {
+  return sessionKey(meetingKey, orgId)
+}
 
 export function intentInput(over: Partial<RegisterIntentInput> & { userId: string; now: number }): RegisterIntentInput {
   return {

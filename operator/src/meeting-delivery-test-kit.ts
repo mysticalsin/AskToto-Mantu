@@ -6,7 +6,7 @@ import {
   markInMeeting,
   type DeliveryPreference
 } from './meeting-claims'
-import { SEC, T0, enrol, mkey, type Kit } from './meeting-claims-test-kit'
+import { SEC, T0, enrol, mkey, sk, type Kit } from './meeting-claims-test-kit'
 import type { SummaryInput } from './meeting-delivery'
 
 export interface TestUser {
@@ -65,7 +65,7 @@ export const SUMMARY: SummaryInput = {
  * Enrols the users (first one wins the lease), records two transcript chunks and ends the meeting, so the session is
  * `ended` with `summary_ready_at` set. Returns the claim id of every user.
  */
-export async function endedMeeting(kit: Kit, users: TestUser[], keyN = 1): Promise<{ meetingKey: string; claims: Record<string, string> }> {
+export async function endedMeeting(kit: Kit, users: TestUser[], keyN = 1): Promise<{ /** The stored session key. */ meetingKey: string; claims: Record<string, string> }> {
   const claims: Record<string, string> = {}
   let i = 0
   for (const u of users) {
@@ -95,5 +95,5 @@ export async function endedMeeting(kit: Kit, users: TestUser[], keyN = 1): Promi
   }
   const left = await leave(kit.db, { now: END_AT, claimId: first, epoch: won.epoch, reason: 'meeting_ended' })
   if (!left.ok || !left.summaryReady) throw new Error('setup: leave')
-  return { meetingKey: mkey(keyN), claims }
+  return { meetingKey: sk(mkey(keyN)), claims }
 }

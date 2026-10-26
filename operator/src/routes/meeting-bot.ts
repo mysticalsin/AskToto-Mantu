@@ -10,8 +10,9 @@
  *   POST /v1/meeting-bot/chunks      {claimId, epoch, seq, speaker?, startMs, endMs, text}
  *   POST /v1/meeting-bot/leave       {claimId, epoch, reason}
  *   POST /v1/meeting-bot/objection   {claimId, epoch, kind}
- *   POST /v1/meeting-bot/summary     {claimId, title, notes, markdown} -> queues ONE package per enrolled recipient
- *                                    (ended session only, not fenced: the lease is gone by then; first summary wins)
+ *   POST /v1/meeting-bot/summary     {claimId, epoch, title, notes, markdown} -> queues ONE package per enrolled recipient
+ *                                    (ended session only; not fenced by a lease, which is gone by then, but accepted only
+ *                                    from the claim that held the FINAL lease at that epoch, else 403 not_final_holder)
  */
 import { z } from 'zod'
 import { json } from '../http'
@@ -22,7 +23,8 @@ import {
   heartbeat,
   leave,
   markInMeeting,
-  objection
+  objection,
+  publicMeetingKey
 } from '../meeting-claims'
 import { verifyBotToken } from '../meeting-bot-token'
 import { deliverSession, type Mailer } from '../meeting-delivery'
@@ -63,6 +65,7 @@ const Objection = z.strictObject({ claimId: CLAIM_ID, epoch: EPOCH, kind: z.enum
 
 const Summary = z.strictObject({
   claimId: CLAIM_ID,
+  epoch: z.number().int().nonnegative(),
   title: z.string().trim().min(1).max(200),
   notes: z.strictObject({
     overview: z.string().max(20_000),
@@ -125,8 +128,13 @@ export async function handleMeetingBot(ctx: MeetingBotCtx): Promise<Response> {
   if (await store.hitRate(`meeting-bot:${auth.claimId}`, now, RATE_WINDOW_MS, BOT_RATE_PER_MIN)) {
     return json({ ok: false, error: 'rate limited', retryAfterMs: RATE_WINDOW_MS }, 429)
   }
-  const resolved = await resolveMeetingPolicy(store, env, db, now)
   const claimId = body.claimId
+  // Switches, quotas and the kill switch are those of the organisation that owns this claim's session, nobody else's.
+  const owner = await db
+    .prepare('SELECT org_id FROM meeting_claims WHERE claim_id = ?')
+    .bind(claimId)
+    .first<{ org_id: string }>()
+  const resolved = await resolveMeetingPolicy(store, env, db, now, owner?.org_id)
 
   if (action === 'acquire') {
     const r = await acquire(db, { now, claimId, killSwitch: resolved.killSwitch, policy: resolved.policy })
@@ -144,7 +152,8 @@ export async function handleMeetingBot(ctx: MeetingBotCtx): Promise<Response> {
       ok: true,
       epoch: r.epoch,
       leaseExpiresAt: r.leaseExpiresAt,
-      meetingKey: claim?.meeting_key ?? null,
+      meetingKey: claim ? publicMeetingKey(claim.meeting_key) : null,
+      orgId: owner?.org_id ?? null,
       provider: session?.provider ?? null,
       region: session?.region ?? null,
       botName: claim ? `Métis notes for ${claim.display_name}` : null,
@@ -160,6 +169,12 @@ export async function handleMeetingBot(ctx: MeetingBotCtx): Promise<Response> {
       .first<{ meeting_key: string }>()
     if (!claim) return json({ ok: false, error: 'unknown claim' }, 404)
     const s = body as unknown as z.infer<typeof Summary>
+    // Only the claim that held the session's FINAL lease, at that exact epoch, may post the summary. A bot that was
+    // replaced (crash, takeover) still carries a valid token, but its notes are partial and must reach nobody.
+    const session = await getSession(db, claim.meeting_key)
+    if (session && (session.last_claim_id !== claimId || s.epoch !== session.lease_epoch)) {
+      return json({ ok: false, reason: 'not_final_holder' }, 403)
+    }
     const r = await deliverSession(db, {
       now,
       meetingKey: claim.meeting_key,
@@ -183,7 +198,7 @@ export async function handleMeetingBot(ctx: MeetingBotCtx): Promise<Response> {
         claimId,
         epoch,
         killSwitch: resolved.killSwitch,
-        orgEnabled: resolved.settings.enabled
+        orgEnabled: resolved.policy.meetingBotEnabled
       })
       return r.ok ? json({ ok: true, leaseExpiresAt: r.leaseExpiresAt, leave: r.leave }) : fenced(r.sessionState)
     }

@@ -17,7 +17,7 @@
 import { MeetingPackageSchema, type MeetingPackage } from '../../src/shared/meeting-participant/package'
 import { sha256Hex } from './crypto'
 import type { D1DatabaseLike } from './d1'
-import { auditStmt, getSession, runBatch, type DeliveryPreference } from './meeting-claims-core'
+import { auditStmt, getSession, publicMeetingKey, runBatch, type DeliveryPreference } from './meeting-claims-core'
 import { sealText, unsealText } from './meeting-seal'
 
 export interface SummaryNotes {
@@ -176,7 +176,7 @@ async function buildPackage(
   return MeetingPackageSchema.parse({
     v: 1,
     packageId: await derivePackageId(meetingKey, claim.user_id),
-    meetingKey,
+    meetingKey: publicMeetingKey(meetingKey),
     title: summary.title.trim(),
     endedAt,
     recipientName: claim.display_name,
@@ -227,10 +227,10 @@ export async function deliverSession(
       await runBatch(db, [
         db
           .prepare(
-            `INSERT OR IGNORE INTO meeting_deliveries (meeting_key, user_id, channel, status, package_sealed, updated_at)
-               VALUES (?, ?, ?, 'pending', ?, ?)`
+            `INSERT OR IGNORE INTO meeting_deliveries (meeting_key, org_id, user_id, channel, status, package_sealed, updated_at)
+               VALUES (?, ?, ?, ?, 'pending', ?, ?)`
           )
-          .bind(meetingKey, claim.user_id, channel, sealed, now),
+          .bind(meetingKey, session.org_id, claim.user_id, channel, sealed, now),
         auditStmt(db, meetingKey, now, 'operator', 'deliver', {
           channel,
           step: 'queued',
@@ -331,8 +331,8 @@ interface VaultRow {
   package_sealed: Uint8Array | null
 }
 
-/** The device's own vault rows for live (ended, not expired) sessions. Anything else is indistinguishable from absent. */
-async function vaultRows(db: D1DatabaseLike, deviceId: string, now: number, statuses: string): Promise<VaultRow[]> {
+/** The person's own vault rows (across their devices) for live (ended, not expired) sessions. Anything else is indistinguishable from absent. */
+async function vaultRows(db: D1DatabaseLike, userId: string, now: number, statuses: string): Promise<VaultRow[]> {
   const r = await db
     .prepare(
       `SELECT d.meeting_key AS meeting_key, d.user_id AS user_id, c.claim_id AS claim_id, d.status AS status,
@@ -340,20 +340,20 @@ async function vaultRows(db: D1DatabaseLike, deviceId: string, now: number, stat
          FROM meeting_deliveries d
          JOIN meeting_claims c ON c.meeting_key = d.meeting_key AND c.user_id = d.user_id
          JOIN meeting_sessions s ON s.meeting_key = d.meeting_key
-        WHERE c.device_id = ? AND d.channel = 'vault' AND d.status IN (${statuses})
+        WHERE c.user_id = ? AND d.channel = 'vault' AND d.status IN (${statuses})
           AND s.state = 'ended' AND (s.retention_until IS NULL OR s.retention_until > ?)
         ORDER BY d.updated_at, d.meeting_key LIMIT 100`
     )
-    .bind(deviceId, now)
+    .bind(userId, now)
     .all<VaultRow>()
   return r.results ?? []
 }
 
 export async function listPendingPackages(
   db: D1DatabaseLike,
-  input: { now: number; deviceId: string }
+  input: { now: number; userId: string }
 ): Promise<{ packageId: string; meetingKey: string; createdAt: number }[]> {
-  const rows = await vaultRows(db, input.deviceId, input.now, `'pending'`)
+  const rows = await vaultRows(db, input.userId, input.now, `'pending'`)
   const out: { packageId: string; meetingKey: string; createdAt: number }[] = []
   for (const row of rows) {
     if (!row.package_sealed) continue
@@ -362,8 +362,8 @@ export async function listPendingPackages(
   return out
 }
 
-async function findRow(db: D1DatabaseLike, input: { now: number; deviceId: string; packageId: string }, statuses: string) {
-  for (const row of await vaultRows(db, input.deviceId, input.now, statuses)) {
+async function findRow(db: D1DatabaseLike, input: { now: number; userId: string; packageId: string }, statuses: string) {
+  for (const row of await vaultRows(db, input.userId, input.now, statuses)) {
     if ((await derivePackageId(row.meeting_key, row.user_id)) === input.packageId) return row
   }
   return null
@@ -371,7 +371,7 @@ async function findRow(db: D1DatabaseLike, input: { now: number; deviceId: strin
 
 export async function fetchPackage(
   db: D1DatabaseLike,
-  input: { now: number; deviceId: string; packageId: string; vaultKey: string }
+  input: { now: number; userId: string; packageId: string; vaultKey: string }
 ): Promise<MeetingPackage | null> {
   const row = await findRow(db, input, `'pending'`)
   if (!row?.package_sealed) return null
@@ -385,7 +385,7 @@ export type AckResult = { ok: true; alreadyAcked: boolean } | { ok: false; error
 /** Ack deletes the server copy (the sealed blob) and keeps a content-free `pulled` row. Repeating an ack is harmless. */
 export async function ackPackage(
   db: D1DatabaseLike,
-  input: { now: number; deviceId: string; packageId: string }
+  input: { now: number; userId: string; packageId: string }
 ): Promise<AckResult> {
   const row = await findRow(db, input, `'pending','pulled'`)
   if (!row) return { ok: false, error: 'unknown_package' }

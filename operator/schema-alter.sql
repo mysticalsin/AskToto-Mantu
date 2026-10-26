@@ -461,6 +461,7 @@ CREATE TABLE IF NOT EXISTS meeting_sessions (
   region TEXT NOT NULL CHECK (region IN ('eu','us')),
   state TEXT NOT NULL CHECK (state IN ('scheduled','active','ended','deleted')),
   active_claim_id TEXT,
+  last_claim_id TEXT,
   lease_epoch INTEGER NOT NULL DEFAULT 0,
   lease_expires_at INTEGER NOT NULL DEFAULT 0,
   scheduled_start_at INTEGER,
@@ -485,6 +486,7 @@ CREATE INDEX IF NOT EXISTS meeting_sessions_org ON meeting_sessions (org_id, act
 CREATE TABLE IF NOT EXISTS meeting_claims (
   claim_id TEXT PRIMARY KEY,
   meeting_key TEXT NOT NULL REFERENCES meeting_sessions(meeting_key),
+  org_id TEXT NOT NULL,
   user_id TEXT NOT NULL,
   device_id TEXT NOT NULL,
   display_name TEXT NOT NULL,
@@ -493,15 +495,17 @@ CREATE TABLE IF NOT EXISTS meeting_claims (
   last_seen_at INTEGER NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('standby','active','released','lost','revoked')),
   delivery TEXT NOT NULL CHECK (delivery IN ('email','vault','both','none')),
-  UNIQUE (meeting_key, user_id)
+  UNIQUE (meeting_key, org_id, user_id)
 );
 
 CREATE INDEX IF NOT EXISTS meeting_claims_rank ON meeting_claims (meeting_key, status, is_organizer DESC, intent_at, user_id);
 
 CREATE TABLE IF NOT EXISTS meeting_aliases (
-  alias_key TEXT PRIMARY KEY,
+  alias_key TEXT NOT NULL,
+  org_id TEXT NOT NULL,
   meeting_key TEXT NOT NULL,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (alias_key, org_id)
 );
 
 CREATE TABLE IF NOT EXISTS meeting_gaps (
@@ -515,23 +519,25 @@ CREATE INDEX IF NOT EXISTS meeting_gaps_key ON meeting_gaps (meeting_key, to_at)
 
 CREATE TABLE IF NOT EXISTS meeting_transcript_chunks (
   meeting_key TEXT NOT NULL,
+  org_id TEXT NOT NULL,
   lease_epoch INTEGER NOT NULL,
   seq INTEGER NOT NULL,
   speaker TEXT,
   start_ms INTEGER NOT NULL,
   end_ms INTEGER NOT NULL,
   text_sealed BLOB NOT NULL,
-  PRIMARY KEY (meeting_key, lease_epoch, seq)
+  PRIMARY KEY (meeting_key, org_id, lease_epoch, seq)
 );
 
 CREATE TABLE IF NOT EXISTS meeting_deliveries (
   meeting_key TEXT NOT NULL,
+  org_id TEXT NOT NULL,
   user_id TEXT NOT NULL,
   channel TEXT NOT NULL CHECK (channel IN ('email','vault')),
   status TEXT NOT NULL CHECK (status IN ('pending','sent','pulled','failed')),
   package_sealed BLOB,
   updated_at INTEGER NOT NULL,
-  PRIMARY KEY (meeting_key, user_id, channel)
+  PRIMARY KEY (meeting_key, org_id, user_id, channel)
 );
 
 CREATE TABLE IF NOT EXISTS meeting_audit (

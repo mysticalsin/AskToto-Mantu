@@ -55,7 +55,7 @@ async function run() {
   }
   const left = await body(await botRequest(op, 'leave', ada.claimId, { epoch: acq.epoch, reason: 'meeting_ended' }, T + 100_000))
   expect(left).toMatchObject({ ok: true, ended: true, summaryReady: true })
-  const posted = await botRequest(op, 'summary', ada.claimId, { title: 'Launch sync', notes: summary.notes, markdown: summary.markdown }, T + 101_000)
+  const posted = await botRequest(op, 'summary', ada.claimId, { epoch: acq.epoch, title: 'Launch sync', notes: summary.notes, markdown: summary.markdown }, T + 101_000)
   return { w, op, summary, ada, ben, posted }
 }
 
@@ -107,7 +107,7 @@ describe('T-04 delivery through the routes', () => {
     const ack = await body(await seatRequest(t.op, 'POST', '/v1/meetings/package/ack', ADA_DEVICE, { id: pkg.packageId }, T + 210_000))
     expect(ack).toEqual({ ok: true, alreadyAcked: false })
     expect(await pull(t.op, ADA_DEVICE, T + 220_000)).toEqual([])
-    const again = await botRequest(t.op, 'summary', t.ada.claimId, { title: 'Launch sync', notes: t.summary.notes, markdown: t.summary.markdown }, T + 230_000)
+    const again = await botRequest(t.op, 'summary', t.ada.claimId, { epoch: 1, title: 'Launch sync', notes: t.summary.notes, markdown: t.summary.markdown }, T + 230_000)
     expect(await body(again)).toMatchObject({ ok: true, queued: 0 })
     expect(await pull(t.op, ADA_DEVICE, T + 240_000)).toEqual([])
     // Ben never acked his: still there.

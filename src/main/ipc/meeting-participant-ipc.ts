@@ -28,6 +28,7 @@ export const MEETING_PARTICIPANT_SIGNED_OUT: MeetingParticipantReadModel = {
   optedIn: false,
   available: false,
   indicator: 'none',
+  identityRequired: false,
   entries: []
 }
 

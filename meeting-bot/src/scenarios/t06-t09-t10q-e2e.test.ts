@@ -1,9 +1,9 @@
 // End to end, second set: T-06 host removal and T-10 quota through the real claims module, and T-09 retention after a
 // full bot meeting. Same world as t07-t08-e2e.test.ts (real claims on node:sqlite, shared fake meeting, virtual clock).
 import { describe, expect, it } from 'vitest'
-import { acquire, registerIntent } from '../../../operator/src/meeting-claims'
+import { acquire, publicMeetingKey, registerIntent } from '../../../operator/src/meeting-claims'
 import { retentionSweep } from '../../../operator/src/meeting-claims-lifecycle'
-import { intentInput, one, rows } from '../../../operator/src/meeting-claims-test-kit'
+import { POLICY, intentInput, one, rows } from '../../../operator/src/meeting-claims-test-kit'
 import { ADA, BEN, CLEO, MEET_URL_A, MEET_URL_B, buildClaimsWorld, storedChunks } from './support/claims-world'
 
 const SECOND = 1000
@@ -40,7 +40,7 @@ describe('T-06 e2e: host removes the bot', () => {
     expect(w.dispatcher.dispatchLog).toHaveLength(1)
     expect(w.room.botsInMeeting()).toHaveLength(0)
     expect(await w.lease.acquire({ meetingKey: key, claimId: ben.claimId })).toEqual({ ok: false, reason: 'objected' })
-    expect(await registerIntent(w.kit.db, intentInput({ userId: 'u-dee', now: w.clock.now(), meetingKey: key }))).toEqual({
+    expect(await registerIntent(w.kit.db, intentInput({ userId: 'u-dee', now: w.clock.now(), meetingKey: publicMeetingKey(key) }))).toEqual({
       ok: false,
       reason: 'meeting_objected'
     })
@@ -98,9 +98,9 @@ describe('T-09 e2e: retention after a full meeting', () => {
     expect((await storedChunks(w.kit.db, key)).length).toBeGreaterThan(0)
     await w.kit.db
       .prepare(
-        "INSERT INTO meeting_deliveries (meeting_key, user_id, channel, status, package_sealed, updated_at) VALUES (?, 'u-ada', 'vault', 'pending', ?, ?)"
+        "INSERT INTO meeting_deliveries (meeting_key, org_id, user_id, channel, status, package_sealed, updated_at) VALUES (?, ?, 'u-ada', 'vault', 'pending', ?, ?)"
       )
-      .bind(key, new TextEncoder().encode('sealed:package'), w.clock.now())
+      .bind(key, POLICY.orgId, new TextEncoder().encode('sealed:package'), w.clock.now())
       .run()
     w.dispatcher.stopTicking()
     w.desktops.forEach((d) => d.stopPolling())

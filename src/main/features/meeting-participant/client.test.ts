@@ -83,4 +83,12 @@ describe('OperatorMeetingClient', () => {
     expect(calls.map(([u]) => u)).toEqual(['https://operator.test/v1/meetings/withdraw', 'https://operator.test/v1/meetings/objection'])
     for (const [, init] of calls) expect(JSON.parse(String(init.body))).toEqual({ claimId: 'claim-0001-abcd' })
   })
+
+  it('T-13: a 403 identity_unverified from the Operator maps to the typed refusal on intent, status and packages', async () => {
+    const fetchImpl = vi.fn(async () => reply(403, { ok: false, reason: 'identity_unverified' }))
+    const c = client(fetchImpl as never)
+    expect(await c.intent(payload)).toEqual({ kind: 'refused', reason: 'identity_unverified' })
+    expect(await c.status('claim-0001-abcd')).toEqual({ kind: 'refused', reason: 'identity_unverified' })
+    expect(await c.listPackages()).toEqual({ kind: 'refused', reason: 'identity_unverified' })
+  })
 })

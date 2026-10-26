@@ -16,9 +16,11 @@ import {
   sealAndAppend,
   status
 } from './meeting-claims'
-import { POLICY, SEC, T0, enrol, intentInput, meetingKit, mkey, one, rows } from './meeting-claims-test-kit'
+import { POLICY, SEC, T0, enrol, intentInput, meetingKit, mkey, one, rows, sk } from './meeting-claims-test-kit'
 
 const KEY = mkey(1)
+/** The stored session key of `KEY` in the default organisation. */
+const SKEY = sk(KEY)
 const bytes = (s: string) => new TextEncoder().encode(s)
 
 describe('registerIntent', () => {
@@ -72,7 +74,7 @@ describe('registerIntent', () => {
     expect(ok.ok).toBe(true)
   })
 
-  it('refuses malformed input and keys, and a second org on the same meeting', async () => {
+  it('refuses malformed input and keys', async () => {
     const { db } = meetingKit()
     expect(await registerIntent(db, intentInput({ userId: '', now: T0 }))).toEqual({
       ok: false,
@@ -87,13 +89,11 @@ describe('registerIntent', () => {
       ok: false,
       reason: 'invalid_key'
     })
+    // A second organisation is no longer refused: it gets its own session (see meeting-claims.org.test.ts, T-14).
     await enrol(db, { userId: 'ada', now: T0 })
     expect(
       await registerIntent(db, intentInput({ userId: 'bob', now: T0, policy: { ...POLICY, orgId: 'org-other' } }))
-    ).toEqual({
-      ok: false,
-      reason: 'org_mismatch'
-    })
+    ).toMatchObject({ ok: true, created: true, meetingKey: KEY })
   })
 })
 
@@ -308,7 +308,7 @@ describe('T-08 protocol: kill the winner', () => {
     if (!won.acquired) throw new Error('setup')
     raw
       .prepare("INSERT INTO meeting_gaps (meeting_key, from_at, to_at, reason) VALUES (?, ?, NULL, 'failover')")
-      .run(KEY, T0 + SEC)
+      .run(SKEY, T0 + SEC)
     expect(await closeGap(db, { now: T0 + 9 * SEC, claimId: a, epoch: won.epoch })).toEqual({ ok: true, closed: 1 })
     expect(await closeGap(db, { now: T0 + 10 * SEC, claimId: a, epoch: won.epoch })).toEqual({ ok: true, closed: 0 })
     expect(one<{ to_at: number }>(raw, 'SELECT to_at FROM meeting_gaps')?.to_at).toBe(T0 + 9 * SEC)
@@ -417,7 +417,7 @@ describe('heartbeat and transcript chunks', () => {
       text: 'synthetic words'
     })
     expect(r).toEqual({ ok: true, duplicate: false })
-    expect(seen).toEqual([{ meetingKey: KEY, epoch, seq: 0 }])
+    expect(seen).toEqual([{ meetingKey: SKEY, epoch, seq: 0 }])
     const stored = one<{ text_sealed: Uint8Array }>(raw, 'SELECT text_sealed FROM meeting_transcript_chunks')
     expect(new TextDecoder().decode(stored?.text_sealed)).toBe('SEALED(15)')
     expect(
@@ -502,7 +502,7 @@ describe('T-10 switches and quotas', () => {
     })
     await status(db, { now: T0 + 12 * SEC, claimId: b })
     expect((await schedulerTick(db, { now: T0 + 12 * SEC, killSwitch: true })).dispatch).toEqual([])
-    expect((await schedulerTick(db, { now: T0 + 12 * SEC })).dispatch).toEqual([{ meetingKey: KEY, claimId: b }])
+    expect((await schedulerTick(db, { now: T0 + 12 * SEC })).dispatch).toEqual([{ meetingKey: SKEY, claimId: b }])
   })
 
   it('org switch off: acquire refused, heartbeat says leave', async () => {

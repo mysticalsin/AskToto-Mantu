@@ -19,6 +19,22 @@ export const MAX_CHUNK_BYTES = 64 * 1024
 export const DAY_MS = 24 * 60 * 60 * 1000
 export const TICK_BATCH_LIMIT = 200
 
+/**
+ * One bot per (meeting, organisation) (owner decision 2026-10-26 09:05). Every session, claim, chunk, delivery and
+ * alias belongs to exactly one organisation, so the stored `meeting_key` of a session is the pair, written
+ * `<meeting key>@<org id>` (neither part can contain '@'), and each child row also carries `org_id`. Nothing in the
+ * protocol ever joins across two organisations. Callers outside this module see the public meeting key only.
+ */
+export function sessionKey(meetingKey: string, orgId: string): string {
+  return `${meetingKey}@${orgId}`
+}
+
+/** The public meeting key of a session key (what a seat or a bot is shown). */
+export function publicMeetingKey(sessionKeyValue: string): string {
+  const at = sessionKeyValue.indexOf('@')
+  return at < 0 ? sessionKeyValue : sessionKeyValue.slice(0, at)
+}
+
 export const MEETING_CLAIM_MIGRATIONS: string[] = [
   `CREATE TABLE IF NOT EXISTS meeting_sessions (
   meeting_key TEXT PRIMARY KEY,
@@ -27,6 +43,7 @@ export const MEETING_CLAIM_MIGRATIONS: string[] = [
   region TEXT NOT NULL CHECK (region IN ('eu','us')),
   state TEXT NOT NULL CHECK (state IN ('scheduled','active','ended','deleted')),
   active_claim_id TEXT,
+  last_claim_id TEXT,
   lease_epoch INTEGER NOT NULL DEFAULT 0,
   lease_expires_at INTEGER NOT NULL DEFAULT 0,
   scheduled_start_at INTEGER,
@@ -47,6 +64,7 @@ export const MEETING_CLAIM_MIGRATIONS: string[] = [
   `CREATE TABLE IF NOT EXISTS meeting_claims (
   claim_id TEXT PRIMARY KEY,
   meeting_key TEXT NOT NULL REFERENCES meeting_sessions(meeting_key),
+  org_id TEXT NOT NULL,
   user_id TEXT NOT NULL,
   device_id TEXT NOT NULL,
   display_name TEXT NOT NULL,
@@ -55,13 +73,15 @@ export const MEETING_CLAIM_MIGRATIONS: string[] = [
   last_seen_at INTEGER NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('standby','active','released','lost','revoked')),
   delivery TEXT NOT NULL CHECK (delivery IN ('email','vault','both','none')),
-  UNIQUE (meeting_key, user_id)
+  UNIQUE (meeting_key, org_id, user_id)
 );`,
   `CREATE INDEX IF NOT EXISTS meeting_claims_rank ON meeting_claims (meeting_key, status, is_organizer DESC, intent_at, user_id);`,
   `CREATE TABLE IF NOT EXISTS meeting_aliases (
-  alias_key TEXT PRIMARY KEY,
+  alias_key TEXT NOT NULL,
+  org_id TEXT NOT NULL,
   meeting_key TEXT NOT NULL,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (alias_key, org_id)
 );`,
   `CREATE TABLE IF NOT EXISTS meeting_gaps (
   meeting_key TEXT NOT NULL,
@@ -72,22 +92,24 @@ export const MEETING_CLAIM_MIGRATIONS: string[] = [
   `CREATE INDEX IF NOT EXISTS meeting_gaps_key ON meeting_gaps (meeting_key, to_at);`,
   `CREATE TABLE IF NOT EXISTS meeting_transcript_chunks (
   meeting_key TEXT NOT NULL,
+  org_id TEXT NOT NULL,
   lease_epoch INTEGER NOT NULL,
   seq INTEGER NOT NULL,
   speaker TEXT,
   start_ms INTEGER NOT NULL,
   end_ms INTEGER NOT NULL,
   text_sealed BLOB NOT NULL,
-  PRIMARY KEY (meeting_key, lease_epoch, seq)
+  PRIMARY KEY (meeting_key, org_id, lease_epoch, seq)
 );`,
   `CREATE TABLE IF NOT EXISTS meeting_deliveries (
   meeting_key TEXT NOT NULL,
+  org_id TEXT NOT NULL,
   user_id TEXT NOT NULL,
   channel TEXT NOT NULL CHECK (channel IN ('email','vault')),
   status TEXT NOT NULL CHECK (status IN ('pending','sent','pulled','failed')),
   package_sealed BLOB,
   updated_at INTEGER NOT NULL,
-  PRIMARY KEY (meeting_key, user_id, channel)
+  PRIMARY KEY (meeting_key, org_id, user_id, channel)
 );`,
   `CREATE TABLE IF NOT EXISTS meeting_audit (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -144,6 +166,8 @@ export interface SessionRow {
   region: Region
   state: SessionState
   active_claim_id: string | null
+  /** The claim that took the most recent lease (never cleared); with `lease_epoch` it is the final holder once ended. */
+  last_claim_id: string | null
   lease_epoch: number
   lease_expires_at: number
   scheduled_start_at: number | null
@@ -326,7 +350,9 @@ export function purgeStatements(db: D1DatabaseLike, meetingKey: string, now: num
     db.prepare('DELETE FROM meeting_deliveries WHERE meeting_key = ?').bind(meetingKey),
     db.prepare('DELETE FROM meeting_gaps WHERE meeting_key = ?').bind(meetingKey),
     db.prepare('DELETE FROM meeting_claims WHERE meeting_key = ?').bind(meetingKey),
-    db.prepare('DELETE FROM meeting_aliases WHERE meeting_key = ? OR alias_key = ?').bind(meetingKey, meetingKey),
+    db
+      .prepare(`DELETE FROM meeting_aliases WHERE meeting_key = ? OR alias_key || '@' || org_id = ?`)
+      .bind(meetingKey, meetingKey),
     db.prepare('DELETE FROM meeting_sessions WHERE meeting_key = ?').bind(meetingKey)
   ]
 }

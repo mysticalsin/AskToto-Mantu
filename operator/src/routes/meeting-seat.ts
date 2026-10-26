@@ -4,7 +4,8 @@
  * already proved a licensed device. Bodies are strict zod; refusals never echo the input. The join URL is read,
  * reduced to a meeting key, sealed and never logged or returned; audit rows carry only the meeting key.
  *
- *   POST /v1/meetings/intent     register intent (meeting + organiser flag + explicit opt-in + delivery)
+ *   POST /v1/meetings/intent     register intent (meeting + organiser flag + explicit opt-in + delivery). Needs a verified
+ *                                identity (403 identity_unverified otherwise); one claim per (meeting, org, person)
  *   GET  /v1/meetings/status     ?claimId=  role active|standby|none, notesBy, state, gaps, disabled
  *   POST /v1/meetings/withdraw   {claimId}  withdraw the intent (the holder's bot is told to leave via 409 fenced)
  *   POST /v1/meetings/objection  {claimId}  stop and delete everything stored for the meeting
@@ -19,7 +20,7 @@ import { json } from '../http'
 import { registerIntent, status as claimStatus, type IntentRefusal } from '../meeting-claims'
 import { ownedClaim, seatObjection, withdrawClaim } from '../meeting-claims-seat'
 import { ackPackage, fetchPackage, listPendingPackages } from '../meeting-delivery'
-import { resolveMeetingPolicy } from '../meeting-policy'
+import { readMeetingBotSettings, resolveMeetingPolicy, resolveSeatOrg } from '../meeting-policy'
 import { sealText } from '../meeting-seal'
 import type { Env } from './admin-ctx'
 import type { OperatorStore } from '../store'
@@ -71,7 +72,6 @@ const REFUSAL_STATUS: Record<IntentRefusal, number> = {
   quota: 403,
   meeting_objected: 409,
   meeting_ended: 409,
-  org_mismatch: 409,
   alias_conflict: 409
 }
 
@@ -98,6 +98,19 @@ async function readBody<T extends z.ZodType>(schema: T, bodyText: string): Promi
 }
 
 const invalid = () => json({ ok: false, error: 'invalid request' }, 400)
+const identityUnverified = () => json({ ok: false, reason: 'identity_unverified' }, 403)
+
+/**
+ * The seat's verified identity (lower-cased SSO address), or null. Every meeting action needs one: a person is the
+ * claimant, not a device, so one person on two Macs is one claim and an unverified seat cannot claim, look at or
+ * remove anything.
+ */
+async function verifiedIdentity(store: OperatorStore, deviceId: string): Promise<{ userId: string; orgId: string } | null> {
+  const seat = await store.getSeat(deviceId)
+  const userId = (seat?.sso_verified_email ?? '').trim().toLowerCase()
+  if (!userId) return null
+  return { userId, orgId: resolveSeatOrg(await readMeetingBotSettings(store), seat) }
+}
 
 export async function handleMeetingSeat(ctx: MeetingSeatCtx): Promise<Response> {
   const { url, env, store, deviceId, now } = ctx
@@ -113,6 +126,8 @@ export async function handleMeetingSeat(ctx: MeetingSeatCtx): Promise<Response> 
     const displayName = body ? cleanName(body.displayName) : ''
     if (!body || displayName.length === 0) return invalid()
     if (!body.optIn) return json({ ok: false, reason: 'not_opted_in' }, 403)
+    const who = await verifiedIdentity(store, deviceId)
+    if (!who) return identityUnverified()
     if (!env.OPERATOR_VAULT_KEY) return json({ ok: false, error: 'sealing unavailable' }, 503)
     const keys = await resolveIntentKeys({
       joinUrl: body.joinUrl,
@@ -120,15 +135,13 @@ export async function handleMeetingSeat(ctx: MeetingSeatCtx): Promise<Response> 
       recurringInstanceStart: body.recurringInstanceStart ?? null
     })
     if (!keys.ok || !keys.provider) return json({ ok: false, reason: keys.ok ? 'invalid_url' : keys.reason }, 400)
-    const seat = await store.getSeat(deviceId)
-    const verified = (seat?.sso_verified_email ?? '').trim().toLowerCase()
-    const resolved = await resolveMeetingPolicy(store, env, db, now)
+    const resolved = await resolveMeetingPolicy(store, env, db, now, who.orgId)
     const result = await registerIntent(db, {
       now,
       meetingKey: keys.meetingKey,
       aliasKey: keys.aliasKey,
       provider: keys.provider,
-      userId: verified || `device:${deviceId}`,
+      userId: who.userId,
       deviceId,
       displayName,
       isOrganizer: body.isOrganizer,
@@ -158,39 +171,49 @@ export async function handleMeetingSeat(ctx: MeetingSeatCtx): Promise<Response> 
   if (path === '/v1/meetings/status') {
     const parsed = CLAIM_ID.safeParse(url.searchParams.get('claimId'))
     if (!parsed.success) return invalid()
-    if (!(await ownedClaim(db, parsed.data, deviceId))) return json({ ok: false, error: 'unknown claim' }, 404)
-    const resolved = await resolveMeetingPolicy(store, env, null, now)
+    const who = await verifiedIdentity(store, deviceId)
+    if (!who) return identityUnverified()
+    if (!(await ownedClaim(db, parsed.data, who.userId))) return json({ ok: false, error: 'unknown claim' }, 404)
+    const resolved = await resolveMeetingPolicy(store, env, null, now, who.orgId)
     const s = await claimStatus(db, { now, claimId: parsed.data })
     const disabled = resolved.killSwitch ? 'kill_switch' : resolved.settings.enabled ? null : 'org_disabled'
     return json({ ok: true, role: s.role, notesBy: s.notesBy, state: s.state, gaps: s.gaps, disabled })
   }
 
   if (path === '/v1/meetings/packages') {
-    const packages = await listPendingPackages(db, { now, deviceId })
+    const who = await verifiedIdentity(store, deviceId)
+    if (!who) return identityUnverified()
+    const packages = await listPendingPackages(db, { now, userId: who.userId })
     return json({ ok: true, packages })
   }
   if (path === '/v1/meetings/package') {
     const id = PackageIdSchema.safeParse(url.searchParams.get('id'))
     if (!id.success) return invalid()
     if (!env.OPERATOR_VAULT_KEY) return json({ ok: false, error: 'sealing unavailable' }, 503)
-    const pkg = await fetchPackage(db, { now, deviceId, packageId: id.data, vaultKey: env.OPERATOR_VAULT_KEY })
+    const who = await verifiedIdentity(store, deviceId)
+    if (!who) return identityUnverified()
+    const pkg = await fetchPackage(db, { now, userId: who.userId, packageId: id.data, vaultKey: env.OPERATOR_VAULT_KEY })
     return pkg ? json({ ok: true, package: pkg }) : json({ ok: false, error: 'unknown package' }, 404)
   }
   if (path === '/v1/meetings/package/ack') {
     const ack = await readBody(AckBody, ctx.bodyText)
     if (!ack) return invalid()
-    const r = await ackPackage(db, { now, deviceId, packageId: ack.id })
+    const who = await verifiedIdentity(store, deviceId)
+    if (!who) return identityUnverified()
+    const r = await ackPackage(db, { now, userId: who.userId, packageId: ack.id })
     return r.ok ? json({ ok: true, alreadyAcked: r.alreadyAcked }) : json({ ok: false, error: r.error }, 404)
   }
 
   const body = await readBody(ClaimBody, ctx.bodyText)
   if (!body) return invalid()
+  const who = await verifiedIdentity(store, deviceId)
+  if (!who) return identityUnverified()
   if (path === '/v1/meetings/withdraw') {
-    const r = await withdrawClaim(db, { now, claimId: body.claimId, deviceId })
+    const r = await withdrawClaim(db, { now, claimId: body.claimId, userId: who.userId })
     if (!r.ok) return json({ ok: false, error: r.error }, r.error === 'unknown_claim' ? 404 : 409)
     return json({ ok: true, wasHolder: r.wasHolder })
   }
-  const r = await seatObjection(db, { now, claimId: body.claimId, deviceId })
+  const r = await seatObjection(db, { now, claimId: body.claimId, userId: who.userId })
   if (!r.ok) return json({ ok: false, error: r.error }, 404)
   return json({ ok: true, state: r.state, alreadyDeleted: r.alreadyDeleted })
 }

@@ -49,6 +49,8 @@ const request = { joinUrl: 'https://meet.google.com/abc-defg-hij?pwd=hunter2', i
 describe('desktop client against the real Operator routes', () => {
   it('is refused while the org switch is off, then registers, shows standby and active, and withdraws', async () => {
     const w = build()
+    await addSeat(w, 'device-ada-example-0001', 'ada@example.test')
+    await addSeat(w, 'device-bob-example-0002', 'bob@example.test')
     const ada = w.seat('device-ada-example-0001')
     expect(await ada.register(request)).toEqual({ ok: false, reason: 'org_disabled' })
     await w.store.putSetting('meetingBot', JSON.stringify({ enabled: true }), 'test', NOW)
@@ -80,6 +82,9 @@ describe('desktop client against the real Operator routes', () => {
   it('stop-and-delete from the desktop deletes the meeting for everyone and blocks re-registration', async () => {
     const w = build()
     await w.store.putSetting('meetingBot', JSON.stringify({ enabled: true }), 'test', NOW)
+    for (const [d, e] of [['device-ada-example-0001', 'ada'], ['device-bob-example-0002', 'bob'], ['device-carol-example-3', 'carol']]) {
+      await addSeat(w, d, `${e}@example.test`)
+    }
     const ada = w.seat('device-ada-example-0001')
     const bob = w.seat('device-bob-example-0002')
     await ada.register(request)
@@ -158,7 +163,7 @@ describe('delivery to the second-brain inbox, desktop against the real Operator 
   it('files one note per enrolled participant, nothing for a non-enrolled device, and is idempotent on re-pull', async () => {
     const { w, ada, bob, cleo, inboxes, post } = await ended()
     w.at(END_AT + 60_000)
-    const res = await post('summary', { title: SUMMARY.title, notes: SUMMARY.notes, markdown: SUMMARY.markdown }, END_AT + 60_000)
+    const res = await post('summary', { epoch: 1, title: SUMMARY.title, notes: SUMMARY.notes, markdown: SUMMARY.markdown }, END_AT + 60_000)
     expect(res.status).toBe(200)
     expect(await ada.pullPackages(true)).toEqual({ filed: 1, alreadyFiled: 0, failed: 0 })
     expect(await bob.pullPackages(true)).toEqual({ filed: 1, alreadyFiled: 0, failed: 0 })
@@ -178,7 +183,7 @@ describe('delivery to the second-brain inbox, desktop against the real Operator 
 
   it('a failed write is not acked: the package stays on the server and the next pull files it', async () => {
     const { w, ada, inboxes, post } = await ended()
-    await post('summary', { title: SUMMARY.title, notes: SUMMARY.notes, markdown: SUMMARY.markdown }, END_AT + 60_000)
+    await post('summary', { epoch: 1, title: SUMMARY.title, notes: SUMMARY.notes, markdown: SUMMARY.markdown }, END_AT + 60_000)
     inboxes.ada.failWrites = 1
     w.at(END_AT + 61_000)
     expect(await ada.pullPackages(true)).toEqual({ filed: 0, alreadyFiled: 0, failed: 1 })
@@ -189,7 +194,7 @@ describe('delivery to the second-brain inbox, desktop against the real Operator 
 
   it('a package past retention is never filed', async () => {
     const { w, ada, inboxes, post } = await ended()
-    await post('summary', { title: SUMMARY.title, notes: SUMMARY.notes, markdown: SUMMARY.markdown }, END_AT + 60_000)
+    await post('summary', { epoch: 1, title: SUMMARY.title, notes: SUMMARY.notes, markdown: SUMMARY.markdown }, END_AT + 60_000)
     w.at(END_AT + 31 * 24 * 60 * 60 * 1000)
     expect(await ada.pullPackages(true)).toEqual({ filed: 0, alreadyFiled: 0, failed: 0 })
     expect(inboxes.ada.files.size).toBe(0)

@@ -40,10 +40,13 @@ export const MEETING_PARTICIPANT_REFUSALS = [
   'quota',
   'meeting_objected',
   'meeting_ended',
-  'org_mismatch',
+  'identity_unverified',
   'alias_conflict',
   'unknown_meeting'
 ] as const
+/** Shown when the Operator refuses because this seat has no verified company identity. */
+export const MEETING_PARTICIPANT_IDENTITY_MESSAGE = 'Sign in with your company account to use the note-taker'
+
 export type MeetingParticipantRefusal = (typeof MEETING_PARTICIPANT_REFUSALS)[number]
 
 export type MeetingParticipantRole = 'active' | 'standby' | 'none'
@@ -70,6 +73,8 @@ export interface MeetingParticipantReadModel {
   available: boolean
   /** `self`: our bot is in a meeting for you. `other`: another Métis is taking notes for you. */
   indicator: 'none' | 'self' | 'other'
+  /** True when the Operator last refused for lack of a verified identity: show MEETING_PARTICIPANT_IDENTITY_MESSAGE. */
+  identityRequired: boolean
   entries: MeetingParticipantEntry[]
 }
 

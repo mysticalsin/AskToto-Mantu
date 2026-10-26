@@ -16,17 +16,21 @@ import {
 export interface OwnedClaim {
   claim_id: string
   meeting_key: string
-  device_id: string
+  user_id: string
   status: ClaimStatus
 }
 
-/** The claim, only if it belongs to `deviceId`. Anything else is indistinguishable from "no such claim". */
-export async function ownedClaim(db: D1DatabaseLike, claimId: string, deviceId: string): Promise<OwnedClaim | null> {
+/**
+ * The claim, only if it belongs to the verified identity `userId` (lower-cased address). A claim belongs to a person,
+ * not to a device: the same person on a second Mac reaches the same claim, nobody else can. Anything else is
+ * indistinguishable from "no such claim".
+ */
+export async function ownedClaim(db: D1DatabaseLike, claimId: string, userId: string): Promise<OwnedClaim | null> {
   const row = await db
-    .prepare('SELECT claim_id, meeting_key, device_id, status FROM meeting_claims WHERE claim_id = ?')
+    .prepare('SELECT claim_id, meeting_key, user_id, status FROM meeting_claims WHERE claim_id = ?')
     .bind(claimId)
     .first<OwnedClaim>()
-  return row && row.device_id === deviceId ? row : null
+  return row && userId !== '' && row.user_id === userId ? row : null
 }
 
 export type WithdrawResult = { ok: true; wasHolder: boolean } | { ok: false; error: 'unknown_claim' | 'not_live' }
@@ -38,9 +42,9 @@ export type WithdrawResult = { ok: true; wasHolder: boolean } | { ok: false; err
  */
 export async function withdrawClaim(
   db: D1DatabaseLike,
-  input: { now: number; claimId: string; deviceId: string }
+  input: { now: number; claimId: string; userId: string }
 ): Promise<WithdrawResult> {
-  const claim = await ownedClaim(db, input.claimId, input.deviceId)
+  const claim = await ownedClaim(db, input.claimId, input.userId)
   if (!claim) return { ok: false, error: 'unknown_claim' }
   if (claim.status !== 'standby' && claim.status !== 'active') return { ok: false, error: 'not_live' }
   const session = await getSession(db, claim.meeting_key)
@@ -81,9 +85,9 @@ export type SeatObjectionResult =
  */
 export async function seatObjection(
   db: D1DatabaseLike,
-  input: { now: number; claimId: string; deviceId: string }
+  input: { now: number; claimId: string; userId: string }
 ): Promise<SeatObjectionResult> {
-  const claim = await ownedClaim(db, input.claimId, input.deviceId)
+  const claim = await ownedClaim(db, input.claimId, input.userId)
   if (!claim) return { ok: false, error: 'unknown_claim' }
   const session = await getSession(db, claim.meeting_key)
   if (!session) return { ok: false, error: 'unknown_claim' }
@@ -116,14 +120,14 @@ const UTC_MONTH_START = (now: number): number => {
   return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)
 }
 
-/** Bot minutes used this UTC month, derived from retained sessions (started in the month; open ones count to `now`). */
-export async function botMinutesUsedThisMonth(db: D1DatabaseLike, now: number): Promise<number> {
+/** Bot minutes used this UTC month by one organisation (all when `orgId` is omitted), derived from retained sessions (started in the month; open ones count to `now`). */
+export async function botMinutesUsedThisMonth(db: D1DatabaseLike, now: number, orgId?: string): Promise<number> {
   const row = await db
     .prepare(
       `SELECT COALESCE(SUM(COALESCE(ended_at, ?) - started_at), 0) AS ms FROM meeting_sessions
-        WHERE started_at IS NOT NULL AND started_at >= ? AND state <> 'deleted'`
+        WHERE started_at IS NOT NULL AND started_at >= ? AND state <> 'deleted' AND (? IS NULL OR org_id = ?)`
     )
-    .bind(now, UTC_MONTH_START(now))
+    .bind(now, UTC_MONTH_START(now), orgId ?? null, orgId ?? null)
     .first<{ ms: number }>()
   return Math.floor((row?.ms ?? 0) / 60_000)
 }

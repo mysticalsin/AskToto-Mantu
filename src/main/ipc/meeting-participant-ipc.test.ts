@@ -11,7 +11,7 @@ const KEY = `m1:${'A'.repeat(43)}`
 
 function register(over: { requireAuth?: () => boolean; assertMainWindow?: () => void } = {}) {
   const handlers = new Map<string, Handler>()
-  const model = { optedIn: true, available: true, indicator: 'none' as const, entries: [] }
+  const model = { optedIn: true, available: true, indicator: 'none' as const, identityRequired: false, entries: [] }
   const service: MeetingParticipantIpcService = {
     readModel: vi.fn(() => model),
     register: vi.fn(async () => ({ ok: true as const, meetingKey: KEY, role: 'standby' as const, state: 'scheduled' as const })),

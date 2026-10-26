@@ -9,7 +9,8 @@ import { DAY_MS } from '../meeting-claims'
 import { mintBotToken } from '../meeting-bot-token'
 import { END_AT, SUMMARY, endedMeeting } from '../meeting-delivery-test-kit'
 import { ROUTE_BOT_SECRET, addSeat, botRequest, routeWorld, seatRequest, type RouteWorld } from '../meeting-routes-test-kit'
-import { one, rows } from '../meeting-claims-test-kit'
+import { acquire, appendTranscriptChunk, leave, markInMeeting, schedulerTick } from '../meeting-claims'
+import { SEC, T0, enrol, one, rows } from '../meeting-claims-test-kit'
 
 const NOW = END_AT + 60_000
 const ADA = 'device-ada-example-0001'
@@ -28,7 +29,8 @@ async function ended(w: RouteWorld) {
   ])
 }
 
-const summaryBody = { title: SUMMARY.title, notes: SUMMARY.notes, markdown: SUMMARY.markdown }
+/** `endedMeeting` ends with its first user holding the lease at epoch 1. */
+const summaryBody = { epoch: 1, title: SUMMARY.title, notes: SUMMARY.notes, markdown: SUMMARY.markdown }
 const json = async (res: Response) => (await res.json()) as Record<string, any>
 
 afterEach(() => vi.restoreAllMocks())
@@ -67,6 +69,59 @@ describe('POST /v1/meeting-bot/summary', () => {
     const w = routeWorld({ OPERATOR_VAULT_KEY: '' })
     const m = await ended(w)
     expect((await botRequest(w, 'summary', m.claims['ada@example.test'], summaryBody, NOW)).status).toBe(503)
+  })
+})
+
+describe('POST /v1/meeting-bot/summary: only the final holder', () => {
+  /** Ada's bot crashes in the meeting; Bob's bot takes over at epoch 2 and ends the meeting. */
+  async function replaced() {
+    const w = routeWorld()
+    await addSeat(w, ADA, 'ada@example.test')
+    await addSeat(w, BOB, 'bob@example.test')
+    const a = await enrol(w.kit.db, { userId: 'ada@example.test', now: T0, displayName: 'Ada Example', deviceId: ADA })
+    const b = await enrol(w.kit.db, { userId: 'bob@example.test', now: T0 + SEC, displayName: 'Bob Example', deviceId: BOB })
+    const first = await acquire(w.kit.db, { now: T0 + 2 * SEC, claimId: a })
+    if (!first.acquired) throw new Error('setup')
+    await markInMeeting(w.kit.db, { now: T0 + 3 * SEC, claimId: a, epoch: first.epoch })
+    await appendTranscriptChunk(w.kit.db, { now: T0 + 4 * SEC, claimId: a, epoch: first.epoch, seq: 0, startMs: 0, endMs: 900, textSealed: new TextEncoder().encode('x') })
+    await schedulerTick(w.kit.db, { now: T0 + 60 * SEC })
+    await w.kit.db.prepare("UPDATE meeting_claims SET last_seen_at = ? WHERE claim_id = ?").bind(T0 + 59 * SEC, b).run()
+    const second = await acquire(w.kit.db, { now: T0 + 61 * SEC, claimId: b })
+    if (!second.acquired) throw new Error('setup: takeover')
+    await markInMeeting(w.kit.db, { now: T0 + 62 * SEC, claimId: b, epoch: second.epoch })
+    await appendTranscriptChunk(w.kit.db, { now: T0 + 63 * SEC, claimId: b, epoch: second.epoch, seq: 0, startMs: 1000, endMs: 1900, textSealed: new TextEncoder().encode('y') })
+    const left = await leave(w.kit.db, { now: END_AT, claimId: b, epoch: second.epoch, reason: 'meeting_ended' })
+    if (!left.ok || !left.summaryReady) throw new Error('setup: leave')
+    return { w, a, b, e1: first.epoch, e2: second.epoch }
+  }
+  const body = (epoch: number) => ({ ...summaryBody, epoch })
+
+  it('a replaced bot cannot post a summary (right claim, old epoch or current epoch): refused, nothing queued', async () => {
+    const { w, a, b, e1, e2 } = await replaced()
+    expect(e1).toBe(1)
+    expect(e2).toBe(2)
+    for (const [claim, epoch] of [[a, e1], [a, e2], [b, e1], [b, e2 + 1]] as const) {
+      const res = await botRequest(w, 'summary', claim, body(epoch), NOW)
+      expect(res.status, `${claim} @${epoch}`).toBe(403)
+      expect(await json(res)).toEqual({ ok: false, reason: 'not_final_holder' })
+    }
+    expect(rows(w.kit.raw, 'SELECT * FROM meeting_deliveries')).toHaveLength(0)
+    expect(w.mailer.sent).toHaveLength(0)
+  })
+
+  it('the final holder is accepted at its epoch; a repeat is an idempotent alreadyQueued', async () => {
+    const { w, b, e2 } = await replaced()
+    const res = await botRequest(w, 'summary', b, body(e2), NOW)
+    expect(res.status).toBe(200)
+    expect(await json(res)).toMatchObject({ ok: true, recipients: 2, queued: 2, alreadyQueued: 0 })
+    const again = await botRequest(w, 'summary', b, body(e2), NOW + 1000)
+    expect(await json(again)).toMatchObject({ ok: true, queued: 0, alreadyQueued: 2 })
+  })
+
+  it('a stale summary posted first cannot take the place of the real one', async () => {
+    const { w, a, b, e1, e2 } = await replaced()
+    expect((await botRequest(w, 'summary', a, body(e1), NOW)).status).toBe(403)
+    expect((await botRequest(w, 'summary', b, body(e2), NOW + 1000)).status).toBe(200)
   })
 })
 

@@ -63,6 +63,7 @@ interface Tracked {
 export class MeetingParticipantService {
   private readonly tracked = new Map<string, Tracked>()
   private polling = false
+  private identityRequired = false
   private pulling = false
   private nextPullAt = 0
   private pullFailures = 0
@@ -82,6 +83,7 @@ export class MeetingParticipantService {
       optedIn: this.deps.settings().meetingParticipantOptIn,
       available: this.deps.client() !== null,
       indicator,
+      identityRequired: this.identityRequired,
       entries
     }
   }
@@ -99,8 +101,12 @@ export class MeetingParticipantService {
       optIn: true,
       delivery: settings.meetingParticipantDelivery
     })
-    if (outcome.kind === 'refused') return { ok: false, reason: outcome.reason }
+    if (outcome.kind === 'refused') {
+      this.identityRequired = outcome.reason === 'identity_unverified'
+      return { ok: false, reason: outcome.reason }
+    }
     if (outcome.kind !== 'ok') return { ok: false, reason: 'unavailable' }
+    this.identityRequired = false
     const { claimId, meetingKey, role, state } = outcome.data
     const now = this.deps.now()
     this.tracked.set(meetingKey, {
@@ -163,6 +169,7 @@ export class MeetingParticipantService {
         const at = this.deps.now()
         if (outcome.kind === 'ok') {
           const s = outcome.data
+          this.identityRequired = false
           t.failures = 0
           t.nextPollAt = at + STATUS_POLL_MS
           t.entry = {
@@ -179,6 +186,7 @@ export class MeetingParticipantService {
         } else if (outcome.kind === 'gone') {
           this.tracked.delete(key)
         } else {
+          if (outcome.kind === 'refused' && outcome.reason === 'identity_unverified') this.identityRequired = true
           t.failures += 1
           t.nextPollAt = at + STATUS_POLL_MS * 2 ** Math.min(t.failures, MAX_BACKOFF_STEPS)
           t.entry = { ...t.entry, stale: true }
@@ -206,6 +214,7 @@ export class MeetingParticipantService {
     try {
       const listed = await client.listPackages()
       if (listed.kind !== 'ok') {
+        if (listed.kind === 'refused' && listed.reason === 'identity_unverified') this.identityRequired = true
         this.backOff()
         return report
       }
@@ -276,6 +285,7 @@ export class MeetingParticipantService {
   reset(): void {
     this.tracked.clear()
     this.polling = false
+    this.identityRequired = false
     this.pulling = false
     this.nextPullAt = 0
     this.pullFailures = 0

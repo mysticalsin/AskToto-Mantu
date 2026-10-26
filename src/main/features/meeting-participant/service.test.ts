@@ -1,3 +1,4 @@
+import { MEETING_PARTICIPANT_IDENTITY_MESSAGE } from '@shared/meeting-participant/ipc'
 import { describe, expect, it, vi } from 'vitest'
 import type { ClientOutcome } from './client'
 import type { OperatorMeetingClient } from './client'
@@ -49,7 +50,7 @@ describe('MeetingParticipantService', () => {
     await t.service.poll()
     expect(t.client.intent).not.toHaveBeenCalled()
     expect(t.client.status).not.toHaveBeenCalled()
-    expect(t.service.readModel()).toEqual({ optedIn: false, available: true, indicator: 'none', entries: [] })
+    expect(t.service.readModel()).toEqual({ optedIn: false, available: true, indicator: 'none', identityRequired: false, entries: [] })
   })
 
   it('registers with the opt-in and delivery from settings, never from the caller', async () => {
@@ -164,5 +165,35 @@ describe('MeetingParticipantService', () => {
     t.client.intent.mockImplementation(async () => ({ kind: 'ok', data: { ok: true, claimId: `claim-${String(n).padStart(4, '0')}-abcd`, meetingKey: `m1:${String(n++).padStart(43, 'C')}`, role: 'standby', state: 'scheduled' } }))
     for (let i = 0; i < 20; i++) expect((await t.service.register(request)).ok).toBe(true)
     expect(await t.service.register(request)).toEqual({ ok: false, reason: 'quota' })
+  })
+
+  it('T-13: an unverified seat is refused with a typed state the UI can show, and the state clears once signed in', async () => {
+    const t = setup()
+    t.client.intent.mockResolvedValueOnce({ kind: 'refused', reason: 'identity_unverified' })
+    expect(await t.service.register(request)).toEqual({ ok: false, reason: 'identity_unverified' })
+    expect(t.service.readModel()).toMatchObject({ optedIn: true, identityRequired: true, entries: [] })
+    expect(MEETING_PARTICIPANT_IDENTITY_MESSAGE).toBe('Sign in with your company account to use the note-taker')
+    // Signed in: the next registration goes through and the notice is gone. Opt-in stays what the setting says.
+    expect(await t.service.register(request)).toMatchObject({ ok: true })
+    expect(t.service.readModel().identityRequired).toBe(false)
+  })
+
+  it('T-13: a status poll that loses the verified identity raises the same state, and recovering clears it', async () => {
+    const t = setup()
+    await t.service.register(request)
+    t.statuses.set('claim-0000-abcd', { kind: 'refused', reason: 'identity_unverified' })
+    t.advance(STATUS_POLL_MS)
+    await t.service.poll()
+    expect(t.service.readModel()).toMatchObject({ identityRequired: true })
+    t.statuses.set('claim-0000-abcd', ok({ role: 'standby' }))
+    t.advance(STATUS_POLL_MS * 40)
+    await t.service.poll()
+    expect(t.service.readModel().identityRequired).toBe(false)
+  })
+
+  it('T-13: opt-in stays off by default and an unverified seat sends nothing when it is off', async () => {
+    const t = setup({ meetingParticipantOptIn: false })
+    expect(await t.service.register(request)).toEqual({ ok: false, reason: 'not_opted_in' })
+    expect(t.service.readModel().identityRequired).toBe(false)
   })
 })

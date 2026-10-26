@@ -20,9 +20,10 @@ import {
   schedulerTick,
   status
 } from './meeting-claims'
-import { SEC, T0, enrol, intentInput, meetingKit, mkey, one, rows } from './meeting-claims-test-kit'
+import { SEC, T0, enrol, intentInput, meetingKit, mkey, one, rows, sk, POLICY } from './meeting-claims-test-kit'
 
-const KEY = mkey(1)
+/** The stored session key (`<meeting key>@<org id>`). */
+const KEY = sk(mkey(1))
 const END = T0 + 3_600_000
 const sealedUrl = new TextEncoder().encode('SEALED-JOIN-URL')
 const chunk = (seq: number) => ({
@@ -45,9 +46,9 @@ async function meetingInProgress() {
     await appendTranscriptChunk(db, { now: T0 + 4 * SEC, claimId: a, epoch: won.epoch, ...chunk(seq) })
   raw
     .prepare(
-      "INSERT INTO meeting_deliveries (meeting_key, user_id, channel, status, package_sealed, updated_at) VALUES (?, 'ada', 'vault', 'pending', ?, ?)"
+      "INSERT INTO meeting_deliveries (meeting_key, org_id, user_id, channel, status, package_sealed, updated_at) VALUES (?, ?, 'ada', 'vault', 'pending', ?, ?)"
     )
-    .run(KEY, new TextEncoder().encode('SEALED-PACKAGE'), T0)
+    .run(KEY, POLICY.orgId, new TextEncoder().encode('SEALED-PACKAGE'), T0)
   return { ...kit, a, b, epoch: won.epoch }
 }
 
@@ -254,7 +255,7 @@ describe('T-09 retention', () => {
     await objection(db, { now: T0 + 10 * SEC, claimId: a, epoch, kind: 'chat' })
     expect(await retentionSweep(db, { now: END + OBJECTION_COOLDOWN_MS - 1 })).toEqual({ purged: [] })
     expect(await retentionSweep(db, { now: END + OBJECTION_COOLDOWN_MS })).toEqual({ purged: [KEY] })
-    expect(rows(raw, 'SELECT meeting_key FROM meeting_sessions')).toEqual([{ meeting_key: mkey(9) }])
+    expect(rows(raw, 'SELECT meeting_key FROM meeting_sessions')).toEqual([{ meeting_key: sk(mkey(9)) }])
   })
 })
 
@@ -299,6 +300,22 @@ describe('schema', () => {
     const alter = parseStatements(sql).map(norm)
     for (const stmt of MEETING_CLAIM_MIGRATIONS) expect(alter, stmt.slice(0, 60)).toContain(norm(stmt))
     expect(sql).toMatch(/CAP-41[\s\S]*WRITTEN, NOT APPLIED/)
+  })
+
+  it('every per-meeting table is keyed by organisation too (one bot per meeting and org), and the final holder is recorded', () => {
+    const { raw } = meetingKit()
+    const cols = (t: string) => rows<{ name: string }>(raw, `SELECT name FROM pragma_table_info('${t}')`).map((c) => c.name)
+    for (const t of ['meeting_sessions', 'meeting_claims', 'meeting_aliases', 'meeting_transcript_chunks', 'meeting_deliveries']) {
+      expect(cols(t), t).toContain('org_id')
+    }
+    expect(cols('meeting_sessions')).toContain('last_claim_id')
+    const pk = (t: string) =>
+      rows<{ name: string; pk: number }>(raw, `SELECT name, pk FROM pragma_table_info('${t}') WHERE pk > 0 ORDER BY pk`).map((c) => c.name)
+    expect(pk('meeting_aliases')).toEqual(['alias_key', 'org_id'])
+    expect(pk('meeting_transcript_chunks')).toEqual(['meeting_key', 'org_id', 'lease_epoch', 'seq'])
+    expect(pk('meeting_deliveries')).toEqual(['meeting_key', 'org_id', 'user_id', 'channel'])
+    const claimUnique = rows<{ name: string }>(raw, `SELECT name FROM pragma_index_info((SELECT name FROM pragma_index_list('meeting_claims') WHERE "unique" = 1 AND origin = 'u'))`)
+    expect(claimUnique.map((c) => c.name)).toEqual(['meeting_key', 'org_id', 'user_id'])
   })
 
   it('is idempotent and carries no free-text column besides sealed blobs, speaker and the display name', () => {

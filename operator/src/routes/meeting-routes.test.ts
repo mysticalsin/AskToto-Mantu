@@ -10,6 +10,7 @@ import { hmacHex } from '../hmac'
 import { MEETING_CLAIM_MIGRATIONS } from '../meeting-claims'
 import { meetingKit, one, rows, type Kit } from '../meeting-claims-test-kit'
 import { mintBotToken } from '../meeting-bot-token'
+import { UNVERIFIED_DEVICE_PREFIX, addSeat, defaultIdentity } from '../meeting-routes-test-kit'
 import { memoryStore, type OperatorStore } from '../store'
 import {
   TEST_ADMIN_EMAIL,
@@ -58,6 +59,10 @@ async function enableOrg(w: World, patch: Record<string, unknown> = {}): Promise
 }
 
 async function seatCall(w: World, method: string, path: string, device: string, body?: unknown, now = NOW) {
+  // Each test device is its own verified person unless it is named like an unverified one.
+  if (!device.startsWith(UNVERIFIED_DEVICE_PREFIX) && !(await w.store.getSeat(device))) {
+    await addSeat(w, device, defaultIdentity(device), now)
+  }
   const bodyText = method === 'GET' ? '' : body === undefined ? '' : JSON.stringify(body)
   const nonce = `n-${Math.random().toString(16).slice(2)}`
   const sig = await hmacHex(TEST_INGEST_SECRET, ingestCanonical(String(now), nonce, device, await sha256Hex(bodyText)))

@@ -85,20 +85,45 @@ export function envKillSwitch(env: { MEETING_BOT_DISABLED?: string }): boolean {
   return v === '1' || v === 'true' || v === 'yes' || v === 'on'
 }
 
-/** Resolves the policy the protocol functions need. Bot minutes are only measured when a monthly cap is set. */
+/**
+ * The ONE place that decides which organisation a seat belongs to. ASSUMED: the Operator serves a single
+ * organisation today, so every seat belongs to `operator_settings.meetingBot.orgId`. A later multi-org Operator maps
+ * the seat (group, tenant, licence) to its organisation here and nowhere else; every session, claim and delivery is
+ * already keyed by the organisation this function returns.
+ */
+export function resolveSeatOrg(settings: Pick<MeetingBotSettings, 'orgId'>, _seat?: { device_id: string } | null): string {
+  return settings.orgId
+}
+
+/**
+ * Resolves the policy the protocol functions need for ONE organisation (default: the seat's, which is the deployment
+ * organisation today). Bot minutes are only measured when a monthly cap is set, and only for that organisation.
+ * An organisation this deployment has no settings for is closed (switch off), so it can never start a bot; the global
+ * environment kill switch still applies to everyone.
+ */
 export async function resolveMeetingPolicy(
   store: Pick<OperatorStore, 'getSetting'>,
   env: { MEETING_BOT_DISABLED?: string },
   db: D1DatabaseLike | null,
-  now: number
+  now: number,
+  orgId?: string
 ): Promise<ResolvedMeetingPolicy> {
-  const settings = await readMeetingBotSettings(store)
-  const used = settings.monthlyBotMinutes != null && db ? await botMinutesUsedThisMonth(db, now) : 0
+  const configured = await readMeetingBotSettings(store)
+  const known = orgId === undefined || orgId === resolveSeatOrg(configured)
+  if (!known) {
+    return {
+      settings: { ...DEFAULT_MEETING_BOT_SETTINGS, orgId },
+      killSwitch: envKillSwitch(env),
+      policy: { orgId, region: configured.region, meetingBotEnabled: false }
+    }
+  }
+  const settings = configured
+  const used = settings.monthlyBotMinutes != null && db ? await botMinutesUsedThisMonth(db, now, settings.orgId) : 0
   return {
     settings,
     killSwitch: settings.killSwitch || envKillSwitch(env),
     policy: {
-      orgId: settings.orgId,
+      orgId: resolveSeatOrg(settings),
       region: settings.region,
       meetingBotEnabled: settings.enabled,
       maxConcurrentBots: settings.maxConcurrentBots,

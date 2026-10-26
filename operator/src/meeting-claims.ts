@@ -17,9 +17,11 @@ import {
   getSession,
   guardedAuditStmt,
   isFenced,
+  publicMeetingKey,
   purgeStatements,
   reapExpired,
   runBatch,
+  sessionKey,
   topLiveClaim,
   type ClaimStatus,
   type DeliveryPreference,
@@ -45,7 +47,6 @@ export type IntentRefusal =
   | 'quota'
   | 'meeting_objected'
   | 'meeting_ended'
-  | 'org_mismatch'
   | 'alias_conflict'
 
 export interface RegisterIntentInput {
@@ -75,7 +76,7 @@ export type RegisterIntentResult =
   | {
       ok: true
       claimId: string
-      /** The session key actually used (an alias is resolved to its session). */
+      /** The public meeting key of the session actually used (an alias is resolved to its session). */
       meetingKey: string
       created: boolean
       role: 'active' | 'standby'
@@ -119,12 +120,13 @@ export async function registerIntent(db: D1DatabaseLike, input: RegisterIntentIn
     return { ok: false, reason: 'invalid_key' }
   }
   const actor = `user:${input.userId}`
+  const org = policy.orgId
   const refuse = async (
     key: string,
     reason: IntentRefusal,
     extra?: { quota?: 'minutes'; fallbackKey?: string }
   ): Promise<RegisterIntentResult> => {
-    await auditStmt(db, key, now, actor, 'intent_refused', { reason }).run()
+    await auditStmt(db, sessionKey(key, org), now, actor, 'intent_refused', { reason }).run()
     return { ok: false, reason, ...extra }
   }
 
@@ -136,19 +138,23 @@ export async function registerIntent(db: D1DatabaseLike, input: RegisterIntentIn
     return refuse(input.meetingKey, 'quota', { quota: 'minutes' })
   }
 
-  // Alias resolution: first writer wins, a conflicting alias is refused and audited, never merged silently.
+  // Alias resolution inside this organisation: first writer wins, a conflicting alias is refused and audited, never
+  // merged silently. Another organisation's aliases and sessions are invisible here.
   const aliasOf = (k: string) =>
-    db.prepare('SELECT meeting_key FROM meeting_aliases WHERE alias_key = ?').bind(k).first<{ meeting_key: string }>()
-  const meetingKey = (await aliasOf(input.meetingKey))?.meeting_key ?? input.meetingKey
+    db
+      .prepare('SELECT meeting_key FROM meeting_aliases WHERE alias_key = ? AND org_id = ?')
+      .bind(k, org)
+      .first<{ meeting_key: string }>()
+  const meetingKey = (await aliasOf(input.meetingKey))?.meeting_key ?? sessionKey(input.meetingKey, org)
   let addAlias = false
-  if (input.aliasKey && input.aliasKey !== meetingKey) {
+  if (input.aliasKey && sessionKey(input.aliasKey, org) !== meetingKey) {
     const existing = await aliasOf(input.aliasKey)
     if (existing) {
       if (existing.meeting_key !== meetingKey) {
         await auditStmt(db, meetingKey, now, actor, 'alias_conflict').run()
-        return { ok: false, reason: 'alias_conflict', fallbackKey: existing.meeting_key }
+        return { ok: false, reason: 'alias_conflict', fallbackKey: publicMeetingKey(existing.meeting_key) }
       }
-    } else if (await getSession(db, input.aliasKey)) {
+    } else if (await getSession(db, sessionKey(input.aliasKey, org))) {
       await auditStmt(db, meetingKey, now, actor, 'alias_conflict').run()
       return { ok: false, reason: 'alias_conflict', fallbackKey: input.aliasKey }
     } else {
@@ -159,7 +165,7 @@ export async function registerIntent(db: D1DatabaseLike, input: RegisterIntentIn
         .first<{ alias_key: string }>()
       if (held) {
         await auditStmt(db, meetingKey, now, actor, 'alias_conflict').run()
-        return { ok: false, reason: 'alias_conflict', fallbackKey: meetingKey }
+        return { ok: false, reason: 'alias_conflict', fallbackKey: publicMeetingKey(meetingKey) }
       }
       addAlias = true
     }
@@ -172,7 +178,6 @@ export async function registerIntent(db: D1DatabaseLike, input: RegisterIntentIn
     session = null
   }
   if (session?.state === 'ended') return refuse(meetingKey, 'meeting_ended')
-  if (session && session.org_id !== policy.orgId) return refuse(meetingKey, 'org_mismatch')
 
   const existingClaim = await db
     .prepare('SELECT claim_id FROM meeting_claims WHERE meeting_key = ? AND user_id = ?')
@@ -209,9 +214,9 @@ export async function registerIntent(db: D1DatabaseLike, input: RegisterIntentIn
       .bind(input.scheduledStartAt ?? null, input.scheduledEndAt ?? null, input.joinUrlSealed ?? null, meetingKey),
     db
       .prepare(
-        `INSERT INTO meeting_claims (claim_id, meeting_key, user_id, device_id, display_name, is_organizer, intent_at, last_seen_at, status, delivery)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'standby', ?)
-         ON CONFLICT (meeting_key, user_id) DO UPDATE SET
+        `INSERT INTO meeting_claims (claim_id, meeting_key, org_id, user_id, device_id, display_name, is_organizer, intent_at, last_seen_at, status, delivery)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'standby', ?)
+         ON CONFLICT (meeting_key, org_id, user_id) DO UPDATE SET
            device_id = excluded.device_id, display_name = excluded.display_name, is_organizer = excluded.is_organizer,
            last_seen_at = excluded.last_seen_at, delivery = excluded.delivery,
            intent_at = CASE WHEN meeting_claims.status IN ('lost','released') THEN excluded.intent_at ELSE meeting_claims.intent_at END,
@@ -220,6 +225,7 @@ export async function registerIntent(db: D1DatabaseLike, input: RegisterIntentIn
       .bind(
         claimId,
         meetingKey,
+        org,
         input.userId,
         input.deviceId,
         input.displayName,
@@ -232,8 +238,8 @@ export async function registerIntent(db: D1DatabaseLike, input: RegisterIntentIn
   if (addAlias && input.aliasKey) {
     statements.push(
       db
-        .prepare('INSERT OR IGNORE INTO meeting_aliases (alias_key, meeting_key, created_at) VALUES (?, ?, ?)')
-        .bind(input.aliasKey, meetingKey, now),
+        .prepare('INSERT OR IGNORE INTO meeting_aliases (alias_key, org_id, meeting_key, created_at) VALUES (?, ?, ?, ?)')
+        .bind(input.aliasKey, org, meetingKey, now),
       auditStmt(db, meetingKey, now, actor, 'alias')
     )
   }
@@ -254,7 +260,7 @@ export async function registerIntent(db: D1DatabaseLike, input: RegisterIntentIn
   return {
     ok: true,
     claimId: claim?.claim_id ?? claimId,
-    meetingKey,
+    meetingKey: publicMeetingKey(meetingKey),
     created: !session,
     role: after?.active_claim_id && after.active_claim_id === (claim?.claim_id ?? claimId) ? 'active' : 'standby',
     state: after?.state ?? 'scheduled'
@@ -313,7 +319,7 @@ export async function acquire(db: D1DatabaseLike, input: AcquireInput): Promise<
   const won = await db
     .prepare(
       `UPDATE meeting_sessions
-          SET active_claim_id = ?, lease_epoch = lease_epoch + 1, lease_expires_at = ?,
+          SET active_claim_id = ?, last_claim_id = ?, lease_epoch = lease_epoch + 1, lease_expires_at = ?,
               in_meeting_at = CASE WHEN active_claim_id = ? THEN in_meeting_at ELSE NULL END, state = 'active'
         WHERE meeting_key = ?
           AND state IN ('scheduled','active')
@@ -325,6 +331,7 @@ export async function acquire(db: D1DatabaseLike, input: AcquireInput): Promise<
       RETURNING lease_epoch, lease_expires_at`
     )
     .bind(
+      claimId,
       claimId,
       now + LEASE_TTL_MS,
       claimId,
@@ -445,10 +452,10 @@ export async function appendTranscriptChunk(db: D1DatabaseLike, input: AppendChu
   }
   const r = await db
     .prepare(
-      `INSERT INTO meeting_transcript_chunks (meeting_key, lease_epoch, seq, speaker, start_ms, end_ms, text_sealed)
-         SELECT meeting_key, lease_epoch, ?, ?, ?, ?, ? FROM meeting_sessions
+      `INSERT INTO meeting_transcript_chunks (meeting_key, org_id, lease_epoch, seq, speaker, start_ms, end_ms, text_sealed)
+         SELECT meeting_key, org_id, lease_epoch, ?, ?, ?, ?, ? FROM meeting_sessions
           WHERE active_claim_id = ? AND lease_epoch = ? AND state = 'active'
-       ON CONFLICT (meeting_key, lease_epoch, seq) DO NOTHING RETURNING seq`
+       ON CONFLICT (meeting_key, org_id, lease_epoch, seq) DO NOTHING RETURNING seq`
     )
     .bind(seq, input.speaker ?? null, startMs, endMs, textSealed, input.claimId, input.epoch)
     .all<{ seq: number }>()
