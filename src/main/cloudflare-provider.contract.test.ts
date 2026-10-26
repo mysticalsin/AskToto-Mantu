@@ -1,0 +1,286 @@
+/**
+ * cloudflare-provider.contract.test.ts — structural proof that Cloudflare is wired as a first-class
+ * provider AND that the "no embedded account token" design survives future edits.
+ *
+ * The design (product owner, not negotiable here): Métis never ships a Cloudflare account token. A packaged
+ * Electron app cannot keep a secret — `npx asar extract` recovers any embedded string. So the account
+ * token lives as a Wrangler secret on a Worker the OPERATOR deploys, and each install holds only that
+ * Worker's URL (settings.cloudflareBaseUrl) plus a per-user METIS_PROXY_KEY in the encrypted key store.
+ *
+ * index.ts is ~313 KB of Electron main wired to app/BrowserWindow singletons and cannot be imported in a
+ * unit test, so — following index-audit-fixes.contract.test.ts / Settings.contract.test.ts's established
+ * "structural proof" pattern (readFileSync + anchored regex over the real source) — these pin the shape of
+ * each seam. Anchors are identifiers and comments, never line numbers.
+ */
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, it, expect } from 'vitest'
+import { sourceIndexOf } from '../../scripts/lib/source-layout'
+import { PROVIDERS } from '@shared/providers'
+import {
+  COOLDOWN_MS,
+  isCoolingDown,
+  recordAuthFailure,
+  recordRateLimited,
+  recordSuccess,
+  resetAllProviderHealth
+} from './llm/provider-health'
+
+// Normalize CRLF to LF so every anchor is line-ending independent on a Windows checkout.
+const read = (...p: string[]): string => readFileSync(join(__dirname, ...p), 'utf8').replace(/\r\n/g, '\n')
+
+const indexSource = read('index.ts')
+const ingestSource = read('brain', 'ingest.ts')
+const storeSource = read('store.ts')
+const openaiSource = read('llm', 'openai.ts')
+const settingsSource = read('..', 'renderer', 'src', 'features', 'settings', 'AiSection.tsx')
+const indexHtml = read('..', 'renderer', 'index.html')
+
+describe('no Cloudflare account token can reach a build', () => {
+  const shipped = [indexSource, ingestSource, storeSource, openaiSource, settingsSource]
+
+  it('embeds no Cloudflare account id and no bearer credential in any source that ships', () => {
+    for (const source of shipped) {
+      // Métis talks to the operator Worker, never to the account-scoped REST endpoint directly, and a
+      // Cloudflare account id is 32 lowercase hex chars. Neither belongs in a literal here.
+      expect(source).not.toMatch(/api\.cloudflare\.com/)
+      expect(source).not.toMatch(/CLOUDFLARE_API_TOKEN\s*[:=]\s*['"][^'"]/)
+      expect(source).not.toMatch(/['"][0-9a-f]{32}['"]/)
+    }
+  })
+
+  it('ships no default endpoint, so there is nowhere for a shared credential to point', () => {
+    expect(PROVIDERS.cloudflare.baseUrl).toBe('')
+    // The Worker URL only ever comes from settings; no literal workers.dev host in main-process code.
+    expect(indexSource).not.toMatch(/workers\.dev/)
+    expect(ingestSource).not.toMatch(/workers\.dev/)
+    expect(storeSource).not.toMatch(/workers\.dev/)
+  })
+
+  it('routes the per-user proxy key through the encrypted key store, not settings.json', () => {
+    // ENV_VAR is the getApiKey/setApiKey map — the same encrypted path every other provider key uses.
+    expect(storeSource).toMatch(/cloudflare: 'METIS_PROXY_KEY'/)
+    // The key must never be declared as a settings field alongside the URL.
+    expect(read('..', 'shared', 'ipc.ts')).not.toMatch(/cloudflareApiKey|cloudflareToken|metisProxyKey/i)
+  })
+})
+
+describe('every request seam resolves the endpoint through providerBaseUrl', () => {
+  it('the live ask path no longer hand-rolls the custom/dust ternary', () => {
+    expect(indexSource).toMatch(/const baseURL = providerBaseUrl\(provider, s\)/)
+    expect(indexSource).not.toMatch(/provider === 'custom' \? s\.customBaseUrl/)
+  })
+
+  it('the import-recap path resolves the same way', () => {
+    expect(indexSource).toMatch(/baseURL: local \? undefined : providerBaseUrl\(provider, settings\)/)
+  })
+
+  it('brain ingest sends BYOK to its endpoint and managed requests only through Operator', () => {
+    const start = ingestSource.indexOf('function runCompletionOnce(')
+    const end = ingestSource.indexOf('workspaceId:', start)
+    expect(start).toBeGreaterThan(-1)
+    expect(end).toBeGreaterThan(start)
+    const request = ingestSource.slice(start, end)
+    expect(request).toMatch(/baseURL: picked\.operatorTransport \? undefined : providerBaseUrl\(provider, s\)/)
+    expect(request).toMatch(/apiKey: picked\.operatorTransport \? '' : key/)
+    expect(request).toMatch(/viaOperator: !!picked\.operatorTransport/)
+    expect(request).toMatch(/operatorTransport: picked\.operatorTransport/)
+    expect(ingestSource).not.toMatch(/provider === 'custom' \? s\.customBaseUrl/)
+  })
+
+  it('the Settings key tester resolves the same way, so Test hits what the ask flow will', () => {
+    expect(storeSource).toMatch(/const baseURL = providerBaseUrl\(provider, settings\)/)
+    expect(storeSource).toMatch(/requiresUserBaseUrl\(provider\) && !baseURL/)
+  })
+})
+
+describe('an unconfigured endpoint is a routing decision, never a silent redirect to OpenAI', () => {
+  it('publicSettings marks Cloudflare unready until an https Worker URL exists', () => {
+    expect(indexSource).toMatch(/s\.provider === 'cloudflare'/)
+    expect(indexSource).toMatch(/test\(s\.cloudflareBaseUrl\)/)
+  })
+
+  // Inspect each request seam separately: another correct copy elsewhere must not hide a removed gate.
+  const sliceFrom = (marker: string, end: string): string => {
+    const start = sourceIndexOf(indexSource, marker)
+    expect(start, `anchor "${marker}" no longer exists in index.ts`).toBeGreaterThan(-1)
+    const stop = sourceIndexOf(indexSource, end, start)
+    expect(stop, `end anchor "${end}" no longer follows "${marker}"`).toBeGreaterThan(start)
+    return indexSource.slice(start, stop)
+  }
+  it('pickFailover refuses a bring-your-own-endpoint provider that has none', () => {
+    // Cloudflare ships a default model, so the key + model checks alone would let the failover walk hand
+    // it to streamOpenAI with no baseURL — where the SDK default base URL is OpenAI's own backend.
+    const eligible = sliceFrom('const eligible = ', "req.mode !== 'vision'")
+    // A funded provider may bypass its BYOK endpoint only while there is NO user key. A user key must
+    // never be sent to an SDK default endpoint merely because that provider is also funded.
+    expect(eligible).toMatch(
+      /\(\(!getApiKey\(p\) && operatorFundedProviders\(\)\.includes\(p\)\) \|\|\s*!requiresUserBaseUrl\(p\) \|\|\s*!!providerBaseUrl\(p, s\)\)/
+    )
+    expect(eligible).toMatch(/!allowed \|\| allowed\.includes\(p\)/)
+  })
+
+  it('MQA-214: visionAvailable refuses to advertise vision on a provider with no endpoint, so no screen is captured for a request that cannot be sent', () => {
+    // Without this gate a stored METIS_PROXY_KEY and no Worker URL — the ordinary state between the
+    // operator sending the key and sending the URL — lights up the screen-ask affordances and prewarms
+    // REAL captures (App.tsx canPrewarm → Bar.tsx onFocus → prewarmCapture) for an unsendable request.
+    expect(sliceFrom('visionAvailable:', '|| localVisionReady')).toMatch(
+      /\(managedVisionReady\(p\) \|\| !requiresUserBaseUrl\(p\) \|\| !!providerBaseUrl\(p, s\)\)/
+    )
+    const managed = sliceFrom('const managedVisionReady =', 'const providerVisionReady =')
+    expect(managed).toMatch(/!hasApiKey\(p\) &&\s*funded\.includes\(p\) &&\s*!!operatorVisionModel\(\s*p,/)
+    expect(sliceFrom('function publicSettings()', 'const managedVisionReady =')).toMatch(
+      /const funded = operatorFundedProviders\(\)/
+    )
+  })
+
+  it('MQA-215: the import-recap candidate walk applies the same rule, so it neither burns a slot nor reports the wrong cause', () => {
+    // Cloudflare sorts last among cloud candidates here, so without the gate streamOpenAI's guard message
+    // becomes the lastError an import that failed for unrelated reasons shows the user.
+    const recapSource = read('import-recap.ts')
+    expect(recapSource).toMatch(/const transport = gate\.operatorAskTransport\?\.\(settings\)/)
+    expect(recapSource).toMatch(/const managed = !key && !!transport && funded\.includes\(provider\)/)
+    expect(recapSource).toMatch(
+      /if \(!managed && requiresUserBaseUrl\(provider\) && !gate\.providerBaseUrl\(provider, settings\)\) return false/
+    )
+  })
+
+  it('the ask eligibility chain names the missing endpoint instead of failing mid-stream', () => {
+    expect(indexSource).toMatch(/requiresUserBaseUrl\(provider\) && !baseURL/)
+    expect(indexSource).toMatch(/No endpoint URL set for \$\{def\.label\}/)
+  })
+
+  it('the brain ingest candidate walk applies the same rule, so no transcript is misrouted', () => {
+    expect(ingestSource).toMatch(/const transport = operatorAskTransport\(s\)/)
+    expect(ingestSource).toMatch(
+      /const operatorTransport = !key && def\.kind !== 'cli' && funded\.includes\(p\) \? transport : null/
+    )
+    expect(ingestSource).toMatch(
+      /if \(!operatorTransport && requiresUserBaseUrl\(p\) && !providerBaseUrl\(p, s\)\) continue/
+    )
+  })
+
+  it('streamOpenAI still refuses as the last line of defence', () => {
+    expect(openaiSource).toMatch(/if \(requiresUserBaseUrl\(opts\.providerId\) && !opts\.baseURL\)/)
+  })
+})
+
+describe('Settings offers Cloudflare connect, not a paste happy path', () => {
+  it('opens Operator /cloudflare/connect from the provider tile and a Log in button', () => {
+    expect(settingsSource).toMatch(/connectCloudflare/)
+    expect(settingsSource).toMatch(/window\.toto\.cloudflareConnect/)
+    expect(settingsSource).toMatch(/data-cf-aig-connect/)
+    expect(settingsSource).toMatch(/Log in to Cloudflare/)
+    expect(settingsSource).toMatch(/id === 'cloudflare' \? connectCloudflare/)
+    expect(indexSource).toMatch(/cloudflareConnectTarget\(getSettings\(\)\)/)
+    expect(indexSource).toMatch(/shell\.openExternal\(target\.href\)/)
+  })
+
+  it('auto-opens Advanced for every provider that needs a URL, not just Custom by name', () => {
+    expect(settingsSource).toMatch(/useState\(requiresUserBaseUrl\(provider\)\)/)
+    expect(settingsSource).toMatch(/if \(requiresUserBaseUrl\(provider\)\) setAdv\(true\)/)
+  })
+
+  it('does not offer Worker URL + METIS_PROXY_KEY paste as the happy path', () => {
+    expect(settingsSource).not.toMatch(/value=\{settings\.cloudflareBaseUrl\}/)
+    expect(settingsSource).not.toMatch(/Paste the Worker/)
+    expect(settingsSource).toMatch(/Paste is not the happy path/)
+  })
+})
+
+describe('renderer CSP is deliberately untouched', () => {
+  it('does not grant blanket https: to accommodate a per-install Worker URL', () => {
+    // Asks stream from the MAIN process, which no page CSP governs — Grok and Gemini already ship with no
+    // connect-src entry and work. A wildcard here would weaken the renderer for every other provider to
+    // serve a provider that never uses it.
+    // Anchor on the real policy attribute, not the first 'connect-src' in the file — the explanatory
+    // comment above it legitimately quotes the directive it is explaining.
+    const policy = indexHtml.slice(indexHtml.indexOf('content="default-src'))
+    const csp = policy.slice(policy.indexOf('connect-src'), policy.indexOf('script-src'))
+    expect(csp).not.toMatch(/https:\s/)
+    expect(csp).not.toMatch(/workers\.dev/)
+    // ...and the reasoning is written down where the next person will look for it.
+    expect(indexHtml).toMatch(/cloudflareBaseUrl/)
+  })
+})
+
+/**
+ * MQA-003/MQA-004: the circuit breaker is keyed by ProviderId and nothing in it enumerates providers, so
+ * a registry addition joins automatically. Proving that with the real module beats asserting it in prose —
+ * if someone ever adds a per-provider carve-out, this is what catches it.
+ */
+describe('Cloudflare participates in the circuit breaker like any sibling', () => {
+  beforeEach(() => resetAllProviderHealth())
+  afterEach(() => resetAllProviderHealth())
+
+  it('needs two auth strikes before cooling down, exactly like a keyed cloud provider', () => {
+    const now = Date.UTC(2026, 7, 20, 12, 0, 0)
+    expect(recordAuthFailure('cloudflare', '401 Invalid proxy key', now)).toBe(false)
+    expect(isCoolingDown('cloudflare', now)).toBe(false)
+    expect(recordAuthFailure('cloudflare', '401 Invalid proxy key', now)).toBe(true)
+    expect(isCoolingDown('cloudflare', now)).toBe(true)
+    // ...and recovers on its own once the window elapses, so a rotated METIS_PROXY_KEY works without a restart.
+    expect(isCoolingDown('cloudflare', now + COOLDOWN_MS + 1)).toBe(false)
+  })
+
+  it('cools immediately on a rate limit and clears on the next success', () => {
+    const now = Date.UTC(2026, 7, 20, 12, 0, 0)
+    // The operator's AI Gateway can rate-limit the whole team, so this is a live path, not a hypothetical.
+    recordRateLimited('cloudflare', null, now)
+    expect(isCoolingDown('cloudflare', now)).toBe(true)
+    recordSuccess('cloudflare')
+    expect(isCoolingDown('cloudflare', now)).toBe(false)
+  })
+
+  it('is reachable by the failover walk, which enumerates the registry rather than a hand-kept list', () => {
+    expect(Object.keys(PROVIDERS)).toContain('cloudflare')
+    // MQA-269 moved the enumeration one line up (`const all = Object.keys(PROVIDERS)…`), with the order
+    // derived from it — the walk still enumerates the registry, which is the invariant this pins.
+    expect(indexSource).toMatch(/const all = Object\.keys\(PROVIDERS\) as ProviderId\[\]/)
+    expect(indexSource).toMatch(/const order = userOrder\.length/)
+  })
+})
+
+describe('MQA-213 — a gateway failure only its operator can clear is never rewritten as the user network', () => {
+  it('checks the operator-fault marker BEFORE the transient rewrite, because a 502 matches both', () => {
+    // The order is the fix. isTransient matches the same 502, so if these two branches were ever swapped
+    // every user in an org would be told to check their wifi while the real cause is a secret on the
+    // Worker — which is exactly what shipped before this branch existed.
+    expect(indexSource).toMatch(/isProxyOperatorFault\(message\)\s*\n?\s*\? stripProxyFaultMarker\(message\)/)
+    const fault = indexSource.indexOf('isProxyOperatorFault(message)')
+    const network = indexSource.indexOf('Check your network and try again.')
+    expect(fault).toBeGreaterThan(-1)
+    expect(network).toBeGreaterThan(fault)
+  })
+
+  it('strips the routing marker on the Settings Test surface too, where the same message is shown raw', () => {
+    expect(storeSource).toMatch(/stripProxyFaultMarker\(e instanceof Error \? e\.message : String\(e\)\)/)
+  })
+})
+
+describe('MQA-217 — the optional AI Gateway pin can be uncommented without breaking the deploy', () => {
+  // wrangler.jsonc is the one file in this feature an OPERATOR edits by hand, following an instruction
+  // written in three places (the file itself, cloudflare-proxy/README.md, docs/CLOUDFLARE.md). It used
+  // to keep the commented `vars` line AFTER the last real member with no comma anywhere, so following
+  // that instruction produced two members with nothing between them and `wrangler deploy` died on the
+  // config parse — at the exact moment an operator is reacting to abuse by installing a rate limit.
+  const jsonc = read('..', '..', 'cloudflare-proxy', 'wrangler.jsonc')
+  const VARS_LINE = /^(\s*)\/\/ ("vars": \{ "CF_AI_GATEWAY_ID": "<YOUR_GATEWAY_ID>" \},)$/m
+
+  /** Strict-JSON parse of a JSONC file: drop whole-line comments, keep everything else. */
+  const parse = (text: string): Record<string, unknown> =>
+    JSON.parse(text.replace(/^\s*\/\/.*$/gm, '')) as Record<string, unknown>
+
+  it('parses as committed', () => {
+    expect(parse(jsonc).name).toBe('metis-cloudflare-proxy')
+  })
+
+  it('still parses with the documented line uncommented, and the var lands where the Worker reads it', () => {
+    expect(jsonc, 'the commented vars line moved or was reworded').toMatch(VARS_LINE)
+    const uncommented = jsonc.replace(VARS_LINE, '$1$2')
+    const config = parse(uncommented) as { vars?: Record<string, string> }
+    expect(config.vars?.CF_AI_GATEWAY_ID).toBe('<YOUR_GATEWAY_ID>')
+    // Env.CF_AI_GATEWAY_ID is what turns into the cf-aig-gateway-id header on every upstream call.
+    expect(read('..', '..', 'cloudflare-proxy', 'src', 'index.ts')).toMatch(/CF_AI_GATEWAY_ID/)
+  })
+})

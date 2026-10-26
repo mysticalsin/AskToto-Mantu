@@ -1,0 +1,124 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { sourceIndexOf } from '../../scripts/lib/source-layout'
+
+/**
+ * Erasure completeness — "Delete all Metis data" is a GDPR right-to-erasure promise ("This permanently
+ * removes every saved transcript, note, and the knowledge graph from this device"), so every DERIVED
+ * plaintext copy of a meeting has to go with the transcripts: the `.brain/` store, the published
+ * `wiki/` mirror (written with `encrypt: false` by design), and the userData/graph artifacts.
+ *
+ * src/main/index.ts boots Electron at import time and each of these seams is a closure inside an
+ * ipcMain handler, so there is no index.test.ts anywhere in this repo — this pins the wiring against the
+ * actual source, exactly as index-audit-fixes.contract.test.ts / settings-write-boundary.contract.test.ts
+ * do. The behavior of the pieces the handler calls is tested for real next to each of them: removeWiki in
+ * brain/publish.test.ts, purgeGraphArtifacts in graphify.test.ts, purgeBrain in brain/brain.test.ts.
+ */
+const indexSrc = readFileSync(join(__dirname, 'index.ts'), 'utf8')
+
+/** Slice the source from `from` up to (excluding) the next occurrence of `to`. Sliced inside each test so
+ *  one drifted marker reports as its own failure instead of aborting collection for the whole file. */
+function sliceBetween(from: string, to: string): string {
+  const start = sourceIndexOf(indexSrc, from)
+  expect(start, `marker not found: ${from}`).toBeGreaterThan(-1)
+  const end = sourceIndexOf(indexSrc, to, start + 1)
+  expect(end, `end marker not found after ${from}: ${to}`).toBeGreaterThan(-1)
+  return indexSrc.slice(start, end)
+}
+
+describe('MQA-149 — a full erasure takes the published wiki mirror with it', () => {
+  const deleteAll = (): string => sliceBetween('ipcMain.handle(IPC.recallDeleteAll', '// --- Parakeet ASR engine ---')
+
+  it('deletes the cleartext wiki/ mirror alongside the transcripts, the brain and the graph', () => {
+    // A plain statement, never guarded: a mirror outlives publishBrainPages being turned off whenever
+    // that removal failed, so gating this on the current setting would leave exactly the copy erasure is
+    // asked to remove.
+    expect(deleteAll()).toMatch(/^ +const wiki = removeWiki\(getSettings\(\)\)$/m)
+  })
+
+  it('reports a mirror it could not remove instead of returning a silent success', () => {
+    const body = deleteAll()
+    expect(body).toMatch(/wikiRemoved: wiki\.ok/)
+    expect(body).toMatch(/if \(!wiki\.ok\)/)
+    expect(body).toMatch(/\.\.\.result,[\s\S]*?ok: false,[\s\S]*?error:/)
+  })
+
+  it('reports preserved brain-index removal failure instead of returning transcript-delete success', () => {
+    const body = deleteAll()
+    expect(body).toMatch(/brainPurged: brainPurge\.ok/)
+    expect(body).toMatch(/if \(!brainPurge\.ok\)/)
+    expect(body).toMatch(/\.\.\.result,[\s\S]*?ok: false,[\s\S]*?Mantu Intelligence data could not be fully removed/)
+  })
+
+  it('still purges the derived artifacts when the meetings were already deleted one-by-one', () => {
+    // The old `if (meetings.length === 0) return { ok: true, deleted: 0 }` returned BEFORE purgeBrain,
+    // purgeGraphArtifacts and the wiki removal — an empty meetings folder is not an empty profile.
+    expect(deleteAll()).not.toMatch(/meetings\.length === 0\) return/)
+  })
+
+  it('removes the deleted meeting note card on the single-delete path', () => {
+    // recallDelete only requested a source refresh, and maybeStartSourceRefresh bails on a busy queue /
+    // pending replay / no usable provider — so the orphan card could outlive the transcript forever.
+    expect(sliceBetween('ipcMain.handle(IPC.recallDelete,', '// Recall rename:')).toMatch(
+      /publishMeetingCard\(getSettings\(\), safeName\)/
+    )
+  })
+})
+
+describe('MQA-170 — the graph purge covers the runner directory and only audits a purge that happened', () => {
+  it('gates the graph.purged audit line on the purge actually removing something', () => {
+    // purgeGraphIfEncryptedAndStale runs on EVERY settingsGet poll and at boot: auditing unconditionally
+    // once the predicate widens past graph.html would write a graph.purged record forever.
+    const fn = sliceBetween('function purgeGraphIfEncryptedAndStale', 'let lastAppliedManagedSnapshot')
+    expect(fn).toMatch(
+      /if \(getSettings\(\)\.encryptTranscripts && purgeGraphArtifacts\(\)\) auditLog\('graph\.purged'/
+    )
+    expect(fn).not.toMatch(/graphHtml\(\)/)
+  })
+
+  it('gates the settingsSet-time audit line the same way', () => {
+    const edge = sliceBetween('// At-rest encryption just turned on', '// publishBrainPages turned off')
+    expect(edge).toMatch(/if \(!wasEncrypted && next\.encryptTranscripts && purgeGraphArtifacts\(\)\)/)
+  })
+})
+
+describe('MQA-230 — single-meeting delete erases its derived data without waiting for a provider', () => {
+  const singleDelete = (): string => sliceBetween('ipcMain.handle(IPC.recallDelete,', '// Recall rename:')
+
+  it('excises the extraction + ledger row synchronously, before the deferred refresh', () => {
+    // The deferred source refresh no-ops for as long as no provider is usable, so the meeting's own
+    // extraction JSON (verbatim quotes, commitments) used to outlive the transcript indefinitely.
+    const body = singleDelete()
+    const excise = body.indexOf('exciseDeletedMeeting(getSettings(), safeName)')
+    const refresh = body.indexOf('requestSourceRefresh(getSettings())')
+    expect(excise, 'recallDelete must call exciseDeletedMeeting').toBeGreaterThan(-1)
+    expect(refresh, 'the deferred refresh stays (entity residue still re-derives)').toBeGreaterThan(-1)
+    expect(excise, 'excise runs BEFORE the refresh request').toBeLessThan(refresh)
+  })
+
+  it('a locked extraction file is logged, never silently ignored and never a failed delete', () => {
+    const body = singleDelete()
+    expect(body).toMatch(/if \(!gone\) mainLog\.warn/)
+    expect(body).toMatch(/\.catch\(\(error\) => \{[\s\S]*?excise failed for a deleted meeting/)
+  })
+
+  it('exciseDeletedMeeting removes the extraction file and the index ledger row', () => {
+    const ingestSrc = readFileSync(join(__dirname, 'brain', 'ingest.ts'), 'utf8')
+    const start = ingestSrc.indexOf('export async function exciseDeletedMeeting')
+    expect(start).toBeGreaterThan(-1)
+    const body = ingestSrc.slice(start, start + 600)
+    expect(body).toMatch(/removeMeetingExtraction\(s, extractionSlug\(key\)\)/)
+    expect(body).toMatch(/delete idx\.ingested\[key\]/)
+    expect(body).toMatch(/idx\.revision \+= 1/)
+  })
+
+  it('the pending entity residue is visible, not silent: brainStatus carries cleanupPending', () => {
+    const status = sliceBetween('ipcMain.handle(IPC.brainStatus', 'ipcMain.handle(IPC.brainRead')
+    expect(status).toMatch(/cleanupPending: idx\.sourceRefreshRequested === true/)
+  })
+
+  it('the confirm dialog now names the extracted knowledge it deletes', () => {
+    expect(singleDelete()).toMatch(/its extracted knowledge from this device/)
+  })
+})
