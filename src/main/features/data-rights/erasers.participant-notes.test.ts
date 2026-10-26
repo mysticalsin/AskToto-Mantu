@@ -14,7 +14,7 @@ afterEach(() => {
 const ID_A = 'a'.repeat(32)
 const ID_B = 'b'.repeat(32)
 
-function setup() {
+function setup(remote?: () => Promise<'erased' | 'nothing' | 'failed' | 'not-configured'>) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'synthetic-participant-notes-')))
   roots.push(root)
   const meetings = join(root, 'Meetings')
@@ -37,7 +37,8 @@ function setup() {
     clearTaskBrowserProfile: noop,
     purgeOperatorQueue: noop,
     clearMainLog: async () => undefined,
-    runCredentialCleanup: noop
+    runCredentialCleanup: noop,
+    ...(remote ? { eraseOperatorMeetingData: remote } : {})
   } as unknown as ErasureHost
   return { meetings, inbox: join(meetings, 'Inbox'), eraser: createProductionErasers(host)['participant-notes']! }
 }
@@ -66,5 +67,20 @@ describe('participant notes erasure', () => {
     rmSync(t.inbox, { recursive: true })
     expect(await t.eraser.present?.()).toBe(false)
     expect(await t.eraser.erase()).toEqual({ outcome: 'nothing', count: 0 })
+  })
+
+  it('also erases the Operator-side data (CAP41-H1 G4): a remote erasure counts, a remote failure fails the row', async () => {
+    const erased = setup(async () => 'erased')
+    expect(await erased.eraser.erase()).toEqual({ outcome: 'erased', count: 0 })
+    const failed = setup(async () => 'failed')
+    writeFileSync(join(failed.inbox, `participant-notes-${ID_A}.md`), 'synthetic')
+    expect(await failed.eraser.erase()).toEqual({ outcome: 'failed', count: 1 })
+    expect(readdirSync(failed.inbox)).toEqual([])
+    const threw = setup(async () => {
+      throw new Error('offline')
+    })
+    expect((await threw.eraser.erase()).outcome).toBe('failed')
+    const none = setup(async () => 'nothing')
+    expect(await none.eraser.erase()).toEqual({ outcome: 'nothing', count: 0 })
   })
 })

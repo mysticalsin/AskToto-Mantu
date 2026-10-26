@@ -19,10 +19,13 @@ import {
   MEETING_PARTICIPANT_REFUSALS
 } from '@shared/meeting-participant/ipc'
 import type { MeetingParticipantDelivery } from '@shared/meeting-participant-settings'
+import { z } from 'zod'
 import { operatorHmacHeaders } from '../../operator-hmac-sign'
 
 const TIMEOUT_MS = 15_000
 const MAX_RESPONSE_CHARS = 16 * 1024
+/** The export lists a person's own claims, deliveries and audit rows: content-free metadata, but it can be long. */
+const MAX_EXPORT_RESPONSE_CHARS = 512 * 1024
 /** A notes package carries the transcript, so its answer may be large; still bounded. */
 const MAX_PACKAGE_RESPONSE_CHARS = 4 * 1024 * 1024
 
@@ -49,6 +52,19 @@ export type ClientOutcome<T> =
   | { kind: 'refused'; reason: MeetingParticipantRefusal }
   | { kind: 'gone' }
   | { kind: 'unavailable' }
+
+const ErasureResponseSchema = z.object({
+  ok: z.literal(true),
+  erased: z.object({ claims: z.number().int().nonnegative(), deliveries: z.number().int().nonnegative(), audit: z.number().int().nonnegative() })
+})
+const PersonalExportSchema = z.object({
+  ok: z.literal(true),
+  claims: z.array(z.unknown()).max(100_000),
+  deliveries: z.array(z.unknown()).max(100_000),
+  audit: z.array(z.unknown()).max(200_000)
+})
+export type OperatorErasure = z.infer<typeof ErasureResponseSchema>['erased']
+export type OperatorPersonalExport = Omit<z.infer<typeof PersonalExportSchema>, 'ok'>
 
 type Intent = ReturnType<typeof IntentResponseSchema.parse>
 type Status = ReturnType<typeof StatusResponseSchema.parse>
@@ -104,6 +120,20 @@ export class OperatorMeetingClient {
   /** The package is filed locally: the Operator deletes its copy. Repeating is harmless. */
   ackPackage(packageId: string): Promise<ClientOutcome<{ ok: true; alreadyAcked: boolean }>> {
     return this.call('POST', '/v1/meetings/package/ack', { id: packageId }, PackageAckResponseSchema)
+  }
+
+  /** Data rights (Article 17): the Operator deletes this person's meeting claims, deliveries and audit rows. Idempotent. */
+  async eraseServerData(): Promise<ClientOutcome<OperatorErasure>> {
+    const out = await this.call('POST', '/v1/meetings/data-rights/erase', {}, ErasureResponseSchema)
+    return out.kind === 'ok' ? { kind: 'ok', data: out.data.erased } : out
+  }
+
+  /** Data rights (Article 15): what the Operator holds about this person in the meeting tables (metadata, no transcripts). */
+  async exportServerData(): Promise<ClientOutcome<OperatorPersonalExport>> {
+    const out = await this.call('POST', '/v1/meetings/data-rights/export', {}, PersonalExportSchema, MAX_EXPORT_RESPONSE_CHARS)
+    if (out.kind !== 'ok') return out
+    const { ok: _ok, ...rest } = out.data
+    return { kind: 'ok', data: rest }
   }
 
   private async call<T>(

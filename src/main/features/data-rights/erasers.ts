@@ -32,6 +32,8 @@ export interface ErasureHost {
   clearHistoryCache(): void
   clearTaskBrowserProfile(): Promise<boolean>
   purgeOperatorQueue(): void
+  /** CAP-41 data rights: asks the Operator to erase this person's meeting claims, deliveries and audit rows. Absent in a host with none. */
+  eraseOperatorMeetingData?(): Promise<EraserOutcome>
   clearMainLog(): Promise<void>
   /** True while the rotated main.old.log is on disk (G95 P-06). Absent in a host with no rotated log to report. */
   rotatedMainLogPresent?(): Promise<boolean>
@@ -205,7 +207,18 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
     },
     'participant-notes': {
       async erase() {
-        return outcomeOf(await removeAll(await participantNotes(host)))
+        const local = outcomeOf(await removeAll(await participantNotes(host)))
+        if (!host.eraseOperatorMeetingData) return local
+        // The Operator's copy is part of the same erasure: a failure there fails the row, a deletion there counts as erased.
+        let remote: EraserOutcome
+        try {
+          remote = await host.eraseOperatorMeetingData()
+        } catch {
+          remote = 'failed'
+        }
+        if (remote === 'failed' || local.outcome === 'failed') return { outcome: 'failed', count: local.count }
+        if (remote === 'erased' && local.outcome === 'nothing') return { outcome: 'erased', count: local.count }
+        return local
       },
       async present() {
         return (await participantNotes(host)).length > 0

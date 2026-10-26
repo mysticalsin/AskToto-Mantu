@@ -15,7 +15,7 @@ import type {
   MeetingParticipantRegisterResult
 } from '@shared/meeting-participant/ipc'
 import type { MeetingParticipantDelivery } from '@shared/meeting-participant-settings'
-import type { OperatorMeetingClient } from './client'
+import type { OperatorMeetingClient, OperatorPersonalExport } from './client'
 import type { InboxWriter } from './inbox'
 
 export const STATUS_POLL_MS = 15_000
@@ -179,6 +179,7 @@ export class MeetingParticipantService {
             state: s.state,
             gaps: s.gaps,
             disabled: s.disabled,
+            ...(s.region ? { region: s.region } : {}),
             checkedAt: at,
             stale: false
           }
@@ -270,6 +271,28 @@ export class MeetingParticipantService {
     } catch {
       return 'failed'
     }
+  }
+
+  /**
+   * Data rights, Article 17: asks the Operator to delete what it holds about this person in the meeting tables. Reached
+   * from the erase flow, which is an explicit user action, so it is sent whenever a managed connection exists.
+   * `nothing` also covers a seat with no verified identity (the Operator holds nothing under it).
+   */
+  async eraseServerData(): Promise<'erased' | 'nothing' | 'failed' | 'not-configured'> {
+    const client = this.deps.client()
+    if (!client) return 'not-configured'
+    const out = await client.eraseServerData()
+    if (out.kind === 'ok') return out.data.claims + out.data.deliveries + out.data.audit > 0 ? 'erased' : 'nothing'
+    if (out.kind === 'refused' && out.reason === 'identity_unverified') return 'nothing'
+    return 'failed'
+  }
+
+  /** Data rights, Article 15: the Operator-side record of this person (metadata only), or null when unavailable. */
+  async exportServerData(): Promise<OperatorPersonalExport | null> {
+    const client = this.deps.client()
+    if (!client) return null
+    const out = await client.exportServerData()
+    return out.kind === 'ok' ? out.data : null
   }
 
   /** Opt-out or sign-out: withdraw whatever is tracked (best effort) and forget it. */

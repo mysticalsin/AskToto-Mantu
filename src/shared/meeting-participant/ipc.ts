@@ -61,6 +61,8 @@ export interface MeetingParticipantEntry {
   /** Number of gaps the notes carry (a failover or a withdrawn bot). */
   gaps: number
   disabled: 'kill_switch' | 'org_disabled' | null
+  /** The region the meeting is processed in, as the Operator reports it (EU or US); absent from an older Operator. */
+  region?: 'eu' | 'us'
   /** Epoch ms of the last successful status answer; null before the first one. */
   checkedAt: number | null
   /** True when the last poll failed: the values above are the last known ones. */
@@ -101,6 +103,7 @@ export const StatusResponseSchema = z.object({
   notesBy: z.string().max(200).nullable(),
   state: SESSION_STATE.nullable(),
   gaps: z.number().int().nonnegative().max(10_000),
-  disabled: z.enum(['kill_switch', 'org_disabled']).nullable()
+  disabled: z.enum(['kill_switch', 'org_disabled']).nullable(),
+  region: z.enum(['eu', 'us']).optional()
 })
 export const RefusalResponseSchema = z.object({ ok: z.literal(false), reason: z.string().max(40).optional() })
