@@ -513,12 +513,13 @@ describe('automatic Parakeet backup', () => {
     await reachReady(backup)
   })
 
-  it('replaces a corrupted state file with a fresh one and a new resume scope', async () => {
+  it('leaves a corrupted state file untouched and does not arm or download (audit2 A2)', async () => {
     await writeFile(statePath(), '{ definitely not json')
-    const { backup } = await boot()
+    const { backup, sched } = await boot()
     await backup.start()
-    expect((await readState()).resumeScope).toBe('scope-1')
-    expect((await readState()).manifestIdentity).toBe(IDENTITY)
+    expect(await readFile(statePath(), 'utf8')).toBe('{ definitely not json')
+    expect(sched.pending()).toHaveLength(0)
+    expect(server.requests).toHaveLength(0)
   })
 
   it('honours a persisted next attempt time but never earlier than 60 s after launch', async () => {

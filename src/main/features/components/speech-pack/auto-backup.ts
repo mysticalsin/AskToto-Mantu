@@ -223,7 +223,15 @@ export function createAutoBackup(ports: AutoBackupPorts) {
   return {
     /** Loads the persisted schedule and arms the first attempt (at least 60 s after launch). */
     async start(): Promise<void> {
-      const loaded = await ports.store.load()
+      let loaded: SpeechBackupState
+      try {
+        loaded = await ports.store.load()
+      } catch {
+        // The saved choice (maybe "turn off backup") cannot be read: fail closed. Never arm, never download and
+        // never write the state file this launch (state stays null, so persist/stop/action all do nothing).
+        if (!stopped) setStatus({ state: 'off' })
+        return
+      }
       if (stopped) return
       state = loaded
       if (state.manifestIdentity !== ports.manifestIdentity) {

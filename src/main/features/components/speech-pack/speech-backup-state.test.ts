@@ -1,10 +1,11 @@
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   createSpeechBackupStateStore,
   freshBackupState,
+  SpeechBackupStateUnreadableError,
   speechBackupStatePath,
   type SpeechBackupState
 } from './speech-backup-state'
@@ -65,19 +66,27 @@ describe('speech backup state store', () => {
     expect(await readdir(root)).toEqual(['speech-backup-state.json'])
   })
 
-  it('replaces an unparsable file with a fresh state and a new resume scope', async () => {
+  it('does not treat an unparsable file as fresh and never overwrites it', async () => {
     const path = speechBackupStatePath(root)
     await writeFile(path, '{not json')
     const store = createSpeechBackupStateStore(path, { newScope: () => 'scope-new-2' })
-    const state = await store.load()
-    expect(state.resumeScope).toBe('scope-new-2')
-    expect(state.attempts).toBe(0)
-    expect(state.userDisabled).toBe(false)
+    await expect(store.load()).rejects.toBeInstanceOf(SpeechBackupStateUnreadableError)
+    await expect(store.save(sample())).rejects.toBeInstanceOf(SpeechBackupStateUnreadableError)
+    expect(await readFile(path, 'utf8')).toBe('{not json')
+  })
+
+  it('does not treat a non-ENOENT read failure as fresh and never writes (audit2 A2)', async () => {
+    // A directory at the file path makes readFile fail with EISDIR, not ENOENT.
+    const path = speechBackupStatePath(root)
+    await mkdir(path)
+    const store = createSpeechBackupStateStore(path)
+    await expect(store.load()).rejects.toBeInstanceOf(SpeechBackupStateUnreadableError)
+    await expect(store.save(sample())).rejects.toBeInstanceOf(SpeechBackupStateUnreadableError)
+    expect(await readdir(root)).toEqual(['speech-backup-state.json'])
   })
 
   it('rejects unknown keys, a wrong schema number and out-of-range values as corrupt', async () => {
     const path = speechBackupStatePath(root)
-    const store = createSpeechBackupStateStore(path, { newScope: () => 'scope-new-3' })
     for (const bad of [
       { ...sample(), extra: 1 },
       { ...sample(), schema: 2 },
@@ -87,7 +96,7 @@ describe('speech backup state store', () => {
       { ...sample(), userDisabled: 'yes' }
     ]) {
       await writeFile(path, JSON.stringify(bad))
-      expect((await store.load()).resumeScope).toBe('scope-new-3')
+      await expect(createSpeechBackupStateStore(path).load()).rejects.toBeInstanceOf(SpeechBackupStateUnreadableError)
     }
   })
 

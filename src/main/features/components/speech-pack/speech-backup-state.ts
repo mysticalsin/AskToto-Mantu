@@ -44,8 +44,18 @@ export function freshBackupState(newScope: () => string = randomUUID): SpeechBac
   }
 }
 
+export class SpeechBackupStateUnreadableError extends Error {
+  constructor() {
+    super('speech backup state is unreadable')
+    this.name = 'SpeechBackupStateUnreadableError'
+  }
+}
+
 export interface SpeechBackupStateStore {
-  /** A missing, unreadable or invalid file reads as a fresh state with a new resume scope (so any partial is discarded). */
+  /**
+   * Only a missing file (ENOENT) reads as a fresh state with a new resume scope. Any other read or parse failure rejects
+   * with SpeechBackupStateUnreadableError and the store then refuses to save, so the file is left untouched.
+   */
   load(): Promise<SpeechBackupState>
   /** Validates, then writes to a temporary file and renames it into place. Writes are serialised. */
   save(state: SpeechBackupState): Promise<void>
@@ -56,20 +66,33 @@ export function createSpeechBackupStateStore(
   deps: { newScope?: () => string } = {}
 ): SpeechBackupStateStore {
   let chain: Promise<unknown> = Promise.resolve()
+  // Once a load failed for any reason but a missing file, the stored choice (e.g. "turn off backup") is unknown:
+  // this launch never overwrites the file.
+  let unreadable = false
   const read = async (): Promise<SpeechBackupState> => {
+    let text: string
     try {
-      const parsed = SpeechBackupStateSchema.safeParse(JSON.parse(await readFile(filePath, 'utf8')))
+      text = await readFile(filePath, 'utf8')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return freshBackupState(deps.newScope)
+      unreadable = true
+      throw new SpeechBackupStateUnreadableError()
+    }
+    try {
+      const parsed = SpeechBackupStateSchema.safeParse(JSON.parse(text))
       if (parsed.success) return parsed.data
     } catch {
-      // Unreadable or unparsable: fall through to a fresh state.
+      // Unparsable: handled below.
     }
-    return freshBackupState(deps.newScope)
+    unreadable = true
+    throw new SpeechBackupStateUnreadableError()
   }
   return {
     load: () => chain.then(read, read),
     async save(state) {
       const safe = SpeechBackupStateSchema.parse(state)
       const next = chain.then(async () => {
+        if (unreadable) throw new SpeechBackupStateUnreadableError()
         await mkdir(dirname(filePath), { recursive: true })
         const tmp = `${filePath}.tmp`
         try {
