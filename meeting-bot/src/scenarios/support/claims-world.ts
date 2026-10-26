@@ -12,8 +12,8 @@ import { FAKE_JOIN_URL, FakeMeetingProvider } from '../../fake/fake-meeting'
 import type { FakeMeetingOptions } from '../../fake/fake-meeting'
 import { FakeSummarizer, FakeTranscriber } from '../../fake/fake-transcriber'
 import { VirtualClock } from '../../fake/virtual-clock'
-import { buildDeliveryPackages } from '../../pipeline/delivery'
-import type { Recipient } from '../../pipeline/delivery'
+import { channelsFor } from '../../../../operator/src/meeting-delivery'
+import type { DeliveryPreference } from '../../../../operator/src/meeting-claims'
 import { exportMarkdown } from '../../pipeline/markdown'
 import type { MeetingGap } from '../../pipeline/markdown'
 import { computeMetrics } from '../../pipeline/metrics'
@@ -352,7 +352,7 @@ export interface Enrolled {
   userId: string
   claimId: string
   email?: string
-  delivery: Recipient['delivery']
+  delivery: DeliveryPreference
 }
 
 /** What the summary worker does once the session is `ended`: notes from the stored chunks, packages for the enrolled. */
@@ -368,13 +368,16 @@ export async function summarizeFromStore(
   const notes = await buildNotes(new FakeSummarizer(), chunks, roster)
   const metrics = computeMetrics(chunks)
   const markdown = exportMarkdown({ title: 'Launch sync', startedAt: 0, notes, segments: chunks, gaps, metrics })
-  const recipients: Recipient[] = enrolled.map((e) => ({
-    userId: e.userId,
-    email: e.email,
-    enrolled: true,
-    delivery: e.delivery
-  }))
-  const packages = buildDeliveryPackages({ meetingKey, title: 'Launch sync', notes, markdown, recipients })
+  // Routing is the Operator's (`channelsFor`, the authoritative delivery module): who receives what, and the vault
+  // fallback for an email preference without a verified address. This builds no package of its own.
+  const packages = enrolled.flatMap((e) =>
+    channelsFor(e.delivery, Boolean(e.email)).channels.map((channel) => ({
+      userId: e.userId,
+      channel,
+      to: channel === 'email' ? e.email : undefined,
+      body: { notes, markdown }
+    }))
+  )
   return { chunks, gaps, roster, notes, metrics, markdown, packages }
 }
 
@@ -401,7 +404,7 @@ export interface ClaimsWorld {
     name: string
     url?: string
     isOrganizer?: boolean
-    delivery?: Recipient['delivery']
+    delivery?: DeliveryPreference
     email?: string
     /** The organisation the person belongs to; default is the kit's POLICY org. One bot runs per (meeting, org). */
     orgId?: string
@@ -410,7 +413,7 @@ export interface ClaimsWorld {
   scriptMeeting(endAtMs?: number): void
 }
 
-export function buildClaimsWorld(options: Omit<FakeMeetingOptions, 'clock'> = {}): ClaimsWorld {
+export function buildClaimsWorld(options: ConstructorParameters<typeof SharedFakeMeeting>[1] = {}): ClaimsWorld {
   const clock = new VirtualClock(0)
   const kit = meetingKit()
   const lease = new ClaimsLeaseClient(kit.db, clock)

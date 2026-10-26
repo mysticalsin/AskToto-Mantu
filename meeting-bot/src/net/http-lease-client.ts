@@ -148,7 +148,7 @@ export class HttpLeaseClient implements LeaseClient {
   }
 
   /** The bot reached the meeting: the route is `in-meeting`; `atMs` is not sent (the Operator uses its own clock). */
-  async closeGap(f: LeaseFence): Promise<WriteResult> {
+  async closeGap(f: LeaseFence, _atMs?: number): Promise<WriteResult> {
     return this.write(await this.post('in-meeting', { claimId: f.claimId, epoch: f.epoch }))
   }
 

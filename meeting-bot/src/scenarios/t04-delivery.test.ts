@@ -1,44 +1,20 @@
 // T-04: delivery. One vault package per enrolled recipient, email only to enrolled addresses, nothing for others.
 import { describe, expect, it } from 'vitest'
-import { buildDeliveryPackages } from '../pipeline/delivery'
-import type { Recipient } from '../pipeline/delivery'
+import { channelsFor } from '../../../operator/src/meeting-delivery'
 import { summarize } from './pipeline-kit'
 import { buildWorld, scriptConversation } from './scenario-kit'
 
 describe('T-04 delivery', () => {
-  it('delivers to enrolled recipients only and never leaks private context', async () => {
-    const w = buildWorld()
-    scriptConversation(w, { endAtMs: 60_000 })
-    w.provider.participantJoins(0, { id: 'p-cleo', name: 'Cleo Demo' }) // in the meeting, never enrolled
-    await w.clock.advance(70_000)
-    await w.outcome
-    const r = await summarize(w)
-
-    const recipients: Recipient[] = [
-      { userId: 'u-ada', enrolled: true, delivery: 'vault', privateContext: 'PRIVATE: Ada salary notes' },
-      { userId: 'u-ben', enrolled: true, delivery: 'email', email: 'ben@example.test' },
-      { userId: 'u-dee', enrolled: true, delivery: 'both', email: 'dee@example.test' },
-      { userId: 'u-cleo', enrolled: false, delivery: 'both', email: 'cleo@example.test' },
-      { userId: 'u-eli', enrolled: true, delivery: 'none', email: 'eli@example.test' }
-    ]
-    const pk = buildDeliveryPackages({
-      meetingKey: w.config.meetingKey,
-      title: 'Launch sync',
-      notes: r.notes,
-      markdown: r.markdown,
-      recipients
-    })
-
-    expect(pk.filter((p) => p.channel === 'vault').map((p) => p.userId)).toEqual(['u-ada', 'u-dee'])
-    expect(pk.filter((p) => p.channel === 'email').map((p) => p.to)).toEqual([
-      'ben@example.test',
-      'dee@example.test'
-    ])
-    expect(pk.some((p) => p.userId === 'u-cleo' || p.userId === 'u-eli')).toBe(false)
-    const blob = JSON.stringify(pk)
-    expect(blob).not.toContain('cleo@example.test')
-    expect(blob).not.toContain('PRIVATE')
-    for (const p of pk) expect(p.body.markdown).toContain('## Action items')
+  // There is ONE delivery builder: the Operator's (operator/src/meeting-delivery.ts). The bot only posts the summary.
+  // Recipients (enrolled claims only), per-person action items, the private-context exclusion and the email/vault
+  // channels are proven end to end through the real routes in t04-delivery-routes.test.ts. Here: the channel rule.
+  it('routes each preference through the Operator rule, with a vault fallback for email without an address', () => {
+    expect(channelsFor('vault', false)).toEqual({ channels: ['vault'], fallback: false })
+    expect(channelsFor('email', true)).toEqual({ channels: ['email'], fallback: false })
+    expect(channelsFor('both', true)).toEqual({ channels: ['vault', 'email'], fallback: false })
+    expect(channelsFor('none', true)).toEqual({ channels: [], fallback: false })
+    expect(channelsFor('email', false)).toEqual({ channels: ['vault'], fallback: true })
+    expect(channelsFor('both', false)).toEqual({ channels: ['vault'], fallback: true })
   })
 
   it('delivers nothing for a meeting that was objected to', async () => {
