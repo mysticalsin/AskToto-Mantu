@@ -114,23 +114,24 @@ describe('resumeJournaledSaves saved identity gate', () => {
     expect(h.current()).toBeUndefined()
   })
 
-  it.each(['mismatch', 'unavailable', 'missing'] as const)(
-    'keeps an all-complete receipt on terminal %s identity',
-    async (identity) => {
-      const initial = allResumableStagesComplete()
-      const check = vi.fn(async () => identity)
-      const h = harness({ check, initial })
+  it.each([
+    'mismatch',
+    'unavailable',
+    'missing'
+  ] as const)('keeps an all-complete receipt on terminal %s identity', async (identity) => {
+    const initial = allResumableStagesComplete()
+    const check = vi.fn(async () => identity)
+    const h = harness({ check, initial })
 
-      const result = await resumeJournaledSaves(h.deps)
+    const result = await resumeJournaledSaves(h.deps)
 
-      expect(result).toEqual({ finished: 0, kept: 1, dropped: 0, abandoned: 0 })
-      expect(check).toHaveBeenCalledOnce()
-      expect(check).toHaveBeenCalledWith(initial.savedBasename, STARTED_AT, 0)
-      expect(h.events).toEqual([])
-      expect(h.current()?.completed).toEqual(['draft-cleanup', 'rebuild', 'ingest'])
-      expect(h.journal.remove).not.toHaveBeenCalled()
-    }
-  )
+    expect(result).toEqual({ finished: 0, kept: 1, dropped: 0, abandoned: 0 })
+    expect(check).toHaveBeenCalledOnce()
+    expect(check).toHaveBeenCalledWith(initial.savedBasename, STARTED_AT, 0)
+    expect(h.events).toEqual([])
+    expect(h.current()?.completed).toEqual(['draft-cleanup', 'rebuild', 'ingest'])
+    expect(h.journal.remove).not.toHaveBeenCalled()
+  })
 
   it('keeps an all-complete receipt when terminal verification rejects', async () => {
     const initial = allResumableStagesComplete()
