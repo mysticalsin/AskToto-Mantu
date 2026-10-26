@@ -2,24 +2,25 @@ import { execFileSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { leanSherpaForeignExcludes } from './lib/lean-sherpa-runtime.mjs'
+
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = join(SCRIPTS_DIR, '..')
 let runtimeAssetsChecked = false
 let leanPackageConfigured = false
 
 const ARCH_NAMES = { 0: 'ia32', 1: 'x64', 2: 'armv7l', 3: 'arm64', 4: 'universal' }
+// LS-2: the lean installer keeps sherpa-onnx-node, its own target's sherpa-onnx-<platform>-<arch> package and
+// out/main/parakeet-asr-host.* (the on-device Parakeet backup runtime). Foreign sherpa packages are excluded per target.
 const LEAN_EXCLUDES = [
   '!node_modules/@huggingface/transformers{,/**/*}',
   '!node_modules/@xenova/transformers{,/**/*}',
   '!node_modules/onnxruntime-common{,/**/*}',
   '!node_modules/onnxruntime-node{,/**/*}',
   '!node_modules/onnxruntime-web{,/**/*}',
-  '!node_modules/sherpa-onnx-node{,/**/*}',
-  '!node_modules/sherpa-onnx-*{,/**/*}',
   '!node_modules/sharp{,/**/*}',
   '!node_modules/@img{,/**/*}',
   '!out/main/whisper-asr-host.*',
-  '!out/main/parakeet-asr-host.*',
   '!out/main/parakeet-extract-host.*',
   '!out/main/speaker-embedding-host.*',
   '!out/renderer/assets/whisper.worker-*',
@@ -31,11 +32,11 @@ const LEAN_EXCLUDES = [
   '!**/*.tflite'
 ]
 
-function appendExcludes(config, key) {
+function appendExcludes(config, key, leanExcludes) {
   const current = Array.isArray(config[key]) ? config[key] : config[key] == null ? [] : [config[key]]
   if (current.length === 0) return
   if (current.every((entry) => typeof entry === 'string')) {
-    config[key] = [...current, ...LEAN_EXCLUDES]
+    config[key] = [...current, ...leanExcludes]
     return
   }
   if (!current.every((entry) => entry && typeof entry === 'object' && !Array.isArray(entry))) {
@@ -48,19 +49,20 @@ function appendExcludes(config, key) {
     if (!filters.every((filter) => typeof filter === 'string')) {
       throw new Error('Lean package file-set filters must be strings')
     }
-    return { ...entry, filter: [...filters, ...LEAN_EXCLUDES] }
+    return { ...entry, filter: [...filters, ...leanExcludes] }
   })
 }
 
-function configureLeanBuilder(context, stageRoot) {
+function configureLeanBuilder(context, stageRoot, platform, arch) {
+  const leanExcludes = [...LEAN_EXCLUDES, ...leanSherpaForeignExcludes(platform, arch)]
   const config = context.packager.config
   config.extraResources = [{ from: stageRoot, to: '.' }]
   config.extraMetadata = { ...(config.extraMetadata ?? {}), metisPackageProfile: 'lean' }
   if (config.mac) config.mac.extraResources = []
   if (config.win) config.win.extraResources = []
-  appendExcludes(config, 'files')
-  if (config.mac) appendExcludes(config.mac, 'files')
-  if (config.win) appendExcludes(config.win, 'files')
+  appendExcludes(config, 'files', leanExcludes)
+  if (config.mac) appendExcludes(config.mac, 'files', leanExcludes)
+  if (config.win) appendExcludes(config.win, 'files', leanExcludes)
 }
 
 /** Reject an incomplete offline payload before electron-builder creates a misleading app directory. */
@@ -89,7 +91,7 @@ export default async function beforePack(context) {
         cwd: REPO_ROOT,
         stdio: 'inherit'
       })
-      configureLeanBuilder(context, join(REPO_ROOT, 'build', 'lean-stage', 'resources'))
+      configureLeanBuilder(context, join(REPO_ROOT, 'build', 'lean-stage', 'resources'), platform, arch)
       leanPackageConfigured = true
     } else if (process.env.METIS_PACKAGE_ARCH !== arch) {
       throw new Error('One lean build invocation cannot mix package architectures')

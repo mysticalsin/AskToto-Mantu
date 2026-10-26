@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assertMacHelperSpeechUsage } from './lib/mac-helper-privacy.mjs'
 import { isForbiddenInferencePath } from './lib/forbidden-inference-path.mjs'
+import { assertLeanSherpaRuntime } from './lib/lean-sherpa-runtime.mjs'
 import { assertMachOArchitectures } from './lib/macho-architecture.mjs'
 import { parseLeanCheckerArgs } from './lib/lean-checker-args.mjs'
 import { leanAppIdentity } from './lib/lean-app-identity.mjs'
@@ -209,6 +210,8 @@ for (const relativePath of signedPayloads) {
   }
 }
 
+// LS-2: the lean installer carries the target's sherpa runtime and the Parakeet host, never weights or other runtimes.
+const runtimeAllowance = { platform, arch }
 const rawAsarEntries = listPackage(asarPath)
 const asarEntries = rawAsarEntries.map(normalizeEntry)
 const rendererScripts = rawAsarEntries.filter((entry) => {
@@ -227,7 +230,7 @@ if (
   throw new Error('Compiled renderer bundle does not carry the lean build-profile marker')
 }
 for (const entry of asarEntries) {
-  if (isForbiddenInferencePath(entry))
+  if (isForbiddenInferencePath(entry, runtimeAllowance))
     throw new Error(`Inference runtime/worker payload is present inside app.asar: ${entry}`)
 }
 
@@ -243,9 +246,14 @@ for (const path of unpackedEntries) {
     .slice(unpackedRoot.length + 1)
     .split('\\')
     .join('/')
-  if (isForbiddenInferencePath(relativePath)) {
+  if (isForbiddenInferencePath(relativePath, runtimeAllowance)) {
     throw new Error(`Inference runtime/weight payload is present in app.asar.unpacked: ${relativePath}`)
   }
+}
+
+assertLeanSherpaRuntime(join(unpackedRoot, 'node_modules'), platform, arch)
+if (!asarEntries.includes('/out/main/parakeet-asr-host.js')) {
+  throw new Error('The lean package is missing its on-device speech host out/main/parakeet-asr-host.js')
 }
 
 for (const forbiddenRoot of ['asr', 'models', 'ort', 'llama', 'local-llm']) {
@@ -264,7 +272,7 @@ for (const path of await treeFiles(resourcesRoot)) {
     .slice(resourcesRoot.length + 1)
     .split('\\')
     .join('/')
-  if (isForbiddenInferencePath(relativePath)) {
+  if (isForbiddenInferencePath(relativePath, runtimeAllowance)) {
     throw new Error(`Lean package contains an inference runtime/weight outside app.asar: ${relativePath}`)
   }
 }
