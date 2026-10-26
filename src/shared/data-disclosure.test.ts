@@ -96,7 +96,8 @@ describe('per-data-type disclosure table (G83)', () => {
       "When cloud speech isn't available and the on-device backup is ready, the meeting continues on this computer."
     )
     const components = DATA_DISCLOSURES.find((row) => row.id === 'app-components')
-    expect(components?.reads).toContain('on-device speech backup, downloaded automatically')
+    expect(components?.reads).toContain('on-device speech backup')
+    expect(components?.reads).toContain('huggingface.co')
     expect(components?.leavesDevice).toBe('never')
   })
 

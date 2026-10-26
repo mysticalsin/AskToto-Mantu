@@ -32,7 +32,7 @@ function readEpoch(deps: SpeechRouteIpcDependencies): string {
  * answers a plain boolean and does nothing else: it cannot start, stop or change a meeting.
  */
 export function registerSpeechRouteIpc(deps: SpeechRouteIpcDependencies): () => void {
-  let unkeyedEpoch: string | null = null
+  let acceptedEpoch: string | null = null
   deps.ipcMain.handle(SPEECH_ROUTE_IPC.switched, (event, raw): boolean => {
     deps.assertMainWindow(event)
     const parsed = SpeechRouteSwitchedSchema.safeParse(raw)
@@ -46,14 +46,14 @@ export function registerSpeechRouteIpc(deps: SpeechRouteIpcDependencies): () => 
     }
     const { startedAt, phase, code, fromMs } = parsed.data
     const epoch = readEpoch(deps)
-    if (startedAt !== undefined) {
-      // The first report per meeting wins; a repeat is neither audited nor stored.
-      if (!recordSpeechRouteSwitch(startedAt, phase === 'start' ? 0 : fromMs).inserted) return false
-    } else {
-      // Without a meeting start, one report per capture epoch is all a real switch can produce.
-      if (unkeyedEpoch === epoch) return false
-      unkeyedEpoch = epoch
-    }
+    // A meeting is one capture and switches at most once, so a capture accepts one report in all: a second one, with
+    // any meeting start or none, is neither audited nor stored (a forged stream of distinct starts stops here).
+    if (deps.captureEpoch && (epoch === '' || acceptedEpoch === epoch)) return false
+    // The first report per meeting wins; a repeat is neither audited nor stored.
+    if (startedAt !== undefined && !recordSpeechRouteSwitch(startedAt, phase === 'start' ? 0 : fromMs).inserted)
+      return false
+    if (startedAt === undefined && !deps.captureEpoch) return false
+    acceptedEpoch = epoch
     try {
       deps.audit('speech.route.fallback', { from: 'cloud', to: 'parakeet', phase, code })
     } catch {

@@ -80,6 +80,20 @@ describe('speech route IPC', () => {
     expect(audit).toHaveBeenCalledTimes(2)
   })
 
+  it('accepts one report per capture even when each forged report names a different meeting start [SEC-3]', () => {
+    const { handler, audit, world } = setup()
+    expect(handler({} as IpcMainInvokeEvent, { startedAt: 101, phase: 'mid', code: 'TRANSPORT', fromMs: 5 })).toBe(true)
+    for (let startedAt = 102; startedAt < 110; startedAt += 1) {
+      expect(handler({} as IpcMainInvokeEvent, { startedAt, phase: 'mid', code: 'TRANSPORT', fromMs: 5 })).toBe(false)
+      expect(speechRouteFor(startedAt)).toBeUndefined()
+    }
+    expect(handler({} as IpcMainInvokeEvent, { phase: 'mid', code: 'TIMEOUT', fromMs: 1 })).toBe(false)
+    expect(audit).toHaveBeenCalledOnce()
+    world.epoch = 'capture:2'
+    expect(handler({} as IpcMainInvokeEvent, { startedAt: 200, phase: 'mid', code: 'TRANSPORT', fromMs: 5 })).toBe(true)
+    expect(audit).toHaveBeenCalledTimes(2)
+  })
+
   it('refuses with no audit or route when no capture is active [SEC-3]', () => {
     const { handler, audit, world } = setup()
     world.capture = false
