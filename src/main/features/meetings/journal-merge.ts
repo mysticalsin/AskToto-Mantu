@@ -6,7 +6,7 @@ import {
   renderMeetingTranscriptAsync,
   rewriteStoredSpeechTranscriptAsync
 } from './meeting-speech'
-import { lineIdentityKey, type JournalRecord } from './journal-reader'
+import { dropRetractedRecords, lineIdentityKey, type JournalRecord } from './journal-reader'
 import { planPlainTail } from './journal-plain-merge'
 
 /**
@@ -79,9 +79,11 @@ function withSummaryFields(text: string, lines: readonly TranscriptLine[], start
 export async function mergeJournalIntoDraft(
   draftText: string,
   startedAt: number,
-  records: readonly JournalRecord[]
+  journalRecords: readonly JournalRecord[]
 ): Promise<DraftMergeResult> {
   try {
+    // Already dropped by the reader; repeated so a retracted line can never be merged back by any caller.
+    const records = dropRetractedRecords(journalRecords)
     if (records.length === 0) return { status: 'nothing-to-add' }
     const decoded = await decodeStoredMeetingSpeechAsync(draftText)
     if (!decoded.ok) return { status: 'unmergeable' }

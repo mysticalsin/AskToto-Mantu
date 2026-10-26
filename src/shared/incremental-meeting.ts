@@ -44,7 +44,9 @@ export type IncrementalMeetingIdentity = z.infer<typeof IncrementalMeetingIdenti
 export const IncrementalMeetingRecordSchema = z
   .object({
     identity: IncrementalMeetingIdentitySchema,
-    source: z.enum(['local-final', 'cloud-final']),
+    // `local-retract` is a tombstone: it carries the retracted on-device line (same time, role and text) under its own
+    // record identity, and the journal reader drops that line and the tombstone before any merge.
+    source: z.enum(['local-final', 'cloud-final', 'local-retract']),
     line: ExactTranscriptLineSchema
   })
   .strict()
@@ -52,7 +54,7 @@ export const IncrementalMeetingRecordSchema = z
     if (!Number.isSafeInteger(record.line.t) || Math.abs(record.line.t) > 8.64e15 || record.line.provisional === true) {
       context.addIssue({ code: z.ZodIssueCode.custom, path: ['line'] })
     }
-    if (record.source === 'local-final') {
+    if (record.source === 'local-final' || record.source === 'local-retract') {
       if (record.identity.kind !== 'local' || record.line.speech !== undefined) {
         context.addIssue({ code: z.ZodIssueCode.custom, path: ['identity'] })
       }
@@ -165,7 +167,7 @@ export type IncrementalMeetingCommandResult =
 
 export type IncrementalMeetingRecord = {
   identity: IncrementalMeetingIdentity
-  source: 'local-final' | 'cloud-final'
+  source: 'local-final' | 'cloud-final' | 'local-retract'
   line: TranscriptLine
 }
 

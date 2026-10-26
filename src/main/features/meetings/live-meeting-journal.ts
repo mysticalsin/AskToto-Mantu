@@ -118,6 +118,11 @@ export interface LiveMeetingJournal {
   append(input: LiveJournalAppendInput): Promise<LiveJournalAppendOutcome>
   /** One on-device final (CAP-06) through the same queue, ownership proof and refusal enums. Never rejects. */
   appendLocal(input: LiveJournalAppendLocalInput): Promise<LiveJournalAppendOutcome>
+  /**
+   * Removes one on-device line from recovery (an echo drop): appends a tombstone for it through the same queue and
+   * checks. The journal reader drops the line and the tombstone before any merge. Never rejects.
+   */
+  retractLocal(input: LiveJournalAppendLocalInput): Promise<LiveJournalAppendOutcome>
   /** Ends one meeting's session (meeting stop). Files stay for recovery. */
   close(startedAt: number): Promise<void>
   /** Ends the sessions of a revoked owner. A session opened signed out (`ownerKey` null) is never closed by it. */
@@ -204,13 +209,30 @@ function recordBytes(line: TranscriptLine): Uint8Array | null {
  * `liveMeetingJournalId`. The same utterance re-sent is the same record (a duplicate), never a second line.
  */
 export function liveMeetingLocalRecordId(startedAt: number, utteranceId: string): string {
-  const digest = createHash('sha256')
-    .update(`${LOCAL_ID_PREFIX}\0${startedAt}\0${utteranceId}`)
-    .digest()
+  const digest = createHash('sha256').update(`${LOCAL_ID_PREFIX}\0${startedAt}\0${utteranceId}`).digest()
   digest[6] = (digest[6]! & 0x0f) | 0x80
   digest[8] = (digest[8]! & 0x3f) | 0x80
   const hex = digest.subarray(0, 16).toString('hex')
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`
+}
+
+/** Identity of the tombstone for one retracted on-device line: its own id, so it never conflicts with the line's record. */
+export function liveMeetingLocalRetractRecordId(startedAt: number, utteranceId: string): string {
+  return liveMeetingLocalRecordId(startedAt, `retract\0${utteranceId}`)
+}
+
+/** The tombstone record for a retracted on-device line (the line it removes, under its own identity). */
+function localRetractBytes(input: LiveJournalAppendLocalInput): Uint8Array | null {
+  const line = input.line
+  if (line.speech !== undefined || line.provisional === true || typeof input.utteranceId !== 'string') return null
+  if (input.utteranceId.length === 0) return null
+  return new TextEncoder().encode(
+    JSON.stringify({
+      identity: { kind: 'local', recordId: liveMeetingLocalRetractRecordId(input.startedAt, input.utteranceId) },
+      source: 'local-retract',
+      line
+    })
+  )
 }
 
 /** The one canonical record for a committed on-device final, or null when the line is not one. */
@@ -488,75 +510,76 @@ export function createLiveMeetingJournal(deps: LiveMeetingJournalDeps): LiveMeet
     input: { startedAt: number; frameOwner: string },
     build: () => Uint8Array | null
   ): Promise<LiveJournalAppendOutcome> => {
-      try {
-        if (!enabled()) {
-          for (const session of [...sessions.values()]) void closeSession(session)
-          return refused('DISABLED')
-        }
-        sweep()
-        const binding = deps.bindingOf(input.startedAt)
-        if (!binding || binding.frameOwner !== input.frameOwner) return refused('NOT_OWNER')
-        const json = build()
-        if (!json) return refused('INVALID_RECORD')
-
-        let session = sessions.get(input.startedAt)
-        if (session && (session.frameOwner !== binding.frameOwner || session.ownerKey !== binding.ownerKey)) {
-          void closeSession(session)
-          session = undefined
-        }
-        if (!session) {
-          const failedAt = openFailedAt.get(input.startedAt)
-          if (failedAt !== undefined && now() - failedAt < LIVE_MEETING_JOURNAL_OPEN_RETRY_MS)
-            return refused('UNAVAILABLE')
-          const generation = deps.authGeneration()
-          if ((generationOf.get(input.startedAt) ?? generation) !== generation) return refused('STALE_OWNER')
-          generationOf.set(input.startedAt, generation)
-          while (generationOf.size > GENERATION_MEMORY) {
-            const oldest = generationOf.keys().next()
-            if (oldest.done) break
-            generationOf.delete(oldest.value)
-          }
-          const created: Session = {
-            startedAt: input.startedAt,
-            frameOwner: binding.frameOwner,
-            ownerKey: binding.ownerKey,
-            meetingId: liveMeetingJournalId(input.startedAt, binding.ownerKey),
-            generation,
-            disposed: false,
-            queue: [],
-            draining: null,
-            ready: Promise.resolve(false),
-            storage: undefined,
-            appender: undefined,
-            revision: 0,
-            refusals: new Map()
-          }
-          sessions.set(created.startedAt, created)
-          const known = idsOf.get(created.startedAt) ?? new Set<string>()
-          known.add(created.meetingId)
-          idsOf.set(created.startedAt, known)
-          while (idsOf.size > GENERATION_MEMORY) {
-            const oldest = idsOf.keys().next()
-            if (oldest.done) break
-            idsOf.delete(oldest.value)
-          }
-          created.ready = open(created)
-          session = created
-        }
-        if (session.queue.length >= queueMax) return refuse(session, 'QUEUE_FULL')
-        const target = session
-        return await new Promise<LiveJournalAppendOutcome>((resolve) => {
-          target.queue.push({ json, resolve })
-          drain(target)
-        })
-      } catch {
-        return refused('UNAVAILABLE')
+    try {
+      if (!enabled()) {
+        for (const session of [...sessions.values()]) void closeSession(session)
+        return refused('DISABLED')
       }
+      sweep()
+      const binding = deps.bindingOf(input.startedAt)
+      if (!binding || binding.frameOwner !== input.frameOwner) return refused('NOT_OWNER')
+      const json = build()
+      if (!json) return refused('INVALID_RECORD')
+
+      let session = sessions.get(input.startedAt)
+      if (session && (session.frameOwner !== binding.frameOwner || session.ownerKey !== binding.ownerKey)) {
+        void closeSession(session)
+        session = undefined
+      }
+      if (!session) {
+        const failedAt = openFailedAt.get(input.startedAt)
+        if (failedAt !== undefined && now() - failedAt < LIVE_MEETING_JOURNAL_OPEN_RETRY_MS)
+          return refused('UNAVAILABLE')
+        const generation = deps.authGeneration()
+        if ((generationOf.get(input.startedAt) ?? generation) !== generation) return refused('STALE_OWNER')
+        generationOf.set(input.startedAt, generation)
+        while (generationOf.size > GENERATION_MEMORY) {
+          const oldest = generationOf.keys().next()
+          if (oldest.done) break
+          generationOf.delete(oldest.value)
+        }
+        const created: Session = {
+          startedAt: input.startedAt,
+          frameOwner: binding.frameOwner,
+          ownerKey: binding.ownerKey,
+          meetingId: liveMeetingJournalId(input.startedAt, binding.ownerKey),
+          generation,
+          disposed: false,
+          queue: [],
+          draining: null,
+          ready: Promise.resolve(false),
+          storage: undefined,
+          appender: undefined,
+          revision: 0,
+          refusals: new Map()
+        }
+        sessions.set(created.startedAt, created)
+        const known = idsOf.get(created.startedAt) ?? new Set<string>()
+        known.add(created.meetingId)
+        idsOf.set(created.startedAt, known)
+        while (idsOf.size > GENERATION_MEMORY) {
+          const oldest = idsOf.keys().next()
+          if (oldest.done) break
+          idsOf.delete(oldest.value)
+        }
+        created.ready = open(created)
+        session = created
+      }
+      if (session.queue.length >= queueMax) return refuse(session, 'QUEUE_FULL')
+      const target = session
+      return await new Promise<LiveJournalAppendOutcome>((resolve) => {
+        target.queue.push({ json, resolve })
+        drain(target)
+      })
+    } catch {
+      return refused('UNAVAILABLE')
+    }
   }
 
   return {
     append: (input) => write(input, () => recordBytes(input.line)),
     appendLocal: (input) => write(input, () => localRecordBytes(input)),
+    retractLocal: (input) => write(input, () => localRetractBytes(input)),
     async close(startedAt) {
       const session = sessions.get(startedAt)
       if (session) await closeSession(session)

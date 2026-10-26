@@ -33,7 +33,11 @@ import { bootstrapUserMemory } from './user-memory-wiring'
 import { bootstrapMeetingRecord } from './meeting-record-wiring'
 import { bootstrapSuggestions } from './suggestions-wiring'
 import { defaultResearchSources } from '../features/suggestions/default-sources'
-import { bootstrapLiveMeetingJournal, localFinalJournalSink } from './live-meeting-journal-wiring'
+import {
+  bootstrapLiveMeetingJournal,
+  localFinalJournalSink,
+  localRetractJournalSink
+} from './live-meeting-journal-wiring'
 import type { LiveMeetingJournal } from '../features/meetings/live-meeting-journal'
 import { bindMeetingSpeechInvalidation, bootstrapMeetingSpeech } from './meeting-speech-persistence-wiring'
 import { bootMainMemoryPartitions } from './memory-partition-wiring'
@@ -145,6 +149,7 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
   const meetingContexts = bindMeetingContexts({
     onUtterance: translation.onUtterance,
     onLocalFinal: localFinalJournalSink(() => liveJournal),
+    onLocalRetract: localRetractJournalSink(() => liveJournal),
     ipcMain,
     authorizeSender,
     requireAuth: () => requireAuth(),

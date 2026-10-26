@@ -41,6 +41,25 @@ export interface JournalRecord {
   /** `cloud:<captureId>:<captureGeneration>:<streamGeneration>:<track>:<epoch>:<segmentIndex>`, or `local:<t>:<speaker>:<text>`. */
   identityKey: string | null
   line: TranscriptLine
+  /** A tombstone (an on-device line removed by an echo drop). `readJournal` never returns one. */
+  retract?: true
+}
+
+/**
+ * Removes every on-device line that has a later tombstone, and the tombstones themselves, so a retracted line is never
+ * merged back. A tombstone only ever matches an on-device line (no speech frame, so a `local:` key), never a cloud one.
+ */
+export function dropRetractedRecords(records: readonly JournalRecord[]): JournalRecord[] {
+  const retractedAt = new Map<string, number>()
+  for (const record of records) {
+    if (!record.retract || !record.identityKey?.startsWith('local:')) continue
+    retractedAt.set(record.identityKey, Math.max(retractedAt.get(record.identityKey) ?? 0, record.revision))
+  }
+  return records.filter((record) => {
+    if (record.retract) return false
+    const at = record.identityKey ? retractedAt.get(record.identityKey) : undefined
+    return at === undefined || record.revision > at
+  })
 }
 
 export type JournalState = IncrementalJournalSnapshot['state']
@@ -194,7 +213,8 @@ export async function readJournal(deps: JournalReaderDeps, meetingId: string): P
           records.push({
             revision: record.revision,
             identityKey: lineIdentityKey(parsed.data.line),
-            line: parsed.data.line
+            line: parsed.data.line,
+            ...(parsed.data.source === 'local-retract' ? { retract: true as const } : {})
           })
         },
         deps.readsAllowed
@@ -206,7 +226,7 @@ export async function readJournal(deps: JournalReaderDeps, meetingId: string): P
       await new Promise<void>((resolve) => setImmediate(resolve))
     }
     if (after !== snapshot.durableRevision) return { status: 'ignored', reason: 'read-failed' }
-    return { status: 'ok', meetingId, state: snapshot.state, records }
+    return { status: 'ok', meetingId, state: snapshot.state, records: dropRetractedRecords(records) }
   } catch {
     return { status: 'ignored', reason: 'read-failed' }
   } finally {

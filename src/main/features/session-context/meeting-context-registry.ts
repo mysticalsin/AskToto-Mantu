@@ -66,6 +66,16 @@ export interface MeetingContextRegistryDeps {
       line: { t: number; speaker: 'you' | 'them' | 'unknown'; text: string; name?: string; lang?: string }
     }
   ): void
+  /**
+   * An on-device line the ledger accepted a retraction for (an echo drop), so the live journal can remove it from crash
+   * recovery. Fires only for a retraction that applied. The text is meeting content: a listener must not log it. A
+   * throwing listener is contained.
+   */
+  onLocalRetract?(
+    frame: FrameKey,
+    meetingStartedAt: number,
+    retracted: { utteranceId: string; line: { t: number; speaker: 'you' | 'them' | 'unknown'; text: string } }
+  ): void
   /** Monotonic milliseconds, injectable for tests. */
   now?(): number
 }
@@ -587,7 +597,17 @@ export function createMeetingContextRegistry(deps: MeetingContextRegistryDeps): 
           endMs: startMs,
           speakerId: SPEAKER_IDS[known.speaker]
         })
-        if (retracted) context.localLines.delete(line.t)
+        if (retracted) {
+          context.localLines.delete(line.t)
+          try {
+            deps.onLocalRetract?.(context.frame, context.startedAt, {
+              utteranceId: known.utteranceId,
+              line: { t: line.t, speaker: known.speaker, text: known.text }
+            })
+          } catch {
+            // the journal never changes the canonical transcript
+          }
+        }
         return retracted
       } catch (error) {
         degrade(context, error)

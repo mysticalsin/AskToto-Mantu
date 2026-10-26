@@ -44,6 +44,8 @@ export interface MeetingContextsDeps {
   onUtterance?: MeetingContextRegistryDeps['onUtterance']
   /** CAP-06: a newly accepted on-device final, for the live meeting journal. Text is meeting content; never log it. */
   onLocalFinal?: MeetingContextRegistryDeps['onLocalFinal']
+  /** An on-device line removed by an echo drop, so the live meeting journal stops recovering it. Never log the text. */
+  onLocalRetract?: MeetingContextRegistryDeps['onLocalRetract']
   /** G12 queue-health recorder (`queue_wait_ms`, `queue_depth_peak`). Typed seam: absent until G12 lands here. */
   queueHealth?: QueueHealthSink
 }
@@ -77,6 +79,7 @@ export function bindMeetingContexts(deps: MeetingContextsDeps): MeetingContexts 
     queueHealth: deps.queueHealth,
     onUtterance: deps.onUtterance,
     onLocalFinal: deps.onLocalFinal,
+    onLocalRetract: deps.onLocalRetract,
     onOutputsStale: (frame, outputIds) => deps.sendOutputsStale?.(frame, outputIds)
   })
   deps.ownerSession.onRevoked((ref) => registry.closeFrame(ref.frameOwner))

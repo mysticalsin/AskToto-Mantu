@@ -86,6 +86,29 @@ export function localFinalJournalSink(
   }
 }
 
+/**
+ * The registry's `onLocalRetract` hook, bound the same way: an echo drop appends a tombstone so crash recovery never
+ * brings the removed line back. A missing journal or a refused write is dropped; capture never waits on the journal.
+ */
+export function localRetractJournalSink(
+  journal: () => Pick<LiveMeetingJournal, 'retractLocal'> | null | undefined
+): NonNullable<MeetingContextRegistryDeps['onLocalRetract']> {
+  return (frame, startedAt, retracted) => {
+    try {
+      void journal()
+        ?.retractLocal({
+          startedAt,
+          frameOwner: `${frame.processId}:${frame.routingId}`,
+          utteranceId: retracted.utteranceId,
+          line: retracted.line
+        })
+        .catch(() => undefined)
+    } catch {
+      // never into the capture path
+    }
+  }
+}
+
 const DEFAULT_KEYS: LiveJournalKeyCustody = {
   generate: generateContentKey,
   wrap: wrapContentKey,

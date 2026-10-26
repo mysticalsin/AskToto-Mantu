@@ -17,7 +17,12 @@ import {
 import type { AuthorizeSender } from '../ipc/sender-auth'
 import { resetSecretKeyCache } from '../secrets'
 import type { SettingsObservation } from '../settings-observation'
-import { bootstrapLiveMeetingJournal, liveMeetingJournalAllowed, localFinalJournalSink } from './live-meeting-journal-wiring'
+import {
+  bootstrapLiveMeetingJournal,
+  liveMeetingJournalAllowed,
+  localFinalJournalSink,
+  localRetractJournalSink
+} from './live-meeting-journal-wiring'
 
 vi.mock('electron')
 
@@ -265,6 +270,23 @@ describe('bootstrapLiveMeetingJournal', () => {
       frameOwner: '7:3',
       utteranceId: 'local:5',
       line: { t: STARTED_AT + 5, speaker: 'you', text: 'hello there', name: 'Ana', lang: 'en' }
+    })
+  })
+
+  it('forwards a registry local retraction to retractLocal, resolving the journal lazily', () => {
+    const retractLocal = vi.fn(async () => ({ status: 'durable' as const, duplicate: false }))
+    let journal: { retractLocal: typeof retractLocal } | null = null
+    const sink = localRetractJournalSink(() => journal as never)
+    const frame = { processId: 7, routingId: 3 }
+    const retracted = { utteranceId: 'local:5', line: { t: STARTED_AT + 5, speaker: 'you' as const, text: 'echo' } }
+    expect(() => sink(frame, STARTED_AT, retracted)).not.toThrow() // journal not built yet
+    journal = { retractLocal }
+    sink(frame, STARTED_AT, retracted)
+    expect(retractLocal).toHaveBeenCalledWith({
+      startedAt: STARTED_AT,
+      frameOwner: '7:3',
+      utteranceId: 'local:5',
+      line: { t: STARTED_AT + 5, speaker: 'you', text: 'echo' }
     })
   })
 

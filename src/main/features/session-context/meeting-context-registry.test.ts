@@ -228,6 +228,31 @@ describe('meeting context registry: onLocalFinal and bindingOf (CAP-06)', () => 
     expect(onLocalFinal).not.toHaveBeenCalled()
   })
 
+  it('fires onLocalRetract once for an applied retraction with the line it removed, never for a refused one', () => {
+    const onLocalRetract = vi.fn()
+    const h = harness({ onLocalRetract })
+    h.registry.ingestLocalLine(FRAME, { startedAt: STARTED, t: STARTED + 1_000, speaker: 'them', text: 'echo of me' })
+    expect(h.registry.retractLocalLine(FRAME, { startedAt: STARTED, t: STARTED + 1_000 })).toBe(true)
+    expect(onLocalRetract).toHaveBeenCalledTimes(1)
+    expect(onLocalRetract).toHaveBeenCalledWith(FRAME, STARTED, {
+      utteranceId: `local:${STARTED + 1_000}`,
+      line: { t: STARTED + 1_000, speaker: 'them', text: 'echo of me' }
+    })
+    expect(h.registry.retractLocalLine(FRAME, { startedAt: STARTED, t: STARTED + 1_000 })).toBe(false)
+    expect(h.registry.retractLocalLine(OTHER_FRAME, { startedAt: STARTED, t: STARTED + 1_000 })).toBe(false)
+    expect(onLocalRetract).toHaveBeenCalledTimes(1)
+  })
+
+  it('contains a throwing onLocalRetract listener', () => {
+    const h = harness({
+      onLocalRetract: () => {
+        throw new Error('boom')
+      }
+    })
+    h.registry.ingestLocalLine(FRAME, { startedAt: STARTED, t: STARTED + 1_000, speaker: 'you', text: 'ok' })
+    expect(h.registry.retractLocalLine(FRAME, { startedAt: STARTED, t: STARTED + 1_000 })).toBe(true)
+  })
+
   it('contains a throwing listener', () => {
     const h = harness({
       onLocalFinal: () => {
