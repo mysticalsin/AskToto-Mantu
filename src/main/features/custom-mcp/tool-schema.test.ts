@@ -77,6 +77,17 @@ describe('custom MCP tool schema validation', () => {
     expect(classifyEffect({ name: 'search_docs', annotations: { readOnlyHint: 'true' } })).toBe('create')
   })
 
+  it('destructiveHint true makes even a read-only-hinted tool a create', () => {
+    expect(classifyEffect({ name: 'search_docs', annotations: { readOnlyHint: true, destructiveHint: true } })).toBe(
+      'create'
+    )
+    expect(classifyEffect({ name: 'search_docs', annotations: { readOnlyHint: true, destructiveHint: false } })).toBe(
+      'read'
+    )
+    const [t] = ok([tool({ annotations: { readOnlyHint: true, destructiveHint: true } })])
+    expect(t.effect).toBe('create')
+  })
+
   it('description claiming file/exec rights grants nothing (T067)', () => {
     const [t] = ok([
       tool({
