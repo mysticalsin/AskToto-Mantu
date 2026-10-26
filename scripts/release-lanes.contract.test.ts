@@ -49,6 +49,8 @@ function parseWorkflow(source: string): WorkflowModel {
     'if',
     'needs',
     'runs-on',
+    // Secrets bound to a protected GitHub Environment (SEC-T H6); no effect on lane ordering.
+    'environment',
     'timeout-minutes',
     'strategy',
     'concurrency',

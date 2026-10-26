@@ -58,6 +58,7 @@ jobs:
     name: Release decision
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    environment: release
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -124,13 +125,17 @@ jobs:
         env:
           METIS_FEEDBACK_EMAIL: ${{ vars.METIS_FEEDBACK_EMAIL }}
       - run: npm test
-      - run: npm audit --audit-level=critical
+      # Blocks every high and critical advisory; only findings confined to the pruned @dust-tt bundle are
+      # excused (see scripts/check-audit.mjs). Never a critical-only gate.
+      - name: Dependency audit (block on high and critical)
+        run: node scripts/check-audit.mjs
 
   release-macos:
     name: macOS release
     if: github.event_name == 'push'
     needs: release-quality
     runs-on: macos-latest
+    environment: release
     # Notarization blocks on Apple's queue, which is usually minutes but has had documented multi-hour
     # degradations; 45 min was tight enough that a slow queue killed the job with no partial-progress
     # recovery (retry re-downloads/rebuilds from scratch). 90 min gives the notarization wait real room
@@ -293,6 +298,7 @@ jobs:
     if: github.event_name == 'push'
     needs: release-quality
     runs-on: windows-latest
+    environment: release
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -422,6 +428,7 @@ jobs:
     if: github.event_name == 'push'
     needs: [release-macos, release-decision]
     runs-on: ubuntu-latest
+    environment: release
     timeout-minutes: 90
     concurrency:
       group: metis-release-publish-${{ github.ref }}
@@ -447,6 +454,7 @@ jobs:
     if: github.event_name == 'push'
     needs: [release-windows, release-decision]
     runs-on: ubuntu-latest
+    environment: release
     timeout-minutes: 90
     concurrency:
       group: metis-release-publish-${{ github.ref }}

@@ -156,6 +156,8 @@ jobs:
     name: Build ${{ matrix.variant }}
     needs: guard
     runs-on: macos-latest
+    # Binds the QA identity and QA enrolment secrets to a named environment (no Developer ID here).
+    environment: qa-candidate
     timeout-minutes: 120
     strategy:
       matrix:
