@@ -17,6 +17,7 @@ import { constants as fsConstants } from 'node:fs'
 import { lstat, mkdir, open, readFile, rename, rm, stat, statfs, unlink, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { isHtmlContentType, looksLikeAccessRedirect, looksLikeHtmlBytes } from '../../../../shared/bundle-response'
+import { createPacer } from './download-pacing'
 import { SpeechPackError } from './errors'
 import { isImmutableUrl } from './manifest'
 
@@ -28,6 +29,8 @@ export interface DownloadTiming {
   backoffBaseMs: number
   backoffCapMs: number
   retryAfterCapMs: number
+  /** Average rate cap in bytes per second. Absent or non-positive means unlimited (explicit installs). */
+  maxBytesPerSecond?: number
 }
 
 export const DEFAULT_TIMING: DownloadTiming = {
@@ -43,6 +46,8 @@ export interface DownloadDeps {
   fetch: typeof fetch
   sleep: (ms: number) => Promise<void>
   random: () => number
+  /** Clock for rate pacing; defaults to Date.now. */
+  now?: () => number
   timing: DownloadTiming
   /** File-operation seams keep partial cleanup ordering deterministic in tests. */
   openFile?: typeof open
@@ -412,6 +417,21 @@ function validatorOf(headers: Headers): string | null {
   return headers.get('last-modified')
 }
 
+/** Waits `ms` through `deps.sleep`, returning early when the caller's signal aborts (pause and cancel stay prompt). */
+async function abortableSleep(ms: number, signal: AbortSignal, deps: DownloadDeps): Promise<void> {
+  const stopWaiting = new AbortController()
+  try {
+    await Promise.race([
+      deps.sleep(ms),
+      new Promise<void>((resolve) =>
+        signal.addEventListener('abort', () => resolve(), { once: true, signal: stopWaiting.signal })
+      )
+    ])
+  } finally {
+    stopWaiting.abort()
+  }
+}
+
 async function request(
   url: string,
   headers: Record<string, string>,
@@ -566,6 +586,7 @@ async function transferOnce(req: DownloadRequest, deps: DownloadDeps): Promise<v
       let written = offset
       let receivedInRange = 0
       let first = true
+      const pace = createPacer(timing.maxBytesPerSecond, deps.now ?? Date.now)
       arm(timing.idleTimeoutMs)
       for (;;) {
         if (req.authorize && !req.authorize()) throw new SpeechPackError('policy', 'transfer is no longer authorized')
@@ -591,6 +612,15 @@ async function transferOnce(req: DownloadRequest, deps: DownloadDeps): Promise<v
         written += value.byteLength
         receivedInRange += value.byteLength
         req.onProgress(written)
+        const pause = pace?.(value.byteLength) ?? 0
+        if (pause > 0) {
+          // Pacing sleeps are the transfer's own, not idleness: keep the idle watchdog from firing, then re-arm it.
+          clearTimeout(timer)
+          await abortableSleep(pause, ctrl.signal, deps)
+          // Only the caller's cancel can end the pause early; stop here rather than wait on a body that never errors.
+          if (req.signal.aborted) throw req.signal.reason
+          arm(timing.idleTimeoutMs)
+        }
       }
     } finally {
       try {
@@ -682,17 +712,7 @@ export async function downloadVerified(req: DownloadRequest, deps: DownloadDeps)
         Math.min(timing.backoffCapMs, timing.backoffBaseMs * 2 ** (attempts - 1)) * (0.5 + deps.random() / 2)
       const wait = Math.max(backoff, Math.min(err.retryAfterMs, timing.retryAfterCapMs))
       // Pause and cancel must not wait out a long Retry-After.
-      const stopWaiting = new AbortController()
-      try {
-        await Promise.race([
-          deps.sleep(wait),
-          new Promise<void>((resolve) =>
-            req.signal.addEventListener('abort', () => resolve(), { once: true, signal: stopWaiting.signal })
-          )
-        ])
-      } finally {
-        stopWaiting.abort()
-      }
+      await abortableSleep(wait, req.signal, deps)
     }
   }
 }
