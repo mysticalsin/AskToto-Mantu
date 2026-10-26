@@ -1,5 +1,6 @@
 import { CUSTOM_MCP_MAX_TOOLS } from '@shared/custom-mcp'
 import { actionDigest } from '../../action-guard'
+import { canonicalCommand, canonicalUrl } from './canonical'
 
 /** Resolved enterprise policy for custom MCP servers. Only the admin-managed file can grant. */
 export interface CustomMcpPolicy {
@@ -10,9 +11,22 @@ export interface CustomMcpPolicy {
   /** null = no host restriction beyond the egress guard. */
   allowedHosts: readonly string[] | null
   maxTools: number
-  /** The rule a blanket denial names (`allow:false` only). */
+  /** The per-organisation server allowlist. null = no list (default); a list refuses every unlisted server. */
+  servers: ReadonlyArray<PolicyServer> | null
+  /** Distinct kill switch: refuses every custom MCP call and the m365 source. */
+  killSwitch: boolean
+  /** Built-in Microsoft 365 read source. `sharePoint` only counts when `enabled`. */
+  m365: { enabled: boolean; sharePoint: boolean }
+  /** The rule a blanket denial names (`allow:false`, the kill switch, or an invalid block). */
   deniedRule?: string
 }
+
+/** One allowlisted server. `tools` / `scopes` null = no restriction beyond the other checks. Lists are sorted. */
+export type PolicyServer =
+  | { kind: 'url'; url: string; tools: string[] | null; scopes: string[] | null }
+  | { kind: 'command'; path: string; sha256: string; tools: string[] | null; scopes: string[] | null }
+
+const DEFAULT_M365: { enabled: boolean; sharePoint: boolean } = Object.freeze({ enabled: false, sharePoint: false })
 
 /**
  * The decided default when no admin policy file exists (S-09): custom MCP is ALLOWED, public HTTPS only (no stdio, no
@@ -25,7 +39,10 @@ const DEFAULT_POLICY: CustomMcpPolicy = Object.freeze({
   stdioExecutables: Object.freeze([]) as ReadonlyArray<{ path: string; sha256: string }>,
   allowPrivateNetwork: false,
   allowedHosts: null,
-  maxTools: CUSTOM_MCP_MAX_TOOLS
+  maxTools: CUSTOM_MCP_MAX_TOOLS,
+  servers: null,
+  killSwitch: false,
+  m365: DEFAULT_M365
 })
 
 const DENY_INVALID: CustomMcpPolicy = Object.freeze({
@@ -55,7 +72,71 @@ const hostList = (value: unknown): string[] | null =>
     ? (value as string[]).map((h) => h.trim().toLowerCase()).filter(Boolean)
     : null
 
-function parseAdmin(b: Record<string, unknown>): CustomMcpPolicy | null {
+const SHA256 = /^[a-f0-9]{64}$/i
+
+/** Optional string list: absent/null = null (no restriction), malformed = 'bad'. Sorted and de-duplicated. */
+function optList(value: unknown): string[] | null | 'bad' {
+  if (value === undefined || value === null) return null
+  if (!Array.isArray(value)) return 'bad'
+  if (!value.every((v) => typeof v === 'string' && v.trim() !== '' && v.length <= 256)) return 'bad'
+  return [...new Set((value as string[]).map((v) => v.trim()))].sort()
+}
+
+function parseServers(value: unknown, platform: NodeJS.Platform): PolicyServer[] | null {
+  if (!Array.isArray(value)) return null
+  const out: PolicyServer[] = []
+  for (const item of value) {
+    if (!isRecord(item)) return null
+    const tools = optList(item.tools)
+    const scopes = optList(item.scopes)
+    if (tools === 'bad' || scopes === 'bad') return null
+    const hasUrl = item.url !== undefined
+    const hasCommand = item.command !== undefined
+    if (hasUrl === hasCommand) return null
+    if (hasUrl) {
+      const url = typeof item.url === 'string' ? canonicalUrl(item.url) : null
+      if (!url?.startsWith('https://')) return null
+      out.push({ kind: 'url', url, tools, scopes })
+    } else {
+      const c = item.command
+      if (!isRecord(c) || typeof c.path !== 'string' || !c.path.trim() || typeof c.sha256 !== 'string') return null
+      if (!SHA256.test(c.sha256)) return null
+      out.push({
+        kind: 'command',
+        path: canonicalCommand(c.path.trim(), platform),
+        sha256: c.sha256.toLowerCase(),
+        tools,
+        scopes
+      })
+    }
+  }
+  return out
+}
+
+function parseM365(value: unknown): { enabled: boolean; sharePoint: boolean } | null {
+  if (!isRecord(value) || typeof value.enabled !== 'boolean') return null
+  if (value.sharePoint !== undefined && typeof value.sharePoint !== 'boolean') return null
+  return { enabled: value.enabled, sharePoint: value.enabled && value.sharePoint === true }
+}
+
+/** Identity of an allowlist entry (canonical URL, or canonical path plus pinned hash). */
+export const serverKey = (s: PolicyServer): string => (s.kind === 'url' ? `url:${s.url}` : `cmd:${s.path}:${s.sha256}`)
+
+const narrowList = (a: readonly string[] | null, b: readonly string[] | null): string[] | null =>
+  a === null ? (b === null ? null : [...b]) : b === null ? [...a] : a.filter((x) => b.includes(x))
+
+/** The user's list can only keep admin entries (and shrink their tools and scopes); it never adds or widens. */
+function narrowServers(admin: readonly PolicyServer[] | null, user: readonly PolicyServer[]): PolicyServer[] {
+  if (admin === null) return [...user]
+  const out: PolicyServer[] = []
+  for (const a of admin) {
+    const u = user.find((x) => serverKey(x) === serverKey(a))
+    if (u) out.push({ ...a, tools: narrowList(a.tools, u.tools), scopes: narrowList(a.scopes, u.scopes) })
+  }
+  return out
+}
+
+function parseAdmin(b: Record<string, unknown>, platform: NodeJS.Platform): CustomMcpPolicy | null {
   const bool = (key: string, fallback: boolean): boolean | null =>
     b[key] === undefined ? fallback : typeof b[key] === 'boolean' ? b[key] : null
   const allow = bool('allow', true)
@@ -82,15 +163,47 @@ function parseAdmin(b: Record<string, unknown>): CustomMcpPolicy | null {
     if (typeof b.maxTools !== 'number' || !Number.isInteger(b.maxTools) || b.maxTools < 0) return null
     maxTools = Math.min(b.maxTools, CUSTOM_MCP_MAX_TOOLS)
   }
-  return {
-    allow,
-    allowStdio,
-    stdioExecutables,
-    allowPrivateNetwork,
-    allowedHosts,
-    maxTools,
-    ...(allow ? {} : { deniedRule: 'customMcp.allow' })
+  let servers: PolicyServer[] | null = null
+  if (b.servers !== undefined && b.servers !== null) {
+    servers = parseServers(b.servers, platform)
+    if (!servers) return null
   }
+  const killSwitch = bool('killSwitch', false)
+  if (killSwitch === null) return null
+  let m365 = DEFAULT_M365
+  if (b.m365 !== undefined) {
+    const parsed = parseM365(b.m365)
+    if (!parsed) return null
+    m365 = parsed
+  }
+  const base = { allowStdio, stdioExecutables, allowPrivateNetwork, allowedHosts, maxTools, servers, m365 }
+  if (killSwitch) return { ...base, allow: false, killSwitch: true, deniedRule: 'customMcp.killSwitch' }
+  return { ...base, allow, killSwitch: false, ...(allow ? {} : { deniedRule: 'customMcp.allow' }) }
+}
+
+/**
+ * Allowlist lookup for an https server. `listed:false` = a list exists and this URL is not on it. `entry` is the
+ * matching entry (null when there is no list, so nothing further restricts it).
+ */
+export function listedHttpsServer(
+  policy: CustomMcpPolicy,
+  rawUrl: string
+): { listed: true; entry: PolicyServer | null } | { listed: false } {
+  if (policy.servers === null) return { listed: true, entry: null }
+  const url = canonicalUrl(rawUrl)
+  const entry = url === null ? undefined : policy.servers.find((s) => s.kind === 'url' && s.url === url)
+  return entry ? { listed: true, entry } : { listed: false }
+}
+
+/** Is this tool allowed by the server's own tools list (no list = every tool)? */
+export const toolListed = (entry: PolicyServer | null, tool: string): boolean =>
+  entry === null || entry.tools === null || entry.tools.includes(tool)
+
+/** Why the built-in Microsoft 365 read source may not run, or null. The kill switch applies to it as well. */
+export function m365Refusal(policy: CustomMcpPolicy): string | null {
+  if (policy.killSwitch) return 'customMcp.killSwitch'
+  if (policy.deniedRule === 'customMcp.invalid') return 'customMcp.invalid'
+  return policy.m365.enabled ? null : 'customMcp.m365'
 }
 
 /**
@@ -102,14 +215,16 @@ function parseAdmin(b: Record<string, unknown>): CustomMcpPolicy | null {
 export function readCustomMcpPolicy(
   adminRaw: string | null,
   userRaw: string | null,
-  adminUnusable = false
+  adminUnusable = false,
+  /** Injected so Windows path pinning is testable on any host. */
+  platform: NodeJS.Platform = process.platform
 ): CustomMcpPolicy {
   if (adminUnusable) return DENY_INVALID
   const adminBlock = block(adminRaw)
   if (adminBlock === null) return DENY_INVALID
   let policy: CustomMcpPolicy = DEFAULT_POLICY
   if (adminBlock) {
-    const parsed = parseAdmin(adminBlock)
+    const parsed = parseAdmin(adminBlock, platform)
     if (!parsed) return DENY_INVALID
     policy = parsed
   }
@@ -117,7 +232,30 @@ export function readCustomMcpPolicy(
   const userBlock = block(userRaw)
   if (userBlock === null) return DENY_INVALID
   if (!userBlock) return policy
-  if (userBlock.allow === false) return { ...policy, allow: false, deniedRule: 'customMcp.allow' }
+  // Everything below can only narrow. Malformed restrictions fail closed rather than being ignored.
+  if (userBlock.killSwitch !== undefined && typeof userBlock.killSwitch !== 'boolean') return DENY_INVALID
+  if (userBlock.servers !== undefined && userBlock.servers !== null) {
+    const userServers = parseServers(userBlock.servers, platform)
+    if (!userServers) return DENY_INVALID
+    policy = { ...policy, servers: narrowServers(policy.servers, userServers) }
+  }
+  if (userBlock.m365 !== undefined) {
+    const userM365 = parseM365(userBlock.m365)
+    if (!userM365) return DENY_INVALID
+    policy = {
+      ...policy,
+      m365: {
+        enabled: policy.m365.enabled && userM365.enabled,
+        sharePoint: policy.m365.sharePoint && userM365.enabled && userM365.sharePoint
+      }
+    }
+  }
+  if (userBlock.killSwitch === true) {
+    return { ...policy, allow: false, killSwitch: true, deniedRule: 'customMcp.killSwitch' }
+  }
+  if (userBlock.allow === false) {
+    return { ...policy, allow: false, deniedRule: policy.killSwitch ? policy.deniedRule : 'customMcp.allow' }
+  }
   if (typeof userBlock.maxTools === 'number' && Number.isInteger(userBlock.maxTools) && userBlock.maxTools >= 0) {
     policy = { ...policy, maxTools: Math.min(policy.maxTools, userBlock.maxTools) }
   }
@@ -141,6 +279,11 @@ export function policyDigest(policy: CustomMcpPolicy): string {
     stdioExecutables: [...policy.stdioExecutables].sort((a, b) => a.path.localeCompare(b.path)),
     allowPrivateNetwork: policy.allowPrivateNetwork,
     allowedHosts: policy.allowedHosts ? [...policy.allowedHosts].sort() : null,
-    maxTools: policy.maxTools
+    maxTools: policy.maxTools,
+    servers: policy.servers
+      ? policy.servers.map((s) => ({ ...s, key: serverKey(s) })).sort((a, b) => a.key.localeCompare(b.key))
+      : null,
+    killSwitch: policy.killSwitch,
+    m365: policy.m365
   })
 }
