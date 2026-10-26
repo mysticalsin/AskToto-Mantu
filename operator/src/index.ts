@@ -956,7 +956,7 @@ export default {
       return
     }
     const store: OperatorStore = d1Store(env.DB)
-    // Retention (which closes stale sessions as its last step), then G81 usage reconciliation; see cron.ts.
+    // Retention (which closes stale sessions as its last step), the CAP-41 meeting retention sweep, then G81 usage reconciliation; see cron.ts.
     await runNightly(store, env.DB, Date.now())
   }
 }
