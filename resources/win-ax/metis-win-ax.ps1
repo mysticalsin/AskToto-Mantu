@@ -203,6 +203,9 @@ $script:WatchdogArmed = $true
 $TerminalProcesses = @('windowsterminal', 'wt', 'openconsole', 'conhost', 'cmd', 'powershell', 'powershell_ise', 'pwsh', 'wsl', 'wslhost', 'bash', 'ssh', 'putty', 'kitty', 'mobaxterm', 'securecrt', 'hyper', 'termius', 'terminus', 'wezterm-gui', 'alacritty', 'mintty', 'conemu', 'conemu64', 'tabby', 'fluent-terminal')
 $TerminalClasses = @('CASCADIA_HOSTING_WINDOW_CLASS', 'ConsoleWindowClass', 'PseudoConsoleWindow', 'mintty', 'VirtualConsoleClass', 'org.wezfurlong.wezterm')
 $TerminalElementClasses = @('TermControl', 'TerminalControl')
+# A console window is owned (GetWindowThreadProcessId) by the client process, while its UI Automation provider lives in the
+# console host that serves it. These are the only window classes and provider images allowed to differ by pid.
+$ConsoleHostImages = @{ 'ConsoleWindowClass' = @('conhost', 'openconsole'); 'CASCADIA_HOSTING_WINDOW_CLASS' = @('windowsterminal') }
 
 # Terminal path = inert text, trailing blanks trimmed, no readback ("unverified"), never Return. Unknown hosts (no process
 # name, no window class, or anything that throws while classifying) and embedded terminals (an element whose name,
@@ -217,6 +220,30 @@ function Test-Terminal($procName, $cls, $info) {
     if ($label.Length -le 400 -and $label -match '(?i)terminal|console|\bshell\b|xterm|\bpty\b|konsole') { return $true }
     return $false
   } catch { return $true }
+}
+
+# The console-host pair: the focused element's process differs from the foreground window owner only when the window is a
+# console host class, the element's image is that class's console host, both start times are known, and one process is
+# the direct parent of the other (and started first). Anything else is not a pair (fail closed).
+function Test-ConsoleHostPair($fg, [int]$ownerPid, [int]$elementPid) {
+  try {
+    $cls = [MetisWin]::ClassName($fg)
+    if ([string]::IsNullOrEmpty($cls) -or -not $ConsoleHostImages.ContainsKey($cls)) { return $false }
+    if ($ownerPid -le 0 -or $elementPid -le 0 -or $ownerPid -eq $elementPid) { return $false }
+    $elementProc = [System.Diagnostics.Process]::GetProcessById($elementPid)
+    $ownerProc = [System.Diagnostics.Process]::GetProcessById($ownerPid)
+    if ($ConsoleHostImages[$cls] -notcontains $elementProc.ProcessName.ToLowerInvariant()) { return $false }
+    $elementStart = [long]([DateTimeOffset]$elementProc.StartTime).ToUnixTimeMilliseconds()
+    $ownerStart = [long]([DateTimeOffset]$ownerProc.StartTime).ToUnixTimeMilliseconds()
+    if ($elementStart -le 0 -or $ownerStart -le 0) { return $false }
+    $parents = @{}
+    foreach ($row in @(Get-CimInstance -ClassName Win32_Process -Filter ('ProcessId=' + $elementPid + ' OR ProcessId=' + $ownerPid) -ErrorAction Stop)) {
+      $parents[[int]$row.ProcessId] = [int]$row.ParentProcessId
+    }
+    if ($parents.ContainsKey($ownerPid) -and $parents[$ownerPid] -eq $elementPid) { return ($elementStart -le $ownerStart) }
+    if ($parents.ContainsKey($elementPid) -and $parents[$elementPid] -eq $ownerPid) { return ($ownerStart -le $elementStart) }
+    return $false
+  } catch { return $false }
 }
 
 # The opaque element handle: the UI Automation runtime id (hashed when long). Never the text.
@@ -290,11 +317,18 @@ function Resolve-Focus() {
   try { $element = [System.Windows.Automation.AutomationElement]::FocusedElement } catch { return @{ kind = 'no_focus' } }
   if ($null -eq $element) { return @{ kind = 'no_focus' } }
   $info = $element.Current
-  if ([int]$info.ProcessId -ne [int]$fgPid) { return @{ kind = 'no_focus' } }
+  $bindPid = [int]$fgPid
+  $consolePair = $false
+  if ([int]$info.ProcessId -ne $bindPid) {
+    # Only a verified console-host pair may differ; the snapshot then binds to the element's own process.
+    if (-not (Test-ConsoleHostPair $fg $bindPid ([int]$info.ProcessId))) { return @{ kind = 'no_focus' } }
+    $consolePair = $true
+    $bindPid = [int]$info.ProcessId
+  }
   # The element must live in the foreground window itself, not merely in the same process.
   $root = Get-RootHwnd $element
   if ($root -eq [IntPtr]::Zero -or $root -ne $fg) { return @{ kind = 'no_focus' } }
-  $pidValue = [int]$fgPid
+  $pidValue = $bindPid
   $proc = $null; $procName = ''; $startMs = $null
   try {
     $proc = [System.Diagnostics.Process]::GetProcessById($pidValue)
@@ -307,7 +341,7 @@ function Resolve-Focus() {
   if ($safeName.Length -gt 100) { $safeName = $safeName.Substring(0, 100) }
   $token = Get-Token $element
   $cls = [MetisWin]::ClassName($fg)
-  $terminal = Test-Terminal $procName $cls $info
+  $terminal = (Test-Terminal $procName $cls $info) -or $consolePair
   $role = ([string]$info.ControlType.ProgrammaticName) -replace '^ControlType\.', ''
   $s = @{
     kind = 'ok'; pid = $pidValue

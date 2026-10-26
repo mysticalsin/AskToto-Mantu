@@ -328,6 +328,41 @@ describe('the script reaches the macOS safety bar (G24 hardening)', () => {
     expect(loop.indexOf('Test-StillBound')).toBeLessThan(loop.indexOf('[MetisWin]::SendUnits($chunk)'))
   })
 
+  it('lets a console window differ from its UIA provider pid only for a verified console-host pair, bound to the element', () => {
+    const pair = /function Test-ConsoleHostPair[\s\S]*?\n}\n/.exec(script)?.[0] ?? ''
+    expect(pair.length).toBeGreaterThan(0)
+    // Only console host classes, with their own provider images.
+    expect(script).toMatch(
+      /\$ConsoleHostImages = @\{ 'ConsoleWindowClass' = @\('conhost', 'openconsole'\); 'CASCADIA_HOSTING_WINDOW_CLASS' = @\('windowsterminal'\) \}/
+    )
+    for (const needle of [
+      'ContainsKey($cls)',
+      '$ownerPid -eq $elementPid',
+      '-notcontains $elementProc.ProcessName.ToLowerInvariant()',
+      '$elementStart -le 0 -or $ownerStart -le 0',
+      'Win32_Process',
+      'ParentProcessId',
+      '$elementStart -le $ownerStart',
+      '$ownerStart -le $elementStart'
+    ])
+      expect(pair).toContain(needle)
+    // Fail closed: any exception or unmatched relation is not a pair.
+    expect(pair).toMatch(/catch \{ return \$false \}/)
+    expect(pair.trimEnd().split('\n').at(-2)).toContain('return $false')
+    // Resolve-Focus: a differing pid is no_focus unless it is a pair; then the snapshot binds to the element's pid
+    // and is forced onto the terminal path (inert typing, never verified).
+    const resolve = /function Resolve-Focus[\s\S]*?\n}\n/.exec(script)?.[0] ?? ''
+    expect(resolve).toContain(
+      "if (-not (Test-ConsoleHostPair $fg $bindPid ([int]$info.ProcessId))) { return @{ kind = 'no_focus' } }"
+    )
+    expect(resolve).toContain('$bindPid = [int]$info.ProcessId')
+    expect(resolve).toContain('$pidValue = $bindPid')
+    expect(resolve).toContain('(Test-Terminal $procName $cls $info) -or $consolePair')
+    expect(resolve.indexOf('Test-ConsoleHostPair')).toBeLessThan(resolve.indexOf('Get-RootHwnd'))
+    // The element must still live in the foreground window itself.
+    expect(resolve).toContain('$root -ne $fg')
+  })
+
   it('the readback re-binds process, start and window, and the last look keeps the terminal class', () => {
     const readback = script.slice(script.indexOf('$verified = $false'))
     for (const needle of [
