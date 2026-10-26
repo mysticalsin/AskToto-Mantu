@@ -44,7 +44,10 @@ const CONTENT_KEYS = new Set([
   'attendees',
   'participants',
   'email',
-  'subject'
+  'subject',
+  // A saved meeting's file name carries its title slug when encryption is off (G95 P-08).
+  'file',
+  'filename'
 ])
 
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g
@@ -52,6 +55,8 @@ const POSIX_HOME_RE = /(\/(?:Users|home)\/)[^/\s"'\\]+/g
 const WIN_HOME_RE = /([A-Za-z]:[\\/]+Users[\\/]+)[^\\/\s"']+/gi
 const URL_CRED_RE = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@"']+@/gi
 const URL_QUERY_RE = /(\bhttps?:\/\/[^\s"'?#]+)\?[^\s"'#]*/gi
+/** A `.md` file name in a log line: the directory is kept, the name (which carries a meeting title) is not. */
+const MD_FILE_RE = /([^\s"'<>|]*[\\/])?[^\s"'\\/<>|]+\.md\b/gi
 const MARKER_RE = /\[redacted[^\]]*\]/g
 
 export function zeroRedactionCounts(): RedactionCounts {
@@ -79,6 +84,10 @@ function scrubString(input: string, counts: RedactionCounts): string {
   text = text.replace(URL_QUERY_RE, (_m, base: string) => {
     counts['url-credential'] += 1
     return `${base}?[redacted]`
+  })
+  text = text.replace(MD_FILE_RE, (_m, dir: string | undefined) => {
+    counts['content-field'] += 1
+    return `${dir ?? ''}[redacted].md`
   })
   text = text.replace(EMAIL_RE, () => {
     counts.email += 1

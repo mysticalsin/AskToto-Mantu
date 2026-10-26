@@ -3,6 +3,13 @@ import { join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { DATA_STORES, dataStoresFor } from '@shared/data-store-inventory'
 import { readModuleSource } from '../../../test-helpers/module-source'
+import {
+  hitKey,
+  mainSources,
+  PERSISTED_NAME_REVIEW,
+  reviewOf,
+  scanPersistedNames
+} from '../../../test-helpers/persisted-store-names'
 import { createProductionErasers, type ErasureHost } from './erasers'
 
 const MAIN = join(__dirname, '..', '..')
@@ -31,7 +38,11 @@ const NOT_OWNER_DATA: ReadonlyMap<string, string> = new Map([
   ['task-browser-disclosure.txt', 'a one-line acknowledgement flag, no content'],
   ['smoke-park-state.json', 'smoke test state'],
   ['boot-incomplete.json', 'boot sentinel, no content'],
-  ['.cloudflare-key-seeded', 'install marker']
+  ['.cloudflare-key-seeded', 'install marker'],
+  ['component-offload-receipts.json', 'component install receipts, no owner content'],
+  ['handoff-nonces.json', 'single-use metis:// handoff nonces and their expiry (G37): replay protection, no owner content'],
+  ['model-policy-cache.json', 'cached organisation model policy, not owner content'],
+  ['update-receipt.json', 'versions and a timestamp of a staged update, content-free']
 ])
 
 const topSegment = (path: string): string => path.split('/')[0] ?? path
@@ -77,27 +88,41 @@ describe('data store inventory completeness (G82)', () => {
     expect(missing).toEqual([])
   })
 
-  it('every persisted filename literal under features, tasks and brain is inventoried or on the reviewed non-owner list', () => {
+  it('every persisted name in all of src/main is reviewed for its own module, and the store it names is inventoried', () => {
     const inventoried = inventoriedNames()
-    const literal = /['"`]([A-Za-z0-9_.${}-]+\.(?:bin|jsonl?|um1|dd1|dj1|log|flag))['"`]/g
+    const hits = scanPersistedNames(MAIN)
+    expect(hits.length).toBeGreaterThan(60)
+    const unreviewed = hits.filter((hit) => reviewOf(hit) === undefined).map(hitKey)
+    expect(unreviewed, 'persisted names with no review for their module').toEqual([])
+    const uninventoried = hits.flatMap((hit) => {
+      const review = reviewOf(hit)
+      if (!review || !('store' in review)) return []
+      const covered = inventoried.has(review.store) || [...NOT_OWNER_DATA.keys()].some((k) => review.store.startsWith(k))
+      return covered ? [] : [`${hitKey(hit)} -> ${review.store}`]
+    })
+    expect(uninventoried).toEqual([])
+  })
+
+  it('the reviewed registry holds no entry whose module no longer has that name', () => {
+    const present = new Set(scanPersistedNames(MAIN).map(hitKey))
+    expect([...PERSISTED_NAME_REVIEW.keys()].filter((key) => !present.has(key))).toEqual([])
+  })
+
+  it('every userData entry named anywhere in src/main is inventoried or on the reviewed non-owner list', () => {
+    const inventoried = inventoriedNames()
+    const direct = [
+      /getPath\(\s*'userData'\s*\)\s*,\s*'([^']+)'/g,
+      /\buserData(?:Dir|Path)?(?:\(\))?\s*,\s*'([^']+)'/g
+    ]
     const missing: string[] = []
-    for (const area of ['features', 'tasks', 'brain']) {
-      for (const file of sourcesUnder(join(MAIN, area))) {
-        const relPath = rel(file)
-        // Inside the brain root (erased whole by the `brain` row), the speech model packs (not owner data) and this
-        // feature's own export and receipt files.
-        if (/^(?:brain\/|features\/components\/speech-pack\/|features\/data-rights\/)/.test(relPath)) continue
-        const text = readFileSync(file, 'utf8')
-        for (const match of text.matchAll(literal)) {
+    for (const file of mainSources(MAIN)) {
+      const text = readFileSync(file, 'utf8')
+      for (const pattern of direct) {
+        for (const match of text.matchAll(pattern)) {
           const name = match[1] as string
-          const ext = name.replace(/^.*\}/, '')
-          const covered =
-            inventoried.has(name) ||
-            (name.startsWith('${') && [...inventoried].some((n) => n.endsWith(ext))) ||
-            [...inventoried].some((n) => n.length > 3 && (name.endsWith(n) || n.endsWith(name))) ||
-            [...NOT_OWNER_DATA.keys()].some((k) => name.startsWith(k)) ||
-            REVIEWED_FILE_LITERALS.has(name)
-          if (!covered) missing.push(`${relPath}: ${name}`)
+          if (!inventoried.has(name) && ![...NOT_OWNER_DATA.keys()].some((k) => name.startsWith(k))) {
+            missing.push(`${rel(file)}: ${name}`)
+          }
         }
       }
     }
@@ -134,6 +159,7 @@ describe('data store inventory completeness (G82)', () => {
       'operator-outbox',
       'history-cache',
       'crash-logs',
+      'crashpad-minidumps',
       'main-log',
       'credentials'
     ])
@@ -143,17 +169,3 @@ describe('data store inventory completeness (G82)', () => {
     }
   })
 })
-
-/** Filename literals in feature code that are not stores of owner data: reviewed, with the reason. */
-const REVIEWED_FILE_LITERALS: ReadonlyMap<string, string> = new Map([
-  [
-    'handoff-nonces.json',
-    'single-use metis:// handoff nonces and their expiry (G37): replay protection, no owner content'
-  ],
-  ['key.v1', 'sealing key of the user-memory / dictation stores, not owner content'],
-  ['receipts.v1.json', 'the file inside the transcript-receipts folder the save-receipts row erases'],
-  ['${id}.dj1', 'a file inside the dictation-memory/journal folder the dictation-memory row erases'],
-  ['${scopeKey}.json', 'a file inside the connector-accounts folder the connector-accounts row erases'],
-  ['package.json', 'a manifest read, not written'],
-  ['tsconfig.json', 'a manifest read, not written']
-])

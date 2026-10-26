@@ -2,7 +2,7 @@ import log from 'electron-log'
 import type { ContractAuditEventName } from '@shared/contracts/audit-event'
 import { app } from 'electron'
 import { tmpdir } from 'node:os'
-import { join, dirname } from 'node:path'
+import { join, dirname, basename, extname } from 'node:path'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, renameSync, unlinkSync } from 'node:fs'
 import {
@@ -50,12 +50,41 @@ export function initLogging(): void {
 /** The shared main logger (file + dev console). Use for diagnostics + crash dumps. */
 export const mainLog = log
 
-/** G82: empties the diagnostic log (`main.log`) for a data-rights erasure. The audit log is a separate logger and stays. */
+/**
+ * electron-log rotates `main.log` to main.old.log beside it once it passes `maxSize`. The rotated generation holds
+ * the same kind of lines as the live file, so an erasure has to remove it too (G95 P-06). Null when the path is unknown.
+ */
+function rotatedMainLogFile(): string | null {
+  try {
+    const live = log.transports.file.getFile().path
+    const ext = extname(live)
+    return join(dirname(live), `${basename(live, ext)}.old${ext}`)
+  } catch {
+    return null
+  }
+}
+
+/** True while a rotated main.old.log is still on disk: the data-rights eraser reports the log as present until it is gone. */
+export function mainLogRotatedPresent(): boolean {
+  const rotated = rotatedMainLogFile()
+  return rotated !== null && existsSync(rotated)
+}
+
+/**
+ * G82/G95: empties the diagnostic log for a data-rights erasure: the live `main.log` and the rotated main.old.log.
+ * The audit log is a separate logger and stays.
+ */
 export function clearMainLogFile(): void {
   try {
     log.transports.file.getFile().clear()
   } catch {
     /* best effort: a log that cannot be emptied never throws into the caller */
+  }
+  try {
+    const rotated = rotatedMainLogFile()
+    if (rotated) unlinkSync(rotated)
+  } catch {
+    /* absent or locked: mainLogRotatedPresent() tells the eraser whether it is still there */
   }
 }
 

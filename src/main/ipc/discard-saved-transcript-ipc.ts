@@ -5,6 +5,7 @@ import { DiscardSavedTranscriptPayloadSchema, IPC, type Settings } from '@shared
 import type { exciseDeletedMeeting, requestSourceRefresh } from '../brain/ingest'
 import type { publishMeetingCard } from '../brain/publish'
 import type { auditLog } from '../logger'
+import { auditMeetingRef } from '../audit-meeting-ref'
 import type { safeMeetingBasename } from '../meeting-path'
 import type { deleteMeetingAtPath, recallRead } from '../recall'
 import type { TranscriptSaveReceiptStore } from '../transcript-save-receipts'
@@ -128,7 +129,7 @@ export function registerDiscardSavedTranscriptIpc(deps: DiscardSavedTranscriptIp
         deps.receipts.markDurablePathDiscarded(entry.path, generation)
         deletedPaths.push(entry.path)
         const safeName = basename(entry.path)
-        deps.auditLog('transcript.deleted', { file: safeName })
+        deps.auditLog('transcript.deleted', { meetingRef: auditMeetingRef(safeName) })
         await deps.publishMeetingCard(entry.settings, safeName).catch((error) => {
           const detail = error instanceof Error ? error.message : String(error)
           deps.warn(`[publish] could not remove the note card for a deleted meeting: ${detail}`)

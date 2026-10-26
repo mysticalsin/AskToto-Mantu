@@ -60,4 +60,17 @@ describe('redactDiagnosticsText', () => {
     const out = redactDiagnosticsText('mail a@b.io')
     expect(JSON.stringify(out.counts)).not.toContain('a@b.io')
   })
+
+  it('drops a `file` field and the title tail of a meeting path in a log line (G95 P-08)', () => {
+    const line = JSON.stringify({ event: 'transcript.deleted', file: '2026-10-25_143005-fire-dana-review.md', ms: 4 })
+    const json = redactDiagnosticsText(line)
+    expect(json.text).not.toContain('dana')
+    expect(json.text).toContain('"ms": 4')
+    expect(json.counts['content-field']).toBe(1)
+
+    const plain = redactDiagnosticsText('[publish] could not remove /Users/jo/Meetings/2026-10-25_143005-fire-dana-review.md: EBUSY')
+    expect(plain.text).not.toContain('dana')
+    expect(plain.text).toContain('/Users/[user]/Meetings/[redacted].md: EBUSY')
+    expect(plain.counts['content-field']).toBe(1)
+  })
 })

@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { ROUTER_CAPABILITIES } from './capability-router'
 import { SpeechEngineIdSchema } from './contracts/capability'
 import { DATA_DISCLOSURES } from './data-disclosure'
+import { hitKey, reviewOf, scanPersistedNames } from '../test-helpers/persisted-store-names'
 
 const mainRoot = join(__dirname, '..', 'main')
 
@@ -30,11 +31,16 @@ const USER_DATA_ENTRY = [
   /\buserData(?:Dir|Path)?(?:\(\))?\s*,\s*'([^']+)'/g
 ]
 
+/** The entries main names directly, plus the top-level entry of every reviewed persisted name (constants and templates included). */
 function userDataEntriesInMain(): Set<string> {
   const names = new Set<string>()
   for (const file of sourceFiles(mainRoot)) {
     const text = readFileSync(file, 'utf8')
     for (const pattern of USER_DATA_ENTRY) for (const m of text.matchAll(pattern)) names.add(m[1] as string)
+  }
+  for (const hit of scanPersistedNames(mainRoot)) {
+    const review = reviewOf(hit)
+    if (review && 'store' in review) names.add(review.store)
   }
   return names
 }
@@ -54,6 +60,23 @@ describe('disclosure inventory (G83)', () => {
     const doubled = [...found].filter((name) => rowsClaiming(name).length > 1)
     expect(missing, 'userData entries with no disclosure row').toEqual([])
     expect(doubled, 'userData entries claimed by more than one row').toEqual([])
+  })
+
+  it('every reviewed persisted name that names a store has a disclosure row (G95 P-04)', () => {
+    const undisclosed = scanPersistedNames(mainRoot).flatMap((hit) => {
+      const review = reviewOf(hit)
+      if (!review || !('store' in review)) return []
+      return rowsClaiming(review.store).length === 1 ? [] : [`${hitKey(hit)} -> ${review.store}`]
+    })
+    expect(undisclosed).toEqual([])
+  })
+
+  it('names the Operator speech relay in the meeting audio row and the receipts as one plain-text file (G95)', () => {
+    const audio = DATA_DISCLOSURES.find((row) => row.id === 'speech-audio')
+    expect(`${audio?.leavesDeviceDetail} ${audio?.retention}`).toMatch(/Operator speech relay/)
+    const receipts = DATA_DISCLOSURES.find((row) => row.id === 'data-rights-receipts')
+    expect(receipts?.storedAt).toMatch(/plain-text file shared by every owner/)
+    expect(receipts?.storedAt).not.toMatch(/sealed/)
   })
 
   it('no row claims a userData entry that main never writes', () => {

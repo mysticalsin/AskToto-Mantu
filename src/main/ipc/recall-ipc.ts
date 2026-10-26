@@ -24,6 +24,7 @@ import {
 } from '@shared/ipc'
 import { getSettings } from '../store'
 import { mainLog, auditLog } from '../logger'
+import { auditMeetingRef } from '../audit-meeting-ref'
 import { acknowledgeMetadataEdit, enqueueIngest, exciseDeletedMeeting, requestSourceRefresh } from '../brain/ingest'
 import { publishAll, publishMeetingCard, removeWiki } from '../brain/publish'
 import { purgeBrain } from '../brain/store'
@@ -113,7 +114,7 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
         }
       })
       if (!result.ok) return 'cancelled' in result ? { ok: false, cancelled: true } : { ok: false, error: result.error }
-      auditLog('recall.export', { file: safeName })
+      auditLog('recall.export', { meetingRef: auditMeetingRef(safeName) })
       return { ok: true, path: result.receipt.destination, receipt: result.receipt }
     } catch (err) {
       // Sanitized like recall.ts's siblings — never the raw err.message (it can carry absolute paths).
@@ -144,7 +145,7 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
     if (response !== 0) return { ok: false, error: 'cancelled' }
     const result = await deleteMeeting(safeName)
     if (result.ok) {
-      auditLog('transcript.deleted', { file: safeName })
+      auditLog('transcript.deleted', { meetingRef: auditMeetingRef(safeName) })
       // The published note card is derived from a file that no longer exists — publishMeetingCard unlinks
       // it in exactly that case (and no-ops when publishing is off). Done here rather than left to the
       // next rebuild: requestSourceRefresh below bails on a busy queue, a pending replay, or a profile
@@ -180,8 +181,8 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
   // Recall rename: fix an auto-generated (recap-derived) title after the fact. Updates the frontmatter
   // `title:` value + the file's H1 in place — the file itself is never renamed, so index.md rows and
   // knowledge-graph links (both keyed by filename) stay valid. No confirm dialog: unlike delete, this is
-  // trivially reversible (rename again). Not audit-logged: 'transcript.renamed' isn't in logger.ts's
-  // AuditEvent union, and logger.ts is outside this feature's owned files.
+  // trivially reversible (rename again). Audit-logged as 'transcript.renamed' with the opaque date-stamp
+  // reference only (auditMeetingRef), never the file name, which carries the title slug.
   ipcMain.handle(IPC.recallRename, async (e, raw) => {
     assertMainWindow(e)
     if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
@@ -189,7 +190,7 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
     if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid rename request.' }
     const result = await renameMeeting(getSettings(), parsed.data.file, parsed.data.title)
     if (result.ok) {
-      auditLog('transcript.renamed', { file: basename(parsed.data.file) })
+      auditLog('transcript.renamed', { meetingRef: auditMeetingRef(parsed.data.file) })
       await enqueueIngest(join(resolveMeetingsFolder(getSettings()), basename(parsed.data.file)), {
         force: true,
         reingest: true
@@ -210,7 +211,7 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
     if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid edit request.' }
     const result = await updateMeetingRecap(getSettings(), parsed.data.file, parsed.data.recap, parsed.data.recapStatus)
     if (result.ok) {
-      auditLog('transcript.recap_edited', { file: basename(parsed.data.file) })
+      auditLog('transcript.recap_edited', { meetingRef: auditMeetingRef(parsed.data.file) })
       await enqueueIngest(join(resolveMeetingsFolder(getSettings()), basename(parsed.data.file)), {
         force: true,
         reingest: true
@@ -233,7 +234,7 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
     const result = await setMeetingConfidential(s, parsed.data.file, parsed.data.confidential)
     if (result.ok) {
       auditLog('transcript.confidential_set', {
-        file: basename(parsed.data.file),
+        meetingRef: auditMeetingRef(parsed.data.file),
         confidential: parsed.data.confidential
       })
       // Q04b / D8-1: a flag write changes the file's version but nothing the extraction read.
@@ -317,7 +318,7 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
     const s = getSettings()
     const result = await appendDebrief(s, safeName, text)
     if (result.ok) {
-      auditLog('transcript.debrief', { file: safeName })
+      auditLog('transcript.debrief', { meetingRef: auditMeetingRef(safeName) })
       await enqueueIngest(join(resolveMeetingsFolder(s), safeName), { force: true, reingest: true }) // fold the unsaid layer into this meeting only
     }
     return result

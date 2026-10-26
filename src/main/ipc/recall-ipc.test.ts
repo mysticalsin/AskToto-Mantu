@@ -175,7 +175,7 @@ describe('recall IPC', () => {
     const { handler } = setup()
     expect(await handler(IPC.recallDelete)(event, 'a.md', 'A')).toEqual({ ok: true })
     expect(mocks.deleteMeeting).toHaveBeenCalledWith('a.md')
-    expect(mocks.auditLog).toHaveBeenCalledWith('transcript.deleted', { file: 'a.md' })
+    expect(mocks.auditLog).toHaveBeenCalledWith('transcript.deleted', { meetingRef: 'other' })
     expect(mocks.exciseDeletedMeeting).toHaveBeenCalledWith(settings, 'a.md')
     expect(mocks.requestSourceRefresh).toHaveBeenCalledWith(settings)
   })
@@ -197,13 +197,21 @@ describe('recall IPC', () => {
     expect(mocks.scheduleRebuild).not.toHaveBeenCalled()
   })
 
+  it('audits a delete by the date-stamp reference only, never the title-bearing file name (G95 P-03)', async () => {
+    const { handler } = setup()
+    const name = '2026-10-25_143005-q3-budget-review.md'
+    expect(await handler(IPC.recallDelete)(event, name, 'A')).toEqual({ ok: true })
+    expect(mocks.auditLog).toHaveBeenCalledWith('transcript.deleted', { meetingRef: '2026-10-25_143005' })
+    expect(JSON.stringify(mocks.auditLog.mock.calls)).not.toContain('budget')
+  })
+
   it('exports the decrypted copy through the shared export service', async () => {
     const { handler, exportFile, receipt } = setup()
     expect(await handler(IPC.recallExportPlain)(event, 'a.md')).toEqual({ ok: true, path: '/out/meeting.md', receipt })
     const request = exportFile.mock.calls[0][0] as { kind: string; bytes: Buffer }
     expect(request.kind).toBe('meeting-markdown')
     expect(request.bytes.toString('utf8')).toBe('# meeting')
-    expect(mocks.auditLog).toHaveBeenCalledWith('recall.export', { file: 'a.md' })
+    expect(mocks.auditLog).toHaveBeenCalledWith('recall.export', { meetingRef: 'other' })
   })
 
   it('counts only Métis meetings in the delete-all confirmation, never files it will leave in place (Q10, D4-19)', async () => {
