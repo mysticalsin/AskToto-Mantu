@@ -84,7 +84,7 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
       'Métis writes the files to your meetings folder. If that folder is in OneDrive, your OneDrive app syncs it; Métis does not upload it.',
     retention: `Saved meetings follow the retention window in Settings › Meetings. ${LIVE_MEETING_JOURNAL_RETENTION_COPY}`,
     howToDelete:
-      'Shorten the retention window in Settings › Meetings (it says how many meetings it will delete and asks first), or delete the files.',
+      'Shorten the retention window in Settings › Meetings (it asks first), delete the files, or Erase in Settings › Meetings › Your data.',
     meetingsFolder: true,
     userDataEntries: ['transcript-receipts', 'export-receipts.jsonl', 'import-jobs', 'meeting-journal'],
     evidence: [
@@ -144,7 +144,8 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     leavesDeviceDetail:
       'A screen question sends the capture to the AI model you chose. Nothing is captured while Private View is on.',
     retention: NOT_YET_STATED,
-    howToDelete: 'Turn off "Let Métis see your screen on request" in Settings › Privacy.',
+    howToDelete:
+      'Turn off "Let Métis see your screen on request" in Settings › Privacy. Erase in Settings › Meetings › Your data deletes saved snapshots.',
     userDataEntries: ['context-snapshots'],
     evidence: ['src/main/features/context-grants/compose']
   },
@@ -158,7 +159,7 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     leavesDevice: 'never',
     leavesDeviceDetail: '',
     retention: NOT_YET_STATED,
-    howToDelete: NOT_YET_STATED,
+    howToDelete: 'Erase in Settings › Meetings › Your data deletes the voice signatures with the rest of your data.',
     userDataEntries: ['voiceprints.json'],
     evidence: ['src/main/speaker-id']
   },
@@ -172,7 +173,7 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     leavesDevice: 'never',
     leavesDeviceDetail: '',
     retention: NOT_YET_STATED,
-    howToDelete: NOT_YET_STATED,
+    howToDelete: 'Erase in Settings › Meetings › Your data deletes the graph files with the rest of your data.',
     userDataEntries: ['graph'],
     evidence: ['src/main/graphify']
   },
@@ -186,7 +187,8 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     leavesDevice: 'never',
     leavesDeviceDetail: '',
     retention: 'Remembered items stay until you delete them. Dictation history: not yet stated.',
-    howToDelete: 'Delete a remembered item in Settings › Privacy. Dictation history: not yet stated.',
+    howToDelete:
+      'Delete a remembered item in Settings › Privacy. Erase in Settings › Meetings › Your data removes dictation history and your dictionary.',
     userDataEntries: ['user-memory', 'dictation-memory'],
     evidence: ['src/main/lifecycle/user-memory-wiring', 'src/main/features/dictation/dictation-memory']
   },
@@ -200,7 +202,8 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     leavesDevice: 'never',
     leavesDeviceDetail: '',
     retention: 'Archived assistants are kept. Removal: not yet stated.',
-    howToDelete: 'Archive the assistant to stop using it. Removing its file: not yet stated.',
+    howToDelete:
+      'Archive the assistant to stop using it. Erase in Settings › Meetings › Your data removes the assistants file.',
     userDataEntries: ['assistants'],
     evidence: ['src/main/lifecycle/assistants-wiring']
   },
@@ -272,7 +275,7 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     leavesDevice: 'never',
     leavesDeviceDetail: '',
     retention: 'Kept after an erase on purpose, as the proof that it ran.',
-    howToDelete: NOT_YET_STATED,
+    howToDelete: 'Erase keeps these records on purpose, as proof it ran. Métis has no control to remove them.',
     userDataEntries: ['data-rights'],
     evidence: ['src/main/features/data-rights/receipt-log']
   },
@@ -316,7 +319,7 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     leavesDeviceDetail:
       'An action goes to the tool when you send it; a failed send is retried later. Actions from confidential meetings are never sent.',
     retention: 'Queued actions stay until they are sent or given up.',
-    howToDelete: NOT_YET_STATED,
+    howToDelete: 'Erase in Settings › Meetings › Your data removes connected accounts and queued actions.',
     userDataEntries: ['connector-accounts', 'mcp-push-queue.json'],
     evidence: ['src/main/features/connectors/account-store', 'src/main/mcp/pushQueue']
   },
@@ -333,7 +336,7 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
       'Métis contacts the server you registered when you add it, refresh it or run one of its tools. Anything that changes something there waits for your confirmation first.',
     retention: 'Kept until you remove the server or erase your data; sign out turns it off.',
     howToDelete:
-      'Remove the server, or erase your data in Settings › Meetings › Your data, which deletes the saved server list.',
+      'Remove the server, or Erase in Settings › Meetings › Your data, which deletes the saved server list.',
     userDataEntries: ['custom-mcp'],
     evidence: ['src/main/features/custom-mcp/registry']
   },
@@ -347,7 +350,7 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     leavesDevice: 'never',
     leavesDeviceDetail: '',
     retention: NOT_YET_STATED,
-    howToDelete: NOT_YET_STATED,
+    howToDelete: 'Erase in Settings › Meetings › Your data deletes task history and acknowledgements.',
     userDataEntries: ['desktop-action-tasks.bin', 'desktop-action-acks.json', 'task-browser-disclosure.txt'],
     evidence: ['src/main/tasks/desktop-action-task-runtime', 'src/main/task-browser/task-browser-runtime']
   },
