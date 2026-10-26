@@ -1,0 +1,116 @@
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import {
+  createSpeechBackupStateStore,
+  freshBackupState,
+  speechBackupStatePath,
+  type SpeechBackupState
+} from './speech-backup-state'
+
+let root: string
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), 'speech-backup-state-'))
+})
+afterEach(() => rm(root, { recursive: true, force: true }))
+
+const sample = (overrides: Partial<SpeechBackupState> = {}): SpeechBackupState => ({
+  ...freshBackupState(() => '11111111-1111-4111-8111-111111111111'),
+  manifestIdentity: 'sha256:abc',
+  attempts: 2,
+  nextAttemptAt: 1_700_000_000_000,
+  lastErrorKind: 'offline',
+  consecutiveTamper: 1,
+  userDisabled: true,
+  ...overrides
+})
+
+describe('speech backup state store', () => {
+  it('names its file under the given userData directory', () => {
+    expect(speechBackupStatePath(root)).toBe(join(root, 'speech-backup-state.json'))
+  })
+
+  it('reads a fresh state with a new resume scope when no file exists', async () => {
+    const store = createSpeechBackupStateStore(speechBackupStatePath(root), { newScope: () => 'scope-new-1' })
+    const state = await store.load()
+    expect(state).toEqual({
+      schema: 1,
+      manifestIdentity: null,
+      resumeScope: 'scope-new-1',
+      attempts: 0,
+      nextAttemptAt: null,
+      lastErrorKind: null,
+      consecutiveTamper: 0,
+      userDisabled: false
+    })
+  })
+
+  it('round-trips a saved state', async () => {
+    const path = speechBackupStatePath(root)
+    const store = createSpeechBackupStateStore(path)
+    await store.save(sample())
+    expect(await createSpeechBackupStateStore(path).load()).toEqual(sample())
+  })
+
+  it('writes atomically through a temporary file and leaves no temporary file behind', async () => {
+    const path = speechBackupStatePath(root)
+    const store = createSpeechBackupStateStore(path)
+    await Promise.all([
+      store.save(sample({ attempts: 1 })),
+      store.save(sample({ attempts: 2 })),
+      store.save(sample({ attempts: 3 }))
+    ])
+    expect(JSON.parse(await readFile(path, 'utf8')).attempts).toBe(3)
+    expect(await readdir(root)).toEqual(['speech-backup-state.json'])
+  })
+
+  it('replaces an unparsable file with a fresh state and a new resume scope', async () => {
+    const path = speechBackupStatePath(root)
+    await writeFile(path, '{not json')
+    const store = createSpeechBackupStateStore(path, { newScope: () => 'scope-new-2' })
+    const state = await store.load()
+    expect(state.resumeScope).toBe('scope-new-2')
+    expect(state.attempts).toBe(0)
+    expect(state.userDisabled).toBe(false)
+  })
+
+  it('rejects unknown keys, a wrong schema number and out-of-range values as corrupt', async () => {
+    const path = speechBackupStatePath(root)
+    const store = createSpeechBackupStateStore(path, { newScope: () => 'scope-new-3' })
+    for (const bad of [
+      { ...sample(), extra: 1 },
+      { ...sample(), schema: 2 },
+      { ...sample(), attempts: -1 },
+      { ...sample(), lastErrorKind: 'banana' },
+      { ...sample(), resumeScope: '' },
+      { ...sample(), userDisabled: 'yes' }
+    ]) {
+      await writeFile(path, JSON.stringify(bad))
+      expect((await store.load()).resumeScope).toBe('scope-new-3')
+    }
+  })
+
+  it('refuses to save an invalid state without touching the file', async () => {
+    const path = speechBackupStatePath(root)
+    const store = createSpeechBackupStateStore(path)
+    await store.save(sample())
+    await expect(store.save({ ...sample(), attempts: -5 })).rejects.toThrow()
+    expect((await store.load()).attempts).toBe(2)
+  })
+
+  it('keeps no content: the file holds only the schema fields', async () => {
+    const path = speechBackupStatePath(root)
+    await createSpeechBackupStateStore(path).save(sample())
+    expect(Object.keys(JSON.parse(await readFile(path, 'utf8'))).sort()).toEqual([
+      'attempts',
+      'consecutiveTamper',
+      'lastErrorKind',
+      'manifestIdentity',
+      'nextAttemptAt',
+      'resumeScope',
+      'schema',
+      'userDisabled'
+    ])
+  })
+})

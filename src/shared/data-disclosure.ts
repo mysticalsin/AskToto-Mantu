@@ -478,10 +478,12 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
       'vcredist',
       'skills-overrides',
       'run',
-      'component-offload-receipts.json'
+      'component-offload-receipts.json',
+      'speech-backup-state.json'
     ],
     evidence: [
       'src/main/speech-pack-bootstrap',
+      'src/main/features/components/speech-pack/speech-backup-state',
       'src/main/asr-model-download',
       'src/main/llm/local-models',
       'src/main/managed-node',
