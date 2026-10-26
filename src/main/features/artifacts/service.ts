@@ -10,7 +10,7 @@ import {
 } from '@shared/artifact'
 import type { ArtifactFs } from './artifact-fs'
 import { buildPreviewDocument } from './preview'
-import { isExecutableType, type ArtifactRegistry } from './registry'
+import { isExecutableType, isOpenableType, type ArtifactRegistry } from './registry'
 import { matchesFingerprint, verifyArtifactFile, type FileFingerprint } from './verify'
 
 export interface ArtifactServiceDeps {
@@ -128,7 +128,7 @@ export function createArtifactService(deps: ArtifactServiceDeps): ArtifactServic
     },
     open: (artifactId) =>
       act(artifactId, async (record) => {
-        if (isExecutableType(record.path)) return { ok: false, reason: 'blocked' }
+        if (isExecutableType(record.path) || !isOpenableType(record.path)) return { ok: false, reason: 'blocked' }
         return (await deps.openPath(record.path)) === '' ? { ok: true } : { ok: false, reason: 'failed' }
       }),
     reveal: (artifactId) =>

@@ -135,7 +135,9 @@ export function createAttachmentService(deps: AttachmentServiceDeps): Attachment
       }
 
       if (source.image) consider(inspectBytes(source.image.name.slice(0, 255), source.image.data))
-      for (const path of source.paths ?? []) consider(await inspectFile(path, protectedPath))
+      for (const path of source.paths ?? []) {
+        consider(await inspectFile(path, protectedPath, ATTACHMENT_MAX_TURN_BYTES - total))
+      }
       return { ok: attachments.length > 0, attachments, rejected }
     },
 

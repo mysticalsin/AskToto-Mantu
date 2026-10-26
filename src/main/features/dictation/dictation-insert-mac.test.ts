@@ -298,12 +298,12 @@ describe('createMacDictationPorts: insertion outcomes (G23)', () => {
     expect((result as { receipt: { textHash: string } }).receipt.textHash).toBe(sha(dictated))
   })
 
-  it('a sanitized claim never verifies an unrelated helper hash, or any non-terminal sanitizing (review P2)', async () => {
+  it('a sanitized claim never verifies an unrelated helper hash (review P2)', async () => {
     const dictated = 'synthetic line one\nsynthetic line two'
     for (const patch of [
       { terminal: true, sanitized: true, textHash: sha('something unrelated') },
       { terminal: true, sanitized: true, textHash: sha(dictated) },
-      { terminal: false, sanitized: true, textHash: sha(terminalSafeText(dictated)) },
+      { terminal: false, sanitized: true, textHash: sha('something unrelated') },
       { terminal: true, sanitized: true, textHash: null }
     ]) {
       const { client } = fakeClient({ insert: inserted({ method: 'paste', ...patch }) })
@@ -312,6 +312,27 @@ describe('createMacDictationPorts: insertion outcomes (G23)', () => {
         evidenceId: 'ax:text-hash-mismatch'
       })
     }
+  })
+
+  it('a non-terminal target is made inert too, and keeps its trailing space (S-12)', async () => {
+    const dictated = 'synthetic line one\nsynthetic line two '
+    const inert = 'synthetic line one synthetic line two '
+    expect(terminalSafeText(dictated, false)).toBe(inert)
+    const { client } = fakeClient({
+      insert: inserted({ method: 'paste', terminal: false, sanitized: true, textHash: sha(inert) })
+    })
+    // Rewritten text is never a verified receipt for the original draft, but it is judged against the right bytes.
+    expect(await ports(client).insertion.insert(request(undefined, dictated))).toEqual({
+      outcome: 'uncertain',
+      evidenceId: 'ax:inert-not-verbatim'
+    })
+    const trimmed = fakeClient({
+      insert: inserted({ method: 'paste', terminal: false, sanitized: true, textHash: sha(inert.trimEnd()) })
+    })
+    expect(await ports(trimmed.client).insertion.insert(request(undefined, dictated))).toEqual({
+      outcome: 'uncertain',
+      evidenceId: 'ax:text-hash-mismatch'
+    })
   })
 
   it('a failing audit sink never changes the outcome', async () => {

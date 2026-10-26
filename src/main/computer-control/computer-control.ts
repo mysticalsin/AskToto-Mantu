@@ -42,14 +42,43 @@ const MAX_DISPATCHED_KEYS = 256
 const BUNDLE_ID = /^[A-Za-z0-9._-]{1,160}$/
 /** Never driven, whatever the grant says. The helper keeps the same list; this one refuses before spawning anything. */
 const DENIED_BUNDLE_PREFIXES: readonly string[] = ['com.mantu.asktoto']
-const DENIED_BUNDLE_IDS: ReadonlySet<string> = new Set([
+/** Terminals (the helper's `axTerminalBundleIds`) plus credential apps, password managers and script tools. */
+export const DENIED_COMPUTER_BUNDLE_IDS: readonly string[] = [
   'com.apple.keychainaccess',
   'com.apple.SecurityAgent',
   'com.apple.loginwindow',
   'com.apple.Passwords',
   'com.apple.systempreferences',
-  'com.apple.settings'
-])
+  'com.1password.1password',
+  'com.agilebits.onepassword7',
+  'com.agilebits.onepassword-osx',
+  'com.agilebits.onepassword4',
+  'com.bitwarden.desktop',
+  'com.dashlane.Dashlane',
+  'com.dashlane.dashlanephonefinal',
+  'com.lastpass.LastPass',
+  'com.lastpass.lastpassmacdesktop',
+  'org.keepassxc.keepassxc',
+  'io.enpass.mac',
+  'com.apple.ScriptEditor2',
+  'com.apple.Automator',
+  'com.apple.ActivityMonitor',
+  'com.apple.Terminal',
+  'com.googlecode.iterm2',
+  'net.kovidgoyal.kitty',
+  'com.github.wez.wezterm',
+  'io.alacritty',
+  'org.alacritty',
+  'dev.warp.Warp-Stable',
+  'dev.warp.Warp',
+  'com.mitchellh.ghostty',
+  'co.zeit.hyper',
+  'org.tabby',
+  'com.raphaelamorim.rio',
+  'com.cmuxterm.app',
+  'net.sourceforge.iTerm'
+]
+const DENIED_BUNDLE_IDS: ReadonlySet<string> = new Set(DENIED_COMPUTER_BUNDLE_IDS)
 
 export type ComputerReleaseReason = 'escape' | 'stop' | 'sign-out' | 'lock' | 'quit'
 

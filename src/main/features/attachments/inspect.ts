@@ -115,7 +115,9 @@ export function inspectBytes(name: string, data: Buffer): InspectResult {
  */
 export async function inspectFile(
   path: string,
-  isProtectedPath: (path: string) => boolean = () => false
+  isProtectedPath: (path: string) => boolean = () => false,
+  /** What is left of the per-turn budget. A file whose size already exceeds it is refused before any byte is read. */
+  remainingBytes: number = Number.POSITIVE_INFINITY
 ): Promise<InspectResult> {
   const name = basename(path).slice(0, 255)
   if (!isAbsolute(path) || path.includes('\u0000')) return { ok: false, reason: 'invalid', name }
@@ -130,12 +132,16 @@ export async function inspectFile(
     // A symlinked parent folder is the owner's own layout (macOS /tmp); only the file itself must not be a link.
     if ((await realpath(path)) !== join(await realpath(dirname(path)), basename(path)))
       return { ok: false, reason: 'symlink', name }
-    if (isProtectedPath(await realpath(path))) return { ok: false, reason: 'protected-location', name }
+    // The protected-name check runs again on the real location: a symlinked parent folder (`~/shortcut -> ~/.ssh`)
+    // passes it on the path as given (S-18).
+    const real = await realpath(path)
+    if (isProtectedByName(real) || isProtectedPath(real)) return { ok: false, reason: 'protected-location', name }
     const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
     try {
       const stat = await handle.stat()
       if (!stat.isFile()) return { ok: false, reason: 'not-a-file', name }
       if (stat.size > ATTACHMENT_MAX_FILE_BYTES) return { ok: false, reason: 'too-large', name }
+      if (stat.size > remainingBytes) return { ok: false, reason: 'turn-too-large', name }
       const buffer = Buffer.alloc(Math.min(stat.size, ATTACHMENT_MAX_FILE_BYTES) + 1)
       const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
       if (bytesRead > ATTACHMENT_MAX_FILE_BYTES) return { ok: false, reason: 'too-large', name }

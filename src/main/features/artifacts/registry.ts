@@ -110,6 +110,35 @@ export function artifactKindOf(path: string): ArtifactKind {
   return KIND_BY_EXTENSION[extname(path).toLowerCase()] ?? 'other'
 }
 
+/**
+ * What Open may hand to the OS (S-06): documents, images, audio and plain data only. An allow-list, because a deny-list
+ * misses handler types such as `.fileloc`, `.inetloc`, `.mobileconfig`, `.scpt`, `.cpl`, `.msc`, `.py`. `.html` and `.svg`
+ * are left out (a browser would run their scripts); they are shown through the sandboxed preview instead.
+ */
+const OPENABLE_EXTENSIONS = new Set([
+  '.md',
+  '.txt',
+  '.pdf',
+  '.docx',
+  '.rtf',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.gif',
+  '.webp',
+  '.mp3',
+  '.wav',
+  '.m4a',
+  '.csv',
+  '.tsv',
+  '.json',
+  '.xlsx'
+])
+
+export function isOpenableType(path: string): boolean {
+  return OPENABLE_EXTENSIONS.has(extname(path).toLowerCase())
+}
+
 export function isExecutableType(path: string): boolean {
   return EXECUTABLE_EXTENSIONS.has(extname(path).toLowerCase())
 }

@@ -75,9 +75,10 @@ const fnv32 = (text: string): number => {
 /**
  * The terminal sink's transform, mirrored from the helper so a sanitized claim can be checked against the exact text
  * the helper must have written: control characters, DEL, C1, bidi overrides dropped; line breaks and tabs become a
- * space; trailing spaces trimmed. Keep in step with `terminalSafe` in native/mac-helper/main.swift.
+ * space. Applied to every target (S-12: a newline must not reach a form field through the paste fallback); trailing
+ * spaces are trimmed for terminals only. Keep in step with `terminalSafe` in native/mac-helper/main.swift.
  */
-export function terminalSafeText(text: string): string {
+export function terminalSafeText(text: string, trimTrailing = true): string {
   let out = ''
   for (const char of text) {
     const v = char.codePointAt(0) as number
@@ -93,7 +94,7 @@ export function terminalSafeText(text: string): string {
       continue
     else out += char
   }
-  return out.replace(/ +$/, '')
+  return trimTrailing ? out.replace(/ +$/, '') : out
 }
 
 const sha256 = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex')
@@ -259,10 +260,12 @@ export function createMacDictationPorts(deps: MacDictationPortsDeps = {}): Dicta
       if (outcome.kind === 'inserted_unverified')
         return { outcome: 'uncertain', evidenceId: `ax:unverified:${outcome.method}` }
       // A verified claim must name exactly the text this adapter expects the helper to have written: the dictated text,
-      // or, only for a terminal that reports making it inert, that text after the terminal sink's own transform. Any
-      // other hash (or an inert claim from a non-terminal) is not a verified insertion.
-      const expected = sha256(result.sanitized ? terminalSafeText(request.args.text) : request.args.text)
-      if (result.textHash !== expected || (result.sanitized && !result.terminal)) {
+      // or, when the helper reports making it inert, that text after the sink's own transform (trailing blanks trimmed for
+      // a terminal only). Any other hash is not a verified insertion.
+      const expected = sha256(
+        result.sanitized ? terminalSafeText(request.args.text, result.terminal) : request.args.text
+      )
+      if (result.textHash !== expected) {
         return { outcome: 'uncertain', evidenceId: 'ax:text-hash-mismatch' }
       }
       // The receipt names the hash of the text actually inserted (`expected`, which the helper's hash was just checked

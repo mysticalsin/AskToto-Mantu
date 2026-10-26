@@ -161,6 +161,13 @@ describe('isDestructiveControl', () => {
     ['AXButton', 'Place order', null],
     ['AXButton', 'Excluir', null],
     ['AXButton', 'Envoyer', null],
+    ['AXButton', 'Allow', null],
+    ['AXButton', 'Always Allow', null],
+    ['AXButton', 'Install', null],
+    ['AXButton', 'Grant access', null],
+    ['AXButton', 'Open Anyway', null],
+    ['AXButton', 'Trust', null],
+    ['AXButton', 'Authorize', null],
     ['AXButton', null, 'AXCloseButton']
   ])('flags %s "%s" %s', (role, label, subrole) => {
     expect(isDestructiveControl(el(1, { role, label, subrole }))).toBe(true)

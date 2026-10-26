@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DesktopActionRequest } from './desktop-actions'
-import { desktopActionLabel, previewForDesktopAction } from './command-preview'
+import { desktopActionLabel, previewForDesktopAction, previewFromOutside } from './command-preview'
 import { previewFor } from './voice/catalog'
 
 const note = (title: string, body?: string): DesktopActionRequest => ({
@@ -26,6 +26,16 @@ describe('previewForDesktopAction (catalog templates, never the transcript)', ()
       argument: 'Groceries',
       detail: 'milk\neggs'
     })
+  })
+
+  it('an outside-origin note card still carries the whole body, so an external handoff cannot hide it (S-17)', () => {
+    const body = 'x'.repeat(2000)
+    const shown = previewForDesktopAction(note('Groceries', body), 'darwin')
+    expect(shown).not.toBeNull()
+    const outside = previewFromOutside(shown!)
+    expect(outside.preview.title).toBe('Another app asks Métis to create a note')
+    expect(outside.preview.argument).toBe('Groceries')
+    expect(outside.preview.detail).toBe(body)
   })
 
   it('is a pure function of the request: nothing else (a transcript) can reach it', () => {
