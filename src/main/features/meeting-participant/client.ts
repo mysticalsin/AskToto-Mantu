@@ -4,6 +4,14 @@
  * URL is sent in the intent body only; no URL, claim id or credential reaches a log line or an error value.
  */
 import {
+  MeetingPackageSchema,
+  PackageAckResponseSchema,
+  PackageFetchResponseSchema,
+  PackageListResponseSchema,
+  type MeetingPackage,
+  type PackageListResponse
+} from '@shared/meeting-participant/package'
+import {
   IntentResponseSchema,
   RefusalResponseSchema,
   StatusResponseSchema,
@@ -15,6 +23,8 @@ import { operatorHmacHeaders } from '../../operator-hmac-sign'
 
 const TIMEOUT_MS = 15_000
 const MAX_RESPONSE_CHARS = 16 * 1024
+/** A notes package carries the transcript, so its answer may be large; still bounded. */
+const MAX_PACKAGE_RESPONSE_CHARS = 4 * 1024 * 1024
 
 export interface MeetingClientConnection {
   baseUrl: string
@@ -72,11 +82,36 @@ export class OperatorMeetingClient {
     return this.call('POST', '/v1/meetings/objection', { claimId }, null)
   }
 
+  /** Pending notes packages for this device (vault delivery). Ids only; no content. */
+  listPackages(): Promise<ClientOutcome<PackageListResponse>> {
+    return this.call('GET', '/v1/meetings/packages', undefined, PackageListResponseSchema)
+  }
+
+  async fetchPackage(packageId: string): Promise<ClientOutcome<MeetingPackage>> {
+    const out = await this.call(
+      'GET',
+      `/v1/meetings/package?id=${encodeURIComponent(packageId)}`,
+      undefined,
+      PackageFetchResponseSchema,
+      MAX_PACKAGE_RESPONSE_CHARS
+    )
+    if (out.kind !== 'ok') return out
+    // The id in the body must be the id asked for; anything else is not this package.
+    const pkg = MeetingPackageSchema.safeParse(out.data.package)
+    return pkg.success && pkg.data.packageId === packageId ? { kind: 'ok', data: pkg.data } : { kind: 'unavailable' }
+  }
+
+  /** The package is filed locally: the Operator deletes its copy. Repeating is harmless. */
+  ackPackage(packageId: string): Promise<ClientOutcome<{ ok: true; alreadyAcked: boolean }>> {
+    return this.call('POST', '/v1/meetings/package/ack', { id: packageId }, PackageAckResponseSchema)
+  }
+
   private async call<T>(
     method: 'GET' | 'POST',
     path: string,
     body: unknown,
-    schema: { safeParse(raw: unknown): { success: true; data: T } | { success: false } } | null
+    schema: { safeParse(raw: unknown): { success: true; data: T } | { success: false } } | null,
+    maxChars: number = MAX_RESPONSE_CHARS
   ): Promise<ClientOutcome<T>> {
     const bodyText = method === 'GET' ? '' : JSON.stringify(body)
     try {
@@ -91,9 +126,9 @@ export class OperatorMeetingClient {
         signal: AbortSignal.timeout(TIMEOUT_MS)
       })
       const declared = Number(res.headers.get('content-length'))
-      if (Number.isSafeInteger(declared) && declared > MAX_RESPONSE_CHARS) return { kind: 'unavailable' }
+      if (Number.isSafeInteger(declared) && declared > maxChars) return { kind: 'unavailable' }
       const text = await res.text()
-      if (text.length > MAX_RESPONSE_CHARS) return { kind: 'unavailable' }
+      if (text.length > maxChars) return { kind: 'unavailable' }
       let raw: unknown = null
       try {
         raw = JSON.parse(text)

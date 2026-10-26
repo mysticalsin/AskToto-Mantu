@@ -82,7 +82,8 @@ const RATE_LIMITS: Record<string, number> = {
   modelPolicy: 10,
   meetingIntent: 10,
   meetingStatus: 20,
-  meetingAction: 10
+  meetingAction: 10,
+  meetingPackages: 20
 }
 
 /** Admin console mutations (every non-GET `/v1/admin/*` request), keyed by the signed-in email, same
@@ -103,6 +104,8 @@ function rateBucketFor(pathname: string): { key: string; max: number } | null {
   if (pathname === '/v1/meetings/status') return { key: 'meetingStatus', max: RATE_LIMITS.meetingStatus }
   if (pathname === '/v1/meetings/withdraw' || pathname === '/v1/meetings/objection')
     return { key: 'meetingAction', max: RATE_LIMITS.meetingAction }
+  if (pathname === '/v1/meetings/packages' || pathname === '/v1/meetings/package' || pathname === '/v1/meetings/package/ack')
+    return { key: 'meetingPackages', max: RATE_LIMITS.meetingPackages }
   return null
 }
 
@@ -373,7 +376,7 @@ async function routeRequest(request: Request, env: Env, ctx: AccessCtx, opts: Ha
   if (url.pathname === '/v1/enroll') return handleEnroll(request, env, store, opts, now)
 
   // CAP-41 bot pods: their own per-claim bearer credential (never the device HMAC block below).
-  if (isMeetingBotPath(url.pathname)) return handleMeetingBot({ request, url, env, store, now })
+  if (isMeetingBotPath(url.pathname)) return handleMeetingBot({ request, url, env, store, now, mailer: opts.meetingMailer ?? null })
 
   const mcpConnectionId = mcpGatewayConnectionId(url.pathname)
   if (mcpConnectionId !== null) {

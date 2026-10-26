@@ -10,7 +10,9 @@ import { startMeetingParticipantPoll } from '../../infra/scheduler/meeting-parti
 import { getDurableMachineId } from '../../license'
 import { hashOperatorId } from '../../operator-hmac-sign'
 import { operatorManagedCredential } from '../../operator-seat'
+import { getSettings as getStoreSettings } from '../../store'
 import { OperatorMeetingClient } from './client'
+import { createMeetingsInbox } from './inbox'
 import { MeetingParticipantService, STATUS_POLL_MS, type MeetingParticipantSettingsView } from './service'
 
 export type MeetingParticipantRuntimeSettings = OperatorTransportSettings & Partial<MeetingParticipantSettingsView>
@@ -37,7 +39,14 @@ function currentClient(): OperatorMeetingClient | null {
   return new OperatorMeetingClient({ baseUrl, secret, deviceId: hashOperatorId(machineId) })
 }
 
-const service = new MeetingParticipantService({ settings: settingsView, client: currentClient, now: Date.now })
+const inbox = createMeetingsInbox(getStoreSettings)
+
+const service = new MeetingParticipantService({
+  settings: settingsView,
+  client: currentClient,
+  now: Date.now,
+  inbox: () => inbox
+})
 
 export function getMeetingParticipantService(): MeetingParticipantService {
   return service

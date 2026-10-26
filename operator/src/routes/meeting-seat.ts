@@ -8,12 +8,17 @@
  *   GET  /v1/meetings/status     ?claimId=  role active|standby|none, notesBy, state, gaps, disabled
  *   POST /v1/meetings/withdraw   {claimId}  withdraw the intent (the holder's bot is told to leave via 409 fenced)
  *   POST /v1/meetings/objection  {claimId}  stop and delete everything stored for the meeting
+ *   GET  /v1/meetings/packages        pending notes packages for this device's claims (vault delivery)
+ *   GET  /v1/meetings/package         ?id=  one package, unsealed (404 when absent, expired or not this device's)
+ *   POST /v1/meetings/package/ack     {id}  the package is filed: delete the server copy (idempotent)
  */
 import { z } from 'zod'
+import { PackageIdSchema } from '../../../src/shared/meeting-participant/package'
 import { resolveIntentKeys } from '../../../src/shared/meeting-participant/meeting-key'
 import { json } from '../http'
 import { registerIntent, status as claimStatus, type IntentRefusal } from '../meeting-claims'
 import { ownedClaim, seatObjection, withdrawClaim } from '../meeting-claims-seat'
+import { ackPackage, fetchPackage, listPendingPackages } from '../meeting-delivery'
 import { resolveMeetingPolicy } from '../meeting-policy'
 import { sealText } from '../meeting-seal'
 import type { Env } from './admin-ctx'
@@ -23,7 +28,10 @@ export const MEETING_SEAT_PATHS = [
   '/v1/meetings/intent',
   '/v1/meetings/status',
   '/v1/meetings/withdraw',
-  '/v1/meetings/objection'
+  '/v1/meetings/objection',
+  '/v1/meetings/packages',
+  '/v1/meetings/package',
+  '/v1/meetings/package/ack'
 ] as const
 
 export function isMeetingSeatPath(pathname: string): boolean {
@@ -45,6 +53,8 @@ const IntentBody = z.strictObject({
   scheduledEndAt: z.number().int().nonnegative().optional()
 })
 const ClaimBody = z.strictObject({ claimId: CLAIM_ID })
+const AckBody = z.strictObject({ id: PackageIdSchema })
+const GET_PATHS = new Set(['/v1/meetings/status', '/v1/meetings/packages', '/v1/meetings/package'])
 
 /** Control characters and surrounding whitespace removed; the zod max already bounded the length. */
 function cleanName(raw: string): string {
@@ -93,7 +103,7 @@ export async function handleMeetingSeat(ctx: MeetingSeatCtx): Promise<Response> 
   const { url, env, store, deviceId, now } = ctx
   const method = ctx.request.method
   const path = url.pathname
-  const expected = path === '/v1/meetings/status' ? 'GET' : 'POST'
+  const expected = GET_PATHS.has(path) ? 'GET' : 'POST'
   if (method !== expected) return json({ ok: false, error: 'method not allowed' }, 405)
   const db = env.DB
   if (!db) return json({ ok: false, error: 'db unbound' }, 503)
@@ -153,6 +163,24 @@ export async function handleMeetingSeat(ctx: MeetingSeatCtx): Promise<Response> 
     const s = await claimStatus(db, { now, claimId: parsed.data })
     const disabled = resolved.killSwitch ? 'kill_switch' : resolved.settings.enabled ? null : 'org_disabled'
     return json({ ok: true, role: s.role, notesBy: s.notesBy, state: s.state, gaps: s.gaps, disabled })
+  }
+
+  if (path === '/v1/meetings/packages') {
+    const packages = await listPendingPackages(db, { now, deviceId })
+    return json({ ok: true, packages })
+  }
+  if (path === '/v1/meetings/package') {
+    const id = PackageIdSchema.safeParse(url.searchParams.get('id'))
+    if (!id.success) return invalid()
+    if (!env.OPERATOR_VAULT_KEY) return json({ ok: false, error: 'sealing unavailable' }, 503)
+    const pkg = await fetchPackage(db, { now, deviceId, packageId: id.data, vaultKey: env.OPERATOR_VAULT_KEY })
+    return pkg ? json({ ok: true, package: pkg }) : json({ ok: false, error: 'unknown package' }, 404)
+  }
+  if (path === '/v1/meetings/package/ack') {
+    const ack = await readBody(AckBody, ctx.bodyText)
+    if (!ack) return invalid()
+    const r = await ackPackage(db, { now, deviceId, packageId: ack.id })
+    return r.ok ? json({ ok: true, alreadyAcked: r.alreadyAcked }) : json({ ok: false, error: r.error }, 404)
   }
 
   const body = await readBody(ClaimBody, ctx.bodyText)

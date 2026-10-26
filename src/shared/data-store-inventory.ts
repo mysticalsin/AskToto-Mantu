@@ -20,6 +20,7 @@
 
 export type DataStoreId =
   | 'meetings'
+  | 'participant-notes'
   | 'meeting-drafts'
   | 'meeting-journal'
   | 'save-receipts'
@@ -133,6 +134,16 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     exportable: true,
     phase: 2,
     recreatedBy: ['cloud sync', 'save receipt replay', 'journal recovery', 'legacy folder copy-forward']
+  }),
+  row({
+    id: 'participant-notes',
+    label: 'Notes delivered by the Métis meeting participant',
+    dataClass: 'meeting-content',
+    location: 'meetings-folder',
+    encryptedAtRest: 'setting',
+    scope: 'owner-partition',
+    phase: 2,
+    recreatedBy: ['participant package pull', 'cloud sync']
   }),
   row({
     id: 'meeting-drafts',

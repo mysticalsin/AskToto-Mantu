@@ -116,6 +116,18 @@ async function brainSiblings(host: ErasureHost): Promise<string[]> {
     .map((n) => join(dirname(root), n))
 }
 
+/** Notes the meeting participant filed under `Inbox/` in the meetings folder (CAP-41); the folder's other files are not ours. */
+const OWN_PARTICIPANT_NOTE = /^participant-notes-[0-9a-f]{32}\.md$/
+
+async function participantNotes(host: ErasureHost): Promise<string[]> {
+  try {
+    const dir = join(host.meetingsFolder(), 'Inbox')
+    return (await readdir(dir)).filter((n) => OWN_PARTICIPANT_NOTE.test(n)).map((n) => join(dir, n))
+  } catch {
+    return []
+  }
+}
+
 /** Drafts and half-written saves Métis itself leaves in the meetings folder. */
 const OWN_LEFTOVER = /^(?:\.autosave-draft-.*\.md|.+\.md\.[0-9a-f]+\.tmp)$/
 
@@ -190,6 +202,14 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
         return { outcome: result.deleted > 0 ? 'erased' : 'nothing', count: result.deleted }
       },
       present: async () => (await host.meetingCount()) > 0
+    },
+    'participant-notes': {
+      async erase() {
+        return outcomeOf(await removeAll(await participantNotes(host)))
+      },
+      async present() {
+        return (await participantNotes(host)).length > 0
+      }
     },
     'meeting-drafts': {
       async erase() {

@@ -16,9 +16,16 @@ import type {
 } from '@shared/meeting-participant/ipc'
 import type { MeetingParticipantDelivery } from '@shared/meeting-participant-settings'
 import type { OperatorMeetingClient } from './client'
+import type { InboxWriter } from './inbox'
 
 export const STATUS_POLL_MS = 15_000
 export const ENDED_KEEP_MS = 10 * 60_000
+/** Notes packages are pulled at most this often, backing off to PACKAGE_PULL_MAX_MS while the Operator is unreachable. */
+export const PACKAGE_PULL_MS = 60_000
+export const PACKAGE_PULL_MAX_MS = 10 * 60_000
+const MAX_PACKAGES_PER_PASS = 20
+/** A package that fails this many passes in a row is left on the server (it expires at retention) until relaunch. */
+const MAX_PACKAGE_FAILURES = 5
 const MAX_BACKOFF_STEPS = 4
 const MAX_TRACKED = 20
 
@@ -32,6 +39,17 @@ export interface MeetingParticipantServiceDeps {
   /** The Operator client for this seat, or null when the seat has no managed connection. */
   client(): OperatorMeetingClient | null
   now(): number
+  /** Destination for delivered notes packages. Absent: packages are never pulled. */
+  inbox?(): InboxWriter | null
+}
+
+export interface PullReport {
+  /** Packages newly written to the inbox this pass. */
+  filed: number
+  /** Packages that were already filed (a previous ack was lost) and were only acked. */
+  alreadyFiled: number
+  /** Packages that could not be fetched, written or acked this pass (they stay on the server). */
+  failed: number
 }
 
 interface Tracked {
@@ -45,6 +63,10 @@ interface Tracked {
 export class MeetingParticipantService {
   private readonly tracked = new Map<string, Tracked>()
   private polling = false
+  private pulling = false
+  private nextPullAt = 0
+  private pullFailures = 0
+  private readonly packageFailures = new Map<string, number>()
 
   constructor(private readonly deps: MeetingParticipantServiceDeps) {}
 
@@ -162,8 +184,82 @@ export class MeetingParticipantService {
           t.entry = { ...t.entry, stale: true }
         }
       }
+      await this.pullPackages()
     } finally {
       this.polling = false
+    }
+  }
+
+  /**
+   * Pulls pending notes packages (opted in only) and files each into the second-brain inbox, then acks it. The ack is
+   * sent only after the write succeeded, so a failed write leaves the package on the server for the next pass. A
+   * package whose note already exists is acked without writing again, so a lost ack never duplicates a note.
+   */
+  async pullPackages(force = false): Promise<PullReport | null> {
+    const report: PullReport = { filed: 0, alreadyFiled: 0, failed: 0 }
+    if (this.pulling || !this.deps.settings().meetingParticipantOptIn) return null
+    const client = this.deps.client()
+    const inbox = this.deps.inbox?.() ?? null
+    if (!client || !inbox) return null
+    if (!force && this.deps.now() < this.nextPullAt) return null
+    this.pulling = true
+    try {
+      const listed = await client.listPackages()
+      if (listed.kind !== 'ok') {
+        this.backOff()
+        return report
+      }
+      let hadFailure = false
+      for (const item of listed.data.packages.slice(0, MAX_PACKAGES_PER_PASS)) {
+        if ((this.packageFailures.get(item.packageId) ?? 0) >= MAX_PACKAGE_FAILURES) continue
+        const outcome = await this.fileOne(client, inbox, item.packageId)
+        if (outcome === 'filed') report.filed++
+        else if (outcome === 'already') report.alreadyFiled++
+        else {
+          report.failed++
+          hadFailure = true
+          this.packageFailures.set(item.packageId, (this.packageFailures.get(item.packageId) ?? 0) + 1)
+        }
+      }
+      if (hadFailure) this.backOff()
+      else {
+        this.pullFailures = 0
+        this.nextPullAt = this.deps.now() + PACKAGE_PULL_MS
+      }
+      return report
+    } catch {
+      this.backOff()
+      return report
+    } finally {
+      this.pulling = false
+    }
+  }
+
+  private backOff(): void {
+    this.pullFailures += 1
+    this.nextPullAt = this.deps.now() + Math.min(PACKAGE_PULL_MAX_MS, PACKAGE_PULL_MS * 2 ** this.pullFailures)
+  }
+
+  private async fileOne(
+    client: OperatorMeetingClient,
+    inbox: InboxWriter,
+    packageId: string
+  ): Promise<'filed' | 'already' | 'failed'> {
+    try {
+      if (await inbox.has(packageId)) {
+        const acked = await client.ackPackage(packageId)
+        return acked.kind === 'ok' || acked.kind === 'gone' ? 'already' : 'failed'
+      }
+      const fetched = await client.fetchPackage(packageId)
+      if (fetched.kind === 'gone') return 'already'
+      if (fetched.kind !== 'ok') return 'failed'
+      await inbox.write(fetched.data)
+      // Only a note that is really on disk may be acked.
+      if (!(await inbox.has(packageId))) return 'failed'
+      const acked = await client.ackPackage(packageId)
+      return acked.kind === 'ok' || acked.kind === 'gone' ? 'filed' : 'failed'
+    } catch {
+      return 'failed'
     }
   }
 
@@ -180,5 +276,9 @@ export class MeetingParticipantService {
   reset(): void {
     this.tracked.clear()
     this.polling = false
+    this.pulling = false
+    this.nextPullAt = 0
+    this.pullFailures = 0
+    this.packageFailures.clear()
   }
 }

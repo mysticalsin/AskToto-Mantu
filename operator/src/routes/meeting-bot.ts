@@ -10,6 +10,8 @@
  *   POST /v1/meeting-bot/chunks      {claimId, epoch, seq, speaker?, startMs, endMs, text}
  *   POST /v1/meeting-bot/leave       {claimId, epoch, reason}
  *   POST /v1/meeting-bot/objection   {claimId, epoch, kind}
+ *   POST /v1/meeting-bot/summary     {claimId, title, notes, markdown} -> queues ONE package per enrolled recipient
+ *                                    (ended session only, not fenced: the lease is gone by then; first summary wins)
  */
 import { z } from 'zod'
 import { json } from '../http'
@@ -23,6 +25,7 @@ import {
   objection
 } from '../meeting-claims'
 import { verifyBotToken } from '../meeting-bot-token'
+import { deliverSession, type Mailer } from '../meeting-delivery'
 import { resolveMeetingPolicy } from '../meeting-policy'
 import { sealText, unsealText } from '../meeting-seal'
 import type { Env } from './admin-ctx'
@@ -34,6 +37,7 @@ export function isMeetingBotPath(pathname: string): boolean {
 }
 
 const MAX_BODY_CHARS = 64 * 1024
+const MAX_SUMMARY_BODY_CHARS = 1_200_000
 const BOT_RATE_PER_MIN = 600
 const RATE_WINDOW_MS = 60_000
 
@@ -57,7 +61,21 @@ const Leave = z.strictObject({
 })
 const Objection = z.strictObject({ claimId: CLAIM_ID, epoch: EPOCH, kind: z.enum(['chat', 'host_removed']) })
 
+const Summary = z.strictObject({
+  claimId: CLAIM_ID,
+  title: z.string().trim().min(1).max(200),
+  notes: z.strictObject({
+    overview: z.string().max(20_000),
+    keyPoints: z
+      .array(z.strictObject({ topic: z.string().max(500), speaker: z.string().max(200).nullable(), text: z.string().max(5_000) }))
+      .max(500),
+    actionItems: z.array(z.strictObject({ text: z.string().max(2_000), owner: z.string().max(200).nullable() })).max(500)
+  }),
+  markdown: z.string().min(1).max(1_000_000)
+})
+
 const ROUTES: Record<string, z.ZodType> = {
+  'summary': Summary,
   'acquire': Acquire,
   'heartbeat': Fenced,
   'in-meeting': Fenced,
@@ -75,7 +93,11 @@ export interface MeetingBotCtx {
   env: Env
   store: OperatorStore
   now: number
+  /** Email port; absent in production until Sol wires a sender (email rows then stay `pending`). */
+  mailer?: Mailer | null
 }
+
+const SUMMARY_REFUSAL_STATUS = { unknown_session: 404, not_ready: 409, deleted: 409, expired: 409, invalid_summary: 400 } as const
 
 export async function handleMeetingBot(ctx: MeetingBotCtx): Promise<Response> {
   const { request, url, env, store, now } = ctx
@@ -90,7 +112,7 @@ export async function handleMeetingBot(ctx: MeetingBotCtx): Promise<Response> {
 
   const text = await request.text()
   let parsed: z.ZodSafeParseResult<unknown> | null = null
-  if (text.length > 0 && text.length <= MAX_BODY_CHARS) {
+  if (text.length > 0 && text.length <= (action === 'summary' ? MAX_SUMMARY_BODY_CHARS : MAX_BODY_CHARS)) {
     try {
       parsed = schema.safeParse(JSON.parse(text))
     } catch {
@@ -128,6 +150,29 @@ export async function handleMeetingBot(ctx: MeetingBotCtx): Promise<Response> {
       botName: claim ? `Métis notes for ${claim.display_name}` : null,
       joinUrl
     })
+  }
+
+  if (action === 'summary') {
+    if (!env.OPERATOR_VAULT_KEY) return json({ ok: false, error: 'sealing unavailable' }, 503)
+    const claim = await db
+      .prepare('SELECT meeting_key FROM meeting_claims WHERE claim_id = ?')
+      .bind(claimId)
+      .first<{ meeting_key: string }>()
+    if (!claim) return json({ ok: false, error: 'unknown claim' }, 404)
+    const s = body as unknown as z.infer<typeof Summary>
+    const r = await deliverSession(db, {
+      now,
+      meetingKey: claim.meeting_key,
+      summary: { title: s.title, notes: s.notes, markdown: s.markdown },
+      vaultKey: env.OPERATOR_VAULT_KEY,
+      mailer: ctx.mailer ?? null,
+      emailFor: async (c) => {
+        if (c.user_id.includes('@')) return c.user_id
+        return ((await store.getSeat(c.device_id))?.sso_verified_email ?? '').trim().toLowerCase() || null
+      }
+    })
+    if (!r.ok) return json({ ok: false, reason: r.reason }, SUMMARY_REFUSAL_STATUS[r.reason])
+    return json({ ok: true, recipients: r.recipients, queued: r.queued, alreadyQueued: r.alreadyQueued, email: r.email })
   }
 
   const epoch = body.epoch as number

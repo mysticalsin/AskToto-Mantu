@@ -5,6 +5,7 @@
  * `index.ts` imports both back and re-exports them for callers that already do
  * `import { type Env } from './index'` (every test file).
  */
+import type { Mailer } from '../meeting-delivery'
 import type { CfGeo } from '../geo'
 import type { AccessCtx } from '../access'
 import type { D1DatabaseLike } from '../d1'
@@ -90,6 +91,8 @@ export interface HandleOpts {
   /** Tests only: the Entra JWKS transport and cache for `POST /v1/enroll`, so no test touches the network. */
   entraFetch?: JwksFetch
   entraJwksCache?: JwksCache
+  /** CAP-41 email port for the summary route. The production Worker supplies none (email rows stay pending). */
+  meetingMailer?: Mailer | null
 }
 
 export type AdminCtx = {
