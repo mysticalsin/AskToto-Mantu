@@ -25,11 +25,16 @@ const neutralButton =
 const confirmButton =
   'no-drag focus-ring flex items-center gap-1.5 rounded-[10px] border border-white/20 bg-white/[0.12] px-3 py-2 text-[12px] font-semibold text-[color:var(--color-ink)] hover:bg-white/[0.2] disabled:cursor-not-allowed disabled:opacity-50'
 
+/** Shown under a detail list that is longer than its box (G97, S-05). */
+export const REVIEW_ALL_NOTE = 'Scroll through every line above to enable Confirm.'
+
 /**
  * The connector confirm card (G64): every connector write waits for it. It names the connector and account, the
- * effect class and the verified recipients, never the arguments. Focus starts on Cancel and Escape cancels, so a held
- * Return can never confirm; Confirm stays disabled for the 300 ms return guard and main enforces the same guard.
- * Opus owns the final visual design; this follows the account choice card's chrome.
+ * effect class, the verified recipients and the main-built detail lines. Focus starts on Cancel and Escape cancels, so
+ * a held Return can never confirm; Confirm stays disabled for the 300 ms return guard and main enforces the same guard.
+ * G97: it is drawn only in the dedicated confirm window (confirm-window.html), never in the overlay, and when the
+ * detail lines overflow their box Confirm stays disabled until they have been scrolled to the end, so nothing the
+ * approval binds is approved unseen.
  */
 export function ConnectorConfirmCard({
   card,
@@ -43,7 +48,16 @@ export function ConnectorConfirmCard({
   guardMs?: number
 }): JSX.Element {
   const cancelRef = useRef<HTMLButtonElement | null>(null)
+  const detailsRef = useRef<HTMLDListElement | null>(null)
   const [armed, setArmed] = useState(false)
+  // Until measured, a card with detail lines counts as unreviewed; a list that fits its box is reviewed at once.
+  const [reviewed, setReviewed] = useState(!card.details?.length)
+  const checkReviewed = (): void => {
+    const list = detailsRef.current
+    if (!list) return
+    if (list.scrollTop + list.clientHeight >= list.scrollHeight - 2) setReviewed(true)
+  }
+  useEffect(checkReviewed, [])
   useEffect(() => {
     const invoker = document.activeElement instanceof HTMLElement ? document.activeElement : null
     cancelRef.current?.focus()
@@ -67,8 +81,7 @@ export function ConnectorConfirmCard({
   const detailId = `connector-confirm-detail-${card.proposalId}`
   const where = card.accountLabel ? `${card.connectorLabel}, ${card.accountLabel}` : card.connectorLabel
   return (
-    <div className="pointer-events-auto absolute inset-0 z-[90] flex items-center justify-center p-4">
-      <div className="absolute inset-0 rounded-[20px] bg-black/45 backdrop-blur-sm" />
+    <div className="flex min-h-full items-center justify-center p-4">
       <section
         role="dialog"
         aria-modal="true"
@@ -91,8 +104,12 @@ export function ConnectorConfirmCard({
         ) : null}
         {card.details?.length ? (
           <dl
+            ref={detailsRef}
+            onScroll={checkReviewed}
+            tabIndex={0}
+            aria-label="Details"
             data-connector-confirm-details="1"
-            className="m-0 mt-2 flex max-h-[220px] flex-col gap-1.5 overflow-y-auto p-0 text-[11px]"
+            className="focus-ring m-0 mt-2 flex max-h-[240px] flex-col gap-1.5 overflow-y-auto p-0 text-[11px]"
           >
             {card.details.map((detail, index) => (
               <div key={`${index}:${detail.label}`} className="flex flex-col">
@@ -109,11 +126,16 @@ export function ConnectorConfirmCard({
             ))}
           </ul>
         ) : null}
+        {reviewed ? null : (
+          <p data-connector-confirm-review="1" className="m-0 mt-2 text-[11px] text-[color:var(--color-ink-3)]">
+            {REVIEW_ALL_NOTE}
+          </p>
+        )}
         <div className="mt-4 flex justify-end gap-2">
           <button ref={cancelRef} type="button" className={neutralButton} onClick={onCancel}>
             Cancel
           </button>
-          <button type="button" className={confirmButton} disabled={!armed} onClick={onConfirm}>
+          <button type="button" className={confirmButton} disabled={!armed || !reviewed} onClick={onConfirm}>
             Confirm
           </button>
         </div>

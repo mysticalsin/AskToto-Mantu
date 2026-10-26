@@ -15,7 +15,8 @@ const MODULES = [
   'windows/permission-helper-window',
   'windows/annotation-window',
   'windows/task-browser-window',
-  'windows/home-window'
+  'windows/home-window',
+  'windows/connector-confirm-window'
 ] as const
 const mod = (name: string): string => readModuleSource(MAIN, `./${name}`).text
 const sources = new Map<string, string>(MODULES.map((m) => [m, mod(m)]))

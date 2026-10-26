@@ -17,7 +17,9 @@ export function rendererInputs(rendererRoot: string, env: Record<string, string 
     // G43: the transparent annotation layer that draws marks over a display.
     annotation: resolve(rendererRoot, 'annotation.html'),
     // G51: the Home window.
-    home: resolve(rendererRoot, 'home.html')
+    home: resolve(rendererRoot, 'home.html'),
+    // G97: the connector confirm window (the only place a connector write is confirmed).
+    'confirm-window': resolve(rendererRoot, 'confirm-window.html')
   }
   if (env.METIS_DESIGN_CAPTURE === '1') {
     inputs[DESIGN_CAPTURE_ENTRY] = resolve(rendererRoot, `${DESIGN_CAPTURE_ENTRY}.html`)

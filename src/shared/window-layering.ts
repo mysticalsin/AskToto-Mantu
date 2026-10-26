@@ -21,6 +21,7 @@ export type NativeWindowId =
   | 'recap-pdf'
   | 'task-browser'
   | 'home'
+  | 'connector-confirm'
 
 /** `screen-saver` keeps the bar above full-screen apps; `floating` sits above System Settings, below system alerts. */
 export type AlwaysOnTopLevel = 'screen-saver' | 'floating' | null
@@ -102,6 +103,16 @@ export const NATIVE_WINDOW_MATRIX: readonly NativeWindowPolicy[] = [
     appearsInCaptureWhenUnprotected: true
   },
   {
+    // G97: the connector confirm window. Above the overlay (same level, opened later), hidden from capture by the setting.
+    id: 'connector-confirm',
+    site: { module: 'windows/connector-confirm-window', variable: 'win' },
+    composited: true,
+    contentProtection: 'follows-setting',
+    alwaysOnTop: 'screen-saver',
+    appearsInCaptureWhenProtected: false,
+    appearsInCaptureWhenUnprotected: true
+  },
+  {
     id: 'import-decoder',
     site: { module: 'index', variable: 'decoderWin' },
     composited: false,
@@ -134,6 +145,7 @@ export type UiSurfaceId =
   | 'intelligence-dashboard'
   | 'permission-guide'
   | 'home-workspace'
+  | 'connector-confirm-card'
 
 /**
  * Which native window draws each UI surface. Everything the user sees on the bar, the sidecar, the panels, the
@@ -154,7 +166,9 @@ export const UI_SURFACE_HOST: Readonly<Record<UiSurfaceId, NativeWindowId>> = {
   'review-and-history': 'overlay',
   'intelligence-dashboard': 'intelligence',
   'permission-guide': 'permission-helper',
-  'home-workspace': 'home'
+  'home-workspace': 'home',
+  // G97: the connector confirm card is drawn only in its own window, never in the overlay script could reach.
+  'connector-confirm-card': 'connector-confirm'
 }
 
 export function windowPolicy(id: NativeWindowId): NativeWindowPolicy {

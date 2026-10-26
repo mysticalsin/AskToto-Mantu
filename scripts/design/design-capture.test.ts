@@ -69,7 +69,8 @@ describe('design-capture renderer entry', () => {
         'decoder',
         'permission-helper',
         'annotation',
-        'home'
+        'home',
+        'confirm-window'
       ])
     }
   })

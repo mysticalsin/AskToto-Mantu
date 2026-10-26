@@ -1,7 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { ConnectorConfirmCard as Card } from '@shared/connector-confirm'
-import { ConnectorConfirmCard, effectClassNote } from './ConnectorConfirmCard'
+import { ConnectorConfirmCard, REVIEW_ALL_NOTE, effectClassNote } from './ConnectorConfirmCard'
+import { parseCard } from '../confirm-window/ConfirmWindowApp'
 
 const card: Card = {
   proposalId: 'a'.repeat(32),
@@ -59,5 +60,31 @@ describe('ConnectorConfirmCard (G64)', () => {
     expect(out).not.toContain('<img')
     expect(out).toContain('Enabling lets')
     expect(out).not.toContain('This can be undone.')
+  })
+
+  it('G97 (S-05): a card with detail lines keeps Confirm disabled until they are shown in full', () => {
+    const withDetails: Card = {
+      ...card,
+      effectClass: 'send',
+      details: [{ label: 'body (900 characters)', value: 'x' }]
+    }
+    const out = renderToStaticMarkup(<ConnectorConfirmCard card={withDetails} onConfirm={vi.fn()} onCancel={vi.fn()} />)
+    expect(out).toContain(REVIEW_ALL_NOTE)
+    expect(out).toMatch(/<button[^>]*disabled=""[^>]*>Confirm<\/button>/)
+    expect(html).not.toContain(REVIEW_ALL_NOTE)
+  })
+
+  it('G97 (S-04): is a window page, not an overlay layer drawn over the bar', () => {
+    expect(html).not.toContain('absolute inset-0')
+  })
+})
+
+describe('confirm window page (G97, S-04)', () => {
+  it('drops a malformed push instead of repairing it', () => {
+    expect(parseCard(card)).toEqual(card)
+    expect(parseCard({ proposalId: null })).toBeNull()
+    expect(parseCard({ ...card, nonce: 'short' })).toBeNull()
+    expect(parseCard({ ...card, injected: '<script>' })).toBeNull()
+    expect(parseCard('nonsense')).toBeNull()
   })
 })

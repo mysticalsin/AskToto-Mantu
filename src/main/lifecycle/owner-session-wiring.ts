@@ -40,6 +40,7 @@ import { createMainOwnerSessionAuthority, type OwnerSessionAuthority } from './o
 import { bootstrapConnectorAccounts } from '../features/connectors'
 import { bootstrapHome } from '../features/home'
 import { bootstrapCustomMcp } from '../features/custom-mcp'
+import { openConnectorConfirmWindow } from './connector-confirm-window-wiring'
 
 export interface OwnerSessionWiringDeps {
   ipcMain: Pick<IpcMain, 'handle' | 'on'>
@@ -107,7 +108,8 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     ownerSession,
     userDataPath: () => app.getPath('userData'),
     onWillQuit: (listener) => app.once('will-quit', listener),
-    sendToWebContents: (id, channel, state) => webContents.fromId(id)?.send(channel, state)
+    sendToWebContents: (id, channel, state) => webContents.fromId(id)?.send(channel, state),
+    createConfirmWindow: openConnectorConfirmWindow
   })
   bootstrapCustomMcp({
     ipcMain,

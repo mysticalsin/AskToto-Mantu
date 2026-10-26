@@ -23,7 +23,6 @@ import { createUserMemoryPreloadApi } from './user-memory'
 import { createMeetingRecordPreloadApi } from './meeting-record'
 import { createConnectorAccountsPreloadApi } from './connector-accounts'
 import { createAccountChoicePreloadApi } from './connector-account-choice'
-import { createConnectorConfirmPreloadApi } from './connector-confirm'
 import { createAppleCalendarPreloadApi } from './apple-calendar'
 import { createQuietPreloadApi } from './quiet'
 import { createDictationStatusPreloadApi } from './dictation-status'
@@ -66,7 +65,6 @@ export function createFeaturePreloadApis(ipc: IpcRenderer) {
     ...createMeetingRecordPreloadApi(ipc),
     ...createConnectorAccountsPreloadApi(ipc),
     ...createAccountChoicePreloadApi(ipc),
-    ...createConnectorConfirmPreloadApi(ipc),
     ...createAppleCalendarPreloadApi(ipc),
     ...createQuietPreloadApi(ipc),
     ...createDictationStatusPreloadApi(ipc),

@@ -42,6 +42,13 @@ describe('window layering and capture matrix (R038)', () => {
     expect(windowPolicy('overlay').alwaysOnTop).toBe('screen-saver')
   })
 
+  it('G97: the connector confirm card has its own window above the overlay, never the overlay itself', () => {
+    expect(UI_SURFACE_HOST['connector-confirm-card']).toBe('connector-confirm')
+    const confirm = windowPolicy('connector-confirm')
+    expect(confirm.alwaysOnTop).toBe('screen-saver')
+    expect(confirm.contentProtection).toBe('follows-setting')
+  })
+
   it('the annotation window is always content-protected, click-through at the top level, and hosts screen marks', () => {
     const annotation = windowPolicy('annotation')
     expect(annotation.contentProtection).toBe('always')
