@@ -1,6 +1,6 @@
 import { BotRunner } from '../core/bot-runner'
 import type { BotOutcome, BotRunnerConfig } from '../core/bot-runner'
-import type { AuditEvent, AuditSink } from '../core/types'
+import type { AuditEvent, AuditSink, BotMetrics, LeaseClient } from '../core/types'
 import { FakeLeaseClient } from '../fake/fake-lease'
 import { FakeMeetingProvider } from '../fake/fake-meeting'
 import type { FakeMeetingOptions } from '../fake/fake-meeting'
@@ -49,6 +49,9 @@ export function buildWorld(
     clock?: VirtualClock
     script?: Record<number, string[]>
     claimId?: string
+    /** Wraps the lease the bot talks to (a spy, an outage). `w.lease` stays the underlying fake. */
+    wrapLease?: (lease: FakeLeaseClient) => LeaseClient
+    metrics?: BotMetrics
     /** Runs after the fakes exist and before the bot starts. */
     prepare?: (w: Omit<World, 'bot' | 'outcome'>) => void
   } = {}
@@ -71,11 +74,12 @@ export function buildWorld(
   const bot = new BotRunner({
     clock,
     scheduler: clock,
-    lease,
+    lease: opts.wrapLease ? opts.wrapLease(lease) : lease,
     adapter: provider,
     transcriber,
     audit,
-    config
+    config,
+    metrics: opts.metrics
   })
   return { clock, provider, lease, transcriber, audit, bot, config, outcome: bot.run() }
 }

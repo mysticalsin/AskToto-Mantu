@@ -24,6 +24,8 @@ export interface FakeMeetingOptions {
   /** Misbehaving adapter: reports the camera/mic still on after join. */
   cameraStaysOn?: boolean
   micStaysOn?: boolean
+  /** Roster id this session's bot gets. Several bots in one meeting need distinct ids (see SharedFakeMeeting). */
+  botId?: string
 }
 
 export const FAKE_JOIN_URL = 'https://meet.example.test/abc-defg-hij'
@@ -74,6 +76,12 @@ export class FakeMeetingProvider implements JoinAdapter {
   admittedAtMs: number | null = null
 
   private readonly clock: VirtualClock
+  /** Wired by a shared room: called with (botId, text) when this session's bot posts to the chat. */
+  relayChat: ((fromId: string, text: string) => void) | null = null
+  /** Wired by a shared room: called once this session's bot is in the roster / when it has left it. */
+  onAdmitted: (() => void) | null = null
+  onDeparted: (() => void) | null = null
+
   private readonly opts: Required<Omit<FakeMeetingOptions, 'clock'>>
   private readonly roster: Participant[] = []
   private readonly everSeen: Participant[] = []
@@ -97,7 +105,8 @@ export class FakeMeetingProvider implements JoinAdapter {
       frameMs: options.frameMs ?? 500,
       chatLatencyMs: options.chatLatencyMs ?? 200,
       cameraStaysOn: options.cameraStaysOn ?? false,
-      micStaysOn: options.micStaysOn ?? false
+      micStaysOn: options.micStaysOn ?? false,
+      botId: options.botId ?? BOT_ID
     }
     this.endedPromise = new Promise((r) => {
       this.resolveEnded = r
@@ -111,6 +120,32 @@ export class FakeMeetingProvider implements JoinAdapter {
   /** Roster as the bot last saw it (test inspection; includes the bot while it is in the meeting). */
   rosterSnapshot(): Participant[] {
     return this.everSeen.map((p) => ({ ...p }))
+  }
+
+  /** This session's own bot as it appears in the roster. */
+  get botId(): string {
+    return this.opts.botId
+  }
+  get botName(): string | null {
+    return this.roster.find((p) => p.id === this.opts.botId)?.name ?? null
+  }
+
+  /** Another participant (typically another bot) that the room reports to this session. Not part of `rosterSnapshot`. */
+  peerEnters(p: Participant): void {
+    if (this.roster.some((x) => x.id === p.id)) return
+    this.roster.push({ ...p })
+    if (this.live) this.emitRoster()
+  }
+  peerLeaves(id: string): void {
+    const i = this.roster.findIndex((p) => p.id === id)
+    if (i < 0) return
+    this.roster.splice(i, 1)
+    if (this.live) this.emitRoster()
+  }
+  /** A chat message from someone outside this session (another session's bot), delivered like any other. */
+  receiveChat(fromId: string, text: string): void {
+    if (!this.live) return
+    for (const cb of [...this.chatCbs]) cb({ atMs: this.clock.now(), fromId, text })
   }
 
   get joinUrl(): string {
@@ -185,10 +220,11 @@ export class FakeMeetingProvider implements JoinAdapter {
       req.signal.addEventListener('abort', abort, { once: true })
     })
     this.admittedAtMs = this.clock.now()
-    const bot = { id: BOT_ID, name: req.displayName, isHost: false, isBot: true }
+    const bot = { id: this.opts.botId, name: req.displayName, isHost: false, isBot: true }
     this.roster.push(bot)
     this.everSeen.push(bot)
     this.live = true
+    this.onAdmitted?.()
     this.emitRoster()
     this.cancelFrames = this.clock.setInterval(() => this.tick(), this.opts.frameMs)
     return this.session()
@@ -263,6 +299,7 @@ export class FakeMeetingProvider implements JoinAdapter {
         if (!this.live) throw new Error('not in meeting')
         await new Promise<void>((r) => this.clock.setTimeout(r, this.opts.chatLatencyMs))
         this.sentChat.push({ atMs: this.clock.now(), text })
+        this.relayChat?.(this.opts.botId, text)
       },
       mediaState: () => ({ cameraOn: this.opts.cameraStaysOn, micOn: this.opts.micStaysOn }),
       ended: () => this.endedPromise,
@@ -271,8 +308,9 @@ export class FakeMeetingProvider implements JoinAdapter {
           this.leaveReason = reason
           this.leftAtMs = this.clock.now()
         }
-        const i = this.roster.findIndex((p) => p.id === BOT_ID)
+        const i = this.roster.findIndex((p) => p.id === this.opts.botId)
         if (i >= 0) this.roster.splice(i, 1)
+        this.onDeparted?.()
         this.finish({ kind: 'ended' })
       }
     }

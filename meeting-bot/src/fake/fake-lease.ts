@@ -30,6 +30,8 @@ export class FakeLeaseClient implements LeaseClient {
   private readonly sessions = new Map<string, FakeSessionState>()
   private readonly partitioned = new Set<string>()
   disabled = false
+  /** While true every objection call fails as a transport error (the Operator is unreachable for objections only). */
+  objectionDown = false
   readonly calls: { op: string; claimId: string; epoch?: number }[] = []
 
   constructor(
@@ -111,7 +113,7 @@ export class FakeLeaseClient implements LeaseClient {
     const s = this.session(f.meetingKey)
     if (s.leaseExpiresAt < this.clock.now()) return { ok: false, reason: 'fenced' }
     s.leaseExpiresAt = this.clock.now() + this.ttlMs
-    return this.disabled ? { ok: true, leave: true } : { ok: true }
+    return this.disabled ? { ok: true, leave: 'kill_switch' } : { ok: true }
   }
 
   async appendChunk(f: LeaseFence, chunk: TranscriptChunk): Promise<WriteResult> {
@@ -121,10 +123,15 @@ export class FakeLeaseClient implements LeaseClient {
     return { ok: true }
   }
 
+  /**
+   * Operator contract: an objection from a valid token is accepted for any claim of the session, even a fenced one,
+   * and a repeat is `ok`. Only a transport partition (or `down`) stops it.
+   */
   async objection(f: LeaseFence, kind: ObjectionKind): Promise<WriteResult> {
-    const bad = this.fenceOk(f)
-    if (bad) return bad
+    this.calls.push({ op: 'objection', claimId: f.claimId })
+    if (this.partitioned.has(f.claimId) || this.objectionDown) return { ok: false, reason: 'unavailable' }
     const s = this.session(f.meetingKey)
+    if (s.state === 'deleted') return { ok: true }
     s.chunks = []
     s.state = 'deleted'
     s.objection = kind

@@ -1,3 +1,5 @@
+import { foldText } from './objection'
+
 // Section 5.4: the chat announcement, localised. Every language embeds the stop phrase that
 // objection.ts recognises, so the instruction we give is always one we honour.
 
@@ -16,6 +18,9 @@ const TEMPLATES: Record<AnnouncementLang, (host: string) => string> = {
   de: (h) =>
     `Métis notes für ${h} zeichnet dieses Meeting auf, um Notizen für das Team von ${h} zu erstellen. Die Notizen gehen nur an eingeladene Teilnehmer, die Métis nutzen. Schreiben Sie 'Aufnahme stoppen', dann hält Métis an und löscht alles.`
 }
+
+/** Stands in for the host name when a template is turned into a matching pattern. Letters only, so folding keeps it. */
+const HOST_SENTINEL = 'zzhostzz'
 
 const MAX_HOST_CHARS = 60
 
@@ -47,4 +52,39 @@ export function buildAnnouncement(lang: string | undefined | null, hostName: str
 /** The participant name the bot joins under. */
 export function botDisplayName(hostName: string): string {
   return `Métis notes for ${sanitizeHostName(hostName)}`
+}
+
+// ---- recognising a Métis announcement (ours or another bot's) --------------------------------------------------------
+
+const foldPlain = (input: string): string => foldText(input).replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** One pattern per language: the whole template, normalised, with the host name matching any short run of words. */
+const ANNOUNCEMENT_SOURCES: string[] = ANNOUNCEMENT_LANGS.map((lang) =>
+  foldPlain(TEMPLATES[lang](HOST_SENTINEL)).split(HOST_SENTINEL).map(escapeRe).join('.{1,200}?')
+)
+const ANNOUNCEMENT_PATTERNS: RegExp[] = ANNOUNCEMENT_SOURCES.map((src) => new RegExp(src, 'u'))
+const ANNOUNCEMENT_GLOBAL: RegExp[] = ANNOUNCEMENT_SOURCES.map((src) => new RegExp(src, 'gu'))
+
+/**
+ * True when `text` contains a Métis announcement for ANY host name in ANY language, after case, accent, punctuation
+ * and whitespace normalisation. Two Métis bots in one meeting (one per organisation, or an old and a new holder of one
+ * organisation) each read the other's announcement, which contains the stop phrase; this is how they tell it apart
+ * from a person typing it.
+ */
+export function matchesAnnouncement(text: string): boolean {
+  const folded = foldPlain(text)
+  return ANNOUNCEMENT_PATTERNS.some((re) => re.test(folded))
+}
+
+/** The text with every Métis announcement cut out (normalised, so only for matching), words around it kept. */
+export function stripAnnouncements(text: string): string {
+  let out = foldPlain(text)
+  for (const re of ANNOUNCEMENT_GLOBAL) out = out.replace(re, ' ')
+  return out.replace(/\s+/g, ' ').trim()
+}
+
+/** True for the display name every Métis bot joins under ("Métis notes for <name>", or its localised form). */
+export function isMetisBotName(name: string): boolean {
+  return foldPlain(name).startsWith('metis notes ')
 }

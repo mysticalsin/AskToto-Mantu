@@ -5,17 +5,28 @@
 
 import { ActiveSpeakerTimeline, Diarizer } from '../pipeline/diarization'
 import { Chunker } from '../pipeline/chunker'
-import { buildAnnouncement, botDisplayName } from './announcement'
-import { detectObjection } from './objection'
-import { HEARTBEAT_MS, JoinDeniedError, LOBBY_WAIT_MS, REANNOUNCE_MIN_MS } from './types'
+import { buildAnnouncement, botDisplayName, isMetisBotName } from './announcement'
+import { detectChatObjection } from './chat-filter'
+import {
+  HEARTBEAT_MS,
+  JoinDeniedError,
+  LOBBY_WAIT_MS,
+  NOOP_METRICS,
+  OBJECTION_MAX_REFUSALS,
+  OBJECTION_RETRY_BASE_MS,
+  OBJECTION_RETRY_MAX_MS,
+  REANNOUNCE_MIN_MS
+} from './types'
 import type {
   AudioChunk,
   AuditSink,
+  BotMetrics,
   BotState,
   Clock,
   JoinAdapter,
   LeaseClient,
   LeaseFence,
+  LeaveReason,
   MeetingSession,
   ObjectionKind,
   Participant,
@@ -41,6 +52,8 @@ export interface BotRunnerDeps {
   transcriber: Transcriber
   audit: AuditSink
   config: BotRunnerConfig
+  /** Content-free operational counters; defaults to a no-op. */
+  metrics?: BotMetrics
 }
 export interface BotStats {
   acceptedFrames: number
@@ -58,12 +71,17 @@ export interface BotOutcome {
   state: BotState
   reason: string
   stats: BotStats
+  /**
+   * True when the bot has left but its objection has not reached the Operator yet. The retry continues in the
+   * background; the pod must `await runner.drain()` before it exits.
+   */
+  objectionPending: boolean
 }
 
 type Terminal = Extract<BotState, 'done' | 'failed' | 'fenced' | 'objected' | 'denied'>
 type LeaseTail =
   | { kind: 'none' }
-  | { kind: 'leave'; reason: string }
+  | { kind: 'leave'; reason: LeaveReason }
   | { kind: 'objection'; objection: ObjectionKind }
 
 export class BotRunner {
@@ -103,9 +121,19 @@ export class BotRunner {
   private loopDone: Promise<void> = Promise.resolve()
   private resolveOutcome: (o: BotOutcome) => void = () => {}
   private readonly outcome: Promise<BotOutcome>
+  private readonly metrics: BotMetrics
+  private startedAt = 0
+  /** Set the instant an objection is seen; nothing is written to the Operator for this claim except the objection. */
+  private objected = false
+  private pendingObjection: { fence: LeaseFence; kind: ObjectionKind; attempts: number; refusals: number } | null = null
+  private resolveDrain: (delivered: boolean) => void = () => {}
+  private readonly drained = new Promise<boolean>((r) => {
+    this.resolveDrain = r
+  })
 
   constructor(private readonly d: BotRunnerDeps) {
     this.announcementText = buildAnnouncement(d.config.lang, d.config.hostName)
+    this.metrics = d.metrics ?? NOOP_METRICS
     this.outcome = new Promise((r) => {
       this.resolveOutcome = r
     })
@@ -120,6 +148,23 @@ export class BotRunner {
   get snapshot(): BotStats {
     return { ...this.stats, epochs: [...this.stats.epochs] }
   }
+  /** True from the moment a participant objected or the host removed the bot. */
+  get hasObjected(): boolean {
+    return this.objected
+  }
+  /** True while an objection waits for a 2xx from the Operator. */
+  get objectionPending(): boolean {
+    return this.pendingObjection !== null
+  }
+
+  /**
+   * Resolves once there is nothing left to deliver: immediately when the bot never objected, otherwise after the
+   * Operator accepted the objection (true) or refused it for good (false). A pod calls this before it exits.
+   */
+  async drain(): Promise<boolean> {
+    await this.outcome
+    return this.objected ? this.drained : true
+  }
 
   /** Starts the job. Resolves when the bot reaches a terminal state. Safe to call once. */
   run(): Promise<BotOutcome> {
@@ -131,6 +176,7 @@ export class BotRunner {
 
   private async start(): Promise<void> {
     const { config, adapter, lease, scheduler, clock } = this.d
+    this.startedAt = clock.now()
     this.setState('launching')
     if (!adapter.matches(config.joinUrl)) return this.finish('failed', 'unsupported_url', { kind: 'none' })
 
@@ -144,6 +190,7 @@ export class BotRunner {
     this.stats.epochs.push(acq.epoch)
     this.lastHeartbeatOkAt = clock.now()
     this.audit('acquire', { epoch: acq.epoch })
+    if (acq.epoch > 1) this.metrics.count('failover') // we took over from an earlier holder
     // The lobby wait (up to 10 min) outlives the 30 s lease TTL, so heartbeats start before joining.
     this.cancelHeartbeat = scheduler.setInterval(() => void this.heartbeatTick(), HEARTBEAT_MS)
 
@@ -163,11 +210,12 @@ export class BotRunner {
     } catch (e) {
       lobbyTimer()
       if (this.finishing) return
-      if (e instanceof JoinDeniedError) return this.finish('denied', 'lobby_denied', { kind: 'leave', reason: 'denied' })
-      if (lobbyExpired) return this.finish('denied', 'lobby_timeout', { kind: 'leave', reason: 'lobby_timeout' })
-      return this.finish('failed', 'join_error', { kind: 'leave', reason: 'join_error' })
+      if (e instanceof JoinDeniedError) return this.finish('denied', 'lobby_denied', { kind: 'leave', reason: 'bot_error' })
+      if (lobbyExpired) return this.finish('denied', 'lobby_timeout', { kind: 'leave', reason: 'bot_error' })
+      return this.finish('failed', 'join_error', { kind: 'leave', reason: 'bot_error' })
     }
     lobbyTimer()
+    this.metrics.timing('join_latency_ms', Math.max(0, clock.now() - this.startedAt))
     this.session = session
     if (this.finishing) {
       await session.leave('stopped_while_joining')
@@ -191,14 +239,14 @@ export class BotRunner {
     const media = session.mediaState()
     if (media.cameraOn || media.micOn) {
       this.audit('media_not_off', { camera: media.cameraOn, mic: media.micOn })
-      return this.finish('failed', 'media_not_off', { kind: 'leave', reason: 'media_not_off' })
+      return this.finish('failed', 'media_not_off', { kind: 'leave', reason: 'bot_error' })
     }
     for (const p of session.roster()) this.known.add(p.id)
     try {
       await session.sendChat(this.announcementText)
     } catch {
       if (this.finishing) return
-      return this.finish('failed', 'announce_failed', { kind: 'leave', reason: 'announce_failed' })
+      return this.finish('failed', 'announce_failed', { kind: 'leave', reason: 'bot_error' })
     }
     if (this.finishing) return
     this.lastAnnounceAt = clock.now()
@@ -272,10 +320,12 @@ export class BotRunner {
   private onChat(fromId: string, text: string): void {
     if (this.finishing || !this.session) return
     const sender = this.session.roster().find((p) => p.id === fromId)
-    if (sender?.isBot || text === this.announcementText) return
-    const hit = detectObjection(text)
+    // Another Métis bot's announcement contains the stop phrase and must never count (see chat-filter.ts).
+    const hit = detectChatObjection(sender, text)
     if (!hit) return
     // Synchronous from here to the first await: nothing more is accepted after this line runs.
+    this.objected = true
+    this.metrics.count('objection', 'chat')
     this.audit('objection', { lang: hit.lang })
     void this.finish('objected', 'participant_objected', { kind: 'objection', objection: 'chat' })
   }
@@ -284,7 +334,7 @@ export class BotRunner {
     if (this.finishing) return
     this.diarizer.setRoster(roster)
     if (this.st !== 'recording') return
-    const fresh = roster.filter((p) => !p.isBot && !this.known.has(p.id))
+    const fresh = roster.filter((p) => !p.isBot && !isMetisBotName(p.name) && !this.known.has(p.id))
     if (fresh.length === 0) return
     for (const p of fresh) this.known.add(p.id)
     const wait = this.lastAnnounceAt + REANNOUNCE_MIN_MS - this.d.clock.now()
@@ -313,10 +363,12 @@ export class BotRunner {
     if (this.finishing) return
     if (end.kind === 'ended') void this.finish('done', 'meeting_ended', { kind: 'leave', reason: 'meeting_ended' }, true)
     else if (end.kind === 'removed_by_host') {
+      this.objected = true
+      this.metrics.count('objection', 'removed_by_host')
       this.audit('removed_by_host')
       void this.finish('objected', 'removed_by_host', { kind: 'objection', objection: 'removed_by_host' })
-    } else if (end.kind === 'denied') void this.finish('denied', 'lobby_denied', { kind: 'leave', reason: 'denied' })
-    else void this.finish('failed', 'session_error', { kind: 'leave', reason: 'session_error' })
+    } else if (end.kind === 'denied') void this.finish('denied', 'lobby_denied', { kind: 'leave', reason: 'bot_error' })
+    else void this.finish('failed', 'session_error', { kind: 'leave', reason: 'bot_error' })
   }
 
   // ---- heartbeat, pause, re-acquire -------------------------------------------------------------------
@@ -333,9 +385,12 @@ export class BotRunner {
       if (this.finishing) return
       if (res.ok) {
         this.lastHeartbeatOkAt = this.d.clock.now()
-        if (res.leave) await this.finish('done', 'asked_to_leave', { kind: 'leave', reason: 'asked_to_leave' })
+        if (res.leave) await this.finish('done', 'asked_to_leave', { kind: 'leave', reason: res.leave })
       } else if (res.reason === 'fenced') await this.stopFenced()
-      else this.audit('heartbeat_missed', { reason: res.reason })
+      else {
+        this.metrics.count('heartbeat_missed', res.reason)
+        this.audit('heartbeat_missed', { reason: res.reason })
+      }
     } finally {
       this.heartbeatInFlight = false
     }
@@ -346,6 +401,7 @@ export class BotRunner {
     this.paused = true
     this.generation++
     this.stats.droppedSamples += this.chunker.drop()
+    this.metrics.count('recording_paused')
     this.audit('recording_paused')
   }
 
@@ -363,6 +419,7 @@ export class BotRunner {
     this.fence = { meetingKey: config.meetingKey, claimId: config.claimId, epoch: res.epoch }
     this.stats.epochs.push(res.epoch)
     this.seq = 0
+    this.metrics.count('failover') // a new epoch for this claim: someone else held the lease, or it lapsed, in between
     this.lastHeartbeatOkAt = this.d.clock.now()
     const closed = await lease.closeGap(this.fence, this.d.clock.now())
     if (this.finishing) return
@@ -407,24 +464,85 @@ export class BotRunner {
     const fence = this.fence
     let outcomeFinal = final
     let outcomeReason = reason
-    if (fence && tail.kind !== 'none') {
-      const res =
-        tail.kind === 'objection'
-          ? await this.d.lease.objection(fence, tail.objection)
-          : await this.d.lease.leave(fence, tail.reason)
+    if (tail.kind === 'objection') {
+      // Leave the meeting NOW; the objection is delivered alongside and, if the Operator is unreachable or this bot was
+      // just fenced, keeps being retried after the bot is gone.
+      const leaving = this.leaveSession(reason)
+      let delivered = false
+      if (fence) {
+        this.pendingObjection = { fence, kind: tail.objection, attempts: 0, refusals: 0 }
+        delivered = await this.tryObjection()
+      } else this.resolveDrain(false)
+      await leaving
+      this.audit('leave', { reason: outcomeReason })
+      this.setState(outcomeFinal)
+      this.resolveOutcome({ state: outcomeFinal, reason: outcomeReason, stats: this.snapshot, objectionPending: !delivered && this.pendingObjection !== null })
+      if (!delivered && this.pendingObjection) this.scheduleObjectionRetry()
+      return
+    }
+    if (fence && tail.kind === 'leave') {
+      const res = await this.d.lease.leave(fence, tail.reason)
       if (!res.ok && res.reason === 'fenced' && final === 'done') {
         outcomeFinal = 'fenced'
         outcomeReason = 'fenced_on_leave'
       }
     }
+    await this.leaveSession(reason)
+    this.audit('leave', { reason: outcomeReason })
+    this.setState(outcomeFinal)
+    this.resolveOutcome({ state: outcomeFinal, reason: outcomeReason, stats: this.snapshot, objectionPending: false })
+  }
+
+  private async leaveSession(reason: string): Promise<void> {
     try {
       await this.session?.leave(reason)
     } catch {
       this.audit('leave_failed')
     }
-    this.audit('leave', { reason: outcomeReason })
-    this.setState(outcomeFinal)
-    this.resolveOutcome({ state: outcomeFinal, reason: outcomeReason, stats: this.snapshot })
+  }
+
+  // ---- objection delivery -----------------------------------------------------------------------------
+
+  /** One attempt. True when the Operator accepted (2xx) or the objection was given up as undeliverable. */
+  private async tryObjection(): Promise<boolean> {
+    const p = this.pendingObjection
+    if (!p) return true
+    p.attempts++
+    let res: WriteResult
+    try {
+      res = await this.d.lease.objection(p.fence, p.kind)
+    } catch {
+      res = { ok: false, reason: 'unavailable' }
+    }
+    if (res.ok) {
+      this.pendingObjection = null
+      this.metrics.count('objection_delivered')
+      this.audit('objection_delivered', { attempts: p.attempts })
+      this.resolveDrain(true)
+      return true
+    }
+    this.metrics.count('objection_retry', res.reason)
+    this.audit('objection_retry', { reason: res.reason, attempt: p.attempts })
+    if (res.reason === 'refused' && ++p.refusals >= OBJECTION_MAX_REFUSALS) {
+      // A permanent refusal (unknown claim, bad token): retrying forever cannot help. Report it, loudly, and stop.
+      this.pendingObjection = null
+      this.metrics.count('objection_undeliverable')
+      this.audit('objection_undeliverable', { attempts: p.attempts })
+      this.resolveDrain(false)
+      return true
+    }
+    return false
+  }
+
+  private scheduleObjectionRetry(): void {
+    const p = this.pendingObjection
+    if (!p) return
+    const delay = Math.min(OBJECTION_RETRY_MAX_MS, OBJECTION_RETRY_BASE_MS * 2 ** Math.min(p.attempts - 1, 16))
+    this.d.scheduler.setTimeout(() => {
+      void this.tryObjection().then((done) => {
+        if (!done) this.scheduleObjectionRetry()
+      })
+    }, delay)
   }
 
   // ---- helpers ----------------------------------------------------------------------------------------

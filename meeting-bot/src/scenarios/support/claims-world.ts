@@ -35,7 +35,10 @@ export class SharedFakeMeeting {
 
   constructor(
     private readonly clock: VirtualClock,
-    private readonly options: Omit<FakeMeetingOptions, 'clock'> = {}
+    private readonly options: Omit<FakeMeetingOptions, 'clock'> & {
+      /** Whether the provider marks other sessions' bots `isBot` in the roster. Default false: the adversarial case. */
+      flagPeerBots?: boolean
+    } = {}
   ) {}
 
   private apply(op: Op): void {
@@ -59,9 +62,32 @@ export class SharedFakeMeeting {
     this.apply((x) => x.endMeeting(atMs))
   }
 
-  /** A fresh session for one bot. */
+  /**
+   * A fresh session for one bot. Like a real call, it sees every other bot that is in the meeting (in the roster, flagged
+   * `isBot` only when `flagPeerBots` is set) and receives the chat they post.
+   */
   newProvider(): FakeMeetingProvider {
-    const p = new FakeMeetingProvider({ ...this.options, clock: this.clock })
+    const { flagPeerBots, ...rest } = this.options
+    const p = new FakeMeetingProvider({ ...rest, botId: `bot-${this.providers.length + 1}`, clock: this.clock })
+    const peerEntry = (q: FakeMeetingProvider) => ({
+      id: q.botId,
+      name: q.botName ?? '',
+      isHost: false,
+      isBot: flagPeerBots ?? false
+    })
+    p.relayChat = (fromId, text) => {
+      for (const q of this.providers) if (q !== p) q.receiveChat(fromId, text)
+    }
+    p.onAdmitted = () => {
+      for (const q of this.providers) {
+        if (q === p || q.admittedAtMs === null || q.leftAtMs !== null) continue
+        q.peerEnters({ ...peerEntry(p), name: p.botName ?? '' })
+        p.peerEnters(peerEntry(q))
+      }
+    }
+    p.onDeparted = () => {
+      for (const q of this.providers) if (q !== p) q.peerLeaves(p.botId)
+    }
     this.providers.push(p)
     for (const op of this.ops) op(p)
     return p

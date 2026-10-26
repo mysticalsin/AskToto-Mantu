@@ -6,6 +6,11 @@ export interface Participant {
   id: string
   name: string
   isHost: boolean
+  /**
+   * Adapter contract: true for every automated participant the provider can identify, and ALWAYS true for a Métis bot
+   * (ours or another organisation's). The runner also recognises a Métis bot by its display name and its announcement
+   * text, so a provider that cannot flag bots stays safe, but a flag is the first line of defence.
+   */
   isBot: boolean
 }
 export interface AudioFrame {
@@ -65,19 +70,33 @@ export interface TranscriptChunk {
 export type ObjectionKind = 'chat' | 'removed_by_host'
 
 export type AcquireResult =
-  | { ok: true; epoch: number; leaseExpiresAt: number }
+  | {
+      ok: true
+      epoch: number
+      leaseExpiresAt: number
+      /** Carried by the HTTP client from the Operator's answer; the dispatcher normally supplies both up front. */
+      joinUrl?: string | null
+      botName?: string | null
+    }
   | { ok: false; reason: 'standby' | 'objected' | 'ended' | 'disabled' | 'unavailable' }
 /** `fenced` is definitive (stop and leave). `unavailable` is a transport failure (counts as a missed beat). */
 export type WriteResult =
-  | { ok: true; leave?: boolean }
+  | { ok: true; leave?: 'kill_switch' | 'org_disabled' }
   | { ok: false; reason: 'fenced' | 'refused' | 'unavailable' }
+
+/** Exactly the reasons the Operator's `/v1/meeting-bot/leave` route accepts. Finer detail stays in the audit trail. */
+export type LeaveReason = 'meeting_ended' | 'kill_switch' | 'org_disabled' | 'bot_error'
 
 export interface LeaseClient {
   acquire(req: { meetingKey: string; claimId: string }): Promise<AcquireResult>
   heartbeat(fence: LeaseFence): Promise<WriteResult>
   appendChunk(fence: LeaseFence, chunk: TranscriptChunk): Promise<WriteResult>
+  /**
+   * Contract with the Operator: accepted from a valid bot token for ANY claim of the session, even when fenced, and
+   * idempotent (a repeat is `ok`). `fenced` is therefore not expected; the runner retries it like `unavailable`.
+   */
   objection(fence: LeaseFence, kind: ObjectionKind): Promise<WriteResult>
-  leave(fence: LeaseFence, reason: string): Promise<WriteResult>
+  leave(fence: LeaseFence, reason: LeaveReason): Promise<WriteResult>
   /** Closes the open failover gap (if any) at `atMs`. Idempotent. */
   closeGap(fence: LeaseFence, atMs: number): Promise<WriteResult>
 }
@@ -132,11 +151,36 @@ export interface AuditSink {
   record(e: AuditEvent): void
 }
 
+// ---- Metrics port -----------------------------------------------------------------------------------------------------
+
+/** Closed vocabulary. Nothing here can carry a name, a meeting key, a claim id, a URL or any text. */
+export type BotCounter =
+  | 'failover'
+  | 'heartbeat_missed'
+  | 'recording_paused'
+  | 'objection'
+  | 'objection_retry'
+  | 'objection_delivered'
+  | 'objection_undeliverable'
+export type BotTiming = 'join_latency_ms'
+export type MetricLabel = 'chat' | 'removed_by_host' | 'unavailable' | 'fenced' | 'refused'
+/** Content-free operational signals. Production wires the Operator's metrics path; the default is a no-op. */
+export interface BotMetrics {
+  count(name: BotCounter, label?: MetricLabel): void
+  timing(name: BotTiming, ms: number): void
+}
+export const NOOP_METRICS: BotMetrics = { count() {}, timing() {} }
+
 export const HEARTBEAT_MS = 10_000
 export const LEASE_TTL_MS = 30_000
 export const LOBBY_WAIT_MS = 10 * 60_000
 export const REANNOUNCE_MIN_MS = 60_000
 export const CHUNK_MS = 5_000
+/** Objection delivery retries with capped exponential backoff: 1 s, 2 s, 4 s ... 30 s. */
+export const OBJECTION_RETRY_BASE_MS = 1_000
+export const OBJECTION_RETRY_MAX_MS = 30_000
+/** A permanent refusal (4xx other than fenced) is retried this many times, then reported as undeliverable. */
+export const OBJECTION_MAX_REFUSALS = 5
 
 /** Thrown by an adapter's join() when the host refuses entry. Any other rejection is a launch/join failure. */
 export class JoinDeniedError extends Error {

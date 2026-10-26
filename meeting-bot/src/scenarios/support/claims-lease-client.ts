@@ -3,7 +3,7 @@
 //   fenced               -> { ok: false, reason: 'fenced' }
 //   thrown / partitioned -> 'unavailable'
 //   acquire refusals     -> standby | objected | ended | disabled
-//   kill switch          -> heartbeat { ok: true, leave: true } (and the leave is recorded with its real reason)
+//   kill switch          -> heartbeat { ok: true, leave: 'kill_switch' | 'org_disabled' } (the leave is then recorded with that reason)
 import type { D1DatabaseLike } from '../../../../operator/src/d1'
 import {
   acquire,
@@ -12,7 +12,6 @@ import {
   leave,
   markInMeeting,
   objection,
-  type LeaveReason,
   type SealerPort
 } from '../../../../operator/src/meeting-claims'
 import type {
@@ -20,6 +19,7 @@ import type {
   Clock,
   LeaseClient,
   LeaseFence,
+  LeaveReason,
   ObjectionKind,
   TranscriptChunk,
   WriteResult
@@ -55,7 +55,6 @@ export class ClaimsLeaseClient implements LeaseClient {
   readonly calls: LeaseCall[] = []
   /** Claims whose transport is down: every call fails as `unavailable`. */
   readonly down = new Set<string>()
-  private readonly leaveHint = new Map<string, LeaveReason>()
 
   constructor(
     private readonly db: D1DatabaseLike,
@@ -144,9 +143,8 @@ export class ClaimsLeaseClient implements LeaseClient {
       return { ok: false, reason: 'fenced' }
     }
     if (r.leave) {
-      this.leaveHint.set(f.claimId, r.leave)
       this.record('heartbeat', f.claimId, `leave:${r.leave}`, f.epoch)
-      return { ok: true, leave: true }
+      return { ok: true, leave: r.leave }
     }
     this.record('heartbeat', f.claimId, 'ok', f.epoch)
     return { ok: true }
@@ -189,13 +187,7 @@ export class ClaimsLeaseClient implements LeaseClient {
     return r.ok ? { ok: true } : { ok: false, reason: r.error === 'fenced' ? 'fenced' : 'refused' }
   }
 
-  async leave(f: LeaseFence, reason: string): Promise<WriteResult> {
-    const mapped: LeaveReason =
-      reason === 'meeting_ended'
-        ? 'meeting_ended'
-        : reason === 'asked_to_leave'
-          ? (this.leaveHint.get(f.claimId) ?? 'bot_error')
-          : 'bot_error'
+  async leave(f: LeaseFence, mapped: LeaveReason): Promise<WriteResult> {
     const r = await this.call('leave', f.claimId, f.epoch, () =>
       leave(this.db, { now: this.clock.now(), claimId: f.claimId, epoch: f.epoch, reason: mapped })
     )
