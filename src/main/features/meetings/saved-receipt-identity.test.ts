@@ -38,6 +38,41 @@ describe('matchesSavedReceiptIdentity', () => {
     expect(matchesSavedReceiptIdentity(document({ type: 'meeting-summary', eol: '\r\n' }), STARTED_AT, 0)).toBe(true)
   })
 
+  it('accepts canonical plain, quoted, and supported surrounding whitespace identity scalars', () => {
+    expect(
+      matchesSavedReceiptIdentity(
+        document({
+          type: '"meeting-transcript"',
+          date: '"' + DATE + '"',
+          revision: '"2"',
+          schema: '"1"',
+          eol: '\r\n'
+        }),
+        STARTED_AT,
+        2
+      )
+    ).toBe(true)
+    expect(
+      matchesSavedReceiptIdentity(document({ type: 'meeting-transcript  ', date: DATE + '  ' }), STARTED_AT, 0)
+    ).toBe(true)
+  })
+
+  it.each([
+    ['bracket-valued type', document({ type: '[meeting-transcript]' }), 0],
+    ['bracket-valued date', document({ date: '[' + DATE + ']' }), 0],
+    ['bracket-valued revision and schema', document({ revision: '[2]', schema: '[1]' }), 2],
+    ['unmatched opening type quote', document({ type: '"meeting-transcript' }), 0],
+    ['unmatched closing date quote', document({ date: DATE + '"' }), 0],
+    ['unmatched opening revision quote', document({ revision: '"2', schema: '1' }), 2],
+    ['unmatched closing schema quote', document({ revision: '2', schema: '1"' }), 2],
+    ['flow-list type', document({ type: '[meeting-transcript, meeting-summary]' }), 0],
+    ['mapping type', document({ type: '{ type: meeting-transcript }' }), 0],
+    ['block-scalar date', document({ date: '>' }), 0],
+    ['noncanonical leading-zero revision', document({ revision: '02', schema: '1' }), 2]
+  ] as const)('rejects malformed raw %s values before a receipt can match', (_label, saved, revision) => {
+    expect(matchesSavedReceiptIdentity(saved, STARTED_AT, revision)).toBe(false)
+  })
+
   it('rejects another meeting date, type, or transcript revision', () => {
     expect(matchesSavedReceiptIdentity(document({ date: new Date(STARTED_AT + 1).toISOString() }), STARTED_AT, 0)).toBe(
       false
