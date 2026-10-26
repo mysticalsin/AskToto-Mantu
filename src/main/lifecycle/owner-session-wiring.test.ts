@@ -118,6 +118,7 @@ describe('owner session wiring', () => {
       ARTIFACT_IPC.arm,
       ARTIFACT_IPC.preview,
       ARTIFACT_IPC.copy,
+      ARTIFACT_IPC.saveAnswerNote,
       ...Object.values(ASSISTANT_IPC),
       ...Object.values(ONBOARDING_INTERVIEW_IPC),
       ...ROUTINE_REQUEST_CHANNELS,
@@ -181,7 +182,7 @@ describe('owner session wiring', () => {
             Object.values(APPLE_CALENDAR_IPC).length +
             Object.values(CUSTOM_MCP_IPC).length +
             Object.values(DICTATION_MEMORY_IPC).length +
-            6 +
+            7 +
             Object.values(ASSISTANT_IPC).length +
             Object.values(ONBOARDING_INTERVIEW_IPC).length +
             ROUTINE_REQUEST_CHANNELS.length +
