@@ -88,4 +88,14 @@ describe('per-data-type disclosure table (G83)', () => {
       }
     }
   })
+
+  it('discloses the automatic on-device speech backup and the fallback, which only happens once the backup is ready (LS-2)', () => {
+    const audio = DATA_DISCLOSURES.find((row) => row.id === 'speech-audio')
+    expect(audio?.leavesDeviceDetail).toContain(
+      "When cloud speech isn't available and the on-device backup is ready, the meeting continues on this computer."
+    )
+    const components = DATA_DISCLOSURES.find((row) => row.id === 'app-components')
+    expect(components?.reads).toContain('on-device speech backup, downloaded automatically')
+    expect(components?.leavesDevice).toBe('never')
+  })
 })

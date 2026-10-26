@@ -105,8 +105,7 @@ import { playOnboardingVideo } from '../lib/onboarding-hero-video'
 export { speechPackAllowsEnsure, speechPackSetupRowVisible } from '../lib/local-speech-pack-policy'
 import { speechPackAllowsEnsure } from '../lib/local-speech-pack-policy'
 import { packageModeFromStateSnapshot } from '../lib/package-profile-readiness'
-import { allowsAutomaticAsrSetup, type OnboardingPackageMode } from '../lib/product-speech-onboarding'
-import { cloudSpeechRowStatus } from '../lib/cloud-speech-readiness'
+import { allowsAutomaticAsrSetup, leanCloudRow, type OnboardingPackageMode } from '../lib/product-speech-onboarding'
 import { MiniToggle } from './OnboardingMiniToggle'
 import { useSceneHeadingFocus } from '../lib/use-scene-heading-focus'
 import { OperatorReportingCaption } from '../features/settings/OperatorReportingSection'
@@ -803,7 +802,7 @@ export function OnboardingExperience({
   const speechPackPolicy = settings?.localSpeechPack ?? 'offered'
   const autoAsrSetup = allowsAutomaticAsrSetup(productPackageMode, speechPackPolicy)
   const speechPackManaged = speechPackPolicy === 'required'
-  const cloudRow = cloudSpeechRowStatus(cloudCapability, undefined, cloudCheckFailed)
+  const cloudRow = leanCloudRow(cloudCapability, cloudCheckFailed, speechPackPolicy)
   const asrReady =
     productPackageMode === 'lean'
       ? cloudRow.state === 'ready'
@@ -950,7 +949,7 @@ export function OnboardingExperience({
         const detail = speechPackManaged ? `${asr.detail} Managed by your organization.` : asr.detail
         set('asr', asr.state, detail, asr.progress)
       } else if (productPackageMode === 'lean') {
-        const status = cloudSpeechRowStatus(cloudCapability, undefined, cloudCheckFailed)
+        const status = leanCloudRow(cloudCapability, cloudCheckFailed, speechPackPolicy)
         set('asr', status.state, status.detail)
       } else if (productPackageMode === 'invalid') {
         set('asr', 'action', 'The installed package profile could not be verified.')
@@ -997,17 +996,17 @@ export function OnboardingExperience({
     return () => {
       live = false
     }
-  }, [scene, autoAsrSetup, productPackageMode, cloudCapability, cloudCheckFailed, speechPackManaged])
+  }, [scene, autoAsrSetup, productPackageMode, cloudCapability, cloudCheckFailed, speechPackManaged, speechPackPolicy])
 
   useEffect(() => {
     if (scene !== 'setup' || productPackageMode !== 'lean') return
-    const status = cloudSpeechRowStatus(cloudCapability, undefined, cloudCheckFailed)
+    const status = leanCloudRow(cloudCapability, cloudCheckFailed, speechPackPolicy)
     setRows((current) =>
       current.map((row) =>
         row.key === 'asr' ? { ...row, label: 'Cloud speech', state: status.state, detail: status.detail } : row
       )
     )
-  }, [scene, productPackageMode, cloudCapability, cloudCheckFailed])
+  }, [scene, productPackageMode, cloudCapability, cloudCheckFailed, speechPackPolicy])
 
   // --- Live-poll while the scene stays mounted, so a grant flipped in System Settings (possibly in a
   // split view right next to this window) is reflected without the user coming back to click anything.

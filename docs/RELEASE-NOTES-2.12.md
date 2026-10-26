@@ -10,6 +10,10 @@ the Mac permission and Settings experience follows Apple's Human Interface Guide
   next launch adds any lines the last autosave missed, or recovers the meeting from the journal when no draft exists.
   Journals are removed after a verified save, on discard, and after 14 days (at most 10 kept). Settings key
   `liveMeetingJournal`, on by default.
+- Speech uses the cloud by default. After install, Métis downloads an on-device backup (Parakeet, about 670 MB) in the
+  background, checks every file against a pinned checksum before use, and switches a meeting to it if cloud speech
+  isn't available. A meeting recovered after a crash from its draft or journal does not record which speech route it
+  used.
 - Restarting after an interrupted save no longer resumes into a different meeting with the same file name, and a
   draft whose saved copy cannot be verified is kept instead of deleted.
 
@@ -45,7 +49,7 @@ still to run. A `Not run:` line marks a check that needs hardware or an account 
 | CAP-02 Trusted session context and output freshness | Available |  |
 | CAP-03 Canonical transcript ledger and correction propagation | Available |  |
 | CAP-04 Licensed cloud speech and provider identity | Pending qualification | Needs a licensed cloud-speech session on staging. |
-| CAP-05 Meeting capture resilience and per-source readiness | Pending qualification | On by default; the recovery logic is tested, but real devices are not. Unblock: on an installed macOS build, run the stress scenario (start and stop spam, a forced quit mid-meeting), then the physical checklist: built-in and USB microphones, system audio, a Bluetooth headset removed mid-meeting, and sleep and wake mid-meeting. Each source must show its own state, and capture must resume or stop with a named reason. |
+| CAP-05 Meeting capture resilience and per-source readiness | Pending qualification | On by default; the recovery logic is tested, but real devices are not. Unblock: on an installed macOS build, run the stress scenario (start and stop spam, a forced quit mid-meeting), then the physical checklist: built-in and USB microphones, system audio, a Bluetooth headset removed mid-meeting, and sleep and wake mid-meeting. Each source must show its own state, and capture must resume or stop with a named reason. With the on-device backup ready, a cloud-speech meeting that loses cloud speech continues on on-device speech and marks the switch; that is tested in code only. A meeting recovered after a crash from its draft or journal does not record which speech route it used. |
 | CAP-06 Meeting durability and saved-meeting integrity | Available | The live journal covers cloud-speech lines; on-device lines are kept by the 60-second draft autosave. |
 | CAP-07 Notes, recap, structured decisions, follow-up drafts | Available | Recaps and follow-up drafts need a configured AI provider; Outlook drafts need a signed-in Outlook account. |
 | CAP-08 Multilingual meetings and translation | Preview (off) | Live translation is off by default. Turn it on with Live translation in Settings, Speech. Question detection in English, French, Portuguese (Brazil) and Spanish is on. |
@@ -77,7 +81,7 @@ still to run. A `Not run:` line marks a check that needs hardware or an account 
 | CAP-34 Operator zero-config and team admin | Pending qualification | Unblock: apply the Operator database migration to a deployed Operator and complete an SSO sign-in. |
 | CAP-35 Privacy, data rights, credentials and diagnostics | Pending qualification | Unblock: a live consent check. The Operator speech relay disclosure and custom MCP erasure findings are closed. |
 | CAP-36 Teams auto-join | Not in 2.12 | Needs a Teams tenant and an app registration. Unblock: Provide a Teams test tenant and app registration, and record the auto-join decision. |
-| CAP-37 Lean core and optional components | Pending qualification | Lean release builds can remove optional components but cannot install them in 2.12. Fresh lean installs default to cloud speech relayed through the Operator. Unblock: on a fresh installed lean build complete a cloud-speech meeting through an enrolled Operator and remove an optional component. |
+| CAP-37 Lean core and optional components | Pending qualification | Lean installs use cloud speech by default. The on-device Parakeet backup downloads automatically after install, pinned and checksummed, and is used only after it passes a self-test. Unblock: on a fresh installed lean build, complete a cloud-speech meeting through an enrolled Operator, watch the backup reach Ready over a real network, then remove an optional component. |
 | CAP-38 Updates, rollback, single instance, platform support | Pending qualification | Unblock: installed Windows runs of update, rollback and single instance. |
 | CAP-39 Performance, accessibility and quality budgets | Pending qualification | Unblock: reference-hardware measurements. Idle CPU is above its proposed budget. |
 | CAP-40 Release qualification, disposition and audit | Pending qualification | Stays pending until the installed-build qualification run records its result. This blocks the release by design. |
@@ -92,6 +96,7 @@ still to run. A `Not run:` line marks a check that needs hardware or an account 
 
 - Not run: CAP-04 Licensed cloud-speech session on staging
 - Not run: CAP-05 Physical microphone, system audio, Bluetooth and sleep checklist on a Mac
+- Not run: CAP-05 With the on-device backup ready, disconnect the network mid-meeting: the meeting continues on on-device speech and marks the switch
 - Not run: CAP-06 Forced quit during a meeting and during save on an installed build
 - Not run: CAP-08 Accuracy on consented multilingual meeting recordings
 - Not run: CAP-10 Screen Recording revoke and grant on a Mac
@@ -113,6 +118,8 @@ still to run. A `Not run:` line marks a check that needs hardware or an account 
 - Not run: CAP-31 Real sleep and wake cycles
 - Not run: CAP-34 Operator deployment and SSO sign-in
 - Not run: CAP-35 Live Entra consent and refresh
+- Not run: CAP-37 Real download of the pinned Parakeet files to Ready on an installed lean build (macOS arm64; Windows x64 needs a Windows machine)
+- Not run: CAP-37 Cloud-to-on-device fallback on a real Mac: Wi-Fi off mid-meeting with the backup ready, checking the switch, the note and the saved speech route
 - Not run: CAP-38 Installed Windows runs
 - Not run: CAP-39 Reference-hardware measurements
 <!-- availability:end -->

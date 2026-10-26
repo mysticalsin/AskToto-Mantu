@@ -9,7 +9,9 @@ is the contract the `egressAllowlist` policy enforces. Update it in the same cha
   provider the user or IT selected (`allowedProviders`), redacted first when `redactSensitive` is on. One selection
   is a Mantu service: the **Operator speech relay** (below), the default cloud speech engine on a fresh lean install.
   With it, the meeting audio is streamed to the Operator at `operatorUrl` and on to a speech engine behind it. An
-  on-device engine (Parakeet, Whisper) sends no audio anywhere.
+  on-device engine (Parakeet, Whisper) sends no audio anywhere. On a lean install, when cloud speech isn't available
+  and the on-device backup is ready, the meeting continues on that engine and sends no audio anywhere from then on;
+  downloading the backup itself sends no personal data (it does reveal the IP address to the model host, below).
 - Crash reporting is local only (`crashReporter.start({ uploadToServer: false })`). There is no analytics SDK.
 - The Operator fleet dashboard (reporting, not the speech relay) receives metrics (mode, timing, token counts, a question-type label) and, only
   when the seat opts in, the Ask text. Never transcripts or screens. See `operator/README.md`.
@@ -42,6 +44,7 @@ is the contract the `egressAllowlist` policy enforces. Update it in the same cha
 | Custom MCP servers (user-registered) | The `https` hosts the owner registers in Settings (each address is the owner's choice; the app refuses cloud-metadata addresses, and private ranges unless policy allows them) | Adding or refreshing a server, and running one of its tools. Anything that changes something on the server waits for the owner's confirmation first | Remove the server; the admin custom-MCP policy; `egressAllowlist` (the host must be listed when a policy is set) |
 | License server | `licenseServerUrl` (IT) | Activation, heartbeat | Compiled off in shipped builds (MQA-068) |
 | Auto-update check | `api.github.com`, `github.com`, `objects.githubusercontent.com` | Launch, then periodic | `updateFeedUrl` (private feed) or `disableAutoUpdate: true` |
+| On-device speech backup (Parakeet model, about 670 MB, pinned commit, checksummed) | `huggingface.co` and its CDN redirect targets (`*.hf.co`; the exact redirect host is UNKNOWN until the QA run) | Automatically, once, after first launch of a lean install; resumes and retries with backoff; paused during meetings | Admin `localSpeechPack: blocked`, a managed cloud-only profile, `egressAllowlist` without `huggingface.co`, or Settings › Audio › Turn off on-device backup |
 | On-device model weights | `huggingface.co` (and its CDN redirect targets) | First enable of Local AI / Best transcription | Do not enable Local AI; or pre-seed the model folder |
 | CLI provider install | `registry.npmjs.org`, `nodejs.org` | "Install" for Claude Code / Codex CLI | Do not use CLI providers |
 | Sherpa ASR bundle | `github.com` (k2-fsa/sherpa-onnx), `huggingface.co` | Bundled ASR missing | Ship the bundle |
