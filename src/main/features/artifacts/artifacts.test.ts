@@ -107,15 +107,23 @@ describe('artifact service: existence and digest check', () => {
     expect(showItemInFolder).toHaveBeenCalledWith(file)
   })
 
-  it.each(['x.fileloc', 'x.inetloc', 'x.mobileconfig', 'x.scpt', 'x.cpl', 'x.msc', 'x.py', 'x.html', 'x.svg', 'x.bin'])(
-    'never hands %s to the OS opener: Open is an allow-list of document and image types (S-06)',
-    async (name) => {
-      const { registry, service, openPath } = setup()
-      await reg(registry, makeFile(name))
-      expect(await service.open('art-1')).toEqual({ ok: false, reason: 'blocked' })
-      expect(openPath).not.toHaveBeenCalled()
-    }
-  )
+  it.each([
+    'x.fileloc',
+    'x.inetloc',
+    'x.mobileconfig',
+    'x.scpt',
+    'x.cpl',
+    'x.msc',
+    'x.py',
+    'x.html',
+    'x.svg',
+    'x.bin'
+  ])('never hands %s to the OS opener: Open is an allow-list of document and image types (S-06)', async (name) => {
+    const { registry, service, openPath } = setup()
+    await reg(registry, makeFile(name))
+    expect(await service.open('art-1')).toEqual({ ok: false, reason: 'blocked' })
+    expect(openPath).not.toHaveBeenCalled()
+  })
 
   it('reports missing when the file was moved, and does not open or reveal it', async () => {
     const { registry, service, openPath, showItemInFolder } = setup()
