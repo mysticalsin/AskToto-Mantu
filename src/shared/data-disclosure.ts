@@ -96,6 +96,20 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     ]
   },
   {
+    id: 'participant-notes',
+    kind: 'personal',
+    title: 'Meeting participant notes',
+    reads: 'Notes another Métis took in a meeting you joined and enrolled in: summary, your action items, transcript, metrics.',
+    storedAt: 'The Inbox folder inside your Métis Meetings folder, one note per meeting.',
+    privacyClass: 'P2',
+    leavesDevice: 'synced-by-your-cloud-folder',
+    leavesDeviceDetail:
+      'Only when you turn on the meeting participant. Notes arrive from your organisation Operator, where the delivery waits sealed until your Métis files it and confirms. If your meetings folder is in OneDrive, your OneDrive app syncs it.',
+    retention: 'Kept until you delete them. The Operator copy is removed when your Métis confirms the note is filed, or at its retention limit.',
+    howToDelete: 'Delete the files in the Inbox folder, or erase your data in Settings › Privacy.',
+    evidence: ['src/main/features/meeting-participant/inbox', 'src/main/features/data-rights/erasers']
+  },
+  {
     id: 'speech-audio',
     kind: 'personal',
     title: 'Meeting audio',

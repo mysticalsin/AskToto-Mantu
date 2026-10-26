@@ -36,6 +36,10 @@ import {
 import { maybeRefreshOperatorIntegrations, resetOperatorIntegrationsState } from './operator-integrations'
 import { parseOperatorHeartbeatEntitlements } from '@shared/operator-entitlements'
 import { getActiveModelPolicy, refreshModelPolicyChecked } from './model-policy-client'
+import {
+  startMeetingParticipantRuntime,
+  stopMeetingParticipantRuntime
+} from './features/meeting-participant/runtime'
 
 export const HEARTBEAT_MS = 60_000
 // Half the <=60s fleet-policy bound, so a change lands inside it despite timer drift and a slow fetch.
@@ -94,6 +98,7 @@ export function stopOperatorRuntime(): void {
   resetDecisionProvidersState()
   resetOperatorIntegrationsState()
   resetOperatorEntitlementsState()
+  stopMeetingParticipantRuntime()
   if (heartbeatTimer) {
     clearInterval(heartbeatTimer)
     heartbeatTimer = null
@@ -503,6 +508,8 @@ export function startOperatorRuntime(getSettings: () => OperatorRuntimeSettings,
   // without one behaves exactly as it did before zero-config reporting existed.
   if (!resolveUrl(settings) || !operatorReportingAllowed()) return
   const managedRuntime = operatorManaged(settings)
+  // CAP-41: status polling for meeting-participant intents; idle (no network) unless the user opted in.
+  startMeetingParticipantRuntime(getSettings)
   const tick = async (): Promise<void> => {
     const generation = runtimeGeneration
     await hooks?.beforeHeartbeat?.().catch((e) => mainLog.warn('[operator] enrolment step failed:', e))

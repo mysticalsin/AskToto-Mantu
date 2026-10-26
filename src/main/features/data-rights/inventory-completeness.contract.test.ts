@@ -151,6 +151,7 @@ describe('data store inventory completeness (G82)', () => {
   it('every delete row names where it is erased from: a path, a partition path, or its own module hook', () => {
     const hooked = new Set([
       'meetings',
+      'participant-notes',
       'meeting-drafts',
       'brain',
       'brain-backup',

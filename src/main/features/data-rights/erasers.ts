@@ -32,6 +32,8 @@ export interface ErasureHost {
   clearHistoryCache(): void
   clearTaskBrowserProfile(): Promise<boolean>
   purgeOperatorQueue(): void
+  /** CAP-41 data rights: asks the Operator to erase this person's meeting claims, deliveries and audit rows. Absent in a host with none. */
+  eraseOperatorMeetingData?(): Promise<EraserOutcome>
   clearMainLog(): Promise<void>
   /** True while the rotated main.old.log is on disk (G95 P-06). Absent in a host with no rotated log to report. */
   rotatedMainLogPresent?(): Promise<boolean>
@@ -116,6 +118,18 @@ async function brainSiblings(host: ErasureHost): Promise<string[]> {
     .map((n) => join(dirname(root), n))
 }
 
+/** Notes the meeting participant filed under `Inbox/` in the meetings folder (CAP-41); the folder's other files are not ours. */
+const OWN_PARTICIPANT_NOTE = /^participant-notes-[0-9a-f]{32}\.md$/
+
+async function participantNotes(host: ErasureHost): Promise<string[]> {
+  try {
+    const dir = join(host.meetingsFolder(), 'Inbox')
+    return (await readdir(dir)).filter((n) => OWN_PARTICIPANT_NOTE.test(n)).map((n) => join(dir, n))
+  } catch {
+    return []
+  }
+}
+
 /** Drafts and half-written saves Métis itself leaves in the meetings folder. */
 const OWN_LEFTOVER = /^(?:\.autosave-draft-.*\.md|.+\.md\.[0-9a-f]+\.tmp)$/
 
@@ -190,6 +204,25 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
         return { outcome: result.deleted > 0 ? 'erased' : 'nothing', count: result.deleted }
       },
       present: async () => (await host.meetingCount()) > 0
+    },
+    'participant-notes': {
+      async erase() {
+        const local = outcomeOf(await removeAll(await participantNotes(host)))
+        if (!host.eraseOperatorMeetingData) return local
+        // The Operator's copy is part of the same erasure: a failure there fails the row, a deletion there counts as erased.
+        let remote: EraserOutcome
+        try {
+          remote = await host.eraseOperatorMeetingData()
+        } catch {
+          remote = 'failed'
+        }
+        if (remote === 'failed' || local.outcome === 'failed') return { outcome: 'failed', count: local.count }
+        if (remote === 'erased' && local.outcome === 'nothing') return { outcome: 'erased', count: local.count }
+        return local
+      },
+      async present() {
+        return (await participantNotes(host)).length > 0
+      }
     },
     'meeting-drafts': {
       async erase() {

@@ -19,6 +19,7 @@ import { registerModelPolicyRoutes } from './model-policy'
 import { registerAdminSpeechEvidenceRoutes } from './admin-speech-evidence'
 import { registerEnrollAdminRoutes } from './enroll-admin'
 import { registerMetersRoutes } from './meters'
+import { registerMeetingAdminRoutes } from './meeting-admin'
 
 registerAdminCoreRoutes()
 registerLiveRoutes()
@@ -36,3 +37,4 @@ registerModelPolicyRoutes()
 registerAdminSpeechEvidenceRoutes()
 registerEnrollAdminRoutes()
 registerMetersRoutes()
+registerMeetingAdminRoutes()

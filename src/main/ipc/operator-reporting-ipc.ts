@@ -2,6 +2,8 @@ import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { ENTITLEMENT_IPC } from '@shared/entitlement-ipc'
 import { IPC } from '@shared/ipc'
 import type { OperatorPlan } from '@shared/operator-plan'
+import { getMeetingParticipantService } from '../features/meeting-participant/runtime'
+import { registerMeetingParticipantIpc } from './meeting-participant-ipc'
 
 interface OperatorReportingIpcDependencies {
   ipcMain: Pick<IpcMain, 'handle'>
@@ -43,4 +45,6 @@ export function registerOperatorReportingIpc(deps: OperatorReportingIpcDependenc
     deps.assertMainWindow(event)
     return deps.requireAuth() ? deps.planSnapshot() : SIGNED_OUT_PLAN
   })
+  // CAP-41: the meeting-participant read model rides the same organisation-reporting seam (no index.ts growth).
+  registerMeetingParticipantIpc({ ...deps, service: getMeetingParticipantService() })
 }
