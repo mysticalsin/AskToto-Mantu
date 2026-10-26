@@ -60,6 +60,20 @@ files:
   - '!out/renderer/assets/ort-wasm-*.wasm'
   - '!**/*.d.ts'
 asar: true
+# Electron fuses (SEC-T H3), flipped by electron-builder at pack time right before signing. Local malware must not be
+# able to launch the signed binary with its own code (NODE_OPTIONS, --inspect) or swap app.asar and inherit Métis's
+# mic/screen permissions. scripts/check-electron-fuses.mjs reads the finished package and fails on any drift;
+# scripts/lib/electron-fuses.mjs holds the policy and scripts/lib/electron-fuses.test.ts pins this block to it.
+# runAsNode stays true ON PURPOSE for now: the managed Claude/Codex CLIs and the managed npm install still run
+# process.execPath with ELECTRON_RUN_AS_NODE=1 (src/main/cli.ts, cli-installer.ts, dust-cli-chat.ts). Turn it off only
+# together with moving those onto the vendored managed Node, and update the policy module in the same change.
+electronFuses:
+  runAsNode: true
+  enableCookieEncryption: true
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
 # Native addons (.node) must live outside the asar to be loadable at runtime. sherpa-onnx-node (Parakeet
 # engine) + its per-platform binary packages are unpacked here so they ship + load in the installed app.
 # onnxruntime-node + sharp are @huggingface/transformers' own Node-backend native deps (main/whisper-import.ts,

@@ -8,7 +8,14 @@
     <!-- Node.js native addons need unsigned executable memory -->
     <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
     <true/>
-    <!-- Electron loads dylibs (native modules, sherpa-onnx) not signed by Apple -->
+    <!-- Electron loads dylibs (native modules, sherpa-onnx) not signed by Apple.
+         KEPT ON PURPOSE (SEC-T H3). Direct and owner-channel builds are ad-hoc or QA-certificate signed, so they have
+         no shared Team ID: with library validation on, dyld refuses the app's own Electron Framework, the helper
+         apps and the sherpa/onnxruntime/sharp addons. It is the inherited entitlement for every helper, so it cannot
+         be dropped for a subset either. What compensates: Electron fuses (NODE_OPTIONS and the inspect flags off, asar
+         integrity + only-load-from-asar on, checked by scripts/check-electron-fuses.mjs) stop a local process from
+         injecting its own code into the signed binary. Removing the entitlement needs a Developer ID build where
+         every library shares one Team ID, plus a real-Mac launch of that build (BLOCKED_EXTERNAL: owner). -->
     <key>com.apple.security.cs.disable-library-validation</key>
     <true/>
     <!-- Microphone — on-device Whisper transcription -->

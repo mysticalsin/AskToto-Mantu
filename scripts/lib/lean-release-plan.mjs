@@ -126,6 +126,8 @@ export function leanReleasePlan({ target, arch, qaIdentity = false, hostArch = p
         ...(qaIdentity ? { METIS_QA_IDENTITY: '1' } : {})
       }
     },
+    // electron-builder flips the fuses right before signing, after afterPack, so only the finished package can prove them.
+    node('Check the Electron fuses in the package', 'scripts/check-electron-fuses.mjs', [appDir]),
     node('Check the embedded Cloudflare key in the package', 'scripts/check-embedded-cloudflare-key.mjs', [appDir]),
     node('Check the embedded enrolment blob in the package', 'scripts/check-embedded-operator-enroll.mjs', [appDir]),
     // The QA identity build ships a zip only; the measurement reads the unsigned DMG or Setup it was written for.
