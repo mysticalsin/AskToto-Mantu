@@ -543,7 +543,9 @@ export default {
       return errorResponse(401, 'Invalid proxy key.')
     }
 
-    const limiterId = deviceId ? `dev:${deviceId}` : await rateLimitIdForKey(presented)
+    // The embedded key is shared by every install, so its window is per caller address too: one global bucket for the
+    // whole fleet would let any single caller (or ordinary load) lock every user out. A device token is per device.
+    const limiterId = deviceId ? `dev:${deviceId}` : `${await rateLimitIdForKey(presented)}:${callerIp(request)}`
     if (!(await consumeRateBucket(limiterId, PROXY_RL_AUTH_MAX))) {
       return rateLimitedResponse()
     }

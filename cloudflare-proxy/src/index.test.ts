@@ -643,6 +643,25 @@ describe('global rate limiter (SEC-T M2c)', () => {
     expect(calls).toHaveLength(PROXY_RL_AUTH_MAX)
   })
 
+  it('gives each caller address its own window on the shared embedded key, so one caller cannot exhaust the fleet', async () => {
+    const ns = fakeLimiterNamespace()
+    const calls = stubUpstream(new Response('{"ok":true}', { status: 200 }))
+    const from = (ip: string): Request => {
+      const req = chatRequest()
+      const headers = new Headers(req.headers)
+      headers.set('cf-connecting-ip', ip)
+      return new Request(req.url, { method: 'POST', headers, body: BODY })
+    }
+    for (let i = 0; i < PROXY_RL_AUTH_MAX; i++) {
+      expect((await worker.fetch(from('198.51.100.7'), env({ RATE_LIMITER: ns }))).status).toBe(200)
+    }
+    resetProxyRateLimits()
+    expect((await worker.fetch(from('198.51.100.7'), env({ RATE_LIMITER: ns }))).status).toBe(429)
+    resetProxyRateLimits()
+    expect((await worker.fetch(from('203.0.113.9'), env({ RATE_LIMITER: ns }))).status).toBe(200)
+    expect(calls).toHaveLength(PROXY_RL_AUTH_MAX + 1)
+  })
+
   it('fails closed with an operator-fault 503 when the binding is missing', async () => {
     const calls = stubUpstream(new Response('{}', { status: 200 }))
     const res = await worker.fetch(chatRequest(), env({ RATE_LIMITER: undefined }))
