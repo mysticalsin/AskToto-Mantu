@@ -20,7 +20,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-Set-StrictMode -Version 2.0
+# Version 1: the helper's JSON omits null members, so reading an absent property must yield $null, not throw.
+Set-StrictMode -Version 1.0
 
 $script:RepoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $script:PowerShellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
@@ -85,6 +86,7 @@ public static class WinInsertionE2ENative {
   [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hwnd);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder text, int maxCount);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int maxCount);
   delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
   [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
@@ -111,6 +113,24 @@ public static class WinInsertionE2ENative {
     return found;
   }
 
+  public static string[] ListWindows(int pid) {
+    System.Collections.Generic.List<string> list = new System.Collections.Generic.List<string>();
+    EnumWindowsProc callback = delegate(IntPtr hwnd, IntPtr lParam) {
+      uint owner;
+      GetWindowThreadProcessId(hwnd, out owner);
+      if ((int)owner != pid) return true;
+      StringBuilder text = new StringBuilder(256);
+      GetWindowText(hwnd, text, text.Capacity);
+      StringBuilder cls = new StringBuilder(256);
+      GetClassName(hwnd, cls, cls.Capacity);
+      list.Add(cls.ToString() + "|visible=" + IsWindowVisible(hwnd) + "|title=" + text.ToString());
+      return true;
+    };
+    EnumWindows(callback, IntPtr.Zero);
+    GC.KeepAlive(callback);
+    return list.ToArray();
+  }
+
   public static uint SendKey(ushort vk, bool keyUp) {
     INPUT input = new INPUT();
     input.type = 1;
@@ -130,6 +150,33 @@ function Get-ErrorCode {
   $message = [string]$Exception.Message
   if ($message -match '^[A-Za-z0-9_-]{1,100}$') { return $message }
   return 'exception_' + $Exception.GetType().Name
+}
+
+function Get-ErrorDetail {
+  # Content-free: exception type, script line and message (messages here are harness/OS text, never field content).
+  param([object]$ErrorRecord)
+  if ($null -eq $ErrorRecord) { return 'no_error_record' }
+  $line = 0
+  try { $line = [int]$ErrorRecord.InvocationInfo.ScriptLineNumber } catch { }
+  $type = 'unknown'
+  $message = ''
+  try { $type = $ErrorRecord.Exception.GetType().Name; $message = [string]$ErrorRecord.Exception.Message } catch { }
+  if ($message.Length -gt 200) { $message = $message.Substring(0, 200) }
+  return ('{0} line {1}: {2}' -f $type, $line, ($message -replace '[\r\n]+', ' '))
+}
+
+function Write-Diag {
+  param([string]$Tag, [object]$Data)
+  try { Write-Host ('DIAG ' + $Tag + ' ' + (ConvertTo-Json -InputObject $Data -Compress -Depth 4)) } catch { Write-Host ('DIAG ' + $Tag + ' unserializable') }
+}
+
+function Get-VisibleWindowsForProcess {
+  param([int[]]$ProcessIds)
+  $items = @()
+  foreach ($id in $ProcessIds) {
+    foreach ($entry in @([WinInsertionE2ENative]::ListWindows($id))) { $items += $entry }
+  }
+  return $items
 }
 
 function Add-CaseReceipt {
@@ -411,6 +458,26 @@ function Find-FieldElement {
   return $null
 }
 
+function Get-UiaTreeSummary {
+  # Control types, class names, automation ids and supported text patterns only; element names/values are never read.
+  param([Parameter(Mandatory = $true)][IntPtr]$WindowHandle, [int]$Limit = 40)
+  $items = @()
+  $root = Get-WindowElement -Handle $WindowHandle
+  if ($null -eq $root) { return @('no_root_element') }
+  foreach ($element in (Get-DescendantElements -Root $root)) {
+    if ($items.Count -ge $Limit) { break }
+    try {
+      $hasText = $false; $hasValue = $false
+      $pattern = $null
+      if ($element.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$pattern)) { $hasText = $true }
+      $pattern = $null
+      if ($element.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)) { $hasValue = $true }
+      $items += ('{0}|{1}|{2}|text={3}|value={4}' -f $element.Current.ControlType.ProgrammaticName, $element.Current.ClassName, $element.Current.AutomationId, $hasText, $hasValue)
+    } catch { $items += 'element_error' }
+  }
+  return $items
+}
+
 function Find-NotepadEditor {
   param([Parameter(Mandatory = $true)][IntPtr]$WindowHandle)
   $root = Get-WindowElement -Handle $WindowHandle
@@ -484,12 +551,20 @@ function Start-TestHost {
   $info.FileName = $script:PowerShellExe
   $info.Arguments = '-NoProfile -NoLogo -NonInteractive -STA -ExecutionPolicy Bypass -File "' + $script:HostPath + '" -ChannelPath "' + $channel + '"'
   $info.WorkingDirectory = $script:RepoRoot
-  $info.UseShellExecute = $true
-  $info.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
+  # No shell-execute and no console window: a SW_HIDE startup hint would also hide the first WinForms window.
+  $info.UseShellExecute = $false
+  $info.CreateNoWindow = $true
   $process = [System.Diagnostics.Process]::Start($info)
   $script:HostProcesses.Add($process)
-  $handle = Wait-ForHostWindow -ProcessId $process.Id -TimeoutMs 15000
+  $handle = Wait-ForHostWindow -ProcessId $process.Id -TimeoutMs 20000
   if ($handle -eq [IntPtr]::Zero) {
+    $exited = $false
+    $exitCode = $null
+    try { $exited = [bool]$process.HasExited; if ($exited) { $exitCode = [int]$process.ExitCode } } catch { }
+    $hostError = ''
+    $errorFile = Join-Path $channel 'host-error.txt'
+    try { if ([System.IO.File]::Exists($errorFile)) { $hostError = [System.IO.File]::ReadAllText($errorFile) } } catch { }
+    Write-Diag 'host_window_unavailable' ([ordered]@{ label = $Label; exited = $exited; exitCode = $exitCode; hostError = $hostError; windows = @(Get-VisibleWindowsForProcess -ProcessIds @([int]$process.Id)) })
     throw 'host_window_unavailable'
   }
   return [pscustomobject]@{ process = $process; handle = $handle; channel = $channel; pid = [int]$process.Id }
@@ -754,8 +829,9 @@ function Stop-TrackedProcesses {
 }
 
 function Record-CaseError {
-  param([string]$CaseId, [bool]$Required, [object]$Expected, [System.Exception]$Exception)
-  $observed = New-NotRunObservation -Reason (Get-ErrorCode $Exception)
+  param([string]$CaseId, [bool]$Required, [object]$Expected, [object]$ErrorRecord)
+  $observed = New-NotRunObservation -Reason (Get-ErrorCode $ErrorRecord.Exception)
+  $observed['diag'] = Get-ErrorDetail $ErrorRecord
   Add-CaseReceipt -CaseId $CaseId -Required $Required -Expected $Expected -Observed $observed -Pass $false
 }
 
@@ -764,6 +840,24 @@ try {
     throw 'required_windows_powershell_or_helper_missing'
   }
 
+  $notepadCommand = Get-Command 'notepad.exe' -ErrorAction SilentlyContinue
+  $notepadSource = ''
+  if ($null -ne $notepadCommand) { $notepadSource = [string]$notepadCommand.Source }
+  $notepadPackage = ''
+  try { $notepadPackage = [string](@(Get-AppxPackage -Name 'Microsoft.WindowsNotepad' -ErrorAction SilentlyContinue | ForEach-Object { $_.Version }) -join ',') } catch { }
+  Write-Diag 'environment' ([ordered]@{
+      osVersion = [string][Environment]::OSVersion.Version
+      userInteractive = [Environment]::UserInteractive
+      sessionId = [int][System.Diagnostics.Process]::GetCurrentProcess().SessionId
+      psVersion = [string]$PSVersionTable.PSVersion
+      foregroundWindow = ([WinInsertionE2ENative]::GetForegroundWindow()).ToInt64()
+      notepadCommand = $notepadSource
+      notepadSystem32 = [System.IO.File]::Exists((Join-Path $env:SystemRoot 'System32\notepad.exe'))
+      notepadAppxVersion = $notepadPackage
+      edgePath = [string](Find-EdgePath)
+      codeOnPath = ($null -ne (Get-Command code -ErrorAction SilentlyContinue))
+    })
+
   # C1 — Notepad, empty document, independently read with UI Automation.
   $c1Expected = [ordered]@{ outcome = @('verified', 'unverified'); method = 'ax'; terminal = $false; attempted = $true; landing = 'exact'; required = $true }
   $notepad = $null
@@ -771,12 +865,32 @@ try {
     $notepad = Start-Process -FilePath 'notepad.exe' -PassThru
     [void]$script:ExternalProcessIds.Add([int]$notepad.Id)
     $notepadHandle = Wait-ForWindowHandle -Process $notepad -TimeoutMs 15000
+    if ($notepadHandle -eq [IntPtr]::Zero) {
+      # notepad.exe may be a launcher stub on newer images; fall back to any Notepad process window.
+      $fallbackLimit = [DateTime]::UtcNow.AddSeconds(15)
+      do {
+        foreach ($candidate in @(Get-Process -Name 'Notepad' -ErrorAction SilentlyContinue)) {
+          try { $candidate.Refresh(); if ($candidate.MainWindowHandle -ne [IntPtr]::Zero) { $notepadHandle = $candidate.MainWindowHandle; [void]$script:ExternalProcessIds.Add([int]$candidate.Id); break } } catch { }
+        }
+        if ($notepadHandle -ne [IntPtr]::Zero) { break }
+        Start-Sleep -Milliseconds 300
+      } while ([DateTime]::UtcNow -lt $fallbackLimit)
+    }
     $notepadPid = if ($notepadHandle -ne [IntPtr]::Zero) { [WinInsertionE2ENative]::WindowProcessId($notepadHandle) } else { 0 }
     if ($notepadHandle -eq [IntPtr]::Zero -or -not (Activate-Window -Handle $notepadHandle -ProcessId $notepadPid)) { throw 'notepad_window_unavailable' }
     [void]$script:ExternalProcessIds.Add($notepadPid)
     Invoke-NotepadNewDocument
-    $editor = Find-NotepadEditor -WindowHandle $notepadHandle
-    if ($null -eq $editor) { throw 'notepad_editor_unavailable' }
+    $editor = $null
+    $editorLimit = [DateTime]::UtcNow.AddSeconds(15)
+    do {
+      $editor = Find-NotepadEditor -WindowHandle $notepadHandle
+      if ($null -ne $editor) { break }
+      Start-Sleep -Milliseconds 400
+    } while ([DateTime]::UtcNow -lt $editorLimit)
+    if ($null -eq $editor) {
+      Write-Diag 'notepad_editor_unavailable' ([ordered]@{ launchedPid = [int]$notepad.Id; windowPid = $notepadPid; foreground = ([WinInsertionE2ENative]::GetForegroundWindow()).ToInt64(); handle = $notepadHandle.ToInt64(); windows = @(Get-VisibleWindowsForProcess -ProcessIds @([int]$notepad.Id, $notepadPid)); tree = @(Get-UiaTreeSummary -WindowHandle $notepadHandle) })
+      throw 'notepad_editor_unavailable'
+    }
     $editor.SetFocus()
     Start-Sleep -Milliseconds 150
     $initial = Get-NotepadEditorText -WindowHandle $notepadHandle
@@ -791,7 +905,7 @@ try {
     $truthful = $observation.method -eq 'ax' -and -not $observation.terminal -and $observation.attempted
     $pass = $landed -and $outcomeOkay -and $truthful
     Add-CaseReceipt -CaseId 'C1' -Required $true -Expected $c1Expected -Observed $observation -Pass $pass
-  } catch { Record-CaseError -CaseId 'C1' -Required $true -Expected $c1Expected -Exception $_.Exception }
+  } catch { Record-CaseError -CaseId 'C1' -Required $true -Expected $c1Expected -ErrorRecord $_ }
   finally { if ($null -ne $notepad) { try { if (-not $notepad.HasExited) { Stop-Process -Id $notepad.Id -Force -ErrorAction SilentlyContinue } } catch { } } }
 
   # C1b — WinForms single-line and multi-line controls; read through the host's real Text properties.
@@ -816,7 +930,7 @@ try {
       $singleObservation.method -eq 'ax' -and $multiObservation.method -eq 'ax' -and -not $singleObservation.terminal -and -not $multiObservation.terminal -and
       $singleObservation.attempted -and $multiObservation.attempted
     Add-CaseReceipt -CaseId 'C1b' -Required $true -Expected $c1bExpected -Observed $observed -Pass $pass
-  } catch { Record-CaseError -CaseId 'C1b' -Required $true -Expected $c1bExpected -Exception $_.Exception }
+  } catch { Record-CaseError -CaseId 'C1b' -Required $true -Expected $c1bExpected -ErrorRecord $_ }
   finally { Stop-TestHost -TestHost $testHost }
 
   # C1c — optional Edge local-file input and textarea, plus C9's different-window non-misinsert guard.
@@ -912,20 +1026,23 @@ try {
     $c9Recorded = $true
   } catch {
     $reason = Get-ErrorCode $_.Exception
+    $edgeDiag = Get-ErrorDetail $_
+    Write-Diag 'c1c_error' ([ordered]@{ detail = $edgeDiag })
     if (-not $c1cRecorded) {
-      $partialObservations = @($edgeInputObservation, $edgeTextareaObservation) | Where-Object { $null -ne $_ }
+      $partialObservations = @(@($edgeInputObservation, $edgeTextareaObservation) | Where-Object { $null -ne $_ })
       if ($partialObservations.Count -gt 0) {
         $landing = if ($edgeInputLanded -and $edgeTextareaLanded) { 'exact' } elseif ($edgeInputLanded -or $edgeTextareaLanded) { 'partial' } else { 'not_landed' }
         $c1cObserved = New-CombinedObservation -Observations $partialObservations -Landing $landing -Readback 'uia-value-or-text'
         $c1cObserved['harnessError'] = $reason
       } else {
         $c1cObserved = New-NotRunObservation -Reason $reason
+        $c1cObserved['diag'] = $edgeDiag
       }
       Add-CaseReceipt -CaseId 'C1c' -Required $false -Expected $c1cExpected -Observed $c1cObserved -Pass $false
       $c1cRecorded = $true
     }
     if (-not $c9Recorded) {
-      if ($partialObservations.Count -eq 0 -and $edgeObservations.Count -gt 0) { $partialObservations = $edgeObservations }
+      if ($partialObservations.Count -eq 0 -and @($edgeObservations).Count -gt 0) { $partialObservations = @($edgeObservations) }
       $partialAttempted = [bool](@($partialObservations | Where-Object { $_.attempted }).Count -gt 0)
       $partialDecoy = if ($null -ne $decoy) { Read-HostState -TestHost $decoy } else { $null }
       if ($null -ne $partialDecoy) {
@@ -962,7 +1079,7 @@ try {
     $pass = $unchanged -and $passwordObservation.outcome -eq 'refused' -and $passwordObservation.reason -eq 'secure_field' -and $passwordObservation.method -eq 'none' -and -not $passwordObservation.attempted -and
       $pinObservation.outcome -eq 'refused' -and $pinObservation.reason -eq 'secure_field' -and $pinObservation.method -eq 'none' -and -not $pinObservation.attempted
     Add-CaseReceipt -CaseId 'C2' -Required $true -Expected $c2Expected -Observed $observed -Pass $pass
-  } catch { Record-CaseError -CaseId 'C2' -Required $true -Expected $c2Expected -Exception $_.Exception }
+  } catch { Record-CaseError -CaseId 'C2' -Required $true -Expected $c2Expected -ErrorRecord $_ }
   finally { Stop-TestHost -TestHost $testHost }
 
   # C3 — conhost running Windows PowerShell; trailing blanks are trimmed and no Enter/output prompt is produced.
@@ -995,7 +1112,7 @@ try {
     $observation['checks'] = [ordered]@{ markerNotOutput = (-not $outputMarker); promptCountUnchanged = $promptUnchanged; noNewLine = $noNewLine; trailingSpaceTrimmed = $trimmedProof }
     $pass = $observation.outcome -eq 'unverified' -and $observation.reason -eq $null -and $observation.method -eq 'ax' -and $observation.terminal -and $observation.attempted -and $notExecuted -and $trimmedProof
     Add-CaseReceipt -CaseId 'C3' -Required $true -Expected $c3Expected -Observed $observation -Pass $pass
-  } catch { Record-CaseError -CaseId 'C3' -Required $true -Expected $c3Expected -Exception $_.Exception }
+  } catch { Record-CaseError -CaseId 'C3' -Required $true -Expected $c3Expected -ErrorRecord $_ }
   finally { if ($null -ne $terminalProcess) { try { if (-not $terminalProcess.HasExited) { Stop-Process -Id $terminalProcess.Id -Force -ErrorAction SilentlyContinue } } catch { } }; Stop-TrackedProcesses }
 
   # C4 — a line break is made inert as one space and therefore cannot be reported verified.
@@ -1013,7 +1130,7 @@ try {
     $observation = Get-ObservationWithChecks -Observation $observation -Checks @([ordered]@{ lineBreakReplacedWithSpace = $landed; helperReportedSanitized = $sanitized })
     $pass = $landed -and $sanitized -and $observation.outcome -eq 'unverified' -and $observation.reason -eq $null -and $observation.method -eq 'ax' -and -not $observation.terminal -and $observation.attempted
     Add-CaseReceipt -CaseId 'C4' -Required $true -Expected $c4Expected -Observed $observation -Pass $pass
-  } catch { Record-CaseError -CaseId 'C4' -Required $true -Expected $c4Expected -Exception $_.Exception }
+  } catch { Record-CaseError -CaseId 'C4' -Required $true -Expected $c4Expected -ErrorRecord $_ }
   finally { Stop-TestHost -TestHost $testHost }
 
   # C5 — move foreground focus after snapshot; helper must refuse and leave both windows unchanged.
@@ -1034,7 +1151,7 @@ try {
     $observation = Get-ActionObservation -Action $action -Landing $(if ($unchanged) { 'both_windows_unchanged' } else { 'changed_or_unknown' }) -Readback 'host-control-text'
     $pass = $unchanged -and $observation.outcome -eq 'refused' -and $observation.reason -eq 'target_changed' -and $observation.method -eq 'none' -and -not $observation.attempted
     Add-CaseReceipt -CaseId 'C5' -Required $true -Expected $c5Expected -Observed $observation -Pass $pass
-  } catch { Record-CaseError -CaseId 'C5' -Required $true -Expected $c5Expected -Exception $_.Exception }
+  } catch { Record-CaseError -CaseId 'C5' -Required $true -Expected $c5Expected -ErrorRecord $_ }
   finally { Stop-TestHost -TestHost $hostA; Stop-TestHost -TestHost $hostB }
 
   # C6 — optional elevation case; do not trigger UAC or request credentials on a hosted runner.
@@ -1069,7 +1186,7 @@ try {
     $resultOkay = ($observation.outcome -eq 'refused' -or $observation.outcome -eq 'unsupported') -and -not $observation.attempted
     $pass = $unchanged -and $resultOkay
     Add-CaseReceipt -CaseId 'C7' -Required $true -Expected $c7Expected -Observed $observation -Pass $pass
-  } catch { [void](Send-Key -VirtualKey 0x11 -KeyUp); Record-CaseError -CaseId 'C7' -Required $true -Expected $c7Expected -Exception $_.Exception }
+  } catch { [void](Send-Key -VirtualKey 0x11 -KeyUp); Record-CaseError -CaseId 'C7' -Required $true -Expected $c7Expected -ErrorRecord $_ }
   finally { [void](Send-Key -VirtualKey 0x11 -KeyUp); Stop-TestHost -TestHost $testHost }
 
   # C8 — the runner's optional VS Code terminal lane is recorded, never guessed from installation alone.
@@ -1082,15 +1199,19 @@ try {
 } catch {
   # Infrastructure failure before or between cases still produces a machine-readable summary and non-zero exit.
   $script:RequiredFailures++
-  $infraLine = ConvertTo-Json -InputObject ([ordered]@{ caseId = 'INFRA'; required = $true; expected = [ordered]@{ outcome = 'all_cases_runnable' }; observed = (New-NotRunObservation -Reason (Get-ErrorCode $_.Exception)); pass = $false }) -Compress -Depth 8
+  $infraObserved = New-NotRunObservation -Reason (Get-ErrorCode $_.Exception)
+  $infraObserved['diag'] = Get-ErrorDetail $_
+  $infraLine = ConvertTo-Json -InputObject ([ordered]@{ caseId = 'INFRA'; required = $true; expected = [ordered]@{ outcome = 'all_cases_runnable' }; observed = $infraObserved; pass = $false }) -Compress -Depth 8
   [System.IO.File]::AppendAllText($script:ReceiptPath, $infraLine + "`n", $script:Utf8NoBom)
   Write-Output $infraLine
 } finally {
-  foreach ($hostProcess in @($script:HostProcesses)) {
-    try { if (-not $hostProcess.HasExited) { Stop-Process -Id $hostProcess.Id -Force -ErrorAction SilentlyContinue } } catch { }
-    try { $hostProcess.Dispose() } catch { }
-  }
-  Stop-TrackedProcesses
+  try {
+    foreach ($hostProcess in $script:HostProcesses.ToArray()) {
+      try { if (-not $hostProcess.HasExited) { Stop-Process -Id $hostProcess.Id -Force -ErrorAction SilentlyContinue } } catch { }
+      try { $hostProcess.Dispose() } catch { }
+    }
+    Stop-TrackedProcesses
+  } catch { Write-Diag 'cleanup_error' ([ordered]@{ detail = (Get-ErrorDetail $_) }) }
 }
 
 $summary = [ordered]@{

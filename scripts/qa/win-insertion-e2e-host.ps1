@@ -16,6 +16,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+try {
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
@@ -114,4 +115,14 @@ try {
   $timer.Stop()
   $timer.Dispose()
   $form.Dispose()
+}
+} catch {
+  # Content-free startup diagnostics for the driver: exception type, line and message only.
+  try {
+    $line = [int]$_.InvocationInfo.ScriptLineNumber
+    $text = $_.Exception.GetType().Name + ' line ' + $line + ': ' + $_.Exception.Message
+    [System.IO.Directory]::CreateDirectory($ChannelPath) | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $ChannelPath 'host-error.txt'), $text, [System.Text.UTF8Encoding]::new($false))
+  } catch { }
+  exit 3
 }
