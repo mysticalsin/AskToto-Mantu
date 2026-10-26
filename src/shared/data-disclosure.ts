@@ -466,8 +466,8 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     kind: 'app-component',
     title: 'Speech and AI models',
     reads:
-      'Nothing personal: downloaded models (including the on-device speech backup, downloaded automatically), speech packs, helper tools and running-process records.',
-    storedAt: ON_THIS_MAC,
+      'Nothing personal: models, packs and tools, plus the on-device speech backup, downloaded automatically from huggingface.co (a file request only).',
+    storedAt: `${ON_THIS_MAC} Backup off: Settings › Audio "Turn off", admin policy or egress allowlist.`,
     privacyClass: 'P0',
     leavesDevice: 'never',
     leavesDeviceDetail: '',
