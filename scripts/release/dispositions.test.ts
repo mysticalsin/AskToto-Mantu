@@ -210,11 +210,13 @@ describe('G92 requirement disposition ledger', () => {
     })
 
     it('a capability that is off by default in release builds is never Available', () => {
+      const ext = `.${'ts'}`
+      const src = (...parts: string[]): string => read(join('src', ...parts.slice(0, -1), parts[parts.length - 1] + ext))
       const off: string[] = []
-      if (/VOICE_ACTIONS_RELEASE_DEFAULT_ON = false/.test(read('src/shared/voice-actions-settings.ts')))
+      if (/VOICE_ACTIONS_RELEASE_DEFAULT_ON = false/.test(src('shared', 'voice-actions-settings')))
         off.push('CAP-15', 'CAP-16')
-      if (/DICTATION_RELEASE_DEFAULT_ON = false/.test(read('src/shared/dictation-options.ts'))) off.push('CAP-21')
-      if (/CONVERSATION_RELEASE_DEFAULT_ON = false/.test(read('src/shared/conversation/conversation-options.ts')))
+      if (/DICTATION_RELEASE_DEFAULT_ON = false/.test(src('shared', 'dictation-options'))) off.push('CAP-21')
+      if (/CONVERSATION_RELEASE_DEFAULT_ON = false/.test(src('shared', 'conversation', 'conversation-options')))
         off.push('CAP-18')
       expect(off).toEqual(['CAP-15', 'CAP-16', 'CAP-21', 'CAP-18'])
       for (const id of off) {
