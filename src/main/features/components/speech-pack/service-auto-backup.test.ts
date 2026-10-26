@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
+import { DATA_DISCLOSURES } from '@shared/data-disclosure'
+import { AUTO_BACKUP_HOST } from './service-auto-backup'
 import type { SpeechPackEngine, SpeechPackEngineOptions, SpeechPackState } from './engine'
 import { PARAKEET_TDT_V3_INT8, WHISPER_BASE_Q8, SPEECH_PACK_COMPONENTS, type SpeechPackComponentId } from './manifest'
 import type { PackageRuntimeContract } from './package-contract'
@@ -362,5 +364,15 @@ describe('the snapshot backup field', () => {
     expect((await make(() => status).snapshot()).backup).toEqual(status)
     expect((await make().snapshot()).backup).toBeUndefined()
     expect((await make(() => null).snapshot()).backup).toBeUndefined()
+  })
+})
+
+describe('data disclosure of the automatic backup download [SEC-4]', () => {
+  it('names the download host and its off switches in the app-components row', () => {
+    const components = DATA_DISCLOSURES.find((row) => row.id === 'app-components')
+    expect(components?.reads).toContain(AUTO_BACKUP_HOST)
+    expect(components?.storedAt).toContain('Settings › Audio "Turn off"')
+    expect(components?.storedAt).toContain('admin policy')
+    expect(components?.storedAt).toContain('egress allowlist')
   })
 })

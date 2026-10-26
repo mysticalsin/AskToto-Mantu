@@ -1,6 +1,5 @@
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { AUTO_BACKUP_HOST } from '../main/features/components/speech-pack/service-auto-backup'
 import { readModuleSource } from '../test-helpers/module-source'
 import { mayLeaveDevice } from './contracts/privacy-class'
 import { DATA_DISCLOSURES, DataDisclosureSchema, LIVE_MEETING_JOURNAL_RETENTION_COPY } from './data-disclosure'
@@ -99,13 +98,5 @@ describe('per-data-type disclosure table (G83)', () => {
     expect(components?.reads).toContain('on-device speech backup')
     expect(components?.reads).toContain('huggingface.co')
     expect(components?.leavesDevice).toBe('never')
-  })
-
-  it('names the host of the automatic speech-backup download and its off switches [SEC-4]', () => {
-    const components = DATA_DISCLOSURES.find((row) => row.id === 'app-components')
-    expect(components?.reads).toContain(AUTO_BACKUP_HOST)
-    expect(components?.storedAt).toContain('Settings › Audio "Turn off"')
-    expect(components?.storedAt).toContain('admin policy')
-    expect(components?.storedAt).toContain('egress allowlist')
   })
 })
