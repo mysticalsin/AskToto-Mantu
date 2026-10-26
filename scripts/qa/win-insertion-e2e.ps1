@@ -391,6 +391,7 @@ function Invoke-WinAx {
         $probe.RedirectStandardInput = $true; $probe.RedirectStandardOutput = $true
         $probeProcess = [System.Diagnostics.Process]::Start($probe)
         $probeBytes = $script:Utf8NoBom.GetBytes($RequestJson)
+        Write-Host ('DIAG driver_request_bytes ' + (($probeBytes | Select-Object -First 4) -join ',') + ' len=' + $probeBytes.Length + ' firstChar=' + [int]$RequestJson[0])
         $probeProcess.StandardInput.BaseStream.Write($probeBytes, 0, $probeBytes.Length)
         $probeProcess.StandardInput.BaseStream.Close()
         $probeText = $probeProcess.StandardOutput.ReadToEnd()

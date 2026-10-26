@@ -17,9 +17,11 @@ if ($Mode -eq 'stdin') {
   # Mirrors the helper's request parsing and validity clauses and reports shapes only, never values.
   try {
     $utf8 = New-Object System.Text.UTF8Encoding $false
-    $reader = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), $utf8, $false)
-    $raw = $reader.ReadToEnd()
-    $report = [ordered]@{ mode = 'stdin'; rawLength = $raw.Length; firstCodes = @($raw.ToCharArray() | Select-Object -First 3 | ForEach-Object { [int]$_ }) }
+    $memory = New-Object System.IO.MemoryStream
+    [Console]::OpenStandardInput().CopyTo($memory)
+    $rawBytes = $memory.ToArray()
+    $raw = $utf8.GetString($rawBytes)
+    $report = [ordered]@{ mode = 'stdin'; byteLength = $rawBytes.Length; firstBytes = @($rawBytes | Select-Object -First 4 | ForEach-Object { [int]$_ }); rawLength = $raw.Length; firstCodes = @($raw.ToCharArray() | Select-Object -First 3 | ForEach-Object { [int]$_ }) }
     $req = $null
     try { $req = $raw | ConvertFrom-Json } catch { $report['parseError'] = $_.Exception.GetType().Name }
     if ($null -ne $req) {
