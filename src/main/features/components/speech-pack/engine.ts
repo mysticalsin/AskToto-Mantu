@@ -181,6 +181,7 @@ export function createSpeechPackEngine(options: SpeechPackEngineOptions): Speech
   const { states, set } = stateEvents
   const forcedRepairs = new Set<SpeechPackComponentId>()
   const controllers = new Map<SpeechPackComponentId, AbortController>()
+  const cancelRequested = new Set<SpeechPackComponentId>()
   const cleanups = new Map<SpeechPackComponentId, Promise<void>>()
   const evicting = new Set<SpeechPackComponentId>()
   const jobs = new SpeechPackOperationQueue<SpeechPackComponentId>((job) => run(job, forcedRepairs.delete(job.id)))
@@ -723,7 +724,7 @@ export function createSpeechPackEngine(options: SpeechPackEngineOptions): Speech
       await install(c, controller.signal, forceRepair, transaction)
     } catch (err) {
       if (controller.signal.aborted) {
-        if (controller.signal.reason === 'cancel') {
+        if (controller.signal.reason === 'cancel' || cancelRequested.has(id)) {
           await rm(join(rootDir, '.staging', c.id), { recursive: true, force: true })
           set(id, { status: 'error', kind: 'cancelled' })
         } else {
@@ -736,6 +737,7 @@ export function createSpeechPackEngine(options: SpeechPackEngineOptions): Speech
       }
     } finally {
       controllers.delete(id)
+      cancelRequested.delete(id)
       try {
         options.onTransactionSettled?.(id, transaction)
       } catch {
@@ -781,13 +783,13 @@ export function createSpeechPackEngine(options: SpeechPackEngineOptions): Speech
     },
     cancel(id) {
       const status = states.get(id)?.status
-      if (jobs.isRunning(id)) controllers.get(id)?.abort('cancel')
-      else if (status === 'queued' || status === 'paused') {
+      if (jobs.isRunning(id)) {
+        // A cancel that lands after a pause (the abort reason is already 'pause') must still drop the partial.
+        cancelRequested.add(id)
+        controllers.get(id)?.abort('cancel')
+      } else if (status === 'queued' || status === 'paused') {
         const job = jobs.remove(id)
-        cleanups.set(
-          id,
-          rm(join(rootDir, '.staging', id), { recursive: true, force: true }).catch(() => undefined)
-        )
+        cleanups.set(id, rm(join(rootDir, '.staging', id), { recursive: true, force: true }).catch(() => undefined))
         set(id, { status: 'error', kind: 'cancelled' })
         if (job) options.onTransactionSettled?.(id, job.transaction)
       }

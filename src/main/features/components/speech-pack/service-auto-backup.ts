@@ -53,7 +53,8 @@ export function selectionBoundIds(
   return [...activity].filter((id) => authority.get(id)?.kind !== 'auto-backup')
 }
 
-/** Stops a transfer. The auto-backup is paused, never cancelled, so its partial bytes survive a quit or a policy block. */
+/** Stops a transfer. The auto-backup is paused, so its partial bytes survive a quit. A policy block or turning the backup off
+ * then cancels it (auto-backup discards the partial), and the engine turns that pending pause into a cancel. */
 export function interruptTransfer(
   engine: SpeechPackEngine,
   id: SpeechPackComponentId,

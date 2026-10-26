@@ -100,7 +100,8 @@ export function createAutoBackup(ports: AutoBackupPorts) {
     if (blocked !== reason) {
       blocked = reason
       clearTimer()
-      // A block means the partial may not be kept: drop it. (A policy change that still allows the transfer only pauses.)
+      // A block (or turning the backup off) discards the partial, even if the transfer was already paused by the
+      // policy change; only a quit, or a policy change that still allows the transfer, leaves it paused.
       if (!ready) void discard()
       ports.audit('speech.backup.blocked', { reason })
     }

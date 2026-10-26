@@ -288,6 +288,32 @@ describe('speech-pack engine', () => {
       expect(existsSync(join(root, '.staging', WHISPER))).toBe(false)
     })
 
+    it('a cancel after a pause on a running transfer still removes staging and ends cancelled [SEC-2]', async () => {
+      server = await hanging()
+      const engine = make([whisper(server.base)])
+      engine.enqueue([WHISPER])
+      await vi.waitFor(() => expect(server?.requests.length).toBe(1))
+      await vi.waitFor(() => expect(existsSync(join(root, '.staging', WHISPER))).toBe(true))
+      engine.pause(WHISPER)
+      engine.cancel(WHISPER)
+      await engine.whenIdle()
+      expect(engine.getState(WHISPER)).toEqual({ status: 'error', kind: 'cancelled' })
+      expect(existsSync(join(root, '.staging', WHISPER))).toBe(false)
+    })
+
+    it('the policy-block sequence (pause, cancel, a failed early rm) ends with staging removed once idle [SEC-2]', async () => {
+      server = await hanging()
+      const engine = make([whisper(server.base)])
+      engine.enqueue([WHISPER])
+      await vi.waitFor(() => expect(existsSync(join(root, '.staging', WHISPER))).toBe(true))
+      engine.pause(WHISPER) // service.policyChanged()
+      engine.cancel(WHISPER) // discardPartial -> service.action('cancel')
+      // discardPartial's own rm may fail on Windows while the handle is open; only the engine's rm is relied on.
+      await engine.whenIdle()
+      expect(existsSync(join(root, '.staging', WHISPER))).toBe(false)
+      expect(engine.getState(WHISPER)).toEqual({ status: 'error', kind: 'cancelled' })
+    })
+
     it('cancel also works on a queued pack', async () => {
       server = await hanging()
       const engine = make([whisper(server.base), parakeetFiles(server.base)])
