@@ -77,7 +77,7 @@ export async function meetingKeyFromJoinUrl(joinUrl: string): Promise<MeetingKey
   } catch {
     return { ok: false, reason: 'invalid_url' }
   }
-  if (url.protocol !== 'https:' && url.protocol !== 'http:') return { ok: false, reason: 'invalid_url' }
+  if (url.protocol !== 'https:') return { ok: false, reason: 'invalid_url' }
   if (url.username || url.password) return { ok: false, reason: 'invalid_url' }
   const host = url.hostname.toLowerCase().replace(/\.$/, '')
   const segments = url.pathname.split('/').filter((s) => s.length > 0)

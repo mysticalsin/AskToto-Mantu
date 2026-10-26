@@ -964,6 +964,7 @@ export default {
     }
     const store: OperatorStore = d1Store(env.DB)
     // Retention (which closes stale sessions as its last step), the CAP-41 meeting retention sweep, then G81 usage reconciliation; see cron.ts.
-    await runNightly(store, env.DB, Date.now())
+    // No production mailer is wired yet, so the nightly e-mail retry is a logged no-op until `meeting.mailer` is given.
+    await runNightly(store, env.DB, Date.now(), undefined, { vaultKey: env.OPERATOR_VAULT_KEY })
   }
 }

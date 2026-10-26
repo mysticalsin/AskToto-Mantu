@@ -6,7 +6,8 @@
  */
 import type { D1DatabaseLike } from './d1'
 import { utcMidnight } from './meters'
-import { TICK_BATCH_LIMIT, retentionSweep, schedulerTick } from './meeting-claims'
+import { TICK_BATCH_LIMIT, purgeOldAudit, retentionSweep, schedulerTick } from './meeting-claims'
+import { retryQueuedEmails, seatEmailResolver, type Mailer } from './meeting-delivery'
 import { pruneRetention } from './retention'
 import type { OperatorStore } from './store'
 import { reconcileUsageDay } from './usage-reconcile'
@@ -21,6 +22,10 @@ export interface NightlyResult {
   /** CAP-41 lifecycle housekeeping that precedes the sweep (counts only). */
   meetingLifecycle: { ok: boolean; failedOver?: number; ended?: number; error?: string }
   meetingRetention: { ok: boolean; purged?: number; error?: string }
+  /** Audit rows past their own retention (counts only). */
+  meetingAudit: { ok: boolean; purged?: number; error?: string }
+  /** Nightly e-mail retry; `skipped` when no mailer or vault key is wired (counts only). */
+  meetingEmail: { ok: boolean; skipped?: boolean; sessions?: number; sent?: number; failed?: number; error?: string }
   reconciled: Array<{ day: number; ok: boolean; seats?: number; drift?: number; error?: string }>
 }
 
@@ -28,7 +33,8 @@ export async function runNightly(
   store: OperatorStore,
   db: D1DatabaseLike | undefined,
   now: number,
-  log: (line: Record<string, unknown>) => void = (line) => console.log(JSON.stringify(line))
+  log: (line: Record<string, unknown>) => void = (line) => console.log(JSON.stringify(line)),
+  meeting: { vaultKey?: string; mailer?: Mailer | null } = {}
 ): Promise<NightlyResult> {
   let retention = true
   try {
@@ -40,6 +46,8 @@ export async function runNightly(
   }
   const meetingLifecycle = await housekeepMeetings(db, now, log)
   const meetingRetention = await sweepMeetingRetention(db, now, log)
+  const meetingAudit = await sweepMeetingAudit(db, now, log)
+  const meetingEmail = await retryMeetingEmails(store, db, now, log, meeting)
   const reconciled: NightlyResult['reconciled'] = []
   for (const day of [utcMidnight(now) - DAY_MS, utcMidnight(now)]) {
     try {
@@ -56,7 +64,7 @@ export async function runNightly(
       log({ t: 'reconcile', ok: false, day, error: 'reconcile failed' })
     }
   }
-  return { retention, meetingLifecycle, meetingRetention, reconciled }
+  return { retention, meetingLifecycle, meetingRetention, meetingAudit, meetingEmail, reconciled }
 }
 
 /**
@@ -123,5 +131,45 @@ async function sweepMeetingRetention(
     const message = notMigrated ? 'not migrated' : 'meeting retention failed'
     log({ t: 'meeting-retention', ok: false, error: message })
     return { ok: false, purged, error: message }
+  }
+}
+
+async function sweepMeetingAudit(
+  db: D1DatabaseLike | undefined,
+  now: number,
+  log: (line: Record<string, unknown>) => void
+): Promise<NightlyResult['meetingAudit']> {
+  if (!db) return { ok: false, error: 'meeting audit failed' }
+  try {
+    const purged = await purgeOldAudit(db, { now })
+    log({ t: 'meeting-audit', ok: true, purged })
+    return { ok: true, purged }
+  } catch (error) {
+    const message = /no such table/i.test(error instanceof Error ? error.message : String(error)) ? 'not migrated' : 'meeting audit failed'
+    log({ t: 'meeting-audit', ok: false, error: message })
+    return { ok: false, error: message }
+  }
+}
+
+/** Retries e-mails that are pending or failed (capped per row). Nothing is sent unless a mailer and the vault key are wired. */
+async function retryMeetingEmails(
+  store: OperatorStore,
+  db: D1DatabaseLike | undefined,
+  now: number,
+  log: (line: Record<string, unknown>) => void,
+  meeting: { vaultKey?: string; mailer?: Mailer | null }
+): Promise<NightlyResult['meetingEmail']> {
+  if (!db || !meeting.mailer || !meeting.vaultKey) {
+    log({ t: 'meeting-email', ok: true, skipped: true })
+    return { ok: true, skipped: true }
+  }
+  try {
+    const r = await retryQueuedEmails(db, { now, vaultKey: meeting.vaultKey, mailer: meeting.mailer, emailFor: seatEmailResolver(store) })
+    log({ t: 'meeting-email', ok: true, ...r })
+    return { ok: true, ...r }
+  } catch (error) {
+    const message = /no such table/i.test(error instanceof Error ? error.message : String(error)) ? 'not migrated' : 'meeting email failed'
+    log({ t: 'meeting-email', ok: false, error: message })
+    return { ok: false, error: message }
   }
 }

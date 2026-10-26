@@ -31,12 +31,18 @@ describe('meetingKeyFromJoinUrl', () => {
       'https://meet.google.com/abc-defg-hij?authuser=2',
       'https://meet.google.com/abc-defg-hij?authuser=0&hs=122#frag',
       'https://meet.google.com/abc-defg-hij/',
-      'http://meet.google.com./abc-defg-hij',
+      'https://meet.google.com./abc-defg-hij',
       '  https://meet.google.com/abc-defg-hij  '
     ]) {
       expect(await keyOf(v)).toBe(base)
     }
     expect(await keyOf('https://meet.google.com/abc-defg-hik')).not.toBe(base)
+  })
+
+  it('refuses plaintext http: links (CAP41-H1 S5): a passcode never travels or is joined over http', async () => {
+    for (const v of ['http://meet.google.com/abc-defg-hij', 'http://meet.google.com./abc-defg-hij', 'HTTP://meet.google.com/abc-defg-hij?pwd=x']) {
+      expect(await meetingKeyFromJoinUrl(v)).toEqual({ ok: false, reason: 'invalid_url' })
+    }
   })
 
   it('Meet refuses lobby pages and malformed codes', async () => {

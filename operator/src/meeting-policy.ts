@@ -9,6 +9,12 @@ import { botMinutesUsedThisMonth } from './meeting-claims-seat'
 import type { OperatorStore } from './store'
 
 export const MEETING_BOT_SETTING_KEY = 'meetingBot'
+/**
+ * The kill switch has its own setting key (CAP41-H1 O1). Settings writes are read-modify-write over one JSON value, so a
+ * concurrent settings save could write back an old `killSwitch: false` and undo the emergency stop. Kept apart, a
+ * settings save never touches it. A legacy value inside the JSON is honoured until the separate key exists.
+ */
+export const MEETING_BOT_KILL_KEY = 'meetingBotKillSwitch'
 
 export interface MeetingBotSettings {
   enabled: boolean
@@ -59,7 +65,9 @@ export function parseMeetingBotSettings(raw: string | null): MeetingBotSettings 
 }
 
 export async function readMeetingBotSettings(store: Pick<OperatorStore, 'getSetting'>): Promise<MeetingBotSettings> {
-  return parseMeetingBotSettings(await store.getSetting(MEETING_BOT_SETTING_KEY))
+  const settings = parseMeetingBotSettings(await store.getSetting(MEETING_BOT_SETTING_KEY))
+  const kill = await store.getSetting(MEETING_BOT_KILL_KEY)
+  return kill === null || kill === undefined ? settings : { ...settings, killSwitch: kill === '1' }
 }
 
 export async function writeMeetingBotSettings(
@@ -70,7 +78,12 @@ export async function writeMeetingBotSettings(
 ): Promise<{ before: MeetingBotSettings; after: MeetingBotSettings }> {
   const before = await readMeetingBotSettings(store)
   const after = parseMeetingBotSettings(JSON.stringify({ ...before, ...patch }))
-  await store.putSetting(MEETING_BOT_SETTING_KEY, JSON.stringify(after), actor, now)
+  // The switch is written on its own key and never inside the JSON a concurrent settings save rewrites.
+  if (patch.killSwitch !== undefined || (await store.getSetting(MEETING_BOT_KILL_KEY)) == null) {
+    await store.putSetting(MEETING_BOT_KILL_KEY, after.killSwitch ? '1' : '0', actor, now)
+  }
+  const { killSwitch: _kill, ...rest } = after
+  await store.putSetting(MEETING_BOT_SETTING_KEY, JSON.stringify(rest), actor, now)
   return { before, after }
 }
 
@@ -131,5 +144,23 @@ export async function resolveMeetingPolicy(
       botMinutesUsed: used,
       retentionDays: settings.retentionDays
     }
+  }
+}
+
+/** True while sessions are in flight (scheduled or active) or e-mail packages still wait: the org id must not change then (O2). */
+export async function sessionsInFlight(db: D1DatabaseLike): Promise<boolean> {
+  try {
+    const live = await db
+      .prepare(`SELECT COUNT(*) AS n FROM meeting_sessions WHERE state IN ('scheduled','active')`)
+      .first<{ n: number }>()
+    if ((live?.n ?? 0) > 0) return true
+    const queued = await db
+      .prepare(`SELECT COUNT(*) AS n FROM meeting_deliveries WHERE status IN ('pending','failed') AND package_sealed IS NOT NULL`)
+      .first<{ n: number }>()
+    return (queued?.n ?? 0) > 0
+  } catch (error) {
+    // Not migrated: no table, so nothing can be in flight.
+    if (/no such table/i.test(error instanceof Error ? error.message : String(error))) return false
+    throw error
   }
 }

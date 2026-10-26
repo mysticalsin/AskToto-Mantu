@@ -62,10 +62,11 @@ async function seatCall(w: World, method: string, path: string, device: string, 
 
 async function botCall(w: World, action: string, claimId: string, body: Record<string, unknown>, now = NOW, token?: string | null) {
   const bearer = token === undefined ? await mintBotToken(BOT_SECRET, claimId, now) : token
+  const payload = action === 'acquire' ? { region: 'eu', ...body } : body
   const req = new Request(`https://operator.test/v1/meeting-bot/${action}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...(bearer ? { authorization: `Bearer ${bearer}` } : {}) },
-    body: JSON.stringify({ claimId, ...body })
+    body: JSON.stringify({ claimId, ...payload })
   })
   return handleRequest(req, w.env, {}, { store: w.store, now })
 }
@@ -493,7 +494,7 @@ describe('admin routes', () => {
     expect(read).toMatchObject({ botMinutesUsed: 0, effectiveKillSwitch: false })
   })
 
-  it('the audit read is any-admin, validated, newest first and content-free', async () => {
+  it('the audit read is owner-only, validated, newest first and content-free', async () => {
     const w = world()
     await enableOrg(w)
     const a = await claimFor(w, DEV_A)
@@ -502,20 +503,24 @@ describe('admin routes', () => {
     await botCall(w, 'chunks', a, { epoch, seq: 0, startMs: 0, endMs: 5, text: 'private words' }, NOW + 2 * SEC)
     await botCall(w, 'leave', a, { epoch, reason: 'meeting_ended' }, NOW + 3 * SEC)
     expect((await adminCall(w, 'GET', '/v1/admin/meeting-bot/audit.json', null)).status).toBe(401)
-    const res = await adminCall(w, 'GET', '/v1/admin/meeting-bot/audit.json?limit=20', TEST_ADMIN_EMAIL)
+    // CAP41-H1 P-A/P-C: the audit trail is owner-only; an ordinary admin is refused.
+    const denied = await adminCall(w, 'GET', '/v1/admin/meeting-bot/audit.json?limit=20', TEST_ADMIN_EMAIL)
+    expect(denied.status).toBe(403)
+    expect(await denied.json()).toMatchObject({ code: 'not-owner' })
+    const res = await adminCall(w, 'GET', '/v1/admin/meeting-bot/audit.json?limit=20', TEST_OWNER_EMAIL)
     const body = (await res.json()) as { rows: { event: string; id: number }[] }
     expect(body.rows.map((r) => r.event)).toEqual(['leave', 'acquire', 'intent'])
     const text = JSON.stringify(body)
     expect(text).not.toMatch(/private words|Ada Example|abc-defg-hij|hunter2|meet\.google/)
-    const keyed = await adminCall(w, 'GET', `/v1/admin/meeting-bot/audit.json?meetingKey=${encodeURIComponent('m1:' + 'A'.repeat(43))}`, TEST_ADMIN_EMAIL)
+    const keyed = await adminCall(w, 'GET', `/v1/admin/meeting-bot/audit.json?meetingKey=${encodeURIComponent('m1:' + 'A'.repeat(43))}`, TEST_OWNER_EMAIL)
     expect(((await keyed.json()) as { rows: unknown[] }).rows).toHaveLength(0)
-    expect((await adminCall(w, 'GET', '/v1/admin/meeting-bot/audit.json?meetingKey=nope', TEST_ADMIN_EMAIL)).status).toBe(400)
-    expect((await adminCall(w, 'GET', '/v1/admin/meeting-bot/audit.json?limit=0', TEST_ADMIN_EMAIL)).status).toBe(400)
+    expect((await adminCall(w, 'GET', '/v1/admin/meeting-bot/audit.json?meetingKey=nope', TEST_OWNER_EMAIL)).status).toBe(400)
+    expect((await adminCall(w, 'GET', '/v1/admin/meeting-bot/audit.json?limit=0', TEST_OWNER_EMAIL)).status).toBe(400)
   })
 
   it('without a D1 binding the audit read answers 503 rather than inventing rows', async () => {
     const w = world({ DB: undefined })
-    const res = await adminCall(w, 'GET', '/v1/admin/meeting-bot/audit.json', TEST_ADMIN_EMAIL)
+    const res = await adminCall(w, 'GET', '/v1/admin/meeting-bot/audit.json', TEST_OWNER_EMAIL)
     expect(res.status).toBe(503)
   })
 })

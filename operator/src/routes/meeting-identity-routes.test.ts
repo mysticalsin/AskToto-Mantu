@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest'
 import { meetingKit, rows } from '../meeting-claims-test-kit'
 import { acquire } from '../meeting-claims'
-import { UNVERIFIED_DEVICE_PREFIX, addSeat, enableOrgSwitch, routeWorld, seatRequest, ROUTE_NOW as NOW } from '../meeting-routes-test-kit'
+import { UNVERIFIED_DEVICE_PREFIX, addSeat, defaultIdentity, enableOrgSwitch, routeWorld, seatRequest, ROUTE_NOW as NOW } from '../meeting-routes-test-kit'
 import { resolveSeatOrg } from '../meeting-policy'
 
 const MEET = 'https://meet.google.com/abc-defg-hij?pwd=hunter2'
@@ -67,7 +67,7 @@ describe('T-13 verified identity is required', () => {
     expect(ada).toMatchObject({ ok: true, role: 'standby' })
     const won = await acquire(w.kit.db, { now: NOW + 2000, claimId: ada.claimId })
     expect(won).toMatchObject({ acquired: true })
-    expect(rows<{ user_id: string }>(w.kit.raw, 'SELECT user_id FROM meeting_claims')).toEqual([{ user_id: 'device-ada-mac-one-0001@example.test' }])
+    expect(rows<{ user_id: string }>(w.kit.raw, 'SELECT user_id FROM meeting_claims')).toEqual([{ user_id: defaultIdentity(MAC_ONE) }])
   })
 
   it('the claimant is the lower-cased verified address, never a device id', async () => {
@@ -79,9 +79,9 @@ describe('T-13 verified identity is required', () => {
 
   it('one person on two Macs is one claim; both devices see the same status; only that person can use it', async () => {
     const w = await world()
-    await addSeat(w, MAC_ONE, 'ada@example.test')
-    await addSeat(w, MAC_TWO, 'ADA@example.test')
-    await addSeat(w, BOB, 'bob@example.test')
+    await addSeat(w, MAC_ONE, 'ada.example@example.test')
+    await addSeat(w, MAC_TWO, 'ADA.example@example.test')
+    await addSeat(w, BOB, 'bob.example@example.test')
     const one = await body(await seatRequest(w, 'POST', '/v1/meetings/intent', MAC_ONE, intentBody(), NOW))
     const two = await body(await seatRequest(w, 'POST', '/v1/meetings/intent', MAC_TWO, intentBody(), NOW + 5000))
     expect(one.ok && two.ok).toBe(true)
@@ -106,7 +106,7 @@ describe('T-13 verified identity is required', () => {
     // Withdrawing from the OTHER Mac works, because the claim is the person's.
     const w1 = await seatRequest(w, 'POST', '/v1/meetings/withdraw', MAC_ONE, { claimId: one.claimId }, NOW + 10_000)
     expect(w1.status).toBe(200)
-    expect(rows<{ status: string }>(w.kit.raw, "SELECT status FROM meeting_claims WHERE user_id = 'ada@example.test'")).toEqual([{ status: 'released' }])
+    expect(rows<{ status: string }>(w.kit.raw, "SELECT status FROM meeting_claims WHERE user_id = 'ada.example@example.test'")).toEqual([{ status: 'released' }])
   })
 })
 

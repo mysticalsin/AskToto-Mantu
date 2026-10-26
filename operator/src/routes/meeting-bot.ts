@@ -4,7 +4,7 @@
  * token's claim. Every write is fenced by (claimId, epoch): a stale holder gets `409 {error:'fenced'}` and must stop.
  * Nothing here logs a token, a join URL or transcript text; the join URL is returned only by `acquire`, only to the bot.
  *
- *   POST /v1/meeting-bot/acquire     {claimId}                       -> epoch, lease, joinUrl, botName
+ *   POST /v1/meeting-bot/acquire     {claimId, region}                       -> epoch, lease, joinUrl, botName
  *   POST /v1/meeting-bot/heartbeat   {claimId, epoch}                -> lease, leave: null|kill_switch|org_disabled
  *   POST /v1/meeting-bot/in-meeting  {claimId, epoch}
  *   POST /v1/meeting-bot/chunks      {claimId, epoch, seq, speaker?, startMs, endMs, text}
@@ -27,7 +27,8 @@ import {
   publicMeetingKey
 } from '../meeting-claims'
 import { verifyBotToken } from '../meeting-bot-token'
-import { deliverSession, type Mailer } from '../meeting-delivery'
+import { deliverSession, seatEmailResolver, type Mailer } from '../meeting-delivery'
+import { announcementSafeName } from '../meeting-identity'
 import { resolveMeetingPolicy } from '../meeting-policy'
 import { sealText, unsealText } from '../meeting-seal'
 import type { Env } from './admin-ctx'
@@ -40,12 +41,16 @@ export function isMeetingBotPath(pathname: string): boolean {
 
 const MAX_BODY_CHARS = 64 * 1024
 const MAX_SUMMARY_BODY_CHARS = 1_200_000
+/** Byte caps enforced while the body is read (Content-Length first, then a streaming count), CAP41-H1 S6. */
+const MAX_BODY_BYTES = 96 * 1024
+const MAX_SUMMARY_BODY_BYTES = 3_000_000
 const BOT_RATE_PER_MIN = 600
 const RATE_WINDOW_MS = 60_000
 
 const CLAIM_ID = z.string().regex(/^[A-Za-z0-9-]{8,64}$/)
 const EPOCH = z.number().int().nonnegative()
-const Acquire = z.strictObject({ claimId: CLAIM_ID })
+// The pod declares the region it runs in; a session of another region is refused (`region_mismatch`), CAP41-H1 EU.
+const Acquire = z.strictObject({ claimId: CLAIM_ID, region: z.enum(['eu', 'us']) })
 const Fenced = z.strictObject({ claimId: CLAIM_ID, epoch: EPOCH })
 const Chunk = z.strictObject({
   claimId: CLAIM_ID,
@@ -101,7 +106,41 @@ export interface MeetingBotCtx {
   mailer?: Mailer | null
 }
 
-const SUMMARY_REFUSAL_STATUS = { unknown_session: 404, not_ready: 409, deleted: 409, expired: 409, invalid_summary: 400 } as const
+const SUMMARY_REFUSAL_STATUS = {
+  unknown_session: 404,
+  not_ready: 409,
+  deleted: 409,
+  expired: 409,
+  invalid_summary: 400,
+  summary_too_large: 413
+} as const
+
+/** The body as text, or null when it is larger than `maxBytes`: Content-Length is checked first, then the stream is counted and cut. */
+async function readBoundedText(request: Request, maxBytes: number): Promise<string | null> {
+  const declared = Number(request.headers.get('content-length'))
+  if (Number.isFinite(declared) && declared > maxBytes) return null
+  if (!request.body) return ''
+  const reader = request.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    total += value.byteLength
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => undefined)
+      return null
+    }
+    chunks.push(value)
+  }
+  const all = new Uint8Array(total)
+  let at = 0
+  for (const c of chunks) {
+    all.set(c, at)
+    at += c.byteLength
+  }
+  return new TextDecoder().decode(all)
+}
 
 export async function handleMeetingBot(ctx: MeetingBotCtx): Promise<Response> {
   const { request, url, env, store, now } = ctx
@@ -114,7 +153,8 @@ export async function handleMeetingBot(ctx: MeetingBotCtx): Promise<Response> {
   const db = env.DB
   if (!db) return json({ ok: false, error: 'db unbound' }, 503)
 
-  const text = await request.text()
+  const text = await readBoundedText(request, action === 'summary' ? MAX_SUMMARY_BODY_BYTES : MAX_BODY_BYTES)
+  if (text === null) return json({ ok: false, error: 'request too large' }, 413)
   let parsed: z.ZodSafeParseResult<unknown> | null = null
   if (text.length > 0 && text.length <= (action === 'summary' ? MAX_SUMMARY_BODY_CHARS : MAX_BODY_CHARS)) {
     try {
@@ -138,7 +178,10 @@ export async function handleMeetingBot(ctx: MeetingBotCtx): Promise<Response> {
   const resolved = await resolveMeetingPolicy(store, env, db, now, owner?.org_id)
 
   if (action === 'acquire') {
-    const r = await acquire(db, { now, claimId, killSwitch: resolved.killSwitch, policy: resolved.policy })
+    // Taking the lease without the vault key would stall the session: the bot could never be told the join link.
+    if (!env.OPERATOR_VAULT_KEY) return json({ ok: false, error: 'sealing unavailable' }, 503)
+    const podRegion = (body as z.infer<typeof Acquire>).region
+    const r = await acquire(db, { now, claimId, podRegion, killSwitch: resolved.killSwitch, policy: resolved.policy })
     if (!r.acquired) {
       const status = r.reason === 'unknown_claim' ? 404 : ['kill_switch', 'org_disabled', 'quota'].includes(r.reason) ? 403 : 409
       return json({ ok: false, reason: r.reason }, status)
@@ -157,13 +200,15 @@ export async function handleMeetingBot(ctx: MeetingBotCtx): Promise<Response> {
       orgId: owner?.org_id ?? null,
       provider: session?.provider ?? null,
       region: session?.region ?? null,
-      botName: claim ? `Métis notes for ${claim.display_name}` : null,
+      botName: claim ? `Métis notes for ${announcementSafeName(claim.display_name)}` : null,
       joinUrl
     })
   }
 
   if (action === 'summary') {
     if (!env.OPERATOR_VAULT_KEY) return json({ ok: false, error: 'sealing unavailable' }, 503)
+    // The emergency stop also holds delivery back; the summary can be posted again once it is lifted (CAP41-H1 O3).
+    if (resolved.killSwitch) return json({ ok: false, reason: 'kill_switch' }, 403)
     const claim = await db
       .prepare('SELECT meeting_key FROM meeting_claims WHERE claim_id = ?')
       .bind(claimId)
@@ -182,10 +227,7 @@ export async function handleMeetingBot(ctx: MeetingBotCtx): Promise<Response> {
       summary: { title: s.title, notes: s.notes, markdown: s.markdown },
       vaultKey: env.OPERATOR_VAULT_KEY,
       mailer: ctx.mailer ?? null,
-      emailFor: async (c) => {
-        if (c.user_id.includes('@')) return c.user_id
-        return ((await store.getSeat(c.device_id))?.sso_verified_email ?? '').trim().toLowerCase() || null
-      }
+      emailFor: seatEmailResolver(store)
     })
     if (!r.ok) return json({ ok: false, reason: r.reason }, SUMMARY_REFUSAL_STATUS[r.reason])
     return json({ ok: true, recipients: r.recipients, queued: r.queued, alreadyQueued: r.alreadyQueued, email: r.email })

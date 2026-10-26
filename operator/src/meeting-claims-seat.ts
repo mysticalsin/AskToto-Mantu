@@ -63,8 +63,8 @@ export async function withdrawClaim(
       .prepare(`UPDATE meeting_sessions SET active_claim_id = NULL, in_meeting_at = NULL WHERE ${heldBy}`)
       .bind(claim.meeting_key, claim.claim_id),
     db
-      .prepare(`UPDATE meeting_claims SET status = 'released' WHERE claim_id = ? AND status IN ('standby','active')`)
-      .bind(claim.claim_id),
+      .prepare(`UPDATE meeting_claims SET status = 'released', withdrawn_at = ? WHERE claim_id = ? AND status IN ('standby','active')`)
+      .bind(input.now, claim.claim_id),
     auditStmt(db, claim.meeting_key, input.now, `user:${claim.claim_id}`, 'leave', {
       reason: 'withdrawn',
       holder: wasHolder
@@ -130,4 +130,13 @@ export async function botMinutesUsedThisMonth(db: D1DatabaseLike, now: number, o
     .bind(now, UTC_MONTH_START(now), orgId ?? null, orgId ?? null)
     .first<{ ms: number }>()
   return Math.floor((row?.ms ?? 0) / 60_000)
+}
+
+/** The region a claim's meeting is processed in (shown in the desktop status), or null for an unknown claim. */
+export async function claimRegion(db: D1DatabaseLike, claimId: string): Promise<'eu' | 'us' | null> {
+  const row = await db
+    .prepare('SELECT s.region AS region FROM meeting_claims c JOIN meeting_sessions s ON s.meeting_key = c.meeting_key WHERE c.claim_id = ?')
+    .bind(claimId)
+    .first<{ region: 'eu' | 'us' }>()
+  return row?.region ?? null
 }

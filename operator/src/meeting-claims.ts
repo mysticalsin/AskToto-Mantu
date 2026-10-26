@@ -70,6 +70,11 @@ export interface RegisterIntentInput {
   joinUrlSealed?: Uint8Array | null
   /** Test seam; defaults to a random UUID. An existing claim keeps its id. */
   claimId?: string
+  /**
+   * Audit actor for this person (`user:<keyed hash>`, see `meeting-identity.ts`). Audit rows never hold an address; when
+   * absent, rows written after the claim exists use `user:<claim id>` and refusals use `user:refused`.
+   */
+  auditActor?: string
 }
 
 export type RegisterIntentResult =
@@ -119,8 +124,9 @@ export async function registerIntent(db: D1DatabaseLike, input: RegisterIntentIn
   ) {
     return { ok: false, reason: 'invalid_key' }
   }
-  const actor = `user:${input.userId}`
   const org = policy.orgId
+  const actorOf = (claimId?: string): string => input.auditActor ?? (claimId ? `user:${claimId}` : 'user:refused')
+  const actor = actorOf()
   const refuse = async (
     key: string,
     reason: IntentRefusal,
@@ -220,6 +226,7 @@ export async function registerIntent(db: D1DatabaseLike, input: RegisterIntentIn
            device_id = excluded.device_id, display_name = excluded.display_name, is_organizer = excluded.is_organizer,
            last_seen_at = excluded.last_seen_at, delivery = excluded.delivery,
            intent_at = CASE WHEN meeting_claims.status IN ('lost','released') THEN excluded.intent_at ELSE meeting_claims.intent_at END,
+           withdrawn_at = CASE WHEN meeting_claims.status IN ('lost','released') THEN NULL ELSE meeting_claims.withdrawn_at END,
            status = CASE WHEN meeting_claims.status IN ('lost','released') THEN 'standby' ELSE meeting_claims.status END`
       )
       .bind(
@@ -240,11 +247,11 @@ export async function registerIntent(db: D1DatabaseLike, input: RegisterIntentIn
       db
         .prepare('INSERT OR IGNORE INTO meeting_aliases (alias_key, org_id, meeting_key, created_at) VALUES (?, ?, ?, ?)')
         .bind(input.aliasKey, org, meetingKey, now),
-      auditStmt(db, meetingKey, now, actor, 'alias')
+      auditStmt(db, meetingKey, now, actorOf(claimId), 'alias')
     )
   }
   statements.push(
-    auditStmt(db, meetingKey, now, actor, 'intent', {
+    auditStmt(db, meetingKey, now, actorOf(claimId), 'intent', {
       created: !session,
       organizer: input.isOrganizer,
       delivery: input.delivery
@@ -277,11 +284,14 @@ export type AcquireRefusal =
   | 'lease_held'
   | 'session_closed'
   | 'meeting_objected'
+  | 'region_mismatch'
   | 'raced'
 
 export interface AcquireInput {
   now: number
   claimId: string
+  /** The region of the pod asking (EU/US). When given and different from the session's region the acquire is refused. */
+  podRegion?: 'eu' | 'us'
   killSwitch?: boolean
   /** Org switches and quotas as known at dispatch time. Omit to skip those checks. */
   policy?: Pick<OrgPolicy, 'meetingBotEnabled' | 'maxConcurrentBots' | 'monthlyBotMinutes' | 'botMinutesUsed'>
@@ -309,6 +319,14 @@ export async function acquire(db: D1DatabaseLike, input: AcquireInput): Promise<
   if (policy && !policy.meetingBotEnabled) return { acquired: false, reason: 'org_disabled' }
   if (policy?.monthlyBotMinutes != null && (policy.botMinutesUsed ?? 0) >= policy.monthlyBotMinutes) {
     return { acquired: false, reason: 'quota' }
+  }
+
+  if (input.podRegion) {
+    const sessionRegion = await db
+      .prepare('SELECT region FROM meeting_sessions WHERE meeting_key = ?')
+      .bind(key)
+      .first<{ region: string }>()
+    if (sessionRegion && sessionRegion.region !== input.podRegion) return { acquired: false, reason: 'region_mismatch' }
   }
 
   // A bot that is asking is alive: refresh the claim, then settle any expired holder so the gap is recorded.

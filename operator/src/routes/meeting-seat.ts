@@ -12,14 +12,22 @@
  *   GET  /v1/meetings/packages        pending notes packages for this device's claims (vault delivery)
  *   GET  /v1/meetings/package         ?id=  one package, unsealed (404 when absent, expired or not this device's)
  *   POST /v1/meetings/package/ack     {id}  the package is filed: delete the server copy (idempotent)
+ *   POST /v1/meetings/data-rights/export  {}  everything the Operator holds about THIS verified person (claims, deliveries, audit)
+ *   POST /v1/meetings/data-rights/erase   {}  withdraw live claims, then delete the person's claims, deliveries and audit rows
+ *
+ * `displayName` and `isOrganizer` in the intent body are NOT trusted (CAP41-H1 S2): the announced name is derived from
+ * the verified address on the server, and the organiser flag is stored as 0 until the server can verify it against calendar
+ * organiser data (NEEDS_TONY: calendar link). Both fields stay in the body for older clients and are only shape-checked.
  */
 import { z } from 'zod'
 import { PackageIdSchema } from '../../../src/shared/meeting-participant/package'
 import { resolveIntentKeys } from '../../../src/shared/meeting-participant/meeting-key'
 import { json } from '../http'
 import { registerIntent, status as claimStatus, type IntentRefusal } from '../meeting-claims'
-import { ownedClaim, seatObjection, withdrawClaim } from '../meeting-claims-seat'
+import { claimRegion, ownedClaim, seatObjection, withdrawClaim } from '../meeting-claims-seat'
 import { ackPackage, fetchPackage, listPendingPackages } from '../meeting-delivery'
+import { exportPersonalData, erasePersonalData } from '../meeting-data-rights'
+import { auditActorFor, displayNameFromIdentity } from '../meeting-identity'
 import { readMeetingBotSettings, resolveMeetingPolicy, resolveSeatOrg } from '../meeting-policy'
 import { sealText } from '../meeting-seal'
 import type { Env } from './admin-ctx'
@@ -32,7 +40,9 @@ export const MEETING_SEAT_PATHS = [
   '/v1/meetings/objection',
   '/v1/meetings/packages',
   '/v1/meetings/package',
-  '/v1/meetings/package/ack'
+  '/v1/meetings/package/ack',
+  '/v1/meetings/data-rights/export',
+  '/v1/meetings/data-rights/erase'
 ] as const
 
 export function isMeetingSeatPath(pathname: string): boolean {
@@ -55,6 +65,7 @@ const IntentBody = z.strictObject({
 })
 const ClaimBody = z.strictObject({ claimId: CLAIM_ID })
 const AckBody = z.strictObject({ id: PackageIdSchema })
+const EmptyBody = z.strictObject({})
 const GET_PATHS = new Set(['/v1/meetings/status', '/v1/meetings/packages', '/v1/meetings/package'])
 
 /** Control characters and surrounding whitespace removed; the zod max already bounded the length. */
@@ -124,12 +135,13 @@ export async function handleMeetingSeat(ctx: MeetingSeatCtx): Promise<Response> 
 
   if (path === '/v1/meetings/intent') {
     const body = await readBody(IntentBody, ctx.bodyText)
-    const displayName = body ? cleanName(body.displayName) : ''
-    if (!body || displayName.length === 0) return invalid()
+    // The client's text is only shape-checked; it never reaches a claim, an announcement or a package.
+    if (!body || cleanName(body.displayName).length === 0) return invalid()
     if (!body.optIn) return json({ ok: false, reason: 'not_opted_in' }, 403)
     const who = await verifiedIdentity(store, deviceId)
     if (!who) return identityUnverified()
     if (!env.OPERATOR_VAULT_KEY) return json({ ok: false, error: 'sealing unavailable' }, 503)
+    const displayName = displayNameFromIdentity(who.userId)
     const keys = await resolveIntentKeys({
       joinUrl: body.joinUrl,
       iCalUId: body.iCalUId ?? null,
@@ -145,7 +157,9 @@ export async function handleMeetingSeat(ctx: MeetingSeatCtx): Promise<Response> 
       userId: who.userId,
       deviceId,
       displayName,
-      isOrganizer: body.isOrganizer,
+      auditActor: await auditActorFor(env.OPERATOR_VAULT_KEY, who.userId),
+      // Not client-assertable: no server-side organiser source exists yet, so the flag is never set from the request.
+      isOrganizer: false,
       delivery: body.delivery,
       policy: resolved.policy,
       killSwitch: resolved.killSwitch,
@@ -178,7 +192,7 @@ export async function handleMeetingSeat(ctx: MeetingSeatCtx): Promise<Response> 
     const resolved = await resolveMeetingPolicy(store, env, null, now, who.orgId)
     const s = await claimStatus(db, { now, claimId: parsed.data })
     const disabled = resolved.killSwitch ? 'kill_switch' : resolved.settings.enabled ? null : 'org_disabled'
-    return json({ ok: true, role: s.role, notesBy: s.notesBy, state: s.state, gaps: s.gaps, disabled })
+    return json({ ok: true, role: s.role, notesBy: s.notesBy, state: s.state, gaps: s.gaps, region: await claimRegion(db, parsed.data), disabled })
   }
 
   if (path === '/v1/meetings/packages') {
@@ -203,6 +217,17 @@ export async function handleMeetingSeat(ctx: MeetingSeatCtx): Promise<Response> 
     if (!who) return identityUnverified()
     const r = await ackPackage(db, { now, userId: who.userId, packageId: ack.id })
     return r.ok ? json({ ok: true, alreadyAcked: r.alreadyAcked }) : json({ ok: false, error: r.error }, 404)
+  }
+
+  if (path === '/v1/meetings/data-rights/export' || path === '/v1/meetings/data-rights/erase') {
+    if (!(await readBody(EmptyBody, ctx.bodyText))) return invalid()
+    const who = await verifiedIdentity(store, deviceId)
+    if (!who) return identityUnverified()
+    const auditActor = await auditActorFor(env.OPERATOR_VAULT_KEY, who.userId)
+    if (path === '/v1/meetings/data-rights/export') {
+      return json({ ok: true, ...(await exportPersonalData(db, { userId: who.userId, auditActor })) })
+    }
+    return json({ ok: true, erased: await erasePersonalData(db, { now, userId: who.userId, auditActor }) })
   }
 
   const body = await readBody(ClaimBody, ctx.bodyText)

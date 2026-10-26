@@ -161,10 +161,8 @@ describe('packaging per recipient', () => {
 
   it('a participant who withdrew gets nothing; a revoked claim gets nothing', async () => {
     const s = await setup()
-    // Withdraw before the end would have released the claim; emulate the order: withdraw audit exists for Bob.
-    s.raw
-      .prepare("INSERT INTO meeting_audit (meeting_key, at, actor, event, detail) VALUES (?, ?, ?, 'leave', '{\"reason\":\"withdrawn\"}')")
-      .run(s.meetingKey, T0, `user:${s.claims['bob@example.test']}`)
+    // Withdrawing is recorded on the claim itself (withdrawn_at), not through the audit trail.
+    s.raw.prepare('UPDATE meeting_claims SET withdrawn_at = ? WHERE claim_id = ?').run(T0, s.claims['bob@example.test'])
     s.raw.prepare("UPDATE meeting_claims SET status = 'revoked' WHERE user_id = 'dee@example.test'").run()
     const r = await deliver(s)
     expect(r).toMatchObject({ ok: true, recipients: 1, queued: 1 })

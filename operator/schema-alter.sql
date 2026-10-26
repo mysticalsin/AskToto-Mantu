@@ -450,7 +450,8 @@ CREATE TABLE IF NOT EXISTS seat_usage_daily (
 -- Métis 2.12 (CAP-41, ticket CAP41-A): meeting-participant note-taker, one-active-bot claim/lease protocol
 -- (operator/src/meeting-claims.ts). Wholly new tables, same documented exception as seat_usage_daily above
 -- (migrate.contract.test.ts). Content-free except the sealed BLOB columns: transcript text, delivery packages and the
--- join URL are sealed by the caller before they reach D1; meeting_audit never holds a name, URL or transcript text.
+-- join URL are sealed by the caller before they reach D1; meeting_audit never holds a name, URL, transcript text or e-mail address
+-- (actors are claim ids or a keyed hash; rows older than the audit retention are deleted by the nightly sweep).
 -- Design note: CAP-41 tables are meant for a PER-REGION D1 database (EU orgs in an EU-jurisdiction database, section 4.7);
 -- this block is the schema for whichever database the CAP-41 routes bind to.
 -- WRITTEN, NOT APPLIED: the owner runs `npm run migrate:operator`; until then nothing reads or writes these tables.
@@ -496,6 +497,7 @@ CREATE TABLE IF NOT EXISTS meeting_claims (
   last_seen_at INTEGER NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('standby','active','released','lost','revoked')),
   delivery TEXT NOT NULL CHECK (delivery IN ('email','vault','both','none')),
+  withdrawn_at INTEGER,
   UNIQUE (meeting_key, org_id, user_id)
 );
 
@@ -537,6 +539,8 @@ CREATE TABLE IF NOT EXISTS meeting_deliveries (
   channel TEXT NOT NULL CHECK (channel IN ('email','vault')),
   status TEXT NOT NULL CHECK (status IN ('pending','sent','pulled','failed')),
   package_sealed BLOB,
+  package_id TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (meeting_key, org_id, user_id, channel)
 );
@@ -551,3 +555,7 @@ CREATE TABLE IF NOT EXISTS meeting_audit (
 );
 
 CREATE INDEX IF NOT EXISTS meeting_audit_key ON meeting_audit (meeting_key, at);
+
+CREATE INDEX IF NOT EXISTS meeting_audit_at ON meeting_audit (at);
+
+CREATE INDEX IF NOT EXISTS meeting_deliveries_pkg ON meeting_deliveries (package_id);

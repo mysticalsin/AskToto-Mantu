@@ -6,6 +6,7 @@
 import type { D1DatabaseLike } from './d1'
 import {
   ABANDONED_SESSION_MS,
+  AUDIT_RETENTION_MS,
   DAY_MS,
   NO_HOLDER_END_GRACE_MS,
   OBJECTION_COOLDOWN_MS,
@@ -295,6 +296,15 @@ export async function retentionSweep(db: D1DatabaseLike, input: { now: number })
     purged.push(row.meeting_key)
   }
   return { purged }
+}
+
+/** Deletes audit rows older than AUDIT_RETENTION_MS (they outlive their session, so they need a clock of their own). Returns the count. */
+export async function purgeOldAudit(db: D1DatabaseLike, input: { now: number }): Promise<number> {
+  const cutoff = input.now - AUDIT_RETENTION_MS
+  const n = await db.prepare('SELECT COUNT(*) AS n FROM meeting_audit WHERE at < ?').bind(cutoff).first<{ n: number }>()
+  if (!n?.n) return 0
+  await db.prepare('DELETE FROM meeting_audit WHERE at < ?').bind(cutoff).run()
+  return n.n
 }
 
 /** Retention clock helper for callers that want to show "kept until" (ended_at + retentionDays). */

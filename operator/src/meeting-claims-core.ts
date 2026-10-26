@@ -22,6 +22,8 @@ export const NO_HOLDER_END_GRACE_MS = 15 * 60_000
 export const ABANDONED_SESSION_MS = 24 * 60 * 60 * 1000
 export const OBJECTION_COOLDOWN_MS = 60 * 60_000
 export const DEFAULT_RETENTION_DAYS = 30
+/** Audit rows (content-free, pseudonymous actors) are kept 13 months, then deleted by the nightly sweep. */
+export const AUDIT_RETENTION_MS = 395 * 24 * 60 * 60 * 1000
 export const MAX_CHUNK_BYTES = 64 * 1024
 export const DAY_MS = 24 * 60 * 60 * 1000
 export const TICK_BATCH_LIMIT = 200
@@ -81,6 +83,7 @@ export const MEETING_CLAIM_MIGRATIONS: string[] = [
   last_seen_at INTEGER NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('standby','active','released','lost','revoked')),
   delivery TEXT NOT NULL CHECK (delivery IN ('email','vault','both','none')),
+  withdrawn_at INTEGER,
   UNIQUE (meeting_key, org_id, user_id)
 );`,
   `CREATE INDEX IF NOT EXISTS meeting_claims_rank ON meeting_claims (meeting_key, status, is_organizer DESC, intent_at, user_id);`,
@@ -116,6 +119,8 @@ export const MEETING_CLAIM_MIGRATIONS: string[] = [
   channel TEXT NOT NULL CHECK (channel IN ('email','vault')),
   status TEXT NOT NULL CHECK (status IN ('pending','sent','pulled','failed')),
   package_sealed BLOB,
+  package_id TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (meeting_key, org_id, user_id, channel)
 );`,
@@ -127,7 +132,9 @@ export const MEETING_CLAIM_MIGRATIONS: string[] = [
   event TEXT NOT NULL,
   detail TEXT
 );`,
-  `CREATE INDEX IF NOT EXISTS meeting_audit_key ON meeting_audit (meeting_key, at);`
+  `CREATE INDEX IF NOT EXISTS meeting_audit_key ON meeting_audit (meeting_key, at);`,
+  `CREATE INDEX IF NOT EXISTS meeting_audit_at ON meeting_audit (at);`,
+  `CREATE INDEX IF NOT EXISTS meeting_deliveries_pkg ON meeting_deliveries (package_id);`
 ]
 
 /** The spec section 4.7 enum, plus the refusal and alias events this module records. */

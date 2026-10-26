@@ -117,7 +117,20 @@ export function channelsFor(pref: DeliveryPreference, hasEmail: boolean): { chan
   return hasEmail ? { channels: ['vault', 'email'], fallback: false } : { channels: ['vault'], fallback: true }
 }
 
-export type DeliverRefusal = 'unknown_session' | 'not_ready' | 'deleted' | 'expired' | 'invalid_summary'
+/** Largest markdown (UTF-8 bytes) accepted; leaves headroom so the sealed package stays under D1's ~2 MB row limit. */
+export const MAX_SUMMARY_MARKDOWN_BYTES = 600_000
+/** Largest sealed package (bytes) that is stored; checked for every recipient BEFORE anything is inserted. */
+export const MAX_SEALED_PACKAGE_BYTES = 1_500_000
+/** A failed e-mail is retried at most this many times (per row). */
+export const MAX_EMAIL_ATTEMPTS = 5
+
+export type DeliverRefusal =
+  | 'unknown_session'
+  | 'not_ready'
+  | 'deleted'
+  | 'expired'
+  | 'invalid_summary'
+  | 'summary_too_large'
 
 export interface DeliverResult {
   ok: true
@@ -137,14 +150,13 @@ export interface DeliverInput {
   emailFor: EmailResolver
 }
 
-/** Enrolled recipients of a session: opted in, not revoked, and not withdrawn by the user. */
+/** Enrolled recipients of a session: opted in, not revoked, and not withdrawn by the user (a re-intent clears the withdrawal). */
 export async function enrolledRecipients(db: D1DatabaseLike, meetingKey: string): Promise<RecipientClaim[]> {
   const r = await db
     .prepare(
       `SELECT c.claim_id, c.user_id, c.device_id, c.display_name, c.delivery FROM meeting_claims c
         WHERE c.meeting_key = ? AND c.status <> 'revoked' AND c.delivery <> 'none'
-          AND NOT EXISTS (SELECT 1 FROM meeting_audit a WHERE a.meeting_key = c.meeting_key
-                           AND a.actor = 'user:' || c.claim_id AND a.event = 'leave')
+          AND c.withdrawn_at IS NULL
         ORDER BY c.intent_at, c.user_id`
     )
     .bind(meetingKey)
@@ -172,8 +184,8 @@ async function buildPackage(
   summary: SummaryInput,
   claim: RecipientClaim,
   mine: { text: string }[]
-): Promise<MeetingPackage> {
-  return MeetingPackageSchema.parse({
+): Promise<MeetingPackage | null> {
+  const parsed = MeetingPackageSchema.safeParse({
     v: 1,
     packageId: await derivePackageId(meetingKey, claim.user_id),
     meetingKey: publicMeetingKey(meetingKey),
@@ -184,6 +196,7 @@ async function buildPackage(
     notes: summary.notes,
     yourActionItems: mine
   })
+  return parsed.success ? parsed.data : null
 }
 
 /**
@@ -201,20 +214,31 @@ export async function deliverSession(
   if (session.state !== 'ended' || session.summary_ready_at == null) return { ok: false, reason: 'not_ready' }
   if (session.retention_until != null && session.retention_until <= now) return { ok: false, reason: 'expired' }
   if (!validSummary(input.summary)) return { ok: false, reason: 'invalid_summary' }
+  if (new TextEncoder().encode(input.summary.markdown).byteLength > MAX_SUMMARY_MARKDOWN_BYTES) {
+    return { ok: false, reason: 'summary_too_large' }
+  }
 
   const recipients = await enrolledRecipients(db, meetingKey)
   const assigned = assignActionItems(
     input.summary.notes.actionItems,
     recipients.map((c) => ({ claimId: c.claim_id, name: c.display_name }))
   )
-  let queued = 0
-  let alreadyQueued = 0
+  // Build and seal EVERY recipient's package first. A summary that cannot be delivered is refused whole, with a reason,
+  // before any row is written: never a silent failure half-way through the recipients.
+  const prepared: Array<{ claim: RecipientClaim; channels: Channel[]; fallback: boolean; sealed: Uint8Array; packageId: string }> = []
   for (const claim of recipients) {
     const address = await input.emailFor(claim)
     const { channels, fallback } = channelsFor(claim.delivery, address !== null)
     if (channels.length === 0) continue
     const pkg = await buildPackage(meetingKey, session.ended_at, input.summary, claim, assigned.get(claim.claim_id) ?? [])
+    if (!pkg) return { ok: false, reason: 'invalid_summary' }
     const sealed = await sealText(JSON.stringify(pkg), input.vaultKey)
+    if (sealed.byteLength > MAX_SEALED_PACKAGE_BYTES) return { ok: false, reason: 'summary_too_large' }
+    prepared.push({ claim, channels, fallback, sealed, packageId: pkg.packageId })
+  }
+  let queued = 0
+  let alreadyQueued = 0
+  for (const { claim, channels, fallback, sealed, packageId } of prepared) {
     for (const channel of channels) {
       const exists = await db
         .prepare('SELECT 1 AS x FROM meeting_deliveries WHERE meeting_key = ? AND user_id = ? AND channel = ?')
@@ -227,10 +251,10 @@ export async function deliverSession(
       await runBatch(db, [
         db
           .prepare(
-            `INSERT OR IGNORE INTO meeting_deliveries (meeting_key, org_id, user_id, channel, status, package_sealed, updated_at)
-               VALUES (?, ?, ?, ?, 'pending', ?, ?)`
+            `INSERT OR IGNORE INTO meeting_deliveries (meeting_key, org_id, user_id, channel, status, package_sealed, package_id, updated_at)
+               VALUES (?, ?, ?, ?, 'pending', ?, ?, ?)`
           )
-          .bind(meetingKey, session.org_id, claim.user_id, channel, sealed, now),
+          .bind(meetingKey, session.org_id, claim.user_id, channel, sealed, packageId, now),
         auditStmt(db, meetingKey, now, 'operator', 'deliver', {
           channel,
           step: 'queued',
@@ -267,9 +291,10 @@ export async function sendQueuedEmails(
       `SELECT d.user_id AS user_id, d.package_sealed AS sealed, c.device_id AS device_id FROM meeting_deliveries d
          JOIN meeting_claims c ON c.meeting_key = d.meeting_key AND c.user_id = d.user_id
         WHERE d.meeting_key = ? AND d.channel = 'email' AND d.status IN ('pending','failed') AND d.package_sealed IS NOT NULL
+          AND d.attempts < ?
         ORDER BY d.user_id`
     )
-    .bind(meetingKey)
+    .bind(meetingKey, MAX_EMAIL_ATTEMPTS)
     .all<{ user_id: string; sealed: Uint8Array; device_id: string }>()
   let sent = 0
   let failed = 0
@@ -278,7 +303,7 @@ export async function sendQueuedEmails(
     const set =
       outcome === 'sent'
         ? `status = 'sent', package_sealed = NULL`
-        : `status = 'failed'`
+        : `status = 'failed', attempts = attempts + 1`
     await runBatch(db, [
       db
         .prepare(`UPDATE meeting_deliveries SET ${set}, updated_at = ? WHERE meeting_key = ? AND user_id = ? AND channel = 'email'`)
@@ -331,8 +356,14 @@ interface VaultRow {
   package_sealed: Uint8Array | null
 }
 
-/** The person's own vault rows (across their devices) for live (ended, not expired) sessions. Anything else is indistinguishable from absent. */
-async function vaultRows(db: D1DatabaseLike, userId: string, now: number, statuses: string): Promise<VaultRow[]> {
+/** The person's own vault rows (across their devices) for live (ended, not expired) sessions, optionally one package by its indexed id (the list is a page of 100). Anything else is indistinguishable from absent. */
+async function vaultRows(
+  db: D1DatabaseLike,
+  userId: string,
+  now: number,
+  statuses: string,
+  packageId?: string
+): Promise<VaultRow[]> {
   const r = await db
     .prepare(
       `SELECT d.meeting_key AS meeting_key, d.user_id AS user_id, c.claim_id AS claim_id, d.status AS status,
@@ -342,9 +373,10 @@ async function vaultRows(db: D1DatabaseLike, userId: string, now: number, status
          JOIN meeting_sessions s ON s.meeting_key = d.meeting_key
         WHERE c.user_id = ? AND d.channel = 'vault' AND d.status IN (${statuses})
           AND s.state = 'ended' AND (s.retention_until IS NULL OR s.retention_until > ?)
+          AND (? IS NULL OR d.package_id = ?)
         ORDER BY d.updated_at, d.meeting_key LIMIT 100`
     )
-    .bind(userId, now)
+    .bind(userId, now, packageId ?? null, packageId ?? null)
     .all<VaultRow>()
   return r.results ?? []
 }
@@ -357,16 +389,15 @@ export async function listPendingPackages(
   const out: { packageId: string; meetingKey: string; createdAt: number }[] = []
   for (const row of rows) {
     if (!row.package_sealed) continue
-    out.push({ packageId: await derivePackageId(row.meeting_key, row.user_id), meetingKey: row.meeting_key, createdAt: row.updated_at })
+    out.push({ packageId: await derivePackageId(row.meeting_key, row.user_id), meetingKey: publicMeetingKey(row.meeting_key), createdAt: row.updated_at })
   }
   return out
 }
 
 async function findRow(db: D1DatabaseLike, input: { now: number; userId: string; packageId: string }, statuses: string) {
-  for (const row of await vaultRows(db, input.userId, input.now, statuses)) {
-    if ((await derivePackageId(row.meeting_key, row.user_id)) === input.packageId) return row
-  }
-  return null
+  // Indexed lookup by package id: a person with more than a page of deliveries can still fetch and ack any of them.
+  const [row] = await vaultRows(db, input.userId, input.now, statuses, input.packageId)
+  return row ?? null
 }
 
 export async function fetchPackage(
@@ -400,4 +431,41 @@ export async function ackPackage(
     auditStmt(db, row.meeting_key, input.now, `user:${row.claim_id}`, 'deliver', { channel: 'vault', step: 'acked' })
   ])
   return { ok: true, alreadyAcked: false }
+}
+
+/** Resolves a recipient's verified address: the claim's user id when it is one, else the seat's verified address. */
+export function seatEmailResolver(store: { getSeat(deviceId: string): Promise<{ sso_verified_email?: string | null } | null> }): EmailResolver {
+  return async (c) => {
+    if (c.user_id.includes('@')) return c.user_id
+    return ((await store.getSeat(c.device_id))?.sso_verified_email ?? '').trim().toLowerCase() || null
+  }
+}
+
+/**
+ * Nightly retry (CAP41-H1 O3): every ended, unexpired session that still has e-mail rows `pending` or `failed` (below
+ * MAX_EMAIL_ATTEMPTS) is sent again through the mailer. Counts only.
+ */
+export async function retryQueuedEmails(
+  db: D1DatabaseLike,
+  input: { now: number; vaultKey: string; mailer: Mailer; emailFor: EmailResolver; limit?: number }
+): Promise<{ sessions: number; sent: number; failed: number }> {
+  const due = await db
+    .prepare(
+      `SELECT DISTINCT d.meeting_key AS meeting_key FROM meeting_deliveries d
+         JOIN meeting_sessions s ON s.meeting_key = d.meeting_key
+        WHERE d.channel = 'email' AND d.status IN ('pending','failed') AND d.package_sealed IS NOT NULL AND d.attempts < ?
+          AND s.state = 'ended' AND (s.retention_until IS NULL OR s.retention_until > ?)
+        LIMIT ?`
+    )
+    .bind(MAX_EMAIL_ATTEMPTS, input.now, input.limit ?? 100)
+    .all<{ meeting_key: string }>()
+  let sent = 0
+  let failed = 0
+  const sessions = due.results ?? []
+  for (const row of sessions) {
+    const r = await sendQueuedEmails(db, { now: input.now, meetingKey: row.meeting_key, vaultKey: input.vaultKey, mailer: input.mailer, emailFor: input.emailFor })
+    sent += r.sent
+    failed += r.failed
+  }
+  return { sessions: sessions.length, sent, failed }
 }

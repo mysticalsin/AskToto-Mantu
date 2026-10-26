@@ -89,7 +89,9 @@ export async function addSeat(w: Pick<RouteWorld, 'store'>, deviceId: string, ve
 export const UNVERIFIED_DEVICE_PREFIX = 'device-unverified'
 
 /** The verified address a test seat gets when it was not registered explicitly: one distinct person per device. */
-export const defaultIdentity = (device: string): string => `${device}@example.test`
+export const defaultIdentity = (device: string): string =>
+  // `device-ada-example-0001` is Ada Example: the announced name is derived from the verified address on the server.
+  `${device.replace(/^device-/, '').replace(/-\d+$/, '').replace(/-/g, '.')}@example.test`
 
 const seatLicenses = new WeakMap<OperatorStore, Map<string, string>>()
 
@@ -189,10 +191,12 @@ export async function botRequest(
   token?: string | null
 ): Promise<Response> {
   const bearer = token === undefined ? await mintBotToken(ROUTE_BOT_SECRET, claimId, now) : token
+  // A bot declares the region of its pod when it acquires (CAP41-H1 EU); tests default to the EU deployment.
+  const payload = action === 'acquire' ? { region: 'eu', ...body } : body
   const req = new Request(`https://operator.test/v1/meeting-bot/${action}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...(bearer ? { authorization: `Bearer ${bearer}` } : {}) },
-    body: JSON.stringify({ claimId, ...body })
+    body: JSON.stringify({ claimId, ...payload })
   })
   return handleRequest(req, w.env, {}, { store: w.store, now, meetingMailer: w.mailer ?? null })
 }

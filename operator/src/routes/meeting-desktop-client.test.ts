@@ -52,8 +52,8 @@ const request = { joinUrl: 'https://meet.google.com/abc-defg-hij?pwd=hunter2', i
 describe('desktop client against the real Operator routes', () => {
   it('is refused while the org switch is off, then registers, shows standby and active, and withdraws', async () => {
     const w = build()
-    await addSeat(w, 'device-ada-example-0001', 'ada@example.test')
-    await addSeat(w, 'device-bob-example-0002', 'bob@example.test')
+    await addSeat(w, 'device-ada-example-0001', 'ada.example@example.test')
+    await addSeat(w, 'device-bob-example-0002', 'bob.example@example.test')
     const ada = await w.seat('device-ada-example-0001')
     expect(await ada.register(request)).toEqual({ ok: false, reason: 'org_disabled' })
     await w.store.putSetting('meetingBot', JSON.stringify({ enabled: true }), 'test', NOW)
@@ -69,7 +69,7 @@ describe('desktop client against the real Operator routes', () => {
     const acq = await w.transport('https://operator.test/v1/meeting-bot/acquire', {
       method: 'POST',
       headers: { authorization: `Bearer ${token}` },
-      body: JSON.stringify({ claimId: claims[0].claim_id })
+      body: JSON.stringify({ claimId: claims[0].claim_id, region: 'eu' })
     })
     expect(acq.status).toBe(200)
     w.at(NOW + 20_000)
@@ -143,8 +143,8 @@ describe('delivery to the second-brain inbox, desktop against the real Operator 
     const w = build()
     await w.store.putSetting('meetingBot', JSON.stringify({ enabled: true }), 'test', NOW)
     const devices = { ada: 'device-ada-example-0001', bob: 'device-bob-example-0002', cleo: 'device-cleo-example-0003' }
-    await addSeat(w, devices.ada, 'ada@example.test')
-    await addSeat(w, devices.bob, 'bob@example.test')
+    await addSeat(w, devices.ada, 'ada.example@example.test')
+    await addSeat(w, devices.bob, 'bob.example@example.test')
     const inboxes = { ada: new MemoryInbox(), bob: new MemoryInbox(), cleo: new MemoryInbox() }
     const ada = await w.seat(devices.ada, undefined, inboxes.ada)
     const bob = await w.seat(devices.bob, undefined, inboxes.bob)
@@ -190,7 +190,7 @@ describe('delivery to the second-brain inbox, desktop against the real Operator 
     inboxes.ada.failWrites = 1
     w.at(END_AT + 61_000)
     expect(await ada.pullPackages(true)).toEqual({ filed: 0, alreadyFiled: 0, failed: 1 })
-    expect(rows(w.kit.raw, "SELECT * FROM meeting_deliveries WHERE user_id = 'ada@example.test' AND package_sealed IS NOT NULL")).toHaveLength(1)
+    expect(rows(w.kit.raw, "SELECT * FROM meeting_deliveries WHERE user_id = 'ada.example@example.test' AND package_sealed IS NOT NULL")).toHaveLength(1)
     expect(await ada.pullPackages(true)).toEqual({ filed: 1, alreadyFiled: 0, failed: 0 })
     expect(inboxes.ada.files.size).toBe(1)
   })
