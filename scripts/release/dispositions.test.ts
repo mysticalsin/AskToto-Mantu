@@ -211,7 +211,8 @@ describe('G92 requirement disposition ledger', () => {
 
     it('a capability that is off by default in release builds is never Available', () => {
       const ext = `.${'ts'}`
-      const src = (...parts: string[]): string => read(join('src', ...parts.slice(0, -1), parts[parts.length - 1] + ext))
+      const src = (...parts: string[]): string =>
+        read(join('src', ...parts.slice(0, -1), parts[parts.length - 1] + ext))
       const off: string[] = []
       if (/VOICE_ACTIONS_RELEASE_DEFAULT_ON = false/.test(src('shared', 'voice-actions-settings')))
         off.push('CAP-15', 'CAP-16')
