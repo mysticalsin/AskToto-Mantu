@@ -42,6 +42,14 @@ const deps = (timing: Partial<typeof DEFAULT_TIMING> = {}, over: Partial<Downloa
   ...over
 })
 
+// A cut transfer is dropped by the server only after the client has written every byte the server sent, so the
+// resume offset is the cut itself and never depends on how fast this machine drains the stream.
+const dropOnceWritten =
+  (cut: number) =>
+  (written: number): void => {
+    if (written >= cut) server.releaseCut()
+  }
+
 const request = (over: Record<string, unknown> = {}) => ({
   url: server.url(PATH),
   dest: join(dir, 'model.bin'),
@@ -50,6 +58,11 @@ const request = (over: Record<string, unknown> = {}) => ({
   onProgress: () => undefined,
   ...over
 })
+
+const cutRequest = (cut: number, over: Record<string, unknown> = {}) => {
+  server.cutAfter(cut)
+  return request({ onProgress: dropOnceWritten(cut), ...over })
+}
 
 const failure = async (run: Promise<unknown>): Promise<SpeechPackError> => {
   try {
@@ -65,8 +78,7 @@ const rangeStart = (header: string | null): number => Number(/^bytes=(\d+)-$/.ex
 describe('downloadVerified against the fake pack server', () => {
   it('resumes a transfer cut at 30% with Range and a matching If-Range', async () => {
     const cut = Math.floor(body.length * 0.3)
-    server.cutAfter(cut)
-    await downloadVerified(request(), deps())
+    await downloadVerified(cutRequest(cut), deps())
     expect(readFileSync(join(dir, 'model.bin')).equals(body)).toBe(true)
     expect(server.requests).toHaveLength(2)
     expect(server.requests[1].ifRange).toBe('"fake-pack-v1"')
@@ -75,20 +87,18 @@ describe('downloadVerified against the fake pack server', () => {
 
   it('continues a partial written by an earlier process that used the same persisted scope', async () => {
     const cut = 60_000
-    server.cutAfter(cut)
-    expect((await failure(downloadVerified(request({ resumeScope: 'persisted' }), deps({ maxAttempts: 1 })))).kind).toBe(
-      'offline'
-    )
+    expect(
+      (await failure(downloadVerified(cutRequest(cut, { resumeScope: 'persisted' }), deps({ maxAttempts: 1 })))).kind
+    ).toBe('offline')
     expect(existsSync(join(dir, 'model.bin'))).toBe(false)
     // A "new process": new deps, same scope.
     await downloadVerified(request({ resumeScope: 'persisted' }), deps())
     expect(readFileSync(join(dir, 'model.bin')).equals(body)).toBe(true)
-    expect(rangeStart(server.requests.at(-1)?.range ?? null)).toBeGreaterThan(0)
+    expect(rangeStart(server.requests.at(-1)?.range ?? null)).toBe(cut)
   })
 
   it('discards a partial whose scope differs and restarts from zero', async () => {
-    server.cutAfter(60_000)
-    await failure(downloadVerified(request({ resumeScope: 'old' }), deps({ maxAttempts: 1 })))
+    await failure(downloadVerified(cutRequest(60_000, { resumeScope: 'old' }), deps({ maxAttempts: 1 })))
     const before = server.requests.length
     await downloadVerified(request({ resumeScope: 'new' }), deps())
     expect(server.requests.slice(before).every((entry) => entry.range === null)).toBe(true)
@@ -96,8 +106,7 @@ describe('downloadVerified against the fake pack server', () => {
   })
 
   it('restarts from zero when the validator changed between the cut and the resume', async () => {
-    server.cutAfter(60_000)
-    await failure(downloadVerified(request({ resumeScope: 's' }), deps({ maxAttempts: 1 })))
+    await failure(downloadVerified(cutRequest(60_000, { resumeScope: 's' }), deps({ maxAttempts: 1 })))
     server.changeEtag()
     const before = server.requests.length
     await downloadVerified(request({ resumeScope: 's' }), deps())
@@ -180,8 +189,8 @@ describe('downloadVerified against the fake pack server', () => {
         }
       )
     )
-    await reachedPause; console.log("PAUSED")
-    controller.abort(new SpeechPackError("cancelled", "paused")); console.log("ABORTED")
+    await reachedPause
+    controller.abort(new SpeechPackError('cancelled', 'paused'))
     expect((await failure(transfer)).kind).toBe('cancelled')
     expect(existsSync(join(dir, 'model.bin.partial'))).toBe(true)
     expect(existsSync(join(dir, 'model.bin'))).toBe(false)

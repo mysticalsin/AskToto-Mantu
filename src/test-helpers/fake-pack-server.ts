@@ -27,8 +27,15 @@ export interface FakePackServer {
   base: string
   requests: FakePackRequest[]
   url(path: string): string
-  /** The next response for `path` (any path when omitted) sends `after` body bytes, then drops the connection. */
+  /**
+   * The next response for `path` (any path when omitted) sends `after` body bytes, then holds the connection open.
+   * It is dropped only by `releaseCut()`, so a test decides when the client has consumed the bytes instead of racing
+   * a timer: dropping a stream with unread chunks makes the reader discard them, and the resume offset would depend
+   * on machine load.
+   */
   cutAfter(after: number, path?: string): void
+  /** Drops every connection held by `cutAfter`. A no-op when none is held. */
+  releaseCut(): void
   /** The next `times` requests answer with this status (and an optional Retry-After in seconds). */
   status(code: number, retryAfter?: number, times?: number, path?: string): void
   /** The next `times` responses carry one wrong byte at absolute offset `index`. */
@@ -47,6 +54,7 @@ export async function fakePackServer(files: Record<string, Buffer>): Promise<Fak
   const faults: { path: string | undefined; fault: Fault; times: number }[] = []
   let etag = '"fake-pack-v1"'
   let refusing = false
+  const held = new Set<ServerResponse>()
 
   const nextFault = (path: string): Fault | null => {
     const index = faults.findIndex((entry) => entry.path === undefined || entry.path === path)
@@ -93,7 +101,9 @@ export async function fakePackServer(files: Record<string, Buffer>): Promise<Fak
     res.setHeader('content-length', String(slice.length))
     if (resume) res.setHeader('content-range', `bytes ${start}-${payload.length - 1}/${payload.length}`)
     if (fault?.kind === 'cut') {
-      res.write(slice.subarray(0, fault.after), () => setTimeout(() => res.destroy(), 20))
+      held.add(res)
+      res.on('close', () => held.delete(res))
+      res.write(slice.subarray(0, fault.after))
       return
     }
     res.end(slice)
@@ -113,6 +123,9 @@ export async function fakePackServer(files: Record<string, Buffer>): Promise<Fak
     requests,
     url: (path) => `${base}${path}`,
     cutAfter: (after, path) => queue({ kind: 'cut', after }, 1, path),
+    releaseCut: () => {
+      for (const res of [...held]) res.destroy()
+    },
     status: (code, retryAfter, times = 1, path) => queue({ kind: 'status', code, retryAfter }, times, path),
     flipByte: (index, times = 1, path) => queue({ kind: 'flip', index }, times, path),
     html: (times = 1, path) => queue({ kind: 'html' }, times, path),
