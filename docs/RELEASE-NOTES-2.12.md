@@ -41,43 +41,43 @@ still to run. A `Not run:` line marks a check that needs hardware or an account 
 <!-- availability:begin -->
 | Capability | Availability | Notes |
 | --- | --- | --- |
-| CAP-01 Release baseline and integration reconciliation | Pending qualification | Awaiting the installed-build qualification run. |
-| CAP-02 Trusted session context and output freshness | Pending qualification | Awaiting the installed-build qualification run. |
+| CAP-01 Release baseline and integration reconciliation | Available |  |
+| CAP-02 Trusted session context and output freshness | Available |  |
 | CAP-03 Canonical transcript ledger and correction propagation | Available |  |
 | CAP-04 Licensed cloud speech and provider identity | Pending qualification | Needs a licensed cloud-speech session on staging. |
-| CAP-05 Meeting capture resilience and per-source readiness | Pending qualification | Awaiting the installed-build qualification run. |
-| CAP-06 Meeting durability and saved-meeting integrity | Pending qualification | Awaiting the installed-build qualification run. |
-| CAP-07 Notes, recap, structured decisions, follow-up drafts | Pending qualification | Awaiting the installed-build qualification run. |
-| CAP-08 Multilingual meetings and translation | Pending qualification | Live translation is off until a language is chosen. Awaiting the installed-build qualification run. |
-| CAP-09 Live copilot intervention | Pending qualification | Awaiting the installed-build qualification run. |
+| CAP-05 Meeting capture resilience and per-source readiness | Pending qualification | On by default; the recovery logic is tested, but real devices are not. Unblock: on an installed macOS build, run the stress scenario (start and stop spam, a forced quit mid-meeting), then the physical checklist: built-in and USB microphones, system audio, a Bluetooth headset removed mid-meeting, and sleep and wake mid-meeting. Each source must show its own state, and capture must resume or stop with a named reason. |
+| CAP-06 Meeting durability and saved-meeting integrity | Available | The live journal covers cloud-speech lines; on-device lines are kept by the 60-second draft autosave. |
+| CAP-07 Notes, recap, structured decisions, follow-up drafts | Available | Recaps and follow-up drafts need a configured AI provider; Outlook drafts need a signed-in Outlook account. |
+| CAP-08 Multilingual meetings and translation | Preview (off) | Live translation is off by default. Turn it on with Live translation in Settings, Speech. Question detection in English, French, Portuguese (Brazil) and Spanish is on. |
+| CAP-09 Live copilot intervention | Not in 2.12 | The classifier-driven intervention gate is disabled in 2.12 and has no setting. Live answers follow the existing Auto-answer rules. Unblock: Choose the intervention classifier provider and supply a labelled evaluation set. |
 | CAP-10 Screen context authorization and lifecycle | Available |  |
 | CAP-11 Overlay surface, placement, loader and transitions | Available |  |
-| CAP-12 Permissions and the guided grant helper (macOS and Windows) | Pending qualification | Awaiting the installed-build qualification run. |
-| CAP-13 Onboarding, teaching and role interview | Pending qualification | Awaiting the installed-build qualification run. |
-| CAP-14 Settings, settings registry and config migrations | Pending qualification | Awaiting the installed-build qualification run. |
+| CAP-12 Permissions and the guided grant helper (macOS and Windows) | Pending qualification | The guided helper covers Microphone and Screen Recording; Accessibility and Automation open System Settings directly. Unblock: on a fresh macOS user account with an installed build, deny and then grant Microphone and Screen Recording from onboarding and from Settings, Permissions. Each row must show the real state and open the right System Settings pane, and Screen Recording must work after the relaunch. Repeat Microphone on an installed Windows build. |
+| CAP-13 Onboarding, teaching and role interview | Available |  |
+| CAP-14 Settings, settings registry and config migrations | Available |  |
 | CAP-15 Hold-to-talk gestures and voice turn | Preview (off) | Off by default in release builds. Turn it on with Use voice actions in Settings. |
 | CAP-16 Voice actions: intent, catalog, confirmation, readback | Preview (off) | Off by default in release builds. Turn it on with Use voice actions in Settings. |
 | CAP-17 "Hey Métis" wake word | Not in 2.12 | Off by default. The wake-word accuracy and CPU gate has not passed. |
 | CAP-18 Spoken replies and continuous conversation | Preview (off) | Off by default in release builds. Spoken replies are off until chosen, and continuous conversation is a separate opt-in. |
-| CAP-19 Interactive voice robustness and model routing | Available |  |
+| CAP-19 Interactive voice robustness and model routing | Available | Model routing applies to every question. Device-loss recovery inside a voice turn ships with voice actions, which are a preview. |
 | CAP-20 Dictation sessions and target-bound insertion | Pending qualification | Off by default in release builds. Unblock: run an installed Windows build and insert dictated text into other apps with Accessibility granted. |
 | CAP-21 Dictation quality, cleanup, drafting, dictionary, recovery | Preview (off) | Off by default in release builds until its hardware checks pass. |
-| CAP-22 Durable tasks, grants, queues, steering | Available |  |
-| CAP-23 Scoped external handoff | Pending qualification | Awaiting the installed-build qualification run. |
+| CAP-22 Durable tasks, grants, queues, steering | Preview (off) | Confirmed spoken desktop commands run as durable tasks and can be stopped from their task card. Voice actions are off by default in release builds; turn them on with Use voice actions in Settings. Standing grants and task steering have no entry point in 2.12. |
+| CAP-23 Scoped external handoff | Pending qualification | The receiver is on and only creates a note after confirmation. No app sends handoff links yet. Unblock: on an installed macOS build, open a handoff link for a note from another app. The card must say another app asks Métis to create a note, Confirm must create it, and opening the same link again must be refused. |
 | CAP-24 Native computer control | Not in 2.12 | Native computer control has no production caller in 2.12, so it is not wired. |
-| CAP-25 Visual marks, annotations and walkthroughs | Available |  |
-| CAP-26 Persistent assistants and conversations | Pending qualification | Awaiting the installed-build qualification run. |
-| CAP-27 Home workspace, notch peek and indicators | Pending qualification | Awaiting the installed-build qualification run. |
-| CAP-28 Artifacts, attachments, previews and export | Pending qualification | The artifact registry has no production producer yet. Awaiting the installed-build qualification run. |
-| CAP-29 Memory and enterprise knowledge | Pending qualification | Awaiting the installed-build qualification run. |
+| CAP-25 Visual marks, annotations and walkthroughs | Not in 2.12 | Visual marks and walkthroughs have no release trigger in 2.12. They run only in internal QA builds. |
+| CAP-26 Persistent assistants and conversations | Preview (off) | Saving conversations is off by default. Turn it on with Carry context into follow-up questions in Settings. Assistants are created from the onboarding role interview; continuous voice conversation is a separate opt-in. |
+| CAP-27 Home workspace, notch peek and indicators | Available | The notch peek shows Home shortcuts when Overlay chrome is set to Island. |
+| CAP-28 Artifacts, attachments, previews and export | Pending qualification | The artifact registry has no production producer yet. Unblock: wire an artifact producer, then preview and export an artifact on an installed build. |
+| CAP-29 Memory and enterprise knowledge | Pending qualification | Unblock: deploy the server memory service, then on an installed build correct a memory, delete it, and confirm both survive a relaunch. |
 | CAP-30 Account-aware connectors and governed MCP | Pending qualification | Custom MCP tool calls have no production caller yet. Unblock: controlled Microsoft 365 test accounts. |
-| CAP-31 Routines | Pending qualification | Awaiting the installed-build qualification run. |
+| CAP-31 Routines | Available | Reminder routines run while Métis is open. Suggestion and scheduled-task routines say they are not supported yet. |
 | CAP-32 Read-only suggestions and quiet mode | Preview (off) | Off by default. No source is read for suggestions until the owner turns them on in Settings. |
-| CAP-33 Entitlements, meters and usage ledger | Pending qualification | Awaiting the installed-build qualification run. |
+| CAP-33 Entitlements, meters and usage ledger | Pending qualification | Meters and the usage ledger live in the Operator; the desktop only shows them. Unblock: apply the Operator database migration to the deployed Operator, set a daily token budget for an enrolled seat, then confirm the meter appears in Settings and the nightly usage reconcile succeeds. |
 | CAP-34 Operator zero-config and team admin | Pending qualification | Unblock: apply the Operator database migration to a deployed Operator and complete an SSO sign-in. |
 | CAP-35 Privacy, data rights, credentials and diagnostics | Pending qualification | Open privacy findings (Operator speech relay disclosure, custom MCP erasure) must close, then a live consent check. |
 | CAP-36 Teams auto-join | Not in 2.12 | Needs a Teams tenant and an app registration. Unblock: Provide a Teams test tenant and app registration, and record the auto-join decision. |
-| CAP-37 Lean core and optional components | Pending qualification | Awaiting the installed-build qualification run. |
+| CAP-37 Lean core and optional components | Pending qualification | Lean release builds can remove optional components but cannot install them in 2.12. Fresh lean installs default to cloud speech relayed through the Operator. Unblock: publish the Operator speech relay in the network egress list, then on a fresh installed lean build complete a cloud-speech meeting through an enrolled Operator and remove an optional component. |
 | CAP-38 Updates, rollback, single instance, platform support | Pending qualification | Unblock: installed Windows runs of update, rollback and single instance. |
 | CAP-39 Performance, accessibility and quality budgets | Pending qualification | Unblock: reference-hardware measurements. Idle CPU is above its proposed budget. |
 | CAP-40 Release qualification, disposition and audit | Pending qualification | Stays pending until the installed-build qualification run records its result. This blocks the release by design. |
@@ -92,9 +92,13 @@ still to run. A `Not run:` line marks a check that needs hardware or an account 
 
 - Not run: CAP-04 Licensed cloud-speech session on staging
 - Not run: CAP-05 Physical microphone, system audio, Bluetooth and sleep checklist on a Mac
+- Not run: CAP-06 Forced quit during a meeting and during save on an installed build
+- Not run: CAP-08 Accuracy on consented multilingual meeting recordings
 - Not run: CAP-10 Screen Recording revoke and grant on a Mac
 - Not run: CAP-11 Display scaling and sleep on real displays
 - Not run: CAP-12 Permission grant checklist on an installed build
+- Not run: CAP-13 First-run onboarding on a fresh installed build
+- Not run: CAP-14 Installed Settings scenario: shortcut, no microphone request, setting kept after relaunch
 - Not run: CAP-15 Physical key chord check
 - Not run: CAP-16 Real Notes and Photo Booth actions
 - Not run: CAP-17 Wake-word accuracy and CPU on reference hardware
@@ -103,7 +107,6 @@ still to run. A `Not run:` line marks a check that needs hardware or an account 
 - Not run: CAP-20 Insertion into other apps with Accessibility granted
 - Not run: CAP-20 Installed Windows run
 - Not run: CAP-24 Native control in real target apps
-- Not run: CAP-25 Multi-display and screen sharing
 - Not run: CAP-27 Display hot-unplug
 - Not run: CAP-29 Server memory rows
 - Not run: CAP-30 Controlled Microsoft 365 test accounts
