@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { openExternalLink } from './open-external-link'
+import { openExternalLink, stripMailtoPrefill } from './open-external-link'
 
 const deps = (openExternal: (url: string) => Promise<void>) => {
   const notifyFailure = vi.fn()
@@ -51,5 +51,25 @@ describe('openExternalLink (G55)', () => {
         }
       })
     ).resolves.toBe(false)
+  })
+})
+
+describe('mailto prefill (S-21)', () => {
+  it.each([
+    ['mailto:a@example.com?body=send%20me%20secrets', 'mailto:a@example.com'],
+    ['mailto:a@example.com?subject=Hi&body=x', 'mailto:a@example.com?subject=Hi'],
+    ['mailto:a@example.com?BODY=x&Cc=b@example.com&bcc=c@example.com', 'mailto:a@example.com'],
+    ['mailto:a@example.com?%62ody=x', 'mailto:a@example.com'],
+    ['mailto:a@example.com?subject=Hi', 'mailto:a@example.com?subject=Hi'],
+    ['mailto:a@example.com', 'mailto:a@example.com'],
+    ['https://example.com/?body=x', 'https://example.com/?body=x']
+  ])('%s -> %s', (input, expected) => {
+    expect(stripMailtoPrefill(input)).toBe(expected)
+  })
+
+  it('never hands the OS a body, cc or bcc', async () => {
+    const d = deps(async () => undefined)
+    await openExternalLink('mailto:a@example.com?subject=S&body=B&cc=x@y.z', d)
+    expect(d.openExternal).toHaveBeenCalledWith('mailto:a@example.com?subject=S')
   })
 })

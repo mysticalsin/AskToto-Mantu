@@ -1230,6 +1230,8 @@ let axTerminalBundleIds: Set<String> = [
     "io.alacritty", "org.alacritty", "dev.warp.Warp-Stable", "dev.warp.Warp", "com.mitchellh.ghostty",
     "co.zeit.hyper", "org.tabby", "com.raphaelamorim.rio", "com.cmuxterm.app", "net.sourceforge.iTerm"
 ]
+/// Label words that make a text field secure (S-13). Mirrors the Windows helper's list, plus the computer-control words.
+let axSecretLabelPattern = "pass(word|code|phrase)|\\bpin\\b|secret|\\bcvv\\b|security code|card number|senha|contrase\u{00F1}a|mot de passe|passwort"
 /// Applications positively known to host plain text fields (no shell, no embedded terminal). Terminal-safe is the
 /// DEFAULT: an application that is neither listed here nor showing a single-line field is sanitised and paste-only.
 /// Browsers and editors that embed terminals (VS Code, web consoles) are deliberately not listed.
@@ -1324,9 +1326,18 @@ func resolveFocusedElement() -> AxResolution {
     let roleDescription = axText(element, kAXRoleDescriptionAttribute as String).lowercased()
     let description = axText(element, kAXDescriptionAttribute as String).lowercased()
     // Secure: a secure text field, or the system says secure keyboard input is on (a password prompt anywhere).
+    // A text field that names itself a password (title, description, placeholder) is secure even when the application
+    // does not use the secure subrole (S-13), as on Windows (metis-win-ax.ps1) and in computer control.
+    let labelText = [kAXTitleAttribute, kAXPlaceholderValueAttribute].map { axText(element, $0 as String) }
+        .joined(separator: " ") + " " + description + " " + roleDescription
+    let namesSecret = (role == (kAXTextFieldRole as String) || role == (kAXTextAreaRole as String)
+        || role == (kAXComboBoxRole as String))
+        && labelText.count <= 400
+        && labelText.range(of: axSecretLabelPattern, options: [.regularExpression, .caseInsensitive]) != nil
     let secure = subrole == (kAXSecureTextFieldSubrole as String)
         || subrole.localizedCaseInsensitiveContains("secure")
         || roleDescription.contains("secure")
+        || namesSecret
         || IsSecureEventInputEnabled()
     // Terminal-safe is the default. Only a positively known plain-text host skips the sink: a listed application,
     // or a single-line field (a shell is never one). A terminal signal always wins over a positive one.
@@ -1416,10 +1427,12 @@ func runAxFocusSnapshot() -> Never {
     emitJson(axSnapshotResult(resolveFocusedElement()), command: "ax-focus-snapshot")
 }
 
-/// The terminal sink: a dictation can never run a command. Control characters (newline, return, tab, escape, the
+/// The inert-text sink, applied to every target (S-12: a newline must not reach a form field through the paste
+/// fallback); only the trailing-blank trim is terminal-only. A dictation can never run a command.
+/// Control characters (newline, return, tab, escape, the
 /// C1 range, DEL), line and paragraph separators and bidi overrides become a space (line breaks) or are dropped,
 /// then trailing blanks are trimmed, so no Return can be sent.
-func terminalSafe(_ text: String) -> String {
+func terminalSafe(_ text: String, trimTrailing: Bool = true) -> String {
     var out = String.UnicodeScalarView()
     for scalar in text.unicodeScalars {
         let v = scalar.value
@@ -1433,7 +1446,7 @@ func terminalSafe(_ text: String) -> String {
         }
     }
     // Trimmed on Unicode scalars: String.last is a Character, and U+0600 followed by a space is a single one.
-    while let last = out.last, last == " " { out.removeLast() }
+    if trimTrailing { while let last = out.last, last == " " { out.removeLast() } }
     return String(out)
 }
 
@@ -1590,7 +1603,7 @@ func runAxInsert() -> Never {
         emitJson(axInsertResult("unsupported", reason: "unsupported", terminal: snapshot.terminal), command: "ax-insert")
     }
     let terminal = snapshot.terminal
-    let text = terminal ? terminalSafe(request.text) : request.text
+    let text = terminalSafe(request.text, trimTrailing: terminal)
     let sanitized = text != request.text
     guard !text.isEmpty else {
         emitJson(axInsertResult("refused", reason: "invalid_request", terminal: terminal, sanitized: sanitized), command: "ax-insert")

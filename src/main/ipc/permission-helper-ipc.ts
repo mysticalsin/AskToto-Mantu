@@ -34,6 +34,7 @@ import { createPermissionHelper, type PermissionHelper } from '../permission-hel
 import { getPlatformPermissions, probeScreenCapture } from '../platform-perms'
 import { getSettings } from '../store'
 import { createPermissionHelperWindow } from '../windows/permission-helper-window'
+import { isHelperTopFrame, type HelperIpcEvent } from './permission-helper-sender'
 
 type AssertMainWindow = (event: Electron.IpcMainInvokeEvent) => void
 
@@ -118,7 +119,7 @@ export function registerPermissionHelperIpc(deps: {
     }
   })
 
-  const fromHelper = (sender: WebContents): boolean => helperContents !== null && sender === helperContents
+  const fromHelper = (event: HelperIpcEvent): boolean => isHelperTopFrame(event, helperContents)
 
   ipcMain.handle(PERMISSION_HELPER_IPC.open, async (e, kind: unknown) => {
     deps.assertMainWindow(e)
@@ -127,20 +128,20 @@ export function registerPermissionHelperIpc(deps: {
   })
   ipcMain.handle(PERMISSION_HELPER_IPC.getState, (e) => {
     const state = helper.state()
-    return fromHelper(e.sender) && state ? view(state) : null
+    return fromHelper(e) && state ? view(state) : null
   })
   ipcMain.handle(PERMISSION_HELPER_IPC.cancel, (e) => {
-    if (fromHelper(e.sender)) helper.cancel()
+    if (fromHelper(e)) helper.cancel()
   })
   ipcMain.handle(PERMISSION_HELPER_IPC.relaunch, (e) => {
-    if (fromHelper(e.sender)) helper.relaunch()
+    if (fromHelper(e)) helper.relaunch()
   })
   ipcMain.handle(PERMISSION_HELPER_IPC.reveal, (e) => {
-    if (fromHelper(e.sender) && bundle) shell.showItemInFolder(bundle)
+    if (fromHelper(e) && bundle) shell.showItemInFolder(bundle)
   })
   // A native file drag of the running app into the System Settings list (Electron requires a non-empty icon).
   ipcMain.on(PERMISSION_HELPER_IPC.startDrag, (e) => {
-    if (!fromHelper(e.sender) || !bundle) return
+    if (!fromHelper(e) || !bundle) return
     const icon =
       dragIcon && !dragIcon.isEmpty()
         ? dragIcon

@@ -36,7 +36,7 @@ function ipv6Groups(ip: string): number[] | null {
   return fill < 0 ? null : [...head, ...Array<number>(fill).fill(0), ...tail]
 }
 
-/** The IPv4 address an IPv6 literal routes to (mapped, compatible or NAT64), else null. */
+/** The IPv4 address an IPv6 literal routes to (mapped, compatible, NAT64 or 6to4), else null. */
 export function embeddedIpv4(ip: string): string | null {
   const host = bare(ip)
   const mapped = ipv4MappedAddress(host)
@@ -49,13 +49,15 @@ export function embeddedIpv4(ip: string): string | null {
   if (zeros(5) && g[5] === 0xffff) return v4
   if (zeros(6)) return v4
   if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0)) return v4
+  // 6to4 (2002::/16) carries its IPv4 address in the next 32 bits.
+  if (g[0] === 0x2002) return `${g[1] >> 8}.${g[1] & 0xff}.${g[2] >> 8}.${g[2] & 0xff}`
   return null
 }
 
 function isPrivateIpv4(ip: string): boolean {
   const p = ip.split('.').map(Number)
   if (p.length !== 4 || p.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true
-  const [a, b] = p
+  const [a, b, c] = p
   return (
     a === 0 ||
     a === 10 ||
@@ -63,7 +65,11 @@ function isPrivateIpv4(ip: string): boolean {
     (a === 100 && b >= 64 && b <= 127) ||
     (a === 169 && b === 254) ||
     (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168)
+    (a === 192 && b === 168) ||
+    (a === 192 && b === 0 && c === 0) ||
+    (a === 198 && (b === 18 || b === 19)) ||
+    // 224.0.0.0/4 multicast, 240.0.0.0/4 reserved and 255.255.255.255 broadcast.
+    a >= 224
   )
 }
 
@@ -76,7 +82,13 @@ export function isPrivateOrLocalAddress(addressOrHost: string): boolean {
     if (v4) return isPrivateIpv4(v4)
     const g = ipv6Groups(host)
     if (!g) return true
-    return (g[0] & 0xfe00) === 0xfc00 || (g[0] & 0xffc0) === 0xfe80
+    return (
+      (g[0] & 0xfe00) === 0xfc00 || // fc00::/7 unique local
+      (g[0] & 0xffc0) === 0xfe80 || // fe80::/10 link-local
+      (g[0] & 0xffc0) === 0xfec0 || // fec0::/10 deprecated site-local
+      (g[0] & 0xff00) === 0xff00 || // ff00::/8 multicast
+      (g[0] === 0x64 && g[1] === 0xff9b && g[2] === 1) // 64:ff9b:1::/48 local-use NAT64, may embed any IPv4
+    )
   }
   return host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')
 }

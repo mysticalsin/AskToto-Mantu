@@ -298,7 +298,7 @@ describe('metis-mac-helper ax-*: privacy and safety by construction (G23)', () =
 
   it('terminal-safe sink: never Return, control characters stripped, terminals paste only', () => {
     const insert = block('func runAxInsert')
-    expect(insert).toMatch(/let text = terminal \? terminalSafe\(request\.text\) : request\.text/)
+    expect(insert).toMatch(/let text = terminalSafe\(request\.text, trimTrailing: terminal\)/)
     expect(insert).toMatch(/if !terminal, axSettable/)
     // Only one key is ever posted: V (virtualKey 9) with Command. No Return (36), keypad Enter (76) or newline text.
     expect([...insert.matchAll(/virtualKey: (\d+)/g)].map((m) => m[1])).toEqual(['9', '9'])

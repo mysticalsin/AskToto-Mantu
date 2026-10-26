@@ -14,6 +14,11 @@ export interface CustomMcpPolicy {
   deniedRule?: string
 }
 
+/**
+ * The decided default when no admin policy file exists (S-09): custom MCP is ALLOWED, public HTTPS only (no stdio, no
+ * private network, no host restriction beyond the egress guard). Enterprise lock-down is opt-in through the managed
+ * policy file with `allow:false`. This is deliberate; do not flip it without a recorded owner decision.
+ */
 const DEFAULT_POLICY: CustomMcpPolicy = Object.freeze({
   allow: true,
   allowStdio: false,

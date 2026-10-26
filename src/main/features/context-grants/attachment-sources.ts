@@ -1,6 +1,7 @@
 import { dialog, clipboard, BrowserWindow } from 'electron'
 import { ATTACHMENT_IMAGE_EXTENSIONS, ATTACHMENT_TEXT_EXTENSIONS } from '@shared/attachments'
 import { pathsFromClipboardFormats } from '../attachments'
+import { isUnderProtectedRoot } from './protected-roots'
 import type { AttachmentServiceDeps, ClipboardPayload } from '../attachments'
 
 /** The one place composer attachments touch Electron: main's own open dialog and its own clipboard read. */
@@ -26,7 +27,6 @@ export function createAttachmentSources(
       if (image.isEmpty()) return null
       return { image: { name: 'pasted-image.png', data: image.toPNG() } }
     },
-    isProtectedPath: (path) =>
-      protectedRoots().some((root) => path === root || path.startsWith(`${root}/`) || path.startsWith(`${root}\\`))
+    isProtectedPath: (path) => isUnderProtectedRoot(path, protectedRoots())
   }
 }

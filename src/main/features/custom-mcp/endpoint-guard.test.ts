@@ -45,6 +45,36 @@ describe('custom MCP endpoint guard', () => {
     expect(rule(url)).toBe('customMcp.allowPrivateNetwork')
   })
 
+  it.each([
+    'https://192.0.0.8/mcp',
+    'https://198.18.0.1/mcp',
+    'https://198.19.255.254/mcp',
+    'https://224.0.0.1/mcp',
+    'https://239.255.255.250/mcp',
+    'https://240.0.0.1/mcp',
+    'https://255.255.255.255/mcp',
+    'https://[ff02::1]/mcp',
+    'https://[ff0e::1]/mcp',
+    'https://[fec0::1]/mcp',
+    'https://[feff::1]/mcp',
+    'https://[2002:c0a8:101::1]/mcp',
+    'https://[2002:0a00:0001::1]/mcp',
+    'https://[2002:7f00:1::1]/mcp',
+    'https://[64:ff9b:1::1]/mcp',
+    'https://[64:ff9b:1:ffff::1]/mcp'
+  ])('rejects the reserved, multicast or tunnelled range %s (S-07)', (url) => {
+    expect(rule(url)).toBe('customMcp.allowPrivateNetwork')
+    expect(isPrivateOrLocalAddress(new URL(url).hostname)).toBe(true)
+  })
+
+  it('6to4 is judged by the IPv4 it embeds, and public neighbours stay allowed', () => {
+    expect(rule('https://[2002:0808:0808::1]/mcp')).toBeNull()
+    expect(rule('https://192.0.1.1/mcp')).toBeNull()
+    expect(rule('https://198.20.0.1/mcp')).toBeNull()
+    expect(rule('https://223.255.255.254/mcp')).toBeNull()
+    expect(rule('https://[2002:a9fe:a9fe::1]/mcp', privateOk)).toBe('customMcp.metadata')
+  })
+
   it('the whole link-local range is refused as metadata, whatever the policy', () => {
     expect(rule('https://169.254.10.10/mcp')).toBe('customMcp.metadata')
     expect(rule('https://169.254.10.10/mcp', privateOk)).toBe('customMcp.metadata')

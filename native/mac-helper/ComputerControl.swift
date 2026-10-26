@@ -40,11 +40,31 @@ let ccMaxSetValueUnits = 4_000
 let ccSnapshotBudgetSeconds: TimeInterval = 2.5
 let ccSettleSeconds: TimeInterval = 0.6
 
-/// Applications this helper never drives, whatever the grant says: Métis itself and credential or security prompts.
+/// Applications this helper never drives, whatever the grant says: Métis itself, credential or security prompts,
+/// password managers, script and automation tools, and every terminal (`axTerminalBundleIds`, main.swift, is shared
+/// rather than copied; `ccDenied` unions it in at call time). The TypeScript list in computer-control.ts must match
+/// this set plus `axTerminalBundleIds`; computer-control.parity.test.ts pins that.
 let ccDeniedBundlePrefixes: [String] = ["com.mantu.asktoto"]
 let ccDeniedBundleIds: Set<String> = [
-    "com.apple.keychainaccess", "com.apple.SecurityAgent", "com.apple.loginwindow", "com.apple.Passwords",
-    "com.apple.systempreferences", "com.apple.settings"
+    "com.apple.keychainaccess",
+    "com.apple.SecurityAgent",
+    "com.apple.loginwindow",
+    "com.apple.Passwords",
+    "com.apple.systempreferences",
+    "com.1password.1password",
+    "com.agilebits.onepassword7",
+    "com.agilebits.onepassword-osx",
+    "com.agilebits.onepassword4",
+    "com.bitwarden.desktop",
+    "com.dashlane.Dashlane",
+    "com.dashlane.dashlanephonefinal",
+    "com.lastpass.LastPass",
+    "com.lastpass.lastpassmacdesktop",
+    "org.keepassxc.keepassxc",
+    "io.enpass.mac",
+    "com.apple.ScriptEditor2",
+    "com.apple.Automator",
+    "com.apple.ActivityMonitor"
 ]
 let ccTextRoles: Set<String> = [kAXTextFieldRole as String, kAXTextAreaRole as String, kAXComboBoxRole as String]
 let ccValueRoles: Set<String> = [
@@ -244,7 +264,7 @@ func ccValueText(_ element: AXUIElement, role: String) -> String? {
 }
 
 func ccDenied(_ bundleId: String) -> Bool {
-    ccDeniedBundleIds.contains(bundleId) || ccDeniedBundlePrefixes.contains { bundleId.hasPrefix($0) }
+    ccDeniedBundleIds.contains(bundleId) || axTerminalBundleIds.contains(bundleId) || ccDeniedBundlePrefixes.contains { bundleId.hasPrefix($0) }
 }
 
 func ccProcessStartMs(_ app: NSRunningApplication) -> Int64? {
@@ -428,6 +448,18 @@ func ccWindowPresent(_ window: AXUIElement, app: AXUIElement) -> Bool {
     return raw.contains { CFGetTypeID($0) == AXUIElementGetTypeID() && CFEqual($0, window) }
 }
 
+/// The user is still looking at the bound window: the target app is frontmost and its focused (else main) window is
+/// the one the snapshot bound. Without this an act could land in a window the user switched away from.
+func ccBoundWindowIsFrontmost(_ binding: CcBinding, app: AXUIElement) -> Bool {
+    guard let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier == binding.pid else { return false }
+    var current = ccCopy(app, kAXFocusedWindowAttribute as String)
+    if current == nil || CFGetTypeID(current!) != AXUIElementGetTypeID() {
+        current = ccCopy(app, kAXMainWindowAttribute as String)
+    }
+    guard let current, CFGetTypeID(current) == AXUIElementGetTypeID() else { return false }
+    return CFEqual(current, binding.window)
+}
+
 func ccAct(_ request: CcRequest, id: String) -> CcResponse {
     // 1. Shape. Nothing below runs for a request that is not exactly the documented one.
     guard let action = request.action, ["press", "focus", "set-value", "select"].contains(action),
@@ -460,6 +492,9 @@ func ccAct(_ request: CcRequest, id: String) -> CcResponse {
     guard ccWindowPresent(binding.window, app: appElement) else {
         ccForgetAll()
         return ccRefused(id, "act", "window_changed")
+    }
+    guard ccBoundWindowIsFrontmost(binding, app: appElement) else {
+        return ccRefused(id, "act", "not_frontmost")
     }
     let element = entry.element
     var owner: pid_t = 0
@@ -559,6 +594,27 @@ func ccValidIdSafe(_ line: String) -> String {
     return "invalid"
 }
 
+/// Reads one request line from stdin without ever holding more than `ccMaxRequestBytes + 1` bytes: an over-long line
+/// is drained to its newline and returned as a marker that `ccHandle` refuses (its length is over the cap).
+/// Returns nil at end of input.
+func ccReadBoundedLine() -> String? {
+    var bytes: [UInt8] = []
+    var overflow = false
+    var sawAny = false
+    while true {
+        let c = getchar()
+        if c == EOF {
+            if !sawAny { return nil }
+            break
+        }
+        sawAny = true
+        if c == 10 { break }
+        if bytes.count <= ccMaxRequestBytes { bytes.append(UInt8(truncatingIfNeeded: c)) } else { overflow = true }
+    }
+    if overflow || bytes.count > ccMaxRequestBytes { return String(repeating: "x", count: ccMaxRequestBytes + 1) }
+    return String(decoding: bytes, as: UTF8.self)
+}
+
 var ccParentWatch: DispatchSourceProcess?
 
 func runAxControl(_ options: [String]) -> Never {
@@ -571,7 +627,7 @@ func runAxControl(_ options: [String]) -> Never {
     if getppid() != parent { exit(0) }
     // Requests are served off the main thread so the main run loop keeps NSWorkspace's frontmost app current.
     Thread.detachNewThread {
-        while let line = readLine(strippingNewline: true) {
+        while let line = ccReadBoundedLine() {
             if line.isEmpty { continue }
             ccEmit(ccHandle(line))
         }
