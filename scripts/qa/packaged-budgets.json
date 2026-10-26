@@ -26,7 +26,7 @@
       "idleCpuPercent": {
         "max": 5,
         "basis": "PROPOSED",
-        "source": "MASTER-PLAN-2.12 C30 gate: <= 5% of one core idle",
+        "source": "proposed idle-CPU target: <= 5% of one core",
         "enforced": false,
         "reason": "C30 idle-CPU target PROPOSED; current ~35% known, tracked as a release gap"
       },
@@ -67,7 +67,7 @@
       "idleCpuPercent": {
         "max": 5,
         "basis": "PROPOSED",
-        "source": "MASTER-PLAN-2.12 C30 gate: <= 5% of one core idle",
+        "source": "proposed idle-CPU target: <= 5% of one core",
         "enforced": false,
         "reason": "C30 idle-CPU target PROPOSED; current ~35% known, tracked as a release gap"
       },

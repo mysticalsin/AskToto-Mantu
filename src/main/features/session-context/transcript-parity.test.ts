@@ -30,7 +30,7 @@ const FIXTURE: Fixture[] = [
   {
     speaker: 'you',
     text: 'Thanks for joining, shall we start?',
-    name: 'Tony Walteur',
+    name: 'Sam Example',
     lang: 'English',
     offsetMs: 1_000
   },
@@ -131,7 +131,7 @@ const rendererLines = (): TranscriptLine[] =>
 describe('main-built tail equals the tail the renderer used to send', () => {
   it('carries speaker names, the unknown-speaker label and language switch markers', () => {
     const old = transcriptToText(rendererLines()).slice(-6000)
-    expect(old).toContain('YOU (Tony Walteur): Thanks for joining')
+    expect(old).toContain('YOU (Sam Example): Thanks for joining')
     expect(old).toContain('THEM (Alice Doe): Yes')
     expect(old).toContain('[conversation switches to Portuguese]')
     expect(old).toContain('Teams Guest: An imported voice')

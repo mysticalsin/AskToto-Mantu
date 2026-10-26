@@ -47,7 +47,7 @@
         {
           "kind": "blocked-external",
           "decision": "GATE-03",
-          "unblock": "Tony provides a licensed staging seat; then the operator staging smoke (O13) runs a real licensed session"
+          "unblock": "The owner provides a licensed staging seat; then the operator staging smoke (O13) runs a real licensed session"
         },
         {
           "kind": "ci-only",
@@ -120,7 +120,7 @@
         {
           "kind": "blocked-external",
           "decision": "D-24",
-          "unblock": "Tony provides a consenting multilingual recording dataset; accuracy then becomes MEASURED"
+          "unblock": "The owner provides a consenting multilingual recording dataset; accuracy then becomes MEASURED"
         }
       ]
     },
@@ -136,7 +136,7 @@
         {
           "kind": "blocked-external",
           "decision": "D-15",
-          "unblock": "Tony chooses the classifier provider and supplies a labelled dataset"
+          "unblock": "The owner chooses the classifier provider and supplies a labelled dataset"
         }
       ]
     },
@@ -431,7 +431,7 @@
         {
           "kind": "blocked-external",
           "decision": "D-17",
-          "unblock": "Tony deploys the server memory service (Hindsight); GATE-12/13 server rows then run"
+          "unblock": "The owner deploys the server memory service (Hindsight); GATE-12/13 server rows then run"
         }
       ]
     },
@@ -442,7 +442,7 @@
         {
           "kind": "blocked-external",
           "decision": "D-23",
-          "unblock": "Tony provides controlled test accounts (D-23), then the connector smoke runs on staging"
+          "unblock": "The owner provides controlled test accounts (D-23), then the connector smoke runs on staging"
         },
         {
           "kind": "ci-only",
@@ -480,7 +480,7 @@
         {
           "kind": "blocked-external",
           "decision": "D-23",
-          "unblock": "Tony provides controlled test accounts (D-23), then the connector smoke runs on staging"
+          "unblock": "The owner provides controlled test accounts (D-23), then the connector smoke runs on staging"
         }
       ]
     },
@@ -502,7 +502,7 @@
         {
           "kind": "blocked-external",
           "decision": "D-30",
-          "unblock": "Tony runs operator design section 6 steps 1-6 (O13/O14: D1, secrets, Access bypass, deploys, SSO sign-in)"
+          "unblock": "The owner runs operator design section 6 steps 1-6 (O13/O14: D1, secrets, Access bypass, deploys, SSO sign-in)"
         }
       ]
     },
@@ -513,7 +513,7 @@
         {
           "kind": "blocked-external",
           "decision": "GATE-19",
-          "unblock": "Tony signs in with a live Entra account for consent and refresh"
+          "unblock": "The owner signs in with a live Entra account for consent and refresh"
         },
         {
           "kind": "ci-only",
@@ -529,7 +529,7 @@
         {
           "kind": "blocked-external",
           "decision": "G94",
-          "unblock": "Tony provides a Teams tenant and app registration, or G94 records an explicit exclusion from 2.12"
+          "unblock": "The owner provides a Teams tenant and app registration, or G94 records an explicit exclusion from 2.12"
         }
       ]
     },
@@ -753,7 +753,7 @@
         {
           "kind": "blocked-external",
           "decision": "G94",
-          "unblock": "Tony provides a Teams tenant and app registration, or G94 records an explicit exclusion from 2.12"
+          "unblock": "The owner provides a Teams tenant and app registration, or G94 records an explicit exclusion from 2.12"
         }
       ]
     },
@@ -1049,7 +1049,7 @@
         {
           "kind": "blocked-external",
           "decision": "D-17",
-          "unblock": "Tony deploys the server memory service (Hindsight); GATE-12/13 server rows then run"
+          "unblock": "The owner deploys the server memory service (Hindsight); GATE-12/13 server rows then run"
         }
       ]
     },
@@ -1201,7 +1201,7 @@
         {
           "kind": "blocked-external",
           "decision": "D-30",
-          "unblock": "Tony runs operator design section 6 steps 1-6; then the operator staging smoke runs this case"
+          "unblock": "The owner runs operator design section 6 steps 1-6; then the operator staging smoke runs this case"
         }
       ]
     },
@@ -1213,7 +1213,7 @@
         {
           "kind": "blocked-external",
           "decision": "D-30",
-          "unblock": "Tony runs operator design section 6 steps 1-6; then the operator staging smoke runs this case"
+          "unblock": "The owner runs operator design section 6 steps 1-6; then the operator staging smoke runs this case"
         }
       ]
     },
@@ -1225,7 +1225,7 @@
         {
           "kind": "blocked-external",
           "decision": "D-30",
-          "unblock": "Tony runs operator design section 6 steps 1-6; then the operator staging smoke runs this case"
+          "unblock": "The owner runs operator design section 6 steps 1-6; then the operator staging smoke runs this case"
         }
       ]
     },
@@ -1237,7 +1237,7 @@
         {
           "kind": "blocked-external",
           "decision": "D-30",
-          "unblock": "Tony runs operator design section 6 steps 1-6; then the operator staging smoke runs this case"
+          "unblock": "The owner runs operator design section 6 steps 1-6; then the operator staging smoke runs this case"
         }
       ]
     },
@@ -1249,7 +1249,7 @@
         {
           "kind": "blocked-external",
           "decision": "D-30",
-          "unblock": "Tony runs operator design section 6 steps 1-6; then the operator staging smoke runs this case"
+          "unblock": "The owner runs operator design section 6 steps 1-6; then the operator staging smoke runs this case"
         }
       ]
     }
