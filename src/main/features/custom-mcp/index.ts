@@ -1,2 +1,5 @@
 export { bootstrapCustomMcp } from './custom-mcp-bootstrap'
 export type { CustomMcpBootstrapDeps } from './custom-mcp-bootstrap'
+export { researchCall, researchQueryArg } from './research-gate'
+export type { ResearchResult } from './research-gate'
+export { renderToolOutput, sanitizeToolOutput } from './untrusted-output'

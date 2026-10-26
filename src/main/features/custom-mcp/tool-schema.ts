@@ -54,8 +54,9 @@ function schemaProblem(node: unknown, depth: number): string | null {
  * look like a write. Everything else is a write and needs the confirm card. A description cannot change this.
  */
 export function classifyEffect(tool: { name: string; annotations?: unknown }): 'read' | 'create' {
-  const hint = isRecord(tool.annotations) ? tool.annotations.readOnlyHint : undefined
-  return hint === true && !isWriteToolName(tool.name) ? 'read' : 'create'
+  const annotations = isRecord(tool.annotations) ? tool.annotations : {}
+  if (annotations.destructiveHint === true) return 'create'
+  return annotations.readOnlyHint === true && !isWriteToolName(tool.name) ? 'read' : 'create'
 }
 
 export function validateToolList(raw: unknown, limits: { maxTools: number }): ToolListResult {
