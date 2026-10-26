@@ -356,7 +356,9 @@ describe('Speaker Intelligence hard off-switch wiring', () => {
 describe('Save voiceprints opt-in wiring', () => {
   const OPERATOR_VOICE = 4
   let userData: string
-  const voiceprints = (): string => join(userData, 'voiceprints.json')
+  // Voiceprints are sealed at rest (SEC-M5): the store is voiceprints.bin, and no clear voiceprints.json is ever written.
+  const voiceprints = (): string => join(userData, 'voiceprints.bin')
+  const clearVoiceprints = (): string => join(userData, 'voiceprints.json')
   const windowFor = (axis: number): Float32Array => Float32Array.from([axis])
   const voice = (axis: number): Float32Array => {
     const embedding = new Float32Array(8)
@@ -433,5 +435,6 @@ describe('Save voiceprints opt-in wiring', () => {
     setSettings({ speakerId: { enabled: true, saveVoiceprints: false } })
     expect((await holdMeeting(id, 'live:2', 5, 'Bob Smith')).enrolled).toBe(0)
     expect(readFileSync(voiceprints())).toEqual(saved)
+    expect(existsSync(clearVoiceprints())).toBe(false)
   })
 })
