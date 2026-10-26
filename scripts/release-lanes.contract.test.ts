@@ -270,6 +270,33 @@ describe('release.yml independent platform publication lanes (M2-0053)', () => {
     }
   })
 
+  it('the shared source gate runs the disposition gate before install, build, signing and publish', () => {
+    const source = readFileSync(join(root, '.github', 'workflows', 'release.yml'), 'utf8').replace(/\r\n/g, '\n')
+    const gate = 'node scripts/release/dispositions.mjs --gate'
+    expect(source.split(gate)).toHaveLength(2)
+    const at = source.indexOf(gate)
+    const qualityStart = source.indexOf('  release-quality:')
+    const qualityNpmCi = source.indexOf('      - run: npm ci', qualityStart)
+    expect(qualityStart).toBeGreaterThan(-1)
+    expect(at).toBeGreaterThan(qualityStart)
+    expect(at).toBeLessThan(qualityNpmCi)
+    const later = [
+      'npm run release:build:mac',
+      'npm run release:build:win',
+      'publish-release.mjs mac',
+      'publish-release.mjs win'
+    ]
+    for (const step of later) {
+      expect(source.indexOf(step), step).toBeGreaterThan(at)
+    }
+    const { jobs } = modelReleaseWorkflow()
+    expect(jobs['release-quality'].commands).toContain(gate)
+    expect(jobs['release-macos'].needs).toContain('release-quality')
+    expect(jobs['release-windows'].needs).toContain('release-quality')
+    expect([...ancestors(jobs, 'publish-macos')]).toContain('release-quality')
+    expect([...ancestors(jobs, 'publish-windows')]).toContain('release-quality')
+  })
+
   it('keeps a manual dry-run lane for proving the contract without publishing', () => {
     const { manualDryRunInput, jobs } = modelReleaseWorkflow()
 

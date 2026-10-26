@@ -282,8 +282,8 @@ async function encryptSpeechEnvelopeV2(content: string): Promise<Buffer> {
         }
       }
     } finally {
-      // The resource harness replaces Electron's safeStorage boundary; this is not native OS-key evidence.
-      reportMeetingSpeechTiming('mock-native-key-wrap', performance.now() - wrapStartedAt)
+      // Timing only. Under the resource harness safeStorage is replaced, so that timing is not native OS-key evidence.
+      reportMeetingSpeechTiming('native-key-wrap', performance.now() - wrapStartedAt)
     }
     return await encryptMeetingEnvelopeAsync(content, contentKey, iv, kLocalField, kEscrow)
   } finally {

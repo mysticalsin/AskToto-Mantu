@@ -149,6 +149,14 @@ function main(argv) {
   const notes = readFileSync(NOTES_PATH, 'utf8')
   const errors = validateLedger(ledger, { exists: (p) => existsSync(join(REPO, p)) })
   const rendered = renderAvailabilityTable(ledger).trim()
+  if (argv.includes('--gate')) {
+    // Release gate: a pending row is a release blocker by the program's own definition.
+    const blockers = releaseBlockers(ledger)
+    for (const error of errors) console.error(error)
+    for (const id of blockers) console.error(`release blocker: ${id} is still pending qualification`)
+    if (blockers.length > 0) console.error(`${blockers.length} capability disposition(s) block this release`)
+    return errors.length > 0 || blockers.length > 0 ? 1 : 0
+  }
   if (argv.includes('--write')) {
     const start = notes.indexOf(BEGIN)
     const end = notes.indexOf(END)
