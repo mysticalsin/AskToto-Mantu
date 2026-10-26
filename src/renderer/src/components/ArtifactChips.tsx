@@ -24,10 +24,13 @@ const formatBytes = (bytes: number): string =>
  */
 export function ArtifactChips({
   turnId,
-  settled
+  settled,
+  refreshKey = 0
 }: {
   turnId: string | undefined
   settled: boolean
+  /** Bumped by the card after something may have produced a file (Save note), so the chips are fetched again. */
+  refreshKey?: number
 }): JSX.Element | null {
   const [chips, setChips] = useState<ArtifactChip[]>([])
   const [failure, setFailure] = useState<string | null>(null)
@@ -48,7 +51,7 @@ export function ArtifactChips({
     return () => {
       live = false
     }
-  }, [turnId, settled])
+  }, [turnId, settled, refreshKey])
 
   const run = (action: Promise<ArtifactActionResult>, success: string | null = null): void => {
     setFailure(null)
@@ -67,6 +70,29 @@ export function ArtifactChips({
       onDrag={(id) => window.toto.startArtifactDrag(id)}
     />
   )
+}
+
+/**
+ * Save an answer as a note. With a turn id it goes through the artifact channel, so main registers the saved file as
+ * that turn's chip; without one it is the plain note save. `refetch` says a new chip now exists. Rejects with a fixed,
+ * content-free message when the save failed.
+ */
+export async function saveNoteForTurn(
+  bridge: Pick<Window['toto'], 'saveNote' | 'saveAnswerNote'>,
+  args: { askId: string | undefined; title: string; answer: string }
+): Promise<{ refetch: boolean }> {
+  if (!args.askId) {
+    await bridge.saveNote({ title: args.title, mode: 'general', question: args.title, answer: args.answer })
+    return { refetch: false }
+  }
+  const result = await bridge.saveAnswerNote({
+    turnId: args.askId,
+    title: args.title,
+    question: args.title,
+    answer: args.answer
+  })
+  if (!result.ok) throw new Error('could not save the note')
+  return { refetch: result.recorded }
 }
 
 /** The notice to show after an open or reveal: none on success, the honest moved-or-changed line otherwise. */

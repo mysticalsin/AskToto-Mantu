@@ -17,7 +17,7 @@ import { isScreenCapturePermissionError, needsAppRelaunchForScreenCapture } from
 import { Markdown } from './Markdown'
 import { TextButton } from './ui'
 import { AgentStatus } from './AgentStatus'
-import { ArtifactChips } from './ArtifactChips'
+import { ArtifactChips, saveNoteForTurn } from './ArtifactChips'
 import { LinkFailureNotice } from './LinkFailureNotice'
 import { copyText } from '../lib/copy-text'
 import { useFlash } from '../lib/useFlash'
@@ -126,6 +126,7 @@ export const Answer = memo(function Answer({
   const [saved, flashSaved] = useFlash(1800)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [rated, setRated] = useState<'up' | 'down' | null>(null)
+  const [artifactRefresh, setArtifactRefresh] = useState(0)
 
   // First-token wait. The orb is the liveness signal — no elapsed-time coaching.
   const thinking = !text && streaming
@@ -148,11 +149,11 @@ export const Answer = memo(function Answer({
     if (!text || isOnboardingDemoActive()) return
     // Save the user-facing label (the claim/question), NEVER the engineered prompt scaffold + guard line.
     const noteTitle = label || prompt || ''
-    window.toto
-      .saveNote({ title: noteTitle, mode: 'general', question: noteTitle, answer: text })
-      .then(() => {
+    saveNoteForTurn(window.toto, { askId, title: noteTitle, answer: text })
+      .then(({ refetch }) => {
         flashSaved()
         setSaveError(null)
+        if (refetch) setArtifactRefresh((n) => n + 1)
       })
       .catch((e) => setSaveError(`Save failed: ${e instanceof Error ? e.message : String(e)}`))
   }
@@ -324,7 +325,7 @@ export const Answer = memo(function Answer({
             </div>
           )}
         </div>
-        <ArtifactChips turnId={askId} settled={!streaming} />
+        <ArtifactChips turnId={askId} settled={!streaming} refreshKey={artifactRefresh} />
         <LinkFailureNotice />
         {saveError && (
           <div

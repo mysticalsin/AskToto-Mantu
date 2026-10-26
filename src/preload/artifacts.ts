@@ -1,5 +1,11 @@
 import type { IpcRenderer } from 'electron'
-import { ARTIFACT_IPC, type ArtifactActionResult, type TurnArtifacts } from '../shared/artifact'
+import {
+  ARTIFACT_IPC,
+  type ArtifactActionResult,
+  type SaveAnswerNoteRequest,
+  type SaveAnswerNoteResult,
+  type TurnArtifacts
+} from '../shared/artifact'
 
 /**
  * The renderer's side of G53: list the files a turn produced (ids, names, sizes and a verified status, never a path)
@@ -13,6 +19,7 @@ export function createArtifactsPreloadApi(ipc: Pick<IpcRenderer, 'invoke' | 'sen
   copyArtifact(artifactId: string): Promise<ArtifactActionResult>
   armArtifactDrag(artifactId: string): Promise<ArtifactActionResult>
   startArtifactDrag(artifactId: string): void
+  saveAnswerNote(request: SaveAnswerNoteRequest): Promise<SaveAnswerNoteResult>
 } {
   return {
     getTurnArtifacts: (turnId) => ipc.invoke(ARTIFACT_IPC.forTurn, { turnId }),
@@ -21,6 +28,7 @@ export function createArtifactsPreloadApi(ipc: Pick<IpcRenderer, 'invoke' | 'sen
     previewArtifact: (artifactId) => ipc.invoke(ARTIFACT_IPC.preview, { artifactId }),
     copyArtifact: (artifactId) => ipc.invoke(ARTIFACT_IPC.copy, { artifactId }),
     armArtifactDrag: (artifactId) => ipc.invoke(ARTIFACT_IPC.arm, { artifactId }),
-    startArtifactDrag: (artifactId) => ipc.send(ARTIFACT_IPC.dragStart, { artifactId })
+    startArtifactDrag: (artifactId) => ipc.send(ARTIFACT_IPC.dragStart, { artifactId }),
+    saveAnswerNote: (request) => ipc.invoke(ARTIFACT_IPC.saveAnswerNote, request)
   }
 }

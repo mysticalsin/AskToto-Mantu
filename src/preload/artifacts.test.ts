@@ -13,6 +13,13 @@ describe('artifacts preload bridge', () => {
     void api.copyArtifact('a1')
     void api.armArtifactDrag('a1')
     api.startArtifactDrag('a1')
+    void api.saveAnswerNote({ turnId: 't1', title: 'T', question: 'Q', answer: 'A' })
+    expect(ipc.invoke).toHaveBeenCalledWith(ARTIFACT_IPC.saveAnswerNote, {
+      turnId: 't1',
+      title: 'T',
+      question: 'Q',
+      answer: 'A'
+    })
     expect(ipc.invoke).toHaveBeenCalledWith(ARTIFACT_IPC.forTurn, { turnId: 't1' })
     expect(ipc.invoke).toHaveBeenCalledWith(ARTIFACT_IPC.open, { artifactId: 'a1' })
     expect(ipc.invoke).toHaveBeenCalledWith(ARTIFACT_IPC.reveal, { artifactId: 'a1' })

@@ -853,6 +853,7 @@ import {
   userDataSpeechPackRoot,
   asrModelProtocolSpeechPackOptions
 } from './asr-bundled-ensure'
+import { saveNoteWithEffects } from './note-save'
 import { EncryptedImportJobStore } from './import-job-store'
 import { createImportMeetingWriteAdapters } from './import-meeting-write-adapters'
 import { allowsSpeculativeLocalWork } from './import-memory-pressure'
@@ -860,7 +861,6 @@ import { bundledFfmpegPath, startFfmpegDecode, type FfmpegDecoder } from './ffmp
 import {
   saveMeeting,
   meetingDurationMin,
-  saveNote,
   saveDraftTranscript,
   preserveDraftTranscript,
   discardDraftTranscript,
@@ -8640,15 +8640,8 @@ function registerIpc(): void {
   ipcMain.handle(IPC.saveNote, async (e, raw) => {
     assertMainWindow(e)
     if (!requireAuth()) throw new Error('Not signed in.')
-    const n = SaveNoteSchema.parse(raw)
-    const r = { path: await saveNote(getSettings(), n) }
-    auditLog('note.saved', { mode: n.mode })
-    {
-      const mins = estimateNoteTakingMinutes(wordsFromTexts(n.question, n.answer))
-      if (mins > 0) appendTimeSavedEvent({ kind: 'note-taking', estimatedMinutes: mins, ids: { note: r.path } })
-    }
-    scheduleRebuild()
-    return r
+    // CAP-28: the same save-note path backs artifacts:saveAnswerNote (see note-save.ts).
+    return { path: (await saveNoteWithEffects(SaveNoteSchema.parse(raw))).path }
   })
 
   // Answer feedback (good/bad) → audit log only. Metadata-only: the rating + answer kind, NEVER the

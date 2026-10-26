@@ -75,8 +75,29 @@ export const ARTIFACT_IPC = {
   arm: 'artifacts:arm',
   preview: 'artifacts:preview',
   copy: 'artifacts:copy',
-  dragStart: 'artifacts:dragStart'
+  dragStart: 'artifacts:dragStart',
+  saveAnswerNote: 'artifacts:saveAnswerNote'
 } as const
+
+/**
+ * CAP-28: "Save note" for an answer that has a turn id. Same fields as `SaveNoteSchema` (the mode is always 'general'),
+ * plus the turn the note's file is registered against. Strict: no path, no extra keys.
+ */
+export const SaveAnswerNoteRequestSchema = z
+  .object({
+    turnId: z.string().min(1).max(200),
+    title: z.string(),
+    question: z.string(),
+    answer: z.string().min(1)
+  })
+  .strict()
+export type SaveAnswerNoteRequest = z.infer<typeof SaveAnswerNoteRequestSchema>
+
+/** The note is always saved when `ok`; `recorded` says whether it also became a chip. Never carries a path. */
+export type SaveAnswerNoteResult =
+  | { ok: true; recorded: true; artifactId: string }
+  | { ok: true; recorded: false; why: 'encrypted' | 'no-owner' | 'unavailable' }
+  | { ok: false; reason: 'signed-out' | 'invalid' | 'failed' }
 
 export const ArtifactTurnRequestSchema = z.object({ turnId: z.string().min(1).max(200) }).strict()
 export const ArtifactIdRequestSchema = z.object({ artifactId: z.string().min(1).max(64) }).strict()

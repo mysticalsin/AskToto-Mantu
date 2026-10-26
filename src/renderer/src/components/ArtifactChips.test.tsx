@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { ArtifactChip } from '@shared/artifact'
-import { ArtifactChipList, ArtifactChips, settleArtifactAction } from './ArtifactChips'
+import { ArtifactChipList, ArtifactChips, saveNoteForTurn, settleArtifactAction } from './ArtifactChips'
 
 const chip = (over: Partial<ArtifactChip> = {}): ArtifactChip => ({
   artifactId: 'art-1',
@@ -28,6 +28,37 @@ const list = (chips: ArtifactChip[], failure: string | null = null): string =>
       onDrag={noop}
     />
   )
+
+describe('saveNoteForTurn (CAP-28)', () => {
+  const args = { askId: 'ask-1', title: 'T', answer: 'A' }
+  it('uses the artifact channel when the answer has an id and asks for a chip refetch when recorded', async () => {
+    const saveAnswerNote = vi.fn(async () => ({ ok: true, recorded: true, artifactId: 'a1' }) as const)
+    const saveNote = vi.fn()
+    expect(await saveNoteForTurn({ saveAnswerNote, saveNote }, args)).toEqual({ refetch: true })
+    expect(saveAnswerNote).toHaveBeenCalledWith({ turnId: 'ask-1', title: 'T', question: 'T', answer: 'A' })
+    expect(saveNote).not.toHaveBeenCalled()
+  })
+
+  it('does not refetch when the note was saved but not recorded', async () => {
+    const saveAnswerNote = vi.fn(async () => ({ ok: true, recorded: false, why: 'encrypted' }) as const)
+    expect(await saveNoteForTurn({ saveAnswerNote, saveNote: vi.fn() }, args)).toEqual({ refetch: false })
+  })
+
+  it('throws a fixed message when the save failed', async () => {
+    const saveAnswerNote = vi.fn(async () => ({ ok: false, reason: 'failed' }) as const)
+    await expect(saveNoteForTurn({ saveAnswerNote, saveNote: vi.fn() }, args)).rejects.toThrow('could not save')
+  })
+
+  it('keeps the old saveNote path when there is no askId', async () => {
+    const saveAnswerNote = vi.fn()
+    const saveNote = vi.fn(async () => ({ path: '/x' }))
+    expect(await saveNoteForTurn({ saveAnswerNote, saveNote }, { ...args, askId: undefined })).toEqual({
+      refetch: false
+    })
+    expect(saveNote).toHaveBeenCalledWith({ title: 'T', mode: 'general', question: 'T', answer: 'A' })
+    expect(saveAnswerNote).not.toHaveBeenCalled()
+  })
+})
 
 describe('ArtifactChips', () => {
   it('renders nothing for a turn with no artifacts, before a turn id exists, and before the bridge loads', () => {

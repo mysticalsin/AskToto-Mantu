@@ -29,7 +29,9 @@ function setup(opts: { signedIn?: boolean; mainWindow?: boolean } = {}) {
   })
   const showPreview = vi.fn()
   const writeClipboard = vi.fn()
+  const saveAnswerNote = vi.fn(async () => ({ ok: true, recorded: true, artifactId: 'a1' }) as const)
   registerArtifactsIpc({
+    saveAnswerNote,
     ipcMain: {
       handle: (c: string, h: never) => void handlers.set(c, h),
       on: (c: string, h: never) => void listeners.set(c, h)
@@ -43,8 +45,48 @@ function setup(opts: { signedIn?: boolean; mainWindow?: boolean } = {}) {
   })
   const startDrag = vi.fn()
   const event = { sender: { startDrag } } as never
-  return { handlers, listeners, showPreview, writeClipboard, service, startDrag, event, assertMainWindow }
+  return {
+    handlers,
+    listeners,
+    showPreview,
+    writeClipboard,
+    service,
+    startDrag,
+    event,
+    assertMainWindow,
+    saveAnswerNote
+  }
 }
+
+describe('artifacts IPC save answer note (CAP-28)', () => {
+  const body = { turnId: 't1', title: 'T', question: 'Q', answer: 'A' }
+  const call = (s: ReturnType<typeof setup>, raw: unknown) =>
+    (s.handlers.get(ARTIFACT_IPC.saveAnswerNote) as (...a: unknown[]) => Promise<unknown>)(s.event, raw)
+
+  it('saves through the injected saver and returns its result, with no path', async () => {
+    const s = setup()
+    expect(await call(s, body)).toEqual({ ok: true, recorded: true, artifactId: 'a1' })
+    expect(s.saveAnswerNote).toHaveBeenCalledWith(body)
+  })
+
+  it('refuses extra keys (a path), the wrong shape and an empty answer', async () => {
+    const s = setup()
+    expect(await call(s, { ...body, path: '/etc/passwd' })).toEqual({ ok: false, reason: 'invalid' })
+    expect(await call(s, { ...body, mode: 'general' })).toEqual({ ok: false, reason: 'invalid' })
+    expect(await call(s, { ...body, answer: '' })).toEqual({ ok: false, reason: 'invalid' })
+    expect(await call(s, 'x')).toEqual({ ok: false, reason: 'invalid' })
+    expect(s.saveAnswerNote).not.toHaveBeenCalled()
+  })
+
+  it('refuses a signed-out user and a non-main window', async () => {
+    const out = setup({ signedIn: false })
+    expect(await call(out, body)).toEqual({ ok: false, reason: 'signed-out' })
+    expect(out.saveAnswerNote).not.toHaveBeenCalled()
+    const wrong = setup({ mainWindow: false })
+    await expect(call(wrong, body)).rejects.toThrow()
+    expect(wrong.saveAnswerNote).not.toHaveBeenCalled()
+  })
+})
 
 describe('artifacts IPC', () => {
   it('lists, opens and reveals by id behind the main-window gate', async () => {

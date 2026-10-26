@@ -3,7 +3,10 @@ import {
   ARTIFACT_IPC,
   ArtifactIdRequestSchema,
   ArtifactTurnRequestSchema,
+  SaveAnswerNoteRequestSchema,
   type ArtifactActionResult,
+  type SaveAnswerNoteRequest,
+  type SaveAnswerNoteResult,
   type TurnArtifacts
 } from '@shared/artifact'
 import type { ArtifactService, CopyPayload, PreviewDoc } from '../features/artifacts/service'
@@ -20,6 +23,8 @@ export interface ArtifactsIpcDeps {
   showPreview(doc: PreviewDoc): void
   /** Writes to the system clipboard; throws when it cannot. */
   writeClipboard(payload: CopyPayload): void
+  /** CAP-28: saves the answer as a note (the app's one save-note path) and registers the file for the turn. */
+  saveAnswerNote(request: SaveAnswerNoteRequest): Promise<SaveAnswerNoteResult>
 }
 
 const SIGNED_OUT = { ok: false, reason: 'signed-out' } as const
@@ -57,6 +62,13 @@ export function registerArtifactsIpc(deps: ArtifactsIpcDeps): void {
       return parsed.success ? action(parsed.data.artifactId) : INVALID
     })
   }
+
+  ipcMain.handle(ARTIFACT_IPC.saveAnswerNote, async (event, raw): Promise<SaveAnswerNoteResult> => {
+    gate(event)
+    if (!deps.requireAuth()) return SIGNED_OUT
+    const parsed = SaveAnswerNoteRequestSchema.safeParse(raw)
+    return parsed.success ? deps.saveAnswerNote(parsed.data) : INVALID
+  })
 
   // Fire-and-forget: the drag has to start inside the dragstart gesture, so this is a send, not an invoke.
   ipcMain.on(ARTIFACT_IPC.dragStart, (event: IpcMainEvent, raw: unknown) => {
