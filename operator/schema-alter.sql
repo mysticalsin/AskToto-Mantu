@@ -446,3 +446,101 @@ CREATE TABLE IF NOT EXISTS seat_usage_daily (
   reconciled_at INTEGER NOT NULL,
   PRIMARY KEY (device_id, day, meter_id)
 );
+
+-- Métis 2.12 (CAP-41, ticket CAP41-A): meeting-participant note-taker, one-active-bot claim/lease protocol
+-- (operator/src/meeting-claims.ts). Wholly new tables, same documented exception as seat_usage_daily above
+-- (migrate.contract.test.ts). Content-free except the sealed BLOB columns: transcript text, delivery packages and the
+-- join URL are sealed by the caller before they reach D1; meeting_audit never holds a name, URL or transcript text.
+-- Design note: CAP-41 tables are meant for a PER-REGION D1 database (EU orgs in an EU-jurisdiction database, section 4.7);
+-- this block is the schema for whichever database the CAP-41 routes bind to.
+-- WRITTEN, NOT APPLIED: the owner runs `npm run migrate:operator`; until then nothing reads or writes these tables.
+CREATE TABLE IF NOT EXISTS meeting_sessions (
+  meeting_key TEXT PRIMARY KEY,
+  provider TEXT NOT NULL CHECK (provider IN ('meet','teams','zoom')),
+  org_id TEXT NOT NULL,
+  region TEXT NOT NULL CHECK (region IN ('eu','us')),
+  state TEXT NOT NULL CHECK (state IN ('scheduled','active','ended','deleted')),
+  active_claim_id TEXT,
+  lease_epoch INTEGER NOT NULL DEFAULT 0,
+  lease_expires_at INTEGER NOT NULL DEFAULT 0,
+  scheduled_start_at INTEGER,
+  scheduled_end_at INTEGER,
+  started_at INTEGER,
+  in_meeting_at INTEGER,
+  ended_at INTEGER,
+  objected_at INTEGER,
+  summary_ready_at INTEGER,
+  retention_days INTEGER NOT NULL DEFAULT 30,
+  retention_until INTEGER,
+  join_url_sealed BLOB,
+  created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS meeting_sessions_lease ON meeting_sessions (state, lease_expires_at);
+
+CREATE INDEX IF NOT EXISTS meeting_sessions_retention ON meeting_sessions (retention_until);
+
+CREATE INDEX IF NOT EXISTS meeting_sessions_org ON meeting_sessions (org_id, active_claim_id);
+
+CREATE TABLE IF NOT EXISTS meeting_claims (
+  claim_id TEXT PRIMARY KEY,
+  meeting_key TEXT NOT NULL REFERENCES meeting_sessions(meeting_key),
+  user_id TEXT NOT NULL,
+  device_id TEXT NOT NULL,
+  display_name TEXT NOT NULL,
+  is_organizer INTEGER NOT NULL DEFAULT 0,
+  intent_at INTEGER NOT NULL,
+  last_seen_at INTEGER NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('standby','active','released','lost','revoked')),
+  delivery TEXT NOT NULL CHECK (delivery IN ('email','vault','both','none')),
+  UNIQUE (meeting_key, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS meeting_claims_rank ON meeting_claims (meeting_key, status, is_organizer DESC, intent_at, user_id);
+
+CREATE TABLE IF NOT EXISTS meeting_aliases (
+  alias_key TEXT PRIMARY KEY,
+  meeting_key TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS meeting_gaps (
+  meeting_key TEXT NOT NULL,
+  from_at INTEGER NOT NULL,
+  to_at INTEGER,
+  reason TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS meeting_gaps_key ON meeting_gaps (meeting_key, to_at);
+
+CREATE TABLE IF NOT EXISTS meeting_transcript_chunks (
+  meeting_key TEXT NOT NULL,
+  lease_epoch INTEGER NOT NULL,
+  seq INTEGER NOT NULL,
+  speaker TEXT,
+  start_ms INTEGER NOT NULL,
+  end_ms INTEGER NOT NULL,
+  text_sealed BLOB NOT NULL,
+  PRIMARY KEY (meeting_key, lease_epoch, seq)
+);
+
+CREATE TABLE IF NOT EXISTS meeting_deliveries (
+  meeting_key TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  channel TEXT NOT NULL CHECK (channel IN ('email','vault')),
+  status TEXT NOT NULL CHECK (status IN ('pending','sent','pulled','failed')),
+  package_sealed BLOB,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (meeting_key, user_id, channel)
+);
+
+CREATE TABLE IF NOT EXISTS meeting_audit (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  meeting_key TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  actor TEXT NOT NULL,
+  event TEXT NOT NULL,
+  detail TEXT
+);
+
+CREATE INDEX IF NOT EXISTS meeting_audit_key ON meeting_audit (meeting_key, at);
