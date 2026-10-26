@@ -15,6 +15,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { download } from './fetch-llama-server.mjs'
 import { provisionManagedNodeArchive } from './lib/managed-node-provision.mjs'
+import { provisionVcRedist } from './lib/vcredist-pin.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = join(__dirname, '..')
@@ -23,7 +24,6 @@ const NODE_VERSION = manifest.version
 const BASE = `https://nodejs.org/dist/v${NODE_VERSION}/`
 const ASSETS = manifest.assets
 
-const VC_REDIST_URL = 'https://aka.ms/vs/17/release/vc_redist.x64.exe'
 const VC_DEST = join(REPO_ROOT, 'resources', 'vcredist', 'vc_redist.x64.exe')
 
 function sha256File(path) {
@@ -52,12 +52,10 @@ async function fetchAsset(id) {
   process.stdout.write(`Ready ${dest}\n`)
 }
 
-async function fetchVcRedist() {
-  mkdirSync(dirname(VC_DEST), { recursive: true })
-  if (!existsSync(VC_DEST)) {
-    await download(VC_REDIST_URL, VC_DEST)
-  }
-  process.stdout.write(`Ready ${VC_DEST}\n`)
+/** Fails closed: refuses while the pin is unset, and bundles only a file matching the pinned sha256/size. */
+export async function fetchVcRedist(dest = VC_DEST, downloadFn = download) {
+  await provisionVcRedist(dest, downloadFn)
+  process.stdout.write(`Ready ${dest}\n`)
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
