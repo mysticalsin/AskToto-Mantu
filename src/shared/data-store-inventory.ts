@@ -39,6 +39,7 @@ export type DataStoreId =
   | 'conversation-workspace'
   | 'context-snapshots'
   | 'connector-accounts'
+  | 'custom-mcp'
   | 'desktop-tasks'
   | 'desktop-task-acks'
   | 'computer-control-receipts'
@@ -49,9 +50,11 @@ export type DataStoreId =
   | 'mcp-push-queue'
   | 'history-cache'
   | 'crash-logs'
+  | 'crashpad-minidumps'
   | 'stall-bundles'
   | 'responsiveness-report'
   | 'time-saved-log'
+  | 'upgrade-receipts'
   | 'export-receipts'
   | 'main-log'
   | 'credentials'
@@ -374,6 +377,21 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     paths: ['connector-accounts']
   }),
   row({
+    id: 'custom-mcp',
+    label: 'Custom MCP servers',
+    dataClass: 'connector',
+    location: 'user-data',
+    encryptedAtRest: 'never',
+    // The files are named by the owner's scope key (tenant and user), the same keying as connector-accounts, and
+    // erased as one folder: no signed-out erasure can find the current scope, so a per-key delete would miss files.
+    scope: 'device',
+    phase: 3,
+    recreatedBy: ['custom MCP server registration'],
+    names: ['custom-mcp'],
+    owner: 'features/custom-mcp/registry.ts',
+    paths: ['custom-mcp']
+  }),
+  row({
     id: 'desktop-tasks',
     label: 'Desktop action tasks',
     dataClass: 'task',
@@ -493,6 +511,19 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     owner: 'index.ts'
   }),
   row({
+    id: 'crashpad-minidumps',
+    label: 'Crash minidumps',
+    dataClass: 'log',
+    location: 'user-data',
+    encryptedAtRest: 'never',
+    scope: 'device',
+    phase: 4,
+    recreatedBy: ['a native crash'],
+    // Electron's own folder (crashReporter.start with uploadToServer false, src/main/index.ts); the eraser removes the dump
+    // files inside its completed, pending, new, attachments and reports folders and leaves the handler's own state.
+    names: ['Crashpad']
+  }),
+  row({
     id: 'stall-bundles',
     label: 'Responsiveness stall bundles',
     dataClass: 'log',
@@ -530,6 +561,19 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     names: ['time-saved.jsonl'],
     owner: 'time-saved-log.ts',
     paths: ['time-saved.jsonl']
+  }),
+  row({
+    id: 'upgrade-receipts',
+    label: 'Upgrade receipts',
+    dataClass: 'receipt',
+    location: 'user-data',
+    encryptedAtRest: 'never',
+    scope: 'device',
+    phase: 4,
+    recreatedBy: ['an app upgrade'],
+    names: ['upgrade-receipts.jsonl'],
+    owner: 'infra/observability/upgrade-receipts.ts',
+    paths: ['upgrade-receipts.jsonl']
   }),
   row({
     id: 'export-receipts',
@@ -586,7 +630,9 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     encryptedAtRest: 'never',
     scope: 'device',
     erase: 'retain',
-    reason: 'proof-of-erasure'
+    reason: 'proof-of-erasure',
+    names: ['data-rights'],
+    owner: 'features/data-rights/receipt-log.ts'
   }),
   row({
     id: 'identity',
@@ -608,7 +654,9 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     encryptedAtRest: 'always',
     scope: 'device',
     erase: 'retain',
-    reason: 'reset-is-profile-recovery'
+    reason: 'reset-is-profile-recovery',
+    names: ['settings.json'],
+    owner: 'store.ts'
   }),
   row({
     id: 'memory-server',

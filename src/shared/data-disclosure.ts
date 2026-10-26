@@ -86,7 +86,7 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     howToDelete:
       'Shorten the retention window in Settings › Meetings (it says how many meetings it will delete and asks first), or delete the files.',
     meetingsFolder: true,
-    userDataEntries: ['transcript-receipts', 'export-receipts.jsonl', 'import-jobs'],
+    userDataEntries: ['transcript-receipts', 'export-receipts.jsonl', 'import-jobs', 'meeting-journal'],
     evidence: [
       'src/main/infra/storage/paths',
       'src/main/features/meetings/journal-recovery',
@@ -104,15 +104,18 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     privacyClass: 'P2',
     leavesDevice: 'on-your-action',
     leavesDeviceDetail:
-      'Parakeet and Whisper run on this Mac. A cloud engine (Deepgram, Cloudflare or Soniox) receives audio only after you accept its prompt. Apple speech uses the macOS speech service.',
-    retention: 'At a cloud engine: kept by that provider under its own terms.',
+      'Parakeet and Whisper run on this Mac. A cloud engine receives audio only after you accept its prompt: Deepgram, Cloudflare or Soniox, or the Operator speech relay, which streams audio through the Operator to a nova-3 engine. Apple speech uses the macOS speech service.',
+    retention:
+      'Operator relay: the Operator stores session metadata, not audio or text. Any cloud engine: kept by that provider under its own terms.',
     howToDelete:
       'Choose an on-device engine in Settings › Audio to stop sending audio out. Delete the meeting to remove its text.',
     speechEngines: [...SpeechEngineIdSchema.options],
     evidence: [
       'src/renderer/src/lib/cloud-speech-consent',
       'src/shared/contracts/stt-provider',
-      'src/shared/contracts/capability/index'
+      'src/shared/contracts/capability/index',
+      'src/main/cloud-stt/broker-client',
+      'src/main/fresh-lean-speech-defaults'
     ]
   },
   {
@@ -263,7 +266,7 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     kind: 'personal',
     title: 'Data export and erase records',
     reads: 'A record of each export or erase you ran: when, which stores and the counts, never their contents.',
-    storedAt: 'Métis app data on this Mac, sealed, one file for each signed-in owner.',
+    storedAt: 'Métis app data on this Mac: one plain-text file shared by every owner here, readable only by your account.',
     privacyClass: 'P2',
     leavesDevice: 'never',
     leavesDeviceDetail: '',
@@ -327,8 +330,9 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     leavesDevice: 'on-your-action',
     leavesDeviceDetail:
       'Métis contacts the server you registered when you add it, refresh it or run one of its tools. Anything that changes something there waits for your confirmation first.',
-    retention: 'Kept until you remove the server or sign out turns it off.',
-    howToDelete: NOT_YET_STATED,
+    retention: 'Kept until you remove the server or erase your data; sign out turns it off.',
+    howToDelete:
+      'Remove the server, or erase your data in Settings › Meetings › Your data, which deletes the saved server list.',
     userDataEntries: ['custom-mcp'],
     evidence: ['src/main/features/custom-mcp/registry']
   },
@@ -350,16 +354,20 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     id: 'usage-and-logs',
     kind: 'personal',
     title: 'Logs and diagnostics',
-    reads: 'How the app is running: errors, timings, crash reports and time-saved counts.',
+    reads:
+      'How the app is running: errors, timings, crash dumps (they can contain what was in memory), time-saved counts and version records.',
     storedAt: ON_THIS_MAC,
     privacyClass: 'P1',
     leavesDevice: 'on-your-action',
     leavesDeviceDetail: 'Sent only when you create and share a support bundle from Settings.',
     retention: NOT_YET_STATED,
-    howToDelete: NOT_YET_STATED,
+    howToDelete:
+      'Erase in Settings › Meetings › Your data removes logs, crash dumps, stall reports and time-saved counts. The security log is kept.',
     userDataEntries: [
       'logs',
       'time-saved.jsonl',
+      'update-receipt.json',
+      'upgrade-receipts.jsonl',
       'diagnostics',
       'Crashpad',
       'smoke-park-state.json',
@@ -383,8 +391,27 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     leavesDeviceDetail: `${OPERATOR_REPORTING_DISCLOSURE} ${OPERATOR_REPORTING_DETAIL}`,
     retention: NOT_YET_STATED,
     howToDelete: 'Your organisation controls this; see Organisation reporting in Settings › Privacy.',
-    userDataEntries: ['managed-config.json'],
-    evidence: ['src/shared/operator', 'src/main/operator-enrollment-runtime']
+    userDataEntries: ['managed-config.json', 'operator-queue.json', 'model-policy-cache.json'],
+    evidence: [
+      'src/shared/operator',
+      'src/main/operator-enrollment-runtime',
+      'src/main/operator-queue',
+      'src/main/model-policy-client'
+    ]
+  },
+  {
+    id: 'app-settings',
+    kind: 'personal',
+    title: 'Your settings',
+    reads: 'Your Métis preferences, such as engines, shortcuts and privacy choices.',
+    storedAt: ON_THIS_MAC,
+    privacyClass: 'P1',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'Until you reset Métis or delete Métis app data.',
+    howToDelete: 'Kept when you erase your data; a reset is a separate profile recovery step.',
+    userDataEntries: ['settings.json'],
+    evidence: ['src/main/store']
   },
   {
     id: 'sign-in-and-keys',

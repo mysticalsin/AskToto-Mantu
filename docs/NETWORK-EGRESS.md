@@ -5,10 +5,13 @@ is the contract the `egressAllowlist` policy enforces. Update it in the same cha
 
 ## What never leaves the device
 
-- Listen audio, live transcripts, screen captures and API keys are never sent to Mantu. They go only to the
-  provider the user or IT selected (`allowedProviders`), redacted first when `redactSensitive` is on.
+- Screen captures and API keys are never sent to Mantu. Listen audio and live transcripts go only to the speech or AI
+  provider the user or IT selected (`allowedProviders`), redacted first when `redactSensitive` is on. One selection
+  is a Mantu service: the **Operator speech relay** (below), the default cloud speech engine on a fresh lean install.
+  With it, the meeting audio is streamed to the Operator at `operatorUrl` and on to a speech engine behind it. An
+  on-device engine (Parakeet, Whisper) sends no audio anywhere.
 - Crash reporting is local only (`crashReporter.start({ uploadToServer: false })`). There is no analytics SDK.
-- The Operator fleet dashboard receives metrics (mode, timing, token counts, a question-type label) and, only
+- The Operator fleet dashboard (reporting, not the speech relay) receives metrics (mode, timing, token counts, a question-type label) and, only
   when the seat opts in, the Ask text. Never transcripts or screens. See `operator/README.md`.
 
 ## Hosts by purpose
@@ -34,7 +37,9 @@ is the contract the `egressAllowlist` policy enforces. Update it in the same cha
 | Custom OpenAI-compatible endpoint | `customBaseUrl` (IT or user) | Provider = Custom | Lock `customBaseUrl` |
 | Cloudflare AI proxy (default zero-key path) | `metis-cloudflare-proxy.tony-walteur.workers.dev` | Provider = Cloudflare | `allowedProviders` |
 | Cloudflare key restore | `api.cloudflare.com` | Restoring the shipped key | Only on that button |
-| Operator fleet dashboard | `operatorUrl` (IT or user; empty = the shipped Operator) | Enrolment (`/v1/enroll`) until enrolled, then heartbeat 60 s and usage metadata after each Ask. Metadata only, never meeting content | Machine-wide admin policy `operatorReporting: false` (the per-user managed-config is ignored for this key) |
+| Operator fleet dashboard | `operatorUrl` (IT or user; empty = the shipped Operator) | Enrolment (`/v1/enroll`) until enrolled, then heartbeat 60 s and usage metadata after each Ask. Reporting is metadata only, never meeting content (the speech relay below is a separate path and does carry audio) | Machine-wide admin policy `operatorReporting: false` (the per-user managed-config is ignored for this key) |
+| Operator speech relay (meeting audio) | `operatorUrl` (same host as the row above), WebSocket `wss://<operatorUrl>/v1/speech/sessions/{id}/tracks/{track}` | A cloud-speech meeting whose transport is `broker-v1`: the default (`cloudflare-nova3`) on a fresh lean install, after the cloud speech consent. One stream per track (microphone, system) for the length of the meeting | Choose an on-device speech engine in Settings › Audio. On the Operator side, speech is served only while its speech route is configured and ready |
+| Custom MCP servers (user-registered) | The `https` hosts the owner registers in Settings (each address is the owner's choice; the app refuses cloud-metadata addresses, and private ranges unless policy allows them) | Adding or refreshing a server, and running one of its tools. Anything that changes something on the server waits for the owner's confirmation first | Remove the server; the admin custom-MCP policy; `egressAllowlist` (the host must be listed when a policy is set) |
 | License server | `licenseServerUrl` (IT) | Activation, heartbeat | Compiled off in shipped builds (MQA-068) |
 | Auto-update check | `api.github.com`, `github.com`, `objects.githubusercontent.com` | Launch, then periodic | `updateFeedUrl` (private feed) or `disableAutoUpdate: true` |
 | On-device model weights | `huggingface.co` (and its CDN redirect targets) | First enable of Local AI / Best transcription | Do not enable Local AI; or pre-seed the model folder |
@@ -47,6 +52,27 @@ is the contract the `egressAllowlist` policy enforces. Update it in the same cha
 The CLI providers (`claude`, `codex`) and `ffmpeg` are child processes with their own network behavior;
 the policy below does not see their sockets. A bank that needs a hard guarantee should not enable CLI
 providers, or should pin them at the proxy.
+
+### Operator speech relay: what is sent, and what is kept
+
+What the device sends over the relay (`src/main/cloud-stt/broker-client.ts`): the audio frames of each captured track,
+plus a signed session handshake (session id, a hash of the device id, the capture generation, the language and the
+license-signed request headers). What comes back is the transcript text, which the app saves with the meeting.
+
+What the Operator does with it (read from `operator/src/speech/`, labelled OBSERVED in code, not a service-level promise):
+
+- The relay forwards the frames to an upstream speech engine and returns its output. The two configured routes are
+  `deepgram-via-gateway` (model `nova-3`, through the Cloudflare AI Gateway) and `workers-ai-nova3` (Cloudflare Workers
+  AI, `@cf/deepgram/nova-3`).
+- The Operator database keeps only session metadata (`speech_sessions` and `speech_grants` in `operator/schema-alter.sql`:
+  tenant, device id, route and model, language, times, reserved and settled milliseconds, status, terminal reason).
+  The schema states these tables never hold audio or transcripts, and the relay code never writes audio or text to
+  its durable storage (it keeps only alarm timers and in-memory per-stream state).
+- Retention at the upstream speech provider (Deepgram, or Cloudflare AI Gateway and Workers AI logging) is set by that
+  provider and the Operator's gateway configuration. It cannot be determined from this repository, so it is stated
+  here as unknown rather than as "none".
+- The WebSocket is opened by the `ws` library, which `egressAllowlist` does not see (the same known gap as raw
+  `https.request` sockets below). To restrict it, allow `operatorUrl` on the proxy, or choose an on-device engine.
 
 ### MCP connections through a proxy
 

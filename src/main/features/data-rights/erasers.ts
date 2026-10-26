@@ -33,6 +33,8 @@ export interface ErasureHost {
   clearTaskBrowserProfile(): Promise<boolean>
   purgeOperatorQueue(): void
   clearMainLog(): Promise<void>
+  /** True while the rotated main.old.log is on disk (G95 P-06). Absent in a host with no rotated log to report. */
+  rotatedMainLogPresent?(): boolean
   /** G20 `accountSwitch` cleanup. */
   runCredentialCleanup(): Promise<{ failed: number }>
 }
@@ -136,6 +138,26 @@ async function crashLogs(host: ErasureHost): Promise<string[]> {
   }
 }
 
+/** Folders inside Crashpad that hold the minidumps (macOS/Linux and Windows layouts); its settings and metadata files are not dumps. */
+const CRASHPAD_DUMP_FOLDERS = ['completed', 'pending', 'new', 'attachments', 'reports'] as const
+
+/**
+ * The minidump files themselves (process memory, which can hold transcript text). The folders stay so the crash
+ * handler, which keeps running, can still record the next crash (G95 P-05).
+ */
+async function minidumps(host: ErasureHost): Promise<string[]> {
+  const out: string[] = []
+  for (const folder of CRASHPAD_DUMP_FOLDERS) {
+    const dir = join(host.userData(), 'Crashpad', folder)
+    try {
+      for (const name of await readdir(dir)) out.push(join(dir, name))
+    } catch {
+      // the folder does not exist on this platform or was never created
+    }
+  }
+  return out
+}
+
 /** The erasers keyed by inventory id. A `delete` row with no entry here is reported `failed` by the orchestrator. */
 export function createProductionErasers(host: ErasureHost): Partial<Record<DataStoreId, StoreEraser>> {
   const entry = (id: DataStoreId): DataStoreEntry => {
@@ -199,6 +221,7 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
     'conversation-workspace': pathEraser(entry('conversation-workspace'), host),
     'context-snapshots': pathEraser(entry('context-snapshots'), host),
     'connector-accounts': pathEraser(entry('connector-accounts'), host),
+    'custom-mcp': pathEraser(entry('custom-mcp'), host),
     'desktop-tasks': pathEraser(entry('desktop-tasks'), host),
     'desktop-task-acks': pathEraser(entry('desktop-task-acks'), host),
     'computer-control-receipts': pathEraser(entry('computer-control-receipts'), host),
@@ -220,11 +243,28 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
         return (await crashLogs(host)).length > 0
       }
     },
+    'crashpad-minidumps': {
+      async erase() {
+        return outcomeOf(await removeAll(await minidumps(host)))
+      },
+      async present() {
+        return (await minidumps(host)).length > 0
+      }
+    },
     'stall-bundles': pathEraser(entry('stall-bundles'), host),
     'responsiveness-report': pathEraser(entry('responsiveness-report'), host),
     'time-saved-log': pathEraser(entry('time-saved-log'), host),
+    'upgrade-receipts': pathEraser(entry('upgrade-receipts'), host),
     'export-receipts': pathEraser(entry('export-receipts'), host),
-    'main-log': hook(() => host.clearMainLog()),
+    'main-log': {
+      async erase() {
+        await host.clearMainLog()
+        return { outcome: host.rotatedMainLogPresent?.() ? 'failed' : 'erased' }
+      },
+      async present() {
+        return host.rotatedMainLogPresent?.() ?? false
+      }
+    },
     credentials: {
       async erase() {
         const receipt = await host.runCredentialCleanup()

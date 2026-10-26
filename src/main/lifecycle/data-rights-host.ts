@@ -19,7 +19,7 @@ import { productionClearers } from '../credential-clearers'
 import { purgeGraphArtifacts } from '../graphify'
 import { clearHistoryReadCache, listMeetings } from '../history-read'
 import { MeetingNotDownloadedError, readSavedMeeting } from '../history-actions'
-import { clearMainLogFile } from '../logger'
+import { clearMainLogFile, mainLogRotatedPresent } from '../logger'
 import { isOwnedMeetingFile } from '../meeting-privacy'
 import { memoryAccess } from '../memory-partition/memory-access'
 import { purgeOperatorQueue } from '../operator-queue'
@@ -130,6 +130,7 @@ export function createProductionDataRights(parts: ProductionDataRightsParts): {
     clearTaskBrowserProfile: () => taskBrowserRuntime().clearProfile(),
     purgeOperatorQueue: () => purgeOperatorQueue(app.getPath('userData')),
     clearMainLog: async () => clearMainLogFile(),
+    rotatedMainLogPresent: () => mainLogRotatedPresent(),
     async runCredentialCleanup() {
       const receipt = await runCredentialCleanup('accountSwitch', productionClearers())
       return { failed: receipt.failed }
