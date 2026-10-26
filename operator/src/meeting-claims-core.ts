@@ -66,6 +66,7 @@ export const MEETING_CLAIM_MIGRATIONS: string[] = [
   created_at INTEGER NOT NULL
 );`,
   `CREATE INDEX IF NOT EXISTS meeting_sessions_lease ON meeting_sessions (state, lease_expires_at);`,
+  `CREATE INDEX IF NOT EXISTS meeting_sessions_ending ON meeting_sessions (state, active_claim_id, scheduled_end_at);`,
   `CREATE INDEX IF NOT EXISTS meeting_sessions_retention ON meeting_sessions (retention_until);`,
   `CREATE INDEX IF NOT EXISTS meeting_sessions_org ON meeting_sessions (org_id, active_claim_id);`,
   `CREATE TABLE IF NOT EXISTS meeting_claims (

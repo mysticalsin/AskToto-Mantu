@@ -57,14 +57,31 @@ export async function schedulerTick(
 
   result.ended.push(...(await endAbandonedSessions(db, { now })))
 
-  const idle = await db
+  // Only actionable rows are read, so sessions scheduled for the future (calendar auto-arm can create hundreds) can
+  // never crowd out the ones that need ending. Ending candidates come first, oldest scheduled end first.
+  const due = await db
     .prepare(
       `SELECT meeting_key, state, scheduled_end_at FROM meeting_sessions
-        WHERE state IN ('scheduled','active') AND active_claim_id IS NULL ORDER BY created_at LIMIT ?`
+        WHERE state IN ('scheduled','active') AND active_claim_id IS NULL
+          AND scheduled_end_at IS NOT NULL AND scheduled_end_at + ? <= ?
+        ORDER BY scheduled_end_at, meeting_key LIMIT ?`
     )
-    .bind(TICK_BATCH_LIMIT)
+    .bind(NO_HOLDER_END_GRACE_MS, now, TICK_BATCH_LIMIT)
     .all<{ meeting_key: string; state: string; scheduled_end_at: number | null }>()
-  for (const row of idle.results ?? []) {
+  // Dispatch needs an `active` session without a holder (a `scheduled` one is never dispatched).
+  const waiting = input.killSwitch
+    ? { results: [] as Array<{ meeting_key: string; state: string; scheduled_end_at: number | null }> }
+    : await db
+        .prepare(
+          `SELECT meeting_key, state, scheduled_end_at FROM meeting_sessions
+            WHERE state = 'active' AND active_claim_id IS NULL ORDER BY created_at, meeting_key LIMIT ?`
+        )
+        .bind(TICK_BATCH_LIMIT)
+        .all<{ meeting_key: string; state: string; scheduled_end_at: number | null }>()
+  const seen = new Set<string>()
+  for (const row of [...(due.results ?? []), ...(waiting.results ?? [])]) {
+    if (seen.has(row.meeting_key)) continue
+    seen.add(row.meeting_key)
     if (row.scheduled_end_at != null && now >= row.scheduled_end_at + NO_HOLDER_END_GRACE_MS) {
       const guard = {
         sql: `SELECT meeting_key FROM meeting_sessions WHERE meeting_key = ? AND state IN ('scheduled','active')

@@ -125,4 +125,16 @@ describe('runNightly meeting retention sweep (CAP-41)', () => {
     const out = await runNightly(memoryStore(), sqliteD1(usageDb()), T0, log)
     expect(out.meetingLifecycle).toEqual({ ok: false, error: 'not migrated' })
   })
+
+  it('250 future-scheduled sessions never crowd out three past-grace ones', async () => {
+    const kit = migratedKit()
+    for (let n = 1; n <= 3; n++) await enrol(kit.db, { userId: 'ada@example.test', now: T0, meetingKey: mkey(n) })
+    const now = T0 + 7_200_000
+    for (let n = 10; n < 260; n++)
+      await enrol(kit.db, { userId: 'bob@example.test', now: T0 - 1000, meetingKey: mkey(n), scheduledStartAt: now + 3_600_000, scheduledEndAt: now + 7_200_000 })
+    const out = await runNightly(memoryStore(), kit.db, now, vi.fn())
+    expect(out.meetingLifecycle).toEqual({ ok: true, failedOver: 0, ended: 3 })
+    expect(rows(kit.raw, "SELECT * FROM meeting_sessions WHERE state = 'ended'")).toHaveLength(3)
+    expect(rows(kit.raw, "SELECT * FROM meeting_sessions WHERE state = 'scheduled'")).toHaveLength(250)
+  })
 })

@@ -79,6 +79,8 @@ async function housekeepMeetings(
       const tick = await schedulerTick(db, { now, killSwitch: true })
       failedOver += tick.failedOver.length
       ended += tick.ended.length
+      // Stop when a pass made no progress (it would only re-read the same rows) or when the backlog is drained.
+      if (tick.failedOver.length + tick.ended.length === 0) break
       if (tick.failedOver.length < TICK_BATCH_LIMIT && tick.ended.length < TICK_BATCH_LIMIT) break
     }
     log({ t: 'meeting-lifecycle', ok: true, failedOver, ended })
