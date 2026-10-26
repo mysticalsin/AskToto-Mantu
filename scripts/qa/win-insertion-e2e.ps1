@@ -1258,7 +1258,10 @@ try {
     }
     $terminalText = 'echo metis-e2e-marker' + '  '
     $requestJson = if ($snapshot.ok -and [string]$snapshot.result.status -eq 'ok') { New-AxRequestJson -Snapshot $snapshot.result -Text $terminalText } else { $null }
-    if ($null -eq $requestJson) { throw 'conhost_snapshot_request_unavailable' }
+    if ($null -eq $requestJson) {
+      # Receipt names the helper's own snapshot answer; nothing was typed because no insert request could be bound.
+      throw ('helper_snapshot_' + $(if ($snapshot.ok) { [string]$snapshot.result.status } else { [string]$snapshot.reason }) + '_on_conhost')
+    }
     $insert = Invoke-WinAx -Command 'ax-insert' -RequestJson $requestJson
     Start-Sleep -Milliseconds 500
     $consoleAfter = Get-ConsoleText -WindowHandle $terminalHandle
