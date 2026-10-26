@@ -1,7 +1,9 @@
 import { exciseDeletedMeeting } from './brain/ingest'
 import { publishMeetingCard } from './brain/publish'
 import { purgeGraphArtifacts, scheduleRebuild } from './graphify'
-import { meetingFiles } from './history-read'
+import { meetingFiles, readMeetings } from './history-read'
+import { readMeetingFields as frontmatter } from './features/meetings/meeting-document'
+import { classifyAll, storageAt } from './infra/storage/meetings-storage'
 import { mainLog } from './logger'
 import { FILENAME_TIMESTAMP } from './meeting-privacy'
 import { getSettings } from './store'
@@ -19,15 +21,34 @@ export interface SweepDeps {
 /** The saved meetings a `retentionDays` window would delete, by the age in their filename; none when off. */
 export async function expiredMeetingFiles(retentionDays: number): Promise<string[]> {
   if (!retentionDays || retentionDays <= 0) return []
-  const files = await meetingFiles(resolveMeetingsFolder(getSettings()))
+  const folder = resolveMeetingsFolder(getSettings())
+  const files = await meetingFiles(folder)
   const cutoff = Date.now() - retentionDays * 24 * 60 * 60 * 1000
-  return files.filter((file) => {
+  const old = files.filter((file) => {
     const m = file.match(FILENAME_TIMESTAMP)
     if (!m) return false // unrecognized filename shape — never guess an age, skip rather than risk deleting the wrong file
     const [, y, mo, d, h, mi, s] = m
     const t = new Date(`${y}-${mo}-${d}T${h}:${mi}:${s}`).getTime()
     return Number.isFinite(t) && t < cutoff
   })
+  if (old.length === 0) return []
+  // SEC-T M6: a filename alone is not proof Métis wrote the file (a pre-existing notes folder may hold
+  // `YYYY-MM-DD_HHMMSS-*.md` notes). Purge only regular, non-symlink files whose frontmatter carries the
+  // meeting document type Métis writes. Anything unreadable, locked or unmarked is kept (fail closed).
+  const gateway = storageAt(folder)
+  const classes = await classifyAll(gateway, old)
+  const candidates = old.filter((file) => {
+    const c = classes.get(file)
+    return c !== undefined && c.status === 'ok' && c.isRegular && !c.isSymlink
+  })
+  const read = await readMeetings(folder, candidates)
+  const proven = candidates.filter((_file, i) => {
+    const type = read[i] ? frontmatter(read[i].text).type : undefined
+    return type === 'meeting-transcript' || type === 'meeting-summary'
+  })
+  const kept = old.length - proven.length
+  if (kept > 0) mainLog.info(`[retention] kept ${kept} expired-named file(s) not provably Métis meetings`)
+  return proven
 }
 
 /** How many saved meetings a retention window would delete at its next sweep (Settings asks before shortening). */
