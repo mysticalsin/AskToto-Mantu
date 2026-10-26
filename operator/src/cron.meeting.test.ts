@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { runNightly } from './cron'
 import type { D1DatabaseLike } from './d1'
-import { MEETING_CLAIM_MIGRATIONS, TICK_BATCH_LIMIT } from './meeting-claims'
+import { ABANDONED_SESSION_MS, DAY_MS, MEETING_CLAIM_MIGRATIONS, NO_HOLDER_END_GRACE_MS, TICK_BATCH_LIMIT, acquire, markInMeeting } from './meeting-claims'
 import { END_AT, SUMMARY, endedMeeting } from './meeting-delivery-test-kit'
 import { deliverSession } from './meeting-delivery'
 import { T0, enrol, mkey, one, rows, sk, type Kit } from './meeting-claims-test-kit'
@@ -88,5 +88,41 @@ describe('runNightly meeting retention sweep (CAP-41)', () => {
     const out = await runNightly(memoryStore(), kit.db, T0 + 2, vi.fn())
     expect(out.meetingRetention).toEqual({ ok: true, purged: total })
     expect(rows(kit.raw, 'SELECT * FROM meeting_sessions')).toHaveLength(0)
+  })
+
+  it('reaps an expired lease, ends past-grace and abandoned sessions, then purges them, without dispatching', async () => {
+    const kit = migratedKit()
+    // 1: held lease that expires (bot vanished); scheduled end passes.
+    const held = await enrol(kit.db, { userId: 'ada@example.test', now: T0, meetingKey: mkey(1) })
+    const won = await acquire(kit.db, { now: T0 + 1000, claimId: held })
+    if (!won.acquired) throw new Error('setup')
+    await markInMeeting(kit.db, { now: T0 + 2000, claimId: held, epoch: won.epoch })
+    // 2: no holder, scheduled, past end + grace.
+    await enrol(kit.db, { userId: 'bob@example.test', now: T0, meetingKey: mkey(2) })
+    // 3: no schedule, abandoned.
+    await enrol(kit.db, { userId: 'cleo@example.test', now: T0, meetingKey: mkey(3), scheduledStartAt: null, scheduledEndAt: null })
+    // 4: no schedule but a claim was seen recently.
+    await enrol(kit.db, { userId: 'dee@example.test', now: T0, meetingKey: mkey(4), scheduledStartAt: null, scheduledEndAt: null })
+    const now = T0 + ABANDONED_SESSION_MS + NO_HOLDER_END_GRACE_MS + 3_600_000
+    kit.raw.prepare('UPDATE meeting_claims SET last_seen_at = ? WHERE user_id = ?').run(now - 1000, 'dee@example.test')
+    const log = vi.fn()
+    const out = await runNightly(memoryStore(), kit.db, now, log)
+    expect(out.meetingLifecycle).toEqual({ ok: true, failedOver: 1, ended: 3 })
+    expect(out.meetingRetention).toEqual({ ok: true, purged: 0 })
+    const states = rows<{ meeting_key: string; state: string }>(kit.raw, 'SELECT meeting_key, state FROM meeting_sessions ORDER BY meeting_key')
+    expect(states.map((r) => r.state)).toEqual(['ended', 'ended', 'ended', 'scheduled'])
+    expect(rows(kit.raw, "SELECT * FROM meeting_audit WHERE event = 'failover'")).toHaveLength(1)
+    expect(log.mock.calls.map((c) => (c[0] as { t: string }).t)).not.toContain('dispatch')
+    expect(JSON.stringify(log.mock.calls)).not.toContain('m1:')
+
+    const later = await runNightly(memoryStore(), kit.db, now + 31 * DAY_MS, vi.fn())
+    expect(later.meetingRetention.purged).toBe(3)
+    expect(rows(kit.raw, 'SELECT * FROM meeting_sessions')).toHaveLength(1)
+  })
+
+  it('a database without the meeting tables logs not migrated for the lifecycle step too', async () => {
+    const log = vi.fn()
+    const out = await runNightly(memoryStore(), sqliteD1(usageDb()), T0, log)
+    expect(out.meetingLifecycle).toEqual({ ok: false, error: 'not migrated' })
   })
 })

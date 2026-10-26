@@ -6,7 +6,7 @@
  */
 import type { D1DatabaseLike } from './d1'
 import { utcMidnight } from './meters'
-import { TICK_BATCH_LIMIT, retentionSweep } from './meeting-claims'
+import { TICK_BATCH_LIMIT, retentionSweep, schedulerTick } from './meeting-claims'
 import { pruneRetention } from './retention'
 import type { OperatorStore } from './store'
 import { reconcileUsageDay } from './usage-reconcile'
@@ -18,6 +18,8 @@ const MEETING_SWEEP_MAX_PASSES = 25
 export interface NightlyResult {
   retention: boolean
   /** CAP-41 meeting retention sweep; `error: 'not migrated'` while the meeting tables do not exist yet. */
+  /** CAP-41 lifecycle housekeeping that precedes the sweep (counts only). */
+  meetingLifecycle: { ok: boolean; failedOver?: number; ended?: number; error?: string }
   meetingRetention: { ok: boolean; purged?: number; error?: string }
   reconciled: Array<{ day: number; ok: boolean; seats?: number; drift?: number; error?: string }>
 }
@@ -36,6 +38,7 @@ export async function runNightly(
     retention = false
     log({ t: 'retention', ok: false, error: 'retention failed' })
   }
+  const meetingLifecycle = await housekeepMeetings(db, now, log)
   const meetingRetention = await sweepMeetingRetention(db, now, log)
   const reconciled: NightlyResult['reconciled'] = []
   for (const day of [utcMidnight(now) - DAY_MS, utcMidnight(now)]) {
@@ -53,7 +56,40 @@ export async function runNightly(
       log({ t: 'reconcile', ok: false, day, error: 'reconcile failed' })
     }
   }
-  return { retention, meetingRetention, reconciled }
+  return { retention, meetingLifecycle, meetingRetention, reconciled }
+}
+
+/**
+ * Settle expired leases and end no-holder or abandoned sessions (so their retention clock starts) before the sweep.
+ * `killSwitch: true` makes `schedulerTick` suggest no dispatch (its only effect); nothing is ever launched here.
+ */
+async function housekeepMeetings(
+  db: D1DatabaseLike | undefined,
+  now: number,
+  log: (line: Record<string, unknown>) => void
+): Promise<NightlyResult['meetingLifecycle']> {
+  if (!db) {
+    log({ t: 'meeting-lifecycle', ok: false, error: 'meeting lifecycle failed' })
+    return { ok: false, error: 'meeting lifecycle failed' }
+  }
+  let failedOver = 0
+  let ended = 0
+  try {
+    for (let pass = 0; pass < MEETING_SWEEP_MAX_PASSES; pass++) {
+      const tick = await schedulerTick(db, { now, killSwitch: true })
+      failedOver += tick.failedOver.length
+      ended += tick.ended.length
+      if (tick.failedOver.length < TICK_BATCH_LIMIT && tick.ended.length < TICK_BATCH_LIMIT) break
+    }
+    log({ t: 'meeting-lifecycle', ok: true, failedOver, ended })
+    return { ok: true, failedOver, ended }
+  } catch (error) {
+    const message = /no such table/i.test(error instanceof Error ? error.message : String(error))
+      ? 'not migrated'
+      : 'meeting lifecycle failed'
+    log({ t: 'meeting-lifecycle', ok: false, error: message })
+    return { ok: false, error: message }
+  }
 }
 
 /**

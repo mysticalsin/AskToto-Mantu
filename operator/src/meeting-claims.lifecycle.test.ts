@@ -259,6 +259,43 @@ describe('T-09 retention', () => {
   })
 })
 
+describe('abandoned sessions with no scheduled end', () => {
+  const DAY = 24 * 60 * 60 * 1000
+  let shared: ReturnType<typeof meetingKit>
+
+  it('ends once no claim was seen for 24 h, erases the join URL, and is later purged by the sweep', async () => {
+    shared = meetingKit()
+    const { db, raw } = shared
+    await enrol(db, { userId: 'ada', now: T0, meetingKey: mkey(3), scheduledStartAt: null, scheduledEndAt: null, joinUrlSealed: sealedUrl })
+    raw.prepare("UPDATE meeting_claims SET status = 'lost'").run()
+    const early = await schedulerTick(db, { now: T0 + DAY - 1 })
+    expect(early.ended).toEqual([])
+    expect(one(raw, 'SELECT state FROM meeting_sessions')).toMatchObject({ state: 'scheduled' })
+    const due = await schedulerTick(db, { now: T0 + DAY + 1, killSwitch: true })
+    expect(due.ended).toEqual([{ meetingKey: sk(mkey(3)), summaryReady: false }])
+    expect(due.dispatch).toEqual([])
+    const s = one<{ state: string; join_url_sealed: unknown; retention_until: number }>(raw, 'SELECT * FROM meeting_sessions')
+    expect(s).toMatchObject({ state: 'ended', join_url_sealed: null })
+    expect(s?.retention_until).toBe(T0 + DAY + 1 + 30 * DAY_MS)
+    expect(rows(raw, "SELECT detail FROM meeting_audit WHERE event = 'leave'")).toEqual([
+      { detail: JSON.stringify({ reason: 'abandoned_timeout' }) }
+    ])
+    expect(await retentionSweep(db, { now: s?.retention_until ?? 0 })).toEqual({ purged: [sk(mkey(3))] })
+    expect(rows(raw, 'SELECT * FROM meeting_sessions')).toHaveLength(0)
+  })
+
+  it('a recently seen claim keeps the session alive; a scheduled session is untouched', async () => {
+    shared = meetingKit()
+    const { db, raw } = shared
+    await enrol(db, { userId: 'ada', now: T0, meetingKey: mkey(3), scheduledStartAt: null, scheduledEndAt: null })
+    await enrol(db, { userId: 'bob', now: T0, meetingKey: mkey(4), scheduledEndAt: T0 + 2 * DAY })
+    raw.prepare('UPDATE meeting_claims SET last_seen_at = ? WHERE user_id = ?').run(T0 + DAY, 'ada')
+    const tick = await schedulerTick(db, { now: T0 + DAY + 5 * SEC })
+    expect(tick.ended).toEqual([])
+    expect(rows(raw, 'SELECT state FROM meeting_sessions WHERE state = ?', 'ended')).toHaveLength(0)
+  })
+})
+
 describe('audit rows are content-free', () => {
   it('no URL, name or transcript text anywhere in meeting_audit across a full scenario', async () => {
     const { db, raw, a, epoch } = await meetingInProgress()

@@ -5,6 +5,7 @@
  */
 import type { D1DatabaseLike } from './d1'
 import {
+  ABANDONED_SESSION_MS,
   DAY_MS,
   NO_HOLDER_END_GRACE_MS,
   OBJECTION_COOLDOWN_MS,
@@ -54,6 +55,8 @@ export async function schedulerTick(
     if (reaped) result.failedOver.push(reaped)
   }
 
+  result.ended.push(...(await endAbandonedSessions(db, { now })))
+
   const idle = await db
     .prepare(
       `SELECT meeting_key, state, scheduled_end_at FROM meeting_sessions
@@ -80,6 +83,37 @@ export async function schedulerTick(
     }
   }
   return result
+}
+
+/**
+ * Ends sessions that have no scheduled end, no holder, and no claim seen within ABANDONED_SESSION_MS (reason
+ * `abandoned_timeout`). Same end statements as every other end, so the join URL is erased and the retention clock
+ * starts. Race-safe: the guard is re-checked inside the batch.
+ */
+export async function endAbandonedSessions(
+  db: D1DatabaseLike,
+  input: { now: number }
+): Promise<Array<{ meetingKey: string; summaryReady: boolean }>> {
+  const { now } = input
+  const cutoff = now - ABANDONED_SESSION_MS
+  const condition = `state IN ('scheduled','active') AND active_claim_id IS NULL AND scheduled_end_at IS NULL
+        AND created_at <= ? AND NOT EXISTS (SELECT 1 FROM meeting_claims c
+              WHERE c.meeting_key = meeting_sessions.meeting_key AND c.last_seen_at > ?)`
+  const candidates = await db
+    .prepare(`SELECT meeting_key FROM meeting_sessions WHERE ${condition} ORDER BY created_at LIMIT ?`)
+    .bind(cutoff, cutoff, TICK_BATCH_LIMIT)
+    .all<{ meeting_key: string }>()
+  const ended: Array<{ meetingKey: string; summaryReady: boolean }> = []
+  for (const row of candidates.results ?? []) {
+    const guard = {
+      sql: `SELECT meeting_key FROM meeting_sessions WHERE meeting_key = ? AND ${condition}`,
+      params: [row.meeting_key, cutoff, cutoff]
+    }
+    await runBatch(db, endStatements(db, guard, now, 'operator', 'abandoned_timeout'))
+    const after = await getSession(db, row.meeting_key)
+    if (after?.state === 'ended') ended.push({ meetingKey: row.meeting_key, summaryReady: after.summary_ready_at != null })
+  }
+  return ended
 }
 
 export type LeaveReason = 'meeting_ended' | 'kill_switch' | 'org_disabled' | 'bot_error'

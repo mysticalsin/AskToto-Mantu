@@ -13,6 +13,13 @@ export const HEARTBEAT_MS = 10_000
 export const SCHEDULER_TICK_MS = 10_000
 export const CLAIM_STALE_MS = 120_000
 export const NO_HOLDER_END_GRACE_MS = 15 * 60_000
+/**
+ * A session with no scheduled end (registered from a bare join link) has no end clock, so the no-holder timeout can
+ * never fire. It is ended as abandoned once it has no holder and no claim has been seen for this long. 24 h is far
+ * beyond any single meeting (claims refresh `last_seen_at` while a bot or app is alive, stale after CLAIM_STALE_MS)
+ * yet short enough that chunks and the sealed join link never outlive a day of inactivity before retention starts.
+ */
+export const ABANDONED_SESSION_MS = 24 * 60 * 60 * 1000
 export const OBJECTION_COOLDOWN_MS = 60 * 60_000
 export const DEFAULT_RETENTION_DAYS = 30
 export const MAX_CHUNK_BYTES = 64 * 1024
