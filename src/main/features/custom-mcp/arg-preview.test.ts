@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ARG_PREVIEW_CHARS, ARG_PREVIEW_MAX_ARGS, previewArgs } from './arg-preview'
+import { ARG_FULL_VALUE_CHARS, ARG_PREVIEW_CHARS, ARG_PREVIEW_MAX_ARGS, fullArgs, previewArgs } from './arg-preview'
 
 describe('write-card argument previews (G63-2)', () => {
   it('shows the value, not only the name', () => {
@@ -36,5 +36,32 @@ describe('write-card argument previews (G63-2)', () => {
     const { args } = previewArgs({ t: '😀'.repeat(ARG_PREVIEW_CHARS + 1) })
     expect(args[0]!.preview.startsWith('😀'.repeat(ARG_PREVIEW_CHARS))).toBe(true)
     expect(args[0]!.length).toBe(ARG_PREVIEW_CHARS + 1)
+  })
+})
+
+describe('full arguments for calls that cannot be taken back (G97, S-05)', () => {
+  it('shows every value whole, escaped, never cut', () => {
+    const long = `a\u202Eb ${'z'.repeat(ARG_PREVIEW_CHARS * 3)}`
+    const full = fullArgs({ body: long, n: 3 }, 79)
+    expect(full).toEqual({
+      ok: true,
+      args: [
+        {
+          key: 'body',
+          preview: `a\\u{202E}b ${'z'.repeat(ARG_PREVIEW_CHARS * 3)}`,
+          length: long.length,
+          truncated: false
+        },
+        { key: 'n', preview: '3', length: 1, truncated: false }
+      ]
+    })
+  })
+
+  it('is not reviewable when a value or the argument count goes past what the card can carry', () => {
+    expect(fullArgs({ body: 'x'.repeat(ARG_FULL_VALUE_CHARS) }, 79).ok).toBe(true)
+    expect(fullArgs({ body: 'x'.repeat(ARG_FULL_VALUE_CHARS + 1) }, 79)).toEqual({ ok: false })
+    // Escaping can push a value over the line limit: what would be shown is what is measured.
+    expect(fullArgs({ body: '\u200B'.repeat(ARG_FULL_VALUE_CHARS / 4) }, 79)).toEqual({ ok: false })
+    expect(fullArgs({ a: 1, b: 2, c: 3 }, 2)).toEqual({ ok: false })
   })
 })

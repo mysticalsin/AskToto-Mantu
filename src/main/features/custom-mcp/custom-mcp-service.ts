@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import type { ConnectorOperation, ConnectorRefusalReason } from '@shared/connector-catalog'
 import type { ConnectorEffectClass } from '@shared/connector-effects'
-import type { ConnectorConfirmDetail } from '@shared/connector-confirm'
+import { CONNECTOR_CONFIRM_MAX_DETAILS, type ConnectorConfirmDetail } from '@shared/connector-confirm'
 import type { McpEffectInput } from '@shared/mcp-effects'
 import type {
   CustomMcpDraftPayload,
@@ -26,7 +26,7 @@ import {
   type ConnectorHandlers,
   type ExecutorAccountResolver
 } from '../connectors'
-import { previewArgs } from './arg-preview'
+import { fullArgs, previewArgs, type ArgPreview } from './arg-preview'
 import { customToolEffectClass, raiseWithHints } from './effect-class'
 import { checkHttpsEndpoint, customAddressGuard } from './endpoint-guard'
 import { policyDigest, type CustomMcpPolicy } from './policy'
@@ -569,7 +569,16 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     if (input.ownerWebContentsId === undefined) return fail('not_approved')
     const stored = parsed.data as Record<string, unknown>
     const argsHash = writeArgsHash(opId, planned.revision, stored)
-    const previews = previewArgs(stored)
+    // G97 (S-05): a call that cannot be taken back shows every argument in full, or is refused before any card.
+    const irreversible = effectClass === 'send' || effectClass === 'irreversible_write'
+    let previews: { args: ArgPreview[]; moreArgs: number }
+    if (irreversible) {
+      const full = fullArgs(stored, CONNECTOR_CONFIRM_MAX_DETAILS - 1)
+      if (!full.ok) return fail('review_required')
+      previews = { args: full.args, moreArgs: 0 }
+    } else {
+      previews = previewArgs(stored)
+    }
     const outcome = await deps.confirm.issue({
       ownerWebContentsId: input.ownerWebContentsId,
       opId: opId.slice(0, 64),

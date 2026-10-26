@@ -55,3 +55,29 @@ export function previewArgs(args: Record<string, unknown>): { args: ArgPreview[]
   })
   return { args: shown, moreArgs: Math.max(0, entries.length - ARG_PREVIEW_MAX_ARGS) }
 }
+
+/** The most a card line can carry (the shared detail schema's value limit). */
+export const ARG_FULL_VALUE_CHARS = 2000
+
+/**
+ * Every argument in full, for a call the owner cannot take back (G97, S-05): `send` and `irreversible_write`. Nothing
+ * is cut. When a value, after escaping, is longer than one card line can carry, or there are more arguments than the
+ * card has lines for, the call is not reviewable and must be refused before any card is drawn: the approval binds the
+ * whole arguments, so the owner has to be able to see the whole arguments.
+ */
+export function fullArgs(
+  args: Record<string, unknown>,
+  maxArgs: number
+): { ok: true; args: ArgPreview[] } | { ok: false } {
+  const entries = Object.entries(args)
+  if (entries.length > maxArgs) return { ok: false }
+  const shown: ArgPreview[] = []
+  for (const [key, value] of entries) {
+    const text = valueText(value)
+    const escapedKey = escapeHidden(key)
+    const preview = escapeHidden(text)
+    if (escapedKey.length > KEY_CHARS || preview.length > ARG_FULL_VALUE_CHARS) return { ok: false }
+    shown.push({ key: escapedKey, preview, length: Array.from(text).length, truncated: false })
+  }
+  return { ok: true, args: shown }
+}

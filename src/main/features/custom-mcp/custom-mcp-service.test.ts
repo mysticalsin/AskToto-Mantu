@@ -448,9 +448,10 @@ describe('custom MCP service', () => {
       const value = lines.find((l) => l.label.startsWith('text'))
       expect(value?.label).toBe('text (409 characters)')
       expect(value?.value).toContain('pay\\u{202E}evil')
-      expect(value?.value).toContain('more characters]')
       expect(value?.value).not.toContain('\u202E')
-      expect(value?.value.length).toBeLessThan(300)
+      // G97 (S-05): an irreversible call shows the whole value the approval binds, never a cut preview.
+      expect(value?.value).toBe(`pay\\u{202E}evil ${'z'.repeat(400)}`)
+      expect(value?.value).not.toContain('more characters]')
       // Nothing ran yet, and nothing the proposer holds can run it.
       expect(t.calls).toHaveLength(0)
       expect(t.decideOn(card, true)).toEqual({ ok: true })
@@ -462,6 +463,16 @@ describe('custom MCP service', () => {
       expect(JSON.stringify(done)).not.toContain(card.proposalId)
       expect(t.decideOn(card, true)).toEqual({ ok: false, reason: 'already_decided' })
       expect(t.calls).toHaveLength(1)
+    })
+
+    it('G97 (S-05): an irreversible call whose arguments cannot all be shown is refused before any card', async () => {
+      const t = setup()
+      const s = await t.onboard()
+      const before = t.pushed.length
+      const result = await t.writeCall(s.id, 'create_note', { text: 'y'.repeat(2001) })
+      expect(result).toEqual({ ok: false, error: 'review_required' })
+      expect(t.pushed).toHaveLength(before)
+      expect(t.calls).toHaveLength(0)
     })
 
     it('declining, a wrong nonce and a stale card never reach the server', async () => {
