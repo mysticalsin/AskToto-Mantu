@@ -29,7 +29,7 @@ import {
 import { fullArgs, previewArgs, type ArgPreview } from './arg-preview'
 import { customToolEffectClass, raiseWithHints } from './effect-class'
 import { checkHttpsEndpoint, customAddressGuard } from './endpoint-guard'
-import { policyDigest, type CustomMcpPolicy } from './policy'
+import { listedHttpsServer, policyDigest, toolListed, type CustomMcpPolicy } from './policy'
 import type { CustomMcpRegistry, Registration } from './registry'
 import {
   createSessionGate,
@@ -139,8 +139,16 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     if (reg.transport.kind === 'stdio') return 'customMcp.allowStdio'
     const check = checkHttpsEndpoint(reg.transport.url, policy)
     if (!check.ok) return check.rule
+    if (!listedHttpsServer(policy, reg.transport.url).listed) return 'customMcp.serverNotListed'
     if (reg.tools.length > policy.maxTools) return 'customMcp.maxTools'
     return null
+  }
+
+  /** Is this tool outside the organisation's tools list for the server? (Assumes `admits` already passed.) */
+  function toolRule(reg: Registration, policy: CustomMcpPolicy, tool: string): string | null {
+    if (reg.transport.kind !== 'https') return null
+    const listed = listedHttpsServer(policy, reg.transport.url)
+    return listed.listed && toolListed(listed.entry, tool) ? null : 'customMcp.toolNotListed'
   }
 
   function headersFor(reg: Registration): Record<string, string> | null {
@@ -313,9 +321,14 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     const check = checkHttpsEndpoint(payload.transport.url, policy)
     if (!check.ok) {
       return fail(
-        check.rule === 'customMcp.allow' || check.rule === 'customMcp.invalid' ? 'policy_blocked' : 'endpoint_refused',
+        check.rule === 'customMcp.allow' || check.rule === 'customMcp.invalid' || check.rule === 'customMcp.killSwitch'
+          ? 'policy_blocked'
+          : 'endpoint_refused',
         check.rule
       )
+    }
+    if (!listedHttpsServer(policy, payload.transport.url).listed) {
+      return fail('policy_blocked', 'customMcp.serverNotListed')
     }
     const secret = payload.secret?.trim()
     if (payload.auth.type !== 'none' && !secret) return fail('invalid_input')
@@ -390,11 +403,17 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     const first = reviewable(await deps.registry.get(input.id), policy)
     if (!first.ok) return first
     const reg = first.reg
-    const requested = input.allowedTools ? [...new Set(input.allowedTools)] : reg.tools.map((t) => t.name)
+    // No explicit choice = every tool the organisation's list permits; an explicit choice may not go beyond it.
+    const requested = input.allowedTools
+      ? [...new Set(input.allowedTools)]
+      : reg.tools.map((t) => t.name).filter((name) => toolRule(reg, policy, name) === null)
     if (requested.length === 0) return fail('invalid_input')
     const known = new Set(reg.tools.map((t) => t.name))
     if (requested.length > policy.maxTools || requested.some((name) => !known.has(name)))
       return fail('tool_not_allowed')
+    if (requested.some((name) => toolRule(reg, policy, name) !== null)) {
+      return fail('tool_not_allowed', 'customMcp.toolNotListed')
+    }
     const chosen = reg.tools.filter((t) => requested.includes(t.name))
     const argsHash = enableDigest(reg, requested)
     const writes = chosen.some((t) => customToolEffectClass(t) !== 'read')
@@ -424,6 +443,9 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     const policyNow = deps.policy()
     const again = reviewable(await deps.registry.get(input.id), policyNow)
     if (!again.ok) return again
+    if (requested.some((name) => toolRule(again.reg, policyNow, name) !== null)) {
+      return fail('tool_not_allowed', 'customMcp.toolNotListed')
+    }
     if (enableDigest(again.reg, requested) !== argsHash) return fail('review_required')
     const updated = await deps.registry.update(reg.id, (r) => ({
       ...r,
@@ -511,6 +533,7 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
           fresh.state === 'enabled' &&
           fresh.allowedTools.includes(tool) &&
           admits(fresh, policy) === null &&
+          toolRule(fresh, policy, tool) === null &&
           fresh.policyDigest === policyDigest(policy)
         return ok ? 'granted' : 'stale'
       }
@@ -562,6 +585,9 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     if (reg.state === 'policy_blocked') return fail('policy_blocked', reg.rule)
     if (reg.state !== 'enabled') return fail('review_required')
     if (!reg.allowedTools.includes(tool)) return fail('tool_not_allowed')
+    // Even a tool the owner enabled earlier is refused once the organisation's list no longer names it.
+    const listRule = toolRule(reg, deps.policy(), tool)
+    if (listRule) return fail('tool_not_allowed', listRule)
     return { ok: true as const, ...buildExecutor(reg, scope, signal), reg }
   }
 
