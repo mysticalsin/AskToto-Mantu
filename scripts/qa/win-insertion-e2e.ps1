@@ -370,7 +370,8 @@ function Invoke-WinAx {
       $process.StandardInput.BaseStream.Write($requestBytes, 0, $requestBytes.Length)
       $process.StandardInput.BaseStream.Flush()
     }
-    $process.StandardInput.Close()
+    # Close the raw pipe, not the StreamWriter: closing the writer flushes its encoding preamble (a UTF-8 BOM) into stdin.
+    $process.StandardInput.BaseStream.Close()
     if (-not $process.WaitForExit(30000)) {
       try { $process.Kill() } catch { }
       return [pscustomobject]@{ ok = $false; reason = 'helper_timeout'; result = $null }
@@ -391,7 +392,7 @@ function Invoke-WinAx {
         $probeProcess = [System.Diagnostics.Process]::Start($probe)
         $probeBytes = $script:Utf8NoBom.GetBytes($RequestJson)
         $probeProcess.StandardInput.BaseStream.Write($probeBytes, 0, $probeBytes.Length)
-        $probeProcess.StandardInput.Close()
+        $probeProcess.StandardInput.BaseStream.Close()
         $probeText = $probeProcess.StandardOutput.ReadToEnd()
         [void]$probeProcess.WaitForExit(20000)
         Write-Host ('DIAG stdin_probe ' + $probeText.Trim())
@@ -1223,7 +1224,8 @@ try {
   try {
     # Windows PowerShell in a classic console window; the window is found by its ConsoleWindowClass, not by process MainWindowHandle.
     $consoleBeforeHandles = @([WinInsertionE2ENative]::FindWindowsByClass('ConsoleWindowClass') | ForEach-Object { $_.ToInt64() })
-    $terminalProcess = Start-Process -FilePath $script:PowerShellExe -ArgumentList '-NoLogo -NoProfile -NoExit' -PassThru
+    # conhost.exe <command> hosts the shell in a classic console window even when Windows Terminal is the default terminal.
+    $terminalProcess = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\conhost.exe') -ArgumentList ($script:PowerShellExe + ' -NoLogo -NoProfile -NoExit') -PassThru
     [void]$script:ExternalProcessIds.Add([int]$terminalProcess.Id)
     $terminalHandle = [IntPtr]::Zero
     $terminalLimit = [DateTime]::UtcNow.AddSeconds(15)
@@ -1240,6 +1242,9 @@ try {
       Write-Diag 'conhost_window_unavailable' ([ordered]@{ launchedPid = [int]$terminalProcess.Id; exited = [bool]$terminalProcess.HasExited; windows = @(Get-VisibleWindowsForProcess -ProcessIds @([int]$terminalProcess.Id)) })
       throw 'conhost_window_unavailable'
     }
+    $childNames = @()
+    try { $childNames = @(Get-CimInstance -ClassName Win32_Process -Filter ('ParentProcessId=' + $terminalPid) -ErrorAction Stop | ForEach-Object { $_.Name }) } catch { }
+    Write-Diag 'conhost_window' ([ordered]@{ window = [WinInsertionE2ENative]::DescribeWindow($terminalHandle); ownerName = [string](Get-Process -Id $terminalPid -ErrorAction SilentlyContinue).ProcessName; childProcesses = $childNames })
     if (-not (Activate-Window -Handle $terminalHandle -ProcessId $terminalPid)) {
       Write-Diag 'conhost_activate_failed' ([ordered]@{ target = [WinInsertionE2ENative]::DescribeWindow($terminalHandle); foreground = [WinInsertionE2ENative]::DescribeWindow([WinInsertionE2ENative]::GetForegroundWindow()) })
       throw 'conhost_activate_failed'
