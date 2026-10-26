@@ -90,7 +90,14 @@ describe('migrate.mjs statement parsing and idempotency contract', () => {
       'operator_settings',
       'model_policy',
       'model_policy_history',
-      'seat_usage_daily'
+      'seat_usage_daily',
+      'meeting_sessions',
+      'meeting_claims',
+      'meeting_aliases',
+      'meeting_gaps',
+      'meeting_transcript_chunks',
+      'meeting_deliveries',
+      'meeting_audit'
     ])
     for (const table of fromAlter) {
       if (ALTER_ONLY_NEW_TABLES.has(table)) continue
