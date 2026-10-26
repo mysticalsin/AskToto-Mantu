@@ -19,7 +19,7 @@ import { superviseComputerControl, type SupervisedComputerControl } from './help
 import { createFileReceiptIo } from './receipt-file-io'
 import { createComputerReceiptLog } from './receipt-log'
 import { computerPlanApprovals } from './plan-approvals'
-import { confirmComputerPlan, type ComputerPlanConfirmRequest } from './plan-confirm'
+import { confirmComputerPlan, type ComputerPlanConfirmDeps, type ComputerPlanConfirmRequest } from './plan-confirm'
 
 export interface ComputerControlRuntimeOptions {
   /** True while Métis records a meeting: computer control refuses and the helper stays out of the capture path. */
@@ -108,15 +108,12 @@ export function runComputerPlan(request: ActionLoopRequest): Promise<ActionLoopR
  * confirmed never reaches the port.
  */
 export async function confirmAndRunComputerPlan(
+  /** The connector confirm broker and catalog revision (connector-runtime), passed by the CAP-24 caller. */
+  confirm: Pick<ComputerPlanConfirmDeps, 'broker' | 'catalogRevision'>,
   request: ComputerPlanConfirmRequest,
   lease?: ActionLoopRequest['lease']
 ): Promise<ActionLoopResult> {
-  // Loaded on use: the connector runtime (with its auth and Graph imports) is not part of starting computer control.
-  const { connectorCatalog, connectorConfirmBroker } = await import('../features/connectors/connector-runtime')
-  const confirmed = await confirmComputerPlan(
-    { broker: connectorConfirmBroker(), catalogRevision: () => connectorCatalog.current().revision },
-    request
-  )
+  const confirmed = await confirmComputerPlan(confirm, request)
   if (!confirmed.ok) {
     return {
       status: 'stopped',
