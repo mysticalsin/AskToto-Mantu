@@ -113,6 +113,66 @@ public static class WinInsertionE2ENative {
     return found;
   }
 
+  [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr hwnd);
+  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool attach);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageW(IntPtr hwnd, uint msg, IntPtr wParam, StringBuilder lParam);
+  [DllImport("user32.dll")] static extern IntPtr SendMessageW(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+  // Win32 WM_GETTEXT readback of a classic EDIT/RichEdit control (independent of UI Automation patterns).
+  public static string GetControlText(IntPtr hwnd) {
+    IntPtr length = SendMessageW(hwnd, 0x000E, IntPtr.Zero, IntPtr.Zero);
+    int n = (int)length;
+    if (n < 0) n = 0;
+    StringBuilder text = new StringBuilder(n + 2);
+    SendMessageW(hwnd, 0x000D, new IntPtr(n + 1), text);
+    return text.ToString();
+  }
+
+  public static string DescribeWindow(IntPtr hwnd) {
+    if (hwnd == IntPtr.Zero) return "none";
+    uint pid;
+    GetWindowThreadProcessId(hwnd, out pid);
+    StringBuilder text = new StringBuilder(256);
+    GetWindowText(hwnd, text, text.Capacity);
+    StringBuilder cls = new StringBuilder(256);
+    GetClassName(hwnd, cls, cls.Capacity);
+    return cls.ToString() + "|pid=" + pid + "|title=" + text.ToString();
+  }
+
+  public static IntPtr[] FindWindowsByClass(string className) {
+    System.Collections.Generic.List<IntPtr> list = new System.Collections.Generic.List<IntPtr>();
+    EnumWindowsProc callback = delegate(IntPtr hwnd, IntPtr lParam) {
+      StringBuilder cls = new StringBuilder(256);
+      GetClassName(hwnd, cls, cls.Capacity);
+      if (String.Equals(cls.ToString(), className, StringComparison.Ordinal) && IsWindowVisible(hwnd)) list.Add(hwnd);
+      return true;
+    };
+    EnumWindows(callback, IntPtr.Zero);
+    GC.KeepAlive(callback);
+    return list.ToArray();
+  }
+
+  public static bool ForceForeground(IntPtr hwnd) {
+    IntPtr fg = GetForegroundWindow();
+    uint ignored;
+    uint fgThread = fg == IntPtr.Zero ? 0u : GetWindowThreadProcessId(fg, out ignored);
+    uint targetThread = GetWindowThreadProcessId(hwnd, out ignored);
+    uint me = GetCurrentThreadId();
+    // An unassigned key (F24) tap makes this process the last-input owner so SetForegroundWindow is permitted.
+    SendKey(0x87, false);
+    SendKey(0x87, true);
+    bool a1 = false, a2 = false;
+    if (fgThread != 0 && fgThread != me) a1 = AttachThreadInput(me, fgThread, true);
+    if (targetThread != 0 && targetThread != me) a2 = AttachThreadInput(me, targetThread, true);
+    BringWindowToTop(hwnd);
+    ShowWindow(hwnd, 5);
+    bool result = SetForegroundWindow(hwnd);
+    if (a1) AttachThreadInput(me, fgThread, false);
+    if (a2) AttachThreadInput(me, targetThread, false);
+    return result;
+  }
+
   public static string[] ListWindows(int pid) {
     System.Collections.Generic.List<string> list = new System.Collections.Generic.List<string>();
     EnumWindowsProc callback = delegate(IntPtr hwnd, IntPtr lParam) {
@@ -404,7 +464,7 @@ function Activate-Window {
   try { $shell = New-Object -ComObject WScript.Shell } catch { }
   $limit = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
   do {
-    [void][WinInsertionE2ENative]::SetForegroundWindow($Handle)
+    [void][WinInsertionE2ENative]::ForceForeground($Handle)
     Start-Sleep -Milliseconds 150
     if ((Get-ForegroundWindowHandle) -eq $Handle) {
       if ($null -ne $shell) { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($shell) }
@@ -485,6 +545,8 @@ function Find-NotepadEditor {
   foreach ($element in (Get-DescendantElements -Root $root)) {
     try {
       $type = $element.Current.ControlType
+      $className = [string]$element.Current.ClassName
+      if ($className -in @('Edit', 'RichEditD2DPT', 'RICHEDIT50W') -and [int]$element.Current.NativeWindowHandle -ne 0) { return $element }
       if ($type -ne [System.Windows.Automation.ControlType]::Edit -and $type -ne [System.Windows.Automation.ControlType]::Document) { continue }
       $pattern = $null
       if ($element.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$pattern)) { return $element }
@@ -615,19 +677,26 @@ function Set-FieldFocus {
     [Parameter(Mandatory = $true)][string]$FieldId,
     [int]$TimeoutMs = 5000
   )
-  if (-not (Activate-Window -Handle $TestHost.handle -ProcessId $TestHost.pid)) { return $null }
+  if (-not (Activate-Window -Handle $TestHost.handle -ProcessId $TestHost.pid)) {
+    Write-Diag 'activate_failed' ([ordered]@{ field = $FieldId; target = [WinInsertionE2ENative]::DescribeWindow($TestHost.handle); foreground = [WinInsertionE2ENative]::DescribeWindow([WinInsertionE2ENative]::GetForegroundWindow()) })
+    return $null
+  }
   $limit = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+  $everFound = $false
+  $focusError = ''
   do {
     $element = Find-FieldElement -WindowHandle $TestHost.handle -NameOrId $FieldId
     if ($null -ne $element) {
+      $everFound = $true
       try {
         $element.SetFocus()
         Start-Sleep -Milliseconds 150
         if ((Get-ForegroundWindowHandle) -eq $TestHost.handle) { return $element }
-      } catch { }
+      } catch { $focusError = Get-ErrorDetail $_ }
     }
     Start-Sleep -Milliseconds 150
   } while ([DateTime]::UtcNow -lt $limit)
+  Write-Diag 'field_focus_failed' ([ordered]@{ field = $FieldId; elementFound = $everFound; focusError = $focusError; foreground = [WinInsertionE2ENative]::DescribeWindow([WinInsertionE2ENative]::GetForegroundWindow()); tree = @(Get-UiaTreeSummary -WindowHandle $TestHost.handle -Limit 12) })
   return $null
 }
 
@@ -729,6 +798,12 @@ function Get-NotepadEditorText {
     }
   } catch { }
   $value = Read-ElementText -Element $element
+  if (-not $value.supported) {
+    try {
+      $native = [int]$element.Current.NativeWindowHandle
+      if ($native -ne 0) { return [pscustomobject]@{ element = $element; supported = $true; text = [WinInsertionE2ENative]::GetControlText([IntPtr]$native); method = 'win32-wm_gettext' } }
+    } catch { }
+  }
   return [pscustomobject]@{ element = $element; supported = $value.supported; text = $value.text; method = $value.method }
 }
 
@@ -901,7 +976,7 @@ try {
     $landing = Wait-NotepadText -WindowHandle $notepadHandle -Expected 'Metis synthetic Notepad phrase 012345'
     $landed = $landing.supported -and [string]$landing.text -ceq 'Metis synthetic Notepad phrase 012345'
     $observation = New-Observation -HelperCall $insert -Landing $(if ($landed) { 'exact' } else { 'not_landed' }) -Readback $landing.method -FallbackReason $(if ($null -eq $insert) { 'snapshot_or_request_unavailable' } else { 'helper_failed' })
-    $outcomeOkay = $observation.outcome -eq 'verified' -or ($observation.outcome -eq 'unverified' -and $observation.reason -eq $null -and $landing.method -eq 'uia-text')
+    $outcomeOkay = $observation.outcome -eq 'verified' -or ($observation.outcome -eq 'unverified' -and $observation.reason -eq $null -and $landing.method -in @('uia-text', 'win32-wm_gettext'))
     $truthful = $observation.method -eq 'ax' -and -not $observation.terminal -and $observation.attempted
     $pass = $landed -and $outcomeOkay -and $truthful
     Add-CaseReceipt -CaseId 'C1' -Required $true -Expected $c1Expected -Observed $observation -Pass $pass
@@ -972,7 +1047,10 @@ try {
     Start-Sleep -Milliseconds 500
     Register-NewProcesses -BeforeIds $beforeEdge -ProcessName 'msedge'
     $edgeWindow = Find-EdgeWindow -Title 'Metis G24 E2E' -TimeoutMs 20000
-    if ($null -eq $edgeWindow) { throw 'edge_window_unavailable' }
+    if ($null -eq $edgeWindow) {
+      Write-Diag 'edge_window_unavailable' ([ordered]@{ launchedPid = [int]$edgeProcess.Id; exited = [bool]$edgeProcess.HasExited; processes = @(Get-Process -Name msedge -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.Id }).Count; windows = @(Get-VisibleWindowsForProcess -ProcessIds @(Get-Process -Name msedge -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.Id }) | Where-Object { $_ -like 'Chrome_WidgetWin*visible=True*' }) })
+      throw 'edge_window_unavailable'
+    }
     Register-NewProcesses -BeforeIds $beforeEdge -ProcessName 'msedge'
     $edgeHandle = $edgeWindow.MainWindowHandle
     if (-not (Activate-Window -Handle $edgeHandle -ProcessId $edgeWindow.Id)) { throw 'edge_activation_failed' }
@@ -1086,14 +1164,35 @@ try {
   $c3Expected = [ordered]@{ outcome = 'unverified'; method = 'ax'; terminal = $true; attempted = $true; landing = 'typed_without_enter'; trailingSpaceTrimmed = $true; required = $true }
   $terminalProcess = $null
   try {
-    $terminalProcess = Start-Process -FilePath $script:PowerShellExe -ArgumentList '-NoLogo -NoProfile -NoExit' -PassThru
+    # Launch a classic conhost window explicitly so the default-terminal setting cannot redirect it to another terminal app.
+    $consoleBeforeHandles = @([WinInsertionE2ENative]::FindWindowsByClass('ConsoleWindowClass') | ForEach-Object { $_.ToInt64() })
+    $terminalProcess = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\conhost.exe') -ArgumentList ('"' + $script:PowerShellExe + '" -NoLogo -NoProfile -NoExit') -PassThru
     [void]$script:ExternalProcessIds.Add([int]$terminalProcess.Id)
-    $terminalHandle = Wait-ForWindowHandle -Process $terminalProcess -TimeoutMs 12000
+    $terminalHandle = [IntPtr]::Zero
+    $terminalLimit = [DateTime]::UtcNow.AddSeconds(15)
+    do {
+      foreach ($candidate in @([WinInsertionE2ENative]::FindWindowsByClass('ConsoleWindowClass'))) {
+        if ($consoleBeforeHandles -notcontains $candidate.ToInt64()) { $terminalHandle = $candidate; break }
+      }
+      if ($terminalHandle -ne [IntPtr]::Zero) { break }
+      Start-Sleep -Milliseconds 250
+    } while ([DateTime]::UtcNow -lt $terminalLimit)
     $terminalPid = if ($terminalHandle -ne [IntPtr]::Zero) { [WinInsertionE2ENative]::WindowProcessId($terminalHandle) } else { 0 }
-    if ($terminalHandle -eq [IntPtr]::Zero -or -not (Activate-Window -Handle $terminalHandle -ProcessId $terminalPid)) { throw 'conhost_window_unavailable' }
+    if ($terminalPid -gt 0) { [void]$script:ExternalProcessIds.Add($terminalPid) }
+    if ($terminalHandle -eq [IntPtr]::Zero) {
+      Write-Diag 'conhost_window_unavailable' ([ordered]@{ launchedPid = [int]$terminalProcess.Id; exited = [bool]$terminalProcess.HasExited; windows = @(Get-VisibleWindowsForProcess -ProcessIds @([int]$terminalProcess.Id)) })
+      throw 'conhost_window_unavailable'
+    }
+    if (-not (Activate-Window -Handle $terminalHandle -ProcessId $terminalPid)) {
+      Write-Diag 'conhost_activate_failed' ([ordered]@{ target = [WinInsertionE2ENative]::DescribeWindow($terminalHandle); foreground = [WinInsertionE2ENative]::DescribeWindow([WinInsertionE2ENative]::GetForegroundWindow()) })
+      throw 'conhost_activate_failed'
+    }
     Start-Sleep -Milliseconds 400
     $consoleBefore = Get-ConsoleText -WindowHandle $terminalHandle
-    if (-not $consoleBefore.supported) { throw 'conhost_uia_readback_unavailable_before' }
+    if (-not $consoleBefore.supported) {
+      Write-Diag 'conhost_uia_readback_unavailable' ([ordered]@{ tree = @(Get-UiaTreeSummary -WindowHandle $terminalHandle -Limit 12) })
+      throw 'conhost_uia_readback_unavailable_before'
+    }
     $snapshot = Invoke-WinAx -Command 'ax-focus-snapshot'
     $terminalText = 'echo metis-e2e-marker' + '  '
     $requestJson = if ($snapshot.ok -and [string]$snapshot.result.status -eq 'ok') { New-AxRequestJson -Snapshot $snapshot.result -Text $terminalText } else { $null }

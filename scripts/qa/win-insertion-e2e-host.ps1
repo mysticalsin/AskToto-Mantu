@@ -103,6 +103,7 @@ $timer.Add_Tick(({
 }).GetNewClosure())
 
 $form.Add_Shown(({
+  $form.Activate()
   $singleLine.Focus() | Out-Null
   $singleLine.Select($singleLine.TextLength, 0)
 }).GetNewClosure())
