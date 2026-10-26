@@ -54,6 +54,11 @@ export function createAutoBackup(ports: AutoBackupPorts) {
 
   const setStatus = (next: Partial<BackupStatus> & { state: BackupState }): void => {
     status = { bytesDone: status.bytesDone, bytesTotal: ports.bytesTotal, nextAttemptAt: null, ...next }
+    try {
+      ports.onStatus?.({ ...status })
+    } catch {
+      // A broken observer must not change the schedule.
+    }
   }
   const persist = async (patch: Partial<SpeechBackupState>): Promise<void> => {
     if (!state) return
@@ -86,8 +91,8 @@ export function createAutoBackup(ports: AutoBackupPorts) {
     ready = true
     diskWaitBytes = null
     readyStatus()
-    await persist({ attempts: 0, consecutiveTamper: 0, lastErrorKind: null, nextAttemptAt: null })
     if (announce) ports.audit('speech.backup.ready', { componentId: ports.componentId })
+    await persist({ attempts: 0, consecutiveTamper: 0, lastErrorKind: null, nextAttemptAt: null })
   }
   const applyBlock = (): boolean => {
     const reason = ports.blockReason()

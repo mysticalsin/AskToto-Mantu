@@ -35,7 +35,8 @@ async function metadataFilesPresent(paths: readonly string[]): Promise<boolean> 
 
 async function parakeetReady(options: AsrMetadataReadinessOptions, dir: string): Promise<boolean> {
   if (options.profile.profile === 'lean') {
-    return options.selectedEngine === 'parakeet' ? options.resolveLeanComponent('parakeet') : false
+    // Lean Parakeet is the backup and resolves whatever engine is selected (gated by the backup state).
+    return options.resolveLeanComponent('parakeet')
   }
   return metadataFilesPresent(options.parakeetFiles.map((name) => join(dir, name)))
 }

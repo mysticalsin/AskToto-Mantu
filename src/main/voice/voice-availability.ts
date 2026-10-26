@@ -15,18 +15,22 @@ export interface CommandSpeechAvailabilityInput {
   /** The cached, last-known presence of the Parakeet model files. */
   readonly parakeetPresent: boolean
   /**
-   * False on a lean package: it bundles no Parakeet model and cannot fetch or install one, so selecting Parakeet is
-   * not enough and the model must already be on disk. Defaults to true (the full package fetches it on demand).
+   * The lean on-device backup (LS-2), or 'not-applicable' on a full package that bundles Parakeet. Lean has no other
+   * source of the model: 'ready' is usable, 'downloading' is on its way, and 'unavailable' (failed, off, blocked,
+   * waiting for space) is not.
    */
-  readonly parakeetFetchable?: boolean
+  readonly parakeetBackup?: 'ready' | 'downloading' | 'unavailable' | 'not-applicable'
 }
 
 export function commandSpeechAvailability(input: CommandSpeechAvailabilityInput): CommandMicAvailabilityResult {
   if (!input.authenticated) return { ok: false, reason: 'unauthorized' }
   if (!input.localSpeechAllowed) return { ok: false, reason: 'policy_blocked' }
+  const backup = input.parakeetBackup ?? 'not-applicable'
+  if (backup === 'ready') return { ok: true }
+  if (backup === 'downloading') return { ok: false, reason: 'model_downloading' }
+  if (backup === 'unavailable') return { ok: false, reason: 'not_installed' }
+  // Full packages fetch the Parakeet model on demand.
   if (input.parakeetPresent) return { ok: true }
-  // A full package fetches the Parakeet model on demand; a lean package cannot, so it says so instead of failing later.
-  if (input.parakeetFetchable === false) return { ok: false, reason: 'not_installed' }
   if (input.asrEngine === 'parakeet') return { ok: true }
   return { ok: false, reason: 'unsupported_engine' }
 }

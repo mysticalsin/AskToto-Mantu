@@ -32,6 +32,7 @@ import type { ChordWatcherEvent } from './chord-watcher'
 import { createVoiceChordWiring, type VoiceChordWiring } from './chord-wiring'
 import { METIS_PACKAGE_PROFILE } from '@shared/package-profile'
 import { commandSpeechAvailability, createParakeetPresence } from './voice-availability'
+import { onSpeechBackupUsableChange, speechBackupAvailability } from '../speech-backup-status'
 import type { WalkthroughIpcSurface } from '../ipc/walkthrough-ipc'
 import { VoiceSession, type VoiceAuditPhase, type VoiceTurnClaim } from './voice-session'
 
@@ -362,6 +363,8 @@ export function createCommandMicAvailability(deps: {
   modelReady(): Promise<boolean>
 }): { availability(): CommandMicAvailabilityResult; refreshPresence(): Promise<boolean> } {
   const presence = createParakeetPresence(deps.modelReady)
+  // The backup becoming usable (or not) changes what the model probe finds; refresh instead of waiting for a poll.
+  onSpeechBackupUsableChange(() => void presence.refresh())
   return {
     refreshPresence: presence.refresh,
     availability() {
@@ -374,7 +377,7 @@ export function createCommandMicAvailability(deps: {
         ).ok,
         asrEngine: settings.asrEngine,
         parakeetPresent: presence.get(),
-        parakeetFetchable: METIS_PACKAGE_PROFILE !== 'lean'
+        parakeetBackup: METIS_PACKAGE_PROFILE === 'lean' ? speechBackupAvailability() : 'not-applicable'
       })
     }
   }

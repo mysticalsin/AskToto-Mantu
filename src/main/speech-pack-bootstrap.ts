@@ -44,6 +44,7 @@ import {
   createSpeechBackupStateStore,
   speechBackupStatePath
 } from './features/components/speech-pack/speech-backup-state'
+import { publishSpeechBackupStatus } from './speech-backup-status'
 import { armOnce } from './infra/scheduler/speech-backup-schedule'
 import { localModelFactsFromMain, startComponentOffload } from './component-offload-bootstrap'
 import { rm } from 'node:fs/promises'
@@ -190,8 +191,10 @@ export function startSpeechPackDesktopFromMain(options: {
               await rm(join(options.rootDir, '.staging', component.id), { recursive: true, force: true })
             },
             subscribe: (listener) => service.subscribe(listener),
+            onStatus: publishSpeechBackupStatus,
             audit: (event, detail) => auditLog(event, detail)
           })
+          publishSpeechBackupStatus(backup.status())
           void backup.start()
           return backup
         }

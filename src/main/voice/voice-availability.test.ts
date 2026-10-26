@@ -66,18 +66,42 @@ describe('createParakeetPresence', () => {
   })
 })
 
-describe('commandSpeechAvailability on a lean package (no bundled or fetchable Parakeet)', () => {
-  const lean = { ...base, parakeetFetchable: false }
-
-  it('selecting Parakeet is not enough: without the model on disk command speech is unavailable, never ok', () => {
-    expect(commandSpeechAvailability(lean)).toEqual({ ok: false, reason: 'not_installed' })
+describe('commandSpeechAvailability on a lean package (the on-device backup is the only Parakeet)', () => {
+  it('is ok only when the backup is ready, whatever the selected engine and cached presence say', () => {
+    for (const asrEngine of ['parakeet', 'whisper', 'apple']) {
+      expect(commandSpeechAvailability({ ...base, asrEngine, parakeetPresent: false, parakeetBackup: 'ready' })).toEqual({
+        ok: true
+      })
+    }
   })
 
-  it('a lean install that does have the Parakeet speech pack ready stays available', () => {
-    expect(commandSpeechAvailability({ ...lean, parakeetPresent: true })).toEqual({ ok: true })
+  it('reports model_downloading while the backup is on its way', () => {
+    expect(commandSpeechAvailability({ ...base, parakeetPresent: false, parakeetBackup: 'downloading' })).toEqual({
+      ok: false,
+      reason: 'model_downloading'
+    })
+  })
+
+  it('reports not_installed when the backup failed, is off or is blocked, even if a stale presence says present', () => {
+    expect(commandSpeechAvailability({ ...base, parakeetPresent: true, parakeetBackup: 'unavailable' })).toEqual({
+      ok: false,
+      reason: 'not_installed'
+    })
+  })
+
+  it('puts policy and authentication first', () => {
+    expect(commandSpeechAvailability({ ...base, localSpeechAllowed: false, parakeetBackup: 'ready' })).toEqual({
+      ok: false,
+      reason: 'policy_blocked'
+    })
+    expect(commandSpeechAvailability({ ...base, authenticated: false, parakeetBackup: 'ready' })).toEqual({
+      ok: false,
+      reason: 'unauthorized'
+    })
   })
 
   it('a full package keeps the on-demand Parakeet behaviour', () => {
-    expect(commandSpeechAvailability({ ...base, parakeetFetchable: true })).toEqual({ ok: true })
+    expect(commandSpeechAvailability({ ...base, parakeetBackup: 'not-applicable' })).toEqual({ ok: true })
+    expect(commandSpeechAvailability(base)).toEqual({ ok: true })
   })
 })

@@ -49,5 +49,7 @@ export interface AutoBackupPorts {
   /** Cancels any transfer and removes the partial download (never the verified pack). */
   discardPartial: () => Promise<void>
   subscribe: (listener: (progress: SpeechPackProgress) => void) => () => void
+  /** Told of every status change (the ASR layer and settings read it); never throws into the orchestrator. */
+  onStatus?: (status: BackupStatus) => void
   audit: (event: BackupAuditEvent, detail: Record<string, unknown>) => void
 }

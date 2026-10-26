@@ -78,7 +78,12 @@ export interface DictationSessionDeps {
     windowVisible(): boolean
     /** Any lease holds the microphone, or a voice turn is about to. A dictation never preempts and never queues. */
     captureBusy(): boolean
-    availability(): { ok: true } | { ok: false; reason: 'policy_blocked' | 'unsupported_engine' | 'unauthorized' | 'not_installed' }
+    availability():
+      | { ok: true }
+      | {
+          ok: false
+          reason: 'policy_blocked' | 'unsupported_engine' | 'unauthorized' | 'not_installed' | 'model_downloading'
+        }
   }
   activation: {
     /** Mint the dictation hardware activation from main's own window frame. False when main cannot. */

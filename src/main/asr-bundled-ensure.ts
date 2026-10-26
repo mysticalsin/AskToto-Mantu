@@ -44,6 +44,7 @@ import { readSpeechPackProfile, legacyRuntimeClosureAvailable } from './features
 
 import {
   ASR_SPEECH_PACK_MISSING,
+  leanMissingMessage,
   ASR_SPEECH_PROFILE_INVALID,
   AsrSpeechPackNotReadyError,
   requireLeanSpeechPack,
@@ -212,10 +213,7 @@ async function parakeetFilesReadyForProfile(
   profile: Awaited<ReturnType<typeof speechPackBuildProfile>>
 ): Promise<boolean> {
   if (profile.profile === null) return false
-  if (profile.profile === 'lean')
-    return (
-      selectedAsrEngine() === 'parakeet' && (await resolveSelectedSpeechPack('parakeet')).readiness?.status === 'ready'
-    )
+  if (profile.profile === 'lean') return (await resolveSelectedSpeechPack('parakeet')).readiness?.status === 'ready'
   return PARAKEET_REQUIRED_FILES.every((name) => filePresent(join(dir, name)))
 }
 
@@ -386,8 +384,8 @@ export async function asrAssetsStatusSnapshot(): Promise<AsrAssetsProgress & { r
       ready: false,
       status: 'error',
       progress: 0,
-      label: ASR_SPEECH_PACK_MISSING,
-      error: ASR_SPEECH_PACK_MISSING,
+      label: leanMissingMessage(),
+      error: leanMissingMessage(),
       reason: 'lean-pack-not-installed'
     }
   }
@@ -582,11 +580,8 @@ async function runParakeetEnsure(operation: ParakeetEnsureOperation, onProgress?
   const profile = await speechPackBuildProfile()
   if (profile.profile === null) throw new AsrSpeechPackNotReadyError('invalid-profile')
   if (profile.profile === 'lean') {
-    if (
-      selectedAsrEngine() !== 'parakeet' ||
-      (await resolveSelectedSpeechPack('parakeet')).readiness?.status !== 'ready'
-    ) {
-      throw new AsrSpeechPackNotReadyError('lean-pack-not-installed')
+    if ((await resolveSelectedSpeechPack('parakeet')).readiness?.status !== 'ready') {
+      throw new AsrSpeechPackNotReadyError('lean-pack-not-installed', 'parakeet')
     }
     onProgress?.(100)
     return

@@ -40,6 +40,7 @@ const NOT_OWNER_DATA: ReadonlyMap<string, string> = new Map([
   ['boot-incomplete.json', 'boot sentinel, no content'],
   ['.cloudflare-key-seeded', 'install marker'],
   ['component-offload-receipts.json', 'component install receipts, no owner content'],
+  ['speech-backup-state.json', 'on-device speech backup schedule (identity, resume nonce, counters), no owner content'],
   [
     'handoff-nonces.json',
     'single-use metis:// handoff nonces and their expiry (G37): replay protection, no owner content'

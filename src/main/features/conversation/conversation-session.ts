@@ -47,7 +47,12 @@ export interface ConversationSessionDeps {
     windowVisible(): boolean
     /** A voice turn, a dictation or an explicit panel lease holds the microphone. */
     captureBusy(): boolean
-    availability(): { ok: true } | { ok: false; reason: 'policy_blocked' | 'unsupported_engine' | 'unauthorized' | 'not_installed' }
+    availability():
+      | { ok: true }
+      | {
+          ok: false
+          reason: 'policy_blocked' | 'unsupported_engine' | 'unauthorized' | 'not_installed' | 'model_downloading'
+        }
   }
   utterance: {
     /** Open one listening window as a voice turn. Never throws; a refusal names the reason. */
