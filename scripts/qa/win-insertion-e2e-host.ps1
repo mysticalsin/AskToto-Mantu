@@ -84,8 +84,26 @@ $timer.Add_Tick(({
     if ($null -eq $request -or [string]::IsNullOrWhiteSpace([string]$request.id)) { return }
     if ([string]$request.id -eq $channelState.LastRequestId) { return }
 
+    # Optional fixture control from the driver: focus a real control inside this process, optionally pre-fill it.
+    $focusName = ''
+    $setText = ''
+    if ($null -ne $request.PSObject.Properties['focus']) { $focusName = [string]$request.focus }
+    if ($null -ne $request.PSObject.Properties['setText']) { $setText = [string]$request.setText }
+    $focused = ''
+    if (-not [string]::IsNullOrEmpty($focusName)) {
+      $target = $null
+      foreach ($candidate in @($singleLine, $multiLine, $password, $pin)) { if ($candidate.Name -eq $focusName) { $target = $candidate } }
+      if ($null -ne $target) {
+        $form.Activate()
+        if (-not [string]::IsNullOrEmpty($setText)) { $target.Text = $setText }
+        [void]$target.Focus()
+        $target.Select($target.TextLength, 0)
+        $focused = $focusName
+      }
+    }
     $snapshot = [ordered]@{
       id = [string]$request.id
+      focused = $focused
       singleLine = [string]$singleLine.Text
       multiLine = [string]$multiLine.Text
       passwordLength = [int]$password.Text.Length

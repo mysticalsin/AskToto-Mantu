@@ -353,7 +353,6 @@ function Invoke-WinAx {
   $info.RedirectStandardInput = $true
   $info.RedirectStandardOutput = $true
   $info.RedirectStandardError = $true
-  $info.StandardInputEncoding = $script:Utf8NoBom
   $info.StandardOutputEncoding = $script:Utf8NoBom
   $info.StandardErrorEncoding = $script:Utf8NoBom
 
@@ -364,8 +363,10 @@ function Invoke-WinAx {
     $stdoutTask = $process.StandardOutput.ReadToEndAsync()
     $stderrTask = $process.StandardError.ReadToEndAsync()
     if ($null -ne $RequestJson) {
-      $process.StandardInput.Write($RequestJson)
-      $process.StandardInput.Flush()
+      # .NET Framework has no StandardInputEncoding: write UTF-8 (no BOM) bytes straight to the pipe, as node does.
+      $requestBytes = $script:Utf8NoBom.GetBytes($RequestJson)
+      $process.StandardInput.BaseStream.Write($requestBytes, 0, $requestBytes.Length)
+      $process.StandardInput.BaseStream.Flush()
     }
     $process.StandardInput.Close()
     if (-not $process.WaitForExit(30000)) {
@@ -387,6 +388,13 @@ function Invoke-WinAx {
   } finally {
     $process.Dispose()
   }
+}
+
+function Write-SnapshotDiag {
+  param([string]$Tag, [object]$SnapshotCall)
+  if ($null -eq $SnapshotCall -or -not $SnapshotCall.ok) { Write-Diag $Tag ([ordered]@{ ok = $false; reason = [string]$SnapshotCall.reason }); return }
+  $r = $SnapshotCall.result
+  Write-Diag $Tag ([ordered]@{ status = [string]$r.status; role = [string]$r.role; bundleId = [string]$r.bundleId; secure = [bool]$r.secure; editable = [bool]$r.editable; terminal = [bool]$r.terminal; valueTooLarge = [bool]$r.valueTooLarge; hasSelection = ($null -ne $r.selection); hasHash = (-not [string]::IsNullOrWhiteSpace([string]$r.valueHash)) })
 }
 
 function Get-Sha256 {
@@ -649,14 +657,16 @@ function Stop-TestHost {
 function Read-HostState {
   param(
     [Parameter(Mandatory = $true)][object]$TestHost,
-    [int]$TimeoutMs = 6000
+    [int]$TimeoutMs = 6000,
+    [string]$Focus = '',
+    [string]$SetText = ''
   )
 
   $requestPath = Join-Path $TestHost.channel 'request.json'
   $responsePath = Join-Path $TestHost.channel 'response.json'
   $id = [Guid]::NewGuid().ToString('N')
   if ([System.IO.File]::Exists($responsePath)) { [System.IO.File]::Delete($responsePath) }
-  $body = ConvertTo-Json -InputObject ([ordered]@{ id = $id }) -Compress -Depth 2
+  $body = ConvertTo-Json -InputObject ([ordered]@{ id = $id; focus = $Focus; setText = $SetText }) -Compress -Depth 2
   [System.IO.File]::WriteAllText($requestPath, $body, $script:Utf8NoBom)
   $limit = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
   do {
@@ -672,6 +682,8 @@ function Read-HostState {
 }
 
 function Set-FieldFocus {
+  # The host focuses its own real control (Win32 SetFocus inside the host process); the driver only brings the
+  # window to the foreground and confirms it. This does not depend on UI Automation proxies being available.
   param(
     [Parameter(Mandatory = $true)][object]$TestHost,
     [Parameter(Mandatory = $true)][string]$FieldId,
@@ -681,22 +693,18 @@ function Set-FieldFocus {
     Write-Diag 'activate_failed' ([ordered]@{ field = $FieldId; target = [WinInsertionE2ENative]::DescribeWindow($TestHost.handle); foreground = [WinInsertionE2ENative]::DescribeWindow([WinInsertionE2ENative]::GetForegroundWindow()) })
     return $null
   }
+  $state = Read-HostState -TestHost $TestHost -Focus $FieldId
+  if ($null -eq $state) {
+    Write-Diag 'host_focus_no_response' ([ordered]@{ field = $FieldId })
+    return $null
+  }
   $limit = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
-  $everFound = $false
-  $focusError = ''
   do {
-    $element = Find-FieldElement -WindowHandle $TestHost.handle -NameOrId $FieldId
-    if ($null -ne $element) {
-      $everFound = $true
-      try {
-        $element.SetFocus()
-        Start-Sleep -Milliseconds 150
-        if ((Get-ForegroundWindowHandle) -eq $TestHost.handle) { return $element }
-      } catch { $focusError = Get-ErrorDetail $_ }
-    }
+    if ((Get-ForegroundWindowHandle) -eq $TestHost.handle) { return [pscustomobject]@{ focused = $true; field = $FieldId; hostFocused = [string]$state.focused } }
+    [void][WinInsertionE2ENative]::ForceForeground($TestHost.handle)
     Start-Sleep -Milliseconds 150
   } while ([DateTime]::UtcNow -lt $limit)
-  Write-Diag 'field_focus_failed' ([ordered]@{ field = $FieldId; elementFound = $everFound; focusError = $focusError; foreground = [WinInsertionE2ENative]::DescribeWindow([WinInsertionE2ENative]::GetForegroundWindow()); tree = @(Get-UiaTreeSummary -WindowHandle $TestHost.handle -Limit 12) })
+  Write-Diag 'field_focus_failed' ([ordered]@{ field = $FieldId; hostFocused = [string]$state.focused; foreground = [WinInsertionE2ENative]::DescribeWindow([WinInsertionE2ENative]::GetForegroundWindow()) })
   return $null
 }
 
@@ -724,6 +732,7 @@ function Invoke-HostFieldInsert {
     return [pscustomobject]@{ snapshot = $null; insert = $null; reason = 'field_focus_unavailable'; requestBuilt = $false }
   }
   $snapshotCall = Invoke-WinAx -Command 'ax-focus-snapshot'
+  Write-SnapshotDiag -Tag ('snapshot_' + $FieldId) -SnapshotCall $snapshotCall
   if (-not $snapshotCall.ok -or [string]$snapshotCall.result.status -ne 'ok') {
     return [pscustomobject]@{ snapshot = $snapshotCall; insert = $null; reason = $(if ($snapshotCall.ok) { 'snapshot_no_focus' } else { $snapshotCall.reason }); requestBuilt = $false }
   }
@@ -933,6 +942,19 @@ try {
       codeOnPath = ($null -ne (Get-Command code -ErrorAction SilentlyContinue))
     })
 
+  # UI Automation proxy probe: does a fresh client see classic Win32 controls as Edit with ValuePattern, with and
+  # without the managed client-side providers? Diagnostics only; no case outcome depends on it.
+  $probeHost = $null
+  try {
+    $probeHost = Start-TestHost -Label 'probe'
+    $probePath = Join-Path $script:RepoRoot 'scripts\qa\win-insertion-e2e-probe.ps1'
+    foreach ($probeMode in @('plain', 'providers')) {
+      $probeOutput = & $script:PowerShellExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $probePath -TargetPid $probeHost.pid -Mode $probeMode 2>&1
+      Write-Host ('DIAG uia_probe_' + $probeMode + ' ' + (($probeOutput | Out-String).Trim()))
+    }
+  } catch { Write-Diag 'uia_probe_error' ([ordered]@{ detail = (Get-ErrorDetail $_) }) }
+  finally { if ($null -ne $probeHost) { Stop-TestHost -TestHost $probeHost } }
+
   # C1 — Notepad, empty document, independently read with UI Automation.
   $c1Expected = [ordered]@{ outcome = @('verified', 'unverified'); method = 'ax'; terminal = $false; attempted = $true; landing = 'exact'; required = $true }
   $notepad = $null
@@ -966,11 +988,12 @@ try {
       Write-Diag 'notepad_editor_unavailable' ([ordered]@{ launchedPid = [int]$notepad.Id; windowPid = $notepadPid; foreground = ([WinInsertionE2ENative]::GetForegroundWindow()).ToInt64(); handle = $notepadHandle.ToInt64(); windows = @(Get-VisibleWindowsForProcess -ProcessIds @([int]$notepad.Id, $notepadPid)); tree = @(Get-UiaTreeSummary -WindowHandle $notepadHandle) })
       throw 'notepad_editor_unavailable'
     }
-    $editor.SetFocus()
+    try { $editor.SetFocus() } catch { Write-Diag 'notepad_setfocus' ([ordered]@{ detail = (Get-ErrorDetail $_) }) }
     Start-Sleep -Milliseconds 150
     $initial = Get-NotepadEditorText -WindowHandle $notepadHandle
     if (-not $initial.supported -or [string]$initial.text -cne '') { throw 'notepad_empty_document_unverified' }
     $snapshot = Invoke-WinAx -Command 'ax-focus-snapshot'
+    Write-SnapshotDiag -Tag 'snapshot_notepad' -SnapshotCall $snapshot
     $requestJson = if ($snapshot.ok -and [string]$snapshot.result.status -eq 'ok') { New-AxRequestJson -Snapshot $snapshot.result -Text 'Metis synthetic Notepad phrase 012345' } else { $null }
     $insert = if ($null -ne $requestJson) { Invoke-WinAx -Command 'ax-insert' -RequestJson $requestJson } else { $null }
     $landing = Wait-NotepadText -WindowHandle $notepadHandle -Expected 'Metis synthetic Notepad phrase 012345'
@@ -1067,6 +1090,7 @@ try {
     $edgeInputElement.SetFocus()
     Start-Sleep -Milliseconds 200
     $edgeInputSnapshot = Invoke-WinAx -Command 'ax-focus-snapshot'
+    Write-SnapshotDiag -Tag 'snapshot_edge_input' -SnapshotCall $edgeInputSnapshot
     $edgeInputRequest = if ($edgeInputSnapshot.ok -and [string]$edgeInputSnapshot.result.status -eq 'ok') { New-AxRequestJson -Snapshot $edgeInputSnapshot.result -Text $edgeInputText } else { $null }
     $edgeInputInsert = if ($null -ne $edgeInputRequest) { Invoke-WinAx -Command 'ax-insert' -RequestJson $edgeInputRequest } else { $null }
     $edgeInputReadback = Wait-ElementText -WindowHandle $edgeHandle -FieldId 'E2E browser input' -Expected $edgeInputText
@@ -1194,6 +1218,7 @@ try {
       throw 'conhost_uia_readback_unavailable_before'
     }
     $snapshot = Invoke-WinAx -Command 'ax-focus-snapshot'
+    Write-SnapshotDiag -Tag 'snapshot_conhost' -SnapshotCall $snapshot
     $terminalText = 'echo metis-e2e-marker' + '  '
     $requestJson = if ($snapshot.ok -and [string]$snapshot.result.status -eq 'ok') { New-AxRequestJson -Snapshot $snapshot.result -Text $terminalText } else { $null }
     if ($null -eq $requestJson) { throw 'conhost_snapshot_request_unavailable' }
@@ -1264,8 +1289,9 @@ try {
   try {
     $testHost = Start-TestHost -Label 'c7'
     $element = Set-FieldFocus -TestHost $testHost -FieldId 'singleLineBox'
-    if ($null -eq $element -or -not (Set-UiValue -Element $element -Value 'Original fixture')) { throw 'ctrl_fixture_unavailable' }
-    $element.SetFocus()
+    if ($null -eq $element) { throw 'ctrl_fixture_unavailable' }
+    $fixtureState = Read-HostState -TestHost $testHost -Focus 'singleLineBox' -SetText 'Original fixture'
+    if ($null -eq $fixtureState -or [string]$fixtureState.singleLine -cne 'Original fixture') { throw 'ctrl_fixture_unavailable' }
     [void](Send-Key -VirtualKey 0x23) # End places the caret after the known initial value.
     Start-Sleep -Milliseconds 80
     [void](Send-Key -VirtualKey 0x23 -KeyUp)
