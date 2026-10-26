@@ -4,12 +4,10 @@ import { ensureWhisperWorkerProfile } from './whisper-profile-admission'
 import { collapseRepeatedPhrase, isNonSpeechLine, repeatKey } from '@shared/transcript-filter'
 import { detectLanguage, detectLanguages } from '@shared/lang-id'
 import {
-  assertCloudOnlyAllowsEngine,
-  CLOUD_ONLY_LOCAL_FALLBACK_BLOCKED,
   resolveEnterpriseLiveProfile,
   type EnterpriseLiveProfile
 } from '@shared/enterprise-live-profile'
-import { effectiveCloudSttProvider, shouldUseCloudSttEngine } from '@shared/cloud-stt-provider'
+import { effectiveCloudSttProvider } from '@shared/cloud-stt-provider'
 import {
   resolveNova3LanguageQuery,
   resolveNova3LanguageQueryPinned,
@@ -55,10 +53,19 @@ import {
   themRecoveryFailureIsNoop
 } from './listen-capture-state'
 import type { CaptureDegraded, CaptureHealth, CaptureSelectionOutcome } from './listen-capture-state'
-import { settleStopCallbacks, type StopDrainCallback } from './listen-stop-drain'
+import {
+  CLOUD_STT_FINALIZE_INCOMPLETE_MSG,
+  STOP_DRAIN_INCOMPLETE_MSG,
+  STOP_FLUSH_INCOMPLETE_MSG,
+  settleStopCallbacks,
+  type StopDrainCallback,
+  type StopDrainOperation
+} from './listen-stop-drain'
 import {
   createListenAudioChannels,
   playListenChime,
+  releaseBrokerRetainedCapture,
+  type BrokerRetainedCapture,
   type ListenAudioChannel,
   type ListenMicCapture
 } from './listen-audio-channels'
@@ -78,6 +85,7 @@ export {
 } from './listen-capture-state'
 export type { CaptureDegraded, CaptureHealth, CaptureSelectionOutcome } from './listen-capture-state'
 export { sysRetryDelayMs }
+export { cloudSttLanguageForListen } from './listen-cloud-language'
 import {
   PROBE_EVERY,
   PROBE_MIN_WORDS_AGGRESSIVE,
@@ -106,6 +114,7 @@ import {
   revokedCaptureMessage
 } from './listen-notes'
 import { cloudTrackListeners } from './listen-cloud-track'
+import { resolveStartEngine, whisperFallbackGate } from './listen-engine-fallback'
 import { feedEmptyIsEcho, trimQueue } from './listen-queue-policy'
 import { classifyTurn, type TurnTrigger } from './listen-question'
 import { recognizerStatusFor, statusAfterLanguageChange, type RecognizerStatus } from './listen-recognizer-status'
@@ -122,29 +131,6 @@ export { recognizerStatusFor, type RecognizerStatus } from './listen-recognizer-
 
 const SR = 16000
 const NO_SPEECH_WARNING_MS = 30_000
-
-/**
- * Build Nova-3 / Soniox language opts for a Listen cloud STT session from Settings.asrLanguage.
- * Used by session authorize / URL builders; Keep in sync with start()/setLanguage refs.
- */
-export function cloudSttLanguageForListen(
-  asrLanguage: string | undefined | null,
-  pinnedLang?: string | null
-): {
-  asrLanguage: string
-  pinnedLang: string | null
-  nova: ReturnType<typeof resolveNova3LanguageQuery>
-  soniox: ReturnType<typeof resolveSonioxLanguageConfig>
-} {
-  const lang = (asrLanguage ?? 'auto').trim() || 'auto'
-  const pin = (pinnedLang ?? '').trim() || null
-  return {
-    asrLanguage: lang,
-    pinnedLang: pin,
-    nova: resolveNova3LanguageQueryPinned(lang, pin),
-    soniox: resolveSonioxLanguageConfigPinned(lang, pin)
-  }
-}
 
 // The AudioWorklet module is loaded from an inlined Blob URL (created once, reused) so it resolves in
 // both the Vite dev server and the packaged Electron build. See whisper-worklet-src.ts for the why.
@@ -170,17 +156,11 @@ const WINDOW_SEC = 6
 const MAX_QUEUE = 32
 const PARAKEET_FEED_TIMEOUT_MS = 5000 // a single Parakeet window shouldn't take longer than this to transcribe
 const STOP_FLUSH_ACK_TIMEOUT_MS = 4000
-const STOP_FLUSH_INCOMPLETE_MSG =
-  'Could not confirm the final audio flush. The transcript may be missing the last words.'
 const NATIVE_STOP_DRAIN_NO_PROGRESS_MS = PARAKEET_FEED_TIMEOUT_MS + 1000
 // Stop-only operational bound, aligned with main/whisper-import.ts's host request timeout. This is not a
 // decode-performance promise or proof that a worker is hung; it only keeps shutdown finite when sealed
 // outstanding work has made no progress for a prolonged period.
 const WHISPER_STOP_DRAIN_NO_PROGRESS_MS = 180_000
-const STOP_DRAIN_INCOMPLETE_MSG =
-  'Transcription did not finish before Stop completed. The transcript may be incomplete.'
-const CLOUD_STT_FINALIZE_INCOMPLETE_MSG =
-  'Cloud speech did not confirm its final words before Stop completed. The transcript may be incomplete.'
 // Cross-line half of the repetition-loop guard (intra-line half = collapseRepeatedPhrase): a looping
 // decoder returns the identical line for window after window; real speech repeats the same normalized
 // line at most once. Two consecutive copies stay, the rest of the run is dropped.
@@ -194,31 +174,11 @@ type LiveAudioWindow = { audio: Float32Array; speaker: Speaker; partial?: boolea
 
 type Channel = ListenAudioChannel
 type MicCapture = ListenMicCapture
-type BrokerRetainedCapture = { stream: MediaStream; micCapture?: MicCapture }
-
-function releaseBrokerRetainedCapture(capture: BrokerRetainedCapture | undefined): void {
-  if (!capture) return
-  if (capture.micCapture?.release) void capture.micCapture.release()
-  else capture.stream.getTracks().forEach((track) => track.stop())
-}
-
 interface BrokerStartInput {
   epoch: number
   captureId: string
   capture: Capture
   consent: CloudSpeechConsentAcknowledgement
-}
-
-interface StopDrainOperation {
-  epoch: number
-  requestId: string
-  phase: 'sealing' | 'draining' | 'finalizing' | 'finished'
-  pendingAcks: Map<Speaker, Channel>
-  callbacks: StopDrainCallback[]
-  ackTimer: ReturnType<typeof setTimeout> | null
-  flushIncomplete: boolean
-  drainIncomplete: boolean
-  beginDrain: () => void
 }
 
 export interface ListenApi {
@@ -1159,11 +1119,11 @@ export function useListen(
     if (engineRef.current !== 'parakeet' && engineRef.current !== 'apple') return // already switched
     const epoch = sessionEpochRef.current
     const failedEngine = engineRef.current
-    const gate = assertCloudOnlyAllowsEngine(resolveEnterpriseLiveProfile(enterpriseLiveRef.current ?? {}), 'whisper')
+    const gate = whisperFallbackGate(enterpriseLiveRef.current)
     if (!gate.ok) {
       // CLOUD_ONLY: never silently swap to local Whisper — surface the honest refusal.
       console.warn('[listen] CLOUD_ONLY blocked local Whisper fallback')
-      failAdmittedCapture(gate.error || CLOUD_ONLY_LOCAL_FALLBACK_BLOCKED)
+      failAdmittedCapture(gate.error)
       return
     }
     console.warn(`[listen] ${failedEngine} failing repeatedly — switching to Whisper for the rest of this session`)
@@ -1553,24 +1513,22 @@ export function useListen(
         }
         // Enterprise-live CLOUD_ONLY: refuse local Whisper/Parakeet/Apple before any host/worker boots.
         // Honest error — never silently fall through to another local engine.
-        {
-          const profile = resolveEnterpriseLiveProfile(enterpriseLiveRef.current ?? {})
-          // Managed cloud profile: prefer the cloud adapter id over Whisper/Parakeet/Apple.
-          if (engine !== 'cloud' && shouldUseCloudSttEngine(profile, cloudSttProviderRef.current)) {
-            engine = 'cloud'
-          }
-          const gate = assertCloudOnlyAllowsEngine(profile, engine)
-          if (!gate.ok) {
-            setState((s) => ({
-              ...s,
-              listening: false,
-              capturing: false,
-              loading: false,
-              ready: false,
-              error: gate.error || CLOUD_ONLY_LOCAL_FALLBACK_BLOCKED
-            }))
-            return
-          }
+        const startGate = resolveStartEngine(
+          engine,
+          resolveEnterpriseLiveProfile(enterpriseLiveRef.current ?? {}),
+          cloudSttProviderRef.current
+        )
+        engine = startGate.engine
+        if (!startGate.ok) {
+          setState((s) => ({
+            ...s,
+            listening: false,
+            capturing: false,
+            loading: false,
+            ready: false,
+            error: startGate.error
+          }))
+          return
         }
         const cloudProvider =
           engine === 'cloud'
@@ -1905,13 +1863,10 @@ export function useListen(
               pump()
             } catch (e) {
               if (!captureAdmissionIsOpen(myEpoch)) return
-              const whisperGate = assertCloudOnlyAllowsEngine(
-                resolveEnterpriseLiveProfile(enterpriseLiveRef.current ?? {}),
-                'whisper'
-              )
+              const whisperGate = whisperFallbackGate(enterpriseLiveRef.current)
               if (!whisperGate.ok) {
                 console.warn('[listen] parakeet unavailable; CLOUD_ONLY blocks Whisper fallback')
-                failAdmittedCapture(whisperGate.error || CLOUD_ONLY_LOCAL_FALLBACK_BLOCKED)
+                failAdmittedCapture(whisperGate.error)
                 return
               }
               console.warn('[listen] parakeet unavailable, using whisper:', (e as Error)?.message)
@@ -2905,7 +2860,7 @@ export function useListen(
   useEffect(() => {
     if (asrEngine !== 'whisper') return
     // CLOUD_ONLY managed profiles must not boot a local Whisper worker even for prewarm.
-    if (!assertCloudOnlyAllowsEngine(resolveEnterpriseLiveProfile(enterpriseLive ?? {}), 'whisper').ok) return
+    if (!whisperFallbackGate(enterpriseLive).ok) return
     let cancelled = false
     let warmed = false
     const warm = async (): Promise<void> => {

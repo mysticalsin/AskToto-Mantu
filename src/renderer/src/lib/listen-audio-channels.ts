@@ -398,3 +398,11 @@ export function playListenChime(): void {
     /* ignore */
   }
 }
+
+export type BrokerRetainedCapture = { stream: MediaStream; micCapture?: ListenMicCapture }
+
+export function releaseBrokerRetainedCapture(capture: BrokerRetainedCapture | undefined): void {
+  if (!capture) return
+  if (capture.micCapture?.release) void capture.micCapture.release()
+  else capture.stream.getTracks().forEach((track) => track.stop())
+}

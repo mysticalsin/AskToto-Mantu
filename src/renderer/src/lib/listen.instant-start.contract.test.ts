@@ -10,6 +10,9 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { CLOUD_ONLY_LOCAL_FALLBACK_BLOCKED, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
+import { cloudSttLanguageForListen } from './listen-cloud-language'
+import { resolveStartEngine, whisperFallbackGate } from './listen-engine-fallback'
 import { sourceIndexOf } from '../../../../scripts/lib/source-layout'
 
 const SRC = readFileSync(join(__dirname, 'listen.ts'), 'utf8').replace(/\r\n/g, '\n')
@@ -104,9 +107,9 @@ describe('MQA-285 — recap/write after stop does not block the click', () => {
 
 describe('enterprise-live CLOUD_ONLY — local ASR start gate', () => {
   it('asserts cloud-only before local whisper/parakeet/apple start and surfaces CLOUD_ONLY_LOCAL_FALLBACK_BLOCKED', () => {
-    expect(startBody).toMatch(/assertCloudOnlyAllowsEngine/)
-    expect(startBody).toMatch(/CLOUD_ONLY_LOCAL_FALLBACK_BLOCKED/)
-    const assertAt = startBody.search(/assertCloudOnlyAllowsEngine/)
+    expect(startBody).toMatch(/resolveStartEngine/)
+    expect(startBody).toMatch(/startGate\.error/)
+    const assertAt = startBody.search(/resolveStartEngine/)
     const parakeetAt = startBody.search(/engine === 'parakeet'/)
     const whisperAt = startBody.search(/engineRef\.current === 'whisper'/)
     expect(assertAt).toBeGreaterThan(-1)
@@ -117,8 +120,11 @@ describe('enterprise-live CLOUD_ONLY — local ASR start gate', () => {
 
   it('blocks silent Parakeet→Whisper fallback under CLOUD_ONLY', () => {
     const fb = codeOnly(blockBetween(SRC, 'const fallBackToWhisper = useCallback', 'const networkRetryCleanupRef'))
-    expect(fb).toMatch(/assertCloudOnlyAllowsEngine/)
-    expect(fb).toMatch(/CLOUD_ONLY_LOCAL_FALLBACK_BLOCKED/)
+    expect(fb).toMatch(/whisperFallbackGate/)
+    expect(whisperFallbackGate({ managed: true, inferenceMode: 'cloud-only' })).toEqual({
+      ok: false,
+      error: CLOUD_ONLY_LOCAL_FALLBACK_BLOCKED
+    })
   })
 })
 
@@ -132,7 +138,9 @@ describe('enterprise-live cloud STT language (FR Listen)', () => {
   })
 
   it('does not hardcode English-only for cloud STT language', () => {
-    expect(SRC).toMatch(/export function cloudSttLanguageForListen/)
+    expect(cloudSttLanguageForListen('auto', null).asrLanguage).toBe('auto')
+    expect(cloudSttLanguageForListen('fr', null).asrLanguage).toBe('fr')
+    expect(SRC).toMatch(/export \{ cloudSttLanguageForListen \}/)
   })
 })
 
@@ -140,7 +148,8 @@ describe('enterprise-live cloud engine path', () => {
   it('starts a cloud engine branch without booting Whisper/Parakeet', () => {
     expect(startBody).toMatch(/if \(engine === 'cloud'\)/)
     expect(startBody).toMatch(/cloud STT session planned/)
-    expect(startBody).toMatch(/shouldUseCloudSttEngine/)
+    expect(startBody).toMatch(/resolveStartEngine/)
+    expect(resolveStartEngine('whisper', resolveEnterpriseLiveProfile({ managed: true, inferenceMode: 'cloud-only' }), undefined).engine).toBe('cloud')
     expect(APP).toMatch(/resolveListenEngine\(settings\)/)
     expect(APP).toMatch(/listen\.start\([\s\S]{0,180}engine/)
   })
