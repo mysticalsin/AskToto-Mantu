@@ -4,7 +4,8 @@
  * slip past a prefix check written in the root's own case. Folding on a case-sensitive file system can only refuse
  * more, never less.
  */
-const canonical = (path: string): string => path.replace(/\\/g, '/').replace(/\/+/g, '/').replace(/\/$/, '').toLowerCase()
+const canonical = (path: string): string =>
+  path.replace(/\\/g, '/').replace(/\/+/g, '/').replace(/\/$/, '').toLowerCase()
 
 export function isUnderProtectedRoot(path: string, roots: readonly string[]): boolean {
   const target = canonical(path)

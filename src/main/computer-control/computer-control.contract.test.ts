@@ -160,7 +160,9 @@ describe('metis-mac-helper ax-control: privacy and authority by construction', (
   })
 
   it('takes requests on stdin only, and writes nothing application-derived to stderr', () => {
-    expect(swift).toMatch(/readLine\(strippingNewline: true\)/)
+    // A bounded reader (S-16): never `readLine`, which holds an unbounded line before the size check.
+    expect(swift).toMatch(/while let line = ccReadBoundedLine\(\)/)
+    expect(swift).not.toMatch(/readLine\(/)
     expect(swift).not.toMatch(/standardError|fputs|NSLog|print\(/)
   })
 })
