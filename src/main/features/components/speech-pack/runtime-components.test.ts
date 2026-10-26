@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { PackageInventoryV1, PackageRuntimeContract } from './package-contract'
 import {
   OPTIONAL_RUNTIME_COMPONENTS,
+  engineRuntimeClosureReady,
   resolveOptionalRuntimeReadiness,
   type OptionalRuntimeComponentId,
   type OptionalRuntimeHostFacts
@@ -75,10 +76,44 @@ describe('optional runtime readiness against the running target', () => {
     expect(resolveOptionalRuntimeReadiness('runtime.asr-sherpa-onnx', invalid, host)).toBe('incompatible')
   })
 
-  it('never lets a lean package or a downloaded file make a runtime ready, even on a matching target', () => {
-    expect(resolveOptionalRuntimeReadiness('runtime.asr-sherpa-onnx', verified({}, 'lean'), host)).toBe(
-      'not-configured'
+  it('on lean only the package-delivered sherpa runtime can be ready, and only on a matching target', () => {
+    expect(resolveOptionalRuntimeReadiness('runtime.asr-sherpa-onnx', verified({}, 'lean'), host)).toBe('ready')
+    expect(resolveOptionalRuntimeReadiness('runtime.asr-sherpa-onnx', verified({ arch: 'x64' }, 'lean'), host)).toBe(
+      'incompatible'
     )
+    expect(
+      resolveOptionalRuntimeReadiness('runtime.asr-sherpa-onnx', verified({ platform: 'win32' }, 'lean'), host)
+    ).toBe('incompatible')
+    expect(
+      resolveOptionalRuntimeReadiness('runtime.asr-sherpa-onnx', verified({ electronVersion: '42.0.0' }, 'lean'), host)
+    ).toBe('incompatible')
+  })
+
+  it('keeps every other runtime closed on lean, and never lets a downloaded file make one ready', () => {
+    for (const id of IDS.filter((item) => item !== 'runtime.asr-sherpa-onnx')) {
+      expect(resolveOptionalRuntimeReadiness(id, verified({}, 'lean'), host), id).toBe('not-configured')
+    }
     expect(OPTIONAL_RUNTIME_COMPONENTS.every((item) => item.artifact === null)).toBe(true)
+    expect(OPTIONAL_RUNTIME_COMPONENTS.filter((item) => item.delivery === 'package').map((item) => item.id)).toEqual([
+      'runtime.asr-sherpa-onnx'
+    ])
+  })
+})
+
+describe('engine runtime closure', () => {
+  it('lean admits Parakeet on a matching target and never Whisper or Apple-derived runtimes', () => {
+    expect(engineRuntimeClosureReady('parakeet', verified({}, 'lean'), host)).toBe(true)
+    expect(engineRuntimeClosureReady('parakeet', verified({ arch: 'x64' }, 'lean'), host)).toBe(false)
+    expect(engineRuntimeClosureReady('whisper', verified({}, 'lean'), host)).toBe(false)
+  })
+
+  it('full and development keep the closure; an invalid contract has none', () => {
+    expect(engineRuntimeClosureReady('whisper', verified({}, 'full'), host)).toBe(true)
+    expect(engineRuntimeClosureReady('parakeet', { status: 'development', profile: 'development', inventory: null }, host)).toBe(
+      true
+    )
+    expect(
+      engineRuntimeClosureReady('parakeet', { status: 'invalid', reason: 'inventory-invalid', profile: null, inventory: null }, host)
+    ).toBe(false)
   })
 })

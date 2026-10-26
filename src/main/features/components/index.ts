@@ -24,7 +24,9 @@ export {
   configurePackageRuntimeContractProvider,
   getPackageRuntimeContract,
   legacyRuntimeClosureAvailable,
-  assertLegacyRuntimeClosure
+  assertLegacyRuntimeClosure,
+  packagedParakeetRuntimeAvailable,
+  assertPackagedParakeetRuntime
 } from './speech-pack/package-runtime-state'
 export {
   OPTIONAL_RUNTIME_COMPONENTS,

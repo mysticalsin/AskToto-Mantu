@@ -109,12 +109,19 @@ describe('optional component presence (G11)', () => {
     }
   })
 
-  it('a lean package ships none of them: absent, and honest that no reviewed runtime can be installed yet', () => {
-    for (const row of Object.values(byId(lean()))) {
+  it('a lean package ships no model: absent and never installable; only the package-carried Parakeet runtime is unblocked', () => {
+    const rows = byId(lean())
+    for (const row of Object.values(rows)) {
       expect(row.presence).toBe('absent')
-      expect(row.blockedBy).toBe('runtime-not-published')
       expect(row.installable).toBe(false)
     }
+    expect(rows.whisper.blockedBy).toBe('runtime-not-published')
+    expect(rows['local-llm'].blockedBy).toBe('runtime-not-published')
+    expect(rows.parakeet.blockedBy).toBeNull()
+  })
+
+  it('a lean package whose target does not match the running host blocks Parakeet as incompatible', () => {
+    expect(byId(lean({ arch: 'x64' })).parakeet.blockedBy).toBe('package-incompatible')
   })
 
   it('a lean package that already holds a verified speech model reports the model, not a usable component', () => {

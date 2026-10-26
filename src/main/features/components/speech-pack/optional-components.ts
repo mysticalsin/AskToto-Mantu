@@ -140,7 +140,12 @@ function statusFor(descriptor: OptionalComponentDescriptor, facts: OptionalCompo
     presence,
     blockedBy: blocked,
     failure: failureFor(descriptor, facts, blocked, presence),
-    installable: blocked === null && (presence === 'absent' || presence === 'model-only'),
+    // A lean package has no user-driven install path (LS-2: the Parakeet backup downloads on its own), so no
+    // component is offered as installable there even when its package-carried runtime is ready.
+    installable:
+      blocked === null &&
+      !(facts.contract.status === 'verified' && facts.contract.profile === 'lean') &&
+      (presence === 'absent' || presence === 'model-only'),
     removable,
     removableBytes: removable ? descriptor.installedBytes : 0,
     offer: { surface: descriptor.offer.surface, consent: descriptor.offer.consent }

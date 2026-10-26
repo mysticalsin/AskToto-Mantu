@@ -205,7 +205,9 @@ describe('explicit speech-pack service boundary', () => {
     const snapshot = await service.snapshot()
     expect(snapshot.optionalComponents).toHaveLength(3)
     for (const row of snapshot.optionalComponents ?? []) {
-      expect(row).toMatchObject({ presence: 'absent', blockedBy: 'runtime-not-published', installable: false })
+      expect(row).toMatchObject({ presence: 'absent', installable: false })
+      // Only the package-carried Parakeet runtime can be unblocked on lean (LS-2); the others stay closed.
+      if (row.id !== 'parakeet') expect(row.blockedBy).toBe('runtime-not-published')
     }
     expect(snapshot.optionalComponents?.find((row) => row.id === 'parakeet')?.offer.surface).toBe('first-hold')
   })

@@ -16,6 +16,7 @@ import { asrModelMetadataReadyForEngine } from './asr-bundled-ensure'
 import { getSpeechPolicyAuthorityStatus } from './model-policy-client'
 import { speechPolicyIsConfigured } from './speech-policy-authority'
 import { getPackageRuntimeContract } from './features/components/speech-pack/package-runtime-state'
+import { engineRuntimeClosureReady } from './features/components/speech-pack/runtime-components'
 import {
   configurePackageRuntimeContractProvider,
   createPackageRuntimeContractProvider,
@@ -145,8 +146,7 @@ export function startSpeechPackDesktopFromMain(options: {
         return false
       }
     },
-    engineRuntimeReady: () =>
-      options.verifiedPackageContract.status !== 'invalid' && options.verifiedPackageContract.profile !== 'lean',
+    engineRuntimeReady: (engine) => engineRuntimeClosureReady(engine, options.verifiedPackageContract),
     engineModelReady: (engine) => asrModelMetadataReadyForEngine(engine, options.verifiedPackageContract.profile)
   })
 }

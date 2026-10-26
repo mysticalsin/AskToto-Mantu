@@ -7,7 +7,7 @@ import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { utilityProcess, type UtilityProcess } from 'electron'
 import { mainLog } from './logger'
-import { assertLegacyRuntimeClosure } from './features/components/speech-pack/package-runtime-state'
+import { assertPackagedParakeetRuntime } from './features/components/speech-pack/package-runtime-state'
 import {
   ASR_ASSETS_MISSING,
   PARAKEET_MODEL_NAME,
@@ -285,7 +285,7 @@ async function requestHost(
 /** True when all model files are present and are real weights, not an HTML error page. */
 export async function parakeetModelReady(): Promise<boolean> {
   try {
-    await assertLegacyRuntimeClosure('asr')
+    await assertPackagedParakeetRuntime()
   } catch {
     return false
   }
@@ -296,7 +296,7 @@ export async function parakeetModelReady(): Promise<boolean> {
 export async function parakeetAddonError(): Promise<string | null> {
   try {
     await admitted(0, async (revision) => {
-      await assertLegacyRuntimeClosure('asr')
+      await assertPackagedParakeetRuntime()
       assertCurrentOperation(revision)
       await requestHost({ type: 'probe' }, revision)
     })
@@ -309,7 +309,7 @@ export async function parakeetAddonError(): Promise<string | null> {
 /** Ensure model assets and prewarm genuine weights in the isolated helper. */
 export async function ensureParakeetModel(onProgress?: (pct: number) => void): Promise<void> {
   return admitted(0, async (revision) => {
-    await assertLegacyRuntimeClosure('asr')
+    await assertPackagedParakeetRuntime()
     assertCurrentOperation(revision)
     const initialDir = await modelDir()
     assertCurrentOperation(revision)
@@ -353,7 +353,7 @@ export async function parakeetTranscribe(samples: Float32Array): Promise<string>
     // Reserve first, then clone. Rejected callers never allocate a second PCM buffer and are never
     // parked in an await queue that would retain their original audio indefinitely.
     const pcm = new Float32Array(samples).buffer
-    await assertLegacyRuntimeClosure('asr')
+    await assertPackagedParakeetRuntime()
     assertCurrentOperation(revision)
     const dir = await modelDir()
     assertCurrentOperation(revision)

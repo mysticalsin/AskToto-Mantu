@@ -1,4 +1,5 @@
 import type { PackageRuntimeContract } from './package-contract'
+import { resolveOptionalRuntimeReadiness } from './runtime-components'
 import { app } from 'electron'
 
 let loadContract: (() => Promise<PackageRuntimeContract>) | null = null
@@ -31,5 +32,22 @@ export async function legacyRuntimeClosureAvailable(): Promise<boolean> {
 export async function assertLegacyRuntimeClosure(feature: 'asr' | 'speaker embedding' | 'local LLM'): Promise<void> {
   if (!(await legacyRuntimeClosureAvailable())) {
     throw new Error(`The optional ${feature} runtime is not configured for this package.`)
+  }
+}
+
+/**
+ * The Parakeet runtime is carried by the package on lean (LS-2) and by the established closure on full/development.
+ * Lean admits it only when the package inventory matches the running target.
+ */
+export async function packagedParakeetRuntimeAvailable(): Promise<boolean> {
+  const contract = await getPackageRuntimeContract()
+  if (contract.status === 'invalid') return false
+  if (contract.profile !== 'lean') return true
+  return resolveOptionalRuntimeReadiness('runtime.asr-sherpa-onnx', contract) === 'ready'
+}
+
+export async function assertPackagedParakeetRuntime(): Promise<void> {
+  if (!(await packagedParakeetRuntimeAvailable())) {
+    throw new Error('The optional asr runtime is not configured for this package.')
   }
 }

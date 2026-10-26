@@ -18,6 +18,11 @@ export interface OptionalRuntimeComponent {
   readonly abiKind: OptionalRuntimeAbiKind
   readonly dependencies: readonly OptionalRuntimeComponentId[]
   readonly license: null
+  /**
+   * How the runtime reaches a lean install. 'package': the installer itself carries it (checked by the lean package
+   * gates, LS-2). 'none': nothing delivers it, so it reads not-configured on lean.
+   */
+  readonly delivery: 'package' | 'none'
   /** No upstream executable artifact has passed inventory, license, and signature-provenance review. */
   readonly artifact: null
 }
@@ -34,6 +39,7 @@ export const OPTIONAL_RUNTIME_COMPONENTS: readonly OptionalRuntimeComponent[] = 
     abiKind: 'renderer-chromium',
     dependencies: [],
     license: null,
+    delivery: 'none',
     artifact: null
   },
   {
@@ -43,6 +49,7 @@ export const OPTIONAL_RUNTIME_COMPONENTS: readonly OptionalRuntimeComponent[] = 
     abiKind: 'electron-native-addon',
     dependencies: [],
     license: null,
+    delivery: 'package',
     artifact: null
   },
   {
@@ -52,6 +59,7 @@ export const OPTIONAL_RUNTIME_COMPONENTS: readonly OptionalRuntimeComponent[] = 
     abiKind: 'electron-native-addon',
     dependencies: ['runtime.asr-sherpa-onnx'],
     license: null,
+    delivery: 'none',
     artifact: null
   },
   {
@@ -61,6 +69,7 @@ export const OPTIONAL_RUNTIME_COMPONENTS: readonly OptionalRuntimeComponent[] = 
     abiKind: 'platform-executable',
     dependencies: [],
     license: null,
+    delivery: 'none',
     artifact: null
   }
 ]
@@ -130,15 +139,20 @@ export function runtimeTargetFor(
   }
 }
 
-/** Full/development installations keep their established runtime closure. Lean runtime artifacts stay closed. */
+/**
+ * Full/development installations keep their established runtime closure. On lean only a runtime whose `delivery` is
+ * 'package' (the sherpa runtime the installer carries, LS-2) can be ready, and only when the package inventory matches
+ * the running target; every other lean runtime stays closed.
+ */
 export function resolveOptionalRuntimeReadiness(
   componentId: OptionalRuntimeComponentId,
   contract: PackageRuntimeContract,
   host: OptionalRuntimeHostFacts = runtimeHostFacts()
 ): OptionalRuntimeReadiness {
   if (contract.status === 'invalid') return 'incompatible'
-  if (contract.status === 'verified' && contract.profile === 'lean') {
-    // No `artifact` entry exists, so a userData file can never make this runtime ready.
+  const leanPackage = contract.status === 'verified' && contract.profile === 'lean'
+  // No `artifact` entry exists, so a userData file can never make a runtime ready; only the package can.
+  if (leanPackage && OPTIONAL_RUNTIME_COMPONENTS.find((item) => item.id === componentId)?.delivery !== 'package') {
     return 'not-configured'
   }
   const inventory = contract.status === 'verified' ? contract.inventory : null
@@ -153,4 +167,18 @@ export function resolveOptionalRuntimeReadiness(
   }
   // Full package closure remains governed by the existing packaging and runtime checks.
   return 'ready'
+}
+
+/**
+ * Whether the runtime an engine needs is present for this package: full/development keep the established closure,
+ * and lean (LS-2) carries only the Parakeet runtime, ready only on a matching target. Never true for Whisper on lean.
+ */
+export function engineRuntimeClosureReady(
+  engine: 'whisper' | 'parakeet' | 'apple',
+  contract: PackageRuntimeContract,
+  host: OptionalRuntimeHostFacts = runtimeHostFacts()
+): boolean {
+  if (contract.status === 'invalid') return false
+  if (contract.profile !== 'lean') return true
+  return engine === 'parakeet' && resolveOptionalRuntimeReadiness('runtime.asr-sherpa-onnx', contract, host) === 'ready'
 }
