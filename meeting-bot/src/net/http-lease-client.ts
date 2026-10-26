@@ -21,6 +21,8 @@ export interface HttpLeaseClientOptions {
   baseUrl: string
   /** The claim's bearer token (minted by the dispatcher), or a function that returns a fresh one per call. */
   token: TokenSource
+  /** The region this pod runs in; declared at acquire, and the Operator refuses a session of another region (`region_mismatch`). */
+  region: 'eu' | 'us'
   fetch?: FetchLike
   /** Per-request timeout; a timeout is a transport failure (`unavailable`). Default 8 s, under the 10 s heartbeat. */
   timeoutMs?: number
@@ -93,7 +95,7 @@ export class HttpLeaseClient implements LeaseClient {
   }
 
   async acquire(req: { meetingKey: string; claimId: string }): Promise<AcquireResult> {
-    const a = await this.post('acquire', { claimId: req.claimId })
+    const a = await this.post('acquire', { claimId: req.claimId, region: this.o.region })
     if (!a) return { ok: false, reason: 'unavailable' }
     const b = a.body ?? {}
     if (a.status === 200 && b.ok === true && typeof b.epoch === 'number' && typeof b.leaseExpiresAt === 'number') {
@@ -119,6 +121,8 @@ export class HttpLeaseClient implements LeaseClient {
       case 'lease_held':
       case 'raced':
         return { ok: false, reason: 'standby' }
+      case 'region_mismatch':
+        return { ok: false, reason: 'disabled' } // this pod may never serve the session: not a lease race, never retried
       default:
         return { ok: false, reason: 'unavailable' } // unknown claim, bad token, 5xx, 429: not an answer about the lease
     }

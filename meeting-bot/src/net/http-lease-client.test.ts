@@ -2,6 +2,7 @@
 // tests use) and (b) an in-process server that mirrors the route's zod schemas and the agreed objection contract.
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
+import { rows } from '../../../operator/src/meeting-claims-test-kit'
 import { ROUTE_BOT_SECRET, ROUTE_NOW, addSeat, enableOrgSwitch, routeWorld, seatRequest } from '../../../operator/src/meeting-routes-test-kit'
 import type { RouteWorld } from '../../../operator/src/meeting-routes-test-kit'
 import { handleRequest } from '../../../operator/src/index'
@@ -46,10 +47,10 @@ describe('HttpLeaseClient against the real Operator routes', () => {
     const { op, claimId } = await enrolled()
     let now = ROUTE_NOW + 1_000
     const token = await mintBotToken(ROUTE_BOT_SECRET, claimId, ROUTE_NOW)
-    const c = new HttpLeaseClient({ baseUrl: BASE, token, fetch: operatorFetch(op, () => now) })
+    const c = new HttpLeaseClient({ baseUrl: BASE, region: 'eu', token, fetch: operatorFetch(op, () => now) })
 
     const acq = await c.acquire({ meetingKey: 'ignored', claimId })
-    expect(acq).toMatchObject({ ok: true, epoch: 1, botName: 'Métis notes for Ada Example' })
+    expect(acq).toMatchObject({ ok: true, epoch: 1, botName: 'Métis notes for Ada' })
     if (!acq.ok) return
     expect(acq.joinUrl).toContain('meet.google.com')
     const fence: LeaseFence = { meetingKey: 'ignored', claimId, epoch: acq.epoch }
@@ -76,7 +77,7 @@ describe('HttpLeaseClient against the real Operator routes', () => {
     for (const reason of ['meeting_ended', 'kill_switch', 'org_disabled', 'bot_error'] as LeaveReason[]) {
       const { op, claimId } = await enrolled()
       const token = await mintBotToken(ROUTE_BOT_SECRET, claimId, ROUTE_NOW)
-      const c = new HttpLeaseClient({ baseUrl: BASE, token, fetch: operatorFetch(op, () => ROUTE_NOW + 1_000) })
+      const c = new HttpLeaseClient({ baseUrl: BASE, region: 'eu', token, fetch: operatorFetch(op, () => ROUTE_NOW + 1_000) })
       const acq = await c.acquire({ meetingKey: 'x', claimId })
       if (!acq.ok) throw new Error('no lease')
       expect(await c.leave({ meetingKey: 'x', claimId, epoch: acq.epoch }, reason)).toEqual({ ok: true })
@@ -87,7 +88,7 @@ describe('HttpLeaseClient against the real Operator routes', () => {
     const { op, claimId } = await enrolled()
     const token = await mintBotToken(ROUTE_BOT_SECRET, claimId, ROUTE_NOW)
     const f = operatorFetch(op, () => ROUTE_NOW + 1_000)
-    const c = new HttpLeaseClient({ baseUrl: BASE, token, fetch: f })
+    const c = new HttpLeaseClient({ baseUrl: BASE, region: 'eu', token, fetch: f })
     const acq = await c.acquire({ meetingKey: 'x', claimId })
     if (!acq.ok) throw new Error('no lease')
     expect(await c.heartbeat({ meetingKey: 'x', claimId, epoch: acq.epoch + 5 })).toEqual({ ok: false, reason: 'fenced' })
@@ -96,13 +97,13 @@ describe('HttpLeaseClient against the real Operator routes', () => {
       reason: 'fenced'
     })
 
-    const bad = new HttpLeaseClient({ baseUrl: BASE, token: 'mb1.bad', fetch: f })
+    const bad = new HttpLeaseClient({ baseUrl: BASE, region: 'eu', token: 'mb1.bad', fetch: f })
     expect(await bad.heartbeat({ meetingKey: 'x', claimId, epoch: 1 })).toEqual({ ok: false, reason: 'refused' })
     expect(await bad.acquire({ meetingKey: 'x', claimId })).toEqual({ ok: false, reason: 'unavailable' })
 
-    const down = new HttpLeaseClient({ baseUrl: BASE, token, fetch: () => Promise.reject(new Error('network down')) })
+    const down = new HttpLeaseClient({ baseUrl: BASE, region: 'eu', token, fetch: () => Promise.reject(new Error('network down')) })
     expect(await down.heartbeat({ meetingKey: 'x', claimId, epoch: 1 })).toEqual({ ok: false, reason: 'unavailable' })
-    const five = new HttpLeaseClient({ baseUrl: BASE, token, fetch: async () => new Response('{}', { status: 503 }) })
+    const five = new HttpLeaseClient({ baseUrl: BASE, region: 'eu', token, fetch: async () => new Response('{}', { status: 503 }) })
     expect(await five.objection({ meetingKey: 'x', claimId, epoch: 1 }, 'chat')).toEqual({ ok: false, reason: 'unavailable' })
   })
 
@@ -111,7 +112,7 @@ describe('HttpLeaseClient against the real Operator routes', () => {
     let killed = false
     let now = ROUTE_NOW + 1_000
     const token = await mintBotToken(ROUTE_BOT_SECRET, claimId, ROUTE_NOW)
-    const c = new HttpLeaseClient({ baseUrl: BASE, token, fetch: operatorFetch(op, () => now) })
+    const c = new HttpLeaseClient({ baseUrl: BASE, region: 'eu', token, fetch: operatorFetch(op, () => now) })
     const acq = await c.acquire({ meetingKey: 'x', claimId })
     if (!acq.ok) throw new Error('no lease')
     await op.store.putSetting('meetingBot', JSON.stringify({ enabled: true, killSwitch: true }), 'test', now)
@@ -128,7 +129,7 @@ describe('HttpLeaseClient against the real Operator routes', () => {
     const { op, claimId } = await enrolled()
     const clock = new VirtualClock(ROUTE_NOW)
     const token = await mintBotToken(ROUTE_BOT_SECRET, claimId, ROUTE_NOW)
-    const client = new HttpLeaseClient({ baseUrl: BASE, token, fetch: operatorFetch(op, () => clock.now()) })
+    const client = new HttpLeaseClient({ baseUrl: BASE, region: 'eu', token, fetch: operatorFetch(op, () => clock.now()) })
     const provider = new FakeMeetingProvider({ clock })
     provider.participantJoins(ROUTE_NOW, HOST)
     provider.speak(HOST.id, ROUTE_NOW + 4_000, ROUTE_NOW + 24_000, 300)
@@ -152,6 +153,61 @@ describe('HttpLeaseClient against the real Operator routes', () => {
     const chunks = await op.kit.db.prepare('SELECT COUNT(*) AS n FROM meeting_transcript_chunks').first<{ n: number }>()
     expect(chunks?.n).toBeGreaterThan(0)
   })
+
+  it('a pod of another region than the session is refused and told to stop, not to stand by', async () => {
+    const { op, claimId } = await enrolled()
+    const token = await mintBotToken(ROUTE_BOT_SECRET, claimId, ROUTE_NOW)
+    const us = new HttpLeaseClient({ baseUrl: BASE, region: 'us', token, fetch: operatorFetch(op, () => ROUTE_NOW + 1_000) })
+    expect(await us.acquire({ meetingKey: 'x', claimId })).toEqual({ ok: false, reason: 'disabled' })
+    const eu = new HttpLeaseClient({ baseUrl: BASE, region: 'eu', token, fetch: operatorFetch(op, () => ROUTE_NOW + 2_000) })
+    expect(await eu.acquire({ meetingKey: 'x', claimId })).toMatchObject({ ok: true, epoch: 1 })
+  })
+
+  it('a replaced bot posts its objection through the client: deleted and tombstoned, a repeat is ok, no rejoin, no re-intent', async () => {
+    const op = routeWorld()
+    await enableOrgSwitch(op)
+    const intent = { joinUrl: MEET, isOrganizer: false, optIn: true, delivery: 'vault', displayName: 'Ada Example' }
+    const claimFor = async (device: string, at: number) => {
+      const res = await seatRequest(op, 'POST', '/v1/meetings/intent', device, intent, at)
+      return ((await res.json()) as { claimId: string }).claimId
+    }
+    const ada = await claimFor('device-ada-0000000001', ROUTE_NOW)
+    const bob = await claimFor('device-bob-0000000002', ROUTE_NOW + 1_000)
+    let now = ROUTE_NOW + 2_000
+    const clientFor = async (claimId: string) =>
+      new HttpLeaseClient({ baseUrl: BASE, region: 'eu', token: await mintBotToken(ROUTE_BOT_SECRET, claimId, ROUTE_NOW), fetch: operatorFetch(op, () => now) })
+    const adaClient = await clientFor(ada)
+    const bobClient = await clientFor(bob)
+
+    const first = await adaClient.acquire({ meetingKey: 'x', claimId: ada })
+    expect(first).toMatchObject({ ok: true, epoch: 1 })
+    now = ROUTE_NOW + 90_000 // Ada's lease lapses; Bob takes over and stores a chunk
+    const second = await bobClient.acquire({ meetingKey: 'x', claimId: bob })
+    expect(second).toMatchObject({ ok: true, epoch: 2 })
+    if (!second.ok) return
+    expect(await bobClient.appendChunk({ meetingKey: 'x', claimId: bob, epoch: 2 }, { seq: 0, speaker: null, startMs: 0, endMs: 500, text: 'Synthetic tone.' })).toEqual({ ok: true })
+    const staleAda: LeaseFence = { meetingKey: 'x', claimId: ada, epoch: 1 }
+    expect(await adaClient.heartbeat(staleAda)).toEqual({ ok: false, reason: 'fenced' })
+    expect(rows(op.kit.raw, 'SELECT * FROM meeting_transcript_chunks')).toHaveLength(1)
+
+    now += 1_000
+    expect(await adaClient.objection(staleAda, 'chat')).toEqual({ ok: true })
+    expect(rows(op.kit.raw, 'SELECT * FROM meeting_transcript_chunks')).toHaveLength(0)
+    expect(rows(op.kit.raw, 'SELECT state, join_url_sealed FROM meeting_sessions')).toEqual([{ state: 'deleted', join_url_sealed: null }])
+    const audit = rows(op.kit.raw, 'SELECT * FROM meeting_audit').length
+
+    expect(await adaClient.objection(staleAda, 'chat')).toEqual({ ok: true }) // repeat: ok, nothing changes
+    expect(await bobClient.objection({ meetingKey: 'x', claimId: bob, epoch: 2 }, 'removed_by_host')).toEqual({ ok: true })
+    expect(rows(op.kit.raw, 'SELECT * FROM meeting_audit')).toHaveLength(audit)
+
+    // the standby does not rejoin
+    expect(await bobClient.acquire({ meetingKey: 'x', claimId: bob })).toMatchObject({ ok: false })
+    expect(await bobClient.acquire({ meetingKey: 'x', claimId: bob })).not.toMatchObject({ ok: true })
+    // and a re-intent is refused
+    const again = await seatRequest(op, 'POST', '/v1/meetings/intent', 'device-cleo-0000000003', intent, now + 1_000)
+    expect(again.status).toBe(409)
+    expect(await again.json()).toMatchObject({ reason: 'meeting_objected' })
+  })
 })
 
 // ---- contract mirror: schemas copied from the route, and the objection contract agreed with the Operator side --------
@@ -159,7 +215,7 @@ describe('HttpLeaseClient against the real Operator routes', () => {
 const CLAIM_ID = z.string().regex(/^[A-Za-z0-9-]{8,64}$/)
 const EPOCH = z.number().int().nonnegative()
 const SCHEMAS: Record<string, z.ZodType> = {
-  acquire: z.strictObject({ claimId: CLAIM_ID }),
+  acquire: z.strictObject({ claimId: CLAIM_ID, region: z.enum(['eu', 'us']) }),
   heartbeat: z.strictObject({ claimId: CLAIM_ID, epoch: EPOCH }),
   'in-meeting': z.strictObject({ claimId: CLAIM_ID, epoch: EPOCH }),
   chunks: z.strictObject({
@@ -172,7 +228,7 @@ const SCHEMAS: Record<string, z.ZodType> = {
     text: z.string().min(1).max(16_000)
   }),
   leave: z.strictObject({ claimId: CLAIM_ID, epoch: EPOCH, reason: z.enum(['meeting_ended', 'kill_switch', 'org_disabled', 'bot_error']) }),
-  objection: z.strictObject({ claimId: CLAIM_ID, epoch: EPOCH, kind: z.enum(['chat', 'host_removed']) })
+  objection: z.strictObject({ claimId: CLAIM_ID, epoch: EPOCH.optional(), kind: z.enum(['chat', 'host_removed']) })
 }
 
 describe('HttpLeaseClient against the contract mirror', () => {
@@ -202,7 +258,7 @@ describe('HttpLeaseClient against the contract mirror', () => {
 
   it('sends the bearer token and exactly the schema-valid bodies for every action', async () => {
     const s = server({ currentEpoch: 3 })
-    const c = new HttpLeaseClient({ baseUrl: `${BASE}/`, token: async () => 'mb1.fresh-token', fetch: s.fetchImpl })
+    const c = new HttpLeaseClient({ baseUrl: `${BASE}/`, region: 'eu', token: async () => 'mb1.fresh-token', fetch: s.fetchImpl })
     await c.acquire({ meetingKey: 'x', claimId: CLAIM })
     await c.heartbeat(fence(3))
     await c.closeGap(fence(3), 5)
@@ -223,7 +279,7 @@ describe('HttpLeaseClient against the contract mirror', () => {
 
   it('a fenced bot (stale epoch) is fenced on writes but its objection is accepted', async () => {
     const s = server({ currentEpoch: 5 })
-    const c = new HttpLeaseClient({ baseUrl: BASE, token: 'mb1.t', fetch: s.fetchImpl })
+    const c = new HttpLeaseClient({ baseUrl: BASE, region: 'eu', token: 'mb1.t', fetch: s.fetchImpl })
     expect(await c.heartbeat(fence(2))).toEqual({ ok: false, reason: 'fenced' })
     expect(await c.objection(fence(2), 'chat')).toEqual({ ok: true })
     expect(await c.objection(fence(2), 'chat')).toEqual({ ok: true }) // idempotent repeat
@@ -233,7 +289,7 @@ describe('HttpLeaseClient against the contract mirror', () => {
     const state = { currentEpoch: 9, down: false }
     const s = server({ ...state, get currentEpoch() { return state.currentEpoch }, down: () => state.down } as never)
     const clock = new VirtualClock(0)
-    const client = new HttpLeaseClient({ baseUrl: BASE, token: 'mb1.t', fetch: s.fetchImpl })
+    const client = new HttpLeaseClient({ baseUrl: BASE, region: 'eu', token: 'mb1.t', fetch: s.fetchImpl })
     const provider = new FakeMeetingProvider({ clock })
     provider.participantJoins(0, HOST)
     provider.participantJoins(0, { id: 'p-ben', name: 'Ben Sample' })
