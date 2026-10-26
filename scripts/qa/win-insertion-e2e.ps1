@@ -32,6 +32,7 @@ $script:Utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 $script:OutputDirectory = [System.IO.Path]::GetFullPath($OutDir)
 $script:ReceiptPath = Join-Path $script:OutputDirectory 'receipts.jsonl'
 $script:SummaryPath = Join-Path $script:OutputDirectory 'summary.json'
+$script:StdinProbed = $false
 $script:RequiredFailures = 0
 $script:OptionalFailures = 0
 $script:CaseCount = 0
@@ -380,6 +381,21 @@ function Invoke-WinAx {
     if ([string]::IsNullOrWhiteSpace($stdout)) { return [pscustomobject]@{ ok = $false; reason = 'helper_empty_output'; result = $null } }
     try {
       $parsed = $stdout | ConvertFrom-Json
+      if ($Command -eq 'ax-insert' -and [string]$parsed.reason -eq 'invalid_request' -and -not $script:StdinProbed) {
+        $script:StdinProbed = $true
+        $probe = New-Object System.Diagnostics.ProcessStartInfo
+        $probe.FileName = $script:PowerShellExe
+        $probe.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + (Join-Path $script:RepoRoot 'scripts\qa\win-insertion-e2e-probe.ps1') + '" -Mode stdin'
+        $probe.UseShellExecute = $false; $probe.CreateNoWindow = $true
+        $probe.RedirectStandardInput = $true; $probe.RedirectStandardOutput = $true
+        $probeProcess = [System.Diagnostics.Process]::Start($probe)
+        $probeBytes = $script:Utf8NoBom.GetBytes($RequestJson)
+        $probeProcess.StandardInput.BaseStream.Write($probeBytes, 0, $probeBytes.Length)
+        $probeProcess.StandardInput.Close()
+        $probeText = $probeProcess.StandardOutput.ReadToEnd()
+        [void]$probeProcess.WaitForExit(20000)
+        Write-Host ('DIAG stdin_probe ' + $probeText.Trim())
+      }
       return [pscustomobject]@{ ok = $true; reason = $null; result = $parsed }
     } catch {
       return [pscustomobject]@{ ok = $false; reason = 'helper_invalid_json'; result = $null }
@@ -1205,9 +1221,9 @@ try {
   $c3Expected = [ordered]@{ outcome = 'unverified'; method = 'ax'; terminal = $true; attempted = $true; landing = 'typed_without_enter'; trailingSpaceTrimmed = $true; required = $true }
   $terminalProcess = $null
   try {
-    # Launch a classic conhost window explicitly so the default-terminal setting cannot redirect it to another terminal app.
+    # Windows PowerShell in a classic console window; the window is found by its ConsoleWindowClass, not by process MainWindowHandle.
     $consoleBeforeHandles = @([WinInsertionE2ENative]::FindWindowsByClass('ConsoleWindowClass') | ForEach-Object { $_.ToInt64() })
-    $terminalProcess = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\conhost.exe') -ArgumentList ('"' + $script:PowerShellExe + '" -NoLogo -NoProfile -NoExit') -PassThru
+    $terminalProcess = Start-Process -FilePath $script:PowerShellExe -ArgumentList '-NoLogo -NoProfile -NoExit' -PassThru
     [void]$script:ExternalProcessIds.Add([int]$terminalProcess.Id)
     $terminalHandle = [IntPtr]::Zero
     $terminalLimit = [DateTime]::UtcNow.AddSeconds(15)

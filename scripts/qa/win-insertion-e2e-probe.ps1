@@ -9,10 +9,39 @@
 #>
 [CmdletBinding()]
 param(
-  [Parameter(Mandatory = $true)][int]$TargetPid,
-  [ValidateSet('plain', 'providers')][string]$Mode = 'plain'
+  [int]$TargetPid = 0,
+  [ValidateSet('plain', 'providers', 'stdin')][string]$Mode = 'plain'
 )
 $ErrorActionPreference = 'Stop'
+if ($Mode -eq 'stdin') {
+  # Mirrors the helper's request parsing and validity clauses and reports shapes only, never values.
+  try {
+    $utf8 = New-Object System.Text.UTF8Encoding $false
+    $reader = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), $utf8, $false)
+    $raw = $reader.ReadToEnd()
+    $report = [ordered]@{ mode = 'stdin'; rawLength = $raw.Length; firstCodes = @($raw.ToCharArray() | Select-Object -First 3 | ForEach-Object { [int]$_ }) }
+    $req = $null
+    try { $req = $raw | ConvertFrom-Json } catch { $report['parseError'] = $_.Exception.GetType().Name }
+    if ($null -ne $req) {
+      $names = @($req.PSObject.Properties.Name)
+      $report['names'] = $names
+      $report['types'] = @($req.PSObject.Properties | ForEach-Object { $_.Name + ':' + $(if ($null -eq $_.Value) { 'null' } else { $_.Value.GetType().Name }) })
+      $report['textIsString'] = ($req.text -is [string])
+      $report['windowIdIsString'] = ($req.windowId -is [string])
+      $report['tokenIsString'] = ($req.token -is [string])
+      $report['hashIsString'] = ($req.valueHash -is [string])
+      $report['hashMatch'] = ($req.valueHash -match '^[0-9a-f]{64}$')
+      $report['tokenMatch'] = ($req.token -match '^[A-Za-z0-9_.:@-]{1,160}$')
+      $report['windowMatch'] = ($req.windowId -match '^[A-Za-z0-9_.:@-]{1,160}$')
+      $report['textLen'] = $req.text.Length
+      $report['numbers'] = [ordered]@{ pid = [int]$req.pid; start = [long]$req.processStartMs; len = [int]$req.valueLength; loc = [int]$req.selectionLocation; sel = [int]$req.selectionLength }
+    }
+    Write-Output (ConvertTo-Json -InputObject $report -Compress -Depth 5)
+  } catch {
+    Write-Output (ConvertTo-Json -InputObject ([ordered]@{ mode = 'stdin'; error = ($_.Exception.GetType().Name + ' line ' + $_.InvocationInfo.ScriptLineNumber + ': ' + $_.Exception.Message) }) -Compress -Depth 3)
+  }
+  exit 0
+}
 try {
   Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
   if ($Mode -eq 'providers') { Add-Type -AssemblyName UIAutomationClientsideProviders }
