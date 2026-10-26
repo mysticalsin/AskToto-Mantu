@@ -13,7 +13,7 @@ import { memoryStore } from '../store'
 import type { InboxWriter } from '../../../src/main/features/meeting-participant/inbox'
 import type { MeetingPackage } from '../../../src/shared/meeting-participant/package'
 import { END_AT, SUMMARY } from '../meeting-delivery-test-kit'
-import { ROUTE_BOT_SECRET as BOT_SECRET, addSeat, botRequest } from '../meeting-routes-test-kit'
+import { ROUTE_BOT_SECRET as BOT_SECRET, addSeat, botRequest, seatLicense } from '../meeting-routes-test-kit'
 import { TEST_ADMIN_EMAILS, TEST_INGEST_SECRET, TEST_PROMPT_KEY, TEST_VAULT_KEY } from '../test-fixtures'
 
 const NOW = 1_725_000_000_000
@@ -33,12 +33,15 @@ function build() {
   let now = NOW
   const transport = (async (url: string | URL | Request, init?: RequestInit) =>
     handleRequest(new Request(String(url), init), env, {}, { store, now })) as typeof fetch
-  const seat = (
+  const seat = async (
     deviceId: string,
     settings: { meetingParticipantOptIn: boolean; meetingParticipantDelivery: 'vault' | 'email' | 'both' } = { meetingParticipantOptIn: true, meetingParticipantDelivery: 'vault' },
     inbox?: InboxWriter
   ) => {
-    const client = new OperatorMeetingClient({ baseUrl: 'https://operator.test', secret: TEST_INGEST_SECRET, deviceId }, transport, () => now)
+    if (!(await store.getSeat(deviceId))) await addSeat({ store }, deviceId, `${deviceId}@example.test`, NOW)
+    // The meeting routes accept only the per-device licence, which the desktop client signs with when its secret is one.
+    const licence = await seatLicense({ store }, deviceId, NOW)
+    const client = new OperatorMeetingClient({ baseUrl: 'https://operator.test', secret: licence, deviceId }, transport, () => now)
     return new MeetingParticipantService({ settings: () => settings, client: () => client, now: () => now, ...(inbox ? { inbox: () => inbox } : {}) })
   }
   return { kit, store, env, seat, at: (t: number) => void (now = t), transport }
@@ -51,12 +54,12 @@ describe('desktop client against the real Operator routes', () => {
     const w = build()
     await addSeat(w, 'device-ada-example-0001', 'ada@example.test')
     await addSeat(w, 'device-bob-example-0002', 'bob@example.test')
-    const ada = w.seat('device-ada-example-0001')
+    const ada = await w.seat('device-ada-example-0001')
     expect(await ada.register(request)).toEqual({ ok: false, reason: 'org_disabled' })
     await w.store.putSetting('meetingBot', JSON.stringify({ enabled: true }), 'test', NOW)
     const reg = await ada.register(request)
     expect(reg).toMatchObject({ ok: true, role: 'standby', state: 'scheduled' })
-    const bob = w.seat('device-bob-example-0002')
+    const bob = await w.seat('device-bob-example-0002')
     w.at(NOW + 1000)
     expect(await bob.register({ ...request, displayName: 'Bob Example' })).toMatchObject({ ok: true })
     const claims = rows<{ claim_id: string; display_name: string }>(w.kit.raw, 'SELECT claim_id, display_name FROM meeting_claims ORDER BY intent_at')
@@ -85,8 +88,8 @@ describe('desktop client against the real Operator routes', () => {
     for (const [d, e] of [['device-ada-example-0001', 'ada'], ['device-bob-example-0002', 'bob'], ['device-carol-example-3', 'carol']]) {
       await addSeat(w, d, `${e}@example.test`)
     }
-    const ada = w.seat('device-ada-example-0001')
-    const bob = w.seat('device-bob-example-0002')
+    const ada = await w.seat('device-ada-example-0001')
+    const bob = await w.seat('device-bob-example-0002')
     await ada.register(request)
     w.at(NOW + 1000)
     await bob.register({ ...request, displayName: 'Bob Example' })
@@ -97,7 +100,7 @@ describe('desktop client against the real Operator routes', () => {
     await bob.poll()
     // Bob's claim was revoked: the session is deleted and his status reports it.
     expect(bob.readModel().entries[0]).toMatchObject({ state: 'deleted', role: 'none' })
-    const carol = w.seat('device-carol-example-3')
+    const carol = await w.seat('device-carol-example-3')
     expect(await carol.register({ ...request, displayName: 'Carol Example' })).toEqual({ ok: false, reason: 'meeting_objected' })
   })
 
@@ -143,9 +146,9 @@ describe('delivery to the second-brain inbox, desktop against the real Operator 
     await addSeat(w, devices.ada, 'ada@example.test')
     await addSeat(w, devices.bob, 'bob@example.test')
     const inboxes = { ada: new MemoryInbox(), bob: new MemoryInbox(), cleo: new MemoryInbox() }
-    const ada = w.seat(devices.ada, undefined, inboxes.ada)
-    const bob = w.seat(devices.bob, undefined, inboxes.bob)
-    const cleo = w.seat(devices.cleo, { meetingParticipantOptIn: true, meetingParticipantDelivery: 'vault' }, inboxes.cleo)
+    const ada = await w.seat(devices.ada, undefined, inboxes.ada)
+    const bob = await w.seat(devices.bob, undefined, inboxes.bob)
+    const cleo = await w.seat(devices.cleo, { meetingParticipantOptIn: true, meetingParticipantDelivery: 'vault' }, inboxes.cleo)
     await ada.register({ ...request, displayName: 'Ada Example' })
     w.at(NOW + 1000)
     await bob.register({ ...request, displayName: 'Bob Example' })

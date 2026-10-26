@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { MeetingPackage } from '@shared/meeting-participant/package'
 import type { ClientOutcome, OperatorMeetingClient } from './client'
 import type { InboxWriter } from './inbox'
-import { PKG_ID_1, PKG_ID_2, PKG_KEY, samplePackage } from './package-fixtures'
+import { PKG_ID_1, PKG_ID_2, PKG_KEY, samplePackage } from './__fixtures__/package-fixtures'
 import { MeetingParticipantService, PACKAGE_PULL_MS, type MeetingParticipantSettingsView } from './service'
 
 /** An in-memory inbox with scriptable failures; records every write. */

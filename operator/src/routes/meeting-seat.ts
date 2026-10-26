@@ -107,6 +107,7 @@ const identityUnverified = () => json({ ok: false, reason: 'identity_unverified'
  */
 async function verifiedIdentity(store: OperatorStore, deviceId: string): Promise<{ userId: string; orgId: string } | null> {
   const seat = await store.getSeat(deviceId)
+  if ((seat?.approval ?? '').trim().toLowerCase() === 'revoked') return null
   const userId = (seat?.sso_verified_email ?? '').trim().toLowerCase()
   if (!userId) return null
   return { userId, orgId: resolveSeatOrg(await readMeetingBotSettings(store), seat) }

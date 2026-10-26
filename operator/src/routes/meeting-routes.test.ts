@@ -5,12 +5,10 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { handleRequest, type Env } from '../index'
-import { sha256Hex } from '../crypto'
-import { hmacHex } from '../hmac'
 import { MEETING_CLAIM_MIGRATIONS } from '../meeting-claims'
 import { meetingKit, one, rows, type Kit } from '../meeting-claims-test-kit'
 import { mintBotToken } from '../meeting-bot-token'
-import { UNVERIFIED_DEVICE_PREFIX, addSeat, defaultIdentity } from '../meeting-routes-test-kit'
+import { UNVERIFIED_DEVICE_PREFIX, seatRequest } from '../meeting-routes-test-kit'
 import { memoryStore, type OperatorStore } from '../store'
 import {
   TEST_ADMIN_EMAIL,
@@ -20,7 +18,6 @@ import {
   TEST_PROMPT_KEY,
   TEST_VAULT_KEY
 } from '../test-fixtures'
-import { ingestCanonical, OPERATOR_HMAC_HEADERS } from '../../../src/shared/operator-hmac'
 
 // A synthetic bot secret injected by the test; the real one is a Worker secret binding.
 const BOT_SECRET = 'test-only-bot-secret-0000000000000001'
@@ -59,25 +56,8 @@ async function enableOrg(w: World, patch: Record<string, unknown> = {}): Promise
 }
 
 async function seatCall(w: World, method: string, path: string, device: string, body?: unknown, now = NOW) {
-  // Each test device is its own verified person unless it is named like an unverified one.
-  if (!device.startsWith(UNVERIFIED_DEVICE_PREFIX) && !(await w.store.getSeat(device))) {
-    await addSeat(w, device, defaultIdentity(device), now)
-  }
-  const bodyText = method === 'GET' ? '' : body === undefined ? '' : JSON.stringify(body)
-  const nonce = `n-${Math.random().toString(16).slice(2)}`
-  const sig = await hmacHex(TEST_INGEST_SECRET, ingestCanonical(String(now), nonce, device, await sha256Hex(bodyText)))
-  const req = new Request(`https://operator.test${path}`, {
-    method,
-    headers: {
-      ...(method === 'GET' ? {} : { 'content-type': 'application/json' }),
-      [OPERATOR_HMAC_HEADERS.ts]: String(now),
-      [OPERATOR_HMAC_HEADERS.nonce]: nonce,
-      [OPERATOR_HMAC_HEADERS.device]: device,
-      [OPERATOR_HMAC_HEADERS.sig]: sig
-    },
-    body: method === 'GET' ? undefined : bodyText
-  })
-  return handleRequest(req, w.env, {}, { store: w.store, now })
+  // Each test device is its own verified person unless it is named like an unverified one, and signs with its own licence.
+  return seatRequest(w, method as 'GET' | 'POST', path, device, body, now)
 }
 
 async function botCall(w: World, action: string, claimId: string, body: Record<string, unknown>, now = NOW, token?: string | null) {

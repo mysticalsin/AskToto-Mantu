@@ -10,7 +10,7 @@ import type { Settings } from '@shared/ipc'
 import { useStorageForTests } from '../../infra/storage/meetings-storage'
 import { resolveMeetingsFolder } from '../../infra/storage/paths'
 import { INBOX_DIR, createMeetingsInbox, inboxFileName, renderInboxNote } from './inbox'
-import { PKG_ID_1, PKG_ID_2, samplePackage } from './package-fixtures'
+import { PKG_ID_1, PKG_ID_2, samplePackage } from './__fixtures__/package-fixtures'
 
 vi.mock('electron')
 

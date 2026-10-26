@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { OPERATOR_HMAC_HEADERS } from '@shared/operator-hmac'
 import { signOperatorIngest } from '../../operator-hmac-sign'
 import { OperatorMeetingClient } from './client'
-import { PKG_ID_1, PKG_ID_2, PKG_KEY, samplePackage } from './package-fixtures'
+import { PKG_ID_1, PKG_ID_2, PKG_KEY, samplePackage } from './__fixtures__/package-fixtures'
 
 const SECRET = 'test-only-seat-secret-for-client-tests'
 const DEVICE = 'device-ada-example-0001'

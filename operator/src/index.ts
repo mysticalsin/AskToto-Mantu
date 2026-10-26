@@ -408,10 +408,14 @@ async function routeRequest(request: Request, env: Env, ctx: AccessCtx, opts: Ha
     ) {
       return json({ ok: false, code: 'INVALID_REQUEST', error: 'Speech requests must use application/json.' }, 415)
     }
-    if (
-      (speechCapabilities || speechCreate || speechCancelMatch || speechStatusMatch || speechTrackMatch) &&
-      request.headers.get(OPERATOR_LICENSE_HEADER) === null
-    ) {
+    const licensedRoute =
+      speechCapabilities ||
+      speechCreate ||
+      speechCancelMatch !== null ||
+      speechStatusMatch !== null ||
+      speechTrackMatch !== null ||
+      isMeetingSeatPath(url.pathname)
+    if (licensedRoute && request.headers.get(OPERATOR_LICENSE_HEADER) === null) {
       return json({ ok: false, code: 'license-required', error: 'A per-device licence is required.' }, 401)
     }
     if (speechTrackMatch) {
@@ -452,6 +456,9 @@ async function routeRequest(request: Request, env: Env, ctx: AccessCtx, opts: Ha
         ? await verifySpeechCleanupRequest(request, bodyText, env.OPERATOR_INGEST_SECRET, store, now)
         : await verifyDeviceRequest(request, bodyText, env.OPERATOR_INGEST_SECRET, store, now)
     if (!hmac.ok) return json({ ok: false, error: hmac.error, ...(hmac.code ? { code: hmac.code } : {}) }, hmac.status)
+    // Meeting seat routes act on one person's notes, so they too refuse the fleet-wide secret path (CAP41-H1 S1).
+    if (isMeetingSeatPath(url.pathname) && !hmac.license)
+      return json({ ok: false, code: 'license-required', error: 'A per-device licence is required.' }, 401)
     if (speechCapabilities || speechCreate || speechCancelMatch || speechStatusMatch || speechTrackMatch) {
       // A valid fleet HMAC proves a shared secret, not the licensed device principal this paid route needs.
       if (!hmac.license)

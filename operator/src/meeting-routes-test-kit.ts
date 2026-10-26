@@ -3,7 +3,8 @@
  * bot calls (per-claim bearer) and a recording fake `Mailer`. Shared by the operator route tests and the meeting-bot
  * end-to-end scenarios, so both drive the same real `handleRequest`.
  */
-import { ingestCanonical, OPERATOR_HMAC_HEADERS } from '../../src/shared/operator-hmac'
+import { ingestCanonical, OPERATOR_HMAC_HEADERS, OPERATOR_LICENSE_HEADER } from '../../src/shared/operator-hmac'
+import { hmacSha256B64url, operatorLicenseCanonical, operatorLicenseLast4 } from '../../src/shared/operator-license'
 import { sha256Hex } from './crypto'
 import { hmacHex } from './hmac'
 import { handleRequest, type Env } from './index'
@@ -90,24 +91,61 @@ export const UNVERIFIED_DEVICE_PREFIX = 'device-unverified'
 /** The verified address a test seat gets when it was not registered explicitly: one distinct person per device. */
 export const defaultIdentity = (device: string): string => `${device}@example.test`
 
-export async function seatRequest(
+const seatLicenses = new WeakMap<OperatorStore, Map<string, string>>()
+
+/** A per-device licence for the seat (issued row + seat.license_jti), minted once per store and device. */
+export async function seatLicense(w: Pick<RouteWorld, 'store'>, device: string, now: number): Promise<string> {
+  let byDevice = seatLicenses.get(w.store)
+  if (!byDevice) {
+    byDevice = new Map()
+    seatLicenses.set(w.store, byDevice)
+  }
+  const known = byDevice.get(device)
+  if (known) return known
+  const jti = (await sha256Hex(`seat-license:${device}`)).slice(0, 16)
+  // Long-lived on purpose: some scenarios run years after the shared test clock (the verifier only checks expiry).
+  const iat = Math.floor(now / 1000)
+  const exp = iat + 10 * 365 * 24 * 60 * 60
+  const canonical = operatorLicenseCanonical(jti, iat, exp)
+  const token = `${canonical}.${await hmacSha256B64url(TEST_INGEST_SECRET, canonical)}`
+  await w.store.putIssuedLicense({
+    jti,
+    iat,
+    exp,
+    key_hash: await sha256Hex(token),
+    last4: operatorLicenseLast4(token),
+    days: 365,
+    revoked: 0,
+    created_at: now,
+    created_by: 'test-operator'
+  })
+  const seat = await w.store.getSeat(device)
+  if (seat) await w.store.upsertSeat({ ...seat, license_jti: jti })
+  byDevice.set(device, token)
+  return token
+}
+
+async function signedSeatRequest(
   w: Pick<RouteWorld, 'store' | 'env'>,
+  mode: 'licensed' | 'legacy',
   method: 'GET' | 'POST',
   path: string,
   device: string,
-  body?: unknown,
-  now = ROUTE_NOW
+  body: unknown,
+  now: number
 ): Promise<Response> {
-  if (!device.startsWith(UNVERIFIED_DEVICE_PREFIX) && !(await w.store.getSeat(device))) {
-    await addSeat(w, device, defaultIdentity(device), now)
+  if (!(await w.store.getSeat(device))) {
+    await addSeat(w, device, device.startsWith(UNVERIFIED_DEVICE_PREFIX) ? null : defaultIdentity(device), now)
   }
+  const token = mode === 'licensed' ? await seatLicense(w, device, now) : null
   const bodyText = method === 'GET' ? '' : body === undefined ? '' : JSON.stringify(body)
   const nonce = `n-${Math.random().toString(16).slice(2)}`
-  const sig = await hmacHex(TEST_INGEST_SECRET, ingestCanonical(String(now), nonce, device, await sha256Hex(bodyText)))
+  const sig = await hmacHex(token ?? TEST_INGEST_SECRET, ingestCanonical(String(now), nonce, device, await sha256Hex(bodyText)))
   const req = new Request(`https://operator.test${path}`, {
     method,
     headers: {
       ...(method === 'GET' ? {} : { 'content-type': 'application/json' }),
+      ...(token ? { [OPERATOR_LICENSE_HEADER]: token } : {}),
       [OPERATOR_HMAC_HEADERS.ts]: String(now),
       [OPERATOR_HMAC_HEADERS.nonce]: nonce,
       [OPERATOR_HMAC_HEADERS.device]: device,
@@ -116,6 +154,30 @@ export async function seatRequest(
     body: method === 'GET' ? undefined : bodyText
   })
   return handleRequest(req, w.env, {}, { store: w.store, now })
+}
+
+/** A seat call signed with the device's own licence (the only credential the meeting routes accept). */
+export function seatRequest(
+  w: Pick<RouteWorld, 'store' | 'env'>,
+  method: 'GET' | 'POST',
+  path: string,
+  device: string,
+  body?: unknown,
+  now = ROUTE_NOW
+): Promise<Response> {
+  return signedSeatRequest(w, 'licensed', method, path, device, body, now)
+}
+
+/** A seat call signed with the legacy fleet secret only (no licence): the meeting routes must refuse it. */
+export function legacySeatRequest(
+  w: Pick<RouteWorld, 'store' | 'env'>,
+  method: 'GET' | 'POST',
+  path: string,
+  device: string,
+  body?: unknown,
+  now = ROUTE_NOW
+): Promise<Response> {
+  return signedSeatRequest(w, 'legacy', method, path, device, body, now)
 }
 
 export async function botRequest(
