@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { PROVIDERS } from '../../src/shared/providers'
 import worker, {
+  DEVICE_TOKEN_MAX_TTL_SECONDS,
+  PROXY_ALLOWED_MODELS,
+  PROXY_MAX_OUTPUT_TOKENS,
+  ProxyRateLimiter,
+  type RateLimiterNamespace,
   resetProxyRateLimits,
   setProxyRateLimitCache,
   PROXY_RL_AUTH_MAX,
@@ -35,11 +41,34 @@ const ACCOUNT_ID = 'account-id-for-tests'
 
 const UPSTREAM_URL = `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT_ID}/ai/v1/chat/completions`
 
+/** In-memory stand-in for the Durable Object namespace: one real ProxyRateLimiter per id, shared by every
+ *  "isolate" that is handed the same namespace object. */
+function fakeLimiterNamespace(): RateLimiterNamespace {
+  const instances = new Map<string, ProxyRateLimiter>()
+  return {
+    idFromName: (name) => name,
+    get(id) {
+      const key = String(id)
+      let inst = instances.get(key)
+      if (!inst) {
+        const store = new Map<string, unknown>()
+        inst = new ProxyRateLimiter({
+          storage: { get: async (k) => store.get(k), put: async (k, v) => void store.set(k, v) }
+        })
+        instances.set(key, inst)
+      }
+      const target = inst
+      return { fetch: (req) => target.fetch(req) }
+    }
+  }
+}
+
 function env(overrides: Partial<Env> = {}): Env {
   return {
     CLOUDFLARE_API_TOKEN: ACCOUNT_TOKEN,
     CF_ACCOUNT_ID: ACCOUNT_ID,
     METIS_PROXY_KEY: PROXY_KEY,
+    RATE_LIMITER: fakeLimiterNamespace(),
     ...overrides
   }
 }
@@ -47,13 +76,17 @@ function env(overrides: Partial<Env> = {}): Env {
 const BODY = JSON.stringify({
   model: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
   messages: [{ role: 'user', content: 'hello' }],
+  max_tokens: 4096,
   stream: true
 })
 
 function chatRequest(key: string | null = PROXY_KEY, body = BODY): Request {
   return new Request('https://proxy.example.workers.dev/v1/chat/completions', {
     method: 'POST',
-    headers: key === null ? { 'content-type': 'application/json' } : { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+    headers:
+      key === null
+        ? { 'content-type': 'application/json' }
+        : { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
     body
   })
 }
@@ -142,11 +175,9 @@ describe('caller authentication', () => {
   it('refuses to serve — and cannot be unlocked by an empty key — when the secrets are unset', async () => {
     const calls = stubUpstream(new Response('{}', { status: 200 }))
 
-    for (const broken of [
-      { METIS_PROXY_KEY: '' },
-      { CLOUDFLARE_API_TOKEN: '' },
-      { CF_ACCOUNT_ID: '' }
-    ] satisfies Array<Partial<Env>>) {
+    for (const broken of [{ METIS_PROXY_KEY: '' }, { CLOUDFLARE_API_TOKEN: '' }, { CF_ACCOUNT_ID: '' }] satisfies Array<
+      Partial<Env>
+    >) {
       const res = await worker.fetch(chatRequest(''), env(broken))
       expect(res.status, JSON.stringify(broken)).toBe(503)
     }
@@ -170,10 +201,7 @@ describe('multi-key auth (METIS_PROXY_KEYS)', () => {
     for (const key of ['key-for-tony', 'key-for-dana', 'bare-key-no-label']) {
       const calls = stubUpstream(new Response('{"ok":true}', { status: 200 }))
 
-      const res = await worker.fetch(
-        chatRequest(key),
-        env({ METIS_PROXY_KEY: undefined, METIS_PROXY_KEYS: KEYS_JSON })
-      )
+      const res = await worker.fetch(chatRequest(key), env({ METIS_PROXY_KEY: undefined, METIS_PROXY_KEYS: KEYS_JSON }))
 
       expect(res.status, `key: ${key}`).toBe(200)
       expect(calls, `key: ${key}`).toHaveLength(1)
@@ -308,7 +336,10 @@ describe('request body cap', () => {
 
   it('still forwards a body at the limit', async () => {
     const calls = stubUpstream(new Response('{"ok":true}', { status: 200 }))
-    const atLimit = 'x'.repeat(PROXY_MAX_BODY_BYTES)
+    const prefix = '{"model":"@cf/meta/llama-3.3-70b-instruct-fp8-fast","max_tokens":10,"pad":"'
+    const suffix = '"}'
+    const atLimit = prefix + 'x'.repeat(PROXY_MAX_BODY_BYTES - prefix.length - suffix.length) + suffix
+    expect(atLimit.length).toBe(PROXY_MAX_BODY_BYTES)
 
     const res = await worker.fetch(chatRequest(PROXY_KEY, atLimit), env())
 
@@ -507,10 +538,7 @@ describe('routing', () => {
     const unknown = await worker.fetch(new Request('https://proxy.example.workers.dev/v1/models'), env())
     expect(unknown.status).toBe(404)
 
-    const getChat = await worker.fetch(
-      new Request('https://proxy.example.workers.dev/v1/chat/completions'),
-      env()
-    )
+    const getChat = await worker.fetch(new Request('https://proxy.example.workers.dev/v1/chat/completions'), env())
     expect(getChat.status).toBe(405)
 
     const postHealth = await worker.fetch(
@@ -537,5 +565,164 @@ describe('routing', () => {
     const limited = await worker.fetch(chatRequest(), env())
     expect(limited.status).toBe(429)
     expect(calls.length).toBe(PROXY_RL_AUTH_MAX)
+  })
+})
+
+describe('model allowlist and output ceiling (SEC-T M2b)', () => {
+  const bodyWith = (extra: Record<string, unknown>) =>
+    JSON.stringify({ model: PROXY_ALLOWED_MODELS[0], messages: [{ role: 'user', content: 'hi' }], ...extra })
+
+  it("allowlist equals the app's Cloudflare provider config", () => {
+    const cf = PROVIDERS.cloudflare
+    expect([...PROXY_ALLOWED_MODELS].sort()).toEqual([...cf.models].sort())
+    for (const m of [cf.defaultModel, cf.fastModel, cf.thinkModel, cf.deepModel]) {
+      if (m) expect(PROXY_ALLOWED_MODELS).toContain(m)
+    }
+  })
+
+  it('refuses a model outside the allowlist without calling Cloudflare', async () => {
+    const calls = stubUpstream(new Response('{}', { status: 200 }))
+    for (const model of ['@cf/some/expensive-model', 'openai/gpt-5.5', '', 42, null]) {
+      const res = await worker.fetch(chatRequest(PROXY_KEY, JSON.stringify({ model, max_tokens: 10 })), env())
+      expect(res.status, `model: ${JSON.stringify(model)}`).toBe(400)
+    }
+    const noModel = await worker.fetch(chatRequest(PROXY_KEY, JSON.stringify({ max_tokens: 10 })), env())
+    expect(noModel.status).toBe(400)
+    expect(calls).toHaveLength(0)
+  })
+
+  it('refuses non-JSON and non-object bodies', async () => {
+    const calls = stubUpstream(new Response('{}', { status: 200 }))
+    for (const raw of ['not json', '[]', 'null']) {
+      expect((await worker.fetch(chatRequest(PROXY_KEY, raw), env())).status).toBe(400)
+    }
+    expect(calls).toHaveLength(0)
+  })
+
+  it('refuses max_tokens / max_completion_tokens above the ceiling or malformed', async () => {
+    const calls = stubUpstream(new Response('{}', { status: 200 }))
+    const bad: Array<Record<string, unknown>> = [
+      { max_tokens: PROXY_MAX_OUTPUT_TOKENS + 1 },
+      { max_tokens: 0 },
+      { max_tokens: -5 },
+      { max_tokens: 1.5 },
+      { max_tokens: '100' },
+      { max_completion_tokens: 1_000_000 }
+    ]
+    for (const extra of bad) {
+      const res = await worker.fetch(chatRequest(PROXY_KEY, bodyWith(extra)), env())
+      expect(res.status, JSON.stringify(extra)).toBe(400)
+    }
+    expect(calls).toHaveLength(0)
+  })
+
+  it('forwards an in-range request unchanged, including at the ceiling', async () => {
+    const calls = stubUpstream(new Response('{"ok":true}', { status: 200 }))
+    const atCeiling = bodyWith({ max_tokens: PROXY_MAX_OUTPUT_TOKENS })
+    expect((await worker.fetch(chatRequest(PROXY_KEY, atCeiling), env())).status).toBe(200)
+    expect(calls[0][1].body).toBe(atCeiling)
+  })
+
+  it('injects the ceiling when the caller set no output limit', async () => {
+    const calls = stubUpstream(new Response('{"ok":true}', { status: 200 }))
+    expect((await worker.fetch(chatRequest(PROXY_KEY, bodyWith({})), env())).status).toBe(200)
+    expect(JSON.parse(String(calls[0][1].body)).max_tokens).toBe(PROXY_MAX_OUTPUT_TOKENS)
+  })
+})
+
+describe('global rate limiter (SEC-T M2c)', () => {
+  it('counts across isolates sharing the Durable Object, even with empty local state', async () => {
+    const ns = fakeLimiterNamespace()
+    const calls = stubUpstream(new Response('{"ok":true}', { status: 200 }))
+    for (let i = 0; i < PROXY_RL_AUTH_MAX; i++) {
+      expect((await worker.fetch(chatRequest(), env({ RATE_LIMITER: ns }))).status).toBe(200)
+    }
+    resetProxyRateLimits() // a fresh isolate: no memory, no cache
+    const limited = await worker.fetch(chatRequest(), env({ RATE_LIMITER: ns }))
+    expect(limited.status).toBe(429)
+    expect(calls).toHaveLength(PROXY_RL_AUTH_MAX)
+  })
+
+  it('fails closed with an operator-fault 503 when the binding is missing', async () => {
+    const calls = stubUpstream(new Response('{}', { status: 200 }))
+    const res = await worker.fetch(chatRequest(), env({ RATE_LIMITER: undefined }))
+    expect(res.status).toBe(503)
+    expect(JSON.stringify(await res.json())).toContain('[metis-proxy-config]')
+    expect(calls).toHaveLength(0)
+  })
+
+  it('fails closed when the limiter throws or answers garbage', async () => {
+    const calls = stubUpstream(new Response('{}', { status: 200 }))
+    const throwing: RateLimiterNamespace = {
+      idFromName: (n) => n,
+      get: () => ({ fetch: () => Promise.reject(new Error('do down')) })
+    }
+    const garbage: RateLimiterNamespace = {
+      idFromName: (n) => n,
+      get: () => ({ fetch: async () => new Response('{"allowed":"yes"}') })
+    }
+    for (const RATE_LIMITER of [throwing, garbage]) {
+      resetProxyRateLimits()
+      expect((await worker.fetch(chatRequest(), env({ RATE_LIMITER }))).status).toBe(503)
+    }
+    expect(calls).toHaveLength(0)
+  })
+
+  it('reports configured:false on /health while the binding is missing', async () => {
+    const res = await worker.fetch(
+      new Request('https://proxy.example.workers.dev/health'),
+      env({ RATE_LIMITER: undefined })
+    )
+    await expect(res.json()).resolves.toMatchObject({ ok: true, configured: false })
+  })
+})
+
+describe('per-device tokens (SEC-T M2a, accepted when present)', () => {
+  const SECRET = 'device-secret-for-tests'
+  async function sign(deviceId: string, exp: number, secret = SECRET): Promise<string> {
+    const enc = new TextEncoder()
+    const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, [
+      'sign'
+    ])
+    const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(`mdt1.${deviceId}.${exp}`)))
+    return `mdt1.${deviceId}.${exp}.${[...sig].map((b) => b.toString(16).padStart(2, '0')).join('')}`
+  }
+  const now = () => Math.floor(Date.now() / 1000)
+
+  it('accepts a valid unexpired token, even with no embedded key configured on the caller side', async () => {
+    const calls = stubUpstream(new Response('{"ok":true}', { status: 200 }))
+    const token = await sign('dev-1', now() + 3600)
+    const res = await worker.fetch(chatRequest(token), env({ METIS_DEVICE_TOKEN_SECRET: SECRET }))
+    expect(res.status).toBe(200)
+    expect(calls).toHaveLength(1)
+  })
+
+  it('rejects expired, tampered, wrong-secret, over-long-lived tokens and tokens when no secret is set', async () => {
+    const calls = stubUpstream(new Response('{}', { status: 200 }))
+    const good = await sign('dev-1', now() + 3600)
+    const cases: Array<[string, string | undefined]> = [
+      [await sign('dev-1', now() - 10), SECRET],
+      [good.replace('dev-1', 'dev-2'), SECRET],
+      [await sign('dev-1', now() + 3600, 'other-secret'), SECRET],
+      [await sign('dev-1', now() + DEVICE_TOKEN_MAX_TTL_SECONDS + 3600), SECRET],
+      [good, undefined]
+    ]
+    for (const [token, secret] of cases) {
+      const res = await worker.fetch(chatRequest(token), env({ METIS_DEVICE_TOKEN_SECRET: secret }))
+      expect(res.status).toBe(401)
+    }
+    expect(calls).toHaveLength(0)
+  })
+
+  it('rate-limits per device, independent of the shared key', async () => {
+    const ns = fakeLimiterNamespace()
+    stubUpstream(new Response('{"ok":true}', { status: 200 }))
+    const token = await sign('dev-1', now() + 3600)
+    const e = env({ METIS_DEVICE_TOKEN_SECRET: SECRET, RATE_LIMITER: ns })
+    for (let i = 0; i < PROXY_RL_AUTH_MAX; i++) {
+      expect((await worker.fetch(chatRequest(token), e)).status).toBe(200)
+    }
+    expect((await worker.fetch(chatRequest(token), e)).status).toBe(429)
+    expect((await worker.fetch(chatRequest(PROXY_KEY), e)).status).toBe(200)
   })
 })
