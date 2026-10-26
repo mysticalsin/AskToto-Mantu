@@ -16,6 +16,7 @@ import {
   TEST_INGEST_SECRET,
   TEST_OWNER_EMAIL,
   TEST_PROMPT_KEY,
+  TEST_ROOT_SECRET,
   TEST_VAULT_KEY
 } from '../test-fixtures'
 import { createEnrollToken } from './tokens'
@@ -31,6 +32,7 @@ export const DEVICE_3 = 'enroll-device-0003'
 export function baseEnv(overrides: Partial<Env> = {}): Env {
   return {
     OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET,
+    OPERATOR_ROOT_SECRET: TEST_ROOT_SECRET,
     OPERATOR_PROMPT_KEY: TEST_PROMPT_KEY,
     OPERATOR_SKILL_PRIVATE_KEY: '',
     OPERATOR_VAULT_KEY: TEST_VAULT_KEY,

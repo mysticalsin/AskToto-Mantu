@@ -6,7 +6,7 @@ import { ingestCanonical, OPERATOR_HMAC_HEADERS } from '../../src/shared/operato
 import { verifyOperatorLicense } from '../../src/shared/operator-license'
 import { buildDashboard } from './dashboard'
 import { memoryStore } from './store'
-import { TEST_INGEST_SECRET, TEST_PROMPT_KEY, TEST_ADMIN_EMAILS, TEST_VAULT_KEY, syntheticProviderKey } from './test-fixtures'
+import { testPurposeKey, TEST_ROOT_SECRET, TEST_INGEST_SECRET, TEST_PROMPT_KEY, TEST_ADMIN_EMAILS, TEST_VAULT_KEY, syntheticProviderKey } from './test-fixtures'
 
 const NOW = 1_725_000_000_000
 const SECRET = syntheticProviderKey('anthropic')
@@ -14,6 +14,7 @@ const SECRET = syntheticProviderKey('anthropic')
 function env(): Env {
   return {
     OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET,
+    OPERATOR_ROOT_SECRET: TEST_ROOT_SECRET,
     OPERATOR_PROMPT_KEY: TEST_PROMPT_KEY,
     ADMIN_EMAILS: TEST_ADMIN_EMAILS,
     OPERATOR_SKILL_PRIVATE_KEY: 'unused',
@@ -93,7 +94,7 @@ describe('Operator generate license', () => {
     expect(body.license.length).toBeLessThanOrEqual(200)
     expect(JSON.stringify(await store.listIssuedLicenses())).not.toContain(body.license)
     expect((await store.getIssuedLicense(body.jti))?.last4).toBe(body.last4)
-    const verified = await verifyOperatorLicense(TEST_INGEST_SECRET, body.license, NOW)
+    const verified = await verifyOperatorLicense(await testPurposeKey('license'), body.license, NOW)
     expect(verified.ok).toBe(true)
 
     const badDays = await handleRequest(

@@ -2,12 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { handleRequest, type Env } from '../index'
 import { memoryStore, type SeatRow } from '../store'
 import { verifyOperatorLicense } from '../../../src/shared/operator-license'
-import { TEST_INGEST_SECRET, TEST_PROMPT_KEY, TEST_ADMIN_EMAILS, syntheticSecretLikeText } from '../test-fixtures'
+import { testPurposeKey, TEST_ROOT_SECRET, TEST_INGEST_SECRET, TEST_PROMPT_KEY, TEST_ADMIN_EMAILS, syntheticSecretLikeText } from '../test-fixtures'
 
 const NOW = 1_725_000_000_000
 
 function env(): Env {
-  return { OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET, OPERATOR_PROMPT_KEY: TEST_PROMPT_KEY,
+  return { OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET, OPERATOR_ROOT_SECRET: TEST_ROOT_SECRET, OPERATOR_PROMPT_KEY: TEST_PROMPT_KEY,
     ADMIN_EMAILS: TEST_ADMIN_EMAILS, OPERATOR_SKILL_PRIVATE_KEY: '' }
 }
 
@@ -316,7 +316,7 @@ describe('POST /v1/admin/groups/:id/licenses/generate', () => {
     expect(body.tier).toBe('metis-light')
     expect(body.groupId).toBe(groupId)
 
-    const verified = await verifyOperatorLicense(TEST_INGEST_SECRET, body.license, NOW)
+    const verified = await verifyOperatorLicense(await testPurposeKey('license'), body.license, NOW)
     expect(verified.ok).toBe(true)
 
     const stored = await store.getIssuedLicense(body.jti)

@@ -24,6 +24,8 @@ export interface Env extends SpeechReadinessEnv {
   ADMIN_EMAILS?: string
   OWNER_EMAILS?: string
   OPERATOR_INGEST_SECRET: string
+  /** Worker-only root for purpose-derived signing keys (purpose-keys.ts). Never given to devices. Unset = fail closed. */
+  OPERATOR_ROOT_SECRET?: string
   OPERATOR_PROMPT_KEY: string
   OPERATOR_SKILL_PRIVATE_KEY: string
   OPERATOR_SKILL_PUBLIC_KEY?: string

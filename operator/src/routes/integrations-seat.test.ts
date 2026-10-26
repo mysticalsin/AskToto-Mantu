@@ -9,7 +9,7 @@ import { verifyGatewayToken } from '../connectors/gateway-token'
 import { readIntegrationExtra, INTEGRATION_ALTERS } from '../connectors/data'
 import { hmacHex } from '../hmac'
 import { memoryStore, type IntegrationRow, type SeatRow } from '../store'
-import { TEST_INGEST_SECRET, TEST_PROMPT_KEY, TEST_ADMIN_EMAILS, TEST_VAULT_KEY } from '../test-fixtures'
+import { testPurposeKey, TEST_ROOT_SECRET, TEST_INGEST_SECRET, TEST_PROMPT_KEY, TEST_ADMIN_EMAILS, TEST_VAULT_KEY } from '../test-fixtures'
 import { ingestCanonical, OPERATOR_HMAC_HEADERS } from '../../../src/shared/operator-hmac'
 import { handleIntegrationsSeat, refreshDirectOAuthCredential } from './integrations-seat'
 
@@ -55,6 +55,7 @@ const NOW = 1_725_000_000_000
 function env(overrides: Partial<Env> = {}): Env {
   return {
     OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET,
+    OPERATOR_ROOT_SECRET: TEST_ROOT_SECRET,
     OPERATOR_PROMPT_KEY: TEST_PROMPT_KEY,
     ADMIN_EMAILS: TEST_ADMIN_EMAILS,
     OPERATOR_SKILL_PRIVATE_KEY: '',
@@ -236,7 +237,7 @@ describe('GET /v1/integrations (seat delivery)', () => {
     })
     // task B3: a gateway token, verifiable against the same ingest secret, bound to this device and connection.
     expect(typeof gatewayToken).toBe('string')
-    const verified = await verifyGatewayToken(TEST_INGEST_SECRET, gatewayToken, NOW)
+    const verified = await verifyGatewayToken(await testPurposeKey('gateway-token'), gatewayToken, NOW)
     expect(verified.ok).toBe(true)
     if (verified.ok) {
       expect(verified.claims.device).toBe('device-a-0001')

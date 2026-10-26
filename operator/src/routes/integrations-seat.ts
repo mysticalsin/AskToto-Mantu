@@ -13,6 +13,7 @@ import { decryptVault, encryptVault } from '../crypto'
 import { readIntegrationExtra, writeIntegrationExtraColumns } from '../connectors/data'
 import type { D1DatabaseLike } from '../d1'
 import { mintGatewayToken } from '../connectors/gateway-token'
+import { purposeSecret } from '../purpose-keys'
 import { getConnectorCatalogEntry } from '../connectors/catalog'
 import { oauthTokenNeedsRefresh, refreshOAuthToken, type OAuthTokenPayload } from '../connectors/oauth'
 import { seatAuthorizedForKeys } from '../fleet'
@@ -75,8 +76,19 @@ export async function refreshDirectOAuthCredential(
   const result = await refreshOAuthToken(row.kind, payload, config, env, { fetch: fetchImpl }, getConnectorCatalogEntry)
   const currentExtra = readIntegrationExtra(row as unknown as Record<string, unknown>)
   if (!result.ok) {
-    await store.audit(crypto.randomUUID(), now, row.created_by ?? 'system', 'integration-oauth-refresh-failed', null, `${row.kind} ${result.error.code}`)
-    const failingExtra = { ...currentExtra, last_test_json: JSON.stringify({ ok: false, latencyMs: 0, summary: '', error: result.error }), last_test_at: now }
+    await store.audit(
+      crypto.randomUUID(),
+      now,
+      row.created_by ?? 'system',
+      'integration-oauth-refresh-failed',
+      null,
+      `${row.kind} ${result.error.code}`
+    )
+    const failingExtra = {
+      ...currentExtra,
+      last_test_json: JSON.stringify({ ok: false, latencyMs: 0, summary: '', error: result.error }),
+      last_test_at: now
+    }
     // HIGH fix: a failing refresh must never touch cipher/iv. `row` is this call's own in-memory
     // snapshot, taken before the refresh attempt - if a *concurrent* refresh for the same connection
     // already succeeded and persisted a new cipher/iv (and, for an auth-code grant, the vendor may have
@@ -99,7 +111,12 @@ export async function refreshDirectOAuthCredential(
   }
   if (!env.OPERATOR_VAULT_KEY) return payload.accessToken
   const enc = await encryptVault(JSON.stringify(result.payload), env.OPERATOR_VAULT_KEY)
-  const updated: IntegrationRow = { ...row, cipher: enc.cipher, iv: enc.iv, last4: last4OfSecret(result.payload.accessToken) }
+  const updated: IntegrationRow = {
+    ...row,
+    cipher: enc.cipher,
+    iv: enc.iv,
+    last4: last4OfSecret(result.payload.accessToken)
+  }
   await store.putIntegration({ ...updated, ...currentExtra } as unknown as IntegrationRow)
   if (env.DB) await writeIntegrationExtraColumns(env.DB, row.id, currentExtra)
   await store.audit(crypto.randomUUID(), now, row.created_by ?? 'system', 'integration-oauth-refreshed', null, row.kind)
@@ -130,9 +147,11 @@ export function parseIntegrationScope(raw: string): IntegrationScope {
 export async function seatInScope(
   store: Pick<OperatorStore, 'listGroupMembers'>,
   scope: IntegrationScope,
-  seat: Pick<SeatRow, 'device_id' | 'sso_email'>,
+  seat: Pick<SeatRow, 'device_id'> & { sso_verified_email?: string | null },
   tier: string | null
 ): Promise<boolean> {
+  // E-mail membership uses only the Worker-verified identity; the device-claimed `sso_email` is untrusted.
+  const verifiedEmail = seat.sso_verified_email?.trim().toLowerCase() || null
   const tiers = scope.tiers ?? []
   const groups = scope.groups ?? []
   if (!tiers.length && !groups.length) return true
@@ -142,7 +161,7 @@ export async function seatInScope(
     const matched = members.some(
       (m) =>
         (m.kind === 'device' && m.member === seat.device_id) ||
-        (m.kind === 'email' && seat.sso_email != null && m.member.toLowerCase() === seat.sso_email.toLowerCase())
+        (m.kind === 'email' && verifiedEmail !== null && m.member.trim().toLowerCase() === verifiedEmail)
     )
     if (matched) return true
   }
@@ -151,7 +170,7 @@ export async function seatInScope(
 
 async function entitledInScopeRows(
   store: Pick<OperatorStore, 'listIntegrationRows' | 'listGroupMembers'>,
-  seat: Pick<SeatRow, 'device_id' | 'sso_email'>,
+  seat: Pick<SeatRow, 'device_id' | 'sso_verified_email'>,
   tier: string | null
 ): Promise<IntegrationRow[]> {
   const rows = (await store.listIntegrationRows()).filter((r) => r.status === 'active')
@@ -166,7 +185,7 @@ async function entitledInScopeRows(
  *  if none. Carried on every heartbeat so the desktop knows to re-pull `/v1/integrations`. */
 export async function computeIntegrationsVersion(
   store: Pick<OperatorStore, 'listIntegrationRows' | 'listGroupMembers'>,
-  seat: Pick<SeatRow, 'device_id' | 'sso_email'>,
+  seat: Pick<SeatRow, 'device_id' | 'sso_verified_email'>,
   tier: string | null
 ): Promise<number> {
   const rows = await entitledInScopeRows(store, seat, tier)
@@ -202,7 +221,12 @@ export type DeliveredIntegration = DeliveredIntegrationDirect | DeliveredIntegra
 
 export async function handleIntegrationsSeat(
   store: OperatorStore,
-  env: { OPERATOR_VAULT_KEY?: string; OPERATOR_INGEST_SECRET: string; DB?: D1DatabaseLike },
+  env: {
+    OPERATOR_VAULT_KEY?: string
+    OPERATOR_INGEST_SECRET: string
+    OPERATOR_ROOT_SECRET?: string
+    DB?: D1DatabaseLike
+  },
   deviceId: string,
   now: number,
   /** Injected for the OAuth refresh's token-endpoint call (task item 4) - defaults to the ambient
@@ -237,7 +261,8 @@ export async function handleIntegrationsSeat(
       const oauthEntry = getConnectorCatalogEntry(row.kind)
       if (oauthEntry?.oauth?.flow === 'auth-code') {
         const payload = decodeOAuthPayload(credential)
-        if (payload) credential = await refreshDirectOAuthCredential(store, env, row, payload, extra.config_json, now, fetchImpl)
+        if (payload)
+          credential = await refreshDirectOAuthCredential(store, env, row, payload, extra.config_json, now, fetchImpl)
       }
       delivered.push({
         id: row.id,
@@ -248,6 +273,10 @@ export async function handleIntegrationsSeat(
         scopes: parseIntegrationScope(row.scope_json)
       })
     } else {
+      // Gateway tokens are signed with a purpose-derived key, never the legacy fleet secret. No root
+      // secret bound = no brokered delivery (fail closed).
+      const gatewayKey = await purposeSecret(env, 'gateway-token')
+      if (!gatewayKey) continue
       delivered.push({
         id: row.id,
         kind: row.kind,
@@ -255,11 +284,16 @@ export async function handleIntegrationsSeat(
         transport: extra.transport ?? 'rest',
         mode: 'brokered',
         endpoint: `/v1/mcp/${row.id}`,
-        gatewayToken: await mintGatewayToken(env.OPERATOR_INGEST_SECRET, deviceId, row.id, now),
+        gatewayToken: await mintGatewayToken(gatewayKey, deviceId, row.id, now),
         scopes: parseIntegrationScope(row.scope_json)
       })
     }
-    await store.insertIntegrationGrant({ id: crypto.randomUUID(), integration_id: row.id, device_id: deviceId, ts: now })
+    await store.insertIntegrationGrant({
+      id: crypto.randomUUID(),
+      integration_id: row.id,
+      device_id: deviceId,
+      ts: now
+    })
     await store.bumpIntegrationUse(row.id, now)
     await store.audit(crypto.randomUUID(), now, deviceId, 'integration-delivered', null, row.id)
   }

@@ -15,7 +15,13 @@
 import { encryptVault } from '../crypto'
 import { html, json, newCspNonce, noStoreHeaders } from '../http'
 import { last4OfSecret } from '../vault'
-import { getConnectorCatalogEntry, missingOAuthEnvNames, validateTenantValue, type ConnectorCatalogEntry } from '../connectors/catalog'
+import { purposeSecret } from '../purpose-keys'
+import {
+  getConnectorCatalogEntry,
+  missingOAuthEnvNames,
+  validateTenantValue,
+  type ConnectorCatalogEntry
+} from '../connectors/catalog'
 import { INTEGRATION_EXTRA_DEFAULTS, type IntegrationExtraColumns } from '../connectors/data'
 import {
   exchangeAuthorizationCode,
@@ -54,7 +60,13 @@ function probeDepsFrom(ctx: AdminCtx): ProbeDeps {
  *  inline handler ships without one, matching the console shell's own script tag. */
 function oauthResultPage(result: { ok: boolean; kind: string; label?: string; error?: string }): Response {
   const nonce = newCspNonce()
-  const payload = JSON.stringify({ type: 'metis-oauth-result', ok: result.ok, kind: result.kind, label: result.label, error: result.error })
+  const payload = JSON.stringify({
+    type: 'metis-oauth-result',
+    ok: result.ok,
+    kind: result.kind,
+    label: result.label,
+    error: result.error
+  })
   const heading = result.ok ? `Connected ${escapeHtml(result.label || result.kind)}` : 'Connection failed'
   const detail = result.ok ? 'You can close this tab.' : escapeHtml(result.error || 'Something went wrong.')
   const body = `<!doctype html>
@@ -77,11 +89,22 @@ function oauthResultPage(result: { ok: boolean; kind: string; label?: string; er
 }
 
 function escapeHtml(s: string): string {
-  return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string)
+  return s.replace(
+    /[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string
+  )
 }
 
 function oauthUnconfigured(entry: ConnectorCatalogEntry, env: unknown): Response {
-  return json({ ok: false, error: 'OAuth client not configured', code: 'oauth-unconfigured', missing: missingOAuthEnvNames(entry, env) }, 503)
+  return json(
+    {
+      ok: false,
+      error: 'OAuth client not configured',
+      code: 'oauth-unconfigured',
+      missing: missingOAuthEnvNames(entry, env)
+    },
+    503
+  )
 }
 
 /**
@@ -125,7 +148,16 @@ export function registerConnectorsOAuthRoutes(): void {
       let auditTenantSuffix = ''
       if (entry.oauth.tenantField) {
         const value = (ctx.url.searchParams.get(entry.oauth.tenantField.key) || '').trim().slice(0, 200)
-        if (!value) return json({ ok: false, error: `${entry.oauth.tenantField.label} required`, code: 'missing-field', field: entry.oauth.tenantField.key }, 400)
+        if (!value)
+          return json(
+            {
+              ok: false,
+              error: `${entry.oauth.tenantField.label} required`,
+              code: 'missing-field',
+              field: entry.oauth.tenantField.key
+            },
+            400
+          )
         // CRITICAL fix (a): the value that ends up in the authorize/token URL's host or path is
         // constrained to exactly what this kind declares - Zoho's seven documented data centres, or a
         // GUID/single-label shape for a path-positioned Microsoft tenant id - never accepted as-is.
@@ -139,7 +171,9 @@ export function registerConnectorsOAuthRoutes(): void {
 
       const pkce = entry.oauth.pkce ? await generatePkce() : null
       const nonce = crypto.randomUUID()
-      const state = await mintOAuthState(ctx.env.OPERATOR_INGEST_SECRET, kind, ctx.email, nonce, ctx.now, {
+      const stateKey = await purposeSecret(ctx.env, 'oauth-state')
+      if (!stateKey) return json({ ok: false, error: 'OAuth signing is not configured' }, 503)
+      const state = await mintOAuthState(stateKey, kind, ctx.email, nonce, ctx.now, {
         verifier: pkce?.verifier,
         config: Object.keys(config).length ? config : undefined
       })
@@ -175,10 +209,17 @@ export function registerConnectorsOAuthRoutes(): void {
       }
 
       const state = ctx.url.searchParams.get('state') || ''
-      const verified = await verifyOAuthState(ctx.env.OPERATOR_INGEST_SECRET, state, ctx.now, (nonce) => ctx.store.takeNonce(nonce, ctx.now))
+      const verifyKey = await purposeSecret(ctx.env, 'oauth-state')
+      if (!verifyKey)
+        return oauthResultPage({ ok: false, kind: 'connector', error: 'OAuth signing is not configured.' })
+      const verified = await verifyOAuthState(verifyKey, state, ctx.now, (nonce) => ctx.store.takeNonce(nonce, ctx.now))
       if (!verified.ok) {
         await auditLog(ctx, 'integration-oauth-failed', null, `state ${verified.code}`)
-        return oauthResultPage({ ok: false, kind: 'connector', error: 'This connection link is invalid or has expired. Start again from the connector.' })
+        return oauthResultPage({
+          ok: false,
+          kind: 'connector',
+          error: 'This connection link is invalid or has expired. Start again from the connector.'
+        })
       }
       const { kind, actor, config: stateConfig } = verified.claims
       if (actor !== ctx.email) {
@@ -214,8 +255,17 @@ export function registerConnectorsOAuthRoutes(): void {
         probeDepsFrom(ctx)
       )
       if (!exchanged.ok) {
-        await auditLog(ctx, 'integration-oauth-failed', null, safeAuditText(`${kind} ${exchanged.error.code}: ${exchanged.error.message}`))
-        return oauthResultPage({ ok: false, kind, error: 'Could not exchange the authorization code. Check the audit log for detail.' })
+        await auditLog(
+          ctx,
+          'integration-oauth-failed',
+          null,
+          safeAuditText(`${kind} ${exchanged.error.code}: ${exchanged.error.message}`)
+        )
+        return oauthResultPage({
+          ok: false,
+          kind,
+          error: 'Could not exchange the authorization code. Check the audit log for detail.'
+        })
       }
 
       const id = crypto.randomUUID()

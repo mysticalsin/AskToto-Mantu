@@ -14,6 +14,7 @@ import {
   OPERATOR_LICENSE_MAX,
   parseOperatorLicenseDays
 } from '../../../src/shared/operator-license'
+import { purposeSecret } from '../purpose-keys'
 import { auditMeta, safeAuditText, type AdminCtx } from '../routes/admin-ctx'
 
 export interface MintLicenseInput {
@@ -67,8 +68,9 @@ function auditDetail(
 export async function mintOperatorLicense(ctx: AdminCtx, input: MintLicenseInput): Promise<MintLicenseResult> {
   const days = parseOperatorLicenseDays(input.days)
   if (!days) return { ok: false, error: 'days must be 1-365', status: 400 }
-  const secret = ctx.env.OPERATOR_INGEST_SECRET?.trim() || ''
-  if (!secret) return { ok: false, error: 'Operator ingest secret missing', status: 503 }
+  // Never the legacy fleet secret: licences are signed with the purpose-derived key (purpose-keys.ts).
+  const secret = await purposeSecret(ctx.env, 'license')
+  if (!secret) return { ok: false, error: 'Operator root signing secret missing', status: 503 }
   const minted = await generateOperatorLicense(secret, { days, now: ctx.now })
   if (minted.token.length > OPERATOR_LICENSE_MAX) {
     return { ok: false, error: 'generated license too long', status: 500 }

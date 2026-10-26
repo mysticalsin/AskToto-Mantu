@@ -4,7 +4,7 @@ import { generateOperatorLicense, verifyOperatorLicense } from '../../../src/sha
 import { encryptVault, sha256Hex } from '../crypto'
 import { fundedProviders } from '../keys'
 import { memoryStore, type OperatorStore, type SeatRow } from '../store'
-import { TEST_INGEST_SECRET, TEST_VAULT_KEY } from '../test-fixtures'
+import { testPurposeKey, TEST_INGEST_SECRET, TEST_VAULT_KEY } from '../test-fixtures'
 import {
   baseEnv,
   call,
@@ -214,7 +214,7 @@ describe('method token', () => {
     const out = await enrolled(await enrollWithToken(token))
     expect(out).toMatchObject({ origin: 'token', tier: 'reporting' })
     expect(out.exp).toBe(NOW / 1000 + 30 * 86400)
-    expect(await verifyOperatorLicense(TEST_INGEST_SECRET, out.license, NOW)).toMatchObject({ ok: true })
+    expect(await verifyOperatorLicense(await testPurposeKey('license'), out.license, NOW)).toMatchObject({ ok: true })
 
     const issued = await store.getIssuedLicense(out.jti)
     expect(issued).toMatchObject({

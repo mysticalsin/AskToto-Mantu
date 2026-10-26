@@ -454,7 +454,7 @@ async function routeRequest(request: Request, env: Env, ctx: AccessCtx, opts: Ha
     const hmac =
       (speechCancelMatch || speechStatusMatch) !== null
         ? await verifySpeechCleanupRequest(request, bodyText, env.OPERATOR_INGEST_SECRET, store, now)
-        : await verifyDeviceRequest(request, bodyText, env.OPERATOR_INGEST_SECRET, store, now)
+        : await verifyDeviceRequest(request, bodyText, env.OPERATOR_INGEST_SECRET, store, now, env)
     if (!hmac.ok) return json({ ok: false, error: hmac.error, ...(hmac.code ? { code: hmac.code } : {}) }, hmac.status)
     // Meeting seat routes act on one person's notes, so they too refuse the fleet-wide secret path (CAP41-H1 S1).
     if (isMeetingSeatPath(url.pathname) && !hmac.license)

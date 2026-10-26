@@ -21,7 +21,8 @@
  * hourly cap) and its rate-limit counters.
  */
 import { OPERATOR_HMAC_HEADERS, OPERATOR_LICENSE_HEADER } from '../../../src/shared/operator-hmac'
-import { parseOperatorLicense, verifyOperatorLicense } from '../../../src/shared/operator-license'
+import { parseOperatorLicense } from '../../../src/shared/operator-license'
+import { verifyLicenseToken, type PurposeKeyEnv } from '../purpose-keys'
 import { sha256Hex } from '../crypto'
 import { verifyDeviceRequest } from '../device-auth'
 import { ssoConfigFromEnv, verifyEntraIdToken } from '../entra-idtoken'
@@ -223,14 +224,14 @@ async function auditRefusal(
 /** The active licence an SSO upgrade or renewal presented, proven by possession and device binding. */
 async function presentedAutoLicense(
   store: OperatorStore,
-  secret: string,
+  keyEnv: PurposeKeyEnv,
   header: string | null,
   deviceId: string,
   now: number
 ): Promise<IssuedLicenseRow | null> {
   const token = header?.trim()
   if (!token || !parseOperatorLicense(token)) return null
-  const verified = await verifyOperatorLicense(secret, token, now)
+  const verified = await verifyLicenseToken(keyEnv, token, now)
   if (!verified.ok) return null
   const issued = await store.getIssuedLicense(verified.claims.jti)
   if (!issued || !issuedLicenseActive(issued, now) || !issued.origin) return null
@@ -377,10 +378,16 @@ export async function handleEnroll(
     days = SSO_LICENSE_DAYS
     member = verified.email
     actor = verified.email
-    presented = await presentedAutoLicense(store, secret, request.headers.get(OPERATOR_LICENSE_HEADER), deviceId, now)
+    presented = await presentedAutoLicense(
+      store,
+      { ...env, OPERATOR_INGEST_SECRET: secret },
+      request.headers.get(OPERATOR_LICENSE_HEADER),
+      deviceId,
+      now
+    )
   } else {
     if (request.headers.get(OPERATOR_LICENSE_HEADER) === null) return refuse(method, fail('license-invalid'))
-    const auth = await verifyDeviceRequest(request, bodyText, secret, store, now)
+    const auth = await verifyDeviceRequest(request, bodyText, secret, store, now, env)
     if (!auth.ok) {
       const code = auth.code as EnrollRefusalCode | undefined
       if (code && code in STATUS) return refuse(method, fail(code))

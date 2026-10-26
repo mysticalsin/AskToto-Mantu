@@ -12,7 +12,7 @@ import { meetingKit, type Kit } from './meeting-claims-test-kit'
 import { mintBotToken } from './meeting-bot-token'
 import type { MailMessage, MailResult, Mailer } from './meeting-delivery'
 import { memoryStore, type OperatorStore } from './store'
-import { TEST_ADMIN_EMAILS, TEST_INGEST_SECRET, TEST_OWNER_EMAIL, TEST_PROMPT_KEY, TEST_VAULT_KEY } from './test-fixtures'
+import { TEST_ADMIN_EMAILS, TEST_INGEST_SECRET, TEST_ROOT_SECRET, TEST_OWNER_EMAIL, TEST_PROMPT_KEY, TEST_VAULT_KEY } from './test-fixtures'
 
 export const ROUTE_BOT_SECRET = 'test-only-bot-secret-0000000000000009'
 export const ROUTE_NOW = 1_725_000_000_000
@@ -49,6 +49,7 @@ export function routeWorld(over: Partial<Env> = {}): RouteWorld {
   const env: Env = {
     DB: kit.db,
     OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET,
+    OPERATOR_ROOT_SECRET: TEST_ROOT_SECRET,
     OPERATOR_PROMPT_KEY: TEST_PROMPT_KEY,
     OPERATOR_VAULT_KEY: TEST_VAULT_KEY,
     OPERATOR_SKILL_PRIVATE_KEY: '',

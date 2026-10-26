@@ -3,7 +3,7 @@ import { handleRequest, type Env } from '../index'
 import { encryptVault } from '../crypto'
 import { mintGatewayToken } from '../connectors/gateway-token'
 import { memoryStore, type IntegrationRow, type OperatorStore, type SeatRow } from '../store'
-import { TEST_INGEST_SECRET, TEST_PROMPT_KEY, TEST_ADMIN_EMAILS, TEST_VAULT_KEY } from '../test-fixtures'
+import { testPurposeKey, TEST_ROOT_SECRET, TEST_INGEST_SECRET, TEST_PROMPT_KEY, TEST_ADMIN_EMAILS, TEST_VAULT_KEY } from '../test-fixtures'
 import { handleIntegrationsSeat } from './integrations-seat'
 import { MCP_GATEWAY_MAX_BODY_BYTES } from './mcp-gateway'
 
@@ -13,6 +13,7 @@ const UPSTREAM = 'https://mcp.example.com/rpc'
 
 const env: Env = {
   OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET,
+  OPERATOR_ROOT_SECRET: TEST_ROOT_SECRET,
   OPERATOR_PROMPT_KEY: TEST_PROMPT_KEY,
   ADMIN_EMAILS: TEST_ADMIN_EMAILS,
   OPERATOR_SKILL_PRIVATE_KEY: '',
@@ -117,32 +118,32 @@ describe('POST /v1/mcp/:id (brokered gateway)', () => {
 
   it('403s a token minted for a different connection', async () => {
     const store = await setup()
-    const token = await mintGatewayToken(TEST_INGEST_SECRET, DEVICE, 'other-connection', NOW)
+    const token = await mintGatewayToken(await testPurposeKey('gateway-token'), DEVICE, 'other-connection', NOW)
     expect((await post(store, '/v1/mcp/int-1', token)).status).toBe(403)
   })
 
   it('401s an expired token', async () => {
     const store = await setup()
-    const token = await mintGatewayToken(TEST_INGEST_SECRET, DEVICE, 'int-1', NOW - 2 * 60 * 60 * 1000)
+    const token = await mintGatewayToken(await testPurposeKey('gateway-token'), DEVICE, 'int-1', NOW - 2 * 60 * 60 * 1000)
     expect((await post(store, '/v1/mcp/int-1', token)).status).toBe(401)
   })
 
   it('404s once the connection is revoked, even with a live token', async () => {
     const store = await setup(await brokeredRow({ status: 'revoked' }))
-    const token = await mintGatewayToken(TEST_INGEST_SECRET, DEVICE, 'int-1', NOW)
+    const token = await mintGatewayToken(await testPurposeKey('gateway-token'), DEVICE, 'int-1', NOW)
     expect((await post(store, '/v1/mcp/int-1', token)).status).toBe(404)
   })
 
   it('403s a seat that is no longer approved', async () => {
     const store = await setup()
     await store.updateSeatApproval(DEVICE, 'revoked')
-    const token = await mintGatewayToken(TEST_INGEST_SECRET, DEVICE, 'int-1', NOW)
+    const token = await mintGatewayToken(await testPurposeKey('gateway-token'), DEVICE, 'int-1', NOW)
     expect((await post(store, '/v1/mcp/int-1', token)).status).toBe(403)
   })
 
   it('413s a body over the cap without calling upstream', async () => {
     const store = await setup()
-    const token = await mintGatewayToken(TEST_INGEST_SECRET, DEVICE, 'int-1', NOW)
+    const token = await mintGatewayToken(await testPurposeKey('gateway-token'), DEVICE, 'int-1', NOW)
     const upstream = vi.fn()
     const res = await post(store, '/v1/mcp/int-1', token, 'x'.repeat(MCP_GATEWAY_MAX_BODY_BYTES + 1), upstream as unknown as typeof fetch)
     expect(res.status).toBe(413)
@@ -151,7 +152,7 @@ describe('POST /v1/mcp/:id (brokered gateway)', () => {
 
   it('does not serve a direct-mode connection', async () => {
     const store = await setup(await brokeredRow({ mode: 'direct' } as Partial<IntegrationRow>))
-    const token = await mintGatewayToken(TEST_INGEST_SECRET, DEVICE, 'int-1', NOW)
+    const token = await mintGatewayToken(await testPurposeKey('gateway-token'), DEVICE, 'int-1', NOW)
     expect((await post(store, '/v1/mcp/int-1', token)).status).toBe(404)
   })
 })
