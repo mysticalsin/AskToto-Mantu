@@ -28,6 +28,8 @@ import {
   type SpeechPackComponentId
 } from './manifest'
 import { finiteState, selectedId, sourceHost } from './service-helpers'
+import { transferStillAuthorized, type TransferAuthorityProbe } from './service-authority'
+import { resolveEngineReadinessState } from './service-engine-state'
 import { componentManifestIdentity, resolveSpeechPack } from './resolver'
 import { runSpeechPackSelfTest } from './self-test'
 import type { PriorReadyMarker } from './activation-authority'
@@ -203,6 +205,17 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
     }
   }
 
+  const authorityProbe: TransferAuthorityProbe = {
+    activeAuthority,
+    activity,
+    policyAllows,
+    currentPolicyIdentity,
+    isCaptureActive,
+    currentCaptureIdentity,
+    selectedEngine: () => options.selectedEngine(),
+    currentSelectionIdentity
+  }
+
   const getEngine = (): SpeechPackEngine => {
     if (engine) return engine
     engine = createEngine({
@@ -212,32 +225,10 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
       selfTest: runSpeechPackSelfTest,
       components,
       resumeScope,
-      authorizeTransfer: (id) => {
-        const authority = activeAuthority.get(id)
-        return Boolean(
-          authority &&
-            activity.has(id) &&
-            policyAllows() &&
-            currentPolicyIdentity() === authority.policyIdentity &&
-            !isCaptureActive() &&
-            currentCaptureIdentity() === authority.captureIdentity &&
-            selectedId(options.selectedEngine()) === id &&
-            currentSelectionIdentity() === authority.selectionIdentity
-        )
-      },
+      authorizeTransfer: (id) => transferStillAuthorized(authorityProbe, id),
       authorizeActivation: async (id) => {
         if (!(await refreshAuthority())) return false
-        const authority = activeAuthority.get(id)
-        return Boolean(
-          authority &&
-            activity.has(id) &&
-            policyAllows() &&
-            currentPolicyIdentity() === authority.policyIdentity &&
-            !isCaptureActive() &&
-            currentCaptureIdentity() === authority.captureIdentity &&
-            selectedId(options.selectedEngine()) === id &&
-            currentSelectionIdentity() === authority.selectionIdentity
-        )
+        return transferStillAuthorized(authorityProbe, id)
       },
       authorizeRollback: async (id, marker, transaction) => {
         const ticket = rollbackTicket(id, marker, transaction)
@@ -340,55 +331,13 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
     const selectedComponent = selectedId(selectedEngine)
     const selectedRow = selectedComponent ? rows.find((row) => row.componentId === selectedComponent) : undefined
     const runtimeComponentIds = runtimeIdsForEngine(selectedEngine)
-    const runtimeComponentId = runtimeComponentIds[0]
-    const runtimeReadiness = runtimeComponentId
-      ? resolveOptionalRuntimeReadiness(runtimeComponentId, packageContract)
-      : 'ready'
-    let engineState:
-      | 'ready'
-      | 'model-needed'
-      | 'runtime-needed'
-      | 'not-configured'
-      | 'incompatible'
-      | 'repair-needed'
-      | 'unavailable'
-    if (selectedEngine === 'apple') {
-      engineState = process.platform === 'darwin' ? 'ready' : 'unavailable'
-    } else if (packageContract.status === 'invalid') {
-      engineState = 'incompatible'
-    } else if (runtimeReadiness === 'incompatible') {
-      engineState = 'incompatible'
-    } else if (runtimeReadiness === 'not-configured') {
-      engineState = 'not-configured'
-    } else if (options.engineRuntimeReady) {
-      try {
-        if (!(await options.engineRuntimeReady(selectedEngine))) {
-          engineState = 'runtime-needed'
-        } else if (options.engineModelReady) {
-          engineState = (await options.engineModelReady(selectedEngine)) ? 'ready' : 'model-needed'
-        } else if (selectedRow?.state === 'repair-needed') {
-          engineState = 'repair-needed'
-        } else if (selectedRow?.state === 'ready') {
-          engineState = 'ready'
-        } else {
-          engineState = 'model-needed'
-        }
-      } catch {
-        engineState = 'runtime-needed'
-      }
-    } else if (options.engineModelReady) {
-      try {
-        engineState = (await options.engineModelReady(selectedEngine)) ? 'ready' : 'model-needed'
-      } catch {
-        engineState = 'model-needed'
-      }
-    } else if (selectedRow?.state === 'repair-needed') {
-      engineState = 'repair-needed'
-    } else if (selectedRow?.state === 'ready') {
-      engineState = 'ready'
-    } else {
-      engineState = 'model-needed'
-    }
+    let engineState = await resolveEngineReadinessState({
+      selectedEngine,
+      packageContract,
+      selectedRow,
+      engineRuntimeReady: options.engineRuntimeReady,
+      engineModelReady: options.engineModelReady
+    })
     if (selectedIdentity !== (options.selectionIdentity?.() ?? options.selectedEngine())) engineState = 'unavailable'
     return SpeechPackSnapshotSchema.parse({
       featureEnabled: featureEnabled(),

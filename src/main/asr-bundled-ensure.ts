@@ -39,16 +39,25 @@ import {
   parakeetMetadataStatusReady,
   whisperMetadataStatusReady
 } from './asr-metadata-readiness'
-import { getSettings } from './store'
+import { selectedAsrEngine, setSelectedAsrEngineOverride } from './asr-selected-engine'
+import { readSpeechPackProfile, legacyRuntimeClosureAvailable } from './features/components'
+
 import {
-  PARAKEET_TDT_V3_INT8,
-  WHISPER_BASE_Q8,
-  readSpeechPackProfile,
-  resolveSpeechPack,
-  legacyRuntimeClosureAvailable,
-  type SpeechPackComponentId,
-  type SpeechPackReadiness
-} from './features/components'
+  ASR_SPEECH_PACK_MISSING,
+  ASR_SPEECH_PROFILE_INVALID,
+  AsrSpeechPackNotReadyError,
+  requireLeanSpeechPack,
+  resolveSelectedSpeechPack,
+  userDataSpeechPackRoot
+} from './asr-lean-pack'
+
+export {
+  ASR_SPEECH_PACK_MISSING,
+  ASR_SPEECH_PROFILE_INVALID,
+  AsrSpeechPackNotReadyError,
+  resolveSelectedSpeechPack,
+  userDataSpeechPackRoot
+}
 
 const execFileAsync = promisify(execFile)
 
@@ -100,18 +109,6 @@ export async function fetchBundleResponse(
 export const ASR_ASSETS_MISSING = 'Could not get the transcription files. Check your connection and try again.'
 export const ASR_PACKAGED_ASSETS_MISSING =
   'This Métis installation is missing its built-in transcription files. Repair or reinstall the official Métis package.'
-export const ASR_SPEECH_PACK_MISSING = 'Download the selected on-device speech pack in Settings to use it.'
-export const ASR_SPEECH_PROFILE_INVALID =
-  'This Métis installation has an invalid speech-pack profile. Repair or reinstall the official package.'
-
-export class AsrSpeechPackNotReadyError extends Error {
-  readonly code = 'ASR_SPEECH_PACK_NOT_READY'
-  constructor(readonly reason: 'lean-pack-not-installed' | 'invalid-profile') {
-    super(reason === 'invalid-profile' ? ASR_SPEECH_PROFILE_INVALID : ASR_SPEECH_PACK_MISSING)
-    this.name = 'AsrSpeechPackNotReadyError'
-  }
-}
-
 export interface AsrAssetsProgress {
   status: 'idle' | 'downloading' | 'ready' | 'error'
   progress: number
@@ -150,6 +147,7 @@ let state: AsrAssetsProgress = { status: 'idle', progress: 0, label: '' }
 
 export function setAsrEnsureTestHooks(hooks: AsrEnsureTestHooks | null): void {
   testHooks = hooks
+  setSelectedAsrEngineOverride(hooks?.selectedAsrEngine ?? null)
 }
 
 export function resetAsrEnsureStateForTests(): void {
@@ -173,46 +171,7 @@ export function speechPackBuildProfile(): ReturnType<typeof readSpeechPackProfil
   return readSpeechPackProfile(bundledResourceRoot(), app.isPackaged)
 }
 
-export function selectedAsrEngine(): 'whisper' | 'parakeet' | 'apple' {
-  return testHooks?.selectedAsrEngine?.() ?? getSettings().asrEngine
-}
-
-export function userDataSpeechPackRoot(): string {
-  return join(app.getPath('userData'), 'speech-packs')
-}
-
-export async function resolveSelectedSpeechPack(engine = selectedAsrEngine()): Promise<{
-  componentId: SpeechPackComponentId | null
-  readiness: SpeechPackReadiness | null
-  path: string | null
-}> {
-  if (selectedAsrEngine() !== engine) return { componentId: null, readiness: null, path: null }
-  const component = engine === 'whisper' ? WHISPER_BASE_Q8 : engine === 'parakeet' ? PARAKEET_TDT_V3_INT8 : null
-  if (!component) return { componentId: null, readiness: null, path: null }
-  const root = userDataSpeechPackRoot()
-  const readiness = await resolveSpeechPack(root, component)
-  if (selectedAsrEngine() !== engine) return { componentId: null, readiness: null, path: null }
-  return {
-    componentId: component.id,
-    readiness,
-    path: readiness.status === 'ready' ? join(root, component.id, component.version) : null
-  }
-}
-
-async function requireLeanSpeechPack(
-  engine: 'whisper' | 'parakeet',
-  profile: Awaited<ReturnType<typeof speechPackBuildProfile>>
-): Promise<string> {
-  if (profile.profile === null) throw new AsrSpeechPackNotReadyError('invalid-profile')
-  if (profile.profile !== 'lean' || selectedAsrEngine() !== engine) {
-    throw new AsrSpeechPackNotReadyError('lean-pack-not-installed')
-  }
-  const pack = await resolveSelectedSpeechPack(engine)
-  if (selectedAsrEngine() !== engine || pack.readiness?.status !== 'ready' || !pack.path) {
-    throw new AsrSpeechPackNotReadyError('lean-pack-not-installed')
-  }
-  return pack.path
-}
+export { selectedAsrEngine }
 
 export function userDataAsrRoot(): string {
   return join(app.getPath('userData'), 'asr-models')
