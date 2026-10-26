@@ -48,7 +48,7 @@ export type MeetingSpeechTimingName =
   | 'queue-wait'
   | 'worker-round-trip'
   | 'worker-execution'
-  | 'mock-native-key-wrap'
+  | 'native-key-wrap'
 export interface MeetingSpeechTiming {
   name: MeetingSpeechTimingName
   durationMs: number

@@ -198,6 +198,36 @@ describe('G92 requirement disposition ledger', () => {
       expect(section).toBe(renderAvailabilityTable(ledger).trim())
     })
 
+    it('the gate mode exists and the committed ledger still blocks on release qualification', () => {
+      expect(read('scripts/release/dispositions.mjs')).toContain("argv.includes('--gate')")
+      expect(releaseBlockers(ledger)).toContain('CAP-40')
+    })
+
+    it('every pending row says what is outstanding', () => {
+      for (const entry of ledger.entries.filter((e) => e.status === 'pending')) {
+        expect(entry.reason?.trim(), entry.id).toBeTruthy()
+      }
+    })
+
+    it('a capability that is off by default in release builds is never Available', () => {
+      const off: string[] = []
+      if (/VOICE_ACTIONS_RELEASE_DEFAULT_ON = false/.test(read('src/shared/voice-actions-settings.ts')))
+        off.push('CAP-15', 'CAP-16')
+      if (/DICTATION_RELEASE_DEFAULT_ON = false/.test(read('src/shared/dictation-options.ts'))) off.push('CAP-21')
+      if (/CONVERSATION_RELEASE_DEFAULT_ON = false/.test(read('src/shared/conversation/conversation-options.ts')))
+        off.push('CAP-18')
+      expect(off).toEqual(['CAP-15', 'CAP-16', 'CAP-21', 'CAP-18'])
+      for (const id of off) {
+        const entry = ledger.entries.find((e) => e.id === id)
+        expect(entry?.status, id).not.toBe('shipped')
+        expect(['preview', 'deferred', 'owner-blocked', 'pending'], id).toContain(entry?.status)
+      }
+    })
+
+    it('native computer control has no production caller, so it is not offered', () => {
+      expect(ledger.entries.find((e) => e.id === 'CAP-24')?.status).toBe('deferred')
+    })
+
     it('neither file has privacy violations', () => {
       expect(privacyViolations(read(LEDGER_PATH))).toEqual([])
       expect(privacyViolations(read(NOTES_PATH))).toEqual([])

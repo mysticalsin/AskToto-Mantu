@@ -41,46 +41,46 @@ still to run. A `Not run:` line marks a check that needs hardware or an account 
 <!-- availability:begin -->
 | Capability | Availability | Notes |
 | --- | --- | --- |
-| CAP-01 Release baseline and integration reconciliation | Pending qualification |  |
-| CAP-02 Trusted session context and output freshness | Pending qualification |  |
+| CAP-01 Release baseline and integration reconciliation | Pending qualification | Awaiting the installed-build qualification run. |
+| CAP-02 Trusted session context and output freshness | Pending qualification | Awaiting the installed-build qualification run. |
 | CAP-03 Canonical transcript ledger and correction propagation | Available |  |
-| CAP-04 Licensed cloud speech and provider identity | Pending qualification |  |
-| CAP-05 Meeting capture resilience and per-source readiness | Pending qualification |  |
-| CAP-06 Meeting durability and saved-meeting integrity | Pending qualification |  |
-| CAP-07 Notes, recap, structured decisions, follow-up drafts | Pending qualification |  |
-| CAP-08 Multilingual meetings and translation | Pending qualification |  |
-| CAP-09 Live copilot intervention | Pending qualification |  |
+| CAP-04 Licensed cloud speech and provider identity | Pending qualification | Needs a licensed cloud-speech session on staging. |
+| CAP-05 Meeting capture resilience and per-source readiness | Pending qualification | Awaiting the installed-build qualification run. |
+| CAP-06 Meeting durability and saved-meeting integrity | Pending qualification | Awaiting the installed-build qualification run. |
+| CAP-07 Notes, recap, structured decisions, follow-up drafts | Pending qualification | Awaiting the installed-build qualification run. |
+| CAP-08 Multilingual meetings and translation | Pending qualification | Live translation is off until a language is chosen. Awaiting the installed-build qualification run. |
+| CAP-09 Live copilot intervention | Pending qualification | Awaiting the installed-build qualification run. |
 | CAP-10 Screen context authorization and lifecycle | Available |  |
 | CAP-11 Overlay surface, placement, loader and transitions | Available |  |
-| CAP-12 Permissions and the guided grant helper (macOS and Windows) | Pending qualification |  |
-| CAP-13 Onboarding, teaching and role interview | Pending qualification |  |
-| CAP-14 Settings, settings registry and config migrations | Pending qualification |  |
-| CAP-15 Hold-to-talk gestures and voice turn | Available |  |
-| CAP-16 Voice actions: intent, catalog, confirmation, readback | Available |  |
-| CAP-17 "Hey Métis" wake word | Pending qualification |  |
-| CAP-18 Spoken replies and continuous conversation | Pending qualification |  |
+| CAP-12 Permissions and the guided grant helper (macOS and Windows) | Pending qualification | Awaiting the installed-build qualification run. |
+| CAP-13 Onboarding, teaching and role interview | Pending qualification | Awaiting the installed-build qualification run. |
+| CAP-14 Settings, settings registry and config migrations | Pending qualification | Awaiting the installed-build qualification run. |
+| CAP-15 Hold-to-talk gestures and voice turn | Preview (off) | Off by default in release builds. Turn it on with Use voice actions in Settings. |
+| CAP-16 Voice actions: intent, catalog, confirmation, readback | Preview (off) | Off by default in release builds. Turn it on with Use voice actions in Settings. |
+| CAP-17 "Hey Métis" wake word | Not in 2.12 | Off by default. The wake-word accuracy and CPU gate has not passed. |
+| CAP-18 Spoken replies and continuous conversation | Preview (off) | Off by default in release builds. Spoken replies are off until chosen, and continuous conversation is a separate opt-in. |
 | CAP-19 Interactive voice robustness and model routing | Available |  |
-| CAP-20 Dictation sessions and target-bound insertion | Pending qualification |  |
-| CAP-21 Dictation quality, cleanup, drafting, dictionary, recovery | Available |  |
+| CAP-20 Dictation sessions and target-bound insertion | Pending qualification | Off by default in release builds. Unblock: run an installed Windows build and insert dictated text into other apps with Accessibility granted. |
+| CAP-21 Dictation quality, cleanup, drafting, dictionary, recovery | Preview (off) | Off by default in release builds until its hardware checks pass. |
 | CAP-22 Durable tasks, grants, queues, steering | Available |  |
-| CAP-23 Scoped external handoff | Pending qualification |  |
-| CAP-24 Native computer control | Pending qualification |  |
+| CAP-23 Scoped external handoff | Pending qualification | Awaiting the installed-build qualification run. |
+| CAP-24 Native computer control | Not in 2.12 | Native computer control has no production caller in 2.12, so it is not wired. |
 | CAP-25 Visual marks, annotations and walkthroughs | Available |  |
-| CAP-26 Persistent assistants and conversations | Pending qualification |  |
-| CAP-27 Home workspace, notch peek and indicators | Pending qualification |  |
-| CAP-28 Artifacts, attachments, previews and export | Pending qualification |  |
-| CAP-29 Memory and enterprise knowledge | Pending qualification |  |
-| CAP-30 Account-aware connectors and governed MCP | Pending qualification |  |
-| CAP-31 Routines | Pending qualification |  |
-| CAP-32 Read-only suggestions and quiet mode | Pending qualification |  |
-| CAP-33 Entitlements, meters and usage ledger | Pending qualification |  |
-| CAP-34 Operator zero-config and team admin | Pending qualification |  |
-| CAP-35 Privacy, data rights, credentials and diagnostics | Pending qualification |  |
+| CAP-26 Persistent assistants and conversations | Pending qualification | Awaiting the installed-build qualification run. |
+| CAP-27 Home workspace, notch peek and indicators | Pending qualification | Awaiting the installed-build qualification run. |
+| CAP-28 Artifacts, attachments, previews and export | Pending qualification | The artifact registry has no production producer yet. Awaiting the installed-build qualification run. |
+| CAP-29 Memory and enterprise knowledge | Pending qualification | Awaiting the installed-build qualification run. |
+| CAP-30 Account-aware connectors and governed MCP | Pending qualification | Custom MCP tool calls have no production caller yet. Unblock: controlled Microsoft 365 test accounts. |
+| CAP-31 Routines | Pending qualification | Awaiting the installed-build qualification run. |
+| CAP-32 Read-only suggestions and quiet mode | Preview (off) | Off by default. No source is read for suggestions until the owner turns them on in Settings. |
+| CAP-33 Entitlements, meters and usage ledger | Pending qualification | Awaiting the installed-build qualification run. |
+| CAP-34 Operator zero-config and team admin | Pending qualification | Unblock: apply the Operator database migration to a deployed Operator and complete an SSO sign-in. |
+| CAP-35 Privacy, data rights, credentials and diagnostics | Pending qualification | Open privacy findings (Operator speech relay disclosure, custom MCP erasure) must close, then a live consent check. |
 | CAP-36 Teams auto-join | Not in 2.12 | Needs a Teams tenant and an app registration. Unblock: Provide a Teams test tenant and app registration, and record the auto-join decision. |
-| CAP-37 Lean core and optional components | Pending qualification |  |
-| CAP-38 Updates, rollback, single instance, platform support | Pending qualification |  |
-| CAP-39 Performance, accessibility and quality budgets | Pending qualification |  |
-| CAP-40 Release qualification, disposition and audit | Pending qualification |  |
+| CAP-37 Lean core and optional components | Pending qualification | Awaiting the installed-build qualification run. |
+| CAP-38 Updates, rollback, single instance, platform support | Pending qualification | Unblock: installed Windows runs of update, rollback and single instance. |
+| CAP-39 Performance, accessibility and quality budgets | Pending qualification | Unblock: reference-hardware measurements. Idle CPU is above its proposed budget. |
+| CAP-40 Release qualification, disposition and audit | Pending qualification | Stays pending until the installed-build qualification run records its result. This blocks the release by design. |
 | NB-01 Approved mode skills | Available |  |
 | NB-02 Team skill sharing | Not in 2.12 | Not in 2.12. |
 | NB-03 Application teaching packs | Not in 2.12 | Walkthroughs fall back safely without packs. |

@@ -266,7 +266,7 @@ describe('actual declared speech persistence resource measurements', () => {
         queueWaitMs: (timings['queue-wait'] ?? []).reduce((sum, value) => sum + value, 0),
         workerRoundTripMs: (timings['worker-round-trip'] ?? []).reduce((sum, value) => sum + value, 0),
         workerExecutionMs: (timings['worker-execution'] ?? []).reduce((sum, value) => sum + value, 0),
-        mockNativeKeyWrapMs: (timings['mock-native-key-wrap'] ?? []).reduce((sum, value) => sum + value, 0),
+        nativeKeyWrapMs: (timings['native-key-wrap'] ?? []).reduce((sum, value) => sum + value, 0),
         nativeKeyWrapBackend: 'vitest-mocked-electron-safeStorage',
         roundTripOverheadMs: Math.max(
           0,

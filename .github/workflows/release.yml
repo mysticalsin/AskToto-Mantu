@@ -110,6 +110,10 @@ jobs:
         with:
           node-version: 22.22.3
           cache: npm
+      # Requirement disposition gate: a capability still "Pending qualification" is a release blocker, so a
+      # tag fails here, before npm ci, any build, signing or publish step, until every row is disposed.
+      - name: Require every capability disposition to be settled
+        run: node scripts/release/dispositions.mjs --gate
       - run: npm ci
       - run: npm run typecheck
       # Same reason as build.yml quality: bar-toolbar.layout.test.ts needs Chromium on the runner.
