@@ -40,7 +40,10 @@ const NOT_OWNER_DATA: ReadonlyMap<string, string> = new Map([
   ['boot-incomplete.json', 'boot sentinel, no content'],
   ['.cloudflare-key-seeded', 'install marker'],
   ['component-offload-receipts.json', 'component install receipts, no owner content'],
-  ['handoff-nonces.json', 'single-use metis:// handoff nonces and their expiry (G37): replay protection, no owner content'],
+  [
+    'handoff-nonces.json',
+    'single-use metis:// handoff nonces and their expiry (G37): replay protection, no owner content'
+  ],
   ['model-policy-cache.json', 'cached organisation model policy, not owner content'],
   ['update-receipt.json', 'versions and a timestamp of a staged update, content-free']
 ])
@@ -97,7 +100,8 @@ describe('data store inventory completeness (G82)', () => {
     const uninventoried = hits.flatMap((hit) => {
       const review = reviewOf(hit)
       if (!review || !('store' in review)) return []
-      const covered = inventoried.has(review.store) || [...NOT_OWNER_DATA.keys()].some((k) => review.store.startsWith(k))
+      const covered =
+        inventoried.has(review.store) || [...NOT_OWNER_DATA.keys()].some((k) => review.store.startsWith(k))
       return covered ? [] : [`${hitKey(hit)} -> ${review.store}`]
     })
     expect(uninventoried).toEqual([])
@@ -110,10 +114,7 @@ describe('data store inventory completeness (G82)', () => {
 
   it('every userData entry named anywhere in src/main is inventoried or on the reviewed non-owner list', () => {
     const inventoried = inventoriedNames()
-    const direct = [
-      /getPath\(\s*'userData'\s*\)\s*,\s*'([^']+)'/g,
-      /\buserData(?:Dir|Path)?(?:\(\))?\s*,\s*'([^']+)'/g
-    ]
+    const direct = [/getPath\(\s*'userData'\s*\)\s*,\s*'([^']+)'/g, /\buserData(?:Dir|Path)?(?:\(\))?\s*,\s*'([^']+)'/g]
     const missing: string[] = []
     for (const file of mainSources(MAIN)) {
       const text = readFileSync(file, 'utf8')

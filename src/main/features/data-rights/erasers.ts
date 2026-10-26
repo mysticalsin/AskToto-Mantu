@@ -34,7 +34,7 @@ export interface ErasureHost {
   purgeOperatorQueue(): void
   clearMainLog(): Promise<void>
   /** True while the rotated main.old.log is on disk (G95 P-06). Absent in a host with no rotated log to report. */
-  rotatedMainLogPresent?(): boolean
+  rotatedMainLogPresent?(): Promise<boolean>
   /** G20 `accountSwitch` cleanup. */
   runCredentialCleanup(): Promise<{ failed: number }>
 }
@@ -259,10 +259,10 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
     'main-log': {
       async erase() {
         await host.clearMainLog()
-        return { outcome: host.rotatedMainLogPresent?.() ? 'failed' : 'erased' }
+        return { outcome: (await host.rotatedMainLogPresent?.()) ? 'failed' : 'erased' }
       },
       async present() {
-        return host.rotatedMainLogPresent?.() ?? false
+        return (await host.rotatedMainLogPresent?.()) ?? false
       }
     },
     credentials: {

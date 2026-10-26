@@ -129,7 +129,7 @@ export function createProductionDataRights(parts: ProductionDataRightsParts): {
     clearHistoryCache: () => clearHistoryReadCache(),
     clearTaskBrowserProfile: () => taskBrowserRuntime().clearProfile(),
     purgeOperatorQueue: () => purgeOperatorQueue(app.getPath('userData')),
-    clearMainLog: async () => clearMainLogFile(),
+    clearMainLog: () => clearMainLogFile(),
     rotatedMainLogPresent: () => mainLogRotatedPresent(),
     async runCredentialCleanup() {
       const receipt = await runCredentialCleanup('accountSwitch', productionClearers())

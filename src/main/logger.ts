@@ -4,6 +4,7 @@ import { app } from 'electron'
 import { tmpdir } from 'node:os'
 import { join, dirname, basename, extname } from 'node:path'
 import { createHash } from 'node:crypto'
+import { rm, stat } from 'node:fs/promises'
 import { existsSync, readFileSync, readdirSync, renameSync, unlinkSync } from 'node:fs'
 import {
   isObservabilityEvent,
@@ -65,16 +66,22 @@ function rotatedMainLogFile(): string | null {
 }
 
 /** True while a rotated main.old.log is still on disk: the data-rights eraser reports the log as present until it is gone. */
-export function mainLogRotatedPresent(): boolean {
+export async function mainLogRotatedPresent(): Promise<boolean> {
   const rotated = rotatedMainLogFile()
-  return rotated !== null && existsSync(rotated)
+  if (rotated === null) return false
+  try {
+    await stat(rotated)
+    return true
+  } catch {
+    return false
+  }
 }
 
 /**
  * G82/G95: empties the diagnostic log for a data-rights erasure: the live `main.log` and the rotated main.old.log.
  * The audit log is a separate logger and stays.
  */
-export function clearMainLogFile(): void {
+export async function clearMainLogFile(): Promise<void> {
   try {
     log.transports.file.getFile().clear()
   } catch {
@@ -82,7 +89,7 @@ export function clearMainLogFile(): void {
   }
   try {
     const rotated = rotatedMainLogFile()
-    if (rotated) unlinkSync(rotated)
+    if (rotated) await rm(rotated, { force: true })
   } catch {
     /* absent or locked: mainLogRotatedPresent() tells the eraser whether it is still there */
   }

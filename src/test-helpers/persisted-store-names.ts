@@ -23,8 +23,7 @@ export interface PersistedHit {
 export type NameReview = { store: string } | { skip: string }
 
 const FILE_LITERAL = /['"`]([A-Za-z0-9_.${}-]+\.(?:bin|jsonl?|um1|dd1|dj1|log|flag|txt|sealed))['"`]/g
-const USER_DATA_CONST =
-  /(?:[\w.]*[uU]serData\w*(?:\(\s*\))?|getPath\(\s*'userData'\s*\))\s*,\s*([A-Z][A-Z0-9_]+)\b/g
+const USER_DATA_CONST = /(?:[\w.]*[uU]serData\w*(?:\(\s*\))?|getPath\(\s*'userData'\s*\))\s*,\s*([A-Z][A-Z0-9_]+)\b/g
 const CONST_DECL = /\bconst\s+([A-Z][A-Z0-9_]+)\s*=\s*'([^'\\]+)'/g
 
 export function mainSources(mainRoot: string): string[] {
@@ -129,20 +128,29 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['features/connectors/account-store.ts::${scopeKey}.json', store('connector-accounts')],
   ['features/custom-mcp/custom-mcp-bootstrap.ts::managed-config.json', store('managed-config.json')],
   ['features/custom-mcp/registry.ts::${scopeKey}.json', store('custom-mcp')],
-  ['features/data-rights/data-export.ts::manifest.json', skip('the manifest of an export written to the folder the owner picks')],
+  [
+    'features/data-rights/data-export.ts::manifest.json',
+    skip('the manifest of an export written to the folder the owner picks')
+  ],
   ['features/data-rights/receipt-log.ts::erasure-receipts.jsonl', store('data-rights')],
   ['features/dictation/dictation-dictionary.ts::${partition}.dd1', store('dictation-memory')],
   ['features/dictation/dictation-journal.ts::${id}.dj1', store('dictation-memory')],
   ['features/user-memory/user-memory-store.ts::${partition}.um1', store('user-memory')],
   ['features/export/diagnostics-bundle.ts::boot-incomplete.json', store('boot-incomplete.json')],
-  ['features/export/diagnostics-bundle.ts::MANIFEST.txt', skip('a file inside the support bundle the owner previews and exports')],
+  [
+    'features/export/diagnostics-bundle.ts::MANIFEST.txt',
+    skip('a file inside the support bundle the owner previews and exports')
+  ],
   ['features/export/diagnostics-bundle.ts::upgrade-receipts.jsonl', store('upgrade-receipts.jsonl')],
   ['features/handoff/handoff-wiring.ts::handoff-nonces.json', store('handoff-nonces.json')],
   ['features/meetings/main-save-receipts.ts::receipts.v1.json', store('transcript-receipts')],
   ['features/context-grants/snapshot-io.ts::${id}.sealed', store('context-snapshots')],
   ['features/meetings/live-meeting-journal.ts::meeting-journal', store('meeting-journal')],
   ['infra/storage/meeting-journal-purge.ts::meeting-journal', store('meeting-journal')],
-  ['infra/storage/paths.ts::.copied-legacy-asktoto-meetings', skip('a content-free marker that the legacy meetings copy-forward ran')],
+  [
+    'infra/storage/paths.ts::.copied-legacy-asktoto-meetings',
+    skip('a content-free marker that the legacy meetings copy-forward ran')
+  ],
   ['fresh-lean-speech-defaults.ts::settings.json', store('settings.json')],
   ['profile-recovery-files.ts::auth-configured.flag', store('auth-configured.flag')],
   ['profile-recovery-files.ts::auth-session.bin', store('auth-session.bin')],
@@ -160,7 +168,10 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['infra/observability/responsiveness-recorder.ts::responsiveness-report.json', store('logs')],
   ['infra/observability/upgrade-receipts.ts::upgrade-receipts.jsonl', store('upgrade-receipts.jsonl')],
   ['infra/observability/run-observability.ts::upgrade-receipts.jsonl', store('upgrade-receipts.jsonl')],
-  ['infra/observability/stall-bundle.ts::${capture.bootId}.${capture.capturedAtMs}.${capture.stalledMs}.txt', store('diagnostics')],
+  [
+    'infra/observability/stall-bundle.ts::${capture.bootId}.${capture.capturedAtMs}.${capture.stalledMs}.txt',
+    store('diagnostics')
+  ],
   ['infra/process/registry.ts::sidecars-${sessionId}.json', store('run')],
   ['infra/process/supervisor.ts::package.json', skip(MANIFEST)],
   ['license/install.ts::identity.json', store('identity.json')],
