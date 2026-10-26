@@ -63,13 +63,26 @@ describe('MQA-287 — managed Dust npm spawn never uses PATH npm or the shebang 
 
   it('fails loud when Node and npm-cli.js are missing (Windows and Mac)', () => {
     resolve.mockReturnValue(null)
-    expect(() =>
-      planNpmInstallSpawn({
-        portableNode: null,
-        execPath: process.platform === 'win32' ? 'C:\\Metis\\Metis.exe' : '/Applications/Metis.app/Contents/MacOS/Metis',
-        exists: () => false
-      })
-    ).toThrow(ManagedNpmMissingError)
+    expect(() => planNpmInstallSpawn({ portableNode: null, exists: () => false })).toThrow(ManagedNpmMissingError)
+    expect(() => npmInstallProductionSpawn()).toThrow(ManagedNpmMissingError)
+  })
+
+  it('never falls back to Electron-as-node when the managed Node is absent', () => {
+    // Even if an npm-cli.js happened to sit next to the app binary, no Node means no spawn plan.
+    expect(() => planNpmInstallSpawn({ portableNode: null, exists: () => true })).toThrow(ManagedNpmMissingError)
+    expect(() => planNpmInstallSpawn({ portableNode: '/managed/bin/node', exists: () => false })).toThrow(
+      ManagedNpmMissingError
+    )
+  })
+
+  it('the managed npm plan runs the managed node with no ELECTRON_RUN_AS_NODE', () => {
+    const plan = planNpmInstallSpawn({
+      portableNode: '/managed/bin/node',
+      exists: (p) => p === '/managed/bin/node' || p === '/managed/lib/node_modules/npm/bin/npm-cli.js'
+    })
+    expect(plan.command).toBe('/managed/bin/node')
+    expect(plan.command).not.toBe(process.execPath)
+    expect(plan.env).not.toHaveProperty('ELECTRON_RUN_AS_NODE')
   })
 
   it('sanitized spawn env drops secrets (Windows Path included)', () => {

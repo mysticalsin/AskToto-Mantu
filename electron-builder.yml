@@ -64,11 +64,11 @@ asar: true
 # able to launch the signed binary with its own code (NODE_OPTIONS, --inspect) or swap app.asar and inherit Métis's
 # mic/screen permissions. scripts/check-electron-fuses.mjs reads the finished package and fails on any drift;
 # scripts/lib/electron-fuses.mjs holds the policy and scripts/lib/electron-fuses.test.ts pins this block to it.
-# runAsNode stays true ON PURPOSE for now: the managed Claude/Codex CLIs and the managed npm install still run
-# process.execPath with ELECTRON_RUN_AS_NODE=1 (src/main/cli.ts, cli-installer.ts, dust-cli-chat.ts). Turn it off only
-# together with moving those onto the vendored managed Node, and update the policy module in the same change.
+# runAsNode is off: the managed Claude/Codex/Dust CLIs and the managed npm install run on the vendored managed Node
+# (src/main/managed-node.ts, extraResources managed-node/* in every package profile), never process.execPath with
+# ELECTRON_RUN_AS_NODE=1. Keep the policy module in step.
 electronFuses:
-  runAsNode: true
+  runAsNode: false
   enableCookieEncryption: true
   enableNodeOptionsEnvironmentVariable: false
   enableNodeCliInspectArguments: false

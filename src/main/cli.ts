@@ -39,7 +39,7 @@ import type { StreamCacheUsage } from '@shared/operator'
 import type { ProviderId } from '@shared/providers'
 import { PROVIDERS } from '@shared/providers'
 import type { CliActionResult, CliInstallResult, CliSessionVerdict } from '@shared/ipc'
-import { managedCliEntry, managedCliCommand, installManagedCli } from './cli-installer'
+import { managedCliEntry, managedCliCommand, installManagedCli, requireManagedNodePath } from './cli-installer'
 import { classifyExhaustion } from './llm/exhaustion'
 
 const execFileAsync = promisify(execFile)
@@ -392,9 +392,7 @@ export function cmdShimSpawn(
   // isQuotablePath, not the free-text argument rule above (spaces/&|^<>()! are made safe by the
   // explicit outer+inner quoting below).
   if (!isQuotablePath(bin, 'cmd')) {
-    throw new Error(
-      'refusing to spawn: the resolved binary path contains a quote, newline, or % (unsafe for cmd.exe)'
-    )
+    throw new Error('refusing to spawn: the resolved binary path contains a quote, newline, or % (unsafe for cmd.exe)')
   }
   // Build the full command line ourselves and wrap it in one outer quote pair, then tell libuv not to
   // re-quote it (windowsVerbatimArguments). cmd.exe /s peels exactly that one outer pair, leaving
@@ -422,16 +420,14 @@ export function isManagedCliEntry(bin: string): boolean {
 
 /** Resolve the actual { command, args, env? } to spawn for a CLI binary: direct on macOS/Linux and for
  *  Windows .exe binaries; routed through cmd.exe for Windows .cmd shims (see cmdShimSpawn above);
- *  managed-CLI entry scripts (in-app one-click install) run under process.execPath with
- *  ELECTRON_RUN_AS_NODE=1 — Electron's own binary as a plain Node runtime, so the user never installs
- *  Node. The env additions are merged over cliEnv() by the spawn sites. */
+ *  managed-CLI entry scripts (in-app one-click install) run under the vendored managed Node, so the
+ *  user never installs Node and the RunAsNode fuse stays off; a missing managed Node throws (no
+ *  Electron-as-node fallback). The env additions are merged over cliEnv() by the spawn sites. */
 export function resolveSpawnTarget(
   bin: string,
   args: string[]
 ): { command: string; args: string[]; env?: Record<string, string>; windowsVerbatimArguments?: boolean } {
-  if (isManagedCliEntry(bin)) {
-    return { command: process.execPath, args: [bin, ...args], env: { ELECTRON_RUN_AS_NODE: '1' } }
-  }
+  if (isManagedCliEntry(bin)) return { command: requireManagedNodePath(), args: [bin, ...args], env: {} }
   return isCmdShim(bin) ? cmdShimSpawn(bin, args) : { command: bin, args }
 }
 
@@ -493,10 +489,7 @@ export const CLI_CONFIGS: Partial<Record<ProviderId, CliConfig>> = {
     parseLine(line) {
       try {
         const obj = JSON.parse(line)
-        if (
-          obj.type === 'stream_event' &&
-          obj.event?.delta?.type === 'text_delta'
-        ) {
+        if (obj.type === 'stream_event' && obj.event?.delta?.type === 'text_delta') {
           return typeof obj.event.delta.text === 'string' ? obj.event.delta.text : null
         }
         return null
@@ -659,7 +652,12 @@ export function runCliStream(opts: RunCliStreamOpts): { abort: () => void } {
     }
 
     const args = cfg.buildArgs({ model: opts.model })
-    let spawnTarget: { command: string; args: string[]; env?: Record<string, string>; windowsVerbatimArguments?: boolean }
+    let spawnTarget: {
+      command: string
+      args: string[]
+      env?: Record<string, string>
+      windowsVerbatimArguments?: boolean
+    }
     try {
       // Windows .cmd shims must go through cmd.exe (see resolveSpawnTarget); everything else spawns
       // directly, byte-identical to before.
@@ -1134,7 +1132,9 @@ export async function testCli(provider: ProviderId): Promise<CliActionResult> {
         } else {
           resolve({
             ok: false,
-            error: stderr.slice(-300) || (stdout ? `unexpected output: ${stdout.slice(0, 100)}` : 'no output — are you logged in?')
+            error:
+              stderr.slice(-300) ||
+              (stdout ? `unexpected output: ${stdout.slice(0, 100)}` : 'no output — are you logged in?')
           })
         }
       })()
@@ -1248,7 +1248,10 @@ export async function setupCli(provider: ProviderId): Promise<{ ok: boolean; err
       '  echo "✗ npm / Node.js not found. Install Node from https://nodejs.org, then run this again."',
       '  echo; echo "Press any key to close."; read -n 1 -s; exit 1',
       'fi',
-      ...npmInstallWithDiagnosis('@anthropic-ai/claude-code', 'Step 1/2  Installing Claude Code CLI (npm i -g @anthropic-ai/claude-code)…'),
+      ...npmInstallWithDiagnosis(
+        '@anthropic-ai/claude-code',
+        'Step 1/2  Installing Claude Code CLI (npm i -g @anthropic-ai/claude-code)…'
+      ),
       'echo; echo "Step 2/2  Signing in to Claude (type /login at the prompt below)…"',
       'echo "────────────────────────────────────────────────"',
       'claude',
@@ -1281,7 +1284,10 @@ export async function setupCli(provider: ProviderId): Promise<{ ok: boolean; err
     // silently drops trailing commands. Bash is fine with LF, so only the Windows path changes.
     const eol = isWin ? '\r\n' : '\n'
     const script = scriptLines.join(eol) + eol
-    const scriptPath = join(app.getPath('temp'), `asktoto-${provider}-setup-${randomBytes(8).toString('hex')}.${isWin ? 'cmd' : 'command'}`)
+    const scriptPath = join(
+      app.getPath('temp'),
+      `asktoto-${provider}-setup-${randomBytes(8).toString('hex')}.${isWin ? 'cmd' : 'command'}`
+    )
     writeFileSync(scriptPath, script, { mode: 0o755, flag: 'wx' })
     const err = await shell.openPath(scriptPath)
     if (err) return { ok: false, error: err }
@@ -1364,12 +1370,8 @@ export const INSTALL_PERMISSION_ERROR_RE = /EACCES|EPERM|permission denied|not p
  *  npm registry and runs it on Electron's embedded Node — the user needs NO Node.js, NO npm, nothing.
  *  Progress (with percent + ETA) is rendered through the same line stream the npm path uses, so the
  *  existing Settings/onboarding UI shows it without any renderer change. */
-async function managedInstall(
-  provider: ProviderId,
-  onProgress: (line: string) => void
-): Promise<CliInstallResult> {
-  const id =
-    provider === 'claude-cli' ? ('claude' as const) : provider === 'codex-cli' ? ('codex' as const) : null
+async function managedInstall(provider: ProviderId, onProgress: (line: string) => void): Promise<CliInstallResult> {
+  const id = provider === 'claude-cli' ? ('claude' as const) : provider === 'codex-cli' ? ('codex' as const) : null
   if (!id) return { ok: false, error: 'No installer for this provider.' }
   try {
     const result = await installManagedCli(id, (p) => {
@@ -1412,10 +1414,7 @@ async function managedInstallAndProve(
   return { ok: false, error: 'Installed but Métis cannot find a runnable CLI. Retry install.' }
 }
 
-export async function installCli(
-  provider: ProviderId,
-  onProgress: (line: string) => void
-): Promise<CliInstallResult> {
+export async function installCli(provider: ProviderId, onProgress: (line: string) => void): Promise<CliInstallResult> {
   const cfg = CLI_CONFIGS[provider]
   if (!cfg) return { ok: false, error: 'No installer for this provider.' }
 
@@ -1431,11 +1430,7 @@ export async function installCli(
   if ((await resolveBin('npm')) === null) return managed
 
   const pkg =
-    provider === 'claude-cli'
-      ? '@anthropic-ai/claude-code'
-      : provider === 'codex-cli'
-        ? '@openai/codex'
-        : null
+    provider === 'claude-cli' ? '@anthropic-ai/claude-code' : provider === 'codex-cli' ? '@openai/codex' : null
 
   if (!pkg) {
     return { ok: false, error: 'No installer for this provider.' }
@@ -1666,7 +1661,10 @@ export async function loginCli(provider: ProviderId): Promise<{ ok: boolean; err
     // CRLF for cmd.exe (see setupCli) — LF-only batch files misparse; POSIX keeps LF.
     const eol = isWin ? '\r\n' : '\n'
     const script = scriptLines.join(eol) + eol
-    const scriptPath = join(app.getPath('temp'), `asktoto-${provider}-login-${randomBytes(8).toString('hex')}.${isWin ? 'cmd' : 'command'}`)
+    const scriptPath = join(
+      app.getPath('temp'),
+      `asktoto-${provider}-login-${randomBytes(8).toString('hex')}.${isWin ? 'cmd' : 'command'}`
+    )
     writeFileSync(scriptPath, script, { mode: 0o755, flag: 'wx' })
     const err = await shell.openPath(scriptPath)
     if (err) return { ok: false, error: err }

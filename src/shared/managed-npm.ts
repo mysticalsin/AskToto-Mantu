@@ -6,6 +6,10 @@
 export const NPM_MISSING_NODE_ERROR =
   'Métis could not find Node to install Dust. The bundled Node is missing. Reinstall Métis, then try Set up Dust again.'
 
+/** The managed Claude/Codex/Dust entry scripts run only on the vendored Node. Never Electron-as-node. */
+export const MANAGED_NODE_MISSING_CLI_ERROR =
+  'Métis could not find its bundled Node, which runs the managed command-line tools. The bundled Node is missing. Reinstall Métis, then try again.'
+
 export const NPM_EXIT_127_ERROR =
   'Dust setup could not run npm (command not found). Métis needs the bundled Node, not a system install. Reinstall Métis or try Set up Dust again.'
 

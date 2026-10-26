@@ -1,10 +1,9 @@
 /**
- * Vendored portable Node for managed CLIs that need a real Node ABI (Dust CLI + keytar).
+ * Vendored portable Node that runs every managed CLI (Claude, Codex, Dust) and the managed npm install.
  *
- * ELECTRON_RUN_AS_NODE boots Electron's own binary as a JS runtime — that is enough for the
- * self-contained Claude/Codex entry scripts. @dust-tt/dust-cli statically imports `keytar`, a
- * native addon compiled for official Node's NODE_MODULE_VERSION, not Electron's. Spawning Dust
- * under Electron-as-node therefore fails to load keytar. This module resolves a pinned official
+ * Electron's RunAsNode fuse is OFF, so the app binary is never a Node runtime. @dust-tt/dust-cli also
+ * statically imports `keytar`, a native addon compiled for official Node's NODE_MODULE_VERSION, not
+ * Electron's. This module resolves a pinned official
  * Node from the shared managed-runtime manifest (compatible with Dust's engine requirement),
  * independently of the build toolchain, from extraResources or userData so the user
  * never installs Node, Git, or VC++ themselves.
@@ -163,15 +162,10 @@ export function promoteManagedNodeExtract(tmpDir: string, destRoot: string): voi
 }
 
 /** OS `tar` / Windows `tar.exe` — never a user-installed Node, Git, or npm. */
-export function extractManagedNodeArchiveArgs(
-  archivePath: string,
-  dest: string
-): { command: string; args: string[] } {
+export function extractManagedNodeArchiveArgs(archivePath: string, dest: string): { command: string; args: string[] } {
   if (archivePath.endsWith('.zip')) {
     const tar =
-      process.platform === 'win32'
-        ? join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe')
-        : 'tar'
+      process.platform === 'win32' ? join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'tar'
     return { command: tar, args: ['-xf', archivePath, '-C', dest] }
   }
   return { command: 'tar', args: ['-xzf', archivePath, '-C', dest, '--strip-components=1'] }
@@ -203,8 +197,7 @@ export async function installManagedNodeFromArchive(archivePath: string, destRoo
   try {
     await spawnExtract(archivePath, tmp)
     const inner = join(tmp, managedNodeInnerFolderName(archivePath.split(/[/\\]/).pop() || ''))
-    const promoteFrom =
-      existsSync(join(inner, 'node.exe')) || existsSync(join(inner, 'bin', 'node')) ? inner : tmp
+    const promoteFrom = existsSync(join(inner, 'node.exe')) || existsSync(join(inner, 'bin', 'node')) ? inner : tmp
     if (promoteFrom === inner) {
       promoteManagedNodeExtract(inner, destRoot)
       rmSync(tmp, { recursive: true, force: true })
@@ -220,7 +213,7 @@ export async function installManagedNodeFromArchive(archivePath: string, destRoo
 /**
  * Resolve packaged extraResources Node, or a previous userData extract, or download the official
  * pinned Node archive into userData. Never requires a preinstalled system Node.
- * Returns null on platforms we do not vendor (Linux CI) — callers fall back to Electron-as-node.
+ * Returns null on platforms we do not vendor (Linux CI) — callers report an honest missing-Node error.
  */
 export async function ensureManagedNode(): Promise<ManagedNodeCommand | null> {
   const existing = resolveManagedNode()

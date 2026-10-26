@@ -27,6 +27,7 @@ vi.mock('./cli-installer', async (importOriginal) => ({
 }))
 
 import { DUST_SPOTLIGHT_REF_AGENT_ID } from '@shared/ipc'
+import { MANAGED_NODE_MISSING_CLI_ERROR } from '@shared/managed-npm'
 import {
   buildDustSpotlightChatArgv,
   classifyDustCliChatFailure,
@@ -44,6 +45,12 @@ import {
 } from './dust-cli-chat'
 import { MANAGED_CLIS, installManagedCli, managedCliEntry } from './cli-installer'
 import { ensureManagedNode, resolveManagedNode } from './managed-node'
+
+const MANAGED_NODE = {
+  node: join(tmpdir(), 'managed-node', 'bin', 'node'),
+  npm: join(tmpdir(), 'managed-node', 'bin', 'npm'),
+  source: 'packaged' as const
+}
 
 describe('managed Dust preparation cancellation', () => {
   let dir: string
@@ -64,7 +71,7 @@ describe('managed Dust preparation cancellation', () => {
     releaseReadiness = undefined
     vi.mocked(writeFileSync).mockClear()
     vi.mocked(ensureManagedNode).mockReset().mockResolvedValue(null)
-    vi.mocked(resolveManagedNode).mockReset().mockReturnValue(null)
+    vi.mocked(resolveManagedNode).mockReset().mockReturnValue(MANAGED_NODE)
     vi.mocked(managedCliEntry)
       .mockReset()
       .mockReturnValue({ entry: join(dir, 'index.js'), version: '0.4.5' })
@@ -100,6 +107,17 @@ describe('managed Dust preparation cancellation', () => {
         rmSync(dir, { recursive: true, force: true })
       }
     }
+  })
+
+  it('without a managed Node the chat fails honestly and spawns nothing (no Electron-as-node)', async () => {
+    vi.mocked(resolveManagedNode).mockReturnValue(null)
+    pending = runManagedDustChat(opts)
+    await expect(pending).resolves.toEqual({
+      ok: false,
+      kind: 'error',
+      error: MANAGED_NODE_MISSING_CLI_ERROR
+    })
+    expect(spawn).not.toHaveBeenCalled()
   })
 
   it('refuses a pre-aborted signal before readiness or seed effects', async () => {
@@ -176,6 +194,8 @@ describe('managed Dust preparation cancellation', () => {
     expect(seed[1]).toEqual([join(dir, '.metis-seed-session.mjs'), 'us-central1'])
     expect(chat[1]).toEqual([join(dir, 'index.js'), ...buildDustSpotlightChatArgv({ message: opts.message })])
     for (const call of [seed, chat]) {
+      expect(call[0]).toBe(MANAGED_NODE.node)
+      expect(call[2]?.env).not.toHaveProperty('ELECTRON_RUN_AS_NODE')
       expect(call[1]).not.toContain(opts.apiKey)
       expect(call[1]).not.toContain(opts.workspaceId)
       expect(call[2]?.env).toMatchObject({ DUST_API_KEY: opts.apiKey, DUST_WORKSPACE_ID: opts.workspaceId })
@@ -207,7 +227,7 @@ describe('Spotlight Ref dust chat argv', () => {
     expect(args).not.toContain(opts.apiKey)
     expect(args).not.toContain('--key')
     const source = readFileSync(join(__dirname, 'dust-cli-chat.ts'), 'utf8')
-    expect(source).toContain('spawn(nodeBin, [seed, dustRegionFromBaseUrl(opts.baseUrl)]')
+    expect(source).toContain('spawn(plan.command, [seed, dustRegionFromBaseUrl(opts.baseUrl)]')
   })
 
   it('MQA-315 seeds the keychain from child environment without secret argv', () => {
@@ -392,9 +412,16 @@ describe('clearSeededDustCliSession — disconnect cleanup of the shared dust-cl
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'metis-dust-unseed-fn-'))
-    vi.mocked(resolveManagedNode).mockReset().mockReturnValue(null)
+    vi.mocked(resolveManagedNode).mockReset().mockReturnValue(MANAGED_NODE)
     vi.mocked(managedCliEntry).mockReset()
     vi.mocked(spawn).mockReset()
+  })
+
+  it('without a managed Node it spawns nothing and never falls back to Electron-as-node', async () => {
+    vi.mocked(resolveManagedNode).mockReturnValue(null)
+    vi.mocked(managedCliEntry).mockReturnValue({ entry: join(dir, 'index.js'), version: '0.4.5' })
+    await expect(clearSeededDustCliSession('qa-only-metis-token')).resolves.toEqual({ cleared: false })
+    expect(spawn).not.toHaveBeenCalled()
   })
 
   afterEach(() => {

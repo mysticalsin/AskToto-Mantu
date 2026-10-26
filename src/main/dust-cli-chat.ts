@@ -12,7 +12,7 @@ import { spawn } from 'node:child_process'
 import { existsSync, writeFileSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DUST_SPOTLIGHT_REF_AGENT_ID } from '@shared/ipc'
-import { humanizeNpmInstallError } from '@shared/managed-npm'
+import { MANAGED_NODE_MISSING_CLI_ERROR, humanizeNpmInstallError } from '@shared/managed-npm'
 import { dustAgentUnavailableMessage } from '@shared/quick-actions'
 import { installManagedCli, managedCliEntry, type CliInstallProgress } from './cli-installer'
 import { ensureManagedNode, resolveManagedNode, vcredistExePath, vcredistQuietArgs } from './managed-node'
@@ -122,21 +122,15 @@ export interface DustCliSpawnPlan {
 }
 
 /**
- * How to spawn the managed Dust CLI. Uses portable Node when present so keytar loads.
- * Falls back to Electron-as-node only when no portable Node exists (dev Linux).
+ * How to spawn the managed Dust CLI: always the vendored managed Node (so keytar loads). With no managed
+ * Node the plan is an honest 'missing-node' error — never Electron-as-node.
  */
-export function planManagedDustSpawn(cliArgs: string[]): DustCliSpawnPlan | { error: 'missing-cli' } {
+export function planManagedDustSpawn(cliArgs: string[]): DustCliSpawnPlan | { error: 'missing-cli' | 'missing-node' } {
   const found = managedCliEntry('dust')
   if (!found) return { error: 'missing-cli' }
   const node = resolveManagedNode()
-  if (node) {
-    return { command: node.node, args: [found.entry, ...cliArgs], env: {} }
-  }
-  return {
-    command: process.execPath,
-    args: [found.entry, ...cliArgs],
-    env: { ELECTRON_RUN_AS_NODE: '1' }
-  }
+  if (!node) return { error: 'missing-node' }
+  return { command: node.node, args: [found.entry, ...cliArgs], env: {} }
 }
 
 /**
@@ -240,9 +234,8 @@ export async function clearSeededDustCliSession(token: string): Promise<{ cleare
     const plan = planManagedDustSpawn([])
     if ('error' in plan) return { cleared: false }
     const seed = writeDustKeytarSeedScript(dirname(found.entry))
-    const nodeBin = plan.env.ELECTRON_RUN_AS_NODE ? process.execPath : plan.command
     return await new Promise<{ cleared: boolean }>((resolve) => {
-      const child = spawn(nodeBin, [seed, '--clear-if-match'], {
+      const child = spawn(plan.command, [seed, '--clear-if-match'], {
         env: { ...process.env, ...plan.env, ...dustChatEnv({ apiKey: token }) },
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe']
@@ -300,6 +293,7 @@ export async function runManagedDustChat(opts: {
 
   const plan = planManagedDustSpawn(argv)
   if ('error' in plan) {
+    if (plan.error === 'missing-node') return { ok: false, kind: 'error', error: MANAGED_NODE_MISSING_CLI_ERROR }
     return { ok: false, kind: 'missing-cli', error: spotlightRefMissingCliMessage() }
   }
 
@@ -311,13 +305,12 @@ export async function runManagedDustChat(opts: {
 
   const packageDir = dirname(ensured.entry)
   const seed = writeDustKeytarSeedScript(packageDir)
-  const nodeBin = plan.env.ELECTRON_RUN_AS_NODE ? process.execPath : plan.command
   if (existsSync(seed) && opts.apiKey && opts.workspaceId) {
     await new Promise<void>((resolve) => {
       // MQA-315: process command lines are visible to process-inspection tools. The child already
       // receives these credentials through its dedicated environment, never argv or the script file.
-      const child = spawn(nodeBin, [seed, dustRegionFromBaseUrl(opts.baseUrl)], {
-        env: { ...env, ...(plan.env.ELECTRON_RUN_AS_NODE ? { ELECTRON_RUN_AS_NODE: '1' } : {}) },
+      const child = spawn(plan.command, [seed, dustRegionFromBaseUrl(opts.baseUrl)], {
+        env,
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe']
       })

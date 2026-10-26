@@ -19,20 +19,11 @@ const SUPPORTED_VERSION = 1
  * Wire index -> required state. Indices are @electron/fuses' FuseV1Options. Keep in step with `electronFuses`
  * in electron-builder.yml (scripts/lib/electron-fuses.test.ts pins both).
  *
- * RunAsNode is the single deliberate exception to "everything off": the product still runs its managed
- * Claude/Codex CLIs and the managed `npm install` through `process.execPath` with ELECTRON_RUN_AS_NODE=1
- * (src/main/cli.ts resolveSpawnTarget, cli-installer.ts managedCliCommand + npm install, dust-cli-chat.ts).
- * Turning the fuse off breaks those features in a packaged build, so it can only go off together with moving
- * them onto the vendored managed Node (src/main/managed-node.ts). When that lands, flip `enabled` to false here
- * and `runAsNode` in electron-builder.yml, and drop `exception`.
+ * RunAsNode is OFF: the managed Claude/Codex/Dust CLIs and the managed `npm install` run on the vendored
+ * managed Node (src/main/managed-node.ts), never on the app binary with ELECTRON_RUN_AS_NODE=1.
  */
 export const FUSE_POLICY = {
-  0: {
-    name: 'RunAsNode',
-    enabled: true,
-    exception:
-      'managed CLIs and the managed npm install still launch process.execPath with ELECTRON_RUN_AS_NODE=1; migrate them to the managed Node first'
-  },
+  0: { name: 'RunAsNode', enabled: false },
   1: { name: 'EnableCookieEncryption', enabled: true },
   2: { name: 'EnableNodeOptionsEnvironmentVariable', enabled: false },
   3: { name: 'EnableNodeCliInspectArguments', enabled: false },

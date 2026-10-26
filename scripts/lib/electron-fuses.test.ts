@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -15,8 +15,8 @@ import { leanReleasePlan } from './lean-release-plan.mjs'
 const ROOT = join(__dirname, '..', '..')
 const read = (...parts: string[]) => readFileSync(join(ROOT, ...parts), 'utf8')
 
-/** The fuse wire Electron ships: every fuse in its upstream default (RunAsNode, NODE_OPTIONS, inspect ON). */
-const DEFAULT_WIRE = '10110001'
+/** The fuse wire Electron ships: every fuse in its upstream default (RunAsNode, NODE_OPTIONS, inspect ON). */ const DEFAULT_WIRE =
+  '10110001'
 const HARDENED_WIRE = Object.entries(FUSE_POLICY)
   .sort(([a], [b]) => Number(a) - Number(b))
   .reduce((wire, [index, rule]) => {
@@ -49,6 +49,7 @@ describe('Electron fuse policy (SEC-T H3)', () => {
   it('fails the stock Electron wire: NODE_OPTIONS and --inspect on, no asar integrity', () => {
     const problems = verifyFuseWires(parseFuseWires(binaryWith(DEFAULT_WIRE)))
     const joined = problems.join('\n')
+    expect(joined).toContain('RunAsNode is enabled')
     expect(joined).toContain('EnableNodeOptionsEnvironmentVariable')
     expect(joined).toContain('EnableNodeCliInspectArguments')
     expect(joined).toContain('EnableEmbeddedAsarIntegrityValidation')
@@ -86,9 +87,33 @@ describe('Electron fuse policy (SEC-T H3)', () => {
     expect(verifyFuseWires(parseFuseWires(universal)).length).toBeGreaterThan(0)
   })
 
-  it('keeps RunAsNode as the one documented exception, with its reason', () => {
-    expect(FUSE_POLICY[0]).toMatchObject({ name: 'RunAsNode', enabled: true })
-    expect((FUSE_POLICY[0] as { exception?: string }).exception).toMatch(/managed|ELECTRON_RUN_AS_NODE/)
+  it('requires RunAsNode OFF, with no remaining documented exception', () => {
+    expect(FUSE_POLICY[0]).toMatchObject({ name: 'RunAsNode', enabled: false })
+    expect(FUSE_POLICY[0]).not.toHaveProperty('exception')
+    expect(Object.values(FUSE_POLICY).some((rule) => 'exception' in rule)).toBe(false)
+  })
+
+  it('fails a package whose RunAsNode fuse is still on', () => {
+    const chars = HARDENED_WIRE.split('')
+    chars[0] = '1'
+    const problems = verifyFuseWires(parseFuseWires(binaryWith(chars.join(''))))
+    expect(problems).toHaveLength(1)
+    expect(problems[0]).toMatch(/RunAsNode is enabled, must be disabled/)
+  })
+
+  it('no production code in src/main sets or relies on ELECTRON_RUN_AS_NODE', () => {
+    const offenders: string[] = []
+    const walk = (dir: string): void => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = join(dir, entry.name)
+        if (entry.isDirectory()) walk(full)
+        else if (/\.[cm]?[jt]sx?$/.test(entry.name) && !/\.test\.[cm]?[jt]sx?$/.test(entry.name)) {
+          if (readFileSync(full, 'utf8').includes('ELECTRON_RUN_AS_NODE')) offenders.push(full)
+        }
+      }
+    }
+    walk(join(ROOT, 'src', 'main'))
+    expect(offenders).toEqual([])
   })
 })
 
@@ -121,7 +146,7 @@ describe('the fuses are wired into packaging', () => {
     const yml = read('electron-builder.yml')
     const block = yml.match(/^electronFuses:\r?\n((?: {2}.*\r?\n)+)/m)?.[1] ?? ''
     const wanted: Record<string, boolean> = {
-      runAsNode: true,
+      runAsNode: false,
       enableCookieEncryption: true,
       enableNodeOptionsEnvironmentVariable: false,
       enableNodeCliInspectArguments: false,
