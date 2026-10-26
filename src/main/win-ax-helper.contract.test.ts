@@ -332,7 +332,9 @@ describe('the script reaches the macOS safety bar (G24 hardening)', () => {
     const pair = /function Test-ConsoleHostPair[\s\S]*?\n}\n/.exec(script)?.[0] ?? ''
     expect(pair.length).toBeGreaterThan(0)
     // Only console host classes, with their own provider images.
-    expect(script).toMatch(/\$ConsoleHostImages = @\{ 'ConsoleWindowClass' = @\('conhost', 'openconsole'\); 'CASCADIA_HOSTING_WINDOW_CLASS' = @\('windowsterminal'\) \}/)
+    expect(script).toMatch(
+      /\$ConsoleHostImages = @\{ 'ConsoleWindowClass' = @\('conhost', 'openconsole'\); 'CASCADIA_HOSTING_WINDOW_CLASS' = @\('windowsterminal'\) \}/
+    )
     for (const needle of [
       'ContainsKey($cls)',
       '$ownerPid -eq $elementPid',
@@ -350,7 +352,9 @@ describe('the script reaches the macOS safety bar (G24 hardening)', () => {
     // Resolve-Focus: a differing pid is no_focus unless it is a pair; then the snapshot binds to the element's pid
     // and is forced onto the terminal path (inert typing, never verified).
     const resolve = /function Resolve-Focus[\s\S]*?\n}\n/.exec(script)?.[0] ?? ''
-    expect(resolve).toContain('if (-not (Test-ConsoleHostPair $fg $bindPid ([int]$info.ProcessId))) { return @{ kind = \'no_focus\' } }')
+    expect(resolve).toContain(
+      "if (-not (Test-ConsoleHostPair $fg $bindPid ([int]$info.ProcessId))) { return @{ kind = 'no_focus' } }"
+    )
     expect(resolve).toContain('$bindPid = [int]$info.ProcessId')
     expect(resolve).toContain('$pidValue = $bindPid')
     expect(resolve).toContain('(Test-Terminal $procName $cls $info) -or $consolePair')

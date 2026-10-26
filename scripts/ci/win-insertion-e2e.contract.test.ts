@@ -3,7 +3,10 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 const root = join(__dirname, '..', '..')
-const workflow = readFileSync(join(root, '.github', 'workflows', 'win-insertion-e2e.yml'), 'utf8').replace(/\r\n/g, '\n')
+const workflow = readFileSync(join(root, '.github', 'workflows', 'win-insertion-e2e.yml'), 'utf8').replace(
+  /\r\n/g,
+  '\n'
+)
 const driver = readFileSync(join(root, 'scripts', 'qa', 'win-insertion-e2e.ps1'), 'utf8').replace(/\r\n/g, '\n')
 
 describe('G24 real desktop Windows insertion E2E', () => {
@@ -49,7 +52,9 @@ describe('G24 real desktop Windows insertion E2E', () => {
   })
 
   it('invokes the shipped helper with STDIN request JSON and emits content-free receipts', () => {
-    expect(driver).toContain('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File resources\\win-ax\\metis-win-ax.ps1 ')
+    expect(driver).toContain(
+      '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File resources\\win-ax\\metis-win-ax.ps1 '
+    )
     expect(driver).toContain('allowPaste = $false')
     expect(driver).toContain('ax-focus-snapshot')
     expect(driver).toContain('ax-insert')
