@@ -13,6 +13,9 @@ import {
   wrapContentKey,
   writeWrappedKeyFile
 } from '../../infra/security/content-key-wrap'
+import { IncrementalMeetingRecordSchema } from '@shared/incremental-meeting'
+import { canonicalizeIncrementalMeetingRecord } from '../../infra/storage/incremental-record-canonical'
+import { MEETING_SPEECH_LIMITS } from './meeting-speech-policy'
 import { createStorageGateway } from '../../infra/storage/gateway'
 import type { ContentPresence, DatalessDetector } from '../../infra/storage/dataless'
 import { createIncrementalMeetingJournalFileStorage } from './incremental-meeting-journal-files'
@@ -21,6 +24,7 @@ import {
   createLiveMeetingJournal,
   liveMeetingJournalDirectory,
   liveMeetingJournalId,
+  liveMeetingLocalRecordId,
   type LiveJournalKeyCustody,
   type LiveMeetingJournalDeps
 } from './live-meeting-journal'
@@ -564,5 +568,138 @@ describe('live meeting journal session', () => {
       }
       await journal.dispose()
     })
+  })
+})
+
+describe('live meeting journal: on-device (local-final) lines', () => {
+  const TWELVE_WORDS = 'so what we agreed on Tuesday was to ship the pilot first'
+  const localLine = (index: number, text = `local sentence ${index} spoken on this device`): TranscriptLine => ({
+    speaker: 'you',
+    text,
+    t: STARTED_AT + index * 1_000,
+    lang: 'English'
+  })
+  const localInput = (index: number, over: Partial<{ frameOwner: string; startedAt: number; utteranceId: string }> = {}) => ({
+    startedAt: STARTED_AT,
+    frameOwner: FRAME,
+    utteranceId: `local:${STARTED_AT + index * 1_000}`,
+    line: localLine(index),
+    ...over
+  })
+
+  it('measures canonicalByteLength for a 12-word local line (owner approval 10:25)', () => {
+    expect(TWELVE_WORDS.split(' ')).toHaveLength(12)
+    const record = {
+      identity: { kind: 'local', recordId: liveMeetingLocalRecordId(STARTED_AT, `local:${STARTED_AT + 1_000}`) },
+      source: 'local-final',
+      line: localLine(1, TWELVE_WORDS)
+    }
+    const canonical = canonicalizeIncrementalMeetingRecord(
+      JSON.parse(JSON.stringify(record)),
+      MEETING_SPEECH_LIMITS,
+      LIVE_MEETING_JOURNAL_LIMITS.maxJournalBytes
+    )
+    expect(canonical).toMatchObject({ ok: true })
+    if (!canonical.ok) return
+    console.info(
+      `[journal-size-local] ${JSON.stringify({ words: 12, canonicalByteLength: canonical.value.canonicalByteLength })}`
+    )
+    // Measured 228 bytes on 2026-10-26; a local line carries no speech provenance, far below the 2 KB cloud estimate.
+    expect(canonical.value.canonicalByteLength).toBeGreaterThan(100)
+    expect(canonical.value.canonicalByteLength).toBeLessThan(1_000)
+    expect(canonical.value.canonicalByteLength).toBeLessThan(LIVE_MEETING_JOURNAL_LIMITS.maxPayloadBytes / 5_760)
+  })
+
+  it('derives a deterministic guid recordId from startedAt and utteranceId', () => {
+    const id = liveMeetingLocalRecordId(STARTED_AT, 'local:1')
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+    expect(liveMeetingLocalRecordId(STARTED_AT, 'local:1')).toBe(id)
+    expect(liveMeetingLocalRecordId(STARTED_AT, 'local:2')).not.toBe(id)
+    expect(liveMeetingLocalRecordId(STARTED_AT + 1, 'local:1')).not.toBe(id)
+  })
+
+  it('writes a durable local-final record that parses as the incremental record schema; a repeat is a duplicate', async () => {
+    const journal = journalWith()
+    await expect(journal.appendLocal(localInput(1))).resolves.toEqual({ status: 'durable', duplicate: false })
+    await expect(journal.appendLocal(localInput(1))).resolves.toEqual({ status: 'durable', duplicate: true })
+    await expect(journal.appendLocal(localInput(2))).resolves.toEqual({ status: 'durable', duplicate: false })
+    await journal.dispose()
+    const back = await readBack()
+    expect(back.snapshot).toMatchObject({ acceptedRevision: 2, recordCount: 2 })
+    expect(back.lines).toHaveLength(2)
+    for (const entry of back.lines) {
+      const parsed = IncrementalMeetingRecordSchema.safeParse(entry.record)
+      expect(parsed.success).toBe(true)
+      expect(parsed.success && parsed.data.source).toBe('local-final')
+    }
+    expect((back.lines[0]?.record as unknown as { identity: { recordId: string } }).identity.recordId).toBe(
+      liveMeetingLocalRecordId(STARTED_AT, `local:${STARTED_AT + 1_000}`)
+    )
+  })
+
+  it('refuses NOT_OWNER without a binding or for another frame, creating no directory', async () => {
+    const journal = journalWith()
+    await expect(journal.appendLocal(localInput(1, { frameOwner: '9:9' }))).resolves.toEqual({
+      status: 'refused',
+      reason: 'NOT_OWNER'
+    })
+    bindings.delete(STARTED_AT)
+    await expect(journal.appendLocal(localInput(1))).resolves.toEqual({ status: 'refused', reason: 'NOT_OWNER' })
+    expect(readdirSync(userData).filter((name) => name === 'meeting-journal')).toEqual([])
+  })
+
+  it('creates no directory with the kill switch off', async () => {
+    enabled = false
+    const journal = journalWith()
+    await expect(journal.appendLocal(localInput(1))).resolves.toEqual({ status: 'refused', reason: 'DISABLED' })
+    expect(readdirSync(userData)).toEqual([])
+  })
+
+  it('refuses STALE_OWNER when the meeting ends before the commit', async () => {
+    const journal = journalWith()
+    await journal.appendLocal(localInput(1))
+    const pending = journal.appendLocal(localInput(2))
+    bindings.delete(STARTED_AT)
+    await expect(pending).resolves.toEqual({ status: 'refused', reason: 'STALE_OWNER' })
+    await journal.dispose()
+  })
+
+  it('refuses STALE_OWNER once the owner is revoked', async () => {
+    const journal = journalWith()
+    await journal.appendLocal(localInput(1))
+    await journal.closeOwnedBy(OWNER)
+    bindings.delete(STARTED_AT)
+    await expect(journal.appendLocal(localInput(2))).resolves.toMatchObject({ status: 'refused' })
+    const pending = journalWith()
+    bindings.set(STARTED_AT, { frameOwner: FRAME, ownerKey: OWNER })
+    const queued = pending.appendLocal(localInput(3))
+    await pending.closeOwnedBy(OWNER)
+    await expect(queued).resolves.toEqual({ status: 'refused', reason: 'STALE_OWNER' })
+  })
+
+  it('refuses a provisional or cloud-shaped line as INVALID_RECORD', async () => {
+    const journal = journalWith()
+    await expect(
+      journal.appendLocal({ ...localInput(1), line: { ...localLine(1), provisional: true } })
+    ).resolves.toEqual({ status: 'refused', reason: 'INVALID_RECORD' })
+    await expect(journal.appendLocal({ ...localInput(1), line: cloudLine(1) })).resolves.toEqual({
+      status: 'refused',
+      reason: 'INVALID_RECORD'
+    })
+  })
+
+  it('leaves no plaintext transcript text anywhere under the journal directory', async () => {
+    const journal = journalWith()
+    await expect(
+      journal.appendLocal({ ...localInput(1), line: localLine(1, SECRET_PHRASE) })
+    ).resolves.toMatchObject({ status: 'durable' })
+    await journal.dispose()
+    const directory = journalDir()
+    for (const [name] of files(directory)) {
+      if (name === 'key.v1') continue
+      const bytes = readFileSync(join(directory, name))
+      for (const needle of [SECRET_PHRASE, 'Contoso', 'acquisition', 'nine figures', 'English'])
+        expect(bytes.includes(Buffer.from(needle)), `${name} leaks ${needle}`).toBe(false)
+    }
   })
 })

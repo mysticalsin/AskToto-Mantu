@@ -103,9 +103,21 @@ export interface LiveJournalAppendInput {
   line: TranscriptLine
 }
 
+export interface LiveJournalAppendLocalInput {
+  startedAt: number
+  /** `<processId>:<routingId>` of the frame whose engine committed the line (CAP-06). */
+  frameOwner: string
+  /** The registry's utterance id for the line; with `startedAt` it fixes the record identity. */
+  utteranceId: string
+  /** An on-device final: no `speech`, never provisional. */
+  line: TranscriptLine
+}
+
 export interface LiveMeetingJournal {
   /** Never rejects. */
   append(input: LiveJournalAppendInput): Promise<LiveJournalAppendOutcome>
+  /** One on-device final (CAP-06) through the same queue, ownership proof and refusal enums. Never rejects. */
+  appendLocal(input: LiveJournalAppendLocalInput): Promise<LiveJournalAppendOutcome>
   /** Ends one meeting's session (meeting stop). Files stay for recovery. */
   close(startedAt: number): Promise<void>
   /** Ends the sessions of a revoked owner. A session opened signed out (`ownerKey` null) is never closed by it. */
@@ -127,6 +139,7 @@ const KEY_FILE = 'key.v1'
 const START_FILE = 'meeting.v1'
 const RECORDS_DIR = 'records'
 const ID_PREFIX = 'metis-live-meeting-journal-v1'
+const LOCAL_ID_PREFIX = 'metis-live-journal-local-v1'
 const AUDITED_REASONS: ReadonlySet<LiveJournalRefusal> = new Set<LiveJournalRefusal>([
   'QUEUE_FULL',
   'INVALID_RECORD',
@@ -181,6 +194,34 @@ function recordBytes(line: TranscriptLine): Uint8Array | null {
         segmentIndex: speech.segment.index
       },
       source: 'cloud-final',
+      line
+    })
+  )
+}
+
+/**
+ * Deterministic identity of one on-device line: SHA-256 of a domain-separated string, shaped as a version-8 UUID like
+ * `liveMeetingJournalId`. The same utterance re-sent is the same record (a duplicate), never a second line.
+ */
+export function liveMeetingLocalRecordId(startedAt: number, utteranceId: string): string {
+  const digest = createHash('sha256')
+    .update(`${LOCAL_ID_PREFIX}\0${startedAt}\0${utteranceId}`)
+    .digest()
+  digest[6] = (digest[6]! & 0x0f) | 0x80
+  digest[8] = (digest[8]! & 0x3f) | 0x80
+  const hex = digest.subarray(0, 16).toString('hex')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`
+}
+
+/** The one canonical record for a committed on-device final, or null when the line is not one. */
+function localRecordBytes(input: LiveJournalAppendLocalInput): Uint8Array | null {
+  const line = input.line
+  if (line.speech !== undefined || line.provisional === true || typeof input.utteranceId !== 'string') return null
+  if (input.utteranceId.length === 0) return null
+  return new TextEncoder().encode(
+    JSON.stringify({
+      identity: { kind: 'local', recordId: liveMeetingLocalRecordId(input.startedAt, input.utteranceId) },
+      source: 'local-final',
       line
     })
   )
@@ -442,8 +483,11 @@ export function createLiveMeetingJournal(deps: LiveMeetingJournalDeps): LiveMeet
       if (now() - at >= LIVE_MEETING_JOURNAL_OPEN_RETRY_MS) openFailedAt.delete(startedAt)
   }
 
-  return {
-    async append(input) {
+  /** The shared write path: gates, ownership, session, bounded queue. `build` returns the record bytes or null. */
+  const write = async (
+    input: { startedAt: number; frameOwner: string },
+    build: () => Uint8Array | null
+  ): Promise<LiveJournalAppendOutcome> => {
       try {
         if (!enabled()) {
           for (const session of [...sessions.values()]) void closeSession(session)
@@ -452,7 +496,7 @@ export function createLiveMeetingJournal(deps: LiveMeetingJournalDeps): LiveMeet
         sweep()
         const binding = deps.bindingOf(input.startedAt)
         if (!binding || binding.frameOwner !== input.frameOwner) return refused('NOT_OWNER')
-        const json = recordBytes(input.line)
+        const json = build()
         if (!json) return refused('INVALID_RECORD')
 
         let session = sessions.get(input.startedAt)
@@ -508,7 +552,11 @@ export function createLiveMeetingJournal(deps: LiveMeetingJournalDeps): LiveMeet
       } catch {
         return refused('UNAVAILABLE')
       }
-    },
+  }
+
+  return {
+    append: (input) => write(input, () => recordBytes(input.line)),
+    appendLocal: (input) => write(input, () => localRecordBytes(input)),
     async close(startedAt) {
       const session = sessions.get(startedAt)
       if (session) await closeSession(session)

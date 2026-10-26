@@ -17,7 +17,7 @@ import {
 import type { AuthorizeSender } from '../ipc/sender-auth'
 import { resetSecretKeyCache } from '../secrets'
 import type { SettingsObservation } from '../settings-observation'
-import { bootstrapLiveMeetingJournal, liveMeetingJournalAllowed } from './live-meeting-journal-wiring'
+import { bootstrapLiveMeetingJournal, liveMeetingJournalAllowed, localFinalJournalSink } from './live-meeting-journal-wiring'
 
 vi.mock('electron')
 
@@ -85,7 +85,8 @@ function line(index: number): TranscriptLine {
   return { speaker: 'them', text, t: STARTED_AT + index, speech }
 }
 
-function wiring(options: { settings?: SettingsObservation | null } = {}) {
+function wiring(options: { settings?: SettingsObservation | null; withStore?: boolean } = {}) {
+  const registryBindings = new Map<number, { frameOwner: string; ownerKey: string }>()
   let handler: ((event: unknown, raw: unknown) => Promise<{ status: string }>) | undefined
   const ipcMain = {
     handle: vi.fn((channel: string, fn: unknown) => {
@@ -93,7 +94,9 @@ function wiring(options: { settings?: SettingsObservation | null } = {}) {
       handler = fn as typeof handler
     })
   }
-  const bindings = new Map([[STARTED_AT, { frameOwner: '7:3' as const, ownerKey: OWNER as string | null }]])
+  const bindings = new Map(
+    options.withStore === false ? [] : [[STARTED_AT, { frameOwner: '7:3' as const, ownerKey: OWNER as string | null }]]
+  )
   let onMeetingEnd: ((startedAt: number) => void) | undefined
   let onRevoked: ((ref: OwnerSessionRef, reason: OwnerSessionRevokeReason) => void) | undefined
   let onWillQuit: (() => void) | undefined
@@ -110,6 +113,7 @@ function wiring(options: { settings?: SettingsObservation | null } = {}) {
     authorizeSender: vi.fn(() => null) as unknown as AuthorizeSender,
     requireAuth: () => true,
     store: { bindingOf: (startedAt) => bindings.get(startedAt) ?? null },
+    registryBindingOf: (startedAt) => registryBindings.get(startedAt) ?? null,
     ownerSession: {
       onRevoked: (cb) => {
         onRevoked = cb
@@ -139,6 +143,8 @@ function wiring(options: { settings?: SettingsObservation | null } = {}) {
     journal,
     keys,
     settings,
+    bindings,
+    registryBindings,
     invoke,
     endMeeting: () => onMeetingEnd?.(STARTED_AT),
     revoke: (ownerKey: string) => onRevoked?.({ ownerKey } as OwnerSessionRef, 'sign-out'),
@@ -202,6 +208,64 @@ describe('bootstrapLiveMeetingJournal', () => {
     await expect(w.invoke({ startedAt: STARTED_AT, line: line(1) })).resolves.toEqual({ status: 'refused' })
     expect(readdirSync(userData)).toEqual([])
     for (const fn of Object.values(w.keys)) expect(fn).not.toHaveBeenCalled()
+  })
+
+  describe('on-device lines (CAP-06)', () => {
+    const local = (index: number) => ({
+      startedAt: STARTED_AT,
+      frameOwner: '7:3',
+      utteranceId: `local:${STARTED_AT + index}`,
+      line: { speaker: 'you' as const, text: `on device sentence ${index}`, t: STARTED_AT + index }
+    })
+
+    it('refuses NOT_OWNER with neither a store nor a registry binding', async () => {
+      const w = wiring({ withStore: false })
+      await expect(w.journal.appendLocal(local(1))).resolves.toEqual({ status: 'refused', reason: 'NOT_OWNER' })
+      expect(readdirSync(userData)).toEqual([])
+    })
+
+    it("journals under the registry binding; owner key 'local' maps to the signed-out journal id", async () => {
+      const w = wiring({ withStore: false })
+      w.registryBindings.set(STARTED_AT, { frameOwner: '7:3', ownerKey: 'local' })
+      await expect(w.journal.appendLocal(local(1))).resolves.toEqual({ status: 'durable', duplicate: false })
+      expect(w.journal.activeJournalIds()).toEqual([liveMeetingJournalId(STARTED_AT, null)])
+      expect(existsSync(liveMeetingJournalDirectory(userData, liveMeetingJournalId(STARTED_AT, null)))).toBe(true)
+    })
+
+    it('keeps a real registry owner key as it is', async () => {
+      const w = wiring({ withStore: false })
+      w.registryBindings.set(STARTED_AT, { frameOwner: '7:3', ownerKey: OWNER })
+      await w.journal.appendLocal(local(1))
+      expect(w.journal.activeJournalIds()).toEqual([liveMeetingJournalId(STARTED_AT, OWNER)])
+    })
+
+    it('prefers the store binding when both exist', async () => {
+      const w = wiring()
+      w.registryBindings.set(STARTED_AT, { frameOwner: '7:3', ownerKey: 'local' })
+      await expect(w.journal.appendLocal(local(1))).resolves.toEqual({ status: 'durable', duplicate: false })
+      expect(w.journal.activeJournalIds()).toEqual([liveMeetingJournalId(STARTED_AT, OWNER)])
+    })
+  })
+
+  it('forwards a registry local final to appendLocal, resolving the journal lazily', () => {
+    const appendLocal = vi.fn(async () => ({ status: 'durable' as const, duplicate: false }))
+    let journal: { appendLocal: typeof appendLocal } | null = null
+    const sink = localFinalJournalSink(() => journal as never)
+    const frame = { processId: 7, routingId: 3 }
+    const final = {
+      ownerKey: OWNER,
+      utteranceId: 'local:5',
+      line: { t: STARTED_AT + 5, speaker: 'you' as const, text: 'hello there', name: 'Ana', lang: 'en' }
+    }
+    expect(() => sink(frame, STARTED_AT, final)).not.toThrow() // journal not built yet
+    journal = { appendLocal }
+    sink(frame, STARTED_AT, final)
+    expect(appendLocal).toHaveBeenCalledWith({
+      startedAt: STARTED_AT,
+      frameOwner: '7:3',
+      utteranceId: 'local:5',
+      line: { t: STARTED_AT + 5, speaker: 'you', text: 'hello there', name: 'Ana', lang: 'en' }
+    })
   })
 
   it('follows the switch live: turning it off mid-meeting stops further writes', async () => {

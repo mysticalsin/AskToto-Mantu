@@ -10,6 +10,7 @@ import {
 import { createJournalRecovery, type JournalRecoveryAuditRecord } from '../features/meetings/journal-recovery'
 import { bindLiveJournalLifecycle } from '../features/meetings/live-journal-lifecycle'
 import { getMeetingSpeechLimits } from '../features/meetings/meeting-speech'
+import type { MeetingContextRegistryDeps } from '../features/session-context/meeting-context-registry'
 import type { TranscriptRevisionStore } from '../features/meetings/transcript-revision-store'
 import {
   generateContentKey,
@@ -27,6 +28,11 @@ export interface LiveMeetingJournalWiringDeps {
   authorizeSender: AuthorizeSender
   requireAuth(): boolean
   store: Pick<TranscriptRevisionStore, 'bindingOf'>
+  /**
+   * CAP-06: the meeting-context registry's binding, used only when the store has none (an on-device meeting). Resolved
+   * lazily by the caller. An owner key of `'local'` (an unconfigured build) is the signed-out journal owner.
+   */
+  registryBindingOf?(startedAt: number): { frameOwner: string; ownerKey: string } | null
   ownerSession: { onRevoked(cb: (ref: OwnerSessionRef, reason: OwnerSessionRevokeReason) => void): () => void }
   /** Fires synchronously when a meeting's draft is finalized (saved, kept or discarded): the meeting is over. */
   onMeetingEnd(listener: (startedAt: number) => void): () => void
@@ -57,6 +63,29 @@ export function liveMeetingJournalAllowed(published: SettingsObservation | null,
   return !isSummaryOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive ?? settings))
 }
 
+/**
+ * The registry's `onLocalFinal` hook, bound to a journal that is built later (the registry exists first). A missing
+ * journal or a refused write is dropped: capture never waits on, or fails because of, the journal.
+ */
+export function localFinalJournalSink(
+  journal: () => Pick<LiveMeetingJournal, 'appendLocal'> | null | undefined
+): NonNullable<MeetingContextRegistryDeps['onLocalFinal']> {
+  return (frame, startedAt, final) => {
+    try {
+      void journal()
+        ?.appendLocal({
+          startedAt,
+          frameOwner: `${frame.processId}:${frame.routingId}`,
+          utteranceId: final.utteranceId,
+          line: final.line
+        })
+        .catch(() => undefined)
+    } catch {
+      // never into the capture path
+    }
+  }
+}
+
 const DEFAULT_KEYS: LiveJournalKeyCustody = {
   generate: generateContentKey,
   wrap: wrapContentKey,
@@ -75,7 +104,13 @@ export function bootstrapLiveMeetingJournal(deps: LiveMeetingJournalWiringDeps):
   const journal = createLiveMeetingJournal({
     userDataPath: deps.userDataPath,
     enabled: () => liveMeetingJournalAllowed(deps.readSettings(), policyInstalled()),
-    bindingOf: (startedAt) => deps.store.bindingOf(startedAt),
+    bindingOf: (startedAt) => {
+      const stored = deps.store.bindingOf(startedAt)
+      if (stored) return stored
+      const registry = deps.registryBindingOf?.(startedAt) ?? null
+      if (!registry) return null
+      return { frameOwner: registry.frameOwner, ownerKey: registry.ownerKey === 'local' ? null : registry.ownerKey }
+    },
     authGeneration: deps.authGeneration,
     keys,
     audit: deps.audit

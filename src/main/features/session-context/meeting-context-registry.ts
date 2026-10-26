@@ -52,6 +52,20 @@ export interface MeetingContextRegistryDeps {
       lang?: string
     }
   ): void
+  /**
+   * CAP-06: a renderer-committed (on-device) final the ledger newly accepted. Never fires for exact re-sends, refusals,
+   * retractions or delivered cloud segments. The text is meeting content: a listener must not log it. A throwing
+   * listener is contained.
+   */
+  onLocalFinal?(
+    frame: FrameKey,
+    meetingStartedAt: number,
+    final: {
+      ownerKey: string
+      utteranceId: string
+      line: { t: number; speaker: 'you' | 'them' | 'unknown'; text: string; name?: string; lang?: string }
+    }
+  ): void
   /** Monotonic milliseconds, injectable for tests. */
   now?(): number
 }
@@ -141,6 +155,8 @@ export interface MeetingContextRegistry {
   observeScreen(sourceId: string | null, observedAtMs: number): void
   /** A snapshot for the meeting bound to this frame, or null when none is open (or the owner changed). */
   acquire(frame: FrameKey, kind: SessionOutputKind): ContextHandle | null
+  /** Who owns the open meeting (frame and owner key), or null once it is closed or was never opened. */
+  bindingOf(meetingStartedAt: number): { frameOwner: string; ownerKey: string } | null
   close(meetingStartedAt: number): void
   closeFrame(frameOwner: string): void
   closeAll(): void
@@ -460,9 +476,13 @@ export function createMeetingContextRegistry(deps: MeetingContextRegistryDeps): 
     context.streamEpochs.set(streamId, epoch)
   }
 
+  /** Whether the last `apply` newly applied its event (not a duplicate), for CAP-06's once-per-line hook. */
+  let lastApplied = false
+
   const apply = (context: MeetingContext, event: TranscriptLedgerEvent): boolean => {
     ensureStream(context, event.streamId, event.streamEpoch)
     const verdict = context.ledger.apply(event)
+    lastApplied = verdict.applied
     if (verdict.applied) {
       publish(context)
       if (event.state === 'final' || event.state === 'retracted') {
@@ -523,6 +543,23 @@ export function createMeetingContextRegistry(deps: MeetingContextRegistryDeps): 
           speakerId: SPEAKER_IDS[line.speaker]
         })
         if (accepted) context.localLines.set(line.t, { utteranceId, speaker: line.speaker, text: line.text })
+        if (accepted && lastApplied) {
+          try {
+            deps.onLocalFinal?.(context.frame, context.startedAt, {
+              ownerKey: context.scope.ownerKey,
+              utteranceId,
+              line: {
+                t: line.t,
+                speaker: line.speaker,
+                text: line.text,
+                ...(line.name ? { name: line.name } : {}),
+                ...(line.lang ? { lang: line.lang } : {})
+              }
+            })
+          } catch {
+            // the journal never changes the canonical transcript
+          }
+        }
         return accepted
       } catch (error) {
         degrade(context, error)
@@ -614,6 +651,11 @@ export function createMeetingContextRegistry(deps: MeetingContextRegistryDeps): 
           // an unusable observation leaves the context as it was
         }
       }
+    },
+
+    bindingOf(meetingStartedAt) {
+      const context = contexts.get(meetingStartedAt)
+      return context ? { frameOwner: context.frameOwner, ownerKey: context.scope.ownerKey } : null
     },
 
     close,

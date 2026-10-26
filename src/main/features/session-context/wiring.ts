@@ -42,6 +42,8 @@ export interface MeetingContextsDeps {
   sendOutputsStale?(frame: { processId: number; routingId: number }, outputIds: readonly string[]): void
   /** G73: an applied final or retraction, for the live translation channel. Text is meeting content; never log it. */
   onUtterance?: MeetingContextRegistryDeps['onUtterance']
+  /** CAP-06: a newly accepted on-device final, for the live meeting journal. Text is meeting content; never log it. */
+  onLocalFinal?: MeetingContextRegistryDeps['onLocalFinal']
   /** G12 queue-health recorder (`queue_wait_ms`, `queue_depth_peak`). Typed seam: absent until G12 lands here. */
   queueHealth?: QueueHealthSink
 }
@@ -74,6 +76,7 @@ export function bindMeetingContexts(deps: MeetingContextsDeps): MeetingContexts 
     onDegraded: deps.onDegraded,
     queueHealth: deps.queueHealth,
     onUtterance: deps.onUtterance,
+    onLocalFinal: deps.onLocalFinal,
     onOutputsStale: (frame, outputIds) => deps.sendOutputsStale?.(frame, outputIds)
   })
   deps.ownerSession.onRevoked((ref) => registry.closeFrame(ref.frameOwner))

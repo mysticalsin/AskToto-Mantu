@@ -196,6 +196,62 @@ describe('meeting context registry: renderer-committed local lines', () => {
   })
 })
 
+describe('meeting context registry: onLocalFinal and bindingOf (CAP-06)', () => {
+  it('fires once per newly accepted local final, with the frame, owner key, utterance id and line', () => {
+    const onLocalFinal = vi.fn()
+    const h = harness({ onLocalFinal })
+    const line = { startedAt: STARTED, t: STARTED + 1_000, speaker: 'them' as const, text: 'once', lang: 'en' }
+    expect(h.registry.ingestLocalLine(FRAME, line)).toBe(true)
+    expect(onLocalFinal).toHaveBeenCalledTimes(1)
+    expect(onLocalFinal).toHaveBeenCalledWith(FRAME, STARTED, {
+      ownerKey: HEX_A,
+      utteranceId: `local:${STARTED + 1_000}`,
+      line: { t: STARTED + 1_000, speaker: 'them', text: 'once', lang: 'en' }
+    })
+    // an exact re-send is not new
+    h.registry.ingestLocalLine(FRAME, line)
+    expect(onLocalFinal).toHaveBeenCalledTimes(1)
+    // the same millisecond with other words is a new line with its own utterance id
+    h.registry.ingestLocalLine(FRAME, { ...line, text: 'other words' })
+    expect(onLocalFinal).toHaveBeenCalledTimes(2)
+    expect(onLocalFinal.mock.calls[1]?.[2].utteranceId).not.toBe(onLocalFinal.mock.calls[0]?.[2].utteranceId)
+  })
+
+  it('does not fire for a wrong frame, a retraction or a delivered cloud segment', () => {
+    const onLocalFinal = vi.fn()
+    const h = harness({ onLocalFinal })
+    h.registry.ingestLocalLine(FRAME, { startedAt: STARTED, t: STARTED + 1_000, speaker: 'you', text: 'mine' })
+    onLocalFinal.mockClear()
+    h.registry.ingestLocalLine(OTHER_FRAME, { startedAt: STARTED, t: STARTED + 2_000, speaker: 'you', text: 'x' })
+    h.registry.retractLocalLine(FRAME, { startedAt: STARTED, t: STARTED + 1_000 })
+    h.registry.ingestDelivered(FRAME, STARTED, segment({ sequence: 1, index: 1, text: 'cloud words' }))
+    expect(onLocalFinal).not.toHaveBeenCalled()
+  })
+
+  it('contains a throwing listener', () => {
+    const h = harness({
+      onLocalFinal: () => {
+        throw new Error('boom')
+      }
+    })
+    expect(
+      h.registry.ingestLocalLine(FRAME, { startedAt: STARTED, t: STARTED + 1_000, speaker: 'you', text: 'ok' })
+    ).toBe(true)
+  })
+
+  it('reports the binding while open and null after close or closeFrame', () => {
+    const h = harness()
+    expect(h.registry.bindingOf(STARTED)).toBeNull()
+    h.registry.ingestLocalLine(FRAME, { startedAt: STARTED, t: STARTED + 1_000, speaker: 'you', text: 'a' })
+    expect(h.registry.bindingOf(STARTED)).toEqual({ frameOwner: '12:3', ownerKey: HEX_A })
+    h.registry.close(STARTED)
+    expect(h.registry.bindingOf(STARTED)).toBeNull()
+    h.registry.ingestLocalLine(FRAME, { startedAt: STARTED, t: STARTED + 1_000, speaker: 'you', text: 'a' })
+    h.registry.closeFrame('12:3')
+    expect(h.registry.bindingOf(STARTED)).toBeNull()
+  })
+})
+
 describe('meeting context registry: onUtterance (G73)', () => {
   type Seen = { startedAt: number; state: string; revision: number; text: string; utteranceId: string }
   const watched = (): { seen: Seen[]; over: Partial<MeetingContextRegistryDeps> } => {

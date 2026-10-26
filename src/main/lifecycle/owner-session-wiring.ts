@@ -33,7 +33,8 @@ import { bootstrapUserMemory } from './user-memory-wiring'
 import { bootstrapMeetingRecord } from './meeting-record-wiring'
 import { bootstrapSuggestions } from './suggestions-wiring'
 import { defaultResearchSources } from '../features/suggestions/default-sources'
-import { bootstrapLiveMeetingJournal } from './live-meeting-journal-wiring'
+import { bootstrapLiveMeetingJournal, localFinalJournalSink } from './live-meeting-journal-wiring'
+import type { LiveMeetingJournal } from '../features/meetings/live-meeting-journal'
 import { bindMeetingSpeechInvalidation, bootstrapMeetingSpeech } from './meeting-speech-persistence-wiring'
 import { bootMainMemoryPartitions } from './memory-partition-wiring'
 import { createMainOwnerSessionAuthority, type OwnerSessionAuthority } from './owner-session-authority'
@@ -139,8 +140,11 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
   })
   onDraftMeetingFinalizing((startedAt) => translation.closeMeeting(startedAt))
   ownerSession.onRevoked((ref) => translation.closeFrame(ref.frameOwner))
+  // CAP-06: the journal is built after the registry, so the on-device hook resolves it on every use.
+  let liveJournal: LiveMeetingJournal | null = null
   const meetingContexts = bindMeetingContexts({
     onUtterance: translation.onUtterance,
+    onLocalFinal: localFinalJournalSink(() => liveJournal),
     ipcMain,
     authorizeSender,
     requireAuth: () => requireAuth(),
@@ -163,11 +167,12 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
   })
   activeMeetingContexts = meetingContexts.registry
   // WP03 live meeting journal: one durable record per committed cloud final, behind the `liveMeetingJournal` switch.
-  bootstrapLiveMeetingJournal({
+  liveJournal = bootstrapLiveMeetingJournal({
     ipcMain,
     authorizeSender,
     requireAuth: () => requireAuth(),
     store: transcriptRevision.store,
+    registryBindingOf: (startedAt) => meetingContexts.registry.bindingOf(startedAt),
     ownerSession,
     onMeetingEnd: onDraftMeetingFinalizing,
     readSettings: getPublishedSettingsObservation,
