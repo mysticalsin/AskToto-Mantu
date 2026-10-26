@@ -6,6 +6,7 @@ import { createConnectorConfirmBroker } from '../connectors'
 import { createCustomMcpService, type CustomMcpWire, type WireTarget } from './custom-mcp-service'
 import { readCustomMcpPolicy } from './policy'
 import { createCustomMcpRegistry, createMemoryCustomMcpStore } from './registry'
+import { ToolListTooLargeError, ToolsCapabilityMissingError } from './session'
 
 const key = (c: string) => c.repeat(64)
 const scope = { ownerKey: key('a'), tenantKey: key('b') }
@@ -724,5 +725,63 @@ describe('custom MCP service', () => {
     const pending = t.writeCall(s.id, 'create_note', { text: 'hi' })
     await t.decide(true)
     expect(await pending).toEqual({ ok: false, error: 'response_too_large' })
+  })
+
+  describe('CAP-30 session core', () => {
+    const tlsError = (code: string) =>
+      new TypeError('fetch failed', { cause: Object.assign(new Error('chain failure at corp.example'), { code }) })
+
+    it('TLS inspection errors map to tls_inspection and leak no host or certificate text', async () => {
+      for (const code of ['UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'SELF_SIGNED_CERT_IN_CHAIN', 'CERT_UNTRUSTED']) {
+        const t = setup()
+        t.setListError(tlsError(code))
+        const r = await t.service.draft(t.payload())
+        expect(r).toEqual({ ok: false, error: 'tls_inspection' })
+        expect(JSON.stringify(await t.service.list())).not.toContain('corp.example')
+      }
+    })
+
+    it('a server without the tools capability is schema_invalid', async () => {
+      const t = setup()
+      t.setListError(new ToolsCapabilityMissingError())
+      expect(await t.service.draft(t.payload())).toEqual({ ok: false, error: 'schema_invalid' })
+    })
+
+    it('a tool list past policy.maxTools while paginating is schema_invalid with the maxTools rule', async () => {
+      const t = setup()
+      t.setListError(new ToolListTooLargeError())
+      expect(await t.service.draft(t.payload())).toEqual({
+        ok: false,
+        error: 'schema_invalid',
+        rule: 'customMcp.maxTools'
+      })
+      expect(t.targets[0]!.maxTools).toBeGreaterThan(0)
+    })
+
+    it('after 3 consecutive failed probes the server fails fast with probe_failed and the wire is not touched', async () => {
+      const t = setup()
+      t.setListError(new Error('down'))
+      expect(await t.service.draft(t.payload())).toEqual({ ok: false, error: 'probe_failed' })
+      const list = await t.service.list()
+      if (!list.ok) throw new Error('list refused')
+      const id = list.servers[0]!.id
+      expect(await t.service.refresh(id)).toEqual({ ok: false, error: 'probe_failed' })
+      expect(await t.service.refresh(id)).toEqual({ ok: false, error: 'probe_failed' })
+      expect(t.targets).toHaveLength(3)
+      expect(await t.service.refresh(id)).toEqual({ ok: false, error: 'probe_failed' })
+      expect(t.targets).toHaveLength(3)
+    })
+
+    it('a call whose caller already aborted never reaches the wire', async () => {
+      const t = setup()
+      const s = await t.onboard()
+      const ac = new AbortController()
+      ac.abort()
+      expect(await t.service.callTool({ id: s.id, tool: 'search_docs', args: { q: 'x' }, signal: ac.signal })).toEqual({
+        ok: false,
+        error: 'call_failed'
+      })
+      expect(t.calls).toHaveLength(0)
+    })
   })
 })

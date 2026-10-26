@@ -292,7 +292,12 @@ async function withClient<T>(
   extraHeaders: Record<string, string>,
   timeoutMs: number,
   fn: (client: Client, opts: RequestOptions) => Promise<T>,
-  options: { headers?: Record<string, string>; addressGuard?: AddressGuard; maxResponseBytes?: number } = {}
+  options: {
+    headers?: Record<string, string>
+    addressGuard?: AddressGuard
+    maxResponseBytes?: number
+    signal?: AbortSignal
+  } = {}
 ): Promise<T> {
   // MCP SDK statically imported (NOT `await import()`): the main process is bytecode-compiled and dynamic
   // import throws "A dynamic import callback was not specified" under bytecode, which broke every BidStack
@@ -329,16 +334,43 @@ async function withClient<T>(
   })
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
+  // External cancellation (CAP-30): the caller's signal aborts the session's own controller, rejects the work
+  // immediately even if the SDK or a stalled server never reacts, and cuts the dispatcher's sockets.
+  const external = options.signal
+  const abortError = (): Error => Object.assign(new Error('MCP session aborted'), { name: 'AbortError' })
+  if (external?.aborted) {
+    clearTimeout(timer)
+    await Promise.resolve(dispatcher.destroy()).catch(() => undefined)
+    throw abortError()
+  }
+  let onExternalAbort: (() => void) | undefined
+  const aborted = new Promise<never>((_, reject) => {
+    if (!external) return
+    onExternalAbort = () => {
+      controller.abort()
+      reject(abortError())
+      void Promise.resolve(dispatcher.destroy()).catch(() => undefined)
+    }
+    external.addEventListener('abort', onExternalAbort, { once: true })
+  })
+  aborted.catch(() => undefined)
   // The bound has to ride on every request, not just connect(): the SDK forwards connect's options to
   // the `initialize` request alone, so a server that completes the handshake and then stalls on
   // tools/list or tools/call would otherwise run to the SDK's own 60s default — past the timeout this
   // module advertises, and reported as an unknown failure rather than a timeout.
   const requestOptions: RequestOptions = { signal: controller.signal, timeout: timeoutMs }
   try {
-    await client.connect(transport, requestOptions)
-    return await fn(client, requestOptions)
+    const work = (async (): Promise<T> => {
+      await client.connect(transport, requestOptions)
+      return fn(client, requestOptions)
+    })()
+    if (!external) return await work
+    // The abort wins the race; the abandoned work's own rejection (from the cut sockets) is swallowed.
+    work.catch(() => undefined)
+    return await Promise.race([work, aborted])
   } finally {
     clearTimeout(timer)
+    if (onExternalAbort) external?.removeEventListener('abort', onExternalAbort)
     try {
       await client.close()
     } catch {
@@ -364,12 +396,13 @@ export function withMcpClient<T>(
   headers: Record<string, string>,
   timeoutMs: number,
   fn: (client: Client, opts: RequestOptions) => Promise<T>,
-  options: { addressGuard?: AddressGuard; maxResponseBytes?: number } = {}
+  options: { addressGuard?: AddressGuard; maxResponseBytes?: number; signal?: AbortSignal } = {}
 ): Promise<T> {
   return withClient(endpointUrl, '', {}, timeoutMs, fn, {
     headers,
     addressGuard: options.addressGuard,
-    maxResponseBytes: options.maxResponseBytes
+    maxResponseBytes: options.maxResponseBytes,
+    signal: options.signal
   })
 }
 
