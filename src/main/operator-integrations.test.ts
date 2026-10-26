@@ -13,6 +13,7 @@ vi.mock('./logger', () => ({
 }))
 
 import { configureMcpCallRuntime, createMcpCallRuntime } from './features/connectors/mcp-call-runtime'
+import { connectorApprovalLedger } from './features/connectors/approval-ledger'
 
 const connectMcpMock = vi.fn()
 const pushToMcpMock = vi.fn()
@@ -499,10 +500,12 @@ describe('callOperatorMcpTool', () => {
     configureMcpCallRuntime(
       createMcpCallRuntime({
         confirm: {
-          issue: async (request) => ({
-            confirmed: true,
-            approval: { proposalId: 'e'.repeat(32), argsHash: request.argsHash }
-          })
+          issue: async (request) => {
+            // What the real broker does on a confirmed card (G97): mint the approval the write gate spends.
+            const approval = { proposalId: 'e'.repeat(32), argsHash: request.argsHash }
+            connectorApprovalLedger().mint(approval)
+            return { confirmed: true, approval }
+          }
         },
         catalogRevision: () => 3
       })

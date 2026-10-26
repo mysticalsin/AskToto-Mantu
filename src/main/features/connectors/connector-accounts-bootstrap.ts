@@ -25,6 +25,7 @@ import {
 import { productionEventKit } from './connector-handlers'
 import { auditLog } from '../../logger'
 import { configureMcpCallRuntime, createMcpCallRuntime } from './mcp-call-runtime'
+import { connectorApprovalLedger } from './approval-ledger'
 
 export interface ConnectorAccountsBootstrapDeps {
   ipcMain: Pick<IpcMain, 'handle'>
@@ -134,6 +135,8 @@ export function bootstrapConnectorAccounts(deps: ConnectorAccountsBootstrapDeps)
     // A pending account choice belongs to the session that raised it: it never resumes under another owner.
     accountChoiceBroker().revokeAll(reason)
     connectorConfirmBroker().revokeAll(reason)
+    // G97: an approval confirmed under the old session and not yet spent can no longer run anything.
+    connectorApprovalLedger().clear()
     void registry.disconnectOwnerAccounts({ ownerKey: ref.ownerKey, tenantKey: ref.tenantKey })
   })
   deps.onWillQuit(() => {

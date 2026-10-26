@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { actionDigest } from '../../action-guard'
@@ -11,6 +12,7 @@ import {
 } from './connector-executor'
 import type { AccountRef, ConnectorEffect } from '@shared/connector-catalog'
 import type { AccountResolverCandidate } from './account-ref'
+import { connectorApprovalLedger } from './approval-ledger'
 
 const READ: ConnectorOperation = {
   opId: 'outlook.calendar.today',
@@ -87,10 +89,12 @@ function setup(
   return { publisher, executor, write, read, grants, accounts, audit }
 }
 
-const approval = (opId: string, revision: number, input: unknown) => ({
-  proposalId: 'a'.repeat(32),
-  argsHash: writeArgsHash(opId, revision, input)
-})
+/** An approval as the confirm broker mints it on a confirmed card (G97: minted, so the write gate can spend it once). */
+const approval = (opId: string, revision: number, input: unknown) => {
+  const minted = { proposalId: randomBytes(16).toString('hex'), argsHash: writeArgsHash(opId, revision, input) }
+  connectorApprovalLedger().mint(minted)
+  return minted
+}
 
 describe('connector executor', () => {
   it('refuses an unknown op before touching a handler', async () => {
@@ -364,6 +368,24 @@ describe('connector executor', () => {
     expect(write).not.toHaveBeenCalled()
   })
 
+  it('G97 (S-08): an approval main never minted, or one already spent, never runs a write', async () => {
+    const { executor, write } = setup()
+    const input = { subject: 'x' }
+    const forged = { proposalId: 'f'.repeat(32), argsHash: writeArgsHash('outlook.draft.create', 3, input) }
+    expect(
+      await executor.execute({ opId: 'outlook.draft.create', revision: 3, input, approval: forged })
+    ).toMatchObject({ ok: false, reason: 'not_approved' })
+    expect(write).not.toHaveBeenCalled()
+    const minted = approval('outlook.draft.create', 3, input)
+    expect(
+      await executor.execute({ opId: 'outlook.draft.create', revision: 3, input, approval: minted })
+    ).toMatchObject({ ok: true })
+    expect(
+      await executor.execute({ opId: 'outlook.draft.create', revision: 3, input, approval: minted })
+    ).toMatchObject({ ok: false, reason: 'not_approved' })
+    expect(write).toHaveBeenCalledTimes(1)
+  })
+
   it('runs an approved write, passes the idempotency key and returns an observed receipt', async () => {
     const { executor, write } = setup()
     const input = { subject: 'x' }
@@ -434,26 +456,26 @@ describe('connector executor', () => {
   it('reports a handler failure and a handler output that breaks the contract', async () => {
     const failing = setup({ handler: async () => ({ ok: false, error: 'boom', needsConsent: true }) })
     const input = { subject: 'x' }
-    const call = {
+    const call = () => ({
       opId: 'outlook.draft.create',
       revision: 3,
       input,
       approval: approval('outlook.draft.create', 3, input)
-    }
-    expect(await failing.executor.execute(call)).toMatchObject({
+    })
+    expect(await failing.executor.execute(call())).toMatchObject({
       ok: false,
       reason: 'handler_failed',
       needsConsent: true,
       error: 'boom'
     })
     const bad = setup({ handler: async () => ({ ok: true, output: { id: '' } }) })
-    expect(await bad.executor.execute(call)).toMatchObject({ ok: false, reason: 'output_invalid' })
+    expect(await bad.executor.execute(call())).toMatchObject({ ok: false, reason: 'output_invalid' })
     const thrown = setup({
       handler: async () => {
         throw new Error('secret detail')
       }
     })
-    const t = await thrown.executor.execute(call)
+    const t = await thrown.executor.execute(call())
     expect(t).toMatchObject({ ok: false, reason: 'handler_failed' })
     expect(JSON.stringify(t)).not.toContain('secret detail')
   })

@@ -11,6 +11,7 @@ import type {
 import { COMMAND_PROPOSAL_TTL_ASSISTIVE_MS } from '@shared/metis-command-contract'
 import { scheduleConfirmDeadline, type ConfirmDeadlineScheduler } from '../../infra/scheduler/confirm-deadline'
 import type { ConnectorApproval } from './connector-executor'
+import { connectorApprovalLedger, type ApprovalLedger } from './approval-ledger'
 
 export type ConfirmOutcome =
   | { confirmed: true; approval: ConnectorApproval }
@@ -44,6 +45,8 @@ export interface ConnectorConfirmBrokerDeps {
   ttlMs?: number
   minDecideDelayMs?: number
   schedule?: ConfirmDeadlineScheduler
+  /** G97 (S-08): where a confirmed approval is minted. The write gate accepts nothing else. */
+  ledger?: Pick<ApprovalLedger, 'mint'>
 }
 
 export interface ConnectorConfirmBroker {
@@ -82,6 +85,7 @@ export function createConnectorConfirmBroker(deps: ConnectorConfirmBrokerDeps): 
   const ttl = deps.ttlMs ?? COMMAND_PROPOSAL_TTL_ASSISTIVE_MS
   const guardMs = deps.minDecideDelayMs ?? COMMAND_RETURN_GUARD_MS
   const schedule = deps.schedule ?? scheduleConfirmDeadline
+  const ledger = deps.ledger ?? connectorApprovalLedger()
   const byId = new Map<string, Pending>()
   const byOwner = new Map<number, string>()
   const settled = new Set<string>()
@@ -193,15 +197,11 @@ export function createConnectorConfirmBroker(deps: ConnectorConfirmBrokerDeps): 
         close(pending, { confirmed: false, reason: 'stale' }, 'stale')
         return { ok: false, reason: 'stale' }
       }
-      // Consume before the operation runs, so a double click or a replay cannot approve it twice.
-      close(
-        pending,
-        {
-          confirmed: true,
-          approval: { proposalId: pending.card.proposalId, argsHash: pending.request.argsHash }
-        },
-        'confirmed'
-      )
+      // Consume before the operation runs, so a double click or a replay cannot approve it twice. The approval is
+      // minted here and nowhere else: the write gate spends it once.
+      const approval: ConnectorApproval = { proposalId: pending.card.proposalId, argsHash: pending.request.argsHash }
+      ledger.mint(approval)
+      close(pending, { confirmed: true, approval }, 'confirmed')
       return { ok: true }
     },
 

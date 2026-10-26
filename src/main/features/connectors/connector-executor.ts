@@ -20,6 +20,7 @@ import { ACTION_OBSERVATION_MAX_CHARS, actionDigest, actionIdempotencyKey, isArg
 import type { ExecutorAccountResolver } from './account-ref'
 import { isAccountSelectable, resolveAccount } from './account-resolver'
 import type { CatalogPublisher } from './catalog-publisher'
+import { connectorApprovalLedger, type ApprovalLedger } from './approval-ledger'
 
 /** What the owner approved. Main mints it; the arguments are bound by `argsHash`. */
 export interface ConnectorApproval {
@@ -72,7 +73,7 @@ export interface ConnectorGrantSeam {
 }
 
 export interface ConnectorWriteGate {
-  /** True only when the approval is well formed and bound to exactly these arguments. */
+  /** True only when the approval is well formed, bound to exactly these arguments, minted and unspent (spends it). */
   verify(approval: ConnectorApproval | undefined, argsHash: string): approval is ConnectorApproval
   idempotencyKey(approval: ConnectorApproval): string
 }
@@ -82,15 +83,20 @@ export function writeArgsHash(opId: string, revision: number, parsedInput: unkno
   return actionDigest({ kind: 'connector-write', opId, revision, input: parsedInput })
 }
 
-/** ActionGuard rules (G04) applied to connector writes: approval binds the exact args; the key is deterministic. */
-export function createActionGuardWriteGate(): ConnectorWriteGate {
+/**
+ * ActionGuard rules (G04) applied to connector writes: approval binds the exact args; the key is deterministic.
+ * G97 (S-08): the approval must also be one the confirm broker minted and nobody has spent. `verify` spends it, so a
+ * fabricated, replayed or expired approval never runs anything.
+ */
+export function createActionGuardWriteGate(ledger: ApprovalLedger = connectorApprovalLedger()): ConnectorWriteGate {
   return {
     verify(approval, argsHash): approval is ConnectorApproval {
       return (
         !!approval &&
         /^[a-f0-9]{32}$/.test(approval.proposalId) &&
         isArgsHash(approval.argsHash) &&
-        approval.argsHash === argsHash
+        approval.argsHash === argsHash &&
+        ledger.consume(approval)
       )
     },
     idempotencyKey: (approval) => actionIdempotencyKey(approval.proposalId, approval.argsHash)

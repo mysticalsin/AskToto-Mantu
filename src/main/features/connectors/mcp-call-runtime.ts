@@ -207,10 +207,9 @@ export function createMcpCallRuntime(deps: McpCallRuntimeDeps): McpCallRuntime {
       let approval: ConnectorApproval
       if (request.retryApproval) {
         // A background retry has no owner at the keyboard: it may only repeat what was confirmed, byte for byte,
-        // and only when repeating it is harmless to undo.
-        if (effectClass !== 'reversible_write' || !gate.verify(request.retryApproval, argsHash)) {
-          return refuse('confirm_again', target, toolName, effectClass)
-        }
+        // and only when repeating it is harmless to undo. The gate below spends it: an approval main never minted,
+        // or one already spent by the first attempt, asks again (G97, S-08).
+        if (effectClass !== 'reversible_write') return refuse('confirm_again', target, toolName, effectClass)
         approval = request.retryApproval
       } else {
         if (request.ownerWebContentsId === undefined) return refuse('no_window', target, toolName, effectClass)

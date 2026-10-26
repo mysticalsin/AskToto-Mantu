@@ -79,6 +79,13 @@ describe('write paths cannot bypass the ActionGuard', () => {
     expect(runtime).toMatch(/approval: outcome\.approval/)
   })
 
+  it('G97 (S-08): only the confirm broker mints into the approval ledger the write gate spends', () => {
+    const minters = files
+      .filter((f) => /\bconnectorApprovalLedger\(\)\.mint\(|\bledger\.mint\(/.test(f.text))
+      .map((f) => f.rel)
+    expect(minters).toEqual(['features/connectors/connector-confirm-broker'])
+  })
+
   it('every catalog op declares an effectClass allowed for its effect', () => {
     for (const op of CONNECTOR_CATALOG) expect(allowedClassesFor(op.effect)).toContain(op.effectClass)
   })

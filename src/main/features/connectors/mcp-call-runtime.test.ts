@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { actionDigest, actionIdempotencyKey } from '../../action-guard'
+import { connectorApprovalLedger } from './approval-ledger'
 import type { ConfirmOutcome, ConnectorConfirmRequest } from './connector-confirm-broker'
 import {
   createMcpCallRuntime,
@@ -29,9 +30,11 @@ function setup(answer: 'confirm' | 'decline' = 'confirm') {
     confirm: {
       issue: async (request): Promise<ConfirmOutcome> => {
         cards.push(request)
-        return answer === 'confirm'
-          ? { confirmed: true, approval: { proposalId: PROPOSAL, argsHash: request.argsHash } }
-          : { confirmed: false, reason: 'cancelled' }
+        if (answer !== 'confirm') return { confirmed: false, reason: 'cancelled' }
+        // What the real broker does on a confirmed card: mint the approval the write gate will spend.
+        const approval = { proposalId: PROPOSAL, argsHash: request.argsHash }
+        connectorApprovalLedger().mint(approval)
+        return { confirmed: true, approval }
       }
     },
     catalogRevision: () => 3,
@@ -172,14 +175,36 @@ describe('mcp call runtime (G64)', () => {
     expect(irreversible).toMatchObject({ ok: false, refusal: 'confirm_again' })
     expect(transport).not.toHaveBeenCalled()
     expect(cards).toHaveLength(0)
+    // G97 (S-08): a well-formed approval bound to the exact arguments is still refused when main never minted it.
+    const retryApproval = { proposalId: PROPOSAL, argsHash: hashOf(CLICKUP, 'clickup_create_task', args) }
+    const unminted = await runtime.write({
+      target: CLICKUP,
+      toolName: 'clickup_create_task',
+      args,
+      transport,
+      retryApproval
+    })
+    expect(unminted).toMatchObject({ ok: false, refusal: 'confirm_again' })
+    expect(transport).not.toHaveBeenCalled()
+    connectorApprovalLedger().mint(retryApproval)
     const reversible = await runtime.write({
       target: CLICKUP,
       toolName: 'clickup_create_task',
       args,
       transport,
-      retryApproval: { proposalId: PROPOSAL, argsHash: hashOf(CLICKUP, 'clickup_create_task', args) }
+      retryApproval
     })
     expect(reversible.ok).toBe(true)
+    expect(transport).toHaveBeenCalledTimes(1)
+    // Spent: the same approval cannot run the write a second time.
+    const replay = await runtime.write({
+      target: CLICKUP,
+      toolName: 'clickup_create_task',
+      args,
+      transport,
+      retryApproval
+    })
+    expect(replay).toMatchObject({ ok: false, refusal: 'confirm_again' })
     expect(transport).toHaveBeenCalledTimes(1)
   })
 
