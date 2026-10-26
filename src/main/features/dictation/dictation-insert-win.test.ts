@@ -8,7 +8,7 @@ import { targetFromSnapshot } from './dictation-insert-mac'
 import { createWinDictationPorts, type WinInsertAudit } from './dictation-insert-win'
 
 // Synthetic fixtures only: no real application, window or text. Platform is pinned: hosted CI runs ubuntu too.
-const TEXT = 'synthetic dictated sentence'
+const TEXT = 'Synthetic dictated sentence'
 const NOW = 9_000_000
 const sha = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex')
 const VALUE_HASH = sha('synthetic existing field text')
