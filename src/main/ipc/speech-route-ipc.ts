@@ -10,6 +10,20 @@ interface SpeechRouteIpcDependencies {
     event: 'speech.route.fallback',
     detail: { from: 'cloud'; to: 'parakeet'; phase: 'start' | 'mid'; code: string }
   ) => void
+  /** True while a meeting is capturing (listening, armed audio or a cloud speech owner). */
+  captureActive: () => boolean
+  /** True only when the on-device backup is verified and usable (speechBackupUsable). */
+  backupUsable: () => boolean
+  /** Changes with every capture; bounds a report that carries no meeting start to one per capture. */
+  captureEpoch?: () => string
+}
+
+function readEpoch(deps: SpeechRouteIpcDependencies): string {
+  try {
+    return deps.captureEpoch?.() ?? ''
+  } catch {
+    return ''
+  }
 }
 
 /**
@@ -18,17 +32,33 @@ interface SpeechRouteIpcDependencies {
  * answers a plain boolean and does nothing else: it cannot start, stop or change a meeting.
  */
 export function registerSpeechRouteIpc(deps: SpeechRouteIpcDependencies): () => void {
+  let unkeyedEpoch: string | null = null
   deps.ipcMain.handle(SPEECH_ROUTE_IPC.switched, (event, raw): boolean => {
     deps.assertMainWindow(event)
     const parsed = SpeechRouteSwitchedSchema.safeParse(raw)
     if (!parsed.success) return false
+    // A fallback only exists while a meeting is capturing and the on-device backup can really run; an unreadable
+    // state reads as "no" so a stray or forged report never reaches the audit chain.
+    try {
+      if (!deps.captureActive() || !deps.backupUsable()) return false
+    } catch {
+      return false
+    }
     const { startedAt, phase, code, fromMs } = parsed.data
+    const epoch = readEpoch(deps)
+    if (startedAt !== undefined) {
+      // The first report per meeting wins; a repeat is neither audited nor stored.
+      if (!recordSpeechRouteSwitch(startedAt, phase === 'start' ? 0 : fromMs).inserted) return false
+    } else {
+      // Without a meeting start, one report per capture epoch is all a real switch can produce.
+      if (unkeyedEpoch === epoch) return false
+      unkeyedEpoch = epoch
+    }
     try {
       deps.audit('speech.route.fallback', { from: 'cloud', to: 'parakeet', phase, code })
     } catch {
       // The audit is best effort and never blocks the meeting.
     }
-    if (startedAt !== undefined) recordSpeechRouteSwitch(startedAt, phase === 'start' ? 0 : fromMs)
     return true
   })
   return () => {

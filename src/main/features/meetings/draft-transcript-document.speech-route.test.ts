@@ -28,7 +28,7 @@ beforeEach(() => resetSpeechRoutes())
 
 describe('speech route in autosave drafts', () => {
   it('writes the same frontmatter line as the final save for a meeting that switched', () => {
-    const route = recordSpeechRouteSwitch(STARTED, 60_000)
+    const { route } = recordSpeechRouteSwitch(STARTED, 60_000)
     const line = `speech_route: "${serializeSpeechRoute(route)}"`
     const final = buildMeetingSaveDocument({
       meeting,
@@ -51,7 +51,7 @@ describe('speech route in autosave drafts', () => {
   })
 
   it('keeps the route through promotion', () => {
-    const route = recordSpeechRouteSwitch(STARTED, 60_000)
+    const { route } = recordSpeechRouteSwitch(STARTED, 60_000)
     const promoted = promoteDraftTranscript(draft())
     expect(speechRouteField(readMeetingFields(promoted).speech_route)).toEqual({ speechRoute: route })
     expect(speechRouteAfterSwitch(60_000)).toEqual(route)
@@ -72,7 +72,7 @@ describe('recovered meeting keeps its speech route (end to end)', () => {
 
   it('save draft, recover orphans, read back shows speechRoute', async () => {
     const settings = { meetingsFolder: folder, autoSaveTranscripts: true, encryptTranscripts: false } as Settings
-    const route = recordSpeechRouteSwitch(STARTED, 60_000)
+    const { route } = recordSpeechRouteSwitch(STARTED, 60_000)
     await saveDraftTranscript(settings, meeting)
     expect(await recoverOrphanDrafts(settings)).toEqual({ recovered: 1 })
     const file = readdirSync(folder).find((n) => n.includes('-recovered'))!

@@ -9,9 +9,9 @@ const MAX_MEETINGS = 16
 const routes = new Map<number, SpeechRoute>()
 
 /** Remembers the switch for a meeting. The first report wins: a meeting switches at most once and never back. */
-export function recordSpeechRouteSwitch(startedAt: number, atMs: number): SpeechRoute {
+export function recordSpeechRouteSwitch(startedAt: number, atMs: number): { route: SpeechRoute; inserted: boolean } {
   const existing = routes.get(startedAt)
-  if (existing) return existing
+  if (existing) return { route: existing, inserted: false }
   const route = speechRouteAfterSwitch(atMs)
   routes.set(startedAt, route)
   while (routes.size > MAX_MEETINGS) {
@@ -19,7 +19,7 @@ export function recordSpeechRouteSwitch(startedAt: number, atMs: number): Speech
     if (oldest === undefined) break
     routes.delete(oldest)
   }
-  return route
+  return { route, inserted: true }
 }
 
 /** The route recorded for a meeting, or undefined when it never switched (every ordinary meeting). */

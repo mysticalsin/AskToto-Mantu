@@ -11,15 +11,19 @@ function setup() {
   const removed: string[] = []
   const audit = vi.fn()
   const assertMainWindow = vi.fn()
+  const world = { capture: true, backup: true, epoch: 'capture:1' }
   const unregister = registerSpeechRouteIpc({
     ipcMain: {
       handle: (channel: string, handler: Handler) => void handlers.set(channel, handler),
       removeHandler: (channel: string) => void removed.push(channel)
     },
     assertMainWindow,
-    audit
+    audit,
+    captureActive: () => world.capture,
+    backupUsable: () => world.backup,
+    captureEpoch: () => world.epoch
   })
-  return { handler: handlers.get(SPEECH_ROUTE_IPC.switched)!, audit, assertMainWindow, unregister, removed }
+  return { handler: handlers.get(SPEECH_ROUTE_IPC.switched)!, audit, assertMainWindow, unregister, removed, world }
 }
 
 beforeEach(() => resetSpeechRoutes())
@@ -55,6 +59,41 @@ describe('speech route IPC', () => {
     const { handler, audit } = setup()
     expect(handler({} as IpcMainInvokeEvent, { phase: 'mid', code: 'TIMEOUT', fromMs: 1 })).toBe(true)
     expect(audit).toHaveBeenCalledOnce()
+  })
+
+  it('audits a repeated report for the same meeting once [SEC-3]', () => {
+    const { handler, audit } = setup()
+    const raw = { startedAt: 77, phase: 'mid', code: 'TRANSPORT', fromMs: 5 }
+    expect(handler({} as IpcMainInvokeEvent, raw)).toBe(true)
+    expect(handler({} as IpcMainInvokeEvent, raw)).toBe(false)
+    expect(audit).toHaveBeenCalledOnce()
+  })
+
+  it('accepts at most one report without a meeting start per capture epoch [SEC-3]', () => {
+    const { handler, audit, world } = setup()
+    const raw = { phase: 'mid', code: 'TIMEOUT', fromMs: 1 }
+    expect(handler({} as IpcMainInvokeEvent, raw)).toBe(true)
+    expect(handler({} as IpcMainInvokeEvent, raw)).toBe(false)
+    expect(audit).toHaveBeenCalledOnce()
+    world.epoch = 'capture:2'
+    expect(handler({} as IpcMainInvokeEvent, raw)).toBe(true)
+    expect(audit).toHaveBeenCalledTimes(2)
+  })
+
+  it('refuses with no audit or route when no capture is active [SEC-3]', () => {
+    const { handler, audit, world } = setup()
+    world.capture = false
+    expect(handler({} as IpcMainInvokeEvent, { startedAt: 31, phase: 'mid', code: 'TRANSPORT', fromMs: 1 })).toBe(false)
+    expect(audit).not.toHaveBeenCalled()
+    expect(speechRouteFor(31)).toBeUndefined()
+  })
+
+  it('refuses with no audit or route when the on-device backup is not usable [SEC-3]', () => {
+    const { handler, audit, world } = setup()
+    world.backup = false
+    expect(handler({} as IpcMainInvokeEvent, { startedAt: 32, phase: 'mid', code: 'TRANSPORT', fromMs: 1 })).toBe(false)
+    expect(audit).not.toHaveBeenCalled()
+    expect(speechRouteFor(32)).toBeUndefined()
   })
 
   it.each([

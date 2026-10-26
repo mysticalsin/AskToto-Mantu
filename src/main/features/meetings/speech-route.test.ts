@@ -67,7 +67,10 @@ describe('speech route in the saved meeting', () => {
 describe('speech route store', () => {
   it('remembers the first switch of a meeting and never a second', () => {
     const first = recordSpeechRouteSwitch(STARTED, 60_000)
-    expect(recordSpeechRouteSwitch(STARTED, 90_000)).toBe(first)
+    expect(first.inserted).toBe(true)
+    const second = recordSpeechRouteSwitch(STARTED, 90_000)
+    expect(second.inserted).toBe(false)
+    expect(second.route).toBe(first.route)
     expect(speechRouteFor(STARTED)).toEqual(speechRouteAfterSwitch(60_000))
     expect(speechRouteFor(STARTED + 1)).toBeUndefined()
   })

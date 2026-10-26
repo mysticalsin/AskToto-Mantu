@@ -45,7 +45,7 @@ import {
   createSpeechBackupStateStore,
   speechBackupStatePath
 } from './features/components/speech-pack/speech-backup-state'
-import { publishSpeechBackupStatus, speechBackupStatus } from './speech-backup-status'
+import { publishSpeechBackupStatus, speechBackupStatus, speechBackupUsable } from './speech-backup-status'
 import { armOnce } from './infra/scheduler/speech-backup-schedule'
 import { localModelFactsFromMain, startComponentOffload } from './component-offload-bootstrap'
 import { rm } from 'node:fs/promises'
@@ -325,7 +325,10 @@ export function startSpeechPackDesktop(options: {
   const unregisterRoute = registerSpeechRouteIpc({
     ipcMain: options.ipcMain,
     assertMainWindow: options.assertMainWindow,
-    audit: (event, detail) => auditLog(event, detail)
+    audit: (event, detail) => auditLog(event, detail),
+    captureActive: options.captureActive,
+    backupUsable: speechBackupUsable,
+    captureEpoch: options.captureIdentity
   })
   const offload = options.offload
     ? startComponentOffload({
