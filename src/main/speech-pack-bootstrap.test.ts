@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DEFAULT_SETTINGS, IPC } from '@shared/ipc'
 import { createQuitTrace } from './lifecycle/quit-trace'
+import { PARAKEET_TDT_V3_INT8 } from './features/components/speech-pack/manifest'
+import { componentManifestIdentity } from './features/components/speech-pack/resolver'
 import { registerOptionalModelProvisioningIpc, startSpeechPackDesktop } from './speech-pack-bootstrap'
 import { asrModelDownloadState, isHighTierAsrModelReady } from './asr-model-download'
 
@@ -355,6 +357,85 @@ describe('speech-pack desktop lifecycle', () => {
     }
     expect(passed.policyAllowsTransfer()).toBe(false)
     await desktop.shutdown()
+  })
+
+  describe('with the lean automatic backup', () => {
+    const parakeet = {
+      componentId: PARAKEET_TDT_V3_INT8.id,
+      manifestIdentity: componentManifestIdentity(PARAKEET_TDT_V3_INT8)
+    }
+    const fakeBackup = () => ({
+      refresh: vi.fn(),
+      action: vi.fn(async () => ({ ok: true as const })),
+      stop: vi.fn(async () => undefined),
+      status: vi.fn(),
+      start: vi.fn()
+    })
+    const backupAction = (): ((value: unknown) => Promise<unknown>) =>
+      (
+        mocks.registerSpeechPackIpc.mock.calls.at(-1) as unknown as [
+          { backupAction: (value: unknown) => Promise<unknown> }
+        ]
+      )[0].backupAction
+
+    it('polls the backup with the authority refresh and hands it the service', async () => {
+      vi.useFakeTimers()
+      const backup = fakeBackup()
+      const factory = vi.fn(() => backup as never)
+      const desktop = startSpeechPackDesktop({ ...options(), autoBackup: factory })
+      expect(factory).toHaveBeenCalledExactlyOnceWith(mocks.service)
+      expect(backup.refresh).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(backup.refresh).toHaveBeenCalledTimes(2)
+      await desktop.shutdown()
+    })
+
+    it('routes only the three backup actions for the pinned Parakeet manifest to the backup', async () => {
+      const backup = fakeBackup()
+      const desktop = startSpeechPackDesktop({ ...options(), autoBackup: () => backup as never })
+      const route = backupAction()
+      for (const action of ['backup-disable', 'backup-enable', 'backup-retry'] as const) {
+        await expect(route({ ...parakeet, action })).resolves.toEqual({ ok: true })
+        expect(backup.action).toHaveBeenLastCalledWith(action)
+      }
+      expect(backup.action).toHaveBeenCalledTimes(3)
+      await expect(route({ ...parakeet, action: 'pause' })).resolves.toBeNull()
+      await expect(route({ ...parakeet, action: 'backup-retry', extra: true })).resolves.toBeNull()
+      await expect(route('nonsense')).resolves.toBeNull()
+      await expect(route({ ...parakeet, action: 'backup-retry', manifestIdentity: 'f'.repeat(64) })).resolves.toEqual({
+        ok: false,
+        reason: 'stale-manifest'
+      })
+      await expect(route({ ...parakeet, componentId: 'asr.whisper-base-q8', action: 'backup-retry' })).resolves.toEqual(
+        { ok: false, reason: 'invalid-request' }
+      )
+      expect(backup.action).toHaveBeenCalledTimes(3)
+      await desktop.shutdown()
+    })
+
+    it('stops the backup (timer and state) before the service shuts down', async () => {
+      const order: string[] = []
+      const backup = fakeBackup()
+      backup.stop.mockImplementation(async () => {
+        await Promise.resolve()
+        order.push('backup-stop')
+      })
+      mocks.service.shutdown.mockImplementationOnce(async () => {
+        order.push('service-shutdown')
+      })
+      const desktop = startSpeechPackDesktop({ ...options(), autoBackup: () => backup as never })
+      await desktop.shutdown()
+      expect(order).toEqual(['backup-stop', 'service-shutdown'])
+    })
+
+    it('registers no backup handler and shuts down synchronously when no backup exists', async () => {
+      const desktop = startSpeechPackDesktop(options())
+      expect(
+        (mocks.registerSpeechPackIpc.mock.calls.at(-1) as unknown as [{ backupAction?: unknown }])[0].backupAction
+      ).toBeUndefined()
+      void desktop.shutdown()
+      expect(mocks.service.shutdown).toHaveBeenCalledOnce()
+    })
   })
 
   it('shares one shutdown promise and waits for the owned service', async () => {

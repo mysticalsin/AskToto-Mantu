@@ -1,10 +1,12 @@
-import type { SpeechBackupErrorKind } from '../../features/components/speech-pack/speech-backup-state'
-
 /**
  * The only timer the automatic speech backup owns (LS-2, FF-14). One one-shot timer at a time, never a
  * `setInterval`, never unref-less: a pending backup attempt must not hold the process open at quit.
  */
 export const BACKUP_MIN_FIRST_ATTEMPT_MS = 60_000
+
+/** The failure kinds the backup schedule distinguishes (the engine's error kinds). Owned here so infra never imports features. */
+export const BACKUP_ERROR_KINDS = ['offline', 'disk', 'tamper', 'captive', 'http', 'cancelled', 'policy'] as const
+export type SpeechBackupErrorKind = (typeof BACKUP_ERROR_KINDS)[number]
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE

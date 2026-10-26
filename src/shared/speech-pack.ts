@@ -26,7 +26,16 @@ export const SpeechPackActionReasonSchema = z.enum([
 export const SpeechPackActionRequestSchema = z
   .object({
     componentId: SpeechPackComponentIdSchema,
-    action: z.enum(['download', 'pause', 'cancel', 'retry', 'repair']),
+    action: z.enum([
+      'download',
+      'pause',
+      'cancel',
+      'retry',
+      'repair',
+      'backup-disable',
+      'backup-enable',
+      'backup-retry'
+    ]),
     manifestIdentity: identity
   })
   .strict()

@@ -15,6 +15,7 @@ import {
   type SpeechPackProgress,
   type SpeechPackSnapshot
 } from '@shared/speech-pack'
+import type { DownloadTiming } from './download'
 import type { SpeechPackEngine } from './engine'
 import { createSpeechPackEngine } from './engine'
 import type { SpeechPackEvictResult } from '../offload/evict-pack'
@@ -28,7 +29,18 @@ import {
   type SpeechPackComponentId
 } from './manifest'
 import { finiteState, selectedId, sourceHost } from './service-helpers'
-import { transferStillAuthorized, type TransferAuthorityProbe } from './service-authority'
+import {
+  transferStillAuthorized,
+  type ActiveTransferAuthority,
+  type RollbackAuthority,
+  type TransferAuthorityProbe
+} from './service-authority'
+import {
+  AUTO_BACKUP_COMPONENT_ID,
+  createAutoBackupAdmission,
+  interruptTransfer,
+  selectionBoundIds
+} from './service-auto-backup'
 import { resolveEngineReadinessState } from './service-engine-state'
 import { componentManifestIdentity, resolveSpeechPack } from './resolver'
 import { runSpeechPackSelfTest } from './self-test'
@@ -75,6 +87,10 @@ export interface SpeechPackServiceOptions {
   shutdownTimeoutMs?: number
   /** Local LLM registry and runtime facts for the optional-component status (G87); a throw reads as unknown. */
   localModelFacts?: () => LocalModelFacts | undefined
+  /** Whether the egress policy admits a host; the lean auto-backup refuses when this is absent (fail closed). */
+  hostAllowed?: (host: string) => boolean
+  /** Download timing for this service's engine, for example the lean backup's byte-rate cap. */
+  engineTiming?: Partial<DownloadTiming>
 }
 
 interface InstallPlanRecord {
@@ -101,21 +117,8 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
   let unsubscribe: (() => void) | null = null
   let currentProgress: SpeechPackProgress | null = null
   const activity = new Set<SpeechPackComponentId>()
-  const activeAuthority = new Map<
-    SpeechPackComponentId,
-    { policyIdentity: string; selectionIdentity: string; captureIdentity: string }
-  >()
-  const rollbackAuthority = new Map<
-    SpeechPackComponentId,
-    {
-      transaction: symbol
-      rootDir: string
-      packageStatus: PackageRuntimeContract['status']
-      packageIdentity: string | null
-      selectionIdentity: string
-      captureIdentity: string
-    }
-  >()
+  const activeAuthority = new Map<SpeechPackComponentId, ActiveTransferAuthority>()
+  const rollbackAuthority = new Map<SpeechPackComponentId, RollbackAuthority>()
   const rollbackMarkerIdentity = new WeakMap<object, string | null>()
   const pendingAdmissions = new Map<SpeechPackComponentId, symbol>()
   let authorityRevision = 0
@@ -133,6 +136,7 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
   const listeners = new Set<(progress: SpeechPackProgress) => void>()
   const repairVerified = new Set<SpeechPackComponentId>()
   const resumeScope = randomUUID()
+  let backupResumeScope: string | undefined
   const installPlans = new Map<string, InstallPlanRecord>()
   let packageContractPromise: Promise<PackageRuntimeContract> | null = null
 
@@ -185,7 +189,7 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
       authority.rootDir !== options.rootDir ||
       isCaptureActive() ||
       currentCaptureIdentity() !== authority.captureIdentity ||
-      currentSelectionIdentity() !== authority.selectionIdentity
+      (activeAuthority.get(id)?.kind !== 'auto-backup' && currentSelectionIdentity() !== authority.selectionIdentity)
     )
       return null
     const identity = marker ? `${marker.version}:${marker.manifestIdentity}` : null
@@ -224,7 +228,11 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
       fixture: SELF_TEST_FIXTURE,
       selfTest: runSpeechPackSelfTest,
       components,
-      resumeScope,
+      timing: options.engineTiming,
+      // The lean backup persists its scope so a partial it wrote in an earlier launch resumes; any other scope restarts.
+      get resumeScope() {
+        return backupResumeScope ?? resumeScope
+      },
       authorizeTransfer: (id) => transferStillAuthorized(authorityProbe, id),
       authorizeActivation: async (id) => {
         if (!(await refreshAuthority())) return false
@@ -661,9 +669,36 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
     return result({ ok: false, reason: 'unavailable' })
   }
 
+  const autoBackup = createAutoBackupAdmission({
+    component: () => byId.get(AUTO_BACKUP_COMPONENT_ID),
+    rootDir: options.rootDir,
+    closing: () => closing,
+    pendingAdmissions,
+    activity,
+    activeAuthority,
+    rollbackAuthority,
+    packageContract: currentPackageContract,
+    runtimeReady: async () => (await options.engineRuntimeReady?.('parakeet')) === true,
+    hostAllowed: options.hostAllowed ?? (() => false),
+    refreshAuthority,
+    policyAllows,
+    policyIdentity: currentPolicyIdentity,
+    selectionIdentity: currentSelectionIdentity,
+    captureIdentity: currentCaptureIdentity,
+    isCaptureActive,
+    getEngine,
+    peekEngine: () => engine,
+    setProgress: (progress) => (currentProgress = progress),
+    setResumeScope: (scope) => (backupResumeScope = scope)
+  })
+
   return {
     snapshot,
     action,
+    /** Internal (never IPC): admit the lean Parakeet backup transfer. The only caller is auto-backup.ts. */
+    admitAutoBackup: autoBackup.admit,
+    /** Internal: the engine's current state of the backup component, so the orchestrator can read an error kind. */
+    autoBackupEngineState: autoBackup.engineState,
     planPreview,
     installWithPlan,
     evictSpeechComponent,
@@ -678,7 +713,7 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
       if (!identityChanged && nextIdentity !== null && policyAllows() && featureEnabled()) return
       authorityRevision += 1
       installPlans.clear()
-      for (const id of activity) engine?.cancel(id)
+      if (engine) for (const id of activity) interruptTransfer(engine, id, activeAuthority)
       activity.clear()
       activeAuthority.clear()
     },
@@ -690,9 +725,12 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
       observedSelectionIdentity = nextIdentity
       authorityRevision += 1
       installPlans.clear()
-      for (const id of activity) engine?.cancel(id)
-      activity.clear()
-      activeAuthority.clear()
+      // The lean auto-backup is not tied to the selected engine, so a selection change leaves it running.
+      for (const id of selectionBoundIds(activity, activeAuthority)) {
+        engine?.cancel(id)
+        activity.delete(id)
+        activeAuthority.delete(id)
+      }
     },
     captureActivityChanged(active: boolean): void {
       if (captureActive !== active) {
@@ -709,7 +747,7 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
       authorityRevision += 1
       installPlans.clear()
       pendingAdmissions.clear()
-      if (engine) for (const component of components) engine.cancel(component.id)
+      if (engine) for (const component of components) interruptTransfer(engine, component.id, activeAuthority)
       activity.clear()
       activeAuthority.clear()
       if (engine) {

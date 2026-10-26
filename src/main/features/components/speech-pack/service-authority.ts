@@ -1,9 +1,25 @@
 import type { SpeechPackComponentId } from './manifest'
+import type { PackageRuntimeContract } from './package-contract'
 import { selectedId } from './service-helpers'
 
 /** Identities bound when a transfer was admitted; every later check must still see the same ones. */
 export interface ActiveTransferAuthority {
   policyIdentity: string
+  selectionIdentity: string
+  captureIdentity: string
+  /**
+   * 'auto-backup' (LS-2): the lean Parakeet backup, admitted by `admitAutoBackup` rather than a reviewed plan. It is not
+   * tied to the engine the user selects, but policy identity, capture identity and capture inactivity still bind it.
+   */
+  kind?: 'explicit' | 'auto-backup'
+}
+
+/** The restoration-only ticket an activation transaction holds until its rollback path has settled. */
+export interface RollbackAuthority {
+  transaction: symbol
+  rootDir: string
+  packageStatus: PackageRuntimeContract['status']
+  packageIdentity: string | null
   selectionIdentity: string
   captureIdentity: string
 }
@@ -30,7 +46,7 @@ export function transferStillAuthorized(probe: TransferAuthorityProbe, id: Speec
       probe.currentPolicyIdentity() === authority.policyIdentity &&
       !probe.isCaptureActive() &&
       probe.currentCaptureIdentity() === authority.captureIdentity &&
-      selectedId(probe.selectedEngine()) === id &&
-      probe.currentSelectionIdentity() === authority.selectionIdentity
+      (authority.kind === 'auto-backup' ||
+        (selectedId(probe.selectedEngine()) === id && probe.currentSelectionIdentity() === authority.selectionIdentity))
   )
 }

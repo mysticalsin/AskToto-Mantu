@@ -483,6 +483,7 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     ],
     evidence: [
       'src/main/speech-pack-bootstrap',
+      'src/main/features/components/speech-pack/auto-backup',
       'src/main/features/components/speech-pack/speech-backup-state',
       'src/main/asr-model-download',
       'src/main/llm/local-models',

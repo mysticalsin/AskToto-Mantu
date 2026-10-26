@@ -1,12 +1,15 @@
 import { app } from 'electron'
 import { METIS_PACKAGE_PROFILE } from '@shared/package-profile'
 import { effectiveLocalSpeechPackPolicy, type LocalSpeechPackPolicy } from '@shared/model-policy'
+import { assertCloudOnlyAllowsEngine, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
+import { SpeechPackActionRequestSchema, type SpeechPackActionResult } from '@shared/speech-pack'
 import { getPublishedSettingsObservation } from './settings-observation'
 import { registerHighTierAsrModelFetch } from './ipc/asr-model-download'
 import { registerExplicitLocalModelEnsure } from './ipc/local-model-provisioning'
 import {
   configureFreshLeanSpeechDefaults,
   getAdminLocalSpeechPackPolicy,
+  getEgressAllowlist,
   getSettings,
   getSpeechPackPolicyIdentity,
   getSpeechPackSelectionIdentity,
@@ -23,6 +26,25 @@ import {
   createSpeechPackService
 } from './features/components'
 import { registerSpeechPackIpc } from './ipc/speech-pack-ipc'
+import { hostAllowed } from './net/egress-policy'
+import { auditLog } from './logger'
+import {
+  AUTO_BACKUP_MAX_BYTES_PER_SECOND,
+  createAutoBackup,
+  shouldArmAutoBackup,
+  type AutoBackup,
+  type BackupAction,
+  type BackupBlockReason
+} from './features/components/speech-pack/auto-backup'
+import { availableBytesAtPath, nearestExistingPath } from './features/components/speech-pack/download'
+import { PARAKEET_TDT_V3_INT8, componentBytes } from './features/components/speech-pack/manifest'
+import { componentManifestIdentity, resolveSpeechPack } from './features/components/speech-pack/resolver'
+import { AUTO_BACKUP_HOST } from './features/components/speech-pack/service-auto-backup'
+import {
+  createSpeechBackupStateStore,
+  speechBackupStatePath
+} from './features/components/speech-pack/speech-backup-state'
+import { armOnce } from './infra/scheduler/speech-backup-schedule'
 import { localModelFactsFromMain, startComponentOffload } from './component-offload-bootstrap'
 import { join } from 'node:path'
 import { startSpeechPackPoll, waitForSpeechPackQuitFlush } from './infra/scheduler/speech-pack-poll'
@@ -120,8 +142,56 @@ export function startSpeechPackDesktopFromMain(options: {
       resolveTrustedSpeechPackPolicy(settings, getAdminLocalSpeechPackPolicy()) !== 'blocked'
     )
   }
+  const lean = shouldArmAutoBackup(options.verifiedPackageContract)
+  let egressChecked = { at: 0, allowed: true }
+  const egressAllowed = (): boolean => {
+    // The managed allowlist is read from disk; the 1 s authority poll must not re-read it every tick.
+    if (Date.now() - egressChecked.at > 30_000)
+      egressChecked = { at: Date.now(), allowed: hostAllowed(AUTO_BACKUP_HOST, getEgressAllowlist()) }
+    return egressChecked.allowed
+  }
+  const blockReason = (): BackupBlockReason | null =>
+    !policyAllowsTransfer()
+      ? 'policy'
+      : !assertCloudOnlyAllowsEngine(resolveEnterpriseLiveProfile(getSettings().enterpriseLive ?? {}), 'parakeet').ok
+        ? 'cloud-only'
+        : !egressAllowed()
+          ? 'egress'
+          : null
   return startSpeechPackDesktop({
     ...options,
+    // The lean installer carries the runtime and downloads only the pinned model data, at a capped rate (LS-2).
+    ...(lean ? { engineTiming: { maxBytesPerSecond: AUTO_BACKUP_MAX_BYTES_PER_SECOND } } : {}),
+    hostAllowed: (host) => hostAllowed(host, getEgressAllowlist()),
+    autoBackup: lean
+      ? (service) => {
+          const component = PARAKEET_TDT_V3_INT8
+          const manifestIdentity = componentManifestIdentity(component)
+          const backup = createAutoBackup({
+            componentId: component.id,
+            manifestIdentity,
+            bytesTotal: componentBytes(component),
+            store: createSpeechBackupStateStore(speechBackupStatePath(app.getPath('userData'))),
+            arm: armOnce,
+            now: Date.now,
+            random: Math.random,
+            blockReason,
+            captureActive: options.captureActive,
+            admit: (request) => service.admitAutoBackup(request),
+            engineState: () => service.autoBackupEngineState(),
+            // Ready means the verified pack AND the package-carried sherpa runtime that loads it.
+            isReady: async () =>
+              engineRuntimeClosureReady('parakeet', options.verifiedPackageContract) &&
+              (await resolveSpeechPack(options.rootDir, component)).status === 'ready',
+            freeBytes: async () => availableBytesAtPath(await nearestExistingPath(options.rootDir)),
+            pauseTransfer: () => void service.action({ componentId: component.id, action: 'pause', manifestIdentity }),
+            subscribe: (listener) => service.subscribe(listener),
+            audit: (event, detail) => auditLog(event, detail)
+          })
+          void backup.start()
+          return backup
+        }
+      : undefined,
     localModelFacts: localModelFactsFromMain,
     offload: { receiptsPath: join(app.getPath('userData'), 'component-offload-receipts.json') },
     selectedEngine: () => getSettings().asrEngine,
@@ -186,6 +256,10 @@ export function startSpeechPackDesktop(options: {
   engineModelReady?: Parameters<typeof createSpeechPackService>[0]['engineModelReady']
   engineRuntimeReady?: Parameters<typeof createSpeechPackService>[0]['engineRuntimeReady']
   localModelFacts?: Parameters<typeof createSpeechPackService>[0]['localModelFacts']
+  engineTiming?: Parameters<typeof createSpeechPackService>[0]['engineTiming']
+  hostAllowed?: Parameters<typeof createSpeechPackService>[0]['hostAllowed']
+  /** The lean automatic Parakeet backup (LS-2); built once the service exists and absent on full/development. */
+  autoBackup?: (service: ReturnType<typeof createSpeechPackService>) => AutoBackup | null
   /** Optional-component offload (G87); absent in tests that only exercise the speech-pack surface. */
   offload?: { receiptsPath: string }
   ipcMain: Parameters<typeof registerSpeechPackIpc>[0]['ipcMain']
@@ -224,13 +298,19 @@ export function startSpeechPackDesktop(options: {
       service.policyChanged()
       service.selectionChanged()
       service.captureActivityChanged(options.captureActive())
+      backup?.refresh()
     } catch {
       // An unknown live authority must stop background work, never start or resume it.
       service.captureActivityChanged(true)
     }
   }
+  const backup = options.autoBackup?.(service) ?? null
   refresh()
-  const unregisterSpeech = registerSpeechPackIpc({ ...options, service })
+  const unregisterSpeech = registerSpeechPackIpc({
+    ...options,
+    service,
+    backupAction: backup ? (value) => backupActionResult(backup, value) : undefined
+  })
   const offload = options.offload
     ? startComponentOffload({
         service,
@@ -261,7 +341,8 @@ export function startSpeechPackDesktop(options: {
         options.quitTrace.mark('PACK_SHUTDOWN_START')
         options.quitTrace.mark(service.hasEngine() ? 'PACK_ENGINE_PRESENT' : 'PACK_ENGINE_NONE')
       }
-      const serviceShutdown = service.shutdown()
+      // The backup cancels its timer and writes its state first; only then does the service cancel the transfer.
+      const serviceShutdown = backup ? backup.stop().then(() => service.shutdown()) : service.shutdown()
       closing = serviceShutdown
       if (cleanupFailed)
         closing = closing.then(() => {
@@ -304,4 +385,15 @@ export function startSpeechPackDesktop(options: {
     }
   }
   return desktop
+}
+
+/** The `backup-*` actions on the existing speech-pack action channel; null leaves every other request to the service. */
+async function backupActionResult(backup: AutoBackup, value: unknown): Promise<SpeechPackActionResult | null> {
+  const parsed = SpeechPackActionRequestSchema.safeParse(value)
+  if (!parsed.success || !parsed.data.action.startsWith('backup-')) return null
+  const { componentId, manifestIdentity, action } = parsed.data
+  if (componentId !== PARAKEET_TDT_V3_INT8.id) return { ok: false, reason: 'invalid-request' }
+  if (manifestIdentity !== componentManifestIdentity(PARAKEET_TDT_V3_INT8))
+    return { ok: false, reason: 'stale-manifest' }
+  return backup.action(action as BackupAction)
 }

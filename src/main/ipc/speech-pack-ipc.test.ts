@@ -74,6 +74,41 @@ describe('registerSpeechPackIpc', () => {
     expect(assertMainWindow).toHaveBeenCalledTimes(8)
   })
 
+  it('routes backup actions to the backup handler first and falls through to the service on null', async () => {
+    const { ipcMain, handlers } = makeIpc()
+    const trusted = eventFrom({})
+    const assertMainWindow = vi.fn((event: IpcEvent) => {
+      if (event !== trusted) throw new Error('denied')
+    })
+    const action = vi.fn(async (request: unknown) => ({ ok: false, reason: 'unavailable', request }))
+    const backupAction = vi.fn(async (request: unknown) =>
+      (request as { action?: string }).action === 'backup-retry' ? { ok: true as const } : null
+    )
+    const service = {
+      snapshot: vi.fn(),
+      action,
+      planPreview: vi.fn(),
+      installWithPlan: vi.fn(),
+      subscribe: vi.fn(() => vi.fn())
+    }
+    registerSpeechPackIpc({
+      ipcMain,
+      assertMainWindow,
+      sendProgress: vi.fn(),
+      service: service as unknown as SpeechPackService,
+      backupAction
+    })
+    expect(() => handlers.get(IPC.speechPackAction)?.(eventFrom({}), { action: 'backup-retry' })).toThrow('denied')
+    expect(backupAction).not.toHaveBeenCalled()
+    await expect(handlers.get(IPC.speechPackAction)?.(trusted, { action: 'backup-retry' })).resolves.toEqual({
+      ok: true
+    })
+    expect(action).not.toHaveBeenCalled()
+    const other = { action: 'pause' }
+    await expect(handlers.get(IPC.speechPackAction)?.(trusted, other)).resolves.toMatchObject({ request: other })
+    expect(action).toHaveBeenCalledWith(other)
+  })
+
   it('removes old handlers on registration and unsubscribes progress on cleanup', () => {
     const { ipcMain, handlers, removeHandler } = makeIpc()
     const unsubscribe = vi.fn()

@@ -278,6 +278,12 @@ export type AuditEvent =
   | 'graph.purged'
   | 'calendar.read'
   | 'asr.model.fetch_requested'
+  // LS-2: the automatic on-device speech backup. Component id, byte counts, error kind and a closed reason only; never a path or URL.
+  | 'speech.backup.started'
+  | 'speech.backup.ready'
+  | 'speech.backup.failed'
+  | 'speech.backup.blocked'
+  | 'speech.backup.disabled_by_user'
   | 'asr.model.removed'
   | 'app.started'
   | 'app.renderer.ready'

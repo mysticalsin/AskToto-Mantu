@@ -2,14 +2,14 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
+import { BACKUP_ERROR_KINDS, type SpeechBackupErrorKind } from '../../../infra/scheduler/speech-backup-schedule'
 
 /**
  * The automatic speech backup's persisted schedule (LS-2). Content-free: an identity, a resume nonce, counters, a
  * time and an error kind. No path, URL, transcript or account detail ever enters it. It is install-scoped
  * model-pack bookkeeping, not owner data, and an erasure leaves it exactly as it leaves `speech-packs`.
  */
-const ERROR_KINDS = ['offline', 'disk', 'tamper', 'captive', 'http', 'cancelled', 'policy'] as const
-export type SpeechBackupErrorKind = (typeof ERROR_KINDS)[number]
+export type { SpeechBackupErrorKind }
 
 const SpeechBackupStateSchema = z
   .object({
@@ -19,7 +19,7 @@ const SpeechBackupStateSchema = z
     resumeScope: z.string().min(1).max(128),
     attempts: z.number().int().min(0).max(1_000_000),
     nextAttemptAt: z.number().int().min(0).nullable(),
-    lastErrorKind: z.enum(ERROR_KINDS).nullable(),
+    lastErrorKind: z.enum(BACKUP_ERROR_KINDS).nullable(),
     consecutiveTamper: z.number().int().min(0).max(1_000_000),
     userDisabled: z.boolean()
   })
