@@ -15,6 +15,9 @@
  *    once; if an act was in flight the result says so (`actInFlight`) and the caller reconciles through the supervisor
  *    (G39) before anything is repeated. The loop itself never replays: an `uncertain` or `unverified` act stops it.
  *  - A meeting starting stops the loop before its next call (the port refuses too).
+ *  - G97 (S-01): nothing is looked at or acted on until the owner's confirmation of this exact plan is spent from the
+ *    plan approval store (`not_confirmed` otherwise). The loop cannot mint one, and destructive consent comes only from
+ *    that confirmation, never from the plan.
  *
  * Application text never leaves this module: results carry closed words, counts and the idempotency key only.
  */
@@ -34,6 +37,7 @@ import {
   type Postcondition,
   type SelectionRefusal
 } from './action-selection'
+import { computerPlanDigest, type ComputerPlanApprovalVerifier, type ComputerPlanConsent } from './plan-approvals'
 
 export interface ActionLoopPort {
   snapshot(grant: ComputerWindowGrant): Promise<ComputerSnapshotResult>
@@ -54,6 +58,8 @@ const LOOKS_PER_STEP = 3
 
 export interface ActionLoopDeps {
   port: ActionLoopPort
+  /** The owner's confirmed plans (plan-approvals.ts), consume-only: the loop spends one and can never create one. */
+  approvals: ComputerPlanApprovalVerifier
   /** Milliseconds, the same clock as the lease's `expiresAt`. */
   now(): number
   isRecordingMeeting?(): boolean
@@ -71,6 +77,7 @@ export interface ActionLoopRequest {
 
 export type LoopStopReason =
   | 'invalid_plan'
+  | 'not_confirmed'
   | 'step_cap'
   | 'time_cap'
   | 'aborted'
@@ -108,6 +115,7 @@ export type ActionLoopResult =
 /** Fixed copy for a card. Never application text. */
 export const LOOP_STOP_COPY: Readonly<Record<LoopStopReason, string>> = {
   invalid_plan: 'That plan was not complete, so nothing was done.',
+  not_confirmed: 'You have not confirmed this plan, so nothing was done.',
   step_cap: 'That plan had too many steps, so Métis stopped.',
   time_cap: 'That took too long, so Métis stopped.',
   aborted: 'Stopped. Control was given back.',
@@ -190,6 +198,16 @@ export async function runActionLoop(deps: ActionLoopDeps, request: ActionLoopReq
       settled.push(valid.postcondition)
     }
     if (isDeniedComputerApp(request.grant.bundleId)) return stop('denied_app', 0)
+    // One confirmation covers the whole plan: every step carries its id, and it is spent here, once.
+    const proposalId = (request.steps[0] as PlanStep).proposalId
+    if (request.steps.some((step) => step.proposalId !== proposalId)) return stop('invalid_plan', 0)
+    let consent: ComputerPlanConsent | null = null
+    try {
+      consent = deps.approvals.consume(proposalId, computerPlanDigest(request.grant, request.steps))
+    } catch {
+      consent = null
+    }
+    if (!consent) return stop('not_confirmed', 0)
 
     /** A snapshot taken after the previous step, still current because nothing has acted since. */
     let carried: ComputerSnapshot | null = null
@@ -215,7 +233,7 @@ export async function runActionLoop(deps: ActionLoopDeps, request: ActionLoopReq
           if (seen.status === 'refused') return stopForRefusal(seen.reason, index, null, stop)
           snapshot = seen.snapshot
         }
-        const choice = chooseElement(snapshot, step)
+        const choice = chooseElement(snapshot, step, consent)
         if (choice.kind === 'none') return stop(choice.reason, index)
 
         const wire = {

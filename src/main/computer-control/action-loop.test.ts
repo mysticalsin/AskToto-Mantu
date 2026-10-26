@@ -8,7 +8,8 @@ import type {
 } from '@shared/computer-control'
 import { createEscapeRelease } from '../tasks/escape-release'
 import { computerActEnvelope, type ComputerActRequest } from './computer-control'
-import { runActionLoop, type ActionLoopDeps, type ActionLoopPort } from './action-loop'
+import { runActionLoop, type ActionLoopDeps, type ActionLoopPort, type ActionLoopRequest } from './action-loop'
+import { computerPlanDigest, createComputerPlanApprovalStore, type ComputerPlanApprovalStore } from './plan-approvals'
 import type { PlanStep } from './action-selection'
 
 const GRANT = { bundleId: 'com.example.mail', pid: 77 }
@@ -105,8 +106,18 @@ function harness(script: Script, over: Partial<ActionLoopDeps> = {}) {
   }
   let clock = 0
   const audit = vi.fn()
-  const deps: ActionLoopDeps = { port, now: () => clock, audit, ...over }
+  const deps: ActionLoopDeps = { port, approvals: createComputerPlanApprovalStore(), now: () => clock, audit, ...over }
   return { deps, port, actCalls, audit, advance: (ms: number) => (clock += ms), looks: () => looks }
+}
+
+/** What plan-confirm.ts does after the owner confirms the card: mint an approval for exactly this plan, then run it. */
+function confirmedRun(deps: ActionLoopDeps, request: ActionLoopRequest, destructive = false) {
+  ;(deps.approvals as ComputerPlanApprovalStore).mint({
+    proposalId: request.steps[0]?.proposalId ?? PROPOSAL,
+    planDigest: computerPlanDigest(request.grant, request.steps),
+    destructive
+  })
+  return runActionLoop(deps, request)
 }
 
 const setSubject = (value: string, over: Partial<PlanStep> = {}): PlanStep => ({
@@ -120,7 +131,7 @@ const setSubject = (value: string, over: Partial<PlanStep> = {}): PlanStep => ({
 describe('bounded action-selection loop (G42): observe, exclude, choose, act once, re-observe', () => {
   it('succeeds only when the port verified and the postcondition holds in the next snapshot', async () => {
     const h = harness({ trees: [[SUBJECT('old')], [SUBJECT('Hello')]], acts: [verified()] })
-    const result = await runActionLoop(h.deps, { grant: GRANT, steps: [setSubject('Hello')] })
+    const result = await confirmedRun(h.deps, { grant: GRANT, steps: [setSubject('Hello')] })
     expect(result).toMatchObject({ status: 'succeeded' })
     expect(h.actCalls).toHaveLength(1)
     const sent = h.actCalls[0] as ComputerActRequest
@@ -137,7 +148,7 @@ describe('bounded action-selection loop (G42): observe, exclude, choose, act onc
 
   it('does not call a verified act a success when the postcondition does not hold', async () => {
     const h = harness({ trees: [[SUBJECT('old')], [SUBJECT('something else')]], acts: [verified()] })
-    const result = await runActionLoop(h.deps, { grant: GRANT, steps: [setSubject('Hello')] })
+    const result = await confirmedRun(h.deps, { grant: GRANT, steps: [setSubject('Hello')] })
     expect(result).toMatchObject({ status: 'stopped', reason: 'postcondition_failed', stepIndex: 0 })
     expect(result.status === 'stopped' && result.idempotencyKey).toMatch(/^[0-9a-f]{64}$/)
   })
@@ -145,12 +156,12 @@ describe('bounded action-selection loop (G42): observe, exclude, choose, act onc
   it('stops with effect_uncertain, carrying the key for reconciliation, and never acts again', async () => {
     for (const outcome of ['uncertain', 'unverified'] as const) {
       const h = harness({ trees: [[SUBJECT('old')]], acts: [outcomeOnly(outcome)] })
-      const result = await runActionLoop(h.deps, { grant: GRANT, steps: [setSubject('Hello'), setSubject('Again')] })
+      const result = await confirmedRun(h.deps, { grant: GRANT, steps: [setSubject('Hello'), setSubject('Again')] })
       expect(result).toMatchObject({ status: 'stopped', reason: 'effect_uncertain', stepIndex: 0 })
       expect(h.actCalls).toHaveLength(1)
     }
     const failed = harness({ trees: [[SUBJECT('old')]], acts: [outcomeOnly('failed')] })
-    expect(await runActionLoop(failed.deps, { grant: GRANT, steps: [setSubject('Hello')] })).toMatchObject({
+    expect(await confirmedRun(failed.deps, { grant: GRANT, steps: [setSubject('Hello')] })).toMatchObject({
       reason: 'act_failed'
     })
   })
@@ -165,7 +176,7 @@ describe('bounded action-selection loop (G42): observe, exclude, choose, act onc
       trees: [[SUBJECT('old')], [SUBJECT('old', true)], [SUBJECT('Hi', true)]],
       acts: [verified(), verified()]
     })
-    const result = await runActionLoop(h.deps, { grant: GRANT, steps: [focus, setSubject('Hi')] })
+    const result = await confirmedRun(h.deps, { grant: GRANT, steps: [focus, setSubject('Hi')] })
     expect(result).toMatchObject({ status: 'succeeded' })
     expect(result.status === 'succeeded' && result.steps.map((s) => s.action)).toEqual(['focus', 'set-value'])
     // observe, re-observe (reused for step 2), re-observe.
@@ -177,38 +188,73 @@ describe('bounded action-selection loop (G42): observe, exclude, choose, act onc
     ['two matches', [SUBJECT('a'), el(2, { label: 'Subject' })], 'ambiguous_target']
   ])('any ambiguity stops with a typed reason and sends nothing (%s)', async (_name, tree, reason) => {
     const h = harness({ trees: [tree], acts: [verified()] })
-    expect(await runActionLoop(h.deps, { grant: GRANT, steps: [setSubject('x')] })).toMatchObject({
+    expect(await confirmedRun(h.deps, { grant: GRANT, steps: [setSubject('x')] })).toMatchObject({
       status: 'stopped',
       reason
     })
     expect(h.port.act).not.toHaveBeenCalled()
   })
 
-  it('never acts on a secure field or a destructive control without both flags', async () => {
+  it('never acts on a secure field, or on a destructive control the owner did not agree to on the card', async () => {
     const secure = harness({ trees: [[el(1, { label: 'Subject', secure: true })]], acts: [verified()] })
-    expect(await runActionLoop(secure.deps, { grant: GRANT, steps: [setSubject('x')] })).toMatchObject({
+    expect(await confirmedRun(secure.deps, { grant: GRANT, steps: [setSubject('x')] })).toMatchObject({
       reason: 'forbidden_target'
     })
     const del: PlanStep = {
       action: 'press',
       target: { role: 'AXButton', labelEquals: 'Delete' },
       proposalId: PROPOSAL,
-      postcondition: { kind: 'absent', target: { role: 'AXButton', labelEquals: 'Delete' } },
-      allowDestructive: true
+      postcondition: { kind: 'absent', target: { role: 'AXButton', labelEquals: 'Delete' } }
     }
     const button = el(2, { role: 'AXButton', label: 'Delete', actions: ['press'] })
+    // G97 (S-01): the plan's own booleans are inert; only the confirmation's consent counts.
+    const selfGranted = { ...del, allowDestructive: true, ownerConfirmedDestructive: true } as PlanStep
     const h = harness({ trees: [[button], []], acts: [verified()] })
-    expect(await runActionLoop(h.deps, { grant: GRANT, steps: [del] })).toMatchObject({ reason: 'forbidden_target' })
+    expect(await confirmedRun(h.deps, { grant: GRANT, steps: [selfGranted] })).toMatchObject({
+      reason: 'forbidden_target'
+    })
     expect(h.port.act).not.toHaveBeenCalled()
     const confirmed = harness({ trees: [[button], []], acts: [verified()] })
-    expect(
-      await runActionLoop(confirmed.deps, { grant: GRANT, steps: [{ ...del, ownerConfirmedDestructive: true }] })
-    ).toMatchObject({ status: 'succeeded' })
+    expect(await confirmedRun(confirmed.deps, { grant: GRANT, steps: [del] }, true)).toMatchObject({
+      status: 'succeeded'
+    })
+  })
+
+  it('G97 (S-01): a plan the owner never confirmed is refused before any look or act, however its envelope is built', async () => {
+    const h = harness({ trees: [[SUBJECT(null)], [SUBJECT('Hello')]], acts: [verified()] })
+    // A loop-built (or model-built) plan with a well-formed proposal id and no confirmation behind it.
+    const forged = await runActionLoop(h.deps, { grant: GRANT, steps: [setSubject('Hello')] })
+    expect(forged).toMatchObject({ status: 'stopped', reason: 'not_confirmed', idempotencyKey: null })
+    expect(h.port.snapshot).not.toHaveBeenCalled()
+    expect(h.port.act).not.toHaveBeenCalled()
+  })
+
+  it('G97 (S-01): a confirmation is spent once and binds the exact plan', async () => {
+    const h = harness({ trees: [[SUBJECT(null)], [SUBJECT('Hello')]], acts: [verified(), verified()] })
+    const store = h.deps.approvals as ComputerPlanApprovalStore
+    const plan = { grant: GRANT, steps: [setSubject('Hello')] }
+    store.mint({ proposalId: PROPOSAL, planDigest: computerPlanDigest(GRANT, plan.steps), destructive: false })
+    // A different plan under the same confirmed id is refused, and burns the confirmation.
+    expect(await runActionLoop(h.deps, { grant: GRANT, steps: [setSubject('Other')] })).toMatchObject({
+      reason: 'not_confirmed'
+    })
+    expect(await runActionLoop(h.deps, plan)).toMatchObject({ reason: 'not_confirmed' })
+    store.mint({ proposalId: PROPOSAL, planDigest: computerPlanDigest(GRANT, plan.steps), destructive: false })
+    expect(await runActionLoop(h.deps, plan)).toMatchObject({ status: 'succeeded' })
+    expect(await runActionLoop(h.deps, plan)).toMatchObject({ reason: 'not_confirmed' })
+    expect(h.port.act).toHaveBeenCalledTimes(1)
+  })
+
+  it('G97 (S-01): every step of a plan carries the one confirmed proposal id', async () => {
+    const h = harness({ trees: [[SUBJECT(null)]], acts: [verified()] })
+    const mixed = [setSubject('a'), { ...setSubject('b'), proposalId: 'c'.repeat(32) }]
+    expect(await confirmedRun(h.deps, { grant: GRANT, steps: mixed })).toMatchObject({ reason: 'invalid_plan' })
+    expect(h.port.snapshot).not.toHaveBeenCalled()
   })
 
   it('refuses a denied app before looking at it', async () => {
     const h = harness({ trees: [[SUBJECT('x')]], acts: [verified()] })
-    const result = await runActionLoop(h.deps, {
+    const result = await confirmedRun(h.deps, {
       grant: { bundleId: 'com.apple.keychainaccess', pid: 5 },
       steps: [setSubject('x')]
     })
@@ -219,11 +265,11 @@ describe('bounded action-selection loop (G42): observe, exclude, choose, act onc
   it('refuses an invalid plan, an empty plan and a plan over the step cap before any look', async () => {
     const h = harness({ trees: [[SUBJECT('x')]], acts: [verified()] })
     const press: PlanStep = { action: 'press', target: { role: 'AXButton' }, proposalId: PROPOSAL }
-    expect(await runActionLoop(h.deps, { grant: GRANT, steps: [press] })).toMatchObject({ reason: 'invalid_plan' })
-    expect(await runActionLoop(h.deps, { grant: GRANT, steps: [] })).toMatchObject({ reason: 'invalid_plan' })
+    expect(await confirmedRun(h.deps, { grant: GRANT, steps: [press] })).toMatchObject({ reason: 'invalid_plan' })
+    expect(await confirmedRun(h.deps, { grant: GRANT, steps: [] })).toMatchObject({ reason: 'invalid_plan' })
     const long = Array.from({ length: 4 }, () => setSubject('x'))
     expect(
-      await runActionLoop({ ...h.deps, limits: { maxSteps: 3, deadlineMs: 60_000 } }, { grant: GRANT, steps: long })
+      await confirmedRun({ ...h.deps, limits: { maxSteps: 3, deadlineMs: 60_000 } }, { grant: GRANT, steps: long })
     ).toMatchObject({ reason: 'step_cap' })
     expect(h.port.snapshot).not.toHaveBeenCalled()
   })
@@ -233,7 +279,7 @@ describe('bounded action-selection loop (G42): observe, exclude, choose, act onc
       trees: [[SUBJECT('old')], [SUBJECT('old')], [SUBJECT('Hello')]],
       acts: [refused('stale_token'), verified()]
     })
-    expect(await runActionLoop(once.deps, { grant: GRANT, steps: [setSubject('Hello')] })).toMatchObject({
+    expect(await confirmedRun(once.deps, { grant: GRANT, steps: [setSubject('Hello')] })).toMatchObject({
       status: 'succeeded'
     })
     expect(once.actCalls).toHaveLength(2)
@@ -241,7 +287,7 @@ describe('bounded action-selection loop (G42): observe, exclude, choose, act onc
     expect(once.actCalls[1]?.envelope.idempotencyKey).not.toBe(once.actCalls[0]?.envelope.idempotencyKey)
 
     const twice = harness({ trees: [[SUBJECT('old')]], acts: [refused('stale_token'), refused('target_changed')] })
-    expect(await runActionLoop(twice.deps, { grant: GRANT, steps: [setSubject('Hello')] })).toMatchObject({
+    expect(await confirmedRun(twice.deps, { grant: GRANT, steps: [setSubject('Hello')] })).toMatchObject({
       reason: 'port_refused',
       detail: 'target_changed'
     })
@@ -250,16 +296,16 @@ describe('bounded action-selection loop (G42): observe, exclude, choose, act onc
 
   it('maps the port refusals that mean "stop now"', async () => {
     const meeting = harness({ trees: [{ status: 'refused', reason: 'meeting_active' }], acts: [] })
-    expect(await runActionLoop(meeting.deps, { grant: GRANT, steps: [setSubject('x')] })).toMatchObject({
+    expect(await confirmedRun(meeting.deps, { grant: GRANT, steps: [setSubject('x')] })).toMatchObject({
       reason: 'meeting_active'
     })
     const permission = harness({ trees: [{ status: 'refused', reason: 'permission' }], acts: [] })
-    expect(await runActionLoop(permission.deps, { grant: GRANT, steps: [setSubject('x')] })).toMatchObject({
+    expect(await confirmedRun(permission.deps, { grant: GRANT, steps: [setSubject('x')] })).toMatchObject({
       reason: 'port_refused',
       detail: 'permission'
     })
     const cancelled = harness({ trees: [[SUBJECT('old')]], acts: [refused('cancelled')] })
-    expect(await runActionLoop(cancelled.deps, { grant: GRANT, steps: [setSubject('x')] })).toMatchObject({
+    expect(await confirmedRun(cancelled.deps, { grant: GRANT, steps: [setSubject('x')] })).toMatchObject({
       reason: 'aborted'
     })
   })
@@ -269,7 +315,7 @@ describe('bounded action-selection loop (G42): observe, exclude, choose, act onc
       trees: [[SUBJECT('old')], { status: 'refused', reason: 'helper_unavailable' }],
       acts: [verified()]
     })
-    expect(await runActionLoop(h.deps, { grant: GRANT, steps: [setSubject('Hello')] })).toMatchObject({
+    expect(await confirmedRun(h.deps, { grant: GRANT, steps: [setSubject('Hello')] })).toMatchObject({
       reason: 'postcondition_unproven'
     })
   })
@@ -283,7 +329,7 @@ describe('bounded action-selection loop: caps and immediate aborts (G42, G06 lea
       return { status: 'ok', snapshot: snapshotOf(1, [SUBJECT('old')]) } as ComputerSnapshotResult
     })
     expect(
-      await runActionLoop(
+      await confirmedRun(
         { ...h.deps, limits: { maxSteps: 5, deadlineMs: 30_000 } },
         { grant: GRANT, steps: [setSubject('Hello')] }
       )
@@ -292,7 +338,7 @@ describe('bounded action-selection loop: caps and immediate aborts (G42, G06 lea
 
     const leased = harness({ trees: [[SUBJECT('old')]], acts: [verified()] })
     expect(
-      await runActionLoop(leased.deps, {
+      await confirmedRun(leased.deps, {
         grant: GRANT,
         steps: [setSubject('Hello')],
         lease: { signal: new AbortController().signal, expiresAt: -1 }
@@ -306,7 +352,7 @@ describe('bounded action-selection loop: caps and immediate aborts (G42, G06 lea
     controller.abort('revoked')
     const h = harness({ trees: [[SUBJECT('old')]], acts: [verified()] })
     expect(
-      await runActionLoop(h.deps, {
+      await confirmedRun(h.deps, {
         grant: GRANT,
         steps: [setSubject('x')],
         lease: { signal: controller.signal, expiresAt: 1e12 }
@@ -324,7 +370,7 @@ describe('bounded action-selection loop: caps and immediate aborts (G42, G06 lea
     let finishLook: (value: ComputerSnapshotResult) => void = () => undefined
     const h = harness({ trees: [[SUBJECT('old')]], acts: [verified()] })
     h.deps.port.snapshot = vi.fn(() => new Promise<ComputerSnapshotResult>((resolve) => (finishLook = resolve)))
-    const running = runActionLoop(h.deps, {
+    const running = confirmedRun(h.deps, {
       grant: GRANT,
       steps: [setSubject('x')],
       lease: { signal: controller.signal, expiresAt: 1e12 }
@@ -339,7 +385,7 @@ describe('bounded action-selection loop: caps and immediate aborts (G42, G06 lea
   it('an abort during an act returns at once marked actInFlight, so the caller reconciles', async () => {
     const controller = new AbortController()
     const h = harness({ trees: [[SUBJECT('old')]], acts: [() => new Promise<ComputerActResult>(() => undefined)] })
-    const running = runActionLoop(h.deps, {
+    const running = confirmedRun(h.deps, {
       grant: GRANT,
       steps: [setSubject('x')],
       lease: { signal: controller.signal, expiresAt: 1e12 }
@@ -359,7 +405,7 @@ describe('bounded action-selection loop: caps and immediate aborts (G42, G06 lea
       recording = true
       return verified()
     })
-    expect(await runActionLoop(h.deps, { grant: GRANT, steps: [setSubject('Hello')] })).toMatchObject({
+    expect(await confirmedRun(h.deps, { grant: GRANT, steps: [setSubject('Hello')] })).toMatchObject({
       status: 'stopped',
       reason: 'meeting_active'
     })
@@ -386,7 +432,7 @@ describe('bounded action-selection loop: caps and immediate aborts (G42, G06 lea
       press()
       return original(grant)
     })
-    const result = await runActionLoop(h.deps, {
+    const result = await confirmedRun(h.deps, {
       grant: GRANT,
       steps: [setSubject('x')],
       lease: { signal: controller.signal, expiresAt: 1e12 }
@@ -397,7 +443,7 @@ describe('bounded action-selection loop: caps and immediate aborts (G42, G06 lea
 
   it('audits one closed-word line per run and never any application text', async () => {
     const h = harness({ trees: [[SUBJECT('old')], [SUBJECT('Hello')]], acts: [verified()] })
-    await runActionLoop(h.deps, { grant: GRANT, steps: [setSubject('Hello')] })
+    await confirmedRun(h.deps, { grant: GRANT, steps: [setSubject('Hello')] })
     expect(h.audit).toHaveBeenCalledTimes(1)
     const [event, metadata] = h.audit.mock.calls[0] as [string, Record<string, string>]
     expect(event).toBe('computer.loop')

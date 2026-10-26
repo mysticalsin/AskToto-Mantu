@@ -18,6 +18,7 @@ import { createComputerControl, type ComputerReleaseReason } from './computer-co
 import { superviseComputerControl, type SupervisedComputerControl } from './helper-supervisor'
 import { createFileReceiptIo } from './receipt-file-io'
 import { createComputerReceiptLog } from './receipt-log'
+import { computerPlanApprovals } from './plan-approvals'
 
 export interface ComputerControlRuntimeOptions {
   /** True while Métis records a meeting: computer control refuses and the helper stays out of the capture path. */
@@ -66,6 +67,8 @@ export function computerControl(): SupervisedComputerControl | null {
 /** Stop, sign-out, lock and quit: end the helper and drop every token. Safe before the runtime exists. */
 export function releaseComputerControl(reason: ComputerReleaseReason): void {
   shared?.release(reason)
+  // A plan confirmed before Stop, sign-out, lock or quit can no longer run.
+  computerPlanApprovals().clear()
 }
 
 /**
@@ -86,5 +89,14 @@ export function runComputerPlan(request: ActionLoopRequest): Promise<ActionLoopR
       steps: []
     })
   }
-  return runActionLoop({ port, now: Date.now, audit: (event, metadata) => auditLog(event, metadata) }, request)
+  return runActionLoop(
+    {
+      port,
+      // G97 (S-01): only a plan the owner confirmed on the card (plan-confirm.ts) can run, once.
+      approvals: computerPlanApprovals(),
+      now: Date.now,
+      audit: (event, metadata) => auditLog(event, metadata)
+    },
+    request
+  )
 }

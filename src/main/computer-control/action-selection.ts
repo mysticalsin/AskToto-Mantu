@@ -6,7 +6,8 @@
  *  - Unique or nothing. Every element matching the typed target counts, forbidden ones included, so zero matches and two
  *    matches both stop with a typed reason. An exclusion may refuse an element; it never steers the choice to another.
  *  - Forbidden is decided before anything is sent: secure fields, set-value while secure keyboard input is on, and
- *    destructive controls unless the step names one on purpose AND the owner confirmed that (two separate flags).
+ *    destructive controls unless the owner agreed to them on the plan's confirm card (G97: the consent comes from the
+ *    consumed plan approval, never from a flag in the plan).
  *  - Success is a postcondition read from the next snapshot, not a feeling. The port's own readback must also verify.
  *
  * Application text (labels, values) is data used only to compare; it is never returned, logged or stored.
@@ -47,9 +48,11 @@ export interface PlanStep {
   proposalId: string
   /** Derived for set-value (value_equals) and focus (focused); required for press and select. */
   postcondition?: Postcondition
-  /** The step names a destructive control on purpose. It takes effect only together with `ownerConfirmedDestructive`. */
-  allowDestructive?: boolean
-  ownerConfirmedDestructive?: boolean
+}
+
+/** What the owner agreed to on the plan's confirm card (plan-approvals.ts). Absent means nothing destructive. */
+export interface SelectionConsent {
+  destructive: boolean
 }
 
 export type SelectionRefusal = 'no_candidate' | 'ambiguous_target' | 'forbidden_target' | 'not_actionable'
@@ -156,7 +159,7 @@ export function isDestructiveControl(element: ComputerElement): boolean {
   return DESTRUCTIVE_PATTERN.test(norm(element.label))
 }
 
-export function chooseElement(snapshot: ComputerSnapshot, step: PlanStep): Selection {
+export function chooseElement(snapshot: ComputerSnapshot, step: PlanStep, consent?: SelectionConsent): Selection {
   // A snapshot cut at a limit cannot prove that nothing else matches.
   const found = snapshot.elements.filter((element) => matches(snapshot, element, step.target))
   if (found.length === 0) return { kind: 'none', reason: 'no_candidate' }
@@ -165,7 +168,7 @@ export function chooseElement(snapshot: ComputerSnapshot, step: PlanStep): Selec
   if (element.secure || (step.action === 'set-value' && snapshot.secureInput)) {
     return { kind: 'none', reason: 'forbidden_target' }
   }
-  if (isDestructiveControl(element) && !(step.allowDestructive === true && step.ownerConfirmedDestructive === true)) {
+  if (isDestructiveControl(element) && consent?.destructive !== true) {
     return { kind: 'none', reason: 'forbidden_target' }
   }
   if (!element.enabled || !element.actions.includes(step.action)) return { kind: 'none', reason: 'not_actionable' }

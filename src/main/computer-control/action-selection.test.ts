@@ -114,22 +114,19 @@ describe('chooseElement: a pure, deterministic chooser over a snapshot and a typ
     })
   })
 
-  it('refuses a destructive control unless the step names it on purpose AND the owner confirmed it', () => {
+  it('refuses a destructive control unless the owner agreed to it on the plan card (G97: never a plan flag)', () => {
     const tree = snap([el(1, { label: 'Delete account' })])
     const target = { role: 'AXButton', labelEquals: 'Delete account' }
     const base = step({ target })
     expect(chooseElement(tree, base)).toEqual({ kind: 'none', reason: 'forbidden_target' })
-    expect(chooseElement(tree, { ...base, allowDestructive: true })).toEqual({
+    // The old plan booleans are inert: a plan cannot grant itself destructive consent.
+    const selfGranted = { ...base, allowDestructive: true, ownerConfirmedDestructive: true } as typeof base
+    expect(chooseElement(tree, selfGranted)).toEqual({ kind: 'none', reason: 'forbidden_target' })
+    expect(chooseElement(tree, selfGranted, { destructive: false })).toEqual({
       kind: 'none',
       reason: 'forbidden_target'
     })
-    expect(chooseElement(tree, { ...base, ownerConfirmedDestructive: true })).toEqual({
-      kind: 'none',
-      reason: 'forbidden_target'
-    })
-    expect(chooseElement(tree, { ...base, allowDestructive: true, ownerConfirmedDestructive: true })).toMatchObject({
-      kind: 'chosen'
-    })
+    expect(chooseElement(tree, base, { destructive: true })).toMatchObject({ kind: 'chosen' })
   })
 
   it('reports a matching element that is off or does not support the step as not_actionable', () => {
