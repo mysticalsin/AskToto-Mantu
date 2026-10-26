@@ -6,6 +6,7 @@
  * can never leave a stale range behind. Only the owner's edits are stored, in a sidecar next to the meeting.
  */
 import { z } from 'zod'
+import { SpeechRouteSchema } from './speech-route'
 
 export const MEETING_RECORD_IPC = {
   get: 'meeting-record:get',
@@ -52,7 +53,9 @@ export const MeetingRecordSchema = z
     items: z.array(RecordItemSchema).max(MEETING_RECORD_MAX_ITEMS * 2),
     summaryOnly: z.boolean(),
     orphanedEdits: z.number().int().min(0),
-    startedAt: z.number().nullable()
+    startedAt: z.number().nullable(),
+    /** LS-2: present only when the meeting continued on the on-device backup after cloud speech failed. */
+    speechRoute: SpeechRouteSchema.optional()
   })
   .strict()
 export type MeetingRecord = z.infer<typeof MeetingRecordSchema>

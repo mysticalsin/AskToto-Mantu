@@ -300,15 +300,23 @@ export function MeetingRecordList({
 /** The saved-meeting record: decisions, open questions and actions with transcript citations the owner can correct. */
 export function MeetingRecordPanel({
   file,
-  onJump
+  onJump,
+  onLoaded
 }: {
   file: string
   onJump(item: RecordItem): void
+  /** Called with each record read, so Review can show what the record knows beyond its items (the speech route). */
+  onLoaded?(record: MeetingRecord): void
 }): JSX.Element | null {
   const [record, setRecord] = useState<MeetingRecord | null>(null)
+  // A ref, so a caller's inline callback never makes the record reload on every render.
+  const loadedRef = useRef(onLoaded)
+  loadedRef.current = onLoaded
   const load = useCallback(async () => {
     try {
-      setRecord((await window.toto?.meetingRecord?.get(file)) ?? null)
+      const loaded = (await window.toto?.meetingRecord?.get(file)) ?? null
+      setRecord(loaded)
+      if (loaded) loadedRef.current?.(loaded)
     } catch {
       setRecord(null)
     }

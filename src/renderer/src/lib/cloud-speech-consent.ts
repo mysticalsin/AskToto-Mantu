@@ -6,6 +6,7 @@ import { selectCloudSpeechStartRoute } from './cloud-speech-startup'
 import { CLOUD_SPEECH_DISCLOSURE_VERSION } from '@shared/cloud-speech'
 import type { CloudSpeechConsentAcknowledgement } from './cloud-speech-listen'
 import { cloudSpeechConsentMatches } from './cloud-speech-listen'
+import { leanStartMessage, onDeviceStartAcknowledgement, planOnDeviceStart } from './listen-on-device-switch'
 
 export interface CloudSpeechConsentRequest {
   rescueExisting: boolean
@@ -22,6 +23,9 @@ export interface CloudSpeechConsentAccepted {
 
 export interface CloudSpeechConsentFlow {
   request: CloudSpeechConsentRequest | null
+  /** A start that will run on the on-device backup because cloud speech is unavailable (LS-2); the prompt starts it. */
+  deferredStart?: CloudSpeechConsentAccepted | null
+  takeDeferredStart?(): CloudSpeechConsentAccepted | null
   cancel(): void
   accept(): CloudSpeechConsentAccepted | null
   authorizeSettingsStart(
@@ -35,11 +39,13 @@ type CurrentSettingsRef = {
   current: {
     brokerSpeech?: { transport?: string; engine?: string }
     audioSource?: AudioSource
+    enterpriseLive?: unknown
   } | null
 }
 
 export function useCloudSpeechConsent(settingsRef: CurrentSettingsRef, onNotice: (message: string) => void) {
   const [request, setRequest] = useState<CloudSpeechConsentRequest | null>(null)
+  const [deferredStart, setDeferredStart] = useState<CloudSpeechConsentAccepted | null>(null)
   const checking = useRef(false)
 
   const begin = useCallback(
@@ -50,7 +56,7 @@ export function useCloudSpeechConsent(settingsRef: CurrentSettingsRef, onNotice:
         source === 'mic' ? ['microphone'] : source === 'system' ? ['system'] : ['microphone', 'system']
       void window.toto
         .cloudSpeechCapability()
-        .then((capability) => {
+        .then(async (capability) => {
           const latest = settingsRef.current
           if (
             latest?.brokerSpeech?.transport !== 'broker-v1' ||
@@ -61,8 +67,21 @@ export function useCloudSpeechConsent(settingsRef: CurrentSettingsRef, onNotice:
             return
           }
           const selected = selectCloudSpeechStartRoute(capability, engine)
+          // Offline, not enrolled or route not ready: a meeting can start on the on-device backup when it is ready.
+          const offline = typeof navigator !== 'undefined' && navigator.onLine === false
+          const refusal = offline ? 'TRANSPORT' : selected.ok ? null : selected.code
+          const plan = refusal
+            ? await planOnDeviceStart({ refusal, enterpriseLive: latest?.enterpriseLive, bridge: window.toto })
+            : null
+          if (plan?.code) {
+            setDeferredStart({ rescueExisting, consent: onDeviceStartAcknowledgement(engine, tracks, plan.code) })
+            return
+          }
           if (!selected.ok) {
-            onNotice(`Cloud speech is unavailable (${selected.code}). Listen did not start.`)
+            onNotice(
+              leanStartMessage(selected.code, plan?.facts ?? null) ??
+                `Cloud speech is unavailable (${selected.code}). Listen did not start.`
+            )
             return
           }
           setRequest({ rescueExisting, engine, source, tracks, route: selected.selected })
@@ -76,6 +95,11 @@ export function useCloudSpeechConsent(settingsRef: CurrentSettingsRef, onNotice:
   )
 
   const cancel = useCallback((): void => setRequest(null), [])
+  const takeDeferredStart = useCallback((): CloudSpeechConsentAccepted | null => {
+    const current = deferredStart
+    setDeferredStart(null)
+    return current
+  }, [deferredStart])
   const authorizeStart = useCallback(
     (
       transport: string | undefined,
@@ -92,6 +116,7 @@ export function useCloudSpeechConsent(settingsRef: CurrentSettingsRef, onNotice:
         onNotice('Cloud speech settings changed. Start Listen again to review the current selection.')
         return false
       }
+      if (consent?.onDeviceFallback) return true // runs on-device: no cloud session, so no cloud consent is involved
       if (transport !== 'broker-v1') return true
       if (!engine || engine === 'unconfigured') {
         onNotice('Choose a configured cloud speech engine before starting Listen.')
@@ -138,5 +163,5 @@ export function useCloudSpeechConsent(settingsRef: CurrentSettingsRef, onNotice:
     }
   }, [request])
 
-  return { request, begin, authorizeStart, authorizeSettingsStart, cancel, accept }
+  return { request, deferredStart, takeDeferredStart, begin, authorizeStart, authorizeSettingsStart, cancel, accept }
 }

@@ -35,6 +35,19 @@ export function afterCloudTrackRecovered<T extends CloudTrackNoteSlots>(slots: T
   }
 }
 
+/** Whether `note` is one of the cloud track states above (reconnecting or lost, either side). */
+export function isCloudTrackNote(note: string | null | undefined): boolean {
+  return (['you', 'them'] as const).some(
+    (channel) =>
+      note === cloudTrackReconnectingMessage(sideOf(channel)) || note === cloudTrackLostMessage(sideOf(channel))
+  )
+}
+
+/** Both sides' cloud track notes cleared, nothing else: used when the cloud route is retired for the on-device backup. */
+export function withoutCloudTrackNotes<T extends CloudTrackNoteSlots>(slots: T): T {
+  return afterCloudTrackRecovered(afterCloudTrackRecovered(slots, 'you'), 'them')
+}
+
 /**
  * The two renderer listeners for main's cloud track events, scoped to one capture. `isCurrent` fences a late
  * event from a retired session; `themDegraded` is Listen's independent 'them' cause slot, kept in step so a
@@ -43,7 +56,9 @@ export function afterCloudTrackRecovered<T extends CloudTrackNoteSlots>(slots: T
 export function cloudTrackListeners<T extends CloudTrackNoteSlots>(
   isCurrent: () => boolean,
   themDegraded: { current: CaptureDegraded | null },
-  setState: (update: (state: T) => T) => void
+  setState: (update: (state: T) => T) => void,
+  /** Main spent its reconnect budget for this track (the lost note is showing); the caller may continue elsewhere. */
+  onLost?: (channel: 'you' | 'them') => void
 ): {
   onError: (message: string, info?: { channel: 'you' | 'them'; recovering: boolean }) => void
   onRecovered: (channel: 'you' | 'them') => void
@@ -55,6 +70,7 @@ export function cloudTrackListeners<T extends CloudTrackNoteSlots>(
       const note = cloudTrackErrorNote(info.channel, info.recovering)
       if (info.channel === 'them') themDegraded.current = note
       setState((s) => ({ ...s, error: note.note, captureDegraded: note }))
+      if (!info.recovering) onLost?.(info.channel)
     },
     onRecovered: (channel) => {
       if (!isCurrent()) return

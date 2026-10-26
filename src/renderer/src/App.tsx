@@ -115,7 +115,7 @@ import { useConversationMemory } from './lib/conversation-memory'
 import { useAppSoundCues } from './lib/app-sound-cues'
 import { useAddKeyNudgeExpired } from './lib/add-key-nudge'
 import { resolveReviewRecap } from './lib/review-recap'
-import { useWebgpuFallbackNote } from './lib/asr-fallback-notes'
+import { engineFallbackPatch, useWebgpuFallbackNote } from './lib/asr-fallback-notes'
 import { useEscapeKeyListener, useSettingsShortcut, useSettingsWindowMode } from './lib/overlay-window-effects'
 import { useUpdateReadySubscription, type UpdateReadyState } from './lib/update-ready'
 import { DEFAULT_SHORTCUTS, ASK_MEMORY_IDLE_MS } from '@shared/ipc'
@@ -420,7 +420,7 @@ export function App(): JSX.Element {
     (l) => onQuestionRef.current(l),
     settings?.asrCorrections,
     // Persist a mid-session engine fallback to Settings (checkable after the fact) instead of a live banner.
-    () => void patch({ asrLastFallbackAt: Date.now() }),
+    (reason) => void patch(engineFallbackPatch(reason, Date.now())),
     settings?.micDeviceId,
     settings?.asrEntityBias ? entityNames : undefined,
     // MQA-270 (B7): lets the whisper prewarm skip itself on parakeet/apple installs — see useListen.

@@ -26,6 +26,7 @@ import {
   createSpeechPackService
 } from './features/components'
 import { registerSpeechPackIpc } from './ipc/speech-pack-ipc'
+import { registerSpeechRouteIpc } from './ipc/speech-route-ipc'
 import { hostAllowed } from './net/egress-policy'
 import { auditLog } from './logger'
 import {
@@ -320,6 +321,12 @@ export function startSpeechPackDesktop(options: {
     service,
     backupAction: backup ? (value) => backupActionResult(backup, value) : undefined
   })
+  // The renderer's report that a meeting continued on the on-device backup (LS-2): audit plus the saved route.
+  const unregisterRoute = registerSpeechRouteIpc({
+    ipcMain: options.ipcMain,
+    assertMainWindow: options.assertMainWindow,
+    audit: (event, detail) => auditLog(event, detail)
+  })
   const offload = options.offload
     ? startComponentOffload({
         service,
@@ -332,6 +339,7 @@ export function startSpeechPackDesktop(options: {
     : null
   const unregister = (): void => {
     offload?.stop()
+    unregisterRoute()
     unregisterSpeech()
   }
   const stopPoll = startSpeechPackPoll(refresh)

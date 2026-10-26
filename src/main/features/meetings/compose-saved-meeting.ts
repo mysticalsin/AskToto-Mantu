@@ -5,6 +5,7 @@ import { meetingDurationMinutes } from '@shared/meeting-duration'
 import { recapStatusValidationError } from '@shared/recap-status'
 import { parseRecapMarkdown } from '../../transcripts-recap'
 import { buildMeetingSaveDocument } from './meeting-save-document'
+import { speechRouteFor } from './speech-route-store'
 import { renderMeetingTranscriptAsync } from './meeting-speech'
 import { refuseReservedSpeechProse } from './speech-provenance'
 import { speakerLabel } from './transcript-format'
@@ -51,7 +52,8 @@ export async function composeSavedMeeting(
     participants,
     tags,
     summaryOnly,
-    transcript
+    transcript,
+    speechRoute: speechRouteFor(started)
   })
   return { started, title, durMin, document }
 }

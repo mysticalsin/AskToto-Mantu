@@ -63,7 +63,9 @@ export const CloudSpeechSettingsSchema = z.object({
   /** Existing provider selection remains in place for legacy cloud speech. */
   cloudSttProvider: z.enum([...DIRECT_STT_PROVIDER_IDS, 'unconfigured']).default('unconfigured'),
   /** A finite load union preserves refusal without retaining arbitrary malformed user data. */
-  brokerSpeech: BrokerSpeechSettingsLoadSchema
+  brokerSpeech: BrokerSpeechSettingsLoadSchema,
+  /** A meeting continued on the on-device backup because cloud speech failed (LS-2). Same checkable-in-Settings contract as `asrLastFallbackAt`. */
+  speechLastCloudFallbackAt: z.number().nullable().default(null)
 })
 
 export type CloudSpeechSettings = z.infer<typeof CloudSpeechSettingsSchema>
@@ -76,7 +78,8 @@ export const CLOUD_SPEECH_FEATURE = defineSettingsFeature({
 export const DEFAULT_CLOUD_SPEECH_SETTINGS: CloudSpeechSettings = {
   enterpriseLive: { managed: false, inferenceMode: 'legacy', summaryOnly: false },
   cloudSttProvider: 'unconfigured',
-  brokerSpeech: DEFAULT_BROKER_SPEECH_SETTINGS
+  brokerSpeech: DEFAULT_BROKER_SPEECH_SETTINGS,
+  speechLastCloudFallbackAt: null
 }
 
 export type BrokerSpeechSettingsResult =

@@ -3,10 +3,7 @@ import type { TranscriptLine } from '@shared/ipc'
 import { ensureWhisperWorkerProfile } from './whisper-profile-admission'
 import { collapseRepeatedPhrase, isNonSpeechLine, repeatKey } from '@shared/transcript-filter'
 import { detectLanguage, detectLanguages } from '@shared/lang-id'
-import {
-  resolveEnterpriseLiveProfile,
-  type EnterpriseLiveProfile
-} from '@shared/enterprise-live-profile'
+import { resolveEnterpriseLiveProfile, type EnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { effectiveCloudSttProvider } from '@shared/cloud-stt-provider'
 import {
   resolveNova3LanguageQuery,
@@ -29,7 +26,7 @@ import { withDiagnosedThemNote } from './screen-permission-copy'
 import { sysRetryDelayMs } from './loopback-retry'
 import type { CloudSpeechController } from './cloud-speech-controller'
 import type { CloudSpeechEvent } from '@shared/cloud-speech'
-import type { Capture, Track } from '@shared/contracts/speech'
+import type { Track } from '@shared/contracts/speech'
 import type { BrokerSpeechSettingsLoaded } from '@shared/broker-speech-settings'
 import {
   cloudFinalLineFields,
@@ -40,6 +37,7 @@ import {
   type CloudSpeechConsentAcknowledgement
 } from './cloud-speech-listen'
 import {
+  audioSourceForTracks,
   captureHealthForTrack,
   captureHealthIfCurrent,
   createListenCaptureState,
@@ -108,13 +106,16 @@ import {
   THEM_LOST_MSG,
   THEM_SILENT_MSG,
   captureStartFailureMessage,
-  cloudSpeechStartMessage,
   looksLikeNetworkError,
+  missingSideNote,
   noteAfterDecodedWindow,
   revokedCaptureMessage
 } from './listen-notes'
-import { cloudTrackListeners } from './listen-cloud-track'
-import { resolveStartEngine, whisperFallbackGate } from './listen-engine-fallback'
+import { cloudTrackListeners, isCloudTrackNote, withoutCloudTrackNotes } from './listen-cloud-track'
+import { loadParakeet, noteAfterCapture, resolveStartEngine, whisperFallbackGate } from './listen-engine-fallback'
+import { createOnDeviceSwitch, legacyStartRefusal } from './listen-on-device-switch'
+import type { AudioSource, BrokerStartInput, ListenApi } from './listen-api-types'
+export type { AudioSource, ListenApi } from './listen-api-types'
 import { feedEmptyIsEcho, trimQueue } from './listen-queue-policy'
 import { classifyTurn, type TurnTrigger } from './listen-question'
 import { recognizerStatusFor, statusAfterLanguageChange, type RecognizerStatus } from './listen-recognizer-status'
@@ -168,70 +169,11 @@ const MAX_CONSECUTIVE_DUPES = 2
 const PARAKEET_MAX_FAILURES = 3 // consecutive Parakeet failures → fall back to Whisper for the rest of the session
 const PARAKEET_EMPTY_RUN_MAX = 5 // consecutive '' returns on flowing audio → treat as engine stall, fall back to Whisper
 const THEM_WATCHDOG_MS = 20_000 // 20 s with the 'them' channel open but no window emitted → surface soft note
-export type AudioSource = 'mic' | 'system' | 'both'
 type Speaker = 'them' | 'you'
 type LiveAudioWindow = { audio: Float32Array; speaker: Speaker; partial?: boolean; startedAt?: number }
 
 type Channel = ListenAudioChannel
 type MicCapture = ListenMicCapture
-interface BrokerStartInput {
-  epoch: number
-  captureId: string
-  capture: Capture
-  consent: CloudSpeechConsentAcknowledgement
-}
-
-export interface ListenApi {
-  listening: boolean
-  /** True only once capture is actually confirmed (mic and/or system audio channel open) — see the
-   *  `capturing` field on the internal state above for why this must not be conflated with `listening`. */
-  capturing: boolean
-  paused: boolean
-  ready: boolean
-  loading: boolean
-  lines: TranscriptLine[]
-  error: string | null
-  loadingPct: number | null // model-loading progress when the worker reports it; otherwise null
-  // True once the active worker reports that 'best' quality was requested but did NOT get the WebGPU/
-  // large model (no bundled model, no WebGPU adapter, or a WebGPU load failure) — every packaged build
-  // hits this, since the large model is deliberately excluded from release resources. Lets a caller show
-  // an honest "reduced" state instead of the toggle silently always running whisper-base.
-  qualityDegraded: boolean
-  /** Non-null while a requested capture side isn't being heard (see CaptureDegraded above). */
-  captureDegraded: CaptureDegraded | null
-  /** Current-session microphone format/selection facts; never includes a device ID, label, or audio. */
-  captureHealth: CaptureHealth | null
-  /** Low-priority current-session cue; true only after bounded live mic silence without admitted speech. */
-  noSpeechWarning: boolean
-  recognizerStatus: RecognizerStatus | null
-  /** Set only when main force-ended the meeting capture (lock, sleep, sign-out); null for a normal Stop. */
-  endedBy: { reason: string; startedAt: number } | null
-  start: (
-    source: AudioSource,
-    quality?: 'best' | 'fast',
-    engine?: 'whisper' | 'parakeet' | 'apple' | 'cloud',
-    language?: string,
-    startedAt?: number,
-    cloudConsent?: CloudSpeechConsentAcknowledgement
-  ) => Promise<void>
-  /** Stop observer receives `drained` after ordinary completion, `aborted` after a decoder crash, or
-   *  `revoked` when main forcibly ends the owning capture. `text()` is current at callback time but not
-   *  guaranteed complete. Skipped if a fresh start() supersedes Stop. */
-  stop: (onDrained?: StopDrainCallback) => void
-  /** Suspend capture without ending the meeting — the transcript, worker, and (on macOS) the fragile
-   *  system-audio loopback session all stay warm so resume() picks back up mid-session. */
-  pause: () => void
-  resume: () => void
-  clear: () => void
-  text: () => string
-  /** The committed lines right now, read from the ref (state lags a render), for a save after the drain. */
-  getLines: () => TranscriptLine[]
-  /** Apply a changed spoken-language setting to the RUNNING session (no capture restart): Whisper gets
-   *  a warm re-init (the worker updates its language-follow seed before the already-loaded early
-   *  return), Apple Speech reads settings per window main-side, Parakeet always auto-detects. */
-  setLanguage: (language: string) => Promise<void>
-}
-
 /** Escapes regex metacharacters so a user-typed correction word can't corrupt the pattern. */
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -1491,7 +1433,8 @@ export function useListen(
       startingRef.current = startOwner
       try {
         const configuredBroker = brokerSpeechRef.current
-        const brokerMode = configuredBroker?.transport === 'broker-v1'
+        const brokerMode = configuredBroker?.transport === 'broker-v1' && !cloudConsent?.onDeviceFallback
+        engine = cloudConsent?.onDeviceFallback ? 'parakeet' : engine
         if (configuredBroker?.transport === 'refused' || (brokerMode && configuredBroker.engine === 'unconfigured')) {
           setState((s) => ({ ...s, error: 'Broker speech settings are invalid or unconfigured.' }))
           return
@@ -1652,6 +1595,7 @@ export function useListen(
         cloudSpeechControllerRef.current?.dispose()
         cloudSpeechControllerRef.current = null
         cloudSegmentLinesRef.current.clear()
+        onDevice.begin()
         captureMonotonicStartRef.current = performance.now()
         sessionStartedAtRef.current = startedAt
         queue.current = []
@@ -1707,6 +1651,7 @@ export function useListen(
           return
         }
         meetingAdmittedRef.current = true
+        if (cloudConsent?.onDeviceFallback) onDevice.reportStart(cloudConsent.onDeviceFallback.code)
         const micP: Promise<MicCapture> | null =
           source === 'mic' || source === 'both'
             ? acquireMic(micDeviceIdRef.current, startedAt, micAcquisitionAbortRef.current?.signal)
@@ -1780,7 +1725,8 @@ export function useListen(
             const track = cloudTrackListeners(
               () => (liveRef.current || cloudSttFinalizingRef.current) && sessionEpochRef.current === myEpoch,
               themDegradedRef,
-              setState
+              setState,
+              () => onDevice.attempt('TRANSPORT', myEpoch, () => undefined)
             )
             const offErr = window.toto.onCloudSttError(track.onError)
             const offRecovered = window.toto.onCloudSttTrackRecovered(track.onRecovered)
@@ -1808,10 +1754,12 @@ export function useListen(
               }
               if (!started?.ok) {
                 console.warn('[listen] cloud STT start failed:', started?.error || started?.code)
-                failAdmittedCapture(cloudSpeechStartMessage(started?.code), {
-                  forceCloudStop: true,
-                  cloudCaptureId
-                })
+                onDevice.attempt(legacyStartRefusal(started?.code), myEpoch, (lean) =>
+                  failAdmittedCapture(lean ?? onDevice.startMessage(started?.code), {
+                    forceCloudStop: true,
+                    cloudCaptureId
+                  })
+                )
                 return
               }
               if (!listenSpeechEngine('cloud', started.provider)) {
@@ -1823,6 +1771,7 @@ export function useListen(
               }
               if (!updateCaptureEngine(myEpoch, 'cloud', started.provider)) return
               readyRef.current = true
+              onDevice.established()
               setState((s) => ({ ...s, ready: true, loading: false, loadingPct: null }))
               if (readyRef.current) pump() // drain windows captured while WS connected
             } catch (e) {
@@ -1845,31 +1794,24 @@ export function useListen(
             loadedQualityRef.current = null
             readyRef.current = false
             setState((s) => ({ ...s, loading: true, loadingPct: null }))
-            try {
-              const st = await window.toto.parakeetStatus()
-              if (!captureAdmissionIsOpen(myEpoch)) return
-              if (!st.ready) {
-                const off = window.toto.onParakeetProgress((pct) => setState((s) => ({ ...s, loadingPct: pct })))
-                try {
-                  const r = await window.toto.parakeetEnsure()
-                  if (!r?.ok) throw new Error(r?.error || 'parakeet model unavailable')
-                } finally {
-                  off()
-                }
-              }
-              if (!captureAdmissionIsOpen(myEpoch)) return
+            const loaded = await loadParakeet(
+              window.toto,
+              () => captureAdmissionIsOpen(myEpoch),
+              (pct) => setState((s) => ({ ...s, loadingPct: pct }))
+            )
+            if (loaded === 'closed') return
+            if (loaded === 'ready') {
               readyRef.current = true
               setState((s) => ({ ...s, ready: true, loading: false, loadingPct: null }))
               pump()
-            } catch (e) {
-              if (!captureAdmissionIsOpen(myEpoch)) return
+            } else {
               const whisperGate = whisperFallbackGate(enterpriseLiveRef.current)
               if (!whisperGate.ok) {
                 console.warn('[listen] parakeet unavailable; CLOUD_ONLY blocks Whisper fallback')
                 failAdmittedCapture(whisperGate.error)
                 return
               }
-              console.warn('[listen] parakeet unavailable, using whisper:', (e as Error)?.message)
+              console.warn('[listen] parakeet unavailable, using whisper:', loaded.failed.message)
               if (!updateCaptureEngine(myEpoch, 'whisper')) return
               engineRef.current = 'whisper'
             }
@@ -2060,16 +2002,7 @@ export function useListen(
         }
 
         // At least one side is live → we ARE listening. Surface a soft note if the other side is missing.
-        let note: string | null = null
-        if (source === 'both' && micCaptured && !sysCaptured) {
-          note = isWindows
-            ? 'System audio unavailable. Listening to your microphone only. Check that the meeting plays through your default output device.'
-            : isSysPermDenied
-              ? 'System audio needs Screen Recording permission. Listening to microphone only; grant it in System Settings → Privacy & Security → Screen Recording, then restart Listen.'
-              : 'System audio unavailable. Listening to your microphone only. Grant Screen Recording to hear the other side.'
-        } else if (source === 'both' && !micCaptured && sysCaptured) {
-          note = 'Microphone unavailable. Listening to system audio only.'
-        }
+        const note = missingSideNote(source, micCaptured, sysCaptured, isSysPermDenied, isWindows)
         // Keep the missing-side diagnosis in compact chrome, independently of the Copilot error banner.
         // note is non-null only for both-source capture with exactly one side up; micCaptured identifies that side.
         const captureDegraded: CaptureDegraded | null = note
@@ -2084,7 +2017,7 @@ export function useListen(
           captureDegraded,
           listening: true,
           capturing: capturedTracks.length > 0,
-          error: engineRef.current === 'whisper' ? (s.error ?? note) : note,
+          error: noteAfterCapture(engineRef.current, s.error, note, !!cloudConsent?.onDeviceFallback),
           loading: !readyRef.current && (engineRef.current !== 'whisper' || s.error === null || s.loading)
         }))
 
@@ -2213,13 +2146,84 @@ export function useListen(
     [clearProvisional, closeChannel, disarmNetworkRetry]
   )
   failAdmittedCaptureRef.current = failAdmittedCapture
+  // Cloud speech failed and the on-device backup may take over (LS-2): listen-on-device-switch decides, these are the effects.
+  const onDevice = useMemo(
+    () =>
+      createOnDeviceSwitch({
+        bridge: () => window.toto,
+        isOpen: captureAdmissionIsOpen,
+        profile: () => enterpriseLiveRef.current,
+        startedAt: () => sessionStartedAtRef.current,
+        elapsedMs: () =>
+          sessionStartedAtRef.current !== undefined
+            ? Date.now() - sessionStartedAtRef.current
+            : performance.now() - captureMonotonicStartRef.current,
+        retireCloud: () => {
+          const controller = cloudSpeechControllerRef.current
+          const captureId = cloudCaptureIdRef.current ?? undefined
+          cloudSpeechControllerRef.current = null
+          activeBrokerSpeechRef.current = null
+          brokerConsentRef.current = null
+          engineRef.current = 'parakeet' // queued windows now wait for the engine; nothing is pushed to the cloud
+          readyRef.current = false
+          void controller?.cancel()
+          controller?.dispose()
+          cloudSttUnsubRef.current?.()
+          cloudSttUnsubRef.current = null
+          if (!controller) void window.toto.cloudSttStop({ force: true, captureId }).catch(() => {})
+          cloudCaptureIdRef.current = null
+          cloudSttFinalizingRef.current = false
+          cloudSttPushesRef.current.clear()
+          cloudSegmentLinesRef.current.clear()
+        },
+        announce: (note) => {
+          if (isCloudTrackNote(themDegradedRef.current?.note)) themDegradedRef.current = null
+          setState((s) => ({
+            ...withoutCloudTrackNotes(s),
+            error: note,
+            ready: false,
+            loading: true,
+            loadingPct: null,
+            recognizerStatus: recognizerStatusFor('parakeet', null, asrLanguageRef.current, null)
+          }))
+        },
+        restartChannels: async (epoch) => {
+          const open = (['you', 'them'] as const).flatMap((sp) => {
+            const channel = channels.current[sp]
+            return channel ? [{ sp, stream: channel.stream, mic: channel.micCapture }] : []
+          })
+          for (const { sp } of open) closeChannel(sp, undefined, { retainStream: true, retainCaptureState: true })
+          if (!updateCaptureEngine(epoch, 'parakeet')) return false
+          parakeetFailures.current = 0
+          for (const { sp, stream, mic } of open) if (!(await openChannel(sp, stream, epoch, mic))) return false
+          return true
+        },
+        loadParakeet: async (epoch) => {
+          const loaded = await loadParakeet(
+            window.toto,
+            () => captureAdmissionIsOpen(epoch),
+            (pct) => setState((s) => ({ ...s, loadingPct: pct }))
+          )
+          return typeof loaded === 'string' ? loaded : 'unavailable'
+        },
+        ready: () => {
+          readyRef.current = true
+          setState((s) => ({ ...s, ready: true, loading: false, loadingPct: null }))
+          pump()
+        },
+        fail: failAdmittedCapture,
+        onFallback: (reason) => onFallbackRef.current?.(reason)
+      }),
+    []
+  )
   const brokerOwnerCallbacks = cloudSpeechListenOwnerCallbacks(
     (identity, reason) =>
       captureAdmissionIsOpen(identity.epoch) &&
       cloudCaptureIdRef.current === identity.captureId &&
       activeBrokerSpeechRef.current?.transport === 'broker-v1' &&
       (reason === 'ceiling' || !cloudSttFinalizingRef.current),
-    failAdmittedCapture
+    failAdmittedCapture,
+    onDevice.attempt
   )
   startBrokerSessionRef.current = (input) =>
     startCloudSpeechSession(input, {
@@ -2260,8 +2264,10 @@ export function useListen(
         }
       },
       fail: failAdmittedCapture,
+      retired: () => onDevice.claimed(sessionEpochRef.current),
       setReady: () => {
         readyRef.current = true
+        onDevice.established()
         setState((s) => ({ ...s, ready: true, loading: false, loadingPct: null }))
       }
     })
@@ -2274,14 +2280,7 @@ export function useListen(
       return
     }
     const requested = previous.state.requestedTracks
-    const source: AudioSource =
-      requested.length === 2
-        ? 'both'
-        : requested[0] === 'microphone'
-          ? 'mic'
-          : requested[0] === 'system'
-            ? 'system'
-            : 'both'
+    const source = audioSourceForTracks(requested)
     const generation = sessionEpochRef.current + 1
     const captureId = crypto.randomUUID()
     stoppingRef.current = false

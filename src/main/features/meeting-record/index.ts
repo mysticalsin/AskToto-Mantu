@@ -1,6 +1,7 @@
 /** Public surface of the structured meeting record (G78). Other modules reach it only through this file. */
 import { join } from 'node:path'
 import { UNAVAILABLE_RECORD, type MeetingRecord, type MeetingRecordEdit } from '@shared/meeting-record'
+import type { SpeechRoute } from '@shared/speech-route'
 import type { TranscriptLine } from '@shared/transcript-line'
 import { safeMeetingBasename } from '../../meeting-path'
 import { buildMeetingRecord } from './build-record'
@@ -14,6 +15,7 @@ export interface MeetingRecordSource {
   recap?: string
   lines?: TranscriptLine[]
   startedAt?: number
+  speechRoute?: SpeechRoute
 }
 
 export interface MeetingRecordServiceDeps {
@@ -39,7 +41,13 @@ export function createMeetingRecordService(deps: MeetingRecordServiceDeps): Meet
       const meeting = await deps.readMeeting(safeName)
       if (!meeting.ok) return UNAVAILABLE_RECORD
       const edits = await readRecordEdits(deps.store, deps.folder(), safeName)
-      return buildMeetingRecord(meeting.recap ?? '', meeting.lines ?? [], edits, meeting.startedAt ?? null)
+      return buildMeetingRecord(
+        meeting.recap ?? '',
+        meeting.lines ?? [],
+        edits,
+        meeting.startedAt ?? null,
+        meeting.speechRoute
+      )
     },
     async edit(file, op) {
       const safeName = safeMeetingBasename(file)

@@ -137,18 +137,69 @@ export function captureStartFailureMessage(input: CaptureStartFailureInput): str
   return `Couldn't start the microphone or system audio. ${mic}${system}`
 }
 
-/** Fixed copy for a cloud connect failure; the raw transport text stays in the log. */
-export function cloudSpeechStartMessage(code: string | null | undefined): string {
+/** What the lean on-device backup is doing, for copy only. `null` is a package that bundles Parakeet (no backup). */
+export type SpeechBackupCopy = { state: string; pct: number | null } | null | undefined
+
+/**
+ * Exact text of the live note shown when a meeting runs on the on-device backup because cloud speech could not serve it.
+ * Exact-string contract like the notes above, so a later unrelated note is never cleared by mistake.
+ */
+export const ON_DEVICE_FALLBACK_NOTE = "Using on-device speech: cloud speech isn't available right now."
+
+const backupSuffix = (backup: SpeechBackupCopy): string | null => {
+  if (!backup || backup.state === 'not-applicable' || backup.state === 'ready') return null
+  if (backup.state === 'waiting' || backup.state === 'downloading' || backup.state === 'verifying') {
+    const pct = backup.pct === null ? '' : ` (${Math.max(0, Math.min(99, Math.floor(backup.pct)))}%)`
+    return `The on-device backup is still downloading${pct}; try again in a few minutes.`
+  }
+  return "The on-device backup isn't available."
+}
+
+/**
+ * Fixed copy for a cloud connect failure; the raw transport text stays in the log. On a lean package the advice to
+ * "choose on-device speech" is a dead end until the backup is ready, so it appears only then; otherwise the copy says what
+ * the backup is doing. A package that bundles Parakeet (`backup` null) keeps its copy exactly.
+ */
+export function cloudSpeechStartMessage(code: string | null | undefined, backup?: SpeechBackupCopy): string {
+  const suffix = code === 'CLOUD_ONLY' ? null : backupSuffix(backup)
   switch (code) {
     case 'CONNECT':
     case 'EGRESS':
-      return "Couldn't reach the cloud speech service. Check your connection and try again, or choose on-device speech in Settings → Audio."
+      return suffix
+        ? `Couldn't reach cloud speech. ${suffix}`
+        : "Couldn't reach the cloud speech service. Check your connection and try again, or choose on-device speech in Settings → Audio."
     case 'CREDENTIALS':
     case 'UNCONFIGURED':
-      return "Cloud speech isn't set up on this device. Choose on-device speech in Settings → Audio, or ask your administrator."
+      return suffix
+        ? `Cloud speech isn't set up on this device. ${suffix}`
+        : "Cloud speech isn't set up on this device. Choose on-device speech in Settings → Audio, or ask your administrator."
     case 'CLOUD_ONLY':
       return "Your organization requires cloud speech, and it isn't available right now. Try again later."
     default:
-      return "Cloud speech couldn't start. Try again, or choose on-device speech in Settings → Audio."
+      return suffix
+        ? `Cloud speech couldn't start. ${suffix}`
+        : "Cloud speech couldn't start. Try again, or choose on-device speech in Settings → Audio."
   }
+}
+
+/**
+ * The soft note for a both-source capture where exactly one side came up (null when nothing is missing). The Mac copy
+ * covers both causes of a missing far side: a denied Screen Recording permission, or a loopback that simply failed.
+ */
+export function missingSideNote(
+  source: 'mic' | 'system' | 'both',
+  micCaptured: boolean,
+  sysCaptured: boolean,
+  sysPermDenied: boolean,
+  windows: boolean
+): string | null {
+  if (source === 'both' && micCaptured && !sysCaptured) {
+    return windows
+      ? 'System audio unavailable. Listening to your microphone only. Check that the meeting plays through your default output device.'
+      : sysPermDenied
+        ? 'System audio needs Screen Recording permission. Listening to microphone only; grant it in System Settings → Privacy & Security → Screen Recording, then restart Listen.'
+        : 'System audio unavailable. Listening to your microphone only. Grant Screen Recording to hear the other side.'
+  }
+  if (source === 'both' && !micCaptured && sysCaptured) return 'Microphone unavailable. Listening to system audio only.'
+  return null
 }

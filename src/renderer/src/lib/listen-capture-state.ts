@@ -252,3 +252,9 @@ export function micRecoveredState<T extends NoteSlots>(
     captureDegraded: degradedAfterMicRecovery(state.captureDegraded, themDegraded, wantsSystem, hasThemChannel)
   }
 }
+
+/** The audio source a capture asked for, from its requested tracks (both when unknown, as a resumed capture assumes). */
+export function audioSourceForTracks(requested: readonly Track[]): 'mic' | 'system' | 'both' {
+  if (requested.length === 2) return 'both'
+  return requested[0] === 'microphone' ? 'mic' : requested[0] === 'system' ? 'system' : 'both'
+}

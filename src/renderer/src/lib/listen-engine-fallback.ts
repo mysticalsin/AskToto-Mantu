@@ -5,11 +5,14 @@ import {
   type EnterpriseLiveProfile
 } from '@shared/enterprise-live-profile'
 import { shouldUseCloudSttEngine } from '@shared/cloud-stt-provider'
+import { ON_DEVICE_FALLBACK_NOTE } from './listen-notes'
 
 /** Engines Listen can start with. */
 export type ListenStartEngine = 'whisper' | 'parakeet' | 'apple' | 'cloud'
 
-export type StartEngineGate = { ok: true; engine: ListenStartEngine } | { ok: false; engine: ListenStartEngine; error: string }
+export type StartEngineGate =
+  | { ok: true; engine: ListenStartEngine }
+  | { ok: false; engine: ListenStartEngine; error: string }
 
 /**
  * Start-time engine resolution under the enterprise-live profile. A managed cloud profile prefers the cloud adapter
@@ -31,4 +34,54 @@ export function whisperFallbackGate(
 ): { ok: true } | { ok: false; error: string } {
   const gate = assertCloudOnlyAllowsEngine(resolveEnterpriseLiveProfile(enterpriseLive ?? {}), 'whisper')
   return gate.ok ? { ok: true } : { ok: false, error: gate.error || CLOUD_ONLY_LOCAL_FALLBACK_BLOCKED }
+}
+
+/** What a failed Parakeet load carries back to the caller that decides whether Whisper may take over. */
+export type ParakeetLoad = 'ready' | 'closed' | { failed: Error }
+
+/**
+ * Loads the on-device Parakeet engine for the open capture: status, then a model fetch with progress when it is not
+ * ready. 'closed' means the capture ended while it loaded, so the caller does nothing more. Shared by a Parakeet start
+ * and by the cloud-to-on-device switch, so both load it exactly the same way.
+ */
+export async function loadParakeet(
+  bridge: {
+    parakeetStatus(): Promise<{ ready: boolean }>
+    parakeetEnsure(): Promise<{ ok?: boolean; error?: string } | undefined>
+    onParakeetProgress(callback: (pct: number) => void): () => void
+  },
+  isOpen: () => boolean,
+  onProgress: (pct: number) => void
+): Promise<ParakeetLoad> {
+  try {
+    const status = await bridge.parakeetStatus()
+    if (!isOpen()) return 'closed'
+    if (!status.ready) {
+      const off = bridge.onParakeetProgress(onProgress)
+      try {
+        const ensured = await bridge.parakeetEnsure()
+        if (!ensured?.ok) throw new Error(ensured?.error || 'parakeet model unavailable')
+      } finally {
+        off()
+      }
+    }
+    return isOpen() ? 'ready' : 'closed'
+  } catch (error) {
+    return isOpen() ? { failed: error instanceof Error ? error : new Error(String(error)) } : 'closed'
+  }
+}
+
+/**
+ * The live note after the capture came up. Whisper keeps whatever note a failing load already showed. A meeting that began
+ * on the on-device backup because cloud speech was unavailable (`startedOnDevice`) shows that note, and a switch made
+ * earlier is never wiped by the (usually empty) missing-side note. Everything else takes the new note.
+ */
+export function noteAfterCapture(
+  engine: string,
+  current: string | null,
+  note: string | null,
+  startedOnDevice = false
+): string | null {
+  if (startedOnDevice) return current ?? ON_DEVICE_FALLBACK_NOTE
+  return engine === 'whisper' || current === ON_DEVICE_FALLBACK_NOTE ? (current ?? note) : note
 }

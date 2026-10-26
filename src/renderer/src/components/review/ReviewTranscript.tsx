@@ -1,9 +1,12 @@
+import { Fragment, useState, useSyncExternalStore } from 'react'
 import { Check, ChevronDown, Copy, FileText } from 'lucide-react'
 import type { TranscriptLine } from '@shared/ipc'
 import type { RecordItem } from '@shared/meeting-record'
+import { speechRouteDivider, type SpeechRoute } from '@shared/speech-route'
+import { liveSpeechRoute } from '../../lib/speech-route-live'
 import { MeetingRecordPanel } from '../MeetingRecordPanel'
 import { TextButton } from '../ui'
-import { clock, speakerDisplay } from './review-format'
+import { clock, clockMinutes, speakerDisplay } from './review-format'
 
 /** The Review screen's transcript disclosure: a one-click "Show Transcript" button while collapsed,
  *  the full speech transcript with a Copy action once opened. Presentational only; Review owns the state. */
@@ -28,22 +31,49 @@ export function ReviewTranscript({
     const t = item.citation.fromT
     setTimeout(() => document.querySelector(`[data-t="${t}"]`)?.scrollIntoView({ block: 'center' }), 50)
   }
+  // A saved meeting carries its speech route in its record; a meeting not saved yet has it in this window (LS-2).
+  const [saved, setSaved] = useState<{ file: string; route?: SpeechRoute; startedAt: number | null } | null>(null)
+  const live = useSyncExternalStore(liveSpeechRoute.subscribe, liveSpeechRoute.get, liveSpeechRoute.get)
+  const source = savedFile ? (saved?.file === savedFile ? saved : null) : live
+  const divider = speechRouteDivider(
+    source?.route,
+    source?.startedAt,
+    props.speechLines.map((line) => line.t)
+  )
   return (
     <>
-      {savedFile ? <MeetingRecordPanel file={savedFile} onJump={jump} /> : null}
-      <TranscriptDisclosure {...props} />
+      {savedFile ? (
+        <MeetingRecordPanel
+          file={savedFile}
+          onJump={jump}
+          onLoaded={(record) => setSaved({ file: savedFile, route: record.speechRoute, startedAt: record.startedAt })}
+        />
+      ) : null}
+      <TranscriptDisclosure {...props} divider={divider} />
     </>
   )
 }
 
-function TranscriptDisclosure({
+/** The one marker Review shows where a meeting moved from cloud to on-device speech. It is drawn from the saved route, never a transcript line. */
+export function SpeechRouteDivider({ at }: { at: number }): JSX.Element {
+  return (
+    <div role="separator" className="flex items-center gap-2 text-[11px] text-[color:var(--color-ink-3)]">
+      <span className="h-px flex-1 bg-[var(--color-hair-soft)]" />
+      <span>Continued with on-device speech at {clockMinutes(at)}</span>
+      <span className="h-px flex-1 bg-[var(--color-hair-soft)]" />
+    </div>
+  )
+}
+
+export function TranscriptDisclosure({
   speechLines,
   open,
   onOpenChange,
   copied,
   copyError,
-  onCopy
-}: TranscriptProps): JSX.Element {
+  onCopy,
+  divider = null
+}: TranscriptProps & { divider?: { index: number; at: number } | null }): JSX.Element {
   if (!open) {
     return (
       // Summary-first: the full transcript is hidden behind a one-click disclosure unless the user has
@@ -86,20 +116,26 @@ function TranscriptDisclosure({
         {speechLines.length === 0 ? (
           <div className="text-[13px] text-[color:var(--color-ink-2)]">No transcript captured.</div>
         ) : (
-          speechLines.map((l, i) => (
-            <div key={i} data-t={l.t} className="flex gap-2 text-[13px] leading-snug">
-              <span className="shrink-0 font-mono text-[10px] text-[color:var(--color-ink-3)]">{clock(l.t)}</span>
-              <span
-                className={
-                  'shrink-0 text-[10px] font-semibold uppercase ' +
-                  (l.speaker === 'them' ? 'text-[color:var(--color-ink-2)]' : 'text-[color:var(--color-ink-3)]')
-                }
-              >
-                {speakerDisplay(l)}
-              </span>
-              <span className="min-w-0 flex-1 break-words text-[color:var(--color-ink)]">{l.text}</span>
-            </div>
-          ))
+          <>
+            {speechLines.map((l, i) => (
+              <Fragment key={i}>
+                {divider?.index === i ? <SpeechRouteDivider at={divider.at} /> : null}
+                <div data-t={l.t} className="flex gap-2 text-[13px] leading-snug">
+                  <span className="shrink-0 font-mono text-[10px] text-[color:var(--color-ink-3)]">{clock(l.t)}</span>
+                  <span
+                    className={
+                      'shrink-0 text-[10px] font-semibold uppercase ' +
+                      (l.speaker === 'them' ? 'text-[color:var(--color-ink-2)]' : 'text-[color:var(--color-ink-3)]')
+                    }
+                  >
+                    {speakerDisplay(l)}
+                  </span>
+                  <span className="min-w-0 flex-1 break-words text-[color:var(--color-ink)]">{l.text}</span>
+                </div>
+              </Fragment>
+            ))}
+            {divider && divider.index >= speechLines.length ? <SpeechRouteDivider at={divider.at} /> : null}
+          </>
         )}
       </div>
     </section>

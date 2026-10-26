@@ -5,6 +5,7 @@
  */
 import { z } from 'zod'
 import type { RecapStatus } from './recap-status'
+import type { SpeechRoute } from './speech-route'
 import type { TranscriptLine } from './transcript-line'
 
 /** The frontmatter fields an outbound push may stamp on a saved meeting (Q07, D4-6). An enum, never a free
@@ -61,4 +62,6 @@ export interface RecallReadResult {
   /** Q07 (D4-3) — frontmatter `recap_edited: true`: a person changed the notes by hand, so a regeneration
    *  would replace their work and Review asks first. Cleared when a generation writes the recap. */
   recapEdited?: boolean
+  /** LS-2 — frontmatter `speech_route`: present only when the meeting continued on the on-device backup after cloud speech failed. */
+  speechRoute?: SpeechRoute
 }

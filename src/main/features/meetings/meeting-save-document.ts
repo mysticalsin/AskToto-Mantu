@@ -1,5 +1,6 @@
 import type { SaveMeeting } from '@shared/ipc'
 import { measuredDurationMs } from '@shared/meeting-duration'
+import { serializeSpeechRoute, type SpeechRoute } from '@shared/speech-route'
 import { escapeSpeechMarkers } from './speech-provenance'
 import { savedRevisionFrontmatter } from './transcript-checkpoint-binding'
 
@@ -17,6 +18,8 @@ export function buildMeetingSaveDocument(input: {
   tags: string[]
   summaryOnly: boolean
   transcript: string
+  /** Present only when the meeting continued on the on-device backup (LS-2); older meetings carry no such line. */
+  speechRoute?: SpeechRoute
 }): string {
   const { meeting: m, title, mode, started, durationMin, participants, tags, summaryOnly, transcript } = input
   const frontmatter = [
@@ -33,6 +36,7 @@ export function buildMeetingSaveDocument(input: {
     ...(m.recapStatus ? [`recap_status: ${m.recapStatus}`] : []),
     ...(tags.length ? [`topics: [${tags.map(yamlSafe).join(', ')}]`] : []),
     ...(summaryOnly ? ['retention: summary-only'] : []),
+    ...(input.speechRoute ? [`speech_route: "${serializeSpeechRoute(input.speechRoute)}"`] : []),
     ...savedRevisionFrontmatter(started, summaryOnly),
     'status: ready-for-followup',
     '---',

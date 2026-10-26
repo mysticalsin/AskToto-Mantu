@@ -8,6 +8,7 @@ import {
   type RecordItem,
   type RecordKind
 } from '@shared/meeting-record'
+import type { SpeechRoute } from '@shared/speech-route'
 import type { TranscriptLine } from '@shared/transcript-line'
 import { foldRecapLabel, parseRecapMarkdown } from '../../transcripts-recap'
 import { citeItem, supportsDue, supportsOwner } from './citations'
@@ -69,7 +70,8 @@ export function buildMeetingRecord(
   recapMarkdown: string,
   lines: readonly TranscriptLine[],
   edits: RecordEdits,
-  startedAt: number | null = null
+  startedAt: number | null = null,
+  speechRoute?: SpeechRoute
 ): MeetingRecord {
   const recap = recapMarkdown.trim()
   const summaryOnly = lines.length === 0
@@ -126,6 +128,7 @@ export function buildMeetingRecord(
     items: items.slice(0, MEETING_RECORD_MAX_ITEMS),
     summaryOnly,
     orphanedEdits,
-    startedAt
+    startedAt,
+    ...(speechRoute ? { speechRoute } : {})
   }
 }

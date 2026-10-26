@@ -284,6 +284,8 @@ export type AuditEvent =
   | 'speech.backup.failed'
   | 'speech.backup.blocked'
   | 'speech.backup.disabled_by_user'
+  // LS-2: a meeting continued on the on-device backup because cloud speech failed. Closed words only (from, to, phase, code); never text.
+  | 'speech.route.fallback'
   | 'asr.model.removed'
   | 'app.started'
   | 'app.renderer.ready'

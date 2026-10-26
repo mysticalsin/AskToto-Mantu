@@ -564,6 +564,15 @@ export function AudioTab({
             <TextButton onClick={() => patch({ asrLastFallbackAt: null })}>Dismiss</TextButton>
           </div>
         )}
+        {settings.speechLastCloudFallbackAt != null && (
+          <div className="-mt-1 flex min-w-0 flex-wrap items-start justify-between gap-2 pl-1 text-[12px] text-[color:var(--color-ink-3)]">
+            <span className="min-w-0 flex-1 break-words">
+              Cloud speech wasn&apos;t available, so a recent meeting continued with on-device speech.{' '}
+              {new Date(settings.speechLastCloudFallbackAt).toLocaleString()}.
+            </span>
+            <TextButton onClick={() => patch({ speechLastCloudFallbackAt: null })}>Dismiss</TextButton>
+          </div>
+        )}
         {!isCloudOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive)) && (
           <AsrModelRow engine={settings.asrEngine} />
         )}

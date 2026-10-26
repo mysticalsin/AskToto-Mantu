@@ -9,6 +9,7 @@ import type { Track } from '@shared/contracts/speech'
 import type { CloudSpeechEngine } from '@shared/cloud-speech'
 import type { CloudSpeechFailure, CloudSpeechStartResult } from '@shared/cloud-speech'
 import { cloudUtteranceId, lineIdentityFromSpeech } from '@shared/transcript-line-identity'
+import type { FallbackEligibleCode } from '@shared/speech-route-fallback'
 import type { CloudSpeechController, CloudSpeechControllerBridge } from './cloud-speech-controller'
 import { createCloudSpeechController } from './cloud-speech-controller'
 
@@ -16,6 +17,12 @@ export interface CloudSpeechConsentAcknowledgement {
   engine: CloudSpeechEngine
   requestedTracks: Track[]
   disclosureVersion: typeof CLOUD_SPEECH_DISCLOSURE_VERSION
+  /**
+   * Set only by the start flow when cloud speech was unavailable before this meeting began and the on-device backup
+   * will carry it (LS-2). It is NOT consent to send audio to the cloud: a request marked this way never matches
+   * `cloudSpeechConsentMatches` and never builds a cloud start request, so it can only start local speech.
+   */
+  onDeviceFallback?: { code: FallbackEligibleCode }
 }
 
 export interface CloudSpeechTranscriptSegment {
@@ -49,6 +56,8 @@ export interface CloudSpeechSessionStartHost {
   attachTrack(track: Track, controller: CloudSpeechController): Promise<boolean>
   fail(error: string): void
   setReady(): void
+  /** The cloud route was retired, or a fallback owns the meeting now: this start must not fail it. */
+  retired?(controller: CloudSpeechController): boolean
 }
 
 export function cloudSpeechListenStopped(
@@ -70,12 +79,20 @@ export function cloudSpeechCaptureLimitMessage(complete: boolean): string {
 
 export function cloudSpeechListenOwnerCallbacks(
   shouldHandle: (identity: { epoch: number; captureId: string }, reason: 'failure' | 'user' | 'ceiling') => boolean,
-  fail: (error: string, options?: { cloudCaptureId?: string }) => void
+  fail: (error: string, options?: { cloudCaptureId?: string }) => void,
+  /**
+   * Lets the on-device backup take over instead of stopping the meeting (LS-2). It must call `otherwise` when the
+   * meeting is not continued elsewhere; `message` is lean start copy, or null for the usual text.
+   */
+  fallback?: (code: string, epoch: number, otherwise: (message: string | null) => void) => void
 ): Pick<CloudSpeechSessionStartHost, 'onFailure' | 'onStopped'> {
   return {
     onFailure: (code, identity) => {
       if (!shouldHandle(identity, 'failure')) return
-      fail(`Cloud speech stopped safely (${code}).`, { cloudCaptureId: identity.captureId })
+      const stop = (message: string | null): void =>
+        fail(message ?? `Cloud speech stopped safely (${code}).`, { cloudCaptureId: identity.captureId })
+      if (fallback) fallback(code, identity.epoch, stop)
+      else stop(null)
     },
     onStopped: (identity, reason, complete) => {
       if (!shouldHandle(identity, reason)) return
@@ -111,6 +128,7 @@ export async function startCloudSpeechSession(
   } catch {
     started = { ok: false, code: 'TRANSPORT', captureId, captureGeneration: epoch }
   }
+  if (host.retired?.(controller)) return true
   if (!host.isAdmissionOpen(epoch)) {
     void controller.cancel()
     return false
@@ -121,10 +139,12 @@ export async function startCloudSpeechSession(
   }
   for (const track of capture.capturedTracks) {
     if (!(await host.attachTrack(track, controller))) {
+      if (host.retired?.(controller)) return true
       host.fail(`Cloud ${track === 'microphone' ? 'microphone' : 'system-audio'} stream could not be attached.`)
       return false
     }
   }
+  if (host.retired?.(controller)) return true
   if (!host.isAdmissionOpen(epoch)) {
     void controller.cancel()
     return false
@@ -179,6 +199,7 @@ export function cloudSpeechConsentMatches(
           : []
   return (
     !!consent &&
+    !consent.onDeviceFallback &&
     consent.engine === engine &&
     consent.disclosureVersion === CLOUD_SPEECH_DISCLOSURE_VERSION &&
     requestedTracks.length > 0 &&
@@ -194,7 +215,7 @@ export function buildCloudSpeechStartRequest(input: {
   language: string
   consent: CloudSpeechConsentAcknowledgement | undefined
 }): CloudSpeechStartRequest | null {
-  if (!input.consent || input.consent.engine !== input.capture.engine) return null
+  if (!input.consent || input.consent.onDeviceFallback || input.consent.engine !== input.capture.engine) return null
   if (input.consent.disclosureVersion !== CLOUD_SPEECH_DISCLOSURE_VERSION) return null
   if (
     input.consent.requestedTracks.length !== input.capture.requestedTracks.length ||

@@ -47,6 +47,7 @@ import { readLegacyTranscript } from './features/meetings/legacy-transcript'
 import { removeMeetingRecordEdits } from './features/meeting-record'
 import { defaultRecordEditsDeps } from './features/meeting-record/default-deps'
 import { measuredDurationMs } from '@shared/meeting-duration'
+import { speechRouteField } from '@shared/speech-route'
 import { readRecapStatus, recapStatusValidationError, type RecapStatus } from '@shared/recap-status'
 import {
   PUSH_MARKER_FIELDS,
@@ -274,7 +275,8 @@ export async function recallRead(
     // Q07 — the same durable push memory for ClickUp and "Book next steps", and the hand-edited-notes flag.
     clickupPushedKey: fm.clickup_pushed || undefined,
     ...(fm.next_steps_pushed ? { nextStepsPushedKeys: parseKeyList(fm.next_steps_pushed) } : {}),
-    ...(fm.recap_edited === 'true' ? { recapEdited: true } : {})
+    ...(fm.recap_edited === 'true' ? { recapEdited: true } : {}),
+    ...speechRouteField(fm.speech_route)
   }
 }
 

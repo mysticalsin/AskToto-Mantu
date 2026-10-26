@@ -23,11 +23,15 @@ import type { ScreenDiagnosis } from '@shared/screen-permission'
 import type { MeetingMicCaptureRevoked } from '@shared/ipc'
 import {
   CLOUD_LANGUAGE_NEXT_START_MSG,
+  ON_DEVICE_FALLBACK_NOTE,
   cloudSpeechStartMessage,
   cloudTrackLostMessage,
   cloudTrackReconnectingMessage,
   revokedCaptureMessage
 } from './listen-notes'
+import { onDeviceStartAcknowledgement } from './listen-on-device-switch'
+import { liveSpeechRoute } from './speech-route-live'
+import { speechRouteAfterSwitch } from '@shared/speech-route'
 import { WHISPER_WORKLET_SRC } from './whisper-worklet-src'
 
 // keys.ts freezes navigator.platform at import time, before beforeEach can stub the browser. Keep
@@ -3219,5 +3223,278 @@ describe('M2-0535 Whisper initialization error ownership', () => {
     worker.emit({ type: 'error', message: BUNDLE_REPAIR })
     await settle()
     expect(render('whisper')).toMatchObject({ error: BUNDLE_REPAIR, loading: false, listening: true })
+  })
+})
+
+describe('on-device fallback after cloud speech fails (LS-2)', () => {
+  const STARTED = 1_700_000_000_000
+  const notReadyCapability = {
+    disclosureVersion: 'cloud-speech-v1' as const,
+    selected: null,
+    allowed: [],
+    ready: false as const,
+    refusal: 'NOT_READY' as const
+  }
+
+  /** A lean package: the speech-pack snapshot says what the backup is doing, and the route report is observable. */
+  function stubBackup(state: string, bytesDone = 100): void {
+    Object.assign(window.toto as object, {
+      speechPackState: vi.fn(async () => ({ backup: { state, bytesDone, bytesTotal: 100 } })),
+      getSettings: vi.fn(async () => ({ localSpeechPack: 'offered' })),
+      speechRouteSwitched: vi.fn(async () => true)
+    })
+  }
+  const reports = (): unknown[] =>
+    vi
+      .mocked((window.toto as unknown as { speechRouteSwitched: () => Promise<boolean> }).speechRouteSwitched)
+      .mock.calls.map((call) => (call as unknown[])[0])
+
+  async function failFrame(rejection: unknown): Promise<void> {
+    const request = vi.mocked(window.toto.cloudSpeechStart).mock.calls[0]?.[0]
+    if (!request) throw new Error('expected an active broker capture')
+    if (rejection instanceof Error) vi.mocked(window.toto.cloudSpeechFrame).mockRejectedValue(rejection)
+    else
+      vi.mocked(window.toto.cloudSpeechFrame).mockResolvedValue({
+        ok: false,
+        code: rejection as 'CONSENT',
+        captureId: request.captureId,
+        captureGeneration: request.capture.generation
+      })
+    worklets[0]!.emit({
+      type: 'pcm-frame',
+      sequence: 1,
+      sampleOffset: 0,
+      sampleRate: 16_000,
+      audio: new Float32Array(1_600)
+    })
+    await settle()
+  }
+
+  beforeEach(() => liveSpeechRoute.clear())
+  afterEach(() => liveSpeechRoute.clear())
+
+  it('keeps cloud speech when the cloud stays healthy: nothing is switched, reported or loaded', async () => {
+    stubBackup('ready')
+    const api = renderBroker()
+    await api.start('mic', 'fast', 'cloud', 'English', STARTED, brokerConsent)
+    await settle()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(renderBroker()).toMatchObject({ listening: true, capturing: true, ready: true, error: null })
+    expect(window.toto.cloudSpeechStart).toHaveBeenCalledOnce()
+    expect(window.toto.parakeetStatus).not.toHaveBeenCalled()
+    expect(reports()).toEqual([])
+    expect(liveSpeechRoute.get()).toBeNull()
+  })
+
+  it('continues the same meeting on Parakeet, exactly once, after a mid-meeting transport failure', async () => {
+    stubBackup('ready')
+    const api = renderBroker()
+    await api.start('mic', 'fast', 'cloud', 'English', STARTED, brokerConsent)
+    await settle()
+    await vi.advanceTimersByTimeAsync(90_000)
+
+    await failFrame(new Error('synthetic frame transport failure'))
+    await vi.waitFor(() => expect(renderBroker()).toMatchObject({ ready: true, error: ON_DEVICE_FALLBACK_NOTE }))
+
+    const after = renderBroker()
+    expect(after).toMatchObject({ listening: true, capturing: true, loading: false })
+    // The cloud session closed, the meeting did not: no stop, no new admission, same meeting id.
+    expect(window.toto.cloudSpeechCancel).toHaveBeenCalledOnce()
+    expect(cloudSpeechListeners.size).toBe(0) // the retired controller no longer listens for provider events
+    expect(window.toto.setListeningState.mock.calls).toEqual([[true, STARTED]])
+    // The streams were kept and both channels were reopened as ordinary local channels.
+    expect(streams[0]?.track.stop).not.toHaveBeenCalled()
+    expect(worklets).toHaveLength(2)
+    expect(contexts[0]?.state).toBe('closed')
+    expect(window.toto.parakeetStatus).toHaveBeenCalled()
+    // Metadata and a live note, never a transcript line.
+    expect(after.lines).toEqual([])
+    expect(reports()).toEqual([{ startedAt: STARTED, phase: 'mid', code: 'TRANSPORT', fromMs: 90_000 }])
+    expect(liveSpeechRoute.get()).toEqual({ startedAt: STARTED, route: speechRouteAfterSwitch(90_000) })
+
+    // The meeting now transcribes on-device.
+    worklets[1]!.emit({ audio: Float32Array.from([0.2]), partial: false })
+    await settle()
+    expect(window.toto.parakeetFeed).toHaveBeenCalled()
+
+    // A late event from the retired cloud session is ignored, and there is no switch back.
+    for (const listener of cloudSpeechListeners) listener({ type: 'capture-ceiling' } as unknown as CloudSpeechEvent)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(window.toto.cloudSpeechStart).toHaveBeenCalledOnce()
+    expect(reports()).toHaveLength(1)
+    expect(renderBroker()).toMatchObject({ listening: true, ready: true })
+
+    // The meeting stays on Parakeet until it ends; the next meeting starts on cloud again.
+    renderBroker().stop()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(renderBroker().listening).toBe(false)
+    await renderBroker().start('mic', 'fast', 'cloud', 'English', STARTED + 1, brokerConsent)
+    await settle()
+    expect(window.toto.cloudSpeechStart).toHaveBeenCalledTimes(2)
+    expect(liveSpeechRoute.get()).toBeNull()
+  })
+
+  it('does not switch for a consent refusal: the meeting stops as today and Parakeet is never touched', async () => {
+    stubBackup('ready')
+    const api = renderBroker()
+    await api.start('mic', 'fast', 'cloud', 'English', STARTED, brokerConsent)
+    await settle()
+    await failFrame('CONSENT')
+    expect(renderBroker()).toMatchObject({ listening: false, error: 'Cloud speech stopped safely (CONSENT).' })
+    expect(window.toto.parakeetStatus).not.toHaveBeenCalled()
+    expect(reports()).toEqual([])
+  })
+
+  it('stops as today on a mid-meeting failure while the backup is not ready', async () => {
+    stubBackup('downloading', 40)
+    const api = renderBroker()
+    await api.start('mic', 'fast', 'cloud', 'English', STARTED, brokerConsent)
+    await settle()
+    await failFrame(new Error('synthetic frame transport failure'))
+    expect(renderBroker()).toMatchObject({ listening: false, error: 'Cloud speech stopped safely (TRANSPORT).' })
+    expect(window.toto.parakeetStatus).not.toHaveBeenCalled()
+    expect(reports()).toEqual([])
+  })
+
+  it('starts the same meeting on Parakeet when the cloud route is not ready at start and the backup is ready', async () => {
+    stubBackup('ready')
+    vi.mocked(window.toto.cloudSpeechCapability).mockResolvedValueOnce(notReadyCapability)
+    const api = renderBroker()
+    await api.start('mic', 'fast', 'cloud', 'English', STARTED, brokerConsent)
+    await vi.waitFor(() => expect(renderBroker()).toMatchObject({ ready: true, error: ON_DEVICE_FALLBACK_NOTE }))
+    expect(renderBroker()).toMatchObject({ listening: true, capturing: true })
+    expect(window.toto.cloudSpeechStart).not.toHaveBeenCalled()
+    expect(window.toto.setListeningState.mock.calls).toEqual([[true, STARTED]])
+    expect(reports()).toEqual([{ startedAt: STARTED, phase: 'start', code: 'NOT_READY', fromMs: 0 }])
+    expect(liveSpeechRoute.get()?.route).toEqual(speechRouteAfterSwitch(0))
+  })
+
+  it('says how far the backup is, and starts no Parakeet, when the cloud route is not ready at start and it is downloading', async () => {
+    stubBackup('downloading', 42)
+    vi.mocked(window.toto.cloudSpeechCapability).mockResolvedValueOnce(notReadyCapability)
+    const api = renderBroker()
+    await api.start('mic', 'fast', 'cloud', 'English', STARTED, brokerConsent)
+    await settle()
+    expect(renderBroker()).toMatchObject({
+      listening: false,
+      error: "Couldn't reach cloud speech. The on-device backup is still downloading (42%); try again in a few minutes."
+    })
+    expect(window.toto.parakeetStatus).not.toHaveBeenCalled()
+    expect(reports()).toEqual([])
+  })
+
+  it('keeps the old start refusal on a package that bundles Parakeet', async () => {
+    vi.mocked(window.toto.cloudSpeechCapability).mockResolvedValueOnce(notReadyCapability)
+    const api = renderBroker()
+    await api.start('mic', 'fast', 'cloud', 'English', STARTED, brokerConsent)
+    await settle()
+    expect(renderBroker()).toMatchObject({ listening: false, error: 'Cloud speech stopped safely (NOT_READY).' })
+    expect(window.toto.parakeetStatus).not.toHaveBeenCalled()
+  })
+
+  it('starts on Parakeet, with no cloud session at all, for a start the flow marked as on-device', async () => {
+    stubBackup('ready')
+    const ack = onDeviceStartAcknowledgement('deepgram-nova3', ['microphone'], 'TRANSPORT')
+    const api = renderBroker()
+    await api.start('mic', 'fast', 'cloud', 'English', STARTED, ack)
+    await vi.waitFor(() => expect(renderBroker()).toMatchObject({ ready: true, capturing: true }))
+    expect(renderBroker().error).toBe(ON_DEVICE_FALLBACK_NOTE)
+    expect(window.toto.cloudSpeechCapability).not.toHaveBeenCalled()
+    expect(window.toto.cloudSpeechStart).not.toHaveBeenCalled()
+    expect(window.toto.cloudSttStart).not.toHaveBeenCalled()
+    expect(window.toto.parakeetStatus).toHaveBeenCalled()
+    expect(reports()).toEqual([{ startedAt: STARTED, phase: 'start', code: 'TRANSPORT', fromMs: 0 }])
+    worklets[0]!.emit({ audio: Float32Array.from([0.2]), partial: false })
+    await settle()
+    expect(window.toto.parakeetFeed).toHaveBeenCalled()
+  })
+
+  it('continues on Parakeet when a legacy cloud track is lost for good and the backup is ready', async () => {
+    stubBackup('ready')
+    const api = renderWithEnterprise('cloud', undefined)
+    await api.start('mic', 'fast', 'cloud', 'English', STARTED)
+    await settle()
+    const onError = vi.mocked(window.toto.onCloudSttError).mock.calls.at(-1)?.[0]
+    if (!onError) throw new Error('expected the cloud track listener')
+    await vi.advanceTimersByTimeAsync(30_000)
+
+    onError('gave up', { channel: 'you', recovering: false })
+    onError('gave up', { channel: 'them', recovering: false })
+    await vi.waitFor(() => expect(reports()).toHaveLength(1))
+    await vi.waitFor(() => expect(window.toto.parakeetStatus).toHaveBeenCalled())
+    await settle()
+
+    const after = renderWithEnterprise('cloud', undefined)
+    expect(after).toMatchObject({ listening: true, ready: true, error: ON_DEVICE_FALLBACK_NOTE, captureDegraded: null })
+    expect(window.toto.cloudSttStop).toHaveBeenCalledWith(expect.objectContaining({ force: true }))
+    expect(reports()).toEqual([{ startedAt: STARTED, phase: 'mid', code: 'TRANSPORT', fromMs: 30_000 }])
+    expect(after.lines).toEqual([])
+  })
+
+  it('keeps the lost-track note and keeps listening when the backup is not ready', async () => {
+    stubBackup('failed', 10)
+    const api = renderWithEnterprise('cloud', undefined)
+    await api.start('mic', 'fast', 'cloud', 'English', STARTED)
+    await settle()
+    const onError = vi.mocked(window.toto.onCloudSttError).mock.calls.at(-1)?.[0]
+    if (!onError) throw new Error('expected the cloud track listener')
+    onError('gave up', { channel: 'you', recovering: false })
+    await settle()
+    expect(renderWithEnterprise('cloud', undefined)).toMatchObject({
+      listening: true,
+      error: cloudTrackLostMessage('you')
+    })
+    expect(reports()).toEqual([])
+  })
+
+  it('falls back from a refused legacy cloud start when the backup is ready, and says how far it is when it is not', async () => {
+    vi.mocked(window.toto.cloudSttStart).mockResolvedValue({
+      ok: false,
+      code: 'CONNECT',
+      error: 'getaddrinfo ENOTFOUND'
+    })
+    stubBackup('ready')
+    const api = renderWithEnterprise('cloud', undefined)
+    await api.start('mic', 'fast', 'cloud', 'English', STARTED)
+    await vi.waitFor(() => expect(reports()).toHaveLength(1))
+    await settle()
+    expect(renderWithEnterprise('cloud', undefined)).toMatchObject({
+      listening: true,
+      ready: true,
+      error: ON_DEVICE_FALLBACK_NOTE
+    })
+    expect(reports()).toEqual([{ startedAt: STARTED, phase: 'start', code: 'TRANSPORT', fromMs: expect.any(Number) }])
+  })
+
+  it('shows the lean downloading copy for a refused legacy cloud start while the backup is still on its way', async () => {
+    vi.mocked(window.toto.cloudSttStart).mockResolvedValue({
+      ok: false,
+      code: 'CONNECT',
+      error: 'getaddrinfo ENOTFOUND'
+    })
+    stubBackup('downloading', 42)
+    const api = renderWithEnterprise('cloud', undefined)
+    await api.start('mic', 'fast', 'cloud', 'English', STARTED)
+    await settle()
+    expect(renderWithEnterprise('cloud', undefined).error).toBe(
+      cloudSpeechStartMessage('CONNECT', { state: 'downloading', pct: 42 })
+    )
+    expect(renderWithEnterprise('cloud', undefined).error).toMatch(/\(42%\)/)
+    expect(window.toto.parakeetStatus).not.toHaveBeenCalled()
+  })
+
+  it('never falls back under a managed cloud-only profile, even with a ready backup', async () => {
+    stubBackup('ready')
+    vi.mocked(window.toto.cloudSttStart).mockResolvedValue({
+      ok: false,
+      code: 'CONNECT',
+      error: 'getaddrinfo ENOTFOUND'
+    })
+    const api = render('cloud') // render('cloud') carries the managed cloud-only profile
+    await api.start('mic', 'fast', 'cloud', 'English', STARTED)
+    await settle()
+    expect(render('cloud').error).toBe(cloudSpeechStartMessage('CONNECT', { state: 'ready', pct: 100 }))
+    expect(window.toto.parakeetStatus).not.toHaveBeenCalled()
+    expect(reports()).toEqual([])
   })
 })

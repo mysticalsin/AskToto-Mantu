@@ -10,6 +10,15 @@ export function clock(t: number): string {
   }
 }
 
+/** Hours and minutes only ("14:32"), for markers that name a moment rather than a transcript line. */
+export function clockMinutes(t: number): string {
+  try {
+    return new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  } catch {
+    return ''
+  }
+}
+
 /** Display label for a transcript line's speaker: confirmed/cluster name wins; mic side uses
  *  profile youLabel when provided; else honest You/Them/Unknown (never invent people). */
 export function speakerDisplay(l: TranscriptLine, youLabel?: string | null): string {

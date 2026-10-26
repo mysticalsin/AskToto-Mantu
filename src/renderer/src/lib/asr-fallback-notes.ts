@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { SPEECH_ROUTE_FALLBACK_OBSERVER_REASON } from '@shared/speech-route'
 
 /**
  * Surfaces a best-quality ASR downgrade (listen.qualityDegraded — WebGPU/large model unavailable) to
@@ -22,4 +23,18 @@ export function useWebgpuFallbackNote(
       webgpuNotifiedRef.current = false
     }
   }, [qualityDegraded, patch])
+}
+
+/**
+ * The Settings footnote an engine fallback leaves behind. A meeting that continued on the on-device backup because
+ * cloud speech failed (LS-2) sets `speechLastCloudFallbackAt`; every other fallback (Parakeet to Whisper) keeps
+ * `asrLastFallbackAt`. Both are checkable after the fact and dismissed in Settings, never shown as a live banner.
+ */
+export function engineFallbackPatch(
+  reason: string,
+  at: number
+): { asrLastFallbackAt: number } | { speechLastCloudFallbackAt: number } {
+  return reason === SPEECH_ROUTE_FALLBACK_OBSERVER_REASON
+    ? { speechLastCloudFallbackAt: at }
+    : { asrLastFallbackAt: at }
 }

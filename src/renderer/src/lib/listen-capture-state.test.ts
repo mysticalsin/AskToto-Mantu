@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createListenCaptureState, listenSpeechEngine } from './listen-capture-state'
+import { audioSourceForTracks, createListenCaptureState, listenSpeechEngine } from './listen-capture-state'
 
 describe('Listen capture contract state', () => {
   it.each([
@@ -89,5 +89,14 @@ describe('Listen capture contract state', () => {
     })
     expect(capture.setEngine(1, 'future-engine')).toEqual({ ok: false, reason: 'invalid-state' })
     expect(capture.current(1)?.engine).toBe('whisper')
+  })
+})
+
+describe('audioSourceForTracks', () => {
+  it('maps requested tracks back to the source, assuming both when unknown', () => {
+    expect(audioSourceForTracks(['microphone', 'system'])).toBe('both')
+    expect(audioSourceForTracks(['microphone'])).toBe('mic')
+    expect(audioSourceForTracks(['system'])).toBe('system')
+    expect(audioSourceForTracks([])).toBe('both')
   })
 })

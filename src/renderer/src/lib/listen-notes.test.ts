@@ -3,7 +3,9 @@ import {
   ADMISSION_DENIED_MSG,
   CLOUD_LANGUAGE_NEXT_START_MSG,
   LOADING_DROPPED_MSG,
+  ON_DEVICE_FALLBACK_NOTE,
   MIC_RECOVERY_FAILED_MSG,
+  missingSideNote,
   captureStartFailureMessage,
   cloudSpeechStartMessage,
   cloudTrackLostMessage,
@@ -102,6 +104,57 @@ describe('Q03 cloudSpeechStartMessage (D2-11)', () => {
   })
 })
 
+describe('LS-2 lean cloudSpeechStartMessage', () => {
+  const codes = ['CONNECT', 'EGRESS', 'CREDENTIALS', 'UNCONFIGURED', undefined, 'SOMETHING_ELSE']
+
+  it('says the backup is still downloading, with its percentage, instead of pointing at a dead end', () => {
+    for (const state of ['waiting', 'downloading', 'verifying'])
+      for (const code of codes) {
+        const message = cloudSpeechStartMessage(code, { state, pct: 42.9 })
+        expect(message).toMatch(/The on-device backup is still downloading \(42%\); try again in a few minutes\./)
+        expect(message).not.toMatch(/Settings → Audio/)
+      }
+    expect(cloudSpeechStartMessage('CONNECT', { state: 'downloading', pct: null })).toBe(
+      "Couldn't reach cloud speech. The on-device backup is still downloading; try again in a few minutes."
+    )
+    expect(cloudSpeechStartMessage('CONNECT', { state: 'downloading', pct: 150 })).toMatch(/\(99%\)/)
+  })
+
+  it('says the backup is not available when it failed, is retrying, is off, needs space or is blocked', () => {
+    for (const state of ['retrying', 'failed', 'needs-space', 'blocked-by-policy', 'off'])
+      for (const code of codes) {
+        const message = cloudSpeechStartMessage(code, { state, pct: 10 })
+        expect(message).toMatch(/The on-device backup isn't available\./)
+        expect(message).not.toMatch(/Settings → Audio|downloading/)
+      }
+  })
+
+  it('keeps the on-device advice only when the backup is ready or the package bundles Parakeet', () => {
+    for (const code of codes) {
+      const plain = cloudSpeechStartMessage(code)
+      expect(plain).toMatch(/Settings → Audio/)
+      expect(cloudSpeechStartMessage(code, null)).toBe(plain)
+      expect(cloudSpeechStartMessage(code, undefined)).toBe(plain)
+      expect(cloudSpeechStartMessage(code, { state: 'ready', pct: 100 })).toBe(plain)
+      expect(cloudSpeechStartMessage(code, { state: 'not-applicable', pct: null })).toBe(plain)
+    }
+  })
+
+  it('never changes the managed cloud-only copy', () => {
+    for (const state of ['downloading', 'failed', 'ready'])
+      expect(cloudSpeechStartMessage('CLOUD_ONLY', { state, pct: 5 })).toBe(cloudSpeechStartMessage('CLOUD_ONLY'))
+  })
+
+  it('claims on-device speech is ready or available in no variant but the exact fallback note', () => {
+    for (const state of ['waiting', 'downloading', 'verifying', 'retrying', 'failed', 'off'])
+      for (const code of codes)
+        expect(cloudSpeechStartMessage(code, { state, pct: 1 })).not.toMatch(
+          /on-device (backup|speech) (is )?(ready|available)/i
+        )
+    expect(ON_DEVICE_FALLBACK_NOTE).toBe("Using on-device speech: cloud speech isn't available right now.")
+  })
+})
+
 describe('Q03 fixed notes', () => {
   it('words the cloud track states per side', () => {
     expect(cloudTrackReconnectingMessage('you')).toBe('Cloud transcription for your microphone dropped. Reconnecting…')
@@ -125,5 +178,25 @@ describe('Q03 fixed notes', () => {
       "No audio from the other side yet. If they're speaking, check the call volume and that Screen Recording is on."
     )
     expect(themSilentMessage(true)).toMatch(/default output device/)
+  })
+})
+
+describe('missingSideNote (moved out of Listen unchanged)', () => {
+  it('says nothing when both sides came up, or the source was one side', () => {
+    expect(missingSideNote('both', true, true, false, false)).toBeNull()
+    expect(missingSideNote('mic', true, false, false, false)).toBeNull()
+    expect(missingSideNote('system', false, true, false, false)).toBeNull()
+  })
+
+  it('names the missing system audio per platform and permission', () => {
+    expect(missingSideNote('both', true, false, false, true)).toMatch(/default output device/)
+    expect(missingSideNote('both', true, false, true, false)).toMatch(/needs Screen Recording permission/)
+    expect(missingSideNote('both', true, false, false, false)).toMatch(/Grant Screen Recording to hear the other side/)
+  })
+
+  it('names the missing microphone', () => {
+    expect(missingSideNote('both', false, true, false, false)).toBe(
+      'Microphone unavailable. Listening to system audio only.'
+    )
   })
 })
