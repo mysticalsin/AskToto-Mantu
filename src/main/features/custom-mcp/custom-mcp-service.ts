@@ -31,12 +31,23 @@ import { customToolEffectClass, raiseWithHints } from './effect-class'
 import { checkHttpsEndpoint, customAddressGuard } from './endpoint-guard'
 import { policyDigest, type CustomMcpPolicy } from './policy'
 import type { CustomMcpRegistry, Registration } from './registry'
+import {
+  createSessionGate,
+  isTlsInspectionError,
+  SessionBackoffError,
+  ToolListTooLargeError,
+  ToolsCapabilityMissingError
+} from './session'
 import { boundedArgsSchema, toolsFingerprint, validateToolList } from './tool-schema'
 
 export interface WireTarget {
   url: string
   headers: Record<string, string>
   guard: (ip: string) => Error | null
+  /** Policy tool limit; the wire stops paginating past it. */
+  maxTools?: number
+  /** Caller cancellation (an Ask's cancel hold); aborts the session and any queued wait. */
+  signal?: AbortSignal
 }
 
 /** The only code that talks to a custom MCP server. Production: `createHttpsWire`; tests inject a fake. */
@@ -110,6 +121,8 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
   const reviewTtl = deps.reviewTtlMs ?? CUSTOM_MCP_REVIEW_TTL_MS
   const writeGate = createActionGuardWriteGate()
   const failures = new Map<string, number>()
+  /** Concurrency limits (2 per server, 4 global), queued-abort and per-server backoff for every wire call. */
+  const gate = createSessionGate({ now })
   /** Sync lookup for the G64 classifier seam: registration id -> tool -> class, filled from every registration main reads. */
   const classes = new Map<string, Map<string, ConnectorEffectClass>>()
   const remember = (reg: Registration): void => {
@@ -140,7 +153,9 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
   function targetFor(reg: Registration, policy: CustomMcpPolicy): WireTarget | null {
     if (reg.transport.kind !== 'https') return null
     const headers = headersFor(reg)
-    return headers ? { url: reg.transport.url, headers, guard: customAddressGuard(policy) } : null
+    return headers
+      ? { url: reg.transport.url, headers, guard: customAddressGuard(policy), maxTools: policy.maxTools }
+      : null
   }
 
   /** What the owner's confirm card covers. `allowedTools` is chosen at confirm and bound by the persisted list. */
@@ -218,8 +233,12 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     if (!target) return fail('invalid_input')
     let raw: unknown[]
     try {
-      raw = await deps.wire.listTools(target)
+      raw = await gate.run(reg.id, () => deps.wire.listTools(target))
     } catch (e) {
+      if (e instanceof SessionBackoffError) return fail('probe_failed')
+      if (isTlsInspectionError(e)) return fail('tls_inspection')
+      if (e instanceof ToolsCapabilityMissingError) return fail('schema_invalid')
+      if (e instanceof ToolListTooLargeError) return fail('schema_invalid', 'customMcp.maxTools')
       if (isResponseTooLarge(e)) return fail('response_too_large')
       return isAddressRefusal(e) ? fail('endpoint_refused', 'customMcp.allowPrivateNetwork') : fail('probe_failed')
     }
@@ -423,8 +442,9 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
 
   const opIdFor = (id: string, tool: string): string => `cmcp.${id}.${tool}`
 
-  function buildExecutor(reg: Registration, scope: ConnectorAccountScope) {
-    let oversize = false
+  function buildExecutor(reg: Registration, scope: ConnectorAccountScope, signal?: AbortSignal) {
+    /** Why the last wire call failed, when it has a typed refusal of its own. */
+    let cause: CustomMcpRefusal | null = null
     remember(reg)
     const accountRef = deriveConnectorAccountRef(scope, 'custom-mcp', reg.id)
     const operations: ConnectorOperation[] = reg.tools
@@ -455,10 +475,21 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
         if (!target) return { ok: false }
         let result: Awaited<ReturnType<CustomMcpWire['callTool']>>
         try {
-          result = await deps.wire.callTool(target, tool, input as Record<string, unknown>)
+          result = await gate.run(
+            reg.id,
+            (sig) =>
+              deps.wire.callTool(sig ? { ...target, signal: sig } : target, tool, input as Record<string, unknown>),
+            signal
+          )
         } catch (e) {
-          // Typed so the caller can say "too large"; still a failed call (the executor records the failure).
-          if (isResponseTooLarge(e)) oversize = true
+          // Typed so the caller can say why; still a failed call (the executor records the failure).
+          cause = isResponseTooLarge(e)
+            ? 'response_too_large'
+            : isTlsInspectionError(e)
+              ? 'tls_inspection'
+              : e instanceof SessionBackoffError
+                ? 'probe_failed'
+                : null
           throw e
         }
         if (result.isError) return { ok: false }
@@ -518,12 +549,12 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
       writeGate,
       audit: deps.audit
     })
-    return { executor, accountRef, revision: reg.catalogRevision, wasOversize: () => oversize }
+    return { executor, accountRef, revision: reg.catalogRevision, cause: () => cause }
   }
 
   const refusalOf = (reason: ConnectorRefusalReason): CustomMcpRefusal => REFUSAL_FOR[reason] ?? 'call_failed'
 
-  async function prepare(id: string, tool: string) {
+  async function prepare(id: string, tool: string, signal?: AbortSignal) {
     const scope = deps.scope()
     if (!scope || !deps.registry.scopeKey()) return fail('auth_required')
     const reg = (await reconcile()).find((r) => r.id === id)
@@ -531,7 +562,7 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     if (reg.state === 'policy_blocked') return fail('policy_blocked', reg.rule)
     if (reg.state !== 'enabled') return fail('review_required')
     if (!reg.allowedTools.includes(tool)) return fail('tool_not_allowed')
-    return { ok: true as const, ...buildExecutor(reg, scope), reg }
+    return { ok: true as const, ...buildExecutor(reg, scope, signal), reg }
   }
 
   /**
@@ -544,8 +575,10 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     tool: string
     args: Record<string, unknown>
     ownerWebContentsId?: number
+    /** Caller cancellation: aborts the wire call, and a call still waiting for a concurrency slot. */
+    signal?: AbortSignal
   }): Promise<CustomMcpResponse<CallData>> {
-    const prepared = await prepare(input.id, input.tool)
+    const prepared = await prepare(input.id, input.tool, input.signal)
     if (!prepared.ok) return prepared
     const opId = opIdFor(input.id, input.tool)
     const planned = prepared.executor.plan(opId, input.args)
@@ -561,7 +594,7 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
         accountRef: prepared.accountRef
       })
       if (result.ok) return { ok: true as const, effect: 'read' as const, output: result.output }
-      return fail(prepared.wasOversize() ? 'response_too_large' : refusalOf(result.reason))
+      return fail(prepared.cause() ?? refusalOf(result.reason))
     }
     const parsed = boundedArgsSchema(tool).safeParse(input.args)
     if (!parsed.success) return fail('invalid_input')
@@ -602,7 +635,7 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     if (!outcome.confirmed) return fail('not_approved')
 
     // The registration may have changed while the card was open: prepare again and require the same catalog revision.
-    const fresh = await prepare(input.id, input.tool)
+    const fresh = await prepare(input.id, input.tool, input.signal)
     if (!fresh.ok) return fresh
     if (fresh.revision !== planned.revision) return fail('catalog_changed')
     const result = await fresh.executor.execute({
@@ -612,7 +645,7 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
       accountRef: fresh.accountRef,
       approval: outcome.approval
     })
-    if (!result.ok) return fail(fresh.wasOversize() ? 'response_too_large' : refusalOf(result.reason))
+    if (!result.ok) return fail(fresh.cause() ?? refusalOf(result.reason))
     return {
       ok: true as const,
       effect: 'create' as const,
