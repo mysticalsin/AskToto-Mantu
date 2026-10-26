@@ -505,6 +505,11 @@ export type AuditEvent =
   | 'handoff.rejected'
   // Metadata-only: the global voice hold chord watcher (V01). A kind and an event type, never a key or text.
   | 'voice.chord'
+  // CAP-30: custom MCP. Closed words, ids, sizes and a duration only (src/main/features/custom-mcp/audit.ts); never
+  // a secret, argument, URL or tool output. `connector.refused` is the shared executor's typed refusal line.
+  | 'custom_mcp.call'
+  | 'custom_mcp.registry'
+  | 'connector.refused'
   // WP02 contract names (content-free by schema).
   | ContractAuditEventName
 
