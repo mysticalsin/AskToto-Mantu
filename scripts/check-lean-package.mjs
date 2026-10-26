@@ -252,8 +252,12 @@ for (const path of unpackedEntries) {
 }
 
 assertLeanSherpaRuntime(join(unpackedRoot, 'node_modules'), platform, arch)
-if (!asarEntries.includes('/out/main/parakeet-asr-host.js')) {
-  throw new Error('The lean package is missing its on-device speech host out/main/parakeet-asr-host.js')
+// Lean is never universal, so main-process bytecode is always on: the host entry is a tiny stub that
+// requires the loader and the compiled .jsc. All three must ship or the host fails to load at runtime.
+for (const hostEntry of ['parakeet-asr-host.js', 'parakeet-asr-host.jsc', 'bytecode-loader.cjs']) {
+  if (!asarEntries.includes(`/out/main/${hostEntry}`)) {
+    throw new Error(`The lean package is missing its on-device speech host file out/main/${hostEntry}`)
+  }
 }
 
 for (const forbiddenRoot of ['asr', 'models', 'ort', 'llama', 'local-llm']) {
