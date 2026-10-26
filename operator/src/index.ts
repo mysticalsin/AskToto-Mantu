@@ -30,6 +30,8 @@ import { matchRoute } from './routes/registry'
 import './routes'
 import { computeIntegrationsVersion, handleIntegrationsSeat } from './routes/integrations-seat'
 import { handleModelPolicyFetch } from './routes/model-policy'
+import { handleMeetingSeat, isMeetingSeatPath } from './routes/meeting-seat'
+import { handleMeetingBot, isMeetingBotPath } from './routes/meeting-bot'
 import {
   handleSpeechCapabilities,
   handleSpeechSessionCancel,
@@ -77,7 +79,10 @@ const RATE_LIMITS: Record<string, number> = {
   ask: 120,
   manifest: 5,
   integrations: 10,
-  modelPolicy: 10
+  modelPolicy: 10,
+  meetingIntent: 10,
+  meetingStatus: 20,
+  meetingAction: 10
 }
 
 /** Admin console mutations (every non-GET `/v1/admin/*` request), keyed by the signed-in email, same
@@ -94,6 +99,10 @@ function rateBucketFor(pathname: string): { key: string; max: number } | null {
   if (pathname === '/v1/skills/manifest') return { key: 'manifest', max: RATE_LIMITS.manifest }
   if (pathname === '/v1/integrations') return { key: 'integrations', max: RATE_LIMITS.integrations }
   if (pathname === '/v1/model-policy') return { key: 'modelPolicy', max: RATE_LIMITS.modelPolicy }
+  if (pathname === '/v1/meetings/intent') return { key: 'meetingIntent', max: RATE_LIMITS.meetingIntent }
+  if (pathname === '/v1/meetings/status') return { key: 'meetingStatus', max: RATE_LIMITS.meetingStatus }
+  if (pathname === '/v1/meetings/withdraw' || pathname === '/v1/meetings/objection')
+    return { key: 'meetingAction', max: RATE_LIMITS.meetingAction }
   return null
 }
 
@@ -363,6 +372,9 @@ async function routeRequest(request: Request, env: Env, ctx: AccessCtx, opts: Ha
   // licence), so it is dispatched before the licence/fleet HMAC block below, never through it.
   if (url.pathname === '/v1/enroll') return handleEnroll(request, env, store, opts, now)
 
+  // CAP-41 bot pods: their own per-claim bearer credential (never the device HMAC block below).
+  if (isMeetingBotPath(url.pathname)) return handleMeetingBot({ request, url, env, store, now })
+
   const mcpConnectionId = mcpGatewayConnectionId(url.pathname)
   if (mcpConnectionId !== null) {
     return handleMcpGateway(request, store, env, mcpConnectionId, now, opts.providerFetch ?? opts.cfFetch ?? fetch)
@@ -376,6 +388,7 @@ async function routeRequest(request: Request, env: Env, ctx: AccessCtx, opts: Ha
     url.pathname === '/v1/ask' ||
     url.pathname === '/v1/integrations' ||
     url.pathname === '/v1/model-policy' ||
+    isMeetingSeatPath(url.pathname) ||
     speechCapabilities ||
     speechCreate ||
     speechCancelMatch !== null ||
@@ -504,6 +517,9 @@ async function routeRequest(request: Request, env: Env, ctx: AccessCtx, opts: Ha
     if (url.pathname === '/v1/model-policy') {
       if (request.method !== 'GET') return json({ ok: false, error: 'method not allowed' }, 405)
       return handleModelPolicyFetch(store, env, request, now)
+    }
+    if (isMeetingSeatPath(url.pathname)) {
+      return handleMeetingSeat({ request, url, bodyText, env, store, deviceId: hmac.deviceId, now })
     }
     if (url.pathname === '/v1/use') {
       if (request.method !== 'POST') return json({ ok: false, error: 'method not allowed' }, 405)
