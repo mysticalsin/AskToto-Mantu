@@ -76,6 +76,29 @@ describe('MQA-149 — a full erasure takes the published wiki mirror with it', (
   })
 })
 
+describe('SEC M4/M5 — delete-all covers the brain backup, voiceprints, import jobs and the time-saved log, and is honest', () => {
+  const deleteAll = (): string => sliceToEnd('ipcMain.handle(IPC.recallDeleteAll', recallIpcSrc)
+
+  it('runs the residue eraser unconditionally and audits whether it succeeded', () => {
+    const body = deleteAll()
+    expect(body).toMatch(/await eraseDeleteAllResidue\(/)
+    expect(body).toMatch(/residueRemoved: residue\.ok/)
+  })
+
+  it('returns ok:false when something remained instead of a silent success', () => {
+    expect(deleteAll()).toMatch(/if \(!residue\.ok\) \{[\s\S]*?\.\.\.result,[\s\S]*?ok: false,[\s\S]*?error:/)
+  })
+
+  it('the inventory lists each leftover store as a delete row with a path the eraser removes', async () => {
+    const { DATA_STORES } = await import('@shared/data-store-inventory')
+    const paths = (id: string): readonly string[] => DATA_STORES.find((e) => e.id === id)?.paths ?? []
+    expect(paths('voiceprints')).toEqual(expect.arrayContaining(['voiceprints.json', 'voiceprints.bin']))
+    expect(paths('import-jobs')).toContain('import-jobs')
+    expect(paths('time-saved-log')).toContain('time-saved.jsonl')
+    expect(DATA_STORES.find((e) => e.id === 'brain-backup')?.erase).toBe('delete')
+  })
+})
+
 describe('MQA-170 — the graph purge covers the runner directory and only audits a purge that happened', () => {
   it('gates the graph.purged audit line on the purge actually removing something', () => {
     // purgeGraphIfEncryptedAndStale runs on EVERY settingsGet poll and at boot: auditing unconditionally

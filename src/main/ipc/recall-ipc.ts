@@ -8,7 +8,7 @@
  * write come in through the dependencies so this module stays free of window state and synchronous fs.
  */
 import { basename, join } from 'node:path'
-import type { IpcMain, IpcMainInvokeEvent, MessageBoxOptions } from 'electron'
+import { app, type IpcMain, type IpcMainInvokeEvent, type MessageBoxOptions } from 'electron'
 import {
   IPC,
   RenameMeetingPayloadSchema,
@@ -46,6 +46,9 @@ import {
 } from '../recall'
 import { purgeGraphArtifacts, scheduleRebuild } from '../graphify'
 import type { ExportService } from '../features/export/export-service'
+import { eraseDeleteAllResidue } from '../features/data-rights/erasers'
+import { brainDir } from '../brain/brain-root'
+import { memoryAccess } from '../memory-partition/memory-access'
 
 export interface RecallIpcDependencies {
   ipcMain: Pick<IpcMain, 'handle'>
@@ -366,12 +369,26 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
     // Unconditional, not gated on publishBrainPages: a mirror survives the publish OFF edge whenever that
     // removal failed, and this promise is "everything", not "everything currently enabled".
     const wiki = removeWiki(getSettings())
+    // The Métis-owned brain backup (.backup-v1, in the synced meetings folder), voiceprints, import jobs, the
+    // time-saved log and the live-meeting journal live outside the folders above and used to survive this wipe.
+    let residue: { ok: boolean; failed: string[] }
+    try {
+      const access = memoryAccess()
+      residue = await eraseDeleteAllResidue({
+        userData: () => app.getPath('userData'),
+        partitionId: () => (access.status === 'ok' ? access.partitionId : null),
+        brainRoot: () => brainDir(settings)
+      })
+    } catch {
+      residue = { ok: false, failed: ['unknown'] }
+    }
     auditLog('transcript.deleted', {
       bulk: true,
       deleted: result.deleted,
       failed: result.failed.length,
       brainPurged: brainPurge.ok,
-      wikiRemoved: wiki.ok
+      wikiRemoved: wiki.ok,
+      residueRemoved: residue.ok
     })
     if (!brainPurge.ok) {
       return {
@@ -387,6 +404,14 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
         ok: false,
         error:
           'Deleted the transcripts, but the published wiki pages could not be removed. Close anything using the meetings folder, then try again.'
+      }
+    }
+    if (!residue.ok) {
+      return {
+        ...result,
+        ok: false,
+        error:
+          'Deleted the transcripts, but some other Métis data (a knowledge-store backup, voice signatures, import jobs or activity logs) could not be removed. Close anything using the meetings folder, then try again.'
       }
     }
     return result

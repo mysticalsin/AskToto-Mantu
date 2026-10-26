@@ -81,7 +81,11 @@ export function pathsOf(entry: DataStoreEntry, host: Pick<ErasureHost, 'userData
   return out
 }
 
-function pathEraser(entry: DataStoreEntry, host: ErasureHost, extra?: () => Promise<void> | void): StoreEraser {
+function pathEraser(
+  entry: DataStoreEntry,
+  host: Pick<ErasureHost, 'userData' | 'partitionId'>,
+  extra?: () => Promise<void> | void
+): StoreEraser {
   return {
     async erase() {
       const paths = pathsOf(entry, host)
@@ -104,7 +108,7 @@ function pathEraser(entry: DataStoreEntry, host: ErasureHost, extra?: () => Prom
 }
 
 /** Siblings of the brain root in the meetings folder that belong to this owner: the store, its backup, preserved copy and escrow. */
-async function brainSiblings(host: ErasureHost): Promise<string[]> {
+async function brainSiblings(host: Pick<ErasureHost, 'brainRoot'>): Promise<string[]> {
   const root = host.brainRoot()
   const base = basename(root)
   let names: string[] = []
@@ -170,6 +174,45 @@ async function minidumps(host: ErasureHost): Promise<string[]> {
     }
   }
   return out
+}
+
+/** Stores the one-button "Delete all my data" flow (recall:deleteAll) used to leave behind: the Métis-owned backup of the brain
+ *  in the meetings folder (synced to cloud storage) and the userData stores that hold quotes, voices and activity. */
+const DELETE_ALL_RESIDUE_PATH_STORES = [
+  'voiceprints',
+  'import-jobs',
+  'time-saved-log',
+  'meeting-journal',
+  'save-receipts'
+] as const satisfies readonly DataStoreId[]
+
+/**
+ * Erases those stores and probes them again. Never reports success while anything remains: `failed` names the stores
+ * (ids only, never a path) that could not be fully removed. Only Métis-owned names are touched in the meetings folder:
+ * this owner's `.brain*` store, its `.backup-v1` copy, preserved copies and escrow, never a user's notes.
+ */
+export async function eraseDeleteAllResidue(
+  host: Pick<ErasureHost, 'userData' | 'partitionId' | 'brainRoot'>
+): Promise<{ ok: boolean; failed: DataStoreId[] }> {
+  const failed: DataStoreId[] = []
+  const brainSwept = await removeAll(await brainSiblings(host))
+  if (brainSwept.failed || (await brainSiblings(host)).length > 0) failed.push('brain-backup')
+  for (const id of DELETE_ALL_RESIDUE_PATH_STORES) {
+    const found = DATA_STORES.find((e) => e.id === id)
+    if (!found) {
+      failed.push(id)
+      continue
+    }
+    const eraser = pathEraser(found, host)
+    let bad = false
+    try {
+      bad = (await eraser.erase()).outcome === 'failed' || ((await eraser.present?.()) ?? false)
+    } catch {
+      bad = true
+    }
+    if (bad) failed.push(id)
+  }
+  return { ok: failed.length === 0, failed }
 }
 
 /** The erasers keyed by inventory id. A `delete` row with no entry here is reported `failed` by the orchestrator. */

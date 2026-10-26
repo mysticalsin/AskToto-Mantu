@@ -99,13 +99,15 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     id: 'participant-notes',
     kind: 'personal',
     title: 'Meeting participant notes',
-    reads: 'Notes another Métis took in a meeting you joined and enrolled in: summary, your action items, transcript, metrics.',
+    reads:
+      'Notes another Métis took in a meeting you joined and enrolled in: summary, your action items, transcript, metrics.',
     storedAt: 'The Inbox folder inside your Métis Meetings folder, one note per meeting.',
     privacyClass: 'P2',
     leavesDevice: 'synced-by-your-cloud-folder',
     leavesDeviceDetail:
       'Only when you turn on the meeting participant. Notes arrive from your organisation Operator, where the delivery waits sealed until your Métis files it and confirms. If your meetings folder is in OneDrive, your OneDrive app syncs it.',
-    retention: 'Kept until you delete them. The Operator copy is removed when your Métis confirms the note is filed, or at its retention limit.',
+    retention:
+      'Kept until you delete them. The Operator copy is removed when your Métis confirms the note is filed, or at its retention limit.',
     howToDelete: 'Delete the files in the Inbox folder, or erase your data in Settings › Privacy.',
     evidence: ['src/main/features/meeting-participant/inbox', 'src/main/features/data-rights/erasers']
   },
@@ -174,7 +176,7 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     leavesDeviceDetail: '',
     retention: NOT_YET_STATED,
     howToDelete: 'Erase in Settings › Meetings › Your data deletes the voice signatures with the rest of your data.',
-    userDataEntries: ['voiceprints.json'],
+    userDataEntries: ['voiceprints.bin', 'voiceprints.json'],
     evidence: ['src/main/speaker-id']
   },
   {
@@ -349,8 +351,7 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     leavesDeviceDetail:
       'Métis contacts the server you registered when you add it, refresh it or run one of its tools. Anything that changes something there waits for your confirmation first.',
     retention: 'Kept until you remove the server or erase your data; sign out turns it off.',
-    howToDelete:
-      'Remove the server, or Erase in Settings › Meetings › Your data, which deletes the saved server list.',
+    howToDelete: 'Remove the server, or Erase in Settings › Meetings › Your data, which deletes the saved server list.',
     userDataEntries: ['custom-mcp'],
     evidence: ['src/main/features/custom-mcp/registry']
   },

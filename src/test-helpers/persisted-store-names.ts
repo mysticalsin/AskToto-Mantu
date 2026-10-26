@@ -196,6 +196,7 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['operator-enrollment-runtime.ts::managed-config.json', store('managed-config.json')],
   ['operator-queue.ts::operator-queue.json', store('operator-queue.json')],
   ['speaker-id.ts::package.json', skip(MANIFEST)],
+  ['speaker-id.ts::voiceprints.bin', store('voiceprints.bin')],
   ['speaker-id.ts::voiceprints.json', store('voiceprints.json')],
   ['speech-desktop-boundary.ts::managed-config.json', store('managed-config.json')],
   ['speech-pack-bootstrap.ts::component-offload-receipts.json', store('component-offload-receipts.json')],

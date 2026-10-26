@@ -6,5 +6,5 @@ export {
   type DataRightsServiceDeps
 } from './service'
 export { runErasure, type ErasureDeps, type StoreEraser } from './erasure-orchestrator'
-export { createProductionErasers, type ErasureHost } from './erasers'
+export { createProductionErasers, eraseDeleteAllResidue, type ErasureHost } from './erasers'
 export { createDataExport, type DataExportDeps } from './data-export'

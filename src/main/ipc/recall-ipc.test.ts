@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { IPC, type Settings } from '@shared/ipc'
@@ -30,6 +32,18 @@ const mocks = vi.hoisted(() => ({
   setMeetingPushMarker: vi.fn(async (): Promise<{ ok: boolean; error?: string }> => ({ ok: true }))
 }))
 
+const dirs = vi.hoisted(() => ({ userData: '', brain: '', failRm: false }))
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  return {
+    ...actual,
+    rm: (...args: Parameters<typeof actual.rm>) =>
+      dirs.failRm ? Promise.reject(new Error('locked')) : actual.rm(...args)
+  }
+})
+vi.mock('electron', () => ({ app: { getPath: () => dirs.userData } }))
+vi.mock('../brain/brain-root', () => ({ brainDir: () => dirs.brain }))
+vi.mock('../memory-partition/memory-access', () => ({ memoryAccess: () => ({ status: 'ok', partitionId: 'legacy' }) }))
 vi.mock('../store', () => ({ getSettings: () => settings }))
 vi.mock('../logger', () => ({ auditLog: mocks.auditLog, mainLog: { warn: vi.fn(), error: vi.fn() } }))
 vi.mock('../brain/ingest', () => ({
@@ -124,6 +138,11 @@ const event = { sender: { send: vi.fn() } } as unknown as IpcMainInvokeEvent
 
 beforeEach(() => {
   vi.clearAllMocks()
+  const root = mkdtempSync(join(tmpdir(), 'recall-ipc-'))
+  dirs.userData = join(root, 'userData')
+  dirs.brain = join(root, 'meetings', '.brain')
+  mkdirSync(dirs.userData, { recursive: true })
+  mkdirSync(join(root, 'meetings'), { recursive: true })
   mocks.isOwnedMeetingFile.mockImplementation(async () => true)
 })
 
@@ -241,7 +260,58 @@ describe('recall IPC', () => {
       deleted: 2,
       failed: 0,
       brainPurged: true,
-      wikiRemoved: true
+      wikiRemoved: true,
+      residueRemoved: true
+    })
+  })
+
+  describe('delete-all also removes the stores it used to leave behind (SEC M4)', () => {
+    const put = (path: string): void => {
+      mkdirSync(join(path, '..'), { recursive: true })
+      writeFileSync(path, 'x')
+    }
+    const seed = (): { backup: string; userFiles: string[]; note: string } => {
+      const meetings = join(dirs.brain, '..')
+      const backup = join(`${dirs.brain}.backup-v1`, 'entities', 'person', 'a.json')
+      const note = join(meetings, 'my-own-notes.md')
+      const userFiles = [
+        join(dirs.userData, 'voiceprints.json'),
+        join(dirs.userData, 'voiceprints.bin'),
+        join(dirs.userData, 'import-jobs', 'job.json'),
+        join(dirs.userData, 'time-saved.jsonl'),
+        join(dirs.userData, 'meeting-journal', 'j.bin')
+      ]
+      put(backup)
+      put(note)
+      for (const f of userFiles) put(f)
+      return { backup, userFiles, note }
+    }
+
+    it('removes the brain backup, voiceprints, import jobs, time-saved log and journal, but never a user note', async () => {
+      const { backup, userFiles, note } = seed()
+      const { handler } = setup()
+      expect(await handler(IPC.recallDeleteAll)(event)).toEqual({ ok: true, deleted: 2, failed: [] })
+      expect(existsSync(`${dirs.brain}.backup-v1`)).toBe(false)
+      expect(existsSync(backup)).toBe(false)
+      for (const f of userFiles) expect(existsSync(f)).toBe(false)
+      expect(existsSync(note)).toBe(true)
+    })
+
+    it('does not report success when a leftover store could not be removed', async () => {
+      seed()
+      const { handler } = setup()
+      dirs.failRm = true // a locked file: the removal rejects
+      try {
+        const result = (await handler(IPC.recallDeleteAll)(event)) as { ok: boolean; error?: string }
+        expect(result.ok).toBe(false)
+        expect(result.error).toContain('could not be removed')
+        expect(mocks.auditLog).toHaveBeenCalledWith(
+          'transcript.deleted',
+          expect.objectContaining({ residueRemoved: false })
+        )
+      } finally {
+        dirs.failRm = false
+      }
     })
   })
 

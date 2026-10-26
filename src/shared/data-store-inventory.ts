@@ -450,9 +450,10 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     scope: 'device',
     phase: 3,
     recreatedBy: ['speaker enrolment'],
-    names: ['voiceprints.json'],
+    names: ['voiceprints.json', 'voiceprints.bin'],
     owner: 'speaker-id.ts',
-    paths: ['voiceprints.json']
+    // The sealed store, the pre-migration clear file and a half-written temp of either.
+    paths: ['voiceprints.bin', 'voiceprints.bin.tmp', 'voiceprints.json', 'voiceprints.json.tmp']
   }),
   row({
     id: 'artifacts-registry',
