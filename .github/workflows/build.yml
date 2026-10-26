@@ -1,0 +1,744 @@
+name: Build & Test
+
+on:
+  # branches: ['**'] is LOAD-BEARING, not decorative: GitHub's documented push-filter semantics say a
+  # push: block defining ONLY tags/tags-ignore never runs for branch pushes at all. Without this line,
+  # branch CI is silently disabled repo-wide (bitten once — a main push produced zero runs). It also
+  # keeps every branch covered: an empty check-suite reports "failure" rather than skipped, so filtering
+  # to main/master would show phantom red X's on feature branches.
+  # tags-ignore: v* tags already run the customer release.yml pipeline (running this verification-only
+  # workflow too just doubles CI minutes); ffmpeg-sidecar-* tags only carry CI provisioning assets.
+  push:
+    branches:
+      - '**'
+    tags-ignore:
+      - 'v*'
+      - 'ffmpeg-sidecar-*'
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+# Least privilege: every job only checks out, tests and packages. The ffmpeg sidecar download uses the
+# built-in token read-only, so no job needs a write scope.
+permissions:
+  contents: read
+
+# Superseded runs of a ticket branch or PR are cancelled by the next push; every other run (main,
+# m2/integration, tags, dispatch, schedule) has a run-unique group and is never cancelled, so each head keeps
+# its own complete run.
+concurrency:
+  group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number)) || (github.event_name == 'push' && !contains(fromJSON('["refs/heads/main","refs/heads/master","refs/heads/m2/integration"]'), github.ref) && startsWith(github.ref, 'refs/heads/') && github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/') && !contains(fromJSON('["refs/heads/main","refs/heads/master","refs/heads/m2/integration"]'), github.ref)) }}
+
+jobs:
+  # M2-0525 — decides whether the macOS-only Native job runs (scripts/ci/native-changes.sh: always on
+  # m2/integration, main, master, release/*, pull requests and dispatch; on a ticket-branch push only when it
+  # touches the native surface). A skipped job leaves the run green.
+  changes:
+    name: Native surface changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      native: ${{ steps.native.outputs.native }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - id: native
+        run: bash scripts/ci/native-changes.sh
+
+  quality:
+    # Matrix over both host platforms is LOAD-BEARING. This job was ubuntu-only for the app's whole
+    # history, so every Windows-gated test was a silent false-pass: nothing ever executed the win32
+    # branches of the suite, and three POSIX-only assertions in check-ffmpeg-sidecar.test.ts sat broken
+    # on main undetected because the only Windows job (build-windows) packages without running tests.
+    # A Windows runner here is the gate that keeps win32 test breakage from reaching main again.
+    name: Quality checks (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    # Windows runners are consistently slower at npm ci + the Electron build than ubuntu.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # scripts/check-color-literals.test.ts reads the pre-split styles.css from history (M2-0411).
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      # Anti-regression gate: every bug in docs/qa/BUG-LEDGER.md marked FIXED must be pinned by a
+      # regression test that cites its MQA id, so a re-broken bug fails a named test instead of
+      # silently shipping again. Runs before the suite — it is fast and its failure is unambiguous.
+      - run: npm run check:bugs
+      # FF-01: production code never imports across a process or layer boundary. Fails the job on any
+      # such import; test-only crossings are warnings held by the ratchet below.
+      - name: Architecture layering
+        if: runner.os == 'Linux'
+        run: npm run check:layering
+      # FF-01 test crossings and FF-02..FF-14 as per-file counts that may only fall
+      # (scripts/architecture-baseline.json). Blocking since 2026-09-28 (M2-0237): the report-only period
+      # (M2-0047) is over, so a differing count fails the job instead of only showing here.
+      - name: Architecture ratchet
+        if: runner.os == 'Linux'
+        run: npm run check:architecture
+      - run: npm run build
+      - name: QA fault-hook deterministic repeat
+        shell: bash
+        run: |
+          for run in 1 2 3; do
+            npx vitest run scripts/lib/qa-fault-hook.test.ts
+          done
+      # bar-toolbar.layout.test.ts launches Playwright Chromium. `npm ci` installs the npm package
+      # only — not the browser binary. Without this step, ubuntu and windows Quality both die at
+      # chromium.launch with `Executable doesn't exist ... chromium_headless_shell`. Chromium only
+      # (not the full browser set) is enough for that fixture. `--with-deps` is apt-oriented; Windows
+      # installs the browser without OS packages.
+      - name: Install Playwright Chromium
+        run: npx playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
+      # The root config adds JSON only when this quality-scoped destination is set. Keep npm test as the
+      # sole mode-lock/root/proxy/Operator pipeline and clear only this attempt's report before it starts.
+      - name: Run complete test pipeline
+        env:
+          METIS_CI_ROOT_REPORT: ${{ runner.temp }}/metis-ci-root-report-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}.json
+        run: |
+          node -e "require('node:fs').rmSync(process.env.METIS_CI_ROOT_REPORT, { force: true })" && npm test
+      # MQA-252 (M2-0048): every skipped test must be declared and stay within its per-OS baseline, so a
+      # newly-skipped test fails the build instead of quietly joining the pile. Audit the JSON from the
+      # root suite npm test just completed rather than starting a second root Vitest pass.
+      - name: Audit declared skips from root report
+        env:
+          METIS_CI_ROOT_REPORT: ${{ runner.temp }}/metis-ci-root-report-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}.json
+        run: npm run check:skips -- "${{ env.METIS_CI_ROOT_REPORT }}"
+      # M2-0411: hex colour literals in renderer .css/.tsx may only ratchet down from
+      # scripts/color-literal-baseline.json, and design tokens live only in tokens.css.
+      - run: npm run check:colors
+
+  owned-termination:
+    name: Owned process termination (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+      # This job has no other workload: VM disposal contains a failed/cancelled fixture,
+      # but never qualifies cleanup or changes its result to PASS.
+      - name: Verify one owned root and descendant
+        timeout-minutes: 1
+        env:
+          METIS_FIXTURE_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: node scripts/qa/lib/st-1-termination.integration.mjs
+
+  native:
+    needs: changes
+    if: needs.changes.outputs.native == 'true'
+    # The two Swift halves of the product that no Node job can reach (M2-0050): the MetisKit package's
+    # tests, the native SwiftUI shell, and the shipped metis-mac-helper sidecar. Until this job existed the
+    # README's "26 tests green" was a claim nothing executed and the helper had no behavioural test at all.
+    name: Native (MetisKit, App, mac-helper)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # Never bare `swift test` (M2-0190): the wrapper provides the sandboxed HOME that HermeticHomeTests asserts.
+      - name: MetisKit swift test
+        run: bash scripts/hermetic/run-swift-tests.sh native-app/MetisKit
+      - name: mac-helper behavioural tests
+        run: bash native/mac-helper/Tests/run-helper-tests.sh
+      - name: Install xcodegen
+        run: brew install xcodegen
+      - name: Generate the Xcode project
+        working-directory: native-app
+        run: xcodegen generate
+      - name: Test native meeting persistence
+        working-directory: native-app
+        run: |
+          test "$CI" = true
+          test "$GITHUB_ACTIONS" = true
+          metis_test_root="$(mktemp -d "$RUNNER_TEMP/metis-persistence-home-XXXXXX")"
+          metis_test_root="$(cd "$metis_test_root" && pwd -P)"
+          mkdir "$metis_test_root/tmp"
+          export HOME="$metis_test_root"
+          export CFFIXED_USER_HOME="$metis_test_root"
+          export METIS_TEST_HOME="$metis_test_root"
+          export TMPDIR="$metis_test_root/tmp"
+          export TEST_RUNNER_HOME="$metis_test_root"
+          export TEST_RUNNER_CFFIXED_USER_HOME="$metis_test_root"
+          export TEST_RUNNER_METIS_TEST_HOME="$metis_test_root"
+          export TEST_RUNNER_TMPDIR="$metis_test_root/tmp"
+          export TEST_RUNNER_CI="$CI"
+          export TEST_RUNNER_GITHUB_ACTIONS="$GITHUB_ACTIONS"
+          export TEST_RUNNER_RUNNER_TEMP="$RUNNER_TEMP"
+          xcodebuild test -project Metis.xcodeproj -scheme MetisPersistenceTests -configuration Debug \
+            -destination 'platform=macOS' -derivedDataPath "$metis_test_root/DerivedData" \
+            -resultBundlePath "$metis_test_root/PersistenceTests.xcresult" CODE_SIGNING_ALLOWED=NO
+      # Same flags as scripts/build-native-mac.mjs, minus signing. Compilation is blocking;
+      # MetisKit tests alone do not compile the SwiftUI App target.
+      - name: Build the native App (macOS)
+        working-directory: native-app
+        run: |
+          xcodebuild -project Metis.xcodeproj -scheme Metis -configuration Debug \
+            -destination 'generic/platform=macOS' CODE_SIGNING_ALLOWED=NO build
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+      # Static same-job package evidence only: this never launches or publishes the native app.
+      - name: Allocate native package workspace
+        id: native_paths
+        run: node scripts/verify-native-mac-package.mjs prepare
+      - name: Require clean native project before Release
+        run: |
+          git diff --exit-code -- native-app/project.yml
+          git diff --cached --exit-code -- native-app/project.yml
+      - name: Build native Release ZIP
+        id: native_release
+        env:
+          NATIVE_OUTPUT: ${{ steps.native_paths.outputs.output }}
+        run: node scripts/build-native-mac.mjs --out-dir "$NATIVE_OUTPUT"
+      - name: Require clean native project after Release
+        id: native_source_after
+        if: always()
+        run: |
+          git diff --exit-code -- native-app/project.yml
+          git diff --cached --exit-code -- native-app/project.yml
+      - name: Verify native Release ZIP without launching
+        id: native_verify
+        if: success() && steps.native_release.outcome == 'success' && steps.native_source_after.outcome == 'success'
+        env:
+          NATIVE_PACKAGE_ROOT: ${{ steps.native_paths.outputs.root }}
+          NATIVE_PACKAGE_OWNER: ${{ steps.native_paths.outputs.owner_digest }}
+          NATIVE_METADATA: ${{ steps.native_paths.outputs.metadata }}
+        run: |
+          node scripts/verify-native-mac-package.mjs verify
+          cat "$NATIVE_METADATA"
+      - name: Upload native package baseline
+        if: success() && steps.native_verify.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: metis-native-package-baseline
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+          path: |
+            ${{ steps.native_paths.outputs.zip }}
+            ${{ steps.native_paths.outputs.metadata }}
+      - name: Clean owned native package workspace
+        if: always() && steps.native_paths.outputs.root != ''
+        env:
+          NATIVE_PACKAGE_ROOT: ${{ steps.native_paths.outputs.root }}
+          NATIVE_PACKAGE_OWNER: ${{ steps.native_paths.outputs.owner_digest }}
+        run: node scripts/verify-native-mac-package.mjs cleanup
+
+  lint:
+    # Minimal correctness lint plus a format check, on the files this branch changes (M2-0052). Biome comes
+    # from npx at the exact version scripts/ci/lint-ratchet.mjs pins, so this job needs no `npm ci`.
+    # fetch-depth 0: the ratchet compares each changed file with its merge-base revision.
+    name: Lint and format (changed files)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+      # Blocking. A changed file may not gain lint diagnostics; the ones already in it are the baseline.
+      - name: Lint ratchet (changed files)
+        run: npm run lint:changed
+      # Report-only for its first week (2026-09-29 to 2026-10-05): no file has ever been formatted, so a
+      # first red may be old style rather than a regression. From 2026-10-06 the script itself exits 1 for
+      # an unformatted changed file (FORMAT_BLOCKING_FROM in lint-ratchet.mjs), so this step needs no edit.
+      - name: Format check (changed files)
+        run: npm run format:changed
+
+  license-server:
+    # license-server is a separate npm project (own package-lock) that neither `quality` nor `operator`
+    # reaches, so its `node --test` suite had no CI coverage (M2-0051). `npm test` there is the hermetic
+    # wrapper around `node --test`: it runs the suite in a sandboxed HOME, never the runner's real one.
+    name: License server (node --test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+          cache: npm
+          cache-dependency-path: license-server/package-lock.json
+      - run: npm ci
+        working-directory: license-server
+      - run: npm test
+        working-directory: license-server
+
+  operator:
+    # Métis Operator (the fleet control-plane Worker under operator/) is a separate deployable with
+    # its own tsconfig, its own vitest config, and two GENERATED files committed to the repo
+    # (operator/src/spa/client.generated.ts, and — once P0.4/P1.3 land it —
+    # operator/src/world/paths.generated.ts). None of that is reachable by the `quality` job above:
+    # its `npm run typecheck` and `npm test` are scoped to the Electron app's own tsconfigs and
+    # vitest include globs, which is why `npm run test` chains `test:operator` (see package.json's
+    # own comment on that) but nothing there rebuilds or typechecks the Worker's client bundle.
+    # This job is that gate: on every PR and push, it rebuilds both generated bundles from source
+    # and fails the build if the committed file drifts from a fresh build (plan D3's contract:
+    # "committed so the Worker ships a real build with no build step at request time" only holds if
+    # CI proves the committed bytes are what a build produces RIGHT NOW).
+    name: Operator Worker (build + typecheck + tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+          cache: npm
+      - run: npm ci
+      - name: Build operator client bundle
+        run: npm run build:operator-client
+      - name: Build operator world bundle (once build-world.mjs lands)
+        # operator/scripts/build-world.mjs is being written by a concurrent task at the time this
+        # job was authored (plan P0.4/P1.3, Natural Earth world-map paths). Guard on the FILE, not
+        # on the npm script (build:operator-world always exists in package.json so this step can
+        # name it) — that way this job runs the real build the moment the script lands, with no
+        # further edit to this workflow required, and does not fail every PR in the meantime.
+        run: |
+          if [ -f operator/scripts/build-world.mjs ]; then
+            npm run build:operator-world
+          else
+            echo "operator/scripts/build-world.mjs not present yet — skipping (tracked in plan P0.4/P1.3)."
+          fi
+      - name: Fail on a stale generated bundle
+        # A generated file that does not match a fresh build means someone hand-edited it, or
+        # edited its source and forgot to regenerate — either way the committed Worker code is not
+        # what CI just proved buildable. Only check operator/src/world/paths.generated.ts once it
+        # exists, same reasoning as the build step above.
+        run: |
+          git diff --exit-code -- operator/src/spa/client.generated.ts
+          if [ -f operator/src/world/paths.generated.ts ]; then
+            git diff --exit-code -- operator/src/world/paths.generated.ts
+          fi
+      - name: Typecheck operator (Worker)
+        run: npx tsc --noEmit -p operator/tsconfig.json
+      - name: Typecheck operator (client)
+        run: npx tsc --noEmit -p operator/client/tsconfig.json
+      - name: Operator Worker bundle carries no in-memory store
+        run: npm run check:operator-bundle
+      - name: Install Playwright Chromium for Operator layout tests
+        run: npx playwright install --with-deps chromium
+      - name: Operator test suite
+        run: npx vitest run --config operator/vitest.config.ts
+      - name: Operator scripts contract tests (deploy/smoke/backup/dev-session/local staging lane)
+        run: npx vitest run --config operator/scripts/vitest.config.ts
+      - name: Staging deploy plan targets staging only (dry run, nothing executes)
+        run: |
+          node operator/scripts/deploy.mjs --env staging --dry-run | tee staging-plan.txt
+          grep -q 'worker:        metis-operator-staging' staging-plan.txt
+          grep -q 'd1 database:   metis-operator-staging' staging-plan.txt
+          grep -q 'migrate.mjs --remote --env staging' staging-plan.txt
+          grep -Eq 'wrangler.js deploy .*--env staging' staging-plan.txt
+          if grep -q 'metis-operator$' staging-plan.txt; then echo "plan names the production Worker or D1"; exit 1; fi
+
+  security:
+    name: Security & supply chain
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+          cache: npm
+      # Supply-chain gate (M2-0223); rationale in scripts/ci/check-workflow-pins.mjs. Runs before
+      # `npm ci`: it is pure Node against .github/workflows/ text and needs no installed dependency.
+      - name: Workflow action pins
+        run: npm run check:workflow-pins
+      # actionlint checks release.yml's expressions, job graph and needs, and runs the runner's shellcheck
+      # over its scripts (M2-0053). Pinned by version and by the sha256 in that release's checksums file,
+      # like every other third-party tool this job runs.
+      - name: Lint release.yml (actionlint)
+        env:
+          ACTIONLINT_VERSION: 1.7.12
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          archive="$RUNNER_TEMP/actionlint.tar.gz"
+          curl -fsSL -o "$archive" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "${ACTIONLINT_SHA256}  ${archive}" | sha256sum --check --strict -
+          tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" .github/workflows/release.yml
+      - run: npm ci
+      # SCA gate: block on CRITICAL and HIGH. Sharp's 4 bundled libvips CVEs (CVE-2026-33327,
+      # CVE-2026-33328, CVE-2026-35590, CVE-2026-35591 — GHSA-f88m-g3jw-g9cj) were the concrete case
+      # that made "high" worth blocking on: they shipped in the sharp <0.35 that
+      # @huggingface/transformers pulls in, and this step's old `|| true` let that severity through
+      # silently. sharp is now pinned to >=0.35 via the root "overrides" entry.
+      # Known residual: npm still reports Dust's bundled MCP SDK metadata (express-rate-limit,
+      # ip-address) as high-severity even though postinstall (scripts/prune-dust-bundle.mjs) removes
+      # that unused server tree from disk and check-packaged-runtime verifies the finished app.asar
+      # never contains it — npm audit reads package-lock.json's declared tree, not the pruned disk
+      # state, so this is a false positive this gate cannot distinguish from a real one. It blocks
+      # CI until @dust-tt/client publishes a release without the stale bundled dependency metadata.
+      - name: Dependency audit (block on critical)
+        run: npm audit --audit-level=critical
+      # Blocking on HIGH via a bare `npm audit --audit-level=high` would leave CI permanently red on
+      # the two Dust-bundle false positives named above — check-audit.mjs blocks on every high/critical
+      # EXCEPT findings confined to the pruned @dust-tt tree, so the gate is both strict and green.
+      - name: Dependency audit (block on high, Dust-bundle carve-out)
+        run: node scripts/check-audit.mjs
+      # Secret scan: fail if a key-shaped string is committed to source.
+      #
+      # The prefix list is not hand-picked: it is every prefix src/shared/providers.ts declares as a
+      # `keyPattern`, folded into one dashed-prefix term (sk-<vendor>-) plus the non-sk prefixes. The old
+      # literal list named only sk-ant- and sk-or-, so it could not match sk-kimi- — a first-class
+      # provider key shape (src/shared/providers.ts's `kimi` entry) — and the gate went green on a
+      # credential it should have caught. \b keeps the generic sk- term off ordinary dashed words
+      # ("risk-management-…"). scripts/ci-secret-scan.contract.test.ts executes this exact regex against
+      # those declared prefixes, so the two lists cannot drift apart again.
+      #
+      # Roots cover where keys actually live, not just src/: scripts/ (the .mjs build and release chain,
+      # hence --include='*.mjs'), build/ (the installer-embedded Cloudflare key material), intelligence/src
+      # (a real source tree shipped as extraResources), and the packaging overlay. Excluded: *.test.ts and
+      # scripts/qa, which plant deliberately dead key-shaped fixtures to exercise the redaction and
+      # degrade paths — that is the harness working, not a leak.
+      - name: Secret scan
+        run: |
+          if grep -rInE '\b(nvapi-|sk-[A-Za-z0-9]+-|gsk_|xai-|AIza|eyJ|fw_|tgp_v1_)[A-Za-z0-9_-]{16,}' \
+            --include='*.ts' --include='*.tsx' --include='*.js' --include='*.mjs' \
+            --include='*.json' --include='*.yml' \
+            --exclude='*.test.ts' --exclude='*.test.tsx' --exclude-dir=qa \
+            src scripts build intelligence/src .github \
+            electron-builder.yml electron-builder.win.yml package.json 2>/dev/null; then
+            echo "::error::Possible committed secret found"; exit 1
+          fi
+          echo "No committed secrets found."
+      # Repo-wide secret scan (gitleaks). The step above is deliberately narrow — it only recognizes this
+      # product's OWN provider key-prefix shapes (src/shared/providers.ts). This step runs the SAME
+      # checked-out tree through gitleaks's large, community-maintained detection ruleset instead
+      # (hundreds of provider key shapes this repo doesn't itself enumerate) — Build Law rule 5 (mature
+      # maintained tooling over hand-rolled detection) and rule 8 (a narrow product-specific check PLUS a
+      # broad community ruleset is how mature products actually run secret scanning; neither replaces the
+      # other). Ubuntu-only, no separate Windows leg needed: this `security` job already runs on
+      # ubuntu-latest alone, and GitHub's ubuntu-latest runners ship Docker preinstalled.
+      #
+      # Pinned to the exact v8.30.1 OCI digest on the official GHCR registry, not `:latest`.
+      # GHCR avoids Docker Hub's unauthenticated pull-rate limit without changing the scanner image.
+      #
+      # actions/checkout above uses its default shallow (depth-1) clone, so gitleaks scans the ONE commit
+      # this push/PR actually introduces, not the repo's full history on every run — that is the tree-state
+      # check that matters here (does what just landed contain a secret), and it keeps this step's cost
+      # constant as the repo's commit count grows. A one-time FULL-HISTORY scan was run locally against
+      # .gitleaks.toml before this workflow change shipped (608 commits, 18.84 MB, `no leaks found`) to
+      # prove the baseline this allowlist was tuned against is actually clean — see .gitleaks.toml's own
+      # header comment for the 5 false positives that scan found and why each is allowlisted, not a real
+      # leak.
+      - name: Gitleaks secret scan (repo-wide)
+        run: |
+          docker run --rm -v "$PWD:/repo" -w /repo \
+            ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            detect --source=/repo --config=/repo/.gitleaks.toml --redact -v --no-banner --exit-code=1
+      # Canary per file class (M2-0259). .gitleaks.toml carries no path exemptions, so a secret in a test
+      # file, QA script, doc, fixture or generated asset must fail the scan. This step proves it: it plants
+      # one synthetic GitHub-token-shaped canary per class in a throwaway directory (never in the tree, so
+      # the real scan stays green), runs the pinned gitleaks image with the repo's own config, and requires
+      # a github-pat finding for each. The value is assembled at run time and the scan runs with --redact,
+      # so neither the workflow text nor any report ever holds the value; the step also fails if the
+      # value shows up in gitleaks's output.
+      - name: Gitleaks canaries (one per file class)
+        run: |
+          canary="ghp_$(printf '%s' aB3dE5gH7jK9 mN1pQ3sT5vW7 yZ2bD4fH6jL8)"
+          for entry in test:src/canary.test.ts qa:scripts/qa/canary.mjs doc:docs/canary.md \
+                       fixture:src/fixtures/canary.json generated:out/generated/canary.js; do
+            class="${entry%%:*}"; rel="${entry#*:}"
+            dir="$(mktemp -d)"
+            mkdir -p "$dir/$(dirname "$rel")"
+            printf 'const token = "%s"\n' "$canary" > "$dir/$rel"
+            set +e
+            report="$(docker run --rm -v "$PWD/.gitleaks.toml:/cfg/.gitleaks.toml:ro" -v "$dir:/canary" \
+              ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+              detect --no-git --source=/canary --config=/cfg/.gitleaks.toml --redact -v --no-banner --exit-code=1 2>&1)"
+            status=$?
+            set -e
+            if [ "$status" -ne 1 ] || ! grep -q 'RuleID:[[:space:]]*github-pat' <<<"$report"; then
+              echo "::error::Gitleaks did not flag the $class canary ($rel)"; exit 1
+            fi
+            if grep -qF "$canary" <<<"$report"; then
+              echo "::error::Gitleaks output printed the canary value ($class)"; exit 1
+            fi
+            echo "$class canary flagged, value redacted."
+          done
+      # Blocks a committed absolute per-user path or agent scratch-session path in tracked source.
+      # Scans every tracked file git ls-files reports for the globs check-no-scratch-paths.mjs
+      # declares; a pre-existing hit outside this gate's own scope is grandfathered in that
+      # script's own BASELINE_VIOLATIONS (a per-file expected-count map, so an unrelated edit that
+      # only shifts lines in a baselined file does not turn this step red) and tracked by ticket
+      # M2-0225, not silently excluded here.
+      - name: Scratch-path scan
+        run: npm run check:scratch-paths
+      # SBOM (CycloneDX) for the supply-chain evidence package.
+      - name: Generate SBOM
+        run: npx --yes @cyclonedx/cyclonedx-npm --output-file sbom.json || echo "SBOM step skipped"
+      # Best-effort, like the two SBOM steps above it (`|| true`, `|| echo skipped`, if-no-files-found:
+      # ignore). Without continue-on-error a GitHub *billing* condition fails the whole security job:
+      # "Artifact storage quota has been hit" took this job red on main for multiple releases even though
+      # the gates that actually matter — the critical-severity audit and the secret scan — both passed.
+      # The SBOM is supply-chain EVIDENCE, not a gate; losing an upload must not mask the real verdict.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        continue-on-error: true
+        with:
+          name: sbom
+          path: sbom.json
+          if-no-files-found: ignore
+
+  build-macos:
+    name: macOS package
+    needs: [quality, security]
+    # COST GATE (added 2026-08-17). This job ran on every push to every branch, and a macOS runner bills
+    # at 10x wall-clock against the Actions allowance — so a single feature-branch push could reserve up
+    # to 900 quota-minutes here, plus 180 more on the Windows job below. On a private repo's monthly
+    # allowance that is two or three pushes before everything stops: GitHub then refuses to start ANY
+    # job with "The job was not started because an Actions budget is preventing further use", which is
+    # exactly the state this repo was found in — quality and security failing in 3s with no runner
+    # assigned, and both package jobs skipped, so no installer could be produced at all.
+    #
+    # Packaging still runs everywhere it earns its cost: pushes to main, pull requests into main (so a
+    # branch is packaged before it merges, not after), and workflow_dispatch to package any branch on
+    # demand. What it no longer does is repackage 3.2 GB of sidecars for every intermediate commit on a
+    # work-in-progress branch. The cheap gates are untouched — quality (ubuntu + windows) and security
+    # still run on every push, so branch feedback is unchanged.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'))
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # Restore the reviewed LGPL ffmpeg decoder binary (the manifest/license stay tracked in git) from
+      # the ffmpeg-sidecar-v1 release in this repo. Cache the target binary directory so a
+      # warm runner doesn't hit the GitHub API on every run; fall back to `gh release download` (built-in
+      # GITHUB_TOKEN, read-only, scoped to this repo) on a cache miss. Without this, predist's
+      # check-ffmpeg-sidecar.mjs throws a raw ENOENT before the build even starts.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: ffmpeg-cache
+        with:
+          path: resources/ffmpeg/darwin-arm64
+          key: ffmpeg-sidecar-v1-darwin-arm64-${{ hashFiles('resources/ffmpeg/manifest.json') }}
+      - name: Provision ffmpeg sidecar (darwin-arm64)
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p resources/ffmpeg/darwin-arm64
+          if ! gh release download ffmpeg-sidecar-v1 --repo "$GITHUB_REPOSITORY" \
+               --pattern 'ffmpeg-darwin-arm64' \
+               --dir resources/ffmpeg --clobber; then
+            echo "::warning::Could not download the ffmpeg-sidecar-v1 release assets - falling through to the hard gate below."
+          elif [ -f resources/ffmpeg/ffmpeg-darwin-arm64 ]; then
+            mv resources/ffmpeg/ffmpeg-darwin-arm64 resources/ffmpeg/darwin-arm64/ffmpeg
+            chmod +x resources/ffmpeg/darwin-arm64/ffmpeg
+            # A freshly downloaded, unsigned Mach-O is quarantined by the OS, and
+            # Gatekeeper then kills it on exec. check-ffmpeg-sidecar.mjs runs the
+            # binary to read its licence banner, so a quarantined sidecar fails the
+            # gate. Stripping the attribute here is safe: the same script verifies
+            # the file against the reviewed sha256 in resources/ffmpeg/manifest.json
+            # before it is ever executed, so trust comes from the hash, not the OS.
+            xattr -d com.apple.quarantine resources/ffmpeg/darwin-arm64/ffmpeg 2>/dev/null || true
+          fi
+      - name: Require the ffmpeg sidecar to be present (darwin-arm64)
+        run: |
+          if [ ! -f "resources/ffmpeg/darwin-arm64/ffmpeg" ]; then
+            echo "::error::Missing resources/ffmpeg/darwin-arm64/ffmpeg and the ffmpeg-sidecar-v1 release could not provision it."
+            echo "::error::One-time seed (run once locally by a maintainer holding the reviewed binaries in resources/ffmpeg/):"
+            echo "::error::  cp resources/ffmpeg/darwin-arm64/ffmpeg /tmp/ffmpeg-darwin-arm64 && cp resources/ffmpeg/darwin-x64/ffmpeg /tmp/ffmpeg-darwin-x64 && cp resources/ffmpeg/win32-x64/ffmpeg.exe /tmp/ffmpeg-win32-x64.exe && gh release create ffmpeg-sidecar-v1 /tmp/ffmpeg-darwin-arm64 /tmp/ffmpeg-darwin-x64 /tmp/ffmpeg-win32-x64.exe --repo $GITHUB_REPOSITORY --title 'ffmpeg sidecar v1' --notes 'Reviewed LGPL-only ffmpeg binaries for CI provisioning (tracked manifest.json contains SHA256s).'"
+            exit 1
+          fi
+      # The Intel half of the universal build. Deliberately a SECOND cache entry with its own id and
+      # key rather than another path on the arm64 one: with a shared id, an arm64 cache hit would skip
+      # this download too, and the gate below would then fail a job that was one step from complete.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: ffmpeg-cache-x64
+        with:
+          path: resources/ffmpeg/darwin-x64
+          key: ffmpeg-sidecar-v1-darwin-x64-${{ hashFiles('resources/ffmpeg/manifest.json') }}
+      - name: Provision ffmpeg sidecar (darwin-x64)
+        if: steps.ffmpeg-cache-x64.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p resources/ffmpeg/darwin-x64
+          if ! gh release download ffmpeg-sidecar-v1 --repo "$GITHUB_REPOSITORY" \
+               --pattern 'ffmpeg-darwin-x64' \
+               --dir resources/ffmpeg --clobber; then
+            echo "::warning::Could not download the ffmpeg-sidecar-v1 release assets - falling through to the hard gate below."
+          elif [ -f resources/ffmpeg/ffmpeg-darwin-x64 ]; then
+            mv resources/ffmpeg/ffmpeg-darwin-x64 resources/ffmpeg/darwin-x64/ffmpeg
+            chmod +x resources/ffmpeg/darwin-x64/ffmpeg
+            # Same quarantine strip, same justification as the arm64 step above: the download is
+            # unsigned and quarantined, and trust comes from the reviewed sha256, not from Gatekeeper.
+            xattr -d com.apple.quarantine resources/ffmpeg/darwin-x64/ffmpeg 2>/dev/null || true
+          fi
+      # Hard gate for the second arch. Not optional and not droppable: package.json's predist checks
+      # `mac x64` as well as `mac arm64`, and check-packaged-runtime.mjs --arches=arm64,x64 hashes both
+      # out of the finished universal .app, so a missing Intel binary would only move the failure to the
+      # far side of 40 minutes of packaging.
+      - name: Require the ffmpeg sidecar to be present (darwin-x64)
+        run: |
+          if [ ! -f "resources/ffmpeg/darwin-x64/ffmpeg" ]; then
+            echo "::error::Missing resources/ffmpeg/darwin-x64/ffmpeg and the ffmpeg-sidecar-v1 release could not provision it."
+            echo "::error::This binary is cross-compiled on Apple Silicon by scripts/build-ffmpeg-sidecar-mac.sh x64 (needs nasm and Rosetta 2 on that Mac) - see resources/ffmpeg/manifest.json and docs/ENTERPRISE_RELEASE.md."
+            echo "::error::One-time seed (run once locally by a maintainer holding the reviewed binaries in resources/ffmpeg/):"
+            echo "::error::  cp resources/ffmpeg/darwin-arm64/ffmpeg /tmp/ffmpeg-darwin-arm64 && cp resources/ffmpeg/darwin-x64/ffmpeg /tmp/ffmpeg-darwin-x64 && cp resources/ffmpeg/win32-x64/ffmpeg.exe /tmp/ffmpeg-win32-x64.exe && gh release create ffmpeg-sidecar-v1 /tmp/ffmpeg-darwin-arm64 /tmp/ffmpeg-darwin-x64 /tmp/ffmpeg-win32-x64.exe --repo $GITHUB_REPOSITORY --title 'ffmpeg sidecar v1' --notes 'Reviewed LGPL-only ffmpeg binaries for CI provisioning (tracked manifest.json contains SHA256s).'"
+            echo "::error::Adding it to a release that already exists: gh release upload ffmpeg-sidecar-v1 /tmp/ffmpeg-darwin-x64 --clobber --repo $GITHUB_REPOSITORY"
+            exit 1
+          fi
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+          cache: npm
+      - run: npm ci
+      # Bundled ASR models (~1.3 GB, fetched by predist -> scripts/fetch-models.mjs) are the same set of
+      # files on every run unless that script's URLs change — cache them keyed on its hash so PR builds
+      # don't re-download ~1.3 GB from HuggingFace/GitHub on every push. fetch-models.mjs reuses present
+      # files only after the final exact manifest gate, so a warm cache avoids transfer without weakening integrity.
+      # resources/llama (the pinned llama-server sidecar, ~10 MB, fetched by predist ->
+      # scripts/fetch-llama-server.mjs) rides the same cache step — its own hashFiles() term means a pin
+      # bump in that script busts only this entry, not the unrelated ASR model cache.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            resources/models
+            resources/asr
+            resources/ort
+            resources/llama
+            resources/local-llm
+          key: runtime-assets-${{ runner.os }}-${{ hashFiles('scripts/fetch-models.mjs', 'resources/runtime-assets-manifest.json') }}-${{ hashFiles('scripts/fetch-llama-server.mjs') }}-${{ hashFiles('scripts/fetch-local-model.mjs', 'scripts/local-model-assets.mjs') }}
+      - run: npm run dist
+        env:
+          # dist applies a complete ad-hoc signature for runtime verification; it is not Developer ID
+          # signed/notarized and must never be substituted for release.yml's customer artifacts.
+          ASKTOTO_DISABLE_CP: '1'
+      # Upload installers only — never release/* wholesale. The unpacked mac-arm64/ app dir pushed a
+      # single run's artifact to ~6 GB and repeated runs blew the org's Actions storage quota, which
+      # then failed every packaging job at the upload step. Installers + update metadata are all a PR
+      # reviewer needs; 3-day retention because these are PR-verification builds, not releases.
+      # continue-on-error for the same reason as the Windows job: the comment above records that the
+      # quota "then failed every packaging job at the upload step", i.e. this has already bitten once.
+      # The verification (predist gates -> build -> electron-builder -> check-packaged-runtime) is done
+      # before this step; if-no-files-found: error still fails a build that produced no installer.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        continue-on-error: true
+        with:
+          name: metis-macos
+          retention-days: 3
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            release/*.dmg
+            release/*.zip
+            release/*.blockmap
+            release/latest*.yml
+
+  build-windows:
+    name: Windows package
+    needs: [quality, security]
+    # Same cost gate as build-macos above (see the reasoning there). Windows bills at 2x rather than 10x,
+    # but it is the same 90-minute packaging job and the two together are what drained the allowance.
+    # Kept in lockstep deliberately: if a push packages one platform it must package both, or a release
+    # candidate could reach main verified on only one of the two targets it ships.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'))
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # Restore the reviewed LGPL ffmpeg decoder binary (the manifest/license stay tracked in git) from
+      # the ffmpeg-sidecar-v1 release in this repo. Cache the target binary directory so a
+      # warm runner doesn't hit the GitHub API on every run; fall back to `gh release download` (built-in
+      # GITHUB_TOKEN, read-only, scoped to this repo) on a cache miss. Without this, predist:win's
+      # check-ffmpeg-sidecar.mjs throws a raw ENOENT before the build even starts.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: ffmpeg-cache
+        with:
+          path: resources/ffmpeg/win32-x64
+          key: ffmpeg-sidecar-v1-win32-x64-${{ hashFiles('resources/ffmpeg/manifest.json') }}
+      - name: Provision ffmpeg sidecar (win32-x64)
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p resources/ffmpeg/win32-x64
+          if ! gh release download ffmpeg-sidecar-v1 --repo "$GITHUB_REPOSITORY" \
+               --pattern 'ffmpeg-win32-x64.exe' \
+               --dir resources/ffmpeg --clobber; then
+            echo "::warning::Could not download the ffmpeg-sidecar-v1 release assets - falling through to the hard gate below."
+          elif [ -f resources/ffmpeg/ffmpeg-win32-x64.exe ]; then
+            mv resources/ffmpeg/ffmpeg-win32-x64.exe resources/ffmpeg/win32-x64/ffmpeg.exe
+          fi
+      - name: Require the ffmpeg sidecar to be present
+        shell: bash
+        run: |
+          if [ ! -f "resources/ffmpeg/win32-x64/ffmpeg.exe" ]; then
+            echo "::error::Missing resources/ffmpeg/win32-x64/ffmpeg.exe and the ffmpeg-sidecar-v1 release could not provision it."
+            echo "::error::One-time seed (run once locally by a maintainer holding the reviewed binaries in resources/ffmpeg/):"
+            echo "::error::  cp resources/ffmpeg/darwin-arm64/ffmpeg /tmp/ffmpeg-darwin-arm64 && cp resources/ffmpeg/darwin-x64/ffmpeg /tmp/ffmpeg-darwin-x64 && cp resources/ffmpeg/win32-x64/ffmpeg.exe /tmp/ffmpeg-win32-x64.exe && gh release create ffmpeg-sidecar-v1 /tmp/ffmpeg-darwin-arm64 /tmp/ffmpeg-darwin-x64 /tmp/ffmpeg-win32-x64.exe --repo $GITHUB_REPOSITORY --title 'ffmpeg sidecar v1' --notes 'Reviewed LGPL-only ffmpeg binaries for CI provisioning (tracked manifest.json contains SHA256s).'"
+            exit 1
+          fi
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+          cache: npm
+      - run: npm ci
+      # Same model + llama-server cache as the macOS job — see the comments there. Paths are OS-agnostic
+      # (plain model/binary files), keyed by runner.os anyway since GitHub scopes/evicts caches
+      # independently per OS.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            resources/models
+            resources/asr
+            resources/ort
+            resources/llama
+            resources/local-llm
+          key: runtime-assets-${{ runner.os }}-${{ hashFiles('scripts/fetch-models.mjs', 'resources/runtime-assets-manifest.json') }}-${{ hashFiles('scripts/fetch-llama-server.mjs') }}-${{ hashFiles('scripts/fetch-local-model.mjs', 'scripts/local-model-assets.mjs') }}
+      - run: npm run dist:win
+      # AppX packaging only works on Windows runners (needs the Windows SDK). This verification job sets
+      # no Windows certificate, so its EXE/AppX artifacts are unsigned and are not customer releases.
+      - run: npm run dist:win:appx
+      # Installers only, same rationale as the macOS job (win-unpacked/ was ~7.5 GB per run).
+      # continue-on-error is about WHAT THIS JOB PROVES. Everything that verifies the package — the
+      # predist asset gates, the build, electron-builder, check-packaged-runtime and
+      # check-update-metadata — has already run and passed by the time we get here; the upload is
+      # convenience distribution with a 3-day retention. A repo-wide "Artifact storage quota has been
+      # hit" (a GitHub billing state that recalculates every 6-12h) would otherwise red-line this job,
+      # and every future PR, for a reason that has nothing to do with the code. if-no-files-found: error
+      # is deliberately KEPT, so a build that genuinely produced no installer still fails the job.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        continue-on-error: true
+        with:
+          name: metis-windows
+          retention-days: 3
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            release/*.exe
+            release/*.appx
+            release/*.blockmap
+            release/latest*.yml
+            release-appx/*.appx

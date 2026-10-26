@@ -1,0 +1,450 @@
+name: Release
+
+# Publishes only verified customer installers to the public Metis-Releases feed (electron-builder.yml
+# publish.owner/repo) on a version tag push (v1.2.3). macOS requires Developer ID signing plus notarization
+# and Windows requires trusted Authenticode signing; missing signing inputs fail that platform's build
+# before it produces an artifact. Publication requires the computed Release Decision and that platform's
+# own verified artifact, so one platform's held or failed build never blocks the other (M2-0053).
+# This workflow never
+# publishes unsigned bytes: local ad-hoc builds stay local, and owner-channel prereleases come only from
+# promote-candidate.yml.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Run the release-lane contract without building or publishing"
+        required: true
+        default: true
+        type: boolean
+
+# Least privilege: the built-in token only reads this repository (checkout, ffmpeg sidecar download).
+# Publishing to the feed repository authenticates with the separate GH_TOKEN secret, not this token.
+permissions:
+  contents: read
+
+# A retry for the same tag must never race another run while both mutate the same feed release.
+concurrency:
+  group: metis-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release-dry-run:
+    name: Release lane dry run
+    if: github.event_name == 'workflow_dispatch' && inputs.dry_run
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+          cache: npm
+      - run: npm ci
+      - name: Prove release lane independence
+        run: npx vitest run scripts/release-lanes.contract.test.ts
+
+  # The computed release decision (M2-0171): the ten section 27 contract checks over the evidence registry
+  # and traceability matrix, on the tagged commit. It runs independently; both publishers require its
+  # successful conclusion while remaining independent of each other's platform build (M2-0053). The
+  # ledger, receipts and matrix live in the private program
+  # repository and is checked out beside this one; when that is not configured the lane fails at the
+  # checkout, never a skipped or assumed PASS.
+  release-decision:
+    name: Release decision
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ vars.METIS_PROGRAM_REPOSITORY }}
+          token: ${{ secrets.METIS_PROGRAM_TOKEN }}
+          path: program
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+      # The artifact of this public repository is the public-safe report (check ids, statuses, counts,
+      # ticket ids). The full report needs --detail-out and belongs to the private program repository's CI.
+      - name: Compute the release decision
+        run: node scripts/release/decide.mjs --commit "$GITHUB_SHA" --ledger program/ledger/tickets.json --matrix program/traceability/matrix.json --out out/release-decision
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: release-decision
+          retention-days: 30
+          if-no-files-found: error
+          path: out/release-decision/
+
+  release-quality:
+    name: Release source gate (${{ matrix.os }})
+    if: github.event_name == 'push'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - name: Require the tagged commit to be current main
+        shell: bash
+        run: |
+          git fetch --no-tags origin main
+          if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then
+            echo "::error::Release tags must point to the current origin/main commit."
+            exit 1
+          fi
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      # Same reason as build.yml quality: bar-toolbar.layout.test.ts needs Chromium on the runner.
+      - name: Install Playwright Chromium
+        run: npx playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
+      # Build before the tests, as build.yml does: the right-edge layout tests read the compiled stylesheet.
+      - run: npm run build
+        env:
+          METIS_FEEDBACK_EMAIL: ${{ vars.METIS_FEEDBACK_EMAIL }}
+      - run: npm test
+      - run: npm audit --audit-level=critical
+
+  release-macos:
+    name: macOS release
+    if: github.event_name == 'push'
+    needs: release-quality
+    runs-on: macos-latest
+    # Notarization blocks on Apple's queue, which is usually minutes but has had documented multi-hour
+    # degradations; 45 min was tight enough that a slow queue killed the job with no partial-progress
+    # recovery (retry re-downloads/rebuilds from scratch). 90 min gives the notarization wait real room
+    # without materially delaying detection of a genuinely stuck job.
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # First step, before any build work starts: a tag that doesn't match package.json's version would
+      # make electron-builder publish onto/overwrite an existing release instead of creating a new one -
+      # see scripts/check-version-parity.mjs for the full failure mode. It also verifies this platform
+      # can either start the feed release or safely join the other platform's already-published release.
+      - name: Verify tag matches package.json version
+        run: node scripts/check-version-parity.mjs mac
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+      # Restore the reviewed LGPL ffmpeg decoder binary (the manifest/license stay tracked in git) from
+      # the ffmpeg-sidecar-v1 release in this repo. Cache the target binary directory so a
+      # warm runner doesn't hit the GitHub API on every run; fall back to `gh release download` (built-in
+      # GITHUB_TOKEN, read-only, scoped to this repo) on a cache miss.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: ffmpeg-cache
+        with:
+          path: resources/ffmpeg/darwin-arm64
+          key: ffmpeg-sidecar-v1-darwin-arm64-${{ hashFiles('resources/ffmpeg/manifest.json') }}
+      - name: Provision ffmpeg sidecar (darwin-arm64)
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p resources/ffmpeg/darwin-arm64
+          if ! gh release download ffmpeg-sidecar-v1 --repo "$GITHUB_REPOSITORY" \
+               --pattern 'ffmpeg-darwin-arm64' \
+               --dir resources/ffmpeg --clobber; then
+            echo "::warning::Could not download the ffmpeg-sidecar-v1 release assets - falling through to the hard gate below."
+          elif [ -f resources/ffmpeg/ffmpeg-darwin-arm64 ]; then
+            mv resources/ffmpeg/ffmpeg-darwin-arm64 resources/ffmpeg/darwin-arm64/ffmpeg
+            chmod +x resources/ffmpeg/darwin-arm64/ffmpeg
+            # A freshly downloaded, unsigned Mach-O is quarantined by the OS, and Gatekeeper then
+            # kills it on exec - which is exactly what check-ffmpeg-sidecar.mjs does to read the
+            # licence banner. Safe to strip: that same script verifies the file against the reviewed
+            # sha256 in resources/ffmpeg/manifest.json before it is ever executed, so trust comes
+            # from the hash, not from the OS. build.yml has carried this line since the gate landed.
+            xattr -d com.apple.quarantine resources/ffmpeg/darwin-arm64/ffmpeg 2>/dev/null || true
+          fi
+      # Hard gate: fail loudly with the exact one-time seed command if provisioning above didn't produce a
+      # binary, instead of predist's check-ffmpeg-sidecar.mjs throwing a raw ENOENT deep inside the build.
+      - name: Require the ffmpeg sidecar to be present (darwin-arm64)
+        run: |
+          if [ ! -f "resources/ffmpeg/darwin-arm64/ffmpeg" ]; then
+            echo "::error::Missing resources/ffmpeg/darwin-arm64/ffmpeg and the ffmpeg-sidecar-v1 release could not provision it."
+            echo "::error::One-time seed (run once locally by a maintainer holding the reviewed binaries in resources/ffmpeg/):"
+            echo "::error::  cp resources/ffmpeg/darwin-arm64/ffmpeg /tmp/ffmpeg-darwin-arm64 && cp resources/ffmpeg/darwin-x64/ffmpeg /tmp/ffmpeg-darwin-x64 && cp resources/ffmpeg/win32-x64/ffmpeg.exe /tmp/ffmpeg-win32-x64.exe && gh release create ffmpeg-sidecar-v1 /tmp/ffmpeg-darwin-arm64 /tmp/ffmpeg-darwin-x64 /tmp/ffmpeg-win32-x64.exe --repo $GITHUB_REPOSITORY --title 'ffmpeg sidecar v1' --notes 'Reviewed LGPL-only ffmpeg binaries for CI provisioning (tracked manifest.json contains SHA256s).'"
+            exit 1
+          fi
+      # The Intel half of the universal build. Deliberately a SECOND cache entry with its own id and
+      # key rather than another path on the arm64 one: with a shared id, an arm64 cache hit would skip
+      # this download too, and the gate below would then fail a job that was one step from complete.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: ffmpeg-cache-x64
+        with:
+          path: resources/ffmpeg/darwin-x64
+          key: ffmpeg-sidecar-v1-darwin-x64-${{ hashFiles('resources/ffmpeg/manifest.json') }}
+      - name: Provision ffmpeg sidecar (darwin-x64)
+        if: steps.ffmpeg-cache-x64.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p resources/ffmpeg/darwin-x64
+          if ! gh release download ffmpeg-sidecar-v1 --repo "$GITHUB_REPOSITORY" \
+               --pattern 'ffmpeg-darwin-x64' \
+               --dir resources/ffmpeg --clobber; then
+            echo "::warning::Could not download the ffmpeg-sidecar-v1 release assets - falling through to the hard gate below."
+          elif [ -f resources/ffmpeg/ffmpeg-darwin-x64 ]; then
+            mv resources/ffmpeg/ffmpeg-darwin-x64 resources/ffmpeg/darwin-x64/ffmpeg
+            chmod +x resources/ffmpeg/darwin-x64/ffmpeg
+            # Same quarantine strip, same justification as the arm64 step above: the download is
+            # unsigned and quarantined, and trust comes from the reviewed sha256, not from Gatekeeper.
+            xattr -d com.apple.quarantine resources/ffmpeg/darwin-x64/ffmpeg 2>/dev/null || true
+          fi
+      # Hard gate for the second arch. Not optional and not droppable: package.json's predist checks
+      # `mac x64` as well as `mac arm64`, and check-packaged-runtime.mjs --arches=arm64,x64 hashes both
+      # out of the finished universal .app, so a missing Intel binary would only move the failure to the
+      # far side of 40 minutes of packaging.
+      - name: Require the ffmpeg sidecar to be present (darwin-x64)
+        run: |
+          if [ ! -f "resources/ffmpeg/darwin-x64/ffmpeg" ]; then
+            echo "::error::Missing resources/ffmpeg/darwin-x64/ffmpeg and the ffmpeg-sidecar-v1 release could not provision it."
+            echo "::error::This binary is cross-compiled on Apple Silicon by scripts/build-ffmpeg-sidecar-mac.sh x64 (needs nasm and Rosetta 2 on that Mac) - see resources/ffmpeg/manifest.json and docs/ENTERPRISE_RELEASE.md."
+            echo "::error::One-time seed (run once locally by a maintainer holding the reviewed binaries in resources/ffmpeg/):"
+            echo "::error::  cp resources/ffmpeg/darwin-arm64/ffmpeg /tmp/ffmpeg-darwin-arm64 && cp resources/ffmpeg/darwin-x64/ffmpeg /tmp/ffmpeg-darwin-x64 && cp resources/ffmpeg/win32-x64/ffmpeg.exe /tmp/ffmpeg-win32-x64.exe && gh release create ffmpeg-sidecar-v1 /tmp/ffmpeg-darwin-arm64 /tmp/ffmpeg-darwin-x64 /tmp/ffmpeg-win32-x64.exe --repo $GITHUB_REPOSITORY --title 'ffmpeg sidecar v1' --notes 'Reviewed LGPL-only ffmpeg binaries for CI provisioning (tracked manifest.json contains SHA256s).'"
+            echo "::error::Adding it to a release that already exists: gh release upload ffmpeg-sidecar-v1 /tmp/ffmpeg-darwin-x64 --clobber --repo $GITHUB_REPOSITORY"
+            exit 1
+          fi
+      - name: Require Developer ID signing and notarization secrets before releasing
+        run: node scripts/check-release-secrets.mjs mac
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+          cache: npm
+      - run: npm ci
+      # Same model cache as build.yml (~1.3 GB fetched by predist -> scripts/fetch-models.mjs).
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            resources/models
+            resources/asr
+            resources/ort
+            resources/llama
+            resources/local-llm
+          key: runtime-assets-${{ runner.os }}-${{ hashFiles('scripts/fetch-models.mjs', 'resources/runtime-assets-manifest.json') }}-${{ hashFiles('scripts/fetch-llama-server.mjs') }}-${{ hashFiles('scripts/fetch-local-model.mjs', 'scripts/local-model-assets.mjs') }}
+      # Release scripts fetch and verify every runtime asset before packaging. The compact Qwen default
+      # is embedded; only explicitly selected larger models retain a reviewed optional download path.
+      - run: npm run release:build:mac
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          METIS_FEEDBACK_EMAIL: ${{ vars.METIS_FEEDBACK_EMAIL }}
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          # Standard installers use the licensed operator relay. Provider credentials remain on the
+          # server; encrypted blobs in an installer are extractable and must not contain a shared key.
+      # Hard size gate before anything is published.
+      - run: npm run check:release
+        env:
+          ASKTOTO_ARTIFACTS_DIR: release
+      - name: Verify macOS signing
+        run: node scripts/verify-signing.mjs --require-notarized
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: metis-release-macos
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            release/*.dmg
+            release/*.zip
+            release/*.blockmap
+            release/latest-mac.yml
+
+  release-windows:
+    name: Windows release
+    if: github.event_name == 'push'
+    needs: release-quality
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Verify tag matches package.json version
+        shell: bash
+        run: node scripts/check-version-parity.mjs win
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+      # Restore the reviewed LGPL ffmpeg decoder binary (the manifest/license stay tracked in git) from
+      # the ffmpeg-sidecar-v1 release in this repo. Cache the target binary directory so a
+      # warm runner doesn't hit the GitHub API on every run; fall back to `gh release download` (built-in
+      # GITHUB_TOKEN, read-only, scoped to this repo) on a cache miss.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: ffmpeg-cache
+        with:
+          path: resources/ffmpeg/win32-x64
+          key: ffmpeg-sidecar-v1-win32-x64-${{ hashFiles('resources/ffmpeg/manifest.json') }}
+      - name: Provision ffmpeg sidecar (win32-x64)
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p resources/ffmpeg/win32-x64
+          if ! gh release download ffmpeg-sidecar-v1 --repo "$GITHUB_REPOSITORY" \
+               --pattern 'ffmpeg-win32-x64.exe' \
+               --dir resources/ffmpeg --clobber; then
+            echo "::warning::Could not download the ffmpeg-sidecar-v1 release assets - falling through to the hard gate below."
+          elif [ -f resources/ffmpeg/ffmpeg-win32-x64.exe ]; then
+            mv resources/ffmpeg/ffmpeg-win32-x64.exe resources/ffmpeg/win32-x64/ffmpeg.exe
+          fi
+      # Hard gate: the platform binary remains outside git while its reviewed manifest/license are tracked;
+      # fail here with the exact one-time seed command, before burning build/signing
+      # time, instead of failing deep inside `npm run release:win`.
+      - name: Require the ffmpeg sidecar to be present
+        shell: bash
+        run: |
+          if [ ! -f "resources/ffmpeg/win32-x64/ffmpeg.exe" ]; then
+            echo "::error::Missing resources/ffmpeg/win32-x64/ffmpeg.exe and the ffmpeg-sidecar-v1 release could not provision it."
+            echo "::error::One-time seed (run once locally by a maintainer holding the reviewed binaries in resources/ffmpeg/):"
+            echo "::error::  cp resources/ffmpeg/darwin-arm64/ffmpeg /tmp/ffmpeg-darwin-arm64 && cp resources/ffmpeg/darwin-x64/ffmpeg /tmp/ffmpeg-darwin-x64 && cp resources/ffmpeg/win32-x64/ffmpeg.exe /tmp/ffmpeg-win32-x64.exe && gh release create ffmpeg-sidecar-v1 /tmp/ffmpeg-darwin-arm64 /tmp/ffmpeg-darwin-x64 /tmp/ffmpeg-win32-x64.exe --repo $GITHUB_REPOSITORY --title 'ffmpeg sidecar v1' --notes 'Reviewed LGPL-only ffmpeg binaries for CI provisioning (tracked manifest.json contains SHA256s).'"
+            exit 1
+          fi
+      - name: Require signing secrets before releasing
+        shell: bash
+        run: |
+          missing=()
+          [ -z "$GH_TOKEN" ] && missing+=(GH_TOKEN)
+          [ -z "$WIN_CSC_LINK" ] && missing+=(WIN_CSC_LINK)
+          [ -z "$WIN_CSC_KEY_PASSWORD" ] && missing+=(WIN_CSC_KEY_PASSWORD)
+          [ -z "$WIN_CSC_EXPECTED_SUBJECT" ] && missing+=(WIN_CSC_EXPECTED_SUBJECT)
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::Missing release secret(s): ${missing[*]}. See docs/SIGNING.md - refusing to publish an unsigned Windows release."
+            exit 1
+          fi
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          WIN_CSC_EXPECTED_SUBJECT: ${{ secrets.WIN_CSC_EXPECTED_SUBJECT }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+          cache: npm
+      - run: npm ci
+      # Same model cache as build.yml / release-macos (~1.3 GB fetched by predist:win -> fetch-models.mjs).
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            resources/models
+            resources/asr
+            resources/ort
+            resources/llama
+            resources/local-llm
+          key: runtime-assets-${{ runner.os }}-${{ hashFiles('scripts/fetch-models.mjs', 'resources/runtime-assets-manifest.json') }}-${{ hashFiles('scripts/fetch-llama-server.mjs') }}-${{ hashFiles('scripts/fetch-local-model.mjs', 'scripts/local-model-assets.mjs') }}
+      # Release scripts fetch and verify every runtime asset before packaging. The compact Qwen default
+      # is embedded; only explicitly selected larger models retain a reviewed optional download path.
+      - run: npm run release:build:win
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          METIS_FEEDBACK_EMAIL: ${{ vars.METIS_FEEDBACK_EMAIL }}
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          WIN_CSC_EXPECTED_SUBJECT: ${{ secrets.WIN_CSC_EXPECTED_SUBJECT }}
+          # Standard installers authenticate through the licensed operator relay; no shared provider
+          # API credential is passed into this build or embedded in its artifacts.
+      # Same pre-publication size gate as release-macos.
+      - run: npm run check:release
+        env:
+          ASKTOTO_ARTIFACTS_DIR: release
+      - name: Refuse Portable in the Windows release upload set
+        shell: bash
+        run: |
+          shopt -s nullglob
+          portable=(release/Metis-Portable-*.exe)
+          if [ "${#portable[@]}" -gt 0 ]; then
+            echo "::error::Metis-Portable is QA-only and must not be produced by the public Windows release lane."
+            exit 1
+          fi
+      - run: node scripts/verify-signing.mjs
+        env:
+          WIN_CSC_EXPECTED_SUBJECT: ${{ secrets.WIN_CSC_EXPECTED_SUBJECT }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: metis-release-windows
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            release/Metis-Setup-*.exe
+            release/*.blockmap
+            release/latest.yml
+
+  # Each platform publishes after the release decision and its own platform gates (M2-0053, MASTER 20.5):
+  # a held or failed macOS lane never blocks a signed Windows release, and vice versa. Both jobs write the
+  # same feed release for this tag,
+  # so they take turns on one concurrency group. scripts/publish-release.mjs owns the release states:
+  # the first platform goes draft -> verified -> public and Latest; the second joins that release with
+  # its update metadata uploaded last, after GitHub's digests of its installers match.
+  publish-macos:
+    name: Publish macOS release
+    if: github.event_name == 'push'
+    needs: [release-macos, release-decision]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    concurrency:
+      group: metis-release-publish-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: metis-release-macos
+          path: release-bundle
+      - name: Publish the verified macOS installers
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+        run: node scripts/publish-release.mjs mac release-bundle
+
+  publish-windows:
+    name: Publish Windows release
+    if: github.event_name == 'push'
+    needs: [release-windows, release-decision]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    concurrency:
+      group: metis-release-publish-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: metis-release-windows
+          path: release-bundle
+      - name: Publish the verified Windows installers
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+        run: node scripts/publish-release.mjs win release-bundle

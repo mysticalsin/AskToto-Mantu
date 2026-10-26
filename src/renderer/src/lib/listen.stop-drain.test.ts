@@ -1,0 +1,1939 @@
+/**
+ * Task 2b1 — Stop owns the final worklet flush before it reports drained.
+ *
+ * The hook runs against the same small React/Web Audio boundary used by the
+ * live-caption tests. External capture and native ASR are mocked; stop/queue,
+ * transcript, error, and subscriber behavior are the real useListen code.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { BUNDLE_REPAIR } from '@shared/bundle-response'
+import { CaptureSchema } from '@shared/contracts/speech'
+import type { ScreenDiagnosis } from '@shared/screen-permission'
+import { WHISPER_WORKLET_SRC } from './whisper-worklet-src'
+
+// keys.ts freezes navigator.platform at import time, before beforeEach can stub the browser. Keep
+// each scenario's platform explicit so a Mac permission test cannot silently take Windows's branch.
+const platform = vi.hoisted(() => ({ isWindows: false }))
+vi.mock('./keys', () => ({
+  get isWindows() {
+    return platform.isWindows
+  }
+}))
+
+type Slot = { current: unknown }
+const host = vi.hoisted(() => {
+  let slots: Slot[] = []
+  let cursor = 0
+  let effectCursor = 0
+  let effects: Array<{ run: () => void | (() => void); cleanup: void | (() => void) }> = []
+  const slot = <T>(initial: T): { current: T } => {
+    const i = cursor++
+    if (!slots[i]) slots[i] = { current: initial }
+    return slots[i] as { current: T }
+  }
+  return {
+    useRef: slot,
+    useState<T>(initial: T): [T, (value: T | ((previous: T) => T)) => void] {
+      const state = slot(initial)
+      return [
+        state.current,
+        (value) => {
+          state.current = typeof value === 'function' ? (value as (previous: T) => T)(state.current) : value
+        }
+      ]
+    },
+    beginRender(): void {
+      cursor = 0
+      effectCursor = 0
+    },
+    useEffect(effect: () => void | (() => void)): void {
+      const i = effectCursor++
+      if (effects[i]) {
+        effects[i].run = effect
+        return
+      }
+      effects[i] = { run: effect, cleanup: effect() }
+    },
+    rerunEffect(index: number): void {
+      const registered = effects[index]
+      if (!registered) throw new Error(`effect ${index} was not registered`)
+      registered.cleanup?.()
+      registered.cleanup = registered.run()
+    },
+    unmount(): void {
+      for (const effect of effects) effect.cleanup?.()
+      effects = []
+      effectCursor = 0
+    },
+    reset(): void {
+      slots = []
+      cursor = 0
+      effects = []
+      effectCursor = 0
+    }
+  }
+})
+
+vi.mock('react', () => ({
+  useRef: <T>(initial: T) => host.useRef(initial),
+  useState: <T>(initial: T) => host.useState(initial),
+  useEffect: (effect: () => void | (() => void)) => host.useEffect(effect),
+  useCallback: <T>(fn: T) => fn,
+  useMemo: <T>(fn: () => T) => fn()
+}))
+
+type WorkletMessage = {
+  type?: string
+  requestId?: string
+  audio?: Float32Array
+  sampleRate?: number
+  partial?: boolean
+}
+type SealMode = {
+  delayMs: number
+  audio?: Float32Array
+  acknowledge: boolean
+  throwOnPost: boolean
+}
+
+let worklets: FakeAudioWorkletNode[] = []
+let sealMode: SealMode
+let workers: FakeWorker[] = []
+let contexts: FakeAudioContext[] = []
+let streams: Array<{ kind: 'mic' | 'system'; stream: MediaStream; track: FakeTrack }> = []
+let addModuleImpl: () => Promise<void>
+let getUserMediaImpl: () => Promise<MediaStream>
+let getDisplayMediaImpl: () => Promise<MediaStream>
+let getPermissionsImpl: () => Promise<{ screenRecording?: string; screenDiagnosis?: ScreenDiagnosis }>
+let mediaDeviceListeners: Partial<Record<string, () => void>> = {}
+
+type FakeTrack = {
+  stop: ReturnType<typeof vi.fn>
+  onended: (() => void) | null
+  readyState: string
+  applyConstraints: () => Promise<void>
+}
+
+function makeStream(kind: 'mic' | 'system'): MediaStream {
+  const track: FakeTrack = {
+    stop: vi.fn(),
+    onended: null,
+    readyState: 'live',
+    applyConstraints: async () => {}
+  }
+  const stream = {
+    getTracks: () => [track],
+    getAudioTracks: () => [track]
+  } as unknown as MediaStream
+  streams.push({ kind, stream, track })
+  return stream
+}
+
+class FakeAudioWorkletNode {
+  readonly posted: unknown[] = []
+  port = {
+    onmessage: null as ((event: MessageEvent<WorkletMessage>) => void) | null,
+    postMessage: (message: unknown): void => {
+      this.posted.push(message)
+      if (!message || typeof message !== 'object' || (message as { type?: string }).type !== 'seal-and-flush') return
+      if (sealMode.throwOnPost) throw new Error('worklet port closed')
+      if (!sealMode.acknowledge) return
+      const requestId = String((message as { requestId?: unknown }).requestId ?? '')
+      setTimeout(() => {
+        if (sealMode.audio) this.emit({ audio: sealMode.audio, partial: false })
+        this.emit({ type: 'flush-ack', requestId })
+      }, sealMode.delayMs)
+    }
+  }
+
+  constructor() {
+    worklets.push(this)
+  }
+
+  emit(message: WorkletMessage): void {
+    this.port.onmessage?.({
+      data: message.audio ? { sampleRate: 16000, ...message } : message
+    } as MessageEvent<WorkletMessage>)
+  }
+
+  connect(): void {}
+  disconnect(): void {}
+}
+
+class FakeAudioContext {
+  sampleRate = 16000
+  state = 'running'
+  destination = {}
+  onstatechange: (() => void) | null = null
+  audioWorklet = { addModule: vi.fn(() => addModuleImpl()) }
+
+  constructor() {
+    contexts.push(this)
+  }
+
+  createMediaStreamSource(): { connect: () => void; disconnect: () => void } {
+    return { connect: () => {}, disconnect: () => {} }
+  }
+
+  createGain(): { gain: { value: number }; connect: () => void; disconnect: () => void } {
+    return { gain: { value: 1 }, connect: () => {}, disconnect: () => {} }
+  }
+
+  createDynamicsCompressor(): {
+    threshold: { value: number }
+    knee: { value: number }
+    ratio: { value: number }
+    attack: { value: number }
+    release: { value: number }
+    connect: () => void
+    disconnect: () => void
+  } {
+    return {
+      threshold: { value: 0 },
+      knee: { value: 0 },
+      ratio: { value: 0 },
+      attack: { value: 0 },
+      release: { value: 0 },
+      connect: () => {},
+      disconnect: () => {}
+    }
+  }
+
+  async close(): Promise<void> {
+    this.state = 'closed'
+  }
+  async suspend(): Promise<void> {
+    this.state = 'suspended'
+  }
+  async resume(): Promise<void> {
+    this.state = 'running'
+  }
+}
+
+class FakeWorker {
+  onmessage: ((event: MessageEvent) => void) | null = null
+  onerror: ((event: ErrorEvent) => void) | null = null
+  postMessage = vi.fn()
+  terminate = vi.fn()
+  constructor() {
+    workers.push(this)
+  }
+  emit(message: {
+    type: string
+    qualityDegraded?: boolean
+    engine?: 'wasm' | 'webgpu'
+    text?: string
+    speaker?: 'you' | 'them'
+    message?: string
+  }): void {
+    this.onmessage?.({ data: message } as MessageEvent)
+  }
+  crash(message: string): void {
+    this.onerror?.({ message } as ErrorEvent)
+  }
+}
+
+const { useListen } = await import('./listen')
+type ListenApi = ReturnType<typeof useListen>
+type Engine = 'parakeet' | 'whisper' | 'apple' | 'cloud'
+type EnterpriseLive = Parameters<typeof useListen>[7]
+
+const cloudOnlyProfile: NonNullable<EnterpriseLive> = {
+  managed: true,
+  inferenceMode: 'cloud-only',
+  summaryOnly: false
+}
+
+function renderWithEnterprise(engine: Engine, enterpriseLive?: EnterpriseLive): ListenApi {
+  host.beginRender()
+  return useListen(
+    undefined,
+    undefined,
+    undefined,
+    '',
+    undefined,
+    engine,
+    'fast',
+    enterpriseLive,
+    engine === 'cloud' ? 'cloudflare-nova3' : undefined
+  )
+}
+
+function render(engine: Engine = 'parakeet'): ListenApi {
+  return renderWithEnterprise(engine, engine === 'cloud' ? cloudOnlyProfile : undefined)
+}
+
+function renderWithMicDevice(deviceId: string, engine: Engine = 'parakeet'): ListenApi {
+  host.beginRender()
+  return useListen(undefined, undefined, undefined, deviceId, undefined, engine, 'fast')
+}
+
+function renderBeforeSettingsResolve(): ListenApi {
+  host.beginRender()
+  return useListen(undefined, undefined, undefined, '', undefined, undefined, 'fast')
+}
+
+async function settle(): Promise<void> {
+  for (let i = 0; i < 8; i++) await Promise.resolve()
+}
+
+async function start(engine: Engine = 'parakeet', startedAt?: number): Promise<ListenApi> {
+  const api = render(engine)
+  await api.start('system', 'fast', engine, 'English', startedAt)
+  await settle()
+  if (engine === 'whisper') {
+    workers.at(-1)?.emit({ type: 'ready', qualityDegraded: false })
+    await settle()
+  }
+  return api
+}
+
+beforeEach(() => {
+  platform.isWindows = false
+  host.reset()
+  worklets = []
+  workers = []
+  contexts = []
+  streams = []
+  sealMode = { delayMs: 0, acknowledge: true, throwOnPost: false }
+  addModuleImpl = async () => {}
+  getUserMediaImpl = async () => makeStream('mic')
+  getDisplayMediaImpl = async () => makeStream('system')
+  getPermissionsImpl = async () => ({ screenRecording: 'denied' })
+  mediaDeviceListeners = {}
+  vi.useFakeTimers()
+  vi.setSystemTime(1_700_000_000_000)
+
+  vi.stubGlobal('window', {
+    toto: {
+      setListeningState: vi.fn(async () => {}),
+      armAudio: async () => {},
+      parakeetStatus: vi.fn(async () => ({ ready: true, addonError: null })),
+      parakeetEnsure: vi.fn(async () => ({ ok: true })),
+      onParakeetProgress: () => () => {},
+      parakeetFeed: vi.fn(async () => ({ text: '', name: undefined })),
+      appleSpeechFeed: vi.fn(async () => ({ text: '', name: undefined })),
+      asrBundled: vi.fn(async () => true),
+      speakerEmbed: vi.fn(async () => ({})),
+      cloudSttStart: vi.fn(async () => ({ ok: true, provider: 'cloudflare-nova3' as const })),
+      cloudSttPush: vi.fn(async () => {}),
+      cloudSttStop: vi.fn(async () => ({ timedOut: false })),
+      onCloudSttFinal: vi.fn(() => () => {}),
+      onCloudSttError: vi.fn(() => () => {}),
+      getPermissions: vi.fn(() => getPermissionsImpl())
+    },
+    addEventListener: () => {},
+    removeEventListener: () => {}
+  })
+  vi.stubGlobal('navigator', {
+    platform: 'MacIntel',
+    onLine: true,
+    mediaDevices: {
+      getUserMedia: () => getUserMediaImpl(),
+      getDisplayMedia: () => getDisplayMediaImpl(),
+      addEventListener: (type: string, listener: () => void) => void (mediaDeviceListeners[type] = listener),
+      removeEventListener: (type: string) => void delete mediaDeviceListeners[type]
+    }
+  })
+  vi.stubGlobal('AudioContext', FakeAudioContext)
+  vi.stubGlobal('AudioWorkletNode', FakeAudioWorkletNode)
+  vi.stubGlobal('Worker', FakeWorker)
+})
+
+afterEach(() => {
+  host.unmount()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+describe('live audio transport identity', () => {
+  it('marks both tracks captured only after both channels commit', async () => {
+    const originalParse = CaptureSchema.safeParse.bind(CaptureSchema)
+    const observedTracks: string[][] = []
+    const parse = vi.spyOn(CaptureSchema, 'safeParse').mockImplementation((value) => {
+      const result = originalParse(value)
+      if (result.success) observedTracks.push(result.data.capturedTracks)
+      return result
+    })
+    try {
+      const api = render('parakeet')
+      await api.start('both', 'fast', 'parakeet', 'English', 123)
+      await settle()
+
+      expect(streams.map(({ kind }) => kind)).toEqual(['mic', 'system'])
+      expect(worklets).toHaveLength(2)
+      expect(observedTracks).toContainEqual(['microphone', 'system'])
+      expect(render('parakeet').capturing).toBe(true)
+    } finally {
+      parse.mockRestore()
+    }
+  })
+
+  it.each(['mic', 'system'] as const)('keeps capture active when only the %s track is denied', async (denied) => {
+    if (denied === 'mic') {
+      getUserMediaImpl = async () => {
+        throw new Error('microphone denied')
+      }
+    } else {
+      getDisplayMediaImpl = async () => {
+        throw new Error('system audio denied')
+      }
+    }
+    const api = render('parakeet')
+    await api.start('both', 'fast', 'parakeet', 'English', 123)
+    await settle()
+
+    expect(streams.map(({ kind }) => kind)).toEqual(denied === 'mic' ? ['system'] : ['mic'])
+    expect(render('parakeet')).toMatchObject({
+      capturing: true,
+      captureDegraded: { side: denied === 'mic' ? 'you' : 'them' }
+    })
+  })
+
+  it('clears capture status when both requested tracks are denied', async () => {
+    getUserMediaImpl = async () => {
+      throw new Error('microphone denied')
+    }
+    getDisplayMediaImpl = async () => {
+      throw new Error('system audio denied')
+    }
+    const api = render('parakeet')
+    await api.start('both', 'fast', 'parakeet', 'English', 123)
+    await settle()
+
+    expect(streams).toHaveLength(0)
+    expect(render('parakeet')).toMatchObject({ listening: false, capturing: false })
+  })
+
+  it('keeps a current capture when an old ended callback fires after replacement', async () => {
+    const originalApi = render('parakeet')
+    await originalApi.start('mic', 'fast', 'parakeet', 'English', 123)
+    await settle()
+    const oldTrack = streams[0].track
+    const oldEnded = oldTrack.onended
+    expect(oldEnded).toBeTypeOf('function')
+
+    render('parakeet').stop()
+    await vi.advanceTimersByTimeAsync(1)
+    await settle()
+    const replacementApi = render('parakeet')
+    await replacementApi.start('mic', 'fast', 'parakeet', 'English', 456)
+    await settle()
+
+    oldEnded?.()
+    expect(render('parakeet').capturing).toBe(true)
+    expect(streams.at(-1)?.track.readyState).toBe('live')
+  })
+
+  it('rejects an unconfigured cloud selection without hiding an existing live capture', async () => {
+    const api = render('parakeet')
+    await api.start('mic', 'fast', 'parakeet', 'English', 123)
+    await settle()
+    const openedStreams = streams.length
+    const openedContexts = contexts.length
+
+    await api.start('mic', 'fast', 'cloud', 'English', 456)
+
+    expect(streams).toHaveLength(openedStreams)
+    expect(contexts).toHaveLength(openedContexts)
+    expect(render('parakeet').capturing).toBe(true)
+    expect(window.toto.cloudSttStart).not.toHaveBeenCalled()
+  })
+
+  it('force-stops the matching cloud session when current capture validation fails', async () => {
+    const originalParse = CaptureSchema.safeParse.bind(CaptureSchema)
+    const invalid = originalParse({})
+    const parse = vi.spyOn(CaptureSchema, 'safeParse').mockImplementation((value) => {
+      const capture = value as { capturedTracks?: unknown[] } | null
+      if (capture && Array.isArray(capture.capturedTracks) && capture.capturedTracks.length > 0) {
+        return invalid
+      }
+      return originalParse(value)
+    })
+    try {
+      const api = render('cloud')
+      await api.start('mic', 'fast', 'cloud', 'English', 123)
+      await settle()
+
+      expect(streams[0].track.stop).toHaveBeenCalled()
+      expect(window.toto.cloudSttStop).toHaveBeenCalledWith({ force: true, captureId: 'listen:1' })
+      expect(render('cloud').capturing).toBe(false)
+    } finally {
+      parse.mockRestore()
+    }
+  })
+
+  it('records the provider acknowledged by main rather than the renderer selection', async () => {
+    const originalParse = CaptureSchema.safeParse.bind(CaptureSchema)
+    const parsedEngines: string[] = []
+    const parse = vi.spyOn(CaptureSchema, 'safeParse').mockImplementation((value) => {
+      const capture = value as { engine?: unknown } | null
+      if (capture && typeof capture.engine === 'string') parsedEngines.push(capture.engine)
+      return originalParse(value)
+    })
+    vi.mocked(window.toto.cloudSttStart).mockResolvedValue({
+      ok: true,
+      provider: 'soniox'
+    } as Awaited<ReturnType<typeof window.toto.cloudSttStart>>)
+    try {
+      const api = render('cloud')
+      await api.start('mic', 'fast', 'cloud', 'English', 123)
+      await settle()
+
+      expect(parsedEngines).toContain('soniox')
+      expect(render('cloud').ready).toBe(true)
+    } finally {
+      parse.mockRestore()
+    }
+  })
+
+  it('fails closed and force-stops cloud when start success omits its actual provider', async () => {
+    vi.mocked(window.toto.cloudSttStart).mockResolvedValue({ ok: true })
+    const api = render('cloud')
+    await api.start('mic', 'fast', 'cloud', 'English', 123)
+    await settle()
+
+    expect(streams[0].track.stop).toHaveBeenCalled()
+    expect(window.toto.cloudSttStop).toHaveBeenCalledWith({ force: true, captureId: 'listen:1' })
+    expect(render('cloud')).toMatchObject({ listening: false, capturing: false, ready: false })
+  })
+
+  it('tracks committed microphone capture through recovery, pause, resume, and graceful Stop', async () => {
+    let resolveRecovery!: (stream: MediaStream) => void
+    let micAcquisitions = 0
+    getUserMediaImpl = () => {
+      micAcquisitions += 1
+      return micAcquisitions === 1
+        ? Promise.resolve(makeStream('mic'))
+        : new Promise((resolve) => void (resolveRecovery = resolve))
+    }
+    let api = render('parakeet')
+    await api.start('mic', 'fast', 'parakeet', 'English', 123)
+    expect(render('parakeet').capturing).toBe(true)
+    expect(streams).toHaveLength(1)
+
+    const originalTrack = streams[0].track
+    originalTrack.readyState = 'ended'
+    originalTrack.onended?.()
+    await settle()
+    expect(render('parakeet').capturing).toBe(false)
+    expect(micAcquisitions).toBe(2)
+
+    resolveRecovery(makeStream('mic'))
+    await settle()
+    api = render('parakeet')
+    expect(api.capturing).toBe(true)
+    const openedStreamCount = streams.length
+
+    api.pause()
+    expect(render('parakeet')).toMatchObject({ capturing: true, paused: true })
+    await vi.advanceTimersByTimeAsync(100)
+    render('parakeet').resume()
+    expect(render('parakeet')).toMatchObject({ capturing: true, paused: false })
+    expect(streams).toHaveLength(openedStreamCount)
+
+    render('parakeet').stop()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(render('parakeet').capturing).toBe(false)
+  })
+
+  it('publishes the ready worker fallback and live language change as actual recognizer state', async () => {
+    let api = render('whisper')
+    await api.start('mic', 'fast', 'whisper', 'French', 123)
+    await settle()
+    const worker = workers.at(-1)
+    if (!worker) throw new Error('test Whisper worker did not open')
+
+    // This is the actual worker-ready path, not the pure status mapper: wasm is the packaged fallback.
+    worker.emit({ type: 'ready', qualityDegraded: true, engine: 'wasm' })
+    await settle()
+    api = render('whisper')
+    expect(api.recognizerStatus).toEqual({
+      engine: 'whisper',
+      model: 'whisper-base',
+      languageMode: 'explicit',
+      language: 'French',
+      requestedLanguage: 'French'
+    })
+
+    await api.setLanguage('auto')
+    await settle()
+    api = render('whisper')
+    expect(api.recognizerStatus).toMatchObject({
+      model: 'whisper-base',
+      languageMode: 'detecting',
+      language: null,
+      requestedLanguage: null
+    })
+  })
+
+  it('raises the bounded live-mic no-speech cue and clears it on an admitted worklet window', async () => {
+    let api = render()
+    await api.start('mic', 'fast', 'parakeet', 'English', 123)
+    await settle()
+
+    await vi.advanceTimersByTimeAsync(30_000)
+    api = render()
+    expect(api.noSpeechWarning).toBe(true)
+
+    worklets.at(-1)?.emit({ audio: Float32Array.from([0.2]), partial: false })
+    await settle()
+    api = render()
+    expect(api.noSpeechWarning).toBe(false)
+  })
+
+  it('reports unavailable, not fallback-default, when both selected and default microphone requests fail', async () => {
+    let attempts = 0
+    getUserMediaImpl = async () => {
+      attempts++
+      throw new Error('Synthetic selected and default microphone refusal')
+    }
+
+    let api = renderWithMicDevice('chosen-device')
+    await api.start('mic', 'fast', 'parakeet', 'English', 123)
+    await settle()
+    api = renderWithMicDevice('chosen-device')
+
+    expect(attempts).toBe(2)
+    expect(api.captureHealth).toMatchObject({
+      requestedDevice: true,
+      selectionOutcome: 'unavailable',
+      trackState: 'unavailable',
+      inputSampleRate: null,
+      inputChannelCount: null
+    })
+  })
+
+  it('publishes unavailable after a live selected microphone ends and both recovery requests fail', async () => {
+    let api = renderWithMicDevice('chosen-device')
+    await api.start('mic', 'fast', 'parakeet', 'English', 123)
+    await settle()
+    const active = streams.find((entry) => entry.kind === 'mic')
+    if (!active) throw new Error('expected an active microphone track')
+
+    let attempts = 0
+    getUserMediaImpl = async () => {
+      attempts++
+      throw new Error('Synthetic recovery microphone refusal')
+    }
+    active.track.readyState = 'ended'
+    active.track.onended?.()
+    await settle()
+    api = renderWithMicDevice('chosen-device')
+
+    expect(attempts).toBe(2)
+    expect(api.captureHealth).toMatchObject({
+      requestedDevice: true,
+      selectionOutcome: 'unavailable',
+      trackState: 'unavailable'
+    })
+  })
+
+  it('force-stops a delayed cloud start after both capture sources fail', async () => {
+    let resolveCloudStart!: (result: { ok: true; provider: 'cloudflare-nova3' }) => void
+    const offFinal = vi.fn()
+    const offError = vi.fn()
+    vi.mocked(window.toto.cloudSttStart).mockImplementation(
+      () => new Promise((resolve) => void (resolveCloudStart = resolve))
+    )
+    vi.mocked(window.toto.onCloudSttFinal).mockReturnValue(offFinal)
+    vi.mocked(window.toto.onCloudSttError).mockReturnValue(offError)
+    getUserMediaImpl = async () => {
+      throw new Error('Synthetic microphone refusal')
+    }
+    getDisplayMediaImpl = async () => {
+      throw new Error('Synthetic system-audio refusal')
+    }
+
+    let api = render('cloud')
+    await api.start('both', 'fast', 'cloud', 'English', 123)
+    await settle()
+
+    expect(window.toto.cloudSttStart).toHaveBeenCalledWith(expect.objectContaining({ captureId: 'listen:1' }))
+    expect(window.toto.cloudSttStop).toHaveBeenNthCalledWith(1, {
+      force: true,
+      captureId: 'listen:1'
+    })
+    expect(vi.mocked(window.toto.onCloudSttFinal)).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(window.toto.onCloudSttError)).toHaveBeenCalledTimes(1)
+    expect(offFinal).toHaveBeenCalledTimes(1)
+    expect(offError).toHaveBeenCalledTimes(1)
+
+    // This is the dangerous ordering: the renderer has already failed capture, but main accepts the
+    // delayed start afterwards.  The acknowledgement must issue a second, identity-scoped close.
+    resolveCloudStart({ ok: true, provider: 'cloudflare-nova3' })
+    await settle()
+    api = render('cloud')
+
+    expect(window.toto.cloudSttStop).toHaveBeenNthCalledWith(2, {
+      force: true,
+      captureId: 'listen:1'
+    })
+    expect(vi.mocked(window.toto.setListeningState).mock.calls).toEqual([
+      [true, 123],
+      [false, 123]
+    ])
+    expect(api.listening).toBe(false)
+    expect(api.capturing).toBe(false)
+  })
+
+  it('closes opened capture channels when cloud speech fails after startup admission', async () => {
+    let resolveCloudStart!: (result: { ok: false; error: string }) => void
+    vi.mocked(window.toto.cloudSttStart).mockImplementation(
+      () => new Promise((resolve) => void (resolveCloudStart = resolve))
+    )
+
+    let api = render('cloud')
+    await api.start('both', 'fast', 'cloud', 'English', 123)
+    await settle()
+
+    const micTrack = streams.find((entry) => entry.kind === 'mic')?.track
+    const systemTrack = streams.find((entry) => entry.kind === 'system')?.track
+    if (!micTrack || !systemTrack) throw new Error('cloud startup did not open both capture channels')
+    expect(micTrack.stop).not.toHaveBeenCalled()
+    expect(systemTrack.stop).not.toHaveBeenCalled()
+
+    resolveCloudStart({ ok: false, error: 'Synthetic cloud setup rejection' })
+    await settle()
+    api = render('cloud')
+
+    expect(micTrack.stop).toHaveBeenCalledTimes(1)
+    expect(systemTrack.stop).toHaveBeenCalledTimes(1)
+    expect(window.toto.cloudSttStop).toHaveBeenCalledWith({
+      force: true,
+      captureId: 'listen:1'
+    })
+    expect(vi.mocked(window.toto.setListeningState).mock.calls).toEqual([
+      [true, 123],
+      [false, 123]
+    ])
+    expect(api.listening).toBe(false)
+    expect(api.capturing).toBe(false)
+  })
+
+  it('closes opened capture channels when cloud speech startup rejects after admission', async () => {
+    let rejectCloudStart!: (error: Error) => void
+    vi.mocked(window.toto.cloudSttStart).mockImplementation(
+      () => new Promise((_, reject) => void (rejectCloudStart = reject))
+    )
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      let api = render('cloud')
+      await api.start('both', 'fast', 'cloud', 'English', 123)
+      await settle()
+
+      const micTrack = streams.find((entry) => entry.kind === 'mic')?.track
+      const systemTrack = streams.find((entry) => entry.kind === 'system')?.track
+      if (!micTrack || !systemTrack) throw new Error('cloud startup did not open both capture channels')
+      rejectCloudStart(new Error('Synthetic cloud startup exception'))
+      await settle()
+      api = render('cloud')
+
+      expect(micTrack.stop).toHaveBeenCalledTimes(1)
+      expect(systemTrack.stop).toHaveBeenCalledTimes(1)
+      expect(window.toto.cloudSttStop).toHaveBeenCalledWith({
+        force: true,
+        captureId: 'listen:1'
+      })
+      expect(vi.mocked(window.toto.setListeningState).mock.calls).toEqual([
+        [true, 123],
+        [false, 123]
+      ])
+      expect(api.listening).toBe(false)
+      expect(api.capturing).toBe(false)
+    } finally {
+      warning.mockRestore()
+    }
+  })
+
+  it('releases admitted media when Parakeet setup is rejected after a cloud-only policy change', async () => {
+    let resolveEnsure!: (value: Awaited<ReturnType<typeof window.toto.parakeetEnsure>>) => void
+    vi.mocked(window.toto.parakeetStatus).mockResolvedValue({ ready: false, addonError: null })
+    vi.mocked(window.toto.parakeetEnsure).mockImplementation(
+      () => new Promise((resolve) => void (resolveEnsure = resolve))
+    )
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await render('parakeet').start('both', 'fast', 'parakeet', 'English', 123)
+      await settle()
+
+      const micTrack = streams.find((entry) => entry.kind === 'mic')?.track
+      const systemTrack = streams.find((entry) => entry.kind === 'system')?.track
+      if (!micTrack || !systemTrack) throw new Error('Parakeet startup did not open both capture channels')
+
+      renderWithEnterprise('parakeet', cloudOnlyProfile)
+      resolveEnsure({ ok: false, error: 'Synthetic Parakeet setup rejection' })
+      await settle()
+      const api = renderWithEnterprise('parakeet', cloudOnlyProfile)
+
+      expect(micTrack.stop).toHaveBeenCalledTimes(1)
+      expect(systemTrack.stop).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(window.toto.setListeningState).mock.calls).toEqual([
+        [true, 123],
+        [false, 123]
+      ])
+      expect(api.listening).toBe(false)
+      expect(api.capturing).toBe(false)
+    } finally {
+      warning.mockRestore()
+    }
+  })
+
+  it('releases admitted media when repeated Parakeet failures cannot fall back under CLOUD_ONLY', async () => {
+    vi.mocked(window.toto.parakeetFeed).mockRejectedValue(new Error('Synthetic Parakeet decode failure'))
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await render('parakeet').start('both', 'fast', 'parakeet', 'English', 123)
+      await settle()
+
+      const micTrack = streams.find((entry) => entry.kind === 'mic')?.track
+      const systemTrack = streams.find((entry) => entry.kind === 'system')?.track
+      const worklet = worklets.at(-1)
+      if (!micTrack || !systemTrack || !worklet) throw new Error('Parakeet session did not open capture channels')
+
+      renderWithEnterprise('parakeet', cloudOnlyProfile)
+      for (let failure = 0; failure < 3; failure += 1) {
+        worklet.emit({ audio: Float32Array.from([0.2]), partial: false })
+        await settle()
+      }
+      const api = renderWithEnterprise('parakeet', cloudOnlyProfile)
+
+      expect(micTrack.stop).toHaveBeenCalledTimes(1)
+      expect(systemTrack.stop).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(window.toto.setListeningState).mock.calls).toEqual([
+        [true, 123],
+        [false, 123]
+      ])
+      expect(api.listening).toBe(false)
+      expect(api.capturing).toBe(false)
+    } finally {
+      warning.mockRestore()
+    }
+  })
+
+  it('does not bypass an already-started Stop drain when a late Parakeet failure reaches CLOUD_ONLY', async () => {
+    let rejectFeed!: (reason?: unknown) => void
+    vi.mocked(window.toto.parakeetFeed).mockImplementation(() => new Promise((_, reject) => void (rejectFeed = reject)))
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const api = await start('parakeet', 123)
+      const track = streams.find((entry) => entry.kind === 'system')?.track
+      const worklet = worklets.at(-1)
+      if (!track || !worklet) throw new Error('Parakeet session did not open system capture')
+
+      worklet.emit({ audio: Float32Array.from([0.2]), partial: false })
+      await settle()
+      sealMode.acknowledge = false
+      api.stop()
+      renderWithEnterprise('parakeet', cloudOnlyProfile)
+      rejectFeed(new Error('Synthetic late Parakeet decode failure'))
+      await settle()
+
+      expect(track.stop).not.toHaveBeenCalled()
+      expect(vi.mocked(window.toto.setListeningState).mock.calls).toEqual([[true, 123]])
+      expect(renderWithEnterprise('parakeet', cloudOnlyProfile).listening).toBe(true)
+    } finally {
+      warning.mockRestore()
+    }
+  })
+
+  it('uses the supplied meeting start for start and sealed Stop despite later clock changes', async () => {
+    const api = await start('parakeet', 123)
+    vi.setSystemTime(1_800_000_000_000)
+    api.stop()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(window.toto.setListeningState).toHaveBeenNthCalledWith(1, true, 123)
+    expect(window.toto.setListeningState).toHaveBeenNthCalledWith(2, false, 123)
+    expect(window.toto.setListeningState).toHaveBeenCalledTimes(2)
+  })
+
+  it('uses the admitted identity for a failed capture start', async () => {
+    getUserMediaImpl = async () => {
+      throw new Error('Synthetic microphone refusal')
+    }
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await render().start('mic', 'fast', 'parakeet', 'English', 123)
+      expect(window.toto.setListeningState).toHaveBeenNthCalledWith(1, true, 123)
+      expect(window.toto.setListeningState).toHaveBeenNthCalledWith(2, false, 123)
+      expect(render().listening).toBe(false)
+    } finally {
+      warning.mockRestore()
+    }
+  })
+
+  it('notifies the exact current session once after a live Whisper worker crash', async () => {
+    const api = await start('whisper', 123)
+    workers.at(-1)!.crash('Synthetic live worker failure')
+    api.stop()
+    expect(window.toto.setListeningState).toHaveBeenNthCalledWith(1, true, 123)
+    expect(window.toto.setListeningState).toHaveBeenNthCalledWith(2, false, 123)
+    expect(window.toto.setListeningState).toHaveBeenCalledTimes(2)
+  })
+
+  it('a prewarm-only worker crash or unmount cannot send an unowned stop', async () => {
+    render('whisper')
+    await settle()
+    workers.at(-1)!.crash('Synthetic idle worker failure')
+    host.unmount()
+    expect(window.toto.setListeningState).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])('unmount closes only its owned session (Stop pending=%s)', async (stopping) => {
+    const api = await start('parakeet', 123)
+    if (stopping) {
+      sealMode.acknowledge = false
+      api.stop()
+    }
+    host.unmount()
+    await settle()
+    expect(vi.mocked(window.toto.setListeningState).mock.calls).toEqual([
+      [true, 123],
+      [false, 123]
+    ])
+  })
+
+  it('a superseded Stop cannot send A-off after B starts, but B Stop still carries B', async () => {
+    const api = await start('parakeet', 123)
+    sealMode.acknowledge = false
+    api.stop()
+    await start('parakeet', 456)
+    await vi.advanceTimersByTimeAsync(4_001)
+    expect(vi.mocked(window.toto.setListeningState).mock.calls).toEqual([
+      [true, 123],
+      [true, 456]
+    ])
+    sealMode.acknowledge = true
+    render().stop()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(window.toto.setListeningState).toHaveBeenLastCalledWith(false, 456)
+  })
+
+  it('cloud Stop waits for accepted PCM and keeps the final subscription through provider flush', async () => {
+    let resolvePush!: () => void
+    let resolveStop!: (value: { timedOut: boolean }) => void
+    let onFinal: ((line: { id: string; speaker: 'you' | 'them'; text: string; name: string }) => void) | null = null
+    vi.mocked(window.toto.cloudSttPush).mockImplementationOnce(
+      () => new Promise<void>((resolve) => void (resolvePush = resolve))
+    )
+    vi.mocked(window.toto.cloudSttStop).mockImplementationOnce(
+      () => new Promise<{ timedOut: boolean }>((resolve) => void (resolveStop = resolve))
+    )
+    vi.mocked(window.toto.onCloudSttFinal).mockImplementation((cb) => {
+      onFinal = cb
+      return () => void (onFinal = null)
+    })
+
+    const api = await start('cloud', 123)
+    worklets.at(-1)!.emit({ audio: Float32Array.from([0.2]), partial: false })
+    await settle()
+    expect(window.toto.cloudSttPush).toHaveBeenCalledOnce()
+    expect(window.toto.cloudSttPush).toHaveBeenCalledWith(expect.any(Float32Array), 'them', 'listen:1')
+
+    api.stop()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(window.toto.cloudSttStop).not.toHaveBeenCalled()
+
+    resolvePush()
+    await settle()
+    await vi.advanceTimersByTimeAsync(60)
+    expect(window.toto.cloudSttStop).toHaveBeenCalledWith({ captureId: 'listen:1' })
+    // The app's automatic recap is gated on `listening === false`, so it must not become eligible while
+    // the provider still owns the terminal response.
+    expect(render('cloud').listening).toBe(true)
+    expect(window.toto.setListeningState).toHaveBeenCalledTimes(1)
+
+    onFinal?.({ id: 'final-cloud-1', speaker: 'them', text: 'Final cloud words.', name: 'Guest' })
+    await settle()
+    expect(render('cloud').text()).toBe('THEM (Guest): Final cloud words.')
+
+    resolveStop({ timedOut: false })
+    await settle()
+    expect(render('cloud').listening).toBe(false)
+    expect(window.toto.setListeningState).toHaveBeenLastCalledWith(false, 123)
+  })
+
+  it('a superseded cloud push cannot hold the next meeting Stop hostage', async () => {
+    let resolveOldPush!: () => void
+    vi.mocked(window.toto.cloudSttPush).mockImplementationOnce(
+      () => new Promise<void>((resolve) => void (resolveOldPush = resolve))
+    )
+
+    const first = await start('cloud', 123)
+    worklets.at(-1)!.emit({ audio: Float32Array.from([0.2]), partial: false })
+    await settle()
+    first.stop()
+    await vi.advanceTimersByTimeAsync(60)
+    expect(window.toto.cloudSttStop).not.toHaveBeenCalled()
+
+    const second = await start('cloud', 456)
+    second.stop()
+    await vi.advanceTimersByTimeAsync(60)
+    expect(window.toto.cloudSttStop).toHaveBeenCalledWith({ captureId: 'listen:2' })
+
+    resolveOldPush()
+    await settle()
+  })
+
+  it('a local replacement force-closes an unfinished cloud finalization', async () => {
+    let resolveCloudStop!: (value: { timedOut: boolean }) => void
+    vi.mocked(window.toto.cloudSttStop).mockImplementationOnce(
+      () => new Promise<{ timedOut: boolean }>((resolve) => void (resolveCloudStop = resolve))
+    )
+
+    const first = await start('cloud', 123)
+    first.stop()
+    await vi.advanceTimersByTimeAsync(60)
+    expect(window.toto.cloudSttStop).toHaveBeenCalledOnce()
+
+    await start('parakeet', 456)
+    await settle()
+    expect(window.toto.cloudSttStop).toHaveBeenLastCalledWith({ force: true, captureId: 'listen:1' })
+
+    resolveCloudStop({ timedOut: false })
+    await settle()
+  })
+
+  it('unmount force-closes a live cloud session and detaches its subscriptions', async () => {
+    const offFinal = vi.fn()
+    vi.mocked(window.toto.onCloudSttFinal).mockReturnValue(offFinal)
+    await start('cloud', 123)
+    host.unmount()
+    await settle()
+    expect(window.toto.cloudSttStop).toHaveBeenCalledWith({ force: true, captureId: 'listen:1' })
+    expect(offFinal).toHaveBeenCalledOnce()
+  })
+
+  it.each(['parakeet', 'apple'] as const)('%s queues the window owner and keeps legacy ASR usable', async (engine) => {
+    const feed = engine === 'parakeet' ? window.toto.parakeetFeed : window.toto.appleSpeechFeed
+    vi.mocked(feed).mockResolvedValue({ text: 'Identity-bound speech.' })
+    await start(engine, 123)
+    worklets.at(-1)!.emit({ audio: Float32Array.from([0.2]), partial: false })
+    await settle()
+    expect(feed).toHaveBeenLastCalledWith(expect.any(Float32Array), 'them', 123)
+    expect(render(engine).text()).toBe('THEM: Identity-bound speech.')
+    await start(engine)
+    worklets.at(-1)!.emit({ audio: Float32Array.from([0.3]), partial: false })
+    await settle()
+    expect(feed).toHaveBeenLastCalledWith(expect.any(Float32Array), 'them', undefined)
+  })
+
+  it('an old worklet callback cannot enqueue its audio under a newer owner', async () => {
+    vi.mocked(window.toto.parakeetFeed).mockResolvedValue({ text: 'Only B speech.' })
+    await start('parakeet', 123)
+    const oldCallback = worklets.at(-1)!.port.onmessage!
+    await start('parakeet', 456)
+    oldCallback({ data: { audio: Float32Array.from([0.1]), partial: false } } as MessageEvent<WorkletMessage>)
+    await settle()
+    expect(window.toto.parakeetFeed).not.toHaveBeenCalled()
+    worklets.at(-1)!.emit({ audio: Float32Array.from([0.2]), partial: false })
+    await settle()
+    expect(window.toto.parakeetFeed).toHaveBeenCalledExactlyOnceWith(expect.any(Float32Array), 'them', 456)
+    expect(render().text()).toBe('THEM: Only B speech.')
+  })
+
+  it('Whisper carries the queued identity on its operator tap and Parakeet language probe', async () => {
+    const api = render('whisper')
+    await api.start('mic', 'fast', 'whisper', 'auto', 123)
+    await settle()
+    workers.at(-1)!.emit({ type: 'ready', qualityDegraded: false })
+    worklets.at(-1)!.emit({ audio: Float32Array.from([0.2]), partial: false })
+    await settle()
+    expect(window.toto.parakeetFeed).toHaveBeenCalledExactlyOnceWith(expect.any(Float32Array), 'you', 123)
+    expect(window.toto.speakerEmbed).toHaveBeenCalledExactlyOnceWith(expect.any(Float32Array), 'you', 123)
+    workers.at(-1)!.emit({ type: 'text', text: 'Operator speech.', speaker: 'you' })
+    await settle()
+    expect(render('whisper').text()).toBe('YOU: Operator speech.')
+  })
+
+  it('Whisper retains the window identity across text delivery before requesting a THEM label', async () => {
+    await start('whisper', 123)
+    worklets.at(-1)!.emit({ audio: Float32Array.from([0.2]), partial: false })
+    await settle()
+    vi.setSystemTime(1_800_000_000_000)
+    workers.at(-1)!.emit({ type: 'text', text: 'Other participant speech.', speaker: 'them' })
+    await settle()
+    expect(window.toto.speakerEmbed).toHaveBeenCalledExactlyOnceWith(expect.any(Float32Array), 'them', 123)
+    expect(render('whisper').text()).toBe('THEM: Other participant speech.')
+  })
+})
+
+describe('ASR idle prewarm ownership', () => {
+  it('does not guess an ASR warm before settings resolve or prewarm concrete Parakeet', async () => {
+    renderBeforeSettingsResolve()
+    await settle()
+    expect(workers).toHaveLength(0)
+    expect(window.toto.parakeetEnsure).not.toHaveBeenCalled()
+
+    render('parakeet')
+    host.rerunEffect(3)
+    await settle()
+    expect(workers).toHaveLength(0)
+    expect(window.toto.parakeetEnsure).not.toHaveBeenCalled()
+  })
+
+  it('prewarms only a concrete Whisper choice at its requested quality and leaves Apple cold', async () => {
+    render('whisper')
+    await settle()
+    expect(workers).toHaveLength(1)
+    expect(workers[0].postMessage).toHaveBeenCalledWith({
+      type: 'init',
+      quality: 'fast',
+      bundled: true
+    })
+    expect(window.toto.parakeetEnsure).not.toHaveBeenCalled()
+
+    host.unmount()
+    host.reset()
+    workers = []
+    render('apple')
+    await settle()
+    expect(workers).toHaveLength(0)
+    expect(window.toto.parakeetEnsure).not.toHaveBeenCalled()
+  })
+
+  it('cancels an unresolved Whisper prewarm when the resolved choice changes to Parakeet', async () => {
+    let resolveBundled!: (bundled: boolean) => void
+    vi.mocked(window.toto.asrBundled).mockImplementation(
+      () => new Promise((resolve) => void (resolveBundled = resolve))
+    )
+    render('whisper')
+    await settle()
+    expect(workers).toHaveLength(0)
+
+    render('parakeet')
+    host.rerunEffect(3)
+    resolveBundled(true)
+    await settle()
+
+    expect(workers).toHaveLength(0)
+    expect(window.toto.parakeetEnsure).not.toHaveBeenCalled()
+  })
+
+  it('cancels an unresolved Whisper prewarm when the hook unmounts', async () => {
+    let resolveBundled!: (bundled: boolean) => void
+    vi.mocked(window.toto.asrBundled).mockImplementation(
+      () => new Promise((resolve) => void (resolveBundled = resolve))
+    )
+    render('whisper')
+    await settle()
+    host.unmount()
+    resolveBundled(true)
+    await settle()
+
+    expect(workers).toHaveLength(0)
+  })
+
+  it('does not let a late prewarm re-init the worker already owned by live startup', async () => {
+    const bundledResolvers: Array<(bundled: boolean) => void> = []
+    vi.mocked(window.toto.asrBundled).mockImplementation(
+      () => new Promise((resolve) => void bundledResolvers.push(resolve))
+    )
+    const api = render('whisper')
+    await settle()
+    expect(bundledResolvers).toHaveLength(1)
+
+    await api.start('system', 'fast', 'whisper', 'English')
+    await settle()
+    expect(bundledResolvers).toHaveLength(2)
+    bundledResolvers[1](true)
+    await settle()
+    expect(workers).toHaveLength(1)
+    expect(workers[0].postMessage).toHaveBeenCalledTimes(1)
+    expect(workers[0].postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'init',
+        resetFollow: true,
+        language: 'English'
+      })
+    )
+
+    bundledResolvers[0](true)
+    await settle()
+    expect(workers).toHaveLength(1)
+    expect(workers[0].postMessage).toHaveBeenCalledTimes(1)
+  })
+
+  it('captures and queues a cold Parakeet window while readiness is pending', async () => {
+    let resolveStatus!: (status: { ready: boolean; addonError: null }) => void
+    vi.mocked(window.toto.parakeetStatus).mockImplementation(
+      () => new Promise((resolve) => void (resolveStatus = resolve))
+    )
+    vi.mocked(window.toto.parakeetFeed).mockResolvedValue({ text: 'Queued sentence.' })
+    const api = render('parakeet')
+    await settle()
+
+    const started = api.start('system', 'fast', 'parakeet', 'English')
+    await settle()
+    const worklet = worklets.at(-1)
+    expect(worklet).toBeDefined()
+    worklet?.emit({ audio: new Float32Array([0.2]), partial: false })
+    await settle()
+    expect(window.toto.parakeetFeed).not.toHaveBeenCalled()
+
+    resolveStatus({ ready: true, addonError: null })
+    await started
+    await settle()
+    expect(window.toto.parakeetFeed).toHaveBeenCalledTimes(1)
+    expect(window.toto.parakeetFeed).toHaveBeenCalledWith(expect.any(Float32Array), 'them', undefined)
+  })
+})
+
+describe('worklet seal-and-flush protocol', () => {
+  type RuntimeWorklet = {
+    port: {
+      onmessage: ((event: MessageEvent<unknown>) => void) | null
+    }
+    process(inputs: Float32Array[][]): boolean
+  }
+
+  function instantiate(messages: WorkletMessage[]): RuntimeWorklet {
+    const registration: { ctor?: new () => RuntimeWorklet } = {}
+    class FakeProcessor {
+      port = {
+        onmessage: null as ((event: MessageEvent<unknown>) => void) | null,
+        postMessage: (message: WorkletMessage): void => void messages.push(message)
+      }
+    }
+    new Function('AudioWorkletProcessor', 'registerProcessor', 'sampleRate', WHISPER_WORKLET_SRC)(
+      FakeProcessor,
+      (_name: string, cls: new () => RuntimeWorklet): void => void (registration.ctor = cls),
+      16_000
+    )
+    if (!registration.ctor) throw new Error('worklet source registered no processor')
+    return new registration.ctor()
+  }
+
+  function tone(samples: number, amplitude: number): Float32Array {
+    const result = new Float32Array(samples)
+    for (let i = 0; i < samples; i++) result[i] = amplitude * Math.sin((2 * Math.PI * 440 * i) / 16_000)
+    return result
+  }
+
+  function modulatedTone(samples: number): Float32Array {
+    const result = new Float32Array(samples)
+    for (let i = 0; i < samples; i++) {
+      const amplitude = Math.floor(i / 800) % 2 === 0 ? 0.1 : 0.01
+      result[i] = amplitude * Math.sin((2 * Math.PI * 440 * i) / 16_000)
+    }
+    return result
+  }
+
+  it('posts the matching acknowledgement after the final buffered audio', () => {
+    const messages: WorkletMessage[] = []
+    const worklet = instantiate(messages)
+    worklet.process([[tone(3_200, 0.1)]])
+
+    worklet.port.onmessage?.({ data: { type: 'seal-and-flush', requestId: 'stop:7' } } as MessageEvent)
+
+    expect(messages).toHaveLength(2)
+    expect(messages[0]?.audio).toBeInstanceOf(Float32Array)
+    expect(messages[0]?.partial).toBe(false)
+    expect(messages[1]).toEqual({ type: 'flush-ack', requestId: 'stop:7' })
+  })
+
+  it('does not capture or emit any audio processed after it is sealed', () => {
+    const messages: WorkletMessage[] = []
+    const worklet = instantiate(messages)
+    worklet.port.onmessage?.({ data: { type: 'seal-and-flush', requestId: 'stop:8' } } as MessageEvent)
+    messages.length = 0
+
+    worklet.process([[modulatedTone(20_800)]]) // crosses the 1.2s partial threshold when unsealed
+
+    expect(messages).toHaveLength(0)
+  })
+})
+
+describe('useListen Stop flush ownership', () => {
+  it('waits for a delayed paused-session flush ACK and commits its preceding final audio', async () => {
+    sealMode = { delayMs: 200, audio: new Float32Array([0.2]), acknowledge: true, throwOnPost: false }
+    vi.mocked(window.toto.parakeetFeed).mockResolvedValue({ text: 'The final paused sentence.', name: 'Alice' })
+    let api = await start()
+    api.pause()
+    await vi.advanceTimersByTimeAsync(80)
+    api = render()
+    expect(api.paused).toBe(true)
+
+    const drained = vi.fn()
+    api.stop(drained)
+    await vi.advanceTimersByTimeAsync(199)
+    expect(drained).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(61)
+    await settle()
+    api = render()
+    expect(drained).toHaveBeenCalledTimes(1)
+    expect(api.text()).toBe('THEM (Alice): The final paused sentence.')
+  })
+
+  it('keeps every repeated Stop subscriber pending until the shared active decode drains', async () => {
+    let resolveFeed!: (value: { text: string; name?: string }) => void
+    vi.mocked(window.toto.parakeetFeed).mockImplementation(() => new Promise((resolve) => void (resolveFeed = resolve)))
+    const api = await start()
+    const worklet = worklets.at(-1)
+    if (!worklet) throw new Error('test worklet did not open')
+    worklet.emit({ audio: new Float32Array([0.2]), partial: false })
+    await settle()
+
+    const first = vi.fn()
+    const second = vi.fn()
+    api.stop(first)
+    api.stop(second)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(first).not.toHaveBeenCalled()
+    expect(second).not.toHaveBeenCalled()
+
+    resolveFeed({ text: 'The pending sentence.', name: 'Alice' })
+    await settle()
+    await vi.advanceTimersByTimeAsync(60)
+    expect(first).toHaveBeenCalledTimes(1)
+    expect(second).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps draining a healthy serial native backlog while sealed outstanding work makes progress', async () => {
+    let call = 0
+    vi.mocked(window.toto.parakeetFeed).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          const text = call++ === 0 ? 'First healthy window.' : 'Second healthy window.'
+          setTimeout(() => resolve({ text, name: 'Alice' }), 4_000)
+        })
+    )
+    let api = await start()
+    const worklet = worklets.at(-1)
+    if (!worklet) throw new Error('test worklet did not open')
+    worklet.emit({ audio: new Float32Array([0.2]), partial: false })
+    worklet.emit({ audio: new Float32Array([0.3]), partial: false })
+    await settle()
+
+    const drained = vi.fn()
+    api.stop(drained)
+    await vi.advanceTimersByTimeAsync(7_000)
+    await settle()
+    expect(drained).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(1_200)
+    await settle()
+    api = render()
+    expect(drained).toHaveBeenCalledTimes(1)
+    expect(api.text()).toBe('THEM (Alice): First healthy window.\nTHEM (Alice): Second healthy window.')
+  })
+
+  it('continues a sealed native backlog through three rejections and its Whisper fallback', async () => {
+    vi.mocked(window.toto.parakeetFeed).mockImplementation(
+      () => new Promise((_, reject) => setTimeout(() => reject(new Error('native decode rejected')), 4_000))
+    )
+    let api = await start()
+    const worklet = worklets.at(-1)
+    if (!worklet) throw new Error('test worklet did not open')
+    for (let i = 0; i < 4; i++) worklet.emit({ audio: new Float32Array([0.2 + i / 10]), partial: false })
+    await settle()
+
+    const drained = vi.fn()
+    api.stop(drained)
+    await vi.advanceTimersByTimeAsync(12_100)
+    await settle()
+    expect(drained).not.toHaveBeenCalled()
+
+    const fallbackWorker = workers.at(-1)
+    if (!fallbackWorker) throw new Error('Whisper fallback worker did not open')
+    fallbackWorker.emit({ type: 'ready', qualityDegraded: false })
+    await settle()
+    expect(fallbackWorker.postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'audio' }),
+      expect.any(Array)
+    )
+    fallbackWorker.emit({ type: 'text', text: 'Recovered final window.', speaker: 'them' })
+    await vi.advanceTimersByTimeAsync(60)
+    await settle()
+
+    api = render()
+    expect(drained).toHaveBeenCalledTimes(1)
+    expect(api.text()).toContain('Recovered final window.')
+  })
+
+  it('uses the explicit Stop-only Whisper no-progress bound while a worker is not ready', async () => {
+    let api = render('whisper')
+    await api.start('system', 'fast', 'whisper', 'English')
+    await settle()
+    const worklet = worklets.at(-1)
+    const worker = workers.at(-1)
+    if (!worklet || !worker) throw new Error('test Whisper capture did not open')
+    worklet.emit({ audio: new Float32Array([0.2]), partial: false })
+
+    const drained = vi.fn()
+    api.stop(drained)
+    await vi.advanceTimersByTimeAsync(179_999)
+    expect(drained).not.toHaveBeenCalled()
+    expect(worker.terminate).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(100)
+    await settle()
+    api = render('whisper')
+    expect(drained).toHaveBeenCalledTimes(1)
+    expect(worker.terminate).toHaveBeenCalledTimes(1)
+    expect(api.error).toContain('transcript may be incomplete')
+  })
+
+  it('terminates a hung Whisper worker at the no-progress bound and ignores its late messages', async () => {
+    let api = await start('whisper')
+    const worklet = worklets.at(-1)
+    const staleWorker = workers.at(-1)
+    if (!worklet || !staleWorker) throw new Error('test Whisper capture did not open')
+    worklet.emit({ audio: new Float32Array([0.2]), partial: false })
+    await settle()
+
+    const drained = vi.fn()
+    api.stop(drained)
+    await vi.advanceTimersByTimeAsync(180_100)
+    await settle()
+    expect(drained).toHaveBeenCalledTimes(1)
+    expect(staleWorker.terminate).toHaveBeenCalledTimes(1)
+
+    api = render('whisper')
+    await api.start('system', 'fast', 'whisper', 'English')
+    await settle()
+    const replacementWorker = workers.at(-1)
+    if (!replacementWorker || replacementWorker === staleWorker) throw new Error('replacement worker did not open')
+    replacementWorker.emit({ type: 'ready', qualityDegraded: false })
+    await settle()
+    staleWorker.emit({ type: 'error', message: 'late stale failure' })
+    staleWorker.emit({ type: 'text', text: 'late stale text', speaker: 'them' })
+    await vi.advanceTimersByTimeAsync(1_000)
+    await settle()
+    api = render('whisper')
+
+    expect(drained).toHaveBeenCalledTimes(1)
+    expect(replacementWorker.terminate).not.toHaveBeenCalled()
+    expect(api.error).toBeNull()
+    expect(api.text()).not.toContain('late stale text')
+  })
+
+  it('abandons an old Stop watchdog without terminating a replacement session worker', async () => {
+    const firstApi = await start('whisper')
+    const firstWorklet = worklets.at(-1)
+    const firstWorker = workers.at(-1)
+    if (!firstWorklet || !firstWorker) throw new Error('first Whisper capture did not open')
+    firstWorklet.emit({ audio: new Float32Array([0.2]), partial: false })
+    await settle()
+    const oldDrained = vi.fn()
+    firstApi.stop(oldDrained)
+
+    const replacementApi = render('whisper')
+    await replacementApi.start('system', 'fast', 'whisper', 'English')
+    await settle()
+    const replacementWorker = workers.at(-1)
+    if (!replacementWorker || replacementWorker === firstWorker) throw new Error('replacement worker did not open')
+    replacementWorker.emit({ type: 'ready', qualityDegraded: false })
+    await vi.advanceTimersByTimeAsync(180_100)
+    await settle()
+
+    expect(oldDrained).not.toHaveBeenCalled()
+    expect(replacementWorker.terminate).not.toHaveBeenCalled()
+  })
+
+  it('releases the exact sealed channel hardware as soon as its ACK arrives', async () => {
+    vi.mocked(window.toto.parakeetFeed).mockImplementation(() => new Promise(() => {}))
+    const api = await start()
+    const worklet = worklets.at(-1)
+    const systemTrack = streams.find((entry) => entry.kind === 'system')?.track
+    if (!worklet || !systemTrack) throw new Error('test system channel did not open')
+    worklet.emit({ audio: new Float32Array([0.2]), partial: false })
+    await settle()
+
+    const drained = vi.fn()
+    api.stop(drained)
+    await vi.advanceTimersByTimeAsync(1)
+
+    expect(systemTrack.stop).toHaveBeenCalledTimes(1)
+    expect(drained).not.toHaveBeenCalled()
+  })
+
+  it('rejects an acquisition that resolves after Stop sealed the existing capture frontier', async () => {
+    let resolveDisplay!: (stream: MediaStream) => void
+    getDisplayMediaImpl = () => new Promise((resolve) => void (resolveDisplay = resolve))
+    vi.mocked(window.toto.parakeetFeed).mockImplementation(() => new Promise(() => {}))
+    let api = render()
+    const startPromise = api.start('both', 'fast', 'parakeet', 'English')
+    await settle()
+    const micWorklet = worklets.at(-1)
+    if (!micWorklet) throw new Error('test microphone channel did not open')
+    micWorklet.emit({ audio: new Float32Array([0.2]), partial: false })
+    await settle()
+
+    api.stop()
+    await vi.advanceTimersByTimeAsync(1)
+    const lateSystem = makeStream('system')
+    const lateTrack = streams.at(-1)?.track
+    resolveDisplay(lateSystem)
+    await startPromise
+    await settle()
+    api = render()
+
+    expect(lateTrack?.stop).toHaveBeenCalledTimes(1)
+    expect(worklets).toHaveLength(1)
+    expect(api.capturing).toBe(false)
+  })
+
+  it('rejects a recovery whose worklet module finishes loading during Stop drain', async () => {
+    let resolveModule!: () => void
+    vi.mocked(window.toto.parakeetFeed).mockImplementation(() => new Promise(() => {}))
+    const api = await start('parakeet')
+    const initialWorklet = worklets.at(-1)
+    const initialTrack = streams.find((entry) => entry.kind === 'system')?.track
+    if (!initialWorklet || !initialTrack) throw new Error('test system channel did not open')
+    initialWorklet.emit({ audio: new Float32Array([0.2]), partial: false })
+    await settle()
+
+    addModuleImpl = () => new Promise((resolve) => void (resolveModule = resolve))
+    initialTrack.onended?.()
+    await settle()
+    const recovery = streams.at(-1)
+    expect(contexts).toHaveLength(2)
+
+    api.stop()
+    resolveModule()
+    await settle()
+
+    expect(recovery?.track.stop).toHaveBeenCalledTimes(1)
+    expect(contexts.at(-1)?.state).toBe('closed')
+    expect(worklets).toHaveLength(1)
+  })
+
+  it('does not let a stale recovery close or publish over a replacement session', async () => {
+    let resolveModule!: () => void
+    let shouldBlockModule = true
+    const firstApi = await start('parakeet')
+    const initialTrack = streams.find((entry) => entry.kind === 'system')?.track
+    if (!initialTrack) throw new Error('test system channel did not open')
+
+    addModuleImpl = () => {
+      if (!shouldBlockModule) return Promise.resolve()
+      shouldBlockModule = false
+      return new Promise((resolve) => void (resolveModule = resolve))
+    }
+    initialTrack.onended?.()
+    await settle()
+    const staleRecovery = streams.at(-1)
+    firstApi.stop()
+
+    const replacementApi = render()
+    const replacementStart = replacementApi.start('system', 'fast', 'parakeet', 'English')
+    await settle()
+    const replacement = streams.at(-1)
+    resolveModule()
+    await replacementStart
+    await settle()
+    const current = render()
+
+    expect(staleRecovery?.track.stop).toHaveBeenCalledTimes(1)
+    expect(replacement?.track.stop).not.toHaveBeenCalled()
+    expect(worklets).toHaveLength(2)
+    expect(current.capturing).toBe(true)
+  })
+
+  it('ignores a device-change debounce that originated before a mic-only replacement session', async () => {
+    const firstApi = await start('parakeet')
+    mediaDeviceListeners.devicechange?.()
+    firstApi.stop()
+    await vi.advanceTimersByTimeAsync(1)
+
+    const replacementApi = render()
+    await replacementApi.start('mic', 'fast', 'parakeet', 'English')
+    const streamsBeforeOldDebounce = streams.length
+    const workletsBeforeOldDebounce = worklets.length
+    await vi.advanceTimersByTimeAsync(800)
+    await settle()
+
+    expect(streams).toHaveLength(streamsBeforeOldDebounce)
+    expect(worklets).toHaveLength(workletsBeforeOldDebounce)
+    expect(streams.filter((entry) => entry.kind === 'system')).toHaveLength(1)
+  })
+
+  it('ignores an old permission result after Stop is replaced by a mic-only session', async () => {
+    getDisplayMediaImpl = async () => {
+      throw Object.assign(new Error('screen capture denied'), { name: 'NotAllowedError' })
+    }
+    let resolvePermission!: (value: { screenRecording: string }) => void
+    getPermissionsImpl = () => new Promise((resolve) => void (resolvePermission = resolve))
+
+    let firstApi = render()
+    await firstApi.start('both', 'fast', 'parakeet', 'English')
+    firstApi = render() // refresh the registered permission effect with listening=true
+    host.rerunEffect(1)
+    getDisplayMediaImpl = async () => makeStream('system')
+    await vi.advanceTimersByTimeAsync(3_000)
+    await settle()
+    expect(window.toto.getPermissions).toHaveBeenCalledTimes(1)
+
+    firstApi.stop()
+    await vi.advanceTimersByTimeAsync(1)
+    const replacementApi = render()
+    await replacementApi.start('mic', 'fast', 'parakeet', 'English')
+    const streamsBeforePermission = streams.length
+    const workletsBeforePermission = worklets.length
+    resolvePermission({ screenRecording: 'granted' })
+    await settle()
+
+    expect(streams).toHaveLength(streamsBeforePermission)
+    expect(worklets).toHaveLength(workletsBeforePermission)
+    expect(streams.filter((entry) => entry.kind === 'system')).toHaveLength(0)
+  })
+
+  it('M2-0429: the permission watcher replaces the mic-only note with the diagnosis and offers Repair', async () => {
+    getDisplayMediaImpl = async () => {
+      throw Object.assign(new Error('screen capture denied'), { name: 'NotAllowedError' })
+    }
+    getPermissionsImpl = async () => ({
+      screenRecording: 'denied',
+      screenDiagnosis: {
+        state: 'not-effective',
+        reasons: ['identity-changed'],
+        action: 'repair',
+        duplicates: [],
+        grantedFor: { version: '1.9.6', cdhash: 'b'.repeat(40) },
+        repairFailed: false
+      }
+    })
+
+    let api = render()
+    await api.start('both', 'fast', 'parakeet', 'English')
+    api = render() // refresh the registered permission effect with listening=true
+    expect(api.captureDegraded).toMatchObject({ side: 'them', permission: true })
+    expect(api.captureDegraded?.repair).toBeFalsy()
+    host.rerunEffect(1)
+    await vi.advanceTimersByTimeAsync(3_000)
+    await settle()
+
+    api = render()
+    expect(window.toto.getPermissions).toHaveBeenCalledTimes(1)
+    expect(api.captureDegraded).toMatchObject({ side: 'them', permission: true, repair: true })
+    expect(api.captureDegraded?.note).toContain('belongs to Métis 1.9.6')
+    expect(api.error).toBe(api.captureDegraded?.note)
+    expect(streams.filter((entry) => entry.kind === 'system')).toHaveLength(0)
+    api.stop()
+    await vi.advanceTimersByTimeAsync(1)
+  })
+
+  it('retries Windows loopback in place without polling macOS Screen Recording permissions', async () => {
+    platform.isWindows = true
+    vi.stubGlobal('navigator', { ...navigator, platform: 'Win32' })
+    getDisplayMediaImpl = async () => {
+      throw Object.assign(new Error('synthetic loopback unavailable'), { name: 'NotAllowedError' })
+    }
+    let api = render()
+    await api.start('both', 'fast', 'parakeet', 'English')
+    expect(streams.filter((entry) => entry.kind === 'system')).toHaveLength(0)
+    expect(worklets).toHaveLength(1) // mic remains live while loopback is unavailable
+
+    api = render()
+    host.rerunEffect(1)
+    getDisplayMediaImpl = async () => makeStream('system')
+    await vi.advanceTimersByTimeAsync(3_000)
+    await settle()
+
+    expect(window.toto.getPermissions).not.toHaveBeenCalled()
+    expect(streams.filter((entry) => entry.kind === 'system')).toHaveLength(1)
+    expect(worklets).toHaveLength(2)
+    expect(window.toto.setListeningState).toHaveBeenCalledTimes(1) // recovered, not a new meeting
+    api.stop()
+    await vi.advanceTimersByTimeAsync(1)
+  })
+
+  it('ignores a stale ACK and accepts only the active Stop request identity', async () => {
+    sealMode.acknowledge = false
+    const api = await start()
+    const worklet = worklets.at(-1)
+    if (!worklet) throw new Error('test worklet did not open')
+    const drained = vi.fn()
+    api.stop(drained)
+    worklet.emit({ type: 'flush-ack', requestId: 'stale-stop' })
+    await vi.advanceTimersByTimeAsync(100)
+    expect(drained).not.toHaveBeenCalled()
+
+    const request = worklet.posted.find(
+      (message): message is { type: string; requestId: string } =>
+        !!message && typeof message === 'object' && (message as { type?: string }).type === 'seal-and-flush'
+    )
+    expect(request?.requestId).toBeTruthy()
+    worklet.emit({ type: 'flush-ack', requestId: request?.requestId })
+    await settle()
+    expect(drained).toHaveBeenCalledTimes(1)
+  })
+
+  it('finishes immediately when no capture channels or queued work exist', async () => {
+    const api = render()
+    const drained = vi.fn()
+    api.stop(drained)
+    await settle()
+    expect(drained).toHaveBeenCalledTimes(1)
+  })
+
+  it('bounds a missing ACK and retains a truthful final-audio warning after teardown', async () => {
+    sealMode.acknowledge = false
+    let api = await start()
+    const drained = vi.fn()
+    api.stop(drained)
+    await vi.advanceTimersByTimeAsync(3_999)
+    expect(drained).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(2)
+    await settle()
+
+    api = render()
+    expect(drained).toHaveBeenCalledTimes(1)
+    expect(api.error).toContain('final audio')
+    expect(api.error).toContain('missing')
+  })
+
+  it('treats a closed worklet port as a truthful flush failure rather than a clean drain', async () => {
+    sealMode.throwOnPost = true
+    let api = await start()
+    const drained = vi.fn()
+    api.stop(drained)
+    await settle()
+    api = render()
+
+    expect(drained).toHaveBeenCalledTimes(1)
+    expect(api.error).toContain('final audio')
+    expect(api.error).toContain('missing')
+  })
+
+  it('preserves an existing capture warning through otherwise-clean teardown', async () => {
+    let resolveFirst!: (value: { text: string }) => void
+    vi.mocked(window.toto.parakeetFeed)
+      .mockImplementationOnce(() => new Promise((resolve) => void (resolveFirst = resolve)))
+      .mockResolvedValue({ text: 'Queue drained.' })
+    let api = await start()
+    const worklet = worklets.at(-1)
+    if (!worklet) throw new Error('test worklet did not open')
+    for (let i = 0; i < 34; i++) worklet.emit({ audio: new Float32Array([0.2]), partial: false })
+    await settle()
+    api = render()
+    expect(api.error).toContain('Transcription fell behind')
+
+    const drained = vi.fn()
+    api.stop(drained)
+    resolveFirst({ text: 'Queue drain started.' })
+    for (let i = 0; i < 200; i++) await Promise.resolve()
+    await vi.advanceTimersByTimeAsync(60)
+    api = render()
+
+    expect(drained).toHaveBeenCalledTimes(1)
+    expect(api.error).toContain('Transcription fell behind')
+  })
+
+  it('cancels the pending flush deadline and abandons subscribers when the hook unmounts', async () => {
+    sealMode.acknowledge = false
+    const api = await start()
+    const drained = vi.fn()
+    api.stop(drained)
+
+    host.unmount()
+
+    expect(vi.getTimerCount()).toBe(0)
+    await vi.advanceTimersByTimeAsync(4_001)
+    expect(drained).not.toHaveBeenCalled()
+  })
+
+  it('settles every Stop subscriber once when the Whisper worker crashes during sealing', async () => {
+    sealMode.delayMs = 1_000
+    let api = await start('whisper')
+    const worker = workers.at(-1)
+    if (!worker) throw new Error('test worker did not open')
+    const first = vi.fn()
+    const second = vi.fn()
+    api.stop(first)
+    api.stop(second)
+
+    worker.crash('decode worker crashed during final flush')
+    await settle()
+    api = render('whisper')
+    expect(api.error).toContain('decode worker crashed during final flush')
+    expect(first).toHaveBeenCalledTimes(1)
+    expect(second).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(first).toHaveBeenCalledTimes(1)
+    expect(second).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('M2-0535 Whisper initialization error ownership', () => {
+  it.each([false, true])('surfaces a first-Listen load failure with prewarm=%s', async (prewarm) => {
+    const api = render('whisper')
+    if (prewarm) await settle()
+    const warmWorker = workers[0]
+    await api.start('system', 'fast', 'whisper', 'English')
+    await settle()
+    const worker = workers.at(-1)!
+    if (prewarm) expect(worker).toBe(warmWorker)
+    expect(worker.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'init' }))
+
+    worker.emit({ type: 'error', message: BUNDLE_REPAIR })
+    await settle()
+    expect(render('whisper')).toMatchObject({ error: BUNDLE_REPAIR, loading: false, listening: true })
+  })
+
+  it.each([false, true])('keeps an early load failure through capture admission (degraded=%s)', async (degraded) => {
+    let resolveDisplay!: (stream: MediaStream) => void
+    getDisplayMediaImpl = () =>
+      new Promise((resolve) => {
+        resolveDisplay = resolve
+      })
+    if (degraded)
+      getUserMediaImpl = async () => {
+        throw new Error('Synthetic microphone unavailable')
+      }
+    const starting = render('whisper').start(degraded ? 'both' : 'system', 'fast', 'whisper', 'English')
+    await settle()
+    const worker = workers.at(-1)!
+    expect(worker.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'init' }))
+    worker.emit({ type: 'error', message: BUNDLE_REPAIR })
+    await settle()
+    expect(render('whisper')).toMatchObject({ error: BUNDLE_REPAIR, loading: false })
+
+    resolveDisplay(makeStream('system'))
+    await starting
+    await settle()
+    const api = render('whisper')
+    expect(api).toMatchObject({ error: BUNDLE_REPAIR, loading: false, listening: true, capturing: true })
+    if (degraded) expect(api.captureDegraded).toMatchObject({ side: 'you', permission: false })
+    else expect(api.captureDegraded).toBeNull()
+  })
+
+  it('keeps a pending network retry through capture admission until the replacement is ready', async () => {
+    let resolveDisplay!: (stream: MediaStream) => void
+    getDisplayMediaImpl = () =>
+      new Promise((resolve) => {
+        resolveDisplay = resolve
+      })
+    const starting = render('whisper').start('system', 'fast', 'whisper', 'English')
+    await settle()
+    const retired = workers.at(-1)!
+    retired.emit({ type: 'error', message: 'Failed to fetch' })
+    await settle()
+    const retry = workers.at(-1)!
+    expect(retry).not.toBe(retired)
+    expect(render('whisper')).toMatchObject({ error: 'Back online. Restarting the speech model…', loading: true })
+
+    resolveDisplay(makeStream('system'))
+    await starting
+    await settle()
+    expect(render('whisper')).toMatchObject({
+      error: 'Back online. Restarting the speech model…',
+      loading: true,
+      capturing: true
+    })
+    retry.emit({ type: 'ready', qualityDegraded: false })
+    await settle()
+    expect(render('whisper')).toMatchObject({ error: null, loading: false })
+  })
+
+  it('surfaces a load failure with queued audio without dispatching an unready decode', async () => {
+    const api = render('whisper')
+    await settle()
+    await api.start('system', 'fast', 'whisper', 'English')
+    await settle()
+    worklets.at(-1)!.emit({ audio: Float32Array.from([0.2]), partial: false })
+    const worker = workers.at(-1)!
+    worker.emit({ type: 'error', message: BUNDLE_REPAIR })
+    await settle()
+
+    expect(render('whisper')).toMatchObject({ error: BUNDLE_REPAIR, loading: false, listening: true })
+    expect(worker.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'audio' }), expect.anything())
+  })
+
+  it('retries a first-Listen network load failure and surfaces a repair failure from the replacement', async () => {
+    await render('whisper').start('system', 'fast', 'whisper', 'English')
+    await settle()
+    const retired = workers.at(-1)!
+    retired.emit({ type: 'error', message: 'Failed to fetch' })
+    await settle()
+    const retry = workers.at(-1)!
+    expect(retry).not.toBe(retired)
+    expect(retired.terminate).toHaveBeenCalledOnce()
+    expect(retry.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'init' }))
+    expect(render('whisper').error).toBe('Back online. Restarting the speech model…')
+
+    retired.emit({ type: 'error', message: 'Retired worker error' })
+    expect(render('whisper').error).toBe('Back online. Restarting the speech model…')
+    retry.emit({ type: 'error', message: BUNDLE_REPAIR })
+    await settle()
+    expect(render('whisper')).toMatchObject({ error: BUNDLE_REPAIR, loading: false })
+  })
+
+  it('surfaces a Whisper initialization failure after Parakeet startup rejects', async () => {
+    vi.mocked(window.toto.parakeetStatus).mockRejectedValueOnce(new Error('Synthetic unavailable Parakeet'))
+    await render('parakeet').start('system', 'fast', 'parakeet', 'English')
+    await settle()
+    const worker = workers.at(-1)!
+    expect(worker.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'init' }))
+    worker.emit({ type: 'error', message: BUNDLE_REPAIR })
+    await settle()
+    expect(render('parakeet')).toMatchObject({ error: BUNDLE_REPAIR, loading: false, listening: true })
+  })
+
+  it('still ignores a stale decode error when session two reuses a ready worker before its first window', async () => {
+    const first = await start('whisper')
+    const worker = workers.at(-1)!
+    worklets.at(-1)!.emit({ audio: Float32Array.from([0.2]), partial: false })
+    worker.emit({ type: 'text', text: 'Synthetic first meeting.', speaker: 'them' })
+    await settle()
+    first.stop()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(render('whisper').listening).toBe(false)
+
+    await render('whisper').start('system', 'fast', 'whisper', 'English')
+    await settle()
+    expect(workers.at(-1)).toBe(worker)
+    worker.emit({ type: 'error', message: 'Late previous-session decode error' })
+    expect(render('whisper').error).toBeNull()
+  })
+
+  it('keeps a replacement Apple session ready when an old Parakeet fallback lookup resolves', async () => {
+    let resolveBundled!: (bundled: boolean) => void
+    vi.mocked(window.toto.asrBundled).mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveBundled = resolve
+        })
+    )
+    vi.mocked(window.toto.parakeetFeed).mockRejectedValue(new Error('Synthetic native rejection'))
+    await start('parakeet')
+    const oldWorklet = worklets.at(-1)!
+    for (let i = 0; i < 3; i++) {
+      oldWorklet.emit({ audio: Float32Array.from([0.2]), partial: false })
+      await settle()
+    }
+    expect(window.toto.asrBundled).toHaveBeenCalledOnce()
+    expect(workers).toHaveLength(0)
+
+    await render('apple').start('system', 'fast', 'apple', 'English')
+    await settle()
+    resolveBundled(true)
+    await settle()
+    worklets.at(-1)!.emit({ audio: Float32Array.from([0.3]), partial: false })
+    await settle()
+
+    expect(window.toto.appleSpeechFeed).toHaveBeenCalledOnce()
+    expect(workers).toHaveLength(0)
+    expect(render('apple')).toMatchObject({ error: null, loading: false, listening: true })
+  })
+
+  it('does not inherit Parakeet readiness into a fresh Whisper worker after Stop', async () => {
+    const first = await start('parakeet')
+    first.stop()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(render('parakeet').listening).toBe(false)
+
+    await render('whisper').start('system', 'fast', 'whisper', 'English')
+    await settle()
+    const worker = workers.at(-1)!
+    expect(render('whisper').loading).toBe(true)
+    worklets.at(-1)!.emit({ audio: Float32Array.from([0.2]), partial: false })
+    expect(worker.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'audio' }), expect.anything())
+    worker.emit({ type: 'error', message: BUNDLE_REPAIR })
+    await settle()
+    expect(render('whisper')).toMatchObject({ error: BUNDLE_REPAIR, loading: false, listening: true })
+  })
+})
