@@ -1,14 +1,27 @@
 import { describe, expect, it } from 'vitest'
 import { handleRequest, type Env } from '../index'
 import { memoryStore, type SeatRow } from '../store'
+import { resolveSeatToGroup } from './groups'
 import { verifyOperatorLicense } from '../../../src/shared/operator-license'
-import { testPurposeKey, TEST_ROOT_SECRET, TEST_INGEST_SECRET, TEST_PROMPT_KEY, TEST_ADMIN_EMAILS, syntheticSecretLikeText } from '../test-fixtures'
+import {
+  testPurposeKey,
+  TEST_ROOT_SECRET,
+  TEST_INGEST_SECRET,
+  TEST_PROMPT_KEY,
+  TEST_ADMIN_EMAILS,
+  syntheticSecretLikeText
+} from '../test-fixtures'
 
 const NOW = 1_725_000_000_000
 
 function env(): Env {
-  return { OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET, OPERATOR_ROOT_SECRET: TEST_ROOT_SECRET, OPERATOR_PROMPT_KEY: TEST_PROMPT_KEY,
-    ADMIN_EMAILS: TEST_ADMIN_EMAILS, OPERATOR_SKILL_PRIVATE_KEY: '' }
+  return {
+    OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET,
+    OPERATOR_ROOT_SECRET: TEST_ROOT_SECRET,
+    OPERATOR_PROMPT_KEY: TEST_PROMPT_KEY,
+    ADMIN_EMAILS: TEST_ADMIN_EMAILS,
+    OPERATOR_SKILL_PRIVATE_KEY: ''
+  }
 }
 
 const ownerAccess = { getIdentity: async () => ({ email: 'owner@example.test' }) }
@@ -61,7 +74,12 @@ async function json<T = Record<string, unknown>>(res: Response): Promise<T> {
 describe('unauthenticated', () => {
   it('401s GET /v1/admin/groups without Access', async () => {
     const store = memoryStore()
-    const res = await handleRequest(new Request('https://operator.test/v1/admin/groups'), env(), {}, { store, now: NOW })
+    const res = await handleRequest(
+      new Request('https://operator.test/v1/admin/groups'),
+      env(),
+      {},
+      { store, now: NOW }
+    )
     expect(res.status).toBe(401)
   })
 })
@@ -151,16 +169,32 @@ describe('POST /v1/admin/groups', () => {
 describe('GET /v1/admin/groups', () => {
   it('computes real member, license, live-seat and last-active counts, zero when there is no data', async () => {
     const store = memoryStore()
-    const created = await json<{ group: { id: string } }>(await call('POST', '/v1/admin/groups', store, { name: 'Amaris', tier: 'metis' }))
+    const created = await json<{ group: { id: string } }>(
+      await call('POST', '/v1/admin/groups', store, { name: 'Amaris', tier: 'metis' })
+    )
     const groupId = created.group.id
 
-    const empty = await json<{ groups: { members: number; licensesIssued: number; seatsLive: number; lastActiveAt: number | null }[] }>(
-      await call('GET', '/v1/admin/groups', store)
-    )
-    expect(empty.groups[0]).toMatchObject({ members: 0, licensesIssued: 0, licensesActive: 0, seatsLive: 0, lastActiveAt: null })
+    const empty = await json<{
+      groups: { members: number; licensesIssued: number; seatsLive: number; lastActiveAt: number | null }[]
+    }>(await call('GET', '/v1/admin/groups', store))
+    expect(empty.groups[0]).toMatchObject({
+      members: 0,
+      licensesIssued: 0,
+      licensesActive: 0,
+      seatsLive: 0,
+      lastActiveAt: null
+    })
 
-    await store.putGroupMember({ group_id: groupId, member: 'member@example.test', kind: 'email', added_at: NOW, added_by: 'owner@example.test' })
-    await store.upsertSeat(seat({ device_id: 'dev-amaris-1', sso_email: 'member@example.test', last_seen: NOW }))
+    await store.putGroupMember({
+      group_id: groupId,
+      member: 'member@example.test',
+      kind: 'email',
+      added_at: NOW,
+      added_by: 'owner@example.test'
+    })
+    await store.upsertSeat(
+      seat({ device_id: 'dev-amaris-1', sso_verified_email: 'member@example.test', last_seen: NOW })
+    )
 
     const generated = await json<{ jti: string }>(
       await call('POST', `/v1/admin/groups/${groupId}/licenses/generate`, store, { days: 30 })
@@ -168,20 +202,37 @@ describe('GET /v1/admin/groups', () => {
     expect(generated.jti).toBeTruthy()
 
     const populated = await json<{
-      groups: { members: number; licensesIssued: number; licensesActive: number; seatsLive: number; lastActiveAt: number | null }[]
+      groups: {
+        members: number
+        licensesIssued: number
+        licensesActive: number
+        seatsLive: number
+        lastActiveAt: number | null
+      }[]
     }>(await call('GET', '/v1/admin/groups', store))
-    expect(populated.groups[0]).toMatchObject({ members: 1, licensesIssued: 1, licensesActive: 1, seatsLive: 1, lastActiveAt: NOW })
+    expect(populated.groups[0]).toMatchObject({
+      members: 1,
+      licensesIssued: 1,
+      licensesActive: 1,
+      seatsLive: 1,
+      lastActiveAt: NOW
+    })
   })
 })
 
 describe('GET /v1/admin/groups/:id', () => {
   it('returns members, licenses, seats and activity for the group', async () => {
     const store = memoryStore()
-    const created = await json<{ group: { id: string } }>(await call('POST', '/v1/admin/groups', store, { name: 'Amaris', tier: 'metis' }))
+    const created = await json<{ group: { id: string } }>(
+      await call('POST', '/v1/admin/groups', store, { name: 'Amaris', tier: 'metis' })
+    )
     const groupId = created.group.id
     await call('POST', `/v1/admin/groups/${groupId}/members`, store, { member: 'member@example.test', kind: 'email' })
-    await store.upsertSeat(seat({ device_id: 'dev-amaris-1', sso_email: 'member@example.test' }))
-    await call('POST', `/v1/admin/groups/${groupId}/licenses/generate`, store, { days: 30, member: 'member@example.test' })
+    await store.upsertSeat(seat({ device_id: 'dev-amaris-1', sso_verified_email: 'member@example.test' }))
+    await call('POST', `/v1/admin/groups/${groupId}/licenses/generate`, store, {
+      days: 30,
+      member: 'member@example.test'
+    })
 
     const res = await call('GET', `/v1/admin/groups/${groupId}`, store)
     expect(res.status).toBe(200)
@@ -193,7 +244,9 @@ describe('GET /v1/admin/groups/:id', () => {
       activity: { action: string }[]
     }>(res)
     expect(body.group.id).toBe(groupId)
-    expect(body.members).toEqual([{ member: 'member@example.test', kind: 'email', addedAt: NOW, addedBy: 'owner@example.test' }])
+    expect(body.members).toEqual([
+      { member: 'member@example.test', kind: 'email', addedAt: NOW, addedBy: 'owner@example.test' }
+    ])
     expect(body.licenses).toHaveLength(1)
     expect(body.licenses[0].tier).toBe('metis')
     expect(body.licenses[0].member).toBe('member@example.test')
@@ -215,9 +268,15 @@ describe('GET /v1/admin/groups/:id', () => {
 describe('PATCH /v1/admin/groups/:id', () => {
   it('updates name, tier and notes and audits the change', async () => {
     const store = memoryStore()
-    const created = await json<{ group: { id: string } }>(await call('POST', '/v1/admin/groups', store, { name: 'Amaris', tier: 'metis' }))
+    const created = await json<{ group: { id: string } }>(
+      await call('POST', '/v1/admin/groups', store, { name: 'Amaris', tier: 'metis' })
+    )
     const groupId = created.group.id
-    const res = await call('PATCH', `/v1/admin/groups/${groupId}`, store, { name: 'Amaris Canada', tier: 'metis-light', notes: 'renamed' })
+    const res = await call('PATCH', `/v1/admin/groups/${groupId}`, store, {
+      name: 'Amaris Canada',
+      tier: 'metis-light',
+      notes: 'renamed'
+    })
     expect(res.status).toBe(200)
     const body = await json<{ group: { name: string; tier: string; notes: string } }>(res)
     expect(body.group).toMatchObject({ name: 'Amaris Canada', tier: 'metis-light', notes: 'renamed' })
@@ -227,7 +286,9 @@ describe('PATCH /v1/admin/groups/:id', () => {
 
   it('rejects an invalid tier on PATCH the same way as create', async () => {
     const store = memoryStore()
-    const created = await json<{ group: { id: string } }>(await call('POST', '/v1/admin/groups', store, { name: 'Amaris', tier: 'metis' }))
+    const created = await json<{ group: { id: string } }>(
+      await call('POST', '/v1/admin/groups', store, { name: 'Amaris', tier: 'metis' })
+    )
     const res = await call('PATCH', `/v1/admin/groups/${created.group.id}`, store, { tier: 'bogus' })
     expect(res.status).toBe(400)
   })
@@ -236,9 +297,13 @@ describe('PATCH /v1/admin/groups/:id', () => {
 describe('DELETE /v1/admin/groups/:id', () => {
   it('is refused with code has-active-licenses while an active license points at the group, then succeeds after revoke', async () => {
     const store = memoryStore()
-    const created = await json<{ group: { id: string } }>(await call('POST', '/v1/admin/groups', store, { name: 'Amaris', tier: 'metis' }))
+    const created = await json<{ group: { id: string } }>(
+      await call('POST', '/v1/admin/groups', store, { name: 'Amaris', tier: 'metis' })
+    )
     const groupId = created.group.id
-    const lic = await json<{ jti: string }>(await call('POST', `/v1/admin/groups/${groupId}/licenses/generate`, store, { days: 30 }))
+    const lic = await json<{ jti: string }>(
+      await call('POST', `/v1/admin/groups/${groupId}/licenses/generate`, store, { days: 30 })
+    )
 
     const refused = await call('DELETE', `/v1/admin/groups/${groupId}`, store)
     expect(refused.status).toBe(409)
@@ -254,19 +319,30 @@ describe('DELETE /v1/admin/groups/:id', () => {
 describe('members', () => {
   it('validates email shape and rejects an unknown device id, accepts a known one', async () => {
     const store = memoryStore()
-    const created = await json<{ group: { id: string } }>(await call('POST', '/v1/admin/groups', store, { name: 'Amaris', tier: 'metis' }))
+    const created = await json<{ group: { id: string } }>(
+      await call('POST', '/v1/admin/groups', store, { name: 'Amaris', tier: 'metis' })
+    )
     const groupId = created.group.id
 
-    const badEmail = await call('POST', `/v1/admin/groups/${groupId}/members`, store, { member: 'not-an-email', kind: 'email' })
+    const badEmail = await call('POST', `/v1/admin/groups/${groupId}/members`, store, {
+      member: 'not-an-email',
+      kind: 'email'
+    })
     expect(badEmail.status).toBe(400)
     expect((await json<{ error: string }>(badEmail)).error).toContain('valid email address')
 
-    const unknownDevice = await call('POST', `/v1/admin/groups/${groupId}/members`, store, { member: 'dev-nope', kind: 'device' })
+    const unknownDevice = await call('POST', `/v1/admin/groups/${groupId}/members`, store, {
+      member: 'dev-nope',
+      kind: 'device'
+    })
     expect(unknownDevice.status).toBe(400)
     expect((await json<{ error: string }>(unknownDevice)).error).toContain('no seat with that device id')
 
     await store.upsertSeat(seat({ device_id: 'dev-known-1' }))
-    const goodDevice = await call('POST', `/v1/admin/groups/${groupId}/members`, store, { member: 'dev-known-1', kind: 'device' })
+    const goodDevice = await call('POST', `/v1/admin/groups/${groupId}/members`, store, {
+      member: 'dev-known-1',
+      kind: 'device'
+    })
     expect(goodDevice.status).toBe(200)
 
     const list = await store.listGroupMembers(groupId)
@@ -275,7 +351,9 @@ describe('members', () => {
 
   it('removes a member by path param, case-insensitively for email', async () => {
     const store = memoryStore()
-    const created = await json<{ group: { id: string } }>(await call('POST', '/v1/admin/groups', store, { name: 'Amaris', tier: 'metis' }))
+    const created = await json<{ group: { id: string } }>(
+      await call('POST', '/v1/admin/groups', store, { name: 'Amaris', tier: 'metis' })
+    )
     const groupId = created.group.id
     await call('POST', `/v1/admin/groups/${groupId}/members`, store, { member: 'member@example.test', kind: 'email' })
 
@@ -286,13 +364,18 @@ describe('members', () => {
 
   it('scrubs a newline and a secret-shaped substring out of a device id before it reaches the audit trail', async () => {
     const store = memoryStore()
-    const created = await json<{ group: { id: string } }>(await call('POST', '/v1/admin/groups', store, { name: 'Amaris', tier: 'metis' }))
+    const created = await json<{ group: { id: string } }>(
+      await call('POST', '/v1/admin/groups', store, { name: 'Amaris', tier: 'metis' })
+    )
     const groupId = created.group.id
     const secretSubstring = syntheticSecretLikeText('totallyfakefakefake99')
     const weirdDeviceId = `dev-weird\n${secretSubstring}`
     await store.upsertSeat(seat({ device_id: weirdDeviceId }))
 
-    const res = await call('POST', `/v1/admin/groups/${groupId}/members`, store, { member: weirdDeviceId, kind: 'device' })
+    const res = await call('POST', `/v1/admin/groups/${groupId}/members`, store, {
+      member: weirdDeviceId,
+      kind: 'device'
+    })
     expect(res.status).toBe(200)
 
     const audit = await store.listAudit(20)
@@ -306,10 +389,15 @@ describe('members', () => {
 describe('POST /v1/admin/groups/:id/licenses/generate', () => {
   it('mints a license that verifies, defaults tier to the group tier, and stores group_id + tier on the issued row', async () => {
     const store = memoryStore()
-    const created = await json<{ group: { id: string } }>(await call('POST', '/v1/admin/groups', store, { name: 'Amaris', tier: 'metis-light' }))
+    const created = await json<{ group: { id: string } }>(
+      await call('POST', '/v1/admin/groups', store, { name: 'Amaris', tier: 'metis-light' })
+    )
     const groupId = created.group.id
 
-    const res = await call('POST', `/v1/admin/groups/${groupId}/licenses/generate`, store, { days: 90, member: 'member@example.test' })
+    const res = await call('POST', `/v1/admin/groups/${groupId}/licenses/generate`, store, {
+      days: 90,
+      member: 'member@example.test'
+    })
     expect(res.status).toBe(200)
     const body = await json<{ license: string; jti: string; tier: string; groupId: string; member: string }>(res)
     expect(body.license.startsWith('METIS-OP-1.')).toBe(true)
@@ -328,7 +416,9 @@ describe('POST /v1/admin/groups/:id/licenses/generate', () => {
 
   it('honours an explicit tier override and rejects an unknown one', async () => {
     const store = memoryStore()
-    const created = await json<{ group: { id: string } }>(await call('POST', '/v1/admin/groups', store, { name: 'Amaris', tier: 'metis' }))
+    const created = await json<{ group: { id: string } }>(
+      await call('POST', '/v1/admin/groups', store, { name: 'Amaris', tier: 'metis' })
+    )
     const groupId = created.group.id
 
     const override = await json<{ tier: string }>(
@@ -342,7 +432,9 @@ describe('POST /v1/admin/groups/:id/licenses/generate', () => {
 
   it('rejects a member that is neither a valid email nor an existing seat device id', async () => {
     const store = memoryStore()
-    const created = await json<{ group: { id: string } }>(await call('POST', '/v1/admin/groups', store, { name: 'Amaris', tier: 'metis' }))
+    const created = await json<{ group: { id: string } }>(
+      await call('POST', '/v1/admin/groups', store, { name: 'Amaris', tier: 'metis' })
+    )
     const groupId = created.group.id
 
     const res = await call('POST', `/v1/admin/groups/${groupId}/licenses/generate`, store, {
@@ -386,7 +478,10 @@ describe('PATCH /v1/admin/tiers/:id', () => {
     const store = memoryStore()
     await call('GET', '/v1/admin/tiers', store)
     // metis-light seeds as ['ask', 'intelligence'] (DEFAULT_TIER_ENTITLEMENTS).
-    const res = await call('PATCH', '/v1/admin/tiers/metis-light', store, { entitlements: ['ask', 'listen'], label: 'Métis Light' })
+    const res = await call('PATCH', '/v1/admin/tiers/metis-light', store, {
+      entitlements: ['ask', 'listen'],
+      label: 'Métis Light'
+    })
     expect(res.status).toBe(200)
     const tiers = await store.listTiers()
     const light = tiers.find((t) => t.id === 'metis-light')
@@ -401,7 +496,10 @@ describe('PATCH /v1/admin/tiers/:id', () => {
   it('caps label at 60 characters after trim', async () => {
     const store = memoryStore()
     await call('GET', '/v1/admin/tiers', store)
-    const res = await call('PATCH', '/v1/admin/tiers/metis', store, { entitlements: ['ask'], label: `  ${'x'.repeat(10000)}  ` })
+    const res = await call('PATCH', '/v1/admin/tiers/metis', store, {
+      entitlements: ['ask'],
+      label: `  ${'x'.repeat(10000)}  `
+    })
     expect(res.status).toBe(200)
     const body = await json<{ tier: { label: string } }>(res)
     expect(body.tier.label).toHaveLength(60)
@@ -413,5 +511,40 @@ describe('PATCH /v1/admin/tiers/:id', () => {
     const store = memoryStore()
     const res = await call('PATCH', '/v1/admin/tiers/bogus', store, { entitlements: ['ask'] })
     expect(res.status).toBe(404)
+  })
+})
+
+describe('resolveSeatToGroup: e-mail membership needs a verified identity (SEC-T1)', () => {
+  const members = [
+    { group_id: 'grp-cfo', member: 'cfo@example.test', kind: 'email' as const, added_at: NOW, added_by: null },
+    { group_id: 'grp-dev', member: 'device-1', kind: 'device' as const, added_at: NOW, added_by: null }
+  ]
+  const tiers = new Map([['grp-cfo', 'metis']])
+  const resolve = (s: Partial<SeatRow> & Pick<SeatRow, 'device_id'>) =>
+    resolveSeatToGroup(seat(s), new Map(), members, tiers, NOW)
+
+  it('does not resolve from a device-claimed sso_email with no verified e-mail', () => {
+    expect(resolve({ device_id: 'device-mallory', sso_email: 'cfo@example.test', sso_verified_email: null })).toBeNull()
+  })
+
+  it('does not resolve when the claimed e-mail differs from the verified one', () => {
+    expect(
+      resolve({
+        device_id: 'device-mallory',
+        sso_email: 'cfo@example.test',
+        sso_verified_email: 'mallory@example.test'
+      })
+    ).toBeNull()
+  })
+
+  it('resolves a seat whose verified e-mail is a member (case-insensitive)', () => {
+    expect(resolve({ device_id: 'device-cfo', sso_email: null, sso_verified_email: 'CFO@example.test' })).toEqual({
+      groupId: 'grp-cfo',
+      tier: 'metis'
+    })
+  })
+
+  it('still resolves by device-id membership', () => {
+    expect(resolve({ device_id: 'device-1', sso_email: null, sso_verified_email: null })?.groupId).toBe('grp-dev')
   })
 })
