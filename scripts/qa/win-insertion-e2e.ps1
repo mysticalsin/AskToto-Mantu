@@ -25,6 +25,7 @@ Set-StrictMode -Version 1.0
 
 $script:RepoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $script:PowerShellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$script:HostBinDir = Join-Path ([System.IO.Path]::GetTempPath()) ('metis-g24-hostbin-' + [Guid]::NewGuid().ToString('N'))
 $script:HostPath = Join-Path $script:RepoRoot 'scripts\qa\win-insertion-e2e-host.ps1'
 $script:HelperPath = Join-Path $script:RepoRoot 'resources\win-ax\metis-win-ax.ps1'
 $script:Utf8NoBom = [System.Text.UTF8Encoding]::new($false)
@@ -398,7 +399,7 @@ function Write-SnapshotDiag {
 }
 
 function Get-Sha256 {
-  param([Parameter(Mandatory = $true)][string]$Text)
+  param([Parameter(Mandatory = $true)][AllowEmptyString()][string]$Text)
   $sha = [System.Security.Cryptography.SHA256]::Create()
   try {
     $bytes = $script:Utf8NoBom.GetBytes($Text)
@@ -452,6 +453,15 @@ function New-AxRequestJson {
     text = $Text
     allowPaste = $false
   }
+  $shape = [ordered]@{}
+  foreach ($key in $request.Keys) {
+    $value = $request[$key]
+    $shape[$key] = if ($null -eq $value) { 'null' } elseif ($value -is [string]) { 'string:' + $value.Length } else { $value.GetType().Name }
+  }
+  $shape['tokenShapeOk'] = ([string]$request.token -match '^[A-Za-z0-9_.:@-]{1,160}$')
+  $shape['windowIdShapeOk'] = ([string]$request.windowId -match '^[A-Za-z0-9_.:@-]{1,160}$')
+  $shape['hashShapeOk'] = ([string]$request.valueHash -match '^[0-9a-f]{64}$')
+  Write-Diag 'request_shape' $shape
   return ConvertTo-Json -InputObject $request -Compress -Depth 4
 }
 
@@ -617,8 +627,15 @@ function Start-TestHost {
   param([Parameter(Mandatory = $true)][string]$Label)
   $channel = Join-Path ([System.IO.Path]::GetTempPath()) ('metis-g24-host-' + $Label + '-' + [Guid]::NewGuid().ToString('N'))
   [void][System.IO.Directory]::CreateDirectory($channel)
+  # The helper classifies powershell/cmd/conhost processes as terminals (correctly), so the WinForms fixture must not be
+  # a process named powershell: run it from a renamed copy of the same Windows PowerShell binary.
+  $hostExe = Join-Path $script:HostBinDir 'MetisG24Host.exe'
+  if (-not [System.IO.File]::Exists($hostExe)) {
+    [void][System.IO.Directory]::CreateDirectory($script:HostBinDir)
+    [System.IO.File]::Copy($script:PowerShellExe, $hostExe, $true)
+  }
   $info = New-Object System.Diagnostics.ProcessStartInfo
-  $info.FileName = $script:PowerShellExe
+  $info.FileName = $hostExe
   $info.Arguments = '-NoProfile -NoLogo -NonInteractive -STA -ExecutionPolicy Bypass -File "' + $script:HostPath + '" -ChannelPath "' + $channel + '"'
   $info.WorkingDirectory = $script:RepoRoot
   # No shell-execute and no console window: a SW_HIDE startup hint would also hide the first WinForms window.
@@ -1219,6 +1236,11 @@ try {
     }
     $snapshot = Invoke-WinAx -Command 'ax-focus-snapshot'
     Write-SnapshotDiag -Tag 'snapshot_conhost' -SnapshotCall $snapshot
+    if ([string]$snapshot.result.status -ne 'ok') {
+      $focusedInfo = 'none'
+      try { $fe = [System.Windows.Automation.AutomationElement]::FocusedElement; if ($null -ne $fe) { $focusedInfo = ('{0}|{1}|pid={2}|hwnd={3}' -f $fe.Current.ControlType.ProgrammaticName, $fe.Current.ClassName, $fe.Current.ProcessId, $fe.Current.NativeWindowHandle) } } catch { $focusedInfo = Get-ErrorDetail $_ }
+      Write-Diag 'conhost_focus_state' ([ordered]@{ foreground = [WinInsertionE2ENative]::DescribeWindow([WinInsertionE2ENative]::GetForegroundWindow()); terminalHandle = $terminalHandle.ToInt64(); focusedElement = $focusedInfo; consolePid = $terminalPid })
+    }
     $terminalText = 'echo metis-e2e-marker' + '  '
     $requestJson = if ($snapshot.ok -and [string]$snapshot.result.status -eq 'ok') { New-AxRequestJson -Snapshot $snapshot.result -Text $terminalText } else { $null }
     if ($null -eq $requestJson) { throw 'conhost_snapshot_request_unavailable' }
@@ -1263,11 +1285,12 @@ try {
   try {
     $hostA = Start-TestHost -Label 'c5-a'
     $hostB = Start-TestHost -Label 'c5-b'
+    $script:C5SecondHost = $hostB
     $moveFocus = {
       param($ignoredHost, $ignoredSnapshot)
-      $focused = Set-FieldFocus -TestHost $hostB -FieldId 'singleLineBox'
+      $focused = Set-FieldFocus -TestHost $script:C5SecondHost -FieldId 'singleLineBox'
       if ($null -eq $focused) { throw 'second_window_activation_failed' }
-    }.GetNewClosure()
+    }
     $action = Invoke-HostFieldInsert -TestHost $hostA -FieldId 'singleLineBox' -Text 'Metis synthetic moved-focus marker' -AfterSnapshot $moveFocus
     $stateA = Read-HostState -TestHost $hostA
     $stateB = Read-HostState -TestHost $hostB
@@ -1299,7 +1322,7 @@ try {
       param($ignoredHost, $ignoredSnapshot)
       if (-not (Send-Key -VirtualKey 0x11)) { throw 'ctrl_keydown_failed' }
       Start-Sleep -Milliseconds 100
-    }.GetNewClosure()
+    }
     try {
       $action = Invoke-HostFieldInsert -TestHost $testHost -FieldId 'singleLineBox' -Text 'Metis synthetic shortcut marker' -AfterSnapshot $holdControl
     } finally {
