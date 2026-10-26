@@ -13,6 +13,7 @@ import {
 } from '../connectors'
 import { registerCustomMcpIpc } from '../../ipc/custom-mcp-ipc'
 import { adminManagedContent, managedPolicyAuthority } from '../../store'
+import { auditSink } from './audit'
 import { createCustomMcpService, type CustomMcpSecrets, type CustomMcpWire } from './custom-mcp-service'
 import { readCustomMcpPolicy, type CustomMcpPolicy } from './policy'
 import { createCustomMcpRegistry, createFileCustomMcpStore, type CustomMcpStore } from './registry'
@@ -80,7 +81,7 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
     confirm: deps.confirm ?? connectorConfirmBroker(),
     catalogRevision: deps.catalogRevision ?? (() => connectorCatalog.current().revision),
     scope,
-    audit: (event, metadata) => auditLog(event as never, metadata as never)
+    audit: auditSink(auditLog)
   })
   // G64 asks the custom source how to classify a tool; unknown tools are irreversible writes.
   registerMcpEffectClassifier('custom', (input) => service.classify(input))

@@ -12,6 +12,12 @@ import type {
   CustomMcpView
 } from '@shared/custom-mcp'
 import { actionDigest } from '../../action-guard'
+import {
+  projectCustomMcpAudit,
+  type CustomMcpAuditEvent,
+  type CustomMcpAuditFields,
+  type CustomMcpAuditSink
+} from './audit'
 import { isAddressRefusal, isResponseTooLarge } from '../../mcp/mcpClient'
 import {
   createActionGuardWriteGate,
@@ -74,8 +80,8 @@ export interface CustomMcpServiceDeps {
   secrets: CustomMcpSecrets
   wire: CustomMcpWire
   scope(): ConnectorAccountScope | null
-  /** Metadata only (opId, revision, outcome); never input or output content. */
-  audit?(event: string, metadata: Record<string, string | number | boolean>): void
+  /** Content-free audit (ids, closed words, sizes); projected through the allowlist in `./audit` before it is used. */
+  audit?: CustomMcpAuditSink
   now?(): number
   /**
    * The one connector confirm card broker (G64). Main mints and keeps the proposal id and nonce, pushes the card to
@@ -98,6 +104,23 @@ const OutputSchema = z.object({
 })
 
 const hex = (bytes: number): string => randomBytes(bytes).toString('hex')
+
+export interface CallInput {
+  id: string
+  tool: string
+  args: Record<string, unknown>
+  ownerWebContentsId?: number
+  /** Caller cancellation: aborts the wire call, and a call still waiting for a concurrency slot. */
+  signal?: AbortSignal
+}
+
+function safeBytes(value: unknown): number {
+  try {
+    return Buffer.byteLength(JSON.stringify(value) ?? '')
+  } catch {
+    return 0
+  }
+}
 
 export interface CallData {
   effect: 'read' | 'create'
@@ -127,6 +150,14 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
   const classes = new Map<string, Map<string, ConnectorEffectClass>>()
   const remember = (reg: Registration): void => {
     classes.set(reg.id, new Map(reg.tools.map((t) => [t.name, customToolEffectClass(t)])))
+  }
+
+  const emit = (event: CustomMcpAuditEvent, fields: CustomMcpAuditFields): void => {
+    try {
+      deps.audit?.(event, projectCustomMcpAudit(fields as Readonly<Record<string, unknown>>))
+    } catch {
+      /* audit is best effort */
+    }
   }
 
   const fail = (error: CustomMcpRefusal, rule?: string): { ok: false; error: CustomMcpRefusal; rule?: string } =>
@@ -458,7 +489,10 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
       lastError: undefined,
       rule: undefined
     }))
-    if (updated) remember(updated)
+    if (updated) {
+      remember(updated)
+      emit('custom_mcp.registry', { serverId: updated.id, outcome: 'enabled', transport: updated.transport.kind })
+    }
     return updated ? { ok: true, server: toView(updated) } : fail('not_found')
   }
 
@@ -569,8 +603,8 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
       handlers,
       grants,
       accounts,
-      writeGate,
-      audit: deps.audit
+      writeGate
+      // The executor's own audit lines are not forwarded: each call is exactly one `custom_mcp.call` line.
     })
     return { executor, accountRef, revision: reg.catalogRevision, cause: () => cause }
   }
@@ -596,14 +630,30 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
    * waits for the shared confirm card: main mints the proposal id and nonce, shows the tool, its effect class and
    * bounded previews of the argument values, and runs the call only on the owner's decision there.
    */
-  async function callTool(input: {
-    id: string
-    tool: string
-    args: Record<string, unknown>
-    ownerWebContentsId?: number
-    /** Caller cancellation: aborts the wire call, and a call still waiting for a concurrency slot. */
-    signal?: AbortSignal
-  }): Promise<CustomMcpResponse<CallData>> {
+  async function callTool(input: CallInput): Promise<CustomMcpResponse<CallData>> {
+    const started = now()
+    const result = await runCall(input)
+    const reg = (await deps.registry.get(input.id).catch(() => undefined)) ?? undefined
+    const tool = reg?.tools.find((t) => t.name === input.tool)
+    const output = result.ok ? (result.output as { content?: Array<{ text?: unknown }> } | undefined) : undefined
+    emit('custom_mcp.call', {
+      serverId: input.id,
+      tool: input.tool,
+      ...(tool ? { effect: customToolEffectClass(tool) } : {}),
+      outcome: result.ok ? 'ok' : 'refused',
+      ...(result.ok ? {} : { refusal: result.error }),
+      reqBytes: safeBytes(input.args),
+      respBytes: (output?.content ?? []).reduce(
+        (n, p) => n + (typeof p?.text === 'string' ? Buffer.byteLength(p.text) : 0),
+        0
+      ),
+      durationMs: Math.max(0, now() - started),
+      ...(reg ? { transport: reg.transport.kind } : {})
+    })
+    return result
+  }
+
+  async function runCall(input: CallInput): Promise<CustomMcpResponse<CallData>> {
     const prepared = await prepare(input.id, input.tool, input.signal)
     if (!prepared.ok) return prepared
     const opId = opIdFor(input.id, input.tool)
@@ -697,12 +747,17 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     },
     disable: async (id: string): Promise<CustomMcpResponse<{ server: CustomMcpView }>> => {
       const updated = await deps.registry.update(id, (r) => ({ ...r, state: 'disabled', reviewToken: undefined }))
-      if (updated) remember(updated)
+      if (updated) {
+        remember(updated)
+        emit('custom_mcp.registry', { serverId: updated.id, outcome: 'disabled', transport: updated.transport.kind })
+      }
       return updated ? { ok: true, server: toView(updated) } : fail('not_found')
     },
     remove: async (id: string): Promise<CustomMcpResponse> => {
       classes.delete(id)
-      return (await deps.registry.remove(id)) ? { ok: true } : fail('not_found')
+      const removed = await deps.registry.remove(id)
+      if (removed) emit('custom_mcp.registry', { serverId: id, outcome: 'removed' })
+      return removed ? { ok: true } : fail('not_found')
     },
     requestEnable,
     callTool,
