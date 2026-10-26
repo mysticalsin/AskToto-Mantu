@@ -324,7 +324,11 @@ describe('speech-pack engine', () => {
       await engine.whenIdle()
     })
 
-    it('pause keeps the partial file and a later enqueue resumes with Range', async () => {
+    /**
+     * A synthetic origin that sends a strong-ETag prefix of a.bin and then holds the connection open, with the
+     * openFile seam reporting exactly when the partial file is open and when its bytes are persisted.
+     */
+    const heldPrefix = async (prefixBytes: number) => {
       let healthy = false
       const ok = rangeHandler(contents['a.bin'])
       server = await serve((req, res, i) => {
@@ -334,23 +338,91 @@ describe('speech-pack engine', () => {
         }
         res.setHeader('etag', '"v1"')
         res.setHeader('content-length', String(contents['a.bin'].length))
-        res.write(contents['a.bin'].subarray(0, 5_000))
+        res.write(contents['a.bin'].subarray(0, prefixBytes))
       })
-      const c = whisper(server.base)
-      const engine = make([{ ...c, files: [c.files[0]] }])
+      const partial = join(root, '.staging', WHISPER, '1', 'a.bin.partial')
+      let opened!: () => void
+      let persisted!: () => void
+      const whenOpened = new Promise<void>((resolve) => (opened = resolve))
+      const whenPersisted = new Promise<void>((resolve) => (persisted = resolve))
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => (release = resolve))
+      return {
+        partial,
+        whenOpened,
+        whenPersisted,
+        release,
+        serveHealthy: () => (healthy = true),
+        /** gateOpen holds the downloader after the (still empty) partial exists and before any byte is written. */
+        openFile: (gateOpen: boolean) =>
+          (async (path, flags) => {
+            const handle = await open(path, flags)
+            const actualWrite = handle.write.bind(handle) as (...args: unknown[]) => Promise<{ bytesWritten: number }>
+            let written = 0
+            handle.write = (async (...args: unknown[]) => {
+              const result = await actualWrite(...args)
+              written += result.bytesWritten
+              if (written >= prefixBytes) persisted()
+              return result
+            }) as typeof handle.write
+            opened()
+            if (gateOpen) await gate
+            return handle
+          }) as typeof open
+      }
+    }
+
+    it('pause keeps the partial file and a later enqueue resumes with Range', async () => {
+      const held = await heldPrefix(5_000)
+      const c = whisper(server!.base)
+      const engine = make([{ ...c, files: [c.files[0]] }], { openFile: held.openFile(false) })
       engine.enqueue([WHISPER])
-      await vi.waitFor(() => expect(server?.requests.length).toBe(1))
-      await vi.waitFor(() => expect(existsSync(join(root, '.staging', WHISPER, '1', 'a.bin.partial'))).toBe(true))
+      // Wait for the 5000 persisted bytes, not for the file to exist: the file is opened before the first chunk.
+      await held.whenPersisted
       engine.pause(WHISPER)
       await engine.whenIdle()
       expect(engine.getState(WHISPER)).toEqual({ status: 'paused' })
-      expect(existsSync(join(root, '.staging', WHISPER, '1', 'a.bin.partial'))).toBe(true)
+      const prefix = contents['a.bin'].subarray(0, 5_000)
+      expect(readFileSync(held.partial).length).toBe(5_000)
+      expect(readFileSync(held.partial).equals(prefix)).toBe(true)
+      expect(JSON.parse(readFileSync(`${held.partial}.json`, 'utf8')).validator).toBe('"v1"')
 
-      healthy = true
+      held.serveHealthy()
       engine.enqueue([WHISPER])
       await engine.whenIdle()
       expect(engine.getState(WHISPER)).toEqual({ status: 'ready' })
-      expect(server.requests[1].headers.range).toMatch(/^bytes=\d+-$/)
+      expect(server!.requests).toHaveLength(2)
+      expect(server!.requests[1].headers.range).toBe('bytes=5000-')
+      expect(server!.requests[1].headers['if-range']).toBe('"v1"')
+      expect(readFileSync(join(root, WHISPER, '1', 'a.bin')).equals(contents['a.bin'])).toBe(true)
+    })
+
+    it('a pause before any byte is written leaves an empty partial and the resume sends no Range', async () => {
+      const held = await heldPrefix(5_000)
+      const c = whisper(server!.base)
+      const engine = make([{ ...c, files: [c.files[0]] }], { openFile: held.openFile(true) })
+      try {
+        engine.enqueue([WHISPER])
+        // The partial exists and is empty while the downloader is held before its first read/write.
+        await held.whenOpened
+        expect(existsSync(held.partial)).toBe(true)
+        expect(readFileSync(held.partial).length).toBe(0)
+        engine.pause(WHISPER)
+      } finally {
+        held.release()
+      }
+      await engine.whenIdle()
+      expect(engine.getState(WHISPER)).toEqual({ status: 'paused' })
+      expect(readFileSync(held.partial).length).toBe(0)
+
+      held.serveHealthy()
+      engine.enqueue([WHISPER])
+      await engine.whenIdle()
+      expect(engine.getState(WHISPER)).toEqual({ status: 'ready' })
+      expect(server!.requests).toHaveLength(2)
+      expect(server!.requests[1].headers.range).toBeUndefined()
+      expect(server!.requests[1].headers['if-range']).toBeUndefined()
+      expect(readFileSync(join(root, WHISPER, '1', 'a.bin')).equals(contents['a.bin'])).toBe(true)
     })
 
     describe('cancel wins over activation', () => {
