@@ -15,16 +15,23 @@
  * Standard download: ~700 MB (one-time; subsequent runs skip existing files).
  */
 
-import { createWriteStream, existsSync, mkdirSync, statSync, copyFileSync, renameSync, unlinkSync } from 'node:fs'
+import {
+  createReadStream,
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  statSync,
+  copyFileSync,
+  renameSync,
+  unlinkSync
+} from 'node:fs'
+import { createHash } from 'node:crypto'
 import { join, dirname } from 'node:path'
 import { get as httpsGet } from 'node:https'
-import { execFile } from 'node:child_process'
 import { pipeline } from 'node:stream/promises'
 import { fileURLToPath } from 'node:url'
-import { promisify } from 'node:util'
-import { extractTarBz2Windows } from './tar-bz2-extract.mjs'
+import { parakeetPlan, whisperBasePlan, whisperLargeV3TurboPlan } from './lib/asr-pins.mjs'
 
-const execFileAsync = promisify(execFile)
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = join(__dirname, '..')
 const RES = join(REPO_ROOT, 'resources')
@@ -44,12 +51,23 @@ function filePresent(p) {
   return existsSync(p) && statSync(p).size > 0
 }
 
+async function sha256File(p) {
+  const hash = createHash('sha256')
+  await pipeline(createReadStream(p), hash)
+  return hash.digest('hex')
+}
+
+/** Throws unless the file at p has exactly the pinned byte length and sha256. */
+export async function verifyPinned(p, expected, label = p) {
+  const size = statSync(p).size
+  if (size !== expected.bytes) throw new Error(`size mismatch for ${label}: got ${size}, pinned ${expected.bytes}`)
+  const digest = await sha256File(p)
+  if (digest !== expected.sha256) throw new Error(`sha256 mismatch for ${label}`)
+}
+
 /** HTTPS GET with redirect following. Returns a Node IncomingMessage stream.
  *  The deadline includes DNS, TCP/TLS setup, and response headers. */
-export function fetchStream(
-  url,
-  { requestGet = httpsGet, requestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS } = {}
-) {
+export function fetchStream(url, { requestGet = httpsGet, requestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS } = {}) {
   return new Promise((resolve, reject) => {
     let timeout
     const req = requestGet(url, (res) => {
@@ -92,12 +110,25 @@ export async function download(
     requestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
     responseIdleTimeoutMs = DEFAULT_RESPONSE_IDLE_TIMEOUT_MS,
     maxAttempts = DEFAULT_MAX_ATTEMPTS,
-    backoffBaseMs = DEFAULT_BACKOFF_BASE_MS
+    backoffBaseMs = DEFAULT_BACKOFF_BASE_MS,
+    expected = /** @type {{ bytes: number, sha256: string } | null} */ (null)
   } = {}
 ) {
   if (filePresent(dest)) {
-    console.log(`  [skip] ${dest.replace(REPO_ROOT, '.')}`)
-    return
+    let trusted = true
+    if (expected) {
+      try {
+        await verifyPinned(dest, expected, dest.replace(REPO_ROOT, '.'))
+      } catch (err) {
+        trusted = false
+        console.log(`  [replace] ${err.message}`)
+        unlinkSync(dest)
+      }
+    }
+    if (trusted) {
+      console.log(`  [skip] ${dest.replace(REPO_ROOT, '.')}`)
+      return
+    }
   }
   ensureDir(dirname(dest))
   console.log(`  [fetch] ${url}`)
@@ -136,12 +167,19 @@ export async function download(
       // file into place and read back later as a corrupt model. Verify the byte count against Content-Length.
       const size = statSync(part).size
       if (total && size !== total) throw new Error(`incomplete download: got ${size} of ${total} bytes`)
+      // Pinned files are verified (size + sha256) BEFORE the rename, so a substituted file never lands.
+      if (expected) await verifyPinned(part, expected, url)
       renameSync(part, dest)
       return
     } catch (err) {
       lastErr = err
-      try { unlinkSync(part) } catch { /* .part may not exist */ }
-      const clientErr = /HTTP 4\d\d/.test(err.message || '')
+      try {
+        unlinkSync(part)
+      } catch {
+        /* .part may not exist */
+      }
+      // A client error never changes on retry; neither does a pin mismatch.
+      const clientErr = /HTTP 4\d\d|size mismatch|sha256 mismatch/.test(err.message || '')
       if (attempt < maxAttempts && !clientErr) {
         const backoffMs = backoffBaseMs * 2 ** (attempt - 1)
         console.log(`  [retry ${attempt}/${maxAttempts - 1}] ${err.message}; waiting ${backoffMs}ms`)
@@ -156,142 +194,56 @@ export async function download(
   throw lastErr
 }
 
-/** Build a HuggingFace resolve URL for a given repo + file (main revision). */
-function hfUrl(repo, file) {
-  return `https://huggingface.co/${repo}/resolve/main/${file}`
-}
-
-/** Download a set of HF files into a local directory.
- *  requiredFiles: fail the build if any of these are missing (404 or network error).
- *  optionalFiles: log and skip on any error — these files may not exist in every repo. */
-async function downloadHfFiles(repo, requiredFiles, optionalFiles, destDir) {
-  ensureDir(destDir)
-  for (const file of requiredFiles) {
-    await download(hfUrl(repo, file), join(destDir, file), { optional: false })
-  }
-  for (const file of optionalFiles) {
-    await download(hfUrl(repo, file), join(destDir, file), { optional: true })
+/** Download every file of a commit-pinned plan (see scripts/lib/asr-pins.mjs). All entries are required and
+ *  each is verified against its pinned size + sha256 before it is renamed into place. */
+export async function downloadPlan(plan, options = {}) {
+  for (const { url, dest, bytes, sha256 } of plan) {
+    await download(url, dest, { ...options, optional: false, expected: { bytes, sha256 } })
   }
 }
 
-/** Extract a .tar.bz2 archive into destDir, cross-platform.
- *
- *  macOS/Linux: shell out to the system `tar`, unchanged.
- *
- *  Windows: NEVER shells out to tar at all. Spawning an external `tar xjf` is unreliable there in two
- *  distinct, machine-dependent ways — GNU tar (only reachable from a Git-Bash-flavored PATH) misparses
- *  an absolute `C:\...` path as `[user@]host:path` remote-tape syntax, while bsdtar (System32's tar.exe,
- *  the ONLY `tar` reachable from a plain terminal — i.e. what a fresh machine resolves by default) has
- *  no bzip2 codec linked in and shells out to an external bzip2.exe filter subprocess that can deadlock
- *  under Node's child_process on Windows pipe/handle inheritance. Both failure modes were reproduced by
- *  hand during development (see scripts/tar-bz2-extract.mjs's module docstring for the full writeup);
- *  the second one hangs forever with zero bytes written on anything past a trivially small archive,
- *  which is exactly what blocked this script on Windows. extractTarBz2Windows decompresses bzip2 and
- *  unpacks the ustar container entirely in-process instead, using only Node builtins. */
-async function extractTarBz2(archive, destDir) {
-  if (process.platform === 'win32') {
-    extractTarBz2Windows(archive, destDir)
-    return
-  }
-  await execFileAsync('tar', ['xjf', archive, '-C', destDir])
-}
-
-// ─── 1. Xenova/whisper-base (WASM fallback, q8 quantized) ────────────────────
+// ─── 1. Xenova/whisper-base (WASM fallback, q8 quantized) — commit-pinned, sha256-verified ────
 async function fetchWhisperBase() {
   console.log('\n[1/4] Xenova/whisper-base (WASM fallback, q8)')
-  const repo = 'Xenova/whisper-base'
-  const dest = join(RES, 'models', 'Xenova', 'whisper-base')
-  // Required: ONNX model files + core config/tokenizer/preprocessor
-  const requiredFiles = [
-    'onnx/encoder_model_quantized.onnx',
-    'onnx/decoder_model_merged_quantized.onnx',
-    'config.json',
-    'generation_config.json',
-    'tokenizer.json',
-    'tokenizer_config.json',
-    'preprocessor_config.json'
-  ]
-  // Optional: may be folded into tokenizer.json in some repo variants
-  const optionalFiles = [
-    'vocab.json',
-    'merges.txt',
-    'normalizer.json',
-    'special_tokens_map.json'
-  ]
-  await downloadHfFiles(repo, requiredFiles, optionalFiles, dest)
+  await downloadPlan(whisperBasePlan())
 }
 
-// ─── 2. onnx-community/whisper-large-v3-turbo (WebGPU, fp16+q4) ──────────────
+// ─── 2. onnx-community/whisper-large-v3-turbo (WebGPU, fp16+q4) — commit-pinned, sha256-verified ──
 async function fetchWhisperLargeV3Turbo() {
   console.log('\n[2/4] onnx-community/whisper-large-v3-turbo (WebGPU, fp16+q4)')
-  const repo = 'onnx-community/whisper-large-v3-turbo'
-  const dest = join(RES, 'models', 'onnx-community', 'whisper-large-v3-turbo')
-  // Required: ONNX model files + core config/tokenizer/preprocessor
-  const requiredFiles = [
-    'onnx/encoder_model_fp16.onnx',
-    'onnx/decoder_model_merged_q4.onnx',
-    'config.json',
-    'generation_config.json',
-    'tokenizer.json',
-    'tokenizer_config.json',
-    'preprocessor_config.json'
-  ]
-  // Optional: this repo folds these into tokenizer.json — 404s are non-fatal
-  const optionalFiles = [
-    'vocab.json',
-    'merges.txt',
-    'normalizer.json',
-    'special_tokens_map.json'
-  ]
-  await downloadHfFiles(repo, requiredFiles, optionalFiles, dest)
+  await downloadPlan(whisperLargeV3TurboPlan())
 }
 
-// ─── 3. Parakeet TDT 0.6b v3 int8 ───────────────────────────────────────────
+// ─── 3. Parakeet TDT 0.6b v3 int8 — per-file from a pinned commit, no unpinned archive ──────
 const PARAKEET_SMOKE_WAVS = ['en.wav', 'fr.wav', 'es.wav', 'de.wav']
 
 async function fetchParakeet() {
   console.log('\n[3/4] sherpa-onnx Parakeet TDT 0.6b v3 int8')
   const MODEL_NAME = 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8'
-  const MODEL_URL = `https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/${MODEL_NAME}.tar.bz2`
   const destDir = join(RES, 'asr')
   const requiredFiles = requiredParakeetPaths()
   const archive = join(destDir, `${MODEL_NAME}.tar.bz2`)
-  if (requiredFiles.every(filePresent)) {
-    // Sweep a stranded archive on the skip path too, not just after a fresh extract below. The download
-    // and the unlink are separate steps, so any run that extracted but did not reach the unlink — a crash,
-    // a Ctrl-C, or the hand-extraction workaround docs/WINDOWS.md used to prescribe — leaves 464 MB behind
-    // that every later run skips straight past. It is not inert: resources/asr ships in the package, so the
-    // leftover both bloats the installer and hard-fails check-packaged-runtime.mjs's exact-inventory gate
-    // with "asr runtime inventory mismatch / Unexpected: <archive>".
-    if (filePresent(archive)) {
-      try {
-        unlinkSync(archive)
-        console.log('  [clean] removed a stale parakeet archive left by an earlier run')
-      } catch { /* best effort — a locked file must not fail provisioning */ }
+  // Sweep an archive stranded by an older (archive-based) run: resources/asr ships in the package, so a
+  // leftover hard-fails check-packaged-runtime.mjs's exact-inventory gate ("Unexpected: <archive>").
+  if (filePresent(archive)) {
+    try {
+      unlinkSync(archive)
+      console.log('  [clean] removed a stale parakeet archive left by an earlier run')
+    } catch {
+      /* best effort — a locked file must not fail provisioning */
     }
-    console.log('  [skip] all parakeet model files present')
-    return
   }
   ensureDir(destDir)
-  await download(MODEL_URL, archive)
-  console.log(`  [extract] ${process.platform === 'win32' ? 'in-process bzip2+tar (win32)' : 'tar xjf'} ...`)
-  await extractTarBz2(archive, destDir)
-  // Clean up archive
-  try { unlinkSync(archive) } catch { /* ignore */ }
-  assertRequiredAsrFiles(
-    requiredFiles,
-    'Parakeet model files missing after extraction — check the archive.'
-  )
-  console.log('  [ok] parakeet model extracted')
+  await downloadPlan(parakeetPlan())
+  assertRequiredAsrFiles(requiredFiles, 'Parakeet model files missing after download.')
+  console.log('  [ok] parakeet model verified against its pinned sha256')
 }
 
 /** Hard fail naming the Parakeet model, bundled smoke WAVs, and Whisper floor a pack must ship. */
 export function assertRequiredAsrFiles(paths, headline) {
   const missing = paths.filter((p) => !filePresent(p))
   if (!missing.length) return
-  throw new Error(
-    `${headline}\n${missing.map((p) => `  missing: ${p.replace(REPO_ROOT, '.')}`).join('\n')}`
-  )
+  throw new Error(`${headline}\n${missing.map((p) => `  missing: ${p.replace(REPO_ROOT, '.')}`).join('\n')}`)
 }
 
 export function requiredParakeetPaths(res = RES) {
@@ -307,10 +259,7 @@ export function requiredParakeetPaths(res = RES) {
 
 export function requiredWhisperFloorPaths(res = RES) {
   const dest = join(res, 'models', 'Xenova', 'whisper-base')
-  return [
-    join(dest, 'onnx', 'encoder_model_quantized.onnx'),
-    join(dest, 'onnx', 'decoder_model_merged_quantized.onnx')
-  ]
+  return [join(dest, 'onnx', 'encoder_model_quantized.onnx'), join(dest, 'onnx', 'decoder_model_merged_quantized.onnx')]
 }
 
 // ─── 4. ONNX-runtime WASM blobs (copy from node_modules — no network) ────────
@@ -337,10 +286,7 @@ async function copyOrtWasm() {
   ]
 
   // Only the JSEP files — the only ones transformers.js@3.8.1 requests at runtime
-  const files = [
-    'ort-wasm-simd-threaded.jsep.wasm',
-    'ort-wasm-simd-threaded.jsep.mjs'
-  ]
+  const files = ['ort-wasm-simd-threaded.jsep.wasm', 'ort-wasm-simd-threaded.jsep.mjs']
 
   for (const file of files) {
     const dest = join(destDir, file)

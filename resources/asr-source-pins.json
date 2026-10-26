@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "note": "Immutable upstream sources for scripts/fetch-models.mjs. Per-file bytes/sha256 for whisper-base and parakeet come from resources/runtime-assets-manifest.json; whisper-large-v3-turbo carries its own per-file pins. scripts/asr-source-pins.test.ts ties every value here to src/main/features/components/speech-pack/manifest.ts and src/main/asr-model-manifest.ts.",
+  "whisperBase": {
+    "repo": "Xenova/whisper-base",
+    "revision": "d33af214c6ab08c278d722454aaac60f04599f8e",
+    "destDir": "resources/models/Xenova/whisper-base"
+  },
+  "parakeet": {
+    "repo": "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
+    "revision": "876ff91b4ab4b89c328afdb2b27ff879d3e42f87",
+    "destDir": "resources/asr/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"
+  },
+  "whisperLargeV3Turbo": {
+    "repo": "onnx-community/whisper-large-v3-turbo",
+    "revision": "360ebcde2559d60bb474678be3c1de9ef347d01a",
+    "destDir": "resources/models/onnx-community/whisper-large-v3-turbo",
+    "files": [
+      { "path": "onnx/encoder_model_fp16.onnx", "bytes": 1274342603, "sha256": "fdadc70836e6b028fd5e580417c312208dad073d2d01e509e2d127c1373399d8" },
+      { "path": "onnx/decoder_model_merged_q4.onnx", "bytes": 334147222, "sha256": "8b933ac24074a24a1635084d06a4ed37e387ef22d980f184a5fc27418e9ceeb8" },
+      { "path": "config.json", "bytes": 1332, "sha256": "35cd83669f75bc2867f3b3a4461850392d5e308cd6ea951c3700539883c28df1" },
+      { "path": "generation_config.json", "bytes": 3897, "sha256": "16f95291d2f47c944d3c2b19390bba7965666555c1ea2a0bdc850d1fab45612f" },
+      { "path": "tokenizer.json", "bytes": 2480617, "sha256": "6d8cbd7cd0d8d5815e478dac67b85a26bbe77c1f5e0c6d76d1ce2abc0e5f21ca" },
+      { "path": "tokenizer_config.json", "bytes": 282843, "sha256": "844b642c73a91359722f47b35705f7174686df33d252695d8572cf9ac03a6389" },
+      { "path": "preprocessor_config.json", "bytes": 340, "sha256": "7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711" }
+    ]
+  }
+}
