@@ -1,5 +1,7 @@
 import type { SaveMeeting } from '@shared/ipc'
 import type { TranscriptLine } from '@shared/transcript-line'
+import { serializeSpeechRoute, type SpeechRoute } from '@shared/speech-route'
+import { speechRouteFor } from './speech-route-store'
 import { speakerLabel } from './transcript-format'
 import { cleanTitle, pad, yamlSafeTitle } from './transcript-document-format'
 
@@ -23,7 +25,8 @@ export function buildDraftTranscriptDocument(
   m: SaveMeeting,
   started: number,
   title: string,
-  transcript: string
+  transcript: string,
+  speechRoute: SpeechRoute | undefined = speechRouteFor(started)
 ): string {
   const { durMin, participants } = draftSummaryFields(m.lines, started)
   const frontmatter = [
@@ -35,6 +38,8 @@ export function buildDraftTranscriptDocument(
     `title: "${yamlSafeTitle(title)}"`,
     `participants: [${participants.join(', ')}]`,
     `duration_min: ${durMin}`,
+    // Same line as the final save, so a promoted (recovered) draft keeps it; promotion only swaps type/status.
+    ...(speechRoute ? [`speech_route: "${serializeSpeechRoute(speechRoute)}"`] : []),
     'status: interrupted',
     '---',
     ''
