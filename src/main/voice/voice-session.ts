@@ -33,7 +33,7 @@ import type { ChordRevokeCause, ChordWatcherEvent, ChordWatcherStatus } from './
 
 export type VoiceAvailability =
   | { ok: true }
-  | { ok: false; reason: 'policy_blocked' | 'unsupported_engine' | 'unauthorized' }
+  | { ok: false; reason: 'policy_blocked' | 'unsupported_engine' | 'unauthorized' | 'not_installed' }
 export type VoiceAuditPhase = 'started' | 'refused' | 'cancelled' | 'finished' | 'device_changed'
 
 export interface VoiceSessionDeps {

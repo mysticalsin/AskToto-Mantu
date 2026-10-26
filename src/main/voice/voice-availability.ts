@@ -14,13 +14,20 @@ export interface CommandSpeechAvailabilityInput {
   readonly asrEngine: string
   /** The cached, last-known presence of the Parakeet model files. */
   readonly parakeetPresent: boolean
+  /**
+   * False on a lean package: it bundles no Parakeet model and cannot fetch or install one, so selecting Parakeet is
+   * not enough and the model must already be on disk. Defaults to true (the full package fetches it on demand).
+   */
+  readonly parakeetFetchable?: boolean
 }
 
 export function commandSpeechAvailability(input: CommandSpeechAvailabilityInput): CommandMicAvailabilityResult {
   if (!input.authenticated) return { ok: false, reason: 'unauthorized' }
   if (!input.localSpeechAllowed) return { ok: false, reason: 'policy_blocked' }
-  // The Parakeet engine is unchanged: its model is fetched on demand. Any other engine needs the model on disk.
-  if (input.asrEngine === 'parakeet' || input.parakeetPresent) return { ok: true }
+  if (input.parakeetPresent) return { ok: true }
+  // A full package fetches the Parakeet model on demand; a lean package cannot, so it says so instead of failing later.
+  if (input.parakeetFetchable === false) return { ok: false, reason: 'not_installed' }
+  if (input.asrEngine === 'parakeet') return { ok: true }
   return { ok: false, reason: 'unsupported_engine' }
 }
 

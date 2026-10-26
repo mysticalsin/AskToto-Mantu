@@ -65,3 +65,19 @@ describe('createParakeetPresence', () => {
     expect(probe).toHaveBeenCalledOnce()
   })
 })
+
+describe('commandSpeechAvailability on a lean package (no bundled or fetchable Parakeet)', () => {
+  const lean = { ...base, parakeetFetchable: false }
+
+  it('selecting Parakeet is not enough: without the model on disk command speech is unavailable, never ok', () => {
+    expect(commandSpeechAvailability(lean)).toEqual({ ok: false, reason: 'not_installed' })
+  })
+
+  it('a lean install that does have the Parakeet speech pack ready stays available', () => {
+    expect(commandSpeechAvailability({ ...lean, parakeetPresent: true })).toEqual({ ok: true })
+  })
+
+  it('a full package keeps the on-demand Parakeet behaviour', () => {
+    expect(commandSpeechAvailability({ ...base, parakeetFetchable: true })).toEqual({ ok: true })
+  })
+})

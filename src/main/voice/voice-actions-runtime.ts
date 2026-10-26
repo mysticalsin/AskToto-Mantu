@@ -30,6 +30,7 @@ import type { InputSessionAuthority } from '../input-session-authority'
 import { auditLog } from '../logger'
 import type { ChordWatcherEvent } from './chord-watcher'
 import { createVoiceChordWiring, type VoiceChordWiring } from './chord-wiring'
+import { METIS_PACKAGE_PROFILE } from '@shared/package-profile'
 import { commandSpeechAvailability, createParakeetPresence } from './voice-availability'
 import type { WalkthroughIpcSurface } from '../ipc/walkthrough-ipc'
 import { VoiceSession, type VoiceAuditPhase, type VoiceTurnClaim } from './voice-session'
@@ -372,7 +373,8 @@ export function createCommandMicAvailability(deps: {
           'parakeet'
         ).ok,
         asrEngine: settings.asrEngine,
-        parakeetPresent: presence.get()
+        parakeetPresent: presence.get(),
+        parakeetFetchable: METIS_PACKAGE_PROFILE !== 'lean'
       })
     }
   }

@@ -71,6 +71,17 @@ describe('command panel view uses the one voice failure taxonomy (G18)', () => {
     expect(noEngine.unavailable).toBe(true)
   })
 
+  it('says plainly when this package has no on-device speech model, without pointing at a setting that cannot help', () => {
+    const lean = commandSpeechPanelView({
+      engineSelected: true,
+      availability: { ok: false, reason: 'not_installed' },
+      status: 'idle'
+    })
+    expect(lean.message).toBe('On-device voice commands need a speech model this version of Métis does not include yet.')
+    expect(lean.recovery).toBeNull()
+    expect(lean.unavailable).toBe(true)
+  })
+
   it('keeps the click-to-start copy for a missing activation and the in-progress copy', () => {
     expect(
       commandSpeechPanelView({ engineSelected: true, availability: ok, status: 'error', reason: 'activation_required' })

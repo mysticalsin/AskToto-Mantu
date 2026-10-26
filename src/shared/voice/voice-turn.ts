@@ -138,7 +138,7 @@ export function voiceReasonRecovery(reason: VoiceReason): VoiceRecovery | null {
 /** A command microphone stop reason (renderer) as a voice reason. `cancelled` is not a failure: null. */
 export function commandMicReasonToVoice(reason: string | undefined): VoiceReason | null {
   if (reason === undefined || reason === 'cancelled') return null
-  if (reason === 'unsupported_engine') return 'speech_unavailable'
+  if (reason === 'unsupported_engine' || reason === 'not_installed') return 'speech_unavailable'
   return (VOICE_REASONS as readonly string[]).includes(reason) ? (reason as VoiceReason) : null
 }
 

@@ -34,4 +34,4 @@ export type CommandSpeechResult =
     }
 export type CommandMicAvailabilityResult =
   | { ok: true }
-  | { ok: false; reason: 'policy_blocked' | 'unsupported_engine' | 'unauthorized' }
+  | { ok: false; reason: 'policy_blocked' | 'unsupported_engine' | 'unauthorized' | 'not_installed' }
