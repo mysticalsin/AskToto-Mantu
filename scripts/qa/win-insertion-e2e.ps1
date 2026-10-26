@@ -352,7 +352,19 @@ function Invoke-WinAx {
   $info.WorkingDirectory = $script:RepoRoot
   $info.UseShellExecute = $false
   $info.CreateNoWindow = $true
-  $info.RedirectStandardInput = $true
+  $requestFile = $null
+  if ($null -ne $RequestJson) {
+    # .NET Framework's redirected stdin pipe always prepends a UTF-8 BOM and has no StandardInputEncoding, which node never
+    # sends. Feed the exact UTF-8 bytes (no BOM) from a file through cmd's stdin redirection instead; argv is unchanged.
+    $requestFile = Join-Path ([System.IO.Path]::GetTempPath()) ('metis-g24-req-' + [Guid]::NewGuid().ToString('N') + '.json')
+    [System.IO.File]::WriteAllBytes($requestFile, $script:Utf8NoBom.GetBytes($RequestJson))
+    $helperCommandLine = '"' + $script:PowerShellExe + '" ' + $info.Arguments + ' < "' + $requestFile + '"'
+    $info.FileName = Join-Path $env:SystemRoot 'System32\cmd.exe'
+    $info.Arguments = '/d /s /c "' + $helperCommandLine + '"'
+    $info.RedirectStandardInput = $false
+  } else {
+    $info.RedirectStandardInput = $true
+  }
   $info.RedirectStandardOutput = $true
   $info.RedirectStandardError = $true
   $info.StandardOutputEncoding = $script:Utf8NoBom
@@ -364,14 +376,7 @@ function Invoke-WinAx {
     if (-not $process.Start()) { return [pscustomobject]@{ ok = $false; reason = 'helper_start_failed'; result = $null } }
     $stdoutTask = $process.StandardOutput.ReadToEndAsync()
     $stderrTask = $process.StandardError.ReadToEndAsync()
-    if ($null -ne $RequestJson) {
-      # .NET Framework has no StandardInputEncoding: write UTF-8 (no BOM) bytes straight to the pipe, as node does.
-      $requestBytes = $script:Utf8NoBom.GetBytes($RequestJson)
-      $process.StandardInput.BaseStream.Write($requestBytes, 0, $requestBytes.Length)
-      $process.StandardInput.BaseStream.Flush()
-    }
-    # Close the raw pipe, not the StreamWriter: closing the writer flushes its encoding preamble (a UTF-8 BOM) into stdin.
-    $process.StandardInput.BaseStream.Close()
+    if ($null -eq $RequestJson) { $process.StandardInput.BaseStream.Close() }
     if (-not $process.WaitForExit(30000)) {
       try { $process.Kill() } catch { }
       return [pscustomobject]@{ ok = $false; reason = 'helper_timeout'; result = $null }
@@ -382,22 +387,6 @@ function Invoke-WinAx {
     if ([string]::IsNullOrWhiteSpace($stdout)) { return [pscustomobject]@{ ok = $false; reason = 'helper_empty_output'; result = $null } }
     try {
       $parsed = $stdout | ConvertFrom-Json
-      if ($Command -eq 'ax-insert' -and [string]$parsed.reason -eq 'invalid_request' -and -not $script:StdinProbed) {
-        $script:StdinProbed = $true
-        $probe = New-Object System.Diagnostics.ProcessStartInfo
-        $probe.FileName = $script:PowerShellExe
-        $probe.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + (Join-Path $script:RepoRoot 'scripts\qa\win-insertion-e2e-probe.ps1') + '" -Mode stdin'
-        $probe.UseShellExecute = $false; $probe.CreateNoWindow = $true
-        $probe.RedirectStandardInput = $true; $probe.RedirectStandardOutput = $true
-        $probeProcess = [System.Diagnostics.Process]::Start($probe)
-        $probeBytes = $script:Utf8NoBom.GetBytes($RequestJson)
-        Write-Host ('DIAG driver_request_bytes ' + (($probeBytes | Select-Object -First 4) -join ',') + ' len=' + $probeBytes.Length + ' firstChar=' + [int]$RequestJson[0])
-        $probeProcess.StandardInput.BaseStream.Write($probeBytes, 0, $probeBytes.Length)
-        $probeProcess.StandardInput.BaseStream.Close()
-        $probeText = $probeProcess.StandardOutput.ReadToEnd()
-        [void]$probeProcess.WaitForExit(20000)
-        Write-Host ('DIAG stdin_probe ' + $probeText.Trim())
-      }
       return [pscustomobject]@{ ok = $true; reason = $null; result = $parsed }
     } catch {
       return [pscustomobject]@{ ok = $false; reason = 'helper_invalid_json'; result = $null }
@@ -406,6 +395,7 @@ function Invoke-WinAx {
     return [pscustomobject]@{ ok = $false; reason = (Get-ErrorCode $_.Exception); result = $null }
   } finally {
     $process.Dispose()
+    if ($null -ne $requestFile) { try { [System.IO.File]::Delete($requestFile) } catch { } }
   }
 }
 
