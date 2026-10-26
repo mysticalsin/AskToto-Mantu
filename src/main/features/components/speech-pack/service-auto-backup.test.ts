@@ -340,3 +340,27 @@ describe('the reviewed install path stays closed on lean', () => {
     }
   })
 })
+
+describe('the snapshot backup field', () => {
+  const make = (
+    backupStatus?: () => { state: 'downloading'; bytesDone: number; bytesTotal: number; nextAttemptAt: null } | null
+  ) =>
+    createSpeechPackService({
+      resourcesRoot: '/missing-resources',
+      packaged: true,
+      rootDir: '/speech-packs',
+      selectedEngine: () => 'apple',
+      policyAllowsTransfer: () => true,
+      fixtureWavPath: '/fixture.wav',
+      createEngine: (() => fakeEngine().engine) as never,
+      packageRuntimeContract: async () => lean,
+      backupStatus
+    })
+
+  it('carries the backup status when one is provided, and is absent otherwise', async () => {
+    const status = { state: 'downloading' as const, bytesDone: 3, bytesTotal: 9, nextAttemptAt: null }
+    expect((await make(() => status).snapshot()).backup).toEqual(status)
+    expect((await make().snapshot()).backup).toBeUndefined()
+    expect((await make(() => null).snapshot()).backup).toBeUndefined()
+  })
+})

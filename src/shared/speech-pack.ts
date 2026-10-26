@@ -138,6 +138,30 @@ export const OptionalComponentStatusSchema = z
     }
   })
 
+/** The lean on-device speech backup (LS-2). Only `ready` means on-device speech may be used; absent means no backup exists. */
+export const SpeechBackupSnapshotSchema = z
+  .object({
+    state: z.enum([
+      'not-applicable',
+      'waiting',
+      'downloading',
+      'verifying',
+      'ready',
+      'retrying',
+      'failed',
+      'needs-space',
+      'blocked-by-policy',
+      'off'
+    ]),
+    bytesDone: byteCount,
+    bytesTotal: byteCount,
+    nextAttemptAt: z.number().int().min(0).nullable(),
+    requiredBytes: byteCount.optional(),
+    freeBytes: byteCount.optional()
+  })
+  .strict()
+  .refine((value) => value.bytesDone <= value.bytesTotal, { path: ['bytesDone'], message: 'Invalid byte count' })
+
 export const SpeechPackSnapshotSchema = z
   .object({
     featureEnabled: z.boolean(),
@@ -181,6 +205,7 @@ export const SpeechPackSnapshotSchema = z
       .strict(),
     components: z.array(SpeechPackComponentSnapshotSchema).max(2),
     optionalComponents: z.array(OptionalComponentStatusSchema).max(3).optional(),
+    backup: SpeechBackupSnapshotSchema.optional(),
     progress: SpeechPackProgressSchema.nullable()
   })
   .strict()
@@ -275,6 +300,7 @@ export type SpeechPackActionRequest = z.infer<typeof SpeechPackActionRequestSche
 export type SpeechPackActionResult = z.infer<typeof SpeechPackActionResultSchema>
 export type SpeechPackProgress = z.infer<typeof SpeechPackProgressSchema>
 export type SpeechPackComponentSnapshot = z.infer<typeof SpeechPackComponentSnapshotSchema>
+export type SpeechBackupSnapshot = z.infer<typeof SpeechBackupSnapshotSchema>
 export type SpeechPackSnapshot = z.infer<typeof SpeechPackSnapshotSchema>
 export type SpeechPackPlanPreviewRequest = z.infer<typeof SpeechPackPlanPreviewRequestSchema>
 export type SpeechPackPlanPreviewResult = z.infer<typeof SpeechPackPlanPreviewResultSchema>

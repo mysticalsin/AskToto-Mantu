@@ -91,6 +91,8 @@ export interface SpeechPackServiceOptions {
   hostAllowed?: (host: string) => boolean
   /** Download timing for this service's engine, for example the lean backup's byte-rate cap. */
   engineTiming?: Partial<DownloadTiming>
+  /** The lean auto-backup's current status for the snapshot; absent when there is no backup. */
+  backupStatus?: () => SpeechPackSnapshot['backup'] | null
 }
 
 interface InstallPlanRecord {
@@ -378,6 +380,7 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
         speechRows: rows,
         localModel: readLocalModelFacts(options.localModelFacts)
       }),
+      backup: options.backupStatus?.() ?? undefined,
       progress: currentProgress
     })
   }

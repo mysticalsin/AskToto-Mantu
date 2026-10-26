@@ -44,7 +44,7 @@ import {
   createSpeechBackupStateStore,
   speechBackupStatePath
 } from './features/components/speech-pack/speech-backup-state'
-import { publishSpeechBackupStatus } from './speech-backup-status'
+import { publishSpeechBackupStatus, speechBackupStatus } from './speech-backup-status'
 import { armOnce } from './infra/scheduler/speech-backup-schedule'
 import { localModelFactsFromMain, startComponentOffload } from './component-offload-bootstrap'
 import { rm } from 'node:fs/promises'
@@ -163,6 +163,7 @@ export function startSpeechPackDesktopFromMain(options: {
   return startSpeechPackDesktop({
     ...options,
     // The lean installer carries the runtime and downloads only the pinned model data, at a capped rate (LS-2).
+    ...(lean ? { backupStatus: speechBackupStatus } : {}),
     ...(lean ? { engineTiming: { maxBytesPerSecond: AUTO_BACKUP_MAX_BYTES_PER_SECOND } } : {}),
     hostAllowed: (host) => hostAllowed(host, getEgressAllowlist()),
     autoBackup: lean
@@ -264,6 +265,7 @@ export function startSpeechPackDesktop(options: {
   engineRuntimeReady?: Parameters<typeof createSpeechPackService>[0]['engineRuntimeReady']
   localModelFacts?: Parameters<typeof createSpeechPackService>[0]['localModelFacts']
   engineTiming?: Parameters<typeof createSpeechPackService>[0]['engineTiming']
+  backupStatus?: Parameters<typeof createSpeechPackService>[0]['backupStatus']
   hostAllowed?: Parameters<typeof createSpeechPackService>[0]['hostAllowed']
   /** The lean automatic Parakeet backup (LS-2); built once the service exists and absent on full/development. */
   autoBackup?: (service: ReturnType<typeof createSpeechPackService>) => AutoBackup | null

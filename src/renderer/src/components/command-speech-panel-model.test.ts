@@ -71,13 +71,28 @@ describe('command panel view uses the one voice failure taxonomy (G18)', () => {
     expect(noEngine.unavailable).toBe(true)
   })
 
-  it('says plainly when this package has no on-device speech model, without pointing at a setting that cannot help', () => {
+  it('says the speech backup is still downloading, and never that voice commands are ready now', () => {
+    const view = commandSpeechPanelView({
+      engineSelected: true,
+      availability: { ok: false, reason: 'model_downloading' },
+      status: 'idle'
+    })
+    expect(view.message).toBe('On-device voice commands will be ready when the speech backup finishes downloading.')
+    expect(view.message).not.toMatch(/\b(is|are) (ready|available)\b/)
+    expect(view.recovery).toBeNull()
+    expect(view.unavailable).toBe(true)
+  })
+
+  it('says plainly when the speech backup is not available, without pointing at a setting that cannot help', () => {
     const lean = commandSpeechPanelView({
       engineSelected: true,
       availability: { ok: false, reason: 'not_installed' },
       status: 'idle'
     })
-    expect(lean.message).toBe('On-device voice commands need a speech model this version of Métis does not include yet.')
+    expect(lean.message).toBe(
+      "On-device voice commands need the speech backup, which isn't available right now. Métis retries automatically."
+    )
+    expect(lean.message).not.toMatch(/does not include/)
     expect(lean.recovery).toBeNull()
     expect(lean.unavailable).toBe(true)
   })

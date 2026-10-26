@@ -42,8 +42,12 @@ export function commandSpeechPanelView(input: {
     unavailable
   })
   if (policyBlocked) return view(voiceReasonCopy('policy_blocked'))
+  if (availability?.ok === false && availability.reason === 'model_downloading')
+    return view('On-device voice commands will be ready when the speech backup finishes downloading.')
   if (availability?.ok === false && availability.reason === 'not_installed')
-    return view('On-device voice commands need a speech model this version of Métis does not include yet.')
+    return view(
+      "On-device voice commands need the speech backup, which isn't available right now. Métis retries automatically."
+    )
   if (unsupported) return view('Local voice commands require Parakeet. Select Parakeet in Speech settings.')
   if (availability === null) return view('Checking voice command policy…')
   if (availability.ok === false && availability.reason === 'unauthorized') return view('Sign in to use voice commands.')
