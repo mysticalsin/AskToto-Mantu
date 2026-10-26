@@ -84,9 +84,9 @@ describe('Crashpad minidump erasure (P-05)', () => {
 describe('application log erasure (P-06)', () => {
   it('fails, and reports present, while a rotated log is still on disk', async () => {
     let rotated = true
-    const eraser = createProductionErasers(
-      hostFor(userDataRoot(), { rotatedMainLogPresent: () => rotated })
-    )['main-log']
+    const eraser = createProductionErasers(hostFor(userDataRoot(), { rotatedMainLogPresent: async () => rotated }))[
+      'main-log'
+    ]
     expect(await eraser?.present?.()).toBe(true)
     expect((await eraser?.erase())?.outcome).toBe('failed')
     rotated = false

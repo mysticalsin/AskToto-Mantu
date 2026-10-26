@@ -266,7 +266,8 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     kind: 'personal',
     title: 'Data export and erase records',
     reads: 'A record of each export or erase you ran: when, which stores and the counts, never their contents.',
-    storedAt: 'Métis app data on this Mac: one plain-text file shared by every owner here, readable only by your account.',
+    storedAt:
+      'Métis app data on this Mac: one plain-text file shared by every owner here, readable only by your account.',
     privacyClass: 'P2',
     leavesDevice: 'never',
     leavesDeviceDetail: '',

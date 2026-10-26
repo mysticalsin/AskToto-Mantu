@@ -68,7 +68,9 @@ describe('redactDiagnosticsText', () => {
     expect(json.text).toContain('"ms": 4')
     expect(json.counts['content-field']).toBe(1)
 
-    const plain = redactDiagnosticsText('[publish] could not remove /Users/jo/Meetings/2026-10-25_143005-fire-dana-review.md: EBUSY')
+    const plain = redactDiagnosticsText(
+      '[publish] could not remove /Users/jo/Meetings/2026-10-25_143005-fire-dana-review.md: EBUSY'
+    )
     expect(plain.text).not.toContain('dana')
     expect(plain.text).toContain('/Users/[user]/Meetings/[redacted].md: EBUSY')
     expect(plain.counts['content-field']).toBe(1)

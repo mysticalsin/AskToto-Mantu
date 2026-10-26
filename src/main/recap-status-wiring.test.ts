@@ -177,6 +177,7 @@ describe('recap status IPC propagation', () => {
       getSettings: () => settings,
       updateMeetingRecap,
       auditLog: vi.fn(),
+      auditMeetingRef: (file: string) => file,
       enqueueIngest: vi.fn(async () => undefined),
       basename: (file: string) => file,
       join: (...parts: string[]) => parts.join('/'),
@@ -196,6 +197,7 @@ describe('recap status IPC propagation', () => {
       UpdateRecapPayloadSchema,
       updateMeetingRecap,
       auditLog,
+      auditMeetingRef: (file: string) => file,
       enqueueIngest
     })
     expect((await update({}, { file: 'synthetic.md', recap: 'Notes', recapStatus: 'invented' })).ok).toBe(false)

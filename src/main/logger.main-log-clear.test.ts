@@ -25,19 +25,19 @@ afterAll(() => rmSync(fixture.root, { recursive: true, force: true }))
 describe('clearMainLogFile (G95 P-06)', () => {
   const dir = join(fixture.root, 'asktoto-nonapp-logs')
 
-  it('removes main.old.log and empties main.log', () => {
+  it('removes main.old.log and empties main.log', async () => {
     mkdirSync(dir, { recursive: true })
     writeFileSync(join(dir, 'main.log'), 'live line\n')
     writeFileSync(join(dir, 'main.old.log'), 'rotated line\n')
-    expect(mainLogRotatedPresent()).toBe(true)
-    clearMainLogFile()
+    expect(await mainLogRotatedPresent()).toBe(true)
+    await clearMainLogFile()
     expect(existsSync(join(dir, 'main.old.log'))).toBe(false)
-    expect(mainLogRotatedPresent()).toBe(false)
+    expect(await mainLogRotatedPresent()).toBe(false)
     expect(readFileSync(join(dir, 'main.log'), 'utf8')).toBe('')
   })
 
-  it('is quiet when there is no rotated file', () => {
-    expect(() => clearMainLogFile()).not.toThrow()
-    expect(mainLogRotatedPresent()).toBe(false)
+  it('is quiet when there is no rotated file', async () => {
+    await expect(clearMainLogFile()).resolves.toBeUndefined()
+    expect(await mainLogRotatedPresent()).toBe(false)
   })
 })
