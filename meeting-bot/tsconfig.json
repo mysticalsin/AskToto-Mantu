@@ -1,0 +1,15 @@
+{
+  // Scoped to this package, like cloudflare-proxy/. Node types are needed (process.cpuUsage, node:os, setImmediate).
+  //   npx tsc --noEmit -p meeting-bot/tsconfig.json
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022"],
+    "types": ["node"],
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true
+  },
+  "include": ["src/**/*"]
+}
