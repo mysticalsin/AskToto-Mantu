@@ -6,14 +6,14 @@ the Mac permission and Settings experience follows Apple's Human Interface Guide
 ## Meetings
 - Cloud-speech meetings save and autosave again. A trusted speech-metadata policy is installed at startup, with an
   inline fallback when the speech worker is unavailable (Settings key `meetingSpeechWorker`, on by default).
-- A live meeting journal records each final cloud-speech line as it arrives, encrypted on disk. After a crash, the
+- A live meeting journal records each final line, cloud or on-device, as it arrives, encrypted on disk. After a crash, the
   next launch adds any lines the last autosave missed, or recovers the meeting from the journal when no draft exists.
   Journals are removed after a verified save, on discard, and after 14 days (at most 10 kept). Settings key
   `liveMeetingJournal`, on by default.
 - Speech uses the cloud by default. After install, Métis downloads an on-device backup (Parakeet, about 670 MB) in the
   background, checks every file against a pinned checksum before use, and switches a meeting to it if cloud speech
-  isn't available. A meeting recovered after a crash from its draft or journal does not record which speech route it
-  used.
+  isn't available. A meeting recovered after a crash from its autosave draft keeps its speech route; one recovered from
+  the journal alone does not record which speech route it used.
 - Restarting after an interrupted save no longer resumes into a different meeting with the same file name, and a
   draft whose saved copy cannot be verified is kept instead of deleted.
 
@@ -49,8 +49,8 @@ still to run. A `Not run:` line marks a check that needs hardware or an account 
 | CAP-02 Trusted session context and output freshness | Available |  |
 | CAP-03 Canonical transcript ledger and correction propagation | Available |  |
 | CAP-04 Licensed cloud speech and provider identity | Pending qualification | Needs a licensed cloud-speech session on staging. |
-| CAP-05 Meeting capture resilience and per-source readiness | Pending qualification | On by default; the recovery logic is tested, but real devices are not. Unblock: on an installed macOS build, run the stress scenario (start and stop spam, a forced quit mid-meeting), then the physical checklist: built-in and USB microphones, system audio, a Bluetooth headset removed mid-meeting, and sleep and wake mid-meeting. Each source must show its own state, and capture must resume or stop with a named reason. With the on-device backup ready, a cloud-speech meeting that loses cloud speech continues on on-device speech and marks the switch; that is tested in code only. A meeting recovered after a crash from its draft or journal does not record which speech route it used. |
-| CAP-06 Meeting durability and saved-meeting integrity | Available | The live journal covers cloud-speech lines; on-device lines are kept by the 60-second draft autosave. |
+| CAP-05 Meeting capture resilience and per-source readiness | Pending qualification | On by default; the recovery logic is tested, but real devices are not. Unblock: on an installed macOS build, run the stress scenario (start and stop spam, a forced quit mid-meeting), then the physical checklist: built-in and USB microphones, system audio, a Bluetooth headset removed mid-meeting, and sleep and wake mid-meeting. Each source must show its own state, and capture must resume or stop with a named reason. With the on-device backup ready, a cloud-speech meeting that loses cloud speech continues on on-device speech and marks the switch; that is tested in code only. A meeting recovered after a crash from its autosave draft keeps its speech route (tested in code); a meeting recovered from the journal alone after a real relaunch still does not record which speech route it used. |
+| CAP-06 Meeting durability and saved-meeting integrity | Available | The live journal records both cloud-speech and on-device final lines as they arrive, and the next launch merges them back or promotes a journal of on-device lines with no draft into a Recovered meeting; both are tested in code, including simulated relaunches. The 60-second draft autosave remains the other safety net. |
 | CAP-07 Notes, recap, structured decisions, follow-up drafts | Available | Recaps and follow-up drafts need a configured AI provider; Outlook drafts need a signed-in Outlook account. |
 | CAP-08 Multilingual meetings and translation | Preview (off) | Live translation is off by default. Turn it on with Live translation in Settings, Speech. Question detection in English, French, Portuguese (Brazil) and Spanish is on. |
 | CAP-09 Live copilot intervention | Not in 2.12 | The classifier-driven intervention gate is disabled in 2.12 and has no setting. Live answers follow the existing Auto-answer rules. Unblock: Choose the intervention classifier provider and supply a labelled evaluation set. |
@@ -72,14 +72,14 @@ still to run. A `Not run:` line marks a check that needs hardware or an account 
 | CAP-25 Visual marks, annotations and walkthroughs | Not in 2.12 | Visual marks and walkthroughs have no release trigger in 2.12. They run only in internal QA builds. |
 | CAP-26 Persistent assistants and conversations | Preview (off) | Saving conversations is off by default. Turn it on with Carry context into follow-up questions in Settings. Assistants are created from the onboarding role interview; continuous voice conversation is a separate opt-in. |
 | CAP-27 Home workspace, notch peek and indicators | Available | The notch peek shows Home shortcuts when Overlay chrome is set to Island. |
-| CAP-28 Artifacts, attachments, previews and export | Pending qualification | The artifact registry has no production producer yet. Unblock: wire an artifact producer, then preview and export an artifact on an installed build. |
+| CAP-28 Artifacts, attachments, previews and export | Pending qualification | The first artifact producer is built: an answer's saved note becomes that turn's artifact chip, tested in code (registration, preview and copy, error and no-owner cases). No other producer exists yet. Unblock: on an installed build, save an answer's note, then open, preview and drag the artifact from its chip. |
 | CAP-29 Memory and enterprise knowledge | Pending qualification | Unblock: deploy the server memory service, then on an installed build correct a memory, delete it, and confirm both survive a relaunch. |
 | CAP-30 Account-aware connectors and governed MCP | Pending qualification | Custom MCP tool calls have no production caller yet. Unblock: controlled Microsoft 365 test accounts. |
 | CAP-31 Routines | Available | Reminder routines run while Métis is open. Suggestion and scheduled-task routines say they are not supported yet. |
 | CAP-32 Read-only suggestions and quiet mode | Preview (off) | Off by default. No source is read for suggestions until the owner turns them on in Settings. |
 | CAP-33 Entitlements, meters and usage ledger | Pending qualification | Meters and the usage ledger live in the Operator; the desktop only shows them. Unblock: apply the Operator database migration to the deployed Operator, set a daily token budget for an enrolled seat, then confirm the meter appears in Settings and the nightly usage reconcile succeeds. |
 | CAP-34 Operator zero-config and team admin | Pending qualification | Unblock: apply the Operator database migration to a deployed Operator and complete an SSO sign-in. |
-| CAP-35 Privacy, data rights, credentials and diagnostics | Pending qualification | Unblock: a live consent check. The Operator speech relay disclosure and custom MCP erasure findings are closed. |
+| CAP-35 Privacy, data rights, credentials and diagnostics | Pending qualification | Unblock: a live consent check. The Operator speech relay disclosure and custom MCP erasure findings are closed. The disclosure copy now names the real Erase route (Settings › Meetings › Your data) and the host the on-device speech backup downloads from, tested in code. |
 | CAP-36 Teams auto-join | Not in 2.12 | Needs a Teams tenant and an app registration. Unblock: Provide a Teams test tenant and app registration, and record the auto-join decision. |
 | CAP-37 Lean core and optional components | Pending qualification | Lean installs use cloud speech by default. The on-device Parakeet backup downloads automatically after install, pinned and checksummed, and is used only after it passes a self-test. Unblock: on a fresh installed lean build, complete a cloud-speech meeting through an enrolled Operator, watch the backup reach Ready over a real network, then remove an optional component. |
 | CAP-38 Updates, rollback, single instance, platform support | Pending qualification | Unblock: installed Windows runs of update, rollback and single instance. |
@@ -97,7 +97,7 @@ still to run. A `Not run:` line marks a check that needs hardware or an account 
 - Not run: CAP-04 Licensed cloud-speech session on staging
 - Not run: CAP-05 Physical microphone, system audio, Bluetooth and sleep checklist on a Mac
 - Not run: CAP-05 With the on-device backup ready, disconnect the network mid-meeting: the meeting continues on on-device speech and marks the switch
-- Not run: CAP-06 Forced quit during a meeting and during save on an installed build
+- Not run: CAP-06 Forced quit during a meeting and during save on an installed build, with cloud speech and with on-device speech
 - Not run: CAP-08 Accuracy on consented multilingual meeting recordings
 - Not run: CAP-10 Screen Recording revoke and grant on a Mac
 - Not run: CAP-11 Display scaling and sleep on real displays
@@ -113,6 +113,7 @@ still to run. A `Not run:` line marks a check that needs hardware or an account 
 - Not run: CAP-20 Installed Windows run
 - Not run: CAP-24 Native control in real target apps
 - Not run: CAP-27 Display hot-unplug
+- Not run: CAP-28 Open, preview and drag an answer's note artifact from its chip on an installed build
 - Not run: CAP-29 Server memory rows
 - Not run: CAP-30 Controlled Microsoft 365 test accounts
 - Not run: CAP-31 Real sleep and wake cycles
