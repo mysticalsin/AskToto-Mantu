@@ -48,7 +48,7 @@ import { ExpandableSection, Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
 import { CustomEndpointField } from './CustomEndpointField'
 import { DustSetup } from './DustSetup'
-import { PROFILE_CREDENTIAL_STORE, isProfileUnlockError } from './credential-store'
+import { PROFILE_CREDENTIAL_STORE, apiKeyStorageNote, isProfileUnlockError } from './credential-store'
 import { prettyModel, providerLimitLabel } from './ai-section-labels'
 import { pickReadyProvider } from './provider-readiness'
 
@@ -552,7 +552,7 @@ export function AiSection({
 
         <div className="mt-2 flex items-center justify-between text-[12px]">
           <span className="text-[color:var(--cl-muted-foreground)]">
-            {settings.hasEncryption ? 'Stored encrypted on this device.' : 'Stored locally (encryption unavailable).'}
+            {apiKeyStorageNote(settings.hasEncryption)}
           </span>
           {def.keyUrl && (
             <a

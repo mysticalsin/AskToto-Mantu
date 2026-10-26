@@ -1,3 +1,4 @@
+import { apiKeyStorageCopy } from '@shared/encryption-at-rest-copy'
 import { isWindows } from '../../lib/keys'
 
 // Name the OS credential facility the way the user's own OS names it — "Keychain" is macOS-only, and
@@ -7,6 +8,10 @@ import { isWindows } from '../../lib/keys'
 // is wrapped by DPAPI via safeStorage. The profile wording matches main's KeychainKeyRecoveryError.
 export const DUST_CREDENTIAL_STORE = isWindows ? 'Windows Credential Manager' : 'Keychain'
 export const PROFILE_CREDENTIAL_STORE = isWindows ? 'Windows credential store' : 'Keychain'
+
+export function apiKeyStorageNote(hasEncryption: boolean): string {
+  return apiKeyStorageCopy(isWindows ? 'windows' : 'mac', hasEncryption)
+}
 
 export function isProfileUnlockError(message: string): boolean {
   return /keychain|encrypted profile|secret.?key/i.test(message)

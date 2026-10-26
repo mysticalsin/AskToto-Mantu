@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 import { AlertCircle, Check, CircleCheck, FolderCog, FolderOpen, X } from 'lucide-react'
 import type { MeetingsFolderPickResult, TeamFolderRefusal } from '@shared/contracts/settings-os-state'
+import { encryptionAtRestCopy } from '@shared/encryption-at-rest-copy'
 import type { PublicSettings } from '@shared/ipc'
 import { isWindows } from '../../lib/keys'
 import { unreportedPatch } from '../../lib/report-settings-patch'
@@ -217,7 +218,7 @@ export function MeetingsTab({
           )}
           <ToggleRow
             label="Encrypt transcripts at rest"
-            desc={`Locks saved transcripts/notes with ${isWindows ? 'the Windows credential store' : 'your macOS Keychain'} so they're unreadable on disk. On by default. Métis's own History, search, and follow-up drafting still work normally; only a separate tool reading the raw files directly (outside Métis) would be blocked.`}
+            desc={encryptionAtRestCopy(isWindows ? 'windows' : 'mac')}
             on={settings.encryptTranscripts}
             onChange={(v) => patch({ encryptTranscripts: v })}
             disabled={settings.managedKeys.includes('encryptTranscripts')}
