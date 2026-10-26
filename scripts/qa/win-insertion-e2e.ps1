@@ -1251,6 +1251,9 @@ try {
     if ([string]$snapshot.result.status -ne 'ok') {
       $focusedInfo = 'none'
       try { $fe = [System.Windows.Automation.AutomationElement]::FocusedElement; if ($null -ne $fe) { $focusedInfo = ('{0}|{1}|pid={2}|hwnd={3}' -f $fe.Current.ControlType.ProgrammaticName, $fe.Current.ClassName, $fe.Current.ProcessId, $fe.Current.NativeWindowHandle) } } catch { $focusedInfo = Get-ErrorDetail $_ }
+      $procTable = @()
+      try { $procTable = @(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop | Where-Object { $_.Name -match '^(conhost|powershell|OpenConsole|WindowsTerminal|cmd)\.exe$' } | ForEach-Object { ('{0}:{1}<-{2}' -f $_.Name, $_.ProcessId, $_.ParentProcessId) }) } catch { }
+      Write-Diag 'conhost_process_table' ([ordered]@{ processes = $procTable; driverPid = [int]$PID })
       Write-Diag 'conhost_focus_state' ([ordered]@{ foreground = [WinInsertionE2ENative]::DescribeWindow([WinInsertionE2ENative]::GetForegroundWindow()); terminalHandle = $terminalHandle.ToInt64(); focusedElement = $focusedInfo; consolePid = $terminalPid })
     }
     $terminalText = 'echo metis-e2e-marker' + '  '
