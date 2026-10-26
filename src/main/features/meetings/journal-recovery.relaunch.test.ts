@@ -24,6 +24,8 @@ import {
   saveDraftTranscript
 } from '../../transcripts'
 import { cloudLine, makeTempDir, OWNER_A, OWNER_B, realKeys, writeJournal } from './__fixtures__/live-journal-fixtures'
+import { localLine, writeMixedJournal } from './__fixtures__/local-journal-fixtures'
+import { formatTranscript } from './transcript-format'
 import { recoverOrphanDrafts } from './draft-recovery'
 import { createJournalRecovery, type JournalRecoveryAuditRecord } from './journal-recovery'
 import { bindLiveJournalLifecycle, type LiveJournalLifecycle } from './live-journal-lifecycle'
@@ -229,6 +231,100 @@ describe('launch recovery merges the live meeting journal into an orphaned draft
     await recoverOrphanDrafts(settings)
     expect(recoveredLines(recovered()[0])).toHaveLength(3)
     expect(existsSync(journalDirectory(null))).toBe(false)
+  })
+})
+
+describe('on-device records at launch (CAP-06)', () => {
+  const local = (from: number, to: number): TranscriptLine[] =>
+    Array.from({ length: to - from + 1 }, (_, i) => localLine(STARTED_AT, from + i))
+  const body = (text: string): string => text.slice(text.indexOf('## Full transcript'))
+
+  it('a plain on-device draft of N lines plus a journal of N+3 recovers N+3 lines in order', async () => {
+    await writeDraft(local(1, 3))
+    await writeMixedJournal({ userData, startedAt: STARTED_AT, ownerKey: OWNER_A, lines: local(1, 6) })
+    bind()
+    await expect(recoverOrphanDrafts(settings)).resolves.toEqual({ recovered: 1 })
+    const text = readSavedFile(join(folder, recovered()[0]))
+    expect(body(text)).toContain(formatTranscript(local(1, 6)))
+    expect(readMeetingFields(text).status).toBe('recovered')
+    expect(audits).toContainEqual({ outcome: 'merged', added: 3 })
+    expect(existsSync(journalDirectory())).toBe(false)
+  })
+
+  it('a draft newer than the journal is unchanged', async () => {
+    const name = await writeDraft(local(1, 5))
+    const expected = promoteDraftTranscript(readFileSync(join(folder, name), 'utf8'))
+    await writeMixedJournal({ userData, startedAt: STARTED_AT, ownerKey: OWNER_A, lines: local(1, 3) })
+    bind()
+    await recoverOrphanDrafts(settings)
+    expect(readFileSync(join(folder, recovered()[0]), 'utf8')).toBe(expected)
+  })
+
+  it('a speaker name renamed in the draft survives the merge', async () => {
+    const renamed = local(1, 3)
+    renamed[1] = { ...renamed[1], name: 'Alice' }
+    await writeDraft(renamed)
+    await writeMixedJournal({ userData, startedAt: STARTED_AT, ownerKey: OWNER_A, lines: local(1, 5) })
+    bind()
+    await recoverOrphanDrafts(settings)
+    const text = readSavedFile(join(folder, recovered()[0]))
+    expect(body(text)).toContain(formatTranscript([...renamed, ...local(4, 5)]))
+    expect(text).toContain('(Alice)')
+  })
+
+  it('an unmatched last draft line leaves the output byte-identical to the draft alone', async () => {
+    const edited = local(1, 3)
+    edited[2] = { ...edited[2], text: 'a line the journal never saw' }
+    const name = await writeDraft(edited)
+    const expected = promoteDraftTranscript(readFileSync(join(folder, name), 'utf8'))
+    await writeMixedJournal({ userData, startedAt: STARTED_AT, ownerKey: OWNER_A, lines: local(1, 6) })
+    bind()
+    await recoverOrphanDrafts(settings)
+    expect(readFileSync(join(folder, recovered()[0]), 'utf8')).toBe(expected)
+    expect(audits).toContainEqual({ outcome: 'ignored', reason: 'unmergeable' })
+    expect(existsSync(journalDirectory())).toBe(true)
+  })
+
+  it('a cloud record in the tail of a plain draft is unmergeable and the draft stays as it is', async () => {
+    const name = await writeDraft(local(1, 2))
+    const expected = promoteDraftTranscript(readFileSync(join(folder, name), 'utf8'))
+    await writeMixedJournal({
+      userData,
+      startedAt: STARTED_AT,
+      ownerKey: OWNER_A,
+      lines: [...local(1, 2), cloudLine(STARTED_AT, 3)]
+    })
+    bind()
+    await recoverOrphanDrafts(settings)
+    expect(readFileSync(join(folder, recovered()[0]), 'utf8')).toBe(expected)
+    expect(audits).toContainEqual({ outcome: 'ignored', reason: 'unmergeable' })
+  })
+
+  it('a framed draft that went cloud then on-device holds each on-device line once after the merge', async () => {
+    const mixed = [cloudLine(STARTED_AT, 1), cloudLine(STARTED_AT, 2), localLine(STARTED_AT, 3)]
+    await writeDraft(mixed)
+    await writeMixedJournal({
+      userData,
+      startedAt: STARTED_AT,
+      ownerKey: OWNER_A,
+      lines: [...mixed, localLine(STARTED_AT, 4)]
+    })
+    bind()
+    await recoverOrphanDrafts(settings)
+    const merged = recoveredLines(recovered()[0])
+    expect(merged.map((l) => l.text)).toEqual([...mixed, localLine(STARTED_AT, 4)].map((l) => l.text))
+    expect(audits).toContainEqual({ outcome: 'merged', added: 1 })
+  })
+
+  it('a journal of on-device records with no draft is promoted into a Recovered meeting', async () => {
+    await writeMixedJournal({ userData, startedAt: STARTED_AT, ownerKey: OWNER_A, lines: local(1, 3) })
+    bind()
+    await expect(recoverOrphanDrafts(settings)).resolves.toEqual({ recovered: 1 })
+    const [name] = recovered()
+    const text = readSavedFile(join(folder, name))
+    expect(text).toContain('Recovered meeting')
+    expect(text).toContain(formatTranscript(local(1, 3)))
+    expect(audits).toContainEqual({ outcome: 'promoted', records: 3 })
   })
 })
 

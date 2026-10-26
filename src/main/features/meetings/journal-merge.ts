@@ -7,6 +7,7 @@ import {
   rewriteStoredSpeechTranscriptAsync
 } from './meeting-speech'
 import { lineIdentityKey, type JournalRecord } from './journal-reader'
+import { planPlainTail } from './journal-plain-merge'
 
 /**
  * Merging a live meeting journal into an orphaned autosave draft (WP03 / C09b T6).
@@ -93,8 +94,13 @@ export async function mergeJournalIntoDraft(
       draftLines = []
       empty = true
     } else {
-      // Plain (unframed) draft lines or an unverifiable frame cannot be rewritten without dropping or inventing lines.
-      return { status: 'unmergeable' }
+      if (decoded.status !== 'absent') return { status: 'unmergeable' } // an unverifiable frame is never rewritten
+      // A plain draft (an on-device-only meeting) takes only an exactly anchored on-device tail.
+      const plan = planPlainTail(draftText, records)
+      if (plan.status === 'merge') {
+        return { status: 'merged', text: withSummaryFields(plan.text, plan.lines, startedAt), added: plan.added }
+      }
+      return plan
     }
     const tail = selectJournalTail(draftLines, records)
     if (tail.length === 0) return { status: 'nothing-to-add' }

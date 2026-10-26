@@ -38,7 +38,7 @@ export type JournalIgnoreReason =
 
 export interface JournalRecord {
   revision: number
-  /** `cloud:<captureId>:<captureGeneration>:<streamGeneration>:<track>:<epoch>:<segmentIndex>`, or null for a local line. */
+  /** `cloud:<captureId>:<captureGeneration>:<streamGeneration>:<track>:<epoch>:<segmentIndex>`, or `local:<t>:<speaker>:<text>`. */
   identityKey: string | null
   line: TranscriptLine
 }
@@ -81,10 +81,15 @@ function code(error: unknown): string | undefined {
   return (error as NodeJS.ErrnoException | undefined)?.code
 }
 
-/** The identity of a cloud-final line, the same tuple the journal records and the draft's provenance frame carry. */
+/**
+ * The identity of a cloud-final line, the same tuple the journal records and the draft's provenance frame carry. A line
+ * with no speech (an on-device final) gets an in-memory `local:<t>:<speaker>:<text>` key: it is only ever compared, never
+ * stored or logged, and a later speaker rename does not change it.
+ */
 export function lineIdentityKey(line: TranscriptLine): string | null {
   const speech = line.speech
-  if (!speech || speech.type !== 'segment') return null
+  if (!speech) return `local:${line.t}:${line.speaker}:${line.text}`
+  if (speech.type !== 'segment') return null
   const { stream, index } = speech.segment
   return `cloud:${speech.captureId}:${speech.captureGeneration}:${stream.generation}:${stream.track}:${stream.epoch}:${index}`
 }

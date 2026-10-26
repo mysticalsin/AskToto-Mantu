@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TranscriptLine } from '@shared/transcript-line'
 import { cloudLine } from './__fixtures__/live-journal-fixtures'
+import { localLine } from './__fixtures__/local-journal-fixtures'
 import { mergeJournalIntoDraft, mergeLinesByTime, selectJournalTail } from './journal-merge'
 import { lineIdentityKey, type JournalRecord } from './journal-reader'
 import { decodeStoredMeetingSpeech, renderMeetingTranscript } from './meeting-speech'
@@ -52,6 +53,29 @@ describe('selectJournalTail', () => {
 
   it('orders by revision whatever order the records arrive in', () => {
     expect(selectJournalTail([], [record(3, 3), record(1, 1), record(2, 2)]).map((r) => r.revision)).toEqual([1, 2, 3])
+  })
+})
+
+describe('on-device identity', () => {
+  const onDevice = (index: number): TranscriptLine => localLine(STARTED_AT, index)
+  const localRecord = (revision: number, index: number): JournalRecord => ({
+    revision,
+    identityKey: lineIdentityKey(onDevice(index)),
+    line: onDevice(index)
+  })
+
+  it('keys a line without speech by clock, role and text, and ignores a later rename', () => {
+    const l = onDevice(2)
+    expect(lineIdentityKey(l)).toBe(`local:${l.t}:${l.speaker}:${l.text}`)
+    expect(lineIdentityKey({ ...l, name: 'Alice' })).toBe(lineIdentityKey(l))
+  })
+
+  it('deduplicates on-device lines already in a framed draft', () => {
+    const tail = selectJournalTail(
+      [line(1), onDevice(2)],
+      [record(1, 1), localRecord(2, 2), localRecord(3, 3)]
+    )
+    expect(tail.map((r) => r.revision)).toEqual([3])
   })
 })
 
@@ -117,6 +141,21 @@ describe('mergeJournalIntoDraft', () => {
   it('is unmergeable for a plain draft with lines, and never alters it', async () => {
     const plain = draftText([{ speaker: 'you', text: 'plain local line', t: STARTED_AT }])
     await expect(mergeJournalIntoDraft(plain, STARTED_AT, [record(1, 1)])).resolves.toEqual({ status: 'unmergeable' })
+  })
+
+  it('merges the on-device tail of a plain draft whose last line the journal holds', async () => {
+    const plainLines = [1, 2].map((n) => localLine(STARTED_AT, n))
+    const text = draftText(plainLines)
+    const records = [1, 2, 3, 4].map((n) => {
+      const l = localLine(STARTED_AT, n)
+      return { revision: n, identityKey: lineIdentityKey(l), line: l }
+    })
+    const result = await mergeJournalIntoDraft(text, STARTED_AT, records)
+    expect(result.status).toBe('merged')
+    if (result.status !== 'merged') return
+    expect(result.added).toBe(2)
+    expect(result.text).toContain('duration_min: 1')
+    expect(result.text).toContain(renderMeetingTranscript(records.map((r) => r.line)))
   })
 
   it('is unmergeable for a draft whose speech frame is ambiguous', async () => {
