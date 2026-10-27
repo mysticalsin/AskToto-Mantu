@@ -38,6 +38,15 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, w
 import { dirname, join } from 'node:path'
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
 import { isEncryptedProfileFileName } from './profile-recovery-files'
+import {
+  deleteMasterKey,
+  masterKeyAccount,
+  masterKeyService,
+  readMasterKey,
+  storeMasterKey,
+  type MasterKeyItem
+} from './infra/process/mac-keychain-key'
+import { QA_IDENTITY_BUILD } from './qa-identity'
 import { ENCRYPTED_PROFILE_RECOVERY_ERROR_PREFIX } from '@shared/encrypted-profile-recovery'
 import type { ProviderId } from '@shared/providers'
 
@@ -171,7 +180,7 @@ function persistKeyFileAtomically(p: string, key: Buffer): void {
     renameSync(tmp, p)
   } finally {
     try {
-      if (existsSync(tmp)) rmSync(tmp)
+      rmSync(tmp, { force: true })
     } catch {
       /* best-effort cleanup; the original key remains intact if rename failed */
     }
@@ -185,6 +194,79 @@ function encryptedProfileFilesExist(dir: string): boolean {
   } catch {
     return false
   }
+}
+
+/**
+ * macOS login-Keychain master key (owner decision 2026-10-26). main/index.ts sets ASKTOTO_MAC_KEYCHAIN_KEY only
+ * when IT chose the macOS file-keystore default; an operator or QA ASKTOTO_LOCAL_KEYSTORE keeps meaning "pure
+ * file keystore" and never reaches `security`. safeStorage stays off on macOS: on an ad-hoc-signed build it
+ * prompts for the login password during boot. See infra/process/mac-keychain-key.ts.
+ */
+function macKeychainKeyMode(): boolean {
+  return (
+    process.platform === 'darwin' &&
+    app.isPackaged &&
+    process.env.ASKTOTO_LOCAL_KEYSTORE === '1' &&
+    process.env.ASKTOTO_MAC_KEYCHAIN_KEY === '1'
+  )
+}
+
+function keychainItem(): MasterKeyItem {
+  return { service: masterKeyService(QA_IDENTITY_BUILD), account: masterKeyAccount(app.getPath('userData')) }
+}
+
+/** Set once the Keychain fails to answer; the file backend serves the rest of this run without more 3 s waits. */
+let _keychainDown = false
+let _keyInKeychain = false
+/** Read-only probe result for masterKeyLocation() before any key is loaded. */
+let _probedInKeychain: boolean | null = null
+
+/** Where this profile's master key lives: the login Keychain, or the file in userData. */
+export function masterKeyLocation(): 'keychain' | 'file' {
+  if (_key) return _keyInKeychain ? 'keychain' : 'file'
+  if (!macKeychainKeyMode() || _keychainDown) return 'file'
+  if (_probedInKeychain === null) {
+    try {
+      _probedInKeychain = readMasterKey(keychainItem()) !== null
+    } catch {
+      _keychainDown = true
+      return 'file'
+    }
+  }
+  return _probedInKeychain ? 'keychain' : 'file'
+}
+
+/** Encryption facts for the settings view (hasEncryption mirrors store.encryptionAvailable: always true). */
+export function encryptionView(): { hasEncryption: boolean; masterKeyInKeychain: boolean } {
+  return { hasEncryption: true, masterKeyInKeychain: masterKeyLocation() === 'keychain' }
+}
+
+/**
+ * Resolve the key through the Keychain, or null to continue with the file backend unchanged.
+ *  - item present: it wins; an identical secret-key.bin means migration finished, so the file goes;
+ *  - no item and a raw 32-byte file: store, read back, compare, and only then remove the file. Any failure keeps
+ *    the file as the only copy and the migration retries next launch.
+ */
+function keyFromKeychain(p: string, item: MasterKeyItem, stored: Buffer | null, fileBuf: Buffer | null): Buffer | null {
+  let key = stored
+  if (!key) {
+    if (fileBuf?.length !== 32) return null
+    try {
+      storeMasterKey(item, fileBuf) // add + read back + byte compare; throws on any mismatch
+    } catch {
+      return null
+    }
+    key = fileBuf
+  }
+  _keyInKeychain = true
+  if (fileBuf?.equals(key)) {
+    try {
+      rmSync(p)
+    } catch {
+      /* the identical copy stays; removal retries next launch */
+    }
+  }
+  return key
 }
 
 function loadKey({
@@ -212,12 +294,31 @@ function loadKey({
   // keystore without inheriting a signature-bound credential it cannot unlock.
   const canWrap = app.isPackaged && !localKeystoreForced && keychainAvailable
 
+  let item: MasterKeyItem | null = null
+  let stored: Buffer | null = null
+  if (macKeychainKeyMode() && !_keychainDown) {
+    try {
+      item = keychainItem()
+      stored = readMasterKey(item)
+    } catch {
+      item = null
+      _keychainDown = true
+    }
+  }
+
   // A zero-byte key file (what a crash during first key creation leaves) holds no key. It counts as absent
   // only while no other encrypted profile file exists; beside one, it fails closed like any unreadable key.
   let zeroByteKeyFile = false
-  if (existsSync(p)) {
+  const hasKeyFile = existsSync(p)
+  if (item && stored && !hasKeyFile) {
+    _keyInKeychain = true
+    return (_key = stored)
+  }
+  if (hasKeyFile) {
     const buf = readFileSync(p)
     zeroByteKeyFile = buf.length === 0
+    const viaKeychain = item ? keyFromKeychain(p, item, stored, buf) : null
+    if (viaKeychain) return (_key = viaKeychain)
     if (canWrap) {
       if (zeroByteKeyFile) {
         // no key: handled below, the same as the unwrapped keystore
@@ -295,6 +396,15 @@ function loadKey({
 
   // Atomic, and cached only once it is on disk: a key that never reached the file must not encrypt anything.
   const fresh = randomBytes(32)
+  if (item) {
+    try {
+      storeMasterKey(item, fresh)
+      _keyInKeychain = true
+      return (_key = fresh)
+    } catch {
+      /* Keychain unavailable: the file backend below is unchanged */
+    }
+  }
   persistKeyFileAtomically(p, canWrap ? safeStorage.encryptString(fresh.toString('base64')) : fresh)
   _key = fresh
   return _key
@@ -303,6 +413,31 @@ function loadKey({
 /** Clear the in-memory key after an explicit profile archive so the next write creates a fresh key. */
 export function resetSecretKeyCache(): void {
   _key = null
+  _keyInKeychain = false
+  _probedInKeychain = null
+}
+
+/**
+ * Archive step for the explicit profile recovery: the Keychain item is the key of the profile being archived, so it
+ * moves into the recovery folder with the other files (under the key file's name, with a .keychain suffix when a
+ * file key was archived too) and the item is deleted, so a fresh profile cannot inherit it. If the item cannot be read
+ * it stays; a new key never overwrites it. Then the in-memory key is dropped.
+ */
+export function archiveMasterKeyForRecovery(backupDir: string, archivedFiles: readonly string[]): void {
+  try {
+    if (macKeychainKeyMode()) {
+      const item = keychainItem()
+      const key = readMasterKey(item)
+      if (key) {
+        const name = archivedFiles.includes(KEY_FILE) ? `${KEY_FILE}.keychain` : KEY_FILE
+        persistKeyFileAtomically(join(backupDir, name), key)
+        deleteMasterKey(item)
+      }
+    }
+  } catch {
+    /* an unreadable item is left in place; nothing is deleted without a copy */
+  }
+  resetSecretKeyCache()
 }
 
 /** True when this profile already holds a file key — i.e. there is existing state to protect. */
@@ -322,7 +457,7 @@ export function fileKeyState(): 'absent' | 'locked' | 'available' {
   } catch {
     return 'absent'
   }
-  if (!existsSync(p)) return 'absent'
+  if (!existsSync(p)) return masterKeyLocation() === 'keychain' ? 'available' : 'absent'
   let buf: Buffer
   try {
     buf = readFileSync(p)

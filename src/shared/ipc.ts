@@ -1536,20 +1536,19 @@ export const PublicSettingsSchema = BaseSettingsSchema.extend({
     .nullable()
     .default(null),
   /** Background on-device screen pre-analysis can actually run RIGHT NOW, straight from the engine's own
-   *  gate (screen-preprocess.ts canRun(), never recomputed renderer-side): session valid, the
-   *  `backgroundScreenContext` setting on, an on-device reader available (local model OR the macOS Vision
-   *  OCR helper), and a live OS foreground-window signal. Lets Settings say "on" vs the right reason it
-   *  is not — pair it with `localReady` to tell "no on-device reader" from "no window signal". */
+   *  gate (screen-preprocess.ts canRun(), never recomputed renderer-side): session valid, the setting on,
+   *  an on-device reader (local model OR macOS Vision OCR helper) and a live OS foreground-window signal.
+   *  Pair it with `localReady` to tell "no on-device reader" from "no window signal". */
   backgroundScreenReady: z.boolean().default(false),
-  /** Whether the llama-server sidecar process is running RIGHT NOW — distinct from `localReady` (which is
-   *  eligibility to route there, not live process state; the sidecar starts lazily on first local request
-   *  and idle-stops after 15 min, see local-runtime.ts). Drives the Local AI card's status line only. */
+  /** Whether the llama-server sidecar is running RIGHT NOW, unlike `localReady` (eligibility to route there;
+   *  it starts lazily and idle-stops after 15 min, see local-runtime.ts). Drives the Local AI status line only. */
   localRuntimeRunning: z.boolean().default(false),
-  /** Precise sidecar lifecycle state — lets the Local AI card distinguish a normal idle 'stopped' from a
-   *  session-long 'unavailable' lockout (restart-budget exhausted, cleared only by relaunch). */
+  /** Precise sidecar state: tells a normal idle 'stopped' from a session-long 'unavailable' lockout (restart
+   *  budget exhausted, cleared only by relaunch). */
   localRuntimeState: z.enum(['stopped', 'starting', 'running', 'unavailable']).default('stopped'),
   hasKeys: z.record(z.string(), z.boolean()),
   hasEncryption: z.boolean(),
+  masterKeyInKeychain: z.boolean().default(false),
   resolvedMeetingsFolder: z.string(),
   managedKeys: z.array(z.string()).default([]),
   /** Providers whose key is set via an environment variable — in-app Remove is a no-op for these. */
@@ -1582,6 +1581,7 @@ export type SettingsPatch = Partial<
     | 'localRuntimeState'
     | 'hasKeys'
     | 'hasEncryption'
+    | 'masterKeyInKeychain'
     | 'resolvedMeetingsFolder'
     | 'managedKeys'
     | 'envKeys'

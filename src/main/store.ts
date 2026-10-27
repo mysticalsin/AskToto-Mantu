@@ -40,7 +40,7 @@ import {
   encryptSecret,
   prepareFileKeyForWrite,
   providerEnvironmentVariable,
-  resetSecretKeyCache,
+  archiveMasterKeyForRecovery,
   useFileBackend
 } from './secrets'
 import { clearCredentialReadRefusal as forgetRefusal, lastCredentialReadRefusal } from './credential-read-denial'
@@ -875,7 +875,7 @@ export function archiveEncryptedProfile(): EncryptedProfileArchive {
     throw error
   }
 
-  resetSecretKeyCache()
+  archiveMasterKeyForRecovery(backupDir, moved)
   _settingsCache = null
   _apiKeyCache.clear()
   return { backupDir, files: moved }

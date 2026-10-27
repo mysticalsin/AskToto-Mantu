@@ -30,4 +30,16 @@ describe('encryption at rest copy', () => {
     expect(apiKeyStorageCopy('windows', true)).toBe('Stored encrypted on this device.')
     expect(apiKeyStorageCopy('mac', false)).toBe('Stored locally (encryption unavailable).')
   })
+
+  it('macOS copy for a Keychain-held key says so, and still admits other apps running as you can ask for it', () => {
+    const mac = encryptionAtRestCopy('mac', true)
+    expect(mac).toMatch(/login Keychain/)
+    expect(mac).toMatch(/copies of the Métis folder \(backups, sync\) can't be decrypted/)
+    expect(mac).toMatch(/Other apps running as you could still ask/)
+    expect(mac).not.toMatch(/next to the data/i)
+    const note = apiKeyStorageCopy('mac', true, true)
+    expect(note).toMatch(/login Keychain/)
+    expect(note).toMatch(/could still request it/)
+    expect(encryptionAtRestCopy('windows', true)).toBe(encryptionAtRestCopy('windows'))
+  })
 })

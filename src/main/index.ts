@@ -115,7 +115,6 @@ import {
   testApiKey,
   hasApiKey,
   hasKeysMap,
-  encryptionAvailable,
   archiveEncryptedProfile,
   listDustAgents,
   dustSelectedAgentVision,
@@ -128,6 +127,7 @@ import {
   clearSonioxApiKey,
   migrateSettingsFileOnBoot
 } from './store'
+import { encryptionView } from './secrets'
 import { createStream } from './llm'
 import { isProxyOperatorFault, isTransient, nextBackoff, stripProxyFaultMarker } from './llm/retry'
 import { classifyExhaustion, type ExhaustionSignal } from './llm/exhaustion'
@@ -1025,9 +1025,8 @@ function makeRefreshDustAuth(current: {
 // trusted, so safeStorage prompts for the login-keychain password on launch — AND because the first
 // getSettings() decrypt runs synchronously during boot, BEFORE the overlay window paints, that modal
 // prompt blocks the entire UI behind it (the "load forever" / "I only see the keychain box" report).
-// The AES-256-GCM file backend keeps secrets encrypted at rest (secret-key.bin, mode 0600) with zero
-// OS prompt, so the app boots straight to its UI. Remove this once the app ships signed with an Apple
-// Developer ID + notarization, so it can use the Keychain-backed store again.
+// The AES-256-GCM file backend boots with zero OS prompt; its key sits in the login Keychain via /usr/bin/security
+// (ASKTOTO_MAC_KEYCHAIN_KEY, set only by this default; see secrets.ts) or in secret-key.bin. Remove once signed.
 //
 // Windows (NOT forced): none of the above applies. safeStorage there is DPAPI-backed, tied to the
 // signed-in Windows account rather than to the binary's code signature, and never shows a prompt.
@@ -1042,6 +1041,7 @@ function makeRefreshDustAuth(current: {
 // in the environment) untouched — including forcing the file keystore on Windows for isolated QA.
 // ENT-029: Métis branding without non-ASCII Chromium headers; run before any display-name change or session.
 freezeAsciiUserAgent(app)
+if (process.platform === 'darwin' && !process.env.ASKTOTO_LOCAL_KEYSTORE) process.env.ASKTOTO_MAC_KEYCHAIN_KEY = '1'
 if (process.platform === 'darwin') process.env.ASKTOTO_LOCAL_KEYSTORE ??= '1'
 
 // Self-test must own a throwaway userData before anything resolves userData; no-op unless
@@ -2501,7 +2501,7 @@ function publicSettings(): PublicSettings {
     localRuntimeRunning: localRuntime.isRunning(),
     localRuntimeState: localRuntime.getState(),
     hasKeys: hasKeysMap(),
-    hasEncryption: encryptionAvailable(),
+    ...encryptionView(),
     resolvedMeetingsFolder: resolveMeetingsFolder(s),
     managedKeys: getLockedKeys(),
     envKeys: getEnvKeyProviders(),

@@ -353,7 +353,7 @@ export const CREDENTIAL_INVENTORY: readonly CredentialEntry[] = [
     cleanup: { signOut: KEEP, accountSwitch: KEEP, reset: ARCHIVE },
     secretSettingsKeys: [],
     companionSettingsKeys: [],
-    note: 'Never cleared: deleting it would make every saved encrypted meeting unreadable. Reset moves it into the recovery folder so the old profile can be restored.'
+    note: 'Never cleared: deleting it would make every saved encrypted meeting unreadable. On a Mac the key lives in the login Keychain (secret-key.bin only when the Keychain is unavailable). Reset moves it into the recovery folder, copying it out of the Keychain first, so the old profile can be restored.'
   },
   {
     id: 'owner-key-salt',

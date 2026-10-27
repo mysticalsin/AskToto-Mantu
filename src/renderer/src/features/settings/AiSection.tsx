@@ -552,7 +552,7 @@ export function AiSection({
 
         <div className="mt-2 flex items-center justify-between text-[12px]">
           <span className="text-[color:var(--cl-muted-foreground)]">
-            {apiKeyStorageNote(settings.hasEncryption)}
+            {apiKeyStorageNote(settings.hasEncryption, settings.masterKeyInKeychain)}
           </span>
           {def.keyUrl && (
             <a

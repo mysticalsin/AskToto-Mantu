@@ -218,7 +218,7 @@ export function MeetingsTab({
           )}
           <ToggleRow
             label="Encrypt transcripts at rest"
-            desc={encryptionAtRestCopy(isWindows ? 'windows' : 'mac')}
+            desc={encryptionAtRestCopy(isWindows ? 'windows' : 'mac', settings.masterKeyInKeychain)}
             on={settings.encryptTranscripts}
             onChange={(v) => patch({ encryptTranscripts: v })}
             disabled={settings.managedKeys.includes('encryptTranscripts')}
