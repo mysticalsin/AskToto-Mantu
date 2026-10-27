@@ -279,7 +279,7 @@ export const CREDENTIAL_INVENTORY: readonly CredentialEntry[] = [
     cleanup: { signOut: CLEAR, accountSwitch: CLEAR, reset: ARCHIVE },
     secretSettingsKeys: [],
     companionSettingsKeys: [],
-    note: 'Stored through safeStorage (Keychain on macOS, DPAPI on Windows) and sent only to the registered host. Sign-out also disables every registration of that owner, so the secret has nothing left to serve; the owner adds the server again with a fresh secret. The renderer sees a hasSecret flag on the server view, never the value.'
+    note: 'Stored through DPAPI via safeStorage on Windows; on macOS the app does not use safeStorage, the file is AES-GCM encrypted and its master key is in the login Keychain via /usr/bin/security (SEC-T-H4). Sent only to the registered host. Sign-out also disables every registration of that owner, so the secret has nothing left to serve; the owner adds the server again with a fresh secret. The renderer sees a hasSecret flag on the server view, never the value.'
   },
   {
     id: 'mcp-oauth-refresh',

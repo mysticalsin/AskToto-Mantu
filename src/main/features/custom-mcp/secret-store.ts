@@ -1,10 +1,13 @@
 /**
  * Custom MCP secret store (CAP-30). A thin, Electron-free guard over the existing mcpSecrets files
- * (`key-mcp-cmcp-<24 hex>.bin`). The OS store is Electron safeStorage only: Keychain on macOS, DPAPI on Windows.
- * No second store exists for this feature.
+ * (`key-mcp-cmcp-<24 hex>.bin`).
+ * - Windows: DPAPI through Electron safeStorage only. No second store exists for this feature.
+ * - macOS: the app does NOT use safeStorage (it blocks boot with a prompt on ad-hoc builds). The files are
+ *   AES-GCM encrypted by the file backend, whose master key lives in the login Keychain through /usr/bin/security
+ *   (SEC-T-H4). This module therefore never calls safeStorage on darwin.
  *
  * mcpSecrets silently falls back to its AES file backend whenever safeStorage reports unavailable. That is right
- * for a pasted provider key on Linux or in dev, but for a packaged win32/darwin build a custom MCP bearer token
+ * for a pasted provider key on Linux or in dev, but for a packaged win32 build a custom MCP bearer token
  * must never quietly downgrade, so this wrapper probes the injected safeStorage first and refuses to store.
  * Platform, packaged flag and safeStorage are injected so Windows behaviour is testable on any host.
  * Nothing here logs, and no error message carries a value.
@@ -33,7 +36,8 @@ export interface SecretBackendContext {
   localKeystore?: boolean
 }
 
-const OS_STORE_PLATFORMS: readonly NodeJS.Platform[] = ['win32', 'darwin']
+/** Platforms whose secrets go through safeStorage. darwin is deliberately absent (see the module comment). */
+const OS_STORE_PLATFORMS: readonly NodeJS.Platform[] = ['win32']
 
 export function selectSecretBackend(ctx: SecretBackendContext): SecretBackendKind {
   if (!ctx.isPackaged || ctx.localKeystore) return 'file-aes'
@@ -71,7 +75,7 @@ export function createCustomMcpSecretStore(deps: CustomMcpSecretStoreDeps) {
         return
       }
       if (kind() === 'os-keystore') {
-        // Prove the OS store can encrypt right now (DPAPI profile locked, Keychain denied) before any write.
+        // Prove the OS store can encrypt right now (DPAPI profile locked) before any write.
         try {
           deps.safeStorage.encryptString('probe')
         } catch {

@@ -42,10 +42,12 @@ const safe = (available: boolean): SecretStoreSafeStorage & { encrypted: number 
 
 describe('custom MCP secret store seams (platform + safeStorage injected)', () => {
   it.each([
-    ['win32', true, true, 'os-keystore'],
-    ['darwin', true, true, 'os-keystore'],
+    ['win32', true, true, 'os-keystore'], // DPAPI through Electron safeStorage
     ['win32', true, false, 'unavailable'],
-    ['darwin', true, false, 'unavailable'],
+    // macOS never uses safeStorage (boot-blocking prompt on ad-hoc builds): the AES-GCM file backend, whose master key
+    // lives in the login Keychain via /usr/bin/security (SEC-T-H4).
+    ['darwin', true, true, 'file-aes'],
+    ['darwin', true, false, 'file-aes'],
     ['win32', false, true, 'file-aes'], // dev / unpackaged
     ['darwin', false, false, 'file-aes'],
     ['linux', true, false, 'file-aes']
@@ -90,19 +92,56 @@ describe('custom MCP secret store seams (platform + safeStorage injected)', () =
     expect(store.has(ID)).toBe(false)
   })
 
-  it.each([
-    'win32',
-    'darwin'
-  ] as const)('on %s packaged it probes the OS keystore through safeStorage and stores', (platform) => {
+  it('on win32 packaged it probes DPAPI through safeStorage and stores', () => {
     const { backend, values } = fakeBackend()
     const ss = safe(true)
-    const store = createCustomMcpSecretStore({ platform, isPackaged: true, safeStorage: ss, backend })
+    const store = createCustomMcpSecretStore({ platform: 'win32', isPackaged: true, safeStorage: ss, backend })
     store.set(ID, CANARY)
     expect(ss.encrypted).toBe(1) // encryptString round-trip probe ran on the injected safeStorage
     expect(values.get(ID)).toBe(CANARY)
     expect(store.get(ID)).toBe(CANARY)
     expect(store.has(ID)).toBe(true)
     expect(store.backend()).toBe('os-keystore')
+  })
+
+  describe('macOS production path makes zero safeStorage calls [REVIEW-D-P2-1]', () => {
+    const spy = () => {
+      const calls: string[] = []
+      const ss: SecretStoreSafeStorage = {
+        isEncryptionAvailable: () => {
+          calls.push('isEncryptionAvailable')
+          return true
+        },
+        encryptString: (v) => {
+          calls.push('encryptString')
+          return Buffer.from(v)
+        }
+      }
+      return { ss, calls }
+    }
+
+    it.each([
+      ['ASKTOTO_LOCAL_KEYSTORE forced (what index.ts does on darwin)', true],
+      ['the flag removed later', false]
+    ] as const)('packaged darwin, %s: set/get/has/clear never touch safeStorage', (_name, localKeystore) => {
+      const { backend, values, calls: backendCalls } = fakeBackend()
+      const { ss, calls } = spy()
+      const store = createCustomMcpSecretStore({
+        platform: 'darwin',
+        isPackaged: true,
+        localKeystore,
+        safeStorage: ss,
+        backend
+      })
+      expect(store.backend()).toBe('file-aes')
+      store.set(ID, CANARY)
+      expect(store.get(ID)).toBe(CANARY)
+      expect(store.has(ID)).toBe(true)
+      store.clear(ID)
+      expect(calls).toEqual([])
+      expect(backendCalls).toEqual([`set:${ID}`, `clear:${ID}`])
+      expect(values.size).toBe(0)
+    })
   })
 
   it('a safeStorage whose encryptString throws is a refusal too', () => {
