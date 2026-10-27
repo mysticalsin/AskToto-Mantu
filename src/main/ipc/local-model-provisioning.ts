@@ -8,6 +8,8 @@ type LocalModelEnsureIpcMain = Pick<Electron.IpcMain, 'handle'>
 export function registerExplicitLocalModelEnsure(options: {
   ipcMain: LocalModelEnsureIpcMain
   assertMainWindow: (event: LocalModelEnsureEvent) => void
+  /** A model download starts only for a signed-in user (SEC-212 W10), like the high-tier ASR fetch. */
+  requireAuth: () => boolean
   runtimeAvailable: () => Promise<boolean>
   captureActive: () => boolean
   captureIdentity: () => string
@@ -20,6 +22,7 @@ export function registerExplicitLocalModelEnsure(options: {
 }): void {
   options.ipcMain.handle(IPC.localModelsEnsure, async (event) => {
     options.assertMainWindow(event)
+    if (!options.requireAuth()) return { ok: false }
     try {
       return {
         ok: await provisionExplicitLocalModel({

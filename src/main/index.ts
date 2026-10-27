@@ -6298,9 +6298,8 @@ function registerIpc(): void {
   // Read-only session probe for the Settings-open live check. CRITICALLY this does NOT call
   // refreshDustCliSession: that runs `dust status`, which rotates the single-use OAuth token, and firing
   // it on mount races the concurrent agent-list load onto a token the rotation just invalidated (a 401
-  // cascade). importDustCliSession only READS the keychain — no rotation, no persist — and returns
-  // booleans only (the token never crosses to the renderer). A present-but-expired token reports ok:true
-  // (it is refreshable on the ask/list path); only a genuinely absent session reports ok:false.
+  // cascade). importDustCliSession only READS the keychain (no rotation, no persist) and returns booleans only;
+  // expired-but-present reports ok:true (refreshable on ask/list). Signed out: no probe at all (SEC-212 W10).
   ipcMain.handle(IPC.dustInstallCli, async (e) => {
     assertMainWindow(e)
     if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
@@ -6324,7 +6323,7 @@ function registerIpc(): void {
 
   ipcMain.handle(IPC.dustProbeSession, async (e) => {
     assertMainWindow(e)
-    const s = await importDustCliSession()
+    const s = requireAuth() ? await importDustCliSession() : { ok: false, accessDenied: false, incomplete: false }
     return { ok: s.ok, accessDenied: s.accessDenied, incomplete: s.incomplete }
   })
 
@@ -9356,6 +9355,7 @@ if (
           captureIdentity: () => `capture:${speechPackCaptureRevision}`,
           ipcMain,
           assertMainWindow,
+          requireAuth,
           sendProgress: (progress) => {
             if (win && !win.isDestroyed()) win.webContents.send(IPC.speechPackProgress, progress)
           },
