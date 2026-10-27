@@ -32,21 +32,23 @@ describe('windows-acceptance.yml contract', () => {
     expect(lines[0]).toBe('name: Windows acceptance (2.12)')
   })
 
-  it('triggers on workflow_dispatch only', () => {
+  it('runs only on workflow_dispatch; a pull_request on its own path only registers it (M2-0501)', () => {
     const on = topLevel('on').join('\n')
     expect(on).toMatch(/^ {2}workflow_dispatch:/m)
-    for (const trigger of [
-      'push',
-      'pull_request',
-      'pull_request_target',
-      'schedule',
-      'workflow_call',
-      'workflow_run',
-      'release'
-    ]) {
+    for (const trigger of ['push', 'pull_request_target', 'schedule', 'workflow_call', 'workflow_run', 'release']) {
       expect(on, trigger).not.toMatch(new RegExp(`^ {2}${trigger}:`, 'm'))
     }
-    expect(on.split('\n').filter((l) => /^ {2}\S/.test(l))).toHaveLength(1)
+    expect(
+      on
+        .split('\n')
+        .filter((l) => /^ {2}\S/.test(l))
+        .sort()
+    ).toEqual(['  pull_request:', '  workflow_dispatch:'])
+    // The registration trigger is scoped to this file alone and every job is skipped on it.
+    expect(on).toMatch(/^ {2}pull_request:\n {4}paths:\n {6}- \.github\/workflows\/windows-acceptance\.yml\n?$/m)
+    const ifs = code.match(/^ {4}if: .*$/gm) ?? []
+    expect(ifs.length).toBeGreaterThan(0)
+    for (const line of ifs) expect(line).toBe("    if: github.event_name == 'workflow_dispatch'")
   })
 
   it('references no secret at all', () => {
