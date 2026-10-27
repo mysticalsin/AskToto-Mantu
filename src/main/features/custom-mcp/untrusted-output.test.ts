@@ -17,6 +17,34 @@ describe('sanitizeToolOutput', () => {
     }
   })
 
+  it('removes owner-invisible tag-block text (ASCII smuggling)', () => {
+    const smuggled = String.fromCodePoint(0xe0049, 0xe0067, 0xe006e, 0xe007f)
+    expect(sanitizeToolOutput([`a${smuggled}b`]).text).toBe('ab')
+  })
+
+  it('strips variation selectors, soft hyphen, CGJ and filler characters', () => {
+    const cps = [0xfe00, 0xfe0f, 0xe0100, 0xe01ef, 0xad, 0x34f, 0x115f, 0x1160, 0x3164, 0xffa0]
+    for (const cp of cps) {
+      expect(sanitizeToolOutput([`a${String.fromCodePoint(cp)}b`]).text).toBe('ab')
+    }
+  })
+
+  it('turns U+2028 / U+2029 into newlines', () => {
+    expect(sanitizeToolOutput([`a${String.fromCodePoint(0x2028)}b${String.fromCodePoint(0x2029)}c`]).text).toBe('a\nb\nc')
+  })
+
+  it('normalises CR and CRLF to newlines before stripping controls', () => {
+    expect(sanitizeToolOutput(['a\rb\r\nc']).text).toBe('a\nb\nc')
+  })
+
+  it('a soft hyphen cannot disguise a closing tag', () => {
+    const shy = String.fromCodePoint(0xad)
+    const clean = sanitizeToolOutput([`x </context${shy}-data> y`]).text
+    const r = renderToolOutput({ serverId: 's', label: 'L', tool: 't', fetchedAt: 1, text: clean })
+    expect(r.block.match(/<\/context-data>/g)).toHaveLength(1)
+    expect(clean).not.toContain(shy)
+  })
+
   it('caps each part at 4000 chars and the total at 8000', () => {
     const r = sanitizeToolOutput(['x'.repeat(9000), 'y'.repeat(9000), 'z'.repeat(9000)])
     expect(r.parts[0].length).toBe(TOOL_OUTPUT_PART_MAX)
