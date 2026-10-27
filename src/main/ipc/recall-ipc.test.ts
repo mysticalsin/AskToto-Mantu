@@ -265,15 +265,18 @@ describe('recall IPC', () => {
     })
   })
 
-  it('NEW-7: the delete-all dialog never claims to erase "all Métis data" and names what it leaves', async () => {
+  it('NEW-7/R1: the delete-all dialog names what it really erases (conversations, memory, notes, crash reports) and never says it keeps them', async () => {
     mocks.listMeetings.mockResolvedValueOnce([])
     const { handler, showMessageBox } = setup()
     await handler(IPC.recallDeleteAll)(event)
     const opts = showMessageBox.mock.calls[0][0] as { title?: string; message?: string; detail?: string }
     expect(opts.title).not.toMatch(/all (m[ée]tis )?data/i)
     expect(opts.message).not.toMatch(/all m[ée]tis data/i)
-    expect(opts.detail).toMatch(/does not remove conversations, memory/i)
-    expect(opts.detail).toMatch(/Erase my Métis data/)
+    // The flow erases these stores (see the M4 tests below), so the confirmation must say so, not deny it.
+    expect(opts.detail).not.toMatch(/does not remove/i)
+    for (const word of [/conversations/i, /memory/i, /notes/i, /crash reports/i]) {
+      expect(`${opts.title} ${opts.message} ${opts.detail}`).toMatch(word)
+    }
   })
 
   describe('delete-all also removes the stores it used to leave behind (SEC M4)', () => {
