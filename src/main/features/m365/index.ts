@@ -2,6 +2,8 @@ import { readConfig } from '../../auth'
 import { createMsalEntraClient } from './entra-client'
 import { createM365Account, type M365Account } from './m365-account'
 
+export { createGraphRead, GRAPH_TOOLS } from './graph-read'
+export type { GraphRead, GraphReadResult } from './graph-read'
 export type { M365Account, M365Status, M365StatusView } from './m365-account'
 
 export interface M365BootstrapDeps {
