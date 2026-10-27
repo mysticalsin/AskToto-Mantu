@@ -628,6 +628,7 @@ export function brainToDashboard(b: BrainRead): DashboardData {
     .sort((a, b2) => (b2.date || '').localeCompare(a.date || ''))
     .map((m) => ({
       slug: slug(m.source_file),
+      file: m.source_file,
       title24: m.title24,
       date: (m.date || '').slice(0, 10),
       account: m.account?.name ?? null,

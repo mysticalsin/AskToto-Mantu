@@ -1,9 +1,13 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { DashboardData, MeetingFeedRow } from '../types/data'
 import { bandColor, bandLabel } from '../lib/format'
 import { meetingsPerWeek } from '../lib/momentum'
 import { slug } from '../lib/slug'
+import { CallTypeMenu } from '../components/CallTypeMenu'
+import { NeedsCallType } from '../components/NeedsCallType'
+import { useCallTypes } from '../lib/callTypes'
+import type { CallTypeListResult } from '../../../src/shared/call-type-catalog'
 
 interface Props {
   data: DashboardData
@@ -22,7 +26,9 @@ function humanizeDate(dateStr: string): string {
  * cadence strip on top. Outer container/scroll pattern copied from StatsView for visual consistency.
  */
 export function MeetingsView({ data }: Props) {
-  const meetings = data.meetings_feed
+  const { map: callTypes, refresh } = useCallTypes()
+  const [onlyNeeding, setOnlyNeeding] = useState(false)
+  const meetings = onlyNeeding ? data.meetings_feed.filter((m) => m.file && callTypes[m.file]?.needsClassification) : data.meetings_feed
 
   // meetingsPerWeek only reads `.date` — pass the minimal shape rather than the full feed row so this
   // stays structurally valid regardless of how MeetingFeedRow's other fields evolve.
@@ -46,6 +52,13 @@ export function MeetingsView({ data }: Props) {
         Every ingested meeting, newest first: {meetings.length} total
         {density.undated > 0 ? `, ${density.undated} undated (excluded from the cadence strip below)` : ''}.
       </p>
+
+      <NeedsCallType
+        callTypes={callTypes}
+        onlyNeeding={onlyNeeding}
+        onToggle={() => setOnlyNeeding((v) => !v)}
+        onChanged={() => void refresh()}
+      />
 
       <div className="mt-6 rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-4">
         <div className="mb-2 flex items-center justify-between text-[11px] uppercase tracking-wide text-white/40">
@@ -89,14 +102,27 @@ export function MeetingsView({ data }: Props) {
             No meetings ingested yet.
           </p>
         ) : (
-          meetings.map((m) => <MeetingRow key={m.slug} meeting={m} accountNodeIds={accountNodeIds} />)
+          meetings.map((m) => (
+            <MeetingRow key={m.slug} meeting={m} accountNodeIds={accountNodeIds} callTypes={callTypes} onChanged={() => void refresh()} />
+          ))
         )}
       </div>
     </div>
   )
 }
 
-function MeetingRow({ meeting, accountNodeIds }: { meeting: MeetingFeedRow; accountNodeIds: Set<string> }) {
+function MeetingRow({
+  meeting,
+  accountNodeIds,
+  callTypes,
+  onChanged
+}: {
+  meeting: MeetingFeedRow
+  accountNodeIds: Set<string>
+  callTypes: CallTypeListResult
+  onChanged: () => void
+}) {
+  const callType = meeting.file ? callTypes[meeting.file] : undefined
   const topics = meeting.topics ?? []
   const shownTopics = topics.slice(0, 4)
   const extraTopics = topics.length - shownTopics.length
@@ -132,6 +158,7 @@ function MeetingRow({ meeting, accountNodeIds }: { meeting: MeetingFeedRow; acco
           {meeting.account}
         </span>
       )}
+      {meeting.file && callType && <CallTypeMenu file={meeting.file} item={callType} onChanged={onChanged} />}
       {topics.length > 0 && (
         <div className="flex flex-shrink-0 items-center gap-1">
           {shownTopics.map((t) => (

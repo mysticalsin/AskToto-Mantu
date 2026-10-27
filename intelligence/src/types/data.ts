@@ -275,6 +275,8 @@ export interface Person {
 /** One row of the meetings feed — every ingested meeting, newest first. */
 export interface MeetingFeedRow {
   slug: string
+  /** The meeting's file name, the key the call-type list and the change-call-type action use. */
+  file?: string
   title24: string
   date: string
   account: string | null
