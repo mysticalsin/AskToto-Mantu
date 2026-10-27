@@ -21,9 +21,9 @@ const POSIX_ALLOW = ['HOME', 'TMPDIR', 'LANG'] as const
  */
 const ALLOWED_KEY = /^(MCP_[A-Z0-9_]+|LOG_LEVEL|DEBUG|TZ|NO_COLOR|FORCE_COLOR|LC_ALL|LC_CTYPE)$/i
 
-/** Interpreter, loader and TLS hooks: dropped always, even for an admin-pinned name. */
+/** Interpreter, runtime-profiler/startup-hook, loader, TLS/proxy and package-manager hooks: dropped always, even for an admin-pinned name. */
 const HOOK_KEY =
-  /^(NODE_.*|PYTHON.*|PERL.*|RUBY.*|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS|BASH_ENV|ENV|COMSPEC|PATHEXT|PATH|PSMODULEPATH|LD_.*|DYLD_.*|ELECTRON_.*|.*_TLS_.*)$/i
+  /^(NODE_.*|PYTHON.*|PERL.*|RUBY.*|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS|BASH_ENV|ENV|COMSPEC|PATHEXT|PATH|PSMODULEPATH|LD_.*|DYLD_.*|ELECTRON_.*|.*_TLS_.*|COR_.*|CORECLR_.*|COMPLUS_.*|DOTNET_.*|SSLKEYLOGFILE|OPENSSL_.*|SSL_CERT_.*|REQUESTS_CA_BUNDLE|CURL_CA_BUNDLE|(HTTPS?|ALL|NO)_PROXY|GCONV_PATH|BASH_FUNC_.*|PROMPT_COMMAND|CLASSPATH|JAVA_.*|MAVEN_OPTS|GRADLE_OPTS|GEM_.*|BUNDLE_.*|LUA_.*|PHPRC|PHP_INI_SCAN_DIR|GIT_.*|NPM_CONFIG_.*|DENO_.*|BUN_.*|UV_.*|PIP_.*|XDG_CONFIG_.*)$/i
 
 /** Secret-looking names: refused unless an admin pinned that exact name. */
 const SECRET_KEY = /PASSWORD|PASSWD|SECRET|TOKEN|KEY|CREDENTIAL|AUTH|COOKIE/i

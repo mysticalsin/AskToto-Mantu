@@ -59,14 +59,17 @@ describe('buildStdioEnv', () => {
     expect(env).toMatchObject({ MCP_REGION: 'eu', LOG_LEVEL: 'info', TZ: 'UTC', NO_COLOR: '1' })
   })
 
-  it.each(['MY_REGION', 'HTTPS_PROXY', 'SSL_CERT_FILE', 'GOPATH', 'RANDOM_NAME'])(
-    'refuses %s: not on the allowlist, on both platforms',
-    (key) => {
-      for (const platform of ['win32', 'darwin'] as const) {
-        expect(() => buildStdioEnv({ platform, baseEnv: {}, registrationEnv: { [key]: 'x' } })).toThrow(StdioEnvError)
-      }
+  it.each([
+    'MY_REGION',
+    'HTTPS_PROXY',
+    'SSL_CERT_FILE',
+    'GOPATH',
+    'RANDOM_NAME'
+  ])('refuses %s: not on the allowlist, on both platforms', (key) => {
+    for (const platform of ['win32', 'darwin'] as const) {
+      expect(() => buildStdioEnv({ platform, baseEnv: {}, registrationEnv: { [key]: 'x' } })).toThrow(StdioEnvError)
     }
-  )
+  })
 
   it.each([
     'NODE_PATH',
@@ -88,7 +91,37 @@ describe('buildStdioEnv', () => {
     'DYLD_INSERT_LIBRARIES',
     'ELECTRON_RUN_AS_NODE',
     'MCP_TLS_VERIFY',
-    'SSL_TLS_MODE'
+    'SSL_TLS_MODE',
+    'COR_PROFILER',
+    'COR_ENABLE_PROFILING',
+    'CORECLR_PROFILER',
+    'CORECLR_PROFILER_PATH',
+    'CORECLR_ENABLE_PROFILING',
+    'DOTNET_STARTUP_HOOKS',
+    'DOTNET_gcServer',
+    'COMPLUS_Version',
+    'SSLKEYLOGFILE',
+    'OPENSSL_CONF',
+    'OPENSSL_ENGINES',
+    'SSL_CERT_FILE',
+    'SSL_CERT_DIR',
+    'REQUESTS_CA_BUNDLE',
+    'CURL_CA_BUNDLE',
+    'HTTPS_PROXY',
+    'http_proxy',
+    'ALL_PROXY',
+    'GCONV_PATH',
+    'BASH_FUNC_foo',
+    'PROMPT_COMMAND',
+    'CLASSPATH',
+    'GEM_HOME',
+    'LUA_INIT',
+    'GIT_SSH_COMMAND',
+    'npm_config_registry',
+    'DENO_DIR',
+    'BUN_CONFIG_REGISTRY',
+    'UV_INDEX_URL',
+    'PIP_INDEX_URL'
   ])('always drops the hook %s, even when an admin pins it', (key) => {
     for (const platform of ['win32', 'darwin'] as const) {
       expect(() => buildStdioEnv({ platform, baseEnv: {}, registrationEnv: { [key]: 'x' } })).toThrow(StdioEnvError)
@@ -98,20 +131,24 @@ describe('buildStdioEnv', () => {
     }
   })
 
-  it.each(['MCP_DB_PASSWORD', 'MCP_API_KEY', 'MCP_SECRET', 'MCP_TOKEN', 'MCP_PASSWD', 'MCP_CREDENTIAL'])(
-    'refuses secret-looking %s unless the admin pinned that exact name',
-    (key) => {
-      expect(() => buildStdioEnv({ platform: 'darwin', baseEnv: {}, registrationEnv: { [key]: 'x' } })).toThrow(
-        StdioEnvError
-      )
-      expect(() =>
-        buildStdioEnv({ platform: 'darwin', baseEnv: {}, registrationEnv: { [key]: 'x' }, adminEnvKeys: ['MCP_OTHER'] })
-      ).toThrow(StdioEnvError)
-      expect(
-        buildStdioEnv({ platform: 'darwin', baseEnv: {}, registrationEnv: { [key]: 'x' }, adminEnvKeys: [key] })[key]
-      ).toBe('x')
-    }
-  )
+  it.each([
+    'MCP_DB_PASSWORD',
+    'MCP_API_KEY',
+    'MCP_SECRET',
+    'MCP_TOKEN',
+    'MCP_PASSWD',
+    'MCP_CREDENTIAL'
+  ])('refuses secret-looking %s unless the admin pinned that exact name', (key) => {
+    expect(() => buildStdioEnv({ platform: 'darwin', baseEnv: {}, registrationEnv: { [key]: 'x' } })).toThrow(
+      StdioEnvError
+    )
+    expect(() =>
+      buildStdioEnv({ platform: 'darwin', baseEnv: {}, registrationEnv: { [key]: 'x' }, adminEnvKeys: ['MCP_OTHER'] })
+    ).toThrow(StdioEnvError)
+    expect(
+      buildStdioEnv({ platform: 'darwin', baseEnv: {}, registrationEnv: { [key]: 'x' }, adminEnvKeys: [key] })[key]
+    ).toBe('x')
+  })
 
   it('an admin-pinned name outside the allowlist is accepted (but never a hook)', () => {
     const env = buildStdioEnv({
