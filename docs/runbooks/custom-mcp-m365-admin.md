@@ -5,6 +5,12 @@ and **custom MCP servers**. Both are **off by default**. Nothing is admitted unt
 says so. Status of what is proven: [`docs/RELEASE-NOTES-2.12.md`](../RELEASE-NOTES-2.12.md) (CAP-30 is pending
 qualification). Hosts contacted: [`docs/NETWORK-EGRESS.md`](../NETWORK-EGRESS.md).
 
+> **Not yet available in this build (what production does today).** **Entra bearer registrations** for remote servers
+> are not wired: a registration that uses Entra sign-in as its bearer always fails closed (`call_failed`) and no token
+> is requested. Remote servers work with no auth, a bearer secret or a custom header only. An Entra `scopes` entry is
+> accepted and validated but has no effect until a later release wires it. Nothing here has been run against a real
+> Microsoft 365 tenant.
+
 Examples use fake placeholders (`<tenant-id>`, `<client-id>`, `mcp.example.com`). Replace them with your own; never
 paste real identifiers into tickets or chat.
 
@@ -69,7 +75,7 @@ restrict. A malformed block denies everything (`customMcp.invalid`).
 | --- | --- |
 | `servers` | The allowlist. **Absent or null: no server is admitted** (`customMcp.notConfigured`). Each entry is an `https` `url` (no query or fragment) or a `command` object (`path`, 64-hex `sha256`, optional exact `args` and `envKeys`); exactly one of the two. |
 | `tools` | Optional per entry: only these tool names. Absent means every tool the server lists. |
-| `scopes` | Optional per entry: the delegated scopes the server may be given an Entra bearer for. Absent means none. Only the four Graph scopes above or a single-resource scope (`api://<guid>/<name>`, `https://<host>/<name>`) are accepted. |
+| `scopes` | Optional per entry: the delegated scopes the server may be given an Entra bearer for. Absent means none. Only the four Graph scopes above or a single-resource scope for a custom application are accepted: `api://<guid>/<name>`, or `https://<host>/<name>` where the host is the server's own host (or shares its registrable domain). Every Microsoft first-party resource (SharePoint, Azure including `management.azure.com`, `vault.azure.net`, Dynamics, Power BI, Graph) and any name containing `.All`, `ReadWrite` or `.default` is refused for a custom server. Not yet available in this build: the Entra bearer is not wired (see the note at the top). |
 | `m365.enabled` | Lets users connect Microsoft 365 in Settings (default `false`; the card then says it is not turned on by your organisation). Ask does not use Microsoft 365 in this version, so this switch does not make Ask search it. A `sharePoint` key is invalid. |
 | `allowedHosts` | Optional host restriction on top of the egress guard. |
 | `allowPrivateNetwork` | Default `false`: private, link-local and cloud-metadata addresses are refused (metadata is always refused). |
@@ -83,8 +89,11 @@ restrict. A malformed block denies everything (`customMcp.invalid`).
 A stdio server runs as a **local process** with the user's rights. Métis's egress guard does not see its network
 traffic, so restrict it at the proxy or firewall. List it by absolute path plus SHA-256 and set `allowStdio: true`. On
 Windows the file and its folder must not be writable by non-administrators; `.cmd` and `.bat` run only through a
-hardened shim that refuses shell metacharacters. The environment passed to the process is limited to the names you list
-in `envKeys`; loader and interpreter hooks (`NODE_OPTIONS`, `LD_PRELOAD`, `DYLD_*`, `ELECTRON_*`) are always dropped.
+hardened shim that refuses shell metacharacters. The environment passed to the process is a minimal allowlist from Métis
+plus the registration's own variables. Without an admin pin a registration may set only `MCP_*` names, `LOG_LEVEL`,
+`DEBUG`, `TZ`, `NO_COLOR`, `FORCE_COLOR`, `LC_ALL` and `LC_CTYPE`, and never a secret-looking name; list further exact
+names in `envKeys` to allow them. Loader and interpreter hooks (`NODE_OPTIONS`, `LD_PRELOAD`, `DYLD_*`, `ELECTRON_*`)
+are always dropped, even if listed.
 Windows behaviour is tested on macOS through injected platform seams and, on every push, by the `windows-latest` job of the quality matrix in `build.yml`; a run on an installed Windows build has not been done.
 
 ## 4. Kill switch

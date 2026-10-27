@@ -55,10 +55,34 @@ describe('custom MCP secret store seams (platform + safeStorage injected)', () =
     expect(selectSecretBackend({ platform, isPackaged, safeStorage: safe(available) })).toBe(expected)
   })
 
-  it('an explicit local-keystore override is a file backend, never silently an OS store claim', () => {
+  it('an explicit local-keystore override is a file backend off Windows, never silently an OS store claim', () => {
+    for (const platform of ['darwin', 'linux'] as const) {
+      expect(selectSecretBackend({ platform, isPackaged: true, safeStorage: safe(true), localKeystore: true })).toBe(
+        'file-aes'
+      )
+    }
     expect(
-      selectSecretBackend({ platform: 'win32', isPackaged: true, safeStorage: safe(true), localKeystore: true })
+      selectSecretBackend({ platform: 'win32', isPackaged: false, safeStorage: safe(true), localKeystore: true })
     ).toBe('file-aes')
+  })
+
+  // CAP-30 F10: the ASKTOTO_LOCAL_KEYSTORE override must never downgrade a packaged Windows build from DPAPI.
+  it('packaged win32 with the local-keystore override is refused, never file-aes', () => {
+    for (const available of [true, false]) {
+      expect(
+        selectSecretBackend({ platform: 'win32', isPackaged: true, safeStorage: safe(available), localKeystore: true })
+      ).toBe('unavailable')
+    }
+    const { backend, calls } = fakeBackend()
+    const store = createCustomMcpSecretStore({
+      platform: 'win32',
+      isPackaged: true,
+      localKeystore: true,
+      safeStorage: safe(true),
+      backend
+    })
+    expect(() => store.set(ID, CANARY)).toThrow()
+    expect(calls).toEqual([])
   })
 
   it('a throwing safeStorage probe counts as unavailable on win32/darwin packaged', () => {

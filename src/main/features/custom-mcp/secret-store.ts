@@ -32,7 +32,7 @@ export interface SecretBackendContext {
   platform: NodeJS.Platform
   isPackaged: boolean
   safeStorage: Pick<SecretStoreSafeStorage, 'isEncryptionAvailable'>
-  /** ASKTOTO_LOCAL_KEYSTORE-style override: the file backend is forced on purpose. */
+  /** ASKTOTO_LOCAL_KEYSTORE-style override: forces the file backend, except on a packaged win32 build, which refuses. */
   localKeystore?: boolean
 }
 
@@ -40,7 +40,11 @@ export interface SecretBackendContext {
 const OS_STORE_PLATFORMS: readonly NodeJS.Platform[] = ['win32']
 
 export function selectSecretBackend(ctx: SecretBackendContext): SecretBackendKind {
-  if (!ctx.isPackaged || ctx.localKeystore) return 'file-aes'
+  if (!ctx.isPackaged) return 'file-aes'
+  // CAP-30 F10: a packaged Windows build never honours the override. The underlying mcpSecrets backend itself
+  // switches to its AES file when the variable is set, so the only safe answer is to refuse to store.
+  if (OS_STORE_PLATFORMS.includes(ctx.platform) && ctx.localKeystore) return 'unavailable'
+  if (ctx.localKeystore) return 'file-aes'
   if (!OS_STORE_PLATFORMS.includes(ctx.platform)) return 'file-aes'
   try {
     return ctx.safeStorage.isEncryptionAvailable() ? 'os-keystore' : 'unavailable'
