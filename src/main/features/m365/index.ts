@@ -1,5 +1,9 @@
 import { join } from 'node:path'
+import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { authStatus, readConfig } from '../../auth'
+import { registerM365Ipc } from '../../ipc/m365-ipc'
+import { adminConsentUrl } from './admin-consent-url'
+import { m365Scopes } from './scopes'
 import { auditLog } from '../../logger'
 import { createMsalEntraClient, type EntraClient } from './entra-client'
 import { createGraphRead, type GraphRead } from './graph-read'
@@ -21,6 +25,28 @@ export interface M365BootstrapDeps {
   /** Test seams: production uses the MSAL client bound to the session account and the pinned Graph fetch. */
   entra?: EntraClient
   graph?: { fetchImpl?: typeof fetch; sleep?: (ms: number) => Promise<void> }
+  /** Settings IPC (status / connect / disconnect / admin link). Omitted in tests that only exercise the account. */
+  ipc?: {
+    ipcMain: Pick<IpcMain, 'handle'>
+    assertMainWindow(event: IpcMainInvokeEvent): void
+    requireAuth(): boolean
+  }
+}
+
+/** The org's admin-consent link for the three read scopes; null without config or when policy denies. */
+function buildAdminLink(deps: M365BootstrapDeps): string | null {
+  const cfg = readConfig()
+  if (!cfg || !deps.policyAllows()) return null
+  try {
+    return adminConsentUrl({
+      tenant: cfg.tenantId,
+      clientId: cfg.clientId,
+      scopes: m365Scopes({ mail: true, calendar: true, files: true }),
+      redirectUri: 'http://127.0.0.1'
+    })
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -31,6 +57,14 @@ export function bootstrapM365(deps: M365BootstrapDeps): { account: M365Account; 
   const client = deps.entra ?? createMsalEntraClient({ sessionEmail })
   const account = buildAccount(deps, client)
   const graphRead = createGraphRead({ getToken: (scope) => client.graphToken(scope), ...deps.graph })
+  if (deps.ipc) {
+    registerM365Ipc(deps.ipc.ipcMain, {
+      assertMainWindow: deps.ipc.assertMainWindow,
+      requireAuth: deps.ipc.requireAuth,
+      account,
+      adminConsentUrl: () => buildAdminLink(deps)
+    })
+  }
   deps.ownerSession.onRevoked((_ref, reason) => {
     if (reason !== 'sign-out' && reason !== 'auth-changed') return
     void account.onSignedOut()

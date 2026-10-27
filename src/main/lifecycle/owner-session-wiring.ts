@@ -140,7 +140,8 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     policyAllows: () => false,
     openExternal: (url) => shell.openExternal(url),
     userDataPath: () => app.getPath('userData'),
-    ownerSession
+    ownerSession,
+    ipc: { ipcMain, assertMainWindow, requireAuth: () => requireAuth() }
   })
   const transcriptRevision = createMainTranscriptRevision(
     (frame) => ownerSession.current(frame),
