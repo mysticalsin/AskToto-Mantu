@@ -51,7 +51,13 @@ export function createManifestLog(deps: ManifestLogDeps): ManifestLog {
     setMemory(turnId, brainContext, sources) {
       const held = turns.get(turnId)
       if (!held) return
-      const rest = held.manifest.entries.filter((e) => e.sourceId !== 'memory' && !e.sourceId.startsWith('memory-'))
+      // Research entries (custom MCP `mcp-…`, Microsoft 365 `m365-…`) ride the same dispatch, so a retry replaces them too.
+      const rest = held.manifest.entries.filter(
+        (e) =>
+          e.sourceId !== 'memory' &&
+          !e.sourceId.startsWith('memory-') &&
+          !(e.origin === 'connector' && (e.sourceId.startsWith('mcp-') || e.sourceId.startsWith('m365-')))
+      )
       const memory: ContextManifestEntry[] = brainContext
         ? sources?.length
           ? sources.map((entry) => ({ ...entry }))

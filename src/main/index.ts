@@ -7383,8 +7383,7 @@ function registerIpc(): void {
       const req = AskStartSchema.parse(raw)
       askTiming.start(req.id, req.mode)
       if (!conversation.authorizeAsk(e, req)) return askTurns.fail(req.id, 'Could not start the answer.')
-      // Brain context is main-only. Clear renderer input before any early return or mode gate so a
-      // replay/fact-check/unavailable local store can never smuggle stale context into a provider prompt.
+      // Brain context is main-only: clear renderer input first so no replay or fact-check smuggles stale context.
       req.brainContext = undefined
       const contextGate = createAskContextGate()
       const brain = createBrainContextDispatch({
@@ -7395,7 +7394,8 @@ function registerIpc(): void {
         onError: failAskStart,
         gate: contextGate,
         onRefused: (message) => askTurns.fail(req.id, message),
-        onApplied: (text, sources) => contextGrants?.manifests.setMemory(req.id, text, sources)
+        onApplied: (text, sources) => contextGrants?.manifests.setMemory(req.id, text, sources),
+        research: { gather: owners.research.gather, skip: privateViewOn }
       })
       // MQA-182: Private View means Métis does not look at OR SEND your screen, and an already-captured frame is
       // still your screen. Retry / "Go deeper" replay the last vision request (state.ts lastReqRef) and used to

@@ -43,12 +43,14 @@ interface CancelRegistry {
 export function holdForCancel(
   streams: CancelRegistry,
   id: string,
-  race?: { addCleanup(fn: () => void): void }
+  race?: { addCleanup(fn: () => void): void },
+  onAbort?: () => void
 ): { release: () => boolean } {
   let cancelled = false
   const hold = {
     abort: (): void => {
       cancelled = true
+      onAbort?.()
     }
   }
   if (race) race.addCleanup(hold.abort)
@@ -76,12 +78,72 @@ export interface BrainContextDispatchDeps {
   onApplied?: (brainContext: string | undefined, sources?: readonly ContextManifestEntry[]) => void
   /** Test seam for a deterministic contract adapter; production calls the Main-configured client above. */
   memoryServer?: { recall(query: string): Promise<MemoryServerResult<MemoryServerRecord[]>> }
+  /**
+   * CAP-30: owner-opted research sources (custom MCP read tools, Microsoft 365). Main picks the tools; `gather` gets the
+   * redacted question and an abort signal tied to the ask's cancel hold. `skip` (Private View) means it is never called.
+   */
+  research?: {
+    gather(
+      prompt: string,
+      signal?: AbortSignal
+    ): Promise<{ blocks: readonly string[]; sources: readonly ContextManifestEntry[] }>
+    skip?(): boolean
+  }
+}
+
+const CONTEXT_BUDGET_CHARS = 8_000
+const RESEARCH_BLOCK_OPEN = '<context-data origin="connector" authority="data" source="'
+const LABEL_STRIP = /[\p{Cc}\p{Cf}]/gu
+
+/** A research label is server-supplied text: strip control/format characters, cap at 60, drop it when empty. */
+function cleanLabel(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const label = raw.replace(LABEL_STRIP, '').trim().slice(0, 60).trim()
+  return label || undefined
+}
+
+/**
+ * Keep only blocks that are exactly one quoted connector data block, fit the remaining budget, and have a source
+ * entry. The manifest entry is rebuilt here, so a source cannot claim another origin, authority or size.
+ */
+function acceptResearch(
+  gathered: { blocks: readonly string[]; sources: readonly ContextManifestEntry[] },
+  availableChars: number
+): { blocks: string[]; sources: ContextManifestEntry[] } {
+  const blocks: string[] = []
+  const sources: ContextManifestEntry[] = []
+  let remaining = availableChars
+  const count = Math.min(gathered.blocks.length, gathered.sources.length, 8)
+  for (let i = 0; i < count; i++) {
+    const block = gathered.blocks[i]
+    const source = gathered.sources[i]
+    if (typeof block !== 'string' || !block.startsWith(RESEARCH_BLOCK_OPEN) || !block.endsWith('</context-data>'))
+      continue
+    if (block.split('<context-data').length !== 2) continue
+    if (typeof source?.sourceId !== 'string' || !source.sourceId || source.sourceId.length > 160) continue
+    if (block.length > remaining) continue
+    const label = cleanLabel(source.label)
+    blocks.push(block)
+    remaining -= block.length
+    sources.push({
+      origin: 'connector',
+      authority: 'data',
+      sourceId: source.sourceId,
+      bytes: Buffer.byteLength(block, 'utf8'),
+      via: 'ask',
+      ...(label ? { label } : {})
+    })
+  }
+  return { blocks, sources }
 }
 
 /** Owns one ask's brain-context envelope and re-proves it before every provider dispatch. */
 export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
   let envelope: BrainContextEnvelope | undefined
   let refused = false
+  /** Aborted by the cancel hold, so an in-flight research fan-out stops with the ask. */
+  let researchAbort: AbortController | undefined
+  const abortResearch = (): void => researchAbort?.abort()
 
   /** True when the conversation context this ask was built from is no longer in force. Reports once and aborts. */
   const refusedByGate = (): boolean => {
@@ -186,7 +248,13 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
     const query = redactSecrets(deps.req.prompt ?? '')
       .trim()
       .slice(0, 4_000)
-    if (!serverEnabled || !query) {
+    let researchOn = false
+    try {
+      researchOn = !!deps.research && !!query && !deps.research.skip?.()
+    } catch {
+      researchOn = false
+    }
+    if ((!serverEnabled && !researchOn) || !query) {
       const local = applyLocal(filesCurrent)
       deps.onApplied?.(local, appliedSources(local, []))
       return
@@ -201,22 +269,37 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
       return
     }
     const recall = deps.memoryServer?.recall ?? recallMemoryForCurrentOwner
-    return recall(query)
-      .catch((err): MemoryServerResult<MemoryServerRecord[]> => {
-        deps.onError(err)
-        return { status: 'unavailable' }
-      })
-      .then((result) => {
-        const local = applyLocal(filesCurrent)
-        const remainingChars = Math.max(0, 8_000 - (local?.length ?? 0))
-        const remote =
-          ownerStillCurrent(ownerBefore) && result.status === 'found'
-            ? renderServerRecords(result.value, remainingChars)
-            : { block: undefined, sources: [] }
-        const parts = [local, remote.block].filter((part): part is string => !!part)
-        deps.req.brainContext = parts.length ? parts.join('\n\n') : undefined
-        deps.onApplied?.(deps.req.brainContext, appliedSources(local, remote.sources))
-      })
+    const recalled: Promise<MemoryServerResult<MemoryServerRecord[]>> = serverEnabled
+      ? recall(query).catch((err): MemoryServerResult<MemoryServerRecord[]> => {
+          deps.onError(err)
+          return { status: 'unavailable' }
+        })
+      : Promise.resolve({ status: 'unavailable' })
+    // Research runs beside the recall, inside the ask's cancel hold (dispatch() aborts this signal with the hold). A
+    // failure never reaches the prompt or onError: it only means there is no research this turn.
+    const ac = new AbortController()
+    researchAbort = ac
+    const researched = researchOn
+      ? Promise.resolve()
+          .then(() => deps.research!.gather(query, ac.signal))
+          .catch(() => ({ blocks: [] as string[], sources: [] as ContextManifestEntry[] }))
+      : Promise.resolve({ blocks: [] as string[], sources: [] as ContextManifestEntry[] })
+    return Promise.all([recalled, researched]).then(([result, gathered]) => {
+      if (researchAbort === ac) researchAbort = undefined
+      const local = applyLocal(filesCurrent)
+      const current = ownerStillCurrent(ownerBefore) && !ac.signal.aborted
+      const remote =
+        current && result.status === 'found'
+          ? renderServerRecords(result.value, Math.max(0, CONTEXT_BUDGET_CHARS - (local?.length ?? 0)))
+          : { block: undefined, sources: [] }
+      const used = (local?.length ?? 0) + (remote.block?.length ?? 0)
+      const research = current
+        ? acceptResearch(gathered, Math.max(0, CONTEXT_BUDGET_CHARS - used))
+        : { blocks: [], sources: [] }
+      const parts = [local, remote.block, ...research.blocks].filter((part): part is string => !!part)
+      deps.req.brainContext = parts.length ? parts.join('\n\n') : undefined
+      deps.onApplied?.(deps.req.brainContext, appliedSources(local, [...remote.sources, ...research.sources]))
+    })
   }
 
   /** Synchronous (undefined) unless a ready envelope needs its entity/source files re-proved. */
@@ -230,14 +313,15 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
     set: (next: BrainContextEnvelope): void => {
       envelope = next
     },
-    hold: (race?: { addCleanup(fn: () => void): void }) => holdForCancel(deps.streams, deps.req.id, race),
+    hold: (race?: { addCleanup(fn: () => void): void }) =>
+      holdForCancel(deps.streams, deps.req.id, race, abortResearch),
     refresh,
     /** Refresh, then run `dispatch`; skipped when the ask was cancelled while the proof was in flight. */
     dispatch: (race: { addCleanup(fn: () => void): void } | undefined, dispatch: () => void): void => {
       if (refusedByGate()) return
       const refreshing = refresh()
       if (!refreshing) return dispatch()
-      const hold = holdForCancel(deps.streams, deps.req.id, race)
+      const hold = holdForCancel(deps.streams, deps.req.id, race, abortResearch)
       void refreshing
         .then(() => {
           if (!hold.release() && !refusedByGate()) dispatch()

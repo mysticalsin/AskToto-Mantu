@@ -82,6 +82,8 @@ export interface OwnerSessionWiring {
   readonly meetingContexts: MeetingContexts['registry']
   /** G53 artifact records: producers register the real files a turn made here. */
   readonly artifacts: ReturnType<typeof composeArtifacts>
+  /** CAP-30: the Ask research source (owner-opted custom MCP read tools); Ask's brain-context dispatch calls it. */
+  readonly research: ReturnType<typeof bootstrapCustomMcp>['research']
 }
 
 /** The `meetingSpeechWorker` kill switch from the last published settings (managed policy is already merged in). */
@@ -126,7 +128,7 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     sendToWebContents: (id, channel, state) => webContents.fromId(id)?.send(channel, state),
     createConfirmWindow: openConnectorConfirmWindow
   })
-  bootstrapCustomMcp({
+  const customMcp = bootstrapCustomMcp({
     ipcMain,
     assertMainWindow,
     requireAuth: () => requireAuth(),
@@ -331,6 +333,7 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     ownerSession,
     authorizeSender,
     artifacts,
+    research: customMcp.research,
     inputCapture: { ownerSession, authorizeSender },
     meetingSpeech,
     meetingContexts: meetingContexts.registry,

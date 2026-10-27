@@ -22,7 +22,9 @@ export const ContextManifestEntrySchema = z
     authority: z.enum(CONTEXT_AUTHORITIES),
     sourceId: z.string().min(1).max(160),
     bytes: z.number().int().nonnegative(),
-    via: z.enum(CONTEXT_VIA)
+    via: z.enum(CONTEXT_VIA),
+    /** A short owner-facing name for a research source (the server label); never content. */
+    label: z.string().min(1).max(60).optional()
   })
   .strict()
 export type ContextManifestEntry = z.infer<typeof ContextManifestEntrySchema>
