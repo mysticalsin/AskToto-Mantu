@@ -66,7 +66,9 @@ function validateGroupName(
       })`
     }
   }
-  const dup = existing.find((g) => g.id !== excludeId && normalizeForCompare(g.name.trim()) === normalizeForCompare(name))
+  const dup = existing.find(
+    (g) => g.id !== excludeId && normalizeForCompare(g.name.trim()) === normalizeForCompare(name)
+  )
   if (dup) {
     return {
       ok: false,
@@ -206,14 +208,17 @@ export function resolveSeatToGroup(
     const resolved = resolveSeatGroup(seat, issued, now)
     if (resolved) return resolved
   }
-  const email = (seat.sso_email || '').trim().toLowerCase()
-  const emailMember = email ? members.find((m) => m.kind === 'email' && m.member.trim().toLowerCase() === email) : undefined
-  const matched = emailMember ?? members.find((m) => m.kind === 'device' && m.member === seat.device_id)
+  // SEC-T H1 hotfix: device-claimed e-mail is unverified; e-mail membership grants nothing until verified identity ships (2.12).
+  const matched = members.find((m) => m.kind === 'device' && m.member === seat.device_id)
   if (!matched) return null
   return { groupId: matched.group_id, tier: groupTierById.get(matched.group_id) ?? DEFAULT_TIER }
 }
 
-function licenseStateOf(seat: Pick<SeatRow, 'approval' | 'license'>, issued: IssuedLicenseRow | null, now: number): string {
+function licenseStateOf(
+  seat: Pick<SeatRow, 'approval' | 'license'>,
+  issued: IssuedLicenseRow | null,
+  now: number
+): string {
   if ((seat.approval || '').trim().toLowerCase() === 'revoked') return 'revoked'
   if (isApprovedSeat(seat)) return 'approved'
   if (issued) {
@@ -316,7 +321,14 @@ export function registerGroupsRoutes(): void {
       if (!tierResult.ok) return json({ ok: false, error: tierResult.error }, 400)
       const notes = normalizeNotes(body.notes)
       const id = newGroupId(nameResult.name)
-      const row: GroupRow = { id, name: nameResult.name, tier: tierResult.tier, notes, created_at: ctx.now, created_by: ctx.email }
+      const row: GroupRow = {
+        id,
+        name: nameResult.name,
+        tier: tierResult.tier,
+        notes,
+        created_at: ctx.now,
+        created_by: ctx.email
+      }
       await ctx.store.putGroup(row)
       await auditLog(ctx, 'group-create', null, `${id} "${safeAuditText(row.name)}" tier ${row.tier}`)
       return json({ ok: true, group: row })
@@ -363,7 +375,7 @@ export function registerGroupsRoutes(): void {
         const resolved = resolveSeatToGroup(seat, issuedByJti, members, groupTierById, ctx.now)
         if (!resolved || resolved.groupId !== id) continue
         const jti = parseLicenseId(seat.license_jti)
-        const issued = jti ? issuedByJti.get(jti) ?? null : null
+        const issued = jti ? (issuedByJti.get(jti) ?? null) : null
         seatRows.push({
           deviceId: seat.device_id,
           deviceShortId: seat.device_id.slice(0, 8),
@@ -441,7 +453,14 @@ export function registerGroupsRoutes(): void {
       if (changes.length) await auditLog(ctx, 'group-update', null, `${id} ${changes.join(', ')}`)
       return json({
         ok: true,
-        group: { id: updated.id, name: updated.name, tier: updated.tier, notes: updated.notes, createdAt: updated.created_at, createdBy: updated.created_by }
+        group: {
+          id: updated.id,
+          name: updated.name,
+          tier: updated.tier,
+          notes: updated.notes,
+          createdAt: updated.created_at,
+          createdBy: updated.created_by
+        }
       })
     }
   })
@@ -485,7 +504,13 @@ export function registerGroupsRoutes(): void {
       const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
       const result = await validateMemberInput(ctx.store, body.member, body.kind)
       if (!result.ok) return json({ ok: false, error: result.error }, 400)
-      await ctx.store.putGroupMember({ group_id: id, member: result.member, kind: result.kind, added_at: ctx.now, added_by: ctx.email })
+      await ctx.store.putGroupMember({
+        group_id: id,
+        member: result.member,
+        kind: result.kind,
+        added_at: ctx.now,
+        added_by: ctx.email
+      })
       await auditLog(ctx, 'group-member-add', null, `${id} + ${safeAuditText(result.member)} (${result.kind})`)
       return json({ ok: true, member: result.member, kind: result.kind })
     }
@@ -600,7 +625,9 @@ export function registerGroupsRoutes(): void {
         )
       }
       const raw = body.entitlements as unknown[]
-      const invalid = raw.filter((e) => typeof e !== 'string' || !(OPERATOR_ENTITLEMENT_KEYS as readonly string[]).includes(e))
+      const invalid = raw.filter(
+        (e) => typeof e !== 'string' || !(OPERATOR_ENTITLEMENT_KEYS as readonly string[]).includes(e)
+      )
       if (invalid.length) {
         return json(
           {
@@ -611,7 +638,8 @@ export function registerGroupsRoutes(): void {
         )
       }
       const entitlements = [...new Set(raw as string[])]
-      const label = typeof body.label === 'string' && body.label.trim() ? body.label.trim().slice(0, 60) : existing.label
+      const label =
+        typeof body.label === 'string' && body.label.trim() ? body.label.trim().slice(0, 60) : existing.label
       const before = parseEntitlements(existing.entitlements_json).join(', ') || 'none'
       const after = entitlements.join(', ') || 'none'
       const updated: TierRow = { id, label, entitlements_json: JSON.stringify(entitlements), updated_at: ctx.now }
