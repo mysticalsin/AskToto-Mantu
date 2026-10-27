@@ -96,4 +96,3 @@ describe('bot metrics', () => {
     expect(m.timings.every((t) => t.name === 'join_latency_ms' && Number.isFinite(t.ms))).toBe(true)
   })
 })
-
