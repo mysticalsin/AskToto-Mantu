@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { RecallStatus } from './contracts/memory-partition'
 import { CallTypeSchema, RetentionSkipReasonSchema } from './call-type'
 import { BRAIN_RETENTION_RULES } from './brain-retention-prompt'
+import { CallMetricsSchema, OpportunityBlockSchema } from './brain-opportunity'
 
 /**
  * Mantu Intelligence "Brain" — the LLM-maintained knowledge store built from meeting transcripts.
@@ -269,6 +270,16 @@ export const MeetingExtractionSchema = z.object({
   call_type: z.preprocess((v) => (CallTypeSchema.safeParse(v).success ? v : undefined), CallTypeSchema.optional()),
   retain_until: z.string().optional(),
   retention_skipped: RetentionSkipReasonSchema.optional(),
+  // S3b: the second-pass opportunity block and the deterministic call metrics (sales / delivery calls only).
+  // A malformed stored block is dropped, never fatal to the whole extraction.
+  opportunity: z.preprocess(
+    (v) => (OpportunityBlockSchema.safeParse(v).success ? v : undefined),
+    OpportunityBlockSchema.optional()
+  ),
+  call_metrics: z.preprocess(
+    (v) => (CallMetricsSchema.safeParse(v).success ? v : undefined),
+    CallMetricsSchema.optional()
+  ),
   // Stamped by the ingest job (not the model): source transcript basename + its ISO date, so consumers
   // (call-grade timelines, meeting feeds) can join extractions back to meetings without re-reading refs.
   source_file: z.string().default(''),

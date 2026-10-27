@@ -13,6 +13,10 @@ import { LOCAL_PREEMPTED_MESSAGE } from '../llm/local'
 import { installSpeechReadPolicy } from './__fixtures__/speech-read-policy'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 
+// S3b: the focused opportunity pass adds its own model call for sales/delivery meetings; it has its own suites
+// (opportunity-pass.test.ts, ingest-opportunity.test.ts), so this suite's exact call counts exercise the main extraction only.
+vi.mock('./opportunity-pass', () => ({ runOpportunityPass: async (_port: unknown, extraction: unknown) => extraction }))
+
 vi.mock('electron')
 
 /** The 4,096-token slot the CPU profile gives llama-server: the machine state behind the reported bursts. */

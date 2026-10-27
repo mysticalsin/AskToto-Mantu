@@ -7,6 +7,8 @@
  *  - recruiting calls (D4a) additionally drop protected characteristics and proxies
  *  - evidence (D7): an item without a verbatim quote that occurs in the prepared transcript is dropped
  *  - contact PII that slipped through is stripped from every stored string
+ *  - the opportunity block of a sales / delivery call (S3b) goes through the same item filter, and its coaching items
+ *    must quote the user's own line (D5); it is removed on every other route
  *  - internal calls keep only the commitments owned by the user, with no people, stance or quotes about colleagues
  * It reports counts only, never content (D8).
  */
@@ -16,6 +18,8 @@ import { stripContactPii, emptyPiiCounts, type ContactPiiCounts } from './brain-
 import { detectSensitive, type FilterCategory } from './brain-retention-lexicon'
 import type { BrainRetentionPolicy } from './brain-retention-policy'
 import type { CallRoute } from './call-type'
+import { parseTurns } from './brain-call-metrics'
+import { filterOpportunityBlock } from './brain-opportunity-filter'
 
 export interface RetentionReport {
   route: CallRoute
@@ -181,8 +185,29 @@ export function applyRetentionFilter(
   const dealHits = x.deal ? scan(ctx, [x.deal.name, x.deal.stage]) : []
   bump(report, dealHits)
 
+  const sellRoute = route === 'sales' || route === 'delivery'
+  const userText = parseTurns(ctx.grounding)
+    .filter((t) => t.side === 'you')
+    .map((t) => t.text)
+    .join('\n')
+  const opportunity =
+    x.opportunity && sellRoute
+      ? filterOpportunityBlock(x.opportunity, {
+          items: (items, spec) => filterItems(ctx, items, spec),
+          grounded: (q) => !!alignQuote(q, ctx.grounding, EVIDENCE_THRESHOLD),
+          groundedInUser: (q) => userText !== '' && !!alignQuote(q, userText, EVIDENCE_THRESHOLD),
+          hasUserLines: userText !== '',
+          outOfScope: (n) => {
+            report.outOfScope += n
+            report.itemsDropped += n
+          }
+        })
+      : undefined
+
   const result: Extraction = {
     ...x,
+    opportunity,
+    call_metrics: sellRoute ? x.call_metrics : undefined,
     title24: scan(ctx, [x.title24]).length ? '' : x.title24,
     topics: x.topics.filter((_, i) => topicHits[i].length === 0),
     signals: filterItems(ctx, signals, { clauseFields: ['statement'], strictFields: [], quoteField: 'quote' }),
