@@ -68,13 +68,11 @@ import {
 import { createSpeechPackStateEvents, type SpeechPackState, type SpeechPackStateEvent } from './state-events'
 import { SpeechPackOperationQueue } from './operation-queue'
 import { evictGuarded, type SpeechPackEvictResult } from '../offload/evict-pack'
-import { sweepAside } from '../offload/fs-evict'
+import { removeTreeSettling, sweepAside } from '../offload/fs-evict'
 
 export const DISK_HEADROOM_BYTES = 512 * 1024 * 1024
 export const EMIT_INTERVAL_MS = 250
 const MAX_MARKER_BYTES = 4096
-const CANCEL_RM_ATTEMPTS = 6
-const CANCEL_RM_RETRY_MS = 40
 
 export type { SpeechPackState } from './state-events'
 
@@ -195,25 +193,6 @@ export function createSpeechPackEngine(options: SpeechPackEngineOptions): Speech
   const markerPath = (c: SpeechPackComponent): string => join(rootDir, c.id, 'active.json')
   const fileAt = (dir: string, path: string): string => join(dir, ...path.split('/'))
   const ignore = (): undefined => undefined
-  /**
-   * Removes a staging tree for a cancel. On Windows a recursive delete that overlaps another delete of the same tree
-   * (the caller's own discard runs beside this one) or a handle that is still closing reports EPERM/EBUSY/ENOTEMPTY while
-   * the directory is delete-pending, and the tree is gone a few milliseconds later. Retry those, then settle: whatever is
-   * left is a hash-verified resumable partial, so a cancel must report `cancelled` rather than leave the pack running.
-   */
-  async function removeStagingForCancel(path: string): Promise<void> {
-    for (let attempt = 0; attempt < CANCEL_RM_ATTEMPTS; attempt += 1) {
-      try {
-        await rm(path, { recursive: true, force: true })
-        return
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code
-        if (!['EPERM', 'EBUSY', 'ENOTEMPTY', 'EACCES'].includes(code ?? '')) throw error
-        await deps.sleep(CANCEL_RM_RETRY_MS * (attempt + 1))
-      }
-    }
-    await rm(path, { recursive: true, force: true }).catch(ignore)
-  }
   async function dirVerified(c: SpeechPackComponent, dir: string): Promise<boolean> {
     if (
       !(await lstat(dir).then(
@@ -746,7 +725,7 @@ export function createSpeechPackEngine(options: SpeechPackEngineOptions): Speech
     } catch (err) {
       if (controller.signal.aborted) {
         if (controller.signal.reason === 'cancel' || cancelRequested.has(id)) {
-          await removeStagingForCancel(join(rootDir, '.staging', c.id))
+          await removeTreeSettling(join(rootDir, '.staging', c.id), deps.sleep)
           set(id, { status: 'error', kind: 'cancelled' })
         } else {
           set(id, { status: 'paused' })
