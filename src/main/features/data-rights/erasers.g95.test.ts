@@ -73,6 +73,18 @@ describe('Microsoft 365 research state erasure (CAP-30)', () => {
   })
 })
 
+describe('Microsoft 365 research state leftover temp file [REVIEW-S1213-S12-4]', () => {
+  it('erases a crash-leftover m365-research.json.tmp too', async () => {
+    const user = userDataRoot()
+    put(join(user, 'm365-research.json.tmp'))
+    const eraser = createProductionErasers(hostFor(user))['m365-research']
+    expect(await eraser?.present?.()).toBe(true)
+    expect(await eraser?.erase()).toMatchObject({ outcome: 'erased' })
+    expect(existsSync(join(user, 'm365-research.json.tmp'))).toBe(false)
+    expect(await eraser?.present?.()).toBe(false)
+  })
+})
+
 describe('Crashpad minidump erasure (P-05)', () => {
   it('removes the dump files and leaves the crash handler its folders and settings', async () => {
     const user = userDataRoot()
