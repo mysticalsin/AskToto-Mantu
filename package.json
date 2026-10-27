@@ -111,14 +111,20 @@
     },
     "sharp": "^0.35.5",
     "fast-uri": "^3.1.6",
-    "zod": "$zod"
+    "zod": "$zod",
+    "@dust-tt/client": {
+      "zod": "$zod"
+    }
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.106.0",
     "@azure/msal-node": "^7.1.1",
     "@dust-tt/client": "^1.2.6",
     "@huggingface/transformers": "^3.0.0",
-    "@modelcontextprotocol/sdk": "^1.32.0",
+    "@modelcontextprotocol/sdk": "^1.32.1",
+    "@sigstore/bundle": "5.0.0",
+    "@sigstore/protobuf-specs": "0.5.0",
+    "@sigstore/verify": "4.1.2",
     "electron-log": "^5.4.4",
     "electron-updater": "^6.8.9",
     "openai": "^6.45.0",
@@ -131,6 +137,7 @@
     "@electron/asar": "3.4.1",
     "@fontsource-variable/inter": "^5.3.0",
     "@fontsource-variable/space-grotesk": "^5.3.0",
+    "@sigstore/tuf": "5.0.0",
     "@tailwindcss/vite": "^4.0.0",
     "@types/node": "^22.5.0",
     "@types/react": "^18.3.5",
@@ -139,11 +146,13 @@
     "@vitejs/plugin-react": "^4.3.1",
     "@vitest/coverage-v8": "^4.1.11",
     "dependency-cruiser": "18.4.0",
-    "electron": "43.6.0",
+    "electron": "43.8.3",
     "electron-builder": "26.15.3",
     "electron-vite": "5.0.0",
+    "esbuild": "0.25.12",
     "flag-icons": "^7.5.0",
     "lucide-react": "^1.21.0",
+    "miniflare": "5.20261023.0-beta",
     "motion": "^13.2.0",
     "playwright": "^1.61.1",
     "react": "^18.3.1",
@@ -155,8 +164,8 @@
     "thinking-orbs": "0.3.1",
     "three": "0.143.0",
     "typescript": "^5.6.3",
-    "vite": "7.3.6",
+    "vite": "7.3.7",
     "vitest": "^4.1.11",
-    "wrangler": "4.131.1"
+    "wrangler": "4.153.0"
   }
 }
