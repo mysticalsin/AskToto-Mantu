@@ -762,11 +762,10 @@ async function main() {
     const inspectPort = await freeLoopbackPort()
     const env = { ...process.env, ASKTOTO_USERDATA: profile }
     for (const key of Object.keys(env)) if (/_API_KEY$/i.test(key)) delete env[key]
-    child = spawn(
-      inspectable.exe,
-      [`--remote-debugging-port=${port}`, `--inspect=127.0.0.1:${inspectPort}`],
-      { env, stdio: 'ignore' }
-    )
+    child = spawn(inspectable.exe, [`--remote-debugging-port=${port}`, `--inspect=127.0.0.1:${inspectPort}`], {
+      env,
+      stdio: 'ignore'
+    })
     child.once('error', (error) => {
       harnessError ??= `spawn failed: ${error.message}`
     })

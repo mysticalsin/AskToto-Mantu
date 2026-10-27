@@ -13,7 +13,18 @@
 // Contents/MacOS). Output: { exe, dir, cleanup, ... } — `dir` is the copied app root (Windows: the folder with
 // the exe; macOS: the .app), `exe` the copied launch binary.
 import { execFileSync } from 'node:child_process'
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
 import { FUSE_POLICY, findFuseBinaries, parseFuseWires, verifyFuseWires, withFuseEnabled } from './electron-fuses.mjs'
@@ -93,7 +104,12 @@ function countDifferingBytes(a, b) {
  *   wires: number, description: string, cleanup: () => boolean }}
  */
 export function prepareInspectableCopy(appPathOrDir, options = {}) {
-  const { parentDir = tmpdir(), prefix = 'metis-inspectable-', platform = process.platform, run = execFileSync } = options
+  const {
+    parentDir = tmpdir(),
+    prefix = 'metis-inspectable-',
+    platform = process.platform,
+    run = execFileSync
+  } = options
   const shipped = resolveShippedApp(appPathOrDir, platform)
   const shippedBinaries = fuseBinariesOf(shipped, platform)
 

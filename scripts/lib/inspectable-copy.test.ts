@@ -1,5 +1,16 @@
 import { createHash } from 'node:crypto'
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -106,7 +117,9 @@ describe('prepareInspectableCopy (Windows layout)', () => {
   })
 
   it('refuses a shipped package whose inspector fuse is already on, and copies nothing', () => {
-    const app = windowsApp(HARDENED_WIRE.slice(0, INSPECT_FUSE_INDEX) + '1' + HARDENED_WIRE.slice(INSPECT_FUSE_INDEX + 1))
+    const app = windowsApp(
+      HARDENED_WIRE.slice(0, INSPECT_FUSE_INDEX) + '1' + HARDENED_WIRE.slice(INSPECT_FUSE_INDEX + 1)
+    )
     const parent = temp()
     expect(() => prepareInspectableCopy(app.exe, { platform: 'win32', parentDir: parent })).toThrow(
       /does not match the fuse policy[\s\S]*EnableNodeCliInspectArguments/
@@ -160,7 +173,8 @@ describe('prepareInspectableCopy (macOS layout)', () => {
     expect(copy.wires).toBe(2)
     expect(copy.dir.endsWith('Metis.app')).toBe(true)
     expect(copy.exe).toBe(join(copy.dir, 'Contents', 'MacOS', 'Metis'))
-    expect(statSync(copy.exe).mode & 0o111).not.toBe(0)
+    // Windows has no execute bit, so only POSIX can assert that the copy kept it.
+    if (process.platform !== 'win32') expect(statSync(copy.exe).mode & 0o111).not.toBe(0)
     const sign = calls.find(([file]) => file === 'codesign')
     expect(sign?.[1].slice(0, 4)).toEqual(['--force', '--deep', '--sign', '-'])
     expect(sign?.[1].at(-1)).toBe(copy.dir)

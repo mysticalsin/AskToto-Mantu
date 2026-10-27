@@ -14,7 +14,7 @@ import {
 import { leanReleasePlan } from './lean-release-plan.mjs'
 
 const ROOT = join(__dirname, '..', '..')
-const read = (...parts: string[]) => readFileSync(join(ROOT, ...parts), 'utf8')
+const read = (...parts: string[]) => readFileSync(join(ROOT, ...parts), 'utf8').replace(/\r\n/g, '\n')
 
 /** The fuse wire Electron ships: every fuse in its upstream default (RunAsNode, NODE_OPTIONS, inspect ON). */ const DEFAULT_WIRE =
   '10110001'
@@ -227,7 +227,7 @@ describe('inspectable test copy (the packaged ASR gate)', () => {
       ],
       [['scripts', 'qa', 'windows-acceptance', 'lifecycle.mjs'], /spawn\(driveExe, appArgs/],
       [['scripts', 'qa', 'st-1.mjs'], /spawnCandidate\(inspectable\.exe,/],
-      [['scripts', 'qa', 'history-design-capture.mjs'], /inspectable\.exe,\n\s+\[`--remote-debugging-port/],
+      [['scripts', 'qa', 'history-design-capture.mjs'], /spawn\(inspectable\.exe,\s*\[`--remote-debugging-port/],
       [['scripts', 'qa', 'hosted-candidate-tls.mjs'], /ownedChild\(inspectable\.exe, \['--inspect=/]
     ]
     for (const [path, launch] of harnesses) {

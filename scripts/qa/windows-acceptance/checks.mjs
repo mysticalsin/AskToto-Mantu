@@ -55,11 +55,11 @@ import {
   longPathPart,
   parseDefenderStatus,
   parseLongPathsValue,
-  stdioSeamState,
   tlsEvidence,
   tlsInspectionCodePresent,
   tlsParts,
-  tlsProbeExpression
+  tlsProbeExpression,
+  writableFolderParts
 } from './probes.mjs'
 import {
   HOSTILE_USER,
@@ -526,6 +526,18 @@ const ps = (script) => {
   }
 }
 
+/**
+ * The NSIS Setup removes the previously registered install of the same app when it installs, wherever /D= points.
+ * The defender check installs a second copy, which therefore deletes the build-install copy (ACC_APP) that
+ * orphan-processes and tls-inspection launch afterwards. Put the shared install back, and say what happened.
+ */
+export function restoreSharedInstall(setup, app, deps = { exists: existsSync, install: installAsRunner }) {
+  if (!app) return { restored: false, reason: 'ACC_APP not set' }
+  if (deps.exists(app)) return { presentAfterDefenderInstall: true, restored: false }
+  const installExit = deps.install(setup, installRootOf(app))
+  return { presentAfterDefenderInstall: false, restored: deps.exists(app), installExit }
+}
+
 async function defender() {
   const setup = requireEnv('ACC_SETUP')
   const installDir = path.join(TEMP, 'defender-install')
@@ -561,6 +573,7 @@ async function defender() {
         evidence: null
       }
   const after2 = parseDefenderStatus(ps(DEFENDER_STATUS_SCRIPT))
+  const restored = restoreSharedInstall(setup, process.env.ACC_APP)
   const parts = defenderParts({
     after: after2.available ? after2 : after,
     covering,
@@ -582,7 +595,8 @@ async function defender() {
       exclusionsRemaining: covering.length,
       installExit,
       threatDetections: threats,
-      lifecycle: launch.evidence
+      lifecycle: launch.evidence,
+      sharedInstall: restored
     }
   }
 }
@@ -654,7 +668,7 @@ async function orphanProcesses() {
     id: 'stdio-mcp-cancel',
     status: STATUS.BLOCKED,
     summary:
-      'no stdio custom-MCP workload exists to cancel mid-call: stdio servers are refused in this build (CAP-30 stdio lands later); the sidecar and hard-kill census above stand in'
+      'no stdio custom-MCP workload is cancelled mid-call here: stdio admission exists (CAP-30) but needs an admin-pinned executable in the app policy, which this workflow does not configure; the sidecar and hard-kill census above stand in'
   })
   return {
     summary: 'quit and hard-kill censuses for orphaned node.exe, cmd.exe and Metis processes',
@@ -678,17 +692,31 @@ async function orphanProcesses() {
 /* ---------------------------------------------------------------------------------------------------------- */
 
 async function writableServerFolder() {
-  const source = readFileSync(path.join(REPO, 'src', 'main', 'features', 'custom-mcp', 'custom-mcp-service.ts'), 'utf8')
-  const seam = stdioSeamState(source)
+  mkdirSync(WORK, { recursive: true })
+  const out = path.join(WORK, 'writable-folder-observations.json')
+  rmSync(out, { force: true })
+  // The PRODUCTION stdio launch gate and Windows ACL probe, run under vitest on real folders (live/ in this directory).
+  const run = spawnSync(
+    process.execPath,
+    [
+      path.join(REPO, 'node_modules', 'vitest', 'vitest.mjs'),
+      'run',
+      '--config',
+      path.join(REPO, 'scripts', 'qa', 'windows-acceptance', 'vitest.live.config.mjs')
+    ],
+    { cwd: REPO, env: { ...process.env, ACC_LIVE_OUT: out }, stdio: 'ignore', timeout: 480_000 }
+  )
+  let observations = null
+  try {
+    observations = JSON.parse(readFileSync(out, 'utf8'))
+  } catch {
+    /* reported as a FAIL part */
+  }
   return {
-    status: STATUS.BLOCKED,
-    summary: seam.refused
-      ? 'stdio custom-MCP admission does not exist on this branch: registration is refused with policy_blocked (customMcp.allowStdio), so there is no folder-writability rule to exercise (CAP-30 stdio lands later)'
-      : 'the stdio refusal seam in custom-mcp-service.ts changed: stdio admission may now exist, so this check needs a live writable-folder probe before it can pass',
-    evidence: {
-      stdioRefusedAtRegistration: seam.refusesRegistration,
-      stdioRefusedAtRuntime: seam.refusesAtRuntime
-    }
+    summary:
+      'the production stdio launch gate and Windows ACL probe, run on real folders: an admin-only folder is admitted, a folder or executable a standard user can write to is refused',
+    parts: writableFolderParts(observations),
+    evidence: { vitestExit: run.status, observations }
   }
 }
 

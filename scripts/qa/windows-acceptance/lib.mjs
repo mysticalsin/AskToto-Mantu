@@ -66,7 +66,7 @@ export const NOT_COVERED = Object.freeze([
   'windows-11-client-sku: the hosted image is Windows Server, not a Windows 11 client',
   'onedrive-redirected-profile: no OneDrive known-folder redirection on the hosted VM',
   'corporate-edr: only Microsoft Defender runs, not a third-party EDR agent',
-  'custom-mcp-stdio-live: custom MCP stdio servers are refused in this build, so no live stdio workload exists'
+  'custom-mcp-stdio-live: the app is not configured with an admin-pinned stdio executable, so no live stdio workload runs inside the packaged app (the launch gate is probed on real ACLs by writable-server-folder)'
 ])
 
 /** The Windows 11 leg (windows-11-arm) runs the x64 Setup from the server leg under x64 emulation. */

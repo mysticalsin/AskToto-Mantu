@@ -143,7 +143,31 @@ export function lifecycleEvidence(obs, verdict) {
     auditShutdownClean: hasEvent(obs.audit, 'app.shutdown.clean'),
     cleanMarker: obs.marker,
     drivenApp: obs.drivenApp,
+    ...(obs.earlyExit ? { earlyExit: obs.earlyExit } : {}),
     ...(obs.hook ? { hook: obs.hook } : {})
+  }
+}
+
+/** Audit event names are a closed vocabulary (`app.renderer.ready`); anything else is dropped, never printed. */
+const SAFE_EVENT = /^[a-z0-9_.-]{1,64}$/i
+
+/**
+ * What an app that vanished before it was ready leaves behind, as codes only: how long it lived, the process exit
+ * code (not available for a process started as another user) or the spawn error code, and which audit events it
+ * managed to write. Without this an `exited_early` row cannot tell a crash at launch from a clean refusal to start.
+ */
+export function earlyExitEvidence({ aliveMs, exitCode, spawnErrorCode, audit }) {
+  const events = []
+  for (const record of Array.isArray(audit) ? audit : []) {
+    const name = record?.event
+    if (typeof name === 'string' && SAFE_EVENT.test(name) && !events.includes(name)) events.push(name)
+  }
+  return {
+    aliveMs: Number.isFinite(aliveMs) ? Math.max(0, Math.round(aliveMs)) : null,
+    exitCode: Number.isInteger(exitCode) ? exitCode : null,
+    spawnErrorCode:
+      typeof spawnErrorCode === 'string' && /^[A-Z0-9_]{1,32}$/.test(spawnErrorCode) ? spawnErrorCode : null,
+    auditEvents: events.slice(0, 24)
   }
 }
 
@@ -259,8 +283,11 @@ export async function runLifecycle({
     marker: null,
     hook: null,
     drivenApp: null,
+    earlyExit: null,
     error: false
   }
+  let spawnErrorCode = null
+  let launchStart = Date.now()
   let mainPid = null
   let driven = null
   let drivenRoot = installRoot
@@ -315,7 +342,7 @@ export async function runLifecycle({
     const inspectPort = await freeLoopbackPort()
     const auditLogPath = path.join(userData, 'logs', 'audit.log')
     const appArgs = [`--remote-debugging-port=${port}`, `--inspect=127.0.0.1:${inspectPort}`]
-    const launchStart = Date.now()
+    launchStart = Date.now()
 
     if (runAs) {
       const env = buildUserEnv(buildAppEnv(process.env, userData), runAs.userName, runAs.profile)
@@ -342,8 +369,9 @@ export async function runLifecycle({
         env: buildAppEnv(process.env, userData),
         stdio: 'ignore'
       })
-      child.once('error', () => {
+      child.once('error', (error) => {
         obs.launchFailed = true
+        spawnErrorCode = typeof error?.code === 'string' ? error.code : null
       })
       child.once('exit', (code) => {
         exitInfo.settled = true
@@ -450,6 +478,7 @@ export async function runLifecycle({
 
   function finish(observation) {
     const tail = { audit: [], marker: null }
+    const exitedBeforeReady = observation.exitedEarly || (observation.launchFailed && observation.launched)
     try {
       tail.audit = parseAuditLog(readAuditLog(path.join(userData, 'logs', 'audit.log')))
       tail.marker = readCleanMarker(userData)
@@ -458,6 +487,14 @@ export async function runLifecycle({
     }
     observation.audit = tail.audit
     observation.marker = tail.marker
+    if (exitedBeforeReady || spawnErrorCode) {
+      observation.earlyExit = earlyExitEvidence({
+        aliveMs: Date.now() - launchStart,
+        exitCode: runAs ? null : exitInfo.code,
+        spawnErrorCode,
+        audit: tail.audit
+      })
+    }
     try {
       const table = listProcesses(platform)
       // Anything running out of the driven copy or, defensively, out of the shipped root.

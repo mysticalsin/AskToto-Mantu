@@ -169,12 +169,12 @@ jobs:
         timeout-minutes: 35
         run: node scripts/qa/windows-acceptance/checks.mjs orphan-processes
 
-      # ---- check 7: writable-server-folder (BLOCKED until a stdio custom-MCP admission path exists) ----
+      # ---- check 7: writable-server-folder (the production stdio launch gate on real Windows ACLs) ----
       - name: "Check writable-server-folder: a user-writable stdio server folder is refused"
         id: writable-server-folder
         if: ${{ !cancelled() }}
         continue-on-error: true
-        timeout-minutes: 5
+        timeout-minutes: 10
         run: node scripts/qa/windows-acceptance/checks.mjs writable-server-folder
 
       # ---- check 8: tls-inspection (last: it adds a root CA to the machine store) ----
@@ -308,8 +308,14 @@ jobs:
         id: writable-server-folder
         if: ${{ !cancelled() }}
         continue-on-error: true
-        timeout-minutes: 5
+        timeout-minutes: 10
         run: node scripts/qa/windows-acceptance/checks.mjs writable-server-folder
+      # mitmproxy has no Windows ARM64 wheels (aioquic and cryptography then build from source and fail), so the proxy
+      # runs on an x64 Python under the x64 emulation this leg already relies on for the app.
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.13'
+          architecture: x64
       - name: Install mitmproxy (pinned)
         id: mitmproxy
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}

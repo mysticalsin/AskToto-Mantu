@@ -88,6 +88,14 @@ jobs:
       - name: Verify reviewed FFmpeg decoder
         shell: bash
         run: node scripts/check-ffmpeg-sidecar.mjs ${{ matrix.target }} ${{ matrix.arch }}
+      # LS-2 made the lean installer carry the target's sherpa-onnx-<platform>-<arch> runtime and the package checker
+      # fails without it. `npm ci` only installs the optional native package for the HOST (arm64 on macos-latest), so
+      # the x64 candidate has to provision its own, exactly as the full build's predist does before packaging.
+      - name: Provision and verify the target sherpa runtime (mac x64 cross-build)
+        if: matrix.target == 'mac' && matrix.arch == 'x64'
+        run: |
+          node scripts/provision-mac-natives.mjs
+          node scripts/check-sherpa-platform.mjs mac x64
       - name: Provision architecture-specific Electron distribution
         if: matrix.target == 'mac'
         run: node scripts/provision-electron-dist.mjs ${{ matrix.arch }}
