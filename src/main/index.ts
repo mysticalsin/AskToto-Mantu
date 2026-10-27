@@ -5703,7 +5703,7 @@ function registerIpc(): void {
     // License STATE is server-authoritative: only main's activateLicense/heartbeat (license.ts) may
     // write it. Without this strip, any renderer code could self-issue an unlimited license with a
     // plain settings patch ({licenseValid:true, licenseSeatCap:999999}) and defeat the gate once it's
-    // wired. licenseServerUrl + licenseGateEnabled stay writable — those are genuine user inputs.
+    // wired. licenseGateEnabled stays writable (user input); licenseServerUrl is refused by applySettingsSetGuards.
     // licenseLease (MQA-282) and trialStartedAt (MQA-281) are the same class of field: only
     // activateLicense/heartbeat may set the former, only noteQualifyingUse the latter — a renderer patch
     // must not be able to self-issue a signed-looking lease string or grant itself a fresh trial.

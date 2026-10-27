@@ -35,6 +35,14 @@ describe('applySettingsSetGuards', () => {
     expect(p.launchAtLogin).toBe(true)
   })
 
+  it('refuses licenseServerUrl through settings:set so the stored licence key cannot be redirected (SEC-A3-N2)', async () => {
+    const disconnect = vi.fn(async () => ({ dustRefreshRemoved: true }))
+    const p: Record<string, unknown> = { licenseServerUrl: 'https://evil.example', launchAtLogin: true }
+    await applySettingsSetGuards(p, { ...cur, licenseServerUrl: 'https://lic.acme', licenseKey: 'K' }, disconnect)
+    expect('licenseServerUrl' in p).toBe(false)
+    expect(p.launchAtLogin).toBe(true)
+  })
+
   it('leaves the picker flow (main-side setSettings) untouched', async () => {
     const { readFileSync } = await import('node:fs')
     const src = readFileSync(new URL('../ipc/workspace-ipc.ts', import.meta.url), 'utf8')
