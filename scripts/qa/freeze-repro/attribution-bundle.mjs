@@ -3,7 +3,7 @@
 // used and writes, into the bundle directory, the audit rows that attribute a stall (stall, sampler, reveal,
 // sidecar) plus the NAMES of the stall bundles the sampler produced. The audit log already carries only
 // projected, content-free fields; stall-bundle contents are never read or copied, only their file names.
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -22,7 +22,14 @@ const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 export const STALL_BUNDLE_NAME = new RegExp(`^${UUID}\\.\\d{1,15}\\.\\d{1,15}\\.txt$`)
 const AUDIT_LOG_NAME = /^audit(-\d+)?\.log$/
 
-const ATTRIBUTION_EVENTS = new Set(['app.stall', 'app.stall.sampled', 'reveal', 'sidecar.spawn', 'sidecar.exit', 'sidecar.reaped'])
+const ATTRIBUTION_EVENTS = new Set([
+  'app.stall',
+  'app.stall.sampled',
+  'reveal',
+  'sidecar.spawn',
+  'sidecar.exit',
+  'sidecar.reaped'
+])
 const ENUM_FIELD = /^(reason|status|result|outcome|sidecar|name|phase|source|kind)$/
 const ENUM_VALUE = /^[A-Za-z0-9._:-]{1,96}$/
 
@@ -44,8 +51,10 @@ function auditTMs(row) {
 }
 
 function stallDurationMs(row) {
-  if (row.event === 'app.stall' && typeof row.durationMs === 'number' && Number.isFinite(row.durationMs)) return row.durationMs
-  if (row.event === 'app.stall.sampled' && typeof row.stalledMs === 'number' && Number.isFinite(row.stalledMs)) return row.stalledMs
+  if (row.event === 'app.stall' && typeof row.durationMs === 'number' && Number.isFinite(row.durationMs))
+    return row.durationMs
+  if (row.event === 'app.stall.sampled' && typeof row.stalledMs === 'number' && Number.isFinite(row.stalledMs))
+    return row.stalledMs
   return null
 }
 
@@ -56,7 +65,15 @@ function projectedAuditRow(row) {
   const stalledMs = stallDurationMs(row)
   if (stalledMs !== null) out.stalledMs = stalledMs
   for (const [key, value] of Object.entries(row)) {
-    if (key === 'event' || key === 'ts' || key === 'tMs' || key === 'stalledMs' || key === 'bundle' || key === 'path' || key === 'message') {
+    if (
+      key === 'event' ||
+      key === 'ts' ||
+      key === 'tMs' ||
+      key === 'stalledMs' ||
+      key === 'bundle' ||
+      key === 'path' ||
+      key === 'message'
+    ) {
       continue
     }
     if (typeof value === 'number' && Number.isFinite(value)) out[key] = value
@@ -118,7 +135,10 @@ function readJsonl(path) {
 
 function readRowWindows(matrixPath) {
   return readJsonl(matrixPath)
-    .filter((row) => typeof row.row === 'string' && Number.isFinite(row.row_started_ms) && Number.isFinite(row.row_finished_ms))
+    .filter(
+      (row) =>
+        typeof row.row === 'string' && Number.isFinite(row.row_started_ms) && Number.isFinite(row.row_finished_ms)
+    )
     .map((row) => ({ row: row.row, start: row.row_started_ms, end: row.row_finished_ms }))
 }
 
@@ -232,7 +252,11 @@ export function writeAttributionBundle({
   const sampleIndex = readSampleIndex(sampleIndexPath)
   for (const profile of profiles) {
     const logs = join(profile, 'logs')
-    const auditFiles = existsSync(logs) ? readdirSync(logs).filter((name) => AUDIT_LOG_NAME.test(name)).sort() : []
+    const auditFiles = existsSync(logs)
+      ? readdirSync(logs)
+          .filter((name) => AUDIT_LOG_NAME.test(name))
+          .sort()
+      : []
     for (const file of auditFiles) {
       const auditText = readFileSync(join(logs, file), 'utf8')
       const parsed = excerptRows(auditText)
@@ -248,12 +272,19 @@ export function writeAttributionBundle({
   }
   writeFileSync(
     join(out, STALLS_FILE),
-    stallRowsFromAuditRows(rawAttributionRows, { samplesDir, rowWindows, sampleIndex, host }).map((row) => `${JSON.stringify(row)}\n`).join('')
+    stallRowsFromAuditRows(rawAttributionRows, { samplesDir, rowWindows, sampleIndex, host })
+      .map((row) => `${JSON.stringify(row)}\n`)
+      .join('')
   )
-  writeFileSync(join(out, STALL_BUNDLE_NAMES_FILE), `${JSON.stringify({ names: [...new Set(names)].sort() }, null, 2)}\n`)
+  writeFileSync(
+    join(out, STALL_BUNDLE_NAMES_FILE),
+    `${JSON.stringify({ names: [...new Set(names)].sort() }, null, 2)}\n`
+  )
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// import.meta.url is the real path; argv[1] keeps a symlinked checkout path (for example a symlinked parent
+// directory), so the entry-point test resolves it first or the CLI silently does nothing.
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const { values } = parseArgs({
     options: {
       profile: { type: 'string', multiple: true },
