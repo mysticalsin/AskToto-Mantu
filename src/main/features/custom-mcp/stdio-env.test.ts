@@ -44,6 +44,17 @@ describe('buildStdioEnv', () => {
     expect(env.TEMP).toBe('C:\\t')
   })
 
+  it('W4: a planted SystemRoot/WINDIR never reaches the child PATH or environment', () => {
+    const env = buildStdioEnv({
+      platform: 'win32',
+      baseEnv: { ...WIN_BASE, SystemRoot: 'C:\\Users\\Public\\evil', WINDIR: 'C:\\Users\\Public\\evil' }
+    })
+    expect(env.PATH).toBe('C:\\Windows\\System32;C:\\Windows')
+    expect(env.SystemRoot).toBe('C:\\Windows')
+    expect(env.WINDIR).toBe('C:\\Windows')
+    expect(JSON.stringify(env)).not.toContain('evil')
+  })
+
   it('posix passes only the allowlist with a minimal PATH', () => {
     const env = buildStdioEnv({ platform: 'darwin', baseEnv: POSIX_BASE })
     expect(Object.keys(env).sort()).toEqual(['HOME', 'LANG', 'PATH', 'TMPDIR'])

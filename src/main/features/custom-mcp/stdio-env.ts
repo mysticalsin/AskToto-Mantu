@@ -1,3 +1,5 @@
+import { resolveWindowsSystemRoot } from '../../windows-system-root'
+
 /**
  * Environment for a stdio MCP server: an allowlist copied from the host environment, a minimal fixed
  * PATH, and the registration's own variables, which may never carry secrets or loader/runtime hooks.
@@ -53,7 +55,10 @@ export function buildStdioEnv(opts: StdioEnvOptions = {}): Record<string, string
     if (typeof v === 'string' && v !== '' && !v.includes('\0')) out[name] = v
   }
   if (win) {
-    const root = out.SystemRoot ?? 'C:\\Windows'
+    // W4: the child's PATH and SystemRoot come from the validated system root, never a raw planted variable.
+    const root = resolveWindowsSystemRoot(base)
+    out.SystemRoot = root
+    if (out.WINDIR !== undefined) out.WINDIR = root
     out.PATH = `${root}\\System32;${root}`
   } else {
     out.PATH = '/usr/bin:/bin'

@@ -22,13 +22,15 @@ import { constants as fsConstants, lstat, open, type FileHandle } from 'node:fs/
 import { join } from 'node:path'
 // Via logger.ts, never `electron-log` directly — see the note on the same import in updater.ts.
 import { mainLog as log } from './logger'
+import { resolveWindowsSystemRoot } from './windows-system-root'
 
 // Invoke Windows system tools by ABSOLUTE %SystemRoot%\System32 path, never bare name. Windows'
 // CreateProcess search order includes the current working directory, so a bare `powershell`/`icacls`
 // could execute an attacker-planted binary if AskToto is ever launched from an attacker-writable cwd —
 // and here that would subvert the very ACL check that decides whether to trust machine policy. An
 // absolute path removes cwd/PATH from the resolution entirely.
-const SYS32 = join(process.env.SystemRoot || process.env.windir || 'C:\\Windows', 'System32')
+// W4: SystemRoot/windir are only a validated hint (see windows-system-root.ts), never the sole source.
+const SYS32 = join(resolveWindowsSystemRoot(process.env), 'System32')
 /** The ONE name any main-process module may use for powershell. Exported (rather than each caller
  *  re-deriving or, worse, spelling a bare 'powershell.exe') so the invariant above holds repo-wide:
  *  no main-process module spells a bare 'powershell.exe'. */
