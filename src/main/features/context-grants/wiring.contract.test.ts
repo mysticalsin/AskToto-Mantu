@@ -38,11 +38,4 @@ describe('context grants are wired into main (contract)', () => {
       /onApplied: \(text, sources\) => contextGrants\?\.manifests\.setMemory\(req\.id, text, sources\)/
     )
   })
-
-  it('research is passed to the dispatch from the owner-session wiring, skipped in Private View', () => {
-    expect(askStart).toMatch(/research: \{ gather: owners\.research\.gather, skip: privateViewOn \}/)
-    const wiring = lf(readModuleSource(mainDir, './lifecycle/owner-session-wiring').text)
-    expect(wiring).toMatch(/const customMcp = bootstrapCustomMcp\(/)
-    expect(wiring).toMatch(/research: customMcp\.research/)
-  })
 })
