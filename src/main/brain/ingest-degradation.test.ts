@@ -67,6 +67,9 @@ vi.mock('../llm', () => ({ createStream: createStreamMock }))
  * after a mid-batch provider loss (MQA-023), and a connected Codex CLI never entering the waterfall at all
  * (MQA-029).
  */
+// Retention (S2): a generic-mode meeting needs a confident model call_type, or nothing is stored.
+const SALES_JSON = '{"call_type":{"category":"sales","confidence":0.9}}'
+
 describe('brain ingest — provider-degradation paths', () => {
   let userData: string
   let meetingsFolder: string
@@ -92,7 +95,7 @@ describe('brain ingest — provider-degradation paths', () => {
       return { abort: () => {} }
     }
   const respondJson =
-    (json = '{}') =>
+    (json = SALES_JSON) =>
     (opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
       queueMicrotask(() => {
         opts.handlers.onDelta(json)
@@ -108,7 +111,7 @@ describe('brain ingest — provider-degradation paths', () => {
     held.push(opts.handlers)
     return { abort: () => {} }
   }
-  const releaseHeld = (json = '{}'): void => {
+  const releaseHeld = (json = SALES_JSON): void => {
     for (const handlers of held.splice(0, held.length)) {
       handlers.onDelta(json)
       handlers.onDone({} as never)

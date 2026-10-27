@@ -49,7 +49,7 @@ function slotModel(opts: StreamOptions & { handlers: StreamHandlers }): StreamHa
       )
       return
     }
-    opts.handlers.onDelta('{}')
+    opts.handlers.onDelta('{"call_type":{"category":"sales","confidence":0.9}}')
     opts.handlers.onDone({})
   })
   return { abort: () => {} }

@@ -41,6 +41,9 @@ vi.mock('../llm', () => ({ createStream: createStreamMock }))
  * never got indexed. This suite covers the new `localLlm.fallback` last-resort candidate appended
  * to the END of pickProviderCandidates()'s cloud waterfall.
  */
+// Retention (S2): a generic-mode meeting needs a confident model call_type, or nothing is stored.
+const SALES_JSON = '{"call_type":{"category":"sales","confidence":0.9}}'
+
 describe('brain ingest — local last-resort index fallback', () => {
   let userData: string
   let meetingsFolder: string
@@ -63,7 +66,7 @@ describe('brain ingest — local last-resort index fallback', () => {
       return { abort: () => {} }
     }
   const respondJson =
-    (json = '{}') =>
+    (json = SALES_JSON) =>
     (opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
       queueMicrotask(() => {
         opts.handlers.onDelta(json)

@@ -1,0 +1,5 @@
+/** Retention rules inside the extraction prompt (enterprise plan D1, D2, D4, D7, D9). Kept terse because the small
+ *  on-device model's context slot is tight. Advisory only: the deterministic validator in brain-retention-filter.ts
+ *  is the authoritative guard and never trusts the model. */
+export const BRAIN_RETENTION_RULES = `- Retention: keep business content only. Omit entirely (never paraphrase) health, religion, ethnicity, politics, union, sexual-life, genetic, biometric, criminal, pregnancy, disability, family and personal-life content, and any e-mail, phone, address or ID. Signals, missed_signals, commitments, numeric_facts and feedback without a verbatim non-empty "quote" are omitted. Interviews: job-relevant evidence only (no age, nationality, family status, appearance, accent); account and deal null.
+- Add "call_type": {"category": "sales|recruiting|delivery|internal|personal|unknown", "confidence": 0-1}.`

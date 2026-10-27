@@ -2,6 +2,7 @@ import { BRAIN_EXTRACTION_PROMPT, MeetingExtractionSchema, type MeetingExtractio
 import { INJECTION_GUARD } from '@shared/prompts'
 import { alignQuote, extractNumerals, numeralDerivable, verifyNumericFact } from '@shared/grounding'
 import { redactSecrets } from '@shared/redact'
+import { stripContactPii } from '@shared/brain-contact-pii'
 import { localSlotTokens } from '../llm/local'
 import { EXTRACTION_REMINDER, fitWindowChars } from './local-extraction-fit'
 import { commitmentKey, pushUnique, slugify } from './store'
@@ -30,7 +31,9 @@ export function extractionWindowSize(first: { provider: string; model: string } 
 /** Apply optional secret redaction, then split the exact transcript text used for grounding. */
 export function prepareMeetingWindows(redactSensitive: boolean, transcriptMd: string, size: number): string[] {
   const overlap = Math.min(WINDOW_OVERLAP, Math.floor(size / 8))
-  return splitIntoWindows(redactSensitive ? redactSecrets(transcriptMd) : transcriptMd, size, overlap)
+  // Contact PII (e-mail, phone, address, national ID, IBAN) is always stripped before the model sees the text (D2).
+  const text = stripContactPii(redactSensitive ? redactSecrets(transcriptMd) : transcriptMd).text
+  return splitIntoWindows(text, size, overlap)
 }
 
 /** Strip markdown fences / stray prose around the JSON object a model may still emit. */

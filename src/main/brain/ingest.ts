@@ -47,6 +47,7 @@ import {
 // throws there (see llm/dust.ts's own note). dustcli.ts imports nothing from brain/, so no cycle.
 import { refreshDustCliSession } from '../dustcli'
 import { auditLog, mainLog } from '../logger'
+import { recordRetentionSkip, retainExtraction, retentionGate } from './retention-stage'
 import { appendTimeSavedEvent } from '../time-saved-log'
 import { estimateSecondBrainMinutes } from '@shared/time-saved-events'
 import {
@@ -979,18 +980,16 @@ export async function ingestExtraction(
   sourceDigest?: string,
   sourceRootId?: string
 ): Promise<void> {
-  // A persisted checkpoint can predate verification plumbing. Re-run deterministic verification before
-  // its merge so every recovered amount, date, commitment, and band uses the same grounding rules.
-  x = preparedText === undefined ? x : verifyExtraction(x, preparedText)
+  // A persisted checkpoint can predate verification and retention plumbing: re-verify, then apply the filter.
+  x = preparedText === undefined ? x : retainExtraction(s, verifyExtraction(x, preparedText), preparedText, md)
   const key = indexKey ?? basename(file)
+  if (x.retention_skipped) {
+    const v = sourceVersion ?? (await meetingSourceVersion(file))
+    return recordRetentionSkip(x, key, v, [sourceDigest, sourceRootId], (m) => updateIndex(s, m))
+  }
   const sourceMode = readMeetingSourceMode(md)
-  // Frontmatter dates aren't always bare tokens: hand-authored or vault-exported files commonly quote
-  // the value (`date: "2024-01-15T10:00:00.000Z"`), and a naive \S+ match would keep the quote marks,
-  // producing a value that fails Date.parse() downstream and later renders as an obviously broken
-  // 'NaN days'. Strip optional wrapping quotes and validate before trusting either field; `start:`
-  // (the meeting's actual start time) is tried when `date:` is missing or unparseable, then the file's
-  // own mtime as a last resort, so a blank/garbage date never silently sorts as the oldest thing on
-  // the Commitment Ledger.
+  // Frontmatter dates may be quoted (hand-authored or vault-exported files), so validate before trusting
+  // them: `date:`, then `start:`, then the file's mtime, so a blank or garbage date never sorts as oldest.
   const readFrontmatterDate = (field: 'date' | 'start'): string | null => {
     const raw = readMeetingFields(md)[field]
     return raw && !Number.isNaN(Date.parse(raw)) ? raw : null
@@ -1023,9 +1022,7 @@ export async function ingestExtraction(
   // These are trusted provenance stamps, never model-authored extraction fields.
   x.source_mode = sourceMode
   x.source_use = classifyMeetingSourceUse(sourceMode)
-  // Team attribution: the shared folder's owner label for a transcript ingested from a team folder, '' for
-  // the user's own meetings. source_mode/source_use still come from the transcript's OWN frontmatter, so a
-  // teammate's meeting keeps its real mode — source_team only records WHOSE folder it arrived from.
+  // Team attribution: the shared folder's owner label ('' for own meetings); mode/use stay the transcript's own.
   x.source_team = sourceTeam ?? ''
   // Correction-engine wiring: BOTH display rewrite (applyCorrections) and file routing
   // (mergeExtraction) share the SAME union alias map (readAliasMap — entity-file aliases ∪
@@ -1060,12 +1057,12 @@ export async function ingestExtraction(
   const aliasMap = readAliasMap(s)
   applyCorrections(x, aliasMap)
   await writeMeetingExtraction(s, extractionSlug(key), x)
-  await mergeExtraction(s, x, ref, aliasMap, preparedText)
-  // Task MI-5: regenerate the touched entity pages + this meeting's note card right after every merge —
-  // live AND backfill alike (index regeneration is throttled separately; see finishJob/maybeFinishDrain
-  // below, which mirrors exactly how lintBrain itself batches). No-ops entirely when publishBrainPages
-  // is off, so this costs nothing when the mirror isn't in use.
-  await trackedPublication(() => publishForExtraction(s, x, ref, aliasMap))
+  // Recruiting and delivery calls are tagged and stored, never merged into the sales entities or the wiki mirror.
+  const sales = x.call_type?.category !== 'recruiting' && x.call_type?.category !== 'delivery'
+  if (sales) await mergeExtraction(s, x, ref, aliasMap, preparedText)
+  // Task MI-5: regenerate the touched entity pages + note card after every merge (live and backfill; the
+  // index regeneration is throttled separately). No-ops when publishBrainPages is off.
+  if (sales) await trackedPublication(() => publishForExtraction(s, x, ref, aliasMap))
   const version = sourceVersion ?? (await meetingSourceVersion(file))
   await updateIndex(s, (idx) => {
     idx.ingested[key] = {
@@ -1139,6 +1136,8 @@ async function runExtractionStage(job: Job): Promise<JobResult> {
       return { job, s, ok: false, error: new Error('Meeting source receipt is unavailable.'), unreadable: true }
     }
     const md = source.text
+    const skip = retentionGate(s, md)
+    if (skip) return { job, s, ok: true, x: skip, md, sourceDigest, sourceRootId }
     // A read failure says nothing about the transcript, so it must not spend an attempt.
     if (job.strategy === 'reconcile') {
       // Extraction persistence happens before entity/graph merge so a crash can leave a valid meeting
