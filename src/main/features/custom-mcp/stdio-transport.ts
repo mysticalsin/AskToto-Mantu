@@ -18,6 +18,8 @@ export interface StdioSpawnOptions {
   readonly windowsHide: true
   readonly env: Readonly<Record<string, string>>
   readonly stdio: ['pipe', 'pipe', 'pipe']
+  /** True only for a vetted `.cmd`/`.bat` shim whose command line cmdShimSpawn already quoted. */
+  readonly windowsVerbatimArguments: boolean
 }
 
 /** The slice of a ChildProcess the transport uses (so tests can inject a fake). */
@@ -47,6 +49,8 @@ export interface StdioTransportOptions {
   readonly killTree: (child: StdioChild) => void
   readonly maxLineBytes?: number
   readonly graceMs?: number
+  /** From cmdShimSpawn only (see StdioSpawnOptions). */
+  readonly windowsVerbatimArguments?: boolean
 }
 
 export class StdioTransport implements Transport {
@@ -78,7 +82,8 @@ export class StdioTransport implements Transport {
       shell: false,
       windowsHide: true,
       env: this.opts.env,
-      stdio: ['pipe', 'pipe', 'pipe']
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsVerbatimArguments: this.opts.windowsVerbatimArguments === true
     })
     this.child = child
     child.on('error', (e) => {

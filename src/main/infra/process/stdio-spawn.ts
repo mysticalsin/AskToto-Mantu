@@ -8,6 +8,8 @@ import { type ChildProcess, spawn, type SpawnOptions } from 'node:child_process'
 export const spawnStdio = (command: string, args: readonly string[], options: SpawnOptions): ChildProcess =>
   spawn(command, [...args], {
     ...options,
+    shell: false,
     detached: process.platform !== 'win32',
-    windowsVerbatimArguments: process.platform === 'win32' && /(^|[\\/])cmd(\.exe)?$/i.test(command)
+    // Only the caller's explicit flag (from cmdShimSpawn) can switch quoting off; a pinned cmd.exe is not a shim.
+    windowsVerbatimArguments: process.platform === 'win32' && options.windowsVerbatimArguments === true
   })
