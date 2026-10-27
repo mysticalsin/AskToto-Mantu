@@ -206,6 +206,12 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['tasks/desktop-action-task-runtime.ts::desktop-action-tasks.bin', store('desktop-action-tasks.bin')],
   ['task-browser/task-browser-runtime.ts::task-browser-disclosure.txt', store('task-browser-disclosure.txt')],
   ['time-saved-log.ts::time-saved.jsonl', store('time-saved.jsonl')],
+  [
+    'lifecycle/startup-reason.ts::metis-startup-reason.json',
+    skip(
+      'content-free startup quit codes in the OS temp dir (outside userData, no personal data); overwritten per launch and cleared by the OS temp cleanup'
+    )
+  ],
   ['update/update-receipt.ts::update-receipt.json', store('update-receipt.json')],
   ['voice/safe-targets.ts::con.txt', skip('a reserved device name tested against, not a file written')],
   ['voice/safe-targets.ts::${stem}.txt', skip('a note the owner asked for, written to their Documents folder')],
