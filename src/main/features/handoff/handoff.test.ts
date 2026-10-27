@@ -140,7 +140,7 @@ describe('parseHandoffEnvelope', () => {
     expect(parseHandoffEnvelope(make({ payload: inject }), NOW)).toEqual({ ok: false, reason: 'bad_payload' })
     const unknown = { kind: 'desktop.google_search' as never, data: { q: 'x' } as never }
     expect(parseHandoffEnvelope(make({ payload: unknown }), NOW)).toEqual({ ok: false, reason: 'bad_payload' })
-    const unsafe = { kind: 'note' as const, data: { title: 'a‮b' } }
+    const unsafe = { kind: 'note' as const, data: { title: 'a\u202Eb' } }
     expect(parseHandoffEnvelope(make({ payload: unsafe }), NOW)).toEqual({ ok: false, reason: 'bad_payload' })
   })
 })

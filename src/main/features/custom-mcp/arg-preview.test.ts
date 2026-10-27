@@ -20,9 +20,9 @@ describe('write-card argument previews (G63-2)', () => {
   })
 
   it('escapes controls, zero-width and bidi characters instead of hiding them', () => {
-    const { args } = previewArgs({ text: 'ok‮evil​\nx⁦' })
+    const { args } = previewArgs({ text: 'ok\u202Eevil\u200B\nx\u2066' })
     expect(args[0]!.preview).toBe('ok\\u{202E}evil\\u{200B}\\u{000A}x\\u{2066}')
-    expect(args[0]!.preview).not.toMatch(/[‮​\n⁦]/u)
+    expect(args[0]!.preview).not.toMatch(/[\u202E\u200B\n\u2066]/u)
   })
 
   it('caps how many arguments are shown and counts the rest', () => {

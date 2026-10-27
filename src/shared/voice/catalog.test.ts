@@ -61,7 +61,7 @@ describe('voice catalog: validation is the argument boundary', () => {
   })
 
   it('keeps quotes, script words and emoji as valid text (the adapters make them harmless)', () => {
-    for (const title of ['say "hi"', 'end tell', '& do shell script "id"', "it's", '😀 👩‍💻', 'a;b|c`d`$(e)']) {
+    for (const title of ['say "hi"', 'end tell', '& do shell script "id"', "it's", '😀 👩\u200D💻', 'a;b|c`d`$(e)']) {
       expect(validateDesktopRequest({ id: 'desktop.create_note', args: { title } }), title).not.toBeNull()
     }
   })

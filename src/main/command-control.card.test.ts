@@ -97,7 +97,7 @@ describe('the card state main publishes', () => {
   it('refuses to propose an action it cannot preview, so a card is never shown without the exact consequence', () => {
     const { control, states } = make()
     expect(() =>
-      control.propose(OWNER, { id: 'desktop.create_note', args: { title: 'a‮b' } } as DesktopActionRequest)
+      control.propose(OWNER, { id: 'desktop.create_note', args: { title: 'a\u202Eb' } } as DesktopActionRequest)
     ).toThrow('preview_unavailable')
     expect(states.at(-1)).toEqual({ proposalId: null })
   })

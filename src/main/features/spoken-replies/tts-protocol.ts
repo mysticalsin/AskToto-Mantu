@@ -31,7 +31,7 @@ export const MAX_VOICE_LIST_CHARS = 64 * 1024
  */
 export function parseVoiceList(stdout: string): TtsVoice[] | null {
   if (stdout.length > MAX_VOICE_LIST_CHARS) return null
-  const text = stdout.replace(/^﻿/, '').trim()
+  const text = stdout.replace(/^\uFEFF/, '').trim()
   if (!text) return null
   let value: unknown
   try {

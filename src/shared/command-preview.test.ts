@@ -67,7 +67,7 @@ describe('previewForDesktopAction (catalog templates, never the transcript)', ()
     expect(previewForDesktopAction(note('x'.repeat(121)), 'darwin')).toBeNull()
     expect(previewForDesktopAction(note('Groceries\u0007'), 'darwin')).toBeNull()
     expect(previewForDesktopAction(note('line one\nline two'), 'darwin')).toBeNull()
-    expect(previewForDesktopAction(note('Groceries‮gnp.exe'), 'darwin')).toBeNull()
+    expect(previewForDesktopAction(note('Groceries\u202Egnp.exe'), 'darwin')).toBeNull()
     expect(previewForDesktopAction({ id: 'desktop.open_arc', args: {} }, 'linux')).toBeNull()
     expect(
       previewForDesktopAction({ id: 'desktop.format_disk', args: {} } as unknown as DesktopActionRequest)

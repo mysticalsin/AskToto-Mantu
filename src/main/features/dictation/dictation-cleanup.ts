@@ -30,7 +30,7 @@ export function verifyNoInvention(raw: string, candidate: string): boolean {
 
 /** One clean line: invisible marks dropped, every run of whitespace a single space, no leading or trailing space. */
 export function collapseWhitespace(text: string): string {
-  return text.replace(/[​-‍⁠﻿]/g, '').replace(/\s+/g, ' ').trim()
+  return text.replace(/[\u200B-\u200D\u2060\uFEFF]/g, '').replace(/\s+/g, ' ').trim()
 }
 
 // A filler is a whole word, not part of a longer word, a hyphenated word, a contraction or a token such as `a,um`.

@@ -39,6 +39,6 @@ describe('parseVoiceList (G27)', () => {
     expect(parseVoiceList(' '.repeat(MAX_VOICE_LIST_CHARS + 1))).toBeNull()
   })
   it('accepts a UTF-8 byte order mark before the JSON', () => {
-    expect(parseVoiceList('﻿[{"id":"a","name":"A","language":"en-US"}]')).toHaveLength(1)
+    expect(parseVoiceList('\uFEFF[{"id":"a","name":"A","language":"en-US"}]')).toHaveLength(1)
   })
 })

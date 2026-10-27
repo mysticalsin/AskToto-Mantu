@@ -89,7 +89,7 @@ const TRIPLE_QUOTE_RUN = /"{3,}/g
  * the quotes. Every other character, quote pair and tag is untouched.
  */
 export function neutralizeDelimiters(text: string): string {
-  return text.replace(BLOCK_TAG, '‹$1context-data').replace(TRIPLE_QUOTE_RUN, (run) => run.split('').join('​'))
+  return text.replace(BLOCK_TAG, '‹$1context-data').replace(TRIPLE_QUOTE_RUN, (run) => run.split('').join('\u200B'))
 }
 
 const attr = (value: string): string => value.replace(/[^\w .,:()/#@+-]/gu, '').slice(0, 80)
