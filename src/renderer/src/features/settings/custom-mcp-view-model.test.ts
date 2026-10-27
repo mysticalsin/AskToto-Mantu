@@ -5,6 +5,7 @@ import {
   describeError,
   serverActions,
   statusChip,
+  researchDisclosure,
   toggleResearchTool,
   toServerRow
 } from './custom-mcp-view-model'
@@ -16,6 +17,7 @@ const tool = (name: string, over: Partial<CustomMcpToolView> = {}): CustomMcpToo
   effect: 'read',
   allowed: true,
   research: false,
+  researchable: true,
   ...over
 })
 const view = (over: Partial<CustomMcpView> = {}): CustomMcpView => ({
@@ -69,6 +71,10 @@ describe('toServerRow', () => {
       ['hidden', false, false]
     ])
   })
+  it('offers no Use for Ask for a tool main would refuse (not one query argument) (REVIEW-S1419-P3-3)', () => {
+    const row = toServerRow(view({ tools: [tool('multi_arg', { researchable: false })] }))
+    expect(row.tools[0].canUseForAsk).toBe(false)
+  })
   it('offers no Use for Ask while the server is not on', () => {
     const row = toServerRow(view({ state: 'disabled', tools: [tool('search_docs')] }))
     expect(row.tools[0].canUseForAsk).toBe(false)
@@ -80,9 +86,9 @@ describe('toServerRow', () => {
     expect(Object.keys(row.tools[0])).not.toContain('html')
   })
   it('truncates very long descriptions and strips control characters', () => {
-    const row = toServerRow(view({ tools: [tool('t', { description: `a\u0000b‮${'x'.repeat(2000)}` })] }))
+    const row = toServerRow(view({ tools: [tool('t', { description: `a\u0000b\u202e${'x'.repeat(2000)}` })] }))
     expect(row.tools[0].description.length).toBeLessThanOrEqual(400)
-    expect(row.tools[0].description).not.toMatch(/[\u0000‮]/)
+    expect(row.tools[0].description).not.toMatch(/[\u0000\u202e]/)
   })
   it('exposes only hasSecret, never secret material', () => {
     const row = toServerRow({ ...view({ authType: 'bearer', hasSecret: true }), secret: 'sk-fake' } as CustomMcpView)
@@ -129,6 +135,21 @@ describe('toggleResearchTool', () => {
     expect(toggleResearchTool(v, 'a', false)).toEqual([])
     expect(toggleResearchTool(v, 'w', true)).toEqual(['a'])
     expect(toggleResearchTool(v, 'unknown', true)).toEqual(['a'])
+  })
+})
+
+describe('researchDisclosure (REVIEW-S1419-P2-3)', () => {
+  it('says the typed question leaves the device to this server, and that meetings do not', () => {
+    const text = researchDisclosure(
+      toServerRow(view({ label: 'Docs', target: 'mcp.example.test', tools: [tool('a')] }))
+    )
+    expect(text).toContain('sends the question you type in Ask')
+    expect(text).toContain('Docs (mcp.example.test)')
+    expect(text).toContain('never sent')
+  })
+  it('shows nothing when no tool can take the opt-in', () => {
+    expect(researchDisclosure(toServerRow(view({ tools: [tool('w', { effect: 'create' })] })))).toBeNull()
+    expect(researchDisclosure(toServerRow(view({ state: 'disabled', tools: [tool('a')] })))).toBeNull()
   })
 })
 

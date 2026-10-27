@@ -7,6 +7,7 @@ import {
   buildHttpsDraft,
   describeError,
   serverActions,
+  researchDisclosure,
   toggleResearchTool,
   toServerRow,
   type ChipTone
@@ -75,7 +76,7 @@ export function CustomMcpSection(): JSX.Element {
   return (
     <Section
       title="Custom MCP servers"
-      desc="Read-only research sources you add yourself. Nothing is used until you review its tools and turn it on, and your organisation can block any server."
+      desc="Read-only research sources you add yourself. Nothing is used until you review its tools and turn it on, and your organisation can block any server. A tool you tick for Ask receives the question you type; it is the only thing sent."
       icon={Plug}
     >
       <div className="flex flex-col gap-2">
@@ -133,12 +134,15 @@ export function CustomMcpSection(): JSX.Element {
                               )
                             }
                           />
-                          Use for Ask
+                          Use for Ask (sends your question to this server)
                         </label>
                       )}
                     </li>
                   ))}
                 </ul>
+              )}
+              {researchDisclosure(row) && (
+                <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">{researchDisclosure(row)}</p>
               )}
               <div className="flex flex-wrap gap-2">
                 {act.enable && (
