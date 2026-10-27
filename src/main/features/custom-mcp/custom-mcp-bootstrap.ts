@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { app, safeStorage, type IpcMain, type IpcMainInvokeEvent } from 'electron'
@@ -71,6 +72,14 @@ export interface CustomMcpBootstrapDeps {
 async function readUserManaged(userDataPath: () => string): Promise<string | null> {
   try {
     return await readFile(join(userDataPath(), 'managed-config.json'), 'utf8')
+  } catch {
+    return null
+  }
+}
+
+function readUserManagedSync(userDataPath: () => string): string | null {
+  try {
+    return readFileSync(join(userDataPath(), 'managed-config.json'), 'utf8')
   } catch {
     return null
   }
@@ -175,5 +184,13 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
     service
   })
   // The real policy source for the Microsoft 365 Settings card: admin `customMcp.m365.enabled`, off under the kill switch.
-  return { registry, service, research, m365Allowed: (): boolean => m365PolicyAllows(policy) }
+  // AUDIT3-N6: the per-user layer is re-read from disk at call time (a few bytes, Settings-card cadence), so this
+  // answer never trails a user-file change until some custom-MCP call happens to refresh the cached copy.
+  const m365Policy: () => CustomMcpPolicy = deps.policy
+    ? policy
+    : () => {
+        userManaged = readUserManagedSync(deps.userDataPath)
+        return policy()
+      }
+  return { registry, service, research, m365Allowed: (): boolean => m365PolicyAllows(m365Policy) }
 }
