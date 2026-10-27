@@ -147,6 +147,7 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
   async function headersFor(reg: Registration, onFail?: EntraFailure): Promise<Record<string, string> | null> {
     if (reg.auth.type === 'none') return {}
     if (reg.auth.type === 'entra') {
+      if (reg.state !== 'enabled' && reg.state !== 'degraded') return {} // S13-3: no bearer before enable
       const r = (await deps.entra?.headers(reg.auth.scope)) ?? { ok: false as const, refusal: 'call_failed' as const }
       if (r.ok) return r.headers
       onFail?.(r)
@@ -762,8 +763,7 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
       const updated = await deps.registry.update(id, (r) => ({ ...r, state: 'disabled', reviewToken: undefined }))
       if (updated) {
         remember(updated)
-        const transport = updated.transport.kind
-        audit('custom_mcp.registry', { serverId: updated.id, outcome: 'disabled', transport })
+        audit('custom_mcp.registry', { serverId: updated.id, outcome: 'disabled', transport: updated.transport.kind })
       }
       return updated ? { ok: true, server: toView(updated) } : fail('not_found')
     },
