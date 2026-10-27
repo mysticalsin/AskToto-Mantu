@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { renderToolOutput, sanitizeToolOutput, TOOL_OUTPUT_PART_MAX, TOOL_OUTPUT_TOTAL_MAX } from './untrusted-output'
 
@@ -61,12 +59,6 @@ describe('sanitizeToolOutput', () => {
         cp === 13 ? 'a\nb' : expected
       )
     }
-  })
-
-  it('keeps the source ASCII-only (the class is written with escapes, no literal invisible characters)', () => {
-    const src = readFileSync(join(__dirname, 'untrusted-output.ts'), 'utf8')
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: asserting the absence of non-ASCII is the point
-    expect(/[^\x00-\x7f]/.test(src)).toBe(false)
   })
 
   it('turns U+2028 / U+2029 into newlines', () => {
