@@ -82,9 +82,13 @@ describe.runIf(isWin)('custom-mcp win-spawn on real Windows', () => {
     expect(r.out).toContain('cmd-ok arg1')
   })
 
-  it('refuses cmd.exe metacharacters in .cmd arguments and never runs the injected command', () => {
+  it('refuses cmd.exe metacharacters in .cmd arguments and never runs the injected command', async () => {
     const cmd = path.join(dir, 'meta.cmd')
-    writeFileSync(cmd, '@echo off\r\necho hi\r\n')
+    const control = path.join(dir, 'control.txt')
+    // Control: with a safe argument the same shim does run the file, so an absent marker below means refusal, not a dead shim.
+    writeFileSync(cmd, `@echo off\r\necho ran> "${control}"\r\n`)
+    expect((await run(buildSpawn({ command: cmd, args: ['safe'] }))).code).toBe(0)
+    expect(existsSync(control)).toBe(true)
     const marker = path.join(dir, 'pwned.txt')
     for (const bad of ['a&echo x>"' + marker + '"', 'a|b', 'a^b', '%PATH%', 'a"b', 'a\nb', '(x)', '!x', '<x']) {
       expect(() => buildSpawn({ command: cmd, args: [bad] }), bad).toThrow(/refusing to spawn/)
