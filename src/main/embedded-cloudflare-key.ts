@@ -121,6 +121,13 @@ export function importEmbeddedCloudflareKey(): void {
   }
 
   try {
+    // N3 (SEC-212 W2): the shipped key is bound to the shipped endpoint, exactly as in restoreEmbeddedCloudflareKey.
+    // Re-pin METIS_WORKER_URL first and write nothing when that did not take (never burns the marker).
+    if (getSettings().cloudflareBaseUrl !== METIS_WORKER_URL) setSettings({ cloudflareBaseUrl: METIS_WORKER_URL })
+    if (getSettings().cloudflareBaseUrl !== METIS_WORKER_URL) {
+      mainLog.warn('[embedded-cloudflare-key] could not pin the shipped Cloudflare address; the key was not seeded')
+      return
+    }
     setApiKey('cloudflare', cred.token)
     auditLog('key.set', { provider: 'cloudflare', source: 'embedded-default' })
     mainLog.info('[embedded-cloudflare-key] seeded the embedded Cloudflare credential')

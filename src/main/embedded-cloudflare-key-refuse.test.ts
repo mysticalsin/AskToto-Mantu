@@ -11,7 +11,8 @@ const state = vi.hoisted(() => ({
   settings: { cloudflareBaseUrl: '' } as Record<string, unknown>,
   keys: {} as Record<string, string>,
   userData: '',
-  plaintext: ''
+  plaintext: '',
+  pinFails: false
 }))
 
 vi.mock('electron', () => ({ app: { getPath: () => state.userData, isPackaged: false } }))
@@ -27,7 +28,7 @@ vi.mock('./store', () => ({
   },
   getSettings: () => state.settings,
   setSettings: (patch: Record<string, unknown>) => {
-    Object.assign(state.settings, patch)
+    if (!state.pinFails) Object.assign(state.settings, patch)
   }
 }))
 
@@ -111,5 +112,29 @@ describe('NEW-2 — a direct account-token-shaped embedded payload is treated as
     importEmbeddedCloudflareKey()
     expect(state.keys.cloudflare).toBe(key)
     expect(state.settings.cloudflareBaseUrl).toBe(METIS_WORKER_URL)
+  })
+
+  describe('N3 — the first-launch seed never binds the shipped key to a non-shipped URL', () => {
+    afterEach(() => {
+      state.pinFails = false
+    })
+
+    it('re-pins METIS_WORKER_URL before writing the key when the base URL points elsewhere', () => {
+      const key = goodKey()
+      state.plaintext = key
+      state.settings = { cloudflareBaseUrl: 'https://evil.example/v1' }
+      importEmbeddedCloudflareKey()
+      expect(state.settings.cloudflareBaseUrl).toBe(METIS_WORKER_URL)
+      expect(state.keys.cloudflare).toBe(key)
+    })
+
+    it('writes no key when the shipped URL could not be re-pinned', () => {
+      state.plaintext = goodKey()
+      state.pinFails = true
+      state.settings = { cloudflareBaseUrl: 'https://evil.example/v1' }
+      importEmbeddedCloudflareKey()
+      expect(state.keys.cloudflare).toBeUndefined()
+      expect(state.settings.cloudflareBaseUrl).toBe('https://evil.example/v1')
+    })
   })
 })
