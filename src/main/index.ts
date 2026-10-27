@@ -885,7 +885,7 @@ import { visionCheckContextFromSettings } from './screen-check-context'
 import {
   listMeetingsNeedingRecap,
   recallRead,
-  deleteMeeting,
+  deleteMeetingAndRetract as deleteMeeting,
   deleteMeetingAtPath,
   updateMeetingRecap,
   updateMeetingTranscript,
