@@ -1,4 +1,4 @@
-import { OPERATOR_D1_ID, OPERATOR_D1_NAME, OPERATOR_WORKER } from './vault'
+import { OPERATOR_D1_NAME, OPERATOR_WORKER } from './vault'
 
 export const CF_TOKEN_MISSING = 'Connect Cloudflare (login) on Keys.'
 export const CF_TOKEN_REJECTED = 'Cloudflare API rejected the token. Rotate it on Keys.'
@@ -106,11 +106,10 @@ export async function pullCloudflareOverview(opts: {
   let d1Id: string | null = null
   if (d1Res.status >= 200 && d1Res.status < 300) {
     const d1s = asList(await d1Res.json())
-    const hit =
-      d1s.find((d) => d.uuid === OPERATOR_D1_ID || d.id === OPERATOR_D1_ID) ??
-      d1s.find((d) => d.name === OPERATOR_D1_NAME)
+    // Found by name: the database ID lives in deployment config (wrangler.jsonc), not in this source (SEC-212 W7).
+    const hit = d1s.find((d) => d.name === OPERATOR_D1_NAME)
     d1Name = hit?.name ?? OPERATOR_D1_NAME
-    d1Id = (hit?.uuid || hit?.id) ?? OPERATOR_D1_ID
+    d1Id = (hit?.uuid || hit?.id) ?? null
   }
 
   const gql = await fetchImpl('https://api.cloudflare.com/client/v4/graphql', {

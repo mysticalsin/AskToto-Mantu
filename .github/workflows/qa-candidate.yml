@@ -111,6 +111,11 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22.22.3
+      # SEC-212 M7: a candidate is never built from a tree with a high or critical advisory (same gate as release.yml).
+      # --ignore-scripts: the audit reads the lockfile and installed tree only; no dependency script runs here.
+      - run: npm ci --ignore-scripts
+      - name: Dependency audit (block on high and critical)
+        run: node scripts/check-audit.mjs
       # A dispatch fails on a problem. A pull request only warns, so the glue runs before the cut depends on it.
       - name: The version is legal for this ref and unused on the feed
         env:

@@ -98,6 +98,9 @@ const releasePlans = {
         env: { ASKTOTO_MAC_ARCHES: 'arm64,x64' }
       }
     ),
+    nodeScript('scripts/check-electron-fuses.mjs', ['release/mac-universal'], {
+      name: 'Check Electron fuses in mac package'
+    }),
     nodeScript(
       'scripts/check-packaged-runtime.mjs',
       ['mac', '--arches=arm64,x64', '--macho-arches=arm64,x64', '--post-sign'],
@@ -123,6 +126,9 @@ const releasePlans = {
     npmRun('build', { name: 'Build desktop app' }),
     buildTool(['--config', 'electron-builder.win.yml', '--win', 'nsis', '--x64', '--publish', 'never'], {
       name: 'Package Windows app'
+    }),
+    nodeScript('scripts/check-electron-fuses.mjs', ['release/win-unpacked'], {
+      name: 'Check Electron fuses in Windows package'
     }),
     nodeScript('scripts/check-packaged-runtime.mjs', ['win', '--post-sign'], {
       name: 'Check Windows packaged runtime'
@@ -174,7 +180,8 @@ const releasePlans = {
       {
         name: 'Package MAS app'
       }
-    )
+    ),
+    nodeScript('scripts/check-electron-fuses.mjs', ['release'], { name: 'Check Electron fuses in MAS package' })
   ],
   'win-store': [
     nodeScript('scripts/check-ffmpeg-sidecar.mjs', ['win'], { name: 'Check Windows ffmpeg sidecar' }),
@@ -205,7 +212,10 @@ const releasePlans = {
       {
         name: 'Package Windows Store app'
       }
-    )
+    ),
+    nodeScript('scripts/check-electron-fuses.mjs', ['release-appx'], {
+      name: 'Check Electron fuses in Windows Store package'
+    })
   ]
 }
 

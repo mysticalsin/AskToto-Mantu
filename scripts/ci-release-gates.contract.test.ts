@@ -101,6 +101,15 @@ describe('M7 — the release audit gate blocks high and critical', () => {
     expect(release).not.toMatch(/npm audit --audit-level=critical/)
   })
 
+  it('M7: the qa-candidate lane audits dependencies before any build job can start', () => {
+    const guard = allJobs.find((j) => j.file === 'qa-candidate.yml' && j.id === 'guard')
+    expect(guard, 'qa-candidate.yml guard job').toBeDefined()
+    expect(guard?.text).toMatch(/run: npm ci --ignore-scripts/)
+    expect(guard?.text).toMatch(/run: node scripts\/check-audit\.mjs/)
+    const build = allJobs.filter((j) => j.file === 'qa-candidate.yml' && /^ {4}needs:\s*guard\s*$/m.test(j.text))
+    expect(build.length).toBeGreaterThan(0)
+  })
+
   it('check-audit.mjs fails on high and critical and has no blanket high pass', () => {
     const gate = readFileSync(join(root, 'scripts', 'check-audit.mjs'), 'utf8')
     expect(gate).toContain("v.severity !== 'high' && v.severity !== 'critical'")

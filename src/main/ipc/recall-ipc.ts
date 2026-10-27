@@ -377,7 +377,8 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
       residue = await eraseDeleteAllResidue({
         userData: () => app.getPath('userData'),
         partitionId: () => (access.status === 'ok' ? access.partitionId : null),
-        brainRoot: () => brainDir(settings)
+        brainRoot: () => brainDir(settings),
+        meetingsFolder: () => folder
       })
     } catch {
       residue = { ok: false, failed: ['unknown'] }
@@ -411,7 +412,7 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
         ...result,
         ok: false,
         error:
-          'Deleted the transcripts, but some other Métis data (a knowledge-store backup, voice signatures, import jobs or activity logs) could not be removed. Close anything using the meetings folder, then try again.'
+          'Deleted the transcripts, but some other Métis data (a knowledge-store backup, conversations, remembered preferences, voice signatures, import jobs, crash reports or activity logs) could not be removed. Close anything using the meetings folder, then try again.'
       }
     }
     return result

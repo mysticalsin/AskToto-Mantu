@@ -279,7 +279,10 @@ describe('recall IPC', () => {
         join(dirs.userData, 'voiceprints.bin'),
         join(dirs.userData, 'import-jobs', 'job.json'),
         join(dirs.userData, 'time-saved.jsonl'),
-        join(dirs.userData, 'meeting-journal', 'j.bin')
+        join(dirs.userData, 'meeting-journal', 'j.bin'),
+        // SEC-212 NEW-7: conversations and remembered preferences are part of "all Métis data" too
+        join(dirs.userData, 'conversations', 'legacy.bin'),
+        join(dirs.userData, 'user-memory', 'legacy.um1')
       ]
       put(backup)
       put(note)

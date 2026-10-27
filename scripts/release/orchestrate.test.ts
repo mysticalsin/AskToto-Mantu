@@ -127,6 +127,15 @@ describe('release plan invariants', () => {
     )
   })
 
+  it('NEW-3: every release plan checks the Electron fuses of the package after electron-builder', () => {
+    for (const target of Object.keys(releasePlans) as (keyof typeof releasePlans)[]) {
+      const commands = commandText(target)
+      const pack = commands.findIndex((command) => /(^|\s)electron-builder\s/.test(command))
+      expect(pack, `${target} has an electron-builder step`).toBeGreaterThanOrEqual(0)
+      expect(stepIndex(commands, 'scripts/check-electron-fuses.mjs'), target).toBeGreaterThan(pack)
+    }
+  })
+
   it('keeps platform-specific Electron Builder configuration in the release targets', () => {
     expect(commandText('win').join('\n')).toContain(
       'electron-builder --config electron-builder.win.yml --win nsis --x64'

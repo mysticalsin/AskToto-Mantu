@@ -126,7 +126,7 @@ async function brainSiblings(host: Pick<ErasureHost, 'brainRoot'>): Promise<stri
 /** Notes the meeting participant filed under `Inbox/` in the meetings folder (CAP-41); the folder's other files are not ours. */
 const OWN_PARTICIPANT_NOTE = /^participant-notes-[0-9a-f]{32}\.md$/
 
-async function participantNotes(host: ErasureHost): Promise<string[]> {
+async function participantNotes(host: Pick<ErasureHost, 'meetingsFolder'>): Promise<string[]> {
   try {
     const dir = join(host.meetingsFolder(), 'Inbox')
     return (await readdir(dir)).filter((n) => OWN_PARTICIPANT_NOTE.test(n)).map((n) => join(dir, n))
@@ -138,7 +138,7 @@ async function participantNotes(host: ErasureHost): Promise<string[]> {
 /** Drafts and half-written saves Métis itself leaves in the meetings folder. */
 const OWN_LEFTOVER = /^(?:\.autosave-draft-.*\.md|.+\.md\.[0-9a-f]+\.tmp)$/
 
-async function leftovers(host: ErasureHost): Promise<string[]> {
+async function leftovers(host: Pick<ErasureHost, 'meetingsFolder'>): Promise<string[]> {
   try {
     const folder = host.meetingsFolder()
     return (await readdir(folder)).filter((n) => OWN_LEFTOVER.test(n)).map((n) => join(folder, n))
@@ -147,7 +147,7 @@ async function leftovers(host: ErasureHost): Promise<string[]> {
   }
 }
 
-async function crashLogs(host: ErasureHost): Promise<string[]> {
+async function crashLogs(host: Pick<ErasureHost, 'userData'>): Promise<string[]> {
   try {
     return (await readdir(host.userData()))
       .filter((n) => /^crash-.*\.log$/.test(n))
@@ -164,7 +164,7 @@ const CRASHPAD_DUMP_FOLDERS = ['completed', 'pending', 'new', 'attachments', 're
  * The minidump files themselves (process memory, which can hold transcript text). The folders stay so the crash
  * handler, which keeps running, can still record the next crash (G95 P-05).
  */
-async function minidumps(host: ErasureHost): Promise<string[]> {
+async function minidumps(host: Pick<ErasureHost, 'userData'>): Promise<string[]> {
   const out: string[] = []
   for (const folder of CRASHPAD_DUMP_FOLDERS) {
     const dir = join(host.userData(), 'Crashpad', folder)
@@ -196,7 +196,18 @@ const DELETE_ALL_RESIDUE_PATH_STORES = [
   'import-jobs',
   'time-saved-log',
   'meeting-journal',
-  'save-receipts'
+  'save-receipts',
+  // SEC-212 NEW-7: "everything" includes what the person typed and what Métis remembered about them.
+  'conversations',
+  'conversation-workspace',
+  'user-memory',
+  'dictation-memory',
+  'suggestions',
+  'routines',
+  'assistants',
+  'onboarding-interview',
+  'context-snapshots',
+  'stall-bundles'
 ] as const satisfies readonly DataStoreId[]
 
 /**
@@ -205,7 +216,7 @@ const DELETE_ALL_RESIDUE_PATH_STORES = [
  * this owner's `.brain*` store, its `.backup-v1` copy, preserved copies and escrow, never a user's notes.
  */
 export async function eraseDeleteAllResidue(
-  host: Pick<ErasureHost, 'userData' | 'partitionId' | 'brainRoot'>
+  host: Pick<ErasureHost, 'userData' | 'partitionId' | 'brainRoot'> & Partial<Pick<ErasureHost, 'meetingsFolder'>>
 ): Promise<{ ok: boolean; failed: DataStoreId[] }> {
   const failed: DataStoreId[] = []
   const brainSwept = await removeAll(await brainSiblings(host))
@@ -216,6 +227,9 @@ export async function eraseDeleteAllResidue(
       failed.push(id)
       continue
     }
+    // A partition-bound store is only this owner's files; with no verified partition they cannot be told apart
+    // from another owner's, so they are left for the per-owner erasure flow (delete-all itself needs sign-in).
+    if (found.partitionPaths?.length && !host.partitionId()) continue
     const eraser = id === 'voiceprints' ? voiceprintEraser(found, host) : pathEraser(found, host)
     let bad = false
     try {
@@ -224,6 +238,20 @@ export async function eraseDeleteAllResidue(
       bad = true
     }
     if (bad) failed.push(id)
+  }
+  // Files of Métis's own that hold meeting text outside the stores above: participant notes and drafts in the
+  // meetings folder, crash logs and minidumps (process memory) in userData.
+  const own: [DataStoreId, () => Promise<string[]>][] = [
+    ['crash-logs', () => crashLogs(host)],
+    ['crashpad-minidumps', () => minidumps(host)]
+  ]
+  if (host.meetingsFolder) {
+    const folder = { meetingsFolder: host.meetingsFolder }
+    own.push(['participant-notes', () => participantNotes(folder)], ['meeting-drafts', () => leftovers(folder)])
+  }
+  for (const [id, list] of own) {
+    const swept = await removeAll(await list())
+    if (swept.failed || (await list()).length > 0) failed.push(id)
   }
   return { ok: failed.length === 0, failed }
 }

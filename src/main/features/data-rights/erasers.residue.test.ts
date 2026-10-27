@@ -81,6 +81,44 @@ describe('brain backup erasure in the meetings folder', () => {
   })
 })
 
+describe('SEC-212 NEW-7: delete-all also erases conversations, memory, participant notes and crash dumps', () => {
+  const NOTE = `participant-notes-${'a'.repeat(32)}.md`
+  const seed = (l: { user: string; meetings: string }): string[] => {
+    const files = [
+      join(l.user, 'conversations', 'legacy.bin'),
+      join(l.user, 'conversations', 'legacy', 'thread.bin'),
+      join(l.user, 'conversation-workspace', 'legacy.bin'),
+      join(l.user, 'user-memory', 'legacy.um1'),
+      join(l.user, 'dictation-memory', 'journal', 'j.bin'),
+      join(l.user, 'suggestions', 'legacy.bin'),
+      join(l.user, 'routines', 'legacy.bin'),
+      join(l.user, 'assistants', 'legacy.bin'),
+      join(l.user, 'onboarding', 'legacy.bin'),
+      join(l.user, 'context-snapshots', 's.bin'),
+      join(l.user, 'crash-1.log'),
+      join(l.user, 'Crashpad', 'completed', 'dump.dmp'),
+      join(l.meetings, 'Inbox', NOTE),
+      join(l.meetings, '.autosave-draft-x.md')
+    ]
+    for (const f of files) put(f)
+    return files
+  }
+  const full = (l: { user: string; meetings: string; brain: string }): ErasureHost =>
+    ({ ...hostFor(l), meetingsFolder: () => l.meetings }) as unknown as ErasureHost
+
+  it('removes every one of them and leaves the user own files and other owners', async () => {
+    const l = layout()
+    const files = seed(l)
+    put(join(l.meetings, 'Inbox', 'my-own-note.md'))
+    put(join(l.user, 'conversations', 'b'.repeat(24) + '.bin')) // another owner's partition file
+    const result = await eraseDeleteAllResidue(full(l))
+    expect(result).toEqual({ ok: true, failed: [] })
+    for (const f of files) expect(existsSync(f), f).toBe(false)
+    expect(existsSync(join(l.meetings, 'Inbox', 'my-own-note.md'))).toBe(true)
+    expect(existsSync(join(l.user, 'conversations', 'b'.repeat(24) + '.bin'))).toBe(true)
+  })
+})
+
 describe('eraseDeleteAllResidue reports honestly', () => {
   it('is ok with nothing to remove', async () => {
     expect(await eraseDeleteAllResidue(hostFor(layout()))).toEqual({ ok: true, failed: [] })

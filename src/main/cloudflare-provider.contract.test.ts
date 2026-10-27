@@ -38,7 +38,9 @@ const read = (...p: string[]): string => readFileSync(join(__dirname, ...p), 'ut
 const indexSource = read('index.ts')
 const ingestSource = read('brain', 'ingest.ts')
 const storeSource = read('store.ts')
-const secretsSource = read('secrets.ts')
+// The provider -> environment-variable map moved from secrets.ts to provider-env.ts (SEC-212 W2; secrets.ts re-exports
+// providerEnvironmentVariable), so the secret-source anchor is that module.
+const secretsSource = read('provider-env.ts')
 // G20: the marker/keystore decrypt branches moved out of store.ts into one shared opener.
 const sealedSource = readModuleSource(__dirname, './sealed-credential').text
 const openaiSource = read('llm', 'openai.ts')
