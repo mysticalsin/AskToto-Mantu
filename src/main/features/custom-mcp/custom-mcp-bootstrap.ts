@@ -14,7 +14,7 @@ import {
 } from '../connectors'
 import { registerCustomMcpIpc } from '../../ipc/custom-mcp-ipc'
 import { adminManagedContent, managedPolicyAuthority } from '../../store'
-import { isPathAdminOnlyWritable } from '../../win-security'
+import { isPathAdminOnlyWritableAsync } from '../../win-security'
 import { auditSink } from './audit'
 import { createCustomMcpService, type CustomMcpSecrets, type CustomMcpWire } from './custom-mcp-service'
 import { readCustomMcpPolicy, type CustomMcpPolicy } from './policy'
@@ -96,7 +96,7 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
           killTree: (child) => killTree(child)
         }
       }),
-    stdio: deps.stdio ?? createStdioLauncher({ aclTrusted: isPathAdminOnlyWritable }),
+    stdio: deps.stdio ?? createStdioLauncher({ aclTrusted: isPathAdminOnlyWritableAsync }),
     // The shared G64 broker: main mints the proposal, draws the card and takes the owner's decision. Never a renderer id.
     confirm: deps.confirm ?? connectorConfirmBroker(),
     catalogRevision: deps.catalogRevision ?? (() => connectorCatalog.current().revision),

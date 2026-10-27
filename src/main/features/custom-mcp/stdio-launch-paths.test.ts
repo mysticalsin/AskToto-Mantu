@@ -24,7 +24,7 @@ const winSpawn = {
 /** Every filesystem touch (realpath, ACL probe, hash) is recorded; a refused path must record none. */
 function seam() {
   const realpath = vi.fn((p: string) => p)
-  const aclTrusted = vi.fn(() => true)
+  const aclTrusted = vi.fn(async () => true)
   const hashFile = vi.fn(async () => HASH)
   const launcher = createStdioLauncher({
     platform: 'win32',

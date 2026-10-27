@@ -16,7 +16,7 @@
 //
 // Both shell out to built-in Windows tools (powershell / icacls); everything is a no-op off win32.
 
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { closeSync, fstatSync, openSync, readFileSync, statSync, type Stats } from 'node:fs'
 import { constants as fsConstants, lstat, open, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -186,13 +186,37 @@ function readAcl(path: string): AclProbe | null {
   }
 }
 
+/** Upper bound for one async ACL probe; a wedged PowerShell is killed and the path is untrusted. */
+const ACL_ASYNC_TIMEOUT_MS = 8000
+
+/** Same probe as `readAcl`, but through the async `execFile`: the Electron main thread is never blocked. */
+function readAclAsync(path: string): Promise<AclProbe | null> {
+  const spec = aclProbeCommand(path)
+  return new Promise((resolve) => {
+    try {
+      const child = execFile(
+        spec.command,
+        spec.args,
+        { encoding: 'utf8', timeout: ACL_ASYNC_TIMEOUT_MS, windowsHide: true, maxBuffer: 1024 * 1024 },
+        (err, stdout) => resolve(err ? null : parseAclOutput(String(stdout)))
+      )
+      child.stdin?.on('error', () => undefined)
+      child.stdin?.end(spec.input)
+    } catch {
+      resolve(null)
+    }
+  })
+}
+
 /**
- * Is this file or folder writable only by admin principals (owner and every write ACE)? Fails closed: an unreadable
- * ACL is untrusted. Not memoised (a spawn target is checked right before each launch). Non-win32: the OS decides.
+ * Is this file or folder writable only by admin principals (owner and every write ACE)? ASYNC (no synchronous
+ * PowerShell on the main process); callers may probe a file and its folder in parallel. Fails closed: an unreadable
+ * ACL, an error or a timeout is untrusted. Not memoised (a spawn target is checked right before each launch).
+ * Non-win32: the OS decides.
  */
-export function isPathAdminOnlyWritable(path: string): boolean {
+export async function isPathAdminOnlyWritableAsync(path: string): Promise<boolean> {
   if (process.platform !== 'win32') return true
-  const acl = readAcl(path)
+  const acl = await readAclAsync(path)
   return acl !== null && evaluateAclTrust(acl)
 }
 
