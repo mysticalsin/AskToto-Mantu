@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { RecallStatus } from './contracts/memory-partition'
 import { CallTypeSchema, RetentionSkipReasonSchema } from './call-type'
 import { BRAIN_RETENTION_RULES } from './brain-retention-prompt'
+import { lenientRecruiting } from './brain-recruiting'
 
 /**
  * Mantu Intelligence "Brain" — the LLM-maintained knowledge store built from meeting transcripts.
@@ -268,6 +269,8 @@ export const MeetingExtractionSchema = z.object({
   // (ISO date); and why the meeting was not stored at all. A malformed model call_type is dropped, not fatal.
   call_type: z.preprocess((v) => (CallTypeSchema.safeParse(v).success ? v : undefined), CallTypeSchema.optional()),
   retain_until: z.string().optional(),
+  // The recruiting context's job-relevant evidence; only present on calls routed to recruiting (brain-recruiting.ts).
+  recruiting: lenientRecruiting,
   retention_skipped: RetentionSkipReasonSchema.optional(),
   // Stamped by the ingest job (not the model): source transcript basename + its ISO date, so consumers
   // (call-grade timelines, meeting feeds) can join extractions back to meetings without re-reading refs.

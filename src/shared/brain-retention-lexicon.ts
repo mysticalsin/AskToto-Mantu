@@ -359,7 +359,7 @@ const RECRUITING_RULES: Rule[] = [
   ),
   make(
     'marital',
-    `\\b(?:marital status|situation (?:familiale|matrimoniale)|estado civil|(?:married|single|divorced|widowed|engaged|marie\\w*|celibataire|divorce\\w*|veuf|veuve|fiance\\w*|casad[oa]|solteir[oa]|divorciad[oa]|viuv[oa]|noiv[oa])\\b(?! (?:to|with)? ?(?:the|our|a) (?:product|solution|plan))|plans? (?:to|for) (?:have|having|start) (?:kids?|children|a family|a baby)|want(?:s|ing)? (?:kids?|children|a baby)|thinking of (?:having )?(?:kids?|children|a baby)|compte avoir des enfants|souhaite avoir des enfants|pretend[eo] ter filhos|planeja ter filhos|quer ter filhos|planning (?:a )?(?:family|baby|pregnancy)|childcare|garde d'enfants|cuidar dos filhos)`
+    `\\b(?:marital status|situation (?:familiale|matrimoniale)|estado civil|(?:married|single|divorced|widowed|engaged|marie\\w*|celibataire|divorce\\w*|veuf|veuve|fiance\\w*|casad[oa]|solteir[oa]|divorciad[oa]|viuv[oa]|noiv[oa])\\b(?! (?:to|with)? ?(?:the|our|a) (?:product|solution|plan))|plans? (?:to|for) (?:have|having|start) (?:kids?|children|a family|a baby)|want(?:s|ing)? (?:kids?|children|a baby)|thinking of (?:having )?(?:kids?|children|a baby)|compte avoir des enfants|souhaite avoir des enfants|pretend[eo] ter filhos|planeja ter filhos|quer ter filhos|planning (?:a )?(?:family|baby|pregnancy)|(?:planning|going|hoping|trying|plan) to have (?:any )?(?:kids?|children|a baby|a family)|childcare|garde d'enfants|cuidar dos filhos)`
   ),
   make(
     'appearance',

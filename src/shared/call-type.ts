@@ -8,15 +8,9 @@
  * Below `CALL_TYPE_MIN_CONFIDENCE` a model verdict counts as unknown.
  */
 import { z } from 'zod'
+import { CALL_TYPE_SUBTYPES } from './call-type-catalog'
 
-export const CALL_TYPE_SUBTYPES = {
-  sales: ['discovery', 'demo', 'proposal', 'negotiation', 'account_review', 'renewal', 'partner'],
-  recruiting: ['screening', 'technical_interview', 'final_interview', 'offer', 'reference_check'],
-  delivery: ['kickoff', 'status', 'steering', 'support', 'retrospective'],
-  internal: ['team_sync', 'one_to_one', 'planning', 'training'],
-  personal: [],
-  unknown: []
-} as const satisfies Record<string, readonly string[]>
+export { CALL_TYPE_SUBTYPES }
 
 export const CallCategorySchema = z.enum(['sales', 'recruiting', 'delivery', 'internal', 'personal', 'unknown'])
 export type CallCategory = z.infer<typeof CallCategorySchema>

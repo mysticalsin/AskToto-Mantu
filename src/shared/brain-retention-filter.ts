@@ -136,6 +136,24 @@ function cleanStrings<T>(value: T, pii: ContactPiiCounts): T {
   return value
 }
 
+/** The recruiting slice: evidence and questions pass the same sensitivity, evidence and quote rules as every item. */
+function filterRecruiting(ctx: Ctx, r: Extraction['recruiting']): Extraction['recruiting'] {
+  if (!r) return undefined
+  return {
+    ...r,
+    evidence: filterItems(ctx, r.evidence, {
+      clauseFields: ['statement'],
+      strictFields: ['competency'],
+      quoteField: 'quote'
+    }),
+    questions: filterItems(ctx, r.questions, {
+      clauseFields: ['question'],
+      strictFields: ['topic'],
+      quoteField: 'quote'
+    })
+  }
+}
+
 /** True when the commitment's owner is the signed-in user (the extraction labels them 'you'). */
 const ownedByUser = (by: string): boolean => /^(?:you|me|moi|eu|voce)$/i.test(by.trim())
 
@@ -199,6 +217,7 @@ export function applyRetentionFilter(
     numeric_facts: filterItems(ctx, facts, { clauseFields: [], strictFields: [], quoteField: 'quote' }),
     feedback: filterItems(ctx, feedback, { clauseFields: ['note'], strictFields: [], quoteField: 'quote' }),
     people: internal ? [] : x.people.map((p) => (p.role && scan(ctx, [p.role]).length ? { ...p, role: null } : p)),
+    recruiting: ctx.recruiting ? filterRecruiting(ctx, x.recruiting) : undefined,
     account: ctx.recruiting || internal ? null : x.account,
     deal: ctx.recruiting || internal || dealHits.length ? null : x.deal
   }
