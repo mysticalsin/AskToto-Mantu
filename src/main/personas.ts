@@ -2,7 +2,7 @@ import { contextRecord, quoteAsData } from '@shared/context-authority'
 import type { AskStart, ConversationMode, Profile } from '@shared/ipc'
 import { DEFAULT_ASK_CAVEMAN, type AskCavemanLevel } from '@shared/caveman-ask'
 import {
-  SUMMARY_PROMPT,
+  summaryPromptFor,
   INJECTION_GUARD,
   GROUNDING_RAIL,
   effectiveModePrompt,
@@ -128,6 +128,8 @@ function languageDirective(
 export interface SystemParts {
   /** Byte-stable per session. Identity, mode prompt, locked skills, static rails, profile, docs. */
   cachedPrefix: string
+  /** The conversation mode this prompt was built for (keys per-mode conversation state, e.g. Dust's). */
+  mode?: string
   /** Per-turn system tail. Empty today: clocks, transcripts, L0, screenshots stay in userText(). */
   volatile: string
 }
@@ -155,14 +157,16 @@ export function buildSystemParts(
   const lead = guard ? guard.trimStart() + '\n\n' : ''
   const ctx = contextBlock(contextDocs)
   const lang = languageDirective(req.mode, outputLanguage, summaryLanguage)
+  // A saved meeting recapped later carries its own mode; otherwise the mode in effect for this request applies.
+  const layoutMode = req.recapMode ?? mode
   // Personalize custom instruction is stable per machine: it belongs in the cached prefix.
   const prefix = systemPrompt && systemPrompt.trim() ? systemPrompt.trim() + '\n\n' : ''
 
   if (req.mode === 'summary') {
-    return { cachedPrefix: lead + prefix + SUMMARY_PROMPT + ctx + lang, volatile: '' }
+    return { cachedPrefix: lead + prefix + summaryPromptFor(layoutMode) + ctx + lang, volatile: '', mode: layoutMode }
   }
   if (req.mode === 'recap') {
-    return { cachedPrefix: lead + prefix + recapPromptFor(mode) + ctx + lang, volatile: '' }
+    return { cachedPrefix: lead + prefix + recapPromptFor(layoutMode) + ctx + lang, volatile: '', mode: layoutMode }
   }
 
   // Fact-check (mode:'answer', kind:'factcheck') has a strict "Respond in EXACTLY this format … VERDICT: …"
@@ -201,7 +205,8 @@ export function buildSystemParts(
   const locked = req.kind === 'factcheck' ? '' : lockedSkillsAppendix(mode, { caveman: cavemanLevel })
   return {
     cachedPrefix: lead + prefix + prompt + locked + profileTail + ctx + rail + answerFirst + lang,
-    volatile: ''
+    volatile: '',
+    mode
   }
 }
 

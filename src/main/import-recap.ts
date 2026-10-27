@@ -22,6 +22,8 @@ import { createStream } from './llm'
 import type { StreamCompletion, StreamHandle } from './llm/shared'
 import type { ModelPolicyCapability } from '@shared/model-policy'
 import type { ImportJob } from './import-jobs'
+import { CONVERSATION_MODES, type BuiltinMode } from '@shared/ipc'
+import { recapPromptFor } from '@shared/prompts'
 import { localImportRecapProblem } from './import-recap-validation'
 
 export const IMPORT_RECAP_TIER = 'base' as const
@@ -47,6 +49,18 @@ export const IMPORT_RECAP_SYSTEM_PREFIX =
   '## Open questions: what was left unresolved. If none, write "None."\n' +
   '## Notable quotes: 2 to 5 verbatim lines worth remembering.\n' +
   'Be thorough and specific. Do not invent anything the transcript does not support.'
+
+/**
+ * The system prefix for an import whose captured persona is `mode`: the same untrusted-data guard, then that mode's
+ * recap layout. A missing, default ('meeting') or custom mode keeps the generic prefix above. Byte-stable per mode, so it still caches.
+ */
+export function importRecapSystemPrefixFor(mode?: string): string {
+  // 'meeting' is the default persona and keeps the established import layout.
+  if (!mode || mode === 'meeting' || !(CONVERSATION_MODES as readonly string[]).includes(mode))
+    return IMPORT_RECAP_SYSTEM_PREFIX
+  const guard = IMPORT_RECAP_SYSTEM_PREFIX.slice(0, IMPORT_RECAP_SYSTEM_PREFIX.indexOf('\n\n') + 2)
+  return guard + recapPromptFor(mode as BuiltinMode)
+}
 
 export function importedTranscriptText(lines: ReadonlyArray<Pick<TranscriptLine, 'name' | 'text'>>): string {
   return lines.map((line) => `${line.name?.trim() || 'SPEAKER'}: ${line.text}`).join('\n')
@@ -318,23 +332,25 @@ export async function runImportedRecap(
 
   const rawText = importedTranscriptText(job.lines)
   const transcript = settings.redactSensitive ? deps.redactSecrets(rawText) : rawText
+  const prefix = importRecapSystemPrefixFor(job.mode)
   const systemTail =
     importRecapSpeakerNote(importRecapHasSpeakerNames(job.lines)) +
     importRecapLanguageDirective(settings.summaryLanguage, settings.outputLanguage)
   return runTranscriptCompletion(
     {
       reqId: `import-recap-${job.jobId}`,
-      system: IMPORT_RECAP_SYSTEM_PREFIX + systemTail,
-      systemParts: { cachedPrefix: IMPORT_RECAP_SYSTEM_PREFIX, volatile: systemTail },
+      system: prefix + systemTail,
+      systemParts: { cachedPrefix: prefix, volatile: systemTail },
       transcript,
       idleMs: 120_000,
       policyCapability: 'recap',
       candidates,
       label: 'Summary',
       noneMessage: 'No configured AI provider could generate the imported summary.',
-      promptCacheKey: IMPORT_RECAP_CACHE_KEY,
+      promptCacheKey:
+        prefix === IMPORT_RECAP_SYSTEM_PREFIX ? IMPORT_RECAP_CACHE_KEY : `${IMPORT_RECAP_CACHE_KEY}:${job.mode}`,
       validateLocal: (text, completion) =>
-        localImportRecapProblem(text, completion, IMPORT_RECAP_SYSTEM_PREFIX, transcript)
+        localImportRecapProblem(text, completion, prefix, transcript)
           ? 'Local AI did not produce a complete, structured recap. Retry the summary or explicitly choose a different AI provider in Settings → AI. This local request was not sent to the cloud.'
           : null
     },

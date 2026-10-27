@@ -6,6 +6,12 @@ import { savedRevisionFrontmatter } from './transcript-checkpoint-binding'
 
 const yamlSafe = (text: string): string => text.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, ' ')
 
+/** `modesUsed: [a, b]` in order of first use, ids only (non-id characters dropped, deduplicated); absent when none. */
+export function modesUsedFrontmatter(modes: readonly string[] | undefined): string[] {
+  const ids = [...new Set((modes ?? []).map((id) => id.replace(/[^A-Za-z0-9_.-]/g, '')).filter(Boolean))]
+  return ids.length ? [`modesUsed: [${ids.join(', ')}]`] : []
+}
+
 /** Final-save projection. The existing encrypted writer still owns the one atomic file. Its only input outside
  *  `input` is the bound transcript revision (WP03-S03), written in the same atomic write. */
 export function buildMeetingSaveDocument(input: {
@@ -27,6 +33,7 @@ export function buildMeetingSaveDocument(input: {
     summaryOnly ? 'type: meeting-summary' : 'type: meeting-transcript',
     'source: Métis',
     `mode: "${yamlSafe(mode)}"`,
+    ...modesUsedFrontmatter(m.modesUsed),
     `date: ${new Date(started).toISOString()}`,
     `title: "${yamlSafe(title)}"`,
     `participants: [${participants.join(', ')}]`,

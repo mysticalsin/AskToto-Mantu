@@ -1,4 +1,4 @@
-import type { AskMode, ChatTurn } from '@shared/ipc'
+import type { AskMode, BuiltinMode, ChatTurn } from '@shared/ipc'
 import type { ProviderId } from '@shared/providers'
 import type { AskContextRequest } from '@shared/session-context-request'
 
@@ -39,6 +39,8 @@ export interface AnswerState {
   // ("Asking your Dust agent…") instead of an anonymous spinner. Follows the latest retry/failover.
   provider?: ProviderId
   tier?: 'base' | 'think' | 'deep'
+  /** The conversation mode in effect when this request was sent: the mode its answer belongs to. */
+  modeId?: string
 }
 
 export interface AskRequest {
@@ -57,6 +59,8 @@ export interface AskRequest {
   image?: string
   /** Saved-meeting transcript, for summary and recap only. Live conversation context is `context`: main derives it. */
   transcript?: string
+  /** A saved meeting's own built-in mode, so its recap uses that mode's layout and not the current one. */
+  recapMode?: BuiltinMode
   /** The conversation context main derives from its own ledger (a SessionContext snapshot); see session-context-request. */
   context?: AskContextRequest
   history?: ChatTurn[]

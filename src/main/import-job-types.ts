@@ -45,9 +45,10 @@ export interface ImportJob {
   file?: string
   error?: string
   recapError?: string
-  /** Persona (settings.mode) captured at import start. The recap step runs later, queue-ordered — without
-   * this pin a persona switch mid-queue would shape an unrelated import's summary. Absent on jobs
-   * checkpointed by older builds; consumers fall back to the live mode. */
+  /** Persona (settings.mode) captured at import start. The recap step runs later, queue-ordered, so this pin keeps a
+   * persona switch mid-queue from shaping an unrelated import. It selects the recap layout (a built-in mode) and is
+   * the mode the meeting is saved under. Absent on jobs checkpointed by older builds: they fall back to the generic
+   * recap layout and the 'meeting' mode. */
   mode?: string
   /** Decode chunk-window size (seconds, IMPORT_CHUNK_SECONDS) this job's cursor/lines/totalChunks were
    *  checkpointed against. Stamped once at start() and never changed while a job is in flight. recover()

@@ -134,7 +134,10 @@ function dustLogger(): Console {
 // against, and the map only ever holds the handful of agents used inside one meeting.
 type DustConversationRef = { conversationId: string; workspaceId: string; agentId: string; createdAt: number }
 const DUST_CONVERSATION_TTL_MS = 2 * 60 * 60 * 1000 // 2h — covers a meeting plus an immediate follow-up draft
-const conversationKey = (workspaceId: string, agentId: string): string => `${workspaceId}::${agentId}`
+// The mode is part of the key: a mode switch starts a new conversation, so nothing the old mode's prompt shaped
+// is replayed to the new one. A prewarmed conversation carries no mode (it is empty): the first ask adopts it.
+const conversationKey = (workspaceId: string, agentId: string, mode?: string): string =>
+  mode ? `${workspaceId}::${agentId}::${mode}` : `${workspaceId}::${agentId}`
 const activeConversations = new Map<string, DustConversationRef>()
 // Serializes conversation CREATION per (workspaceId, agentId): two Dust requests fired close together
 // (e.g. the auto-recap and a manual "Generate follow-up" click) must not both see no cached conversation
@@ -358,12 +361,20 @@ export function streamDust(opts: StreamOptions): StreamHandle {
       screenshotFragment = attached.contentFragment
     }
     const workspaceId = creds.workspaceId || ''
-    const cacheKey = conversationKey(workspaceId, opts.model)
+    const cacheKey = conversationKey(workspaceId, opts.model, opts.systemParts?.mode)
+    const unclaimedKey = conversationKey(workspaceId, opts.model)
     // freshConversation (background jobs like brain ingest): never join OR become the cached meeting
     // conversation — an extraction must not see meeting context, and the meeting must not see it.
     const cachedConversation = (): DustConversationRef | null => {
       if (opts.freshConversation) return null
-      const c = activeConversations.get(cacheKey)
+      let c = activeConversations.get(cacheKey)
+      if (!c && cacheKey !== unclaimedKey) {
+        c = activeConversations.get(unclaimedKey) // the empty prewarmed conversation: this ask claims it
+        if (c && Date.now() - c.createdAt < DUST_CONVERSATION_TTL_MS) {
+          activeConversations.delete(unclaimedKey)
+          activeConversations.set(cacheKey, c)
+        }
+      }
       return c && Date.now() - c.createdAt < DUST_CONVERSATION_TTL_MS ? c : null
     }
 
@@ -372,7 +383,7 @@ export function streamDust(opts: StreamOptions): StreamHandle {
     // requests skip the gate entirely: they never touch the shared cache.
     let releaseCreationGate: (() => void) | null = null
     while (!opts.freshConversation && !cachedConversation()) {
-      const pending = creationInFlight.get(cacheKey)
+      const pending = creationInFlight.get(cacheKey) ?? creationInFlight.get(unclaimedKey)
       if (!pending) {
         creationInFlight.set(
           cacheKey,

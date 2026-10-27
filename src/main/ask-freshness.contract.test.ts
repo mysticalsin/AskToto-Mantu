@@ -115,7 +115,7 @@ describe('review fixes (2026-08-04) stay wired', () => {
     const body = conversationMemorySrc.slice(start, start + 700)
     expect(body).toMatch(/history\.current = \[\]/)
     expect(body).toMatch(/copilotHistory\.current = \[\]/)
-    expect(body).toMatch(/\}, \[askFollowUpMemory\]\)/)
+    expect(body).toMatch(/\}, \[askFollowUpMemory, assistantId\]\)/)
     // ...and App feeds it the renderer's own refs and the live setting.
     const wiring = appSrc.slice(appSrc.indexOf('useConversationMemory(ask.answer'))
     expect(wiring.slice(0, 400)).toMatch(/settings\?\.askFollowUpMemory/)

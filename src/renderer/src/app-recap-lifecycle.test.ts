@@ -320,6 +320,7 @@ function lifecycleHost(save: (payload: SaveMeeting) => Promise<{ path: string }>
     IPC_INVOKE_WRAPPER: /^Error invoking remote method '[^']*':\s*(?:Error:\s*)?/,
     ...ui,
     mode: 'meeting',
+    modesUsedFor: () => ['meeting'],
     savedPath: null,
     saveAttempts: 0,
     ask: {
@@ -442,6 +443,7 @@ describe('actual App live recap lifecycle', () => {
     expect(h.saveTranscript).toHaveBeenCalledExactlyOnceWith({
       title: 'Synthetic meeting A speech.',
       mode: 'meeting',
+      modesUsed: ['meeting'],
       startedAt: 100,
       lines,
       recap: 'Current partial notes.',
@@ -571,6 +573,7 @@ describe('actual App live recap lifecycle', () => {
       {
         title: 'Synthetic meeting A speech.',
         mode: 'meeting',
+        modesUsed: ['meeting'],
         startedAt: 100,
         lines,
         recap: 'Current partial notes.',
@@ -579,6 +582,7 @@ describe('actual App live recap lifecycle', () => {
       {
         title: 'Synthetic meeting A speech.',
         mode: 'meeting',
+        modesUsed: ['meeting'],
         startedAt: 100,
         lines,
         recap: 'Current partial notes.',
@@ -602,6 +606,7 @@ describe('actual App live recap lifecycle', () => {
     expect(h.saveTranscript).toHaveBeenCalledExactlyOnceWith({
       title: 'Synthetic meeting A speech.',
       mode: 'meeting',
+      modesUsed: ['meeting'],
       startedAt: 100,
       lines,
       recap: ''
@@ -707,6 +712,7 @@ describe('actual App live recap lifecycle', () => {
     expect(h.saveTranscript).toHaveBeenCalledExactlyOnceWith({
       title: 'Synthetic meeting A speech.',
       mode: 'meeting',
+      modesUsed: ['meeting'],
       startedAt: 100,
       lines,
       recap: ''
@@ -763,6 +769,7 @@ describe('actual App live recap lifecycle', () => {
       expect(h.saveTranscript).toHaveBeenCalledExactlyOnceWith({
         title: 'Synthetic meeting B speech.',
         mode: 'meeting',
+        modesUsed: ['meeting'],
         startedAt: 200,
         lines: h.context.listen.lines,
         recap: 'Meeting B notes.',
@@ -813,6 +820,7 @@ describe('actual App live recap lifecycle', () => {
       expect(h.saveTranscript).toHaveBeenCalledExactlyOnceWith({
         title: 'Synthetic meeting A speech.',
         mode: 'meeting',
+        modesUsed: ['meeting'],
         startedAt: 100,
         lines,
         recap: ''

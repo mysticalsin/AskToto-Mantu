@@ -71,3 +71,15 @@ describe('import job meeting write after erasure (G82)', () => {
     expect(written).toEqual(['meeting'])
   })
 })
+
+describe('import meeting saved mode', () => {
+  it('is saved under the mode captured at import start, defaulting to meeting', async () => {
+    const withMode = harness(ERASED_AT + 60_000)
+    ;(withMode.job as { mode?: string }).mode = 'sales'
+    await finalizeImportJob(withMode.host, withMode.job)
+    expect(vi.mocked(withMode.host.deps.saveMeeting).mock.calls[0]![0]).toMatchObject({ mode: 'sales' })
+    const legacy = harness(ERASED_AT + 60_000)
+    await finalizeImportJob(legacy.host, legacy.job)
+    expect(vi.mocked(legacy.host.deps.saveMeeting).mock.calls[0]![0]).toMatchObject({ mode: 'meeting' })
+  })
+})
