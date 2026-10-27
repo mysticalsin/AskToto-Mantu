@@ -134,7 +134,12 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     userDataPath: () => app.getPath('userData')
   })
   // M365 research source: default deny until the admin-policy slice supplies the gate (decision (a)).
-  bootstrapM365({ policyAllows: () => false, openExternal: (url) => shell.openExternal(url) })
+  bootstrapM365({
+    policyAllows: () => false,
+    openExternal: (url) => shell.openExternal(url),
+    userDataPath: () => app.getPath('userData'),
+    ownerSession
+  })
   const transcriptRevision = createMainTranscriptRevision(
     (frame) => ownerSession.current(frame),
     () => currentInputSessionContext().authSessionGeneration

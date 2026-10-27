@@ -311,6 +311,7 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
     'context-snapshots': pathEraser(entry('context-snapshots'), host),
     'connector-accounts': pathEraser(entry('connector-accounts'), host),
     'custom-mcp': pathEraser(entry('custom-mcp'), host),
+    'm365-research': pathEraser(entry('m365-research'), host),
     'desktop-tasks': pathEraser(entry('desktop-tasks'), host),
     'desktop-task-acks': pathEraser(entry('desktop-task-acks'), host),
     'computer-control-receipts': pathEraser(entry('computer-control-receipts'), host),

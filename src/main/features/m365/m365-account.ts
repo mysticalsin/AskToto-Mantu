@@ -8,6 +8,7 @@ import { adminConsentUrl } from './admin-consent-url'
 import { classifyEntraError, type EntraErrorKind } from './entra-errors'
 import type { EntraClient, EntraTokenInfo } from './entra-client'
 import { newPkce, newState, startLoopback } from './loopback-pkce'
+import type { M365StateStore } from './m365-state-store'
 import { assertAllowedM365Scope, m365Scopes, type M365Source } from './scopes'
 
 export type M365Status =
@@ -34,11 +35,19 @@ export interface M365AccountDeps {
   policyAllows: () => boolean
   openExternal: (url: string) => Promise<void>
   loopbackTimeoutMs?: number
+  /** Local {connected, grantedScopes, updatedAt} file. Optional so the state machine runs without disk in tests. */
+  state?: M365StateStore
+  /** Content-free audit line (closed vocabulary, never a token, account or tenant id). */
+  audit?: (event: 'm365.consent', detail: { outcome: string }) => void
 }
 
 export interface M365Account {
   status(): Promise<M365StatusView>
   connect(sources: Partial<Record<M365Source, boolean>>): Promise<M365StatusView>
+  /** Removes the MSAL account and the state file, and audits m365.consent outcome=disconnected. */
+  disconnect(): Promise<M365StatusView>
+  /** Owner sign-out: clears the local research state (msal-cache.bin goes with the credential cleanup). */
+  onSignedOut(): Promise<void>
 }
 
 const STATUS_BY_ERROR: Record<EntraErrorKind, M365Status> = {
@@ -109,6 +118,21 @@ export function createM365Account(deps: M365AccountDeps): M365Account {
     return view
   }
 
+  const clearState = async (): Promise<void> => {
+    try {
+      await deps.state?.clear()
+    } catch {
+      /* the eraser removes the file again; never block on it */
+    }
+  }
+  const recordConnected = async (granted: string[]): Promise<void> => {
+    try {
+      await deps.state?.write(granted)
+    } catch {
+      /* state is a convenience mirror; the MSAL cache stays the source of truth */
+    }
+  }
+
   return {
     async status() {
       const blocked = gate()
@@ -117,13 +141,41 @@ export function createM365Account(deps: M365AccountDeps): M365Account {
       if (!cfg) return { status: 'not_configured', grantedScopes: [] }
       try {
         const info = await deps.client.silent(m365Scopes({}))
-        if (!info) return { status: 'not_connected', grantedScopes: [] }
+        if (!info) {
+          await clearState()
+          return { status: 'not_connected', grantedScopes: [] }
+        }
         const guard = await tenantGuard(info, cfg.tenantId)
-        if (guard) return guard
-        return { status: 'connected', grantedScopes: names(info.grantedScopes) }
+        if (guard) {
+          await clearState()
+          return guard
+        }
+        const granted = names(info.grantedScopes)
+        await recordConnected(granted)
+        return { status: 'connected', grantedScopes: granted }
       } catch (e) {
         return failure(e)
       }
+    },
+
+    async disconnect() {
+      let outcome = 'disconnected'
+      try {
+        await deps.client.removeAll()
+      } catch {
+        outcome = 'disconnect_cache_failed'
+      }
+      await clearState()
+      try {
+        deps.audit?.('m365.consent', { outcome })
+      } catch {
+        /* audit must not undo the erasure */
+      }
+      return { status: 'not_connected', grantedScopes: [] }
+    },
+
+    async onSignedOut() {
+      await clearState()
     },
 
     async connect(sources) {
@@ -163,8 +215,13 @@ export function createM365Account(deps: M365AccountDeps): M365Account {
         try {
           const info = await deps.client.redeemCode({ code: got.code, scopes, redirectUri, codeVerifier: verifier })
           const guard = await tenantGuard(info, cfg.tenantId)
-          if (guard) return guard
-          return { status: 'connected', grantedScopes: names(info.grantedScopes) }
+          if (guard) {
+            await clearState()
+            return guard
+          }
+          const granted = names(info.grantedScopes)
+          await recordConnected(granted)
+          return { status: 'connected', grantedScopes: granted }
         } catch (e) {
           return failure(e, { scopes, redirectUri })
         }

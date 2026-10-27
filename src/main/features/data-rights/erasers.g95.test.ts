@@ -60,6 +60,19 @@ describe('custom MCP registry erasure (P1-3)', () => {
   })
 })
 
+describe('Microsoft 365 research state erasure (CAP-30)', () => {
+  it('is a delete row that removes m365-research.json', async () => {
+    expect(dataStoresFor('delete').map((e) => e.id)).toContain('m365-research')
+    const user = userDataRoot()
+    put(join(user, 'm365-research.json'))
+    const eraser = createProductionErasers(hostFor(user))['m365-research']
+    expect(await eraser?.present?.()).toBe(true)
+    expect(await eraser?.erase()).toEqual({ outcome: 'erased', count: 1 })
+    expect(existsSync(join(user, 'm365-research.json'))).toBe(false)
+    expect(await eraser?.present?.()).toBe(false)
+  })
+})
+
 describe('Crashpad minidump erasure (P-05)', () => {
   it('removes the dump files and leaves the crash handler its folders and settings', async () => {
     const user = userDataRoot()

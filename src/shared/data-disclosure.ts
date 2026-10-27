@@ -356,6 +356,22 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     evidence: ['src/main/features/custom-mcp/registry']
   },
   {
+    id: 'm365-research',
+    kind: 'personal',
+    title: 'Microsoft 365 research source',
+    reads: 'Whether Microsoft 365 is connected and which read permissions were granted. No messages, files or tokens.',
+    storedAt: ON_THIS_MAC,
+    privacyClass: 'P2',
+    leavesDevice: 'on-your-action',
+    leavesDeviceDetail:
+      'Métis asks Microsoft Graph for matching mail, events or files only for a question you ask, and only after you connect and your organisation allows it.',
+    retention: 'Kept until you disconnect, sign out or erase your data.',
+    howToDelete:
+      'Disconnect Microsoft 365, sign out, or Erase in Settings › Meetings › Your data, which deletes this record.',
+    userDataEntries: ['m365-research.json'],
+    evidence: ['src/main/features/m365/m365-state-store']
+  },
+  {
     id: 'desktop-tasks',
     kind: 'personal',
     title: 'Desktop tasks',
