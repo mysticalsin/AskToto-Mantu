@@ -9,6 +9,7 @@ import worker, {
   resetProxyRateLimits,
   setProxyRateLimitCache,
   PROXY_RL_AUTH_MAX,
+  PROXY_RL_FLEET_MAX,
   PROXY_RL_UNAUTH_MAX,
   PROXY_MAX_BODY_BYTES,
   type Env,
@@ -660,6 +661,37 @@ describe('global rate limiter (SEC-T M2c)', () => {
     resetProxyRateLimits()
     expect((await worker.fetch(from('203.0.113.9'), env({ RATE_LIMITER: ns }))).status).toBe(200)
     expect(calls).toHaveLength(PROXY_RL_AUTH_MAX + 1)
+  })
+
+  it('caps the shared embedded key fleet-wide, so rotating caller addresses does not buy fresh windows (SEC-A3-N5)', async () => {
+    const ns = fakeLimiterNamespace()
+    const calls = stubUpstream(new Response('{"ok":true}', { status: 200 }))
+    const from = (ip: string): Request => {
+      const req = chatRequest()
+      const headers = new Headers(req.headers)
+      headers.set('cf-connecting-ip', ip)
+      return new Request(req.url, { method: 'POST', headers, body: BODY })
+    }
+    const fleet = env({ RATE_LIMITER: ns, METIS_PROXY_FLEET_MAX: '5' })
+    for (let i = 1; i <= 5; i++) expect((await worker.fetch(from(`198.51.100.${i}`), fleet)).status).toBe(200)
+    expect((await worker.fetch(from('198.51.100.6'), fleet)).status).toBe(429)
+    expect(calls).toHaveLength(5)
+  })
+
+  it('falls back to the default fleet ceiling when the var is invalid, never to no ceiling', async () => {
+    const ns = fakeLimiterNamespace()
+    stubUpstream(new Response('{"ok":true}', { status: 200 }))
+    const req = (ip: string): Request =>
+      new Request(chatRequest().url, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${PROXY_KEY}`, 'content-type': 'application/json', 'cf-connecting-ip': ip },
+        body: BODY
+      })
+    const fleet = env({ RATE_LIMITER: ns, METIS_PROXY_FLEET_MAX: 'abc' })
+    for (let i = 0; i < PROXY_RL_FLEET_MAX; i++) {
+      expect((await worker.fetch(req(`10.${i >> 8}.${i & 255}.1`), fleet)).status).toBe(200)
+    }
+    expect((await worker.fetch(req('203.0.113.77'), fleet)).status).toBe(429)
   })
 
   it('fails closed with an operator-fault 503 when the binding is missing', async () => {

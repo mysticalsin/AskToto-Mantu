@@ -52,6 +52,13 @@ export interface Env {
    * the embedded key and is rate-limited per device. `wrangler secret put METIS_DEVICE_TOKEN_SECRET`.
    */
   METIS_DEVICE_TOKEN_SECRET?: string
+  /**
+   * Optional plain var: requests per minute allowed across ALL callers of the shared embedded key, on top of the
+   * per-caller-address window. Without it, rotating source addresses gives every request a fresh window and the
+   * spend is unbounded. A missing, non-numeric or non-positive value falls back to PROXY_RL_FLEET_MAX (never
+   * to "no ceiling"). Device tokens are per device and not part of this fleet bucket.
+   */
+  METIS_PROXY_FLEET_MAX?: string
 }
 
 /** Minimal Durable Object surface (no @cloudflare/workers-types dependency in this package). */
@@ -351,6 +358,13 @@ function isConfigured(env: Env): boolean {
 export const PROXY_RL_WINDOW_MS = 60_000
 export const PROXY_RL_AUTH_MAX = 60
 export const PROXY_RL_UNAUTH_MAX = 30
+/** Default fleet-wide per-minute ceiling for the shared embedded key (10x one caller's window). */
+export const PROXY_RL_FLEET_MAX = 600
+
+function fleetMax(env: Env): number {
+  const n = Number(env.METIS_PROXY_FLEET_MAX)
+  return Number.isInteger(n) && n > 0 ? n : PROXY_RL_FLEET_MAX
+}
 
 type RateBucket = { start: number; count: number }
 const rateBuckets = new Map<string, RateBucket>()
@@ -550,7 +564,12 @@ export default {
       return rateLimitedResponse()
     }
     // Global (cross-isolate) limit. Fails closed: no binding or an unreachable limiter refuses the call.
-    const global = await consumeGlobal(env, limiterId, PROXY_RL_AUTH_MAX)
+    let global = await consumeGlobal(env, limiterId, PROXY_RL_AUTH_MAX)
+    // The embedded key is shared by every install: rotating caller addresses must not buy a fresh window each time,
+    // so the whole key also shares one coarse fleet-wide bucket (SEC-A3-N5).
+    if (global === 'ok' && !deviceId) {
+      global = await consumeGlobal(env, `fleet:${await rateLimitIdForKey(presented)}`, fleetMax(env))
+    }
     if (global === 'limited') return rateLimitedResponse()
     if (global === 'unavailable') {
       return env.RATE_LIMITER
