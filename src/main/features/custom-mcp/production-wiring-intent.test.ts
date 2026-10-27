@@ -14,10 +14,21 @@ const read = (p: string): string => readFileSync(join(root, p), 'utf8')
 // The bootstrap source is deliberately not read here (architecture ratchet FF-07): the Entra and research behaviour is
 // pinned by the service tests; this file pins the documented state against the stdio environment rules.
 describe('production wiring intent (documented off state)', () => {
-  it('the runbook says Entra bearer is not yet available and the stdio env sentence matches the code', () => {
+  it('the runbook, release notes and dispositions state what is on for Entra and Microsoft 365, and the stdio env sentence matches the code', () => {
     const doc = read('docs/runbooks/custom-mcp-m365-admin.md')
-    expect(doc).toMatch(/Not yet available in this build/i)
+    // The Entra bearer is wired from the signed-in session account; the runbook no longer says it is unavailable.
+    expect(doc).not.toMatch(/Not yet available in this build/i)
+    expect(doc).not.toMatch(/always fails closed \(`call_failed`\)/i)
     expect(doc).toMatch(/Entra bearer/i)
+    expect(doc).toMatch(/session account/i)
+    expect(doc).toMatch(/off by default/i)
+    expect(doc).toMatch(/Entra app registration per organisation/i)
+    expect(doc).toMatch(/Ask does not use Microsoft 365/i)
+    for (const file of ['docs/RELEASE-NOTES-2.12.md', 'docs/release-2.12/dispositions.json']) {
+      const text = read(file)
+      expect(text, file).toMatch(/Entra app registration per organisation/i)
+      expect(text, file).toMatch(/off (by default|until)/i)
+    }
     expect(doc).not.toMatch(/limited to the names you list\s+in `envKeys`/)
     expect(doc).toMatch(/MCP_\*/)
     expect(doc).toMatch(/LOG_LEVEL/)

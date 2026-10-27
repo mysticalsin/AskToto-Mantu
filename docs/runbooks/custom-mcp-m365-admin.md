@@ -1,22 +1,27 @@
 # Runbook: custom MCP and Microsoft 365 research (administrator)
 
-How an administrator enables the two research sources Ask can use: the built-in read-only **Microsoft 365** source
-and **custom MCP servers**. Both are **off by default**. Nothing is admitted until the machine-wide managed config
-says so. Status of what is proven: [`docs/RELEASE-NOTES-2.12.md`](../RELEASE-NOTES-2.12.md) (CAP-30 is pending
-qualification). Hosts contacted: [`docs/NETWORK-EGRESS.md`](../NETWORK-EGRESS.md).
+How an administrator enables the two features this block controls: **custom MCP servers** (which Ask can use for the
+read-only tools an owner opts in) and the **Microsoft 365** connection in Settings. Both are **off by default**.
+Nothing is admitted until the machine-wide managed config says so. Status of what is proven:
+[`docs/RELEASE-NOTES-2.12.md`](../RELEASE-NOTES-2.12.md) (CAP-30 is pending qualification). Hosts contacted:
+[`docs/NETWORK-EGRESS.md`](../NETWORK-EGRESS.md).
 
-> **Not yet available in this build (what production does today).** **Entra bearer registrations** for remote servers
-> are not wired: a registration that uses Entra sign-in as its bearer always fails closed (`call_failed`) and no token
-> is requested. Remote servers work with no auth, a bearer secret or a custom header only. An Entra `scopes` entry is
-> accepted and validated but has no effect until a later release wires it. Nothing here has been run against a real
-> Microsoft 365 tenant.
+> **What is on in this build.** Everything is **off by default**; an administrator turns each part on. Microsoft 365
+> needs an **Entra app registration per organisation** (section 1); without it the Settings card says it is not
+> configured. **Ask does not use Microsoft 365 in this version**: `m365.enabled` only lets users connect in Settings, and
+> no mail, calendar or file content is sent to an AI provider. **Entra bearer registrations** for remote servers are
+> wired: when an administrator lists a single-resource scope for a server, Métis mints a short-lived token silently, per
+> call, from the signed-in **session account** only (never another cached account), and sends it only to that server.
+> It is never stored or logged. If there is no signed-in session, or the tenant, the allowed e-mail domain or the
+> account differs, the call is refused and the user sees that the Microsoft sign-in must be renewed. Nothing here has
+> been run against a real Microsoft 365 tenant or a real Windows machine.
 
 Examples use fake placeholders (`<tenant-id>`, `<client-id>`, `mcp.example.com`). Replace them with your own; never
 paste real identifiers into tickets or chat.
 
 ## 1. Microsoft 365: app registration
 
-Use one **single-tenant** Entra app registration for your organisation (the same one Métis sign-in uses). No
+You need one **Entra app registration per organisation** (single-tenant, the same one Métis sign-in uses). No
 multi-tenant app and no publisher verification are needed.
 
 1. Platform: **Mobile and desktop applications**, redirect `http://localhost` (Métis uses a loopback address with a
@@ -75,7 +80,7 @@ restrict. A malformed block denies everything (`customMcp.invalid`).
 | --- | --- |
 | `servers` | The allowlist. **Absent or null: no server is admitted** (`customMcp.notConfigured`). Each entry is an `https` `url` (no query or fragment) or a `command` object (`path`, 64-hex `sha256`, the exact `args` the server runs with, required: `[]` means "no arguments" and a command entry without `args` is never launched; optional `envKeys`); exactly one of the two. |
 | `tools` | Optional per entry: only these tool names. Absent means every tool the server lists. |
-| `scopes` | Optional per entry: the delegated scopes the server may be given an Entra bearer for. Absent means none. Only the four Graph scopes above or a single-resource scope for a custom application are accepted: `api://<guid>/<name>`, or `https://<host>/<name>` where the host is the server's own host (or shares its registrable domain). Every Microsoft first-party resource (SharePoint, Azure including `management.azure.com`, `vault.azure.net`, Dynamics, Power BI, Graph) and any name containing `.All`, `ReadWrite` or `.default` is refused for a custom server. Not yet available in this build: the Entra bearer is not wired (see the note at the top). |
+| `scopes` | Optional per entry: the delegated scopes the server may be given an Entra bearer for. Absent means none. A custom server can only be given a single-resource scope for your own application: `api://<guid>/<name>`, or `https://<host>/<name>` where the host is the server's own host (or shares its registrable domain). Every Microsoft first-party resource (SharePoint, Azure including `management.azure.com`, `vault.azure.net`, Dynamics, Power BI, Graph) and any name containing `.All`, `ReadWrite` or `.default` is refused for a custom server and is never requested; the Graph scopes above belong to the Settings Microsoft 365 connection only. The token is minted per call for the signed-in session account (see the note at the top). |
 | `m365.enabled` | Lets users connect Microsoft 365 in Settings (default `false`; the card then says it is not turned on by your organisation). Ask does not use Microsoft 365 in this version, so this switch does not make Ask search it. A `sharePoint` key is invalid. |
 | `allowedHosts` | Optional host restriction on top of the egress guard. |
 | `allowPrivateNetwork` | Default `false`: private, link-local and cloud-metadata addresses are refused (metadata is always refused). |
