@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { FAKE_CLIENT, FAKE_TENANT, FakeEntra } from './__fixtures__/fake-entra'
+import { FAKE_CLIENT, FAKE_SESSION, FAKE_SESSION_EMAIL, FAKE_TENANT, FakeEntra } from './__fixtures__/fake-entra'
 import { createM365Account, type M365Account } from './m365-account'
 import { createM365StateStore, M365_STATE_FILE, type M365StateStore } from './m365-state-store'
 
@@ -60,7 +60,11 @@ describe('m365 account disconnect and sign-out', () => {
 
   async function setup(): Promise<void> {
     entra = new FakeEntra()
-    entra.silentResult = { tenantId: FAKE_TENANT, grantedScopes: ['Mail.Read', 'User.Read'] }
+    entra.silentResult = {
+      tenantId: FAKE_TENANT,
+      grantedScopes: ['Mail.Read', 'User.Read'],
+      username: FAKE_SESSION_EMAIL
+    }
     file = join(tmp(), M365_STATE_FILE)
     store = createM365StateStore(file)
     await store.write(['Mail.Read', 'User.Read'])
@@ -68,6 +72,7 @@ describe('m365 account disconnect and sign-out', () => {
     account = createM365Account({
       client: entra,
       readConfig: () => ({ tenantId: FAKE_TENANT, clientId: FAKE_CLIENT }),
+      sessionAccount: () => FAKE_SESSION,
       policyAllows: () => true,
       openExternal: async () => undefined,
       state: store,

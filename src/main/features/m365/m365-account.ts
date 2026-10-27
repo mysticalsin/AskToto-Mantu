@@ -24,13 +24,18 @@ export interface M365StatusView {
   /** Allowlisted scope names (no URL prefix) actually granted. */
   grantedScopes: string[]
   /** Closed-vocabulary reason, never raw Entra text. */
-  error?: EntraErrorKind | 'scope_refused' | 'busy' | 'timeout' | 'cancelled'
+  error?: EntraErrorKind | 'scope_refused' | 'busy' | 'timeout' | 'cancelled' | 'account_mismatch'
   adminConsentUrl?: string
 }
 
 export interface M365AccountDeps {
   client: EntraClient
   readConfig: () => { tenantId: string; clientId: string } | null
+  /**
+   * The signed-in Métis session (e-mail and the configured allowed domain), or null when nobody is signed in.
+   * The M365 account must be this account: any other account is refused and removed from the cache.
+   */
+  sessionAccount: () => { email: string; allowedDomain: string } | null
   /** Admin/org policy gate for the M365 source. */
   policyAllows: () => boolean
   openExternal: (url: string) => Promise<void>
@@ -95,6 +100,26 @@ export function createM365Account(deps: M365AccountDeps): M365Account {
     return { status: 'blocked_by_policy', grantedScopes: [] }
   }
 
+  /**
+   * The account Entra returned must be the signed-in Métis session account AND inside the allowed domain (sign-in
+   * enforces both; a stray or B2B-guest account in the shared cache must never be read as the owner). Otherwise that
+   * account is removed from the cache and the view is blocked.
+   */
+  async function identityGuard(
+    info: EntraTokenInfo,
+    session: { email: string; allowedDomain: string }
+  ): Promise<M365StatusView | null> {
+    const name = info.username.toLowerCase()
+    const domain = session.allowedDomain.trim().toLowerCase()
+    if (name && name === session.email.trim().toLowerCase() && domain && name.endsWith(`@${domain}`)) return null
+    try {
+      if (name) await deps.client.removeAccount(name)
+    } catch {
+      /* removal is best-effort; the view is still blocked and nothing was recorded */
+    }
+    return { status: 'blocked_by_policy', grantedScopes: [], error: 'account_mismatch' }
+  }
+
   function failure(e: unknown, extra?: { scopes: string[]; redirectUri: string }): M365StatusView {
     const c = classifyEntraError(e)
     return failureOf(c.kind, extra)
@@ -139,13 +164,18 @@ export function createM365Account(deps: M365AccountDeps): M365Account {
       if (blocked) return blocked
       const cfg = deps.readConfig()
       if (!cfg) return { status: 'not_configured', grantedScopes: [] }
+      const session = deps.sessionAccount()
+      if (!session) {
+        await clearState()
+        return { status: 'not_connected', grantedScopes: [] }
+      }
       try {
         const info = await deps.client.silent(m365Scopes({}))
         if (!info) {
           await clearState()
           return { status: 'not_connected', grantedScopes: [] }
         }
-        const guard = await tenantGuard(info, cfg.tenantId)
+        const guard = (await tenantGuard(info, cfg.tenantId)) ?? (await identityGuard(info, session))
         if (guard) {
           await clearState()
           return guard
@@ -189,6 +219,8 @@ export function createM365Account(deps: M365AccountDeps): M365Account {
       if (blocked) return blocked
       const cfg = deps.readConfig()
       if (!cfg) return { status: 'not_configured', grantedScopes: [] }
+      const owner = deps.sessionAccount()
+      if (!owner) return { status: 'blocked_by_policy', grantedScopes: [], error: 'account_mismatch' }
       if (connecting) return { status: 'not_connected', grantedScopes: [], error: 'busy' }
       connecting = true
       let session: Awaited<ReturnType<typeof startLoopback>> | null = null
@@ -202,7 +234,13 @@ export function createM365Account(deps: M365AccountDeps): M365Account {
         }
         const redirectUri = session.redirectUri
         try {
-          const url = await deps.client.authCodeUrl({ scopes, redirectUri, codeChallenge: challenge, state })
+          const url = await deps.client.authCodeUrl({
+            scopes,
+            redirectUri,
+            codeChallenge: challenge,
+            state,
+            loginHint: owner.email
+          })
           await deps.openExternal(url)
         } catch (e) {
           session.cancel()
@@ -214,7 +252,7 @@ export function createM365Account(deps: M365AccountDeps): M365Account {
         if (got.kind === 'error') return failure(got.text, { scopes, redirectUri })
         try {
           const info = await deps.client.redeemCode({ code: got.code, scopes, redirectUri, codeVerifier: verifier })
-          const guard = await tenantGuard(info, cfg.tenantId)
+          const guard = (await tenantGuard(info, cfg.tenantId)) ?? (await identityGuard(info, owner))
           if (guard) {
             await clearState()
             return guard

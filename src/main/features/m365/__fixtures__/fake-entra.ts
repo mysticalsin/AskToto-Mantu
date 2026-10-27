@@ -4,10 +4,18 @@ import type { EntraClient, EntraTokenInfo } from '../entra-client'
 export const FAKE_TENANT = '00000000-0000-4000-8000-000000000001'
 export const FAKE_CLIENT = '00000000-0000-4000-8000-000000000002'
 export const FAKE_OTHER_TENANT = '00000000-0000-4000-8000-0000000000ff'
+export const FAKE_DOMAIN = 'contoso.test'
+/** The signed-in Métis session account (fake). */
+export const FAKE_SESSION_EMAIL = `alice@${FAKE_DOMAIN}`
+export const FAKE_SESSION = { email: FAKE_SESSION_EMAIL, allowedDomain: FAKE_DOMAIN }
 
 /** In-process stand-in for Entra: checks PKCE S256 at redeem time and can be scripted to fail. */
 export class FakeEntra implements EntraClient {
   tenantId = FAKE_TENANT
+  /** The account the fake "signs in" as (set to another user to model a stranger completing the picker). */
+  username = FAKE_SESSION_EMAIL
+  lastLoginHint = ''
+  removed: string[] = []
   /** Scopes the fake "grants" (names only; sometimes URL-prefixed like Graph does). */
   grant: string[] | null = null
   /** Error thrown on the next redeem/silent call. */
@@ -26,8 +34,10 @@ export class FakeEntra implements EntraClient {
     redirectUri: string
     codeChallenge: string
     state: string
+    loginHint: string
   }): Promise<string> {
     this.calls.push('authCodeUrl')
+    this.lastLoginHint = p.loginHint
     this.challenge = p.codeChallenge
     this.redirect = p.redirectUri
     this.issuedScopes = p.scopes
@@ -56,7 +66,7 @@ export class FakeEntra implements EntraClient {
     if (expected !== this.challenge) throw new Error('AADSTS70008 pkce mismatch')
     if (p.redirectUri !== this.redirect) throw new Error('AADSTS50011 redirect mismatch')
     if (p.code !== 'fake-code') throw new Error('AADSTS70000 bad code')
-    const info = { tenantId: this.tenantId, grantedScopes: this.grant ?? this.issuedScopes }
+    const info = { tenantId: this.tenantId, grantedScopes: this.grant ?? this.issuedScopes, username: this.username }
     this.silentResult = info
     return info
   }
@@ -78,6 +88,12 @@ export class FakeEntra implements EntraClient {
   }
 
   failRemove = false
+
+  async removeAccount(username: string): Promise<void> {
+    this.calls.push('removeAccount')
+    this.removed.push(username)
+    if (this.silentResult?.username.toLowerCase() === username.toLowerCase()) this.silentResult = null
+  }
 
   async purge(allowedTenantId: string): Promise<void> {
     this.calls.push('purge')
