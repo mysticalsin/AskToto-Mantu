@@ -1110,7 +1110,7 @@ export const BaseSettingsSchema = z.object({
   micDeviceId: z.string().default(''),
   suggestEverySec: z.number().min(5).max(120),
   mode: z.string().min(1).max(60).default('general'),
-  profile: ProfileSchema.default({}),
+  profile: ProfileSchema.prefault({}),
   // Values may be EMPTY: '' is the codebase's unbind sentinel, not a malformed entry. resolveShortcut
   // (main/index.ts) resolves with `??` so a stored '' survives instead of falling back to the shipped
   // default, and registerShortcuts skips falsy accelerators. A `.min(1)` here made Settings' "Clear"
