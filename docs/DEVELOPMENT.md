@@ -87,7 +87,7 @@ login password during boot): the packaged app keeps the 32-byte master key as a 
 written through `/usr/bin/security` (`src/main/infra/process/mac-keychain-key.ts`, service
 `com.mantu.asktoto.master-key`, `.qa.master-key` for the QA identity), migrates it out of `secret-key.bin` after a
 verified read-back, and falls back to the file if the Keychain fails. `ASKTOTO_LOCAL_KEYSTORE=1` set explicitly
-(operator, QA, tests) keeps the pure file keystore and never calls `security`. Settings/keys live under `app.getPath('userData')`
+(operator, QA, tests) keeps the pure file keystore and never calls `security`. Rolling back to a pre-2.12 build after migration shows profile recovery; re-upgrading restores access (the key is still in the Keychain), and a recovery done meanwhile is kept by the file-wins rule: a differing 32-byte `secret-key.bin` is newer than the Keychain item, so the stale item is archived under `.metis-recovery-stale-*`, deleted, and the file is migrated. Settings/keys live under `app.getPath('userData')`
 (`src/main/store.ts`), encrypted with a versioned marker: `ATKENC2` (current, AES-GCM file backend),
 `ATKENC1` (legacy `safeStorage`, migrated to `ATKENC2` on next write when running the file backend), or
 unmarked legacy plaintext (migrated on next write). `app.getPath('userData')` resolves from the app name

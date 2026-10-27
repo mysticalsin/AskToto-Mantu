@@ -8,7 +8,9 @@ import type { SecurityRunner } from './infra/process/mac-keychain-key'
 vi.mock('electron')
 
 /** An in-memory stand-in for /usr/bin/security. The real Keychain is never touched. */
-function fakeKeychain(opts: { failEverything?: boolean; failAdd?: boolean; corruptAdd?: boolean } = {}) {
+function fakeKeychain(
+  opts: { failEverything?: boolean; failAdd?: boolean; corruptAdd?: boolean; failDelete?: boolean } = {}
+) {
   const items = new Map<string, string>()
   const calls: Array<{ args: readonly string[]; input?: string }> = []
   const events: string[] = []
@@ -37,6 +39,7 @@ function fakeKeychain(opts: { failEverything?: boolean; failAdd?: boolean; corru
     }
     if (verb === 'delete-generic-password') {
       events.push('delete')
+      if (opts.failDelete) throw Object.assign(new Error('delete failed'), { status: 1 })
       if (!items.delete(id)) throw Object.assign(new Error('not found'), { status: 44 })
       return ''
     }
@@ -321,5 +324,83 @@ describe('secrets — macOS master key in the login Keychain', () => {
     again.archiveMasterKeyForRecovery(backup, [])
     expect(readdirSync(backup)).toEqual([])
     expect(only(kc)).toBe(stored)
+  })
+
+  describe('a newer secret-key.bin beside a stale Keychain item (rollback, then re-upgrade)', () => {
+    const staleArchives = () =>
+      readdirSync(userData)
+        .filter((n) => n.startsWith('.metis-recovery-stale-'))
+        .flatMap((d) => readdirSync(join(userData, d)).map((f) => join(userData, d, f)))
+
+    async function seed(kc: ReturnType<typeof fakeKeychain>) {
+      const stale = randomBytes(32)
+      const fileKey = randomBytes(32)
+      kc.items.set(
+        `com.mantu.asktoto.master-key|${(await import('./infra/process/mac-keychain-key')).masterKeyAccount(userData)}`,
+        stale.toString('hex')
+      )
+      writeFileSync(keyFile, fileKey)
+      return { stale, fileKey }
+    }
+
+    it('the file wins: stale item archived, item replaced by the file key, file removed after read-back', async () => {
+      const kc = fakeKeychain()
+      const { stale, fileKey } = await seed(kc)
+      await setSecurityRunnerForTests(kc.runner)
+      const { encryptSecret, decryptSecret, masterKeyLocation } = await import('./secrets')
+
+      const blob = encryptSecret('newer data')
+      expect(decryptSecret(blob)).toBe('newer data')
+      const archived = staleArchives()
+      expect(archived).toHaveLength(1)
+      expect(readFileSync(archived[0]).equals(stale)).toBe(true)
+      expect(only(kc)).toBe(fileKey.toString('hex'))
+      expect(existsSync(keyFile)).toBe(false)
+      expect(masterKeyLocation()).toBe('keychain')
+      // The archive precedes the delete, which precedes the add.
+      expect(kc.events.indexOf('delete')).toBeLessThan(kc.events.indexOf('add'))
+    })
+
+    it('keeps using the file and leaves the item untouched when the archive cannot be written', async () => {
+      const kc = fakeKeychain()
+      const { stale, fileKey } = await seed(kc)
+      vi.spyOn(Date, 'now').mockReturnValue(1234)
+      writeFileSync(join(userData, '.metis-recovery-stale-1234'), 'in the way')
+      await setSecurityRunnerForTests(kc.runner)
+      const { encryptSecret, decryptSecret, masterKeyLocation } = await import('./secrets')
+
+      expect(decryptSecret(encryptSecret('x'))).toBe('x')
+      expect(masterKeyLocation()).toBe('file')
+      expect(kc.events).not.toContain('delete')
+      expect(only(kc)).toBe(stale.toString('hex'))
+      expect(readFileSync(keyFile).equals(fileKey)).toBe(true)
+    })
+
+    it('keeps the file and uses it when the stale item cannot be deleted', async () => {
+      const kc = fakeKeychain({ failDelete: true })
+      const { stale, fileKey } = await seed(kc)
+      await setSecurityRunnerForTests(kc.runner)
+      const { encryptSecret, decryptSecret, masterKeyLocation } = await import('./secrets')
+
+      expect(decryptSecret(encryptSecret('x'))).toBe('x')
+      expect(masterKeyLocation()).toBe('file')
+      expect(only(kc)).toBe(stale.toString('hex'))
+      expect(readFileSync(keyFile).equals(fileKey)).toBe(true)
+      expect(kc.events).not.toContain('add')
+    })
+
+    it('identical item and file behave as before: file dropped, nothing archived', async () => {
+      const kc = fakeKeychain()
+      const same = randomBytes(32)
+      const { masterKeyAccount } = await import('./infra/process/mac-keychain-key')
+      kc.items.set(`com.mantu.asktoto.master-key|${masterKeyAccount(userData)}`, same.toString('hex'))
+      writeFileSync(keyFile, same)
+      await setSecurityRunnerForTests(kc.runner)
+      const { encryptSecret } = await import('./secrets')
+      encryptSecret('x')
+      expect(existsSync(keyFile)).toBe(false)
+      expect(staleArchives()).toHaveLength(0)
+      expect(kc.events).not.toContain('delete')
+    })
   })
 })

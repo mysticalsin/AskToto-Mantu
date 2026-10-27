@@ -243,12 +243,28 @@ export function encryptionView(): { hasEncryption: boolean; masterKeyInKeychain:
 
 /**
  * Resolve the key through the Keychain, or null to continue with the file backend unchanged.
- *  - item present: it wins; an identical secret-key.bin means migration finished, so the file goes;
+ *  - item present: it wins; an identical secret-key.bin means migration finished, so the file goes; a DIFFERENT
+ *    32-byte file is newer and wins (see below);
  *  - no item and a raw 32-byte file: store, read back, compare, and only then remove the file. Any failure keeps
  *    the file as the only copy and the migration retries next launch.
  */
 function keyFromKeychain(p: string, item: MasterKeyItem, stored: Buffer | null, fileBuf: Buffer | null): Buffer | null {
   let key = stored
+  if (key && fileBuf?.length === 32 && !fileBuf.equals(key)) {
+    // Migration always removes the file after a verified write, so a different 32-byte file is NEWER than the item
+    // (a rollback to a file-backend build minted it). The file is authoritative. Keep the stale item's bytes in a
+    // recovery folder first, delete the item, then migrate the file the normal verified way. Any failure here keeps
+    // the file in use and leaves the item untouched: neither copy is destroyed before the other is safe.
+    try {
+      const archive = join(dirname(p), `.metis-recovery-stale-${Date.now()}`)
+      mkdirSync(archive, { recursive: true, mode: 0o700 })
+      persistKeyFileAtomically(join(archive, `${KEY_FILE}.keychain-stale`), key)
+      if (!deleteMasterKey(item)) return null
+    } catch {
+      return null
+    }
+    key = null
+  }
   if (!key) {
     if (fileBuf?.length !== 32) return null
     try {
@@ -392,7 +408,7 @@ function loadKey({
   // Minting beside encrypted files would silently orphan every secret already written under the lost key.
   if (orphaned) throw new KeychainKeyRecoveryError()
 
-  if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
+  mkdirSync(dir, { recursive: true })
 
   // Atomic, and cached only once it is on disk: a key that never reached the file must not encrypt anything.
   const fresh = randomBytes(32)
