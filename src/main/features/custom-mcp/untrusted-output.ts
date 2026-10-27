@@ -21,11 +21,9 @@ export interface OutputProvenance {
 
 // C0 and C1 controls except tab and newline; bidi embeddings/overrides/isolates and marks; zero-width characters.
 const HOSTILE = new RegExp(
-  String.raw`[\u0000-\u0008\u000b-\u001f\u007f-\u009f؜᠎​-‏‪-‮⁠-⁤⁦-⁩﻿]`,
-  // Line above lists literal U+061C, U+180E, U+200B-200F, U+202A-202E, U+2060-2064, U+2066-2069 and U+FEFF.؜᠎​-‏‪-‮⁠-⁤⁦-⁩﻿]`, //؜᠎​-‏‪-‮⁠-⁤⁦-⁩﻿]`, //؜᠎​-‏‪-‮⁠-⁤⁦-⁩﻿]`, //؜᠎​-‏‪-‮⁠-⁤⁦-⁩﻿]`,
-  'g'
+  String.raw`[\u{0}-\u{8}\u{B}-\u{1F}\u{7F}-\u{9F}\u{61C}\u{180E}\u{200B}-\u{200F}\u{202A}-\u{202E}\u{2060}-\u{2064}\u{2066}-\u{2069}\u{FEFF}]`,
+  'gu'
 )
-//؜᠎​-‏‪-‮⁠-⁤⁦-⁩﻿]/g
 
 /** Cut at `max` UTF-16 units without leaving half of a surrogate pair. */
 function cut(text: string, max: number): string {
