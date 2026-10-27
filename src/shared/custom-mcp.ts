@@ -63,23 +63,73 @@ const ENTRA_API_SCOPE =
   /^api:\/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/([A-Za-z0-9][A-Za-z0-9._-]{0,63})$/i
 const ENTRA_HTTPS_SCOPE =
   /^https:\/\/([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+)\/([A-Za-z0-9][A-Za-z0-9._-]{0,63})$/i
-/** First-party Microsoft token audiences: a Graph or sign-in token is never sent to a third-party MCP server. */
-const MICROSOFT_FIRST_PARTY =
-  /(^|\.)(microsoft\.com|microsoft\.us|microsoftonline\.com|microsoftonline\.us|office\.com|office365\.com|windows\.net|microsoftgraph\.com)$/i
+/**
+ * Microsoft-owned token audiences: a Microsoft token is never sent to a third-party MCP server. Covers SharePoint,
+ * Azure (ARM, Key Vault, storage, API Management), Dynamics, Power BI, Teams/Skype, Outlook/Live/Office and Graph,
+ * plus the .us and .cn sovereign variants.
+ */
+const MICROSOFT_OWNED_HOST =
+  /(^|\.)(microsoft\.(com|us|cn)|microsoftonline\.(com|us|cn)|microsoftonline-p\.com|microsoftgraph\.(com|us|cn)|office\.(com|net|us|cn)|office365\.(com|us|cn)|sharepoint\.(com|us|cn)|sharepoint-df\.com|onmicrosoft\.(com|us|cn)|azure\.(com|net|us|cn)|azure-api\.(net|us|cn)|azurewebsites\.(net|us)|windows\.(net|com)|chinacloudapi\.cn|usgovcloudapi\.net|cloudapp\.(net|azure\.com)|dynamics\.(com|us|cn)|powerbi\.(com|us|cn)|skype\.com|live\.com|outlook\.(com|us|cn)|onedrive\.com|yammer\.com|visualstudio\.com|cloud\.microsoft|msft\.net|msauth\.net|msecnd\.net)$/i
+/** Well-known Microsoft first-party application ids (Graph, SharePoint, Exchange, ARM, Key Vault, Power BI, Dynamics). */
+const MICROSOFT_APP_IDS = new Set([
+  '00000003-0000-0000-c000-000000000000',
+  '00000003-0000-0ff1-ce00-000000000000',
+  '00000002-0000-0ff1-ce00-000000000000',
+  '00000002-0000-0000-c000-000000000000',
+  '00000007-0000-0000-c000-000000000000',
+  '00000009-0000-0000-c000-000000000000',
+  '00000012-0000-0000-c000-000000000000',
+  '797f4846-ba00-4fd7-ba43-dac1f8f63013',
+  'cfa8b339-82a2-471a-a3c9-0fc0be7a4093'
+])
+/** Owner rule: never *.All, ReadWrite or .default scope names (case-insensitive, anywhere in the name). */
+const FORBIDDEN_SCOPE_NAME = /\.all|readwrite|\.default/i
 
 /**
  * A delegated Entra scope for one remote MCP resource: `api://<guid>/<name>` or `https://<host>/<name>`. `.default`,
- * IP hosts, credentials, extra path segments and Microsoft first-party audiences (Graph) are refused.
+ * *.All, ReadWrite, IP hosts, credentials, extra path segments and Microsoft-owned audiences (Graph, SharePoint,
+ * Azure, Teams, ...) are refused.
  */
 export function isEntraResourceScope(scope: unknown): scope is string {
   if (typeof scope !== 'string' || scope.length > 256) return false
   const api = ENTRA_API_SCOPE.exec(scope)
-  if (api) return api[1].toLowerCase() !== '.default'
+  if (api) {
+    if (FORBIDDEN_SCOPE_NAME.test(api[1])) return false
+    const guid = /^api:\/\/([^/]+)\//i.exec(scope)?.[1].toLowerCase() ?? ''
+    return !MICROSOFT_APP_IDS.has(guid)
+  }
   const https = ENTRA_HTTPS_SCOPE.exec(scope)
   if (!https) return false
-  const host = https[1]
-  if (/^[0-9.]+$/.test(host) || MICROSOFT_FIRST_PARTY.test(host)) return false
-  return https[5].toLowerCase() !== '.default'
+  const host = https[1].toLowerCase()
+  if (/^[0-9.]+$/.test(host) || MICROSOFT_OWNED_HOST.test(host)) return false
+  return !FORBIDDEN_SCOPE_NAME.test(https[5])
+}
+
+const SECOND_LEVEL = new Set(['co', 'com', 'org', 'net', 'gov', 'ac', 'edu'])
+/** Approximate registrable domain (no public-suffix list): last two labels, three under a short second-level label. */
+function registrableDomain(host: string): string {
+  const labels = host.toLowerCase().split('.')
+  const n = labels[labels.length - 1].length === 2 && SECOND_LEVEL.has(labels[labels.length - 2]) ? 3 : 2
+  return labels.slice(-n).join('.')
+}
+
+/**
+ * Binds an `https://<host>/<name>` Entra scope to the allowlisted server: the scope host must equal the server host or
+ * share its registrable domain. `api://<guid>/` scopes carry no host and are accepted here only because the admin
+ * lists them for that server explicitly. Anything that is not a valid resource scope is refused.
+ */
+export function entraScopeBoundToServer(scope: string, serverUrl: string): boolean {
+  if (!isEntraResourceScope(scope)) return false
+  if (scope.toLowerCase().startsWith('api://')) return true
+  let serverHost: string
+  try {
+    serverHost = new URL(serverUrl).hostname.toLowerCase()
+  } catch {
+    return false
+  }
+  const scopeHost = new URL(scope).hostname.toLowerCase()
+  if (!serverHost || serverHost.endsWith('.') || /^[0-9.]+$|:/.test(serverHost)) return false
+  return scopeHost === serverHost || registrableDomain(scopeHost) === registrableDomain(serverHost)
 }
 
 export const CustomMcpAuthSchema = z.discriminatedUnion('type', [
