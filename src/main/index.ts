@@ -196,6 +196,7 @@ import { applyLoginItem, registerSettingsSystemIpc } from './ipc/settings-system
 import { notifyImportComplete, quietActionForAsk, showQuietNotification } from './quiet-output'
 import { QUIET_IPC } from '@shared/quiet-ipc'
 import { claimStartup } from './lifecycle/startup-gate'
+import { startupDiagnostics } from './lifecycle/startup-reason'
 import { reconcileLoginItem } from './lifecycle/login-item-reconcile'
 import { registerHistoryTraceIpc } from './ipc/history-trace-ipc'
 import { configureSidecarRegistry, createSidecarRegistry } from './infra/process/registry'
@@ -9029,9 +9030,8 @@ protocol.registerSchemesAsPrivileged([
 ])
 
 const handoffDeps = { app, commandControl, getWindow: () => win, audit: auditLog }
-if (
-  !claimStartup({ app, dialog, reveal: () => reveal('second-instance', { focus: true }), argv: handleSmokeReopenProbe })
-) {
+const claimArgs = { app, dialog, ...startupDiagnostics(app), argv: handleSmokeReopenProbe }
+if (!claimStartup({ ...claimArgs, reveal: () => reveal('second-instance', { focus: true }) })) {
   // G85: unsupported OS or lost the single-instance lock; quit requested, nothing booted.
 } else {
   installHandoff(handoffDeps) // G37: only the lock winner registers metis:// and second-instance forwarding

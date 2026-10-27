@@ -4,7 +4,9 @@ import {
   defenderParts,
   dpapiParts,
   exclusionsCovering,
+  longPathAwareInManifest,
   longPathPart,
+  parseStartupReason,
   parseDefenderStatus,
   parseLongPathsValue,
   writableFolderParts,
@@ -299,6 +301,35 @@ describe('long paths', () => {
         launch: { result: 'fail', failures: ['renderer_not_ready'] }
       }).status
     ).toBe('FAIL')
+  })
+})
+
+describe('startup reason and manifest probes', () => {
+  it('keeps only codes from the app startup-reason line', () => {
+    const line = JSON.stringify({
+      code: 'single_instance_lock_denied',
+      platform: 'win32',
+      userDataLength: 315,
+      probe: { mkdir: 'ok', write: 'ENOENT' },
+      path: 'C:\\secret',
+      pid: 4
+    })
+    expect(parseStartupReason(`${line}\n`)).toEqual({
+      code: 'single_instance_lock_denied',
+      platform: 'win32',
+      userDataLength: 315,
+      probe: { mkdir: 'ok', write: 'ENOENT' }
+    })
+    expect(parseStartupReason('not json')).toBeNull()
+    expect(parseStartupReason('{"code":"made_up"}')).toBeNull()
+    expect(parseStartupReason(null)).toBeNull()
+  })
+  it('reads longPathAware from manifest bytes', () => {
+    expect(longPathAwareInManifest(Buffer.from('<ws2:longPathAware>true</ws2:longPathAware>'))).toEqual({
+      declared: true,
+      value: true
+    })
+    expect(longPathAwareInManifest(Buffer.from('<a>false-ish</a>'))).toEqual({ declared: false, value: null })
   })
 })
 

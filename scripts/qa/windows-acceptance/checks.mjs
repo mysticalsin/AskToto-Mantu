@@ -52,8 +52,11 @@ import {
   defenderParts,
   dpapiParts,
   exclusionsCovering,
+  STARTUP_REASON_FILE,
+  longPathAwareInManifest,
   longPathPart,
   parseDefenderStatus,
+  parseStartupReason,
   parseLongPathsValue,
   tlsEvidence,
   tlsInspectionCodePresent,
@@ -468,15 +471,52 @@ function setLongPaths(value) {
   return readLongPaths()
 }
 
+/** The app's startup-reason record (codes and path length only), consumed so the next launch starts clean. */
+function takeStartupReason() {
+  const file = path.join(os.tmpdir(), STARTUP_REASON_FILE)
+  let reason = null
+  try {
+    reason = parseStartupReason(readFileSync(file, 'utf8'))
+  } catch {
+    /* none written */
+  }
+  rmSync(file, { force: true })
+  return reason
+}
+
+async function experiment(app, userData) {
+  takeStartupReason()
+  try {
+    const run = await runLifecycle({ executable: app, installRoot: installRootOf(app), userData })
+    return {
+      pathLength: userData.length,
+      result: run.verdict.result,
+      startupReason: takeStartupReason(),
+      lifecycle: run.evidence
+    }
+  } catch {
+    return { pathLength: userData.length, result: 'error', startupReason: takeStartupReason(), lifecycle: null }
+  } finally {
+    rmSync(userData.startsWith('\\\\?\\') ? userData : `\\\\?\\${userData}`, { recursive: true, force: true })
+  }
+}
+
 async function longPaths() {
   const app = requireEnv('ACC_APP')
   const original = readLongPaths()
   const parts = []
-  const evidence = { original, modes: {} }
+  let manifest = null
+  try {
+    manifest = longPathAwareInManifest(readFileSync(app))
+  } catch {
+    /* unreadable: recorded as null */
+  }
+  const evidence = { original, exeManifestLongPathAware: manifest, modes: {} }
   try {
     for (const mode of [0, 1]) {
       const readback = setLongPaths(mode)
       const userData = deepPath(`C:\\acc-lp\\mode${mode}`, 290)
+      takeStartupReason()
       const run =
         readback === mode
           ? await runLifecycle({
@@ -485,6 +525,7 @@ async function longPaths() {
               userData
             })
           : { verdict: { result: 'blocked', failures: [] }, evidence: null }
+      const startupReason = takeStartupReason()
       parts.push(
         longPathPart({
           mode,
@@ -496,9 +537,18 @@ async function longPaths() {
       evidence.modes[mode] = {
         readback,
         pathLength: userData.length,
+        startupReason,
         lifecycle: run.evidence
       }
       rmSync(`\\\\?\\${userData}`, { recursive: true, force: true })
+      // Ungraded experiments that locate the limit: a path just under MAX_PATH (the lock file still fits), and the
+      // same long path handed over with the \\?\ verbatim prefix. They never decide the part verdicts above.
+      if (readback === mode) {
+        evidence.modes[mode].experiments = {
+          under260: await experiment(app, deepPath(`C:\\acc-lp\\u${mode}`, 225)),
+          verbatimPrefix: await experiment(app, `\\\\?\\${deepPath(`C:\\acc-lp\\v${mode}`, 290)}`)
+        }
+      }
     }
   } finally {
     if (original !== null) setLongPaths(original)

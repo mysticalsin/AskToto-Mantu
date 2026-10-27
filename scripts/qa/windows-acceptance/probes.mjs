@@ -434,6 +434,45 @@ export function longPathPart({ mode, readback, pathLength, launch }) {
   }
 }
 
+/** File the app leaves under os.tmpdir() when it quits during startup (src/main/lifecycle/startup-reason.ts). */
+export const STARTUP_REASON_FILE = 'metis-startup-reason.json'
+
+const REASON_CODES = new Set(['unsupported_os', 'single_instance_lock_denied', 'profile_path_too_long'])
+const SAFE_ERR = /^[A-Za-z0-9_]{1,32}$/
+
+/**
+ * Parse the app's startup-reason line into a closed, content-free shape; anything unexpected is dropped. Null when the
+ * text is absent or is not a known reason.
+ */
+export function parseStartupReason(text) {
+  let raw
+  try {
+    raw = JSON.parse(
+      String(text ?? '')
+        .trim()
+        .split('\n')
+        .pop() ?? ''
+    )
+  } catch {
+    return null
+  }
+  if (!raw || typeof raw !== 'object' || !REASON_CODES.has(raw.code)) return null
+  const err = (v) => (typeof v === 'string' && SAFE_ERR.test(v) ? v : null)
+  return {
+    code: raw.code,
+    platform: err(raw.platform),
+    userDataLength: Number.isInteger(raw.userDataLength) ? raw.userDataLength : null,
+    probe:
+      raw.probe && typeof raw.probe === 'object' ? { mkdir: err(raw.probe.mkdir), write: err(raw.probe.write) } : null
+  }
+}
+
+/** Does the executable's embedded manifest declare `longPathAware`? `declared` is null when it is not mentioned at all. */
+export function longPathAwareInManifest(buffer) {
+  const match = /longPathAware\s*>\s*(true|false)/i.exec(Buffer.from(buffer).toString('latin1'))
+  return match ? { declared: true, value: match[1].toLowerCase() === 'true' } : { declared: false, value: null }
+}
+
 /* ---------------------------------------------------------------------------------------------------------- */
 /* DPAPI                                                                                                       */
 /* ---------------------------------------------------------------------------------------------------------- */
