@@ -74,7 +74,7 @@ still to run. A `Not run:` line marks a check that needs hardware or an account 
 | CAP-27 Home workspace, notch peek and indicators | Available | The notch peek shows Home shortcuts when Overlay chrome is set to Island. |
 | CAP-28 Artifacts, attachments, previews and export | Pending qualification | The first artifact producer is built: an answer's saved note becomes that turn's artifact chip, tested in code (registration, preview and copy, error and no-owner cases). No other producer exists yet. Unblock: on an installed build, save an answer's note, then open, preview and drag the artifact from its chip. |
 | CAP-29 Memory and enterprise knowledge | Pending qualification | Unblock: deploy the server memory service, then on an installed build correct a memory, delete it, and confirm both survive a relaunch. |
-| CAP-30 Account-aware connectors and governed MCP | Pending qualification | Ask can search opted-in read tools and a read-only Microsoft 365 source, and Settings can connect and disconnect them, tested in code against local fakes. Custom MCP is off until an administrator lists servers. Unblock: a controlled Microsoft 365 test tenant and an installed Windows build. |
+| CAP-30 Account-aware connectors and governed MCP | Pending qualification | Ask can search the read-only tools you opt in for Ask on a custom MCP server, sending only the question you type (never meeting content), and Settings can connect and disconnect Microsoft 365, which Ask does not use in this version. Tested in code against local fakes. Custom MCP is off until an administrator lists servers. Unblock: a controlled Microsoft 365 test tenant and an installed Windows build. |
 | CAP-31 Routines | Available | Reminder routines run while Métis is open. Suggestion and scheduled-task routines say they are not supported yet. |
 | CAP-32 Read-only suggestions and quiet mode | Preview (off) | Off by default. No source is read for suggestions until the owner turns them on in Settings. |
 | CAP-33 Entitlements, meters and usage ledger | Pending qualification | Meters and the usage ledger live in the Operator; the desktop only shows them. Unblock: apply the Operator database migration to the deployed Operator, set a daily token budget for an enrolled seat, then confirm the meter appears in Settings and the nightly usage reconcile succeeds. |
@@ -116,7 +116,7 @@ still to run. A `Not run:` line marks a check that needs hardware or an account 
 - Not run: CAP-28 Open, preview and drag an answer's note artifact from its chip on an installed build
 - Not run: CAP-29 Server memory rows
 - Not run: CAP-30 Controlled Microsoft 365 test accounts
-- Not run: CAP-30 Real Microsoft 365 consent, Ask search and disconnect on a test tenant
+- Not run: CAP-30 Real Microsoft 365 consent and disconnect on a test tenant
 - Not run: CAP-30 Custom MCP stdio server and path pinning on a real Windows machine
 - Not run: CAP-30 Graph and https MCP calls behind a TLS-inspecting proxy
 - Not run: CAP-31 Real sleep and wake cycles

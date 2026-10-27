@@ -70,7 +70,7 @@ restrict. A malformed block denies everything (`customMcp.invalid`).
 | `servers` | The allowlist. **Absent or null: no server is admitted** (`customMcp.notConfigured`). Each entry is an `https` `url` (no query or fragment) or a `command` object (`path`, 64-hex `sha256`, optional exact `args` and `envKeys`); exactly one of the two. |
 | `tools` | Optional per entry: only these tool names. Absent means every tool the server lists. |
 | `scopes` | Optional per entry: the delegated scopes the server may be given an Entra bearer for. Absent means none. Only the four Graph scopes above or a single-resource scope (`api://<guid>/<name>`, `https://<host>/<name>`) are accepted. |
-| `m365.enabled` | Turns the built-in Microsoft 365 source on. Default `false`. A `sharePoint` key is invalid. |
+| `m365.enabled` | Lets users connect Microsoft 365 in Settings (default `false`; the card then says it is not turned on by your organisation). Ask does not use Microsoft 365 in this version, so this switch does not make Ask search it. A `sharePoint` key is invalid. |
 | `allowedHosts` | Optional host restriction on top of the egress guard. |
 | `allowPrivateNetwork` | Default `false`: private, link-local and cloud-metadata addresses are refused (metadata is always refused). |
 | `allowStdio`, `stdioExecutables` | stdio servers (below). Default off. |
@@ -85,19 +85,22 @@ traffic, so restrict it at the proxy or firewall. List it by absolute path plus 
 Windows the file and its folder must not be writable by non-administrators; `.cmd` and `.bat` run only through a
 hardened shim that refuses shell metacharacters. The environment passed to the process is limited to the names you list
 in `envKeys`; loader and interpreter hooks (`NODE_OPTIONS`, `LD_PRELOAD`, `DYLD_*`, `ELECTRON_*`) are always dropped.
-Windows behaviour is tested on macOS through injected platform seams only; a real Windows run has not been done.
+Windows behaviour is tested on macOS through injected platform seams and, on every push, by the `windows-latest` job of the quality matrix in `build.yml`; a run on an installed Windows build has not been done.
 
 ## 4. Kill switch
 
-Set `"killSwitch": true` in the admin file. Every custom MCP call and the Microsoft 365 source are refused with
+Set `"killSwitch": true` in the admin file. Every custom MCP call and Microsoft 365 connect are refused with
 `customMcp.killSwitch`, even if `allow` is true; the per-user file cannot undo it. To disable only Microsoft 365, set
 `m365.enabled` to `false`. Signing out of Métis also turns the sources off for that user. Users can Disconnect
 Microsoft 365 in Settings, and remove a server or turn off Use for Ask for a tool.
 
 ## 5. What users and admins should know
 
-- Ask sends the **redacted question** to each tool the owner turned on with Use for Ask (at most three in parallel)
-  and to Microsoft Graph for the Microsoft 365 source. The model never chooses or triggers tool calls.
+- Ask sends the question the owner **typed** (secrets removed) to each tool turned on with Use for Ask (at most three in
+  parallel), only for a plain typed Ask. Meeting content is never sent: asks built from the live transcript, including a
+  typed question asked during a live meeting, do not use research tools. Results reach the model under their own
+  "connected research tools" header, cited by source, not as past meetings. Microsoft Graph is not called for an Ask in
+  this version. The model never chooses or triggers tool calls.
 - Tool output and server descriptions are treated as untrusted data and shown to the model as quoted data.
 - Tools that change something wait for the owner's confirmation card; they are never research tools.
 - Behind a TLS-inspecting proxy, exempt the hosts or expect connection errors

@@ -344,12 +344,12 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     kind: 'personal',
     title: 'Custom MCP servers',
     reads:
-      'The https or stdio servers you register and the tools Métis checked; their access keys are kept apart. Your redacted question goes to Use for Ask tools.',
+      'Servers you register and their checked tools; keys kept apart. Your typed Ask question (secrets removed) goes to Use for Ask tools, never meeting content.',
     storedAt: ON_THIS_MAC,
     privacyClass: 'P2',
     leavesDevice: 'on-your-action',
     leavesDeviceDetail:
-      'Métis contacts a server when you add, refresh or use it; each Ask sends your redacted question to tools you turned on with Use for Ask. Changes wait for your confirmation. A stdio server runs as a local process, and the network guard does not see its connections.',
+      'Métis contacts a server when you add, refresh or use it; a typed Ask outside a live meeting sends your question (secrets removed) to tools you turned on with Use for Ask, never meeting content. Changes wait for your confirmation. A stdio server is a local process the network guard does not see.',
     retention: 'Kept until you remove the server or erase your data; sign out turns it off.',
     howToDelete: 'Remove the server, or Erase in Settings › Meetings › Your data, which deletes the saved server list.',
     userDataEntries: ['custom-mcp'],
@@ -364,7 +364,7 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     privacyClass: 'P2',
     leavesDevice: 'on-your-action',
     leavesDeviceDetail:
-      'Only when you ask, once connected and allowed by your organisation, your redacted question goes to graph.microsoft.com to search mail (Mail.Read), events (Calendars.Read) and your OneDrive (Files.Read). Nothing is written.',
+      'Ask does not use Microsoft 365 in this version, so your questions and Microsoft 365 content are not sent to graph.microsoft.com. Connecting signs you in with Microsoft and saves which read permissions (Mail.Read, Calendars.Read, Files.Read) were granted. Nothing is written.',
     retention: 'Kept until you disconnect, sign out or erase your data.',
     howToDelete:
       'Choose Disconnect for Microsoft 365 in Settings, sign out, or Erase in Settings › Meetings › Your data.',
