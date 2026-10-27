@@ -89,6 +89,7 @@ import { lintBrain } from './lint'
 import { enqueueJobs, isJobAdmissionOpen, runJobInPartition, settleJobCallbacks } from './ingest-job-hooks'
 import { preserveQuarantinedBeforeRebuild } from './rebuild-quarantine'
 import { publishForExtraction, publishIndexes, publishAll } from './publish'
+import { pruneWarnings, resumePendingRetractions, retractMeeting } from './retract-meeting'
 import { refuseIfDemoTagged } from '@shared/demo-guard'
 import { pickIntelligencePassCandidates, type IntelligencePassCandidate } from './intelligence-pass-route'
 import {
@@ -1983,18 +1984,16 @@ async function performStartRebuild(
 }
 
 /**
- * MQA-230: the provider-free half of deleting ONE meeting. The deferred source refresh below re-derives
- * the entity files, but it no-ops for as long as no provider is usable — while the deleted meeting's own
- * extraction JSON (verbatim quotes, commitments, numeric facts) and its ledger row need no provider to
- * remove. Erase those NOW, synchronously with the transcript unlink, so the most sensitive derived
- * artifact never outlives the file the user was told is gone. Entity-file residue attributed to this
- * meeting remains until the refresh runs; brainStatus.cleanupPending makes that wait visible.
+ * The provider-free half of deleting ONE meeting (MQA-230, BRAIN-S1): retract everything derived from it (retract-meeting.ts)
+ * while its extraction still names it, then drop the extraction and the ledger row. No LLM; the refresh is optional.
  */
 export async function exciseDeletedMeeting(s: Settings, file: string): Promise<{ gone: boolean }> {
   const key = basename(file)
+  const retraction = await retractMeeting(s, key)
   const removed = removeMeetingExtraction(s, extractionSlug(key))
   await updateIndex(s, (idx) => {
     if (idx.ingested[key]) delete idx.ingested[key]
+    idx.warnings = pruneWarnings(idx.warnings, retraction.warningNeedles)
     idx.revision += 1
   })
   return removed
@@ -2104,6 +2103,7 @@ export async function resumeBackfillIfPending(): Promise<void> {
       reportDeferred('backfill', 'ledger_unavailable')
       return
     }
+    await resumePendingRetractions(s, exciseDeletedMeeting).catch(() => 0) // BRAIN-S1: finish a half-done retraction
     const idx = await readIndexAsync(s)
     if (idx.sourceRefreshRequested && !idx.replayPending) {
       maybeStartSourceRefresh()

@@ -42,6 +42,7 @@ import { UNREADABLE, isMeetingDocumentType, meetingFiles, readMeetings } from '.
 import { isMeetingConfidentialOnDisk, isOwnedMeetingFile } from './meeting-privacy'
 import { editMeetingIndex, removeMeetingFile } from './meeting-files'
 import { getSettings } from './store'
+import { exciseDeletedMeeting } from './brain/ingest'
 import { deleteMeetingWithMemoryPropagation, propagateMeetingMemoryDeletion } from './memory-server/delete-propagation'
 import { readLegacyTranscript } from './features/meetings/legacy-transcript'
 import { removeMeetingRecordEdits } from './features/meeting-record'
@@ -307,6 +308,15 @@ export async function deleteMeeting(file: string): Promise<{ ok: boolean; error?
     return { ok: false, error: 'Invalid meeting file name.' }
   }
   return deleteMeetingInFolder(folder, safeName)
+}
+
+/** deleteMeeting for a cancelled import (BRAIN-S1): what the brain derived from the file goes with it, no provider needed. */
+export async function deleteMeetingAndRetract(file: string): Promise<{ ok: boolean; error?: string }> {
+  const result = await deleteMeeting(file)
+  if (result.ok || result.error === 'Meeting file not found.') {
+    await exciseDeletedMeeting(getSettings(), file).catch(() => undefined)
+  }
+  return result
 }
 
 /** Delete a receipt-verified absolute path in the folder captured when it was saved. */

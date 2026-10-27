@@ -31,4 +31,18 @@ describe('data store inventory (G82)', () => {
     for (const phase of [1, 2, 3, 4, 5] as const) expect(erasablePhase(phase).length).toBeGreaterThan(0)
     expect(erasablePhase(1).every((e) => e.dataClass === 'outbox')).toBe(true)
   })
+
+  it('names what a single meeting delete does to every store that holds derived knowledge (BRAIN-S1)', () => {
+    const policy = (id: string) => DATA_STORES.find((e) => e.id === id)?.onMeetingDelete
+    expect(policy('brain')).toBe('retract')
+    expect(policy('brain-backup')).toBe('scrub-or-delete')
+    expect(policy('brain-preserved')).toBe('scrub-or-delete')
+    expect(policy('wiki')).toBe('regenerate')
+    expect(policy('graph')).toBe('regenerate')
+    expect(policy('memory-server')).toBe('external')
+    expect(policy('operator-records')).toBe('external')
+    for (const e of DATA_STORES)
+      if (e.dataClass === 'derived-knowledge' && e.location !== 'user-data')
+        expect(e.onMeetingDelete, e.id).toBeDefined()
+  })
 })

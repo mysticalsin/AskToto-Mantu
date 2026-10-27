@@ -257,6 +257,8 @@ export type AuditEvent =
   | 'brain.index.quarantined'
   | 'brain.index.preserved_restore'
   | 'brain.index.preserved_delete'
+  // BRAIN-S1: a meeting's derived data was retracted from the brain. Reason, completeness and a count per store only.
+  | 'brain.meeting_retracted'
   // Task MI-5: the markdown mirror (main/brain/publish.ts).
   | 'transcript.confidential_set'
   | 'brain.publish.consent'

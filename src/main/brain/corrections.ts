@@ -23,7 +23,7 @@ import {
 import { readSavedFile, decodeSaved, resolveMeetingsFolder } from '../transcripts'
 import { classifyAll, storageAt } from '../infra/storage/meetings-storage'
 import { mainLog } from '../logger'
-import { unerasedEntries } from './conflict-copy-fence'
+import { isRetractedTombstone, unerasedEntries } from './conflict-copy-fence'
 import {
   brainDir,
   slugify,
@@ -202,7 +202,7 @@ function parseJournalFile(path: string): ParsedJournalFile {
     if (parsed.success) entries.push(parsed.data)
     else {
       unrecognized.push({ index, item: raw[index] })
-      mainLog.warn(`[brain] corrections journal: preserving one unrecognized/malformed entry in ${path}`)
+      if (!isRetractedTombstone(raw[index])) mainLog.warn(`[brain] journal: kept one unknown entry in ${path}`)
     }
   }
   return { status: 'ok', entries, unrecognized }
@@ -212,7 +212,7 @@ function parseJournalFile(path: string): ParsedJournalFile {
  *  aside, each restored to the position it was read at (a freshly appended entry therefore lands after
  *  everything). MQA-016: writing `entries` alone permanently erased another build's correction from a
  *  shared .brain — the exact forward-compat case shared/brain.ts says must be tolerated. */
-function journalToWrite(entries: CorrectionEntry[], unrecognized: UnrecognizedEntry[]): unknown[] {
+export function journalToWrite(entries: CorrectionEntry[], unrecognized: UnrecognizedEntry[]): unknown[] {
   const out: unknown[] = [...entries]
   for (const u of [...unrecognized].sort((a, b) => a.index - b.index)) {
     out.splice(Math.min(u.index, out.length), 0, u.item)
