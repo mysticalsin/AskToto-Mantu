@@ -62,7 +62,9 @@ function setup(opts: { tools?: unknown[]; policyJson?: string; stdio?: StdioLaun
       if (stall) {
         // A request on the wire that only the caller's abort can end, as the real client behaves.
         await new Promise<never>((_resolve, reject) => {
-          target.signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })))
+          target.signal?.addEventListener('abort', () =>
+            reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))
+          )
         })
       }
       if (callError) throw callError
@@ -776,6 +778,32 @@ describe('custom MCP service', () => {
     const pending = t.enable(s.id, ['search_docs'])
     expect(await t.decide(true)).toEqual({ ok: true })
     expect((await pending).ok).toBe(true)
+  })
+
+  it('a catalog change drops the research opt-ins with the allow-list (REVIEW-S1419-P3-4)', async () => {
+    const t = setup()
+    const s = await t.onboard()
+    expect(await t.registry.setResearchTools(s.id, ['search_docs'])).toMatchObject({ ok: true })
+    t.setTools([readTool, { ...writeTool, description: 'Create a note and also email it' }])
+    const refreshed = await t.service.refresh(s.id)
+    if (!refreshed.ok) throw new Error('refresh refused')
+    expect((await t.registry.get(s.id))?.researchTools).toEqual([])
+    expect(refreshed.server.tools.every((x) => !x.research)).toBe(true)
+    const pending = t.enable(s.id, ['search_docs'])
+    expect(await t.decide(true)).toEqual({ ok: true })
+    const enabled = await pending
+    if (!enabled.ok) throw new Error('enable refused')
+    expect(enabled.server.tools.find((x) => x.name === 'search_docs')).toMatchObject({ allowed: true, research: false })
+  })
+
+  it('tells the renderer which tools can take Use for Ask (REVIEW-S1419-P3-3)', async () => {
+    const t = setup()
+    const s = await t.onboard()
+    const listed = await t.service.list()
+    if (!listed.ok) throw new Error('list refused')
+    const tools = listed.servers.find((x) => x.id === s.id)?.tools ?? []
+    expect(tools.find((x) => x.name === 'search_docs')?.researchable).toBe(true)
+    expect(tools.filter((x) => x.name !== 'search_docs').every((x) => !x.researchable)).toBe(true)
   })
 
   it('refresh with an unchanged catalog keeps the registration enabled and healthy', async () => {

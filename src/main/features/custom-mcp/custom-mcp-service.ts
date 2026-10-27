@@ -4,13 +4,7 @@ import type { ConnectorOperation, ConnectorRefusalReason } from '@shared/connect
 import type { ConnectorEffectClass } from '@shared/connector-effects'
 import { CONNECTOR_CONFIRM_MAX_DETAILS } from '@shared/connector-confirm'
 import type { McpEffectInput } from '@shared/mcp-effects'
-import type {
-  CustomMcpDraftPayload,
-  CustomMcpRefusal,
-  CustomMcpResponse,
-  CustomMcpToolView,
-  CustomMcpView
-} from '@shared/custom-mcp'
+import type { CustomMcpDraftPayload, CustomMcpRefusal, CustomMcpResponse, CustomMcpView } from '@shared/custom-mcp'
 import { actionDigest } from '../../action-guard'
 import {
   auditOutcome,
@@ -38,7 +32,7 @@ import { customToolEffectClass, raiseWithHints } from './effect-class'
 import { checkHttpsEndpoint, customAddressGuard } from './endpoint-guard'
 import { entraScopeRule } from './entra-auth'
 import { listedHttpsServer, policyDigest, toolListed, urlShapeRefusal, type CustomMcpPolicy } from './policy'
-import { REFUSAL_FOR, toolLine, type EntraFailure, type FailResponse } from './service-helpers'
+import { REFUSAL_FOR, toolLine, toolViews, type EntraFailure, type FailResponse } from './service-helpers'
 import type { CustomMcpRegistry, Registration } from './registry'
 import {
   createSessionGate,
@@ -186,13 +180,6 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     })
 
   function toView(reg: Registration): CustomMcpView {
-    const tools: CustomMcpToolView[] = reg.tools.map((t) => ({
-      name: t.name,
-      description: t.description,
-      effect: t.effect,
-      allowed: reg.allowedTools.includes(t.name),
-      research: (reg.researchTools ?? []).includes(t.name)
-    }))
     return {
       id: reg.id,
       label: reg.label,
@@ -202,7 +189,7 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
       hasSecret: reg.auth.type === 'none' || reg.auth.type === 'entra' ? false : deps.secrets.has(reg.id),
       state: reg.state,
       health: reg.health,
-      tools,
+      tools: toolViews(reg),
       ...(reg.lastError ? { lastError: reg.lastError } : {}),
       ...(reg.rule ? { rule: reg.rule } : {})
     }
@@ -319,6 +306,7 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
         policyDigest: policyDigest(policy),
         // Nothing the server newly declared (or silently changed) is callable until the owner re-reviews.
         allowedTools: [],
+        researchTools: [],
         catalogRevision: r.catalogRevision + 1,
         state: changedWhileLive ? 'stale_catalog' : 'review',
         health: 'unknown',
