@@ -19,9 +19,12 @@ export interface OutputProvenance {
   fetchedAt: number
 }
 
-// C0 and C1 controls except tab and newline; bidi embeddings/overrides/isolates and marks; zero-width characters.
+// Unicode property classes, not a hand-written list: every control except tab and newline (\p{Cc}), every format
+// character (\p{Cf}: bidi, zero-width, joiners, interlinear anchors, tag characters...), plus the invisible carriers that
+// are not Cf: variation selectors (FE00-FE0F, E0100-E01EF, Mongolian 180B-180F), CGJ, Hangul fillers, the whole tag
+// block (E0000-E007F, including its unassigned slots) and the braille blank. Source stays ASCII (escapes only).
 const HOSTILE = new RegExp(
-  String.raw`[\u{0}-\u{8}\u{B}-\u{1F}\u{7F}-\u{9F}\u{61C}\u{180E}\u{200B}-\u{200F}\u{202A}-\u{202E}\u{2060}-\u{2064}\u{2066}-\u{2069}\u{FEFF}\u{AD}\u{34F}\u{115F}\u{1160}\u{3164}\u{FFA0}\u{FE00}-\u{FE0F}\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]`,
+  String.raw`(?![\t\n])[\p{Cc}\p{Cf}\u{34F}\u{115F}\u{1160}\u{3164}\u{FFA0}\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}\u{180B}-\u{180F}\u{E0000}-\u{E007F}\u{2800}]`,
   'gu'
 )
 const LINE_BREAKS = /\r\n?|[\u{2028}\u{2029}]/gu
@@ -78,7 +81,7 @@ export function renderToolOutput(input: {
 }): { block: string; provenance: OutputProvenance } {
   return {
     // Exported on its own, so it never trusts that the caller sanitised: strip and defuse again (idempotent).
-    block: quoteAsData(contextRecord('connector', cleanText(cut(input.text, TOOL_OUTPUT_TOTAL_MAX * 2))),`${input.label}/${input.tool}`),
+    block: quoteAsData(contextRecord('connector', cleanText(cut(input.text, TOOL_OUTPUT_TOTAL_MAX * 2))), `${input.label}/${input.tool}`),
     provenance: { serverId: input.serverId, tool: input.tool, effect: 'read', fetchedAt: input.fetchedAt }
   }
 }
