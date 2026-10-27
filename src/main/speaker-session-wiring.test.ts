@@ -28,6 +28,7 @@ import { createSpeakerId, type SpeakerEnrollmentSnapshot, type SpeakerId } from 
 import { crashDetail } from './infra/observability/crash-taxonomy'
 import { createImportMeetingWriteAdapters } from './import-meeting-write-adapters'
 import { readModuleSource } from '../test-helpers/module-source'
+import { PAYLOAD, parseIpcPayload } from './ipc/payload-schemas'
 
 const indexText = readFileSync(join(__dirname, 'index.ts'), 'utf8')
 const indexSource = ts.createSourceFile('index.ts', indexText, ts.ScriptTarget.Latest, true)
@@ -487,7 +488,10 @@ function feedHandler(
     getSettings: () => ({ asrLanguage: 'auto' }),
     captureLiveSpeakerKey: api.captureLiveSpeakerKey,
     labelThemAudio: api.labelThemAudio,
-    observeOperatorAudio: api.observeOperatorAudio
+    observeOperatorAudio: api.observeOperatorAudio,
+    // SEC-212 W9: the real strict payload schemas the speakerEmbed handler parses with.
+    PAYLOAD,
+    parseIpcPayload
   })
 }
 

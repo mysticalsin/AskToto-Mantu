@@ -600,6 +600,7 @@ import {
 } from './lifecycle/cloud-stt-window-owner'
 import { installAppQuitLifecycle } from './lifecycle/app-quit-lifecycle'
 import { registerQuitIpc } from './ipc/quit-ipc'
+import { PAYLOAD, parseIpcPayload } from './ipc/payload-schemas'
 import { QA_IDENTITY_BUILD, installQaFaultHook } from './qa-hooks'
 import { createCommandMicAvailability, createVoiceActionsRuntime } from './voice/voice-actions-runtime'
 import { createMainVoiceTurns } from './voice/voice-turns-main'
@@ -7111,14 +7112,8 @@ function registerIpc(): void {
   ipcMain.handle(IPC.cloudSttStart, async (e, payload: unknown) => {
     assertMainWindow(e)
     if (!requireAuth()) return { ok: false, error: 'Not signed in', code: 'AUTH' }
-    const p = (payload ?? {}) as {
-      provider?: string
-      asrLanguage?: string
-      pinnedLang?: string | null
-      profileName?: string
-      meetingId?: string
-      captureId?: string
-    }
+    const p = parseIpcPayload(PAYLOAD.cloudSttStart, payload ?? {})
+    if (!p) return { ok: false, error: 'Invalid request', code: 'INVALID_REQUEST' }
     const settings = getSettings()
     const profile = resolveEnterpriseLiveProfile(settings.enterpriseLive ?? {})
     // Provider authority is settings/profile only: the renderer cannot redirect live audio via `payload.provider`.
@@ -7239,10 +7234,8 @@ function registerIpc(): void {
   ipcMain.handle(IPC.speakerEmbed, async (e, payload: unknown) => {
     assertMainWindow(e)
     if (!requireAuth()) return {}
-    const p = payload as { samples?: unknown; speaker?: unknown; startedAt?: unknown }
-    if (!(p?.samples instanceof Float32Array)) return {}
-    // Same defensive cap as parakeetFeed — see its own comment for why.
-    if (p.samples.length > 16_000 * 30) return {}
+    const p = parseIpcPayload(PAYLOAD.speakerEmbed, payload) // Float32Array, capped at 30 s like parakeetFeed
+    if (!p) return {}
     const speakerKey = captureLiveSpeakerKey(p.startedAt)
     if (p.speaker === 'them') {
       const label = await labelThemAudio(p.samples, speakerKey, 'live')
@@ -8418,9 +8411,11 @@ function registerIpc(): void {
     }
   })
 
-  ipcMain.handle(IPC.askCancel, (e, id: string) => {
+  ipcMain.handle(IPC.askCancel, (e, raw: unknown) => {
     assertMainWindow(e)
     if (!requireAuth()) return
+    const id = parseIpcPayload(PAYLOAD.askCancel, raw)
+    if (id === undefined) return
     askTiming.cancel(streams, id)
     askTurns.cancel(id)
   })
@@ -8437,10 +8432,11 @@ function registerIpc(): void {
   })
 
   // --- Audio capture arming ---
-  ipcMain.handle(IPC.armAudio, (e, on: boolean) => {
+  ipcMain.handle(IPC.armAudio, (e, raw: unknown) => {
     assertMainWindow(e)
     if (!requireAuth()) return
-    if (!takeHotPath('arm-audio')) return
+    const on = parseIpcPayload(PAYLOAD.armAudio, raw)
+    if (on === undefined || !takeHotPath('arm-audio')) return
     setAudioArmed(!!on)
   })
 
@@ -8647,12 +8643,11 @@ function registerIpc(): void {
   // answer text or question (those would be content). Seeds the H-section acceptance-rate eval later.
   ipcMain.handle(IPC.answerFeedback, (e, raw: unknown) => {
     assertMainWindow(e)
-    const r = raw as { rating?: unknown; kind?: unknown; askId?: unknown } | null
-    const rating = r?.rating === 'up' || r?.rating === 'down' ? r.rating : null
-    if (!rating) return
-    auditLog('answer.feedback', { rating, kind: typeof r?.kind === 'string' ? r.kind : undefined })
-    const askId = boundedAnswerAskId(r?.askId) // the answer actually rated, not the latest ask
-    void recordOperatorRating(getSettings(), rating, askId)
+    const r = parseIpcPayload(PAYLOAD.answerFeedback, raw)
+    if (!r) return
+    auditLog('answer.feedback', { rating: r.rating, kind: r.kind })
+    const askId = boundedAnswerAskId(r.askId) // the answer actually rated, not the latest ask
+    void recordOperatorRating(getSettings(), r.rating, askId)
   })
 
   // --- Import audio jobs (main-owned so navigation and overlay closure cannot interrupt them) ---
@@ -8738,10 +8733,11 @@ function registerIpc(): void {
   // Local, Dust-independent PDF export of a recap — works with zero external prerequisites (no Dust
   // tool config, no Graph scope). Renders a small self-contained HTML doc in a hidden throwaway window
   // and prints it via Electron's own printToPDF; no PDF npm dependency needed for this one job.
-  ipcMain.handle(IPC.recapPdf, async (e, input: { markdown?: string; title?: string }) => {
+  ipcMain.handle(IPC.recapPdf, async (e, raw: unknown) => {
     assertMainWindow(e)
     if (!requireAuth()) throw new Error('Not signed in.')
-    const md = typeof input?.markdown === 'string' ? input.markdown : ''
+    const input = parseIpcPayload(PAYLOAD.recapPdf, raw)
+    const md = input?.markdown ?? ''
     if (!md.trim()) throw new Error('No recap to export.')
     const safeName = (input?.title || 'Meeting recap').replace(/[\\/:*?"<>|]/g, '-')
     const html = recapMarkdownToHtml(md, input?.title)
@@ -8870,8 +8866,10 @@ function registerIpc(): void {
   )
 
   // --- Window management ---
-  ipcMain.handle(IPC.windowResize, (e, payload: { height: number; width?: number }) => {
+  ipcMain.handle(IPC.windowResize, (e, raw: unknown) => {
     assertMainWindow(e)
+    const payload = parseIpcPayload(PAYLOAD.windowResize, raw)
+    if (!payload) return
     const display = win ? screen.getDisplayMatching(win.getBounds()) : null
     if (display && resolvedOverlayPlacementForDisplay(display) === 'right-edge') return
     // Hide rest stays the 1–8px hairline. The 120px hug floor and BAR_MIN_HEIGHT (44) must not
@@ -8966,10 +8964,8 @@ function registerIpc(): void {
   ipcMain.handle(IPC.windowMoveBy, (e, d: unknown) => {
     assertMainWindow(e)
     if (onboardingExclusiveLive()) return
-    const { dx, dy } = (d ?? {}) as { dx?: number; dy?: number }
-    if (typeof dx === 'number' && typeof dy === 'number' && Number.isFinite(dx) && Number.isFinite(dy)) {
-      moveBy(dx, dy)
-    }
+    const m = parseIpcPayload(PAYLOAD.windowMoveBy, d)
+    if (m && Number.isFinite(m.dx) && Number.isFinite(m.dy)) moveBy(m.dx, m.dy)
   })
   ipcMain.handle(IPC.windowHide, (e) => {
     assertMainWindow(e)
@@ -8999,11 +8995,12 @@ function registerIpc(): void {
   // drafts with attachments are a later phase, gated on Microsoft Graph scope consent). Some mail
   // clients/OSes cap mailto: URL length, so long bodies are truncated with the full text left on the
   // clipboard instead of silently cutting content the user can't recover.
-  ipcMain.handle(IPC.openMailDraft, (e, input: { subject?: string; body?: string }) => {
+  ipcMain.handle(IPC.openMailDraft, (e, raw: unknown) => {
     assertMainWindow(e)
     if (!requireAuth()) throw new Error('Not signed in.')
-    const subject = typeof input?.subject === 'string' ? input.subject : ''
-    const rawBody = typeof input?.body === 'string' ? input.body : ''
+    const input = parseIpcPayload(PAYLOAD.openMailDraft, raw)
+    const subject = input?.subject ?? ''
+    const rawBody = input?.body ?? ''
     const MAX_BODY = 1500
     const truncated = rawBody.length > MAX_BODY
     const body = truncated
