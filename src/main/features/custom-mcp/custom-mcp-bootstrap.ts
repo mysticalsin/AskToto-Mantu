@@ -58,7 +58,8 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
     return ownerKey && tenantKey ? { ownerKey, tenantKey } : null
   }
   let userManaged: string | null = null
-  // Keychain / DPAPI through Electron safeStorage only; refuses to store when the OS store is unavailable.
+  // Windows: DPAPI through Electron safeStorage only (refuses to store when unavailable). macOS: no safeStorage; the
+  // file backend's master key is in the login Keychain via /usr/bin/security (SEC-T-H4).
   const secretStore = createCustomMcpSecretStore({
     platform: process.platform,
     isPackaged: app.isPackaged,
