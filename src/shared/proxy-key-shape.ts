@@ -14,6 +14,17 @@ const LEGACY_TOKEN_40 = /^[A-Za-z0-9_-]{40}$/
 
 export type ProxyKeyVerdict = { ok: true } | { ok: false; code: string }
 
+/** True when `v` parses as a URL whose host is cloudflare.com or any subdomain (trailing dot tolerated). */
+export function isCloudflareControlPlaneUrl(v: string): boolean {
+  if (v === '') return false
+  try {
+    const host = new URL(v).hostname.toLowerCase().replace(/\.+$/, '')
+    return host === 'cloudflare.com' || host.endsWith('.cloudflare.com')
+  } catch {
+    return false
+  }
+}
+
 export function classifyProxyKey(value: unknown): ProxyKeyVerdict {
   const raw = typeof value === 'string' ? value.trim() : ''
   if (!raw) return { ok: false, code: 'empty' }
