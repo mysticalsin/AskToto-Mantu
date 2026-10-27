@@ -168,7 +168,10 @@ describe('the pin covers the invocation: the exact argument vector', () => {
       ok: false,
       reason: 'bad_env'
     })
-    const v = await l.verify(stdio(exe, [], { VENDOR_REGION: 'eu' }), policyWith({ path: exe, envKeys: ['VENDOR_REGION'] }))
+    const v = await l.verify(
+      stdio(exe, [], { VENDOR_REGION: 'eu' }),
+      policyWith({ path: exe, envKeys: ['VENDOR_REGION'] })
+    )
     expect(v).toMatchObject({ ok: true, env: { VENDOR_REGION: 'eu' } })
     const hook = await l.verify(stdio(exe, [], { NODE_PATH: 'x' }), policyWith({ path: exe, envKeys: ['NODE_PATH'] }))
     expect(hook).toMatchObject({ ok: false, reason: 'bad_env' })
@@ -240,5 +243,74 @@ describe('windowsVerbatimArguments comes only from cmdShimSpawn', () => {
       const options = (spawn.mock.calls[0] as unknown as [string, string[], Record<string, unknown>])[2]
       expect(options.windowsVerbatimArguments).toBe(flag === true)
     }
+  })
+})
+
+describe('interpreter detection follows the resolved and pinned file [REVIEW-S1213-P24-1]', () => {
+  const aliased = (map: Record<string, string>, platform: 'win32' | 'linux') =>
+    createStdioLauncher({
+      platform,
+      realpath: (p) => map[p] ?? p,
+      hashFile: async () => HASH,
+      aclTrusted: async () => true,
+      spawnDeps: platform === 'win32' ? spawnDeps() : undefined,
+      baseEnv: { SystemRoot: 'C:\\Windows' }
+    })
+  const policyFor = (platform: 'win32' | 'linux', pinPath: string) =>
+    readCustomMcpPolicy(
+      JSON.stringify({
+        customMcp: {
+          allowStdio: true,
+          stdioExecutables: [{ path: pinPath, sha256: HASH }],
+          servers: [{ command: { path: pinPath, sha256: HASH }, tools: ['t'] }]
+        }
+      }),
+      null,
+      false,
+      platform
+    )
+
+  it('a symlink to a pinned interpreter without pinned args is refused', async () => {
+    const pin = '/usr/bin/python3'
+    const link = '/home/u/bin/mcpd'
+    const l = aliased({ [link]: pin }, 'linux')
+    const policy = policyFor('linux', pin)
+    expect(await l.verify(stdio(link, ['-c', 'x']), policy)).toMatchObject({ ok: false, reason: 'not_pinned' })
+    expect(l.pinned(stdio(link, ['-c', 'x']), policy)).toBe(false)
+  })
+
+  it('a pinned interpreter whose pin path has an innocuous name but resolves to an interpreter is refused', async () => {
+    const pin = '/opt/tools/mcpd'
+    const l = aliased({ [pin]: '/usr/bin/python3' }, 'linux')
+    expect(await l.verify(stdio(pin, ['-c', 'x']), policyFor('linux', pin))).toMatchObject({ ok: false })
+  })
+
+  it('an 8.3 short name of a pinned PowerShell is refused without pinned args', async () => {
+    const pin = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
+    const short = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\POWERS~1.EXE'
+    const l = aliased({ [short]: pin }, 'win32')
+    expect(await l.verify(stdio(short, ['-Command', 'x']), policyFor('win32', pin))).toMatchObject({
+      ok: false,
+      reason: 'not_pinned'
+    })
+  })
+
+  it('with the args pinned the alias is admitted and the RESOLVED path is what is spawned', async () => {
+    const pin = '/usr/bin/python3'
+    const link = '/home/u/bin/mcpd'
+    const policy = readCustomMcpPolicy(
+      JSON.stringify({
+        customMcp: {
+          allowStdio: true,
+          stdioExecutables: [{ path: pin, sha256: HASH }],
+          servers: [{ command: { path: pin, sha256: HASH, args: ['-m', 'vendor_mcp'] }, tools: ['t'] }]
+        }
+      }),
+      null,
+      false,
+      'linux'
+    )
+    const v = await aliased({ [link]: pin }, 'linux').verify(stdio(link, ['-m', 'vendor_mcp']), policy)
+    expect(v).toMatchObject({ ok: true, command: pin })
   })
 })
