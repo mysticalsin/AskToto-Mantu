@@ -22,7 +22,7 @@ import { hmacHex } from './hmac'
 
 type LicenseVerdict = Awaited<ReturnType<typeof verifyOperatorLicense>>
 
-export type KeyPurpose = 'gateway-token' | 'oauth-state' | 'license'
+export type KeyPurpose = 'gateway-token' | 'oauth-state' | 'license' | 'speech-internal'
 
 /** Same instant as `LEGACY_FLEET_HMAC_SUNSET_MS` in device-auth.ts (2027-06-30T00:00:00Z). */
 export const LEGACY_LICENSE_VERIFY_SUNSET_MS = Date.UTC(2027, 5, 30)

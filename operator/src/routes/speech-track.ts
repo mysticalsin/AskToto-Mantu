@@ -1,5 +1,5 @@
 import { sha256Hex } from '../crypto'
-import { hmacHex } from '../hmac'
+import { signSpeechInternal } from '../speech/internal-auth'
 import { json } from '../http'
 import { OPERATOR_LICENSE_HEADER } from '../../../src/shared/operator-hmac'
 import { parseSpeechTrackDescriptor } from '../speech/contracts'
@@ -43,8 +43,6 @@ export async function handleSpeechTrackOpen(input: {
     return json({ ok: false, code: readiness.code }, readiness.code === 'POLICY_UNAVAILABLE' ? 503 : 403)
   const namespace = input.env.SPEECH_SESSION_DO as SpeechSessionDurableObjectNamespace | undefined
   if (!namespace) return json({ ok: false, code: 'TRANSPORT_UNAVAILABLE' }, 503)
-  const secret = input.env.OPERATOR_INGEST_SECRET?.trim() ?? ''
-  if (!secret) return json({ ok: false, code: 'TRANSPORT_UNAVAILABLE' }, 503)
   const bodyText = JSON.stringify({
     operation: 'open-track',
     descriptor,
@@ -53,7 +51,9 @@ export async function handleSpeechTrackOpen(input: {
     licenseJti: input.device.licenseJti
   })
   const tsText = String(input.now)
-  const signature = await hmacHex(secret, `${tsText}\n${bodyText}`)
+  // NEW-8: purpose-derived key; no root bound = the transport is unavailable (fail closed).
+  const signature = await signSpeechInternal(input.env, tsText, bodyText)
+  if (!signature) return json({ ok: false, code: 'TRANSPORT_UNAVAILABLE' }, 503)
   const idName = await sha256Hex(`${input.env.SPEECH_TENANT_ID}\n${input.env.SPEECH_AUDIENCE}\n${descriptor.sessionId}`)
   let response: Response
   try {

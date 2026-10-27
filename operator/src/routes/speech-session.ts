@@ -7,7 +7,7 @@ import { parseSpeechSessionRequest, SpeechCancelRequestSchema } from '../speech/
 import { resolveSpeechPolicy, speechDeploymentIdentity } from '../speech/policy'
 import { resolveSpeechReadiness } from '../speech/readiness'
 import { sha256Hex } from '../crypto'
-import { hmacHex } from '../hmac'
+import { signSpeechInternal } from '../speech/internal-auth'
 import {
   MAX_CLIENT_FRAME_BYTES,
   MAX_INPUT_BYTES_PER_TRACK,
@@ -287,7 +287,9 @@ export async function handleSpeechSessionCancel(input: {
       const name = await sha256Hex(`${identity.tenantId}\n${identity.audience}\n${input.urlSessionId}`)
       const bodyText = JSON.stringify({ operation: 'stop-session', sessionId: input.urlSessionId })
       const tsText = String(input.now)
-      const signature = await hmacHex(input.env.OPERATOR_INGEST_SECRET, `${tsText}\n${bodyText}`)
+      // NEW-8: purpose-derived key; with no root bound the durable stop_requested_at poll still ends the session.
+      const signature = await signSpeechInternal(input.env, tsText, bodyText)
+      if (!signature) throw new Error('speech-internal key unavailable')
       const stub = namespace.get(namespace.idFromName(name))
       await stub.fetch(
         new Request('https://speech-session.internal/stop', {
