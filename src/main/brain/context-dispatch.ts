@@ -267,15 +267,17 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
 
   const apply = (filesCurrent: boolean): void | Promise<void> => {
     const serverEnabled = deps.memoryServer !== undefined || memoryServerClientEnabled()
-    const query = redactSecrets(deps.req.prompt ?? '')
-      .trim()
-      .slice(0, 4_000)
-    // Research is a separate decision: it never reads `req.prompt`, which by now holds the meeting transcript. Only the
-    // owner's own typed question, captured before `applyAskContext`, may leave the device to a research tool.
+    // Neither the recall query nor the research query reads `req.prompt`, which by now holds the meeting transcript. Only
+    // the owner's own typed question, captured before `applyAskContext`, may leave the device. No question: no remote call.
     let question: string | undefined
-    let researchOn = false
     try {
       question = deps.research?.question()
+    } catch {
+      question = undefined
+    }
+    const query = question ?? ''
+    let researchOn = false
+    try {
       researchOn = !!deps.research && !!question && !deps.research.skip?.()
     } catch {
       researchOn = false

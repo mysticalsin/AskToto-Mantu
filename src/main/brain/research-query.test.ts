@@ -59,6 +59,7 @@ const parse = (over: Record<string, unknown>): AskStart =>
 
 /** The real path: applyAskContext (fills the transcript into req.prompt) then the brain dispatch with a research spy. */
 async function run(over: Record<string, unknown>) {
+  const recall = vi.fn(async (_q: string) => ({ status: 'no-results' as const }))
   const req = parse(over)
   const gate = createAskContextGate()
   const refusal = applyAskContext(req, { registry: registryWithTranscript(), frame: FRAME, redact: true }, gate)
@@ -71,12 +72,13 @@ async function run(over: Record<string, unknown>) {
     req,
     streams: new Map<string, { abort: () => void }>(),
     onError: vi.fn(),
-    research: { question: gate.researchQuestion, gather }
+    research: { question: gate.researchQuestion, gather },
+    memoryServer: { recall }
   })
   brain.set(unavailableBrainContextEnvelope(owner))
   brain.dispatch(undefined, dispatch)
   await vi.waitFor(() => expect(dispatch).toHaveBeenCalledTimes(1))
-  return { req, gather }
+  return { req, gather, recall }
 }
 
 const withTranscriptSlot = (q: string): string => `${q}\n\ntranscript:\n"""\n${TRANSCRIPT_SLOT}\n"""`
@@ -125,6 +127,30 @@ describe('research query never carries meeting content (REVIEW-S1419-P1-1)', () 
   ])('%s never calls research', async (_name, over) => {
     const { gather } = await run(over as Record<string, unknown>)
     expect(gather).not.toHaveBeenCalled()
+  })
+
+  it('the memory-server recall query is the typed question only, never the transcript-filled prompt (QA212-10)', async () => {
+    const typed = await run({ prompt: 'What is the synthetic roadmap?', inputOrigin: 'user-typed' })
+    expect(typed.recall).toHaveBeenCalledWith('What is the synthetic roadmap?')
+    const withTranscript = await run({
+      prompt: withTranscriptSlot('What did they decide?'),
+      inputOrigin: 'user-typed',
+      context: askContext('manual')
+    })
+    expect(withTranscript.req.prompt).toContain(SECRET_LINE)
+    expect(withTranscript.recall).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['suggest', { mode: 'suggest', context: askContext('conversation', { field: true }), inputOrigin: 'user-typed' }],
+    ['vision', { mode: 'vision', prompt: 'x', inputOrigin: 'user-typed' }],
+    ['fact-check', { kind: 'factcheck', prompt: 'claim', inputOrigin: 'user-typed' }],
+    ['ambient', { outputIntent: 'ambient', prompt: 'nudge', inputOrigin: 'user-typed' }],
+    ['redacted prompt', { prompt: 'coach', redactPrompt: true, inputOrigin: 'user-typed' }],
+    ['no origin mark', { prompt: 'unmarked' }]
+  ])('%s makes no remote recall (QA212-10)', async (_n, over) => {
+    const { recall } = await run(over as Record<string, unknown>)
+    expect(recall).not.toHaveBeenCalled()
   })
 
   it('redacts secrets from the captured question and caps it', () => {
