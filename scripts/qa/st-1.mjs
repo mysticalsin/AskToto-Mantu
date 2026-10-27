@@ -451,7 +451,9 @@ const HISTORY_OPEN_CALLS = timedCallsExpression(
   HISTORY_CALL_BOUND_MS
 )
 const HISTORY_SEARCH_CALL = timedCallsExpression(
-  { recallSearch: `window.toto.recallSearch(${JSON.stringify(HISTORY_SEARCH_QUERY)}).then((result) => result.hits.length)` },
+  {
+    recallSearch: `window.toto.recallSearch(${JSON.stringify(HISTORY_SEARCH_QUERY)}).then((result) => result.hits.length)`
+  },
   HISTORY_CALL_BOUND_MS
 )
 
