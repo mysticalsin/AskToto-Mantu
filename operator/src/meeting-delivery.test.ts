@@ -343,6 +343,28 @@ describe('seat side: list, fetch, ack, expiry', () => {
     expect(await listPendingPackages(s.db, { now: NOW, userId: 'dee@example.test' })).toHaveLength(1)
   })
 
+  it('CAP41-P-B: the internal session key (with its @org suffix) never reaches the seat in a list or a fetched package', async () => {
+    const s = await setup()
+    await deliver(s)
+    const [item] = await listPendingPackages(s.db, { now: NOW, userId: 'ada@example.test' })
+    const stored = one<{ meeting_key: string }>(
+      s.raw,
+      "SELECT meeting_key FROM meeting_deliveries WHERE user_id = 'ada@example.test' AND channel = 'vault'"
+    )!.meeting_key
+    expect(stored).toContain('@')
+    expect(JSON.stringify(item)).not.toContain(stored)
+    expect(item.meetingKey).toBe(stored.slice(0, stored.indexOf('@')))
+    const pkg = await fetchPackage(s.db, {
+      now: NOW,
+      userId: 'ada@example.test',
+      packageId: item.packageId,
+      vaultKey: TEST_VAULT_KEY
+    })
+    expect(pkg).not.toBeNull()
+    expect(JSON.stringify(pkg)).not.toContain(stored)
+    expect(pkg?.meetingKey).toBe(item.meetingKey)
+  })
+
   it('ack deletes the server copy, keeps a content-free row, and repeating it is harmless', async () => {
     const s = await setup()
     await deliver(s)
