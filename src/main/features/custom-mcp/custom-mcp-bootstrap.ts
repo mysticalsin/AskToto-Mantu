@@ -1,9 +1,9 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { IpcMain, IpcMainInvokeEvent } from 'electron'
+import { app, safeStorage, type IpcMain, type IpcMainInvokeEvent } from 'electron'
 import type { OwnerSessionAuthority } from '../../lifecycle/owner-session-authority'
 import { auditLog } from '../../logger'
-import { clearMcpApiKey, getMcpApiKey, hasMcpApiKey, setMcpApiKey } from '../../mcp/mcpSecrets'
+import { clearMcpApiKey, getMcpApiKey, setMcpApiKey } from '../../mcp/mcpSecrets'
 import {
   connectorCatalog,
   connectorConfirmBroker,
@@ -17,6 +17,7 @@ import { auditSink } from './audit'
 import { createCustomMcpService, type CustomMcpSecrets, type CustomMcpWire } from './custom-mcp-service'
 import { readCustomMcpPolicy, type CustomMcpPolicy } from './policy'
 import { createCustomMcpRegistry, createFileCustomMcpStore, type CustomMcpStore } from './registry'
+import { createCustomMcpSecretStore } from './secret-store'
 import { createHttpsWire } from './wire'
 
 export interface CustomMcpBootstrapDeps {
@@ -51,15 +52,19 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
     return ownerKey && tenantKey ? { ownerKey, tenantKey } : null
   }
   let userManaged: string | null = null
-  const secrets: CustomMcpSecrets = deps.secrets ?? {
-    set: setMcpApiKey,
-    get: getMcpApiKey,
-    has: hasMcpApiKey
-  }
+  // Keychain / DPAPI through Electron safeStorage only; refuses to store when the OS store is unavailable.
+  const secretStore = createCustomMcpSecretStore({
+    platform: process.platform,
+    isPackaged: app.isPackaged,
+    localKeystore: !!process.env.ASKTOTO_LOCAL_KEYSTORE,
+    safeStorage,
+    backend: { set: setMcpApiKey, get: getMcpApiKey, clear: clearMcpApiKey }
+  })
+  const secrets: CustomMcpSecrets = deps.secrets ?? secretStore
   const registry = createCustomMcpRegistry({
     currentScope: scope,
     store: deps.store ?? createFileCustomMcpStore(deps.userDataPath),
-    clearSecret: (id) => void clearMcpApiKey(id)
+    clearSecret: (id) => void secretStore.clear(id)
   })
   const service = createCustomMcpService({
     registry,

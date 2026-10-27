@@ -37,6 +37,7 @@ export type CredentialId =
   | 'dust-oauth-refresh'
   | 'dust-cli-seed'
   | 'mcp-api-key'
+  | 'custom-mcp-secret'
   | 'mcp-oauth-refresh'
   | 'mcp-oauth-client-secret'
   | 'member-licence-key'
@@ -255,7 +256,7 @@ export const CREDENTIAL_INVENTORY: readonly CredentialEntry[] = [
       files: [
         {
           name: 'key-mcp-<connection>.bin (and the pre-generalisation key-bidstack.bin)',
-          match: /^(?:key-mcp-(?![a-z0-9-]*-(?:refresh|client)\.bin$)[a-z0-9-]+\.bin|key-bidstack\.bin)$/i
+          match: /^(?:key-mcp-(?!cmcp-)(?![a-z0-9-]*-(?:refresh|client)\.bin$)[a-z0-9-]+\.bin|key-bidstack\.bin)$/i
         }
       ]
     },
@@ -264,7 +265,21 @@ export const CREDENTIAL_INVENTORY: readonly CredentialEntry[] = [
     cleanup: { signOut: KEEP, accountSwitch: CLEAR, reset: ARCHIVE },
     secretSettingsKeys: [],
     companionSettingsKeys: ['mcpConnections'],
-    note: 'Clearing also marks the connection disconnected so the UI never claims a connection whose key is gone.'
+    note: 'Clearing also marks the connection disconnected so the UI never claims a connection whose key is gone. Custom MCP server secrets (cmcp- ids) are a separate entry.'
+  },
+  {
+    id: 'custom-mcp-secret',
+    label: 'Custom MCP server secrets (bearer token or header value)',
+    holder: {
+      kind: 'keystore-file',
+      files: [{ name: 'key-mcp-cmcp-<hex24>.bin', match: /^key-mcp-cmcp-[a-f0-9]{24}\.bin$/i }]
+    },
+    readers: ['main', 'remote-service'],
+    renderer: 'never',
+    cleanup: { signOut: CLEAR, accountSwitch: CLEAR, reset: ARCHIVE },
+    secretSettingsKeys: [],
+    companionSettingsKeys: [],
+    note: 'Stored through safeStorage (Keychain on macOS, DPAPI on Windows) and sent only to the registered host. Sign-out also disables every registration of that owner, so the secret has nothing left to serve; the owner adds the server again with a fresh secret. The renderer sees a hasSecret flag on the server view, never the value.'
   },
   {
     id: 'mcp-oauth-refresh',
