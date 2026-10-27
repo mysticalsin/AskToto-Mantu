@@ -7,6 +7,8 @@ Each reference describes its own source version, not current hosted state or rel
 - [docs/ENTERPRISE-DEPLOY-WINDOWS.md](ENTERPRISE-DEPLOY-WINDOWS.md)
 - [docs/ENTERPRISE_RELEASE.md](ENTERPRISE_RELEASE.md)
 - [docs/MANTU-IT-REQUEST.md](MANTU-IT-REQUEST.md)
+- [docs/NETWORK-EGRESS.md](NETWORK-EGRESS.md)
+- [docs/runbooks/custom-mcp-m365-admin.md](runbooks/custom-mcp-m365-admin.md)
 - [docs/RELEASE-NOTES-2.12.md](RELEASE-NOTES-2.12.md)
 - [docs/release-2.12/dispositions.json](release-2.12/dispositions.json)
 - [docs/decisions/D-18-teams-auto-join.md](decisions/D-18-teams-auto-join.md)
