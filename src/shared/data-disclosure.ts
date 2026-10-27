@@ -493,6 +493,21 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     evidence: ['src/main/features/handoff/handoff-wiring']
   },
   {
+    id: 'startup-probe',
+    kind: 'app-component',
+    title: 'Startup write check',
+    reads:
+      'Nothing: an empty file Métis writes and removes at once when a launch quits early, to tell whether its app data folder is writable.',
+    storedAt: ON_THIS_MAC,
+    privacyClass: 'P0',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'Removed straight after the check.',
+    howToDelete: 'Nothing to delete: Métis removes it itself.',
+    userDataEntries: ['.startup-probe'],
+    evidence: ['src/main/lifecycle/startup-reason']
+  },
+  {
     id: 'app-components',
     kind: 'app-component',
     title: 'Speech and AI models',
