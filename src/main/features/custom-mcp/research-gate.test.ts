@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { researchCall, researchQueryArg, type ResearchDeps } from './research-gate'
 import type { Registration } from './registry'
+import { classifyEffect } from './tool-schema'
 
 const tool = (name: string, effect: 'read' | 'create', properties: string[] = ['query']) => ({
   name,
@@ -66,13 +67,26 @@ describe('researchCall', () => {
     expect(callTool).not.toHaveBeenCalled()
   })
 
-  it('refuses a send-named or hint-raised tool even if stored as read', async () => {
+  it('refuses a send-named tool even if stored as read', async () => {
     const r1 = setup(reg({ tools: [tool('send_email', 'read', ['query'])], allowedTools: ['send_email'] }))
     expect(await researchCall(r1.deps, { id: 'cmcp-aaaa', tool: 'send_email', query: 'x' })).toEqual({
       ok: false,
       error: 'needs_approval'
     })
     expect(r1.callTool).not.toHaveBeenCalled()
+  })
+
+  it('refuses a tool whose destructive hint raised its class, using the real classifier output', async () => {
+    const effect = classifyEffect({ name: 'lookup_docs', annotations: { readOnlyHint: true, destructiveHint: true } })
+    expect(effect).toBe('create')
+    const s = setup(reg({ tools: [tool('lookup_docs', effect)], allowedTools: ['lookup_docs'] }))
+    expect(await researchCall(s.deps, { id: 'cmcp-aaaa', tool: 'lookup_docs', query: 'x' })).toEqual({
+      ok: false,
+      error: 'needs_approval'
+    })
+    expect(s.callTool).not.toHaveBeenCalled()
+    const ok = classifyEffect({ name: 'lookup_docs', annotations: { readOnlyHint: true } })
+    expect(ok).toBe('read')
   })
 
   it('refuses unknown, not-allowed, disabled and non-query tools without a call', async () => {
