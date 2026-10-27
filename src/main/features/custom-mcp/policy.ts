@@ -1,6 +1,6 @@
 import { CUSTOM_MCP_MAX_TOOLS } from '@shared/custom-mcp'
+import { assertAllowedM365Scope } from '@shared/m365-scopes'
 import { actionDigest } from '../../action-guard'
-import { assertAllowedM365Scope } from '../m365/scopes'
 import { canonicalCommand, canonicalUrl } from './canonical'
 
 /** Resolved enterprise policy for custom MCP servers. Only the admin-managed file can grant. */
