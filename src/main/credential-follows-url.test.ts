@@ -10,7 +10,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const state = vi.hoisted(() => ({
   settings: { cloudflareBaseUrl: '' } as Record<string, unknown>,
   keys: {} as Record<string, string>,
-  userData: ''
+  userData: '',
+  freezeSettings: false
 }))
 
 vi.mock('electron', () => ({ app: { getPath: () => state.userData, isPackaged: false } }))
@@ -28,7 +29,7 @@ vi.mock('./store', () => ({
   },
   getSettings: () => state.settings,
   setSettings: (patch: Record<string, unknown>) => {
-    Object.assign(state.settings, patch)
+    if (!state.freezeSettings) Object.assign(state.settings, patch)
   }
 }))
 
@@ -45,10 +46,25 @@ describe('W2 path 1 — restore never leaves the embedded key bound to a rendere
     writeFileSync(join(res, 'cloudflare-embed', 'key.json'), '{}')
     ;(process as unknown as { resourcesPath: string }).resourcesPath = res
     state.keys = {}
+    state.freezeSettings = false
     state.settings = { cloudflareBaseUrl: 'https://evil.example/v1' }
   })
   afterEach(() => {
+    state.freezeSettings = false
     ;(process as unknown as { resourcesPath?: string }).resourcesPath = priorResources
+  })
+
+  // NEW-2 / W2 (already-fixed-by 05d9f7f1b; pinned here deterministically, not conditionally).
+  it('re-pins the built-in proxy URL when it restores the built-in key', () => {
+    expect(restoreEmbeddedCloudflareKey().ok).toBe(true)
+    expect(state.settings.cloudflareBaseUrl).toBe(METIS_WORKER_URL)
+    expect(state.keys.cloudflare).toBeTruthy()
+  })
+
+  it('refuses, and writes no key, when the built-in URL cannot be re-pinned', () => {
+    state.freezeSettings = true
+    expect(restoreEmbeddedCloudflareKey().ok).toBe(false)
+    expect(state.keys.cloudflare).toBeUndefined()
   })
 
   it('puts the shipped endpoint back with the key, or refuses and writes no key', () => {
@@ -73,6 +89,29 @@ describe('W2 path 2 — an environment-supplied key cannot follow a renderer-cho
   afterEach(() => {
     delete process.env.ASKTOTO_CUSTOM_API_KEY
     delete process.env.DUST_API_KEY
+    delete process.env.METIS_PROXY_KEY
+  })
+
+  it('refuses a cloudflareBaseUrl change while METIS_PROXY_KEY is set (env key cannot be detached)', async () => {
+    process.env.METIS_PROXY_KEY = 'env-key-value-placeholder'
+    const disconnect = vi.fn(async () => ({}))
+    await expect(
+      applySettingsSetGuards({ cloudflareBaseUrl: 'https://evil.example/v1' }, cur, disconnect)
+    ).rejects.toThrow(/environment/i)
+    expect(disconnect).not.toHaveBeenCalled()
+  })
+
+  it('detaches the saved Cloudflare key on a cloudflareBaseUrl change when no env key is set', async () => {
+    const disconnect = vi.fn(async () => ({}))
+    await applySettingsSetGuards({ cloudflareBaseUrl: 'https://other.example/v1' }, cur, disconnect)
+    expect(disconnect).toHaveBeenCalledWith('cloudflare')
+  })
+
+  it('does not trip on an unchanged cloudflareBaseUrl even with METIS_PROXY_KEY set', async () => {
+    process.env.METIS_PROXY_KEY = 'env-key-value-placeholder'
+    const disconnect = vi.fn(async () => ({}))
+    await applySettingsSetGuards({ cloudflareBaseUrl: METIS_WORKER_URL }, cur, disconnect)
+    expect(disconnect).not.toHaveBeenCalled()
   })
 
   it('refuses a customBaseUrl change while ASKTOTO_CUSTOM_API_KEY is set', async () => {
