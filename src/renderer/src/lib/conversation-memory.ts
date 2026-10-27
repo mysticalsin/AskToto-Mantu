@@ -1,7 +1,9 @@
-import { useEffect, useRef, type MutableRefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, type MutableRefObject } from 'react'
 import type { ChatTurn } from '@shared/ipc'
 import type { AnswerState } from '../state'
-import { useConversationPersistence } from './conversation-persistence'
+import { setActiveMode } from './active-mode'
+import { answerThread } from './answer-thread'
+import { assistantIdForMode, useConversationPersistence } from './conversation-persistence'
 import { forgetStaleTurns, rememberTurn } from './stale-outputs'
 
 const MAX_STALE_RUNS = 64
@@ -18,8 +20,8 @@ export interface ConversationMemoryRefs {
   pendingUser: MutableRefObject<{ id: string; q: string } | null>
   /** Set when the user explicitly stops an answer, so a truncated turn is never recorded. */
   cancelled: MutableRefObject<boolean>
-  /** G49: the Ask assistant and composer the persisted thread is bound to. */
-  persist: { assistantId: string; input: string; setInput: (text: string) => void }
+  /** G49: the conversation mode (one persisted thread each) and the composer the thread is bound to. */
+  persist: { mode: string; input: string; setInput: (text: string) => void }
 }
 
 export interface ConversationMemory {
@@ -43,8 +45,12 @@ export function useConversationMemory(
   refs: ConversationMemoryRefs
 ): ConversationMemory {
   const { history, copilotHistory, lastTurnAt, pendingUser, cancelled, persist } = refs
+  const assistantId = assistantIdForMode(persist.mode)
+  useLayoutEffect(() => setActiveMode(persist.mode), [persist.mode])
   const persistence = useConversationPersistence({
-    ...persist,
+    assistantId,
+    input: persist.input,
+    setInput: persist.setInput,
     history,
     lastTurnAt,
     memoryEnabled: askFollowUpMemory === true
@@ -65,28 +71,36 @@ export function useConversationMemory(
     pendingUser.current = null
     if (cancelled.current) return // user cancelled — don't record a truncated turn into memory
     if (staleRuns.current.includes(a.id)) return
-    const question: ChatTurn = { role: 'user', content: p.q }
-    rememberTurn(question, a.id)
-    const next: ChatTurn[] = [...history.current, question, { role: 'assistant', content: a.text }]
-    history.current = next.slice(-12)
-    lastTurnAt.current = Date.now()
-    persistence.record(a.id, p.q, a.text)
+    // The request belongs to the mode it was SENT in. If the mode changed while it ran, it is filed in that mode's own
+    // thread and never enters the current mode's follow-up context.
+    const thread = answerThread(a.modeId, assistantId)
+    if (thread.current) {
+      const question: ChatTurn = { role: 'user', content: p.q }
+      rememberTurn(question, a.id)
+      const next: ChatTurn[] = [...history.current, question, { role: 'assistant', content: a.text }]
+      history.current = next.slice(-12)
+      lastTurnAt.current = Date.now()
+    }
+    persistence.record(a.id, p.q, a.text, thread.assistantId)
   }, [askAnswer])
 
   // Flipping follow-up memory is itself a conversation boundary: Q&A recorded while the toggle was OFF
   // (this effect's refs accumulate regardless of the setting) must never surface once it's turned ON.
   // Main resets its own carriers on the same transition (IPC.settingsSet); this clears the renderer's.
+  // A mode change is one too: the new mode answers from its own thread, never the previous mode's turns.
   // Also runs on mount/settings-load, where the refs are empty — harmless.
   useEffect(() => {
     history.current = []
     copilotHistory.current = []
     lastTurnAt.current = 0
-  }, [askFollowUpMemory])
+  }, [askFollowUpMemory, assistantId])
 
   // record completed Copilot suggestions into memory (for in-conversation follow-ups)
   useEffect(() => {
     const a = suggestAnswer
     if (!a || a.streaming || a.error || !a.prompt || staleRuns.current.includes(a.id)) return
+    // A suggestion requested in another mode finishing after a switch is not context for the current mode.
+    if (!answerThread(a.modeId, assistantId).current) return
     const question: ChatTurn = { role: 'user', content: a.prompt }
     rememberTurn(question, a.id)
     const next: ChatTurn[] = [...copilotHistory.current, question, { role: 'assistant', content: a.text }]

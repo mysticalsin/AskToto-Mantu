@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { OtherModeNote } from './OtherModeNote'
 import { Eye, EyeOff, AudioLines, Copy, Check, AlertTriangle } from 'lucide-react'
 import type { TranscriptLine } from '@shared/ipc'
 import { transcriptDisplayName } from '@shared/speaker-names'
@@ -216,6 +217,7 @@ export const Copilot = memo(function Copilot({
             : 'border-[var(--color-hair)] bg-white/[0.03]'
         ].join(' ')}
       >
+        <OtherModeNote modeId={suggestion?.modeId} />
         {/* No generic "Copilot" eyebrow — the card speaks for itself. Show only the meaningful "Viewed
             screen" context chip (so the user knows an answer was grounded in a screenshot), a subtle
             "still working" cue when a NEW action is loading while the PREVIOUS answer stays on screen

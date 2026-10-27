@@ -42,6 +42,9 @@ export interface ConversationPersistence {
   dispose(): void
 }
 
+/** The persisted-thread assistant for a conversation mode: one thread per mode. */
+export const assistantIdForMode = (mode: string): string => `sys-${mode}`
+
 const SIGNED_OUT = new Set(['signed-out', 'stale'])
 
 export function createConversationPersistence(deps: ConversationPersistenceDeps): ConversationPersistence {
@@ -49,6 +52,10 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
   const debounceMs = deps.debounceMs ?? 400
   const seedTurns = deps.seedTurns ?? 12
   let activeId: string | null = null
+  /** The assistant (one per conversation mode) whose thread `activeId` is. */
+  let activeAssistant: string | null = null
+  /** Each assistant's own thread, so a request that completes after a mode switch is filed where it started. */
+  const threads = new Map<string, string>()
   let epoch = 0
   let timer: ReturnType<typeof setTimeout> | null = null
   /** The draft text main holds (restored or saved): what is cleared from the screen if the person is signed out. */
@@ -56,6 +63,7 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
 
   const setActive = (id: string | null): void => {
     activeId = id
+    if (id !== null && activeAssistant !== null) threads.set(activeAssistant, id)
     deps.onActiveId(id)
   }
   const cancelSave = (): void => {
@@ -66,6 +74,7 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
   const dropVisible = (): void => {
     cancelSave()
     epoch += 1
+    threads.clear()
     setActive(null)
     deps.history.current = []
     deps.lastTurnAt.current = 0
@@ -105,6 +114,15 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
       cancelSave()
       epoch += 1
       remembered = ''
+      // Switching assistant (a mode change) switches thread: the previous one's turns must never be sent as context
+      // for this one, and its thread must not receive this one's turns. The new thread's own history is seeded below
+      // when memory is on; otherwise the context starts empty.
+      if (activeAssistant !== null && activeAssistant !== assistantId) {
+        deps.history.current = []
+        deps.lastTurnAt.current = 0
+        setActive(null)
+      }
+      activeAssistant = assistantId
       await load(assistantId, false, epoch)
     },
 
@@ -124,7 +142,8 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
     },
 
     async record(assistantId, runId, question, answer) {
-      const id = activeId
+      // The thread of the assistant the request was SENT under: a mode switch since then must not re-home the answer.
+      const id = assistantId === activeAssistant ? activeId : (threads.get(assistantId) ?? null)
       if (id === null || !deps.memoryEnabled() || question === '' || answer === '') return
       const mine = epoch
       const result = await bridge.append({
@@ -136,9 +155,11 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
           { role: 'assistant', text: answer }
         ]
       })
-      if (mine !== epoch || refused(result) || !result.ok) return
+      if (refused(result) || !result.ok) return
       // Main may have continued the conversation in a linked successor thread: follow it.
-      if (result.conversationId !== activeId) setActive(result.conversationId)
+      if (assistantId === activeAssistant && mine === epoch) {
+        if (result.conversationId !== activeId) setActive(result.conversationId)
+      } else if (result.conversationId !== id) threads.set(assistantId, result.conversationId)
     },
 
     async newThread(assistantId) {
@@ -146,6 +167,7 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
       epoch += 1
       remembered = ''
       deps.history.current = []
+      activeAssistant = assistantId
       setActive(null)
       await load(assistantId, true, epoch)
     },
@@ -160,7 +182,8 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
 export interface ConversationPersistenceHook {
   /** The thread the Ask surface is writing to, for anything that binds to the conversation (attachments). */
   activeConversationId: string | null
-  record(runId: string, question: string, answer: string): void
+  /** `assistantId` is the thread the request was sent under; omitted = the current one. */
+  record(runId: string, question: string, answer: string, assistantId?: string): void
   newThread(): void
 }
 
@@ -219,7 +242,8 @@ export function useConversationPersistence(options: {
 
   return {
     activeConversationId,
-    record: (runId, question, answer) => void persistence.record(latest.current.assistantId, runId, question, answer),
+    record: (runId, question, answer, assistantId) =>
+      void persistence.record(assistantId ?? latest.current.assistantId, runId, question, answer),
     newThread: () => void persistence.newThread(latest.current.assistantId)
   }
 }

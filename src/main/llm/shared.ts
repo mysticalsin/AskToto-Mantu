@@ -67,7 +67,7 @@ export interface StreamOptions {
   freshConversation?: boolean
   system: string
   /** Stable / volatile split for provider prompt cache. `system` stays the concatenation. */
-  systemParts?: { cachedPrefix: string; volatile: string }
+  systemParts?: { cachedPrefix: string; volatile: string; mode?: string }
   /**
    * OpenAI-compatible prompt cache key. Operator uses `metis:${mode}:${skillLockHash}`.
    * Import recap also sets this so the stable system prefix can reuse a cached prompt.

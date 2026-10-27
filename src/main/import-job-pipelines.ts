@@ -239,7 +239,7 @@ export async function finalizeImportJob(
     const file = await host.deps.saveMeeting(
       {
         title: job.title,
-        mode: 'meeting',
+        mode: job.mode || 'meeting',
         startedAt: job.sourceMtimeMs,
         durationMs: job.durationMs,
         lines: [...job.lines].sort((a, b) => a.t - b.t),

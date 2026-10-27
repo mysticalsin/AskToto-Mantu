@@ -14,6 +14,7 @@ export function buildAskStart(id: string, req: AskRequest): AskStart {
     inputOrigin: req.inputOrigin,
     image: req.image,
     transcript: req.transcript,
+    recapMode: req.recapMode,
     context: req.context,
     depth: req.depth,
     kind: req.kind,
