@@ -258,6 +258,14 @@ const ARCH_NAMES = {
   4: 'universal'
 }
 
+/** Flip `electronFuses` from the builder config now, so a signature applied by this hook seals the final bytes. */
+async function flipConfiguredFusesBeforeSigning(context) {
+  const fuses = context.packager?.config?.electronFuses
+  if (fuses == null) return
+  const fuseConfig = await context.packager.generateFuseConfig(fuses)
+  await context.packager.addElectronFuses(context, fuseConfig)
+}
+
 export default async function afterPack(context) {
   const arch = ARCH_NAMES[context.arch]
   // electron-builder reports 'mas' / 'mas-dev' (Mac App Store) as well as 'darwin' for mac targets —
@@ -402,6 +410,15 @@ export default async function afterPack(context) {
   if (isMac && !isUniversalSubBuild && process.env.ASKTOTO_ADHOC_SIGN === '1') {
     const identity = process.env.ASKTOTO_MAC_SIGN_IDENTITY || '-'
     const app = join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`)
+    // electron-builder flips the configured Electron fuses AFTER this hook and BEFORE its own signing step
+    // (app-builder-lib platformPackager: emitAfterPack -> doAddElectronFuses -> doSignAfterPack). With
+    // mac.identity=null it signs nothing, so this hook's signature is the only one, and a fuse flip landing
+    // after it rewrites the fuse bytes inside Electron Framework: `codesign --verify` then reports
+    // "invalid signature (code or signature have been modified)" for that framework. Flip the same fuses
+    // here, first, so the signature seals the final bytes; electron-builder's later flip rewrites the
+    // identical values, which leaves the sealed hashes valid. check-packaged-runtime --post-sign and
+    // check-electron-fuses re-verify both the signature and the fuse policy on the finished bundle.
+    await flipConfiguredFusesBeforeSigning(context)
     console.log(`  • afterPack: applying complete ${identity === '-' ? 'ad-hoc' : 'QA identity'} signature to ${app}`)
     execFileSync(
       'codesign',

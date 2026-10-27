@@ -22,6 +22,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  unlinkSync,
   statSync,
   writeFileSync
 } from 'node:fs'
@@ -149,6 +150,10 @@ export function prepareInspectableCopy(appPathOrDir, options = {}) {
         throw new Error(`expected the copy of ${binary} to differ by ${expected} fuse byte(s), got ${changed}`)
       }
       const mode = statSync(target).mode
+      // The copy's file must be its own inode. A hard link (or any copier that shares storage) would make an
+      // in-place write change the SHIPPED binary too, and invalidate its code signature. Replace the file instead
+      // of writing through it: unlink drops only this directory entry and leaves the shipped inode untouched.
+      unlinkSync(target)
       writeFileSync(target, flipped)
       chmodSync(target, mode & 0o7777)
       changedBytes += changed

@@ -260,4 +260,51 @@ describe('afterPack macOS signature', () => {
     const signIndex = signCall![1].indexOf('--sign')
     expect(signCall![1][signIndex + 1]).toBe(identity)
   })
+
+  // Regression (hosted macOS package job, run 40537536154): electron-builder flips electronFuses after
+  // afterPack, so a signature applied before that flip is invalidated. The hook must flip first, then sign.
+  it('flips the configured fuses before it signs, never after', async () => {
+    const appOutDir = macFixture()
+    vi.stubEnv('ASKTOTO_ADHOC_SIGN', '1')
+    vi.stubEnv('ASKTOTO_MAC_ARCHES', '')
+    const order: string[] = []
+    childProcess.execFileSync.mockImplementation((file: string, args: string[]) => {
+      if (file === 'codesign') order.push(`codesign ${args[0]}`)
+    })
+    const fuses = { runAsNode: false, onlyLoadAppFromAsar: true }
+    const packager = {
+      appInfo: { productFilename: 'Metis' },
+      config: { electronFuses: fuses },
+      generateFuseConfig: vi.fn(async (input: unknown) => {
+        order.push('generateFuseConfig')
+        return { generated: input }
+      }),
+      addElectronFuses: vi.fn(async () => {
+        order.push('addElectronFuses')
+      })
+    }
+    const context = { arch: 3, electronPlatformName: 'darwin', appOutDir, packager }
+
+    await afterPack(context)
+
+    expect(packager.generateFuseConfig).toHaveBeenCalledWith(fuses)
+    expect(packager.addElectronFuses).toHaveBeenCalledWith(context, { generated: fuses })
+    expect(order).toEqual(['generateFuseConfig', 'addElectronFuses', 'codesign --force', 'codesign --verify'])
+  })
+
+  it('does not flip fuses on a universal sub-build, where signing is deferred to the merged bundle', async () => {
+    const appOutDir = macFixture()
+    vi.stubEnv('ASKTOTO_ADHOC_SIGN', '1')
+    vi.stubEnv('ASKTOTO_MAC_ARCHES', 'arm64,x64')
+    mkdirSync(join(appOutDir, 'Metis.app', 'Contents', 'Resources', 'ffmpeg', 'darwin-x64'), { recursive: true })
+    writeFileSync(join(appOutDir, 'Metis.app', 'Contents', 'Resources', 'ffmpeg', 'darwin-x64', 'ffmpeg'), 'test')
+    const packager = {
+      appInfo: { productFilename: 'Metis' },
+      config: { electronFuses: { runAsNode: false } },
+      generateFuseConfig: vi.fn(),
+      addElectronFuses: vi.fn()
+    }
+    await afterPack({ arch: 3, electronPlatformName: 'darwin', appOutDir, packager })
+    expect(packager.addElectronFuses).not.toHaveBeenCalled()
+  })
 })

@@ -1,8 +1,10 @@
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   chmodSync,
   cpSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -196,4 +198,74 @@ describe('prepareInspectableCopy (macOS layout)', () => {
     )
     expect(readdirSync(parent)).toEqual([])
   })
+
+  // Real file operations, no fake copier: the shipped bundle's bytes, mode, inode and mtime must be identical
+  // after the copy is prepared and the inspector fuse is flipped on the copy.
+  function fileState(path: string) {
+    const stat = statSync(path)
+    return { ino: stat.ino, dev: stat.dev, mode: stat.mode, mtimeMs: stat.mtimeMs, size: stat.size }
+  }
+
+  it.skipIf(process.platform !== 'darwin')(
+    'leaves the shipped bundle byte-identical when copied with the real ditto',
+    () => {
+      const app = macApp()
+      const shippedBinary = app.framework
+      const bytesBefore = readFileSync(shippedBinary)
+      const stateBefore = fileState(shippedBinary)
+      const launcherBefore = fileState(join(app.dir, 'Contents', 'MacOS', 'Metis'))
+      const before = treeDigest(app.dir)
+      // Real ditto; only codesign is stubbed because the fixture is not a signable Mach-O.
+      const run = ((file: string, args: string[]) => {
+        if (file === 'ditto') execFileSync(file, args)
+      }) as never
+      const copy = prepareInspectableCopy(app.dir, { platform: 'darwin', parentDir: temp(), run })
+      const copiedBinary = join(
+        copy.dir,
+        'Contents',
+        'Frameworks',
+        'Electron Framework.framework',
+        'Versions',
+        'A',
+        'Electron Framework'
+      )
+      expect(copy.changedBytes).toBe(2)
+      expect(treeDigest(app.dir)).toBe(before)
+      expect(readFileSync(shippedBinary).equals(bytesBefore)).toBe(true)
+      expect(fileState(shippedBinary)).toEqual(stateBefore)
+      expect(fileState(join(app.dir, 'Contents', 'MacOS', 'Metis'))).toEqual(launcherBefore)
+      // The copy is a distinct file that differs from the shipped one by exactly the two fuse bytes.
+      expect(statSync(copiedBinary).ino).not.toBe(stateBefore.ino)
+      const copied = readFileSync(copiedBinary)
+      expect([...bytesBefore].filter((byte, i) => byte !== copied[i])).toHaveLength(2)
+      copy.cleanup()
+      expect(treeDigest(app.dir)).toBe(before)
+    }
+  )
+
+  it.skipIf(process.platform === 'win32')(
+    'never writes through a hard link: a storage-sharing copier cannot alter the shipped binary',
+    () => {
+      const app = macApp()
+      const bytesBefore = readFileSync(app.framework)
+      const stateBefore = fileState(app.framework)
+      const before = treeDigest(app.dir)
+      // A worst-case copier that hard-links every file (real links, real fs): an in-place write would change both trees.
+      const linkTree = (from: string, to: string) => {
+        mkdirSync(to, { recursive: true })
+        for (const entry of readdirSync(from, { withFileTypes: true })) {
+          if (entry.isDirectory()) linkTree(join(from, entry.name), join(to, entry.name))
+          else linkSync(join(from, entry.name), join(to, entry.name))
+        }
+      }
+      const run = ((file: string, args: string[]) => {
+        if (file === 'ditto') linkTree(args[0], args[1])
+      }) as never
+      const copy = prepareInspectableCopy(app.dir, { platform: 'darwin', parentDir: temp(), run })
+      expect(treeDigest(app.dir)).toBe(before)
+      expect(readFileSync(app.framework).equals(bytesBefore)).toBe(true)
+      expect(fileState(app.framework)).toEqual(stateBefore)
+      copy.cleanup()
+    }
+  )
 })
