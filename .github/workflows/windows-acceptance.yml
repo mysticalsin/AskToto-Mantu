@@ -209,7 +209,9 @@ jobs:
 
   # ---- the Windows 11 leg: same Setup (from the x64 job), same install step, same eight checks ----
   acceptance-win11:
-    if: github.event_name == 'workflow_dispatch'
+    # Runs even when the x64 leg reports a FAIL row (that job fails only at its assemble step, after the Setup is
+    # uploaded): one leg's FAIL must not hide the other leg's evidence. A missing artifact fails the download step.
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.acceptance.result != 'skipped' }}
     name: Windows acceptance (Windows 11 ARM64, x64 app under emulation)
     needs: acceptance
     runs-on: windows-11-arm

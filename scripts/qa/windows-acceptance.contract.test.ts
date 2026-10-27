@@ -48,7 +48,10 @@ describe('windows-acceptance.yml contract', () => {
     expect(on).toMatch(/^ {2}pull_request:\n {4}paths:\n {6}- \.github\/workflows\/windows-acceptance\.yml\n?$/m)
     const ifs = code.match(/^ {4}if: .*$/gm) ?? []
     expect(ifs.length).toBeGreaterThan(0)
-    for (const line of ifs) expect(line).toBe("    if: github.event_name == 'workflow_dispatch'")
+    // The Windows 11 leg alone also runs after an x64-leg FAIL row (still workflow_dispatch only, never on the PR).
+    const win11If = "    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.acceptance.result != 'skipped' }}"
+    for (const line of ifs) expect(["    if: github.event_name == 'workflow_dispatch'", win11If]).toContain(line)
+    expect(ifs.filter((l) => l === win11If)).toHaveLength(1)
   })
 
   it('references no secret at all', () => {
@@ -123,7 +126,7 @@ describe('windows-acceptance.yml contract', () => {
     const job = lines.slice(at).join('\n')
     expect(job).toMatch(/^ {4}runs-on: windows-11-arm$/m)
     expect(job).toMatch(/^ {4}needs: acceptance$/m)
-    expect(job).toMatch(/^ {4}if: github\.event_name == 'workflow_dispatch'$/m)
+    expect(job.split('\n')).toContain("    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.acceptance.result != 'skipped' }}")
     expect(job).toMatch(/^ {4}timeout-minutes: 180$/m)
     expect(job).toMatch(/ACC_LEG: win11-arm64/)
     expect(job).toMatch(/ACC_SETUP_ORIGIN: job1-artifact/)
