@@ -14,6 +14,7 @@ import { BandSchema, SectorSchema } from '@shared/brain'
 import type { AttentionItem } from '@shared/ipc'
 import { Chip, TextButton } from './ui'
 import { InlineOrb } from './AgentStatus'
+import { MeetingTimeline } from './history/MeetingTimeline'
 
 /** Which entity the record page is currently showing — BrainView owns this as in-component navigation
  *  state (no router), matching how it already handles internal sections. */
@@ -806,24 +807,7 @@ export function BrainRecordPage({
           <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
             Meetings
           </div>
-          <div className="flex flex-col gap-0.5">
-            {meetings.map((m) => (
-              <button
-                key={m.file}
-                type="button"
-                onClick={() => onOpenMeeting?.(m.file)}
-                disabled={!onOpenMeeting}
-                className="no-drag focus-ring flex items-center gap-2 rounded-lg px-2 py-1 text-left hover:bg-white/[0.06] disabled:pointer-events-none disabled:opacity-60"
-              >
-                <span className="shrink-0 text-[10px] text-[color:var(--color-ink-3)]">
-                  {m.date ? new Date(m.date).toLocaleDateString() : ''}
-                </span>
-                <span className="min-w-0 flex-1 truncate text-[12px] text-[color:var(--color-ink-2)]">
-                  {m.title || m.file}
-                </span>
-              </button>
-            ))}
-          </div>
+          <MeetingTimeline meetings={meetings} onOpen={onOpenMeeting} />
         </div>
       )}
     </div>

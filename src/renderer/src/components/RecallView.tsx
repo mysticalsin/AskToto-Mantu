@@ -19,7 +19,9 @@ import { accelLabel } from '../lib/keys'
 import { ImportQueueSection } from './ImportQueueSection'
 import { UpcomingSection } from './UpcomingSection'
 import { useImportQueue } from './useImportQueue'
-import { RowDownloadButton, RowIcon, RowStatusChip, useRecallHydration } from './history/RowStatusChip'
+import { RowIcon, RowStatusChip, useRecallHydration } from './history/RowStatusChip'
+import { RowTrailing } from './history/RowTrailing'
+import { CallTypeFilterBar, useCallTypeFilter } from './history/call-type-filter'
 import { openOnRow, type RowHydration } from './history/hydration'
 import { DegradedBanner } from './history/DegradedBanner'
 import { GraphBar } from './history/GraphBar'
@@ -32,7 +34,6 @@ import { armSlowNotice, degradedBanner, listBody, nextListPhase, type ListPhase 
 import { RECALL_SEARCH_MAX_CHARS, searchCapNotice } from '@shared/recall-search'
 import type { MeetingSummary, RecallHit } from '@shared/ipc'
 import { useExportNotice } from '../features/export/ExportReceiptNotice'
-
 import {
   formatDurationMin,
   meetingIndexStatus,
@@ -50,10 +51,8 @@ export {
   type MeetingIndexStatus
 } from './history/recall-view-helpers'
 
-// Cap the first paint of the meeting list to the most recent N — a daily user can accumulate hundreds of
-// saved meetings, and rendering all of them (grouped, per-row) on every keystroke in the search box (which
-// re-renders before the debounced IPC search even replaces `items`) visibly stutters. The "Show all"
-// button below opts into the full list once the user actually wants it.
+// Cap the first paint to the most recent N: a daily user accumulates hundreds of meetings, and rendering all of
+// them on every keystroke (before the debounced search replaces `items`) stutters. "Show all" opts into the rest.
 const INITIAL_RENDER_CAP = 100
 
 // ---------------------------------------------------------------------------
@@ -244,7 +243,7 @@ export const MeetingRow = memo(function MeetingRow({
               </div>
             </button>
 
-            <RowDownloadButton meeting={m} hydration={hydration} onOpen={onDownload} />
+            <RowTrailing meeting={m} hydration={hydration} onOpen={onDownload} tabIndex={tab} />
 
             {/* Rename — opens an inline title input; see onStartEdit. */}
             <button
@@ -714,11 +713,10 @@ export function RecallView({
     if (f) openMeeting(f)
   }
 
-  // Keyed on [items, debouncedQ] rather than the raw per-keystroke `q` — items only changes when the
-  // debounced search actually resolves, so this recomputes once per real result instead of once per
-  // keystroke. debouncedQ is included only so the memo is legibly tied to "the query these items answer",
-  // not because grouping itself reads it.
-  const allGroups = useMemo(() => groupByLocalDate(items), [items, debouncedQ])
+  // Keyed on the debounced results, not the per-keystroke `q`: it recomputes once per real result. debouncedQ
+  // only ties the memo to "the query these items answer". The call-type filter narrows to unclassified meetings.
+  const callTypes = useCallTypeFilter(items)
+  const allGroups = useMemo(() => groupByLocalDate(callTypes.shown), [callTypes.shown, debouncedQ])
 
   // Cap the first paint to the most recent INITIAL_RENDER_CAP meetings (across groups, in existing order —
   // recallList/recallSearch already return newest-first) unless the user opted into "Show all".
@@ -826,6 +824,7 @@ export function RecallView({
       </div>
 
       {banner && <DegradedBanner banner={banner} onRetry={retryList} />}
+      <CallTypeFilterBar filter={callTypes} />
 
       {/* ── DATE-GROUPED MEETING LIST ───────────────────────────────────── */}
       <div
