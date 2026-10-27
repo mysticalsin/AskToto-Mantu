@@ -113,7 +113,7 @@ export function CustomMcpSection(): JSX.Element {
                       <span className="min-w-0">
                         <span className="font-medium text-[color:var(--cl-foreground)]">{t.name}</span>
                         {t.effect === 'read' ? '' : ' · changes data'}
-                        {/* Plain text node only: React escapes it; never dangerouslySetInnerHTML or markdown. */}
+                        {/* Plain text node only: React escapes it; never raw HTML or markdown. */}
                         <span className="block whitespace-pre-wrap break-words text-[color:var(--cl-muted-foreground)]">
                           {t.description}
                         </span>
