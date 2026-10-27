@@ -26,17 +26,31 @@ function temp() {
 }
 
 describe('SEC-T H5: vc_redist pin', () => {
-  it('refuses while the committed pin is unset', async () => {
-    expect(() => assertPinConfigured(VC_REDIST_PIN)).toThrow(/not configured/)
+  it('refuses an unset pin before any download', async () => {
+    const unset = { version: '', url: '', sha256: '', size: 0 }
+    expect(() => assertPinConfigured(unset)).toThrow(/not configured/)
     const dest = join(temp(), 'vc_redist.x64.exe')
     let downloaded = false
     await expect(
-      fetchVcRedist(dest, async () => {
-        downloaded = true
-      })
+      provisionVcRedist(
+        dest,
+        async () => {
+          downloaded = true
+        },
+        unset
+      )
     ).rejects.toThrow(/not configured/)
     expect(downloaded).toBe(false)
     expect(existsSync(dest)).toBe(false)
+  })
+
+  it('the committed pin is the official Microsoft-signed 14.44.35211.0 build', () => {
+    expect(() => assertPinConfigured(VC_REDIST_PIN)).not.toThrow()
+    expect(VC_REDIST_PIN.version).toBe('14.44.35211.0')
+    expect(VC_REDIST_PIN.url.startsWith('https://download.visualstudio.microsoft.com/download/pr/')).toBe(true)
+    // Microsoft's versioned download path embeds the file's SHA-256: the pin must agree with it.
+    expect(VC_REDIST_PIN.url.toLowerCase()).toContain(VC_REDIST_PIN.sha256)
+    expect(VC_REDIST_PIN.size).toBe(25635768)
   })
 
   it('refuses an aka.ms redirect url', () => {

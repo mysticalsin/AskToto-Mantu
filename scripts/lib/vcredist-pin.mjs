@@ -3,15 +3,11 @@
  * /quiet on Windows (SEC-T H5). The artifact is verified before it is bundled; any mismatch, or an
  * unset pin, fails closed.
  *
- * BLOCKED_EXTERNAL: the values below are intentionally empty. They can only be learned from the
- * official file. Owner/CI steps:
- *   1. On a trusted Windows machine, download the exact version from Microsoft's versioned,
- *      immutable download.visualstudio.microsoft.com URL (resolve the aka.ms link once, record the
- *      final URL; do not keep the aka.ms redirect).
- *   2. Verify Microsoft's signature: `Get-AuthenticodeSignature .\vc_redist.x64.exe` must be
- *      Valid, with subject "Microsoft Corporation".
- *   3. Record `(Get-FileHash -Algorithm SHA256 .\vc_redist.x64.exe).Hash.ToLower()`, the byte size,
- *      the version and the final URL here, in a reviewed commit.
+ * Recorded 2026-10-26 (owner-authorized): the aka.ms/vs/17/release/vc_redist.x64.exe link resolved to the
+ * versioned URL below, whose path embeds the file's SHA-256; the downloaded bytes hash to exactly that value.
+ * Authenticode chain read from the PE: Microsoft Corporation <- Microsoft Code Signing PCA 2011 <- Microsoft
+ * Root Certificate Authority 2011; FileVersion 14.44.35211.0. To move to a newer build, repeat on a trusted
+ * machine (`Get-AuthenticodeSignature` must be Valid / "Microsoft Corporation"; record URL, hash, size, version).
  */
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs'
@@ -19,10 +15,10 @@ import { dirname } from 'node:path'
 
 /** @type {{ version: string, url: string, sha256: string, size: number }} */
 export const VC_REDIST_PIN = Object.freeze({
-  version: '',
-  url: '',
-  sha256: '',
-  size: 0
+  version: '14.44.35211.0',
+  url: 'https://download.visualstudio.microsoft.com/download/pr/990c720a-46ce-4dc7-87b9-c2eb615d34b9/CC0FF0EB1DC3F5188AE6300FAEF32BF5BEEBA4BDD6E8E445A9184072096B713B/VC_redist.x64.exe',
+  sha256: 'cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b',
+  size: 25635768
 })
 
 /** Throws unless the pin is complete, well formed and not a redirect URL. */
