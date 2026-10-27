@@ -12,6 +12,7 @@
  * Prints one JSON line and exits 0: an unreachable DevTools endpoint is an observation too, and the
  * derived result then says the row was not exercised.
  */
+import { realpathSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { pathToFileURL } from 'node:url'
 
@@ -222,7 +223,8 @@ function printAndExit(result) {
   process.stdout.write(`${JSON.stringify(result)}\n`, () => process.exit(0))
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// import.meta.url is the real path; argv[1] keeps a symlinked checkout path, so resolve it before comparing.
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   main().catch(() => {
     printAndExit({ operator_result: 'not-exercised', symptom_observed: null, reason: 'observer-error', cdp: null })
   })
