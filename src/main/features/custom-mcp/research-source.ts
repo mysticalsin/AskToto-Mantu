@@ -3,7 +3,7 @@ import type { ContextManifestEntry } from '@shared/context-manifest'
 import type { CustomMcpService } from './custom-mcp-service'
 import { customToolEffectClass, researchQueryArg } from './effect-class'
 import type { Registration } from './registry'
-import { researchCall } from './research-gate'
+import { cutAtCodePoint, researchCall } from './research-gate'
 
 /** The shape of the built-in Microsoft 365 reader this module needs (declared here to keep the layer boundary). */
 export interface ResearchGraphRead {
@@ -122,10 +122,8 @@ export function createResearchSource(deps: ResearchSourceDeps) {
   async function gather(prompt: string, signal?: AbortSignal): Promise<ResearchGathered> {
     try {
       if (!deps.enabled() || signal?.aborted) return EMPTY()
-      const query = redactSecrets(typeof prompt === 'string' ? prompt : '')
-        .trim()
-        .slice(0, RESEARCH_QUERY_CHARS)
-        .trim()
+      const trimmed = redactSecrets(typeof prompt === 'string' ? prompt : '').trim()
+      const query = cutAtCodePoint(trimmed, RESEARCH_QUERY_CHARS).trim()
       if (!query) return EMPTY()
       const picked = await candidates()
       if (!picked.length || signal?.aborted || !deps.enabled()) return EMPTY()
@@ -144,7 +142,7 @@ export function createResearchSource(deps: ResearchSourceDeps) {
           sourceId: picked[i].sourceId,
           bytes: Buffer.byteLength(block, 'utf8'),
           via: 'ask',
-          label: picked[i].label.slice(0, 60)
+          label: cutAtCodePoint(picked[i].label, 60)
         })
       })
       return out

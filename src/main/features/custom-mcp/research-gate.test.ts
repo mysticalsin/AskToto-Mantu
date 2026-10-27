@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { researchCall, researchQueryArg, type ResearchDeps } from './research-gate'
+import { cutAtCodePoint, researchCall, researchQueryArg, type ResearchDeps } from './research-gate'
 import type { Registration } from './registry'
 import { classifyEffect } from './tool-schema'
 
@@ -36,6 +36,23 @@ function setup(r: Registration | null = reg(), output: unknown = { content: [{ t
   }
   return { deps, callTool }
 }
+
+describe('cutAtCodePoint (REVIEW-S1419-P3-5)', () => {
+  it('never leaves half of a surrogate pair at the end', () => {
+    const text = `ab${String.fromCodePoint(0x1f600)}cd`
+    expect(cutAtCodePoint(text, 3)).toBe('ab')
+    expect(cutAtCodePoint(text, 4)).toBe(`ab${String.fromCodePoint(0x1f600)}`)
+    expect(cutAtCodePoint(text, 99)).toBe(text)
+    expect(cutAtCodePoint(text, 3)).not.toMatch(/[\ud800-\udbff]$/)
+  })
+  it('cuts a research result at a code point', async () => {
+    const emoji = String.fromCodePoint(0x1f600)
+    const { deps } = setup(reg(), { content: [{ type: 'text', text: `${'x'.repeat(9)}${emoji}${emoji}` }] })
+    const r = await researchCall(deps, { id: 'cmcp-aaaa', tool: 'search_docs', query: 'q', textMax: 10 })
+    if (!r.ok) throw new Error('refused')
+    expect(r.block).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])/)
+  })
+})
 
 describe('researchQueryArg', () => {
   it('qualifies only a tool with exactly one query-like argument', () => {

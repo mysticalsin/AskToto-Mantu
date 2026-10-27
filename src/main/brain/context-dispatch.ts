@@ -97,6 +97,8 @@ export interface BrainContextDispatchDeps {
   }
 }
 
+// One budget for the whole brain slice. Order of claim: local meeting knowledge, then server memory records, then research
+// results last, so research can only use what is left and never pushes meeting knowledge out.
 const CONTEXT_BUDGET_CHARS = 8_000
 const RESEARCH_BLOCK_OPEN = '<context-data origin="connector" authority="data" source="'
 const LABEL_STRIP = /[\p{Cc}\p{Cf}]/gu
