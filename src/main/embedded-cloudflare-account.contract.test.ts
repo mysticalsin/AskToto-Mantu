@@ -49,15 +49,16 @@ describe('MQA-273 — the DIRECT Cloudflare account credential round-trips throu
 })
 
 describe('MQA-273 — the runtime seeds the endpoint alongside the key, on a fresh profile only', () => {
-  it('parses a JSON {token,baseUrl} payload as a direct credential (not a bare bearer token)', () => {
-    expect(seedSrc).toMatch(/JSON\.parse\(raw\)/)
-    expect(seedSrc).toMatch(/baseUrl:\s*string \| null/)
+  it('NEW-2: refuses a JSON {token,baseUrl} payload instead of parsing it as a direct credential', () => {
+    expect(seedSrc).not.toMatch(/JSON\.parse\(raw\)/)
+    expect(seedSrc).not.toMatch(/baseUrl:\s*string \| null/)
+    expect(seedSrc).toMatch(/classifyProxyKey\(raw\)/)
   })
 
-  it('seeds cloudflareBaseUrl through setSettings, guarded so it never clobbers an operator/user endpoint', () => {
-    expect(seedSrc).toMatch(/import \{ getApiKey, setApiKey, getSettings, setSettings \} from '\.\/store'/)
-    expect(seedSrc).toMatch(/getSettings\(\)\.cloudflareBaseUrl === METIS_WORKER_URL/)
-    expect(seedSrc).toMatch(/setSettings\(\{ cloudflareBaseUrl: cred\.baseUrl \}\)/)
+  it('NEW-2: never seeds cloudflareBaseUrl from the embedded blob (restore re-pins the shipped proxy URL only)', () => {
+    expect(seedSrc).not.toMatch(/cred\.baseUrl/)
+    expect(seedSrc).not.toMatch(/seedEmbeddedBaseUrl/)
+    expect(seedSrc).toMatch(/const shippedUrl = METIS_WORKER_URL/)
   })
 
   it('still respects a key the user already has, and the one-shot marker (MQA-260/261 unbroken)', () => {
@@ -74,14 +75,15 @@ describe('MQA-273 — the build, gate and probe agree on the direct-account shap
     expect(embedScript).toMatch(/const payload = token/)
   })
 
-  it('the packaging gate scans for the TOKEN inside the JSON payload, not the wrapper', () => {
-    expect(gateScript).toMatch(/JSON\.parse\(payload\)/)
-    expect(gateScript).toMatch(/obj\.token/)
+  it('NEW-2: the packaging gate refuses a non-proxy payload and still scans for the key in the package', () => {
+    expect(gateScript).not.toMatch(/JSON\.parse\(payload\)/)
+    expect(gateScript).toMatch(/classifyProxyKey\(token\)/)
     expect(gateScript).toMatch(/scanForPlaintext\(resourcesDir, token, hits\)/)
   })
 
-  it('the pre-ship probe validates the embedded DIRECT endpoint when the blob carries one', () => {
-    expect(probeScript).toMatch(/embeddedBaseUrl/)
-    expect(probeScript).toMatch(/obj\?\.baseUrl/)
+  it('NEW-2: the pre-ship probe refuses a non-proxy payload and only ever probes the shipped Worker URL', () => {
+    expect(probeScript).not.toMatch(/embeddedBaseUrl/)
+    expect(probeScript).toMatch(/classifyProxyKey/)
+    expect(probeScript).toMatch(/METIS_WORKER_URL/)
   })
 })

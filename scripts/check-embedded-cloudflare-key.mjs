@@ -20,6 +20,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { decryptProxyKey, isEncryptedBlob } from './lib/embedded-cloudflare-crypto.mjs'
+import { classifyProxyKey } from './lib/embedded-key-shape.mjs'
 
 const repositoryRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -123,19 +124,14 @@ if (embedIntended) {
   } catch (e) {
     throw new Error(`packaged cloudflare-embed/key.json could not be decrypted with the shipped material: ${e.message}`)
   }
-  // The payload is EITHER a bare proxy key OR a JSON {token,baseUrl} direct-Cloudflare credential. Scan
-  // for the actual TOKEN either way — the JSON wrapper is not the secret, the token inside it is.
-  let token = payload
-  if (typeof payload === 'string' && payload.trim().startsWith('{')) {
-    try {
-      const obj = JSON.parse(payload)
-      if (obj && typeof obj.token === 'string') token = obj.token
-    } catch {
-      /* not JSON after all — scan the whole decrypted string */
-    }
-  }
-  if (typeof token !== 'string' || token.length < 20) {
-    throw new Error('packaged cloudflare-embed/key.json decrypted to something that is not a usable credential')
+  // NEW-2: the payload is ONLY a bare Worker proxy key. A JSON/direct-account/token-shaped payload is refused
+  // (content-free message: only the closed code, never the value).
+  const token = payload
+  const verdict = classifyProxyKey(token)
+  if (!verdict.ok) {
+    throw new Error(
+      `packaged cloudflare-embed/key.json is not a Worker proxy key (${verdict.code}); the installer carries only a scoped proxy key, never a Cloudflare token`
+    )
   }
   const hits = []
   scanForPlaintext(resourcesDir, token, hits)

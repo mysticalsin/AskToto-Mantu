@@ -35,6 +35,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { decryptProxyKey } from './lib/embedded-cloudflare-crypto.mjs'
+import { classifyProxyKey } from './lib/embedded-key-shape.mjs'
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
 const bundlePath = join(repoRoot, 'build', 'cloudflare-embed', 'key.json')
@@ -48,17 +49,15 @@ if (!existsSync(bundlePath)) {
 // app uses so the probe below tests the ACTUAL key a fresh install will decrypt and send — not a stale
 // plaintext copy that no longer matches what shipped.
 let proxyKey
-let embeddedBaseUrl = null
 try {
   const blob = JSON.parse(readFileSync(bundlePath, 'utf8'))
-  const payload = decryptProxyKey(blob)
-  // The payload is EITHER a bare Worker proxy key OR a JSON {token,baseUrl} direct-Cloudflare credential.
-  if (typeof payload === 'string' && payload.trim().startsWith('{')) {
-    const obj = JSON.parse(payload)
-    proxyKey = typeof obj?.token === 'string' ? obj.token : ''
-    embeddedBaseUrl = typeof obj?.baseUrl === 'string' && obj.baseUrl.trim() ? obj.baseUrl.trim().replace(/\/+$/, '') : null
-  } else {
-    proxyKey = payload
+  // NEW-2: the payload is ONLY a bare Worker proxy key. A JSON/direct-account/token-shaped payload fails the build.
+  proxyKey = decryptProxyKey(blob)
+  const verdict = classifyProxyKey(proxyKey)
+  if (!verdict.ok) {
+    console.error(`[check:cf-key] FAIL — the embedded payload is not a Worker proxy key (${verdict.code}).`)
+    console.error('[check:cf-key]   The installer carries ONLY a scoped Worker proxy key, never a Cloudflare token or URL.')
+    process.exit(1)
   }
 } catch (e) {
   console.error(`[check:cf-key] FAIL — build/cloudflare-embed/key.json could not be read/decrypted: ${e.message}`)
@@ -70,19 +69,15 @@ if (typeof proxyKey !== 'string' || !proxyKey.trim()) {
   process.exit(1)
 }
 
-// Validate against the endpoint a fresh install will actually hit: the embedded DIRECT account endpoint
-// when the blob carries one, otherwise the Worker URL the app ships as the cloudflareBaseUrl default
-// (read from source, never duplicated here). Validating a different endpoint than users hit proves nothing.
-let baseForProbe = embeddedBaseUrl
-if (!baseForProbe) {
-  const ipc = readFileSync(join(repoRoot, 'src', 'shared', 'ipc.ts'), 'utf8')
-  const urlMatch = ipc.match(/export const METIS_WORKER_URL = '([^']+)'/)
-  if (!urlMatch) {
-    console.error('[check:cf-key] FAIL — could not read METIS_WORKER_URL from src/shared/ipc.ts.')
-    process.exit(1)
-  }
-  baseForProbe = urlMatch[1].replace(/\/+$/, '')
+// Validate against the endpoint a fresh install will actually hit: the Worker URL the app ships as the
+// cloudflareBaseUrl default (read from source, never duplicated here). Never a Cloudflare account URL.
+const ipc = readFileSync(join(repoRoot, 'src', 'shared', 'ipc.ts'), 'utf8')
+const urlMatch = ipc.match(/export const METIS_WORKER_URL = '([^']+)'/)
+if (!urlMatch) {
+  console.error('[check:cf-key] FAIL — could not read METIS_WORKER_URL from src/shared/ipc.ts.')
+  process.exit(1)
 }
+const baseForProbe = urlMatch[1].replace(/\/+$/, '')
 const endpoint = `${baseForProbe}/chat/completions`
 
 /** The model the app actually sends. `auto` is not a Workers AI id — the Worker forwards it and
