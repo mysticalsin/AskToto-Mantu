@@ -50,9 +50,77 @@ describe('buildStdioEnv', () => {
     expect(env.PATH).toBe('/usr/bin:/bin')
   })
 
-  it('merges harmless registration env', () => {
-    const env = buildStdioEnv({ platform: 'darwin', baseEnv: POSIX_BASE, registrationEnv: { MY_REGION: 'eu' } })
-    expect(env.MY_REGION).toBe('eu')
+  it('merges allowlisted registration env (MCP_* names and a few presentation/locale names)', () => {
+    const env = buildStdioEnv({
+      platform: 'darwin',
+      baseEnv: POSIX_BASE,
+      registrationEnv: { MCP_REGION: 'eu', LOG_LEVEL: 'info', TZ: 'UTC', NO_COLOR: '1' }
+    })
+    expect(env).toMatchObject({ MCP_REGION: 'eu', LOG_LEVEL: 'info', TZ: 'UTC', NO_COLOR: '1' })
+  })
+
+  it.each(['MY_REGION', 'HTTPS_PROXY', 'SSL_CERT_FILE', 'GOPATH', 'RANDOM_NAME'])(
+    'refuses %s: not on the allowlist, on both platforms',
+    (key) => {
+      for (const platform of ['win32', 'darwin'] as const) {
+        expect(() => buildStdioEnv({ platform, baseEnv: {}, registrationEnv: { [key]: 'x' } })).toThrow(StdioEnvError)
+      }
+    }
+  )
+
+  it.each([
+    'NODE_PATH',
+    'node_extra_ca_certs',
+    'NODE_TLS_REJECT_UNAUTHORIZED',
+    'PYTHONPATH',
+    'PYTHONHOME',
+    'PYTHONSTARTUP',
+    'JAVA_TOOL_OPTIONS',
+    '_JAVA_OPTIONS',
+    'JDK_JAVA_OPTIONS',
+    'BASH_ENV',
+    'ENV',
+    'ComSpec',
+    'PATHEXT',
+    'PATH',
+    'Path',
+    'LD_PRELOAD',
+    'DYLD_INSERT_LIBRARIES',
+    'ELECTRON_RUN_AS_NODE',
+    'MCP_TLS_VERIFY',
+    'SSL_TLS_MODE'
+  ])('always drops the hook %s, even when an admin pins it', (key) => {
+    for (const platform of ['win32', 'darwin'] as const) {
+      expect(() => buildStdioEnv({ platform, baseEnv: {}, registrationEnv: { [key]: 'x' } })).toThrow(StdioEnvError)
+      expect(() =>
+        buildStdioEnv({ platform, baseEnv: {}, registrationEnv: { [key]: 'x' }, adminEnvKeys: [key] })
+      ).toThrow(StdioEnvError)
+    }
+  })
+
+  it.each(['MCP_DB_PASSWORD', 'MCP_API_KEY', 'MCP_SECRET', 'MCP_TOKEN', 'MCP_PASSWD', 'MCP_CREDENTIAL'])(
+    'refuses secret-looking %s unless the admin pinned that exact name',
+    (key) => {
+      expect(() => buildStdioEnv({ platform: 'darwin', baseEnv: {}, registrationEnv: { [key]: 'x' } })).toThrow(
+        StdioEnvError
+      )
+      expect(() =>
+        buildStdioEnv({ platform: 'darwin', baseEnv: {}, registrationEnv: { [key]: 'x' }, adminEnvKeys: ['MCP_OTHER'] })
+      ).toThrow(StdioEnvError)
+      expect(
+        buildStdioEnv({ platform: 'darwin', baseEnv: {}, registrationEnv: { [key]: 'x' }, adminEnvKeys: [key] })[key]
+      ).toBe('x')
+    }
+  )
+
+  it('an admin-pinned name outside the allowlist is accepted (but never a hook)', () => {
+    const env = buildStdioEnv({
+      platform: 'darwin',
+      baseEnv: {},
+      registrationEnv: { VENDOR_REGION: 'eu' },
+      adminEnvKeys: ['VENDOR_REGION']
+    })
+    expect(env.VENDOR_REGION).toBe('eu')
   })
 
   it.each([

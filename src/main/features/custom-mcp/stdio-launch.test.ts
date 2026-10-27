@@ -65,10 +65,10 @@ describe('stdio launcher: pin, ACL and hash verification', () => {
 
   it('accepts a pinned, matching executable and spawns the realpath with a scrubbed env', async () => {
     const l = createStdioLauncher(posixDeps({ realpath: (p) => (p === '/opt/link' ? '/opt/srv/server' : p) }))
-    const v = await l.verify(stdio('/opt/link', ['--x'], { FOO: 'bar' }), policyFor(pinned('/opt/srv/server')))
+    const v = await l.verify(stdio('/opt/link', ['--x'], { MCP_FOO: 'bar' }), policyFor(pinned('/opt/srv/server')))
     expect(v).toMatchObject({ ok: true, command: '/opt/srv/server', args: ['--x'] })
     if (v.ok) {
-      expect(v.env).toMatchObject({ HOME: '/home/fake', FOO: 'bar', PATH: '/usr/bin:/bin' })
+      expect(v.env).toMatchObject({ HOME: '/home/fake', MCP_FOO: 'bar', PATH: '/usr/bin:/bin' })
       expect(v.env.NODE_OPTIONS).toBeUndefined()
     }
   })
