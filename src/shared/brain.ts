@@ -369,7 +369,6 @@ const CorrectionFieldUpdatePayloadSchema = z.object({
   kind: EntityKindSchema,
   id: z.string(),
   field: z.string(),
-  // zod 4 no longer infers a missing `z.unknown()` key as optional; the payload type keeps `value` optional.
   value: z.unknown().optional()
 })
 const CorrectionCommitmentRejectPayloadSchema = z.object({

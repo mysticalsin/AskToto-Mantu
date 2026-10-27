@@ -80,12 +80,7 @@ export function parseApplicationIntent(input: unknown): z.ZodSafeParseResult<App
     return {
       success: false,
       error: new z.ZodError([
-        {
-          code: 'custom',
-          path: [],
-          message: 'Expected ordinary JSON intent data without accessors or native objects',
-          input
-        }
+        { code: 'custom', path: [], message: 'Expected ordinary JSON intent data without accessors or native objects' }
       ]) as z.ZodError<ApplicationIntent>
     }
   return ApplicationIntentSchema.safeParse(screened)
