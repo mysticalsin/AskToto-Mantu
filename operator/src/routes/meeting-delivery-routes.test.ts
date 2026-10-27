@@ -8,7 +8,14 @@ import { handleRequest } from '../index'
 import { DAY_MS } from '../meeting-claims'
 import { mintBotToken } from '../meeting-bot-token'
 import { END_AT, SUMMARY, endedMeeting } from '../meeting-delivery-test-kit'
-import { ROUTE_BOT_SECRET, addSeat, botRequest, routeWorld, seatRequest, type RouteWorld } from '../meeting-routes-test-kit'
+import {
+  ROUTE_BOT_SECRET,
+  addSeat,
+  botRequest,
+  routeWorld,
+  seatRequest,
+  type RouteWorld
+} from '../meeting-routes-test-kit'
 import { acquire, appendTranscriptChunk, leave, markInMeeting, schedulerTick } from '../meeting-claims'
 import { SEC, T0, enrol, one, rows } from '../meeting-claims-test-kit'
 
@@ -41,7 +48,13 @@ describe('POST /v1/meeting-bot/summary', () => {
     const m = await ended(w)
     const res = await botRequest(w, 'summary', m.claims['ada@example.test'], summaryBody, NOW)
     expect(res.status).toBe(200)
-    expect(await json(res)).toMatchObject({ ok: true, recipients: 3, queued: 4, alreadyQueued: 0, email: { sent: 2, failed: 0 } })
+    expect(await json(res)).toMatchObject({
+      ok: true,
+      recipients: 3,
+      queued: 4,
+      alreadyQueued: 0,
+      email: { sent: 2, failed: 0 }
+    })
     expect(w.mailer.sent.map((x) => x.to).sort()).toEqual(['bob@example.test', 'dee@example.test'])
     const again = await json(await botRequest(w, 'summary', m.claims['ada@example.test'], summaryBody, NOW + 1000))
     expect(again).toMatchObject({ ok: true, queued: 0, alreadyQueued: 4, email: { sent: 0 } })
@@ -55,7 +68,14 @@ describe('POST /v1/meeting-bot/summary', () => {
     expect((await botRequest(w, 'summary', claim, summaryBody, NOW, null)).status).toBe(401)
     expect((await botRequest(w, 'summary', claim, { ...summaryBody, surprise: 1 }, NOW)).status).toBe(400)
     expect((await botRequest(w, 'summary', claim, { ...summaryBody, markdown: '' }, NOW)).status).toBe(400)
-    const wrong = await botRequest(w, 'summary', claim, summaryBody, NOW, await mintBotToken(ROUTE_BOT_SECRET, m.claims['bob@example.test'], NOW))
+    const wrong = await botRequest(
+      w,
+      'summary',
+      claim,
+      summaryBody,
+      NOW,
+      await mintBotToken(ROUTE_BOT_SECRET, m.claims['bob@example.test'], NOW)
+    )
     expect(wrong.status).toBe(403)
     // A session that has not ended is not ready.
     w.kit.raw.prepare("UPDATE meeting_sessions SET state = 'active', summary_ready_at = NULL").run()
@@ -79,17 +99,41 @@ describe('POST /v1/meeting-bot/summary: only the final holder', () => {
     await addSeat(w, ADA, 'ada@example.test')
     await addSeat(w, BOB, 'bob@example.test')
     const a = await enrol(w.kit.db, { userId: 'ada@example.test', now: T0, displayName: 'Ada Example', deviceId: ADA })
-    const b = await enrol(w.kit.db, { userId: 'bob@example.test', now: T0 + SEC, displayName: 'Bob Example', deviceId: BOB })
+    const b = await enrol(w.kit.db, {
+      userId: 'bob@example.test',
+      now: T0 + SEC,
+      displayName: 'Bob Example',
+      deviceId: BOB
+    })
     const first = await acquire(w.kit.db, { now: T0 + 2 * SEC, claimId: a })
     if (!first.acquired) throw new Error('setup')
     await markInMeeting(w.kit.db, { now: T0 + 3 * SEC, claimId: a, epoch: first.epoch })
-    await appendTranscriptChunk(w.kit.db, { now: T0 + 4 * SEC, claimId: a, epoch: first.epoch, seq: 0, startMs: 0, endMs: 900, textSealed: new TextEncoder().encode('x') })
+    await appendTranscriptChunk(w.kit.db, {
+      now: T0 + 4 * SEC,
+      claimId: a,
+      epoch: first.epoch,
+      seq: 0,
+      startMs: 0,
+      endMs: 900,
+      textSealed: new TextEncoder().encode('x')
+    })
     await schedulerTick(w.kit.db, { now: T0 + 60 * SEC })
-    await w.kit.db.prepare("UPDATE meeting_claims SET last_seen_at = ? WHERE claim_id = ?").bind(T0 + 59 * SEC, b).run()
+    await w.kit.db
+      .prepare('UPDATE meeting_claims SET last_seen_at = ? WHERE claim_id = ?')
+      .bind(T0 + 59 * SEC, b)
+      .run()
     const second = await acquire(w.kit.db, { now: T0 + 61 * SEC, claimId: b })
     if (!second.acquired) throw new Error('setup: takeover')
     await markInMeeting(w.kit.db, { now: T0 + 62 * SEC, claimId: b, epoch: second.epoch })
-    await appendTranscriptChunk(w.kit.db, { now: T0 + 63 * SEC, claimId: b, epoch: second.epoch, seq: 0, startMs: 1000, endMs: 1900, textSealed: new TextEncoder().encode('y') })
+    await appendTranscriptChunk(w.kit.db, {
+      now: T0 + 63 * SEC,
+      claimId: b,
+      epoch: second.epoch,
+      seq: 0,
+      startMs: 1000,
+      endMs: 1900,
+      textSealed: new TextEncoder().encode('y')
+    })
     const left = await leave(w.kit.db, { now: END_AT, claimId: b, epoch: second.epoch, reason: 'meeting_ended' })
     if (!left.ok || !left.summaryReady) throw new Error('setup: leave')
     return { w, a, b, e1: first.epoch, e2: second.epoch }
@@ -100,7 +144,12 @@ describe('POST /v1/meeting-bot/summary: only the final holder', () => {
     const { w, a, b, e1, e2 } = await replaced()
     expect(e1).toBe(1)
     expect(e2).toBe(2)
-    for (const [claim, epoch] of [[a, e1], [a, e2], [b, e1], [b, e2 + 1]] as const) {
+    for (const [claim, epoch] of [
+      [a, e1],
+      [a, e2],
+      [b, e1],
+      [b, e2 + 1]
+    ] as const) {
       const res = await botRequest(w, 'summary', claim, body(epoch), NOW)
       expect(res.status, `${claim} @${epoch}`).toBe(403)
       expect(await json(res)).toEqual({ ok: false, reason: 'not_final_holder' })
@@ -141,28 +190,52 @@ describe('seat package routes', () => {
     const got = await seatRequest(w, 'GET', `/v1/meetings/package?id=${id}`, ADA, undefined, NOW)
     expect(got.status).toBe(200)
     const pkg = (await json(got)).package
-    expect(pkg).toMatchObject({ v: 1, packageId: id, title: 'Launch sync', recipientName: 'Ada Example', yourActionItems: [{ text: 'Send the launch checklist' }] })
+    expect(pkg).toMatchObject({
+      v: 1,
+      packageId: id,
+      title: 'Launch sync',
+      recipientName: 'Ada Example',
+      yourActionItems: [{ text: 'Send the launch checklist' }]
+    })
     expect(pkg.markdown).toContain('## Transcript')
     const ack = await seatRequest(w, 'POST', '/v1/meetings/package/ack', ADA, { id }, NOW + 1000)
     expect(await json(ack)).toEqual({ ok: true, alreadyAcked: false })
-    expect(one<{ package_sealed: unknown }>(w.kit.raw, "SELECT package_sealed FROM meeting_deliveries WHERE user_id = 'ada@example.test' AND channel = 'vault'")!.package_sealed).toBeNull()
+    expect(
+      one<{ package_sealed: unknown }>(
+        w.kit.raw,
+        "SELECT package_sealed FROM meeting_deliveries WHERE user_id = 'ada@example.test' AND channel = 'vault'"
+      )!.package_sealed
+    ).toBeNull()
     expect((await seatRequest(w, 'GET', `/v1/meetings/package?id=${id}`, ADA, undefined, NOW + 2000)).status).toBe(404)
-    expect((await json(await seatRequest(w, 'GET', '/v1/meetings/packages', ADA, undefined, NOW + 2000))).packages).toEqual([])
-    expect(await json(await seatRequest(w, 'POST', '/v1/meetings/package/ack', ADA, { id }, NOW + 3000))).toEqual({ ok: true, alreadyAcked: true })
+    expect(
+      (await json(await seatRequest(w, 'GET', '/v1/meetings/packages', ADA, undefined, NOW + 2000))).packages
+    ).toEqual([])
+    expect(await json(await seatRequest(w, 'POST', '/v1/meetings/package/ack', ADA, { id }, NOW + 3000))).toEqual({
+      ok: true,
+      alreadyAcked: true
+    })
   })
 
   it('honours the preference: email-only has no vault package, both has one, a stranger and a non-enrolled device see nothing', async () => {
     const { w } = await delivered()
-    for (const [device, n] of [[BOB, 0], [DEE, 1], [CLEO, 0], ['device-stranger-0009', 0]] as const) {
+    for (const [device, n] of [
+      [BOB, 0],
+      [DEE, 1],
+      [CLEO, 0],
+      ['device-stranger-0009', 0]
+    ] as const) {
       const list = await json(await seatRequest(w, 'GET', '/v1/meetings/packages', device, undefined, NOW))
       expect(list.packages, device).toHaveLength(n)
     }
-    const adaId = (await json(await seatRequest(w, 'GET', '/v1/meetings/packages', ADA, undefined, NOW))).packages[0].packageId
+    const adaId = (await json(await seatRequest(w, 'GET', '/v1/meetings/packages', ADA, undefined, NOW))).packages[0]
+      .packageId
     expect((await seatRequest(w, 'GET', `/v1/meetings/package?id=${adaId}`, DEE, undefined, NOW)).status).toBe(404)
     expect((await seatRequest(w, 'POST', '/v1/meetings/package/ack', DEE, { id: adaId }, NOW)).status).toBe(404)
     // Dee's own package carries her items, never Ada's.
-    const deeId = (await json(await seatRequest(w, 'GET', '/v1/meetings/packages', DEE, undefined, NOW))).packages[0].packageId
-    const dee = (await json(await seatRequest(w, 'GET', `/v1/meetings/package?id=${deeId}`, DEE, undefined, NOW))).package
+    const deeId = (await json(await seatRequest(w, 'GET', '/v1/meetings/packages', DEE, undefined, NOW))).packages[0]
+      .packageId
+    const dee = (await json(await seatRequest(w, 'GET', `/v1/meetings/package?id=${deeId}`, DEE, undefined, NOW)))
+      .package
     expect(dee.yourActionItems).toEqual([])
     expect(JSON.stringify(dee)).not.toContain('ada@example.test')
   })
@@ -170,13 +243,24 @@ describe('seat package routes', () => {
   it('expires at retention', async () => {
     const { w } = await delivered()
     const later = END_AT + 30 * DAY_MS + 1
-    expect((await json(await seatRequest(w, 'GET', '/v1/meetings/packages', ADA, undefined, later))).packages).toEqual([])
+    expect((await json(await seatRequest(w, 'GET', '/v1/meetings/packages', ADA, undefined, later))).packages).toEqual(
+      []
+    )
   })
 
   it('refuses unsigned requests, wrong methods and malformed ids without echoing input', async () => {
     const { w } = await delivered()
-    for (const [method, path] of [['GET', '/v1/meetings/packages'], ['GET', '/v1/meetings/package?id=x'], ['POST', '/v1/meetings/package/ack']] as const) {
-      const res = await handleRequest(new Request(`https://operator.test${path}`, { method, body: method === 'GET' ? undefined : '{}' }), w.env, {}, { store: w.store, now: NOW })
+    for (const [method, path] of [
+      ['GET', '/v1/meetings/packages'],
+      ['GET', '/v1/meetings/package?id=x'],
+      ['POST', '/v1/meetings/package/ack']
+    ] as const) {
+      const res = await handleRequest(
+        new Request(`https://operator.test${path}`, { method, body: method === 'GET' ? undefined : '{}' }),
+        w.env,
+        {},
+        { store: w.store, now: NOW }
+      )
       expect(res.status, path).toBe(401)
     }
     expect((await seatRequest(w, 'POST', '/v1/meetings/packages', ADA, {}, NOW)).status).toBe(405)
@@ -184,13 +268,16 @@ describe('seat package routes', () => {
     const bad = await seatRequest(w, 'GET', '/v1/meetings/package?id=not-an-id', ADA, undefined, NOW)
     expect(bad.status).toBe(400)
     expect(JSON.stringify(await json(bad))).not.toContain('not-an-id')
-    expect((await seatRequest(w, 'POST', '/v1/meetings/package/ack', ADA, { id: 'a'.repeat(32), extra: 1 }, NOW)).status).toBe(400)
+    expect(
+      (await seatRequest(w, 'POST', '/v1/meetings/package/ack', ADA, { id: 'a'.repeat(32), extra: 1 }, NOW)).status
+    ).toBe(400)
   })
 
   it('rate limits package calls per device', async () => {
     const { w } = await delivered()
     let last = 0
-    for (let i = 0; i < 21; i++) last = (await seatRequest(w, 'GET', '/v1/meetings/packages', ADA, undefined, NOW)).status
+    for (let i = 0; i < 21; i++)
+      last = (await seatRequest(w, 'GET', '/v1/meetings/packages', ADA, undefined, NOW)).status
     expect(last).toBe(429)
     expect((await seatRequest(w, 'GET', '/v1/meetings/packages', DEE, undefined, NOW)).status).toBe(200)
   })
@@ -199,10 +286,12 @@ describe('seat package routes', () => {
     const spy = vi.spyOn(console, 'log').mockImplementation(() => undefined)
     const err = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     const { w, m } = await delivered()
-    const id = (await json(await seatRequest(w, 'GET', '/v1/meetings/packages', ADA, undefined, NOW))).packages[0].packageId
+    const id = (await json(await seatRequest(w, 'GET', '/v1/meetings/packages', ADA, undefined, NOW))).packages[0]
+      .packageId
     await seatRequest(w, 'GET', `/v1/meetings/package?id=${id}`, ADA, undefined, NOW)
     await botRequest(w, 'summary', m.claims['ada@example.test'], summaryBody, NOW)
     const logged = JSON.stringify([...spy.mock.calls, ...err.mock.calls])
-    for (const needle of ['example.test', 'Launch sync', 'checklist', 'Bearer', 'mb1.', 'Transcript']) expect(logged).not.toContain(needle)
+    for (const needle of ['example.test', 'Launch sync', 'checklist', 'Bearer', 'mb1.', 'Transcript'])
+      expect(logged).not.toContain(needle)
   })
 })

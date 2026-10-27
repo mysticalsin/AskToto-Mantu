@@ -57,6 +57,9 @@ it('SEC-DEPS keeps Electron at or above the advisory floor (43.8.1, GHSA-jr5w-w6
     }
     return true
   }
-  expect(atLeast(pkg.devDependencies.electron, [43, 8, 1]), `package.json electron ${pkg.devDependencies.electron}`).toBe(true)
+  expect(
+    atLeast(pkg.devDependencies.electron, [43, 8, 1]),
+    `package.json electron ${pkg.devDependencies.electron}`
+  ).toBe(true)
   expect(atLeast(lock.packages['node_modules/electron']?.version, [43, 8, 1]), 'locked electron').toBe(true)
 })

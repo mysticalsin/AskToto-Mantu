@@ -125,7 +125,11 @@ export class MeetingParticipantService {
     const client = this.deps.client()
     if (!client) return { ok: false, reason: 'unavailable' }
     const outcome = await client.withdraw(t.claimId)
-    if (outcome.kind === 'ok' || outcome.kind === 'gone' || (outcome.kind === 'refused' && outcome.reason === 'invalid')) {
+    if (
+      outcome.kind === 'ok' ||
+      outcome.kind === 'gone' ||
+      (outcome.kind === 'refused' && outcome.reason === 'invalid')
+    ) {
       this.tracked.delete(meetingKey)
       return { ok: true }
     }
@@ -144,7 +148,10 @@ export class MeetingParticipantService {
       t.endedAt = this.deps.now()
       return { ok: true }
     }
-    return { ok: false, reason: outcome.kind === 'refused' ? outcome.reason : outcome.kind === 'gone' ? 'unknown_meeting' : 'unavailable' }
+    return {
+      ok: false,
+      reason: outcome.kind === 'refused' ? outcome.reason : outcome.kind === 'gone' ? 'unknown_meeting' : 'unavailable'
+    }
   }
 
   /** One poll pass. Safe to call on a timer; overlapping passes are skipped. */

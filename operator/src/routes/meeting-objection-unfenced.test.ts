@@ -13,8 +13,12 @@ type Json = Record<string, any>
 async function twoClaims() {
   const w = routeWorld()
   await enableOrgSwitch(w)
-  const a = (await (await seatRequest(w, 'POST', '/v1/meetings/intent', 'device-ada-0000000001', intent, NOW)).json()) as Json
-  const b = (await (await seatRequest(w, 'POST', '/v1/meetings/intent', 'device-bob-0000000002', intent, NOW + 1000)).json()) as Json
+  const a = (await (
+    await seatRequest(w, 'POST', '/v1/meetings/intent', 'device-ada-0000000001', intent, NOW)
+  ).json()) as Json
+  const b = (await (
+    await seatRequest(w, 'POST', '/v1/meetings/intent', 'device-bob-0000000002', intent, NOW + 1000)
+  ).json()) as Json
   return { w, ada: a.claimId as string, bob: b.claimId as string }
 }
 
@@ -27,7 +31,13 @@ async function fencedAda() {
   const later = NOW + 90_000
   const second = (await (await botRequest(w, 'acquire', bob, {}, later)).json()) as Json
   expect(second.epoch).toBe(2)
-  await botRequest(w, 'chunks', bob, { epoch: 2, seq: 0, startMs: 0, endMs: 500, text: 'Synthetic tone.' }, later + 1000)
+  await botRequest(
+    w,
+    'chunks',
+    bob,
+    { epoch: 2, seq: 0, startMs: 0, endMs: 500, text: 'Synthetic tone.' },
+    later + 1000
+  )
   expect(rows(w.kit.raw, 'SELECT * FROM meeting_transcript_chunks')).toHaveLength(1)
   return { ...base, later }
 }
@@ -39,7 +49,9 @@ describe('G1 unfenced objection', () => {
     expect(res.status).toBe(200)
     expect(await res.json()).toMatchObject({ ok: true, alreadyDeleted: false })
     expect(rows(w.kit.raw, 'SELECT * FROM meeting_transcript_chunks')).toHaveLength(0)
-    expect(rows(w.kit.raw, 'SELECT state, join_url_sealed FROM meeting_sessions')).toEqual([{ state: 'deleted', join_url_sealed: null }])
+    expect(rows(w.kit.raw, 'SELECT state, join_url_sealed FROM meeting_sessions')).toEqual([
+      { state: 'deleted', join_url_sealed: null }
+    ])
     expect(rows(w.kit.raw, "SELECT status FROM meeting_claims WHERE status <> 'revoked'")).toHaveLength(0)
     expect(rows(w.kit.raw, "SELECT event FROM meeting_audit WHERE event IN ('objection','delete')").length).toBe(2)
   })

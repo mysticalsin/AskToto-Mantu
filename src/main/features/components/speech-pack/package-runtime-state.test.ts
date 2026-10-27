@@ -48,7 +48,9 @@ describe('package runtime closure', () => {
 
   it('keeps the established closure for full and development packages and refuses an invalid contract', async () => {
     expect(
-      await (await load({ status: 'development', profile: 'development', inventory: null })).packagedParakeetRuntimeAvailable()
+      await (
+        await load({ status: 'development', profile: 'development', inventory: null })
+      ).packagedParakeetRuntimeAvailable()
     ).toBe(true)
     expect(
       await (await load({ status: 'legacy-full', profile: 'full', inventory: null })).packagedParakeetRuntimeAvailable()

@@ -60,8 +60,7 @@ describe('LS-2: the saved meeting carries its speech route', () => {
   })
 
   describe('after a crash', () => {
-    const recoveredFiles = (): string[] =>
-      readdirSync(folder).filter((n) => !n.startsWith('.') && n.endsWith('.md'))
+    const recoveredFiles = (): string[] => readdirSync(folder).filter((n) => !n.startsWith('.') && n.endsWith('.md'))
 
     // The process dies with its in-memory route; only the autosaved draft is left on disk.
     const crashThenRecover = async (route: ReturnType<typeof speechRouteAfterSwitch> | undefined) => {

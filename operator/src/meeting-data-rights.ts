@@ -19,7 +19,9 @@ interface ClaimRow {
 
 async function claimsOf(db: D1DatabaseLike, userId: string): Promise<ClaimRow[]> {
   const r = await db
-    .prepare('SELECT claim_id, meeting_key, status, delivery, intent_at, withdrawn_at FROM meeting_claims WHERE user_id = ?')
+    .prepare(
+      'SELECT claim_id, meeting_key, status, delivery, intent_at, withdrawn_at FROM meeting_claims WHERE user_id = ?'
+    )
     .bind(userId)
     .all<ClaimRow>()
   return r.results ?? []
@@ -44,14 +46,18 @@ export async function exportPersonalData(
   const claims = await claimsOf(db, input.userId)
   const actors = actorsOf(claims, input.auditActor)
   const deliveries = await db
-    .prepare('SELECT meeting_key, channel, status, updated_at FROM meeting_deliveries WHERE user_id = ? ORDER BY updated_at')
+    .prepare(
+      'SELECT meeting_key, channel, status, updated_at FROM meeting_deliveries WHERE user_id = ? ORDER BY updated_at'
+    )
     .bind(input.userId)
     .all<{ meeting_key: string; channel: string; status: string; updated_at: number }>()
   const audit =
     actors.length === 0
       ? { results: [] as Array<{ at: number; event: string; detail: string | null }> }
       : await db
-          .prepare(`SELECT at, event, detail FROM meeting_audit WHERE actor IN (${placeholders(actors.length)}) ORDER BY id`)
+          .prepare(
+            `SELECT at, event, detail FROM meeting_audit WHERE actor IN (${placeholders(actors.length)}) ORDER BY id`
+          )
           .bind(...actors)
           .all<{ at: number; event: string; detail: string | null }>()
   return {
@@ -96,7 +102,12 @@ export async function erasePersonalData(
   }
   const actors = actorsOf(claims, input.auditActor)
   const count = async (sql: string, ...params: unknown[]): Promise<number> =>
-    (await db.prepare(sql).bind(...params).first<{ n: number }>())?.n ?? 0
+    (
+      await db
+        .prepare(sql)
+        .bind(...params)
+        .first<{ n: number }>()
+    )?.n ?? 0
   const deliveries = await count('SELECT COUNT(*) AS n FROM meeting_deliveries WHERE user_id = ?', input.userId)
   const audit = actors.length
     ? await count(`SELECT COUNT(*) AS n FROM meeting_audit WHERE actor IN (${placeholders(actors.length)})`, ...actors)
@@ -105,7 +116,9 @@ export async function erasePersonalData(
   const keys = [...new Set(claims.map((c) => c.meeting_key))]
   await runBatch(db, [
     db.prepare('DELETE FROM meeting_deliveries WHERE user_id = ?').bind(input.userId),
-    ...(actors.length ? [db.prepare(`DELETE FROM meeting_audit WHERE actor IN (${placeholders(actors.length)})`).bind(...actors)] : []),
+    ...(actors.length
+      ? [db.prepare(`DELETE FROM meeting_audit WHERE actor IN (${placeholders(actors.length)})`).bind(...actors)]
+      : []),
     db.prepare('DELETE FROM meeting_claims WHERE user_id = ?').bind(input.userId),
     ...keys.map((k) => auditStmt(db, k, input.now, 'operator', 'delete', { reason: 'data_rights' }))
   ])

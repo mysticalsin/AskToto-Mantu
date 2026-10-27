@@ -55,7 +55,11 @@ export type ClientOutcome<T> =
 
 const ErasureResponseSchema = z.object({
   ok: z.literal(true),
-  erased: z.object({ claims: z.number().int().nonnegative(), deliveries: z.number().int().nonnegative(), audit: z.number().int().nonnegative() })
+  erased: z.object({
+    claims: z.number().int().nonnegative(),
+    deliveries: z.number().int().nonnegative(),
+    audit: z.number().int().nonnegative()
+  })
 })
 const PersonalExportSchema = z.object({
   ok: z.literal(true),
@@ -70,7 +74,8 @@ type Intent = ReturnType<typeof IntentResponseSchema.parse>
 type Status = ReturnType<typeof StatusResponseSchema.parse>
 
 function refusalFrom(reason: string | undefined, httpStatus: number): MeetingParticipantRefusal {
-  if ((MEETING_PARTICIPANT_REFUSALS as readonly string[]).includes(reason ?? '')) return reason as MeetingParticipantRefusal
+  if ((MEETING_PARTICIPANT_REFUSALS as readonly string[]).includes(reason ?? ''))
+    return reason as MeetingParticipantRefusal
   return httpStatus >= 500 ? 'unavailable' : 'invalid'
 }
 
@@ -86,7 +91,12 @@ export class OperatorMeetingClient {
   }
 
   status(claimId: string): Promise<ClientOutcome<Status>> {
-    return this.call('GET', `/v1/meetings/status?claimId=${encodeURIComponent(claimId)}`, undefined, StatusResponseSchema)
+    return this.call(
+      'GET',
+      `/v1/meetings/status?claimId=${encodeURIComponent(claimId)}`,
+      undefined,
+      StatusResponseSchema
+    )
   }
 
   withdraw(claimId: string): Promise<ClientOutcome<{ ok: true }>> {
@@ -130,7 +140,13 @@ export class OperatorMeetingClient {
 
   /** Data rights (Article 15): what the Operator holds about this person in the meeting tables (metadata, no transcripts). */
   async exportServerData(): Promise<ClientOutcome<OperatorPersonalExport>> {
-    const out = await this.call('POST', '/v1/meetings/data-rights/export', {}, PersonalExportSchema, MAX_EXPORT_RESPONSE_CHARS)
+    const out = await this.call(
+      'POST',
+      '/v1/meetings/data-rights/export',
+      {},
+      PersonalExportSchema,
+      MAX_EXPORT_RESPONSE_CHARS
+    )
     if (out.kind !== 'ok') return out
     const { ok: _ok, ...rest } = out.data
     return { kind: 'ok', data: rest }

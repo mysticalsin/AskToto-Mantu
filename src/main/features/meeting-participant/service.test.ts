@@ -2,24 +2,49 @@ import { MEETING_PARTICIPANT_IDENTITY_MESSAGE } from '@shared/meeting-participan
 import { describe, expect, it, vi } from 'vitest'
 import type { ClientOutcome } from './client'
 import type { OperatorMeetingClient } from './client'
-import { ENDED_KEEP_MS, MeetingParticipantService, STATUS_POLL_MS, type MeetingParticipantSettingsView } from './service'
+import {
+  ENDED_KEEP_MS,
+  MeetingParticipantService,
+  STATUS_POLL_MS,
+  type MeetingParticipantSettingsView
+} from './service'
 
 const KEY_A = `m1:${'A'.repeat(43)}`
 const KEY_B = `m1:${'B'.repeat(43)}`
 const request = { joinUrl: 'https://meet.google.com/abc-defg-hij', isOrganizer: false, displayName: 'Ada Example' }
 
-type Status = { ok: true; role: 'active' | 'standby' | 'none'; notesBy: string | null; state: 'scheduled' | 'active' | 'ended' | 'deleted' | null; gaps: number; disabled: 'kill_switch' | 'org_disabled' | null }
+type Status = {
+  ok: true
+  role: 'active' | 'standby' | 'none'
+  notesBy: string | null
+  state: 'scheduled' | 'active' | 'ended' | 'deleted' | null
+  gaps: number
+  disabled: 'kill_switch' | 'org_disabled' | null
+}
 
 function setup(over: Partial<MeetingParticipantSettingsView> = {}) {
   let now = 1_800_000_000_000
-  const settings: MeetingParticipantSettingsView = { meetingParticipantOptIn: true, meetingParticipantDelivery: 'vault', ...over }
+  const settings: MeetingParticipantSettingsView = {
+    meetingParticipantOptIn: true,
+    meetingParticipantDelivery: 'vault',
+    ...over
+  }
   let claimN = 0
   const keys = [KEY_A, KEY_B]
   const statuses = new Map<string, ClientOutcome<Status>>()
   const client = {
     intent: vi.fn(async (): Promise<ClientOutcome<unknown>> => {
       const n = claimN++
-      return { kind: 'ok', data: { ok: true, claimId: `claim-000${n}-abcd`, meetingKey: keys[n] ?? KEY_A, role: 'standby', state: 'scheduled' } }
+      return {
+        kind: 'ok',
+        data: {
+          ok: true,
+          claimId: `claim-000${n}-abcd`,
+          meetingKey: keys[n] ?? KEY_A,
+          role: 'standby',
+          state: 'scheduled'
+        }
+      }
     }),
     status: vi.fn(async (id: string): Promise<ClientOutcome<Status>> => statuses.get(id) ?? { kind: 'unavailable' }),
     withdraw: vi.fn(async (): Promise<ClientOutcome<{ ok: true }>> => ({ kind: 'ok', data: { ok: true } })),
@@ -41,7 +66,10 @@ function setup(over: Partial<MeetingParticipantSettingsView> = {}) {
   }
 }
 
-const ok = (s: Partial<Status>): ClientOutcome<Status> => ({ kind: 'ok', data: { ok: true, role: 'standby', notesBy: null, state: 'active', gaps: 0, disabled: null, ...s } })
+const ok = (s: Partial<Status>): ClientOutcome<Status> => ({
+  kind: 'ok',
+  data: { ok: true, role: 'standby', notesBy: null, state: 'active', gaps: 0, disabled: null, ...s }
+})
 
 describe('MeetingParticipantService', () => {
   it('is off by default: no opt-in means no request, ever', async () => {
@@ -50,7 +78,13 @@ describe('MeetingParticipantService', () => {
     await t.service.poll()
     expect(t.client.intent).not.toHaveBeenCalled()
     expect(t.client.status).not.toHaveBeenCalled()
-    expect(t.service.readModel()).toEqual({ optedIn: false, available: true, indicator: 'none', identityRequired: false, entries: [] })
+    expect(t.service.readModel()).toEqual({
+      optedIn: false,
+      available: true,
+      indicator: 'none',
+      identityRequired: false,
+      entries: []
+    })
   })
 
   it('registers with the opt-in and delivery from settings, never from the caller', async () => {
@@ -65,7 +99,10 @@ describe('MeetingParticipantService', () => {
 
   it('refuses a link that is not a supported meeting before any request is made', async () => {
     const t = setup()
-    expect(await t.service.register({ ...request, joinUrl: 'https://evil.example/j/123456789?pwd=hunter2' })).toEqual({ ok: false, reason: 'invalid' })
+    expect(await t.service.register({ ...request, joinUrl: 'https://evil.example/j/123456789?pwd=hunter2' })).toEqual({
+      ok: false,
+      reason: 'invalid'
+    })
     expect(await t.service.register({ ...request, joinUrl: 'not a url' })).toEqual({ ok: false, reason: 'invalid' })
     expect(t.client.intent).not.toHaveBeenCalled()
   })
@@ -89,7 +126,10 @@ describe('MeetingParticipantService', () => {
     t.advance(STATUS_POLL_MS)
     t.statuses.set('claim-0000-abcd', ok({ role: 'standby', notesBy: 'Bob Example' }))
     await t.service.poll()
-    expect(t.service.readModel()).toMatchObject({ indicator: 'other', entries: [{ meetingKey: KEY_A, role: 'standby', notesBy: 'Bob Example', state: 'active', stale: false }] })
+    expect(t.service.readModel()).toMatchObject({
+      indicator: 'other',
+      entries: [{ meetingKey: KEY_A, role: 'standby', notesBy: 'Bob Example', state: 'active', stale: false }]
+    })
     t.advance(STATUS_POLL_MS)
     t.statuses.set('claim-0000-abcd', ok({ role: 'active', notesBy: 'Ada Example', gaps: 1 }))
     await t.service.poll()
@@ -162,7 +202,16 @@ describe('MeetingParticipantService', () => {
   it('caps the number of tracked meetings', async () => {
     const t = setup()
     let n = 0
-    t.client.intent.mockImplementation(async () => ({ kind: 'ok', data: { ok: true, claimId: `claim-${String(n).padStart(4, '0')}-abcd`, meetingKey: `m1:${String(n++).padStart(43, 'C')}`, role: 'standby', state: 'scheduled' } }))
+    t.client.intent.mockImplementation(async () => ({
+      kind: 'ok',
+      data: {
+        ok: true,
+        claimId: `claim-${String(n).padStart(4, '0')}-abcd`,
+        meetingKey: `m1:${String(n++).padStart(43, 'C')}`,
+        role: 'standby',
+        state: 'scheduled'
+      }
+    }))
     for (let i = 0; i < 20; i++) expect((await t.service.register(request)).ok).toBe(true)
     expect(await t.service.register(request)).toEqual({ ok: false, reason: 'quota' })
   })

@@ -9,7 +9,14 @@ import { verifyGatewayToken } from '../connectors/gateway-token'
 import { readIntegrationExtra, INTEGRATION_ALTERS } from '../connectors/data'
 import { hmacHex } from '../hmac'
 import { memoryStore, type IntegrationRow, type SeatRow } from '../store'
-import { testPurposeKey, TEST_ROOT_SECRET, TEST_INGEST_SECRET, TEST_PROMPT_KEY, TEST_ADMIN_EMAILS, TEST_VAULT_KEY } from '../test-fixtures'
+import {
+  testPurposeKey,
+  TEST_ROOT_SECRET,
+  TEST_INGEST_SECRET,
+  TEST_PROMPT_KEY,
+  TEST_ADMIN_EMAILS,
+  TEST_VAULT_KEY
+} from '../test-fixtures'
 import { ingestCanonical, OPERATOR_HMAC_HEADERS } from '../../../src/shared/operator-hmac'
 import { handleIntegrationsSeat, refreshDirectOAuthCredential } from './integrations-seat'
 
@@ -134,7 +141,12 @@ async function integration(
 describe('GET /v1/integrations (seat delivery)', () => {
   it('401s with missing HMAC headers when unsigned (Worker HMAC gate, not Access)', async () => {
     const store = memoryStore()
-    const res = await handleRequest(new Request('https://operator.test/v1/integrations'), env(), {}, { store, now: NOW })
+    const res = await handleRequest(
+      new Request('https://operator.test/v1/integrations'),
+      env(),
+      {},
+      { store, now: NOW }
+    )
     expect(res.status).toBe(401)
     expect(await res.json()).toEqual({ ok: false, error: 'missing HMAC headers' })
   })
@@ -144,9 +156,18 @@ describe('GET /v1/integrations (seat delivery)', () => {
     await store.upsertSeat(seat({ device_id: 'device-a-0001' }))
     await store.putIntegration(await integration({ id: 'int-1' }))
 
-    const res = await handleRequest(await signedGet('/v1/integrations', 'device-a-0001'), env(), {}, { store, now: NOW })
+    const res = await handleRequest(
+      await signedGet('/v1/integrations', 'device-a-0001'),
+      env(),
+      {},
+      { store, now: NOW }
+    )
     expect(res.status).toBe(200)
-    const body = (await res.json()) as { ok: boolean; version: number; integrations: { id: string; credential: string; kind: string }[] }
+    const body = (await res.json()) as {
+      ok: boolean
+      version: number
+      integrations: { id: string; credential: string; kind: string }[]
+    }
     expect(body.ok).toBe(true)
     expect(body.integrations).toHaveLength(1)
     expect(body.integrations[0]).toMatchObject({ id: 'int-1', kind: 'hubspot', credential: 'crm-secret-token' })
@@ -164,7 +185,12 @@ describe('GET /v1/integrations (seat delivery)', () => {
     await store.upsertSeat(seat({ device_id: 'device-a-0001' }))
     const row = await integration({ id: 'int-1' })
     await store.putIntegration(row)
-    const res = await handleRequest(await signedGet('/v1/integrations', 'device-a-0001'), env(), {}, { store, now: NOW })
+    const res = await handleRequest(
+      await signedGet('/v1/integrations', 'device-a-0001'),
+      env(),
+      {},
+      { store, now: NOW }
+    )
     const text = await res.text()
     expect(text).not.toContain(row.cipher)
     expect(text).not.toContain(row.iv!)
@@ -173,8 +199,15 @@ describe('GET /v1/integrations (seat delivery)', () => {
   it('excludes an integration scoped to a different tier', async () => {
     const store = memoryStore()
     await store.upsertSeat(seat({ device_id: 'device-a-0001' }))
-    await store.putIntegration(await integration({ id: 'int-1', scope_json: JSON.stringify({ tiers: ['metis-light'] }) }))
-    const res = await handleRequest(await signedGet('/v1/integrations', 'device-a-0001'), env(), {}, { store, now: NOW })
+    await store.putIntegration(
+      await integration({ id: 'int-1', scope_json: JSON.stringify({ tiers: ['metis-light'] }) })
+    )
+    const res = await handleRequest(
+      await signedGet('/v1/integrations', 'device-a-0001'),
+      env(),
+      {},
+      { store, now: NOW }
+    )
     const body = (await res.json()) as { ok: boolean; integrations: unknown[] }
     expect(body.ok).toBe(true)
     expect(body.integrations).toHaveLength(0)
@@ -184,7 +217,12 @@ describe('GET /v1/integrations (seat delivery)', () => {
     const store = memoryStore()
     await store.upsertSeat(seat({ device_id: 'device-a-0001', approval: 'pending', license: null }))
     await store.putIntegration(await integration({ id: 'int-1' }))
-    const res = await handleRequest(await signedGet('/v1/integrations', 'device-a-0001'), env(), {}, { store, now: NOW })
+    const res = await handleRequest(
+      await signedGet('/v1/integrations', 'device-a-0001'),
+      env(),
+      {},
+      { store, now: NOW }
+    )
     expect(res.status).toBe(403)
     expect(await res.json()).toEqual({ ok: false, error: 'seat not entitled', code: 'not-entitled' })
   })
@@ -194,14 +232,24 @@ describe('GET /v1/integrations (seat delivery)', () => {
     await store.upsertSeat(seat({ device_id: 'device-a-0001' }))
     await store.putTier({ id: 'metis', label: 'Métis', entitlements_json: JSON.stringify(['ask']), updated_at: NOW })
     await store.putIntegration(await integration({ id: 'int-1' }))
-    const res = await handleRequest(await signedGet('/v1/integrations', 'device-a-0001'), env(), {}, { store, now: NOW })
+    const res = await handleRequest(
+      await signedGet('/v1/integrations', 'device-a-0001'),
+      env(),
+      {},
+      { store, now: NOW }
+    )
     expect(res.status).toBe(403)
   })
 
   it('503s when the vault key is unbound', async () => {
     const store = memoryStore()
     await store.upsertSeat(seat({ device_id: 'device-a-0001' }))
-    const res = await handleRequest(await signedGet('/v1/integrations', 'device-a-0001'), env({ OPERATOR_VAULT_KEY: undefined }), {}, { store, now: NOW })
+    const res = await handleRequest(
+      await signedGet('/v1/integrations', 'device-a-0001'),
+      env({ OPERATOR_VAULT_KEY: undefined }),
+      {},
+      { store, now: NOW }
+    )
     expect(res.status).toBe(503)
   })
 
@@ -220,7 +268,12 @@ describe('GET /v1/integrations (seat delivery)', () => {
     const store = memoryStore()
     await store.upsertSeat(seat({ device_id: 'device-a-0001' }))
     await store.putIntegration(await integration({ id: 'int-1', mode: 'brokered', transport: 'mcp' }))
-    const res = await handleRequest(await signedGet('/v1/integrations', 'device-a-0001'), env(), {}, { store, now: NOW })
+    const res = await handleRequest(
+      await signedGet('/v1/integrations', 'device-a-0001'),
+      env(),
+      {},
+      { store, now: NOW }
+    )
     expect(res.status).toBe(200)
     const body = (await res.json()) as { ok: boolean; integrations: Record<string, unknown>[] }
     expect(body.ok).toBe(true)
@@ -255,7 +308,12 @@ describe('GET /v1/integrations (seat delivery)', () => {
     const row = (await integration({ id: 'int-1' })) as Record<string, unknown>
     delete row.mode
     await store.putIntegration(row as unknown as IntegrationRow)
-    const res = await handleRequest(await signedGet('/v1/integrations', 'device-a-0001'), env(), {}, { store, now: NOW })
+    const res = await handleRequest(
+      await signedGet('/v1/integrations', 'device-a-0001'),
+      env(),
+      {},
+      { store, now: NOW }
+    )
     const body = (await res.json()) as { ok: boolean; integrations: { mode?: string }[] }
     expect(body.ok).toBe(true)
     expect(body.integrations).toHaveLength(1)
@@ -264,7 +322,10 @@ describe('GET /v1/integrations (seat delivery)', () => {
   })
 })
 
-async function oauthIntegration(overrides: Partial<IntegrationRow> & Pick<IntegrationRow, 'id'>, payload: Record<string, unknown>): Promise<IntegrationRow> {
+async function oauthIntegration(
+  overrides: Partial<IntegrationRow> & Pick<IntegrationRow, 'id'>,
+  payload: Record<string, unknown>
+): Promise<IntegrationRow> {
   const enc = await encryptVault(JSON.stringify(payload), TEST_VAULT_KEY)
   return {
     kind: 'googledrive',
@@ -296,7 +357,10 @@ describe('GET /v1/integrations: auth-code OAuth direct-mode delivery refreshes a
     const store = memoryStore()
     await store.upsertSeat(seat({ device_id: 'device-oauth-1' }))
     await store.putIntegration(
-      await oauthIntegration({ id: 'int-oauth-1' }, { accessToken: 'old-access', refreshToken: 'refresh-abc', expiresAt: NOW + 60_000 })
+      await oauthIntegration(
+        { id: 'int-oauth-1' },
+        { accessToken: 'old-access', refreshToken: 'refresh-abc', expiresAt: NOW + 60_000 }
+      )
     )
     const fakeFetch = (async () =>
       new Response(JSON.stringify({ access_token: 'new-access', expires_in: 3600, token_type: 'Bearer' }), {
@@ -326,9 +390,13 @@ describe('GET /v1/integrations: auth-code OAuth direct-mode delivery refreshes a
     const store = memoryStore()
     await store.upsertSeat(seat({ device_id: 'device-oauth-2' }))
     await store.putIntegration(
-      await oauthIntegration({ id: 'int-oauth-2' }, { accessToken: 'still-old-access', refreshToken: 'refresh-xyz', expiresAt: NOW + 60_000 })
+      await oauthIntegration(
+        { id: 'int-oauth-2' },
+        { accessToken: 'still-old-access', refreshToken: 'refresh-xyz', expiresAt: NOW + 60_000 }
+      )
     )
-    const fakeFetch = (async () => new Response(JSON.stringify({ error: 'invalid_grant' }), { status: 400 })) as typeof fetch
+    const fakeFetch = (async () =>
+      new Response(JSON.stringify({ error: 'invalid_grant' }), { status: 400 })) as typeof fetch
     const res = await handleIntegrationsSeat(
       store,
       env({ OAUTH_GOOGLEDRIVE_CLIENT_ID: 'id', OAUTH_GOOGLEDRIVE_CLIENT_SECRET: 'secret' } as Partial<Env>),
@@ -352,10 +420,13 @@ describe('GET /v1/integrations: auth-code OAuth direct-mode delivery refreshes a
 })
 
 describe('refreshDirectOAuthCredential: a failing refresh never clobbers a concurrent successful refresh (HIGH fix)', () => {
-  it('when D1 is bound, the failure branch writes only last_test_json/last_test_at - a concurrent success\'s fresh cipher/iv survives', async () => {
+  it("when D1 is bound, the failure branch writes only last_test_json/last_test_at - a concurrent success's fresh cipher/iv survives", async () => {
     const db = sqliteD1(freshDb())
     const store = d1Store(db)
-    const staleRow = await oauthIntegration({ id: 'int-race' }, { accessToken: 'old-access', refreshToken: 'refresh-old', expiresAt: NOW + 60_000 })
+    const staleRow = await oauthIntegration(
+      { id: 'int-race' },
+      { accessToken: 'old-access', refreshToken: 'refresh-old', expiresAt: NOW + 60_000 }
+    )
     await store.putIntegration(staleRow)
     const payload = { accessToken: 'old-access', refreshToken: 'refresh-old', expiresAt: NOW + 60_000 }
 
@@ -371,7 +442,12 @@ describe('refreshDirectOAuthCredential: a failing refresh never clobbers a concu
       })) as typeof fetch
     await refreshDirectOAuthCredential(
       store,
-      { OPERATOR_VAULT_KEY: TEST_VAULT_KEY, DB: db, OAUTH_GOOGLEDRIVE_CLIENT_ID: 'id', OAUTH_GOOGLEDRIVE_CLIENT_SECRET: 'secret' } as unknown as Env,
+      {
+        OPERATOR_VAULT_KEY: TEST_VAULT_KEY,
+        DB: db,
+        OAUTH_GOOGLEDRIVE_CLIENT_ID: 'id',
+        OAUTH_GOOGLEDRIVE_CLIENT_SECRET: 'secret'
+      } as unknown as Env,
       staleRow,
       payload,
       '{}',
@@ -384,8 +460,17 @@ describe('refreshDirectOAuthCredential: a failing refresh never clobbers a concu
 
     // Call B: read the same stale row as call A (it never saw call A's write), but its vendor round
     // trip fails and its write lands after call A's - the exact scenario the old code corrupted.
-    const fetchFail = (async () => new Response(JSON.stringify({ error: 'invalid_grant' }), { status: 400 })) as typeof fetch
-    await refreshDirectOAuthCredential(store, { OPERATOR_VAULT_KEY: TEST_VAULT_KEY, DB: db }, staleRow, payload, '{}', NOW, fetchFail)
+    const fetchFail = (async () =>
+      new Response(JSON.stringify({ error: 'invalid_grant' }), { status: 400 })) as typeof fetch
+    await refreshDirectOAuthCredential(
+      store,
+      { OPERATOR_VAULT_KEY: TEST_VAULT_KEY, DB: db },
+      staleRow,
+      payload,
+      '{}',
+      NOW,
+      fetchFail
+    )
 
     const afterFailure = await store.getIntegration('int-race')
     expect(afterFailure!.cipher).toBe(afterSuccess!.cipher) // still call A's fresh ciphertext
@@ -400,11 +485,23 @@ describe('refreshDirectOAuthCredential: a failing refresh never clobbers a concu
 
   it('without D1 bound, the failure branch falls back to store.putIntegration (memory store has no targeted-update primitive; single-threaded test/dev use only, nothing to race)', async () => {
     const store = memoryStore()
-    const staleRow = await oauthIntegration({ id: 'int-mem' }, { accessToken: 'old-access', refreshToken: 'refresh-old', expiresAt: NOW + 60_000 })
+    const staleRow = await oauthIntegration(
+      { id: 'int-mem' },
+      { accessToken: 'old-access', refreshToken: 'refresh-old', expiresAt: NOW + 60_000 }
+    )
     await store.putIntegration(staleRow)
     const payload = { accessToken: 'old-access', refreshToken: 'refresh-old', expiresAt: NOW + 60_000 }
-    const fetchFail = (async () => new Response(JSON.stringify({ error: 'invalid_grant' }), { status: 400 })) as typeof fetch
-    await refreshDirectOAuthCredential(store, { OPERATOR_VAULT_KEY: TEST_VAULT_KEY }, staleRow, payload, '{}', NOW, fetchFail)
+    const fetchFail = (async () =>
+      new Response(JSON.stringify({ error: 'invalid_grant' }), { status: 400 })) as typeof fetch
+    await refreshDirectOAuthCredential(
+      store,
+      { OPERATOR_VAULT_KEY: TEST_VAULT_KEY },
+      staleRow,
+      payload,
+      '{}',
+      NOW,
+      fetchFail
+    )
     const after = await store.getIntegration('int-mem')
     expect(after!.cipher).toBe(staleRow.cipher) // no successful refresh happened here, so nothing to preserve or destroy
   })

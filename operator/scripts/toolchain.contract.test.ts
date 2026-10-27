@@ -37,11 +37,14 @@ describe('MQA-313 reproducible deployment tools', () => {
   })
 
   it('preserves unexplained process exits and signals in diagnostics', () => {
-    expect(commandFailureDetails({ status: 1, signal: null, stdout: '', stderr: '' }))
-      .toContain('exit=1 signal=none error=none')
-    expect(commandFailureDetails({ status: null, signal: 'SIGKILL', stdout: '', stderr: '' }))
-      .toContain('exit=null signal=SIGKILL error=none')
-    expect(commandFailureDetails({ status: null, signal: null, error: { code: 'ENOENT' } }))
-      .toContain('exit=null signal=none error=ENOENT')
+    expect(commandFailureDetails({ status: 1, signal: null, stdout: '', stderr: '' })).toContain(
+      'exit=1 signal=none error=none'
+    )
+    expect(commandFailureDetails({ status: null, signal: 'SIGKILL', stdout: '', stderr: '' })).toContain(
+      'exit=null signal=SIGKILL error=none'
+    )
+    expect(commandFailureDetails({ status: null, signal: null, error: { code: 'ENOENT' } })).toContain(
+      'exit=null signal=none error=ENOENT'
+    )
   })
 })

@@ -23,7 +23,13 @@ export const MeetingPackageSchema = z.strictObject({
   notes: z.strictObject({
     overview: z.string().max(20_000),
     keyPoints: z
-      .array(z.strictObject({ topic: z.string().max(500), speaker: z.string().max(200).nullable(), text: z.string().max(5_000) }))
+      .array(
+        z.strictObject({
+          topic: z.string().max(500),
+          speaker: z.string().max(200).nullable(),
+          text: z.string().max(5_000)
+        })
+      )
       .max(500),
     actionItems: z
       .array(z.strictObject({ text: z.string().max(2_000), owner: z.string().max(200).nullable() }))
@@ -37,7 +43,9 @@ export type MeetingPackage = z.infer<typeof MeetingPackageSchema>
 export const PackageListResponseSchema = z.strictObject({
   ok: z.literal(true),
   packages: z
-    .array(z.strictObject({ packageId: PackageIdSchema, meetingKey: z.string(), createdAt: z.number().int().nonnegative() }))
+    .array(
+      z.strictObject({ packageId: PackageIdSchema, meetingKey: z.string(), createdAt: z.number().int().nonnegative() })
+    )
     .max(100)
 })
 export type PackageListResponse = z.infer<typeof PackageListResponseSchema>

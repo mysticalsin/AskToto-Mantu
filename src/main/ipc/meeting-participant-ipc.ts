@@ -10,7 +10,9 @@ import {
 
 export interface MeetingParticipantIpcService {
   readModel(): MeetingParticipantReadModel
-  register(request: ReturnType<typeof MeetingParticipantRegisterRequestSchema.parse>): Promise<MeetingParticipantRegisterResult>
+  register(
+    request: ReturnType<typeof MeetingParticipantRegisterRequestSchema.parse>
+  ): Promise<MeetingParticipantRegisterResult>
   withdraw(meetingKey: string): Promise<MeetingParticipantActionResult>
   deleteMeeting(meetingKey: string): Promise<MeetingParticipantActionResult>
 }

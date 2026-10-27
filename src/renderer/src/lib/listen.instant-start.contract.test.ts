@@ -149,7 +149,13 @@ describe('enterprise-live cloud engine path', () => {
     expect(startBody).toMatch(/if \(engine === 'cloud'\)/)
     expect(startBody).toMatch(/cloud STT session planned/)
     expect(startBody).toMatch(/resolveStartEngine/)
-    expect(resolveStartEngine('whisper', resolveEnterpriseLiveProfile({ managed: true, inferenceMode: 'cloud-only' }), undefined).engine).toBe('cloud')
+    expect(
+      resolveStartEngine(
+        'whisper',
+        resolveEnterpriseLiveProfile({ managed: true, inferenceMode: 'cloud-only' }),
+        undefined
+      ).engine
+    ).toBe('cloud')
     expect(APP).toMatch(/resolveListenEngine\(settings\)/)
     expect(APP).toMatch(/listen\.start\([\s\S]{0,180}engine/)
   })

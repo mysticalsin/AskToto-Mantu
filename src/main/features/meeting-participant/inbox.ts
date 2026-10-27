@@ -58,7 +58,13 @@ export function createMeetingsInbox(getSettings: () => Settings): InboxWriter {
     async write(pkg) {
       const { dir, file } = fileFor(pkg.packageId)
       // Write-once: a note that is already there is the user's (they may have edited or moved on from it).
-      if (await access(file).then(() => true, () => false)) return
+      if (
+        await access(file).then(
+          () => true,
+          () => false
+        )
+      )
+        return
       await mkdir(dir, { recursive: true })
       await writeSaved(file, renderInboxNote(pkg), getSettings().encryptTranscripts)
     }

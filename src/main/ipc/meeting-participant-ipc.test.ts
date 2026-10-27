@@ -14,7 +14,12 @@ function register(over: { requireAuth?: () => boolean; assertMainWindow?: () => 
   const model = { optedIn: true, available: true, indicator: 'none' as const, identityRequired: false, entries: [] }
   const service: MeetingParticipantIpcService = {
     readModel: vi.fn(() => model),
-    register: vi.fn(async () => ({ ok: true as const, meetingKey: KEY, role: 'standby' as const, state: 'scheduled' as const })),
+    register: vi.fn(async () => ({
+      ok: true as const,
+      meetingKey: KEY,
+      role: 'standby' as const,
+      state: 'scheduled' as const
+    })),
     withdraw: vi.fn(async () => ({ ok: true as const })),
     deleteMeeting: vi.fn(async () => ({ ok: true as const }))
   }
@@ -28,7 +33,11 @@ function register(over: { requireAuth?: () => boolean; assertMainWindow?: () => 
   return { handlers, service, assertMainWindow, model }
 }
 
-const validRegister = { joinUrl: 'https://meet.google.com/abc-defg-hij', isOrganizer: false, displayName: 'Ada Example' }
+const validRegister = {
+  joinUrl: 'https://meet.google.com/abc-defg-hij',
+  isOrganizer: false,
+  displayName: 'Ada Example'
+}
 
 describe('meeting participant IPC (CAP-41)', () => {
   it('registers exactly the four channels', () => {
@@ -48,7 +57,9 @@ describe('meeting participant IPC (CAP-41)', () => {
       [MEETING_PARTICIPANT_IPC.deleteMeeting]: { meetingKey: KEY }
     }
     for (const channel of Object.values(MEETING_PARTICIPANT_IPC)) {
-      await expect(Promise.resolve().then(() => t.handlers.get(channel)?.({}, payloads[channel]))).rejects.toThrow('IPC denied')
+      await expect(Promise.resolve().then(() => t.handlers.get(channel)?.({}, payloads[channel]))).rejects.toThrow(
+        'IPC denied'
+      )
     }
     expect(t.service.readModel).not.toHaveBeenCalled()
     expect(t.service.register).not.toHaveBeenCalled()
@@ -59,8 +70,14 @@ describe('meeting participant IPC (CAP-41)', () => {
   it('a signed-out window sees nothing and can do nothing', async () => {
     const t = register({ requireAuth: () => false })
     expect(t.handlers.get(MEETING_PARTICIPANT_IPC.readModel)?.({})).toEqual(MEETING_PARTICIPANT_SIGNED_OUT)
-    expect(await t.handlers.get(MEETING_PARTICIPANT_IPC.register)?.({}, validRegister)).toEqual({ ok: false, reason: 'unavailable' })
-    expect(await t.handlers.get(MEETING_PARTICIPANT_IPC.withdraw)?.({}, { meetingKey: KEY })).toEqual({ ok: false, reason: 'unavailable' })
+    expect(await t.handlers.get(MEETING_PARTICIPANT_IPC.register)?.({}, validRegister)).toEqual({
+      ok: false,
+      reason: 'unavailable'
+    })
+    expect(await t.handlers.get(MEETING_PARTICIPANT_IPC.withdraw)?.({}, { meetingKey: KEY })).toEqual({
+      ok: false,
+      reason: 'unavailable'
+    })
     expect(t.service.register).not.toHaveBeenCalled()
   })
 

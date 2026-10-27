@@ -13,7 +13,10 @@ export async function sealText(plaintext: string, vaultKey: string): Promise<Uin
   return enc.encode(`${iv}.${cipher}`)
 }
 
-export async function unsealText(sealed: Uint8Array | ArrayBuffer | null | undefined, vaultKey: string): Promise<string | null> {
+export async function unsealText(
+  sealed: Uint8Array | ArrayBuffer | null | undefined,
+  vaultKey: string
+): Promise<string | null> {
   if (!sealed) return null
   const [iv, cipher] = dec.decode(sealed instanceof ArrayBuffer ? new Uint8Array(sealed) : sealed).split('.')
   if (!iv || !cipher) return null

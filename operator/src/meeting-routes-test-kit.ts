@@ -12,7 +12,14 @@ import { meetingKit, type Kit } from './meeting-claims-test-kit'
 import { mintBotToken } from './meeting-bot-token'
 import type { MailMessage, MailResult, Mailer } from './meeting-delivery'
 import { memoryStore, type OperatorStore } from './store'
-import { TEST_ADMIN_EMAILS, TEST_INGEST_SECRET, TEST_ROOT_SECRET, TEST_OWNER_EMAIL, TEST_PROMPT_KEY, TEST_VAULT_KEY } from './test-fixtures'
+import {
+  TEST_ADMIN_EMAILS,
+  TEST_INGEST_SECRET,
+  TEST_ROOT_SECRET,
+  TEST_OWNER_EMAIL,
+  TEST_PROMPT_KEY,
+  TEST_VAULT_KEY
+} from './test-fixtures'
 
 export const ROUTE_BOT_SECRET = 'test-only-bot-secret-0000000000000009'
 export const ROUTE_NOW = 1_725_000_000_000
@@ -61,12 +68,21 @@ export function routeWorld(over: Partial<Env> = {}): RouteWorld {
   return { kit, store, env, mailer: new FakeMailer() }
 }
 
-export async function enableOrgSwitch(w: Pick<RouteWorld, 'store'>, patch: Record<string, unknown> = {}, now = ROUTE_NOW): Promise<void> {
+export async function enableOrgSwitch(
+  w: Pick<RouteWorld, 'store'>,
+  patch: Record<string, unknown> = {},
+  now = ROUTE_NOW
+): Promise<void> {
   await w.store.putSetting('meetingBot', JSON.stringify({ enabled: true, ...patch }), 'test', now)
 }
 
 /** A seat with a verified address: the claim's user id becomes that address (as in production). */
-export async function addSeat(w: Pick<RouteWorld, 'store'>, deviceId: string, verifiedEmail: string | null, now = ROUTE_NOW): Promise<void> {
+export async function addSeat(
+  w: Pick<RouteWorld, 'store'>,
+  deviceId: string,
+  verifiedEmail: string | null,
+  now = ROUTE_NOW
+): Promise<void> {
   await w.store.upsertSeat({
     device_id: deviceId,
     seat_hash: `seat-${deviceId}`,
@@ -92,7 +108,10 @@ export const UNVERIFIED_DEVICE_PREFIX = 'device-unverified'
 /** The verified address a test seat gets when it was not registered explicitly: one distinct person per device. */
 export const defaultIdentity = (device: string): string =>
   // `device-ada-example-0001` is Ada Example: the announced name is derived from the verified address on the server.
-  `${device.replace(/^device-/, '').replace(/-\d+$/, '').replace(/-/g, '.')}@example.test`
+  `${device
+    .replace(/^device-/, '')
+    .replace(/-\d+$/, '')
+    .replace(/-/g, '.')}@example.test`
 
 const seatLicenses = new WeakMap<OperatorStore, Map<string, string>>()
 
@@ -143,7 +162,10 @@ async function signedSeatRequest(
   const token = mode === 'licensed' ? await seatLicense(w, device, now) : null
   const bodyText = method === 'GET' ? '' : body === undefined ? '' : JSON.stringify(body)
   const nonce = `n-${Math.random().toString(16).slice(2)}`
-  const sig = await hmacHex(token ?? TEST_INGEST_SECRET, ingestCanonical(String(now), nonce, device, await sha256Hex(bodyText)))
+  const sig = await hmacHex(
+    token ?? TEST_INGEST_SECRET,
+    ingestCanonical(String(now), nonce, device, await sha256Hex(bodyText))
+  )
   const req = new Request(`https://operator.test${path}`, {
     method,
     headers: {

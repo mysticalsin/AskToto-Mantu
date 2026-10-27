@@ -130,7 +130,8 @@ export async function endAbandonedSessions(
     }
     await runBatch(db, endStatements(db, guard, now, 'operator', 'abandoned_timeout'))
     const after = await getSession(db, row.meeting_key)
-    if (after?.state === 'ended') ended.push({ meetingKey: row.meeting_key, summaryReady: after.summary_ready_at != null })
+    if (after?.state === 'ended')
+      ended.push({ meetingKey: row.meeting_key, summaryReady: after.summary_ready_at != null })
   }
   return ended
 }

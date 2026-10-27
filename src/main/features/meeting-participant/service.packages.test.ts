@@ -27,7 +27,11 @@ class MemoryInbox implements InboxWriter {
 
 function setup(over: Partial<MeetingParticipantSettingsView> = {}) {
   let now = 1_800_000_000_000
-  const settings: MeetingParticipantSettingsView = { meetingParticipantOptIn: true, meetingParticipantDelivery: 'vault', ...over }
+  const settings: MeetingParticipantSettingsView = {
+    meetingParticipantOptIn: true,
+    meetingParticipantDelivery: 'vault',
+    ...over
+  }
   const server = new Map<string, MeetingPackage>([[PKG_ID_1, samplePackage()]])
   const calls: string[] = []
   let ackFails = 0
@@ -40,7 +44,10 @@ function setup(over: Partial<MeetingParticipantSettingsView> = {}) {
         listFails--
         return { kind: 'unavailable' } as ClientOutcome<never>
       }
-      return ok({ ok: true as const, packages: [...server.keys()].map((packageId) => ({ packageId, meetingKey: PKG_KEY, createdAt: 1 })) })
+      return ok({
+        ok: true as const,
+        packages: [...server.keys()].map((packageId) => ({ packageId, meetingKey: PKG_KEY, createdAt: 1 }))
+      })
     }),
     fetchPackage: vi.fn(async (id: string): Promise<ClientOutcome<MeetingPackage>> => {
       calls.push(`fetch:${id.slice(0, 1)}`)

@@ -1,11 +1,5 @@
 /** Test-only: an ended CAP-41 session with a ready summary, built through the real claim protocol on node:sqlite. */
-import {
-  acquire,
-  appendTranscriptChunk,
-  leave,
-  markInMeeting,
-  type DeliveryPreference
-} from './meeting-claims'
+import { acquire, appendTranscriptChunk, leave, markInMeeting, type DeliveryPreference } from './meeting-claims'
 import { SEC, T0, enrol, mkey, sk, type Kit } from './meeting-claims-test-kit'
 import type { SummaryInput } from './meeting-delivery'
 
@@ -65,7 +59,11 @@ export const SUMMARY: SummaryInput = {
  * Enrols the users (first one wins the lease), records two transcript chunks and ends the meeting, so the session is
  * `ended` with `summary_ready_at` set. Returns the claim id of every user.
  */
-export async function endedMeeting(kit: Kit, users: TestUser[], keyN = 1): Promise<{ /** The stored session key. */ meetingKey: string; claims: Record<string, string> }> {
+export async function endedMeeting(
+  kit: Kit,
+  users: TestUser[],
+  keyN = 1
+): Promise<{ /** The stored session key. */ meetingKey: string; claims: Record<string, string> }> {
   const claims: Record<string, string> = {}
   let i = 0
   for (const u of users) {

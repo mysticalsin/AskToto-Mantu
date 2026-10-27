@@ -145,7 +145,9 @@ async function sweepMeetingAudit(
     log({ t: 'meeting-audit', ok: true, purged })
     return { ok: true, purged }
   } catch (error) {
-    const message = /no such table/i.test(error instanceof Error ? error.message : String(error)) ? 'not migrated' : 'meeting audit failed'
+    const message = /no such table/i.test(error instanceof Error ? error.message : String(error))
+      ? 'not migrated'
+      : 'meeting audit failed'
     log({ t: 'meeting-audit', ok: false, error: message })
     return { ok: false, error: message }
   }
@@ -164,11 +166,18 @@ async function retryMeetingEmails(
     return { ok: true, skipped: true }
   }
   try {
-    const r = await retryQueuedEmails(db, { now, vaultKey: meeting.vaultKey, mailer: meeting.mailer, emailFor: seatEmailResolver(store) })
+    const r = await retryQueuedEmails(db, {
+      now,
+      vaultKey: meeting.vaultKey,
+      mailer: meeting.mailer,
+      emailFor: seatEmailResolver(store)
+    })
     log({ t: 'meeting-email', ok: true, ...r })
     return { ok: true, ...r }
   } catch (error) {
-    const message = /no such table/i.test(error instanceof Error ? error.message : String(error)) ? 'not migrated' : 'meeting email failed'
+    const message = /no such table/i.test(error instanceof Error ? error.message : String(error))
+      ? 'not migrated'
+      : 'meeting email failed'
     log({ t: 'meeting-email', ok: false, error: message })
     return { ok: false, error: message }
   }

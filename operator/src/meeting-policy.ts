@@ -104,7 +104,10 @@ export function envKillSwitch(env: { MEETING_BOT_DISABLED?: string }): boolean {
  * the seat (group, tenant, licence) to its organisation here and nowhere else; every session, claim and delivery is
  * already keyed by the organisation this function returns.
  */
-export function resolveSeatOrg(settings: Pick<MeetingBotSettings, 'orgId'>, _seat?: { device_id: string } | null): string {
+export function resolveSeatOrg(
+  settings: Pick<MeetingBotSettings, 'orgId'>,
+  _seat?: { device_id: string } | null
+): string {
   return settings.orgId
 }
 
@@ -155,7 +158,9 @@ export async function sessionsInFlight(db: D1DatabaseLike): Promise<boolean> {
       .first<{ n: number }>()
     if ((live?.n ?? 0) > 0) return true
     const queued = await db
-      .prepare(`SELECT COUNT(*) AS n FROM meeting_deliveries WHERE status IN ('pending','failed') AND package_sealed IS NOT NULL`)
+      .prepare(
+        `SELECT COUNT(*) AS n FROM meeting_deliveries WHERE status IN ('pending','failed') AND package_sealed IS NOT NULL`
+      )
       .first<{ n: number }>()
     return (queued?.n ?? 0) > 0
   } catch (error) {

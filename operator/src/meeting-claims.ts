@@ -245,7 +245,9 @@ export async function registerIntent(db: D1DatabaseLike, input: RegisterIntentIn
   if (addAlias && input.aliasKey) {
     statements.push(
       db
-        .prepare('INSERT OR IGNORE INTO meeting_aliases (alias_key, org_id, meeting_key, created_at) VALUES (?, ?, ?, ?)')
+        .prepare(
+          'INSERT OR IGNORE INTO meeting_aliases (alias_key, org_id, meeting_key, created_at) VALUES (?, ?, ?, ?)'
+        )
         .bind(input.aliasKey, org, meetingKey, now),
       auditStmt(db, meetingKey, now, actorOf(claimId), 'alias')
     )

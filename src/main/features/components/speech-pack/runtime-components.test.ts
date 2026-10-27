@@ -109,11 +109,15 @@ describe('engine runtime closure', () => {
 
   it('full and development keep the closure; an invalid contract has none', () => {
     expect(engineRuntimeClosureReady('whisper', verified({}, 'full'), host)).toBe(true)
-    expect(engineRuntimeClosureReady('parakeet', { status: 'development', profile: 'development', inventory: null }, host)).toBe(
-      true
-    )
     expect(
-      engineRuntimeClosureReady('parakeet', { status: 'invalid', reason: 'inventory-invalid', profile: null, inventory: null }, host)
+      engineRuntimeClosureReady('parakeet', { status: 'development', profile: 'development', inventory: null }, host)
+    ).toBe(true)
+    expect(
+      engineRuntimeClosureReady(
+        'parakeet',
+        { status: 'invalid', reason: 'inventory-invalid', profile: null, inventory: null },
+        host
+      )
     ).toBe(false)
   })
 })

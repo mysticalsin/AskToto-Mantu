@@ -71,7 +71,10 @@ const GET_PATHS = new Set(['/v1/meetings/status', '/v1/meetings/packages', '/v1/
 /** Control characters and surrounding whitespace removed; the zod max already bounded the length. */
 function cleanName(raw: string): string {
   // eslint-disable-next-line no-control-regex
-  return raw.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim()
+  return raw
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
 }
 
 const REFUSAL_STATUS: Record<IntentRefusal, number> = {
@@ -116,7 +119,10 @@ const identityUnverified = () => json({ ok: false, reason: 'identity_unverified'
  * claimant, not a device, so one person on two Macs is one claim and an unverified seat cannot claim, look at or
  * remove anything.
  */
-async function verifiedIdentity(store: OperatorStore, deviceId: string): Promise<{ userId: string; orgId: string } | null> {
+async function verifiedIdentity(
+  store: OperatorStore,
+  deviceId: string
+): Promise<{ userId: string; orgId: string } | null> {
   const seat = await store.getSeat(deviceId)
   if ((seat?.approval ?? '').trim().toLowerCase() === 'revoked') return null
   const userId = (seat?.sso_verified_email ?? '').trim().toLowerCase()
@@ -192,7 +198,15 @@ export async function handleMeetingSeat(ctx: MeetingSeatCtx): Promise<Response> 
     const resolved = await resolveMeetingPolicy(store, env, null, now, who.orgId)
     const s = await claimStatus(db, { now, claimId: parsed.data })
     const disabled = resolved.killSwitch ? 'kill_switch' : resolved.settings.enabled ? null : 'org_disabled'
-    return json({ ok: true, role: s.role, notesBy: s.notesBy, state: s.state, gaps: s.gaps, region: await claimRegion(db, parsed.data), disabled })
+    return json({
+      ok: true,
+      role: s.role,
+      notesBy: s.notesBy,
+      state: s.state,
+      gaps: s.gaps,
+      region: await claimRegion(db, parsed.data),
+      disabled
+    })
   }
 
   if (path === '/v1/meetings/packages') {
@@ -207,7 +221,12 @@ export async function handleMeetingSeat(ctx: MeetingSeatCtx): Promise<Response> 
     if (!env.OPERATOR_VAULT_KEY) return json({ ok: false, error: 'sealing unavailable' }, 503)
     const who = await verifiedIdentity(store, deviceId)
     if (!who) return identityUnverified()
-    const pkg = await fetchPackage(db, { now, userId: who.userId, packageId: id.data, vaultKey: env.OPERATOR_VAULT_KEY })
+    const pkg = await fetchPackage(db, {
+      now,
+      userId: who.userId,
+      packageId: id.data,
+      vaultKey: env.OPERATOR_VAULT_KEY
+    })
     return pkg ? json({ ok: true, package: pkg }) : json({ ok: false, error: 'unknown package' }, 404)
   }
   if (path === '/v1/meetings/package/ack') {

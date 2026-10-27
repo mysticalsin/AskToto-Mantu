@@ -266,7 +266,14 @@ describe('abandoned sessions with no scheduled end', () => {
   it('ends once no claim was seen for 24 h, erases the join URL, and is later purged by the sweep', async () => {
     shared = meetingKit()
     const { db, raw } = shared
-    await enrol(db, { userId: 'ada', now: T0, meetingKey: mkey(3), scheduledStartAt: null, scheduledEndAt: null, joinUrlSealed: sealedUrl })
+    await enrol(db, {
+      userId: 'ada',
+      now: T0,
+      meetingKey: mkey(3),
+      scheduledStartAt: null,
+      scheduledEndAt: null,
+      joinUrlSealed: sealedUrl
+    })
     raw.prepare("UPDATE meeting_claims SET status = 'lost'").run()
     const early = await schedulerTick(db, { now: T0 + DAY - 1 })
     expect(early.ended).toEqual([])
@@ -274,7 +281,10 @@ describe('abandoned sessions with no scheduled end', () => {
     const due = await schedulerTick(db, { now: T0 + DAY + 1, killSwitch: true })
     expect(due.ended).toEqual([{ meetingKey: sk(mkey(3)), summaryReady: false }])
     expect(due.dispatch).toEqual([])
-    const s = one<{ state: string; join_url_sealed: unknown; retention_until: number }>(raw, 'SELECT * FROM meeting_sessions')
+    const s = one<{ state: string; join_url_sealed: unknown; retention_until: number }>(
+      raw,
+      'SELECT * FROM meeting_sessions'
+    )
     expect(s).toMatchObject({ state: 'ended', join_url_sealed: null })
     expect(s?.retention_until).toBe(T0 + DAY + 1 + 30 * DAY_MS)
     expect(rows(raw, "SELECT detail FROM meeting_audit WHERE event = 'leave'")).toEqual([
@@ -341,17 +351,30 @@ describe('schema', () => {
 
   it('every per-meeting table is keyed by organisation too (one bot per meeting and org), and the final holder is recorded', () => {
     const { raw } = meetingKit()
-    const cols = (t: string) => rows<{ name: string }>(raw, `SELECT name FROM pragma_table_info('${t}')`).map((c) => c.name)
-    for (const t of ['meeting_sessions', 'meeting_claims', 'meeting_aliases', 'meeting_transcript_chunks', 'meeting_deliveries']) {
+    const cols = (t: string) =>
+      rows<{ name: string }>(raw, `SELECT name FROM pragma_table_info('${t}')`).map((c) => c.name)
+    for (const t of [
+      'meeting_sessions',
+      'meeting_claims',
+      'meeting_aliases',
+      'meeting_transcript_chunks',
+      'meeting_deliveries'
+    ]) {
       expect(cols(t), t).toContain('org_id')
     }
     expect(cols('meeting_sessions')).toContain('last_claim_id')
     const pk = (t: string) =>
-      rows<{ name: string; pk: number }>(raw, `SELECT name, pk FROM pragma_table_info('${t}') WHERE pk > 0 ORDER BY pk`).map((c) => c.name)
+      rows<{ name: string; pk: number }>(
+        raw,
+        `SELECT name, pk FROM pragma_table_info('${t}') WHERE pk > 0 ORDER BY pk`
+      ).map((c) => c.name)
     expect(pk('meeting_aliases')).toEqual(['alias_key', 'org_id'])
     expect(pk('meeting_transcript_chunks')).toEqual(['meeting_key', 'org_id', 'lease_epoch', 'seq'])
     expect(pk('meeting_deliveries')).toEqual(['meeting_key', 'org_id', 'user_id', 'channel'])
-    const claimUnique = rows<{ name: string }>(raw, `SELECT name FROM pragma_index_info((SELECT name FROM pragma_index_list('meeting_claims') WHERE "unique" = 1 AND origin = 'u'))`)
+    const claimUnique = rows<{ name: string }>(
+      raw,
+      `SELECT name FROM pragma_index_info((SELECT name FROM pragma_index_list('meeting_claims') WHERE "unique" = 1 AND origin = 'u'))`
+    )
     expect(claimUnique.map((c) => c.name)).toEqual(['meeting_key', 'org_id', 'user_id'])
   })
 

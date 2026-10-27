@@ -69,7 +69,9 @@ describe('createParakeetPresence', () => {
 describe('commandSpeechAvailability on a lean package (the on-device backup is the only Parakeet)', () => {
   it('is ok only when the backup is ready, whatever the selected engine and cached presence say', () => {
     for (const asrEngine of ['parakeet', 'whisper', 'apple']) {
-      expect(commandSpeechAvailability({ ...base, asrEngine, parakeetPresent: false, parakeetBackup: 'ready' })).toEqual({
+      expect(
+        commandSpeechAvailability({ ...base, asrEngine, parakeetPresent: false, parakeetBackup: 'ready' })
+      ).toEqual({
         ok: true
       })
     }
