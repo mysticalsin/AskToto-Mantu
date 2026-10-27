@@ -16,7 +16,9 @@ export const CUSTOM_MCP_IPC = {
   /** Asks main to draw the enable card. Returns after the owner's decision; carries and returns no authorising id. */
   requestEnable: 'custom-mcp:request-enable',
   disable: 'custom-mcp:disable',
-  remove: 'custom-mcp:remove'
+  remove: 'custom-mcp:remove',
+  /** Owner opt-in "Use for Ask" for read tools. Main validates class and shape; the renderer decides nothing. */
+  setResearchTools: 'custom-mcp:set-research-tools'
 } as const
 
 export const CUSTOM_MCP_REFUSALS = [
@@ -123,6 +125,11 @@ export const CustomMcpRequestEnablePayloadSchema = z
   .object({ id: CustomMcpIdSchema, allowedTools: z.array(ToolNameSchema).max(CUSTOM_MCP_MAX_TOOLS).optional() })
   .strict()
 export type CustomMcpRequestEnablePayload = z.infer<typeof CustomMcpRequestEnablePayloadSchema>
+
+export const CustomMcpSetResearchToolsPayloadSchema = z
+  .object({ id: CustomMcpIdSchema, tools: z.array(ToolNameSchema).max(CUSTOM_MCP_MAX_TOOLS) })
+  .strict()
+export type CustomMcpSetResearchToolsPayload = z.infer<typeof CustomMcpSetResearchToolsPayloadSchema>
 
 export interface CustomMcpToolView {
   name: string

@@ -85,6 +85,70 @@ describe('custom MCP registry', () => {
     expect((await registry.get(a.registration.id))?.state).toBe('disabled')
   })
 
+  describe('researchTools', () => {
+    const tool = (name: string, effect: 'read' | 'create', properties: string[] = ['query']) => ({
+      name,
+      description: 'd',
+      effect,
+      inputDigest: 'x',
+      required: properties,
+      properties,
+      closed: true
+    })
+    async function withTools() {
+      const s = setup()
+      const r = await s.registry.create(
+        draft({
+          state: 'enabled',
+          tools: [
+            tool('search_docs', 'read'),
+            tool('create_note', 'create', ['text']),
+            tool('send_mail', 'read'),
+            tool('list_all', 'read', []),
+            tool('two_args', 'read', ['query', 'limit']),
+            tool('not_allowed', 'read')
+          ],
+          allowedTools: ['search_docs', 'create_note', 'send_mail', 'list_all', 'two_args']
+        })
+      )
+      if (!r.ok) throw new Error('create failed')
+      return { ...s, id: r.registration.id }
+    }
+
+    it('defaults to none and stores a read, single-query subset of allowedTools', async () => {
+      const { registry, id } = await withTools()
+      expect((await registry.get(id))?.researchTools ?? []).toEqual([])
+      const r = await registry.setResearchTools(id, ['search_docs'])
+      expect(r).toMatchObject({ ok: true })
+      expect((await registry.get(id))?.researchTools).toEqual(['search_docs'])
+      expect(await registry.setResearchTools(id, [])).toMatchObject({ ok: true })
+      expect((await registry.get(id))?.researchTools).toEqual([])
+    })
+
+    it('refuses non-read, send-like, non-query and non-allowed tools and stores nothing', async () => {
+      const { registry, id } = await withTools()
+      const expectations: Array<[string, string]> = [
+        ['create_note', 'needs_approval'],
+        ['send_mail', 'needs_approval'],
+        ['list_all', 'not_researchable'],
+        ['two_args', 'not_researchable'],
+        ['not_allowed', 'tool_not_allowed'],
+        ['missing', 'tool_not_allowed']
+      ]
+      for (const [name, error] of expectations) {
+        expect(await registry.setResearchTools(id, ['search_docs', name])).toEqual({ ok: false, error })
+      }
+      expect((await registry.get(id))?.researchTools ?? []).toEqual([])
+    })
+
+    it('unknown id and another scope are not found', async () => {
+      const { registry, id, setScope } = await withTools()
+      expect(await registry.setResearchTools('cmcp-' + 'f'.repeat(24), [])).toEqual({ ok: false, error: 'not_found' })
+      setScope(scopeB)
+      expect(await registry.setResearchTools(id, ['search_docs'])).toEqual({ ok: false, error: 'not_found' })
+    })
+  })
+
   it('a corrupt entry in the file is dropped, not trusted', async () => {
     const { registry, store } = setup()
     const r = await registry.create(draft())

@@ -101,7 +101,7 @@ function harness() {
   const handlers = new Map<string, (e: IpcMainInvokeEvent, raw: unknown) => Promise<unknown>>()
   registerCustomMcpIpc(
     { handle: (channel, fn) => void handlers.set(channel, fn as never) },
-    { assertMainWindow: () => undefined, requireAuth: () => true, service }
+    { assertMainWindow: () => undefined, requireAuth: () => true, service, registry }
   )
   const responses: unknown[] = []
   const invoke = async (channel: string, raw?: unknown): Promise<any> => {

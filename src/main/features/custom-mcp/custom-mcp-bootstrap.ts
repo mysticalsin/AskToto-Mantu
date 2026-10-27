@@ -108,7 +108,8 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
   registerCustomMcpIpc(deps.ipcMain, {
     assertMainWindow: deps.assertMainWindow,
     requireAuth: deps.requireAuth,
-    service
+    service,
+    registry
   })
   deps.ownerSession.onRevoked((ref, reason) => {
     if (reason !== 'sign-out' && reason !== 'auth-changed') return

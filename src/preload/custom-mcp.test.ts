@@ -4,7 +4,26 @@ import { createCustomMcpPreloadApi } from './custom-mcp'
 describe('custom MCP preload bridge (G63-1)', () => {
   it('exposes no approval surface: no confirm, proposeCall or confirmCall; requestEnable only asks main for its card', () => {
     const { customMcp } = createCustomMcpPreloadApi({ invoke: vi.fn() })
-    expect(Object.keys(customMcp).sort()).toEqual(['disable', 'draft', 'list', 'refresh', 'remove', 'requestEnable'])
+    expect(Object.keys(customMcp).sort()).toEqual([
+      'disable',
+      'draft',
+      'list',
+      'refresh',
+      'remove',
+      'requestEnable',
+      'setResearchTools'
+    ])
+  })
+
+  it('setResearchTools sends only the id and tool names, validated', async () => {
+    const invoke = vi.fn(async () => ({ ok: true }))
+    const { customMcp } = createCustomMcpPreloadApi({ invoke })
+    const id = `cmcp-${'a'.repeat(24)}`
+    await customMcp.setResearchTools(id, ['search_docs'])
+    expect(invoke).toHaveBeenCalledWith('custom-mcp:set-research-tools', { id, tools: ['search_docs'] })
+    expect(await customMcp.setResearchTools('../x', [])).toEqual({ ok: false, error: 'invalid_input' })
+    expect(await customMcp.setResearchTools(id, ['bad name!'])).toEqual({ ok: false, error: 'invalid_input' })
+    expect(invoke).toHaveBeenCalledTimes(1)
   })
 
   it('requestEnable sends only the registration id and tool names, never an approval id', async () => {
