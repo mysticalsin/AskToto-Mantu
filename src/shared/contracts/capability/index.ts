@@ -89,7 +89,7 @@ function checkEngineSelection(
  * Checks the `capability` label before anything else: a value labelled for the other capability is rejected
  * once, at `capability`, and its engines are not checked against an engine set it never claimed.
  */
-function labelled<Schema extends z.ZodTypeAny>(capability: 'speech' | 'generation', schema: Schema) {
+function labelled<Schema extends z.ZodType<unknown, any>>(capability: 'speech' | 'generation', schema: Schema) {
   return z
     .object({ capability: z.literal(capability) })
     .passthrough()
