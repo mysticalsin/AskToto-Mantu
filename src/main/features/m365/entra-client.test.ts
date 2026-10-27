@@ -82,6 +82,58 @@ describe('production Entra client is bound to the session account [REVIEW-S1011-
     expect(JSON.stringify(info)).not.toContain('AT-1')
   })
 
+  describe('graphToken [REVIEW-S1011-F11-1]', () => {
+    const silentFails = (accounts: Acct[], email: string | null, err: unknown) => {
+      const t = client(accounts, email)
+      t.pca.acquireTokenSilent = async () => {
+        throw err
+      }
+      return t
+    }
+
+    it('returns the session account token for the requested scope only', async () => {
+      const t = client([acct('stranger@contoso.test'), acct('alice@contoso.test')], 'alice@contoso.test')
+      expect(await t.client.graphToken('Mail.Read')).toEqual({ ok: true, token: 'AT-2' })
+      expect(t.silentFor).toEqual(['alice@contoso.test'])
+    })
+
+    it('classifies through classifyEntraError: AADSTS65001 -> needs_admin_consent', async () => {
+      const t = silentFails([acct('alice@contoso.test')], 'alice@contoso.test', new Error('AADSTS65001 consent'))
+      expect(await t.client.graphToken('Mail.Read')).toEqual({ ok: false, kind: 'needs_admin_consent' })
+    })
+
+    it.each([
+      ['AADSTS700082 refresh expired', 'expired'],
+      ['invalid_grant', 'expired'],
+      ['AADSTS50076 mfa', 'transient'],
+      ['socket hang up', 'transient']
+    ])('maps %s to %s', async (msg, kind) => {
+      const t = silentFails([acct('alice@contoso.test')], 'alice@contoso.test', new Error(msg))
+      expect(await t.client.graphToken('Files.Read')).toEqual({ ok: false, kind })
+    })
+
+    it('is expired with no session, or when the session account is not cached (never another account)', async () => {
+      const none = client([acct('alice@contoso.test')], null)
+      expect(await none.client.graphToken('Mail.Read')).toEqual({ ok: false, kind: 'expired' })
+      const stranger = client([acct('stranger@contoso.test')], 'alice@contoso.test')
+      expect(await stranger.client.graphToken('Mail.Read')).toEqual({ ok: false, kind: 'expired' })
+      expect(none.silentFor.concat(stranger.silentFor)).toEqual([])
+    })
+
+    it('refuses a scope outside the allowlist without contacting MSAL', async () => {
+      const t = client([acct('alice@contoso.test')], 'alice@contoso.test')
+      expect(await t.client.graphToken('Mail.Send')).toEqual({ ok: false, kind: 'expired' })
+      expect(await t.client.graphToken('Sites.Read.All')).toEqual({ ok: false, kind: 'expired' })
+      expect(t.silentFor).toEqual([])
+    })
+
+    it('an empty token is expired, never ok', async () => {
+      const t = client([acct('alice@contoso.test')], 'alice@contoso.test')
+      t.pca.acquireTokenSilent = async (req) => ({ scopes: [], account: req.account, accessToken: '' })
+      expect(await t.client.graphToken('Mail.Read')).toEqual({ ok: false, kind: 'expired' })
+    })
+  })
+
   it('removeAccount removes only the named account', async () => {
     const t = client([acct('stranger@contoso.test'), acct('alice@contoso.test')], 'alice@contoso.test')
     await t.client.removeAccount('Stranger@contoso.test')

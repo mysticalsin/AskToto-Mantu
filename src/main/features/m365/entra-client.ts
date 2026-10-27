@@ -3,6 +3,9 @@
  * tokens never leave it: callers get the tenant id claim and granted scope names.
  */
 import { makePca, readConfig } from '../../auth'
+import { classifyEntraError } from './entra-errors'
+import type { GraphTokenOutcome } from './graph-read'
+import { assertAllowedM365Scope } from './scopes'
 
 export interface EntraTokenInfo {
   /** The `tid` claim of the signed-in account ('' when absent). */
@@ -25,6 +28,12 @@ export interface EntraClient {
   redeemCode(p: { code: string; scopes: string[]; redirectUri: string; codeVerifier: string }): Promise<EntraTokenInfo>
   /** The SESSION account only (never accounts[0]). null = it is not cached. Throws on Entra/MSAL failure. */
   silent(scopes: string[]): Promise<EntraTokenInfo | null>
+  /**
+   * An access token for ONE allowlisted scope, for the SESSION account only. The token goes to the Graph reader the
+   * owning module builds (`bootstrapM365`) and nowhere else. Failures are classified (`classifyEntraError`): admin
+   * consent and expiry keep their kind, everything else is `transient`; no session/account/token is `expired`.
+   */
+  graphToken(scope: string): Promise<GraphTokenOutcome>
   /** Removes the cached account(s) with this username (an account that is not the session account). */
   removeAccount(username: string): Promise<void>
   /** Removes cached accounts whose tenant is not `allowedTenantId` (the configured tenant's own account is kept). */
@@ -117,6 +126,23 @@ export function createMsalEntraClient(deps: EntraClientDeps): EntraClient {
       if (!account) return null
       const r = await app.acquireTokenSilent({ account, scopes, forceRefresh: false })
       return r ? info(r) : null
+    },
+    async graphToken(scope) {
+      try {
+        assertAllowedM365Scope(scope)
+      } catch {
+        return { ok: false, kind: 'expired' } // a scope outside the allowlist is never requested
+      }
+      try {
+        const app = await pca()
+        const account = await sessionAccount(app)
+        if (!account) return { ok: false, kind: 'expired' }
+        const r = await app.acquireTokenSilent({ account, scopes: [scope], forceRefresh: false })
+        return r?.accessToken ? { ok: true, token: r.accessToken } : { ok: false, kind: 'expired' }
+      } catch (e) {
+        const kind = classifyEntraError(e).kind
+        return { ok: false, kind: kind === 'needs_admin_consent' || kind === 'expired' ? kind : 'transient' }
+      }
     },
     async removeAccount(username) {
       const cache = (await pca()).getTokenCache()

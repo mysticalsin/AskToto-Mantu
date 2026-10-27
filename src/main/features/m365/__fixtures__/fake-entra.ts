@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { EntraClient, EntraTokenInfo } from '../entra-client'
+import type { GraphTokenOutcome } from '../graph-read'
 
 export const FAKE_TENANT = '00000000-0000-4000-8000-000000000001'
 export const FAKE_CLIENT = '00000000-0000-4000-8000-000000000002'
@@ -88,6 +89,16 @@ export class FakeEntra implements EntraClient {
   }
 
   failRemove = false
+
+  /** What graphToken() returns, and the scopes it was asked for. */
+  tokenResult: GraphTokenOutcome = { ok: true, token: 'fake-graph-token' }
+  tokenScopes: string[] = []
+
+  async graphToken(scope: string): Promise<GraphTokenOutcome> {
+    this.calls.push('graphToken')
+    this.tokenScopes.push(scope)
+    return this.tokenResult
+  }
 
   async removeAccount(username: string): Promise<void> {
     this.calls.push('removeAccount')
