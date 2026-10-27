@@ -1,4 +1,13 @@
-import { app, net, powerMonitor, webContents, webFrameMain, type IpcMain, type IpcMainInvokeEvent } from 'electron'
+import {
+  app,
+  net,
+  powerMonitor,
+  shell,
+  webContents,
+  webFrameMain,
+  type IpcMain,
+  type IpcMainInvokeEvent
+} from 'electron'
 import { createMainTranscriptRevision } from '../features/meetings/main-transcript-revision'
 import { bindLiveTranslation } from '../features/translation/wiring'
 import type { TranslationCallDeps } from '../features/translation/translation-call'
@@ -45,6 +54,7 @@ import { createMainOwnerSessionAuthority, type OwnerSessionAuthority } from './o
 import { bootstrapConnectorAccounts } from '../features/connectors'
 import { bootstrapHome } from '../features/home'
 import { bootstrapCustomMcp } from '../features/custom-mcp'
+import { bootstrapM365 } from '../features/m365'
 import { openConnectorConfirmWindow } from './connector-confirm-window-wiring'
 
 export interface OwnerSessionWiringDeps {
@@ -123,6 +133,8 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     ownerSession,
     userDataPath: () => app.getPath('userData')
   })
+  // M365 research source: default deny until the admin-policy slice supplies the gate (decision (a)).
+  bootstrapM365({ policyAllows: () => false, openExternal: (url) => shell.openExternal(url) })
   const transcriptRevision = createMainTranscriptRevision(
     (frame) => ownerSession.current(frame),
     () => currentInputSessionContext().authSessionGeneration
