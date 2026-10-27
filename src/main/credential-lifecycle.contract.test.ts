@@ -56,7 +56,11 @@ describe('G20: the profile-recovery classifier is driven by the inventory', () =
     entry.holder.kind !== 'keystore-file'
       ? []
       : entry.holder.files.flatMap((file) => {
-          const base = file.name.split(' ')[0].replace('<provider>', 'anthropic').replace('<connection>', 'plane')
+          const base = file.name
+            .split(' ')[0]
+            .replace('<provider>', 'anthropic')
+            .replace('<connection>', 'plane')
+            .replace('<hex24>', 'ab'.repeat(12))
           return base.includes('/') ? [] : [base, ...(file.name.includes('key-bidstack') ? ['key-bidstack.bin'] : [])]
         })
 

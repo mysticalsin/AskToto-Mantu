@@ -142,7 +142,16 @@ export function productionClearers(options: ProductionClearerOptions = {}): Cred
       return settled(ok, names.length > 0)
     }
 
+  const clearCustomMcpSecrets = async (): Promise<CredentialClearOutcome> => {
+    const names = await profileFiles('custom-mcp-secret')
+    let ok = true
+    // The owner's registrations are disabled by the owner-session revocation hook; here the secrets themselves go.
+    for (const name of names) ok = clearMcpApiKey(connectionIdOf(name)) && ok
+    return settled(ok, names.length > 0)
+  }
+
   return {
+    'custom-mcp-secret': clearCustomMcpSecrets,
     'provider-api-key': async () => {
       const names = await profileFiles('provider-api-key')
       for (const name of names) await disconnectProvider(name.slice('key-'.length, -'.bin'.length) as ProviderId)

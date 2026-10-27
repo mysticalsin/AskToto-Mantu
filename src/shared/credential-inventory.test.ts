@@ -102,6 +102,24 @@ describe('G20 (a): the credential inventory covers every credential-shaped setti
     expect(owners('key-bidstack.bin')).toEqual(['mcp-api-key'])
     expect(owners('settings.json')).toEqual([])
   })
+
+  it('gives custom MCP secret files to their own entry, never to mcp-api-key', () => {
+    const owners = (name: string): string[] =>
+      CREDENTIAL_INVENTORY.filter(
+        (e) => e.holder.kind === 'keystore-file' && e.holder.files.some((f) => f.match.test(name))
+      ).map((e) => e.id)
+    const file = `key-mcp-cmcp-${'a1'.repeat(12)}.bin`
+    expect(owners(file)).toEqual(['custom-mcp-secret'])
+    expect(owners('key-mcp-cmcp-short.bin')).not.toContain('custom-mcp-secret')
+    expect(owners(`key-mcp-cmcp-${'a1'.repeat(12)}-extra.bin`)).not.toContain('custom-mcp-secret')
+    expect(credentialEntry('mcp-api-key').holder.kind === 'keystore-file').toBe(true)
+    expect(credentialEntry('custom-mcp-secret').renderer).toBe('never')
+    expect(credentialEntry('custom-mcp-secret').cleanup).toEqual({
+      signOut: 'clear',
+      accountSwitch: 'clear',
+      reset: 'archive'
+    })
+  })
 })
 
 describe('G20: the lifecycle matrix', () => {
@@ -110,7 +128,14 @@ describe('G20: the lifecycle matrix', () => {
 
   it('sign-out clears what is bound to the signed-in identity and what left the encrypted store, and nothing else', () => {
     expect(byTrigger('signOut', 'clear').sort()).toEqual(
-      ['auth-session', 'dust-cli-seed', 'legacy-google-session', 'msal-cache', 'speech-auth-lease'].sort()
+      [
+        'auth-session',
+        'custom-mcp-secret',
+        'dust-cli-seed',
+        'legacy-google-session',
+        'msal-cache',
+        'speech-auth-lease'
+      ].sort()
     )
     expect(byTrigger('signOut', 'archive')).toEqual([])
   })
@@ -126,6 +151,7 @@ describe('G20: the lifecycle matrix', () => {
       'dust-oauth-refresh',
       'dust-cli-seed',
       'mcp-api-key',
+      'custom-mcp-secret',
       'mcp-oauth-refresh',
       'mcp-oauth-client-secret',
       'member-licence-key',

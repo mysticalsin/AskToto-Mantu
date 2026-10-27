@@ -146,6 +146,9 @@ describe('G20: the cleanup executor follows the inventory', () => {
   })
 })
 
+const CUSTOM_MCP_ID_FIXTURE = `cmcp-${'ab'.repeat(12)}`
+const CUSTOM_MCP_FILE = `key-mcp-${CUSTOM_MCP_ID_FIXTURE}.bin`
+
 /** Seeds every kind of credential this build can hold, plus the user's own data, all with synthetic values. */
 async function seedProfile(): Promise<void> {
   const store = await import('./store')
@@ -156,6 +159,7 @@ async function seedProfile(): Promise<void> {
   store.setSonioxApiKey(SECRET('soniox'))
   store.setDustRefreshToken(SECRET('dust-refresh'))
   setMcpApiKey('plane', SECRET('plane'))
+  setMcpApiKey(CUSTOM_MCP_ID_FIXTURE, SECRET('custom-mcp'))
   setMcpRefreshToken('clickup', SECRET('clickup-refresh'))
   setMcpClientSecret('plane', SECRET('plane-client'))
   writeLicenseCache({
@@ -211,7 +215,7 @@ describe('G20: production cleanup against a real profile folder', () => {
     const { productionClearers } = await import('./credential-clearers')
     const receipt = await runCredentialCleanup('signOut', productionClearers())
     expect(receipt.failed).toBe(0)
-    for (const gone of ['auth-session.bin', 'msal-cache.bin', 'google-session.bin'])
+    for (const gone of ['auth-session.bin', 'msal-cache.bin', 'google-session.bin', CUSTOM_MCP_FILE])
       expect(present(gone), gone).toBe(false)
     for (const kept of [
       'key-anthropic.bin',
@@ -288,7 +292,8 @@ describe('G20: production cleanup against a real profile folder', () => {
       'key-mcp-clickup-refresh.bin',
       'key-mcp-plane-client.bin',
       'license-cache.bin',
-      'google-session.bin'
+      'google-session.bin',
+      CUSTOM_MCP_FILE
     ])
       expect(present(gone), gone).toBe(false)
     // The new owner's session is never touched by an account switch.
