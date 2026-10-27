@@ -16,8 +16,16 @@ export interface BrainRetentionPolicy {
   readonly confidential: 'exclude'
   readonly employment: BrainEmploymentMode
   readonly requireEvidence: true
-  /** Months the recruiting data of an interview is kept (D4c); S4 enforces it. */
+  /** Months the recruiting data of an interview is kept (D4c); the retention sweep enforces it. */
   readonly recruitingRetentionMonths: number
+  /** Months any brain-derived data is kept after its meeting (D6); the retention sweep enforces it. */
+  readonly brainRetentionMonths: number
+  /** false: no meeting is ingested at all (an admin pause, or an unverified managed policy). */
+  readonly enabled: boolean
+  /** false: the opportunity second pass does not run. */
+  readonly opportunityPass: boolean
+  /** false: coaching output (do-differently moments, call metrics) is not stored or shown. */
+  readonly coaching: boolean
 }
 
 export const DEFAULT_BRAIN_RETENTION_POLICY: BrainRetentionPolicy = Object.freeze({
@@ -27,7 +35,11 @@ export const DEFAULT_BRAIN_RETENTION_POLICY: BrainRetentionPolicy = Object.freez
   confidential: 'exclude',
   employment: 'recruiting',
   requireEvidence: true,
-  recruitingRetentionMonths: 12
+  recruitingRetentionMonths: 12,
+  brainRetentionMonths: 24,
+  enabled: true,
+  opportunityPass: true,
+  coaching: true
 })
 
 /** Longest retention an override may ask for: it can only shorten the default, never extend it. */
@@ -48,13 +60,20 @@ export function resolveBrainRetentionPolicy(local?: unknown, admin?: unknown): B
   const l = obj(local)
   const a = obj(admin)
   const employment: BrainEmploymentMode = a.employment === 'exclude' ? 'exclude' : 'recruiting'
-  const base = DEFAULT_BRAIN_RETENTION_POLICY.recruitingRetentionMonths
+  const d = DEFAULT_BRAIN_RETENTION_POLICY
+  // A switch can only be turned OFF by either source; neither can turn on what the other (or the default) left off.
+  const off = (key: string): boolean => l[key] === false || a[key] === false
   return Object.freeze({
-    ...DEFAULT_BRAIN_RETENTION_POLICY,
+    ...d,
     employment,
     recruitingRetentionMonths: stricterMonths(
       a.recruitingRetentionMonths,
-      stricterMonths(l.recruitingRetentionMonths, base)
-    )
+      stricterMonths(l.recruitingRetentionMonths, d.recruitingRetentionMonths)
+    ),
+    brainRetentionMonths: stricterMonths(a.brainRetentionMonths, stricterMonths(l.brainRetentionMonths, d.brainRetentionMonths)),
+    // `enabled` is an admin decision only: a local setting cannot pause the brain through this object.
+    enabled: a.enabled !== false,
+    opportunityPass: !off('opportunityPass'),
+    coaching: !off('coaching')
   })
 }
