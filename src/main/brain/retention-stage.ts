@@ -9,6 +9,7 @@
  */
 import type { Settings } from '@shared/ipc'
 import { MeetingExtractionSchema, type BrainIndex, type MeetingExtraction } from '@shared/brain'
+import { computeCallMetrics, nextStepFrom } from '@shared/brain-call-metrics'
 import { stripContactPii } from '@shared/brain-contact-pii'
 import { interviewerTalkShare } from '@shared/brain-recruiting'
 import { BRAIN_RECRUITING_RULES } from '@shared/brain-retention-prompt'
@@ -150,6 +151,11 @@ export function retainExtraction(
 
   const { extraction, report } = applyRetentionFilter(x, preparedText, route, policy)
   const out: MeetingExtraction = { ...extraction, call_type: callType }
+  if (route === 'sales' || route === 'delivery') {
+    // S3b: deterministic metrics from the whole saved transcript (not the overlapping windows), no model involved.
+    const metrics = computeCallMetrics(md, nextStepFrom(out.opportunity, out.commitments))
+    if (metrics) out.call_metrics = metrics
+  }
   if (route === 'recruiting') {
     const f = readMeetingFields(md)
     out.retain_until = addMonths(f.date || f.start || '', policy.recruitingRetentionMonths)

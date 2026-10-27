@@ -32,6 +32,10 @@ import { installSpeechReadPolicy } from './__fixtures__/speech-read-policy'
  * in the FINAL window of a >24k transcript survives windowing all the way into the stored extraction.
  */
 
+// S3b: the focused opportunity pass adds its own model call for sales/delivery meetings; it has its own suites
+// (opportunity-pass.test.ts, ingest-opportunity.test.ts), so this suite's exact call counts exercise the main extraction only.
+vi.mock('./opportunity-pass', () => ({ runOpportunityPass: async (_port: unknown, extraction: unknown) => extraction }))
+
 vi.mock('electron')
 
 // Default: every completion resolves instantly with an empty-but-schema-valid extraction (every

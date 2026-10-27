@@ -20,6 +20,8 @@ import type {
 } from '../types/data'
 import { buildGoingCold } from './goingCold.ts'
 import { slug } from './slug.ts'
+import { adaptCalls } from './opportunity/adapt.ts'
+import type { BrainCallMetrics, BrainOpportunity } from './opportunity/types.ts'
 
 /**
  * Adapter: AskToto's live brain (window.intelligence.getData(), IPC brain:read) → this dashboard's
@@ -77,6 +79,10 @@ interface BrainMeeting {
   sentiment: WinLikelihoodBand
   topics: string[]
   account: { name: string } | null
+  // S3b: sales/delivery calls carry the focused-pass block and the deterministic metrics (absent on older meetings).
+  call_type?: { category?: string; subtype?: string }
+  opportunity?: BrainOpportunity
+  call_metrics?: BrainCallMetrics
 }
 interface BrainAccount {
   name: string
@@ -477,6 +483,7 @@ export function brainToDashboard(b: BrainRead): DashboardData {
   const meetingsByFile = new Map(indexedMeetings.map((m) => [m.source_file, m]))
   const deals = b.deals.map((d) => toDeal(d, accountBySlug, meetingsByFile))
   const insights = toInsights(b.deals)
+  const dealByFile = new Map(b.deals.flatMap((d) => d.meetings.map((m) => [m.file, slug(d.name)] as const)))
 
   // Going-Cold layer: freshness per entity from its own dated meeting refs + structural risk
   // (single-threaded deals, unmapped accounts). Stamped once at adapt time.
@@ -659,6 +666,7 @@ export function brainToDashboard(b: BrainRead): DashboardData {
     },
     deals,
     coaching_insights: insights,
+    calls: adaptCalls(indexedMeetings, dealByFile),
     account_graph: { nodes, edges },
     account_summaries: accountSummaries,
     sector_summaries: sectorSummaries,

@@ -48,6 +48,8 @@ import {
 import { refreshDustCliSession } from '../dustcli'
 import { auditLog, mainLog } from '../logger'
 import { okLedgerRecord, recordRetentionSkip, retainExtraction, retentionGate } from './retention-stage'
+import { runOpportunityPass } from './opportunity-pass'
+import { redactPathsInError } from './ingest-error-redact'
 import { appendTimeSavedEvent } from '../time-saved-log'
 import { estimateSecondBrainMinutes } from '@shared/time-saved-events'
 import {
@@ -456,7 +458,10 @@ async function extractMeeting(
   // returns that element verbatim, no separator inserted) — the exact text the (sole) completion call
   // saw, preserving byte-identical single-window verification behavior.
   const preparedText = windows.join('\n')
-  return { extraction: verifyExtraction(combined, preparedText), preparedText }
+  const complete = (sys: string, user: string, id: string) => runCompletion(s, sys, user, id, undefined, route)
+  const verified = verifyExtraction(combined, preparedText)
+  const extraction = await runOpportunityPass({ local: fit.local, complete }, verified, transcriptMd, windows)
+  return { extraction, preparedText }
 }
 
 /** The exact redacted/windowed transcript representation used for extraction-grounding checks. */
@@ -884,18 +889,6 @@ export function ingestFailureCounts(
     exhausted,
     ...(topError && topCount >= minTopErrorCount ? { topError: redactPathsInError(topError) } : {})
   }
-}
-
-/** Raw exception messages can embed full absolute paths (fs errors like ENOENT quote the whole path,
- *  Windows username included). The ledger key next to the message already identifies the file, so the
- *  path inside the error text is pure disclosure with no diagnostic value once it reaches the renderer —
- *  a tooltip screenshot pasted into a support channel would leak the local directory layout. Collapse
- *  any drive-rooted or home-rooted path down to its basename before the string leaves the main process. */
-function redactPathsInError(error: string): string {
-  return error.replace(/(?:[A-Za-z]:[\\/]|\/(?:Users|home)\/)[^\s'"`)\]}]+/g, (p) => {
-    const base = p.split(/[\\/]/).filter(Boolean).pop() ?? ''
-    return base ? `…${base}` : '…'
-  })
 }
 
 /** Per-file failure detail for up to `limit` currently-failing sources — the file-and-reason counterpart
