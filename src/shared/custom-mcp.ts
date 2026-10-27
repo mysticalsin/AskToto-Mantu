@@ -106,9 +106,48 @@ export function isEntraResourceScope(scope: unknown): scope is string {
 }
 
 const SECOND_LEVEL = new Set(['co', 'com', 'org', 'net', 'gov', 'ac', 'edu'])
-/** Approximate registrable domain (no public-suffix list): last two labels, three under a short second-level label. */
+/**
+ * AUDIT3-X2: a deliberately small built-in list of public-suffix-style hosting domains, where every first label
+ * under the suffix belongs to a DIFFERENT tenant (`a.workers.dev` and `b.workers.dev` are strangers). It is NOT the
+ * full Public Suffix List; it names the shared hosts an attacker can rent for free. Extend it here when needed.
+ */
+const SHARED_HOSTING_SUFFIXES: readonly string[] = [
+  'workers.dev',
+  'pages.dev',
+  'github.io',
+  'githubusercontent.com',
+  'gitlab.io',
+  'vercel.app',
+  'netlify.app',
+  'herokuapp.com',
+  'azurewebsites.net',
+  'azurestaticapps.net',
+  'cloudfront.net',
+  'amazonaws.com',
+  'appspot.com',
+  'web.app',
+  'firebaseapp.com',
+  'onrender.com',
+  'fly.dev',
+  'railway.app',
+  'ngrok.io',
+  'ngrok-free.app',
+  'trycloudflare.com',
+  'glitch.me',
+  'repl.co',
+  'replit.app',
+  'deno.dev',
+  'surge.sh'
+]
+
+/** Approximate registrable domain: one label under a SHARED_HOSTING_SUFFIXES entry, else last two labels (three under a short second-level label). */
 function registrableDomain(host: string): string {
-  const labels = host.toLowerCase().split('.')
+  const lower = host.toLowerCase()
+  const labels = lower.split('.')
+  for (const suffix of SHARED_HOSTING_SUFFIXES) {
+    if (lower === suffix) return lower
+    if (lower.endsWith(`.${suffix}`)) return labels.slice(-(suffix.split('.').length + 1)).join('.')
+  }
   const n = labels[labels.length - 1].length === 2 && SECOND_LEVEL.has(labels[labels.length - 2]) ? 3 : 2
   return labels.slice(-n).join('.')
 }
