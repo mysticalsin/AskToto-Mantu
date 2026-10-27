@@ -22,7 +22,25 @@ export interface CustomMcpAuditFields {
 
 export type CustomMcpAuditSink = (event: CustomMcpAuditEvent, fields: CustomMcpAuditFields) => void
 
-const SERVER_ID = /^cmcp-[a-f0-9]{24}$/
+/** Refusals that happen before anything is sent: policy, approval, validation. Everything else that is not ok is a failure. */
+const REFUSAL_LIKE: ReadonlySet<string> = new Set([
+  'policy_blocked',
+  'tool_not_allowed',
+  'not_approved',
+  'review_required',
+  'review_expired',
+  'auth_required',
+  'endpoint_refused',
+  'not_found',
+  'invalid_input',
+  'catalog_changed'
+])
+
+/** `uncertain` = an approved write that may have executed; `refused` = nothing was sent; `failed` = a real failure. */
+export const auditOutcome = (error: string | null): 'ok' | 'uncertain' | 'refused' | 'failed' =>
+  error === null ? 'ok' : error === 'effect_uncertain' ? 'uncertain' : REFUSAL_LIKE.has(error) ? 'refused' : 'failed'
+
+const SERVER_ID =/^cmcp-[a-f0-9]{24}$/
 const TOOL_NAME = /^[A-Za-z0-9_.:-]{1,64}$/
 const WORD = /^[a-z_]{1,32}$/
 const TRANSPORTS: ReadonlySet<string> = new Set(['https', 'stdio'])
