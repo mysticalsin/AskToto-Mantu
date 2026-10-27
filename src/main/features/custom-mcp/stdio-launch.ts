@@ -114,13 +114,21 @@ export function createStdioLauncher(deps: StdioLaunchDeps = {}) {
   }
 
   /** The file the pin names: the script for bare `node` (it runs under the managed Node), else the executable. */
-  const pinTarget = (t: StdioTransportSpec): string | undefined =>
-    isNodeMode(t) ? t.args[0] : t.executable
+  const pinTarget = (t: StdioTransportSpec): string | undefined => (isNodeMode(t) ? t.args[0] : t.executable)
 
   const same = (a: string, b: string): boolean => samePinnedPath(a, b, { platform, realpath })
 
   /** The validated, normalised pin target (the input to every filesystem call), or null. */
   const safeTarget = (t: StdioTransportSpec): string | null => safePath(pinTarget(t))
+
+  /** The resolved path (symlinks, win32 8.3 names), or null when it cannot be resolved. */
+  const resolved = (p: string): string | null => {
+    try {
+      return realpath(p)
+    } catch {
+      return null
+    }
+  }
 
   /** The pinned entry (and the allowlist entry when the policy has a servers list) for this transport, or null. */
   function match(
@@ -136,7 +144,11 @@ export function createStdioLauncher(deps: StdioLaunchDeps = {}) {
     const pin = policy.stdioExecutables.find((e) => samePinned(e.path))
     if (!pin) return null
     // A shell or interpreter proves nothing by its bytes (`python -c ...`): it is only admitted with the full args pinned.
-    const interpreter = INTERPRETER.test(target.split(/[\\/]/).pop() ?? '')
+    // The registration's own file name proves nothing: a symlink or an 8.3 short name can alias an interpreter. Judge the
+    // resolved file and the admin's pinned file as well.
+    const interpreter = [target, safePath(pin.path), resolved(target)].some(
+      (p) => p !== null && INTERPRETER.test(p.split(/[\\/]/).pop() ?? '')
+    )
     if (policy.servers === null) return interpreter ? null : { sha256: pin.sha256, server: null }
     const server = policy.servers.find(
       (s): s is Extract<PolicyServer, { kind: 'command' }> =>
@@ -197,7 +209,11 @@ export function createStdioLauncher(deps: StdioLaunchDeps = {}) {
         return deny('not_pinned')
       }
       // Node mode runs the managed node.exe: it and its folder must not be writable by a standard user either.
-      if (platform === 'win32' && isNodeMode(t) && !(await allTrusted([spawn.command, pathApi.dirname(spawn.command)]))) {
+      if (
+        platform === 'win32' &&
+        isNodeMode(t) &&
+        !(await allTrusted([spawn.command, pathApi.dirname(spawn.command)]))
+      ) {
         return deny('untrusted_acl')
       }
       try {
