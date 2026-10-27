@@ -10,7 +10,9 @@ export const DELETE_ALL_MEETINGS_TITLE = 'Delete all meetings, conversations and
 export const DELETE_ALL_MEETINGS_EMPTY_MESSAGE = 'Delete all meetings, conversations and memory on this device?'
 export const DELETE_ALL_MEETINGS_DETAIL =
   'This permanently removes every saved transcript, the knowledge graph, voice signatures, your conversations, ' +
-  'memory and preferences, suggestions and routines, meeting notes and drafts, crash reports and the activity logs ' +
-  'from this device. This cannot be undone.'
+  'memory and preferences, suggestions, routines and assistants, setup interview answers, context snapshots, ' +
+  'meeting notes and drafts, crash reports and diagnostics, and the activity logs from this device. This cannot be undone.'
 export const DELETE_ALL_MEETINGS_SETTINGS_DESC =
-  'Permanently removes every saved meeting, the knowledge graph, voice signatures, conversations, memory, notes and crash reports from this device. Cannot be undone.'
+  'Permanently removes every saved meeting transcript, the knowledge graph, voice signatures, conversations, memory, ' +
+  'suggestions, routines and assistants, setup interview answers, context snapshots, meeting notes and drafts, ' +
+  'crash reports and diagnostics, and the activity logs from this device. Cannot be undone.'

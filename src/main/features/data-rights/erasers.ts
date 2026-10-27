@@ -210,6 +210,16 @@ const DELETE_ALL_RESIDUE_PATH_STORES = [
   'stall-bundles'
 ] as const satisfies readonly DataStoreId[]
 
+/** Every store id the delete-all flow erases; delete-all-copy.contract.test.ts pins the confirmation copy to it (R1). */
+export const DELETE_ALL_ERASED_STORE_IDS: readonly DataStoreId[] = [
+  'brain-backup',
+  ...DELETE_ALL_RESIDUE_PATH_STORES,
+  'crash-logs',
+  'crashpad-minidumps',
+  'participant-notes',
+  'meeting-drafts'
+]
+
 /**
  * Erases those stores and probes them again. Never reports success while anything remains: `failed` names the stores
  * (ids only, never a path) that could not be fully removed. Only Métis-owned names are touched in the meetings folder:
