@@ -95,9 +95,12 @@ describe('m365 account disconnect and sign-out', () => {
     await setup()
     entra.failRemove = true
     const view = await account.disconnect()
-    expect(view.status).toBe('not_connected')
+    // [REVIEW-S1213-S12-2] the refresh token may still be cached: never report "not connected".
+    expect(view).toEqual({ status: 'connected', grantedScopes: [], error: 'disconnect_failed' })
     expect(existsSync(file)).toBe(false)
     expect(audits[0]?.[1]).toEqual({ outcome: 'disconnect_cache_failed' })
+    // The next honest status reads the surviving cache.
+    expect((await account.status()).status).toBe('connected')
   })
 
   it('owner sign-out leaves the state not_connected', async () => {

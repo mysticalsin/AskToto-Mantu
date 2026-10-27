@@ -1,0 +1,81 @@
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { FAKE_CLIENT, FAKE_SESSION, FAKE_TENANT, FakeEntra } from './__fixtures__/fake-entra'
+import { createM365Account, type M365Account } from './m365-account'
+import { createM365StateStore, M365_STATE_FILE } from './m365-state-store'
+
+const dirs: string[] = []
+afterEach(() => {
+  while (dirs.length) rmSync(dirs.pop() as string, { recursive: true, force: true })
+})
+
+function build(openExternal: (account: () => M365Account, url: string) => Promise<void>) {
+  const dir = mkdtempSync(join(tmpdir(), 'synthetic-m365-race-'))
+  dirs.push(dir)
+  const file = join(dir, M365_STATE_FILE)
+  const entra = new FakeEntra()
+  let session: typeof FAKE_SESSION | null = FAKE_SESSION
+  const account: M365Account = createM365Account({
+    client: entra,
+    readConfig: () => ({ tenantId: FAKE_TENANT, clientId: FAKE_CLIENT }),
+    sessionAccount: () => session,
+    policyAllows: () => true,
+    openExternal: (url) => openExternal(() => account, url),
+    state: createM365StateStore(file)
+  })
+  return { entra, account, file, signOutSession: () => (session = null) }
+}
+
+const redirectFor = (url: string): string => {
+  const u = new URL(url)
+  return `${u.searchParams.get('redirect_uri')}/?code=fake-code&state=${u.searchParams.get('state')}`
+}
+
+describe('sign-out while a Connect is in flight [REVIEW-S1213-S12-1]', () => {
+  it('sign-out while the browser step is pending cancels the Connect: nothing redeemed, no state file', async () => {
+    const t = build(async (account) => {
+      await account().onSignedOut()
+    })
+    const r = await t.account.connect({ mail: true })
+    expect(r).toMatchObject({ status: 'not_connected', error: 'cancelled' })
+    expect(t.entra.calls).not.toContain('redeemCode')
+    expect(existsSync(t.file)).toBe(false)
+  })
+
+  it('sign-out during the code redeem removes the freshly cached account and writes no state', async () => {
+    const t = build(async (_a, url) => {
+      void fetch(redirectFor(url))
+    })
+    t.entra.beforeRedeem = async () => {
+      await t.account.onSignedOut()
+      t.signOutSession()
+    }
+    const r = await t.account.connect({ mail: true })
+    expect(r).toMatchObject({ status: 'not_connected', grantedScopes: [] })
+    expect(r.status).not.toBe('connected')
+    expect(t.entra.removed).toEqual([FAKE_SESSION.email])
+    expect(existsSync(t.file)).toBe(false)
+  })
+
+  it('disconnect during the code redeem also invalidates the Connect', async () => {
+    const t = build(async (_a, url) => {
+      void fetch(redirectFor(url))
+    })
+    t.entra.beforeRedeem = async () => {
+      await t.account.disconnect()
+    }
+    const r = await t.account.connect({ mail: true })
+    expect(r.status).toBe('not_connected')
+    expect(existsSync(t.file)).toBe(false)
+  })
+
+  it('a Connect that starts after sign-in still completes normally', async () => {
+    const t = build(async (_a, url) => {
+      void fetch(redirectFor(url))
+    })
+    expect((await t.account.connect({ mail: true })).status).toBe('connected')
+    expect(existsSync(t.file)).toBe(true)
+  })
+})

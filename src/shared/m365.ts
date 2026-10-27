@@ -35,7 +35,8 @@ export const M365_VIEW_ERRORS = [
   'busy',
   'timeout',
   'cancelled',
-  'account_mismatch'
+  'account_mismatch',
+  'disconnect_failed'
 ] as const
 export type M365ViewError = (typeof M365_VIEW_ERRORS)[number]
 
