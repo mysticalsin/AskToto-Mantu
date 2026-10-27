@@ -129,7 +129,10 @@ function spawnDeps(platform: NodeJS.Platform, managed: { node: string } | null) 
 
 describe('stdio launcher on win32 (injected platform seams)', () => {
   const winPath = 'C:\\Tools\\Server.exe'
-  const winDeps = (aclTrusted: (p: string) => boolean | Promise<boolean>, over: Partial<StdioLaunchDeps> = {}): StdioLaunchDeps => ({
+  const winDeps = (
+    aclTrusted: (p: string) => boolean | Promise<boolean>,
+    over: Partial<StdioLaunchDeps> = {}
+  ): StdioLaunchDeps => ({
     platform: 'win32',
     realpath: (p) => p,
     hashFile: async () => HASH,

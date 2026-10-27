@@ -141,18 +141,23 @@ describe('custom MCP scope hygiene [REVIEW-B-P2-1]', () => {
     expect(user.deniedRule).toBe('customMcp.invalid')
   })
 
-  it.each(['openid', 'profile', 'offline_access', 'User.Read', 'Mail.Read', 'Calendars.Read', 'Files.Read'])(
-    'accepts the allowlisted scope %s',
-    (scope) => {
-      expect(readCustomMcpPolicy(admin({ servers: [{ url, scopes: [scope] }] }), null).allow).toBe(true)
-    }
-  )
+  it.each([
+    'openid',
+    'profile',
+    'offline_access',
+    'User.Read',
+    'Mail.Read',
+    'Calendars.Read',
+    'Files.Read'
+  ])('accepts the allowlisted scope %s', (scope) => {
+    expect(readCustomMcpPolicy(admin({ servers: [{ url, scopes: [scope] }] }), null).allow).toBe(true)
+  })
 
   it('rejects them in a user list too, and accepts narrow read scopes', () => {
     const adminBlock = admin({ servers: [{ url }] })
-    expect(
-      readCustomMcpPolicy(adminBlock, admin({ servers: [{ url, scopes: ['Files.Read.All'] }] })).deniedRule
-    ).toBe('customMcp.invalid')
+    expect(readCustomMcpPolicy(adminBlock, admin({ servers: [{ url, scopes: ['Files.Read.All'] }] })).deniedRule).toBe(
+      'customMcp.invalid'
+    )
     const ok = readCustomMcpPolicy(
       admin({ servers: [{ url, scopes: ['User.Read', 'Mail.Read', 'Calendars.Read', 'Files.Read'] }] }),
       null
@@ -172,13 +177,15 @@ describe('custom MCP scope hygiene [REVIEW-B-P2-1]', () => {
 
 describe('custom MCP exact URL match [REVIEW-B-P2-2]', () => {
   const p = readCustomMcpPolicy(admin({ servers: [{ url: 'https://a.example/mcp' }] }), null)
-  it.each(['https://a.example/mcp?x=1', 'https://a.example/mcp#f', 'https://a.example/mcp?', 'https://a.example/mcp#'])(
-    'refuses %s while a servers list is in force',
-    (u) => {
-      expect(listedHttpsServer(p, u).listed).toBe(false)
-      expect(urlShapeRefusal(p, u)).toBe('customMcp.url')
-    }
-  )
+  it.each([
+    'https://a.example/mcp?x=1',
+    'https://a.example/mcp#f',
+    'https://a.example/mcp?',
+    'https://a.example/mcp#'
+  ])('refuses %s while a servers list is in force', (u) => {
+    expect(listedHttpsServer(p, u).listed).toBe(false)
+    expect(urlShapeRefusal(p, u)).toBe('customMcp.url')
+  })
   it('still admits the canonical spellings', () => {
     expect(listedHttpsServer(p, 'https://a.example/mcp/').listed).toBe(true)
     expect(urlShapeRefusal(p, 'https://a.example/mcp/')).toBeNull()

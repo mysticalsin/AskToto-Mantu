@@ -40,7 +40,7 @@ const REFUSAL_LIKE: ReadonlySet<string> = new Set([
 export const auditOutcome = (error: string | null): 'ok' | 'uncertain' | 'refused' | 'failed' =>
   error === null ? 'ok' : error === 'effect_uncertain' ? 'uncertain' : REFUSAL_LIKE.has(error) ? 'refused' : 'failed'
 
-const SERVER_ID =/^cmcp-[a-f0-9]{24}$/
+const SERVER_ID = /^cmcp-[a-f0-9]{24}$/
 const TOOL_NAME = /^[A-Za-z0-9_.:-]{1,64}$/
 const WORD = /^[a-z_]{1,32}$/
 const TRANSPORTS: ReadonlySet<string> = new Set(['https', 'stdio'])
