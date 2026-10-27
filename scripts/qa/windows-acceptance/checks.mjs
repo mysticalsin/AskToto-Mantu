@@ -541,13 +541,9 @@ async function longPaths() {
         lifecycle: run.evidence
       }
       rmSync(`\\\\?\\${userData}`, { recursive: true, force: true })
-      // Ungraded experiments that locate the limit: a path just under MAX_PATH (the lock file still fits), and the
-      // same long path handed over with the \\?\ verbatim prefix. They never decide the part verdicts above.
+      // Ungraded control: a path just under MAX_PATH, so a failure above is attributable to the path length.
       if (readback === mode) {
-        evidence.modes[mode].experiments = {
-          under260: await experiment(app, deepPath(`C:\\acc-lp\\u${mode}`, 225)),
-          verbatimPrefix: await experiment(app, `\\\\?\\${deepPath(`C:\\acc-lp\\v${mode}`, 290)}`)
-        }
+        evidence.modes[mode].under260 = await experiment(app, deepPath(`C:\\acc-lp\\u${mode}`, 225))
       }
     }
   } finally {

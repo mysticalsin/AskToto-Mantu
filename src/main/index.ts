@@ -196,6 +196,7 @@ import { applyLoginItem, registerSettingsSystemIpc } from './ipc/settings-system
 import { notifyImportComplete, quietActionForAsk, showQuietNotification } from './quiet-output'
 import { QUIET_IPC } from '@shared/quiet-ipc'
 import { claimStartup } from './lifecycle/startup-gate'
+import { chromiumProfilePath } from './lifecycle/profile-path'
 import { startupDiagnostics } from './lifecycle/startup-reason'
 import { reconcileLoginItem } from './lifecycle/login-item-reconcile'
 import { registerHistoryTraceIpc } from './ipc/history-trace-ipc'
@@ -1051,9 +1052,8 @@ if (process.platform === 'darwin') process.env.ASKTOTO_LOCAL_KEYSTORE ??= '1'
 // directory through the one QA-isolation mechanism instead of a second, self-test-only one (M2-0004).
 redirectSelfTestUserData()
 
-// Select the final user-data profile before crashReporter (or any other Electron service) can resolve
-// a default path. In particular, ASKTOTO_USERDATA must isolate physical QA from a real encrypted profile.
-if (process.env.ASKTOTO_USERDATA) app.setPath('userData', process.env.ASKTOTO_USERDATA)
+// Final user-data profile, set before crashReporter resolves a default; long Windows paths get the \\?\ prefix.
+if (process.env.ASKTOTO_USERDATA) app.setPath('userData', chromiumProfilePath(process.env.ASKTOTO_USERDATA))
 
 // Unpackaged (npm run dev / QA) runs must never share the packaged app's userData: its settings.json
 // is safeStorage-encrypted under the packaged binary's keychain identity, so a dev process can't
