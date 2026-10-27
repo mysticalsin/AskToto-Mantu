@@ -1,8 +1,8 @@
 // Small pure helpers split out of custom-mcp-service.ts unchanged so that file stays under the 800-line ratchet.
 import type { ConnectorRefusalReason } from '@shared/connector-catalog'
 import type { ConnectorConfirmDetail } from '@shared/connector-confirm'
-import type { CustomMcpRefusal } from '@shared/custom-mcp'
-import { customToolEffectClass } from './effect-class'
+import type { CustomMcpRefusal, CustomMcpToolView } from '@shared/custom-mcp'
+import { customToolEffectClass, researchQueryArg } from './effect-class'
 import type { EntraBearerResult } from './entra-auth'
 import type { Registration } from './registry'
 
@@ -33,3 +33,14 @@ export const toolLine = (tool: Registration['tools'][number]): ConnectorConfirmD
           : 'Changes things, and cannot be undone.'
   }
 }
+
+/** What the renderer may show of a registration's tools. `researchable` is main's own verdict (read class, one query argument). */
+export const toolViews = (reg: Registration): CustomMcpToolView[] =>
+  reg.tools.map((t) => ({
+    name: t.name,
+    description: t.description,
+    effect: t.effect,
+    allowed: reg.allowedTools.includes(t.name),
+    research: (reg.researchTools ?? []).includes(t.name),
+    researchable: customToolEffectClass(t) === 'read' && researchQueryArg(t) !== null
+  }))

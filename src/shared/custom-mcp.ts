@@ -139,6 +139,8 @@ export interface CustomMcpToolView {
   allowed: boolean
   /** The owner's "Use for Ask" opt-in; main only ever stores it for read tools. */
   research: boolean
+  /** Main's verdict: the tool is read-only and takes exactly one query argument, so "Use for Ask" can be accepted. */
+  researchable: boolean
 }
 
 export interface CustomMcpView {
