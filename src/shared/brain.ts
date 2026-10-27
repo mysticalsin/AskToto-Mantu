@@ -327,7 +327,7 @@ const CorrectionFieldUpdatePayloadSchema = z.object({
   kind: EntityKindSchema,
   id: z.string(),
   field: z.string(),
-  value: z.unknown()
+  value: z.unknown().optional()
 })
 const CorrectionCommitmentRejectPayloadSchema = z.object({
   personSlug: z.string(),
