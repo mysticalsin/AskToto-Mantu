@@ -66,6 +66,20 @@ runners build the setup `.exe` for customer release and keep the portable `.exe`
 on 2026-07-10; verify the current run before treating that mutable external state as today's blocker
 (see `docs/ENTERPRISE_RELEASE.md`).
 
+## Windows signing status (unsigned candidates)
+
+Windows candidates built by `qa-candidate.yml` are **unsigned**: no Authenticode certificate is configured yet, so
+Windows SmartScreen shows an unknown-publisher warning. The certificate itself is the owner's to buy and provide
+(`WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD`, `WIN_CSC_EXPECTED_SUBJECT` as release secrets). `electron-builder.yml`
+deliberately sets no `win.publisherName`: for a signed build electron-builder derives the exact certificate common
+name itself, and a guessed value would make `verifyUpdateCodeSignature` reject real updates.
+
+`promote-candidate.yml` runs `scripts/qa/windows-signature-gate.mjs` on the staged Windows installer. It is **off by
+default** and prints a visible `::warning::` when the installer is unsigned. Once a certificate is in place, set the
+repository variable `WINDOWS_SIGNING_REQUIRED=true` (Settings, Secrets and variables, Actions, Variables) and the same
+step fails the promotion for an unsigned or missing installer. The gate proves a certificate table is present, not that
+the chain is trusted; the release workflow compares the certificate subject and Windows verifies the chain at install.
+
 ## Publish For Auto-Update
 
 After signing secrets are configured, bump `package.json`'s `version` first, then tag and push

@@ -159,6 +159,12 @@ jobs:
             --candidate-commit "$CANDIDATE_COMMIT" --candidate-branch "$CANDIDATE_BRANCH" \
             "${residuals_flag[@]}"
           echo "version=$(jq -r .version provenance/provenance.json)" >> "$GITHUB_OUTPUT"
+      # NEW-5: Windows candidates are unsigned until the owner has a certificate. Off by default (visible warning);
+      # set the repository variable WINDOWS_SIGNING_REQUIRED=true to refuse promoting an unsigned installer.
+      - name: Windows signing gate
+        env:
+          WINDOWS_SIGNING_REQUIRED: ${{ vars.WINDOWS_SIGNING_REQUIRED }}
+        run: node scripts/qa/windows-signature-gate.mjs downloads
       - name: Confirm the candidate version
         env:
           PUBLISH: ${{ inputs.publish }}
