@@ -1,0 +1,180 @@
+name: Windows acceptance (2.12)
+
+# Manual evidence lane that turns the owner's Windows checklist (CAP-30) into automated, content-free evidence on a
+# fresh GitHub-hosted windows-latest VM (a new x64 Windows Server image per run, with administrator rights).
+# It builds the unsigned app with NO secret, installs it from the shipped NSIS Setup, and runs eight checks. Each
+# check writes one PASS / FAIL / BLOCKED record; the assembled report names the runner image, the Windows build,
+# the installer's sha256 and each check's evidence and duration. The job fails only on a FAIL: a BLOCKED row is
+# reported (with the exact missing seam) and never hidden.
+#
+#   gh workflow run windows-acceptance.yml --ref <branch>
+#
+# What a hosted VM cannot prove (Entra join, a signed Setup, a Windows 11 client SKU, a OneDrive-redirected
+# profile, a third-party EDR, a live custom-MCP stdio server) is listed in the report's notCovered array.
+# The report holds codes, counts, booleans and timings only: no transcript, no screenshot, no user name other than
+# the two synthetic ones, no password (generated in-run and masked), no secret.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-acceptance-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: pwsh
+
+env:
+  ACC_REPORT_DIR: acceptance-report
+
+jobs:
+  acceptance:
+    name: Windows acceptance (hosted VM)
+    runs-on: windows-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Provision the reviewed ffmpeg sidecar
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download ffmpeg-sidecar-v1 --repo "$GITHUB_REPOSITORY" --pattern 'ffmpeg-win32-x64.exe' --dir resources/ffmpeg
+          mkdir -p resources/ffmpeg/win32-x64
+          mv resources/ffmpeg/ffmpeg-win32-x64.exe resources/ffmpeg/win32-x64/ffmpeg.exe
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+          cache: npm
+      - run: npm ci
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            resources/models
+            resources/asr
+            resources/ort
+            resources/llama
+            resources/local-llm
+          key: runtime-assets-${{ runner.os }}-${{ hashFiles('scripts/fetch-models.mjs', 'resources/runtime-assets-manifest.json') }}-${{ hashFiles('scripts/fetch-llama-server.mjs') }}-${{ hashFiles('scripts/fetch-local-model.mjs', 'scripts/local-model-assets.mjs') }}
+
+      # ---- check 1: build-install (same build, hash and install steps as packaged-smoke.yml) ----
+      # No signing secret reaches this job, so electron-builder leaves the installers unsigned.
+      - name: Build the unsigned installers
+        run: npm run dist:win
+      - name: Record the installer's sha256
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path $env:ACC_REPORT_DIR | Out-Null
+          $setup = Get-Item release/Metis-Setup-*.exe
+          $hash = (Get-FileHash -Algorithm SHA256 -Path $setup.FullName).Hash.ToLower()
+          "$hash  $($setup.Name)" | Set-Content -Path "$env:ACC_REPORT_DIR/SHA256SUMS.txt"
+          "ACC_SETUP=$($setup.FullName)" | Add-Content -Path $env:GITHUB_ENV
+          "ACC_SETUP_SHA256=$hash" | Add-Content -Path $env:GITHUB_ENV
+      - name: Install the Setup silently into a fresh directory
+        id: install
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-Item release/Metis-Setup-*.exe
+          $target = Join-Path $env:RUNNER_TEMP 'smoke'
+          $install = Start-Process -FilePath $setup.FullName -ArgumentList '/S', "/D=$target" -Wait -PassThru
+          "ACC_INSTALL_EXIT=$($install.ExitCode)" | Add-Content -Path $env:GITHUB_ENV
+          "ACC_APP=$target\Metis.exe" | Add-Content -Path $env:GITHUB_ENV
+          if ($install.ExitCode -ne 0) { throw "Setup exited with $($install.ExitCode)." }
+      - name: Packaged smoke on the installed app
+        id: smoke
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 15
+        run: node scripts/qa/packaged-smoke.mjs "$env:ACC_APP" "$env:ACC_REPORT_DIR/packaged-smoke.json"
+      - name: "Check build-install: record the build, install and smoke verdicts"
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: node scripts/qa/windows-acceptance/checks.mjs build-install
+
+      # ---- the in-run password for the two synthetic users: generated here, masked, never printed ----
+      - name: Generate the in-run credential
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: node scripts/qa/windows-acceptance/checks.mjs generate-password
+
+      # ---- check 2: hostile-profile (standard user "Metis Q&A User": a space and an ampersand) ----
+      - name: "Check hostile-profile: install and run the app as a standard user with a space and & in its name"
+        id: hostile-profile
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 30
+        run: node scripts/qa/windows-acceptance/checks.mjs hostile-profile
+
+      # ---- check 5: dpapi-cross-user (needs the key files check 2's app run wrote) ----
+      - name: "Check dpapi-cross-user: copy the encrypted key files to another Windows user and try to open them"
+        id: dpapi-cross-user
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 15
+        run: node scripts/qa/windows-acceptance/checks.mjs dpapi-cross-user
+
+      # ---- check 3: long-paths (HKLM LongPathsEnabled 0 and 1, userData path over 260 characters) ----
+      - name: "Check long-paths: launch and quit with LongPathsEnabled 0 and 1 on a path over 260 characters"
+        id: long-paths
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 25
+        run: node scripts/qa/windows-acceptance/checks.mjs long-paths
+
+      # ---- check 4: defender (real-time protection must be on; fresh install, scan and launch) ----
+      - name: "Check defender: real-time protection on, then install, scan and launch"
+        id: defender
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 30
+        run: node scripts/qa/windows-acceptance/checks.mjs defender
+
+      # ---- check 6: orphan-processes (quit census and HK-W hard-kill census) ----
+      - name: "Check orphan-processes: no node.exe, cmd.exe or Metis process survives a quit or a hard kill"
+        id: orphan-processes
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 35
+        run: node scripts/qa/windows-acceptance/checks.mjs orphan-processes
+
+      # ---- check 7: writable-server-folder (BLOCKED until a stdio custom-MCP admission path exists) ----
+      - name: "Check writable-server-folder: a user-writable stdio server folder is refused"
+        id: writable-server-folder
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 5
+        run: node scripts/qa/windows-acceptance/checks.mjs writable-server-folder
+
+      # ---- check 8: tls-inspection (last: it adds a root CA to the machine store) ----
+      - name: Install mitmproxy (pinned)
+        id: mitmproxy
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 10
+        run: python -m pip install --disable-pip-version-check mitmproxy==11.1.3
+      - name: "Check tls-inspection: TLS-intercepting proxy with its root CA in the machine store"
+        id: tls-inspection
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 25
+        run: node scripts/qa/windows-acceptance/checks.mjs tls-inspection
+
+      # ---- assemble the report, then upload it whatever happened ----
+      - name: Remove the synthetic users, the proxy and its root CA
+        if: ${{ always() }}
+        continue-on-error: true
+        run: node scripts/qa/windows-acceptance/checks.mjs cleanup
+      - name: Assemble the content-free report (fails the job only on a FAIL row)
+        if: ${{ always() && !cancelled() }}
+        run: node scripts/qa/windows-acceptance/checks.mjs assemble
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ always() && !cancelled() }}
+        with:
+          name: windows-acceptance-report
+          path: acceptance-report/
+          if-no-files-found: error
+          retention-days: 30
