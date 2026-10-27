@@ -37,6 +37,7 @@ import { createDataRightsPreloadApi } from './data-rights'
 import { createConversationPreloadApi } from './conversation'
 import { createHomeOpenPreloadApi } from './home-open'
 import { createCustomMcpPreloadApi } from './custom-mcp'
+import { createM365PreloadApi } from './m365'
 import { createSpeechRoutePreloadApi } from './speech-route'
 import { createMeetingParticipantPreloadApi } from './meeting-participant'
 
@@ -84,6 +85,7 @@ export function createFeaturePreloadApis(ipc: IpcRenderer) {
       (globalThis as typeof globalThis & { document?: Parameters<typeof createConversationPreloadApi>[1] }).document
     ),
     ...createCustomMcpPreloadApi(ipc),
+    ...createM365PreloadApi(ipc),
     ...createSpeechRoutePreloadApi(ipc),
     ...createMeetingParticipantPreloadApi(ipc)
   }
