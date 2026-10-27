@@ -89,7 +89,7 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     classes.set(reg.id, new Map(reg.tools.map((t) => [t.name, customToolEffectClass(t)])))
   }
 
-  const emit = (event: CustomMcpAuditEvent, fields: CustomMcpAuditFields): void => {
+  const audit = (event: CustomMcpAuditEvent, fields: CustomMcpAuditFields): void => {
     try {
       deps.audit?.(event, projectCustomMcpAudit(fields as Readonly<Record<string, unknown>>))
     } catch {
@@ -100,7 +100,7 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
   /** A launch-gate refusal (hash mismatch, untrusted ACL, unpinned): audited by closed word, never by path or hash. */
   const stdioRefusal = (e: unknown, serverId: string): StdioRefusedError | null => {
     if (!(e instanceof StdioRefusedError)) return null
-    emit('custom_mcp.registry', { serverId, outcome: e.reason, transport: 'stdio' })
+    audit('custom_mcp.registry', { serverId, outcome: e.reason, transport: 'stdio' })
     return e
   }
 
@@ -202,7 +202,7 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     if (policy.killSwitch !== killSwitchOn) {
       // The one event an enterprise admin most wants to see: audit each flip once, by closed word.
       killSwitchOn = policy.killSwitch
-      emit('custom_mcp.registry', { outcome: killSwitchOn ? 'kill_switch_on' : 'kill_switch_off' })
+      audit('custom_mcp.registry', { outcome: killSwitchOn ? 'kill_switch_on' : 'kill_switch_off' })
     }
     const digest = policyDigest(policy)
     const all = await deps.registry.list()
@@ -468,7 +468,7 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     }))
     if (updated) {
       remember(updated)
-      emit('custom_mcp.registry', { serverId: updated.id, outcome: 'enabled', transport: updated.transport.kind })
+      audit('custom_mcp.registry', { serverId: updated.id, outcome: 'enabled', transport: updated.transport.kind })
     }
     return updated ? { ok: true, server: toView(updated) } : fail('not_found')
   }
@@ -648,7 +648,7 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
       }
       const tool = reg?.tools.find((t) => t.name === input.tool)
       const output = result.ok ? (result.output as { content?: Array<{ text?: unknown }> } | undefined) : undefined
-      emit('custom_mcp.call', {
+      audit('custom_mcp.call', {
         serverId: input.id,
         tool: input.tool,
         ...(tool ? { effect: customToolEffectClass(tool) } : {}),
@@ -762,14 +762,15 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
       const updated = await deps.registry.update(id, (r) => ({ ...r, state: 'disabled', reviewToken: undefined }))
       if (updated) {
         remember(updated)
-        emit('custom_mcp.registry', { serverId: updated.id, outcome: 'disabled', transport: updated.transport.kind })
+        const transport = updated.transport.kind
+        audit('custom_mcp.registry', { serverId: updated.id, outcome: 'disabled', transport })
       }
       return updated ? { ok: true, server: toView(updated) } : fail('not_found')
     },
     remove: async (id: string): Promise<CustomMcpResponse> => {
       classes.delete(id)
       const removed = await deps.registry.remove(id)
-      if (removed) emit('custom_mcp.registry', { serverId: id, outcome: 'removed' })
+      if (removed) audit('custom_mcp.registry', { serverId: id, outcome: 'removed' })
       return removed ? { ok: true } : fail('not_found')
     },
     requestEnable,
