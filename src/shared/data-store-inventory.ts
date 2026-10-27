@@ -91,6 +91,12 @@ export type DataScope = 'owner-partition' | 'device' | 'remote-tenant'
 /** `delete` is erased by the orchestrator; `retain` is kept on purpose; `external` is outside Métis's reach. */
 export type DataErasePolicy = 'delete' | 'retain' | 'external'
 export type ErasurePhase = 1 | 2 | 3 | 4 | 5
+/**
+ * What deleting ONE meeting does to a store (BRAIN-S1). `retract` removes the items derived from that meeting in place,
+ * `scrub-or-delete` edits a copy of such data and deletes it when it cannot be edited safely, `regenerate` rewrites a
+ * derived mirror from what remains, `external` is outside Métis's reach (listed so the gap is visible).
+ */
+export type MeetingDeletePolicy = 'retract' | 'scrub-or-delete' | 'regenerate' | 'external'
 
 export interface DataStoreEntry {
   readonly id: DataStoreId
@@ -100,6 +106,8 @@ export interface DataStoreEntry {
   readonly encryptedAtRest: DataEncryption
   readonly scope: DataScope
   readonly erase: DataErasePolicy
+  /** What deleting a single meeting does here; absent when the store holds nothing derived from one meeting. */
+  readonly onMeetingDelete?: MeetingDeletePolicy
   /** Required for `retain` and `external`: the closed code the receipt carries. */
   readonly reason?: string
   readonly exportable: boolean
@@ -212,6 +220,7 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
   }),
   row({
     id: 'brain',
+    onMeetingDelete: 'retract',
     label: 'Knowledge store (brain) of this account',
     dataClass: 'derived-knowledge',
     location: 'partition',
@@ -219,20 +228,27 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     scope: 'owner-partition',
     exportable: true,
     phase: 3,
-    recreatedBy: ['ingest of a late or synced-back meeting', 'corrections conflict copy', 'escrow restore']
+    recreatedBy: [
+      'ingest of a late or synced-back meeting',
+      'corrections conflict copy (scrubbed per meeting)',
+      'escrow restore',
+      'import job finishing late'
+    ]
   }),
   row({
     id: 'brain-backup',
+    onMeetingDelete: 'scrub-or-delete',
     label: 'Knowledge store backup',
     dataClass: 'derived-knowledge',
     location: 'partition',
     encryptedAtRest: 'setting',
     scope: 'owner-partition',
     phase: 3,
-    recreatedBy: ['backup restore on rebuild']
+    recreatedBy: ['backup restore on rebuild', 'first v2 write into a v1 brain']
   }),
   row({
     id: 'brain-preserved',
+    onMeetingDelete: 'scrub-or-delete',
     label: 'Preserved unreadable knowledge store and rebuild escrow',
     dataClass: 'derived-knowledge',
     location: 'partition',
@@ -243,6 +259,7 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
   }),
   row({
     id: 'wiki',
+    onMeetingDelete: 'regenerate',
     label: 'Published wiki pages',
     dataClass: 'derived-knowledge',
     location: 'meetings-folder',
@@ -253,6 +270,7 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
   }),
   row({
     id: 'graph',
+    onMeetingDelete: 'regenerate',
     label: 'Knowledge graph files',
     dataClass: 'derived-knowledge',
     location: 'user-data',
@@ -687,6 +705,7 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
   }),
   row({
     id: 'memory-server',
+    onMeetingDelete: 'external',
     label: 'Memory server residue',
     dataClass: 'remote',
     location: 'remote',
@@ -697,6 +716,7 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
   }),
   row({
     id: 'operator-records',
+    onMeetingDelete: 'external',
     label: 'Organisation (Operator) records',
     dataClass: 'remote',
     location: 'remote',
@@ -707,6 +727,7 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
   }),
   row({
     id: 'cloud-sync-copies',
+    onMeetingDelete: 'external',
     label: 'Cloud-sync, other-device and recycle-bin copies',
     dataClass: 'remote',
     location: 'remote',
