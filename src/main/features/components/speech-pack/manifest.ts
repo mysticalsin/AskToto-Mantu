@@ -60,8 +60,9 @@ export const SELF_TEST_FIXTURE = {
   sha256: '148b936b43ce7c546a866e64da059f0458aee2d65e617f16e9d94f06e8d99ed6'
 } as const
 
-/** Commit of Xenova/whisper-base whose LFS oids and file sizes match the pins below. */
-export const WHISPER_BASE_REVISION = 'd33af214c6ab08c278d722454aaac60f04599f8e'
+/** Commit of Xenova/whisper-base whose files all match the pins below (every file sha256-checked, not only the LFS oids:
+ *  the 2023-09-01 commit d33af214 serves older merges.txt, tokenizer and special-token files). */
+export const WHISPER_BASE_REVISION = 'd865b4279cba88974479089df9b3a325c5ecba52'
 
 /** Commit of csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8 matching the pins below. */
 export const PARAKEET_REVISION = '876ff91b4ab4b89c328afdb2b27ff879d3e42f87'
