@@ -63,6 +63,8 @@ The Windows installer is per-user (`perMachine: false` in `electron-builder.yml`
 `%LOCALAPPDATA%\Programs`, which the signed-in user, and any process running as that user, can write to. Malware running as
 the user could therefore replace a helper there. Mitigations: install to `%ProgramFiles%` by choosing the folder in the
 installer (`allowToChangeInstallationDirectory`) on shared or managed machines; deploy through a managed software
-channel; keep the Windows candidates' publisher signature check on (`WINDOWS_SIGNING_REQUIRED`). Standard-user malware
+channel. The Windows candidates' publisher signature check (`WINDOWS_SIGNING_REQUIRED`) is off by default and
+stays off until a Windows signing certificate exists; once it does, the owner sets the repository variable to `true`
+([`docs/INSTALL.md`](../INSTALL.md)). Standard-user malware
 that can already run as the user can also read the user's data directly, which is why this is recorded as a hardening gap,
 not a boundary.

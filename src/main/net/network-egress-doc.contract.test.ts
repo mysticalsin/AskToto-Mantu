@@ -128,4 +128,19 @@ describe('NETWORK-EGRESS.md CAP-41 note-taker contract', () => {
   it('doc: makes no EU data-residency claim (needs an EU-jurisdiction database)', () => {
     expect(doc).not.toMatch(/EU[- ]resid|resid\w+ in the EU|stored in the EU|EU-hosted|EU data/i)
   })
+
+  it('AUDIT3-N2: the key-restore row names no network host, because restoring is a local keystore write', () => {
+    const src = readFileSync(join(root, 'src', 'main', 'embedded-cloudflare-key.ts'), 'utf8')
+    expect(/\bfetch\(|net\.request|https?\.request|axios|WebSocket/.test(src)).toBe(false)
+    const row = rowStarting('| Cloudflare key restore')
+    expect(row).not.toBe('')
+    expect(row).not.toMatch(/api\.cloudflare\.com/)
+    expect(row).toMatch(/none|local/i)
+  })
+
+  it('AUDIT3-N9: the operations runbook does not tell admins to "keep on" a signature check that is off by default', () => {
+    const ops = readFileSync(join(root, 'docs', 'runbooks', 'operations.md'), 'utf8')
+    expect(ops).not.toMatch(/keep the Windows candidates' publisher signature check on/i)
+    expect(ops).toMatch(/WINDOWS_SIGNING_REQUIRED[^.]*\.?[^.]*off by default|off by default[^.]*WINDOWS_SIGNING_REQUIRED/is)
+  })
 })
