@@ -87,7 +87,7 @@ async function seedLegacyWindowsProfile(): Promise<Buffer> {
   await writeSaved(meetingFile(), TRANSCRIPT_BODY, true)
   writeFileSync(
     join(userData, 'auth-session.bin'),
-    encryptSecret(JSON.stringify({ email: 'tony@mantu.com', domain: 'mantu.com', tid: 'tid', at: Date.now() })),
+    encryptSecret(JSON.stringify({ email: 'owner@example.test', domain: 'example.test', tid: 'tid', at: Date.now() })),
     { mode: 0o600 }
   )
 
