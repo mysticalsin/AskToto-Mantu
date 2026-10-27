@@ -85,6 +85,7 @@ still to run. A `Not run:` line marks a check that needs hardware or an account 
 | CAP-38 Updates, rollback, single instance, platform support | Pending qualification | Unblock: installed Windows runs of update, rollback and single instance. |
 | CAP-39 Performance, accessibility and quality budgets | Pending qualification | Unblock: reference-hardware measurements. Idle CPU is above its proposed budget. |
 | CAP-40 Release qualification, disposition and audit | Pending qualification | Stays pending until the installed-build qualification run records its result. This blocks the release by design. |
+| CAP-41 Meeting note-taker (a bot that takes notes for opted-in participants) | Pending qualification | Built and tested in code against local fakes only: the Operator's claim, lease, bot and seat routes, sealed storage, notes delivery to a private inbox, retention, data rights, and content-free counters (counts and reasons, never meeting text or addresses). Only a fake provider exists: there are no real Google Meet, Microsoft Teams or Zoom adapters, no bot hosting, and no production mail sender, so the bot cannot join a real meeting and notes cannot be e-mailed. The desktop side is off by default (meetingParticipantOptIn) and is not in the app yet: there is no opt-in switch, no "a bot is taking notes" indicator and no live panel. No data-residency promise is made: the region is recorded per meeting but the Operator uses one database. Unblock: real provider adapters and bot hosting, a mail sender, the app screens, a deployed Operator database migration, and test accounts for each meeting provider. |
 | NB-01 Approved mode skills | Available |  |
 | NB-02 Team skill sharing | Not in 2.12 | Not in 2.12. |
 | NB-03 Application teaching packs | Not in 2.12 | Walkthroughs fall back safely without packs. |
@@ -126,6 +127,10 @@ still to run. A `Not run:` line marks a check that needs hardware or an account 
 - Not run: CAP-37 Cloud-to-on-device fallback on a real Mac: Wi-Fi off mid-meeting with the backup ready, checking the switch, the note and the saved speech route
 - Not run: CAP-38 Installed Windows runs
 - Not run: CAP-39 Reference-hardware measurements
+- Not run: CAP-41 Real Google Meet, Microsoft Teams and Zoom adapters and bot hosting
+- Not run: CAP-41 Production mail sender for notes by e-mail
+- Not run: CAP-41 App opt-in switch and the taking-notes indicator on an installed build
+- Not run: CAP-41 Deployed Operator database migration and a regional database
 <!-- availability:end -->
 
 ## Not in 2.12
