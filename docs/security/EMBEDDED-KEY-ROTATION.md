@@ -4,7 +4,7 @@ Installer-embedded `METIS_PROXY_KEY` (`src/main/embedded-cloudflare-key.ts`) is 
 
 It must never become:
 
-- the Cloudflare **account** token (`CLOUDFLARE_API_TOKEN`)
+- the Cloudflare **account** token (`CLOUDFLARE_API_TOKEN`) or any other direct Cloudflare API token or global key — these must never be embedded; `scripts/embed-cloudflare-key.mjs` refuses them and the app treats such a payload as absent (NEW-2)
 - the operator's own `METIS_PROXY_KEY`
 - a license admin token, Graph token, or MCP bearer
 

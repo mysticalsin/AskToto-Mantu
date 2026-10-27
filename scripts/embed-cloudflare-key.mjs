@@ -51,8 +51,8 @@ if (plan.action === 'refuse') {
   console.error('[embed:cf-key] The installer carries ONLY a scoped Worker proxy key — the value you put in the Worker\'s')
   console.error('[embed:cf-key] METIS_PROXY_KEYS under the label "embedded-default" (docs/CLOUDFLARE.md). It never')
   console.error('[embed:cf-key] carries a Cloudflare account/API token or global key, and never a Cloudflare account URL.')
-  console.error('[embed:cf-key] Set METIS_PROXY_KEY to that proxy key and unset METIS_CLOUDFLARE_API_TOKEN,')
-  console.error('[embed:cf-key] METIS_CLOUDFLARE_ACCOUNT_ID and METIS_CLOUDFLARE_BASE_URL.')
+  console.error('[embed:cf-key] Set METIS_PROXY_KEY to that proxy key. The retired METIS_CLOUDFLARE_API_TOKEN,')
+  console.error('[embed:cf-key] METIS_CLOUDFLARE_ACCOUNT_ID and METIS_CLOUDFLARE_BASE_URL inputs are refused: unset them.')
   process.exit(1)
 }
 
