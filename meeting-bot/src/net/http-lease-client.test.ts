@@ -21,8 +21,11 @@ const DEVICE = 'device-ada-example-0001'
 const BASE = 'https://operator.test'
 
 /** A fetch that goes straight into the real Operator handler, with the Operator clock = the virtual clock. */
-function operatorFetch(op: RouteWorld, now: () => number): FetchLike {
-  return (input, init) => handleRequest(new Request(input, init), op.env, {}, { store: op.store, now: now(), meetingMailer: op.mailer })
+function operatorFetch(op: RouteWorld, now: () => number, clock?: VirtualClock): FetchLike {
+  const call: FetchLike = (input, init) =>
+    handleRequest(new Request(input, init), op.env, {}, { store: op.store, now: now(), meetingMailer: op.mailer })
+  // The handler does real async work (crypto, database); a virtual clock must not advance past it.
+  return clock ? (input, init) => clock.track(Promise.resolve(call(input, init))) : call
 }
 
 async function enrolled() {
@@ -129,7 +132,7 @@ describe('HttpLeaseClient against the real Operator routes', () => {
     const { op, claimId } = await enrolled()
     const clock = new VirtualClock(ROUTE_NOW)
     const token = await mintBotToken(ROUTE_BOT_SECRET, claimId, ROUTE_NOW)
-    const client = new HttpLeaseClient({ baseUrl: BASE, region: 'eu', token, fetch: operatorFetch(op, () => clock.now()) })
+    const client = new HttpLeaseClient({ baseUrl: BASE, region: 'eu', token, fetch: operatorFetch(op, () => clock.now(), clock) })
     const provider = new FakeMeetingProvider({ clock })
     provider.participantJoins(ROUTE_NOW, HOST)
     provider.speak(HOST.id, ROUTE_NOW + 4_000, ROUTE_NOW + 24_000, 300)
