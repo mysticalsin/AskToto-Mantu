@@ -9,6 +9,7 @@ import {
 } from './publish-provenance'
 import { getMeetingSpeechReadLimitBytes, publicMeetingTextAsync } from '../features/meetings/meeting-speech'
 import { app } from 'electron'
+import { isSalesReadable } from '@shared/call-type-visibility'
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readSync, unlinkSync, rmSync } from 'node:fs'
 import { join, basename } from 'node:path'
 import type { Settings } from '@shared/ipc'
@@ -596,10 +597,9 @@ export async function publishMeetingCard(
   const date = fm.date || ''
 
   const extraction = readMeetingExtraction(s, meetingSlug(base))
-  // QA MQA-152: readAliasMap raw-reads and decrypts EVERY entity file plus the corrections journal
-  // (corrections.ts), so a batch caller must hand its already-built map down rather than let each card
-  // rebuild one — the same O(cards × corpus) main-process stall MQA-031 removed for the confidential
-  // scan. Only the extraction-gated links below consume it, so a card without an extraction pays nothing.
+  if (!isSalesReadable(extraction)) return removeMeetingCard(s, base) // recruiting calls never reach the wiki (D4)
+  // QA MQA-152: readAliasMap decrypts EVERY entity file plus the journal, so a batch caller hands its built map down
+  // (the O(cards x corpus) stall MQA-031 removed). Only the extraction-gated links below consume it.
   const aliasMap: AliasMap | undefined = extraction ? (knownAliases ?? readAliasMap(s)) : undefined
 
   const attendeeLinks: string[] = []
@@ -922,8 +922,7 @@ export async function publishAll(s: Settings): Promise<void> {
   }
   for (const slug of listMeetingExtractions(s)) {
     const x = readMeetingExtraction(s, slug)
-    if (x?.source_file && x.call_type?.category !== 'recruiting')
-      await publishMeetingCard(s, x.source_file, confidential, aliases)
+    if (x?.source_file && isSalesReadable(x)) await publishMeetingCard(s, x.source_file, confidential, aliases)
   }
   await publishIndexes(s, confidential)
 }

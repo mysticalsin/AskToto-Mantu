@@ -1,4 +1,5 @@
 import type { Settings } from '@shared/ipc'
+import { isSalesReadable } from '@shared/call-type-visibility'
 import {
   loadIndexForStatus,
   loadGraph,
@@ -51,7 +52,7 @@ export async function readBrainDashboard(s: Settings) {
     mapWithConcurrency(dealSlugs, READ_CONCURRENCY, (slug) => loadDeal(s, slug)),
     mapWithConcurrency(meetingSlugs ?? [], READ_CONCURRENCY, (slug) => loadMeetingExtraction(s, slug)).then(
       // Recruiting calls live in their own context (D4): never in the sales dashboard.
-      (all) => all.filter((m) => m?.call_type?.category !== 'recruiting')
+      (all) => all.filter(isSalesReadable)
     )
   ])
   // Source receipts bind private on-device paths/bytes to ingestion. Keep them Main-only even though the

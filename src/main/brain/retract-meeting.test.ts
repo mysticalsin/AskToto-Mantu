@@ -402,6 +402,32 @@ describe('confidential flag (plan D3) and crash safety', () => {
     expect(existsSync(join(wikiDir(s), 'meetings', `${slugify(A)}.md`))).toBe(false)
   })
 
+  it.each([
+    'reclassify',
+    'policy'
+  ] as const)('the %s reason retracts exactly like a delete and is resumed by the boot path', async (reason) => {
+    rmSync(join(folder, A))
+    await retractMeeting(s, A, { reason })
+    expect(readPerson(s, 'zed')).toBeNull()
+    expect(readAccount(s, 'zeta')?.meetings ?? []).toEqual([]) // a human-pinned entity keeps only its human fields
+    expect(readDeal(s, 'zeta-pilot')?.meetings ?? []).toEqual([])
+    expect(readIndex(s).ingested[A]).toBeDefined() // the ledger row and the extraction file are the caller's to drop
+  })
+
+  it('a half-done reclassify retraction is finished at boot without touching the ledger row', async () => {
+    rmSync(join(folder, A))
+    const marks = await import('./human-marks')
+    const boom = vi.spyOn(marks, 'writeMarks').mockRejectedValueOnce(new Error('disk gone'))
+    const first = await retractMeeting(s, A, { reason: 'reclassify' })
+    boom.mockRestore()
+    expect(first.complete).toBe(false)
+    expect(pendingRetractions(s)).toEqual([{ file: A, reason: 'reclassify' }])
+    const excise = vi.fn()
+    expect(await resumePendingRetractions(s, excise)).toBe(1)
+    expect(excise).not.toHaveBeenCalled() // reclassify keeps the meeting, so the extraction and ledger row stay
+    expect(pendingRetractions(s)).toEqual([])
+  })
+
   it('a crash between steps is finished by running the retraction again', async () => {
     rmSync(join(folder, A))
     // Half done: the pending record is written, the entity pass has run, the journal has not been touched.

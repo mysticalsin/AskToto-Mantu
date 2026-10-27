@@ -29,7 +29,8 @@ const mocks = vi.hoisted(() => ({
   removeWiki: vi.fn(() => ({ ok: true })),
   purgeGraphArtifacts: vi.fn(() => true),
   scheduleRebuild: vi.fn(async () => {}),
-  setMeetingPushMarker: vi.fn(async (): Promise<{ ok: boolean; error?: string }> => ({ ok: true }))
+  setMeetingPushMarker: vi.fn(async (): Promise<{ ok: boolean; error?: string }> => ({ ok: true })),
+  reingestAfterUnflag: vi.fn(async (..._a: unknown[]) => true)
 }))
 
 const dirs = vi.hoisted(() => ({ userData: '', brain: '', failRm: false }))
@@ -58,6 +59,8 @@ vi.mock('../brain/publish', () => ({
   removeWiki: mocks.removeWiki
 }))
 vi.mock('../brain/store', () => ({ purgeBrain: mocks.purgeBrain }))
+vi.mock('../brain/call-type-wiring', () => ({ reingestAfterUnflag: mocks.reingestAfterUnflag }))
+vi.mock('../brain/call-type-port', () => ({ liveCallTypePort: { port: true } }))
 vi.mock('../meeting-path', () => ({
   safeMeetingBasename: (file: unknown) => (typeof file === 'string' && file.endsWith('.md') ? file : null)
 }))
@@ -348,6 +351,18 @@ describe('recall IPC', () => {
       expect(mocks.acknowledgeMetadataEdit).toHaveBeenNthCalledWith(2, settings, MEETING)
       expect(mocks.enqueueIngest).not.toHaveBeenCalled()
       expect(mocks.requestSourceRefresh).not.toHaveBeenCalled()
+    })
+
+    it('unflagging re-ingests the meeting (S1 retracted it on flag); flagging does not; a failure never fails the flag', async () => {
+      const { handler } = setup()
+      await handler(IPC.recallSetConfidential)(event, { file: 'a.md', confidential: true })
+      expect(mocks.reingestAfterUnflag).not.toHaveBeenCalled()
+      await handler(IPC.recallSetConfidential)(event, { file: 'a.md', confidential: false })
+      expect(mocks.reingestAfterUnflag).toHaveBeenCalledWith(settings, 'a.md', { port: true })
+      mocks.reingestAfterUnflag.mockRejectedValueOnce(new Error('queue closed'))
+      expect(await handler(IPC.recallSetConfidential)(event, { file: 'a.md', confidential: false })).toEqual({
+        ok: true
+      })
     })
 
     it('does not acknowledge a write that failed, and an acknowledge failure never fails the edit', async () => {

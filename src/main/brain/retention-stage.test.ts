@@ -10,12 +10,16 @@ vi.mock('../logger', () => ({
 
 import { reclassifyMeeting } from './call-type-reclassify'
 import {
+  classifyMeetingDeterministic,
+  okLedgerRecord,
   policySkipMarker,
+  setOwnDomainsProvider,
   readBrainRetentionPolicy,
   recordRetentionSkip,
   retainExtraction,
   retentionGate,
-  setAdminBrainRetentionPolicy
+  setAdminBrainRetentionPolicy,
+  setEmploymentExcludedHandler
 } from './retention-stage'
 
 const s = {} as Settings
@@ -170,5 +174,95 @@ describe('reclassifyMeeting', () => {
       changed: false
     })
     expect(deps.retract).not.toHaveBeenCalled()
+  })
+})
+
+describe('classifier feed: title, attendee domains and own domains', () => {
+  const OWN = ['mantu.com']
+  it('reads the title and the attendee domains from the meeting record', () => {
+    const md = fm({ title: '"Q3 renewal review"', attendees: '"Ana <ana@acme.com>, tony@mantu.com"' }, 'x')
+    expect(classifyMeetingDeterministic(md, OWN)).toMatchObject({
+      category: 'sales',
+      subtype: 'renewal',
+      source: 'calendar'
+    })
+  })
+  it('an internal-only invite is internal even with a customer keyword in the title', () => {
+    const md = fm({ title: '"Demo prep"', attendees: '"a@mantu.com, b@mantu.com"' }, 'x')
+    expect(classifyMeetingDeterministic(md, OWN)).toMatchObject({ category: 'internal', source: 'calendar' })
+    expect(classifyMeetingDeterministic(md, [])).not.toMatchObject({ category: 'internal' })
+  })
+  it('uses the installed own-domain provider by default, and survives a throwing provider', () => {
+    const md = fm({ attendees: '"a@mantu.com"' }, 'x')
+    expect(classifyMeetingDeterministic(md)).toBeNull()
+    setOwnDomainsProvider(() => ['mantu.com'])
+    expect(classifyMeetingDeterministic(md)).toMatchObject({ category: 'internal' })
+    setOwnDomainsProvider(() => {
+      throw new Error('signed out')
+    })
+    expect(classifyMeetingDeterministic(md)).toBeNull()
+    setOwnDomainsProvider(() => [])
+  })
+  it('a title alone routes an interview to recruiting through the gate', () => {
+    setAdminBrainRetentionPolicy({ employment: 'exclude' })
+    expect(retentionGate(s, fm({ title: '"Candidate interview: Dev"' }, 'x'))?.retention_skipped).toBe(
+      'employment_excluded'
+    )
+  })
+})
+
+describe('a policy change to employment exclude', () => {
+  it('runs the retraction handler for exclude, and only for exclude', () => {
+    const handler = vi.fn(async () => 1)
+    setEmploymentExcludedHandler(handler)
+    setAdminBrainRetentionPolicy({ employment: 'recruiting' })
+    setAdminBrainRetentionPolicy(undefined)
+    expect(handler).not.toHaveBeenCalled()
+    setAdminBrainRetentionPolicy({ employment: 'exclude' })
+    expect(handler).toHaveBeenCalledTimes(1)
+    setEmploymentExcludedHandler(null)
+  })
+  it('a failing retraction is logged, never thrown into the policy setter', async () => {
+    setEmploymentExcludedHandler(async () => {
+      throw new Error('locked')
+    })
+    expect(() => setAdminBrainRetentionPolicy({ employment: 'exclude' })).not.toThrow()
+    await Promise.resolve()
+    setEmploymentExcludedHandler(null)
+  })
+})
+
+describe('recruiting calls through the stage', () => {
+  const TEXT = [
+    '**[00:00:01] You:** Tell me about your Go experience please.',
+    '**[00:00:09] Them (Sam):** I have eight years of Go experience.'
+  ].join('\n\n')
+  it('measures the talk share on the transcript and stamps the retention date', () => {
+    const md = fm({ mode: '"interview"', date: '2026-10-01' }, TEXT)
+    const x = MeetingExtractionSchema.parse({
+      recruiting: {
+        candidate: 'Sam',
+        role: 'Engineer',
+        evidence: [{ kind: 'skill', statement: 'Go', quote: 'I have eight years of Go experience' }]
+      }
+    })
+    const out = retainExtraction(s, x, TEXT, md)
+    expect(out.call_type).toMatchObject({ category: 'recruiting', source: 'mode' })
+    expect(out.retain_until).toBe('2027-10-01')
+    expect(out.recruiting?.interviewer_talk_share).toBe(0.5)
+    expect(out.recruiting?.evidence).toHaveLength(1)
+  })
+  it('the ledger row carries the call type so History can show it without reading the extraction', () => {
+    const x = MeetingExtractionSchema.parse({
+      call_type: { category: 'sales', subtype: 'demo', source: 'mode', confidence: 0.9 }
+    })
+    expect(okLedgerRecord(x, 'v1', ['d', 'r'])).toMatchObject({
+      ok: true,
+      callType: { category: 'sales' },
+      sourceVersion: 'v1',
+      sourceDigest: 'd',
+      sourceRootId: 'r'
+    })
+    expect(okLedgerRecord(MeetingExtractionSchema.parse({}), undefined, undefined)).not.toHaveProperty('callType')
   })
 })

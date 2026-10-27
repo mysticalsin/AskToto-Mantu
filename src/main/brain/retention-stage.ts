@@ -10,6 +10,8 @@
 import type { Settings } from '@shared/ipc'
 import { MeetingExtractionSchema, type BrainIndex, type MeetingExtraction } from '@shared/brain'
 import { stripContactPii } from '@shared/brain-contact-pii'
+import { interviewerTalkShare } from '@shared/brain-recruiting'
+import { BRAIN_RECRUITING_RULES } from '@shared/brain-retention-prompt'
 import { applyRetentionFilter, retentionAuditDetail } from '@shared/brain-retention-filter'
 import { resolveBrainRetentionPolicy, type BrainRetentionPolicy } from '@shared/brain-retention-policy'
 import {
@@ -20,13 +22,43 @@ import {
   type RetentionSkipReason
 } from '@shared/call-type'
 import { hasMeetingFlag, readMeetingFields } from '../features/meetings/meeting-document'
-import { auditLog } from '../logger'
+import { auditLog, mainLog } from '../logger'
 
 let adminOverride: unknown
+let ownDomainsProvider: () => readonly string[] = () => []
+
+/**
+ * The organisation's own e-mail domains, so an internal-only meeting is recognised (plan D9 step 3). The provider is
+ * installed once at start-up from the signed-in session (see own-domains.ts); it returns domains only, never an
+ * address, and nothing here stores one.
+ */
+export function setOwnDomainsProvider(provider: () => readonly string[]): void {
+  ownDomainsProvider = provider
+}
+
+function currentOwnDomains(): readonly string[] {
+  try {
+    return ownDomainsProvider()
+  } catch {
+    return []
+  }
+}
 
 /** S4 wires the Operator brain policy here. It can only make the policy stricter (see resolveBrainRetentionPolicy). */
 export function setAdminBrainRetentionPolicy(value: unknown): void {
   adminOverride = value
+  // Switching recruiting ingest off (D4e) must also remove what was already stored; retracting is idempotent, so a
+  // policy that is re-applied at every launch costs one listing and no more.
+  if (resolveBrainRetentionPolicy(undefined, value).employment === 'exclude' && onEmploymentExcluded) {
+    void onEmploymentExcluded().catch((error) => {
+      mainLog.warn(`[brain] recruiting retraction failed: ${error instanceof Error ? error.message : String(error)}`)
+    })
+  }
+}
+
+let onEmploymentExcluded: (() => Promise<unknown>) | null = null
+export function setEmploymentExcludedHandler(handler: (() => Promise<unknown>) | null): void {
+  onEmploymentExcluded = handler
 }
 
 /** The effective policy: settings value (when present) and the admin override, never looser than the default. */
@@ -35,7 +67,10 @@ export function readBrainRetentionPolicy(s: Settings): BrainRetentionPolicy {
 }
 
 /** Steps 1-3 of the CallType order from the meeting's own frontmatter. */
-export function classifyMeetingDeterministic(md: string, ownDomains: readonly string[] = []): CallType | null {
+export function classifyMeetingDeterministic(
+  md: string,
+  ownDomains: readonly string[] = currentOwnDomains()
+): CallType | null {
   const f = readMeetingFields(md)
   return classifyCallDeterministic({
     label: f.call_type,
@@ -44,6 +79,27 @@ export function classifyMeetingDeterministic(md: string, ownDomains: readonly st
     attendees: f.attendees,
     ownDomains
   })
+}
+
+/** The ledger row for a stored meeting. It carries the CallType so History can show it without reading the extraction. */
+export function okLedgerRecord(
+  x: MeetingExtraction,
+  version: string | undefined,
+  receipt: [string | undefined, string | undefined] | undefined
+): BrainIndex['ingested'][string] {
+  return {
+    at: Date.now(),
+    ok: true,
+    ...(x.call_type ? { callType: x.call_type } : {}),
+    ...(version ? { sourceVersion: version } : {}),
+    ...(receipt ? { sourceDigest: receipt[0], sourceRootId: receipt[1] } : {}),
+    attempts: 0
+  }
+}
+
+/** The extra extraction instructions for a call that is recruiting before the model runs; empty for every other call. */
+export function recruitingRulesFor(md: string): string {
+  return classifyMeetingDeterministic(md)?.category === 'recruiting' ? BRAIN_RECRUITING_RULES : ''
 }
 
 const SKIP_BY_CATEGORY: Partial<Record<CallType['category'], RetentionSkipReason>> = {
@@ -97,6 +153,10 @@ export function retainExtraction(
   if (route === 'recruiting') {
     const f = readMeetingFields(md)
     out.retain_until = addMonths(f.date || f.start || '', policy.recruitingRetentionMonths)
+    // Talk balance is measured on the transcript, never asked of the model.
+    const talk = interviewerTalkShare(preparedText)
+    const base = out.recruiting ?? { candidate: '', role: '', evidence: [], questions: [] }
+    out.recruiting = { ...base, ...(talk !== undefined ? { interviewer_talk_share: talk } : {}) }
   }
   auditLog('brain.retention_filtered', {
     ...retentionAuditDetail(report, callType),

@@ -47,7 +47,7 @@ import {
 // throws there (see llm/dust.ts's own note). dustcli.ts imports nothing from brain/, so no cycle.
 import { refreshDustCliSession } from '../dustcli'
 import { auditLog, mainLog } from '../logger'
-import { recordRetentionSkip, retainExtraction, retentionGate } from './retention-stage'
+import { okLedgerRecord, recordRetentionSkip, retainExtraction, retentionGate } from './retention-stage'
 import { appendTimeSavedEvent } from '../time-saved-log'
 import { estimateSecondBrainMinutes } from '@shared/time-saved-events'
 import {
@@ -101,6 +101,7 @@ import {
   localExtractionWindowChars,
   parseExtractionPayload,
   prepareMeetingWindows,
+  recruitingRulesFor,
   verifyExtraction
 } from './extraction-normalization'
 
@@ -384,8 +385,7 @@ async function runCompletion(
       )
     }
   }
-  // Unreachable — the loop above always either returns or throws — but keeps the function's return type
-  // honest for TypeScript's control-flow analysis.
+  // Unreachable (the loop above returns or throws); keeps the return type honest for control-flow analysis.
   throw new Error('No configured AI provider for brain ingest.')
 }
 
@@ -395,10 +395,10 @@ async function extractMeeting(
   sourceFile: string,
   route: IngestRoute = 'default'
 ): Promise<{ extraction: MeetingExtraction; preparedText: string }> {
-  // Same redaction discipline as the live ask path (index.ts's askStart handler): the locally-saved
-  // transcript file keeps the verbatim original on disk — only the copy sent to the cloud model for
-  // extraction is stripped of high-confidence secrets, and only when the user has redaction enabled.
-  const fit = resolveExtractionWindowSize(pickProviderCandidates(s, route)[0])
+  // Same redaction discipline as the live ask path (askStart): the saved transcript keeps the verbatim original on
+  // disk; only the copy sent for extraction is stripped of high-confidence secrets, when redaction is enabled.
+  const rules = recruitingRulesFor(transcriptMd) // extra instructions for a recruiting call only
+  const fit = resolveExtractionWindowSize(pickProviderCandidates(s, route)[0], rules.length)
   if (fit.local && fit.size < MIN_LOCAL_WINDOW_CHARS) throw new ExtractionDoesNotFitError()
   const windows = prepareMeetingWindows(s.redactSensitive, transcriptMd, fit.size)
   if (fit.local) assertLocalWindowsFit(fit.size, windows)
@@ -414,7 +414,7 @@ async function extractMeeting(
     const attempt = async (extra: string, pin?: ProviderId): Promise<MeetingExtraction> => {
       const { text, provider } = await runCompletion(
         s,
-        buildExtractionSystem(extra),
+        buildExtractionSystem(extra + rules),
         user,
         `brain-${Date.now()}`,
         pin,
@@ -1065,13 +1065,7 @@ export async function ingestExtraction(
   if (sales) await trackedPublication(() => publishForExtraction(s, x, ref, aliasMap))
   const version = sourceVersion ?? (await meetingSourceVersion(file))
   await updateIndex(s, (idx) => {
-    idx.ingested[key] = {
-      at: Date.now(),
-      ok: true,
-      ...(version ? { sourceVersion: version } : {}),
-      ...(validReceipt ? { sourceDigest, sourceRootId } : {}),
-      attempts: 0
-    }
+    idx.ingested[key] = okLedgerRecord(x, version, validReceipt ? [sourceDigest, sourceRootId] : undefined)
     idx.revision += 1
   })
 }

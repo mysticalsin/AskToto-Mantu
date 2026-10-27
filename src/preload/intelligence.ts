@@ -1,5 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { BrainRead, BrainStatus, EntityKind } from '@shared/brain'
+import type { CallTypeListResult, SetCallTypeResult } from '@shared/call-type-ipc'
+import type { RecruitingModel } from '@shared/recruiting-model'
 
 /**
  * Preload for the Mantu Intelligence dashboard window — deliberately tiny. The dashboard is a
@@ -32,6 +34,10 @@ const api = {
     error?: string
     upToDate?: boolean
   }> => ipcRenderer.invoke('brain:intelligencePass'),
+  getCallTypes: (): Promise<CallTypeListResult> => ipcRenderer.invoke('brain:callTypes'),
+  setCallType: (file: string, callType: string): Promise<SetCallTypeResult> =>
+    ipcRenderer.invoke('brain:setCallType', { file, callType }),
+  getRecruiting: (): Promise<RecruitingModel> => ipcRenderer.invoke('brain:recruiting'),
   fieldDecision: (payload: {
     entityKind: EntityKind
     entityId: string

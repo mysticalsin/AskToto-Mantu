@@ -70,6 +70,8 @@ import {
   slugify as brainSlugify
 } from '../brain/store'
 import { brainStatusCounts, readBrainDashboard } from '../brain/dashboard-read'
+import { registerCallTypeIpc } from './call-type-ipc'
+import { isSalesReadable } from '@shared/call-type-visibility'
 import {
   runIntelligenceIndex,
   lastIndexedAtAsync,
@@ -94,6 +96,7 @@ export interface BrainIpcDependencies {
 export function registerBrainIpc(deps: BrainIpcDependencies): void {
   const { ipcMain, assertMainWindow, assertBrainReader, requireAuth, showMessageBox } = deps
   const BAR_COLLAPSED_MAX_HEIGHT = deps.barCollapsedMaxHeight
+  registerCallTypeIpc({ ipcMain, assertMainWindow, assertBrainReader, requireAuth })
   // --- Mantu Intelligence brain (see src/main/brain/) ---
   ipcMain.handle(IPC.brainOpenDashboard, (e) => {
     assertMainWindow(e)
@@ -515,7 +518,7 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     const parsed = MeetingExtractionQuerySchema.safeParse(raw)
     if (!parsed.success) return null
     const extraction = await loadBrainMeetingExtraction(getSettings(), brainSlugify(basename(parsed.data.file)))
-    if (!extraction) return null
+    if (!extraction || !isSalesReadable(extraction)) return null // the entity strip is a sales surface (D4)
     const { sourceDigest: _sourceDigest, sourceRootId: _sourceRootId, ...visible } = extraction
     return visible
   })

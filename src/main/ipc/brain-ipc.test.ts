@@ -27,6 +27,7 @@ const mocks = vi.hoisted(() => ({
   publishEntity: vi.fn(async () => {})
 }))
 
+vi.mock('./call-type-ipc', () => ({ registerCallTypeIpc: vi.fn() }))
 vi.mock('../store', () => ({ getSettings: () => settings, setSettings: vi.fn() }))
 vi.mock('../logger', () => ({
   auditLog: mocks.auditLog,
@@ -88,6 +89,7 @@ vi.mock('../brain/intelligence-index', () => ({
 }))
 
 import { registerBrainIpc } from './brain-ipc'
+import { loadMeetingExtraction } from '../brain/store'
 
 type Handler = (event: IpcMainInvokeEvent, raw?: unknown) => Promise<unknown> | unknown
 
@@ -357,5 +359,27 @@ describe('brain IPC behaviour kept from the entry point', () => {
     const { handler } = setup()
     await handler(IPC.brainOpenDashboard)(event)
     expect(mocks.openIntelligenceWindow).toHaveBeenCalledWith(undefined)
+  })
+})
+
+describe('brain IPC: recruiting stays out of the sales Review strip (D4)', () => {
+  it('returns no extraction for a recruiting call, and strips the receipts from a sales one', async () => {
+    const { handler } = setup()
+    const load = vi.mocked(loadMeetingExtraction)
+    load.mockResolvedValueOnce({
+      call_type: { category: 'recruiting', source: 'user', confidence: 1 },
+      people: [{ name: 'Sam' }]
+    } as never)
+    expect(await handler(IPC.brainMeetingExtraction)(event, { file: 'iv.md' })).toBeNull()
+    load.mockResolvedValueOnce({
+      call_type: { category: 'sales', source: 'mode', confidence: 0.9 },
+      sourceDigest: 'd',
+      sourceRootId: 'r',
+      title24: 'Demo'
+    } as never)
+    expect(await handler(IPC.brainMeetingExtraction)(event, { file: 'deal.md' })).toEqual({
+      call_type: { category: 'sales', source: 'mode', confidence: 0.9 },
+      title24: 'Demo'
+    })
   })
 })
