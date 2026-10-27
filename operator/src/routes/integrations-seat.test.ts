@@ -17,7 +17,8 @@ import {
   TEST_ADMIN_EMAILS,
   TEST_VAULT_KEY
 } from '../test-fixtures'
-import { ingestCanonical, OPERATOR_HMAC_HEADERS } from '../../../src/shared/operator-hmac'
+import { ingestCanonical, OPERATOR_HMAC_HEADERS, OPERATOR_LICENSE_HEADER } from '../../../src/shared/operator-hmac'
+import { generateOperatorLicense } from '../../../src/shared/operator-license'
 import { handleIntegrationsSeat, refreshDirectOAuthCredential } from './integrations-seat'
 
 /** Same shim `connectors/data.test.ts` and `d1.store.test.ts` use: real SQLite underneath so the HIGH
@@ -79,6 +80,36 @@ async function signedGet(path: string, deviceId: string): Promise<Request> {
   return new Request(`https://operator.test${path}`, {
     method: 'GET',
     headers: {
+      [OPERATOR_HMAC_HEADERS.ts]: ts,
+      [OPERATOR_HMAC_HEADERS.nonce]: nonce,
+      [OPERATOR_HMAC_HEADERS.device]: deviceId,
+      [OPERATOR_HMAC_HEADERS.sig]: sig
+    }
+  })
+}
+
+const LICENCE_JTI = '1122334455667788'
+
+/** A GET signed by a per-device licence (the proven principal), for a seat that already carries this jti.
+ *  H2: only this path may receive direct-mode credentials. */
+async function licensedGet(store: ReturnType<typeof memoryStore>, path: string, deviceId: string): Promise<Request> {
+  const minted = await generateOperatorLicense(TEST_INGEST_SECRET, { days: 7, now: NOW, jti: LICENCE_JTI })
+  await store.putIssuedLicense({
+    ...minted.claims,
+    key_hash: await sha256Hex(minted.token),
+    last4: minted.last4,
+    days: 7,
+    revoked: 0,
+    created_at: NOW,
+    created_by: 'test-operator'
+  })
+  const ts = String(NOW)
+  const nonce = `nonce-${Math.random().toString(16).slice(2)}`
+  const sig = await hmacHex(minted.token, ingestCanonical(ts, nonce, deviceId, await sha256Hex('')))
+  return new Request(`https://operator.test${path}`, {
+    method: 'GET',
+    headers: {
+      [OPERATOR_LICENSE_HEADER]: minted.token,
       [OPERATOR_HMAC_HEADERS.ts]: ts,
       [OPERATOR_HMAC_HEADERS.nonce]: nonce,
       [OPERATOR_HMAC_HEADERS.device]: deviceId,
@@ -153,11 +184,11 @@ describe('GET /v1/integrations (seat delivery)', () => {
 
   it('delivers the decrypted credential to an approved, entitled seat and audits the delivery', async () => {
     const store = memoryStore()
-    await store.upsertSeat(seat({ device_id: 'device-a-0001' }))
+    await store.upsertSeat(seat({ device_id: 'device-a-0001', license_jti: LICENCE_JTI }))
     await store.putIntegration(await integration({ id: 'int-1' }))
 
     const res = await handleRequest(
-      await signedGet('/v1/integrations', 'device-a-0001'),
+      await licensedGet(store, '/v1/integrations', 'device-a-0001'),
       env(),
       {},
       { store, now: NOW }
@@ -182,18 +213,36 @@ describe('GET /v1/integrations (seat delivery)', () => {
 
   it('never leaks the raw ciphertext, only the decrypted credential', async () => {
     const store = memoryStore()
-    await store.upsertSeat(seat({ device_id: 'device-a-0001' }))
+    await store.upsertSeat(seat({ device_id: 'device-a-0001', license_jti: LICENCE_JTI }))
     const row = await integration({ id: 'int-1' })
     await store.putIntegration(row)
     const res = await handleRequest(
-      await signedGet('/v1/integrations', 'device-a-0001'),
+      await licensedGet(store, '/v1/integrations', 'device-a-0001'),
       env(),
       {},
       { store, now: NOW }
     )
     const text = await res.text()
+    expect(text).toContain('crm-secret-token')
     expect(text).not.toContain(row.cipher)
     expect(text).not.toContain(row.iv!)
+  })
+
+  it("H2: a legacy fleet-HMAC caller naming another seat's device id gets no direct credential and no grant", async () => {
+    const store = memoryStore()
+    await store.upsertSeat(seat({ device_id: 'device-victim-0001', license_jti: LICENCE_JTI }))
+    await store.putIntegration(await integration({ id: 'int-1' }))
+    const res = await handleRequest(
+      await signedGet('/v1/integrations', 'device-victim-0001'),
+      env(),
+      {},
+      { store, now: NOW }
+    )
+    const text = await res.text()
+    expect(text).not.toContain('crm-secret-token')
+    expect(text).not.toContain('"credential"')
+    expect(await store.listIntegrationGrants('int-1', 10)).toHaveLength(0)
+    expect((await store.listAudit(10)).some((a) => a.action === 'integration-delivered')).toBe(false)
   })
 
   it('excludes an integration scoped to a different tier', async () => {

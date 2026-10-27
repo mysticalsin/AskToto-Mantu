@@ -233,7 +233,12 @@ export async function handleIntegrationsSeat(
    *  `fetch` so `index.ts`'s existing 4-argument call site needs no change; tests pass a fake here
    *  directly (this route predates `HandleOpts.providerFetch` reaching this deep, and adding it there
    *  would touch `index.ts`, which this task does not own). */
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  /** H2: true only when the request was signed by a per-device licence (a proven device principal). The legacy
+   *  fleet-secret path proves only a shared secret, so a caller naming any device id must never receive that
+   *  seat's raw (direct-mode) credentials. `index.ts` always passes it explicitly; the default keeps the
+   *  direct-call unit tests on the licensed path. */
+  licensedPrincipal = true
 ): Promise<Response> {
   if (!env.OPERATOR_VAULT_KEY) return json({ ok: false, error: 'vault key unbound' }, 503)
   const seat = await store.getSeat(deviceId)
@@ -247,7 +252,7 @@ export async function handleIntegrationsSeat(
   for (const row of rows) {
     const extra = readIntegrationExtra(row as unknown as Record<string, unknown>)
     if (extra.mode === 'direct') {
-      if (!row.cipher || !row.iv) continue
+      if (!licensedPrincipal || !row.cipher || !row.iv) continue
       let credential: string
       try {
         credential = await decryptVault(row.cipher, row.iv, env.OPERATOR_VAULT_KEY)

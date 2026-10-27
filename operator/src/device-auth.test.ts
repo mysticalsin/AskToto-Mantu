@@ -362,6 +362,29 @@ describe('licence-authenticated device requests', () => {
     expect((await store.getIssuedLicense(minted.claims.jti))?.activated_device ?? null).toBeNull()
   })
 
+  it.each([
+    { event: 'listen', extra: { minutes: 1 } },
+    { event: 'recap', extra: { minutes: 1 } },
+    { event: 'voice_action', extra: { actionId: 'a', outcome: 'ok' } },
+    { event: 'rating', extra: { rating: 'up' } },
+    { event: 'crm', extra: { status: 'sent' } },
+    { event: undefined, extra: { mode: 'chat' } }
+  ])('does not let a legacy /v1/ingest ($event) bind an unbound licence, nor a later heartbeat (NEW-1)', async ({ event, extra }) => {
+    const minted = await issue(store)
+    const ingested = await call(await signed(null, {
+      device: OTHER_DEVICE,
+      path: '/v1/ingest',
+      body: { ...(event ? { event } : {}), id: 'evt-new1', ...extra, os: 'win32', appVersion: '1.8.9', licenseId: minted.claims.jti, license: 'licensed', licenseLast4: minted.last4 }
+    }))
+    expect(ingested.status).toBeLessThan(500)
+    expect((await store.getSeat(OTHER_DEVICE))?.license_jti ?? null).toBeNull()
+    const beat = await call(await signed(null, { device: OTHER_DEVICE, body: { os: 'win32', appVersion: '1.8.9' } }))
+    expect(beat.status).toBe(200)
+    expect(await beat.json()).toMatchObject({ approved: false, tier: null })
+    expect((await store.getSeat(OTHER_DEVICE))?.license_jti ?? null).toBeNull()
+    expect((await store.getIssuedLicense(minted.claims.jti))?.activated_device ?? null).toBeNull()
+  })
+
   it('keeps a legacy claim for the licence already bound to the same device', async () => {
     const minted = await issue(store, { activated_device: DEVICE })
     const response = await call(
