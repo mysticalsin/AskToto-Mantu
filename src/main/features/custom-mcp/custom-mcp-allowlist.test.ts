@@ -173,7 +173,7 @@ describe('CAP-30 org allowlist: servers', () => {
   it('any change to the policy moves an enabled registration to stale_catalog', async () => {
     const t = setup(admin({ servers: [{ url: URL_OK }] }))
     const server = await t.onboard()
-    t.setAdmin(admin({ servers: [{ url: URL_OK, scopes: ['docs.read'] }] }))
+    t.setAdmin(admin({ servers: [{ url: URL_OK, scopes: ['Files.Read'] }] }))
     const listed = await t.service.list()
     expect(listed.ok && listed.servers[0].state).toBe('stale_catalog')
     expect(await t.call(server.id, 'search_docs')).toMatchObject({ ok: false, error: 'review_required' })
