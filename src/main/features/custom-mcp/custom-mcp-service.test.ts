@@ -1,4 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
+vi.mock('electron', () => ({
+  app: { getPath: () => '/tmp' },
+  shell: { openPath: vi.fn() }
+}))
+
 import type { ConnectorConfirmCard } from '@shared/connector-confirm'
 import type { CustomMcpDraftPayload, CustomMcpView } from '@shared/custom-mcp'
 import { AddressRefusedError, ResponseTooLargeError } from '../../mcp/mcpClient'
@@ -7,6 +12,13 @@ import { createCustomMcpService, type CustomMcpWire, type WireTarget } from './c
 import { readCustomMcpPolicy } from './policy'
 import { createCustomMcpRegistry, createMemoryCustomMcpStore } from './registry'
 import { ToolListTooLargeError, ToolsCapabilityMissingError } from './session'
+import { createStdioLauncher, type StdioLaunchDeps } from './stdio-launch'
+
+const stdioPayload = (executable = '/usr/bin/true'): CustomMcpDraftPayload => ({
+  label: 'Local',
+  transport: { kind: 'stdio', executable, args: [], env: {} },
+  auth: { type: 'none' }
+})
 
 const key = (c: string) => c.repeat(64)
 const scope = { ownerKey: key('a'), tenantKey: key('b') }
@@ -23,7 +35,7 @@ const writeTool = {
   inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] }
 }
 
-function setup(opts: { tools?: unknown[]; policyJson?: string } = {}) {
+function setup(opts: { tools?: unknown[]; policyJson?: string; stdio?: StdioLaunchDeps } = {}) {
   let tools: unknown[] = opts.tools ?? [readTool, writeTool]
   let adminJson: string | null = opts.policyJson ?? null
   let clock = 1_000_000
@@ -35,16 +47,20 @@ function setup(opts: { tools?: unknown[]; policyJson?: string } = {}) {
   const wire: CustomMcpWire = {
     async listTools(target) {
       targets.push(target)
+      // The real wire runs `prepare` (pin, ACL, hash) immediately before it spawns.
+      await target.stdio?.prepare()
       if (listError) throw listError
       return tools
     },
-    async callTool(_target, name, args) {
+    async callTool(target, name, args) {
+      await target.stdio?.prepare()
       calls.push({ name, args })
       if (callError) throw callError
       return callResult
     }
   }
   const secrets = new Map<string, string>()
+  const audits: Array<{ event: string; fields: object }> = []
   const registry = createCustomMcpRegistry({
     currentScope: () => scope,
     store: createMemoryCustomMcpStore(),
@@ -74,6 +90,8 @@ function setup(opts: { tools?: unknown[]; policyJson?: string } = {}) {
       has: (id) => secrets.has(id)
     },
     wire,
+    stdio: opts.stdio ? createStdioLauncher(opts.stdio) : undefined,
+    audit: (event, fields) => void audits.push({ event, fields }),
     scope: () => scope,
     now: () => clock
   })
@@ -135,6 +153,7 @@ function setup(opts: { tools?: unknown[]; policyJson?: string } = {}) {
     secrets,
     targets,
     calls,
+    audits,
     payload,
     onboard,
     setTools: (t: unknown[]) => (tools = t),
@@ -157,17 +176,132 @@ describe('custom MCP service', () => {
     expect(r).toEqual({ ok: false, error: 'policy_blocked', rule: 'customMcp.allowStdio' })
   })
 
-  it('stdio stays refused in this build even when the admin policy allows it (host not shipped yet)', async () => {
+  it('stdio without a launcher stays refused even when the admin policy allows it', async () => {
     const admin = JSON.stringify({
       customMcp: { allowStdio: true, stdioExecutables: [{ path: '/usr/bin/true', sha256: 'a'.repeat(64) }] }
     })
     const { service } = setup({ policyJson: admin })
-    const r = await service.draft({
-      label: 'Local',
-      transport: { kind: 'stdio', executable: '/usr/bin/true', args: [], env: {} },
-      auth: { type: 'none' }
+    const r = await service.draft(stdioPayload())
+    expect(r).toEqual({ ok: false, error: 'policy_blocked', rule: 'customMcp.stdioNotPinned' })
+  })
+
+  describe('stdio enabled behind the admin pin', () => {
+    const HASH = 'a'.repeat(64)
+    const SERVER = '/opt/srv/server'
+    const adminFor = (over: Record<string, unknown> = {}) =>
+      JSON.stringify({
+        customMcp: { allowStdio: true, stdioExecutables: [{ path: SERVER, sha256: HASH }], ...over }
+      })
+    const launch = (over: Partial<StdioLaunchDeps> = {}): StdioLaunchDeps => ({
+      platform: 'darwin',
+      realpath: (p) => p,
+      hashFile: async () => HASH,
+      baseEnv: {},
+      ...over
     })
-    expect(r.ok).toBe(false)
+    const stdioDraft = (executable = SERVER) => stdioPayload(executable)
+
+    it('accepts a pinned, hash-matching draft and shows "local process: <basename>"', async () => {
+      const { service, targets } = setup({ policyJson: adminFor(), stdio: launch() })
+      const r = await service.draft(stdioDraft())
+      expect(r.ok).toBe(true)
+      if (r.ok) {
+        expect(r.server.transport).toBe('stdio')
+        expect(r.server.target).toBe('local process: server')
+        expect(r.server.state).toBe('review')
+      }
+      expect(targets[0].stdio).toBeDefined()
+    })
+
+    it('refuses an unpinned path and a hash that does not match with customMcp.stdioNotPinned', async () => {
+      const unpinned = setup({ policyJson: adminFor(), stdio: launch() })
+      expect(await unpinned.service.draft(stdioDraft('/opt/srv/other'))).toEqual({
+        ok: false,
+        error: 'policy_blocked',
+        rule: 'customMcp.stdioNotPinned'
+      })
+      const wrong = setup({ policyJson: adminFor(), stdio: launch({ hashFile: async () => 'b'.repeat(64) }) })
+      expect(await wrong.service.draft(stdioDraft())).toEqual({
+        ok: false,
+        error: 'policy_blocked',
+        rule: 'customMcp.stdioNotPinned'
+      })
+      expect(wrong.targets).toHaveLength(0)
+    })
+
+    it('refuses stdio with a secret-bearing auth type', async () => {
+      const { service } = setup({ policyJson: adminFor(), stdio: launch() })
+      const r = await service.draft({ ...stdioDraft(), auth: { type: 'bearer' }, secret: 'x' })
+      expect(r).toMatchObject({ ok: false, error: 'invalid_input' })
+    })
+
+    it('on win32 refuses a file or folder writable by non-admins with customMcp.stdioUntrustedAcl', async () => {
+      const win = 'C:\\Tools\\Server.exe'
+      const admin = JSON.stringify({
+        customMcp: { allowStdio: true, stdioExecutables: [{ path: win, sha256: HASH }] }
+      })
+      const { service } = setup({
+        policyJson: admin,
+        stdio: launch({
+          platform: 'win32',
+          aclTrusted: (p) => p !== 'C:\\Tools',
+          spawnDeps: {
+            platform: 'win32',
+            cmdShimSpawn: (b, a) => ({ command: b, args: a }),
+            resolveManagedNode: () => null
+          }
+        })
+      })
+      // The pin matches by realpath on win32; only the folder ACL is the reason for the refusal.
+      expect(await service.draft(stdioDraft(win))).toEqual({
+        ok: false,
+        error: 'policy_blocked',
+        rule: 'customMcp.stdioUntrustedAcl'
+      })
+    })
+
+    it('rechecks the hash before every spawn: a swapped binary is refused and audited as hash_mismatch', async () => {
+      let current = HASH
+      const { service, audits, calls, enable, decide, registry } = setup({
+        policyJson: adminFor(),
+        stdio: launch({ hashFile: async () => current }),
+        tools: [
+          {
+            name: 'search_docs',
+            description: 'x',
+            annotations: { readOnlyHint: true },
+            inputSchema: { type: 'object', properties: { q: { type: 'string' } }, required: ['q'] }
+          }
+        ]
+      })
+      const d = await service.draft(stdioDraft())
+      if (!d.ok) throw new Error('draft refused')
+      const pending = enable(d.server.id, ['search_docs'])
+      await decide(true)
+      expect((await pending).ok).toBe(true)
+      expect(await service.callTool({ id: d.server.id, tool: 'search_docs', args: { q: 'a' } })).toMatchObject({
+        ok: true
+      })
+      current = 'f'.repeat(64)
+      const refused = await service.callTool({ id: d.server.id, tool: 'search_docs', args: { q: 'a' } })
+      expect(refused).toMatchObject({ ok: false, error: 'policy_blocked' })
+      expect(calls).toHaveLength(1)
+      expect(audits).toContainEqual({
+        event: 'custom_mcp.registry',
+        fields: expect.objectContaining({ outcome: 'hash_mismatch', transport: 'stdio' })
+      })
+      void registry
+    })
+
+    it('a stdio server leaves policy_blocked when the pin is removed', async () => {
+      const h = setup({ policyJson: adminFor(), stdio: launch() })
+      const d = await h.service.draft(stdioDraft())
+      if (!d.ok) throw new Error('draft refused')
+      h.setAdmin(adminFor({ stdioExecutables: [] }))
+      const listed = await h.service.list()
+      expect(listed.ok && listed.servers[0].state).toBe('policy_blocked')
+      expect(listed.ok && listed.servers[0].rule).toBe('customMcp.stdioNotPinned')
+    })
   })
 
   it('refuses private, http and credentialed endpoints naming the rule, without a probe', async () => {

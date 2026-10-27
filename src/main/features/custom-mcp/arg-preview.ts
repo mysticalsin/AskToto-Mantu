@@ -81,3 +81,12 @@ export function fullArgs(
   }
   return { ok: true, args: shown }
 }
+
+/** Serialized size for content-free audit; an unserializable value counts as 0. */
+export function safeBytes(value: unknown): number {
+  try {
+    return Buffer.byteLength(JSON.stringify(value) ?? '')
+  } catch {
+    return 0
+  }
+}

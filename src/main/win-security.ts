@@ -186,6 +186,16 @@ function readAcl(path: string): AclProbe | null {
   }
 }
 
+/**
+ * Is this file or folder writable only by admin principals (owner and every write ACE)? Fails closed: an unreadable
+ * ACL is untrusted. Not memoised (a spawn target is checked right before each launch). Non-win32: the OS decides.
+ */
+export function isPathAdminOnlyWritable(path: string): boolean {
+  if (process.platform !== 'win32') return true
+  const acl = readAcl(path)
+  return acl !== null && evaluateAclTrust(acl)
+}
+
 // The ACL verdict is memoized ONLY under a key its subject cannot forge, and ONLY for seconds.
 //
 // An earlier version cached it keyed on `${mtimeMs}:${size}` alone (content metadata) on the theory that

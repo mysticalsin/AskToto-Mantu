@@ -32,7 +32,7 @@ import {
   type ConnectorHandlers,
   type ExecutorAccountResolver
 } from '../connectors'
-import { fullArgs, previewArgs, type ArgPreview } from './arg-preview'
+import { fullArgs, previewArgs, safeBytes, type ArgPreview } from './arg-preview'
 import { customToolEffectClass, raiseWithHints } from './effect-class'
 import { checkHttpsEndpoint, customAddressGuard } from './endpoint-guard'
 import { listedHttpsServer, policyDigest, toolListed, type CustomMcpPolicy } from './policy'
@@ -44,6 +44,7 @@ import {
   ToolListTooLargeError,
   ToolsCapabilityMissingError
 } from './session'
+import { StdioRefusedError, stdioTarget, targetLabel, type StdioLauncher, type StdioPrepare } from './stdio-launch'
 import { boundedArgsSchema, toolsFingerprint, validateToolList } from './tool-schema'
 
 export interface WireTarget {
@@ -54,6 +55,8 @@ export interface WireTarget {
   maxTools?: number
   /** Caller cancellation (an Ask's cancel hold); aborts the session and any queued wait. */
   signal?: AbortSignal
+  /** stdio registrations: `prepare` re-verifies pin, ACL and hash and is awaited right before every spawn. */
+  stdio?: { prepare: StdioPrepare }
 }
 
 /** The only code that talks to a custom MCP server. Production: `createHttpsWire`; tests inject a fake. */
@@ -79,6 +82,8 @@ export interface CustomMcpServiceDeps {
   refreshPolicy?(): Promise<void>
   secrets: CustomMcpSecrets
   wire: CustomMcpWire
+  /** The stdio launch gate. Absent = stdio stays refused whatever the policy says. */
+  stdio?: StdioLauncher
   scope(): ConnectorAccountScope | null
   /** Content-free audit (ids, closed words, sizes); projected through the allowlist in `./audit` before it is used. */
   audit?: CustomMcpAuditSink
@@ -112,14 +117,6 @@ export interface CallInput {
   ownerWebContentsId?: number
   /** Caller cancellation: aborts the wire call, and a call still waiting for a concurrency slot. */
   signal?: AbortSignal
-}
-
-function safeBytes(value: unknown): number {
-  try {
-    return Buffer.byteLength(JSON.stringify(value) ?? '')
-  } catch {
-    return 0
-  }
 }
 
 export interface CallData {
@@ -160,25 +157,38 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     }
   }
 
+  /** A launch-gate refusal (hash mismatch, untrusted ACL, unpinned): audited by closed word, never by path or hash. */
+  const stdioRefusal = (e: unknown, serverId: string): StdioRefusedError | null => {
+    if (!(e instanceof StdioRefusedError)) return null
+    emit('custom_mcp.registry', { serverId, outcome: e.reason, transport: 'stdio' })
+    return e
+  }
+
   const fail = (error: CustomMcpRefusal, rule?: string): { ok: false; error: CustomMcpRefusal; rule?: string } =>
     rule ? { ok: false, error, rule } : { ok: false, error }
 
   /** The first policy rule that no longer admits this registration, or null. Rechecked at boot, list, confirm and call. */
   function admits(reg: Registration, policy: CustomMcpPolicy): string | null {
     if (!policy.allow) return policy.deniedRule ?? 'customMcp.allow'
-    // Typed seam only in this build: stdio is refused whatever the policy says (see report, BLOCKED_EXTERNAL).
-    if (reg.transport.kind === 'stdio') return 'customMcp.allowStdio'
-    const check = checkHttpsEndpoint(reg.transport.url, policy)
-    if (!check.ok) return check.rule
-    if (!listedHttpsServer(policy, reg.transport.url).listed) return 'customMcp.serverNotListed'
+    if (reg.transport.kind === 'stdio') {
+      // Policy and pinned path here (sync); the ACL and the hash are checked by `prepare` before every spawn.
+      if (!policy.allowStdio) return 'customMcp.allowStdio'
+      if (!deps.stdio?.pinned(reg.transport, policy)) return 'customMcp.stdioNotPinned'
+    } else {
+      const check = checkHttpsEndpoint(reg.transport.url, policy)
+      if (!check.ok) return check.rule
+      if (!listedHttpsServer(policy, reg.transport.url).listed) return 'customMcp.serverNotListed'
+    }
     if (reg.tools.length > policy.maxTools) return 'customMcp.maxTools'
     return null
   }
 
   /** Is this tool outside the organisation's tools list for the server? (Assumes `admits` already passed.) */
   function toolRule(reg: Registration, policy: CustomMcpPolicy, tool: string): string | null {
-    if (reg.transport.kind !== 'https') return null
-    const listed = listedHttpsServer(policy, reg.transport.url)
+    const listed =
+      reg.transport.kind === 'https'
+        ? listedHttpsServer(policy, reg.transport.url)
+        : (deps.stdio?.listed(reg.transport, policy) ?? { listed: false as const })
     return listed.listed && toolListed(listed.entry, tool) ? null : 'customMcp.toolNotListed'
   }
 
@@ -190,7 +200,7 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
   }
 
   function targetFor(reg: Registration, policy: CustomMcpPolicy): WireTarget | null {
-    if (reg.transport.kind !== 'https') return null
+    if (reg.transport.kind === 'stdio') return deps.stdio ? stdioTarget(deps.stdio, reg.transport, policy) : null
     const headers = headersFor(reg)
     return headers
       ? { url: reg.transport.url, headers, guard: customAddressGuard(policy), maxTools: policy.maxTools }
@@ -218,7 +228,7 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
       id: reg.id,
       label: reg.label,
       transport: reg.transport.kind,
-      target: reg.transport.kind === 'https' ? safeHost(reg.transport.url) : 'local process',
+      target: targetLabel(reg.transport),
       authType: reg.auth.type,
       hasSecret: reg.auth.type === 'none' ? false : deps.secrets.has(reg.id),
       state: reg.state,
@@ -274,6 +284,8 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     try {
       raw = await gate.run(reg.id, () => deps.wire.listTools(target))
     } catch (e) {
+      const refused = stdioRefusal(e, reg.id)
+      if (refused) return fail('policy_blocked', refused.rule)
       if (e instanceof SessionBackoffError) return fail('probe_failed')
       if (isTlsInspectionError(e)) return fail('tls_inspection')
       if (e instanceof ToolsCapabilityMissingError) return fail('schema_invalid')
@@ -348,18 +360,28 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     if (!deps.registry.scopeKey()) return fail('auth_required')
     await deps.refreshPolicy?.()
     const policy = deps.policy()
-    if (payload.transport.kind === 'stdio') return fail('policy_blocked', 'customMcp.allowStdio')
-    const check = checkHttpsEndpoint(payload.transport.url, policy)
-    if (!check.ok) {
-      return fail(
-        check.rule === 'customMcp.allow' || check.rule === 'customMcp.invalid' || check.rule === 'customMcp.killSwitch'
-          ? 'policy_blocked'
-          : 'endpoint_refused',
-        check.rule
-      )
-    }
-    if (!listedHttpsServer(policy, payload.transport.url).listed) {
-      return fail('policy_blocked', 'customMcp.serverNotListed')
+    if (payload.transport.kind === 'stdio') {
+      if (!policy.allow || !policy.allowStdio) {
+        return fail('policy_blocked', policy.allow ? 'customMcp.allowStdio' : (policy.deniedRule ?? 'customMcp.allow'))
+      }
+      if (payload.auth.type !== 'none') return fail('invalid_input')
+      const verdict = (await deps.stdio?.verify(payload.transport, policy)) ?? null
+      if (!verdict?.ok) return fail('policy_blocked', verdict ? verdict.rule : 'customMcp.stdioNotPinned')
+    } else {
+      const check = checkHttpsEndpoint(payload.transport.url, policy)
+      if (!check.ok) {
+        return fail(
+          check.rule === 'customMcp.allow' ||
+            check.rule === 'customMcp.invalid' ||
+            check.rule === 'customMcp.killSwitch'
+            ? 'policy_blocked'
+            : 'endpoint_refused',
+          check.rule
+        )
+      }
+      if (!listedHttpsServer(policy, payload.transport.url).listed) {
+        return fail('policy_blocked', 'customMcp.serverNotListed')
+      }
     }
     const secret = payload.secret?.trim()
     if (payload.auth.type !== 'none' && !secret) return fail('invalid_input')
@@ -461,7 +483,7 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
         { label: 'Server', value: reg.label },
         {
           label: 'Endpoint host',
-          value: reg.transport.kind === 'https' ? safeHost(reg.transport.url) : 'local process'
+          value: targetLabel(reg.transport)
         },
         ...chosen.map(toolLine)
       ]
@@ -539,13 +561,15 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
           )
         } catch (e) {
           // Typed so the caller can say why; still a failed call (the executor records the failure).
-          cause = isResponseTooLarge(e)
-            ? 'response_too_large'
-            : isTlsInspectionError(e)
-              ? 'tls_inspection'
-              : e instanceof SessionBackoffError
-                ? 'probe_failed'
-                : null
+          cause = stdioRefusal(e, reg.id)
+            ? 'policy_blocked'
+            : isResponseTooLarge(e)
+              ? 'response_too_large'
+              : isTlsInspectionError(e)
+                ? 'tls_inspection'
+                : e instanceof SessionBackoffError
+                  ? 'probe_failed'
+                  : null
           throw e
         }
         if (result.isError) return { ok: false }
@@ -699,7 +723,7 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
       details: [
         {
           label: 'Endpoint host',
-          value: prepared.reg.transport.kind === 'https' ? safeHost(prepared.reg.transport.url) : 'local process'
+          value: targetLabel(prepared.reg.transport)
         },
         ...previews.args.map((a) => ({
           label: `${a.key} (${a.length} characters)`.slice(0, 120),
@@ -768,14 +792,6 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
       classes.clear()
     },
     reconcile
-  }
-}
-
-function safeHost(url: string): string {
-  try {
-    return new URL(url).hostname
-  } catch {
-    return ''
   }
 }
 

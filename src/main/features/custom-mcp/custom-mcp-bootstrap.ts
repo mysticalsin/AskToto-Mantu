@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { app, safeStorage, type IpcMain, type IpcMainInvokeEvent } from 'electron'
 import type { OwnerSessionAuthority } from '../../lifecycle/owner-session-authority'
 import { auditLog } from '../../logger'
+import { spawnStdio } from '../../infra/process/stdio-spawn'
 import { clearMcpApiKey, getMcpApiKey, setMcpApiKey } from '../../mcp/mcpSecrets'
 import {
   connectorCatalog,
@@ -13,12 +14,16 @@ import {
 } from '../connectors'
 import { registerCustomMcpIpc } from '../../ipc/custom-mcp-ipc'
 import { adminManagedContent, managedPolicyAuthority } from '../../store'
+import { isPathAdminOnlyWritable } from '../../win-security'
 import { auditSink } from './audit'
 import { createCustomMcpService, type CustomMcpSecrets, type CustomMcpWire } from './custom-mcp-service'
 import { readCustomMcpPolicy, type CustomMcpPolicy } from './policy'
 import { createCustomMcpRegistry, createFileCustomMcpStore, type CustomMcpStore } from './registry'
 import { createCustomMcpSecretStore } from './secret-store'
-import { createHttpsWire } from './wire'
+import { createStdioLauncher, type StdioLauncher } from './stdio-launch'
+import type { StdioChild } from './stdio-transport'
+import { killTree } from './win-spawn'
+import { createWire } from './wire'
 
 export interface CustomMcpBootstrapDeps {
   ipcMain: Pick<IpcMain, 'handle'>
@@ -30,6 +35,7 @@ export interface CustomMcpBootstrapDeps {
   policy?(): CustomMcpPolicy
   secrets?: CustomMcpSecrets
   wire?: CustomMcpWire
+  stdio?: StdioLauncher
   store?: CustomMcpStore
   confirm?: { issue(request: ConnectorConfirmRequest): Promise<ConfirmOutcome> }
   catalogRevision?(): number
@@ -81,7 +87,15 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
           userManaged = await readUserManaged(deps.userDataPath)
         },
     secrets,
-    wire: deps.wire ?? createHttpsWire(),
+    wire:
+      deps.wire ??
+      createWire({
+        stdio: {
+          spawn: (command, args, options) => spawnStdio(command, args, options) as unknown as StdioChild,
+          killTree: (child) => killTree(child)
+        }
+      }),
+    stdio: deps.stdio ?? createStdioLauncher({ aclTrusted: isPathAdminOnlyWritable }),
     // The shared G64 broker: main mints the proposal, draws the card and takes the owner's decision. Never a renderer id.
     confirm: deps.confirm ?? connectorConfirmBroker(),
     catalogRevision: deps.catalogRevision ?? (() => connectorCatalog.current().revision),
