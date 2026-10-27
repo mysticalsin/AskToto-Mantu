@@ -10,9 +10,11 @@ export const DELETE_ALL_MEETINGS_TITLE = 'Delete all meetings, conversations and
 export const DELETE_ALL_MEETINGS_EMPTY_MESSAGE = 'Delete all meetings, conversations and memory on this device?'
 export const DELETE_ALL_MEETINGS_DETAIL =
   'This permanently removes every saved transcript, the knowledge graph, voice signatures, your conversations, ' +
-  'memory and preferences, suggestions, routines and assistants, setup interview answers, context snapshots, ' +
-  'meeting notes and drafts, crash reports and diagnostics, and the activity logs from this device. This cannot be undone.'
+  'and memory, suggestions, routines and assistants, setup interview answers, context snapshots, ' +
+  'meeting notes and drafts, crash reports and diagnostics, and the time-saved log from this device. ' +
+  'This cannot be undone. Métis keeps your settings, the audit log (no content), erasure receipts and account records.'
 export const DELETE_ALL_MEETINGS_SETTINGS_DESC =
   'Permanently removes every saved meeting transcript, the knowledge graph, voice signatures, conversations, memory, ' +
   'suggestions, routines and assistants, setup interview answers, context snapshots, meeting notes and drafts, ' +
-  'crash reports and diagnostics, and the activity logs from this device. Cannot be undone.'
+  'crash reports and diagnostics, and the time-saved log from this device. Cannot be undone. ' +
+  'Settings, the audit log (no content), erasure receipts and account records are kept.'

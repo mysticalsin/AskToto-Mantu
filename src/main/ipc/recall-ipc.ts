@@ -418,7 +418,7 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
         ...result,
         ok: false,
         error:
-          'Deleted the transcripts, but some other Métis data (a knowledge-store backup, conversations, remembered preferences, voice signatures, import jobs, crash reports or activity logs) could not be removed. Close anything using the meetings folder, then try again.'
+          'Deleted the transcripts, but some other Métis data (a knowledge-store backup, conversations, remembered preferences, voice signatures, import jobs, crash reports or the time-saved log) could not be removed. Close anything using the meetings folder, then try again.'
       }
     }
     return result
