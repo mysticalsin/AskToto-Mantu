@@ -78,11 +78,16 @@ to work, each with a graceful fallback — know about them so you're not surpris
 
 **Secrets/config in dev vs. prod** (`src/main/secrets.ts`): in dev (`!app.isPackaged`) or when
 `ASKTOTO_LOCAL_KEYSTORE` is set, secrets use a FILE backend — a per-install AES-256-GCM key persisted to
-`<userData>/secret-key.bin` (mode `0o600`, wrapped with `safeStorage` when available, migrated in place
-from older raw-key files) — specifically so macOS Keychain doesn't throw an "allow access" prompt on
-every `npm run dev` rebuild (the app's code signature changes on every unsigned dev build, and Keychain
-ties trust to the signature). Packaged builds default to the OS-native `safeStorage` backend (Keychain /
-DPAPI / Linux secret-service) instead. Settings/keys live under `app.getPath('userData')`
+`<userData>/secret-key.bin` (mode `0o600`; wrapped with `safeStorage` only where that is available and not
+forced off, migrated in place from older raw-key files) — specifically so macOS Keychain doesn't throw an "allow
+access" prompt on every `npm run dev` rebuild (the app's code signature changes on every unsigned dev build, and
+Keychain ties trust to the signature). Packaged builds use the OS-native `safeStorage` backend (DPAPI / Linux
+secret-service) — except on macOS, where Electron `safeStorage` is NOT used (ad-hoc builds would prompt for the
+login password during boot): the packaged app keeps the 32-byte master key as a login-Keychain generic password
+written through `/usr/bin/security` (`src/main/infra/process/mac-keychain-key.ts`, service
+`com.mantu.asktoto.master-key`, `.qa.master-key` for the QA identity), migrates it out of `secret-key.bin` after a
+verified read-back, and falls back to the file if the Keychain fails. `ASKTOTO_LOCAL_KEYSTORE=1` set explicitly
+(operator, QA, tests) keeps the pure file keystore and never calls `security`. Settings/keys live under `app.getPath('userData')`
 (`src/main/store.ts`), encrypted with a versioned marker: `ATKENC2` (current, AES-GCM file backend),
 `ATKENC1` (legacy `safeStorage`, migrated to `ATKENC2` on next write when running the file backend), or
 unmarked legacy plaintext (migrated on next write). `app.getPath('userData')` resolves from the app name

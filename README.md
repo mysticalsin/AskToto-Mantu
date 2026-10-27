@@ -222,8 +222,12 @@ native-binary provisioning (sherpa-onnx, ffmpeg), and the roadmap: **[`docs/askt
   both written, but enforcement is switched off in the app itself (`LICENSE_ENFORCEMENT` in `App.tsx` and
   `LICENSE_UI_ENABLED` in `Settings.tsx`), so `licenseGateEnabled` activates nothing today. See
   [`docs/license-platform-plan.md`](docs/license-platform-plan.md).
-- **Encryption at rest.** Settings/keys always encrypted (keychain); transcripts envelope-encrypted
-  (AES-256-GCM) by default — can be disabled per user or locked on via managed config.
+- **Encryption at rest.** Settings/keys always encrypted with an AES-256-GCM master key; transcripts
+  envelope-encrypted by default — can be disabled per user or locked on via managed config. Where the master key
+  lives: on macOS it is kept in your login Keychain (a copy of the Métis folder cannot be decrypted, but other
+  apps running as you could still request it) and falls back to `secret-key.bin` in the app folder, readable by
+  any process running as you, if the Keychain is unavailable; Windows wraps it with DPAPI. Métis does not use
+  Electron `safeStorage` on macOS because, without a Developer ID signature, it prompts for the login password at boot.
 
 ## Hotkeys (global)
 
