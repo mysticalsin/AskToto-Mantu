@@ -238,8 +238,11 @@ export async function eraseDeleteAllResidue(
       continue
     }
     // A partition-bound store is only this owner's files; with no verified partition they cannot be told apart
-    // from another owner's, so they are left for the per-owner erasure flow (delete-all itself needs sign-in).
-    if (found.partitionPaths?.length && !host.partitionId()) continue
+    // from another owner's, so they are left untouched, but never reported as erased (N4): they are `failed`.
+    if (found.partitionPaths?.length && !host.partitionId()) {
+      failed.push(id)
+      continue
+    }
     const eraser = id === 'voiceprints' ? voiceprintEraser(found, host) : pathEraser(found, host)
     let bad = false
     try {

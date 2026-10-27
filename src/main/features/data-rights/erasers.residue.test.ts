@@ -1,10 +1,14 @@
 /** SEC M4: the stores "Delete all my data" used to leave behind, erased by their inventory rows and by the one-button flow. */
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { DATA_STORES, dataStoresFor } from '@shared/data-store-inventory'
-import { createProductionErasers, eraseDeleteAllResidue, type ErasureHost } from './erasers'
+import { DELETE_ALL_ERASED_STORE_IDS, createProductionErasers, eraseDeleteAllResidue, type ErasureHost } from './erasers'
+import { readModuleSource } from '../../../test-helpers/module-source'
+
+const here = dirname(fileURLToPath(import.meta.url))
 
 const roots: string[] = []
 afterEach(() => {
@@ -124,10 +128,23 @@ describe('eraseDeleteAllResidue reports honestly', () => {
     expect(await eraseDeleteAllResidue(hostFor(layout()))).toEqual({ ok: true, failed: [] })
   })
 
-  it('erases device-wide stores even when no partition is verified (none of them is partition-bound)', async () => {
+  it('N4: with no verified partition, device-wide stores are erased and partition-bound stores are reported failed, never silently skipped', async () => {
     const l = layout()
     put(join(l.user, 'voiceprints.bin'))
-    expect((await eraseDeleteAllResidue({ ...hostFor(l), partitionId: () => null })).ok).toBe(true)
+    put(join(l.user, 'conversations', `${'c'.repeat(24)}.bin`))
+    const bound = DELETE_ALL_ERASED_STORE_IDS.filter((id) => DATA_STORES.find((e) => e.id === id)?.partitionPaths?.length)
+    expect(bound.length).toBeGreaterThan(0)
+    const result = await eraseDeleteAllResidue({ ...hostFor(l), partitionId: () => null })
+    expect(result.ok).toBe(false)
+    expect([...result.failed].sort()).toEqual([...bound].sort())
     expect(existsSync(join(l.user, 'voiceprints.bin'))).toBe(false)
+    // Nothing is guessed: with no partition the bound files are left alone rather than swept blindly.
+    expect(existsSync(join(l.user, 'conversations', `${'c'.repeat(24)}.bin`))).toBe(true)
+  })
+
+  it('N4: delete-all resolves the partition asynchronously, not from the synchronous memoryAccess()', () => {
+    const { text } = readModuleSource(here, '../../ipc/recall-ipc')
+    expect(text.includes('await resolveMemoryAccess()')).toBe(true)
+    expect(/(^|[^A-Za-z])memoryAccess\(\)/.test(text)).toBe(false)
   })
 })

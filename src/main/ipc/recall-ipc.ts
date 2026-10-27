@@ -53,7 +53,7 @@ import { purgeGraphArtifacts, scheduleRebuild } from '../graphify'
 import type { ExportService } from '../features/export/export-service'
 import { eraseDeleteAllResidue } from '../features/data-rights/erasers'
 import { brainDir } from '../brain/brain-root'
-import { memoryAccess } from '../memory-partition/memory-access'
+import { resolveMemoryAccess } from '../memory-partition/memory-access'
 
 export interface RecallIpcDependencies {
   ipcMain: Pick<IpcMain, 'handle'>
@@ -377,7 +377,9 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
     // time-saved log and the live-meeting journal live outside the folders above and used to survive this wipe.
     let residue: { ok: boolean; failed: string[] }
     try {
-      const access = memoryAccess()
+      // N4: wait for a pending activation (just signed in) instead of the synchronous snapshot, which can still
+      // be closed here and would make the partition-bound stores look absent.
+      const access = await resolveMemoryAccess()
       residue = await eraseDeleteAllResidue({
         userData: () => app.getPath('userData'),
         partitionId: () => (access.status === 'ok' ? access.partitionId : null),

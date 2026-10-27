@@ -43,7 +43,10 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 })
 vi.mock('electron', () => ({ app: { getPath: () => dirs.userData } }))
 vi.mock('../brain/brain-root', () => ({ brainDir: () => dirs.brain }))
-vi.mock('../memory-partition/memory-access', () => ({ memoryAccess: () => ({ status: 'ok', partitionId: 'legacy' }) }))
+vi.mock('../memory-partition/memory-access', () => ({
+  memoryAccess: () => ({ status: 'ok', partitionId: 'legacy' }),
+  resolveMemoryAccess: async () => ({ status: 'ok', partitionId: 'legacy' })
+}))
 vi.mock('../store', () => ({ getSettings: () => settings }))
 vi.mock('../logger', () => ({ auditLog: mocks.auditLog, mainLog: { warn: vi.fn(), error: vi.fn() } }))
 vi.mock('../brain/ingest', () => ({
