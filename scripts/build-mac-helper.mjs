@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Compile the metis-mac-helper Swift sidecar (native/mac-helper/main.swift → resources/mac-helper/).
+// Compile the metis-mac-helper Swift sidecar (native/mac-helper/*.swift → resources/mac-helper/).
 // Runs in every mac packaging chain BEFORE electron-builder (see package.json predist/dist:local/
 // release:build:mac/release:mas); check-mac-helper.mjs then hard-fails the build if the binary is
 // missing. Non-darwin hosts skip cleanly — the helper is mac-only by definition and Windows packaging
@@ -14,9 +14,11 @@ import { existsSync, mkdirSync, rmSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assertMacHelperSpeechUsage } from './lib/mac-helper-privacy.mjs'
+import { macHelperSwiftSources } from './lib/mac-helper-sources.mjs'
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
-const source = join(repoRoot, 'native', 'mac-helper', 'main.swift')
+// Every top-level Swift file is part of the helper module (main.swift calls into ComputerControl.swift).
+const sources = existsSync(join(repoRoot, 'native', 'mac-helper')) ? macHelperSwiftSources(repoRoot) : []
 const privacyPlist = join(repoRoot, 'native', 'mac-helper', 'Info.plist')
 const outDir = join(repoRoot, 'resources', 'mac-helper')
 const outBinary = join(outDir, 'metis-mac-helper')
@@ -43,7 +45,7 @@ if (process.platform !== 'darwin') {
   process.exit(0)
 }
 
-if (!existsSync(source) || !existsSync(privacyPlist)) {
+if (!sources.some((s) => s.endsWith('main.swift')) || !existsSync(privacyPlist)) {
   console.error('[build-mac-helper] missing Swift source or privacy Info.plist')
   process.exit(1)
 }
@@ -55,7 +57,9 @@ execFileSync('plutil', ['-lint', privacyPlist], { stdio: 'pipe' })
 const wanted = TARGETS.map((t) => t.arch)
 const existing = existsSync(outBinary) ? archesOf(outBinary) : []
 const hasAllSlices = wanted.every((a) => existing.includes(a))
-if (hasAllSlices && statSync(outBinary).mtimeMs >= Math.max(statSync(source).mtimeMs, statSync(privacyPlist).mtimeMs)) {
+// A change to ANY helper source (not just main.swift) must trigger the rebuild.
+const newestInput = Math.max(...sources.map((s) => statSync(s).mtimeMs), statSync(privacyPlist).mtimeMs)
+if (hasAllSlices && statSync(outBinary).mtimeMs >= newestInput) {
   try {
     assertMacHelperSpeechUsage(outBinary, wanted)
     console.log(`[build-mac-helper] universal binary is up to date (${existing.join(', ')}) — skipped`)
@@ -80,8 +84,7 @@ try {
     execFileSync('xcrun', [
       'swiftc', '-O', '-target', target.triple,
       '-Xlinker', '-sectcreate', '-Xlinker', '__TEXT', '-Xlinker', '__info_plist', '-Xlinker', privacyPlist,
-      '-o', slicePaths[i], source
-    ], {
+      '-o', slicePaths[i], ...sources], {
       stdio: 'inherit'
     })
   }
