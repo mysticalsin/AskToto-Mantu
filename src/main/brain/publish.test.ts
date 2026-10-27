@@ -695,6 +695,18 @@ describe('publish.ts — Task MI-5 markdown mirror', () => {
       const total = [...counts.values()].reduce((a, b) => a + b, 0)
       expect(total).toBeLessThanOrEqual(MEETINGS.length + 1)
     })
+
+    it('publishForExtraction writes no page or note card for a recruiting extraction', async () => {
+      await seedCorpus()
+      const x = MeetingExtractionSchema.parse({
+        people: [{ name: 'Candidate Example' }],
+        source_file: MEETINGS[0],
+        call_type: { category: 'recruiting', subtype: 'technical_interview', source: 'mode', confidence: 1 }
+      })
+      await publishForExtraction(s, x, { file: MEETINGS[0], date: '2026-01-01', title: 'Alpha' })
+      expect(existsSync(join(wikiDir(s), 'meetings', `${slugify(MEETINGS[0])}.md`))).toBe(false)
+      expect(existsSync(join(wikiDir(s), 'people', `${slugify('Candidate Example')}.md`))).toBe(false)
+    })
   })
 
   // ── MQA-152: the alias map is built once per batch publish, not once per note card ──────────────────
