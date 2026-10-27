@@ -32,7 +32,8 @@ describe('Settings › Privacy › Your data (G83)', () => {
   it('custom-mcp row says the redacted question goes to opted-in tools, stdio runs locally and the guard is blind to it', () => {
     const row = DATA_DISCLOSURES.find((r) => r.id === 'custom-mcp')
     const text = `${row?.reads} ${row?.leavesDeviceDetail}`
-    expect(text).toMatch(/redacted question/i)
+    expect(text).toMatch(/question \(secrets removed\)/i)
+    expect(text).toMatch(/never meeting content/i)
     expect(text).toMatch(/Use for Ask/)
     expect(text).toMatch(/stdio/i)
     expect(text).toMatch(/local process/i)
@@ -44,7 +45,8 @@ describe('Settings › Privacy › Your data (G83)', () => {
     const text = `${row?.reads} ${row?.leavesDeviceDetail} ${row?.howToDelete}`
     for (const scope of ['Mail.Read', 'Calendars.Read', 'Files.Read']) expect(text).toContain(scope)
     expect(text).toContain('graph.microsoft.com')
-    expect(text).toMatch(/redacted question/i)
+    expect(text).toMatch(/Ask does not use Microsoft 365 in this version/)
+    expect(text).toMatch(/not sent to graph\.microsoft\.com/)
     expect(text).toMatch(/Disconnect/)
     expect(text).not.toMatch(/\.All|ReadWrite|Sites\./)
   })
