@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { renderToolOutput, sanitizeToolOutput, TOOL_OUTPUT_PART_MAX, TOOL_OUTPUT_TOTAL_MAX } from './untrusted-output'
 
@@ -27,6 +29,44 @@ describe('sanitizeToolOutput', () => {
     for (const cp of cps) {
       expect(sanitizeToolOutput([`a${String.fromCodePoint(cp)}b`]).text).toBe('ab')
     }
+  })
+
+  it('strips EVERY Unicode Cf (format) code point, so future additions are covered too [REVIEW-A-P3-1]', () => {
+    const missed: string[] = []
+    let seen = 0
+    const cf = /\p{Cf}/u
+    for (let cp = 0; cp <= 0x10ffff; cp++) {
+      if (cp >= 0xd800 && cp <= 0xdfff) continue
+      const ch = String.fromCodePoint(cp)
+      if (!cf.test(ch)) continue
+      seen++
+      if (sanitizeToolOutput([`a${ch}b`]).text !== 'ab') missed.push(`U+${cp.toString(16).toUpperCase()}`)
+    }
+    expect(seen).toBeGreaterThan(100) // not vacuous: the engine knows the Cf category
+    expect(missed).toEqual([])
+    // The ones the hand-written list used to miss.
+    for (const cp of [0x206a, 0x206f, 0xfff9, 0xfffa, 0xfffb, 0x600, 0x6dd, 0x70f, 0x110bd, 0x1d173]) {
+      expect(sanitizeToolOutput([`a${String.fromCodePoint(cp)}b`]).text).toBe('ab')
+    }
+  })
+
+  it('strips the invisible non-Cf carriers: Mongolian selectors, braille blank, every Cc but tab and newline', () => {
+    for (const cp of [0x180b, 0x180c, 0x180d, 0x180f, 0x2800, 0x115f, 0x1160, 0x3164, 0xffa0, 0x34f]) {
+      expect(sanitizeToolOutput([`a${String.fromCodePoint(cp)}b`]).text).toBe('ab')
+    }
+    for (let cp = 0; cp <= 0x9f; cp++) {
+      if (cp > 0x1f && cp < 0x7f) continue
+      const expected = cp === 9 || cp === 10 ? `a${String.fromCodePoint(cp)}b` : 'ab'
+      expect(sanitizeToolOutput([`a${String.fromCodePoint(cp)}b`]).text, `U+${cp.toString(16)}`).toBe(
+        cp === 13 ? 'a\nb' : expected
+      )
+    }
+  })
+
+  it('keeps the source ASCII-only (the class is written with escapes, no literal invisible characters)', () => {
+    const src = readFileSync(join(__dirname, 'untrusted-output.ts'), 'utf8')
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: asserting the absence of non-ASCII is the point
+    expect(/[^\x00-\x7f]/.test(src)).toBe(false)
   })
 
   it('turns U+2028 / U+2029 into newlines', () => {
