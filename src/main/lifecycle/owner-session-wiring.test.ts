@@ -53,6 +53,18 @@ vi.mock('../infra/storage/draft-transcript-write-state', async (importOriginal) 
   onDraftMeetingFinalizing: vi.fn(() => () => undefined)
 }))
 
+// Pass-through spies: the real bootstraps still run; the tests below read what production handed them.
+vi.mock('../features/custom-mcp', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../features/custom-mcp')>()
+  return { ...real, bootstrapCustomMcp: vi.fn(real.bootstrapCustomMcp) }
+})
+vi.mock('../features/m365', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../features/m365')>()
+  return { ...real, bootstrapM365: vi.fn(real.bootstrapM365) }
+})
+
+import { bootstrapCustomMcp } from '../features/custom-mcp'
+import { bootstrapM365 } from '../features/m365'
 import { checkpointAfterDraftSave } from '../features/meetings/transcript-checkpoint-binding'
 import { onDraftMeetingFinalizing } from '../infra/storage/draft-transcript-write-state'
 import { createRelayRevisionTap, segmentEventToRevisionEvent } from '../features/meetings/relay-revision-adapter'
@@ -95,6 +107,31 @@ function wire() {
   })
   return { ipcMain, wiring }
 }
+
+describe('Microsoft 365 / Entra production wiring (FEATURE-MATRIX F/G)', () => {
+  it('custom MCP gets the session-account Entra token source, and a refused or unsigned request mints nothing', async () => {
+    vi.mocked(bootstrapCustomMcp).mockClear()
+    wire()
+    const deps = vi.mocked(bootstrapCustomMcp).mock.calls[0][0]
+    expect(deps.entraTokens).toBeDefined()
+    // No signed-in session in this test: a valid scope and every refused scope are all closed, never a token.
+    for (const scope of [
+      'api://00000000-0000-4000-8000-000000000001/Mcp.Read',
+      'https://graph.microsoft.com/Mail.Read',
+      'https://contoso.sharepoint.com/Sites.Read',
+      'api://00000000-0000-4000-8000-000000000001/.default'
+    ]) {
+      expect(await deps.entraTokens!.token(scope)).toEqual({ ok: false, kind: 'interaction_required' })
+    }
+  })
+
+  it('the Microsoft 365 policy gate is the real admin policy and is off by default (no admin policy present)', () => {
+    vi.mocked(bootstrapM365).mockClear()
+    wire()
+    const deps = vi.mocked(bootstrapM365).mock.calls[0][0]
+    expect(deps.policyAllows()).toBe(false)
+  })
+})
 
 describe('owner session wiring', () => {
   it('registers the owner session, connector accounts, ledger, journal, artifact, assistant and user memory seams', () => {

@@ -5,7 +5,7 @@ import { registerM365Ipc } from '../../ipc/m365-ipc'
 import { adminConsentUrl } from './admin-consent-url'
 import { m365Scopes } from './scopes'
 import { auditLog } from '../../logger'
-import { createMsalEntraClient, type EntraClient } from './entra-client'
+import { createMsalEntraClient, type EntraClient, type EntraResourceOutcome } from './entra-client'
 import { createGraphRead, type GraphRead, type GraphTokenOutcome } from './graph-read'
 import { createM365Account, type M365Account } from './m365-account'
 import { createM365StateStore, M365_STATE_FILE, type M365StateStore } from './m365-state-store'
@@ -74,6 +74,18 @@ export function bootstrapM365(deps: M365BootstrapDeps): { account: M365Account; 
     void account.onSignedOut()
   })
   return { account, graphRead }
+}
+
+/**
+ * The Entra token source for custom MCP `entra` registrations: the same MSAL app and encrypted cache as sign-in, a
+ * resource-scoped bearer minted silently per call for the signed-in session account only (tenant and allowed domain
+ * checked, any difference fails closed). Never stored or logged. The owner-session wiring passes it to custom MCP.
+ */
+export function createSessionEntraTokenSource(): {
+  token(scope: string): Promise<EntraResourceOutcome>
+} {
+  const client = createMsalEntraClient({ sessionEmail })
+  return { token: (scope) => client.resourceToken(scope) }
 }
 
 /** The signed-in Métis session e-mail (the owner), or null. The M365 account is bound to it. */

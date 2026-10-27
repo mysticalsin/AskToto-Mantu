@@ -16,6 +16,8 @@ import { registerCustomMcpIpc } from '../../ipc/custom-mcp-ipc'
 import { adminManagedContent, managedPolicyAuthority } from '../../store'
 import { isPathAdminOnlyWritableAsync } from '../../win-security'
 import { auditSink } from './audit'
+import { createEntraBearer, type EntraTokenSource } from './entra-auth'
+import { closedEntraTokenSource } from './entra-session-source'
 import { createCustomMcpService, type CustomMcpSecrets, type CustomMcpWire } from './custom-mcp-service'
 import {
   listedHttpsServer,
@@ -57,6 +59,8 @@ export interface CustomMcpBootstrapDeps {
   policy?(): CustomMcpPolicy
   secrets?: CustomMcpSecrets
   wire?: CustomMcpWire
+  /** Production (owner-session wiring) passes the m365 session-account source; absent = closed (mints nothing). */
+  entraTokens?: EntraTokenSource
   stdio?: StdioLauncher
   store?: CustomMcpStore
   confirm?: { issue(request: ConnectorConfirmRequest): Promise<ConfirmOutcome> }
@@ -119,6 +123,8 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
           userManaged = await readUserManaged(deps.userDataPath)
         },
     secrets,
+    // Entra bearer for owner-registered remote servers: the session account only, per call, fail closed (CAP-30 G).
+    entra: createEntraBearer(deps.entraTokens ?? closedEntraTokenSource),
     wire:
       deps.wire ??
       createWire({
@@ -144,7 +150,8 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
     void service.onRevoked({ ownerKey: ref.ownerKey, tenantKey: ref.tenantKey })
   })
   // CAP-30: the Ask research source. Only owner-opted, read-class, single-query tools are ever called (research-source).
-  // Microsoft 365 is not passed yet: it needs the owner opt-in store, so it stays out of Ask until then.
+  // Microsoft 365 Graph is deliberately NOT a research source: mail/calendar/file content never reaches the model
+  // prompt through this seam (no admin-named read-only Graph tool exists), so it stays out of Ask.
   // F8: the gate itself checks the signed-in scope AND the organisation policy (allow, kill switch), not only the scope.
   const researchEnabled = (): boolean => {
     if (scope() === null) return false

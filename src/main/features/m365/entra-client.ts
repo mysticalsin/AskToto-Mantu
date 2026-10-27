@@ -2,6 +2,7 @@
  * The only module in the m365 feature that touches MSAL tokens. Access/refresh/id
  * tokens never leave it: callers get the tenant id claim and granted scope names.
  */
+import { isEntraResourceScope } from '@shared/custom-mcp'
 import { makePca, readConfig } from '../../auth'
 import { classifyEntraError } from './entra-errors'
 import type { GraphTokenOutcome } from './graph-read'
@@ -46,6 +47,20 @@ export interface EntraClient {
   removeResearchAccounts(): Promise<void>
 }
 
+/** Structurally the custom MCP `EntraTokenOutcome` (kept local: features do not import each other's internals). */
+export type EntraResourceOutcome =
+  | { ok: true; token: string }
+  | { ok: false; kind: 'interaction_required' | 'expired' | 'needs_admin_consent' | 'transient' }
+
+export interface EntraResourceTokens {
+  /**
+   * A bearer for ONE delegated resource scope (custom MCP, F1-checked by the caller too), minted silently per call from
+   * the SESSION account only. Fails closed (`interaction_required`) when the session, tenant, allowed domain or the
+   * returned account differs. The token is returned to the caller's request and never stored or logged here.
+   */
+  resourceToken(scope: string): Promise<EntraResourceOutcome>
+}
+
 interface MsalAccount {
   username: string
   tenantId?: string
@@ -75,10 +90,18 @@ export interface EntraClientDeps {
   sessionEmail: () => string | null
   /** Test seam; production builds the MSAL app from the managed config. */
   pca?: () => Promise<MsalLike>
+  /** Test seam; production reads the organisation's tenant and allowed domain from the managed config. */
+  binding?: () => EntraBinding | null
+}
+
+/** What a resource token must match: the organisation's tenant and the sign-in's allowed e-mail domain. */
+export interface EntraBinding {
+  tenantId: string
+  allowedDomain: string
 }
 
 /** Production client: the same app registration and encrypted cache as sign-in (auth.ts is unchanged). */
-export function createMsalEntraClient(deps: EntraClientDeps): EntraClient {
+export function createMsalEntraClient(deps: EntraClientDeps): EntraClient & EntraResourceTokens {
   const pca =
     deps.pca ??
     (async (): Promise<MsalLike> => {
@@ -96,6 +119,8 @@ export function createMsalEntraClient(deps: EntraClientDeps): EntraClient {
       username: name.toLowerCase()
     }
   }
+  const binding = deps.binding ?? ((): EntraBinding | null => readConfig() ?? null)
+  const refused: EntraResourceOutcome ={ ok: false, kind: 'interaction_required' }
   /** The cached account for the Métis session (case-insensitive), as auth.ts does; null when there is none. */
   const sessionAccount = async (app: MsalLike): Promise<MsalAccount | null> => {
     const email = deps.sessionEmail()?.trim().toLowerCase()
@@ -143,6 +168,31 @@ export function createMsalEntraClient(deps: EntraClientDeps): EntraClient {
         if (!account) return { ok: false, kind: 'expired' }
         const r = await app.acquireTokenSilent({ account, scopes: [scope], forceRefresh: false })
         return r?.accessToken ? { ok: true, token: r.accessToken } : { ok: false, kind: 'expired' }
+      } catch (e) {
+        const kind = classifyEntraError(e).kind
+        return { ok: false, kind: kind === 'needs_admin_consent' || kind === 'expired' ? kind : 'transient' }
+      }
+    },
+    async resourceToken(scope) {
+      // Never ask Entra for anything but a delegated single-resource scope (no Graph, SharePoint, Azure, .All, .default).
+      if (!isEntraResourceScope(scope)) return refused
+      const email = deps.sessionEmail()?.trim().toLowerCase()
+      if (!email) return refused
+      const bound = binding()
+      if (!bound?.tenantId || !bound.allowedDomain) return refused
+      if (!email.endsWith(`@${bound.allowedDomain.trim().toLowerCase()}`)) return refused
+      const tenant = bound.tenantId.toLowerCase()
+      try {
+        const app = await pca()
+        const account = await sessionAccount(app)
+        if (!account) return refused
+        if (account.tenantId && account.tenantId.toLowerCase() !== tenant) return refused
+        const r = await app.acquireTokenSilent({ account, scopes: [scope], forceRefresh: false })
+        if (!r) return refused
+        // The result must be for the same session account and tenant; any difference is never used.
+        const got = info(r)
+        if (got.username !== email || got.tenantId.toLowerCase() !== tenant) return refused
+        return r.accessToken ? { ok: true, token: r.accessToken } : { ok: false, kind: 'expired' }
       } catch (e) {
         const kind = classifyEntraError(e).kind
         return { ok: false, kind: kind === 'needs_admin_consent' || kind === 'expired' ? kind : 'transient' }

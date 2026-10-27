@@ -45,7 +45,7 @@ function boot(entra: FakeEntra, fetchImpl: typeof fetch, connected = true) {
 describe('bootstrapM365 owns the Graph token seam [REVIEW-S1011-F11-1]', () => {
   it('does not export createGraphRead: no caller outside the module can wire a token source', () => {
     expect('createGraphRead' in m365).toBe(false)
-    expect(Object.keys(m365).sort()).toEqual(['GRAPH_TOOLS', 'bootstrapM365'])
+    expect(Object.keys(m365).sort()).toEqual(['GRAPH_TOOLS', 'bootstrapM365', 'createSessionEntraTokenSource'])
   })
 
   it('graph-read gets its token only from EntraClient.graphToken, for exactly the tool scope', async () => {
