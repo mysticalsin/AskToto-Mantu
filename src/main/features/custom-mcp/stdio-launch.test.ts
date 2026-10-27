@@ -95,7 +95,7 @@ describe('stdio launcher: pin, ACL and hash verification', () => {
     expect(await l.verify(stdio('/opt/srv/server'), wrongHash)).toMatchObject({ ok: false })
     const good = policyFor({
       ...pinned(),
-      servers: [{ command: { path: '/opt/srv/server', sha256: HASH }, tools: ['search'] }]
+      servers: [{ command: { path: '/opt/srv/server', sha256: HASH, args: [] }, tools: ['search'] }]
     })
     expect(await l.verify(stdio('/opt/srv/server'), good)).toMatchObject({ ok: true })
     expect(l.listed(stdio('/opt/srv/server'), good)).toMatchObject({ listed: true, entry: { tools: ['search'] } })

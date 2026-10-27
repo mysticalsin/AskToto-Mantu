@@ -212,7 +212,7 @@ describe('custom MCP service', () => {
           allowStdio: true,
           stdioExecutables: [{ path: SERVER, sha256: HASH }],
           // Default deny: the admin lists the command and (for stdio) the tools it may run.
-          servers: [{ command: { path: SERVER, sha256: HASH }, tools: ['search_docs'] }],
+          servers: [{ command: { path: SERVER, sha256: HASH, args: [] }, tools: ['search_docs'] }],
           ...over
         }
       })
@@ -266,7 +266,7 @@ describe('custom MCP service', () => {
         customMcp: {
           allowStdio: true,
           stdioExecutables: [{ path: win, sha256: HASH }],
-          servers: [{ command: { path: win, sha256: HASH }, tools: ['search_docs'] }]
+          servers: [{ command: { path: win, sha256: HASH, args: [] }, tools: ['search_docs'] }]
         }
       })
       const { service } = setup({

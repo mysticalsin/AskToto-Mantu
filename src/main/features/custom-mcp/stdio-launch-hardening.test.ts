@@ -394,10 +394,44 @@ describe('F4: interpreter and npx rules follow the resolved file, and unpinned a
       })
     })
 
-    it('an ordinary script keeps working without pinned args', async () => {
+    it('an ordinary script with a pin-only entry (no server list) still launches', async () => {
       const script = '/opt/srv/server.mjs'
       const l = createStdioLauncher(deps(script))
       expect(await l.verify(stdio('node', [script, '--x']), policyFor(pinOnly(script)))).toMatchObject({ ok: true })
+    })
+  })
+
+  describe('F4 (final-push): a listed non-interpreter server must pin its arguments too', () => {
+    it('refuses a plain executable whose list entry pins no args, whatever the renderer passes', async () => {
+      const l = createStdioLauncher(posix(tree(FILE)))
+      const policy = policyFor(pinWithServer(FILE))
+      expect(await l.verify(stdio(FILE, ['--anything']), policy)).toMatchObject({ ok: false, reason: 'not_pinned' })
+      expect(l.pinned(stdio(FILE, ['--anything']), policy)).toBe(false)
+    })
+
+    it('admits it with the exact args pinned, an empty pinned list means "no arguments"', async () => {
+      const l = createStdioLauncher(posix(tree(FILE)))
+      expect(await l.verify(stdio(FILE, ['--ok']), policyFor(pinWithServer(FILE, ['--ok'])))).toMatchObject({ ok: true })
+      expect(await l.verify(stdio(FILE, []), policyFor(pinWithServer(FILE, [])))).toMatchObject({ ok: true })
+      expect(await l.verify(stdio(FILE, ['--evil']), policyFor(pinWithServer(FILE, [])))).toMatchObject({ ok: false })
+    })
+
+    it('node mode: a listed ordinary script without pinned args is refused', async () => {
+      const script = '/opt/srv/server.mjs'
+      const t = tree(script)
+      const m = tree('/opt/managed/node')
+      const l = createStdioLauncher(
+        posix((p) => (p.startsWith('/opt/managed') ? m(p) : t(p)), {
+          spawnDeps: {
+            platform: 'darwin',
+            cmdShimSpawn: (b, a) => ({ command: b, args: a }),
+            resolveManagedNode: () => ({ node: '/opt/managed/node' })
+          }
+        })
+      )
+      expect(await l.verify(stdio('node', [script, '--x']), policyFor(pinWithServer(script)))).toMatchObject({
+        ok: false
+      })
     })
   })
 })

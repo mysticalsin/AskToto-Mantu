@@ -24,7 +24,7 @@ const adminWith = (entry: Record<string, unknown>): string =>
     customMcp: {
       allowStdio: true,
       stdioExecutables: [{ path: SERVER, sha256: HASH }],
-      servers: [{ command: { path: SERVER, sha256: HASH }, ...entry }]
+      servers: [{ command: { path: SERVER, sha256: HASH, args: [] }, ...entry }]
     }
   })
 

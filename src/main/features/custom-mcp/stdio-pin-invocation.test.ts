@@ -110,9 +110,13 @@ describe('the pin covers the invocation: the exact argument vector', () => {
     expect(await winLauncher().verify(stdio(exe, ['/c', 'x']), policy)).toMatchObject({ ok: false })
   })
 
-  it('a non-interpreter pin with no args keeps free arguments; with args it is exact', async () => {
+  it('a non-interpreter pin must pin its args too (final-push F4): no args = refused; with args it is exact', async () => {
     const exe = 'C:\\Tools\\srv.exe'
-    expect(await winLauncher().verify(stdio(exe, ['--any']), policyWith({ path: exe }))).toMatchObject({ ok: true })
+    expect(await winLauncher().verify(stdio(exe, ['--any']), policyWith({ path: exe }))).toMatchObject({
+      ok: false,
+      reason: 'not_pinned'
+    })
+    expect(await winLauncher().verify(stdio(exe, []), policyWith({ path: exe }))).toMatchObject({ ok: false })
     const pinned = policyWith({ path: exe, args: ['--stdio'] })
     expect(await winLauncher().verify(stdio(exe, ['--stdio']), pinned)).toMatchObject({ ok: true })
     expect(await winLauncher().verify(stdio(exe, ['--stdio', '--x']), pinned)).toMatchObject({ ok: false })
@@ -146,7 +150,7 @@ describe('the pin covers the invocation: the exact argument vector', () => {
 
   it('node mode refuses a managed node.exe (or its folder) that is not admin-only writable', async () => {
     const script = 'C:\\Vendor\\mcp\\server.js'
-    const policy = policyWith({ path: script })
+    const policy = policyWith({ path: script, args: [] })
     const probed: string[] = []
     const untrustedNode = winLauncher((p) => {
       probed.push(p)
@@ -165,16 +169,19 @@ describe('the pin covers the invocation: the exact argument vector', () => {
   it('admin envKeys on the entry let a registration set exactly those names', async () => {
     const exe = 'C:\\Tools\\srv.exe'
     const l = winLauncher()
-    expect(await l.verify(stdio(exe, [], { VENDOR_REGION: 'eu' }), policyWith({ path: exe }))).toMatchObject({
+    expect(await l.verify(stdio(exe, [], { VENDOR_REGION: 'eu' }), policyWith({ path: exe, args: [] }))).toMatchObject({
       ok: false,
       reason: 'bad_env'
     })
     const v = await l.verify(
       stdio(exe, [], { VENDOR_REGION: 'eu' }),
-      policyWith({ path: exe, envKeys: ['VENDOR_REGION'] })
+      policyWith({ path: exe, args: [], envKeys: ['VENDOR_REGION'] })
     )
     expect(v).toMatchObject({ ok: true, env: { VENDOR_REGION: 'eu' } })
-    const hook = await l.verify(stdio(exe, [], { NODE_PATH: 'x' }), policyWith({ path: exe, envKeys: ['NODE_PATH'] }))
+    const hook = await l.verify(
+      stdio(exe, [], { NODE_PATH: 'x' }),
+      policyWith({ path: exe, args: [], envKeys: ['NODE_PATH'] })
+    )
     expect(hook).toMatchObject({ ok: false, reason: 'bad_env' })
   })
 })
@@ -225,7 +232,7 @@ describe('windowsVerbatimArguments comes only from cmdShimSpawn', () => {
     expect(plain.ok && plain.windowsVerbatimArguments).toBeFalsy()
 
     const shim = 'C:\\Tools\\srv.cmd'
-    const viaShim = await winLauncher(() => true, true).verify(stdio(shim), policyWith({ path: shim }))
+    const viaShim = await winLauncher(() => true, true).verify(stdio(shim), policyWith({ path: shim, args: [] }))
     expect(viaShim).toMatchObject({ ok: true, windowsVerbatimArguments: true })
   })
 

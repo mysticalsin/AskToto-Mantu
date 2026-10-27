@@ -195,12 +195,12 @@ export function createStdioLauncher(deps: StdioLaunchDeps = {}) {
         s.kind === 'command' && s.sha256 === pin.sha256 && samePinned(s.path)
     )
     if (!server) return null
-    if (interpreter && !server.args) return null
-    // The pin covers the invocation: the registration's arguments (after the script in node mode) must equal the pinned ones.
-    if (server.args) {
-      const given = isNodeMode(t) ? t.args.slice(1) : t.args
-      if (given.length !== server.args.length || given.some((a, i) => a !== server.args![i])) return null
-    }
+    // The pin covers the invocation: a listed server always pins its arguments (an empty list = no arguments), an
+    // interpreter or shell never runs without them, and the registration's own arguments (after the script in node
+    // mode) must equal the pinned ones. A renderer can therefore never choose the arguments of an admin-pinned file.
+    if (!server.args) return null
+    const given = node ? t.args.slice(1) : t.args
+    if (given.length !== server.args.length || given.some((a, i) => a !== server.args![i])) return null
     return { sha256: pin.sha256, server }
   }
 
