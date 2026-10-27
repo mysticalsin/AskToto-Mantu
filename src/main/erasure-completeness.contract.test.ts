@@ -140,10 +140,27 @@ describe('MQA-230 — single-meeting delete erases its derived data without wait
     const ingestSrc = readFileSync(join(__dirname, 'brain', 'ingest.ts'), 'utf8')
     const start = ingestSrc.indexOf('export async function exciseDeletedMeeting')
     expect(start).toBeGreaterThan(-1)
-    const body = ingestSrc.slice(start, start + 600)
+    const body = ingestSrc.slice(start, start + 1000)
     expect(body).toMatch(/removeMeetingExtraction\(s, extractionSlug\(key\)\)/)
     expect(body).toMatch(/delete idx\.ingested\[key\]/)
     expect(body).toMatch(/idx\.revision \+= 1/)
+    // BRAIN-S1: everything derived from the meeting is retracted first, while the extraction still names it.
+    expect(body).toMatch(/await retractMeeting\(s, key\)/)
+    expect(body.indexOf('retractMeeting(s, key)')).toBeLessThan(body.indexOf('removeMeetingExtraction('))
+  })
+
+  it('import cancel goes through deleteMeetingAndRetract (which runs exciseDeletedMeeting)', () => {
+    expect(indexSrc).toMatch(/deleteMeetingAndRetract as deleteMeeting/)
+  })
+
+  it('flagging a meeting confidential retracts its derived data (plan D3)', () => {
+    const body = sliceBetween(
+      'ipcMain.handle(IPC.recallSetConfidential,',
+      'ipcMain.handle(IPC.recallSetCrmPushed',
+      recallIpcSrc
+    )
+    expect(body).toMatch(/retractMeeting\(s, parsed\.data\.file, \{ reason: 'confidential' \}\)/)
+    expect(body.indexOf('retractMeeting(')).toBeLessThan(body.indexOf('publishAll(s)'))
   })
 
   it('the pending entity residue is visible, not silent: brainStatus carries cleanupPending', () => {
