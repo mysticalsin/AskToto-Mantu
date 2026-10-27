@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { resolveWindowsSystemRoot, WINDOWS_SYSTEM_ROOT_FALLBACK } from './windows-system-root'
+import { osReportedDrive, resolveWindowsSystemRoot, WINDOWS_SYSTEM_ROOT_FALLBACK } from './windows-system-root'
 
 /** W4: the Windows system directory never comes from a planted SystemRoot/windir alone. */
 describe('resolveWindowsSystemRoot', () => {
@@ -37,6 +37,21 @@ describe('resolveWindowsSystemRoot', () => {
       WINDOWS_SYSTEM_ROOT_FALLBACK
     )
     expect(resolveWindowsSystemRoot({ SystemRoot: 'D:\\Windows', SystemDrive: 'C:' })).toBe(WINDOWS_SYSTEM_ROOT_FALLBACK)
+  })
+
+  it('AUDIT3-N8: a non-C: root must be corroborated by a drive the OS (not the environment) reports', () => {
+    const env = { SystemRoot: 'D:\\Windows', windir: 'D:\\Windows', SystemDrive: 'D:' }
+    // the OS says the profile lives on C:, so a consistent environment-only D:\Windows is a planted value
+    expect(resolveWindowsSystemRoot(env, 'C:')).toBe(WINDOWS_SYSTEM_ROOT_FALLBACK)
+    // the OS agrees with D:, so the genuine relocated layout is still honoured (any case)
+    expect(resolveWindowsSystemRoot(env, 'd:')).toBe('D:\\Windows')
+    // C:\Windows never needs corroboration
+    expect(resolveWindowsSystemRoot({ SystemRoot: 'C:\\Windows' }, 'D:')).toBe('C:\\Windows')
+    // an unusable OS value is treated as "cannot corroborate"
+    expect(resolveWindowsSystemRoot(env, 'not-a-drive')).toBe(WINDOWS_SYSTEM_ROOT_FALLBACK)
+    expect(osReportedDrive('C:\\Users\\someone')).toBe('C:')
+    expect(osReportedDrive('\\\\server\\share\\home')).toBeUndefined()
+    expect(osReportedDrive(undefined)).toBeUndefined()
   })
 
   it('a planted windir cannot win over a valid SystemRoot', () => {
