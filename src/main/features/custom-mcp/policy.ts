@@ -1,5 +1,6 @@
 import { CUSTOM_MCP_MAX_TOOLS } from '@shared/custom-mcp'
 import { actionDigest } from '../../action-guard'
+import { assertAllowedM365Scope } from '../m365/scopes'
 import { canonicalCommand, canonicalUrl } from './canonical'
 
 /** Resolved enterprise policy for custom MCP servers. Only the admin-managed file can grant. */
@@ -97,11 +98,18 @@ function optList(value: unknown, accept: (v: string) => boolean = () => true): s
 }
 
 /**
- * Owner decision (c): tenant-wide (`*.All`), read-write and `.default` scopes are never accepted in any policy list;
- * only narrow per-user delegated scopes pass.
+ * Owner decision (c): only the exact m365 allowlist (openid, profile, offline_access, User.Read, Mail.Read,
+ * Calendars.Read, Files.Read) is accepted in any policy list. One source of truth: `assertAllowedM365Scope`.
+ * Everything else (Mail.Send, Notes.Create, Sites.Selected, *.All, ReadWrite, .default, qualified URLs) is refused.
  */
-const FORBIDDEN_SCOPE = /\.All$|ReadWrite|\.default$/i
-const narrowScope = (scope: string): boolean => !FORBIDDEN_SCOPE.test(scope)
+const narrowScope = (scope: string): boolean => {
+  try {
+    assertAllowedM365Scope(scope)
+    return true
+  } catch {
+    return false
+  }
+}
 
 /** A server URL with a query or fragment can never be an exact canonical match (a gateway may route on it). */
 const hasQueryOrFragment = (raw: string): boolean => {

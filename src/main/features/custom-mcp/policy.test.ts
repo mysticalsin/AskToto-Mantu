@@ -121,6 +121,33 @@ describe('custom MCP scope hygiene [REVIEW-B-P2-1]', () => {
     expect(p).toMatchObject({ allow: false, deniedRule: 'customMcp.invalid' })
   })
 
+  it.each([
+    'Mail.Send',
+    'Mail.Send.Shared',
+    'Notes.Create',
+    'Sites.Selected',
+    'Chat.Read',
+    'Calendars.Read.Shared',
+    'Tasks.Read.Shared',
+    'https://graph.microsoft.com/Mail.Send',
+    'https://graph.microsoft.com/Mail.Read',
+    'mail.read',
+    'email',
+    'docs.read'
+  ])('rejects %s: only the exact m365 allowlist is accepted (assertAllowedM365Scope)', (scope) => {
+    const p = readCustomMcpPolicy(admin({ servers: [{ url, scopes: [scope] }] }), null)
+    expect(p).toMatchObject({ allow: false, deniedRule: 'customMcp.invalid' })
+    const user = readCustomMcpPolicy(admin({ servers: [{ url }] }), admin({ servers: [{ url, scopes: [scope] }] }))
+    expect(user.deniedRule).toBe('customMcp.invalid')
+  })
+
+  it.each(['openid', 'profile', 'offline_access', 'User.Read', 'Mail.Read', 'Calendars.Read', 'Files.Read'])(
+    'accepts the allowlisted scope %s',
+    (scope) => {
+      expect(readCustomMcpPolicy(admin({ servers: [{ url, scopes: [scope] }] }), null).allow).toBe(true)
+    }
+  )
+
   it('rejects them in a user list too, and accepts narrow read scopes', () => {
     const adminBlock = admin({ servers: [{ url }] })
     expect(
@@ -167,7 +194,7 @@ describe('custom MCP per-organisation allowlist', () => {
   const sha = 'b'.repeat(64)
   const full = {
     servers: [
-      { url: 'HTTPS://Mcp.Example.com:443/mcp/', tools: ['search', 'read'], scopes: ['docs.read'] },
+      { url: 'HTTPS://Mcp.Example.com:443/mcp/', tools: ['search', 'read'], scopes: ['Files.Read'] },
       { command: { path: '/opt/srv', sha256: sha.toUpperCase() } }
     ],
     killSwitch: false,
@@ -186,7 +213,7 @@ describe('custom MCP per-organisation allowlist', () => {
     const p = readCustomMcpPolicy(admin(full), null, false, 'darwin')
     expect(p.allow).toBe(true)
     expect(p.servers).toEqual([
-      { kind: 'url', url: 'https://mcp.example.com/mcp', tools: ['read', 'search'], scopes: ['docs.read'] },
+      { kind: 'url', url: 'https://mcp.example.com/mcp', tools: ['read', 'search'], scopes: ['Files.Read'] },
       { kind: 'command', path: '/opt/srv', sha256: sha, tools: null, scopes: null }
     ])
     expect(p.m365).toEqual({ enabled: true })
@@ -233,26 +260,26 @@ describe('custom MCP per-organisation allowlist', () => {
     const a = readCustomMcpPolicy(
       admin({
         servers: [
-          { url: 'https://a.example/', tools: ['t1', 't2'], scopes: ['s1', 's2'] },
+          { url: 'https://a.example/', tools: ['t1', 't2'], scopes: ['Mail.Read', 'Calendars.Read'] },
           { url: 'https://b.example/' }
         ]
       }),
       admin({
         servers: [
-          { url: 'https://a.example', tools: ['t2', 't3'], scopes: ['s2', 's3'] },
+          { url: 'https://a.example', tools: ['t2', 't3'], scopes: ['Calendars.Read', 'Files.Read'] },
           { url: 'https://c.example/' }
         ]
       })
     )
-    expect(a.servers).toEqual([{ kind: 'url', url: 'https://a.example', tools: ['t2'], scopes: ['s2'] }])
+    expect(a.servers).toEqual([{ kind: 'url', url: 'https://a.example', tools: ['t2'], scopes: ['Calendars.Read'] }])
   })
 
   it('a user list can narrow an admin server with no tool list, but a user tool list on it cannot widen scopes', () => {
     const p = readCustomMcpPolicy(
       admin({ servers: [{ url: 'https://a.example/' }] }),
-      admin({ servers: [{ url: 'https://a.example/', tools: ['t1'], scopes: ['s1'] }] })
+      admin({ servers: [{ url: 'https://a.example/', tools: ['t1'], scopes: ['Mail.Read'] }] })
     )
-    expect(p.servers).toEqual([{ kind: 'url', url: 'https://a.example', tools: ['t1'], scopes: ['s1'] }])
+    expect(p.servers).toEqual([{ kind: 'url', url: 'https://a.example', tools: ['t1'], scopes: ['Mail.Read'] }])
   })
 
   it('a user list never widens: with no admin list it supplies nothing, with an admin list it only narrows', () => {
@@ -293,7 +320,7 @@ describe('custom MCP per-organisation allowlist', () => {
     const variants = [
       { servers: [{ url: 'https://b.example/' }] },
       { servers: [{ url: 'https://a.example/', tools: ['t'] }] },
-      { servers: [{ url: 'https://a.example/', scopes: ['s'] }] },
+      { servers: [{ url: 'https://a.example/', scopes: ['Mail.Read'] }] },
       { servers: [{ url: 'https://a.example/' }], m365: { enabled: true } },
       { servers: [{ url: 'https://a.example/' }], killSwitch: true },
       {}
