@@ -79,3 +79,41 @@ describe('sign-out while a Connect is in flight [REVIEW-S1213-S12-1]', () => {
     expect(existsSync(t.file)).toBe(true)
   })
 })
+
+describe('status() racing a disconnect [REVIEW-S1213-S12-5]', () => {
+  it('a status probe in flight when Disconnect runs reports not_connected and does not re-write the state file', async () => {
+    const t = build(async () => undefined)
+    await createM365StateStore(t.file).write(['User.Read'])
+    t.entra.silentResult = { tenantId: FAKE_TENANT, grantedScopes: ['User.Read'], username: FAKE_SESSION.email }
+    t.entra.beforeSilent = async () => {
+      t.entra.beforeSilent = null
+      await t.account.disconnect()
+    }
+    const r = await t.account.status()
+    expect(r).toEqual({ status: 'not_connected', grantedScopes: [] })
+    expect(existsSync(t.file)).toBe(false)
+  })
+
+  it('after Disconnect a later status() stays not_connected although the session account is still cached', async () => {
+    const t = build(async () => undefined)
+    await createM365StateStore(t.file).write(['User.Read'])
+    t.entra.silentResult = { tenantId: FAKE_TENANT, grantedScopes: ['User.Read'], username: FAKE_SESSION.email }
+    await t.account.disconnect()
+    expect((await t.account.status()).status).toBe('not_connected')
+    expect(t.entra.silentResult?.username).toBe(FAKE_SESSION.email)
+    expect(existsSync(t.file)).toBe(false)
+  })
+})
+
+describe('empty-username account [REVIEW-S1213-F10-a]', () => {
+  it('is refused and removed from the cache, not just refused', async () => {
+    const t = build(async (_a, url) => {
+      void fetch(redirectFor(url))
+    })
+    t.entra.username = ''
+    const r = await t.account.connect({ mail: true })
+    expect(r).toMatchObject({ status: 'blocked_by_policy', error: 'account_mismatch' })
+    expect(t.entra.removed).toEqual([''])
+    expect(existsSync(t.file)).toBe(false)
+  })
+})
