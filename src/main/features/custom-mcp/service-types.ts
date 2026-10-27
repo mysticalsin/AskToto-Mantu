@@ -2,6 +2,7 @@
 // that file stays under the 800-line ratchet. custom-mcp-service.ts re-exports every name, so importers are unchanged.
 import type { ConfirmOutcome, ConnectorAccountScope, ConnectorConfirmRequest } from '../connectors'
 import type { CustomMcpAuditSink } from './audit'
+import type { EntraBearer } from './entra-auth'
 import type { CustomMcpPolicy } from './policy'
 import type { CustomMcpRegistry } from './registry'
 import type { StdioLauncher, StdioPrepare } from './stdio-launch'
@@ -41,6 +42,8 @@ export interface CustomMcpServiceDeps {
   refreshPolicy?(): Promise<void>
   secrets: CustomMcpSecrets
   wire: CustomMcpWire
+  /** Per-call Entra delegated token for `auth.type === 'entra'`. Absent = entra registrations cannot call. */
+  entra?: EntraBearer
   /** The stdio launch gate. Absent = stdio stays refused whatever the policy says. */
   stdio?: StdioLauncher
   scope(): ConnectorAccountScope | null

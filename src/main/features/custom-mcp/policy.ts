@@ -1,4 +1,4 @@
-import { CUSTOM_MCP_MAX_TOOLS } from '@shared/custom-mcp'
+import { CUSTOM_MCP_MAX_TOOLS, isEntraResourceScope } from '@shared/custom-mcp'
 import { assertAllowedM365Scope } from '@shared/m365-scopes'
 import { actionDigest } from '../../action-guard'
 import { canonicalCommand, canonicalUrl } from './canonical'
@@ -103,6 +103,8 @@ function optList(value: unknown, accept: (v: string) => boolean = () => true): s
  * Everything else (Mail.Send, Notes.Create, Sites.Selected, *.All, ReadWrite, .default, qualified URLs) is refused.
  */
 const narrowScope = (scope: string): boolean => {
+  // A delegated scope for one remote MCP resource (entra bearer): api://<guid>/<name> or https://<host>/<name>.
+  if (isEntraResourceScope(scope)) return true
   try {
     assertAllowedM365Scope(scope)
     return true
@@ -181,9 +183,7 @@ function parseM365(value: unknown): { enabled: boolean } | null {
 
 /** Identity of an allowlist entry (canonical URL, or canonical path plus pinned hash). */
 export const serverKey = (s: PolicyServer): string =>
-  s.kind === 'url'
-    ? `url:${s.url}`
-    : `cmd:${s.path}:${s.sha256}${s.args ? `:args:${JSON.stringify(s.args)}` : ''}`
+  s.kind === 'url' ? `url:${s.url}` : `cmd:${s.path}:${s.sha256}${s.args ? `:args:${JSON.stringify(s.args)}` : ''}`
 
 const narrowList = (a: readonly string[] | null, b: readonly string[] | null): string[] | null =>
   a === null ? (b === null ? null : [...b]) : b === null ? [...a] : a.filter((x) => b.includes(x))
@@ -265,6 +265,10 @@ export function listedHttpsServer(
   const entry = url === null ? undefined : policy.servers.find((s) => s.kind === 'url' && s.url === url)
   return entry ? { listed: true, entry } : { listed: false }
 }
+
+/** Does the admin's entry for this server name the entra scope? No entry or no scopes list = no (default deny). */
+export const scopeListed = (entry: PolicyServer | null, scope: string): boolean =>
+  entry !== null && entry.scopes !== null && entry.scopes.includes(scope)
 
 /** Is this tool allowed by the server's own tools list (no list = every tool)? */
 export const toolListed = (entry: PolicyServer | null, tool: string): boolean =>

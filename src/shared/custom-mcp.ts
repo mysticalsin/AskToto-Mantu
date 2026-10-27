@@ -57,9 +57,38 @@ export type CustomMcpState = (typeof CUSTOM_MCP_STATES)[number]
 export const CustomMcpIdSchema = z.string().regex(CUSTOM_MCP_ID)
 const ToolNameSchema = z.string().regex(/^[A-Za-z0-9_.-]{1,64}$/)
 
+const ENTRA_API_SCOPE =
+  /^api:\/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/([A-Za-z0-9][A-Za-z0-9._-]{0,63})$/i
+const ENTRA_HTTPS_SCOPE =
+  /^https:\/\/([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+)\/([A-Za-z0-9][A-Za-z0-9._-]{0,63})$/i
+/** First-party Microsoft token audiences: a Graph or sign-in token is never sent to a third-party MCP server. */
+const MICROSOFT_FIRST_PARTY =
+  /(^|\.)(microsoft\.com|microsoft\.us|microsoftonline\.com|microsoftonline\.us|office\.com|office365\.com|windows\.net|microsoftgraph\.com)$/i
+
+/**
+ * A delegated Entra scope for one remote MCP resource: `api://<guid>/<name>` or `https://<host>/<name>`. `.default`,
+ * IP hosts, credentials, extra path segments and Microsoft first-party audiences (Graph) are refused.
+ */
+export function isEntraResourceScope(scope: unknown): scope is string {
+  if (typeof scope !== 'string' || scope.length > 256) return false
+  const api = ENTRA_API_SCOPE.exec(scope)
+  if (api) return api[1].toLowerCase() !== '.default'
+  const https = ENTRA_HTTPS_SCOPE.exec(scope)
+  if (!https) return false
+  const host = https[1]
+  if (/^[0-9.]+$/.test(host) || MICROSOFT_FIRST_PARTY.test(host)) return false
+  return https[5].toLowerCase() !== '.default'
+}
+
 export const CustomMcpAuthSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('none') }).strict(),
   z.object({ type: z.literal('bearer') }).strict(),
+  z
+    .object({
+      type: z.literal('entra'),
+      scope: z.string().refine(isEntraResourceScope, 'invalid entra scope')
+    })
+    .strict(),
   z.object({ type: z.literal('header'), headerName: z.string().regex(/^X-[A-Za-z0-9-]{1,40}$/) }).strict()
 ])
 export type CustomMcpAuth = z.infer<typeof CustomMcpAuthSchema>
@@ -120,4 +149,5 @@ export interface CustomMcpView {
 
 export type CustomMcpResponse<T extends object = object> =
   | ({ ok: true } & T)
-  | { ok: false; error: CustomMcpRefusal; rule?: string }
+  /** `status: 'expired'` = the owner's Microsoft sign-in must be renewed (entra bearer); a closed word, never text. */
+  | { ok: false; error: CustomMcpRefusal; rule?: string; status?: 'expired' }
