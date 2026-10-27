@@ -139,11 +139,8 @@ export async function seatInScope(
   if (tier && tiers.includes(tier)) return true
   for (const groupId of groups) {
     const members = await store.listGroupMembers(groupId)
-    const matched = members.some(
-      (m) =>
-        (m.kind === 'device' && m.member === seat.device_id) ||
-        (m.kind === 'email' && seat.sso_email != null && m.member.toLowerCase() === seat.sso_email.toLowerCase())
-    )
+    // SEC-T H1 hotfix: device-claimed e-mail is unverified; e-mail membership grants nothing until verified identity ships (2.12).
+    const matched = members.some((m) => m.kind === 'device' && m.member === seat.device_id)
     if (matched) return true
   }
   return false

@@ -206,9 +206,8 @@ export function resolveSeatToGroup(
     const resolved = resolveSeatGroup(seat, issued, now)
     if (resolved) return resolved
   }
-  const email = (seat.sso_email || '').trim().toLowerCase()
-  const emailMember = email ? members.find((m) => m.kind === 'email' && m.member.trim().toLowerCase() === email) : undefined
-  const matched = emailMember ?? members.find((m) => m.kind === 'device' && m.member === seat.device_id)
+  // SEC-T H1 hotfix: device-claimed e-mail is unverified; e-mail membership grants nothing until verified identity ships (2.12).
+  const matched = members.find((m) => m.kind === 'device' && m.member === seat.device_id)
   if (!matched) return null
   return { groupId: matched.group_id, tier: groupTierById.get(matched.group_id) ?? DEFAULT_TIER }
 }

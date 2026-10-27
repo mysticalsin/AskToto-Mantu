@@ -159,7 +159,10 @@ describe('GET /v1/admin/groups', () => {
     )
     expect(empty.groups[0]).toMatchObject({ members: 0, licensesIssued: 0, licensesActive: 0, seatsLive: 0, lastActiveAt: null })
 
+    // SEC-T H1 hotfix: device-claimed e-mail is unverified; e-mail membership grants nothing until verified identity ships (2.12).
+    // The seat is therefore tied to the group by device-id membership; the e-mail member still counts as a member.
     await store.putGroupMember({ group_id: groupId, member: 'member@example.test', kind: 'email', added_at: NOW, added_by: 'owner@example.test' })
+    await store.putGroupMember({ group_id: groupId, member: 'dev-amaris-1', kind: 'device', added_at: NOW, added_by: 'owner@example.test' })
     await store.upsertSeat(seat({ device_id: 'dev-amaris-1', sso_email: 'member@example.test', last_seen: NOW }))
 
     const generated = await json<{ jti: string }>(
@@ -170,7 +173,7 @@ describe('GET /v1/admin/groups', () => {
     const populated = await json<{
       groups: { members: number; licensesIssued: number; licensesActive: number; seatsLive: number; lastActiveAt: number | null }[]
     }>(await call('GET', '/v1/admin/groups', store))
-    expect(populated.groups[0]).toMatchObject({ members: 1, licensesIssued: 1, licensesActive: 1, seatsLive: 1, lastActiveAt: NOW })
+    expect(populated.groups[0]).toMatchObject({ members: 2, licensesIssued: 1, licensesActive: 1, seatsLive: 1, lastActiveAt: NOW })
   })
 })
 
@@ -181,6 +184,8 @@ describe('GET /v1/admin/groups/:id', () => {
     const groupId = created.group.id
     await call('POST', `/v1/admin/groups/${groupId}/members`, store, { member: 'member@example.test', kind: 'email' })
     await store.upsertSeat(seat({ device_id: 'dev-amaris-1', sso_email: 'member@example.test' }))
+    // SEC-T H1 hotfix: the seat joins the group by device id; its claimed e-mail alone grants nothing (2.12 restores verified e-mail).
+    await call('POST', `/v1/admin/groups/${groupId}/members`, store, { member: 'dev-amaris-1', kind: 'device' })
     await call('POST', `/v1/admin/groups/${groupId}/licenses/generate`, store, { days: 30, member: 'member@example.test' })
 
     const res = await call('GET', `/v1/admin/groups/${groupId}`, store)
@@ -193,7 +198,7 @@ describe('GET /v1/admin/groups/:id', () => {
       activity: { action: string }[]
     }>(res)
     expect(body.group.id).toBe(groupId)
-    expect(body.members).toEqual([{ member: 'member@example.test', kind: 'email', addedAt: NOW, addedBy: 'owner@example.test' }])
+    expect(body.members).toContainEqual({ member: 'member@example.test', kind: 'email', addedAt: NOW, addedBy: 'owner@example.test' })
     expect(body.licenses).toHaveLength(1)
     expect(body.licenses[0].tier).toBe('metis')
     expect(body.licenses[0].member).toBe('member@example.test')
