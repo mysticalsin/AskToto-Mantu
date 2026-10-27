@@ -19,7 +19,15 @@ import { EmbedView } from './views/EmbedView'
 // is src/main only), so dynamic import is safe here, and Vite splits it into its own chunk.
 const GraphView = lazy(() => import('./views/GraphView').then((m) => ({ default: m.GraphView })))
 
-function LoadingOrError({ loading, error }: { loading: boolean; error: string | null }) {
+function LoadingOrError({
+  loading,
+  error,
+  onRetry
+}: {
+  loading: boolean
+  error: string | null
+  onRetry: () => void
+}) {
   if (loading) {
     return (
       <div className="flex h-64 items-center justify-center text-sm text-white/40">
@@ -34,6 +42,13 @@ function LoadingOrError({ loading, error }: { loading: boolean; error: string | 
             brain bridge). Prefixing every one with "Failed to load data.json" told a user inside
             Métis — where data.json is never read — to go fix a file that is not involved. */}
         <p className="text-sm text-rose-300">{error}</p>
+        <button
+          type="button"
+          onClick={onRetry}
+          className="mt-4 rounded-md border border-white/20 px-3 py-1.5 text-sm text-white/80 hover:bg-white/10"
+        >
+          Try again
+        </button>
       </div>
     )
   }
@@ -41,7 +56,7 @@ function LoadingOrError({ loading, error }: { loading: boolean; error: string | 
 }
 
 function DashboardRoutes() {
-  const { data, loading, error, stale, status, refreshStatus } = useDashboardData()
+  const { data, loading, error, stale, status, refreshStatus, reload } = useDashboardData()
   // Key the boundary on the route so switching tabs remounts it fresh and clears a prior view's error;
   // NavBar sits outside it, so navigation always recovers a crashed view.
   const { pathname } = useLocation()
@@ -68,7 +83,7 @@ function DashboardRoutes() {
         </div>
       )}
       {!data ? (
-        <LoadingOrError loading={loading} error={error} />
+        <LoadingOrError loading={loading} error={error} onRetry={reload} />
       ) : (
         <ErrorBoundary key={pathname}>
           <Routes>
@@ -102,11 +117,11 @@ function DashboardRoutes() {
 }
 
 function EmbedRoute() {
-  const { data, loading, error, stale } = useDashboardData()
+  const { data, loading, error, stale, reload } = useDashboardData()
   if (!data) {
     return (
       <div className="min-h-screen bg-[var(--color-mantu-bg)]">
-        <LoadingOrError loading={loading} error={error} />
+        <LoadingOrError loading={loading} error={error} onRetry={reload} />
       </div>
     )
   }

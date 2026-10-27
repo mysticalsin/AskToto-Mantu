@@ -53,7 +53,7 @@ describe('MQA-221 — a failed refresh is never swallowed behind a good snapshot
   })
 
   it('the page renders the staleness, instead of only storing it', () => {
-    expect(app).toMatch(/const \{ data, loading, error, stale \} = useDashboardData\(\)/)
+    expect(app).toMatch(/const \{ data, loading, error, stale(, status, refreshStatus)?, reload \} = useDashboardData\(\)/)
     expect(app).toMatch(/\{data && stale &&/)
     expect(app).toMatch(/Showing the last successful read\. The latest refresh failed/)
     expect(app).toMatch(/role="status"/)
@@ -142,5 +142,22 @@ describe('Update Intelligence is a real click on the live dashboard', () => {
     expect(hook).toMatch(/setStatus\(\{ error: INTELLIGENCE_STATUS_UNAVAILABLE_COPY \}\)/)
     expect(hook).toMatch(/shouldReloadForBrainStatus\(\{[\s\S]{0,200}wasUnavailable,/)
     expect(hook).toContain('wasUnavailable = false')
+  })
+})
+
+describe('MI-1 — the live brain read can never hang the dashboard forever', () => {
+  it('reads getData through withTimeout (8000 ms, labelled)', () => {
+    expect(hook).toMatch(/import \{ withTimeout \} from '\.\/with-timeout'/)
+    expect(hook).toMatch(/withTimeout\(\s*window\.intelligence!\.getData\(\),\s*8000,\s*'intelligence\.getData'\s*\)/)
+  })
+
+  it('never loads data.example.json (no demo data, ever)', () => {
+    expect(hook).not.toMatch(/data\.example\.json/)
+  })
+
+  it('exposes a retry and the fatal screen offers it', () => {
+    expect(hook).toMatch(/reload/)
+    expect(app).toMatch(/Try again/)
+    expect(app).toMatch(/onRetry/)
   })
 })
