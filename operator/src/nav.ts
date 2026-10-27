@@ -25,6 +25,7 @@ export const NAV_SECTIONS = [
       { id: 'keys', label: 'Keys' },
       { id: 'connectors', label: 'Connectors' },
       { id: 'models', label: 'Models' },
+      { id: 'brain', label: 'Brain privacy' },
       { id: 'audit', label: 'Audit' },
       { id: 'settings', label: 'Settings' }
     ]
@@ -42,6 +43,7 @@ export type NavId =
   | 'keys'
   | 'connectors'
   | 'models'
+  | 'brain'
   | 'audit'
   | 'settings'
 

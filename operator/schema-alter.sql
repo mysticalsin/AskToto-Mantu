@@ -242,6 +242,22 @@ CREATE TABLE IF NOT EXISTS model_policy_history (
   updated_by TEXT NOT NULL
 );
 
+-- Fleet brain policy (enterprise plan S4): one row (id='fleet'), the owner's decisions on what the second brain may
+-- keep. A wholly new table, same documented exception as model_policy above. Owned by operator/src/brain-policy.ts.
+CREATE TABLE IF NOT EXISTS brain_policy (
+  id TEXT PRIMARY KEY,
+  policy_json TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  updated_by TEXT NOT NULL
+);
+
+-- Every saved brain policy, append-only, so an older version can be read back.
+CREATE TABLE IF NOT EXISTS brain_policy_history (
+  version INTEGER PRIMARY KEY,
+  policy_json TEXT NOT NULL,
+  updated_by TEXT NOT NULL
+);
+
 -- M2-0107 durable speech reservations/grants; intentionally metadata-only, never audio or transcripts.
 CREATE TABLE IF NOT EXISTS speech_sessions (
   id TEXT PRIMARY KEY,

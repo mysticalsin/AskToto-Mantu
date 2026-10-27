@@ -29,6 +29,7 @@ export const titles: Record<string, string> = {
   keys: 'Keys',
   connectors: 'Connectors',
   models: 'Models',
+  brain: 'Brain privacy',
   audit: 'Audit',
   settings: 'Settings',
   map: 'Realtime'
