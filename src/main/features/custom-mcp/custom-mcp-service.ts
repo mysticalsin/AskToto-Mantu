@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import type { ConnectorOperation, ConnectorRefusalReason } from '@shared/connector-catalog'
 import type { ConnectorEffectClass } from '@shared/connector-effects'
-import { CONNECTOR_CONFIRM_MAX_DETAILS, type ConnectorConfirmDetail } from '@shared/connector-confirm'
+import { CONNECTOR_CONFIRM_MAX_DETAILS } from '@shared/connector-confirm'
 import type { McpEffectInput } from '@shared/mcp-effects'
 import type {
   CustomMcpDraftPayload,
@@ -36,7 +36,9 @@ import {
 import { fullArgs, previewArgs, safeBytes, type ArgPreview } from './arg-preview'
 import { customToolEffectClass, raiseWithHints } from './effect-class'
 import { checkHttpsEndpoint, customAddressGuard } from './endpoint-guard'
+import { entraScopeRule } from './entra-auth'
 import { listedHttpsServer, policyDigest, toolListed, urlShapeRefusal, type CustomMcpPolicy } from './policy'
+import { REFUSAL_FOR, toolLine, type EntraFailure, type FailResponse } from './service-helpers'
 import type { CustomMcpRegistry, Registration } from './registry'
 import {
   createSessionGate,
@@ -79,17 +81,6 @@ export interface CallData {
   observation?: string
 }
 
-const REFUSAL_FOR: Partial<Record<ConnectorRefusalReason, CustomMcpRefusal>> = {
-  catalog_changed: 'catalog_changed',
-  input_invalid: 'invalid_input',
-  not_approved: 'not_approved',
-  grant_stale: 'policy_blocked',
-  account_not_ready: 'review_required',
-  account_unavailable: 'not_found',
-  op_unknown: 'tool_not_allowed',
-  effect_uncertain: 'effect_uncertain'
-}
-
 export function createCustomMcpService(deps: CustomMcpServiceDeps) {
   const now = deps.now ?? Date.now
   const reviewTtl = deps.reviewTtlMs ?? CUSTOM_MCP_REVIEW_TTL_MS
@@ -119,8 +110,12 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     return e
   }
 
-  const fail = (error: CustomMcpRefusal, rule?: string): { ok: false; error: CustomMcpRefusal; rule?: string } =>
-    rule ? { ok: false, error, rule } : { ok: false, error }
+  const fail = (error: CustomMcpRefusal, rule?: string, status?: 'expired'): FailResponse => ({
+    ok: false,
+    error,
+    ...(rule ? { rule } : {}),
+    ...(status ? { status } : {})
+  })
 
   /** The first policy rule that no longer admits this registration, or null. Rechecked at boot, list, confirm and call. */
   function admits(reg: Registration, policy: CustomMcpPolicy): string | null {
@@ -134,7 +129,10 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
       if (!check.ok) return check.rule
       const shape = urlShapeRefusal(policy, reg.transport.url)
       if (shape) return shape
-      if (!listedHttpsServer(policy, reg.transport.url).listed) return 'customMcp.serverNotListed'
+      const listed = listedHttpsServer(policy, reg.transport.url)
+      if (!listed.listed) return 'customMcp.serverNotListed'
+      const scopeRule = entraScopeRule(reg.auth, listed.entry)
+      if (scopeRule) return scopeRule
     }
     if (reg.tools.length > policy.maxTools) return 'customMcp.maxTools'
     return null
@@ -151,16 +149,27 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     return listed.listed && listed.entry?.tools?.includes(tool) ? null : 'customMcp.toolNotListed'
   }
 
-  function headersFor(reg: Registration): Record<string, string> | null {
+  /** Headers for one wire call. An entra token is fetched here, per call, and goes nowhere but the request. */
+  async function headersFor(reg: Registration, onFail?: EntraFailure): Promise<Record<string, string> | null> {
     if (reg.auth.type === 'none') return {}
+    if (reg.auth.type === 'entra') {
+      const r = (await deps.entra?.headers(reg.auth.scope)) ?? { ok: false as const, refusal: 'call_failed' as const }
+      if (r.ok) return r.headers
+      onFail?.(r)
+      return null
+    }
     const secret = deps.secrets.has(reg.id) ? deps.secrets.get(reg.id) : ''
     if (!secret) return null
     return reg.auth.type === 'bearer' ? { Authorization: `Bearer ${secret}` } : { [reg.auth.headerName]: secret }
   }
 
-  function targetFor(reg: Registration, policy: CustomMcpPolicy): WireTarget | null {
+  async function targetFor(
+    reg: Registration,
+    policy: CustomMcpPolicy,
+    onFail?: EntraFailure
+  ): Promise<WireTarget | null> {
     if (reg.transport.kind === 'stdio') return deps.stdio ? stdioTarget(deps.stdio, reg.transport, policy) : null
-    const headers = headersFor(reg)
+    const headers = await headersFor(reg, onFail)
     return headers
       ? { url: reg.transport.url, headers, guard: customAddressGuard(policy), maxTools: policy.maxTools }
       : null
@@ -189,7 +198,7 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
       transport: reg.transport.kind,
       target: targetLabel(reg.transport),
       authType: reg.auth.type,
-      hasSecret: reg.auth.type === 'none' ? false : deps.secrets.has(reg.id),
+      hasSecret: reg.auth.type === 'none' || reg.auth.type === 'entra' ? false : deps.secrets.has(reg.id),
       state: reg.state,
       health: reg.health,
       tools,
@@ -242,8 +251,9 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     const policy = deps.policy()
     const rule = admits(reg, policy)
     if (rule) return fail('policy_blocked', rule)
-    const target = targetFor(reg, policy)
-    if (!target) return fail('invalid_input')
+    let entraFail: Parameters<EntraFailure>[0] | undefined
+    const target = await targetFor(reg, policy, (f) => (entraFail = f))
+    if (!target) return fail(entraFail?.refusal ?? 'invalid_input', undefined, entraFail?.status)
     let raw: unknown[]
     try {
       raw = await gate.run(reg.id, () => deps.wire.listTools(target))
@@ -346,12 +356,14 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
       }
       const shape = urlShapeRefusal(policy, payload.transport.url)
       if (shape) return fail('endpoint_refused', shape)
-      if (!listedHttpsServer(policy, payload.transport.url).listed) {
-        return fail('policy_blocked', 'customMcp.serverNotListed')
-      }
+      const listed = listedHttpsServer(policy, payload.transport.url)
+      if (!listed.listed) return fail('policy_blocked', 'customMcp.serverNotListed')
+      const scopeRule = entraScopeRule(payload.auth, listed.entry)
+      if (scopeRule) return fail('policy_blocked', scopeRule)
     }
     const secret = payload.secret?.trim()
-    if (payload.auth.type !== 'none' && !secret) return fail('invalid_input')
+    // An entra registration carries no secret (its token is fetched per call); every other auth type needs one.
+    if (payload.auth.type === 'entra' ? !!secret : payload.auth.type !== 'none' && !secret) return fail('invalid_input')
     const created = await deps.registry.create({
       label: payload.label,
       transport: payload.transport,
@@ -391,19 +403,6 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     if (rule) return fail('policy_blocked', rule)
     if (reg.reviewToken.digest !== reviewDigest(reg, policy)) return fail('review_required')
     return { ok: true, reg }
-  }
-
-  const toolLine = (tool: Registration['tools'][number]): ConnectorConfirmDetail => {
-    const cls = customToolEffectClass(tool)
-    return {
-      label: `Tool: ${tool.name}`,
-      value:
-        cls === 'read'
-          ? 'Only reads.'
-          : cls === 'send'
-            ? 'Sends, and cannot be taken back.'
-            : 'Changes things, and cannot be undone.'
-    }
   }
 
   /**
@@ -490,6 +489,8 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
   function buildExecutor(reg: Registration, scope: ConnectorAccountScope, signal?: AbortSignal) {
     /** Why the last wire call failed, when it has a typed refusal of its own. */
     let cause: CustomMcpRefusal | null = null
+    /** An entra token could not be had: not the server's fault, so it never feeds the health counter. */
+    let tokenFailed: { status?: 'expired' } | null = null
     remember(reg)
     const accountRef = deriveConnectorAccountRef(scope, 'custom-mcp', reg.id)
     const operations: ConnectorOperation[] = reg.tools
@@ -516,7 +517,10 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     for (const op of operations) {
       const tool = op.opId.slice(opIdFor(reg.id, '').length)
       handlers[op.opId] = async (input: never) => {
-        const target = targetFor(reg, deps.policy())
+        const target = await targetFor(reg, deps.policy(), (f) => {
+          cause = f.refusal
+          tokenFailed = f.status ? { status: f.status } : {}
+        })
         if (!target) return { ok: false }
         let result: Awaited<ReturnType<CustomMcpWire['callTool']>>
         try {
@@ -590,7 +594,7 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
         if (signal === 'operation_succeeded') {
           failures.delete(reg.id)
           if (reg.health !== 'healthy') await deps.registry.update(reg.id, (r) => ({ ...r, health: 'healthy' }))
-        } else if (signal === 'transient_failure') {
+        } else if (signal === 'transient_failure' && !tokenFailed) {
           const count = (failures.get(reg.id) ?? 0) + 1
           failures.set(reg.id, count)
           if (count >= FAILING_AFTER) await deps.registry.update(reg.id, (r) => ({ ...r, health: 'failing' }))
@@ -606,10 +610,20 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
       writeGate
       // The executor's own audit lines are not forwarded: each call is exactly one `custom_mcp.call` line.
     })
-    return { executor, accountRef, revision: reg.catalogRevision, cause: () => cause }
+    return {
+      executor,
+      accountRef,
+      revision: reg.catalogRevision,
+      cause: () => cause,
+      expired: () => (tokenFailed as { status?: 'expired' } | null)?.status
+    }
   }
 
   const refusalOf = (reason: ConnectorRefusalReason): CustomMcpRefusal => REFUSAL_FOR[reason] ?? 'call_failed'
+  const failed = (
+    p: { cause(): CustomMcpRefusal | null; expired(): 'expired' | undefined },
+    reason: ConnectorRefusalReason
+  ) => fail(p.cause() ?? refusalOf(reason), undefined, p.expired())
 
   async function prepare(id: string, tool: string, signal?: AbortSignal) {
     const scope = deps.scope()
@@ -680,7 +694,7 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
         accountRef: prepared.accountRef
       })
       if (result.ok) return { ok: true as const, effect: 'read' as const, output: result.output }
-      return fail(prepared.cause() ?? refusalOf(result.reason))
+      return failed(prepared, result.reason)
     }
     const parsed = boundedArgsSchema(tool).safeParse(input.args)
     if (!parsed.success) return fail('invalid_input')
@@ -731,7 +745,7 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
       accountRef: fresh.accountRef,
       approval: outcome.approval
     })
-    if (!result.ok) return fail(fresh.cause() ?? refusalOf(result.reason))
+    if (!result.ok) return failed(fresh, result.reason)
     return {
       ok: true as const,
       effect: 'create' as const,
