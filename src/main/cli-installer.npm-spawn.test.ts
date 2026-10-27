@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve as resolvePath } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('electron')
@@ -76,11 +76,15 @@ describe('MQA-287 — managed Dust npm spawn never uses PATH npm or the shebang 
   })
 
   it('the managed npm plan runs the managed node with no ELECTRON_RUN_AS_NODE', () => {
+    // Platform-native fixtures: the resolver builds candidates with path.join, so a POSIX literal never
+    // matches on Windows (PR #630 triage item C).
+    const managedNode = resolvePath('/managed', 'bin', 'node')
+    const managedCli = join(resolvePath('/managed'), 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js')
     const plan = planNpmInstallSpawn({
-      portableNode: '/managed/bin/node',
-      exists: (p) => p === '/managed/bin/node' || p === '/managed/lib/node_modules/npm/bin/npm-cli.js'
+      portableNode: managedNode,
+      exists: (p) => p === managedNode || p === managedCli
     })
-    expect(plan.command).toBe('/managed/bin/node')
+    expect(plan.command).toBe(managedNode)
     expect(plan.command).not.toBe(process.execPath)
     expect(plan.env).not.toHaveProperty('ELECTRON_RUN_AS_NODE')
   })

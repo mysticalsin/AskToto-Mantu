@@ -127,7 +127,10 @@ describe('windows-acceptance.yml contract', () => {
     for (const id of CHECK_IDS) {
       const calls = code.match(new RegExp(`checks\\.mjs ${id}\\b`, 'g')) ?? []
       expect(calls, id).toHaveLength(1)
-      expect(runner, id).toMatch(new RegExp(`(^|\\n)\\s+('${id}': \\w+|${id})[,\\n]`))
+      // [,\r\n]: a Windows checkout with autocrlf ends the line with \r before \n (PR #630 triage item B).
+      const implemented = new RegExp(`(^|\\n)\\s+('${id}': \\w+|${id})[,\\r\\n]`)
+      expect(runner, id).toMatch(implemented)
+      expect(runner.replace(/\r?\n/g, '\r\n'), `${id} (CRLF checkout)`).toMatch(implemented)
     }
   })
 

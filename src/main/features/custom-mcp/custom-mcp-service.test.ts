@@ -96,7 +96,9 @@ function setup(opts: { tools?: unknown[]; policyJson?: string; stdio?: StdioLaun
     registry,
     confirm: broker,
     catalogRevision: () => catalogRev,
-    policy: () => readCustomMcpPolicy(adminJson, null),
+    // Pins are canonicalised for the same platform the injected launcher uses, so a Windows CI host does not
+    // turn a darwin fixture pin into `\opt\srv\server` (PR #630 triage item C).
+    policy: () => readCustomMcpPolicy(adminJson, null, false, opts.stdio?.platform ?? process.platform),
     secrets: {
       set: (id, v) => void secrets.set(id, v),
       get: (id) => secrets.get(id) ?? '',
