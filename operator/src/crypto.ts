@@ -45,20 +45,37 @@ function decodeAesKey(raw: string, name: string): Uint8Array<ArrayBuffer> {
   throw new Error(`${name} must be 32 bytes, base64`)
 }
 
-async function encryptAesGcm(plaintext: string, keyBytes: Uint8Array<ArrayBuffer>): Promise<{ cipher: string; iv: string }> {
+/** `aad` (additional authenticated data) binds the ciphertext to a context: it is not stored, and decrypting
+ *  with a different value fails the GCM tag check. Omitted = the historic, unbound form. */
+async function encryptAesGcm(
+  plaintext: string,
+  keyBytes: Uint8Array<ArrayBuffer>,
+  aad?: string
+): Promise<{ cipher: string; iv: string }> {
   const iv = crypto.getRandomValues(new Uint8Array(12))
   const key = await crypto.subtle.importKey('raw', keyBytes, 'AES-GCM', false, ['encrypt'])
-  const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(plaintext)))
+  const params: AesGcmParams = {
+    name: 'AES-GCM',
+    iv,
+    ...(aad === undefined ? {} : { additionalData: enc.encode(aad) })
+  }
+  const cipher = new Uint8Array(await crypto.subtle.encrypt(params, key, enc.encode(plaintext)))
   return { cipher: bytesToB64(cipher), iv: bytesToB64(iv) }
 }
 
-async function decryptAesGcm(cipher: string, iv: string, keyBytes: Uint8Array<ArrayBuffer>): Promise<string> {
+async function decryptAesGcm(
+  cipher: string,
+  iv: string,
+  keyBytes: Uint8Array<ArrayBuffer>,
+  aad?: string
+): Promise<string> {
   const key = await crypto.subtle.importKey('raw', keyBytes, 'AES-GCM', false, ['decrypt'])
-  const plain = await crypto.subtle.decrypt(
-    { name: 'AES-GCM', iv: b64ToBytes(iv) },
-    key,
-    b64ToBytes(cipher)
-  )
+  const params: AesGcmParams = {
+    name: 'AES-GCM',
+    iv: b64ToBytes(iv),
+    ...(aad === undefined ? {} : { additionalData: enc.encode(aad) })
+  }
+  const plain = await crypto.subtle.decrypt(params, key, b64ToBytes(cipher))
   return dec.decode(plain)
 }
 
@@ -75,13 +92,14 @@ export async function decryptPrompt(cipher: string, iv: string, keyRaw: string):
 
 export async function encryptVault(
   plaintext: string,
-  keyRaw: string
+  keyRaw: string,
+  aad?: string
 ): Promise<{ cipher: string; iv: string }> {
-  return encryptAesGcm(plaintext, decodeAesKey(keyRaw, 'OPERATOR_VAULT_KEY'))
+  return encryptAesGcm(plaintext, decodeAesKey(keyRaw, 'OPERATOR_VAULT_KEY'), aad)
 }
 
-export async function decryptVault(cipher: string, iv: string, keyRaw: string): Promise<string> {
-  return decryptAesGcm(cipher, iv, decodeAesKey(keyRaw, 'OPERATOR_VAULT_KEY'))
+export async function decryptVault(cipher: string, iv: string, keyRaw: string, aad?: string): Promise<string> {
+  return decryptAesGcm(cipher, iv, decodeAesKey(keyRaw, 'OPERATOR_VAULT_KEY'), aad)
 }
 
 export interface SkillPackPayload {

@@ -23,7 +23,7 @@ import {
   type EmailResolver
 } from './meeting-delivery'
 import { FakeMailer } from './meeting-routes-test-kit'
-import { unsealText } from './meeting-seal'
+import { packageSealAad, unsealText } from './meeting-seal'
 
 const NOW = END_AT + 60_000
 const emails: Record<string, string> = {
@@ -411,8 +411,55 @@ describe('seat side: list, fetch, ack, expiry', () => {
       s.raw,
       "SELECT package_sealed FROM meeting_deliveries WHERE user_id = 'ada@example.test'"
     )!
-    expect(await unsealText(row.package_sealed, TEST_VAULT_KEY)).toContain('"v":1')
-    expect(await unsealText(row.package_sealed, Buffer.alloc(32, 12).toString('base64'))).toBeNull()
+    const aad = packageSealAad(s.meetingKey, 'ada@example.test', 'vault')
+    expect(await unsealText(row.package_sealed, TEST_VAULT_KEY, aad)).toContain('"v":1')
+    expect(await unsealText(row.package_sealed, Buffer.alloc(32, 12).toString('base64'), aad)).toBeNull()
+  })
+
+  it("CAP41-S4: a package copied onto another person's row (or channel) is not served or mailed", async () => {
+    const s = await setup()
+    await deliver(s)
+    const ada = one<{ package_sealed: Uint8Array }>(
+      s.raw,
+      "SELECT package_sealed FROM meeting_deliveries WHERE user_id = 'ada@example.test'"
+    )!
+    s.raw
+      .prepare("UPDATE meeting_deliveries SET package_sealed = ? WHERE user_id = 'dee@example.test' AND channel = 'vault'")
+      .run(ada.package_sealed)
+    const [deeItem] = await listPendingPackages(s.db, { now: NOW, userId: 'dee@example.test' })
+    expect(
+      await fetchPackage(s.db, {
+        now: NOW,
+        userId: 'dee@example.test',
+        packageId: deeItem.packageId,
+        vaultKey: TEST_VAULT_KEY
+      })
+    ).toBeNull()
+    // …and the rightful row still reads.
+    const [adaItem] = await listPendingPackages(s.db, { now: NOW, userId: 'ada@example.test' })
+    expect(
+      await fetchPackage(s.db, {
+        now: NOW,
+        userId: 'ada@example.test',
+        packageId: adaItem.packageId,
+        vaultKey: TEST_VAULT_KEY
+      })
+    ).not.toBeNull()
+  })
+
+  it('CAP41-S4: a vault-channel package copied onto the e-mail channel is not mailed', async () => {
+    const s = await setup()
+    await deliver(s)
+    const deeVault = one<{ package_sealed: Uint8Array }>(
+      s.raw,
+      "SELECT package_sealed FROM meeting_deliveries WHERE user_id = 'dee@example.test' AND channel = 'vault'"
+    )!
+    s.raw
+      .prepare("UPDATE meeting_deliveries SET package_sealed = ? WHERE user_id = 'dee@example.test' AND channel = 'email'")
+      .run(deeVault.package_sealed)
+    const mailer = new FakeMailer()
+    await sendQueuedEmails(s.db, { now: NOW, meetingKey: s.meetingKey, vaultKey: TEST_VAULT_KEY, mailer, emailFor })
+    expect(mailer.sent.some((m) => m.to === 'dee@example.test')).toBe(false)
   })
 })
 

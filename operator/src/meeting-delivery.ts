@@ -18,7 +18,7 @@ import { MeetingPackageSchema, type MeetingPackage } from '../../src/shared/meet
 import { sha256Hex } from './crypto'
 import type { D1DatabaseLike } from './d1'
 import { auditStmt, getSession, publicMeetingKey, runBatch, type DeliveryPreference } from './meeting-claims-core'
-import { sealText, unsealText } from './meeting-seal'
+import { packageSealAad, sealText, unsealText } from './meeting-seal'
 
 export interface SummaryNotes {
   overview: string
@@ -233,7 +233,7 @@ export async function deliverSession(
     claim: RecipientClaim
     channels: Channel[]
     fallback: boolean
-    sealed: Uint8Array
+    sealed: Map<Channel, Uint8Array>
     packageId: string
   }> = []
   for (const claim of recipients) {
@@ -248,8 +248,17 @@ export async function deliverSession(
       assigned.get(claim.claim_id) ?? []
     )
     if (!pkg) return { ok: false, reason: 'invalid_summary' }
-    const sealed = await sealText(JSON.stringify(pkg), input.vaultKey)
-    if (sealed.byteLength > MAX_SEALED_PACKAGE_BYTES) return { ok: false, reason: 'summary_too_large' }
+    // CAP41-S4: each channel's copy is sealed to its own row identity (meeting | person | channel).
+    const sealed = new Map<Channel, Uint8Array>()
+    for (const channel of channels) {
+      const copy = await sealText(
+        JSON.stringify(pkg),
+        input.vaultKey,
+        packageSealAad(meetingKey, claim.user_id, channel)
+      )
+      if (copy.byteLength > MAX_SEALED_PACKAGE_BYTES) return { ok: false, reason: 'summary_too_large' }
+      sealed.set(channel, copy)
+    }
     prepared.push({ claim, channels, fallback, sealed, packageId: pkg.packageId })
   }
   let queued = 0
@@ -270,7 +279,7 @@ export async function deliverSession(
             `INSERT OR IGNORE INTO meeting_deliveries (meeting_key, org_id, user_id, channel, status, package_sealed, package_id, updated_at)
                VALUES (?, ?, ?, ?, 'pending', ?, ?, ?)`
           )
-          .bind(meetingKey, session.org_id, claim.user_id, channel, sealed, packageId, now),
+          .bind(meetingKey, session.org_id, claim.user_id, channel, sealed.get(channel) ?? null, packageId, now),
         auditStmt(db, meetingKey, now, 'operator', 'deliver', {
           channel,
           step: 'queued',
@@ -321,7 +330,7 @@ export async function sendQueuedEmails(
   let sent = 0
   let failed = 0
   for (const row of due.results ?? []) {
-    const outcome = await sendOne(row, input)
+    const outcome = await sendOne(row, meetingKey, input)
     const set =
       outcome === 'sent' ? `status = 'sent', package_sealed = NULL` : `status = 'failed', attempts = attempts + 1`
     await runBatch(db, [
@@ -344,11 +353,12 @@ export async function sendQueuedEmails(
 
 async function sendOne(
   row: { user_id: string; sealed: Uint8Array; device_id: string },
+  meetingKey: string,
   input: { vaultKey: string; mailer: Mailer; emailFor: EmailResolver }
 ): Promise<'sent' | 'no_address' | 'unreadable' | 'mailer_error'> {
   const to = await input.emailFor({ user_id: row.user_id, device_id: row.device_id })
   if (!to) return 'no_address'
-  const plain = await unsealText(row.sealed, input.vaultKey)
+  const plain = await unsealText(row.sealed, input.vaultKey, packageSealAad(meetingKey, row.user_id, 'email'))
   const parsed = plain ? MeetingPackageSchema.safeParse(safeJson(plain)) : null
   if (!parsed?.success) return 'unreadable'
   try {
@@ -436,7 +446,11 @@ export async function fetchPackage(
 ): Promise<MeetingPackage | null> {
   const row = await findRow(db, input, `'pending'`)
   if (!row?.package_sealed) return null
-  const plain = await unsealText(row.package_sealed, input.vaultKey)
+  const plain = await unsealText(
+    row.package_sealed,
+    input.vaultKey,
+    packageSealAad(row.meeting_key, row.user_id, 'vault')
+  )
   const parsed = plain ? MeetingPackageSchema.safeParse(safeJson(plain)) : null
   return parsed?.success ? parsed.data : null
 }
