@@ -10,7 +10,7 @@ import { CHECK_IDS } from './windows-acceptance/lib.mjs'
  */
 const root = join(__dirname, '..', '..')
 const source = readFileSync(join(root, '.github', 'workflows', 'windows-acceptance.yml'), 'utf8').replace(/\r\n/g, '\n')
-const runner = readFileSync(join(__dirname, 'windows-acceptance', 'checks.mjs'), 'utf8')
+const runner = readFileSync(join(__dirname, 'windows-acceptance', 'checks.mjs'), 'utf8').replace(/\r\n/g, '\n')
 const lines = source.split('\n')
 
 /** Lines of a top-level key's block (up to the next top-level key). */
@@ -49,7 +49,8 @@ describe('windows-acceptance.yml contract', () => {
     const ifs = code.match(/^ {4}if: .*$/gm) ?? []
     expect(ifs.length).toBeGreaterThan(0)
     // The Windows 11 leg alone also runs after an x64-leg FAIL row (still workflow_dispatch only, never on the PR).
-    const win11If = "    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.acceptance.result != 'skipped' }}"
+    const win11If =
+      "    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.acceptance.result != 'skipped' }}"
     for (const line of ifs) expect(["    if: github.event_name == 'workflow_dispatch'", win11If]).toContain(line)
     expect(ifs.filter((l) => l === win11If)).toHaveLength(1)
   })
@@ -126,7 +127,9 @@ describe('windows-acceptance.yml contract', () => {
     const job = lines.slice(at).join('\n')
     expect(job).toMatch(/^ {4}runs-on: windows-11-arm$/m)
     expect(job).toMatch(/^ {4}needs: acceptance$/m)
-    expect(job.split('\n')).toContain("    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.acceptance.result != 'skipped' }}")
+    expect(job.split('\n')).toContain(
+      "    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.acceptance.result != 'skipped' }}"
+    )
     expect(job).toMatch(/^ {4}timeout-minutes: 180$/m)
     expect(job).toMatch(/ACC_LEG: win11-arm64/)
     expect(job).toMatch(/ACC_SETUP_ORIGIN: job1-artifact/)

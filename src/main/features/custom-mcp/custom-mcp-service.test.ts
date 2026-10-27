@@ -95,7 +95,8 @@ function setup(opts: { tools?: unknown[]; policyJson?: string; stdio?: StdioLaun
     registry,
     confirm: broker,
     catalogRevision: () => catalogRev,
-    policy: () => readCustomMcpPolicy(adminJson, null),
+    // The pinned paths are judged for the platform the launcher is built for, not the host running the test.
+    policy: () => readCustomMcpPolicy(adminJson, null, false, opts.stdio?.platform ?? process.platform),
     secrets: {
       set: (id, v) => void secrets.set(id, v),
       get: (id) => secrets.get(id) ?? '',

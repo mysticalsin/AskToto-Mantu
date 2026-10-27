@@ -76,11 +76,11 @@ describe('MQA-287 — managed Dust npm spawn never uses PATH npm or the shebang 
   })
 
   it('the managed npm plan runs the managed node with no ELECTRON_RUN_AS_NODE', () => {
-    const plan = planNpmInstallSpawn({
-      portableNode: '/managed/bin/node',
-      exists: (p) => p === '/managed/bin/node' || p === '/managed/lib/node_modules/npm/bin/npm-cli.js'
-    })
-    expect(plan.command).toBe('/managed/bin/node')
+    // join() so the fixture holds on a win32 host too, where the resolver joins with backslashes.
+    const node = join('/managed', 'bin', 'node')
+    const npmCli = join('/managed', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js')
+    const plan = planNpmInstallSpawn({ portableNode: node, exists: (p) => p === node || p === npmCli })
+    expect(plan.command).toBe(node)
     expect(plan.command).not.toBe(process.execPath)
     expect(plan.env).not.toHaveProperty('ELECTRON_RUN_AS_NODE')
   })
