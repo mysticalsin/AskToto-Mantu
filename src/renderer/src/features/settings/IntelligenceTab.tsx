@@ -24,6 +24,7 @@ import { ToggleRow } from '../../ui/Toggle'
 import { ctl } from '../../ui/ctl'
 import { activePillStyle, ClickupCard, McpConnectionCard, PlaneCard } from './ProductConnections'
 import { AutomationSections } from './AutomationSections'
+import { CustomMcpSection } from './CustomMcpSection'
 
 // Last recent-meetings list fetched this session — reused on remount so revisiting this tab shows the
 // prior list instantly instead of flashing "Loading…" again, while the effect below still refreshes it.
@@ -389,6 +390,8 @@ export function IntelligenceTab({
       >
         <ClickupCard settings={settings} patch={patch} />
       </Section>
+
+      <CustomMcpSection />
 
       <OperatorMcpServersSection />
     </div>

@@ -190,7 +190,8 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
       name: t.name,
       description: t.description,
       effect: t.effect,
-      allowed: reg.allowedTools.includes(t.name)
+      allowed: reg.allowedTools.includes(t.name),
+      research: (reg.researchTools ?? []).includes(t.name)
     }))
     return {
       id: reg.id,

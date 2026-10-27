@@ -137,6 +137,8 @@ export interface CustomMcpToolView {
   description: string
   effect: 'read' | 'create'
   allowed: boolean
+  /** The owner's "Use for Ask" opt-in; main only ever stores it for read tools. */
+  research: boolean
 }
 
 export interface CustomMcpView {
