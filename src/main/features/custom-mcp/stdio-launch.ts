@@ -41,8 +41,8 @@ export interface StdioLaunchDeps {
   readonly realpath?: (p: string) => string
   /** Streamed SHA-256 (lowercase hex) of the file at this path. */
   readonly hashFile?: (p: string) => Promise<string>
-  /** win32 only: true when the file/folder is writable only by admins. Absent or throwing = untrusted. */
-  readonly aclTrusted?: (p: string) => boolean
+  /** win32 only: resolves true when the file/folder is writable only by admins. Absent, rejecting or throwing = untrusted. */
+  readonly aclTrusted?: (p: string) => Promise<boolean> | boolean
   readonly spawnDeps?: SpawnDeps
   readonly baseEnv?: Readonly<Record<string, string | undefined>>
 }
@@ -88,6 +88,20 @@ export function createStdioLauncher(deps: StdioLaunchDeps = {}) {
     } catch {
       return null
     }
+  }
+
+  /** Every path admin-only writable? Probes run in parallel (async, never blocking main); any error or absence = no. */
+  const allTrusted = async (paths: readonly string[]): Promise<boolean> => {
+    const verdicts = await Promise.all(
+      paths.map(async (p) => {
+        try {
+          return (await deps.aclTrusted?.(p)) === true
+        } catch {
+          return false
+        }
+      })
+    )
+    return verdicts.every(Boolean)
   }
 
   /** The file the pin names: the script for bare `node` (it runs under the managed Node), else the executable. */
@@ -139,17 +153,7 @@ export function createStdioLauncher(deps: StdioLaunchDeps = {}) {
       } catch {
         return deny('not_pinned')
       }
-      if (platform === 'win32') {
-        for (const p of [real, pathApi.dirname(real)]) {
-          let trusted = false
-          try {
-            trusted = deps.aclTrusted?.(p) === true
-          } catch {
-            trusted = false
-          }
-          if (!trusted) return deny('untrusted_acl')
-        }
-      }
+      if (platform === 'win32' && !(await allTrusted([real, pathApi.dirname(real)]))) return deny('untrusted_acl')
       let digest: string
       try {
         digest = await hashFile(real)

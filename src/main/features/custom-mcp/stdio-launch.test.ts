@@ -129,7 +129,7 @@ function spawnDeps(platform: NodeJS.Platform, managed: { node: string } | null) 
 
 describe('stdio launcher on win32 (injected platform seams)', () => {
   const winPath = 'C:\\Tools\\Server.exe'
-  const winDeps = (aclTrusted: (p: string) => boolean, over: Partial<StdioLaunchDeps> = {}): StdioLaunchDeps => ({
+  const winDeps = (aclTrusted: (p: string) => boolean | Promise<boolean>, over: Partial<StdioLaunchDeps> = {}): StdioLaunchDeps => ({
     platform: 'win32',
     realpath: (p) => p,
     hashFile: async () => HASH,
@@ -174,6 +174,39 @@ describe('stdio launcher on win32 (injected platform seams)', () => {
       })
     )
     expect(await l.verify(stdio(winPath), policy())).toMatchObject({ ok: false, rule: 'customMcp.stdioUntrustedAcl' })
+  })
+
+  it('awaits an async probe that resolves on a later tick, probing file and folder in parallel', async () => {
+    const started: string[] = []
+    const settle: Array<() => void> = []
+    const l = createStdioLauncher(
+      winDeps(
+        (p) =>
+          new Promise<boolean>((resolve) => {
+            started.push(p)
+            settle.push(() => resolve(true))
+          })
+      )
+    )
+    const pending = l.verify(stdio(winPath), policy())
+    await vi.waitFor(() => expect(started).toEqual([winPath, 'C:\\Tools']))
+    settle.forEach((s) => s())
+    expect(await pending).toMatchObject({ ok: true })
+  })
+
+  it('an async probe that is untrusted, rejects or throws synchronously is untrusted_acl (and never spawns)', async () => {
+    const trust = (probe: (p: string) => Promise<boolean> | boolean) => createStdioLauncher(winDeps(probe))
+    const untrusted = async (p: string) => p !== 'C:\\Tools'
+    const rejects = () => Promise.reject(new Error('probe failed'))
+    const throws = (): Promise<boolean> => {
+      throw new Error('probe failed')
+    }
+    for (const probe of [untrusted, rejects, throws]) {
+      expect(await trust(probe).verify(stdio(winPath), policy())).toMatchObject({
+        ok: false,
+        reason: 'untrusted_acl'
+      })
+    }
   })
 
   it('does not run the ACL probe on posix', async () => {
