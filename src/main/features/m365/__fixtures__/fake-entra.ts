@@ -25,6 +25,8 @@ export class FakeEntra implements EntraClient {
   silentResult: EntraTokenInfo | null = null
   calls: string[] = []
   /** Test hook: runs inside redeemCode before the (fake) tokens are cached. */
+  /** Test hook: runs inside silent() before its result is returned. */
+  beforeSilent: (() => Promise<void>) | null = null
   beforeRedeem: (() => Promise<void>) | null = null
   purged = 0
   private challenge = ''
@@ -77,6 +79,7 @@ export class FakeEntra implements EntraClient {
 
   async silent(): Promise<EntraTokenInfo | null> {
     this.calls.push('silent')
+    await this.beforeSilent?.()
     if (this.failNext) {
       const e = this.failNext
       this.failNext = null
@@ -85,10 +88,13 @@ export class FakeEntra implements EntraClient {
     return this.silentResult
   }
 
-  async removeAll(): Promise<void> {
-    this.calls.push('removeAll')
+  /** The shared sign-in account (kept by disconnect) and any stray accounts removed by it. */
+  async removeResearchAccounts(): Promise<void> {
+    this.calls.push('removeResearchAccounts')
     if (this.failRemove) throw new Error('cache locked')
-    this.silentResult = null
+    if (this.silentResult && this.silentResult.username.toLowerCase() !== FAKE_SESSION_EMAIL.toLowerCase()) {
+      this.silentResult = null
+    }
   }
 
   failRemove = false

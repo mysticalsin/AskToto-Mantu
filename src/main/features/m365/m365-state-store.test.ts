@@ -84,8 +84,9 @@ describe('m365 account disconnect and sign-out', () => {
     await setup()
     const view = await account.disconnect()
     expect(view).toEqual({ status: 'not_connected', grantedScopes: [] })
-    expect(entra.calls).toContain('removeAll')
-    expect(entra.silentResult).toBeNull()
+    expect(entra.calls).toContain('removeResearchAccounts')
+    // [REVIEW-S1213-S12-3] the shared sign-in (session) account survives; the research marker is what is gone.
+    expect(entra.silentResult?.username).toBe(FAKE_SESSION_EMAIL)
     expect(existsSync(file)).toBe(false)
     expect(audits).toEqual([['m365.consent', { outcome: 'disconnected' }]])
     expect((await account.status()).status).toBe('not_connected')
@@ -97,9 +98,9 @@ describe('m365 account disconnect and sign-out', () => {
     const view = await account.disconnect()
     // [REVIEW-S1213-S12-2] the refresh token may still be cached: never report "not connected".
     expect(view).toEqual({ status: 'connected', grantedScopes: [], error: 'disconnect_failed' })
-    expect(existsSync(file)).toBe(false)
+    // The cache could not be cleaned: the marker stays and status keeps saying connected.
+    expect(existsSync(file)).toBe(true)
     expect(audits[0]?.[1]).toEqual({ outcome: 'disconnect_cache_failed' })
-    // The next honest status reads the surviving cache.
     expect((await account.status()).status).toBe('connected')
   })
 
@@ -115,7 +116,7 @@ describe('m365 account disconnect and sign-out', () => {
 
   it('a successful status check records only names in the state file', async () => {
     await setup()
-    await store.clear()
+    await store.write(['User.Read'])
     const view = await account.status()
     expect(view.status).toBe('connected')
     const raw = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>

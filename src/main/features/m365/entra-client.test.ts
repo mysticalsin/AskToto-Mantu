@@ -25,7 +25,12 @@ function stubPca(accounts: Acct[]) {
     }),
     acquireTokenSilent: async (req) => {
       silentFor.push((req.account as Acct).username)
-      return { scopes: ['Mail.Read'], account: req.account as Acct, idTokenClaims: { tid: 'tenant-a' }, accessToken: 'AT-2' }
+      return {
+        scopes: ['Mail.Read'],
+        account: req.account as Acct,
+        idTokenClaims: { tid: 'tenant-a' },
+        accessToken: 'AT-2'
+      }
     },
     getTokenCache: () => ({
       getAllAccounts: async () => accounts.filter((a) => !removed.includes(a.username)),
@@ -138,5 +143,25 @@ describe('production Entra client is bound to the session account [REVIEW-S1011-
     const t = client([acct('stranger@contoso.test'), acct('alice@contoso.test')], 'alice@contoso.test')
     await t.client.removeAccount('Stranger@contoso.test')
     expect(t.removed).toEqual(['stranger@contoso.test'])
+  })
+})
+
+describe('removeResearchAccounts keeps the shared sign-in [REVIEW-S1213-S12-3]', () => {
+  it('removes stray accounts but never the session account', async () => {
+    const t = client([acct('stranger@contoso.test'), acct('alice@contoso.test')], 'alice@contoso.test')
+    await t.client.removeResearchAccounts()
+    expect(t.removed).toEqual(['stranger@contoso.test'])
+  })
+
+  it('with no session it removes every account', async () => {
+    const t = client([acct('a@contoso.test'), acct('b@contoso.test')], null)
+    await t.client.removeResearchAccounts()
+    expect(t.removed.sort()).toEqual(['a@contoso.test', 'b@contoso.test'])
+  })
+
+  it('removeAccount("") removes an account cached with an empty username [REVIEW-S1213-F10-a]', async () => {
+    const t = client([acct(''), acct('alice@contoso.test')], 'alice@contoso.test')
+    await t.client.removeAccount('')
+    expect(t.removed).toEqual([''])
   })
 })

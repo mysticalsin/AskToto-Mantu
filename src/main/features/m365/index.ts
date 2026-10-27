@@ -6,9 +6,9 @@ import { adminConsentUrl } from './admin-consent-url'
 import { m365Scopes } from './scopes'
 import { auditLog } from '../../logger'
 import { createMsalEntraClient, type EntraClient } from './entra-client'
-import { createGraphRead, type GraphRead } from './graph-read'
+import { createGraphRead, type GraphRead, type GraphTokenOutcome } from './graph-read'
 import { createM365Account, type M365Account } from './m365-account'
-import { createM365StateStore, M365_STATE_FILE } from './m365-state-store'
+import { createM365StateStore, M365_STATE_FILE, type M365StateStore } from './m365-state-store'
 
 // `createGraphRead` is deliberately NOT exported: the Graph token source is wired only inside bootstrapM365 below,
 // so no other module can hand the reader an arbitrary token provider.
@@ -55,8 +55,12 @@ function buildAdminLink(deps: M365BootstrapDeps): string | null {
  */
 export function bootstrapM365(deps: M365BootstrapDeps): { account: M365Account; graphRead: GraphRead } {
   const client = deps.entra ?? createMsalEntraClient({ sessionEmail })
-  const account = buildAccount(deps, client)
-  const graphRead = createGraphRead({ getToken: (scope) => client.graphToken(scope), ...deps.graph })
+  const state = createM365StateStore(join(deps.userDataPath(), M365_STATE_FILE))
+  const account = buildAccount(deps, client, state)
+  // The shared sign-in stays cached after Disconnect, so a Graph token is only minted while the owner's marker says connected.
+  const getToken = async (scope: string): Promise<GraphTokenOutcome> =>
+    (await state.read()).connected ? client.graphToken(scope) : { ok: false, kind: 'expired' }
+  const graphRead = createGraphRead({ getToken, ...deps.graph })
   if (deps.ipc) {
     registerM365Ipc(deps.ipc.ipcMain, {
       assertMainWindow: deps.ipc.assertMainWindow,
@@ -78,9 +82,9 @@ function sessionEmail(): string | null {
   return s.signedIn && s.email ? s.email : null
 }
 
-function buildAccount(deps: M365BootstrapDeps, client: EntraClient): M365Account {
+function buildAccount(deps: M365BootstrapDeps, client: EntraClient, state: M365StateStore): M365Account {
   return createM365Account({
-    state: createM365StateStore(join(deps.userDataPath(), M365_STATE_FILE)),
+    state,
     // The event name is not in the closed AuditEvent union yet (same typing gap as custom MCP's audit lines).
     audit: (event, detail) => auditLog(event as never, detail as never),
     client,

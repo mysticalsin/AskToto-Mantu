@@ -116,7 +116,7 @@ export function createM365Account(deps: M365AccountDeps): M365Account {
     const domain = session.allowedDomain.trim().toLowerCase()
     if (name && name === session.email.trim().toLowerCase() && domain && name.endsWith(`@${domain}`)) return null
     try {
-      if (name) await deps.client.removeAccount(name)
+      await deps.client.removeAccount(name) // '' removes an account cached without a username
     } catch {
       /* removal is best-effort; the view is still blocked and nothing was recorded */
     }
@@ -177,8 +177,13 @@ export function createM365Account(deps: M365AccountDeps): M365Account {
         await clearState()
         return { status: 'not_connected', grantedScopes: [] }
       }
+      const gen = generation
+      // The shared sign-in account stays cached after Disconnect, so "connected" needs the local owner marker.
+      if (deps.state && !(await deps.state.read()).connected) return { status: 'not_connected', grantedScopes: [] }
       try {
         const info = await deps.client.silent(m365Scopes({}))
+        // Disconnect or sign-out ran while this probe was in flight: report and write nothing.
+        if (gen !== generation) return { status: 'not_connected', grantedScopes: [] }
         if (!info) {
           await clearState()
           return { status: 'not_connected', grantedScopes: [] }
@@ -200,17 +205,17 @@ export function createM365Account(deps: M365AccountDeps): M365Account {
       invalidateConnect()
       let outcome = 'disconnected'
       try {
-        await deps.client.removeAll()
+        await deps.client.removeResearchAccounts()
       } catch {
         outcome = 'disconnect_cache_failed'
       }
-      await clearState()
+      // Honest status: when the cache could not be cleaned the local marker stays, so the owner is not told they are disconnected.
+      if (outcome === 'disconnected') await clearState()
       try {
         deps.audit?.('m365.consent', { outcome })
       } catch {
         /* audit must not undo the erasure */
       }
-      // Honest status: a refresh token may still be cached, so the owner is not told they are disconnected.
       if (outcome !== 'disconnected') return { status: 'connected', grantedScopes: [], error: 'disconnect_failed' }
       return { status: 'not_connected', grantedScopes: [] }
     },

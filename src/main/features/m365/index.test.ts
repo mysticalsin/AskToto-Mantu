@@ -1,4 +1,7 @@
-import { describe, expect, it, vi } from 'vitest'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../../auth', () => ({
   authStatus: () => ({ signedIn: true, email: 'alice@contoso.test' }),
@@ -12,12 +15,27 @@ import * as m365 from './index'
 import { bootstrapM365 } from './index'
 
 const ownerSession = { onRevoked: () => undefined }
+const dirs: string[] = []
+afterEach(() => {
+  while (dirs.length) rmSync(dirs.pop() as string, { recursive: true, force: true })
+})
+/** A fresh per-test user-data folder under the (isolated) OS temp dir. */
+const freshUserData = (connected = true): string => {
+  const d = mkdtempSync(join(tmpdir(), 'synthetic-m365-index-'))
+  dirs.push(d)
+  if (connected)
+    writeFileSync(join(d, 'm365-research.json'), JSON.stringify({ connected: true, grantedScopes: [], updatedAt: 1 }))
+  return d
+}
 
-function boot(entra: FakeEntra, fetchImpl: typeof fetch) {
+function boot(entra: FakeEntra, fetchImpl: typeof fetch, connected = true) {
   return bootstrapM365({
     policyAllows: () => true,
     openExternal: async () => undefined,
-    userDataPath: () => '/tmp/metis-m365-index-test',
+    userDataPath: (() => {
+      const d = freshUserData(connected)
+      return () => d
+    })(),
     ownerSession,
     entra,
     graph: { fetchImpl }
@@ -46,12 +64,24 @@ describe('bootstrapM365 owns the Graph token seam [REVIEW-S1011-F11-1]', () => {
     expect(seen[0].url.startsWith('https://graph.microsoft.com/v1.0/')).toBe(true)
   })
 
+  it('no Graph token is minted after Disconnect (marker cleared) even though the session stays cached [REVIEW-S1213-S12-3]', async () => {
+    const entra = new FakeEntra()
+    const fetchImpl = vi.fn() as unknown as typeof fetch
+    const { graphRead } = boot(entra, fetchImpl, false)
+    expect(await graphRead.call('m365.calendar.upcoming', {})).toEqual({ ok: false, error: 'expired' })
+    expect(entra.tokenScopes).toEqual([])
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
   it('a token failure from the client is surfaced as its closed kind and no request is made', async () => {
     const entra = new FakeEntra()
     entra.tokenResult = { ok: false, kind: 'needs_admin_consent' }
     const fetchImpl = vi.fn() as unknown as typeof fetch
     const { graphRead } = boot(entra, fetchImpl)
-    expect(await graphRead.call('m365.mail.search', { query: 'x' })).toEqual({ ok: false, error: 'needs_admin_consent' })
+    expect(await graphRead.call('m365.mail.search', { query: 'x' })).toEqual({
+      ok: false,
+      error: 'needs_admin_consent'
+    })
     expect(fetchImpl).not.toHaveBeenCalled()
   })
 

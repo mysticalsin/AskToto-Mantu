@@ -38,8 +38,12 @@ export interface EntraClient {
   removeAccount(username: string): Promise<void>
   /** Removes cached accounts whose tenant is not `allowedTenantId` (the configured tenant's own account is kept). */
   purge(allowedTenantId: string): Promise<void>
-  /** Removes every cached MSAL account (disconnect). Throws on cache failure. */
-  removeAll(): Promise<void>
+  /**
+   * Disconnect: removes every cached account EXCEPT the Métis session account, whose entry is the shared sign-in
+   * (calendar and Graph reads depend on it). The research source itself is switched off by the local state marker.
+   * Throws on cache failure.
+   */
+  removeResearchAccounts(): Promise<void>
 }
 
 interface MsalAccount {
@@ -151,9 +155,14 @@ export function createMsalEntraClient(deps: EntraClientDeps): EntraClient {
         if ((a.username || '').toLowerCase() === name) await cache.removeAccount(a)
       }
     },
-    async removeAll() {
-      const cache = (await pca()).getTokenCache()
-      for (const a of await cache.getAllAccounts()) await cache.removeAccount(a)
+    async removeResearchAccounts() {
+      const app = await pca()
+      const keep = await sessionAccount(app)
+      const cache = app.getTokenCache()
+      for (const a of await cache.getAllAccounts()) {
+        const isSession = keep !== null && (a.homeAccountId ?? a.username) === (keep.homeAccountId ?? keep.username)
+        if (!isSession) await cache.removeAccount(a)
+      }
     },
     async purge(allowedTenantId) {
       const app = await pca()
