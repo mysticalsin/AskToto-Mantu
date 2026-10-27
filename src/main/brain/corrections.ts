@@ -1463,7 +1463,7 @@ export async function updateEntityField(
     // instead of a durably-pinned entity with no journal trace (which the next rebuild would revert).
     const pre = await applyFieldUpdate(s, sanitized, at, { dryRun: true })
     if (!pre.ok) return { ok: false, error: pre.error }
-    await appendCorrectionEntry(s, { seq: 0, at, kind: 'field_update', payload: sanitized, snapshot: pre.snapshot }, gate)
+    await appendCorrectionEntry(s, { seq: 0, at, kind: 'field_update', payload: { ...sanitized, value: sanitized.value }, snapshot: pre.snapshot }, gate)
     const r = await applyFieldUpdate(s, sanitized, at)
     if (!r.ok) return { ok: false, error: r.error }
     return { ok: true }
