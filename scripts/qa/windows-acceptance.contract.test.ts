@@ -180,3 +180,25 @@ describe('windows-acceptance.yml contract', () => {
     expect(runner.indexOf('::add-mask::')).toBeLessThan(runner.indexOf('ACC_PW=${password}'))
   })
 })
+
+describe('windows-acceptance driven app (inspectable copy)', () => {
+  const lifecycle = readFileSync(join(__dirname, 'windows-acceptance', 'lifecycle.mjs'), 'utf8').replace(/\r\n/g, '\n')
+
+  it('drives an inspectable copy for every lifecycle launch and records it', () => {
+    expect(lifecycle).toMatch(/prepareCopy = prepareInspectableCopy/)
+    expect(lifecycle).toMatch(/spawn\(driveExe, appArgs/)
+    expect(lifecycle).toMatch(/filePath: driveExe/)
+    expect(lifecycle).not.toMatch(/spawn\(executable,/)
+    expect(lifecycle).toMatch(/drivenApp: obs\.drivenApp/)
+  })
+
+  it('keeps the shipped-binary measurements on the shipped files', () => {
+    // Defender scans the installed directory, the installer sha is the setup's, orphans are counted by image name.
+    expect(runner).toMatch(/Start-MpScan -ScanType CustomScan -ScanPath '\$\{installDir\}'/)
+    expect(runner).toMatch(/ACC_SETUP_SHA256/)
+    expect(runner).not.toMatch(/prepareInspectableCopy/)
+    expect(lifecycle).toMatch(
+      /STRAY_ROLES = Object\.freeze\(\['node\.exe', 'cmd\.exe', 'metis\.exe', 'llama-server\.exe'\]\)/
+    )
+  })
+})

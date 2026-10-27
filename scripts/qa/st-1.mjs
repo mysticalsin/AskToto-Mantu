@@ -75,6 +75,7 @@
  * Exit codes: 0 PASS, 1 FAIL, NOT_EXERCISED or INCOMPLETE, 2 usage.
  */
 import { execFileSync, spawn } from 'node:child_process'
+import { prepareInspectableCopy } from '../lib/inspectable-copy.mjs'
 import {
   cpSync,
   existsSync,
@@ -754,7 +755,7 @@ function collectExercisedEvidence(kind, fixtures, mainLogPath, mainLogOffset, ro
 /** Tolerates partial state from a failure before everything was created: `root` may never have become a
  *  junction (a usage error can throw right after resolving --cloud-dir but before placing it), and
  *  `profile`/`unzipDir` may still be null if resolveExecutable/prepareProfile never ran. */
-function cleanup({ kind, root, profile, unzipDir, witnessFile }) {
+function cleanup({ kind, root, profile, unzipDir, witnessFile, inspectable = null }) {
   try {
     rmSync(witnessFile, { force: true })
   } catch {
@@ -772,6 +773,8 @@ function cleanup({ kind, root, profile, unzipDir, witnessFile }) {
   }
   if (profile) rmSync(profile, { recursive: true, force: true })
   if (unzipDir) rmSync(unzipDir, { recursive: true, force: true })
+  if (inspectable && !inspectable.cleanup())
+    throw new Error(`could not remove the inspectable copy ${inspectable.workDir}`)
 }
 
 /** Every report one folder below `dir` (`<dir>/<run>/<run>.json`), each named by its path relative to `dir`. A
@@ -923,6 +926,8 @@ async function main() {
   // fixtures, a launch that never produces an inspector) still reaches the shared cleanup below instead
   // of leaking a temp profile, a junction into the cloud folder, or a detached candidate.
   let unzipDir = null
+  let inspectable = null
+  let drivenApp = null
   let profile = null
   let root = null
   let child = null
@@ -959,20 +964,25 @@ async function main() {
       teardown,
       harnessError
     }
-    if (launchFailure) return buildLaunchFailureReport({ ...common, reason: launchFailure })
-    return buildReport({
-      ...common,
-      history,
-      minutes,
-      measured: run,
-      evidence,
-      attribution: { mainLog, appEvidence, bootStages, storageSaturations },
-      complete,
-      harnessError,
-      historyMode,
-      fixtureCounts: args.fixtures === 'synthetic-dataless' ? syntheticDatalessPlan().counts : null
-    })
+    if (launchFailure) return { ...buildLaunchFailureReport({ ...common, reason: launchFailure }), drivenApp }
+    return withDrivenApp(
+      buildReport({
+        ...common,
+        history,
+        minutes,
+        measured: run,
+        evidence,
+        attribution: { mainLog, appEvidence, bootStages, storageSaturations },
+        complete,
+        harnessError,
+        historyMode,
+        fixtureCounts: args.fixtures === 'synthetic-dataless' ? syntheticDatalessPlan().counts : null
+      })
+    )
   }
+  // The measurement reads the main process through --inspect, which the shipped binary ignores by policy, so the
+  // candidate runs from a throwaway copy that differs by that one fuse byte; the report says so.
+  const withDrivenApp = (report) => ({ ...report, drivenApp })
   /** Never throws: a report that cannot be written must not end the measurement. */
   const writeReport = () => {
     try {
@@ -985,6 +995,17 @@ async function main() {
   try {
     const resolved = resolveExecutable(args.installer, args.exe)
     unzipDir = resolved.unzipDir
+    try {
+      inspectable = prepareInspectableCopy(resolved.exe, { prefix: 'st1-app-' })
+    } catch (error) {
+      drivenApp = { prepared: false }
+      throw error
+    }
+    drivenApp = {
+      prepared: true,
+      mode: inspectable.description,
+      changedBytes: inspectable.changedBytes
+    }
     profile = prepareProfile(args.profileTemplate)
     root = join(profile, 'Métis Meetings')
 
@@ -1005,7 +1026,7 @@ async function main() {
     // instead of a detached, unkillable process.
     spawnedWallMs = Date.now()
     const spawnedAt = performance.now()
-    child = spawnCandidate(resolved.exe, profile, windowVariant)
+    child = spawnCandidate(inspectable.exe, profile, windowVariant)
     let wsUrl
     try {
       wsUrl = await inspectorUrl(child)
@@ -1061,7 +1082,7 @@ async function main() {
       }
       // Never replace the original failure by throwing from finally.
       try {
-        cleanup({ kind: args.fixtures, root, profile, unzipDir, witnessFile })
+        cleanup({ kind: args.fixtures, root, profile, unzipDir, witnessFile, inspectable })
       } catch (error) {
         complete = false
         cleanupError = error

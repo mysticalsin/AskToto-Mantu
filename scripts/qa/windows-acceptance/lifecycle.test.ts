@@ -177,3 +177,23 @@ describe('users helpers', () => {
     })
   })
 })
+
+describe('driven app evidence', () => {
+  it('records that the driven app was an inspectable copy, with no path', () => {
+    const obs = {
+      ...base(),
+      drivenApp: {
+        prepared: true,
+        mode: 'inspectable copy, 1 fuse byte',
+        changedBytes: 1,
+        placement: 'runner temp folder',
+        drivenPathLength: 60,
+        shippedPathLength: 40,
+        copyRemoved: true
+      }
+    }
+    const evidence = lifecycleEvidence(obs, { result: 'pass', failures: [] })
+    expect(evidence.drivenApp).toMatchObject({ mode: 'inspectable copy, 1 fuse byte', changedBytes: 1 })
+    expect(JSON.stringify(evidence)).not.toContain('C:\\')
+  })
+})

@@ -45,11 +45,11 @@
  * Default target: release/win-unpacked/Metis.exe
  */
 import { _electron as electron } from 'playwright'
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
-import { FUSE_POLICY, checkPackagedFuses, withFuseEnabled } from './lib/electron-fuses.mjs'
+import { join, resolve } from 'node:path'
+import { prepareInspectableCopy } from './lib/inspectable-copy.mjs'
 import { assertPackagedAsrEvidence, installAsrObserver } from './lib/packaged-asr-evidence.mjs'
 import {
   describeFixture,
@@ -157,33 +157,17 @@ for (const key of Object.keys(env)) if (/_API_KEY$/i.test(key)) delete env[key]
 // unpacked app whose Electron binary differs by exactly that one fuse byte. The product code, asar, native addons,
 // models and sidecars under test are the shipped bytes; only the copy's inspector switch differs. The shipped
 // package is never modified.
-const SHIPPED_DIR = dirname(target)
-const INSPECT_FUSE = Number(
-  Object.keys(FUSE_POLICY).find((i) => FUSE_POLICY[i].name === 'EnableNodeCliInspectArguments')
-)
-const shipped = checkPackagedFuses(SHIPPED_DIR)
-if (shipped.problems.length) {
-  console.error(
-    `[check:packaged-asr] FAIL — the shipped package does not match the fuse policy:\n  ${shipped.problems.join('\n  ')}`
-  )
+let inspectable
+try {
+  inspectable = prepareInspectableCopy(target, { prefix: 'metis-asr-app-' })
+} catch (error) {
+  console.error(`[check:packaged-asr] FAIL — ${error instanceof Error ? error.message : String(error)}`)
   process.exit(1)
 }
-const testAppDir = mkdtempSync(join(tmpdir(), 'metis-asr-app-'))
-cpSync(SHIPPED_DIR, testAppDir, { recursive: true })
-const testTarget = join(testAppDir, basename(target))
-const shippedBytes = readFileSync(target)
-const copyBytes = withFuseEnabled(shippedBytes, INSPECT_FUSE)
-let changedBytes = 0
-for (let i = 0; i < shippedBytes.length; i += 1) if (shippedBytes[i] !== copyBytes[i]) changedBytes += 1
-if (changedBytes !== 1) {
-  console.error(
-    `[check:packaged-asr] FAIL — expected the test copy to differ by exactly one fuse byte, got ${changedBytes}.`
-  )
-  process.exit(1)
-}
-writeFileSync(testTarget, copyBytes)
+const testAppDir = inspectable.workDir
+const testTarget = inspectable.exe
 console.log(
-  `[check:packaged-asr]   shipped package matches the fuse policy; test copy enables only EnableNodeCliInspectArguments (1 byte): ${testAppDir}`
+  `[check:packaged-asr]   shipped package matches the fuse policy; test copy enables only EnableNodeCliInspectArguments (${inspectable.changedBytes} byte): ${testAppDir}`
 )
 
 console.log(`[check:packaged-asr] launching ${testTarget} (copy of ${target})`)

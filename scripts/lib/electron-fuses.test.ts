@@ -219,10 +219,29 @@ describe('inspectable test copy (the packaged ASR gate)', () => {
     expect(() => withFuseEnabled(binaryWith('111r1111'), INSPECT)).toThrow(/removed or unreadable/)
   })
 
+  it('every harness that needs the Node inspector drives the shared inspectable copy, never the shipped binary', () => {
+    const harnesses: Array<[string[], RegExp]> = [
+      [
+        ['scripts', 'qa', 'packaged-smoke.mjs'],
+        /spawn\(executable, \[`--remote-debugging-port=\$\{port\}`, `--inspect=/
+      ],
+      [['scripts', 'qa', 'windows-acceptance', 'lifecycle.mjs'], /spawn\(driveExe, appArgs/],
+      [['scripts', 'qa', 'st-1.mjs'], /spawnCandidate\(inspectable\.exe,/],
+      [['scripts', 'qa', 'history-design-capture.mjs'], /inspectable\.exe,\n\s+\[`--remote-debugging-port/],
+      [['scripts', 'qa', 'hosted-candidate-tls.mjs'], /ownedChild\(inspectable\.exe, \['--inspect=/]
+    ]
+    for (const [path, launch] of harnesses) {
+      const src = read(...path)
+      expect(src, path.join('/')).toMatch(/prepareInspectableCopy/)
+      expect(src, path.join('/')).toMatch(launch)
+    }
+    expect(read('scripts', 'qa', 'packaged-smoke.mjs')).toMatch(/executable = inspectable\.exe/)
+  })
+
   it('check-packaged-asr launches the copy, after proving the shipped package matches the policy', () => {
     const src = read('scripts', 'check-packaged-asr.mjs')
-    expect(src).toMatch(/checkPackagedFuses\(SHIPPED_DIR\)/)
-    expect(src).toMatch(/withFuseEnabled\(shippedBytes, INSPECT_FUSE\)/)
+    expect(src).toMatch(/prepareInspectableCopy\(target,/)
+    expect(src).toMatch(/const testTarget = inspectable\.exe/)
     expect(src).toMatch(/electron\.launch\(\{ executablePath: testTarget, env \}\)/)
     expect(src).not.toMatch(/electron\.launch\(\{ executablePath: target\b/)
     // The policy itself is unchanged: the shipped config still turns the inspector fuse off.
