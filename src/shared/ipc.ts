@@ -922,6 +922,17 @@ const BundledLocalModelIdSchema = z.preprocess(
  */
 export const METIS_WORKER_URL = 'https://metis-cloudflare-proxy.tony-walteur.workers.dev/v1'
 
+/** True when `v` parses as a URL whose host is cloudflare.com or any subdomain (trailing dot tolerated). */
+function isCloudflareControlPlaneUrl(v: string): boolean {
+  if (v === '') return false
+  try {
+    const host = new URL(v).hostname.toLowerCase().replace(/\.+$/, '')
+    return host === 'cloudflare.com' || host.endsWith('.cloudflare.com')
+  } catch {
+    return false
+  }
+}
+
 export const BaseSettingsSchema = z.object({
   // Default provider: Cloudflare (Tony, 2026-08-21), replacing NVIDIA NIM (2026-08-14). One endpoint the
   // operator deploys reaches Workers AI, OpenAI, Anthropic and Google on a single account credential, so
@@ -961,6 +972,9 @@ export const BaseSettingsSchema = z.object({
   cloudflareBaseUrl: z
     .string()
     .refine((v) => v === '' || /^https:\/\//i.test(v), 'Cloudflare Worker endpoint must be an https:// URL')
+    // X1: the retired direct Nova-3 path. A Worker lives on workers.dev or a custom domain, never on
+    // Cloudflare's own account-API / AI-gateway hosts (any *.cloudflare.com), so refuse those outright.
+    .refine((v) => !isCloudflareControlPlaneUrl(v), 'Cloudflare Worker endpoint must be your Worker URL, not a Cloudflare API host')
     .default(METIS_WORKER_URL),
   // Per-provider THINKING-tier model override (parallel to providerModels). For Dust this is the
   // thinking agent sId. Empty → fall back to the provider's built-in think model. See shared/routing.ts.

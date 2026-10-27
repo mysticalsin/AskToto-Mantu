@@ -61,6 +61,22 @@ describe('N1: direct Cloudflare Nova-3 path is removed', () => {
     expect(p).toEqual({ theme: 'dark' })
   })
 
+  it('X1: the schema refuses Cloudflare account/gateway API hosts as the Worker endpoint', () => {
+    const bad = [
+      `https://api.cloudflare.com/client/v4/accounts/${'a'.repeat(32)}/ai/v1`,
+      'https://API.Cloudflare.com/client/v4',
+      'https://gateway.ai.cloudflare.com/v1/acct/gw/workers-ai',
+      'https://user@gateway.ai.cloudflare.com:443/v1',
+      'https://api.cloudflare.com.'
+    ]
+    for (const url of bad) {
+      expect(BaseSettingsSchema.shape.cloudflareBaseUrl.safeParse(url).success, url.slice(0, 40)).toBe(false)
+    }
+    for (const ok of ['', 'https://metis-cloudflare-proxy.example.workers.dev/v1', 'https://proxy.example.com/v1']) {
+      expect(BaseSettingsSchema.shape.cloudflareBaseUrl.safeParse(ok).success, ok).toBe(true)
+    }
+  })
+
   it('the setApiKey contract refuses an account-token-shaped value for the cloudflare slot', () => {
     for (const bad of [ACCOUNT_TOKEN, LEGACY_40, '{"token":"x"}', 'https://gateway.example/v1']) {
       expect(SetApiKeyPayloadSchema.safeParse({ provider: 'cloudflare', key: bad }).success).toBe(false)
