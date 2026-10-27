@@ -7,7 +7,9 @@
  * plus `generate-password`, `assemble` and `cleanup`. Every check writes a content-free record through runCheck, even
  * when it throws. Inputs come from the workflow's environment:
  *   ACC_APP         the installed Metis.exe (the runner-user install the build-install step made)
- *   ACC_SETUP       the NSIS Setup the build produced
+ *   ACC_SETUP       the NSIS Setup the build produced (or, on the win11 leg, downloaded from the server leg)
+ *   ACC_SETUP_ORIGIN  'job1-artifact' when the Setup was downloaded and sha-verified instead of built
+ *   ACC_LEG         'win11-arm64' on the windows-11-arm leg; anything else is the server x64 leg
  *   ACC_PW          the in-run password for the synthetic users (set by generate-password, masked, never printed)
  *   ACC_REPORT_DIR  where records and artifacts go (default: ./acceptance-report)
  *   RUNNER_TEMP     scratch space
@@ -38,6 +40,7 @@ import {
   STATUS,
   assembleReport,
   gateExitCode,
+  installerShaPart,
   generatePassword,
   readRecords,
   runCheck,
@@ -149,17 +152,7 @@ async function buildInstall() {
   const installExit = process.env.ACC_INSTALL_EXIT === undefined ? null : Number(process.env.ACC_INSTALL_EXIT)
   const sha = process.env.ACC_SETUP_SHA256 ?? ''
   const parts = [
-    /^[0-9a-f]{64}$/.test(sha)
-      ? {
-          id: 'installer-sha256',
-          status: STATUS.PASS,
-          summary: 'Setup built unsigned and its sha256 is recorded'
-        }
-      : {
-          id: 'installer-sha256',
-          status: STATUS.FAIL,
-          summary: 'no installer sha256 was recorded'
-        },
+    installerShaPart(sha, process.env.ACC_SETUP_ORIGIN),
     installExit === 0
       ? {
           id: 'silent-install',

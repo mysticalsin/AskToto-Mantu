@@ -5,6 +5,10 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   CHECK_IDS,
   NOT_COVERED,
+  LEG,
+  installerShaPart,
+  legFromEnv,
+  notCoveredFor,
   STATUS,
   assembleReport,
   errorCode,
@@ -201,6 +205,49 @@ describe('assembleReport', () => {
     const markdown = summaryMarkdown(report)
     expect(markdown).toContain('| defender | PASS | ok / pipe |')
     expect(markdown).toContain('Not covered by a hosted VM')
+  })
+})
+
+describe('windows 11 arm64 leg', () => {
+  const win11Facts = runnerFacts({
+    env: { ACC_LEG: 'win11-arm64', ImageOS: 'win11' },
+    osRelease: '10.0.26100',
+    osVersion: 'Windows 11 Enterprise',
+    osArch: 'arm64',
+    nodeVersion: 'v22.22.3'
+  })
+  it('defaults to the server leg unless ACC_LEG says win11-arm64', () => {
+    expect(legFromEnv({})).toBe(LEG.SERVER_X64)
+    expect(legFromEnv({ ACC_LEG: 'bogus' })).toBe(LEG.SERVER_X64)
+    expect(legFromEnv({ ACC_LEG: 'win11-arm64' })).toBe(LEG.WIN11_ARM64)
+  })
+  it('records the x64 app under emulation on an arm64 host', () => {
+    expect(win11Facts).toMatchObject({
+      leg: 'win11-arm64',
+      arch: 'arm64',
+      appUnderTest: { arch: 'x64', emulated: true }
+    })
+  })
+  it('claims the client SKU covered, and a native arm64 build missing, only on the win11 leg', () => {
+    expect(notCoveredFor(LEG.SERVER_X64)).toEqual(NOT_COVERED)
+    const win11 = notCoveredFor(LEG.WIN11_ARM64).join('\n')
+    expect(win11).not.toMatch(/windows-11-client-sku/)
+    expect(win11).toMatch(/native-arm64-build/)
+    expect(win11).toMatch(/Entra/)
+    const report = assembleReport({
+      records: CHECK_IDS.map((id: string) => makeRecord({ id, status: 'PASS', summary: 'ok', forbidden: [] })),
+      facts: win11Facts,
+      installerSha256: 'd'.repeat(64)
+    })
+    expect(report.notCovered).toEqual(notCoveredFor(LEG.WIN11_ARM64))
+  })
+  it('says a downloaded Setup was sha-verified, and still fails without a sha', () => {
+    expect(installerShaPart('e'.repeat(64), 'job1-artifact')).toMatchObject({
+      status: 'PASS',
+      summary: expect.stringMatching(/downloaded/)
+    })
+    expect(installerShaPart('e'.repeat(64), undefined).summary).toMatch(/built unsigned/)
+    expect(installerShaPart('', 'job1-artifact').status).toBe('FAIL')
   })
 })
 

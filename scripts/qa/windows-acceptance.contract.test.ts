@@ -68,18 +68,22 @@ describe('windows-acceptance.yml contract', () => {
   it('runs every job on a hosted Windows runner', () => {
     const runsOn = code.match(/^\s*runs-on:\s*(.+)$/gm) ?? []
     expect(runsOn.length).toBeGreaterThan(0)
-    for (const entry of runsOn) expect(entry).toMatch(/runs-on:\s*windows-latest\s*$/)
+    // Exactly two legs: the x64 Windows Server job and the Windows 11 ARM64 job.
+    expect(runsOn.map((entry) => entry.replace(/^\s*runs-on:\s*/, '').trim())).toEqual([
+      'windows-latest',
+      'windows-11-arm'
+    ])
     expect(code).not.toMatch(/self-hosted/)
   })
 
   it('bounds the job and every check step by a timeout', () => {
-    const job = /^ {4}timeout-minutes:\s*(\d+)$/m.exec(code)
-    expect(job).not.toBeNull()
-    expect(Number(job![1])).toBeLessThanOrEqual(240)
+    const jobTimeouts = [...code.matchAll(/^ {4}timeout-minutes:\s*(\d+)$/gm)].map((m) => Number(m[1]))
+    expect(jobTimeouts).toHaveLength(2)
+    for (const minutes of jobTimeouts) expect(minutes).toBeLessThanOrEqual(240)
     for (const id of CHECK_IDS.filter((id) => id !== 'build-install')) {
-      const at = lines.findIndex((l) => l.includes(`id: ${id}`))
-      expect(at, `step id ${id}`).toBeGreaterThan(-1)
-      expect(lines.slice(at, at + 6).join('\n'), id).toMatch(/timeout-minutes:\s*\d+/)
+      const ats = lines.flatMap((l, i) => (l.includes(`id: ${id}`) ? [i] : []))
+      expect(ats, `step id ${id} in both jobs`).toHaveLength(2)
+      for (const at of ats) expect(lines.slice(at, at + 6).join('\n'), id).toMatch(/timeout-minutes:\s*\d+/)
     }
   })
 
@@ -91,15 +95,47 @@ describe('windows-acceptance.yml contract', () => {
     for (const entry of uses) expect(entry).toMatch(/@[0-9a-f]{40}\b/)
   })
 
-  it('uploads exactly one report artifact, even after a failure', () => {
-    const at = lines.findIndex((l) => l.includes('actions/upload-artifact@'))
+  it('uploads exactly one report artifact per leg, even after a failure', () => {
+    const uploads = lines.flatMap((l, i) => (l.includes('actions/upload-artifact@') ? [i] : []))
+    // Two report uploads plus the Setup hand-off from the x64 job to the Windows 11 job.
+    expect(uploads).toHaveLength(3)
+    const steps = uploads.map((at) => lines.slice(at - 1, at + 10).join('\n'))
+    const reports = steps.filter((step) => /path:\s*acceptance-report\//.test(step))
+    expect(reports).toHaveLength(2)
+    expect(reports.map((step) => /name:\s*(windows-acceptance-report\S*)/.exec(step)![1])).toEqual([
+      'windows-acceptance-report',
+      'windows-acceptance-report-win11'
+    ])
+    for (const step of reports) {
+      expect(step).toMatch(/if:.*always\(\)/)
+      expect(step).toMatch(/if-no-files-found:\s*error/)
+    }
+    const setup = steps.filter((step) => !/path:\s*acceptance-report\//.test(step))
+    expect(setup).toHaveLength(1)
+    expect(setup[0]).toMatch(/name:\s*windows-setup-x64\n/)
+    expect(setup[0]).toMatch(/path:\s*setup-x64\//)
+    expect(setup[0]).toMatch(/retention-days:\s*[1-7]\b/)
+  })
+
+  it('adds a Windows 11 ARM64 leg that reuses the x64 Setup and says so in its report', () => {
+    const at = lines.findIndex((l) => l === '  acceptance-win11:')
     expect(at).toBeGreaterThan(-1)
-    expect(lines.filter((l) => l.includes('actions/upload-artifact@'))).toHaveLength(1)
-    const step = lines.slice(at - 1, at + 10).join('\n')
-    expect(step).toMatch(/name:\s*windows-acceptance-report/)
-    expect(step).toMatch(/path:\s*acceptance-report\//)
-    expect(step).toMatch(/if:.*always\(\)/)
-    expect(step).toMatch(/if-no-files-found:\s*error/)
+    const job = lines.slice(at).join('\n')
+    expect(job).toMatch(/^ {4}runs-on: windows-11-arm$/m)
+    expect(job).toMatch(/^ {4}needs: acceptance$/m)
+    expect(job).toMatch(/^ {4}if: github\.event_name == 'workflow_dispatch'$/m)
+    expect(job).toMatch(/^ {4}timeout-minutes: 180$/m)
+    expect(job).toMatch(/ACC_LEG: win11-arm64/)
+    expect(job).toMatch(/ACC_SETUP_ORIGIN: job1-artifact/)
+    expect(job).toMatch(/architecture: arm64/)
+    expect(job).toMatch(/npm ci --ignore-scripts/)
+    expect(job).toMatch(/actions\/download-artifact@[0-9a-f]{40}[\s\S]*name: windows-setup-x64/)
+    // The Setup is verified, never rebuilt, on this leg.
+    expect(job).toMatch(/SHA256SUMS/)
+    expect(job).not.toMatch(/dist:win/)
+    for (const id of CHECK_IDS) expect(job.match(new RegExp(`checks\\.mjs ${id}\\b`, 'g')) ?? [], id).toHaveLength(1)
+    // The x64 job does not depend on the Windows 11 job.
+    expect(lines.slice(0, at).join('\n')).not.toMatch(/^ {4}needs:/m)
   })
 
   it('assembles the report and cleans up even when a check fails', () => {
@@ -110,7 +146,7 @@ describe('windows-acceptance.yml contract', () => {
     }
   })
 
-  it('invokes each of the eight check ids exactly once and the runner implements them', () => {
+  it('invokes each of the eight check ids exactly once per leg and the runner implements them', () => {
     expect(CHECK_IDS).toHaveLength(8)
     expect([...CHECK_IDS].sort()).toEqual(
       [
@@ -126,7 +162,7 @@ describe('windows-acceptance.yml contract', () => {
     )
     for (const id of CHECK_IDS) {
       const calls = code.match(new RegExp(`checks\\.mjs ${id}\\b`, 'g')) ?? []
-      expect(calls, id).toHaveLength(1)
+      expect(calls, id).toHaveLength(2) // once per leg
       expect(runner, id).toMatch(new RegExp(`(^|\\n)\\s+('${id}': \\w+|${id})[,\\n]`))
     }
   })
