@@ -253,6 +253,23 @@ describe('entra bearer in the service [acceptance 2, 3, 4]', () => {
     expect(everything).not.toContain('Bearer')
   })
 
+  it('the draft-review tools/list carries no bearer and fetches no token before the owner confirms [REVIEW-S1213-S13-3]', async () => {
+    const t = setup(listed([API_SCOPE]))
+    const d = await t.draft()
+    expect(d.ok).toBe(true)
+    expect(t.targets).toHaveLength(1)
+    expect(t.targets[0].headers).toEqual({})
+    expect(t.token).not.toHaveBeenCalled()
+  })
+
+  it('a live registration re-probes (refresh) with its bearer', async () => {
+    const t = setup(listed([API_SCOPE]))
+    const { id } = await t.onboard()
+    t.targets.length = 0
+    await t.service.refresh(id)
+    expect(t.targets[0]?.headers).toEqual({ Authorization: `Bearer ${FAKE_TOKEN}` })
+  })
+
   it('interaction_required: review_required with status expired, no wire call, no failing health', async () => {
     const t = setup(listed([API_SCOPE]))
     const { id } = await t.onboard()
