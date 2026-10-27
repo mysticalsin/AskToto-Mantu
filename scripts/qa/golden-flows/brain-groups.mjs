@@ -49,9 +49,12 @@ async function groupMeetings() {
   })
 
   await check(g, 'search finds the meeting by a phrase from its body', async () => {
-    const hits = await page.evaluate(() => window.toto.recallSearch('usage report'))
-    assert(Array.isArray(hits), 'search did not return a list')
-    return { hits: hits.length }
+    // RecallSearchResult (src/shared/recall-search.ts): { hits: RecallHit[], total: number }, the total uncapped.
+    const result = await page.evaluate(() => window.toto.recallSearch('usage report'))
+    assert(result && typeof result === 'object' && !Array.isArray(result), 'search did not return a result object')
+    assert(Array.isArray(result.hits), 'search result has no hits list')
+    assert(Number.isInteger(result.total) && result.total >= result.hits.length, 'search total is not a count >= hits shown')
+    return { hits: result.hits.length, total: result.total }
   })
 
   await check(g, 'rename persists', async () => {
