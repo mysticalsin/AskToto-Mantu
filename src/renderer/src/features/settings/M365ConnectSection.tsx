@@ -57,7 +57,7 @@ export function M365ConnectSection(): JSX.Element {
   return (
     <Section
       title="Microsoft 365"
-      desc="Let Ask look through your own mail, calendar and OneDrive files, read-only."
+      desc="Sign in to Microsoft 365 with read-only access. Ask does not use it in this version."
       icon={Cloud}
     >
       <div className="flex flex-col gap-3">

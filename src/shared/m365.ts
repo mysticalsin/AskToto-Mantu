@@ -2,7 +2,8 @@ import { z } from 'zod'
 
 /**
  * Microsoft 365 Settings contract (CAP-30). Types and IPC channels only: every decision (policy, scopes, consent)
- * is made in main. No token, tenant id or client id ever crosses this boundary; the view carries scope NAMES only.
+ * is made in main. No token ever crosses this boundary and the status view carries scope NAMES only. The one exception
+ * is `m365:admin-consent-url`: its URL contains the tenant id and client id. They are identifiers, not secrets.
  */
 
 export const M365_IPC = {

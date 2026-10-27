@@ -39,21 +39,44 @@ describe('m365 status copy', () => {
 describe('m365 first-run consent card', () => {
   it('lists exactly the narrow scopes per selected source and never a broad one', () => {
     expect(consentScopes({ mail: true, calendar: true, files: true })).toEqual([
+      'openid',
+      'profile',
+      'offline_access',
       'User.Read',
       'Mail.Read',
       'Calendars.Read',
       'Files.Read'
     ])
-    expect(consentScopes({ mail: false, calendar: false, files: false })).toEqual(['User.Read'])
-    expect(consentScopes({ mail: true, calendar: false, files: false })).toEqual(['User.Read', 'Mail.Read'])
+    expect(consentScopes({ mail: false, calendar: false, files: false })).toEqual([
+      'openid',
+      'profile',
+      'offline_access',
+      'User.Read'
+    ])
+    expect(consentScopes({ mail: true, calendar: false, files: false })).toEqual([
+      'openid',
+      'profile',
+      'offline_access',
+      'User.Read',
+      'Mail.Read'
+    ])
     const all = JSON.stringify([CONSENT_CARD, SOURCE_TOGGLES])
     expect(all).not.toMatch(/\.All|ReadWrite|\.default/)
   })
 
-  it('says the Ask question is sent to Microsoft Graph', () => {
-    expect(CONSENT_CARD.lines.join(' ')).toMatch(/question/i)
-    expect(CONSENT_CARD.lines.join(' ')).toMatch(/Microsoft Graph/)
-    expect(CONSENT_CARD.lines.join(' ')).toMatch(/read-only|only read/i)
+  it('does not claim Ask uses Microsoft 365, and shows the offline-access scope (REVIEW-S1419-P2-4, P3-6)', () => {
+    const text = CONSENT_CARD.lines.join(' ')
+    expect(text).toMatch(/Ask does not search Microsoft 365/)
+    expect(text).toMatch(/offline_access/)
+    expect(text).toMatch(/read-only/i)
+    const copy = JSON.stringify(M365_STATUSES.map((s) => statusCopy({ status: s, grantedScopes: [] })))
+    expect(copy).not.toMatch(/Ask can read|let Ask|Graph when it does/i)
+  })
+
+  it('the policy-off state says it is not turned on, not that the organisation blocked it', () => {
+    const c = statusCopy({ status: 'blocked_by_policy', grantedScopes: [] })
+    expect(c.title).toBe('Not turned on by your organisation')
+    expect(c.title).not.toMatch(/blocked/i)
   })
 
   it('toggles are mail, calendar and files only; SharePoint is never offered (decision (c))', () => {
