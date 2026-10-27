@@ -11,6 +11,9 @@ import { registerCustomMcpIpc } from '../../ipc/custom-mcp-ipc'
 import { createConnectorConfirmBroker } from '../connectors'
 import { createCustomMcpService, type CustomMcpWire, type WireTarget } from './custom-mcp-service'
 import { readCustomMcpPolicy } from './policy'
+
+// Default deny: the test server is admitted through an admin list.
+const ADMIN_LIST = JSON.stringify({ customMcp: { servers: [{ url: 'https://mcp.example.com/mcp' }] } })
 import { createCustomMcpRegistry, createMemoryCustomMcpStore } from './registry'
 import { createCustomMcpSecretStore } from './secret-store'
 
@@ -88,7 +91,7 @@ function harness() {
     registry,
     confirm: broker,
     catalogRevision: () => 1,
-    policy: () => readCustomMcpPolicy(null, null),
+    policy: () => readCustomMcpPolicy(ADMIN_LIST, null),
     secrets: secretStore,
     wire,
     scope: () => scope,

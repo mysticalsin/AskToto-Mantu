@@ -97,6 +97,42 @@ function setup(initialAdmin: string | null) {
   return { service, registry, draft, enable, onboard, call, calls, setAdmin: (j: string | null) => (adminJson = j) }
 }
 
+describe('CAP-30 default deny [REVIEW-B-P1-1]', () => {
+  it('with no admin file a draft is refused: policy_blocked / customMcp.notConfigured', async () => {
+    const t = setup(null)
+    expect(await t.draft()).toEqual({ ok: false, error: 'policy_blocked', rule: 'customMcp.notConfigured' })
+  })
+
+  it('an admin block without a servers list refuses as well; an admin list that names the URL admits it', async () => {
+    expect(await setup(admin({ allow: true })).draft()).toEqual({
+      ok: false,
+      error: 'policy_blocked',
+      rule: 'customMcp.notConfigured'
+    })
+    expect((await setup(admin({ servers: [{ url: URL_OK }] })).draft()).ok).toBe(true)
+  })
+})
+
+describe('CAP-30 exact URL match [REVIEW-B-P2-2]', () => {
+  const draftUrl = (t: ReturnType<typeof setup>, url: string) =>
+    t.service.draft({ label: 'Docs', transport: { kind: 'https', url }, auth: { type: 'bearer' }, secret: 'tok' })
+
+  it('refuses a query or fragment on a listed server at draft, naming customMcp.url', async () => {
+    const t = setup(admin({ servers: [{ url: URL_OK }] }))
+    expect(await draftUrl(t, `${URL_OK}?server=other`)).toMatchObject({ ok: false, rule: 'customMcp.url' })
+    expect(await draftUrl(t, `${URL_OK}#x`)).toMatchObject({ ok: false, rule: 'customMcp.url' })
+    expect((await draftUrl(t, `${URL_OK}/`)).ok).toBe(true)
+  })
+
+  it('a registration that carries a query is moved to policy_blocked when the list is reconciled', async () => {
+    const t = setup(admin({ servers: [{ url: URL_OK }] }))
+    const server = await t.onboard()
+    await t.registry.update(server.id, (r) => ({ ...r, transport: { kind: 'https', url: `${URL_OK}?x=1` } }))
+    const listed = await t.service.list()
+    expect(listed.ok && listed.servers[0]).toMatchObject({ state: 'policy_blocked', rule: 'customMcp.url' })
+  })
+})
+
 describe('CAP-30 org allowlist: servers', () => {
   it('an unlisted server is refused at draft naming customMcp.serverNotListed', async () => {
     const t = setup(admin({ servers: [{ url: 'https://other.example/mcp' }] }))
@@ -180,7 +216,7 @@ describe('CAP-30 org allowlist: tools', () => {
 
 describe('CAP-30 org allowlist: kill switch', () => {
   it('refuses every call and new draft with customMcp.killSwitch', async () => {
-    const t = setup(null)
+    const t = setup(admin({ servers: [{ url: URL_OK }] }))
     const server = await t.onboard()
     t.setAdmin(admin({ killSwitch: true }))
     expect(await t.call(server.id, 'search_docs')).toEqual({

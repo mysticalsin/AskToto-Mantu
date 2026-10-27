@@ -2,6 +2,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { createConnectorConfirmBroker } from '../connectors'
 import { createCustomMcpService, type CustomMcpWire } from './custom-mcp-service'
 import { readCustomMcpPolicy } from './policy'
+
+// Default deny: the test server is admitted through an admin list.
+const ADMIN_LIST = JSON.stringify({ customMcp: { servers: [{ url: 'https://mcp.example.com/mcp' }] } })
 import { createCustomMcpRegistry, createMemoryCustomMcpStore } from './registry'
 import { researchCall } from './research-gate'
 
@@ -47,7 +50,7 @@ async function setup() {
     registry,
     confirm: broker,
     catalogRevision: () => 1,
-    policy: () => readCustomMcpPolicy(null, null),
+    policy: () => readCustomMcpPolicy(ADMIN_LIST, null),
     secrets: {
       set: (id, v) => void secrets.set(id, v),
       get: (id) => secrets.get(id) ?? '',

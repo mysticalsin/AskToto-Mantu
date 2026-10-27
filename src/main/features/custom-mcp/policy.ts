@@ -11,12 +11,12 @@ export interface CustomMcpPolicy {
   /** null = no host restriction beyond the egress guard. */
   allowedHosts: readonly string[] | null
   maxTools: number
-  /** The per-organisation server allowlist. null = no list (default); a list refuses every unlisted server. */
+  /** The admin's per-organisation server allowlist. null = no list, which admits nothing (default deny). */
   servers: ReadonlyArray<PolicyServer> | null
   /** Distinct kill switch: refuses every custom MCP call and the m365 source. */
   killSwitch: boolean
-  /** Built-in Microsoft 365 read source. `sharePoint` only counts when `enabled`. */
-  m365: { enabled: boolean; sharePoint: boolean }
+  /** Built-in Microsoft 365 read source (narrow per-user read scopes only; there is no SharePoint switch). */
+  m365: { enabled: boolean }
   /** The rule a blanket denial names (`allow:false`, the kill switch, or an invalid block). */
   deniedRule?: string
 }
@@ -26,15 +26,15 @@ export type PolicyServer =
   | { kind: 'url'; url: string; tools: string[] | null; scopes: string[] | null }
   | { kind: 'command'; path: string; sha256: string; tools: string[] | null; scopes: string[] | null }
 
-const DEFAULT_M365: { enabled: boolean; sharePoint: boolean } = Object.freeze({ enabled: false, sharePoint: false })
+const DEFAULT_M365: { enabled: boolean } = Object.freeze({ enabled: false })
 
 /**
- * The decided default when no admin policy file exists (S-09): custom MCP is ALLOWED, public HTTPS only (no stdio, no
- * private network, no host restriction beyond the egress guard). Enterprise lock-down is opt-in through the managed
- * policy file with `allow:false`. This is deliberate; do not flip it without a recorded owner decision.
+ * The default is DENY (owner decision (a), 2026-10-26 17:20 BRT): with no admin policy file, or an admin block without
+ * a `servers` list, no server is admitted (`customMcp.notConfigured`). An admin enables servers per organisation.
  */
 const DEFAULT_POLICY: CustomMcpPolicy = Object.freeze({
-  allow: true,
+  allow: false,
+  deniedRule: 'customMcp.notConfigured',
   allowStdio: false,
   stdioExecutables: Object.freeze([]) as ReadonlyArray<{ path: string; sha256: string }>,
   allowPrivateNetwork: false,
@@ -75,11 +75,29 @@ const hostList = (value: unknown): string[] | null =>
 const SHA256 = /^[a-f0-9]{64}$/i
 
 /** Optional string list: absent/null = null (no restriction), malformed = 'bad'. Sorted and de-duplicated. */
-function optList(value: unknown): string[] | null | 'bad' {
+function optList(value: unknown, accept: (v: string) => boolean = () => true): string[] | null | 'bad' {
   if (value === undefined || value === null) return null
   if (!Array.isArray(value)) return 'bad'
-  if (!value.every((v) => typeof v === 'string' && v.trim() !== '' && v.length <= 256)) return 'bad'
+  if (!value.every((v) => typeof v === 'string' && v.trim() !== '' && v.length <= 256 && accept(v.trim()))) return 'bad'
   return [...new Set((value as string[]).map((v) => v.trim()))].sort()
+}
+
+/**
+ * Owner decision (c): tenant-wide (`*.All`), read-write and `.default` scopes are never accepted in any policy list;
+ * only narrow per-user delegated scopes pass.
+ */
+const FORBIDDEN_SCOPE = /\.All$|ReadWrite|\.default$/i
+const narrowScope = (scope: string): boolean => !FORBIDDEN_SCOPE.test(scope)
+
+/** A server URL with a query or fragment can never be an exact canonical match (a gateway may route on it). */
+const hasQueryOrFragment = (raw: string): boolean => {
+  if (/[?#]/.test(raw)) return true
+  try {
+    const u = new URL(raw)
+    return u.search !== '' || u.hash !== ''
+  } catch {
+    return false
+  }
 }
 
 function parseServers(value: unknown, platform: NodeJS.Platform): PolicyServer[] | null {
@@ -88,13 +106,14 @@ function parseServers(value: unknown, platform: NodeJS.Platform): PolicyServer[]
   for (const item of value) {
     if (!isRecord(item)) return null
     const tools = optList(item.tools)
-    const scopes = optList(item.scopes)
+    const scopes = optList(item.scopes, narrowScope)
     if (tools === 'bad' || scopes === 'bad') return null
     const hasUrl = item.url !== undefined
     const hasCommand = item.command !== undefined
     if (hasUrl === hasCommand) return null
     if (hasUrl) {
-      const url = typeof item.url === 'string' ? canonicalUrl(item.url) : null
+      if (typeof item.url !== 'string' || hasQueryOrFragment(item.url)) return null
+      const url = canonicalUrl(item.url)
       if (!url?.startsWith('https://')) return null
       out.push({ kind: 'url', url, tools, scopes })
     } else {
@@ -113,10 +132,11 @@ function parseServers(value: unknown, platform: NodeJS.Platform): PolicyServer[]
   return out
 }
 
-function parseM365(value: unknown): { enabled: boolean; sharePoint: boolean } | null {
+function parseM365(value: unknown): { enabled: boolean } | null {
   if (!isRecord(value) || typeof value.enabled !== 'boolean') return null
-  if (value.sharePoint !== undefined && typeof value.sharePoint !== 'boolean') return null
-  return { enabled: value.enabled, sharePoint: value.enabled && value.sharePoint === true }
+  // The SharePoint switch is gone (owner decision (c)); a file that still sets it fails closed rather than being guessed at.
+  if (value.sharePoint !== undefined) return null
+  return { enabled: value.enabled }
 }
 
 /** Identity of an allowlist entry (canonical URL, or canonical path plus pinned hash). */
@@ -178,8 +198,15 @@ function parseAdmin(b: Record<string, unknown>, platform: NodeJS.Platform): Cust
   }
   const base = { allowStdio, stdioExecutables, allowPrivateNetwork, allowedHosts, maxTools, servers, m365 }
   if (killSwitch) return { ...base, allow: false, killSwitch: true, deniedRule: 'customMcp.killSwitch' }
-  return { ...base, allow, killSwitch: false, ...(allow ? {} : { deniedRule: 'customMcp.allow' }) }
+  if (!allow) return { ...base, allow, killSwitch: false, deniedRule: 'customMcp.allow' }
+  // No servers list = nothing is admitted (default deny).
+  if (servers === null) return { ...base, allow: false, killSwitch: false, deniedRule: 'customMcp.notConfigured' }
+  return { ...base, allow, killSwitch: false }
 }
+
+/** `customMcp.url` when a servers list is in force and this URL has a query or fragment, else null. */
+export const urlShapeRefusal = (policy: CustomMcpPolicy, rawUrl: string): string | null =>
+  policy.servers !== null && hasQueryOrFragment(rawUrl) ? 'customMcp.url' : null
 
 /**
  * Allowlist lookup for an https server. `listed:false` = a list exists and this URL is not on it. `entry` is the
@@ -189,7 +216,8 @@ export function listedHttpsServer(
   policy: CustomMcpPolicy,
   rawUrl: string
 ): { listed: true; entry: PolicyServer | null } | { listed: false } {
-  if (policy.servers === null) return { listed: true, entry: null }
+  if (policy.servers === null) return { listed: false }
+  if (urlShapeRefusal(policy, rawUrl)) return { listed: false }
   const url = canonicalUrl(rawUrl)
   const entry = url === null ? undefined : policy.servers.find((s) => s.kind === 'url' && s.url === url)
   return entry ? { listed: true, entry } : { listed: false }
@@ -237,7 +265,8 @@ export function readCustomMcpPolicy(
   if (userBlock.servers !== undefined && userBlock.servers !== null) {
     const userServers = parseServers(userBlock.servers, platform)
     if (!userServers) return DENY_INVALID
-    policy = { ...policy, servers: narrowServers(policy.servers, userServers) }
+    // Only an admin list can admit servers: a user list narrows it and never supplies one.
+    if (policy.servers !== null) policy = { ...policy, servers: narrowServers(policy.servers, userServers) }
   }
   if (userBlock.m365 !== undefined) {
     const userM365 = parseM365(userBlock.m365)
@@ -245,8 +274,7 @@ export function readCustomMcpPolicy(
     policy = {
       ...policy,
       m365: {
-        enabled: policy.m365.enabled && userM365.enabled,
-        sharePoint: policy.m365.sharePoint && userM365.enabled && userM365.sharePoint
+        enabled: policy.m365.enabled && userM365.enabled
       }
     }
   }
@@ -254,7 +282,7 @@ export function readCustomMcpPolicy(
     return { ...policy, allow: false, killSwitch: true, deniedRule: 'customMcp.killSwitch' }
   }
   if (userBlock.allow === false) {
-    return { ...policy, allow: false, deniedRule: policy.killSwitch ? policy.deniedRule : 'customMcp.allow' }
+    return { ...policy, allow: false, deniedRule: policy.allow ? 'customMcp.allow' : policy.deniedRule }
   }
   if (typeof userBlock.maxTools === 'number' && Number.isInteger(userBlock.maxTools) && userBlock.maxTools >= 0) {
     policy = { ...policy, maxTools: Math.min(policy.maxTools, userBlock.maxTools) }

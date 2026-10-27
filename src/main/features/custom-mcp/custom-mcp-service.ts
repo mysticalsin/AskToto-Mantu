@@ -35,7 +35,7 @@ import {
 import { fullArgs, previewArgs, safeBytes, type ArgPreview } from './arg-preview'
 import { customToolEffectClass, raiseWithHints } from './effect-class'
 import { checkHttpsEndpoint, customAddressGuard } from './endpoint-guard'
-import { listedHttpsServer, policyDigest, toolListed, type CustomMcpPolicy } from './policy'
+import { listedHttpsServer, policyDigest, toolListed, urlShapeRefusal, type CustomMcpPolicy } from './policy'
 import type { CustomMcpRegistry, Registration } from './registry'
 import {
   createSessionGate,
@@ -130,6 +130,8 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     } else {
       const check = checkHttpsEndpoint(reg.transport.url, policy)
       if (!check.ok) return check.rule
+      const shape = urlShapeRefusal(policy, reg.transport.url)
+      if (shape) return shape
       if (!listedHttpsServer(policy, reg.transport.url).listed) return 'customMcp.serverNotListed'
     }
     if (reg.tools.length > policy.maxTools) return 'customMcp.maxTools'
@@ -326,12 +328,15 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
         return fail(
           check.rule === 'customMcp.allow' ||
             check.rule === 'customMcp.invalid' ||
-            check.rule === 'customMcp.killSwitch'
+            check.rule === 'customMcp.killSwitch' ||
+            check.rule === 'customMcp.notConfigured'
             ? 'policy_blocked'
             : 'endpoint_refused',
           check.rule
         )
       }
+      const shape = urlShapeRefusal(policy, payload.transport.url)
+      if (shape) return fail('endpoint_refused', shape)
       if (!listedHttpsServer(policy, payload.transport.url).listed) {
         return fail('policy_blocked', 'customMcp.serverNotListed')
       }

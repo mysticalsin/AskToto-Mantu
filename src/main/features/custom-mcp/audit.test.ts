@@ -7,6 +7,9 @@ import { auditChainTip, auditLog, auditLogPath, mainLog } from '../../logger'
 import { auditSink, projectCustomMcpAudit } from './audit'
 import { createCustomMcpService, type CustomMcpWire } from './custom-mcp-service'
 import { readCustomMcpPolicy } from './policy'
+
+// Default deny: the test server is admitted through an admin list.
+const ADMIN_LIST = JSON.stringify({ customMcp: { servers: [{ url: 'https://mcp.example.com/mcp' }] } })
 import { createCustomMcpRegistry, createMemoryCustomMcpStore } from './registry'
 
 const key = (c: string) => c.repeat(64)
@@ -51,7 +54,7 @@ async function setup(audit: Sink | undefined, wireOver: Partial<CustomMcpWire> =
     confirm: broker,
     now: () => clock,
     catalogRevision: () => 1,
-    policy: () => readCustomMcpPolicy(null, null),
+    policy: () => readCustomMcpPolicy(ADMIN_LIST, null),
     secrets: {
       set: (id, v) => void secrets.set(id, v),
       get: (id) => secrets.get(id) ?? '',
