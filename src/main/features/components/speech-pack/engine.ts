@@ -192,7 +192,7 @@ export function createSpeechPackEngine(options: SpeechPackEngineOptions): Speech
   const finalDir = (c: SpeechPackComponent): string => join(rootDir, c.id, c.version)
   const markerPath = (c: SpeechPackComponent): string => join(rootDir, c.id, 'active.json')
   const fileAt = (dir: string, path: string): string => join(dir, ...path.split('/'))
-
+  const ignore = (): undefined => undefined
   async function dirVerified(c: SpeechPackComponent, dir: string): Promise<boolean> {
     if (
       !(await lstat(dir).then(
@@ -789,10 +789,7 @@ export function createSpeechPackEngine(options: SpeechPackEngineOptions): Speech
         controllers.get(id)?.abort('cancel')
       } else if (status === 'queued' || status === 'paused') {
         const job = jobs.remove(id)
-        cleanups.set(
-          id,
-          rm(join(rootDir, '.staging', id), { recursive: true, force: true }).catch(() => undefined)
-        )
+        cleanups.set(id, rm(join(rootDir, '.staging', id), { recursive: true, force: true }).catch(ignore))
         set(id, { status: 'error', kind: 'cancelled' })
         if (job) options.onTransactionSettled?.(id, job.transaction)
       }
