@@ -4,6 +4,7 @@ import {
   CustomMcpDraftPayloadSchema,
   CustomMcpIdPayloadSchema,
   CustomMcpRequestEnablePayloadSchema,
+  CustomMcpSetResearchToolsPayloadSchema,
   type CustomMcpDraftPayload,
   type CustomMcpResponse,
   type CustomMcpView
@@ -21,6 +22,8 @@ export function createCustomMcpPreloadApi(ipc: Pick<IpcRenderer, 'invoke'>): {
     refresh(id: string): Promise<CustomMcpResponse<{ server: CustomMcpView }>>
     disable(id: string): Promise<CustomMcpResponse<{ server: CustomMcpView }>>
     remove(id: string): Promise<CustomMcpResponse>
+    /** Opts read tools in to Ask research ("Use for Ask"). Main refuses non-read or non-query tools. */
+    setResearchTools(id: string, tools: string[]): Promise<CustomMcpResponse>
   }
 } {
   // Validate on the way out so a malformed call never reaches main; main validates again and owns every decision.
@@ -48,7 +51,9 @@ export function createCustomMcpPreloadApi(ipc: Pick<IpcRenderer, 'invoke'>): {
         }),
       refresh: (id) => call(CustomMcpIdPayloadSchema, CUSTOM_MCP_IPC.refresh, { id }),
       disable: (id) => call(CustomMcpIdPayloadSchema, CUSTOM_MCP_IPC.disable, { id }),
-      remove: (id) => call(CustomMcpIdPayloadSchema, CUSTOM_MCP_IPC.remove, { id })
+      remove: (id) => call(CustomMcpIdPayloadSchema, CUSTOM_MCP_IPC.remove, { id }),
+      setResearchTools: (id, tools) =>
+        call(CustomMcpSetResearchToolsPayloadSchema, CUSTOM_MCP_IPC.setResearchTools, { id, tools })
     }
   }
 }

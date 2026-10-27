@@ -15,6 +15,7 @@ function setup(over: { signedIn?: boolean; mainWindow?: boolean } = {}) {
     remove: vi.fn(async () => ({ ok: true })),
     requestEnable: vi.fn(async () => ({ ok: true }))
   }
+  const registry = { setResearchTools: vi.fn(async (..._args: unknown[]): Promise<unknown> => ({ ok: true })) }
   registerCustomMcpIpc(
     { handle: (channel, handler) => void handlers.set(channel, handler as Handler) },
     {
@@ -22,12 +23,13 @@ function setup(over: { signedIn?: boolean; mainWindow?: boolean } = {}) {
         if (over.mainWindow === false) throw new Error('not main window')
       },
       requireAuth: () => over.signedIn !== false,
-      service: service as never
+      service: service as never,
+      registry: registry as never
     }
   )
   const call = (channel: string, raw?: unknown) =>
     (handlers.get(channel) as Handler)({ sender: { id: 41 } } as unknown as IpcMainInvokeEvent, raw)
-  return { service, call, handlers }
+  return { service, registry, call, handlers }
 }
 
 const id = `cmcp-${'a'.repeat(24)}`
@@ -78,7 +80,8 @@ describe('custom MCP IPC', () => {
       'list',
       'refresh',
       'remove',
-      'requestEnable'
+      'requestEnable',
+      'setResearchTools'
     ])
     for (const legacy of ['custom-mcp:confirm', 'custom-mcp:propose-call', 'custom-mcp:confirm-call']) {
       expect(handlers.has(legacy)).toBe(false)
@@ -102,6 +105,28 @@ describe('custom MCP IPC', () => {
       id,
       allowedTools: ['search_docs'],
       ownerWebContentsId: 41
+    })
+  })
+
+  it('setResearchTools maps registry refusals to closed codes and stores only through the registry', async () => {
+    const { call, registry } = setup()
+    const set = registry.setResearchTools
+    expect(await call(CUSTOM_MCP_IPC.setResearchTools, { id, tools: ['search_docs'], extra: 1 })).toEqual({
+      ok: false,
+      error: 'invalid_input'
+    })
+    expect(set).not.toHaveBeenCalled()
+    expect(await call(CUSTOM_MCP_IPC.setResearchTools, { id, tools: ['search_docs'] })).toEqual({ ok: true })
+    expect(set).toHaveBeenCalledWith(id, ['search_docs'])
+    set.mockResolvedValueOnce({ ok: false, error: 'needs_approval' })
+    expect(await call(CUSTOM_MCP_IPC.setResearchTools, { id, tools: ['create_note'] })).toEqual({
+      ok: false,
+      error: 'tool_not_allowed'
+    })
+    set.mockResolvedValueOnce({ ok: false, error: 'not_researchable' })
+    expect(await call(CUSTOM_MCP_IPC.setResearchTools, { id, tools: ['list_all'] })).toEqual({
+      ok: false,
+      error: 'invalid_input'
     })
   })
 

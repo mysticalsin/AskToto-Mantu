@@ -1,5 +1,5 @@
 import type { CustomMcpRefusal } from '@shared/custom-mcp'
-import { customToolEffectClass } from './effect-class'
+import { customToolEffectClass, researchQueryArg } from './effect-class'
 import type { CustomMcpService } from './custom-mcp-service'
 import type { Registration } from './registry'
 import { renderToolOutput, sanitizeToolOutput, type OutputProvenance } from './untrusted-output'
@@ -28,17 +28,12 @@ export interface ResearchDeps {
   now?(): number
 }
 
-const QUERY_ARGS = ['query', 'q', 'search', 'text']
 export const RESEARCH_QUERY_MAX = 2000
-
-/** The name of the single query argument, or null when the tool does not have exactly one. */
-export function researchQueryArg(tool: Pick<Registration['tools'][number], 'properties'>): string | null {
-  return tool.properties.length === 1 && QUERY_ARGS.includes(tool.properties[0]) ? tool.properties[0] : null
-}
+export { researchQueryArg }
 
 export async function researchCall(
   deps: ResearchDeps,
-  input: { id: string; tool: string; query: string; signal?: AbortSignal }
+  input: { id: string; tool: string; query: string; signal?: AbortSignal; textMax?: number }
 ): Promise<ResearchResult> {
   const reg = await deps.registry.get(input.id)
   if (!reg) return { ok: false, error: 'not_found' }
@@ -72,11 +67,12 @@ export async function researchCall(
     : []
   const clean = sanitizeToolOutput(texts)
   if (!clean.text.trim()) return { ok: false, error: 'no_output' }
+  const cap = input.textMax && input.textMax > 0 ? Math.floor(input.textMax) : null
   const rendered = renderToolOutput({
     serverId: reg.id,
     label: reg.label,
     tool: tool.name,
-    text: clean.text,
+    text: cap && clean.text.length > cap ? clean.text.slice(0, cap) : clean.text,
     fetchedAt: (deps.now ?? Date.now)()
   })
   return {

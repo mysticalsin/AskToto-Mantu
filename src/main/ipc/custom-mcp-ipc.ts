@@ -3,9 +3,11 @@ import {
   CUSTOM_MCP_IPC,
   CustomMcpDraftPayloadSchema,
   CustomMcpIdPayloadSchema,
-  CustomMcpRequestEnablePayloadSchema
+  CustomMcpRequestEnablePayloadSchema,
+  CustomMcpSetResearchToolsPayloadSchema
 } from '@shared/custom-mcp'
 import type { CustomMcpService } from '../features/custom-mcp/custom-mcp-service'
+import type { CustomMcpRegistry } from '../features/custom-mcp/registry'
 
 export interface CustomMcpIpcDeps {
   assertMainWindow(event: IpcMainInvokeEvent): void
@@ -15,6 +17,8 @@ export interface CustomMcpIpcDeps {
    * never hands the renderer an id. There is no channel for a write call: those are main-initiated.
    */
   service: Pick<CustomMcpService, 'list' | 'draft' | 'refresh' | 'disable' | 'remove' | 'requestEnable'>
+  /** Only the opt-in of research tools: main re-validates class and shape; nothing here can call a tool. */
+  registry: Pick<CustomMcpRegistry, 'setResearchTools'>
 }
 
 const AUTH = { ok: false, error: 'auth_required' } as const
@@ -61,4 +65,14 @@ export function registerCustomMcpIpc(ipcMain: Pick<IpcMain, 'handle'>, deps: Cus
   )
   handle(CUSTOM_MCP_IPC.disable, CustomMcpIdPayloadSchema, (input) => deps.service.disable(input.id))
   handle(CUSTOM_MCP_IPC.remove, CustomMcpIdPayloadSchema, (input) => deps.service.remove(input.id))
+  handle(CUSTOM_MCP_IPC.setResearchTools, CustomMcpSetResearchToolsPayloadSchema, async (input) => {
+    const r = await deps.registry.setResearchTools(input.id, input.tools)
+    if (r.ok) return { ok: true }
+    // A closed code only; a non-read or non-query tool is refused, never stored.
+    return {
+      ok: false,
+      error:
+        r.error === 'not_found' ? 'not_found' : r.error === 'not_researchable' ? 'invalid_input' : 'tool_not_allowed'
+    }
+  })
 }

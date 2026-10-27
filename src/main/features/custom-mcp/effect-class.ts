@@ -15,6 +15,13 @@ export function customToolEffectClass(tool: Pick<ValidatedTool, 'name' | 'effect
   return 'irreversible_write'
 }
 
+const QUERY_ARGS = ['query', 'q', 'search', 'text']
+
+/** The name of the single query argument, or null when the tool does not have exactly one. */
+export function researchQueryArg(tool: Pick<ValidatedTool, 'properties'>): string | null {
+  return tool.properties.length === 1 && QUERY_ARGS.includes(tool.properties[0]) ? tool.properties[0] : null
+}
+
 /** Server hints may only make a class stricter: a destructive hint takes a read to an irreversible write. */
 export function raiseWithHints(base: ConnectorEffectClass, input: McpEffectInput): ConnectorEffectClass {
   if (base === 'read' && (input.annotations?.destructiveHint === true || input.annotations?.readOnlyHint === false)) {

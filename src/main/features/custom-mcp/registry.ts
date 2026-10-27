@@ -11,6 +11,7 @@ import {
   CustomMcpTransportSchema
 } from '@shared/custom-mcp'
 import { connectorAccountScopeKey, within, writeJsonAtomic, type ConnectorAccountScope } from '../connectors'
+import { customToolEffectClass, researchQueryArg } from './effect-class'
 
 const ValidatedToolSchema = z.object({
   name: z.string(),
@@ -31,6 +32,8 @@ export const RegistrationSchema = z.object({
   health: z.enum(['unknown', 'healthy', 'failing']),
   tools: z.array(ValidatedToolSchema),
   allowedTools: z.array(z.string()),
+  /** Owner opt-in "Use for Ask": a subset of allowedTools, read-class, one query argument. Absent means none. */
+  researchTools: z.array(z.string()).optional(),
   catalogRevision: z.number().int().min(0),
   toolsFingerprint: z.string(),
   policyDigest: z.string(),
@@ -99,6 +102,10 @@ export interface CustomMcpRegistryDeps {
 export type CreateResult =
   | { ok: true; registration: Registration }
   | { ok: false; error: 'auth_required' | 'too_many_servers' }
+
+export type SetResearchResult =
+  | { ok: true; registration: Registration }
+  | { ok: false; error: 'not_found' | 'tool_not_allowed' | 'needs_approval' | 'not_researchable' }
 
 /** Owner/tenant-scoped persistence for custom MCP registrations. Ids are minted here, never accepted from callers. */
 export function createCustomMcpRegistry(deps: CustomMcpRegistryDeps) {
@@ -174,6 +181,30 @@ export function createCustomMcpRegistry(deps: CustomMcpRegistryDeps) {
         all[index] = RegistrationSchema.parse(next)
         await save(key, all)
         return all[index]
+      }),
+
+    /**
+     * Owner opt-in of research tools. Every name must be an allowed tool that main classifies as read and that takes
+     * exactly one query-like argument; one bad name stores nothing.
+     */
+    setResearchTools: (id: string, names: string[]): Promise<SetResearchResult> =>
+      serialized(async () => {
+        const key = currentKey()
+        if (!key) return { ok: false, error: 'not_found' } as const
+        const all = await load(key)
+        const index = all.findIndex((r) => r.id === id)
+        if (index < 0) return { ok: false, error: 'not_found' } as const
+        const reg = all[index]
+        const unique = [...new Set(names)]
+        for (const name of unique) {
+          const tool = reg.tools.find((t) => t.name === name)
+          if (!tool || !reg.allowedTools.includes(name)) return { ok: false, error: 'tool_not_allowed' } as const
+          if (customToolEffectClass(tool) !== 'read') return { ok: false, error: 'needs_approval' } as const
+          if (!researchQueryArg(tool)) return { ok: false, error: 'not_researchable' } as const
+        }
+        all[index] = { ...reg, researchTools: unique, updatedAt: now() }
+        await save(key, all)
+        return { ok: true, registration: all[index] } as const
       }),
 
     /** Removes the registration and its stored secret. Another scope's id is simply not found. */
