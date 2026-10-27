@@ -167,6 +167,13 @@ describe('the fuses are wired into packaging', () => {
     }
   })
 
+  it('the Windows Store (appx) npm chain checks the fuses of its output after electron-builder (NEW-3)', () => {
+    const scripts = JSON.parse(read('package.json')).scripts as Record<string, string>
+    const chain = scripts['dist:win:appx']
+    expect(chain).toContain('node scripts/check-electron-fuses.mjs release-appx')
+    expect(chain.indexOf('check-electron-fuses.mjs')).toBeGreaterThan(chain.indexOf('electron-builder '))
+  })
+
   it('the lean release plan checks the fuses of the packaged app', () => {
     for (const options of [
       { target: 'mac', arch: 'arm64' },

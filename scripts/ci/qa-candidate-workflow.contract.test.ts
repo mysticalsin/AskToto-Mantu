@@ -82,10 +82,8 @@ describe('QA candidate job st1-mac-dataless-synthetic (M2-0505, OD-36)', () => {
     }
   })
 
-  it('has the same continue-on-error as st1-mac-fifo, so it is blocking exactly when that job is', () => {
-    const fifo = jobContinueOnError(jobBlock('st1-mac-fifo'))
-    expect(fifo).toBeDefined()
-    expect(jobContinueOnError(job)).toBe(fifo)
+  it('stays report-only (continue-on-error: true) like the other ST-1 rows; the held fifo row it was tied to is gone', () => {
+    expect(jobContinueOnError(job)).toBe('true')
   })
 
   it('is part of the self-test trigger for its own files', () => {
@@ -266,26 +264,24 @@ describe('QA candidate History design evidence (M2-0032)', () => {
   })
 })
 
-describe('QA candidate strict ST-1 owner-runner rows (M2-0537)', () => {
-  const strictJobs = ['st1-mac-fifo', 'st1-mac-control']
-
-  it('moves only the strict fifo and control rows to the owner self-hosted Mac label', () => {
-    for (const name of strictJobs) {
-      expect(job(name)).toMatch(/^    runs-on: \[self-hosted, macOS, ARM64, metis-owner-mac\]$/m)
-    }
+describe('QA candidate has no owner-runner rows (H6; formerly M2-0537 strict ST-1 rows)', () => {
+  it('removed the held fifo and control rows: no job uses the owner self-hosted Mac label', () => {
+    expect(jobBlocks.has('st1-mac-fifo')).toBe(false)
+    expect(jobBlocks.has('st1-mac-control')).toBe(false)
+    expect(workflow).not.toMatch(/self-hosted|metis-owner-mac/)
 
     expect(job('st1-mac-dataless-synthetic')).toMatch(/^    runs-on: macos-latest$/m)
     expect(job('st1-mac-history')).toMatch(/^    runs-on: macos-latest$/m)
     expect(job('st1-mac-window')).toMatch(/^    runs-on: macos-latest$/m)
   })
 
-  it('disables every non-hosted job while owner-account isolation is on architectural hold', () => {
+  it('every job runs on a GitHub-hosted runner and none is held off with if: false', () => {
     const nonHosted = [...jobBlocks].filter(
       ([, block]) => !/^ {4}runs-on: (?:ubuntu|macos|windows)-latest$/m.test(block)
     )
-    expect(nonHosted.map(([name]) => name)).toEqual(strictJobs)
-    for (const [, block] of nonHosted) {
-      expect(block).toMatch(/^ {4}if: \$\{\{ false \}\}$/m)
+    expect(nonHosted.map(([name]) => name)).toEqual([])
+    for (const [, block] of jobBlocks) {
+      expect(block).not.toMatch(/^ {4}if: \$\{\{ false \}\}$/m)
     }
   })
 
@@ -308,25 +304,7 @@ describe('QA candidate strict ST-1 owner-runner rows (M2-0537)', () => {
     expect(block).toMatch(/^ {6}- run: node --test scripts\/hermetic\/owner-route-hold\.test\.mjs$/m)
   })
 
-  it('proves the owner-account sandbox before Node setup or candidate artifact download', () => {
-    for (const name of strictJobs) {
-      const jobSteps = steps(name)
-      const checkout = jobSteps.findIndex((step) => step.includes('actions/checkout@'))
-      const probe = jobSteps.findIndex((step) =>
-        step.includes('name: Prove owner-account sandbox denies private state')
-      )
-      const setup = jobSteps.findIndex((step) => step.includes('actions/setup-node@'))
-      const download = jobSteps.findIndex((step) => step.includes('actions/download-artifact@'))
-
-      expect(checkout).toBe(0)
-      expect(probe).toBe(1)
-      expect(probe).toBeLessThan(setup)
-      expect(probe).toBeLessThan(download)
-
-      const block = jobSteps[probe]
-      expect(block).toContain('bash scripts/hermetic/prove-owner-sandbox.sh')
-    }
-
+  it('keeps the owner-account sandbox probe script strict (the isolation canary still runs it on hosted runners)', () => {
     expect(workflow).toContain('      - scripts/hermetic/prove-owner-sandbox.sh\n')
     expect(workflow).toContain('      - scripts/hermetic/run-under-owner-sandbox.sh\n')
     expect(workflow).toContain('      - scripts/hermetic/owner-account.sb\n')
@@ -468,101 +446,10 @@ exit 1
     }
   })
 
-  it('runs every strict candidate verification and launch through the owner-account sandbox wrapper', () => {
-    for (const name of strictJobs) {
-      const block = job(name)
-      expect(block).toContain('bash scripts/hermetic/run-under-owner-sandbox.sh node scripts/qa/provenance.mjs verify')
-      expect(block).toContain('bash scripts/hermetic/run-under-owner-sandbox.sh node scripts/qa/st-1.mjs')
-      expect(block).not.toMatch(/(?:^|\n) {10}node scripts\/qa\/(?:provenance|st-1)\.mjs/)
-    }
-  })
-
-  it('keeps strict rows report-only and removes temp profiles and unzipped candidates on every outcome', () => {
-    for (const name of strictJobs) {
-      const block = job(name)
-      expect(jobContinueOnError(block)).toBe('true')
-      expect(block).not.toMatch(/^    env:/m)
-      for (const step of steps(name)) {
-        expect(step).toContain('TMPDIR: ${{ runner.temp }}')
-      }
-
-      const cleanup = steps(name).find((step) => step.includes('name: Remove ST-1 temporary state')) ?? ''
-      expect(cleanup).toMatch(/^        if: always\(\)$/m)
-      expect(cleanup).toContain('rm -rf')
-      expect(cleanup).toContain('"$RUNNER_TEMP"/metis-st1-*')
-      expect(cleanup).toContain('"$RUNNER_TEMP"/st1-unzip-*')
-      expect(cleanup).toContain('"$RUNNER_TEMP"/st1-witness-*')
-      expect(cleanup).toContain('"$HOME/Library/Logs/asktoto-qa"')
-      expect(cleanup).toContain('"$HOME/Library/Preferences/com.mantu.asktoto.qa.plist"')
-      expect(cleanup).toContain('"$HOME/Library/Saved Application State/com.mantu.asktoto.qa.savedState"')
-      expect(cleanup).toContain('"$HOME/Library/Caches/com.mantu.asktoto.qa"')
-      expect(cleanup).toContain('security delete-generic-password -s "asktoto-qa Safe Storage" || true')
-    }
-  })
-
-  it('re-downloads and re-verifies the candidate once after a failed byte check, and fails hard on a second bad download', () => {
-    const verifyRun =
-      'run: bash scripts/hermetic/run-under-owner-sandbox.sh node scripts/qa/provenance.mjs verify provenance/provenance.json assets mac-qa-identity\n'
-    const retryIf = "        if: steps.verify1.outcome != 'success'\n"
-    const pinnedDownload = /uses: (actions\/download-artifact@[0-9a-f]{40}) # v\S+/
-    for (const name of strictJobs) {
-      const jobSteps = steps(name)
-      const isCandidateDownload = (step: string) =>
-        step.includes('actions/download-artifact@') &&
-        step.includes('name: candidate-mac-qa-identity\n') &&
-        step.includes('path: assets\n')
-
-      const download1 = jobSteps.findIndex((step) => isCandidateDownload(step) && step.includes('id: download1\n'))
-      const verify1 = jobSteps.findIndex((step) => step.includes('name: Verify every byte against the provenance\n'))
-      const wipe = jobSteps.findIndex((step) =>
-        step.includes('name: Re-download the candidate after a failed byte check\n')
-      )
-      const download2 = jobSteps.findIndex((step, i) => i > download1 && isCandidateDownload(step))
-      const verify2 = jobSteps.findIndex((step) =>
-        step.includes('name: Verify every byte against the provenance (retry)\n')
-      )
-      const measure = jobSteps.findIndex((step) => step.includes('scripts/qa/st-1.mjs'))
-
-      expect(download1, `${name} first download`).toBeGreaterThan(-1)
-      expect([download1, verify1, wipe, download2, verify2, measure], `${name} step order`).toEqual(
-        [...[download1, verify1, wipe, download2, verify2, measure]].sort((a, b) => a - b)
-      )
-      expect(new Set([download1, verify1, wipe, download2, verify2, measure]).size, `${name} distinct steps`).toBe(6)
-
-      // The first attempt may fail without failing the job; the condition only reads the verify outcome.
-      expect(jobSteps[download1]).toMatch(/^ {8}continue-on-error: true$/m)
-      expect(jobSteps[download1]).not.toMatch(/^ {8}if:/m)
-      expect(jobSteps[verify1]).toContain('id: verify1\n')
-      expect(jobSteps[verify1]).toMatch(/^ {8}continue-on-error: true$/m)
-      expect(jobSteps[verify1]).toContain(verifyRun)
-
-      // The retry runs only when the first byte check failed, and starts from an empty assets directory.
-      expect(jobSteps[wipe]).toContain(retryIf)
-      expect(jobSteps[wipe]).toMatch(/::warning::[^\n]*attempt 1[^\n]*attempt 2/)
-      expect(jobSteps[wipe]).toMatch(/^ {10}rm -rf assets$/m)
-      expect(jobSteps[wipe]).not.toMatch(/rm -rf (?!assets$)/m)
-      expect(jobSteps[download2]).toContain(retryIf)
-      expect(jobSteps[download2]).not.toContain('continue-on-error')
-      expect(pinnedDownload.exec(jobSteps[download2])?.[1]).toBe(pinnedDownload.exec(jobSteps[download1])?.[1])
-
-      // The retry verify is the same command and nothing softens it: a second bad download fails the job.
-      expect(jobSteps[verify2]).toContain(retryIf)
-      expect(jobSteps[verify2]).toContain(verifyRun)
-      expect(jobSteps[verify2]).not.toContain('continue-on-error')
-    }
-
-    // Hosted jobs keep their single, hard verify.
+  it('hosted jobs keep their single, hard verify: no owner-Mac download retry survives', () => {
     for (const [name, block] of jobBlocks) {
-      if (strictJobs.includes(name)) continue
       expect(block, `${name} carries the owner-Mac retry`).not.toContain('steps.verify1')
-    }
-  })
-
-  it('gives each owner-Mac job time for two candidate downloads plus its measurement', () => {
-    // One owner-Mac candidate download took 6-10 min on 2026-10-06 (run 37522538424); with the retry the
-    // control job spent 16 min downloading and the old 20-minute limit cancelled it 4 min into the measurement.
-    for (const name of strictJobs) {
-      expect(jobBlocks.get(name), `${name} timeout`).toMatch(/^ {4}timeout-minutes: 45$/m)
+      expect(block, `${name} calls the owner sandbox wrapper`).not.toContain('run-under-owner-sandbox.sh')
     }
   })
 })

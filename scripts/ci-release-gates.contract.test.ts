@@ -65,31 +65,39 @@ describe('H6 — release secrets are bound to a GitHub Environment', () => {
   })
 })
 
-describe('H6 — the self-hosted owner runner is unreachable from untrusted events', () => {
-  const selfHosted = allJobs.filter((j) => /^ {4}runs-on:.*self-hosted/m.test(j.text))
+describe('H6 — no workflow names the owner self-hosted runner', () => {
+  // A `if: ${{ false }}` hold protects nothing: a pull request that edits the workflow can drop it.
+  // So the runner reference itself must not exist in this public repository.
+  const rawWorkflows = readdirSync(workflowDir)
+    .filter((f) => /\.ya?ml$/.test(f))
+    .map((file) => ({ file, text: readFileSync(join(workflowDir, file), 'utf8') }))
 
-  it('finds the self-hosted jobs', () => {
-    expect(selfHosted.length).toBeGreaterThan(0)
+  it('reads the workflow files this contract scans', () => {
+    expect(rawWorkflows.length).toBeGreaterThan(5)
+    expect(rawWorkflows.some((w) => w.file === 'qa-candidate.yml')).toBe(true)
   })
 
-  it('metis-owner-mac is only used by guarded self-hosted jobs', () => {
-    for (const j of allJobs) {
-      if (/metis-owner-mac/.test(j.text)) expect(selfHosted).toContain(j)
-    }
+  it('no workflow contains self-hosted or metis-owner-mac anywhere (jobs, labels or comments)', () => {
+    const offenders = rawWorkflows.filter((w) => /self-hosted|metis-owner-mac/i.test(w.text)).map((w) => w.file)
+    expect(offenders).toEqual([])
   })
 
-  it('each self-hosted job is held off, or limited to dispatch on a protected branch, this repository and its owner', () => {
-    for (const j of selfHosted) {
-      const cond = /^ {4}if:\s*(.+)$/m.exec(j.text)?.[1] ?? ''
-      const label = `${j.file}:${j.id}`
-      // The owner-account isolation hold (pinned by qa-candidate-workflow.contract.test.ts): never runs.
-      if (cond === '${{ false }}') continue
-      expect(cond, label).toContain("github.event_name == 'workflow_dispatch'")
-      expect(cond, label).toContain("github.repository == 'mysticalsin/AskToto-Mantu'")
-      expect(cond, label).toContain("github.ref == 'refs/heads/main'")
-      expect(cond, label).toContain('github.actor == github.repository_owner')
-      expect(cond, label).not.toMatch(/pull_request|\|\|/)
-    }
+  it('no job relies on an `if: ${{ false }}` hold to stay off', () => {
+    const held = allJobs
+      .filter((j) => /^ {4}if:\s*\$\{\{\s*false\s*\}\}\s*$/m.test(j.text))
+      .map((j) => `${j.file}:${j.id}`)
+    expect(held).toEqual([])
+  })
+
+  it('every job runs on a GitHub-hosted runner label', () => {
+    const offenders = allJobs
+      .filter((j) => {
+        const runsOn = /^ {4}runs-on:\s*(.+)$/m.exec(j.text)?.[1]
+        // Reusable-workflow callers have no runs-on; anything declared must be a hosted label or a matrix reference.
+        return runsOn !== undefined && !/^(?:\$\{\{.*\}\}|(?:ubuntu|macos|windows)-[\w.-]+)\s*$/.test(runsOn.trim())
+      })
+      .map((j) => `${j.file}:${j.id}`)
+    expect(offenders).toEqual([])
   })
 })
 
