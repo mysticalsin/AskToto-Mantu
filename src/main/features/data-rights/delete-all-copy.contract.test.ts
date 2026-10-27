@@ -1,8 +1,7 @@
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import type { DataStoreId } from '@shared/data-store-inventory'
 import { DELETE_ALL_MEETINGS_DETAIL, DELETE_ALL_MEETINGS_SETTINGS_DESC } from '@shared/delete-all-copy'
 import { describe, expect, it } from 'vitest'
+import { readModuleSource } from '../../../test-helpers/module-source'
 import { DELETE_ALL_ERASED_STORE_IDS } from './erasers'
 
 /** R1: the words the confirmation and Settings copy must contain for each store the flow erases. */
@@ -33,7 +32,7 @@ describe('delete-all copy matches what the eraser deletes (R1)', () => {
   it('every erased store is named by the confirmation and the Settings copy, and the map has no stale entry', () => {
     const ids: DataStoreId[] = [...DELETE_ALL_ERASED_STORE_IDS]
     // The sweep's own-file list in erasers.ts must be fully covered by the exported list.
-    const src = readFileSync(join(__dirname, 'erasers.ts'), 'utf8')
+    const src = readModuleSource(__dirname, './erasers').text
     for (const m of src.matchAll(/\[\s*'([a-z0-9-]+)',\s*\(\) => (?:crashLogs|minidumps|participantNotes|leftovers)\(/g)) {
       expect(ids, `sweep store ${m[1]} missing from DELETE_ALL_ERASED_STORE_IDS`).toContain(m[1])
     }
