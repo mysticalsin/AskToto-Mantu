@@ -17,7 +17,9 @@ describe('SEC-T H1 hotfix: claimed e-mail grants no group scope', () => {
     await store.putGroupMember(member('email', CLAIMED))
     const scope = { groups: ['g-cfo'] }
     expect(await seatInScope(store, scope, { device_id: 'dev-attacker', sso_email: CLAIMED }, null)).toBe(false)
-    expect(await seatInScope(store, scope, { device_id: 'dev-attacker', sso_email: CLAIMED.toUpperCase() }, null)).toBe(false)
+    expect(await seatInScope(store, scope, { device_id: 'dev-attacker', sso_email: CLAIMED.toUpperCase() }, null)).toBe(
+      false
+    )
     await store.putGroupMember(member('device', 'dev-legit'))
     expect(await seatInScope(store, scope, { device_id: 'dev-legit', sso_email: null }, null)).toBe(true)
     expect(await seatInScope(store, scope, { device_id: 'dev-attacker', sso_email: CLAIMED }, null)).toBe(false)
@@ -28,7 +30,13 @@ describe('SEC-T H1 hotfix: claimed e-mail grants no group scope', () => {
     const seat = { device_id: 'dev-attacker', license_jti: null, sso_email: CLAIMED }
     expect(resolveSeatToGroup(seat, new Map(), [member('email', CLAIMED)], tiers, NOW)).toBeNull()
     expect(
-      resolveSeatToGroup({ ...seat, device_id: 'dev-legit' }, new Map(), [member('email', CLAIMED), member('device', 'dev-legit')], tiers, NOW)
+      resolveSeatToGroup(
+        { ...seat, device_id: 'dev-legit' },
+        new Map(),
+        [member('email', CLAIMED), member('device', 'dev-legit')],
+        tiers,
+        NOW
+      )
     ).toEqual({ groupId: 'g-cfo', tier: 'metis' })
   })
 
@@ -41,7 +49,13 @@ describe('SEC-T H1 hotfix: claimed e-mail grants no group scope', () => {
       revoked: 0
     } as unknown as IssuedLicenseRow
     const seat = { device_id: 'dev-licensed', license_jti: '0123456789abcdef', sso_email: null }
-    const out = resolveSeatToGroup(seat, new Map([['0123456789abcdef', issued]]), [], new Map([['g-cfo', 'metis']]), NOW)
+    const out = resolveSeatToGroup(
+      seat,
+      new Map([['0123456789abcdef', issued]]),
+      [],
+      new Map([['g-cfo', 'metis']]),
+      NOW
+    )
     expect(out?.groupId).toBe('g-cfo')
   })
 })

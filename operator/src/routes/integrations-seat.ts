@@ -75,8 +75,19 @@ export async function refreshDirectOAuthCredential(
   const result = await refreshOAuthToken(row.kind, payload, config, env, { fetch: fetchImpl }, getConnectorCatalogEntry)
   const currentExtra = readIntegrationExtra(row as unknown as Record<string, unknown>)
   if (!result.ok) {
-    await store.audit(crypto.randomUUID(), now, row.created_by ?? 'system', 'integration-oauth-refresh-failed', null, `${row.kind} ${result.error.code}`)
-    const failingExtra = { ...currentExtra, last_test_json: JSON.stringify({ ok: false, latencyMs: 0, summary: '', error: result.error }), last_test_at: now }
+    await store.audit(
+      crypto.randomUUID(),
+      now,
+      row.created_by ?? 'system',
+      'integration-oauth-refresh-failed',
+      null,
+      `${row.kind} ${result.error.code}`
+    )
+    const failingExtra = {
+      ...currentExtra,
+      last_test_json: JSON.stringify({ ok: false, latencyMs: 0, summary: '', error: result.error }),
+      last_test_at: now
+    }
     // HIGH fix: a failing refresh must never touch cipher/iv. `row` is this call's own in-memory
     // snapshot, taken before the refresh attempt - if a *concurrent* refresh for the same connection
     // already succeeded and persisted a new cipher/iv (and, for an auth-code grant, the vendor may have
@@ -99,7 +110,12 @@ export async function refreshDirectOAuthCredential(
   }
   if (!env.OPERATOR_VAULT_KEY) return payload.accessToken
   const enc = await encryptVault(JSON.stringify(result.payload), env.OPERATOR_VAULT_KEY)
-  const updated: IntegrationRow = { ...row, cipher: enc.cipher, iv: enc.iv, last4: last4OfSecret(result.payload.accessToken) }
+  const updated: IntegrationRow = {
+    ...row,
+    cipher: enc.cipher,
+    iv: enc.iv,
+    last4: last4OfSecret(result.payload.accessToken)
+  }
   await store.putIntegration({ ...updated, ...currentExtra } as unknown as IntegrationRow)
   if (env.DB) await writeIntegrationExtraColumns(env.DB, row.id, currentExtra)
   await store.audit(crypto.randomUUID(), now, row.created_by ?? 'system', 'integration-oauth-refreshed', null, row.kind)
@@ -234,7 +250,8 @@ export async function handleIntegrationsSeat(
       const oauthEntry = getConnectorCatalogEntry(row.kind)
       if (oauthEntry?.oauth?.flow === 'auth-code') {
         const payload = decodeOAuthPayload(credential)
-        if (payload) credential = await refreshDirectOAuthCredential(store, env, row, payload, extra.config_json, now, fetchImpl)
+        if (payload)
+          credential = await refreshDirectOAuthCredential(store, env, row, payload, extra.config_json, now, fetchImpl)
       }
       delivered.push({
         id: row.id,
@@ -256,7 +273,12 @@ export async function handleIntegrationsSeat(
         scopes: parseIntegrationScope(row.scope_json)
       })
     }
-    await store.insertIntegrationGrant({ id: crypto.randomUUID(), integration_id: row.id, device_id: deviceId, ts: now })
+    await store.insertIntegrationGrant({
+      id: crypto.randomUUID(),
+      integration_id: row.id,
+      device_id: deviceId,
+      ts: now
+    })
     await store.bumpIntegrationUse(row.id, now)
     await store.audit(crypto.randomUUID(), now, deviceId, 'integration-delivered', null, row.id)
   }
