@@ -41,6 +41,7 @@ export type DataStoreId =
   | 'context-snapshots'
   | 'connector-accounts'
   | 'custom-mcp'
+  | 'm365-research'
   | 'desktop-tasks'
   | 'desktop-task-acks'
   | 'computer-control-receipts'
@@ -401,6 +402,20 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     names: ['custom-mcp'],
     owner: 'features/custom-mcp/registry.ts',
     paths: ['custom-mcp']
+  }),
+  row({
+    id: 'm365-research',
+    label: 'Microsoft 365 research state',
+    dataClass: 'connector',
+    location: 'user-data',
+    encryptedAtRest: 'never',
+    // Only {connected, grantedScopes, updatedAt}: allowlisted scope names, never a token. Tokens live in msal-cache.bin.
+    scope: 'device',
+    phase: 3,
+    recreatedBy: ['Microsoft 365 connect'],
+    names: ['m365-research.json'],
+    owner: 'features/m365/m365-state-store.ts',
+    paths: ['m365-research.json']
   }),
   row({
     id: 'desktop-tasks',

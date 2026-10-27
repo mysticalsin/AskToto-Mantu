@@ -128,6 +128,8 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['features/connectors/account-store.ts::${scopeKey}.json', store('connector-accounts')],
   ['features/custom-mcp/custom-mcp-bootstrap.ts::managed-config.json', store('managed-config.json')],
   ['features/custom-mcp/registry.ts::${scopeKey}.json', store('custom-mcp')],
+  ['features/m365/index.ts::m365-research.json', store('m365-research.json')],
+  ['features/m365/m365-state-store.ts::m365-research.json', store('m365-research.json')],
   [
     'features/data-rights/data-export.ts::manifest.json',
     skip('the manifest of an export written to the folder the owner picks')

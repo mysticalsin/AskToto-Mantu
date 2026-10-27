@@ -18,6 +18,8 @@ export interface EntraClient {
   silent(scopes: string[]): Promise<EntraTokenInfo | null>
   /** Removes cached accounts whose tenant is not `allowedTenantId` (the configured tenant's own account is kept). */
   purge(allowedTenantId: string): Promise<void>
+  /** Removes every cached MSAL account (disconnect). Throws on cache failure. */
+  removeAll(): Promise<void>
 }
 
 /** Production client: the same app registration and encrypted cache as sign-in (auth.ts is unchanged). */
@@ -63,6 +65,10 @@ export function createMsalEntraClient(): EntraClient {
       if (!account) return null
       const r = await app.acquireTokenSilent({ account, scopes, forceRefresh: false })
       return r ? info(r) : null
+    },
+    async removeAll() {
+      const cache = (await pca()).getTokenCache()
+      for (const a of await cache.getAllAccounts()) await cache.removeAccount(a)
     },
     async purge(allowedTenantId) {
       const app = await pca()

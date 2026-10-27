@@ -71,6 +71,14 @@ export class FakeEntra implements EntraClient {
     return this.silentResult
   }
 
+  async removeAll(): Promise<void> {
+    this.calls.push('removeAll')
+    if (this.failRemove) throw new Error('cache locked')
+    this.silentResult = null
+  }
+
+  failRemove = false
+
   async purge(allowedTenantId: string): Promise<void> {
     this.calls.push('purge')
     if (this.silentResult && this.silentResult.tenantId.toLowerCase() !== allowedTenantId.toLowerCase()) {
