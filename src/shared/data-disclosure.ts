@@ -510,7 +510,8 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
       'speech-packs',
       'managed-node',
       'managed-cli',
-      'vcredist',
+      // No 'vcredist': since the vc_redist fix the installer is run from the app bundle only and nothing is written
+      // under userData for it (src/main/managed-node.ts vcredistExePath).
       'skills-overrides',
       'run',
       'component-offload-receipts.json',
