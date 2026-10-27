@@ -402,6 +402,14 @@ export default async function afterPack(context) {
   if (isMac && !isUniversalSubBuild && process.env.ASKTOTO_ADHOC_SIGN === '1') {
     const identity = process.env.ASKTOTO_MAC_SIGN_IDENTITY || '-'
     const app = join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`)
+    // electron-builder flips `electronFuses` only AFTER this hook and, with mac.identity=null, never re-signs,
+    // so a fuse write after this signature breaks the seal on Electron Framework. Flip the configured fuses
+    // here first (electron-builder's documented afterPack API); its later flip then writes identical bytes.
+    const electronFuses = context.packager.config?.electronFuses
+    if (electronFuses) {
+      const fuseConfig = await context.packager.generateFuseConfig(electronFuses)
+      await context.packager.addElectronFuses(context, fuseConfig)
+    }
     console.log(`  • afterPack: applying complete ${identity === '-' ? 'ad-hoc' : 'QA identity'} signature to ${app}`)
     execFileSync(
       'codesign',

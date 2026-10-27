@@ -260,4 +260,36 @@ describe('afterPack macOS signature', () => {
     const signIndex = signCall![1].indexOf('--sign')
     expect(signCall![1][signIndex + 1]).toBe(identity)
   })
+
+  // integrate-212 F-3 follow-up: electron-builder flips electronFuses AFTER afterPack, and with
+  // `-c.mac.identity=null` it never re-signs, so the fuse write broke the ad-hoc/QA seal on Electron Framework
+  // ("invalid signature (code or signature have been modified)" in check-packaged-runtime --post-sign). The hook
+  // must flip the configured fuses itself before it signs; electron-builder's later flip then writes identical bytes.
+  it('flips the configured Electron fuses before it signs, so the seal covers the final fuse wire', async () => {
+    const appOutDir = macFixture()
+    vi.stubEnv('ASKTOTO_ADHOC_SIGN', '1')
+    vi.stubEnv('ASKTOTO_MAC_ARCHES', '')
+    const electronFuses = { runAsNode: false, onlyLoadAppFromAsar: true }
+    const fuseConfig = { version: '1', marker: 'policy' }
+    const generateFuseConfig = vi.fn(async () => fuseConfig)
+    const addElectronFuses = vi.fn(async () => undefined)
+    const context = {
+      arch: 3,
+      electronPlatformName: 'darwin',
+      appOutDir,
+      packager: { appInfo: { productFilename: 'Metis' }, config: { electronFuses }, generateFuseConfig, addElectronFuses }
+    }
+
+    await afterPack(context)
+
+    expect(generateFuseConfig).toHaveBeenCalledWith(electronFuses)
+    expect(addElectronFuses).toHaveBeenCalledWith(context, fuseConfig)
+    const signOrder = childProcess.execFileSync.mock.calls.findIndex(
+      (call: unknown[]) => call[0] === 'codesign' && (call[1] as string[]).includes('--sign')
+    )
+    expect(signOrder).toBeGreaterThan(-1)
+    expect(addElectronFuses.mock.invocationCallOrder[0]).toBeLessThan(
+      childProcess.execFileSync.mock.invocationCallOrder[signOrder]
+    )
+  })
 })
