@@ -129,6 +129,14 @@ const REASONS = [
     why: 'Runs the real Windows PowerShell 5.1 (pinned System32 powershell.exe) to parse resources/win-ax/metis-win-ax.ps1 and to start it with an invalid command word, a request without a process start time, and a request that matches no focused field (G24). Only a Windows host has that binary; hosted windows-latest runs all four cases, so the win32 baseline is unchanged and darwin and linux are raised by exactly four.'
   },
   {
+    match: 'custom-mcp/win-spawn.win32.test.ts',
+    why: 'CAP-30 Windows scenarios: spawns a real .exe and a temporary .cmd through the cmd shim, kills the process tree, and checks 8.3 short names, long paths, stream names and device paths against the real Win32 filesystem. Only a Windows host has those semantics; hosted windows-latest runs all eight cases on every push, so the win32 baseline is unchanged and darwin and linux are raised by exactly eight.'
+  },
+  {
+    match: 'custom-mcp/stdio-transport.win32.test.ts',
+    why: 'CAP-30 Windows scenarios: round-trips JSON-RPC with a real Windows child over stdio and proves tree-kill and stderr discard on win32. Hosted windows-latest runs all three cases; darwin and linux are raised by exactly three. The cross-platform transport cases run everywhere in stdio-transport.test.ts.'
+  },
+  {
     match: 'sandbox-acceptance/session.test.ts',
     why: 'Direct-spawns a fake macOS bundle executable (an extension-less bash script at Contents/MacOS/<name>) to exercise the sandbox launch path. Windows cannot execute that script and the harness launches only the macOS QA bundle; the guard, layout, environment and dry-run logic in the same directory run on every platform.'
   },
@@ -182,7 +190,9 @@ const hostedCi = process.env.CI === 'true' && process.env.GITHUB_ACTIONS === 'tr
 // Q12 added the POSIX-only canned-stderr ffmpeg stand-in case: +1 on win32 only.
 // V08 added three real-FIFO cases to qa-voice-hooks.test.ts (POSIX named pipes): +3 on win32 only.
 // G24 added four win32-only powershell.exe script cases (win-ax-helper.script.test.ts): +4 on darwin and linux.
-const BASELINE = { win32: 49, darwin: hostedCi ? 38 : 13, linux: hostedCi ? 33 : 36 }
+// CAP-30 added eleven win32-only custom-mcp spawn/transport cases (win-spawn, stdio-transport .win32 tests): +11 on
+// darwin and linux.
+const BASELINE = { win32: 49, darwin: hostedCi ? 49 : 24, linux: hostedCi ? 44 : 47 }
 // windows/baseline.contract.test.ts skips its four pwsh-driven cases only off hosted CI on a host with no
 // `pwsh`; on hosted CI they must run, so the allowance never applies there.
 const PWSH_BASELINE_SKIPS = 4
