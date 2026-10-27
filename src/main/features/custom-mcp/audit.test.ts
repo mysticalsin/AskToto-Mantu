@@ -39,6 +39,7 @@ async function setup(
   tools: unknown[] = [readTool],
   allowed: string[] = ['search_docs']
 ) {
+  let adminJson = ADMIN_LIST
   const secrets = new Map<string, string>()
   const wire: CustomMcpWire = {
     listTools: async () => tools,
@@ -77,7 +78,7 @@ async function setup(
     confirm: broker,
     now: () => clock,
     catalogRevision: () => 1,
-    policy: () => readCustomMcpPolicy(ADMIN_LIST, null),
+    policy: () => readCustomMcpPolicy(adminJson, null),
     secrets: {
       set: (id, v) => void secrets.set(id, v),
       get: (id) => secrets.get(id) ?? '',
@@ -123,7 +124,13 @@ async function setup(
       webContentsId: 7
     })
   }
-  return { service, id: d.server.id, decideNext, throwOnNextList: () => (listThrows = true) }
+  return {
+    service,
+    id: d.server.id,
+    decideNext,
+    throwOnNextList: () => (listThrows = true),
+    setAdmin: (j: string) => (adminJson = j)
+  }
 }
 
 describe('projectCustomMcpAudit', () => {
@@ -275,6 +282,25 @@ describe('custom MCP call audit', () => {
     expect(calls).toHaveLength(1)
     expect(calls[0].fields).toMatchObject({ outcome: 'failed', refusal: 'call_failed', tool: 'search_docs' })
     expect(JSON.stringify(lines)).not.toContain('store exploded')
+  })
+
+  it('audits the kill switch when it flips, once per flip, with a closed word [CAP-30 P3]', async () => {
+    const lines: Array<{ event: string; fields: Record<string, unknown> }> = []
+    const { service, setAdmin } = await setup((event, fields) => lines.push({ event, fields }))
+    const flips = () =>
+      lines.filter((l) => l.event === 'custom_mcp.registry' && String(l.fields.outcome).startsWith('kill_switch'))
+    expect(flips()).toHaveLength(0)
+    await service.list()
+    expect(flips()).toHaveLength(0)
+
+    setAdmin(JSON.stringify({ customMcp: { servers: [{ url: 'https://mcp.example.com/mcp' }], killSwitch: true } }))
+    await service.list()
+    await service.list()
+    expect(flips().map((l) => l.fields.outcome)).toEqual(['kill_switch_on'])
+
+    setAdmin(ADMIN_LIST)
+    await service.list()
+    expect(flips().map((l) => l.fields.outcome)).toEqual(['kill_switch_on', 'kill_switch_off'])
   })
 
   it('canary: no secret, argument or result string reaches the audit sink, the audit file or mainLog', async () => {
