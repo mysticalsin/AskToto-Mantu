@@ -71,15 +71,15 @@ describe('enterprise-live Speech: cloud transcript source', () => {
     expect(html.includes('value="soniox"')).toBe(true)
   })
 
-  it('CLOUD_ONLY Nova shows account id and gateway seat fields', () => {
+  it('CLOUD_ONLY Nova no longer renders account id or gateway fields (N1: direct path retired)', () => {
     const html = renderSpeech({
       enterpriseLive: { managed: true, inferenceMode: 'cloud-only', summaryOnly: true },
-      cloudSttProvider: 'cloudflare-nova3',
-      cloudflareAccountId: '',
-      cfAiGatewayId: ''
+      cloudSttProvider: 'cloudflare-nova3'
     })
-    expect(html.includes('aria-label="Cloudflare account id for Nova"')).toBe(true)
-    expect(html.includes('aria-label="CF AI Gateway id for Nova"')).toBe(true)
+    expect(html.includes('aria-label="Cloudflare account id for Nova"')).toBe(false)
+    expect(html.includes('aria-label="CF AI Gateway id for Nova"')).toBe(false)
+    expect(/account id|AI Gateway id|account token/i.test(html)).toBe(false)
+    expect(html.includes('licensed Métis route')).toBe(true)
     expect(html.includes('—')).toBe(false)
   })
 

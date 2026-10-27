@@ -78,6 +78,16 @@ Two fields, both supplied by the operator:
 There is no account id and no Cloudflare token to enter. If a user is ever asked for one, something is
 misconfigured — that is the failure mode this whole design exists to make impossible.
 
+**Enforced in code (N1, 2.12).** The old direct Nova-3 speech path, which took a pasted Cloudflare account token plus
+an account id and an AI Gateway id and sent them to `gateway.ai.cloudflare.com`, is removed. The `cloudflare` key slot
+accepts only a Worker proxy key (`src/shared/proxy-key-shape.ts`): the `setApiKey` contract refuses an account-token,
+JSON or URL shape, and `settings:set` drops `cloudflareAccountId` and `cfAiGatewayId`, which no longer exist in the
+settings schema, so a managed profile or a config import cannot carry them either. On startup a stored legacy account
+id or gateway id is cleared, and a stored `cloudflare` secret that is not a proxy key shape is deleted (content-free
+log line, idempotent); the shipped proxy key is then restored when the build carries one. Cloud speech for Nova-3 runs
+only through the licensed relay (`broker-v1`); without it a user gets on-device speech or Soniox, with an explicit
+message, never a Cloudflare credential prompt.
+
 Model ids are typed the same way as for any other provider, in Cloudflare's format below.
 
 ---

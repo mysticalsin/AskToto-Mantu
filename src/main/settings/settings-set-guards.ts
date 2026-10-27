@@ -11,6 +11,7 @@
  */
 import type { ProviderId } from '@shared/providers'
 import { providerEnvironmentVariable } from '../provider-env'
+import { RETIRED_DIRECT_CLOUDFLARE_SETTING_KEYS } from '../cloudflare-legacy-migration'
 
 const URL_KEY_PROVIDER = {
   customBaseUrl: 'custom',
@@ -25,6 +26,8 @@ export async function applySettingsSetGuards(
 ): Promise<void> {
   delete p.meetingsFolder
   delete p.licenseServerUrl
+  // N1: the direct Cloudflare Nova-3 path is retired; its account/gateway ids can never be written again.
+  for (const key of RETIRED_DIRECT_CLOUDFLARE_SETTING_KEYS) delete p[key]
   const stored = cur as Record<string, unknown>
   const changed = Object.entries(URL_KEY_PROVIDER).filter(([key]) => key in p && p[key] !== stored[key])
   // SEC-212 W2: a key supplied by environment variable cannot be detached, so it would follow the new address.

@@ -67,7 +67,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import OpenAI from 'openai'
 import { stripProxyFaultMarker } from './llm/retry'
 import { migrateOverlayLayout } from '@shared/overlay-chrome'
-import { migrateLegacyBidstackConnection, stampSettingsVersion } from '@shared/settings-migrations'
+import { dropRetired, migrateLegacyBidstackConnection, stampSettingsVersion } from '@shared/settings-migrations'
 import { migrateSettingsFile, rejectUnsupportedSettingsVersion, settingsCodec } from './settings-migration-runner'
 import { preferredFreshAsrEngine, type FreshAsrEngine } from '@shared/asr-hardware-preference'
 import type { LocalSpeechPackPolicy } from '@shared/model-policy'
@@ -421,7 +421,7 @@ function readUserRawDecoded(): Record<string, unknown> | null {
 }
 
 /** A file from a newer build (or with a malformed version) reads as unreadable: defaults, no writes, original kept. */
-const readUserRaw = (): Record<string, unknown> | null =>
+export const readUserRaw = (): Record<string, unknown> | null =>
   rejectUnsupportedSettingsVersion(readUserRawDecoded(), mainLog)
 
 /** Serialize user overrides, encrypted at rest. */
@@ -764,7 +764,7 @@ export function setSettings(patch: Partial<Settings>): Settings {
     )
   }
   if (Object.hasOwn(prev, 'brokerSpeech')) prev.brokerSpeech = BrokerSpeechSettingsLoadSchema.parse(prev.brokerSpeech)
-  const next = stampSettingsVersion(prev, { ...prev, ...allowed })
+  const next = stampSettingsVersion(prev, { ...dropRetired(prev), ...allowed }) // N1: retired keys never rewritten
   const managed = validatedManaged()
   freshLeanSpeechAuthority.preserveProjectedRoute(
     next,

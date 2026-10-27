@@ -169,53 +169,7 @@ export function allowLocalSttFallback(
 }
 
 
-/**
- * Gateway WebSocket URL builder for Nova-3 via Cloudflare AI Gateway.
- * Credentials are NOT embedded — caller supplies account/gateway ids from trusted config.
- * Returns null when required pieces are missing (honest unconfigured).
- */
-export function buildNova3GatewayWsUrl(opts: {
-  accountId?: string
-  gatewayId?: string
-  encoding?: string
-  sampleRate?: number
-  interimResults?: boolean
-  diarize?: boolean
-  /**
-   * Settings.asrLanguage ('auto' | 'French' | …) or raw BCP-47.
-   * Omitted / auto → language=multi + detect_language=true (never silent English default).
-   */
-  asrLanguage?: string | null
-  /** Mid-meeting sticky pin; applied when Settings is auto. */
-  pinnedLang?: string | null
-  /** Override resolved language tag (tests / advanced). */
-  language?: string
-  /** Override detect_language flag. */
-  detectLanguage?: boolean
-}): string | null {
-  const accountId = (opts.accountId || '').trim()
-  const gatewayId = (opts.gatewayId || '').trim()
-  if (!accountId || !gatewayId) return null
-  const encoding = opts.encoding || 'linear16'
-  const sampleRate = opts.sampleRate ?? 16000
-  const interim = opts.interimResults !== false
-  const diarize = opts.diarize !== false
-  const resolved = resolveNova3LanguageQueryPinned(opts.asrLanguage, opts.pinnedLang)
-  const language = (opts.language ?? resolved.language).trim() || 'multi'
-  const detectLanguage =
-    opts.detectLanguage != null ? opts.detectLanguage : resolved.detect_language
-  const q = new URLSearchParams({
-    model: CLOUDFLARE_NOVA3_MODEL,
-    encoding,
-    sample_rate: String(sampleRate),
-    interim_results: interim ? 'true' : 'false',
-    diarize: diarize ? 'true' : 'false',
-    language
-  })
-  // Always emit detect_language explicitly so callers never inherit Deepgram's en default silently.
-  q.set('detect_language', detectLanguage ? 'true' : 'false')
-  return `wss://gateway.ai.cloudflare.com/v1/${encodeURIComponent(accountId)}/${encodeURIComponent(gatewayId)}/workers-ai?${q.toString()}`
-}
+// N1: the direct Nova-3 gateway URL builder (account id + gateway id) is removed with the direct-token path.
 
 /**
  * Soniox realtime start-config builder (language hints + speaker diarization).

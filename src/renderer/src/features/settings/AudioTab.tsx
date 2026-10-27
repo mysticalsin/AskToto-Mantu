@@ -8,7 +8,6 @@ import { MODEL_POLICY_CAPABILITY_LABELS } from '@shared/model-policy'
 import { ocrUnavailableCopy } from '@shared/ocr-availability'
 import { isWindows } from '../../lib/keys'
 import { FieldHint, TextButton } from '../../components/ui'
-import { LazyInput } from '../../ui/LazyText'
 import { ctl } from '../../ui/ctl'
 import { ManagedChip } from '../../ui/ManagedChip'
 import { Section } from '../../ui/Section'
@@ -476,34 +475,10 @@ export function AudioTab({
                 {cloudProvider === 'cloudflare-nova3' && (
                   <div className="mt-1 flex flex-col gap-2 rounded-[10px] border border-[var(--cl-input)] bg-white/[0.02] p-2.5">
                     <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                      Nova needs a Cloudflare account token (Settings → AI / Keys), plus account id or an account-scoped
-                      base URL. Gateway id is optional (blank uses default).
-                      {settings.hasKeys?.cloudflare
-                        ? ' Cloudflare token is seated.'
-                        : ' Cloudflare token is not seated yet.'}
+                      Nova-3 runs only through the licensed Métis route. Nothing is entered here, and a Cloudflare
+                      credential saved on this device is not used for speech. Without the licensed route, pick Soniox
+                      or contact your admin.
                     </p>
-                    <label className="flex flex-col gap-1 text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
-                      Cloudflare account id
-                      <LazyInput
-                        value={settings.cloudflareAccountId ?? ''}
-                        disabled={settings.managedKeys.includes('cloudflareAccountId')}
-                        onCommit={(v) => patch({ cloudflareAccountId: v.trim() })}
-                        placeholder="32 hex characters"
-                        aria-label="Cloudflare account id for Nova"
-                        className={'w-full ' + ctl}
-                      />
-                    </label>
-                    <label className="flex flex-col gap-1 text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
-                      CF AI Gateway id
-                      <LazyInput
-                        value={settings.cfAiGatewayId ?? ''}
-                        disabled={settings.managedKeys.includes('cfAiGatewayId')}
-                        onCommit={(v) => patch({ cfAiGatewayId: v.trim() })}
-                        placeholder="default"
-                        aria-label="CF AI Gateway id for Nova"
-                        className={'w-full ' + ctl}
-                      />
-                    </label>
                   </div>
                 )}
                 {cloudProvider === 'soniox' && (

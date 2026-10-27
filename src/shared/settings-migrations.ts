@@ -140,3 +140,13 @@ export function migrateLegacyBidstackConnection(raw: Record<string, unknown>): v
     }
   ]
 }
+
+/** N1: settings keys of the retired direct Cloudflare Nova-3 path. They no longer exist in the schema. */
+export const RETIRED_DIRECT_CLOUDFLARE_SETTING_KEYS = ['cloudflareAccountId', 'cfAiGatewayId'] as const
+
+/** A copy of a persisted settings object without the retired keys (the setSettings write path scrubs with it). */
+export function dropRetired(raw: Record<string, unknown>): Record<string, unknown> {
+  const copy = { ...raw }
+  for (const key of RETIRED_DIRECT_CLOUDFLARE_SETTING_KEYS) delete copy[key]
+  return copy
+}

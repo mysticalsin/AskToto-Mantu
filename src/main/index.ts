@@ -800,7 +800,7 @@ import {
   updateCloudSttLiveLanguage
 } from './cloud-stt/live-session'
 import { cloudSttRequestBelongsToOwner, replaceCloudSttSessionIfCurrent } from './cloud-stt/session-replacement'
-import { legacyDirectTokenGated, readLegacyCloudflareToken, resolveCloudSttGatewayId } from './cloud-stt/credentials'
+import { runCloudflareLegacyMigrationOnBoot } from './cloudflare-legacy-boot'
 import { resolveEnterpriseLiveProfile } from '../shared/enterprise-live-profile'
 import { cloudSttStartAcknowledgement, resolveCloudSttStartProvider } from '../shared/cloud-stt-start'
 import { shouldRecoverCompletedOnboardingExit } from './onboarding-exit-fallback'
@@ -7138,11 +7138,6 @@ function registerIpc(): void {
             profile: { name: settings.profile?.name, role: settings.profile?.role },
             meetingId: p.meetingId,
             captureId,
-            managedProfile: legacyDirectTokenGated(settings),
-            cloudflareToken: readLegacyCloudflareToken(legacyDirectTokenGated(settings), () => getApiKey('cloudflare')),
-            cloudflareBaseUrl: settings.cloudflareBaseUrl,
-            cloudflareAccountId: settings.cloudflareAccountId,
-            gatewayId: resolveCloudSttGatewayId(settings.cfAiGatewayId),
             sonioxApiKey: getSonioxApiKey() || null,
             egressAllowlist: getEgressAllowlist()
           },
@@ -9035,6 +9030,7 @@ if (
     .whenReady()
     .then(async () => {
       await migrateSettingsFileOnBoot() // G09: bounded, never rejects; runs before any window or IPC handler can save settings
+      runCloudflareLegacyMigrationOnBoot() // N1: clear legacy Cloudflare account/gateway ids and any non-proxy-key secret
       const resourcesRoot = app.isPackaged ? process.resourcesPath : join(__dirname, '..', '..', 'resources')
       const { packageRuntimeContract, verifiedPackageContract } = await prepareSpeechPackRuntime(
         resourcesRoot,
