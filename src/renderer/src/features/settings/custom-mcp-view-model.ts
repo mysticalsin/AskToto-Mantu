@@ -85,7 +85,7 @@ export function toServerRow(v: CustomMcpView): ServerRow {
     chip: statusChip(v),
     ...(v.lastError ? { lastError: v.lastError } : {}),
     tools: v.tools.map((t) => {
-      const canUseForAsk = on && t.allowed && t.effect === 'read'
+      const canUseForAsk = on && t.allowed && t.effect === 'read' && t.researchable
       return {
         name: t.name,
         description: plainText(t.description),
@@ -119,6 +119,16 @@ export function serverActions(v: CustomMcpView): ServerActions {
     case 'policy_blocked':
       return { enable: false, disable: false, refresh: false, remove: true }
   }
+}
+
+/**
+ * What "Use for Ask" sends, said before the owner ticks it: data leaves the device, to this server, on every typed Ask.
+ * Null when the row has no tool that can take the opt-in.
+ */
+export function researchDisclosure(row: ServerRow): string | null {
+  if (!row.tools.some((t) => t.canUseForAsk)) return null
+  const where = row.transport === 'stdio' ? `the local program "${row.label}"` : `${row.label} (${row.target})`
+  return `Use for Ask sends the question you type in Ask (secrets removed) to ${where} each time you ask. Your meetings and transcripts are never sent.`
 }
 
 /** The full "Use for Ask" list to send after one toggle; main still re-validates every name. */
