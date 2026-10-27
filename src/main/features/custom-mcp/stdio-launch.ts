@@ -1,0 +1,200 @@
+/**
+ * Launch gate for custom-MCP stdio servers (CAP-30). A stdio registration only runs when the admin policy allows
+ * stdio AND the executable resolves (realpath) to an admin-pinned entry whose streamed SHA-256 matches. On win32 the
+ * file and its folder must also be writable only by admin principals. The same `verify` runs at draft and again
+ * immediately before every spawn. Everything the OS or the registration supplies is injected, so the Windows rules
+ * are testable on any host. Verdicts carry closed reason words, never a path, hash or environment value.
+ */
+import { createHash } from 'node:crypto'
+import { createReadStream, realpathSync } from 'node:fs'
+import path from 'node:path'
+import type { CustomMcpTransport } from '@shared/custom-mcp'
+import { listedHttpsServer, type CustomMcpPolicy, type PolicyServer } from './policy'
+import { buildStdioEnv, StdioEnvError } from './stdio-env'
+import { buildSpawn, defaultSpawnDeps, samePinnedPath, type SpawnDeps } from './win-spawn'
+
+type StdioTransportSpec = Extract<CustomMcpTransport, { kind: 'stdio' }>
+
+export type StdioRefusalReason = 'not_allowed' | 'not_pinned' | 'hash_mismatch' | 'untrusted_acl' | 'bad_env'
+
+const RULE_FOR: Record<StdioRefusalReason, string> = {
+  not_allowed: 'customMcp.allowStdio',
+  not_pinned: 'customMcp.stdioNotPinned',
+  hash_mismatch: 'customMcp.stdioNotPinned',
+  untrusted_acl: 'customMcp.stdioUntrustedAcl',
+  bad_env: 'customMcp.stdioEnv'
+}
+
+/** Thrown by a wire target's `prepare` when the launch gate refuses; carries closed words only. */
+export class StdioRefusedError extends Error {
+  constructor(
+    readonly rule: string,
+    readonly reason: StdioRefusalReason
+  ) {
+    super(`stdio launch refused: ${reason}`)
+    this.name = 'StdioRefusedError'
+  }
+}
+
+export interface StdioLaunchDeps {
+  readonly platform?: NodeJS.Platform
+  readonly realpath?: (p: string) => string
+  /** Streamed SHA-256 (lowercase hex) of the file at this path. */
+  readonly hashFile?: (p: string) => Promise<string>
+  /** win32 only: true when the file/folder is writable only by admins. Absent or throwing = untrusted. */
+  readonly aclTrusted?: (p: string) => boolean
+  readonly spawnDeps?: SpawnDeps
+  readonly baseEnv?: Readonly<Record<string, string | undefined>>
+}
+
+export type StdioVerdict =
+  | { ok: true; command: string; args: string[]; env: Record<string, string> }
+  | { ok: false; rule: string; reason: StdioRefusalReason }
+
+/** What a wire awaits immediately before it spawns: the re-verified command, arguments and scrubbed environment. */
+export type StdioPrepare = () => Promise<{ command: string; args: string[]; env: Record<string, string> }>
+
+/** SHA-256 of a file, read as a stream (never loaded whole). */
+export function sha256File(file: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = createHash('sha256')
+    createReadStream(file)
+      .on('error', reject)
+      .on('data', (chunk) => hash.update(chunk))
+      .on('end', () => resolve(hash.digest('hex')))
+  })
+}
+
+const deny = (reason: StdioRefusalReason): StdioVerdict => ({ ok: false, rule: RULE_FOR[reason], reason })
+
+export function createStdioLauncher(deps: StdioLaunchDeps = {}) {
+  const platform = deps.platform ?? process.platform
+  const realpath = deps.realpath ?? ((p: string) => realpathSync.native(p))
+  const hashFile = deps.hashFile ?? sha256File
+  const pathApi = platform === 'win32' ? path.win32 : path.posix
+
+  /** The file the pin names: the script for bare `node` (it runs under the managed Node), else the executable. */
+  const pinTarget = (t: StdioTransportSpec): string | undefined =>
+    /^node(\.exe)?$/i.test(t.executable) ? t.args[0] : t.executable
+
+  const same = (a: string, b: string): boolean => samePinnedPath(a, b, { platform, realpath })
+
+  /** The pinned entry (and the allowlist entry when the policy has a servers list) for this transport, or null. */
+  function match(
+    t: StdioTransportSpec,
+    policy: CustomMcpPolicy
+  ): { sha256: string; server: PolicyServer | null } | null {
+    const target = pinTarget(t)
+    if (!target) return null
+    const pin = policy.stdioExecutables.find((e) => same(e.path, target))
+    if (!pin) return null
+    if (policy.servers === null) return { sha256: pin.sha256, server: null }
+    const server = policy.servers.find((s) => s.kind === 'command' && s.sha256 === pin.sha256 && same(s.path, target))
+    return server ? { sha256: pin.sha256, server } : null
+  }
+
+  return {
+    /** Synchronous policy check (no hashing): allowStdio and a pinned path. Cheap enough for every policy gate. */
+    pinned: (t: StdioTransportSpec, policy: CustomMcpPolicy): boolean => policy.allowStdio && match(t, policy) !== null,
+
+    /** Allowlist lookup for a stdio server (no list = listed, unrestricted). */
+    listed(t: StdioTransportSpec, policy: CustomMcpPolicy): ReturnType<typeof listedHttpsServer> {
+      const m = match(t, policy)
+      return m ? { listed: true, entry: m.server } : { listed: false }
+    },
+
+    /** Full check: policy, pin, ACL (win32), streamed hash, spawn target and environment. */
+    async verify(t: StdioTransportSpec, policy: CustomMcpPolicy): Promise<StdioVerdict> {
+      if (!policy.allowStdio) return deny('not_allowed')
+      const m = match(t, policy)
+      const target = pinTarget(t)
+      if (!m || !target) return deny('not_pinned')
+      let real: string
+      try {
+        real = realpath(target)
+      } catch {
+        return deny('not_pinned')
+      }
+      if (platform === 'win32') {
+        for (const p of [real, pathApi.dirname(real)]) {
+          let trusted = false
+          try {
+            trusted = deps.aclTrusted?.(p) === true
+          } catch {
+            trusted = false
+          }
+          if (!trusted) return deny('untrusted_acl')
+        }
+      }
+      let digest: string
+      try {
+        digest = await hashFile(real)
+      } catch {
+        return deny('hash_mismatch')
+      }
+      if (digest.toLowerCase() !== m.sha256) return deny('hash_mismatch')
+
+      const spawnDeps = deps.spawnDeps ?? defaultSpawnDeps()
+      let spawn: ReturnType<typeof buildSpawn>
+      try {
+        buildSpawn({ command: t.executable, args: t.args }, { ...spawnDeps, platform })
+        const node = pinTarget(t) !== t.executable
+        // The pinned real path is what runs, so a later symlink retarget cannot redirect the launch.
+        spawn = buildSpawn(
+          node ? { command: t.executable, args: [real, ...t.args.slice(1)] } : { command: real, args: t.args },
+          { ...spawnDeps, platform }
+        )
+      } catch {
+        return deny('not_pinned')
+      }
+      try {
+        const env = buildStdioEnv({ platform, baseEnv: deps.baseEnv, registrationEnv: t.env })
+        return { ok: true, command: spawn.command, args: spawn.args, env }
+      } catch (e) {
+        if (e instanceof StdioEnvError) return deny('bad_env')
+        throw e
+      }
+    }
+  }
+}
+
+export type StdioLauncher = ReturnType<typeof createStdioLauncher>
+
+/** Display-safe label for the owner: the file name only, control characters removed, bounded. */
+export function stdioDisplayName(t: StdioTransportSpec): string {
+  const base = (t.executable.split(/[\\/]/).pop() ?? '').replace(/[^\x20-\x7e]/g, '').slice(0, 64)
+  return `local process: ${base}`
+}
+
+function safeHost(url: string): string {
+  try {
+    return new URL(url).hostname
+  } catch {
+    return ''
+  }
+}
+
+/** What the owner sees as the target: the host for https, `local process: <file name>` for stdio. */
+export function targetLabel(t: CustomMcpTransport): string {
+  return t.kind === 'https' ? safeHost(t.url) : stdioDisplayName(t)
+}
+
+/** The wire target for a stdio registration: `prepare` is the launch gate, awaited by the wire right before each spawn. */
+export function stdioTarget(
+  launcher: StdioLauncher,
+  spec: StdioTransportSpec,
+  policy: CustomMcpPolicy
+): {
+  url: string
+  headers: Record<string, string>
+  guard: () => null
+  maxTools: number
+  stdio: { prepare: StdioPrepare }
+} {
+  const prepare: StdioPrepare = async () => {
+    const verdict = await launcher.verify(spec, policy)
+    if (!verdict.ok) throw new StdioRefusedError(verdict.rule, verdict.reason)
+    return verdict
+  }
+  return { url: '', headers: {}, guard: () => null, maxTools: policy.maxTools, stdio: { prepare } }
+}
