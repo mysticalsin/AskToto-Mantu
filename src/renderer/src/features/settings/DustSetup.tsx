@@ -34,7 +34,7 @@ import {
   useDustOAuthPolling
 } from './dust-setup-effects'
 import { AgentPicker } from './AgentPicker'
-import { DUST_CREDENTIAL_STORE, PROFILE_CREDENTIAL_STORE, isProfileUnlockError } from './credential-store'
+import { DUST_CREDENTIAL_STORE, profileCredentialStore, isProfileUnlockError } from './credential-store'
 import { DUST_DISCONNECT_CONFIRMATION, DUST_REMOVE_KEY_CONFIRMATION } from './settings-confirmations'
 import { dustDisconnectPatch } from './dust-disconnect'
 import { pickReadyProvider } from './provider-readiness'
@@ -593,8 +593,8 @@ export function DustSetup({
             <div className="flex items-start gap-1.5 text-[color:var(--cl-foreground)]">
               <ShieldCheck size={13} className="mt-0.5 shrink-0 text-[color:var(--cl-primary)]" />
               <span>
-                Métis cannot unlock the existing encrypted profile. Restore {PROFILE_CREDENTIAL_STORE} access and retry,
-                or create a fresh local profile while the old encrypted data is preserved.
+                Métis cannot unlock the existing encrypted profile. Restore{' '}
+                {profileCredentialStore(settings)} access and retry, or start a fresh local profile (old data is kept).
               </span>
             </div>
             <button

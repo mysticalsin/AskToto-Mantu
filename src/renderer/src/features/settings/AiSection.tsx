@@ -48,7 +48,7 @@ import { ExpandableSection, Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
 import { CustomEndpointField } from './CustomEndpointField'
 import { DustSetup } from './DustSetup'
-import { PROFILE_CREDENTIAL_STORE, apiKeyStorageNote, isProfileUnlockError } from './credential-store'
+import { profileCredentialStore, apiKeyStorageNote, isProfileUnlockError } from './credential-store'
 import { prettyModel, providerLimitLabel } from './ai-section-labels'
 import { pickReadyProvider } from './provider-readiness'
 
@@ -531,7 +531,7 @@ export function AiSection({
             <div className="flex items-start gap-1.5 text-[color:var(--cl-foreground)]">
               <ShieldCheck size={13} className="mt-0.5 shrink-0 text-[color:var(--cl-primary)]" />
               <span>
-                This install cannot unlock the existing encrypted profile. You can restore {PROFILE_CREDENTIAL_STORE}{' '}
+                This install cannot unlock the existing encrypted profile. You can restore {profileCredentialStore(settings)}{' '}
                 access and try again, or create a fresh local profile while Métis preserves the old encrypted data.
               </span>
             </div>
