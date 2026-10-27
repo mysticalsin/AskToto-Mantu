@@ -358,8 +358,8 @@ function isConfigured(env: Env): boolean {
 export const PROXY_RL_WINDOW_MS = 60_000
 export const PROXY_RL_AUTH_MAX = 60
 export const PROXY_RL_UNAUTH_MAX = 30
-/** Default fleet-wide per-minute ceiling for the shared embedded key (10x one caller's window). */
-export const PROXY_RL_FLEET_MAX = 600
+/** Default fleet-wide per-minute ceiling for the shared embedded key: a spend bound, set high so normal fleet use (~50 req/s) never trips it; a leaked key can still exhaust it (outage), so tune METIS_PROXY_FLEET_MAX to real traffic. */
+export const PROXY_RL_FLEET_MAX = 3000
 
 function fleetMax(env: Env): number {
   const n = Number(env.METIS_PROXY_FLEET_MAX)
