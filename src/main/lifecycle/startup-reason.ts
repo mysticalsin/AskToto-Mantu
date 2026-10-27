@@ -48,9 +48,11 @@ export async function probeProfile(userData: string): Promise<ProfileProbe> {
   const file = join(userData, '.startup-probe')
   try {
     await writeFile(file, '')
-    await unlink(file)
   } catch (error) {
     probe.write = errorCode(error)
+  } finally {
+    // Always remove the throwaway file, even when the write half-succeeded, so nothing is left in userData.
+    await unlink(file).catch(() => undefined)
   }
   return probe
 }
