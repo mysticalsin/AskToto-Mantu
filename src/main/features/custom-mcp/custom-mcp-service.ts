@@ -13,6 +13,7 @@ import type {
 } from '@shared/custom-mcp'
 import { actionDigest } from '../../action-guard'
 import {
+  auditOutcome,
   projectCustomMcpAudit,
   type CustomMcpAuditEvent,
   type CustomMcpAuditFields,
@@ -623,24 +624,34 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
    */
   async function callTool(input: CallInput): Promise<CustomMcpResponse<CallData>> {
     const started = now()
-    const result = await runCall(input)
-    const reg = (await deps.registry.get(input.id).catch(() => undefined)) ?? undefined
-    const tool = reg?.tools.find((t) => t.name === input.tool)
-    const output = result.ok ? (result.output as { content?: Array<{ text?: unknown }> } | undefined) : undefined
-    emit('custom_mcp.call', {
-      serverId: input.id,
-      tool: input.tool,
-      ...(tool ? { effect: customToolEffectClass(tool) } : {}),
-      outcome: result.ok ? 'ok' : 'refused',
-      ...(result.ok ? {} : { refusal: result.error }),
-      reqBytes: safeBytes(input.args),
-      respBytes: (output?.content ?? []).reduce(
-        (n, p) => n + (typeof p?.text === 'string' ? Buffer.byteLength(p.text) : 0),
-        0
-      ),
-      durationMs: Math.max(0, now() - started),
-      ...(reg ? { transport: reg.transport.kind } : {})
-    })
+    // A throw out of the call path is a failed call and still writes its one line (the throw itself is rethrown).
+    let result: CustomMcpResponse<CallData> = fail('call_failed')
+    try {
+      result = await runCall(input)
+    } finally {
+      let reg: Registration | undefined
+      try {
+        reg = (await deps.registry.get(input.id)) ?? undefined
+      } catch {
+        reg = undefined
+      }
+      const tool = reg?.tools.find((t) => t.name === input.tool)
+      const output = result.ok ? (result.output as { content?: Array<{ text?: unknown }> } | undefined) : undefined
+      emit('custom_mcp.call', {
+        serverId: input.id,
+        tool: input.tool,
+        ...(tool ? { effect: customToolEffectClass(tool) } : {}),
+        outcome: auditOutcome(result.ok ? null : result.error),
+        ...(result.ok ? {} : { refusal: result.error }),
+        reqBytes: safeBytes(input.args),
+        respBytes: (output?.content ?? []).reduce(
+          (n, p) => n + (typeof p?.text === 'string' ? Buffer.byteLength(p.text) : 0),
+          0
+        ),
+        durationMs: Math.max(0, now() - started),
+        ...(reg ? { transport: reg.transport.kind } : {})
+      })
+    }
     return result
   }
 

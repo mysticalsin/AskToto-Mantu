@@ -25,20 +25,43 @@ const readTool = {
   inputSchema: { type: 'object', properties: { q: { type: 'string' } }, required: ['q'] }
 }
 
+const writeTool = {
+  name: 'create_note',
+  description: 'Create a note',
+  inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] }
+}
+
 type Sink = (event: string, fields: Record<string, unknown>) => void
 
-async function setup(audit: Sink | undefined, wireOver: Partial<CustomMcpWire> = {}) {
+async function setup(
+  audit: Sink | undefined,
+  wireOver: Partial<CustomMcpWire> = {},
+  tools: unknown[] = [readTool],
+  allowed: string[] = ['search_docs']
+) {
   const secrets = new Map<string, string>()
   const wire: CustomMcpWire = {
-    listTools: async () => [readTool],
+    listTools: async () => tools,
     callTool: async () => ({ content: [{ type: 'text', text: RESULT }] }),
     ...wireOver
   }
-  const registry = createCustomMcpRegistry({
+  const realRegistry = createCustomMcpRegistry({
     currentScope: () => scope,
     store: createMemoryCustomMcpStore(),
     clearSecret: (id) => void secrets.delete(id)
   })
+  // `list` can be made to throw once, to prove a throw out of the call path still writes its audit line.
+  let listThrows = false
+  const registry: typeof realRegistry = {
+    ...realRegistry,
+    list: async () => {
+      if (listThrows) {
+        listThrows = false
+        throw new Error('store exploded')
+      }
+      return realRegistry.list()
+    }
+  }
   let clock = 1_000_000
   const pushed: ConnectorConfirmCard[] = []
   const broker = createConnectorConfirmBroker({
@@ -72,7 +95,7 @@ async function setup(audit: Sink | undefined, wireOver: Partial<CustomMcpWire> =
   }
   const d = await service.draft(payload)
   if (!d.ok) throw new Error(`draft refused ${d.error}`)
-  const pending = service.requestEnable({ id: d.server.id, allowedTools: ['search_docs'], ownerWebContentsId: 7 })
+  const pending = service.requestEnable({ id: d.server.id, allowedTools: allowed, ownerWebContentsId: 7 })
   await vi.waitFor(() => expect(pushed.length).toBeGreaterThan(0))
   const card = pushed[0]
   clock += 400
@@ -87,7 +110,20 @@ async function setup(audit: Sink | undefined, wireOver: Partial<CustomMcpWire> =
   ).toEqual({ ok: true })
   const enabled = await pending
   if (!enabled.ok) throw new Error(`enable refused ${enabled.error}`)
-  return { service, id: d.server.id }
+  /** The owner's decision on the next card main pushes after the enable card. */
+  const decideNext = async (confirm: boolean) => {
+    await vi.waitFor(() => expect(pushed.length).toBeGreaterThan(1))
+    const next = pushed[pushed.length - 1]
+    clock += 400
+    return broker.decide({
+      proposalId: next.proposalId,
+      nonce: next.nonce,
+      argsHash: next.argsHash,
+      confirm,
+      webContentsId: 7
+    })
+  }
+  return { service, id: d.server.id, decideNext, throwOnNextList: () => (listThrows = true) }
 }
 
 describe('projectCustomMcpAudit', () => {
@@ -161,9 +197,84 @@ describe('custom MCP call audit', () => {
     expect(r.ok).toBe(false)
     const calls = lines.filter((l) => l.event === 'custom_mcp.call')
     expect(calls).toHaveLength(1)
-    expect(calls[0].fields.outcome).toBe('refused')
-    expect(typeof calls[0].fields.refusal).toBe('string')
+    // A wire failure is a failure, not a policy refusal [REVIEW-C-P2-1].
+    expect(calls[0].fields.outcome).toBe('failed')
+    expect(calls[0].fields.refusal).toBe('call_failed')
     expect(JSON.stringify(lines)).not.toContain(SECRET)
+  })
+
+  it('a policy refusal is outcome "refused"', async () => {
+    const lines: Array<{ event: string; fields: Record<string, unknown> }> = []
+    const { service, id } = await setup((event, fields) => lines.push({ event, fields }))
+    expect((await service.callTool({ id, tool: 'not_enabled', args: {} })).ok).toBe(false)
+    const calls = lines.filter((l) => l.event === 'custom_mcp.call')
+    expect(calls).toHaveLength(1)
+    expect(calls[0].fields).toMatchObject({ outcome: 'refused', refusal: 'tool_not_allowed' })
+  })
+
+  it('a cancelled approved write is outcome "uncertain" (it may have executed), not "refused" [REVIEW-C-P2-1]', async () => {
+    const lines: Array<{ event: string; fields: Record<string, unknown> }> = []
+    let reached = false
+    const { service, id, decideNext } = await setup(
+      (event, fields) => lines.push({ event, fields }),
+      {
+        callTool: (target) =>
+          new Promise<never>((_resolve, reject) => {
+            reached = true
+            target.signal?.addEventListener('abort', () =>
+              reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))
+            )
+          })
+      },
+      [readTool, writeTool],
+      ['search_docs', 'create_note']
+    )
+    const ac = new AbortController()
+    const pending = service.callTool({
+      id,
+      tool: 'create_note',
+      args: { text: 'hi' },
+      ownerWebContentsId: 7,
+      signal: ac.signal
+    })
+    expect(await decideNext(true)).toEqual({ ok: true })
+    await vi.waitFor(() => expect(reached).toBe(true))
+    ac.abort()
+    expect(await pending).toEqual({ ok: false, error: 'effect_uncertain' })
+    const calls = lines.filter((l) => l.event === 'custom_mcp.call')
+    expect(calls).toHaveLength(1)
+    expect(calls[0].fields).toMatchObject({ outcome: 'uncertain', refusal: 'effect_uncertain' })
+    expect(calls[0].fields.effect).toBeDefined()
+    expect(calls[0].fields.effect).not.toBe('read')
+  })
+
+  it('an owner who declines a write is "refused"', async () => {
+    const lines: Array<{ event: string; fields: Record<string, unknown> }> = []
+    const { service, id, decideNext } = await setup(
+      (event, fields) => lines.push({ event, fields }),
+      {},
+      [readTool, writeTool],
+      ['search_docs', 'create_note']
+    )
+    const pending = service.callTool({ id, tool: 'create_note', args: { text: 'hi' }, ownerWebContentsId: 7 })
+    await decideNext(false)
+    expect(await pending).toMatchObject({ ok: false, error: 'not_approved' })
+    expect(lines.filter((l) => l.event === 'custom_mcp.call')[0].fields).toMatchObject({
+      outcome: 'refused',
+      refusal: 'not_approved'
+    })
+  })
+
+  it('a throw out of the call path still writes exactly one audit line, as "failed" [REVIEW-C-P2-1]', async () => {
+    const lines: Array<{ event: string; fields: Record<string, unknown> }> = []
+    const { service, id, throwOnNextList } = await setup((event, fields) => lines.push({ event, fields }))
+    const before = lines.length
+    throwOnNextList()
+    await expect(service.callTool({ id, tool: 'search_docs', args: { q: ARG } })).rejects.toThrow('store exploded')
+    const calls = lines.slice(before).filter((l) => l.event === 'custom_mcp.call')
+    expect(calls).toHaveLength(1)
+    expect(calls[0].fields).toMatchObject({ outcome: 'failed', refusal: 'call_failed', tool: 'search_docs' })
+    expect(JSON.stringify(lines)).not.toContain('store exploded')
   })
 
   it('canary: no secret, argument or result string reaches the audit sink, the audit file or mainLog', async () => {
