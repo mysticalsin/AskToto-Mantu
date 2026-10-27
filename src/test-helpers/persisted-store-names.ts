@@ -185,6 +185,10 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['lifecycle/onboarding-interview-wiring.ts::${partitionId}.bin', store('onboarding')],
   ['lifecycle/routines-wiring.ts::${partitionId}.bin', store('routines')],
   ['lifecycle/suggestions-wiring.ts::${partitionId}.bin', store('suggestions')],
+  [
+    'lifecycle/startup-reason.ts::metis-startup-reason.json',
+    skip('written under the OS temp folder, not userData: closed-vocabulary codes and a path length, no content')
+  ],
   ['llm/local-runtime.ts::package.json', skip(MANIFEST)],
   ['logger.ts::audit.log', store('logs')],
   ['logger.ts::main.log', store('logs')],
