@@ -40,6 +40,7 @@ import type { CustomMcpRegistry, Registration } from './registry'
 import {
   createSessionGate,
   isTlsInspectionError,
+  SessionAbortedError,
   SessionBackoffError,
   ToolListTooLargeError,
   ToolsCapabilityMissingError
@@ -133,7 +134,8 @@ const REFUSAL_FOR: Partial<Record<ConnectorRefusalReason, CustomMcpRefusal>> = {
   grant_stale: 'policy_blocked',
   account_not_ready: 'review_required',
   account_unavailable: 'not_found',
-  op_unknown: 'tool_not_allowed'
+  op_unknown: 'tool_not_allowed',
+  effect_uncertain: 'effect_uncertain'
 }
 
 export function createCustomMcpService(deps: CustomMcpServiceDeps) {
@@ -560,6 +562,17 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
             signal
           )
         } catch (e) {
+          // Neither a backoff refusal (the call never started) nor the caller's own cancel says anything about the
+          // server, so neither may feed the health counter: return a failure with no health signal instead of throwing.
+          if (e instanceof SessionBackoffError) {
+            cause = 'probe_failed'
+            return { ok: false }
+          }
+          if (signal?.aborted || e instanceof SessionAbortedError) {
+            // An approved write whose request may already be out has an unknown outcome; never report it as a plain failure.
+            const started = !(e instanceof SessionAbortedError)
+            return op.effectClass !== 'read' && started ? { ok: false, refusal: 'effect_uncertain' } : { ok: false }
+          }
           // Typed so the caller can say why; still a failed call (the executor records the failure).
           cause = stdioRefusal(e, reg.id)
             ? 'policy_blocked'
@@ -567,9 +580,7 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
               ? 'response_too_large'
               : isTlsInspectionError(e)
                 ? 'tls_inspection'
-                : e instanceof SessionBackoffError
-                  ? 'probe_failed'
-                  : null
+                : null
           throw e
         }
         if (result.isError) return { ok: false }

@@ -34,6 +34,8 @@ export const CUSTOM_MCP_REFUSALS = [
   'tool_not_allowed',
   'not_approved',
   'call_failed',
+  /** An approved write was cancelled after its request may have been sent: check before trying again. */
+  'effect_uncertain',
   'response_too_large',
   /** A TLS trust failure typical of a corporate inspection proxy; carries no host or certificate text. */
   'tls_inspection'

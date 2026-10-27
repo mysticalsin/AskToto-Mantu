@@ -44,6 +44,7 @@ function setup(opts: { tools?: unknown[]; policyJson?: string; stdio?: StdioLaun
   let callResult: { isError?: boolean; content?: unknown } = { content: [{ type: 'text', text: 'done' }] }
   let listError: unknown = null
   let callError: unknown = null
+  let stall = false
   const wire: CustomMcpWire = {
     async listTools(target) {
       targets.push(target)
@@ -55,6 +56,12 @@ function setup(opts: { tools?: unknown[]; policyJson?: string; stdio?: StdioLaun
     async callTool(target, name, args) {
       await target.stdio?.prepare()
       calls.push({ name, args })
+      if (stall) {
+        // A request on the wire that only the caller's abort can end, as the real client behaves.
+        await new Promise<never>((_resolve, reject) => {
+          target.signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })))
+        })
+      }
       if (callError) throw callError
       return callResult
     }
@@ -161,6 +168,7 @@ function setup(opts: { tools?: unknown[]; policyJson?: string; stdio?: StdioLaun
     setCallResult: (r: typeof callResult) => (callResult = r),
     setListError: (e: unknown) => (listError = e),
     setCallError: (e: unknown) => (callError = e),
+    setStall: (v: boolean) => (stall = v),
     advance: (ms: number) => (clock += ms)
   }
 }
@@ -916,6 +924,55 @@ describe('custom MCP service', () => {
         error: 'call_failed'
       })
       expect(t.calls).toHaveLength(0)
+    })
+
+    it('three cancelled reads leave the server healthy and the next call still reaches the wire', async () => {
+      const t = setup()
+      const s = await t.onboard()
+      t.setStall(true)
+      for (let i = 1; i <= 3; i++) {
+        const ac = new AbortController()
+        const pending = t.service.callTool({ id: s.id, tool: 'search_docs', args: { q: 'x' }, signal: ac.signal })
+        await vi.waitFor(() => expect(t.calls).toHaveLength(i))
+        ac.abort()
+        expect(await pending).toMatchObject({ ok: false })
+      }
+      expect((await t.registry.get(s.id))?.health).not.toBe('failing')
+      t.setStall(false)
+      expect(await t.service.callTool({ id: s.id, tool: 'search_docs', args: { q: 'x' } })).toMatchObject({ ok: true })
+      expect(t.calls).toHaveLength(4)
+    })
+
+    it('a backoff refusal does not count as a server failure', async () => {
+      const t = setup()
+      const s = await t.onboard()
+      t.setCallError(new Error('down'))
+      for (let i = 0; i < 3; i++) await t.service.callTool({ id: s.id, tool: 'search_docs', args: { q: 'x' } })
+      // The server is now failing for real (3 genuine failures); reset health to see only what backoff adds.
+      await t.registry.update(s.id, (r) => ({ ...r, health: 'healthy' }))
+      const before = t.calls.length
+      expect(await t.service.callTool({ id: s.id, tool: 'search_docs', args: { q: 'x' } })).toMatchObject({ ok: false })
+      expect(t.calls).toHaveLength(before)
+      expect((await t.registry.get(s.id))?.health).toBe('healthy')
+    })
+
+    it('cancelling an approved write after the request went out is effect_uncertain and is not retried', async () => {
+      const t = setup()
+      const s = await t.onboard()
+      t.setStall(true)
+      const ac = new AbortController()
+      const pending = t.service.callTool({
+        id: s.id,
+        tool: 'create_note',
+        args: { text: 'hi' },
+        ownerWebContentsId: t.OWNER,
+        signal: ac.signal
+      })
+      expect(await t.decide(true)).toEqual({ ok: true })
+      await vi.waitFor(() => expect(t.calls).toHaveLength(1))
+      ac.abort()
+      expect(await pending).toEqual({ ok: false, error: 'effect_uncertain' })
+      expect(t.calls).toHaveLength(1)
     })
   })
 })
