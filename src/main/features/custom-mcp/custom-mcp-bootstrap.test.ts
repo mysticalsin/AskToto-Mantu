@@ -57,9 +57,11 @@ describe('bootstrapCustomMcp wiring (REVIEW-S1419-P3-1)', () => {
   it('registers the stdio orphan sweep on app will-quit (CAP-30 F5)', () => {
     vi.mocked(app.once).mockClear()
     boot(() => readCustomMcpPolicy(null, null))
-    const call = vi.mocked(app.once).mock.calls.find(([event]) => event === 'will-quit')
+    const call = (vi.mocked(app.once).mock.calls as unknown as Array<[string, () => void]>).find(
+      ([event]) => event === 'will-quit'
+    )
     expect(call).toBeDefined()
-    const sweep = call![1] as () => void
+    const sweep = call![1]
     expect(() => sweep()).not.toThrow()
   })
 

@@ -1038,8 +1038,7 @@ function makeRefreshDustAuth(current: {
 // the userData folder is no longer decryptable. TRADEOFF: the profile becomes bound to this Windows
 // user account — see the DPAPI note in secrets.ts and the recoverEncryptedProfile IPC.
 //
-// `??=` on BOTH platforms leaves an explicit QA/operator override (ASKTOTO_LOCAL_KEYSTORE already set
-// in the environment) untouched — including forcing the file keystore on Windows for isolated QA.
+// `??=` keeps an explicit QA-identity/dev override (forcing the file keystore on Windows for isolated QA); a packaged non-QA build already stripped a planted one.
 // ENT-029: Métis branding without non-ASCII Chromium headers; run before any display-name change or session.
 freezeAsciiUserAgent(app)
 if (process.platform === 'darwin' && !process.env.ASKTOTO_LOCAL_KEYSTORE) process.env.ASKTOTO_MAC_KEYCHAIN_KEY = '1'
