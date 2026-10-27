@@ -43,7 +43,9 @@ describe('screen-capture permission recovery', () => {
     expect(submitBlock.match(/askScreen\(/g)?.length).toBe(1)
     expect(submitBlock).toMatch(/askScreen\('Help me with what is on my screen\.'/)
     // … and the typed branch answers plainly.
-    expect(submitBlock).toMatch(/ask\.run\(\{ mode: 'answer', prompt: q, history: historyRef\.current \}\)/)
+    expect(submitBlock).toMatch(
+      /ask\.run\(\{ mode: 'answer', prompt: q, inputOrigin: 'user-typed', history: historyRef\.current \}\)/
+    )
   })
 
   it('always announces the degrade — a text fallback still sets the capture notice (not silent)', () => {
