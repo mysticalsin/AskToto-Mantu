@@ -14,14 +14,16 @@ const OTHER_DEVICE = 'license-device-0002'
 const env: Env = {
   OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET,
   OPERATOR_PROMPT_KEY: TEST_PROMPT_KEY,
-    ADMIN_EMAILS: TEST_ADMIN_EMAILS,
+  ADMIN_EMAILS: TEST_ADMIN_EMAILS,
   OPERATOR_SKILL_PRIVATE_KEY: '',
   OPERATOR_VAULT_KEY: TEST_VAULT_KEY
 }
 
 async function issue(store: OperatorStore, patch: Partial<IssuedLicenseRow> = {}) {
   const minted = await generateOperatorLicense(TEST_INGEST_SECRET, {
-    days: 7, now: NOW, jti: patch.jti ?? '1122334455667788'
+    days: 7,
+    now: NOW,
+    jti: patch.jti ?? '1122334455667788'
   })
   await store.putIssuedLicense({
     ...minted.claims,
@@ -36,15 +38,18 @@ async function issue(store: OperatorStore, patch: Partial<IssuedLicenseRow> = {}
   return minted
 }
 
-async function signed(token: string | null, opts: {
-  device?: string
-  nonce?: string
-  path?: string
-  body?: Record<string, unknown>
-  timestamp?: number
-  secret?: string
-  method?: string
-} = {}): Promise<Request> {
+async function signed(
+  token: string | null,
+  opts: {
+    device?: string
+    nonce?: string
+    path?: string
+    body?: Record<string, unknown>
+    timestamp?: number
+    secret?: string
+    method?: string
+  } = {}
+): Promise<Request> {
   const device = opts.device ?? DEVICE
   const nonce = opts.nonce ?? crypto.randomUUID()
   const timestamp = String(opts.timestamp ?? NOW)
@@ -70,13 +75,25 @@ async function signed(token: string | null, opts: {
 describe('legacy fleet-secret HMAC retirement', () => {
   it('accepts the legacy path before the sunset date and refuses it from that instant', async () => {
     const store = memoryStore()
-    const before = await handleRequest(await signed(null, { timestamp: LEGACY_FLEET_HMAC_SUNSET_MS - 1 }), env, {}, {
-      store, now: LEGACY_FLEET_HMAC_SUNSET_MS - 1
-    })
+    const before = await handleRequest(
+      await signed(null, { timestamp: LEGACY_FLEET_HMAC_SUNSET_MS - 1 }),
+      env,
+      {},
+      {
+        store,
+        now: LEGACY_FLEET_HMAC_SUNSET_MS - 1
+      }
+    )
     expect(before.status).toBe(200)
-    const after = await handleRequest(await signed(null, { timestamp: LEGACY_FLEET_HMAC_SUNSET_MS }), env, {}, {
-      store, now: LEGACY_FLEET_HMAC_SUNSET_MS
-    })
+    const after = await handleRequest(
+      await signed(null, { timestamp: LEGACY_FLEET_HMAC_SUNSET_MS }),
+      env,
+      {},
+      {
+        store,
+        now: LEGACY_FLEET_HMAC_SUNSET_MS
+      }
+    )
     expect(after.status).toBe(401)
     expect(await after.json()).toMatchObject({ code: 'legacy-hmac-retired' })
   })
@@ -84,14 +101,24 @@ describe('legacy fleet-secret HMAC retirement', () => {
 
 describe('licence-authenticated device requests', () => {
   let store: OperatorStore
-  beforeEach(() => { store = memoryStore() })
+  beforeEach(() => {
+    store = memoryStore()
+  })
   const call = (request: Request, now = NOW) => handleRequest(request, env, {}, { store, now })
 
   it('activates with the licence alone, binds one device and replaces body-supplied licence claims', async () => {
     const minted = await issue(store)
-    const response = await call(await signed(minted.token, {
-      body: { os: 'win32', appVersion: '1.8.9', licenseId: 'aabbccddeeff0011', licenseLast4: 'FAKE', license: 'approved' }
-    }))
+    const response = await call(
+      await signed(minted.token, {
+        body: {
+          os: 'win32',
+          appVersion: '1.8.9',
+          licenseId: 'aabbccddeeff0011',
+          licenseLast4: 'FAKE',
+          license: 'approved'
+        }
+      })
+    )
     expect(response.status).toBe(200)
     expect(await response.json()).toMatchObject({ ok: true, approved: true, tier: 'metis', fundedProviders: [] })
     expect(await store.getSeat(DEVICE)).toMatchObject({
@@ -99,7 +126,10 @@ describe('licence-authenticated device requests', () => {
       license: `licensed · ${minted.last4}`,
       approval: 'pending'
     })
-    expect(await store.getIssuedLicense(minted.claims.jti)).toMatchObject({ activated_device: DEVICE, activated_at: NOW })
+    expect(await store.getIssuedLicense(minted.claims.jti)).toMatchObject({
+      activated_device: DEVICE,
+      activated_at: NOW
+    })
     expect(JSON.stringify(await store.listSeats())).not.toContain(minted.token)
     expect(JSON.stringify(await store.listIssuedLicenses())).not.toContain(minted.token)
   })
@@ -108,21 +138,44 @@ describe('licence-authenticated device requests', () => {
     const minted = await issue(store)
     const encrypted = await encryptVault('provider-test-key', TEST_VAULT_KEY)
     await store.putVaultKey({
-      id: 'vault-anthropic', provider: 'anthropic', label: 'test', last4: '-key',
-      cipher: encrypted.cipher, iv: encrypted.iv, status: 'active', created_at: NOW,
-      created_by: 'test-operator', rotated_at: null, revoked_at: null
+      id: 'vault-anthropic',
+      provider: 'anthropic',
+      label: 'test',
+      last4: '-key',
+      cipher: encrypted.cipher,
+      iv: encrypted.iv,
+      status: 'active',
+      created_at: NOW,
+      created_by: 'test-operator',
+      rotated_at: null,
+      revoked_at: null
     })
     const activation = await call(await signed(minted.token))
     expect(activation.status).toBe(200)
     expect(await activation.json()).toMatchObject({ approved: true, fundedProviders: ['anthropic'] })
-    const providerFetch = vi.fn(async () => new Response(JSON.stringify({
-      content: [{ type: 'text', text: 'Meeting next steps are ready.' }],
-      usage: { input_tokens: 8, output_tokens: 6 }
-    }), { headers: { 'content-type': 'application/json' } }))
-    const response = await handleRequest(await signed(minted.token, {
-      path: '/v1/use',
-      body: { provider: 'anthropic', model: 'claude-sonnet-4-6', messages: [{ role: 'user', content: 'List the next steps.' }] }
-    }), env, {}, { store, now: NOW, providerFetch: providerFetch as typeof fetch })
+    const providerFetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            content: [{ type: 'text', text: 'Meeting next steps are ready.' }],
+            usage: { input_tokens: 8, output_tokens: 6 }
+          }),
+          { headers: { 'content-type': 'application/json' } }
+        )
+    )
+    const response = await handleRequest(
+      await signed(minted.token, {
+        path: '/v1/use',
+        body: {
+          provider: 'anthropic',
+          model: 'claude-sonnet-4-6',
+          messages: [{ role: 'user', content: 'List the next steps.' }]
+        }
+      }),
+      env,
+      {},
+      { store, now: NOW, providerFetch: providerFetch as typeof fetch }
+    )
     expect(response.status).toBe(200)
     expect(await response.json()).toMatchObject({ ok: true, text: 'Meeting next steps are ready.' })
     expect(providerFetch).toHaveBeenCalledOnce()
@@ -158,7 +211,10 @@ describe('licence-authenticated device requests', () => {
     expect(await response.json()).toMatchObject({ code: 'license-expired' })
   })
 
-  it.each(['', 'METIS-OP-1.invalid'])('does not downgrade an invalid licence header to legacy auth: %s', async (token) => {
+  it.each([
+    '',
+    'METIS-OP-1.invalid'
+  ])('does not downgrade an invalid licence header to legacy auth: %s', async (token) => {
     const response = await call(await signed(token, { secret: TEST_INGEST_SECRET }))
     expect(response.status).toBe(401)
     expect(await response.json()).toMatchObject({ code: 'license-invalid' })
@@ -171,17 +227,29 @@ describe('licence-authenticated device requests', () => {
 
   it('verifies with the same trimmed minting secret used by the licence generator', async () => {
     const minted = await issue(store)
-    const response = await handleRequest(await signed(minted.token), {
-      ...env, OPERATOR_INGEST_SECRET: ` ${TEST_INGEST_SECRET}\n`
-    }, {}, { store, now: NOW })
+    const response = await handleRequest(
+      await signed(minted.token),
+      {
+        ...env,
+        OPERATOR_INGEST_SECRET: ` ${TEST_INGEST_SECRET}\n`
+      },
+      {},
+      { store, now: NOW }
+    )
     expect(response.status).toBe(200)
   })
 
   it('reports a temporary service error if licence verification is not configured', async () => {
     const minted = await issue(store)
-    const response = await handleRequest(await signed(minted.token), {
-      ...env, OPERATOR_INGEST_SECRET: ''
-    }, {}, { store, now: NOW })
+    const response = await handleRequest(
+      await signed(minted.token),
+      {
+        ...env,
+        OPERATOR_INGEST_SECRET: ''
+      },
+      {},
+      { store, now: NOW }
+    )
     expect(response.status).toBe(503)
     expect(await response.json()).toMatchObject({ code: 'license-unavailable' })
     expect(await store.listSeats()).toEqual([])
@@ -236,9 +304,21 @@ describe('licence-authenticated device requests', () => {
         await store.revokeIssuedLicense(minted.claims.jti, NOW)
       } else {
         await store.upsertSeat({
-          device_id: DEVICE, seat_hash: DEVICE, os: 'win32', app_version: '1.8.9',
-          first_seen: NOW, last_seen: NOW, country: null, city: null, lat: null, lon: null,
-          last_index_at: null, hostname: null, sso_email: null, license: null, approval: 'revoked'
+          device_id: DEVICE,
+          seat_hash: DEVICE,
+          os: 'win32',
+          app_version: '1.8.9',
+          first_seen: NOW,
+          last_seen: NOW,
+          country: null,
+          city: null,
+          lat: null,
+          lon: null,
+          last_index_at: null,
+          hostname: null,
+          sso_email: null,
+          license: null,
+          approval: 'revoked'
         })
       }
       return bind(...args)
@@ -252,9 +332,11 @@ describe('licence-authenticated device requests', () => {
 
   it('does not let legacy metadata claim a licence bound to another device', async () => {
     const minted = await issue(store, { activated_device: OTHER_DEVICE })
-    const response = await call(await signed(null, {
-      body: { os: 'win32', appVersion: '1.8.9', licenseId: minted.claims.jti }
-    }))
+    const response = await call(
+      await signed(null, {
+        body: { os: 'win32', appVersion: '1.8.9', licenseId: minted.claims.jti }
+      })
+    )
     expect(response.status).toBe(200)
     expect(await response.json()).toMatchObject({ approved: false, fundedProviders: [] })
     expect((await store.getIssuedLicense(minted.claims.jti))?.activated_device).toBe(OTHER_DEVICE)
@@ -262,10 +344,18 @@ describe('licence-authenticated device requests', () => {
 
   it('does not let a legacy heartbeat claim an unbound licence by id (SEC-A3-N3)', async () => {
     const minted = await issue(store)
-    const response = await call(await signed(null, {
-      device: OTHER_DEVICE,
-      body: { os: 'win32', appVersion: '1.8.9', license: 'licensed', licenseLast4: minted.last4, licenseId: minted.claims.jti }
-    }))
+    const response = await call(
+      await signed(null, {
+        device: OTHER_DEVICE,
+        body: {
+          os: 'win32',
+          appVersion: '1.8.9',
+          license: 'licensed',
+          licenseLast4: minted.last4,
+          licenseId: minted.claims.jti
+        }
+      })
+    )
     expect(response.status).toBe(200)
     expect(await response.json()).toMatchObject({ approved: false, fundedProviders: [] })
     expect((await store.getSeat(OTHER_DEVICE))?.license_jti ?? null).toBeNull()
@@ -274,7 +364,9 @@ describe('licence-authenticated device requests', () => {
 
   it('keeps a legacy claim for the licence already bound to the same device', async () => {
     const minted = await issue(store, { activated_device: DEVICE })
-    const response = await call(await signed(null, { body: { os: 'win32', appVersion: '1.8.9', licenseId: minted.claims.jti } }))
+    const response = await call(
+      await signed(null, { body: { os: 'win32', appVersion: '1.8.9', licenseId: minted.claims.jti } })
+    )
     expect(response.status).toBe(200)
     expect((await store.getSeat(DEVICE))?.license_jti).toBe(minted.claims.jti)
   })
@@ -285,7 +377,10 @@ describe('licence-authenticated device requests', () => {
     { path: '/v1/ask', method: 'POST' },
     { path: '/v1/skills/manifest', method: 'GET' },
     { path: '/v1/integrations', method: 'GET' }
-  ])('rejects a previous licence on $path after this device activates a different licence', async ({ path, method }) => {
+  ])('rejects a previous licence on $path after this device activates a different licence', async ({
+    path,
+    method
+  }) => {
     const old = await issue(store)
     expect((await call(await signed(old.token))).status).toBe(200)
     const current = await issue(store, { jti: 'aabbccddeeff0011', tier: 'advanced' })

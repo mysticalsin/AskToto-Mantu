@@ -24,14 +24,30 @@ function reply(status: number, body: unknown, headers: Record<string, string> = 
 }
 
 function client(fetchImpl: typeof fetch) {
-  return new OperatorMeetingClient({ baseUrl: 'https://operator.test', secret: SECRET, deviceId: DEVICE }, fetchImpl, () => NOW)
+  return new OperatorMeetingClient(
+    { baseUrl: 'https://operator.test', secret: SECRET, deviceId: DEVICE },
+    fetchImpl,
+    () => NOW
+  )
 }
 
 describe('OperatorMeetingClient', () => {
   it('signs an intent like every other seat call and parses the answer', async () => {
-    const fetchImpl = vi.fn(async () => reply(200, { ok: true, claimId: 'claim-0001-abcd', meetingKey: KEY, role: 'standby', state: 'scheduled', created: true }))
+    const fetchImpl = vi.fn(async () =>
+      reply(200, {
+        ok: true,
+        claimId: 'claim-0001-abcd',
+        meetingKey: KEY,
+        role: 'standby',
+        state: 'scheduled',
+        created: true
+      })
+    )
     const out = await client(fetchImpl as never).intent(payload)
-    expect(out).toEqual({ kind: 'ok', data: { ok: true, claimId: 'claim-0001-abcd', meetingKey: KEY, role: 'standby', state: 'scheduled' } })
+    expect(out).toEqual({
+      kind: 'ok',
+      data: { ok: true, claimId: 'claim-0001-abcd', meetingKey: KEY, role: 'standby', state: 'scheduled' }
+    })
     const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit]
     expect(url).toBe('https://operator.test/v1/meetings/intent')
     expect(init.method).toBe('POST')
@@ -41,24 +57,35 @@ describe('OperatorMeetingClient', () => {
     expect(JSON.parse(body)).toEqual(payload)
     expect(h[OPERATOR_HMAC_HEADERS.device]).toBe(DEVICE)
     expect(h[OPERATOR_HMAC_HEADERS.ts]).toBe(String(NOW))
-    const expected = signOperatorIngest(SECRET, h[OPERATOR_HMAC_HEADERS.ts], h[OPERATOR_HMAC_HEADERS.nonce], DEVICE, body)
+    const expected = signOperatorIngest(
+      SECRET,
+      h[OPERATOR_HMAC_HEADERS.ts],
+      h[OPERATOR_HMAC_HEADERS.nonce],
+      DEVICE,
+      body
+    )
     expect(h[OPERATOR_HMAC_HEADERS.sig]).toBe(expected)
     expect(ingestCanonical('1', 'n', 'd', sha256HexUtf8(''))).toContain('d')
   })
 
   it('status is a signed GET with an empty body and the claim id URL-encoded', async () => {
-    const fetchImpl = vi.fn(async () => reply(200, { ok: true, role: 'standby', notesBy: 'Bob Example', state: 'active', gaps: 1, disabled: null }))
+    const fetchImpl = vi.fn(async () =>
+      reply(200, { ok: true, role: 'standby', notesBy: 'Bob Example', state: 'active', gaps: 1, disabled: null })
+    )
     const out = await client(fetchImpl as never).status('claim 0001/abcd')
     expect(out).toMatchObject({ kind: 'ok', data: { role: 'standby', notesBy: 'Bob Example', gaps: 1 } })
     const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit]
     expect(url).toBe('https://operator.test/v1/meetings/status?claimId=claim%200001%2Fabcd')
     expect(init.body).toBeUndefined()
     const h = init.headers as Record<string, string>
-    expect(h[OPERATOR_HMAC_HEADERS.sig]).toBe(signOperatorIngest(SECRET, String(NOW), h[OPERATOR_HMAC_HEADERS.nonce], DEVICE, ''))
+    expect(h[OPERATOR_HMAC_HEADERS.sig]).toBe(
+      signOperatorIngest(SECRET, String(NOW), h[OPERATOR_HMAC_HEADERS.nonce], DEVICE, '')
+    )
   })
 
   it('maps refusals to enumerated reasons and never echoes server text', async () => {
-    const refuse = (status: number, reason?: string) => client((async () => reply(status, { ok: false, reason, error: 'free text hunter2' })) as never).intent(payload)
+    const refuse = (status: number, reason?: string) =>
+      client((async () => reply(status, { ok: false, reason, error: 'free text hunter2' })) as never).intent(payload)
     expect(await refuse(403, 'org_disabled')).toEqual({ kind: 'refused', reason: 'org_disabled' })
     expect(await refuse(409, 'meeting_objected')).toEqual({ kind: 'refused', reason: 'meeting_objected' })
     expect(await refuse(400, 'made_up_reason')).toEqual({ kind: 'refused', reason: 'invalid' })
@@ -66,12 +93,28 @@ describe('OperatorMeetingClient', () => {
   })
 
   it('404 on status is gone; transport errors, junk, oversize and bad shapes are unavailable', async () => {
-    expect(await client((async () => reply(404, { ok: false })) as never).status('claim-0001-abcd')).toEqual({ kind: 'gone' })
-    expect(await client((async () => { throw new Error('offline hunter2') }) as never).status('claim-0001-abcd')).toEqual({ kind: 'unavailable' })
-    expect(await client((async () => reply(200, 'not json')) as never).status('claim-0001-abcd')).toEqual({ kind: 'unavailable' })
-    expect(await client((async () => reply(200, { ok: true, role: 'boss' })) as never).status('claim-0001-abcd')).toEqual({ kind: 'unavailable' })
-    expect(await client((async () => reply(200, { ok: true }, { 'content-length': '999999' })) as never).status('claim-0001-abcd')).toEqual({ kind: 'unavailable' })
-    expect(await client((async () => reply(200, 'x'.repeat(20_000))) as never).status('claim-0001-abcd')).toEqual({ kind: 'unavailable' })
+    expect(await client((async () => reply(404, { ok: false })) as never).status('claim-0001-abcd')).toEqual({
+      kind: 'gone'
+    })
+    expect(
+      await client((async () => {
+        throw new Error('offline hunter2')
+      }) as never).status('claim-0001-abcd')
+    ).toEqual({ kind: 'unavailable' })
+    expect(await client((async () => reply(200, 'not json')) as never).status('claim-0001-abcd')).toEqual({
+      kind: 'unavailable'
+    })
+    expect(
+      await client((async () => reply(200, { ok: true, role: 'boss' })) as never).status('claim-0001-abcd')
+    ).toEqual({ kind: 'unavailable' })
+    expect(
+      await client((async () => reply(200, { ok: true }, { 'content-length': '999999' })) as never).status(
+        'claim-0001-abcd'
+      )
+    ).toEqual({ kind: 'unavailable' })
+    expect(await client((async () => reply(200, 'x'.repeat(20_000))) as never).status('claim-0001-abcd')).toEqual({
+      kind: 'unavailable'
+    })
   })
 
   it('withdraw and delete post only the claim id', async () => {
@@ -80,7 +123,10 @@ describe('OperatorMeetingClient', () => {
     expect(await c.withdraw('claim-0001-abcd')).toEqual({ kind: 'ok', data: { ok: true } })
     expect(await c.deleteMeeting('claim-0001-abcd')).toEqual({ kind: 'ok', data: { ok: true } })
     const calls = fetchImpl.mock.calls as unknown as [string, RequestInit][]
-    expect(calls.map(([u]) => u)).toEqual(['https://operator.test/v1/meetings/withdraw', 'https://operator.test/v1/meetings/objection'])
+    expect(calls.map(([u]) => u)).toEqual([
+      'https://operator.test/v1/meetings/withdraw',
+      'https://operator.test/v1/meetings/objection'
+    ])
     for (const [, init] of calls) expect(JSON.parse(String(init.body))).toEqual({ claimId: 'claim-0001-abcd' })
   })
 

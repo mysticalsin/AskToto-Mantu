@@ -22,7 +22,10 @@ import { defineRoute } from './registry'
 const SettingsPatch = z.strictObject({
   enabled: z.boolean().optional(),
   killSwitch: z.boolean().optional(),
-  orgId: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/).optional(),
+  orgId: z
+    .string()
+    .regex(/^[A-Za-z0-9._-]{1,64}$/)
+    .optional(),
   region: z.enum(['eu', 'us']).optional(),
   maxConcurrentBots: z.number().int().min(1).max(1000).nullable().optional(),
   monthlyBotMinutes: z.number().int().min(0).max(10_000_000).nullable().optional(),
@@ -75,7 +78,14 @@ export function registerMeetingAdminRoutes(): void {
       if (parsed.data.orgId !== undefined && parsed.data.orgId !== (await readMeetingBotSettings(ctx.store)).orgId) {
         if (!ctx.env.DB) return json({ ok: false, error: 'db unbound' }, 503)
         if (await sessionsInFlight(ctx.env.DB)) {
-          return json({ ok: false, code: 'org-in-flight', error: 'The organisation id cannot change while meetings are in flight.' }, 409)
+          return json(
+            {
+              ok: false,
+              code: 'org-in-flight',
+              error: 'The organisation id cannot change while meetings are in flight.'
+            },
+            409
+          )
         }
       }
       const { before, after } = await writeMeetingBotSettings(ctx.store, parsed.data, ctx.email, ctx.now)
@@ -120,9 +130,14 @@ export function registerMeetingAdminRoutes(): void {
         const stmt = ctx.env.DB.prepare(
           `SELECT id, meeting_key, at, actor, event, detail FROM meeting_audit ${where} ORDER BY id DESC LIMIT ?`
         )
-        const res = await (key ? stmt.bind(org, org, key, limit) : stmt.bind(org, org, limit)).all<{ meeting_key: string }>()
+        const res = await (key ? stmt.bind(org, org, key, limit) : stmt.bind(org, org, limit)).all<{
+          meeting_key: string
+        }>()
         // Seats and consoles see public keys only, never the `@org` suffix.
-        return json({ ok: true, rows: (res.results ?? []).map((r) => ({ ...r, meeting_key: publicMeetingKey(r.meeting_key) })) })
+        return json({
+          ok: true,
+          rows: (res.results ?? []).map((r) => ({ ...r, meeting_key: publicMeetingKey(r.meeting_key) }))
+        })
       } catch {
         return json({ ok: false, error: 'not migrated' }, 503)
       }

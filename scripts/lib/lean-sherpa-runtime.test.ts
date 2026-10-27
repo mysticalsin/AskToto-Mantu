@@ -20,7 +20,8 @@ function populate(platform: string, arch: string): void {
   for (const name of LEAN_SHERPA_GENERIC_FILES) writeFileSync(join(generic, name), 'x')
   const native = join(modules, leanSherpaPlatformPackage(platform, arch))
   mkdirSync(native, { recursive: true })
-  for (const name of ['index.js', 'package.json', ...leanSherpaNativeFiles(platform)]) writeFileSync(join(native, name), 'x')
+  for (const name of ['index.js', 'package.json', ...leanSherpaNativeFiles(platform)])
+    writeFileSync(join(native, name), 'x')
 }
 
 beforeEach(() => {

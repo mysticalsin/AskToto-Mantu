@@ -3,7 +3,14 @@ import { handleRequest, type Env } from '../index'
 import { encryptVault } from '../crypto'
 import { mintGatewayToken } from '../connectors/gateway-token'
 import { memoryStore, type IntegrationRow, type OperatorStore, type SeatRow } from '../store'
-import { testPurposeKey, TEST_ROOT_SECRET, TEST_INGEST_SECRET, TEST_PROMPT_KEY, TEST_ADMIN_EMAILS, TEST_VAULT_KEY } from '../test-fixtures'
+import {
+  testPurposeKey,
+  TEST_ROOT_SECRET,
+  TEST_INGEST_SECRET,
+  TEST_PROMPT_KEY,
+  TEST_ADMIN_EMAILS,
+  TEST_VAULT_KEY
+} from '../test-fixtures'
 import { handleIntegrationsSeat } from './integrations-seat'
 import { MCP_GATEWAY_MAX_BODY_BYTES } from './mcp-gateway'
 
@@ -78,7 +85,9 @@ async function post(
   path: string,
   token: string | null,
   body = '{"jsonrpc":"2.0","id":1,"method":"tools/list"}',
-  upstream: typeof fetch = vi.fn(async () => new Response('{"result":{}}', { headers: { 'content-type': 'application/json' } })) as typeof fetch
+  upstream: typeof fetch = vi.fn(
+    async () => new Response('{"result":{}}', { headers: { 'content-type': 'application/json' } })
+  ) as typeof fetch
 ): Promise<Response> {
   return handleRequest(
     new Request(`https://operator.test${path}`, {
@@ -95,11 +104,13 @@ async function post(
 describe('POST /v1/mcp/:id (brokered gateway)', () => {
   it('routes the endpoint delivered by GET /v1/integrations and forwards with the vaulted credential', async () => {
     const store = await setup()
-    const delivered = await (await handleIntegrationsSeat(store, env, DEVICE, NOW)).json() as {
+    const delivered = (await (await handleIntegrationsSeat(store, env, DEVICE, NOW)).json()) as {
       integrations: { endpoint: string; gatewayToken: string }[]
     }
     const { endpoint, gatewayToken } = delivered.integrations[0]
-    const upstream = vi.fn(async () => new Response('{"result":{"tools":[]}}', { headers: { 'content-type': 'application/json' } }))
+    const upstream = vi.fn(
+      async () => new Response('{"result":{"tools":[]}}', { headers: { 'content-type': 'application/json' } })
+    )
 
     const res = await post(store, endpoint, gatewayToken, undefined, upstream as unknown as typeof fetch)
 
@@ -124,7 +135,12 @@ describe('POST /v1/mcp/:id (brokered gateway)', () => {
 
   it('401s an expired token', async () => {
     const store = await setup()
-    const token = await mintGatewayToken(await testPurposeKey('gateway-token'), DEVICE, 'int-1', NOW - 2 * 60 * 60 * 1000)
+    const token = await mintGatewayToken(
+      await testPurposeKey('gateway-token'),
+      DEVICE,
+      'int-1',
+      NOW - 2 * 60 * 60 * 1000
+    )
     expect((await post(store, '/v1/mcp/int-1', token)).status).toBe(401)
   })
 
@@ -145,7 +161,13 @@ describe('POST /v1/mcp/:id (brokered gateway)', () => {
     const store = await setup()
     const token = await mintGatewayToken(await testPurposeKey('gateway-token'), DEVICE, 'int-1', NOW)
     const upstream = vi.fn()
-    const res = await post(store, '/v1/mcp/int-1', token, 'x'.repeat(MCP_GATEWAY_MAX_BODY_BYTES + 1), upstream as unknown as typeof fetch)
+    const res = await post(
+      store,
+      '/v1/mcp/int-1',
+      token,
+      'x'.repeat(MCP_GATEWAY_MAX_BODY_BYTES + 1),
+      upstream as unknown as typeof fetch
+    )
     expect(res.status).toBe(413)
     expect(upstream).not.toHaveBeenCalled()
   })

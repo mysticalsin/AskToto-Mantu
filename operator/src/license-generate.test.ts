@@ -6,7 +6,15 @@ import { ingestCanonical, OPERATOR_HMAC_HEADERS, OPERATOR_LICENSE_HEADER } from 
 import { verifyOperatorLicense } from '../../src/shared/operator-license'
 import { buildDashboard } from './dashboard'
 import { memoryStore } from './store'
-import { testPurposeKey, TEST_ROOT_SECRET, TEST_INGEST_SECRET, TEST_PROMPT_KEY, TEST_ADMIN_EMAILS, TEST_VAULT_KEY, syntheticProviderKey } from './test-fixtures'
+import {
+  testPurposeKey,
+  TEST_ROOT_SECRET,
+  TEST_INGEST_SECRET,
+  TEST_PROMPT_KEY,
+  TEST_ADMIN_EMAILS,
+  TEST_VAULT_KEY,
+  syntheticProviderKey
+} from './test-fixtures'
 
 const NOW = 1_725_000_000_000
 const SECRET = syntheticProviderKey('anthropic')
@@ -34,7 +42,10 @@ async function signed(
 ) {
   const bodyText = JSON.stringify(body)
   const ts = String(now)
-  const sig = await hmacHex(licenseToken ?? TEST_INGEST_SECRET, ingestCanonical(ts, nonce, deviceId, await sha256Hex(bodyText)))
+  const sig = await hmacHex(
+    licenseToken ?? TEST_INGEST_SECRET,
+    ingestCanonical(ts, nonce, deviceId, await sha256Hex(bodyText))
+  )
   return handleRequest(
     new Request(`https://operator.test${path}`, {
       method: 'POST',
@@ -193,10 +204,13 @@ describe('Operator generate license', () => {
         store,
         now: NOW,
         providerFetch: async () =>
-          new Response(JSON.stringify({ content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 1, output_tokens: 1 } }), {
-            status: 200,
-            headers: { 'content-type': 'application/json' }
-          })
+          new Response(
+            JSON.stringify({ content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 1, output_tokens: 1 } }),
+            {
+              status: 200,
+              headers: { 'content-type': 'application/json' }
+            }
+          )
       }
     )
     expect(useOk.status).toBe(200)

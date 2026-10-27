@@ -579,7 +579,10 @@ describe('live meeting journal: on-device (local-final) lines', () => {
     t: STARTED_AT + index * 1_000,
     lang: 'English'
   })
-  const localInput = (index: number, over: Partial<{ frameOwner: string; startedAt: number; utteranceId: string }> = {}) => ({
+  const localInput = (
+    index: number,
+    over: Partial<{ frameOwner: string; startedAt: number; utteranceId: string }> = {}
+  ) => ({
     startedAt: STARTED_AT,
     frameOwner: FRAME,
     utteranceId: `local:${STARTED_AT + index * 1_000}`,
@@ -690,9 +693,9 @@ describe('live meeting journal: on-device (local-final) lines', () => {
 
   it('leaves no plaintext transcript text anywhere under the journal directory', async () => {
     const journal = journalWith()
-    await expect(
-      journal.appendLocal({ ...localInput(1), line: localLine(1, SECRET_PHRASE) })
-    ).resolves.toMatchObject({ status: 'durable' })
+    await expect(journal.appendLocal({ ...localInput(1), line: localLine(1, SECRET_PHRASE) })).resolves.toMatchObject({
+      status: 'durable'
+    })
     await journal.dispose()
     const directory = journalDir()
     for (const [name] of files(directory)) {

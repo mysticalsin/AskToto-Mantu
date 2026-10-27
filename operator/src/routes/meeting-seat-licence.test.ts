@@ -4,7 +4,14 @@
  */
 import { describe, expect, it } from 'vitest'
 import { MEETING_SEAT_PATHS } from './meeting-seat'
-import { addSeat, enableOrgSwitch, legacySeatRequest, routeWorld, seatRequest, ROUTE_NOW as NOW } from '../meeting-routes-test-kit'
+import {
+  addSeat,
+  enableOrgSwitch,
+  legacySeatRequest,
+  routeWorld,
+  seatRequest,
+  ROUTE_NOW as NOW
+} from '../meeting-routes-test-kit'
 
 const VICTIM = 'device-victim-0000000001'
 const MEET = 'https://meet.google.com/abc-defg-hij'

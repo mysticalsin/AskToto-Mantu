@@ -271,9 +271,7 @@ describe('windows keystore — fail-closed when DPAPI cannot unwrap the key', ()
     await boot({ packaged: true, forceLocalKeystore: false, dpapi: 'denied' })
     const { setApiKey } = await import('./store')
 
-    expect(() => setApiKey('openai', 'sk-replacement')).toThrow(
-      'Métis could not unlock the existing encrypted profile'
-    )
+    expect(() => setApiKey('openai', 'sk-replacement')).toThrow('Métis could not unlock the existing encrypted profile')
     expect(readFileSync(join(userData, 'key-openai.bin'))).toEqual(apiKeyBefore)
   })
 })

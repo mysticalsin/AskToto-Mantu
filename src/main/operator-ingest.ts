@@ -36,10 +36,7 @@ import {
 import { maybeRefreshOperatorIntegrations, resetOperatorIntegrationsState } from './operator-integrations'
 import { parseOperatorHeartbeatEntitlements } from '@shared/operator-entitlements'
 import { getActiveModelPolicy, refreshModelPolicyChecked } from './model-policy-client'
-import {
-  startMeetingParticipantRuntime,
-  stopMeetingParticipantRuntime
-} from './features/meeting-participant/runtime'
+import { startMeetingParticipantRuntime, stopMeetingParticipantRuntime } from './features/meeting-participant/runtime'
 
 export const HEARTBEAT_MS = 60_000
 // Half the <=60s fleet-policy bound, so a change lands inside it despite timer drift and a slow fetch.

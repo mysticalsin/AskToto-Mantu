@@ -69,7 +69,10 @@ describe('planPlainTail', () => {
   })
 
   it('keeps a language switch marker between the anchor and the tail', () => {
-    const lines = [{ ...localLine(STARTED_AT, 1), lang: 'English' }, { ...localLine(STARTED_AT, 2), lang: 'Spanish' }]
+    const lines = [
+      { ...localLine(STARTED_AT, 1), lang: 'English' },
+      { ...localLine(STARTED_AT, 2), lang: 'Spanish' }
+    ]
     const plan = planPlainTail(draft(lines.slice(0, 1)), records(lines))
     expect(plan.status === 'merge' && transcriptOf(plan.text)).toBe(transcriptOf(draft(lines)))
   })

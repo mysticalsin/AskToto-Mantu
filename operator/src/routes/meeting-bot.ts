@@ -76,21 +76,29 @@ const Summary = z.strictObject({
   notes: z.strictObject({
     overview: z.string().max(20_000),
     keyPoints: z
-      .array(z.strictObject({ topic: z.string().max(500), speaker: z.string().max(200).nullable(), text: z.string().max(5_000) }))
+      .array(
+        z.strictObject({
+          topic: z.string().max(500),
+          speaker: z.string().max(200).nullable(),
+          text: z.string().max(5_000)
+        })
+      )
       .max(500),
-    actionItems: z.array(z.strictObject({ text: z.string().max(2_000), owner: z.string().max(200).nullable() })).max(500)
+    actionItems: z
+      .array(z.strictObject({ text: z.string().max(2_000), owner: z.string().max(200).nullable() }))
+      .max(500)
   }),
   markdown: z.string().min(1).max(1_000_000)
 })
 
 const ROUTES: Record<string, z.ZodType> = {
-  'summary': Summary,
-  'acquire': Acquire,
-  'heartbeat': Fenced,
+  summary: Summary,
+  acquire: Acquire,
+  heartbeat: Fenced,
   'in-meeting': Fenced,
-  'chunks': Chunk,
-  'leave': Leave,
-  'objection': Objection
+  chunks: Chunk,
+  leave: Leave,
+  objection: Objection
 }
 
 const fenced = (sessionState?: string | null) =>
@@ -183,7 +191,8 @@ export async function handleMeetingBot(ctx: MeetingBotCtx): Promise<Response> {
     const podRegion = (body as z.infer<typeof Acquire>).region
     const r = await acquire(db, { now, claimId, podRegion, killSwitch: resolved.killSwitch, policy: resolved.policy })
     if (!r.acquired) {
-      const status = r.reason === 'unknown_claim' ? 404 : ['kill_switch', 'org_disabled', 'quota'].includes(r.reason) ? 403 : 409
+      const status =
+        r.reason === 'unknown_claim' ? 404 : ['kill_switch', 'org_disabled', 'quota'].includes(r.reason) ? 403 : 409
       return json({ ok: false, reason: r.reason }, status)
     }
     const claim = await db
@@ -230,13 +239,21 @@ export async function handleMeetingBot(ctx: MeetingBotCtx): Promise<Response> {
       emailFor: seatEmailResolver(store)
     })
     if (!r.ok) return json({ ok: false, reason: r.reason }, SUMMARY_REFUSAL_STATUS[r.reason])
-    return json({ ok: true, recipients: r.recipients, queued: r.queued, alreadyQueued: r.alreadyQueued, email: r.email })
+    return json({
+      ok: true,
+      recipients: r.recipients,
+      queued: r.queued,
+      alreadyQueued: r.alreadyQueued,
+      email: r.email
+    })
   }
 
   if (action === 'objection') {
     // Never fenced and never blocked by a switch: the objection must delete even when the bot was just replaced.
     const r = await objectionByClaim(db, { now, claimId, kind: (body as z.infer<typeof Objection>).kind })
-    return r.ok ? json({ ok: true, alreadyDeleted: r.alreadyDeleted }) : json({ ok: false, error: 'invalid request' }, 400)
+    return r.ok
+      ? json({ ok: true, alreadyDeleted: r.alreadyDeleted })
+      : json({ ok: false, error: 'invalid request' }, 400)
   }
 
   const epoch = body.epoch as number

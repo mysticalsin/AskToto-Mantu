@@ -71,10 +71,7 @@ describe('on-device identity', () => {
   })
 
   it('deduplicates on-device lines already in a framed draft', () => {
-    const tail = selectJournalTail(
-      [line(1), onDevice(2)],
-      [record(1, 1), localRecord(2, 2), localRecord(3, 3)]
-    )
+    const tail = selectJournalTail([line(1), onDevice(2)], [record(1, 1), localRecord(2, 2), localRecord(3, 3)])
     expect(tail.map((r) => r.revision)).toEqual([3])
   })
 })

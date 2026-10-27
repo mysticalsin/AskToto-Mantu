@@ -1,7 +1,15 @@
 import { describe, expect, it, vi } from 'vitest'
 import { runNightly } from './cron'
 import type { D1DatabaseLike } from './d1'
-import { ABANDONED_SESSION_MS, DAY_MS, MEETING_CLAIM_MIGRATIONS, NO_HOLDER_END_GRACE_MS, TICK_BATCH_LIMIT, acquire, markInMeeting } from './meeting-claims'
+import {
+  ABANDONED_SESSION_MS,
+  DAY_MS,
+  MEETING_CLAIM_MIGRATIONS,
+  NO_HOLDER_END_GRACE_MS,
+  TICK_BATCH_LIMIT,
+  acquire,
+  markInMeeting
+} from './meeting-claims'
 import { END_AT, SUMMARY, endedMeeting } from './meeting-delivery-test-kit'
 import { deliverSession } from './meeting-delivery'
 import { T0, enrol, mkey, one, rows, sk, type Kit } from './meeting-claims-test-kit'
@@ -18,7 +26,9 @@ function migratedKit(): Kit {
   return { raw, db: sqliteD1(raw) }
 }
 
-const users = [{ userId: 'ada@example.test', name: 'Ada Example', delivery: 'vault' as const, deviceId: 'device-ada-0001' }]
+const users = [
+  { userId: 'ada@example.test', name: 'Ada Example', delivery: 'vault' as const, deviceId: 'device-ada-0001' }
+]
 const meetingLines = (log: ReturnType<typeof vi.fn>) =>
   log.mock.calls.map((c) => c[0] as Record<string, unknown>).filter((l) => l.t === 'meeting-retention')
 
@@ -26,11 +36,26 @@ describe('runNightly meeting retention sweep (CAP-41)', () => {
   it('purges an expired session chunks, packages and join link, keeps audit rows, and leaves a live session', async () => {
     const kit = migratedKit()
     const { meetingKey } = await endedMeeting(kit, users, 1)
-    await deliverSession(kit.db, { now: END_AT + 60_000, meetingKey, summary: SUMMARY, vaultKey: TEST_VAULT_KEY, emailFor })
-    await enrol(kit.db, { userId: 'dan@example.test', now: T0, meetingKey: mkey(9), joinUrlSealed: new TextEncoder().encode('SEALED') })
+    await deliverSession(kit.db, {
+      now: END_AT + 60_000,
+      meetingKey,
+      summary: SUMMARY,
+      vaultKey: TEST_VAULT_KEY,
+      emailFor
+    })
+    await enrol(kit.db, {
+      userId: 'dan@example.test',
+      now: T0,
+      meetingKey: mkey(9),
+      joinUrlSealed: new TextEncoder().encode('SEALED')
+    })
     expect(rows(kit.raw, 'SELECT * FROM meeting_transcript_chunks')).toHaveLength(2)
     expect(rows(kit.raw, 'SELECT * FROM meeting_deliveries')).toHaveLength(1)
-    const until = one<{ retention_until: number }>(kit.raw, 'SELECT retention_until FROM meeting_sessions WHERE meeting_key = ?', meetingKey)
+    const until = one<{ retention_until: number }>(
+      kit.raw,
+      'SELECT retention_until FROM meeting_sessions WHERE meeting_key = ?',
+      meetingKey
+    )
     expect(until?.retention_until).toBeGreaterThan(END_AT)
 
     const log = vi.fn()
@@ -46,8 +71,14 @@ describe('runNightly meeting retention sweep (CAP-41)', () => {
     expect(rows(kit.raw, 'SELECT meeting_key FROM meeting_sessions WHERE meeting_key = ?', meetingKey)).toHaveLength(0)
     expect(rows(kit.raw, 'SELECT * FROM meeting_claims WHERE meeting_key = ?', meetingKey)).toHaveLength(0)
     // The unrelated, never-ended session keeps its sealed join link.
-    expect(one(kit.raw, 'SELECT join_url_sealed FROM meeting_sessions WHERE meeting_key = ?', sk(mkey(9), 'org-example'))).not.toBeUndefined()
-    const events = rows<{ event: string }>(kit.raw, 'SELECT event FROM meeting_audit WHERE meeting_key = ?', meetingKey).map((r) => r.event)
+    expect(
+      one(kit.raw, 'SELECT join_url_sealed FROM meeting_sessions WHERE meeting_key = ?', sk(mkey(9), 'org-example'))
+    ).not.toBeUndefined()
+    const events = rows<{ event: string }>(
+      kit.raw,
+      'SELECT event FROM meeting_audit WHERE meeting_key = ?',
+      meetingKey
+    ).map((r) => r.event)
     expect(events).toEqual(expect.arrayContaining(['intent', 'acquire', 'leave', 'retention_delete']))
     const lines = meetingLines(log)
     expect(lines.at(-1)).toEqual({ t: 'meeting-retention', ok: true, purged: 1 })
@@ -100,16 +131,31 @@ describe('runNightly meeting retention sweep (CAP-41)', () => {
     // 2: no holder, scheduled, past end + grace.
     await enrol(kit.db, { userId: 'bob@example.test', now: T0, meetingKey: mkey(2) })
     // 3: no schedule, abandoned.
-    await enrol(kit.db, { userId: 'cleo@example.test', now: T0, meetingKey: mkey(3), scheduledStartAt: null, scheduledEndAt: null })
+    await enrol(kit.db, {
+      userId: 'cleo@example.test',
+      now: T0,
+      meetingKey: mkey(3),
+      scheduledStartAt: null,
+      scheduledEndAt: null
+    })
     // 4: no schedule but a claim was seen recently.
-    await enrol(kit.db, { userId: 'dee@example.test', now: T0, meetingKey: mkey(4), scheduledStartAt: null, scheduledEndAt: null })
+    await enrol(kit.db, {
+      userId: 'dee@example.test',
+      now: T0,
+      meetingKey: mkey(4),
+      scheduledStartAt: null,
+      scheduledEndAt: null
+    })
     const now = T0 + ABANDONED_SESSION_MS + NO_HOLDER_END_GRACE_MS + 3_600_000
     kit.raw.prepare('UPDATE meeting_claims SET last_seen_at = ? WHERE user_id = ?').run(now - 1000, 'dee@example.test')
     const log = vi.fn()
     const out = await runNightly(memoryStore(), kit.db, now, log)
     expect(out.meetingLifecycle).toEqual({ ok: true, failedOver: 1, ended: 3 })
     expect(out.meetingRetention).toEqual({ ok: true, purged: 0 })
-    const states = rows<{ meeting_key: string; state: string }>(kit.raw, 'SELECT meeting_key, state FROM meeting_sessions ORDER BY meeting_key')
+    const states = rows<{ meeting_key: string; state: string }>(
+      kit.raw,
+      'SELECT meeting_key, state FROM meeting_sessions ORDER BY meeting_key'
+    )
     expect(states.map((r) => r.state)).toEqual(['ended', 'ended', 'ended', 'scheduled'])
     expect(rows(kit.raw, "SELECT * FROM meeting_audit WHERE event = 'failover'")).toHaveLength(1)
     expect(log.mock.calls.map((c) => (c[0] as { t: string }).t)).not.toContain('dispatch')
@@ -131,7 +177,13 @@ describe('runNightly meeting retention sweep (CAP-41)', () => {
     for (let n = 1; n <= 3; n++) await enrol(kit.db, { userId: 'ada@example.test', now: T0, meetingKey: mkey(n) })
     const now = T0 + 7_200_000
     for (let n = 10; n < 260; n++)
-      await enrol(kit.db, { userId: 'bob@example.test', now: T0 - 1000, meetingKey: mkey(n), scheduledStartAt: now + 3_600_000, scheduledEndAt: now + 7_200_000 })
+      await enrol(kit.db, {
+        userId: 'bob@example.test',
+        now: T0 - 1000,
+        meetingKey: mkey(n),
+        scheduledStartAt: now + 3_600_000,
+        scheduledEndAt: now + 7_200_000
+      })
     const out = await runNightly(memoryStore(), kit.db, now, vi.fn())
     expect(out.meetingLifecycle).toEqual({ ok: true, failedOver: 0, ended: 3 })
     expect(rows(kit.raw, "SELECT * FROM meeting_sessions WHERE state = 'ended'")).toHaveLength(3)

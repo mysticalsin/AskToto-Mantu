@@ -103,9 +103,12 @@ export function assignActionItems(
 /** Puts this recipient's own action items right under the title, ahead of the shared notes. */
 export function personalMarkdown(shared: string, mine: { text: string }[]): string {
   const block =
-    '## Your action items\n\n' + (mine.length ? mine.map((a) => `- ${a.text}`).join('\n') : '_None assigned to you by name._') + '\n\n'
+    '## Your action items\n\n' +
+    (mine.length ? mine.map((a) => `- ${a.text}`).join('\n') : '_None assigned to you by name._') +
+    '\n\n'
   const nl = shared.indexOf('\n')
-  if (shared.startsWith('# ') && nl > 0) return `${shared.slice(0, nl)}\n\n${block}${shared.slice(nl + 1).replace(/^\n+/, '')}`
+  if (shared.startsWith('# ') && nl > 0)
+    return `${shared.slice(0, nl)}\n\n${block}${shared.slice(nl + 1).replace(/^\n+/, '')}`
   return block + shared
 }
 
@@ -113,7 +116,8 @@ export function personalMarkdown(shared: string, mine: { text: string }[]): stri
 export function channelsFor(pref: DeliveryPreference, hasEmail: boolean): { channels: Channel[]; fallback: boolean } {
   if (pref === 'none') return { channels: [], fallback: false }
   if (pref === 'vault') return { channels: ['vault'], fallback: false }
-  if (pref === 'email') return hasEmail ? { channels: ['email'], fallback: false } : { channels: ['vault'], fallback: true }
+  if (pref === 'email')
+    return hasEmail ? { channels: ['email'], fallback: false } : { channels: ['vault'], fallback: true }
   return hasEmail ? { channels: ['vault', 'email'], fallback: false } : { channels: ['vault'], fallback: true }
 }
 
@@ -225,12 +229,24 @@ export async function deliverSession(
   )
   // Build and seal EVERY recipient's package first. A summary that cannot be delivered is refused whole, with a reason,
   // before any row is written: never a silent failure half-way through the recipients.
-  const prepared: Array<{ claim: RecipientClaim; channels: Channel[]; fallback: boolean; sealed: Uint8Array; packageId: string }> = []
+  const prepared: Array<{
+    claim: RecipientClaim
+    channels: Channel[]
+    fallback: boolean
+    sealed: Uint8Array
+    packageId: string
+  }> = []
   for (const claim of recipients) {
     const address = await input.emailFor(claim)
     const { channels, fallback } = channelsFor(claim.delivery, address !== null)
     if (channels.length === 0) continue
-    const pkg = await buildPackage(meetingKey, session.ended_at, input.summary, claim, assigned.get(claim.claim_id) ?? [])
+    const pkg = await buildPackage(
+      meetingKey,
+      session.ended_at,
+      input.summary,
+      claim,
+      assigned.get(claim.claim_id) ?? []
+    )
     if (!pkg) return { ok: false, reason: 'invalid_summary' }
     const sealed = await sealText(JSON.stringify(pkg), input.vaultKey)
     if (sealed.byteLength > MAX_SEALED_PACKAGE_BYTES) return { ok: false, reason: 'summary_too_large' }
@@ -265,7 +281,13 @@ export async function deliverSession(
     }
   }
   const email = input.mailer
-    ? await sendQueuedEmails(db, { now, meetingKey, vaultKey: input.vaultKey, mailer: input.mailer, emailFor: input.emailFor })
+    ? await sendQueuedEmails(db, {
+        now,
+        meetingKey,
+        vaultKey: input.vaultKey,
+        mailer: input.mailer,
+        emailFor: input.emailFor
+      })
     : { sent: 0, failed: 0, pending: await countEmail(db, meetingKey) }
   return { ok: true, recipients: recipients.length, queued, alreadyQueued, email }
 }
@@ -301,12 +323,12 @@ export async function sendQueuedEmails(
   for (const row of due.results ?? []) {
     const outcome = await sendOne(row, input)
     const set =
-      outcome === 'sent'
-        ? `status = 'sent', package_sealed = NULL`
-        : `status = 'failed', attempts = attempts + 1`
+      outcome === 'sent' ? `status = 'sent', package_sealed = NULL` : `status = 'failed', attempts = attempts + 1`
     await runBatch(db, [
       db
-        .prepare(`UPDATE meeting_deliveries SET ${set}, updated_at = ? WHERE meeting_key = ? AND user_id = ? AND channel = 'email'`)
+        .prepare(
+          `UPDATE meeting_deliveries SET ${set}, updated_at = ? WHERE meeting_key = ? AND user_id = ? AND channel = 'email'`
+        )
         .bind(now, meetingKey, row.user_id),
       auditStmt(db, meetingKey, now, 'operator', 'deliver', {
         channel: 'email',
@@ -389,12 +411,20 @@ export async function listPendingPackages(
   const out: { packageId: string; meetingKey: string; createdAt: number }[] = []
   for (const row of rows) {
     if (!row.package_sealed) continue
-    out.push({ packageId: await derivePackageId(row.meeting_key, row.user_id), meetingKey: publicMeetingKey(row.meeting_key), createdAt: row.updated_at })
+    out.push({
+      packageId: await derivePackageId(row.meeting_key, row.user_id),
+      meetingKey: publicMeetingKey(row.meeting_key),
+      createdAt: row.updated_at
+    })
   }
   return out
 }
 
-async function findRow(db: D1DatabaseLike, input: { now: number; userId: string; packageId: string }, statuses: string) {
+async function findRow(
+  db: D1DatabaseLike,
+  input: { now: number; userId: string; packageId: string },
+  statuses: string
+) {
   // Indexed lookup by package id: a person with more than a page of deliveries can still fetch and ack any of them.
   const [row] = await vaultRows(db, input.userId, input.now, statuses, input.packageId)
   return row ?? null
@@ -434,7 +464,9 @@ export async function ackPackage(
 }
 
 /** Resolves a recipient's verified address: the claim's user id when it is one, else the seat's verified address. */
-export function seatEmailResolver(store: { getSeat(deviceId: string): Promise<{ sso_verified_email?: string | null } | null> }): EmailResolver {
+export function seatEmailResolver(store: {
+  getSeat(deviceId: string): Promise<{ sso_verified_email?: string | null } | null>
+}): EmailResolver {
   return async (c) => {
     if (c.user_id.includes('@')) return c.user_id
     return ((await store.getSeat(c.device_id))?.sso_verified_email ?? '').trim().toLowerCase() || null
@@ -463,7 +495,13 @@ export async function retryQueuedEmails(
   let failed = 0
   const sessions = due.results ?? []
   for (const row of sessions) {
-    const r = await sendQueuedEmails(db, { now: input.now, meetingKey: row.meeting_key, vaultKey: input.vaultKey, mailer: input.mailer, emailFor: input.emailFor })
+    const r = await sendQueuedEmails(db, {
+      now: input.now,
+      meetingKey: row.meeting_key,
+      vaultKey: input.vaultKey,
+      mailer: input.mailer,
+      emailFor: input.emailFor
+    })
     sent += r.sent
     failed += r.failed
   }

@@ -103,7 +103,9 @@ function requireExactFiles(directory, expected, label) {
   const actual = listFiles(directory).filter((name) => !OPTIONAL_FILES.has(name))
   const want = [...expected].sort()
   if (actual.length !== want.length || actual.some((name, index) => name !== want[index])) {
-    throw new Error(`${label} file list differs from the reviewed list. expected=${want.join(',')} actual=${actual.join(',')}`)
+    throw new Error(
+      `${label} file list differs from the reviewed list. expected=${want.join(',')} actual=${actual.join(',')}`
+    )
   }
 }
 
@@ -113,8 +115,16 @@ function requireExactFiles(directory, expected, label) {
  */
 export function assertLeanSherpaRuntime(unpackedModules, platform, arch) {
   const nativePackage = leanSherpaPlatformPackage(platform, arch)
-  requireExactFiles(join(unpackedModules, LEAN_SHERPA_GENERIC_PACKAGE), LEAN_SHERPA_GENERIC_FILES, LEAN_SHERPA_GENERIC_PACKAGE)
-  requireExactFiles(join(unpackedModules, nativePackage), ['index.js', 'package.json', ...leanSherpaNativeFiles(platform)], nativePackage)
+  requireExactFiles(
+    join(unpackedModules, LEAN_SHERPA_GENERIC_PACKAGE),
+    LEAN_SHERPA_GENERIC_FILES,
+    LEAN_SHERPA_GENERIC_PACKAGE
+  )
+  requireExactFiles(
+    join(unpackedModules, nativePackage),
+    ['index.js', 'package.json', ...leanSherpaNativeFiles(platform)],
+    nativePackage
+  )
   const present = readdirSync(unpackedModules).filter(
     (name) => name.startsWith('sherpa-onnx-') && name !== LEAN_SHERPA_GENERIC_PACKAGE
   )

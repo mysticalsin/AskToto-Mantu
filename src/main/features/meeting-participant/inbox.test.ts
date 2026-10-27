@@ -55,7 +55,9 @@ describe('meetings-root inbox writer', () => {
     const file = join(root, INBOX_DIR, inboxFileName(PKG_ID_1))
     const text = readFileSync(file, 'utf8')
     expect(text).toBe(renderInboxNote(pkg))
-    expect(text.startsWith('---\ntype: meeting-notes\nsource: Métis meeting participant\ntitle: "Launch sync"\n')).toBe(true)
+    expect(text.startsWith('---\ntype: meeting-notes\nsource: Métis meeting participant\ntitle: "Launch sync"\n')).toBe(
+      true
+    )
     expect(text).toContain('## Your action items\n\n- Send the launch checklist')
     expect(text).toContain('## Transcript')
   })

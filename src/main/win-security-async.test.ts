@@ -80,7 +80,10 @@ describe('isPathAdminOnlyWritableAsync', () => {
   it('runs file and folder probes concurrently (both start before either finishes)', async () => {
     setPlatform('win32')
     calls.reply = { stdout: admin }
-    const both = Promise.all([isPathAdminOnlyWritableAsync('C:\\Tools\\a.exe'), isPathAdminOnlyWritableAsync('C:\\Tools')])
+    const both = Promise.all([
+      isPathAdminOnlyWritableAsync('C:\\Tools\\a.exe'),
+      isPathAdminOnlyWritableAsync('C:\\Tools')
+    ])
     expect(calls.async).toHaveLength(2)
     await both
   })
