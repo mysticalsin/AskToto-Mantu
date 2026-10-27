@@ -3,7 +3,7 @@
   "note": "Immutable upstream sources for scripts/fetch-models.mjs. Per-file bytes/sha256 for whisper-base and parakeet come from resources/runtime-assets-manifest.json; whisper-large-v3-turbo carries its own per-file pins. scripts/asr-source-pins.test.ts ties every value here to src/main/features/components/speech-pack/manifest.ts and src/main/asr-model-manifest.ts.",
   "whisperBase": {
     "repo": "Xenova/whisper-base",
-    "revision": "d33af214c6ab08c278d722454aaac60f04599f8e",
+    "revision": "d865b4279cba88974479089df9b3a325c5ecba52",
     "destDir": "resources/models/Xenova/whisper-base"
   },
   "parakeet": {
