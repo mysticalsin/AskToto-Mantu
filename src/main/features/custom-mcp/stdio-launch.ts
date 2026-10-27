@@ -11,7 +11,7 @@ import path from 'node:path'
 import type { CustomMcpTransport } from '@shared/custom-mcp'
 import { listedHttpsServer, type CustomMcpPolicy, type PolicyServer } from './policy'
 import { buildStdioEnv, StdioEnvError } from './stdio-env'
-import { buildSpawn, defaultSpawnDeps, samePinnedPath, type SpawnDeps } from './win-spawn'
+import { buildSpawn, defaultSpawnDeps, normalizeExecPath, samePinnedPath, type SpawnDeps } from './win-spawn'
 
 type StdioTransportSpec = Extract<CustomMcpTransport, { kind: 'stdio' }>
 
@@ -65,6 +65,9 @@ export function sha256File(file: string): Promise<string> {
   })
 }
 
+/** Bare `node` means the managed Node running the pinned script (the first argument). */
+const isNodeMode = (t: StdioTransportSpec): boolean => /^node(\.exe)?$/i.test(t.executable)
+
 const deny = (reason: StdioRefusalReason): StdioVerdict => ({ ok: false, rule: RULE_FOR[reason], reason })
 
 export function createStdioLauncher(deps: StdioLaunchDeps = {}) {
@@ -73,23 +76,44 @@ export function createStdioLauncher(deps: StdioLaunchDeps = {}) {
   const hashFile = deps.hashFile ?? sha256File
   const pathApi = platform === 'win32' ? path.win32 : path.posix
 
+  /**
+   * Normalises and validates a path BEFORE any filesystem call: a UNC, `//`, `\\?\` or device path, a drive-relative
+   * or relative path would make `realpath`, the ACL probe or the hash open an SMB/WebDAV session (NTLM leak) before
+   * any refusal ran. Returns the normalised path, or null (refused; nothing touched).
+   */
+  const safePath = (p: string | undefined): string | null => {
+    if (typeof p !== 'string' || /^[\\/]{2}/.test(p)) return null
+    try {
+      return normalizeExecPath(p, { platform, allowUnc: false })
+    } catch {
+      return null
+    }
+  }
+
   /** The file the pin names: the script for bare `node` (it runs under the managed Node), else the executable. */
   const pinTarget = (t: StdioTransportSpec): string | undefined =>
-    /^node(\.exe)?$/i.test(t.executable) ? t.args[0] : t.executable
+    isNodeMode(t) ? t.args[0] : t.executable
 
   const same = (a: string, b: string): boolean => samePinnedPath(a, b, { platform, realpath })
+
+  /** The validated, normalised pin target (the input to every filesystem call), or null. */
+  const safeTarget = (t: StdioTransportSpec): string | null => safePath(pinTarget(t))
 
   /** The pinned entry (and the allowlist entry when the policy has a servers list) for this transport, or null. */
   function match(
     t: StdioTransportSpec,
     policy: CustomMcpPolicy
   ): { sha256: string; server: PolicyServer | null } | null {
-    const target = pinTarget(t)
+    const target = safeTarget(t)
     if (!target) return null
-    const pin = policy.stdioExecutables.find((e) => same(e.path, target))
+    const samePinned = (pinPath: string): boolean => {
+      const p = safePath(pinPath)
+      return p !== null && same(p, target)
+    }
+    const pin = policy.stdioExecutables.find((e) => samePinned(e.path))
     if (!pin) return null
     if (policy.servers === null) return { sha256: pin.sha256, server: null }
-    const server = policy.servers.find((s) => s.kind === 'command' && s.sha256 === pin.sha256 && same(s.path, target))
+    const server = policy.servers.find((s) => s.kind === 'command' && s.sha256 === pin.sha256 && samePinned(s.path))
     return server ? { sha256: pin.sha256, server } : null
   }
 
@@ -107,7 +131,7 @@ export function createStdioLauncher(deps: StdioLaunchDeps = {}) {
     async verify(t: StdioTransportSpec, policy: CustomMcpPolicy): Promise<StdioVerdict> {
       if (!policy.allowStdio) return deny('not_allowed')
       const m = match(t, policy)
-      const target = pinTarget(t)
+      const target = safeTarget(t)
       if (!m || !target) return deny('not_pinned')
       let real: string
       try {
@@ -138,7 +162,7 @@ export function createStdioLauncher(deps: StdioLaunchDeps = {}) {
       let spawn: ReturnType<typeof buildSpawn>
       try {
         buildSpawn({ command: t.executable, args: t.args }, { ...spawnDeps, platform })
-        const node = pinTarget(t) !== t.executable
+        const node = isNodeMode(t)
         // The pinned real path is what runs, so a later symlink retarget cannot redirect the launch.
         spawn = buildSpawn(
           node ? { command: t.executable, args: [real, ...t.args.slice(1)] } : { command: real, args: t.args },
