@@ -77,7 +77,7 @@ export async function readHumanMarks(s: Settings): Promise<HumanMarks> {
   return emptyHumanMarks()
 }
 
-async function writeMarks(s: Settings, marks: HumanMarks): Promise<void> {
+export async function writeMarks(s: Settings, marks: HumanMarks): Promise<void> {
   assertMemoryOpen() // never create a store for an owner that is not verified and active
   await mkdir(dirname(marksPath(s)), { recursive: true })
   await writeSaved(marksPath(s), JSON.stringify(marks, null, 2), !!s.encryptTranscripts)

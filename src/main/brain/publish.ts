@@ -511,7 +511,7 @@ export async function removeFromWiki(s: Settings, kind: EntityKind, id: string):
   }
 }
 
-async function removeMeetingCard(s: Settings, file: string): Promise<void> {
+export async function removeMeetingCard(s: Settings, file: string): Promise<void> {
   const p = meetingCardPath(s, file)
   try {
     if (existsSync(p)) unlinkSync(p)
