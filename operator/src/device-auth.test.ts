@@ -260,6 +260,25 @@ describe('licence-authenticated device requests', () => {
     expect((await store.getIssuedLicense(minted.claims.jti))?.activated_device).toBe(OTHER_DEVICE)
   })
 
+  it('does not let a legacy heartbeat claim an unbound licence by id (SEC-A3-N3)', async () => {
+    const minted = await issue(store)
+    const response = await call(await signed(null, {
+      device: OTHER_DEVICE,
+      body: { os: 'win32', appVersion: '1.8.9', license: 'licensed', licenseLast4: minted.last4, licenseId: minted.claims.jti }
+    }))
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ approved: false, fundedProviders: [] })
+    expect((await store.getSeat(OTHER_DEVICE))?.license_jti ?? null).toBeNull()
+    expect((await store.getIssuedLicense(minted.claims.jti))?.activated_device ?? null).toBeNull()
+  })
+
+  it('keeps a legacy claim for the licence already bound to the same device', async () => {
+    const minted = await issue(store, { activated_device: DEVICE })
+    const response = await call(await signed(null, { body: { os: 'win32', appVersion: '1.8.9', licenseId: minted.claims.jti } }))
+    expect(response.status).toBe(200)
+    expect((await store.getSeat(DEVICE))?.license_jti).toBe(minted.claims.jti)
+  })
+
   it.each([
     { path: '/v1/ingest', method: 'POST' },
     { path: '/v1/use', method: 'POST' },

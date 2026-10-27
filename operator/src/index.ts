@@ -593,6 +593,22 @@ async function adminRoute(
   return json({ ok: false, error: 'not found' }, 404)
 }
 
+/** Legacy-HMAC heartbeats carry no verified licence, so a body-supplied licence id is only a claim: keep it
+ * only when that issued licence is already bound to this very device (SEC-A3-N3). Anything else is dropped,
+ * so a leaked jti can neither borrow another seat's tier nor lock the rightful device out. */
+async function dropUnprovenLicenseClaim(
+  store: OperatorStore,
+  deviceId: string,
+  body: Record<string, unknown>
+): Promise<void> {
+  const claimed = parseLicenseId(body.licenseId)
+  const issued = claimed ? await store.getIssuedLicense(claimed) : null
+  if (issued && issued.activated_device === deviceId) return
+  delete body.licenseId
+  delete body.license
+  delete body.licenseLast4
+}
+
 async function heartbeat(
   store: OperatorStore,
   deviceId: string,
@@ -603,6 +619,7 @@ async function heartbeat(
 ): Promise<Response> {
   const rawBody = withVerifiedLicense(bodyText ? (JSON.parse(bodyText) as Record<string, unknown>) : {}, license)
   const body = projectHeartbeatBody(rawBody)
+  if (!license) await dropUnprovenLicenseClaim(store, deviceId, body)
   const seat = seatFromBody(deviceId, body, now, geo)
   await store.upsertSeat(seat)
   const stored = (await store.getSeat(deviceId)) ?? seat
