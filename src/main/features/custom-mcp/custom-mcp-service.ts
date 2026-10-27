@@ -141,11 +141,13 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
 
   /** Is this tool outside the organisation's tools list for the server? (Assumes `admits` already passed.) */
   function toolRule(reg: Registration, policy: CustomMcpPolicy, tool: string): string | null {
-    const listed =
-      reg.transport.kind === 'https'
-        ? listedHttpsServer(policy, reg.transport.url)
-        : (deps.stdio?.listed(reg.transport, policy) ?? { listed: false as const })
-    return listed.listed && toolListed(listed.entry, tool) ? null : 'customMcp.toolNotListed'
+    if (reg.transport.kind === 'https') {
+      const listed = listedHttpsServer(policy, reg.transport.url)
+      return listed.listed && toolListed(listed.entry, tool) ? null : 'customMcp.toolNotListed'
+    }
+    // A local process runs only the tools the admin names: no tools list means no tool (default none).
+    const listed = deps.stdio?.listed(reg.transport, policy) ?? { listed: false as const }
+    return listed.listed && listed.entry?.tools?.includes(tool) ? null : 'customMcp.toolNotListed'
   }
 
   function headersFor(reg: Registration): Record<string, string> | null {
