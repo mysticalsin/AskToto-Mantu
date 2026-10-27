@@ -10,6 +10,13 @@ import { renderToolOutput, sanitizeToolOutput, type OutputProvenance } from './u
  * argument. A tool of any other class is `needs_approval` and is refused here without touching the wire; those stay
  * on the per-call confirm card. Errors carry only a code, never text the server sent.
  */
+/** `text.slice(0, max)` that never leaves half of a surrogate pair at the end. */
+export function cutAtCodePoint(text: string, max: number): string {
+  if (text.length <= max) return text
+  const last = text.charCodeAt(max - 1)
+  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max)
+}
+
 export type ResearchRefusal =
   | CustomMcpRefusal
   | 'needs_approval'
@@ -72,7 +79,7 @@ export async function researchCall(
     serverId: reg.id,
     label: reg.label,
     tool: tool.name,
-    text: cap && clean.text.length > cap ? clean.text.slice(0, cap) : clean.text,
+    text: cap ? cutAtCodePoint(clean.text, cap) : clean.text,
     fetchedAt: (deps.now ?? Date.now)()
   })
   return {
