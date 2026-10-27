@@ -895,6 +895,7 @@ import { registerUpdateIpc } from './ipc/update-ipc'
 import { createReconcileDeps, createUpdaterDeps } from './update/update-composition'
 import { runSelfTest, redirectSelfTestUserData } from './selftest'
 import { devEnv, devToolsEnabled } from './dev-env'
+import './local-keystore-env-boot' // SEC-212 W3: strips a planted keystore-downgrade variable before the darwin default below
 import { importDustCliSession, refreshDustCliSession } from './dustcli'
 import { ensureManagedDustCli } from './dust-cli-chat'
 import { credentialLifecycle, disconnectProvider } from './lifecycle/credential-lifecycle-wiring'

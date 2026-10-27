@@ -211,8 +211,15 @@ export function restoreEmbeddedCloudflareKey(): { ok: boolean; error?: string } 
   }
 
   try {
+    // SEC-212 W2: the shipped key is bound to the shipped endpoint. The renderer may have pointed
+    // cloudflareBaseUrl elsewhere (which detached the key); writing the key back under that URL would send it
+    // to the renderer-chosen host. Put the shipped endpoint back FIRST, and refuse if that did not take.
+    const shippedUrl = cred.baseUrl ?? METIS_WORKER_URL
+    if (getSettings().cloudflareBaseUrl !== shippedUrl) setSettings({ cloudflareBaseUrl: shippedUrl })
+    if (getSettings().cloudflareBaseUrl !== shippedUrl) {
+      return { ok: false, error: 'The Cloudflare address could not be reset, so the key was not restored.' }
+    }
     setApiKey('cloudflare', cred.token)
-    seedEmbeddedBaseUrl(cred)
   } catch (e) {
     mainLog.warn('[embedded-cloudflare-key] restore could not write the keystore', e)
     return { ok: false, error: 'The key could not be saved to this profile.' }
