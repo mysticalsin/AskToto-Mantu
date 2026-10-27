@@ -33,6 +33,7 @@ function winLauncher(acl: (p: string) => boolean = () => true, verbatim = false)
     realpath: (p) => p,
     hashFile: async () => HASH,
     aclTrusted: async (p) => acl(p),
+    listChildren: async () => [],
     spawnDeps: spawnDeps(verbatim),
     baseEnv: { SystemRoot: 'C:\\Windows' }
   })

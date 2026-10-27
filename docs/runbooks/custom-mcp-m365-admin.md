@@ -94,6 +94,15 @@ plus the registration's own variables. Without an admin pin a registration may s
 `DEBUG`, `TZ`, `NO_COLOR`, `FORCE_COLOR`, `LC_ALL` and `LC_CTYPE`, and never a secret-looking name; list further exact
 names in `envKeys` to allow them. Loader and interpreter hooks (`NODE_OPTIONS`, `LD_PRELOAD`, `DYLD_*`, `ELECTRON_*`)
 are always dropped, even if listed.
+On macOS the pinned file and its folder must be owned by the user or root and not group- or world-writable, and every
+folder above must be owned by the user or root, not world-writable, and group-writable only when root owns it; otherwise
+Métis refuses to launch. The file is re-checked after hashing and refused if it changed meanwhile. The process starts in
+the pinned file's folder. Interpreters and package runners (`env`, `osascript`, `git`, `awk`, `npm`, `pnpm`, `yarn`,
+`bunx`, shells, `python`, `node`, ...) are recognised by the resolved file name too, and run only with their full
+arguments pinned in the server entry; `npx` and `npx-cli.js` are refused. In node mode (`node <script>`) only the script
+is hashed, so everything inside the script's folder must also be non-writable by others and the tree must stay under
+2000 entries; code `require`d from outside that folder is not covered. When a session closes, or Métis quits, the
+server's whole process tree is killed.
 Windows behaviour is tested on macOS through injected platform seams and, on every push, by the `windows-latest` job of the quality matrix in `build.yml`; a run on an installed Windows build has not been done.
 
 ## 4. Kill switch

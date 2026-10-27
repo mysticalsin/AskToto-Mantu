@@ -95,6 +95,7 @@ async function withStdioClient<T>(
     command: prepared.command,
     args: prepared.args,
     env: prepared.env,
+    ...(prepared.cwd === undefined ? {} : { cwd: prepared.cwd }),
     ...(prepared.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     spawn: deps.spawn,
     killTree: deps.killTree,

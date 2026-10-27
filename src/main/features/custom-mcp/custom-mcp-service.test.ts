@@ -13,6 +13,7 @@ import { readCustomMcpPolicy } from './policy'
 import { createCustomMcpRegistry, createMemoryCustomMcpStore } from './registry'
 import { ToolListTooLargeError, ToolsCapabilityMissingError } from './session'
 import { createStdioLauncher, type StdioLaunchDeps } from './stdio-launch'
+import { permissiveFs } from './__fixtures__/stdio-test-fs'
 
 const stdioPayload = (executable = '/usr/bin/true'): CustomMcpDraftPayload => ({
   label: 'Local',
@@ -220,6 +221,7 @@ describe('custom MCP service', () => {
       realpath: (p) => p,
       hashFile: async () => HASH,
       baseEnv: {},
+      ...permissiveFs([SERVER, '/opt/srv/other']),
       ...over
     })
     const stdioDraft = (executable = SERVER) => stdioPayload(executable)

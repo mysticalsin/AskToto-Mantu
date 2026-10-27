@@ -1,3 +1,4 @@
+import { app } from 'electron'
 import { describe, expect, it, vi } from 'vitest'
 import { bootstrapCustomMcp, m365PolicyAllows } from './custom-mcp-bootstrap'
 import { createMemoryCustomMcpStore } from './registry'
@@ -51,6 +52,15 @@ describe('bootstrapCustomMcp wiring (REVIEW-S1419-P3-1)', () => {
     const wired = boot(() => readCustomMcpPolicy(null, null))
     expect(typeof wired.research.gather).toBe('function')
     expect(await wired.research.gather('a typed question')).toEqual({ blocks: [], sources: [] })
+  })
+
+  it('registers the stdio orphan sweep on app will-quit (CAP-30 F5)', () => {
+    vi.mocked(app.once).mockClear()
+    boot(() => readCustomMcpPolicy(null, null))
+    const call = vi.mocked(app.once).mock.calls.find(([event]) => event === 'will-quit')
+    expect(call).toBeDefined()
+    const sweep = call![1] as () => void
+    expect(() => sweep()).not.toThrow()
   })
 
   it('exposes the same real policy to the Microsoft 365 card', () => {

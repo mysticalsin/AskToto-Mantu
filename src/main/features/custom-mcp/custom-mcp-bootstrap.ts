@@ -23,7 +23,8 @@ import { createResearchSource } from './research-source'
 import { createCustomMcpSecretStore } from './secret-store'
 import { createStdioLauncher, type StdioLauncher } from './stdio-launch'
 import type { StdioChild } from './stdio-transport'
-import { killTree } from './win-spawn'
+import { createStdioSupervisor } from './stdio-live'
+import { killTree, killTreeNow } from './win-spawn'
 import { createWire } from './wire'
 
 /** Fail closed: a policy that cannot be read means Microsoft 365 is not allowed. */
@@ -90,6 +91,13 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
       const content = adminManagedContent() // also records a present-but-unreadable/untrusted/invalid file
       return readCustomMcpPolicy(content, userManaged, !managedPolicyAuthority.adminUsable)
     })
+  // Every stdio server is tracked until its tree is killed; whatever is still alive at app quit is swept.
+  const supervisor = createStdioSupervisor({
+    spawn: (command, args, options) => spawnStdio(command, args, options) as unknown as StdioChild,
+    killTree: (child) => killTree(child),
+    killNow: (child) => killTreeNow(child),
+    onWillQuit: (listener) => app.once('will-quit', listener)
+  })
   const service = createCustomMcpService({
     registry,
     policy,
@@ -102,10 +110,7 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
     wire:
       deps.wire ??
       createWire({
-        stdio: {
-          spawn: (command, args, options) => spawnStdio(command, args, options) as unknown as StdioChild,
-          killTree: (child) => killTree(child)
-        }
+        stdio: { spawn: supervisor.spawn, killTree: supervisor.killTree }
       }),
     stdio: deps.stdio ?? createStdioLauncher({ aclTrusted: isPathAdminOnlyWritableAsync }),
     // The shared G64 broker: main mints the proposal, draws the card and takes the owner's decision. Never a renderer id.

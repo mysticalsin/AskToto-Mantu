@@ -146,7 +146,7 @@ describe('StdioTransport (injected spawn)', () => {
     expect(killTree).toHaveBeenCalledWith(f.child)
   })
 
-  it('close does not kill when the child exits within the grace period', async () => {
+  it('close still signals the process group when the child exits cleanly within the grace period (F5 orphans)', async () => {
     const f = fakeSpawn()
     const killTree = vi.fn()
     const t = new StdioTransport({ command: 'x', args: [], env: {}, spawn: f.spawn, killTree })
@@ -155,7 +155,38 @@ describe('StdioTransport (injected spawn)', () => {
     f.child.exitCode = 0
     f.child.emit('exit', 0, null)
     await closing
+    expect(killTree).toHaveBeenCalledTimes(1)
+    expect(killTree).toHaveBeenCalledWith(f.child)
+  })
+
+  it('close after an unrequested clean exit also signals the group, once', async () => {
+    const f = fakeSpawn()
+    const killTree = vi.fn()
+    const t = new StdioTransport({ command: 'x', args: [], env: {}, spawn: f.spawn, killTree })
+    await t.start()
+    f.child.exitCode = 0
+    f.child.emit('exit', 0, null)
+    await t.close()
+    await t.close()
+    expect(killTree).toHaveBeenCalledTimes(1)
+  })
+
+  it('never signals when nothing was spawned', async () => {
+    const f = fakeSpawn()
+    const killTree = vi.fn()
+    const t = new StdioTransport({ command: 'x', args: [], env: {}, spawn: f.spawn, killTree })
+    await t.close()
     expect(killTree).not.toHaveBeenCalled()
+  })
+
+  it('passes the cwd to spawn only when given (F3)', async () => {
+    const f = fakeSpawn()
+    const t = new StdioTransport({ command: 'x', args: [], env: {}, spawn: f.spawn, killTree: vi.fn(), cwd: '/opt/srv' })
+    await t.start()
+    expect(f.calls[0].options.cwd).toBe('/opt/srv')
+    const g = fakeSpawn()
+    await new StdioTransport({ command: 'x', args: [], env: {}, spawn: g.spawn, killTree: vi.fn() }).start()
+    expect('cwd' in g.calls[0].options).toBe(false)
   })
 
   it('a spawn error surfaces through onerror', async () => {

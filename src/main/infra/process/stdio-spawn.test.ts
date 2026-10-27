@@ -41,4 +41,10 @@ describe('spawnStdio', () => {
     spawnStdio('/opt/x', ['a'], { env: {}, shell: true })
     expect(optionsOf()).toMatchObject({ shell: false, detached: true })
   })
+
+  it('keeps the caller cwd (the verified folder of the pinned file), F3', () => {
+    setPlatform('win32')
+    spawnStdio('C:\\Tools\\a.exe', [], { env: {}, cwd: 'C:\\Tools' })
+    expect(optionsOf().cwd).toBe('C:\\Tools')
+  })
 })

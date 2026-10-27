@@ -20,6 +20,8 @@ export interface StdioSpawnOptions {
   readonly stdio: ['pipe', 'pipe', 'pipe']
   /** True only for a vetted `.cmd`/`.bat` shim whose command line cmdShimSpawn already quoted. */
   readonly windowsVerbatimArguments: boolean
+  /** The verified folder of the pinned file; absent only in tests that inject their own spawn. */
+  readonly cwd?: string
 }
 
 /** The slice of a ChildProcess the transport uses (so tests can inject a fake). */
@@ -51,6 +53,8 @@ export interface StdioTransportOptions {
   readonly graceMs?: number
   /** From cmdShimSpawn only (see StdioSpawnOptions). */
   readonly windowsVerbatimArguments?: boolean
+  /** Working directory of the child: the ACL/permission-verified folder of the pinned file. */
+  readonly cwd?: string
 }
 
 export class StdioTransport implements Transport {
@@ -83,7 +87,8 @@ export class StdioTransport implements Transport {
       windowsHide: true,
       env: this.opts.env,
       stdio: ['pipe', 'pipe', 'pipe'],
-      windowsVerbatimArguments: this.opts.windowsVerbatimArguments === true
+      windowsVerbatimArguments: this.opts.windowsVerbatimArguments === true,
+      ...(this.opts.cwd === undefined ? {} : { cwd: this.opts.cwd })
     })
     this.child = child
     child.on('error', (e) => {
@@ -120,25 +125,26 @@ export class StdioTransport implements Transport {
   private async doClose(): Promise<void> {
     const child = this.child
     this.readBuffer.clear()
-    if (child && !this.exited) {
-      try {
-        child.stdin?.end()
-      } catch {
-        /* stdin already closed */
-      }
-      const exitedInGrace = await new Promise<boolean>((resolve) => {
-        const timer = setTimeout(() => resolve(false), this.graceMs)
-        this.waiters.push(() => {
-          clearTimeout(timer)
-          resolve(true)
-        })
-      })
-      if (!exitedInGrace) {
+    if (child) {
+      if (!this.exited) {
         try {
-          this.opts.killTree(child)
+          child.stdin?.end()
         } catch {
-          /* best effort */
+          /* stdin already closed */
         }
+        await new Promise<boolean>((resolve) => {
+          const timer = setTimeout(() => resolve(false), this.graceMs)
+          this.waiters.push(() => {
+            clearTimeout(timer)
+            resolve(true)
+          })
+        })
+      }
+      // Always signal the group/tree, even after a clean exit: a child can leave descendants behind (F5).
+      try {
+        this.opts.killTree(child)
+      } catch {
+        /* best effort */
       }
     }
     this.emitClosed()

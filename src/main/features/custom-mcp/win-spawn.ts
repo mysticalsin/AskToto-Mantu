@@ -210,6 +210,17 @@ function signalGroup(kill: KillDeps['kill'], pid: number, signal: NodeJS.Signals
   }
 }
 
+/** App-quit sweep: kills the child's whole tree at once (SIGKILL to the group on posix, taskkill /T /F on Windows). */
+export function killTreeNow(child: { readonly pid?: number }, deps: KillDeps = defaultKillDeps()): void {
+  const pid = child.pid
+  if (!pid) return
+  if ((deps.platform ?? process.platform) === 'win32') {
+    deps.killWindowsProcessTree(pid)
+    return
+  }
+  signalGroup(deps.kill, pid, 'SIGKILL')
+}
+
 /** Kills the child and its descendants: taskkill /T /F on Windows, group SIGTERM then SIGKILL on posix. */
 export function killTree(child: { readonly pid?: number }, deps: KillDeps = defaultKillDeps()): void {
   const pid = child.pid
