@@ -7395,7 +7395,7 @@ function registerIpc(): void {
         gate: contextGate,
         onRefused: (message) => askTurns.fail(req.id, message),
         onApplied: (text, sources) => contextGrants?.manifests.setMemory(req.id, text, sources),
-        research: { gather: owners.research.gather, skip: privateViewOn }
+        research: { question: contextGate.researchQuestion, gather: owners.research.gather, skip: privateViewOn }
       })
       // MQA-182: Private View means Métis does not look at OR SEND your screen, and an already-captured frame is
       // still your screen. Retry / "Go deeper" replay the last vision request (state.ts lastReqRef) and used to

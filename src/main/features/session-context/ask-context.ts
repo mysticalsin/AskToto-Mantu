@@ -3,6 +3,7 @@ import type { ContextManifestEntry } from '@shared/context-manifest'
 import type { AskStart } from '@shared/ipc'
 import { redactSecrets } from '@shared/redact'
 import { SESSION_CONTEXT_DEFAULT_TAIL } from '@shared/session-context-request'
+import { ownerTypedResearchQuery } from '../../brain/research-query'
 import type { ContextHandle, FrameKey, MeetingContextRegistry } from './meeting-context-registry'
 import { fillSlots, lastThemText, transcriptBlockOrigin, transcriptTailText } from './transcript-text'
 
@@ -34,9 +35,11 @@ const MAIN_DERIVED_MODES: ReadonlySet<string> = new Set(['suggest', 'answer', 'v
  * transcript is the saved meeting, pass through unchanged.
  */
 export function applyAskContext(req: AskStart, deps: AskContextDeps, gate: AskContextGate): string | null {
+  // CAP-30: the owner's own question, taken BEFORE the transcript is filled into req.prompt below. Research reads this,
+  // never req.prompt, so meeting content cannot reach a research tool.
+  gate.clear(ownerTypedResearchQuery(req))
   const request = req.context
   req.context = undefined
-  gate.clear()
   if (MAIN_DERIVED_MODES.has(req.mode)) req.transcript = undefined
   if (!request) return req.mode === 'suggest' ? MISSING_CONTEXT_MESSAGE : redactCarried(req, deps)
 
@@ -79,7 +82,10 @@ function redactCarried(req: AskStart, deps: AskContextDeps): null {
  */
 export interface AskContextGate {
   arm(handle: ContextHandle): void
-  clear(): void
+  /** Disarms the gate and remembers the owner's own typed question (undefined: this ask is not researched). */
+  clear(researchQuestion?: string): void
+  /** The owner's question captured by `clear`, before any transcript reached the prompt. */
+  researchQuestion(): string | undefined
   refusal(): string | null
   /** The snapshot handle this ask's prompt was built from: its queue turn and its publish checks come from it. */
   handle(): ContextHandle | null
@@ -87,13 +93,16 @@ export interface AskContextGate {
 
 export function createAskContextGate(): AskContextGate {
   let armed: ContextHandle | null = null
+  let question: string | undefined
   return {
     arm: (next) => {
       armed = next
     },
-    clear: () => {
+    clear: (researchQuestion) => {
       armed = null
+      question = researchQuestion
     },
+    researchQuestion: () => question,
     refusal: () => (armed?.check().state === 'stale' ? STALE_CONVERSATION_MESSAGE : null),
     handle: () => armed
   }
