@@ -67,11 +67,11 @@ describe('MQA-273 — the runtime seeds the endpoint alongside the key, on a fre
 })
 
 describe('MQA-273 — the build, gate and probe agree on the direct-account shape', () => {
-  it('the embed script derives the account endpoint from an env account id and writes a JSON payload', () => {
-    expect(embedScript).toMatch(/METIS_CLOUDFLARE_API_TOKEN/)
-    expect(embedScript).toMatch(/METIS_CLOUDFLARE_ACCOUNT_ID/)
-    expect(embedScript).toMatch(/client\/v4\/accounts\/\$\{accountId\}\/ai\/v1/)
-    expect(embedScript).toMatch(/JSON\.stringify\(\{ token, baseUrl \}\)/)
+  it('NEW-2: the embed script no longer writes the direct-account shape (proxy key only, bare payload)', () => {
+    expect(embedScript).not.toMatch(/client\/v4\/accounts/)
+    expect(embedScript).not.toMatch(/JSON\.stringify\(\{ token, baseUrl \}\)/)
+    expect(embedScript).toMatch(/planEmbed\(process\.env\)/)
+    expect(embedScript).toMatch(/const payload = token/)
   })
 
   it('the packaging gate scans for the TOKEN inside the JSON payload, not the wrapper', () => {
