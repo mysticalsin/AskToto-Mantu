@@ -58,8 +58,9 @@ export function bootstrapM365(deps: M365BootstrapDeps): { account: M365Account; 
   const state = createM365StateStore(join(deps.userDataPath(), M365_STATE_FILE))
   const account = buildAccount(deps, client, state)
   // The shared sign-in stays cached after Disconnect, so a Graph token is only minted while the owner's marker says connected.
+  // AUDIT3-N7: admin policy and the kill switch (policyAllows, re-read on every call) gate the token too, not just the marker.
   const getToken = async (scope: string): Promise<GraphTokenOutcome> =>
-    (await state.read()).connected ? client.graphToken(scope) : { ok: false, kind: 'expired' }
+    deps.policyAllows() && (await state.read()).connected ? client.graphToken(scope) : { ok: false, kind: 'expired' }
   const graphRead = createGraphRead({ getToken, ...deps.graph })
   if (deps.ipc) {
     registerM365Ipc(deps.ipc.ipcMain, {

@@ -73,6 +73,30 @@ describe('bootstrapM365 owns the Graph token seam [REVIEW-S1011-F11-1]', () => {
     expect(fetchImpl).not.toHaveBeenCalled()
   })
 
+  it('AUDIT3-N7: no Graph token is minted while admin policy or the kill switch denies, even when connected', async () => {
+    const entra = new FakeEntra()
+    entra.tokenResult = { ok: true, token: 'tok-from-entra' }
+    const fetchImpl = vi.fn() as unknown as typeof fetch
+    let allowed = false
+    const d = freshUserData(true)
+    const { graphRead } = bootstrapM365({
+      policyAllows: () => allowed,
+      openExternal: async () => undefined,
+      userDataPath: () => d,
+      ownerSession,
+      entra,
+      graph: { fetchImpl }
+    })
+    expect(await graphRead.call('m365.calendar.upcoming', {})).toEqual({ ok: false, error: 'expired' })
+    expect(entra.tokenScopes).toEqual([])
+    expect(fetchImpl).not.toHaveBeenCalled()
+    // policy re-read at call time: allowing it later lets the very same reader work (no stale cached verdict)
+    allowed = true
+    ;(fetchImpl as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(new Response(JSON.stringify({ value: [] }), { status: 200 }))
+    await graphRead.call('m365.calendar.upcoming', {})
+    expect(entra.tokenScopes).toEqual(['Calendars.Read'])
+  })
+
   it('a token failure from the client is surfaced as its closed kind and no request is made', async () => {
     const entra = new FakeEntra()
     entra.tokenResult = { ok: false, kind: 'needs_admin_consent' }
