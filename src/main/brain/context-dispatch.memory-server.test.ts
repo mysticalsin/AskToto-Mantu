@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { Settings } from '@shared/ipc'
+import { AskStartSchema, type Settings } from '@shared/ipc'
 import type { ContextManifestEntry } from '@shared/context-manifest'
 import { createBrainContextDispatch } from './context-dispatch'
+import { ownerTypedResearchQuery } from './research-query'
 import { unavailableBrainContextEnvelope, type BrainContextOwner } from './context-envelope'
 
 vi.mock('electron')
@@ -17,6 +18,14 @@ const owner: BrainContextOwner = {
   brainRevision: 4,
   profileKey: 'a'.repeat(64)
 }
+
+const noResearch = (question: string | undefined) => ({
+  question: () => question,
+  gather: async () => ({ blocks: [], sources: [] }),
+  skip: () => true
+})
+const parseAsk = (prompt: string) =>
+  AskStartSchema.parse({ id: 'r', mode: 'answer', prompt, inputOrigin: 'user-typed' })
 
 describe('server memory in the brain context dispatch', () => {
   it('quotes retrieved connector and document records as data and reports their origins to the turn manifest', async () => {
@@ -54,7 +63,8 @@ describe('server memory in the brain context dispatch', () => {
       streams,
       onError: vi.fn(),
       onApplied: (_text, applied) => sources.push(...(applied ?? [])),
-      memoryServer: { recall }
+      memoryServer: { recall },
+      research: noResearch('What should I know?')
     })
 
     brain.set(unavailableBrainContextEnvelope(owner))
@@ -84,7 +94,8 @@ describe('server memory in the brain context dispatch', () => {
       req,
       streams: new Map<string, { abort: () => void }>(),
       onError: vi.fn(),
-      memoryServer: { recall }
+      memoryServer: { recall },
+      research: noResearch(ownerTypedResearchQuery(parseAsk(req.prompt)))
     })
     brain.set(unavailableBrainContextEnvelope(owner))
     brain.dispatch(undefined, dispatch)
