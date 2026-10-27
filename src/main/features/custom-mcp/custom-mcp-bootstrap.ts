@@ -19,6 +19,7 @@ import { auditSink } from './audit'
 import { createCustomMcpService, type CustomMcpSecrets, type CustomMcpWire } from './custom-mcp-service'
 import { readCustomMcpPolicy, type CustomMcpPolicy } from './policy'
 import { createCustomMcpRegistry, createFileCustomMcpStore, type CustomMcpStore } from './registry'
+import { createResearchSource } from './research-source'
 import { createCustomMcpSecretStore } from './secret-store'
 import { createStdioLauncher, type StdioLauncher } from './stdio-launch'
 import type { StdioChild } from './stdio-transport'
@@ -115,5 +116,12 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
     if (reason !== 'sign-out' && reason !== 'auth-changed') return
     void service.onRevoked({ ownerKey: ref.ownerKey, tenantKey: ref.tenantKey })
   })
-  return { registry, service }
+  // CAP-30: the Ask research source. Only owner-opted, read-class, single-query tools are ever called (research-source).
+  // Microsoft 365 is not passed yet: it needs the owner opt-in store, so it stays out of Ask until then.
+  const research = createResearchSource({
+    enabled: () => scope() !== null,
+    registry,
+    service
+  })
+  return { registry, service, research }
 }

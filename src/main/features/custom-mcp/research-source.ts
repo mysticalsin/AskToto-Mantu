@@ -47,8 +47,8 @@ export interface ResearchSourceDeps {
 }
 
 type Candidate =
-  | { kind: 'custom'; id: string; tool: string; sourceId: string }
-  | { kind: 'm365'; tool: string; sourceId: string }
+  | { kind: 'custom'; id: string; tool: string; sourceId: string; label: string }
+  | { kind: 'm365'; tool: string; sourceId: string; label: string }
 
 const EMPTY = (): ResearchGathered => ({ blocks: [], sources: [] })
 
@@ -63,13 +63,20 @@ export function createResearchSource(deps: ResearchSourceDeps) {
         const tool = reg.tools.find((t) => t.name === name)
         if (!tool || !reg.allowedTools.includes(name)) continue
         if (customToolEffectClass(tool) !== 'read' || !researchQueryArg(tool)) continue
-        out.push({ kind: 'custom', id: reg.id, tool: name, sourceId: `mcp-${reg.id}-${name}` })
+        out.push({
+          kind: 'custom',
+          id: reg.id,
+          tool: name,
+          sourceId: `mcp-${reg.id}-${name}`,
+          label: reg.label || name
+        })
       }
     }
     if (deps.m365) {
       const opted = await deps.m365.tools()
       for (const name of M365_RESEARCH_TOOLS) {
-        if (opted.includes(name)) out.push({ kind: 'm365', tool: name, sourceId: `m365-${name.slice('m365.'.length)}` })
+        if (opted.includes(name))
+          out.push({ kind: 'm365', tool: name, sourceId: `m365-${name.slice('m365.'.length)}`, label: 'Microsoft 365' })
       }
     }
     return out.slice(0, RESEARCH_MAX_TOOLS)
@@ -136,7 +143,8 @@ export function createResearchSource(deps: ResearchSourceDeps) {
           authority: 'data',
           sourceId: picked[i].sourceId,
           bytes: Buffer.byteLength(block, 'utf8'),
-          via: 'ask'
+          via: 'ask',
+          label: picked[i].label.slice(0, 60)
         })
       })
       return out

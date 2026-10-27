@@ -84,7 +84,8 @@ describe('research source gather', () => {
         authority: 'data',
         sourceId: `mcp-${ID1}-search_docs`,
         bytes: Buffer.byteLength(r.blocks[0], 'utf8'),
-        via: 'ask'
+        via: 'ask',
+        label: 'Docs'
       }
     ])
   })
