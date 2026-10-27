@@ -49,7 +49,10 @@ export async function readBrainDashboard(s: Settings) {
     mapWithConcurrency(personSlugs, READ_CONCURRENCY, (slug) => loadPerson(s, slug)),
     mapWithConcurrency(accountSlugs, READ_CONCURRENCY, (slug) => loadAccount(s, slug)),
     mapWithConcurrency(dealSlugs, READ_CONCURRENCY, (slug) => loadDeal(s, slug)),
-    mapWithConcurrency(meetingSlugs ?? [], READ_CONCURRENCY, (slug) => loadMeetingExtraction(s, slug))
+    mapWithConcurrency(meetingSlugs ?? [], READ_CONCURRENCY, (slug) => loadMeetingExtraction(s, slug)).then(
+      // Recruiting calls live in their own context (D4): never in the sales dashboard.
+      (all) => all.filter((m) => m?.call_type?.category !== 'recruiting')
+    )
   ])
   // Source receipts bind private on-device paths/bytes to ingestion. Keep them Main-only even though the
   // dashboard needs the ordinary meeting refs and extraction fields.

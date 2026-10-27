@@ -82,6 +82,9 @@ vi.mock('./store', async (importOriginal) => {
  * (MQA-049), an expired Dust token that never self-heals during indexing (MQA-055), a connected Codex CLI
  * dropped from the waterfall (MQA-057), and an unserialized promise settlement (MQA-085).
  */
+// Retention (S2): a generic-mode meeting needs a confident model call_type, or nothing is stored.
+const SALES_JSON = '{"call_type":{"category":"sales","confidence":0.9}}'
+
 describe('brain ingest — audited fixes', () => {
   let userData: string
   let meetingsFolder: string
@@ -98,7 +101,7 @@ describe('brain ingest — audited fixes', () => {
   }
 
   const respondJson =
-    (json = '{}') =>
+    (json = SALES_JSON) =>
     (opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
       queueMicrotask(() => {
         opts.handlers.onDelta(json)
@@ -114,7 +117,7 @@ describe('brain ingest — audited fixes', () => {
     held.push(opts.handlers)
     return { abort: () => {} }
   }
-  const releaseHeld = (json = '{}'): void => {
+  const releaseHeld = (json = SALES_JSON): void => {
     for (const handlers of held.splice(0, held.length)) {
       handlers.onDelta(json)
       handlers.onDone({} as never)

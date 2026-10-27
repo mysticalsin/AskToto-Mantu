@@ -107,7 +107,11 @@ describe('team-transcript ingest', () => {
     await writeMeetingExtraction(
       getSettings(),
       extractionSlug(key),
-      MeetingExtractionSchema.parse({ ...receipts, title24: 'Alice sync' })
+      MeetingExtractionSchema.parse({
+        ...receipts,
+        title24: 'Alice sync',
+        call_type: { category: 'sales', source: 'model', confidence: 0.9 }
+      })
     )
 
     await startBackfill()
@@ -139,12 +143,20 @@ describe('team-transcript ingest', () => {
     await writeMeetingExtraction(
       getSettings(),
       extractionSlug(file),
-      MeetingExtractionSchema.parse({ ...ownReceipts, title24: 'My standup' })
+      MeetingExtractionSchema.parse({
+        ...ownReceipts,
+        title24: 'My standup',
+        call_type: { category: 'sales', source: 'model', confidence: 0.9 }
+      })
     )
     await writeMeetingExtraction(
       getSettings(),
       extractionSlug(`team/bob/${file}`),
-      MeetingExtractionSchema.parse({ ...teamReceipts, title24: 'Bob standup' })
+      MeetingExtractionSchema.parse({
+        ...teamReceipts,
+        title24: 'Bob standup',
+        call_type: { category: 'sales', source: 'model', confidence: 0.9 }
+      })
     )
 
     await startBackfill()

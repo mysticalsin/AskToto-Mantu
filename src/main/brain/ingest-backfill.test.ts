@@ -158,6 +158,7 @@ describe('startBackfill with no configured provider', () => {
       MeetingExtractionSchema.parse({
         ...receipts,
         title24: 'Recover partial merge',
+        call_type: { category: 'sales', source: 'model', confidence: 0.9 },
         account: { name: 'Recovered Account', sector: 'technology', confidence: 'EXTRACTED' },
         deal: {
           name: 'Recovered renewal',
@@ -199,7 +200,11 @@ describe('startBackfill with no configured provider', () => {
     await writeMeetingExtraction(
       getSettings(),
       slugify(file),
-      MeetingExtractionSchema.parse({ ...receipts, title24: 'Background checkpoint repair' })
+      MeetingExtractionSchema.parse({
+        ...receipts,
+        title24: 'Background checkpoint repair',
+        call_type: { category: 'sales', source: 'model', confidence: 0.9 }
+      })
     )
 
     reconcileMeetingsInBackground()

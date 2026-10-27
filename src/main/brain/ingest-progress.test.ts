@@ -31,7 +31,7 @@ vi.mock('electron')
 vi.mock('../llm', () => ({
   createStream: vi.fn((opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
     queueMicrotask(() => {
-      opts.handlers.onDelta('{}')
+      opts.handlers.onDelta('{"call_type":{"category":"sales","confidence":0.9}}')
       opts.handlers.onDone({})
     })
     return { abort: () => {} }
@@ -152,7 +152,7 @@ describe('backfill progress bookkeeping across runs', () => {
     const { createStream } = await import('../llm')
     vi.mocked(createStream).mockImplementationOnce((opts) => {
       void gate.then(() => {
-        opts.handlers.onDelta('{}')
+        opts.handlers.onDelta('{"call_type":{"category":"sales","confidence":0.9}}')
         opts.handlers.onDone({})
       })
       return { abort: () => {} }
@@ -192,7 +192,7 @@ describe('backfill progress bookkeeping across runs', () => {
     vi.mocked(createStream).mockImplementationOnce((opts) => {
       liveExtractionStarted = true
       void gate.then(() => {
-        opts.handlers.onDelta('{}')
+        opts.handlers.onDelta('{"call_type":{"category":"sales","confidence":0.9}}')
         opts.handlers.onDone({})
       })
       return { abort: () => {} }
@@ -233,7 +233,7 @@ describe('backfill progress bookkeeping across runs', () => {
     const { createStream } = await import('../llm')
     vi.mocked(createStream).mockImplementationOnce((opts) => {
       void gate.then(() => {
-        opts.handlers.onDelta('{}')
+        opts.handlers.onDelta('{"call_type":{"category":"sales","confidence":0.9}}')
         opts.handlers.onDone({})
       })
       return { abort: () => {} }
@@ -270,6 +270,7 @@ describe('backfill progress bookkeeping across runs', () => {
       slugify(file),
       MeetingExtractionSchema.parse({
         title24: 'Acme follow-up',
+        call_type: { category: 'sales', source: 'model', confidence: 0.9 },
         account: { name: 'Acme', sector: 'technology', confidence: 'EXTRACTED' },
         sourceDigest,
         sourceRootId
@@ -346,6 +347,7 @@ describe('backfill progress bookkeeping across runs', () => {
       slugify(file),
       MeetingExtractionSchema.parse({
         title24: 'Acme follow-up',
+        call_type: { category: 'sales', source: 'model', confidence: 0.9 },
         account: { name: 'Acme', sector: 'technology', confidence: 'EXTRACTED' },
         ...(omitDigest ? {} : { sourceDigest: savedDigest }),
         ...(omitRoot ? {} : { sourceRootId: savedRootId })
@@ -445,7 +447,10 @@ describe('backfill progress bookkeeping across runs', () => {
     writeFileSync(path, original, 'utf8')
     await ingestExtraction(
       getSettings(),
-      MeetingExtractionSchema.parse({ account: { name: 'Acme', sector: 'technology', confidence: 'EXTRACTED' } }),
+      MeetingExtractionSchema.parse({
+        account: { name: 'Acme', sector: 'technology', confidence: 'EXTRACTED' },
+        call_type: { category: 'sales', confidence: 0.9 }
+      }),
       original,
       path,
       original
@@ -480,7 +485,10 @@ describe('backfill progress bookkeeping across runs', () => {
     writeFileSync(path, source, 'utf8')
     await ingestExtraction(
       getSettings(),
-      MeetingExtractionSchema.parse({ account: { name: 'Globex', sector: 'technology', confidence: 'EXTRACTED' } }),
+      MeetingExtractionSchema.parse({
+        account: { name: 'Globex', sector: 'technology', confidence: 'EXTRACTED' },
+        call_type: { category: 'sales', confidence: 0.9 }
+      }),
       source,
       path,
       source

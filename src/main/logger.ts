@@ -367,6 +367,8 @@ export type AuditEvent =
   | 'plane.oauth.failed'
   | 'dust.conversation'
   | 'brain.ingest'
+  // Retention filter (S2, D8): per-meeting counts per category and skip reason codes, never content.
+  | 'brain.retention_filtered'
   | 'brain.backfill.start'
   // M2-0033: scheduler decisions (backfill scan counts, deferrals, maintenance window) — counts and enums only, never paths or names.
   | 'scheduler.job'
