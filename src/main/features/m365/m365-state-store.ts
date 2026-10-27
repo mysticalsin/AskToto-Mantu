@@ -9,6 +9,8 @@ import { dirname } from 'node:path'
 import { assertAllowedM365Scope } from './scopes'
 
 export const M365_STATE_FILE = 'm365-research.json'
+/** A crash between writeFile and rename leaves this; the inventory row and the eraser name it too. */
+export const M365_STATE_TMP_FILE = 'm365-research.json.tmp'
 
 export interface M365State {
   connected: boolean

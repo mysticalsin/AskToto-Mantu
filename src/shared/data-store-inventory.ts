@@ -413,9 +413,9 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     scope: 'device',
     phase: 3,
     recreatedBy: ['Microsoft 365 connect'],
-    names: ['m365-research.json'],
+    names: ['m365-research.json', 'm365-research.json.tmp'],
     owner: 'features/m365/m365-state-store.ts',
-    paths: ['m365-research.json']
+    paths: ['m365-research.json', 'm365-research.json.tmp']
   }),
   row({
     id: 'desktop-tasks',
