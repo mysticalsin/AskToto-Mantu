@@ -142,8 +142,9 @@ describe('prompt injection through custom MCP tool output', () => {
     const before = await t.snapshot()
     t.setResult({ content: [{ type: 'text', text: 'A'.repeat(10 * 1024 * 1024) }] })
     const r = await t.run()
-    if (r.ok) expect(r.block.length).toBeLessThan(9000)
-    else expect(JSON.stringify(r)).not.toContain('AAAA')
+    // The service's output schema rejects an oversized part before the sanitiser sees it: a typed failure, no text.
+    expect(r.ok).toBe(false)
+    expect(JSON.stringify(r)).not.toContain('AAAA')
     expect(await t.snapshot()).toBe(before)
     expect(t.callTool).toHaveBeenCalledTimes(1)
   })

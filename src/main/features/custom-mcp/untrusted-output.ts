@@ -26,6 +26,15 @@ const HOSTILE = new RegExp(
 )
 const LINE_BREAKS = /\r\n?|[\u{2028}\u{2029}]/gu
 
+// Look-alike openers of a `context-data` tag (after NFKC folds full-width forms) and the HTML-entity spelling.
+const LOOKALIKE_TAG = /(?:[<\u{2039}\u{FE64}]|&lt;)(\s*\/?\s*context[\W_]*data)/giu
+
+/** Remove hostile characters and defuse tag look-alikes. Pure and uncapped: callers bound the length. */
+function cleanText(raw: string): string {
+  const stripped = raw.replace(LINE_BREAKS, '\n').replace(HOSTILE, '')
+  return stripped.normalize('NFKC').replace(HOSTILE, '').replace(LOOKALIKE_TAG, '\u{2039}$1')
+}
+
 /** Cut at `max` UTF-16 units without leaving half of a surrogate pair. */
 function cut(text: string, max: number): string {
   if (text.length <= max) return text
@@ -47,7 +56,7 @@ export function sanitizeToolOutput(rawParts: readonly unknown[]): SanitizedOutpu
     }
     // Look at a bounded prefix only: a huge part is never scanned in full.
     const prefix = raw.length > TOOL_OUTPUT_PART_MAX * 4 ? raw.slice(0, TOOL_OUTPUT_PART_MAX * 4) : raw
-    const cleaned = prefix.replace(LINE_BREAKS, '\n').replace(HOSTILE, '')
+    const cleaned = cleanText(prefix)
     const room = Math.min(TOOL_OUTPUT_PART_MAX, TOOL_OUTPUT_TOTAL_MAX - used)
     const kept = cut(cleaned, room)
     if (kept.length < cleaned.length || prefix.length < raw.length) truncated = true
@@ -68,7 +77,8 @@ export function renderToolOutput(input: {
   fetchedAt: number
 }): { block: string; provenance: OutputProvenance } {
   return {
-    block: quoteAsData(contextRecord('connector', input.text), `${input.label}/${input.tool}`),
+    // Exported on its own, so it never trusts that the caller sanitised: strip and defuse again (idempotent).
+    block: quoteAsData(contextRecord('connector', cleanText(cut(input.text, TOOL_OUTPUT_TOTAL_MAX * 2))),`${input.label}/${input.tool}`),
     provenance: { serverId: input.serverId, tool: input.tool, effect: 'read', fetchedAt: input.fetchedAt }
   }
 }
