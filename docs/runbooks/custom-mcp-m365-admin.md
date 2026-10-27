@@ -1,0 +1,113 @@
+# Runbook: custom MCP and Microsoft 365 research (administrator)
+
+How an administrator enables the two research sources Ask can use: the built-in read-only **Microsoft 365** source
+and **custom MCP servers**. Both are **off by default**. Nothing is admitted until the machine-wide managed config
+says so. Status of what is proven: [`docs/RELEASE-NOTES-2.12.md`](../RELEASE-NOTES-2.12.md) (CAP-30 is pending
+qualification). Hosts contacted: [`docs/NETWORK-EGRESS.md`](../NETWORK-EGRESS.md).
+
+Examples use fake placeholders (`<tenant-id>`, `<client-id>`, `mcp.example.com`). Replace them with your own; never
+paste real identifiers into tickets or chat.
+
+## 1. Microsoft 365: app registration
+
+Use one **single-tenant** Entra app registration for your organisation (the same one Métis sign-in uses). No
+multi-tenant app and no publisher verification are needed.
+
+1. Platform: **Mobile and desktop applications**, redirect `http://localhost` (Métis uses a loopback address with a
+   random port and PKCE).
+2. Supported account types: this organisation only. Put the client id and tenant id in the existing Azure SSO
+   settings of the managed config (see `docs/ENTERPRISE_RELEASE.md`).
+3. API permissions, Microsoft Graph, **Delegated** only:
+
+| Scope | Used for |
+| --- | --- |
+| `User.Read` | Sign-in identity |
+| `Calendars.Read` | Upcoming events |
+| `Mail.Read` | Mail search |
+| `Files.Read` | Search of the signed-in user's own OneDrive |
+
+Métis refuses to request or accept any other scope: no `Sites.Read.All`, no `Files.Read.All`, no `*.All`, no
+`ReadWrite` and no `.default`. SharePoint site search is not offered in 2.12.
+
+## 2. Admin consent
+
+`Mail.Read` and `Files.Read` are asked for incrementally when the user chooses Connect for Microsoft 365 in Settings.
+If your tenant blocks user consent, grant tenant-wide admin consent for the four delegated scopes above in the Entra
+admin centre first, otherwise the user sees a consent-required message. Consent can be withdrawn there at any time.
+Not yet verified against a real tenant (see the release notes).
+
+## 3. Managed config: the `customMcp` block
+
+Put the block in the machine-wide file: `/Library/Application Support/Métis/managed-config.json` on macOS,
+`%ProgramData%\Métis\managed-config.json` on Windows. On Windows the file must be owned by an administrator and not
+writable by ordinary users, or Métis ignores it and denies. Only this file can grant; the per-user file can only
+restrict. A malformed block denies everything (`customMcp.invalid`).
+
+```json
+{
+  "customMcp": {
+    "allow": true,
+    "killSwitch": false,
+    "m365": { "enabled": true },
+    "allowedHosts": ["mcp.example.com"],
+    "allowPrivateNetwork": false,
+    "maxTools": 20,
+    "servers": [
+      {
+        "url": "https://mcp.example.com/mcp",
+        "tools": ["search_docs"],
+        "scopes": ["api://00000000-0000-0000-0000-000000000000/Research.Read"]
+      }
+    ],
+    "allowStdio": false,
+    "stdioExecutables": []
+  }
+}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `servers` | The allowlist. **Absent or null: no server is admitted** (`customMcp.notConfigured`). Each entry is an `https` `url` (no query or fragment) or a `command` object (`path`, 64-hex `sha256`, optional exact `args` and `envKeys`); exactly one of the two. |
+| `tools` | Optional per entry: only these tool names. Absent means every tool the server lists. |
+| `scopes` | Optional per entry: the delegated scopes the server may be given an Entra bearer for. Absent means none. Only the four Graph scopes above or a single-resource scope (`api://<guid>/<name>`, `https://<host>/<name>`) are accepted. |
+| `m365.enabled` | Turns the built-in Microsoft 365 source on. Default `false`. A `sharePoint` key is invalid. |
+| `allowedHosts` | Optional host restriction on top of the egress guard. |
+| `allowPrivateNetwork` | Default `false`: private, link-local and cloud-metadata addresses are refused (metadata is always refused). |
+| `allowStdio`, `stdioExecutables` | stdio servers (below). Default off. |
+| `maxTools` | Upper bound on tools kept per server. |
+
+`npx` servers are refused. Legacy SSE servers are not supported.
+
+### stdio servers
+
+A stdio server runs as a **local process** with the user's rights. Métis's egress guard does not see its network
+traffic, so restrict it at the proxy or firewall. List it by absolute path plus SHA-256 and set `allowStdio: true`. On
+Windows the file and its folder must not be writable by non-administrators; `.cmd` and `.bat` run only through a
+hardened shim that refuses shell metacharacters. The environment passed to the process is limited to the names you list
+in `envKeys`; loader and interpreter hooks (`NODE_OPTIONS`, `LD_PRELOAD`, `DYLD_*`, `ELECTRON_*`) are always dropped.
+Windows behaviour is tested on macOS through injected platform seams only; a real Windows run has not been done.
+
+## 4. Kill switch
+
+Set `"killSwitch": true` in the admin file. Every custom MCP call and the Microsoft 365 source are refused with
+`customMcp.killSwitch`, even if `allow` is true; the per-user file cannot undo it. To disable only Microsoft 365, set
+`m365.enabled` to `false`. Signing out of Métis also turns the sources off for that user. Users can Disconnect
+Microsoft 365 in Settings, and remove a server or turn off Use for Ask for a tool.
+
+## 5. What users and admins should know
+
+- Ask sends the **redacted question** to each tool the owner turned on with Use for Ask (at most three in parallel)
+  and to Microsoft Graph for the Microsoft 365 source. The model never chooses or triggers tool calls.
+- Tool output and server descriptions are treated as untrusted data and shown to the model as quoted data.
+- Tools that change something wait for the owner's confirmation card; they are never research tools.
+- Behind a TLS-inspecting proxy, exempt the hosts or expect connection errors
+  (see the corporate TLS inspection note in `docs/NETWORK-EGRESS.md`).
+
+## 6. Checks
+
+The policy rules above are covered by the policy tests; they are resolved here and run in CI:
+
+```bash verify-dry
+npx vitest run src/main/features/custom-mcp/policy.test.ts
+npx vitest run src/renderer/src/features/settings/DataDisclosureSection.test.ts
+```

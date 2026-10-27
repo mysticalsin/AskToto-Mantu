@@ -344,12 +344,12 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     kind: 'personal',
     title: 'Custom MCP servers',
     reads:
-      'The https servers you register (name, address, the tools Métis checked) and what you choose to send them. Their access keys are kept apart from this list.',
+      'The https or stdio servers you register and the tools Métis checked; their access keys are kept apart. Your redacted question goes to Use for Ask tools.',
     storedAt: ON_THIS_MAC,
     privacyClass: 'P2',
     leavesDevice: 'on-your-action',
     leavesDeviceDetail:
-      'Métis contacts the server you registered when you add it, refresh it or run one of its tools. Anything that changes something there waits for your confirmation first.',
+      'Métis contacts a server when you add, refresh or use it; each Ask sends your redacted question to tools you turned on with Use for Ask. Changes wait for your confirmation. A stdio server runs as a local process, and the network guard does not see its connections.',
     retention: 'Kept until you remove the server or erase your data; sign out turns it off.',
     howToDelete: 'Remove the server, or Erase in Settings › Meetings › Your data, which deletes the saved server list.',
     userDataEntries: ['custom-mcp'],
@@ -364,10 +364,10 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     privacyClass: 'P2',
     leavesDevice: 'on-your-action',
     leavesDeviceDetail:
-      'Métis asks Microsoft Graph for matching mail, events or files only for a question you ask, and only after you connect and your organisation allows it.',
+      'Only when you ask, once connected and allowed by your organisation, your redacted question goes to graph.microsoft.com to search mail (Mail.Read), events (Calendars.Read) and your OneDrive (Files.Read). Nothing is written.',
     retention: 'Kept until you disconnect, sign out or erase your data.',
     howToDelete:
-      'Disconnect Microsoft 365, sign out, or Erase in Settings › Meetings › Your data, which deletes this record.',
+      'Choose Disconnect for Microsoft 365 in Settings, sign out, or Erase in Settings › Meetings › Your data.',
     userDataEntries: ['m365-research.json'],
     evidence: ['src/main/features/m365/m365-state-store']
   },

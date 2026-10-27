@@ -29,6 +29,26 @@ describe('Settings › Privacy › Your data (G83)', () => {
     expect(html).not.toMatch(/tabindex="-1"/)
   })
 
+  it('custom-mcp row says the redacted question goes to opted-in tools, stdio runs locally and the guard is blind to it', () => {
+    const row = DATA_DISCLOSURES.find((r) => r.id === 'custom-mcp')
+    const text = `${row?.reads} ${row?.leavesDeviceDetail}`
+    expect(text).toMatch(/redacted question/i)
+    expect(text).toMatch(/Use for Ask/)
+    expect(text).toMatch(/stdio/i)
+    expect(text).toMatch(/local process/i)
+    expect(text).toMatch(/network guard does not see/i)
+  })
+
+  it('m365-research row names the scopes, the Graph host and how to disconnect, never a broad scope', () => {
+    const row = DATA_DISCLOSURES.find((r) => r.id === 'm365-research')
+    const text = `${row?.reads} ${row?.leavesDeviceDetail} ${row?.howToDelete}`
+    for (const scope of ['Mail.Read', 'Calendars.Read', 'Files.Read']) expect(text).toContain(scope)
+    expect(text).toContain('graph.microsoft.com')
+    expect(text).toMatch(/redacted question/i)
+    expect(text).toMatch(/Disconnect/)
+    expect(text).not.toMatch(/\.All|ReadWrite|Sites\./)
+  })
+
   it('shows no absolute path, home directory or store file name', () => {
     expect(decoded).not.toMatch(/(\/Users\/|C:\\|~\/)/)
     // Single plain words ('graph', 'logs') are ordinary copy; file-like names (a dot or a hyphen) must never show.
