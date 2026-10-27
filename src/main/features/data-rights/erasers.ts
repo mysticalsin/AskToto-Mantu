@@ -14,6 +14,7 @@ import { readdir, rm, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { DATA_STORES, type DataStoreEntry, type DataStoreId } from '@shared/data-store-inventory'
 import type { EraserOutcome, StoreEraser } from './erasure-orchestrator'
+import { resetVoiceprintCaches } from '../../speaker-id-cache'
 
 export interface ErasureHost {
   userData(): string
@@ -176,6 +177,18 @@ async function minidumps(host: ErasureHost): Promise<string[]> {
   return out
 }
 
+/** The voiceprint file plus the in-memory decrypted list: clearing only the file lets the next enrollment re-save every erased profile. */
+function voiceprintEraser(entry: DataStoreEntry, host: Pick<ErasureHost, 'userData' | 'partitionId'>): StoreEraser {
+  const inner = pathEraser(entry, host, resetVoiceprintCaches)
+  return {
+    ...inner,
+    async erase() {
+      resetVoiceprintCaches()
+      return inner.erase()
+    }
+  }
+}
+
 /** Stores the one-button "Delete all my data" flow (recall:deleteAll) used to leave behind: the Métis-owned backup of the brain
  *  in the meetings folder (synced to cloud storage) and the userData stores that hold quotes, voices and activity. */
 const DELETE_ALL_RESIDUE_PATH_STORES = [
@@ -203,7 +216,7 @@ export async function eraseDeleteAllResidue(
       failed.push(id)
       continue
     }
-    const eraser = pathEraser(found, host)
+    const eraser = id === 'voiceprints' ? voiceprintEraser(found, host) : pathEraser(found, host)
     let bad = false
     try {
       bad = (await eraser.erase()).outcome === 'failed' || ((await eraser.present?.()) ?? false)
@@ -301,7 +314,7 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
     'desktop-tasks': pathEraser(entry('desktop-tasks'), host),
     'desktop-task-acks': pathEraser(entry('desktop-task-acks'), host),
     'computer-control-receipts': pathEraser(entry('computer-control-receipts'), host),
-    voiceprints: pathEraser(entry('voiceprints'), host),
+    voiceprints: voiceprintEraser(entry('voiceprints'), host),
     'artifacts-registry': hook(() => host.clearArtifacts()),
     'task-browser-profile': {
       async erase() {

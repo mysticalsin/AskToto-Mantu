@@ -42,6 +42,7 @@ import { app } from 'electron'
 import { mainLog } from './logger'
 import { decryptSecret, encryptSecret } from './secrets'
 import { computeSpeakerEmbedding, speakerEmbeddingAvailable } from './speaker-embedding-client'
+import { registerVoiceprintCache } from './speaker-id-cache'
 import type { SpeakerEmbeddingOwner } from './speaker-embedding-protocol'
 import { createSpeakerClusterer, cosineSimilarity, meanEmbedding, type SpeakerClusterer } from './speaker-cluster'
 
@@ -337,6 +338,9 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
       mainLog.warn('[speaker-id] voiceprint save failed', e instanceof Error ? e.message : String(e))
     }
   }
+  registerVoiceprintCache(() => {
+    profiles = null
+  })
   try {
     loadProfiles() // migrate an old clear store at start, not at the first voice
   } catch {
@@ -647,3 +651,5 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     }
   }
 }
+
+export { resetVoiceprintCaches } from './speaker-id-cache'
