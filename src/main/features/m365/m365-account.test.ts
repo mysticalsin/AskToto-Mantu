@@ -1,8 +1,16 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { FAKE_CLIENT, FAKE_OTHER_TENANT, FAKE_TENANT, FakeEntra } from './__fixtures__/fake-entra'
+import {
+  FAKE_CLIENT,
+  FAKE_OTHER_TENANT,
+  FAKE_SESSION,
+  FAKE_SESSION_EMAIL,
+  FAKE_TENANT,
+  FakeEntra
+} from './__fixtures__/fake-entra'
 import { createM365Account, type M365Account } from './m365-account'
 
 const cfg = { tenantId: FAKE_TENANT, clientId: FAKE_CLIENT }
+let session: { email: string; allowedDomain: string } | null = FAKE_SESSION
 let entra: FakeEntra
 let policyOk = true
 let config: typeof cfg | null = cfg
@@ -25,6 +33,7 @@ function make(): M365Account {
   return createM365Account({
     client: entra,
     readConfig: () => config,
+    sessionAccount: () => session,
     policyAllows: () => policyOk,
     openExternal: fakeBrowser
   })
@@ -32,6 +41,7 @@ function make(): M365Account {
 
 function setup(): void {
   entra = new FakeEntra()
+  session = FAKE_SESSION
   policyOk = true
   config = cfg
   opened = []
@@ -119,6 +129,7 @@ describe('m365 account', () => {
     account = createM365Account({
       client: entra,
       readConfig: () => config,
+      sessionAccount: () => session,
       policyAllows: () => true,
       openExternal: async (url) => {
         const u = new URL(url)
@@ -145,9 +156,63 @@ describe('m365 account', () => {
 
   it('status() purges a cached account from a foreign tenant', async () => {
     setup()
-    entra.silentResult = { tenantId: FAKE_OTHER_TENANT, grantedScopes: ['User.Read'] }
+    entra.silentResult = {
+      tenantId: FAKE_OTHER_TENANT,
+      grantedScopes: ['User.Read'],
+      username: FAKE_SESSION_EMAIL
+    }
     expect((await account.status()).status).toBe('blocked_by_policy')
     expect(entra.purged).toBe(1)
+  })
+
+  describe('account isolation [REVIEW-S1011-F10-1]', () => {
+    it('hints the sign-in with the session e-mail', async () => {
+      setup()
+      await account.connect({ mail: true })
+      expect(entra.lastLoginHint).toBe(FAKE_SESSION_EMAIL)
+    })
+
+    it('refuses an account that is not the session account (bob redeems while alice is signed in) and removes it', async () => {
+      setup()
+      entra.username = 'bob@contoso.test'
+      const r = await account.connect({ mail: true })
+      expect(r).toMatchObject({ status: 'blocked_by_policy', grantedScopes: [], error: 'account_mismatch' })
+      expect(entra.removed).toEqual(['bob@contoso.test'])
+      expect((await account.status()).status).toBe('not_connected')
+      expect(JSON.stringify(r)).not.toContain('bob')
+    })
+
+    it('refuses a session account outside the allowed domain and removes it', async () => {
+      setup()
+      session = { email: FAKE_SESSION_EMAIL, allowedDomain: 'other.test' }
+      const r = await account.connect({ mail: true })
+      expect(r).toMatchObject({ status: 'blocked_by_policy', error: 'account_mismatch' })
+      expect(entra.removed).toEqual([FAKE_SESSION_EMAIL])
+    })
+
+    it('matches the session e-mail case-insensitively', async () => {
+      setup()
+      entra.username = FAKE_SESSION_EMAIL.toUpperCase()
+      expect((await account.connect({ mail: true })).status).toBe('connected')
+      expect(entra.removed).toEqual([])
+    })
+
+    it('status() refuses and removes a cached account that is not the session account', async () => {
+      setup()
+      entra.silentResult = { tenantId: FAKE_TENANT, grantedScopes: ['Mail.Read'], username: 'bob@contoso.test' }
+      const view = await account.status()
+      expect(view).toMatchObject({ status: 'blocked_by_policy', grantedScopes: [], error: 'account_mismatch' })
+      expect(entra.removed).toEqual(['bob@contoso.test'])
+    })
+
+    it('with no signed-in session nothing connects and Entra is never contacted', async () => {
+      setup()
+      session = null
+      expect(await account.connect({ mail: true })).toMatchObject({ status: 'blocked_by_policy' })
+      expect((await account.status()).status).toBe('not_connected')
+      expect(entra.calls).toEqual([])
+      expect(opened).toEqual([])
+    })
   })
 
   it('status() maps silent failures: expired, and transient keeps not_connected', async () => {

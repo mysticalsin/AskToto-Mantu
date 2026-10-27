@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { readConfig } from '../../auth'
+import { authStatus, readConfig } from '../../auth'
 import { auditLog } from '../../logger'
 import { createMsalEntraClient } from './entra-client'
 import { createM365Account, type M365Account } from './m365-account'
@@ -27,12 +27,23 @@ export function bootstrapM365(deps: M365BootstrapDeps): M365Account {
   return account
 }
 
+/** The signed-in Métis session e-mail (the owner), or null. The M365 account is bound to it. */
+function sessionEmail(): string | null {
+  const s = authStatus()
+  return s.signedIn && s.email ? s.email : null
+}
+
 function buildAccount(deps: M365BootstrapDeps): M365Account {
   return createM365Account({
     state: createM365StateStore(join(deps.userDataPath(), M365_STATE_FILE)),
     // The event name is not in the closed AuditEvent union yet (same typing gap as custom MCP's audit lines).
     audit: (event, detail) => auditLog(event as never, detail as never),
-    client: createMsalEntraClient(),
+    client: createMsalEntraClient({ sessionEmail }),
+    sessionAccount: () => {
+      const email = sessionEmail()
+      const domain = readConfig()?.allowedDomain
+      return email && domain ? { email, allowedDomain: domain } : null
+    },
     readConfig: () => {
       const cfg = readConfig()
       return cfg ? { tenantId: cfg.tenantId, clientId: cfg.clientId } : null
