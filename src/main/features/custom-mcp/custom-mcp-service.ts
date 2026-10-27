@@ -95,6 +95,7 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
   const reviewTtl = deps.reviewTtlMs ?? CUSTOM_MCP_REVIEW_TTL_MS
   const writeGate = createActionGuardWriteGate()
   const failures = new Map<string, number>()
+  let killSwitchOn = false
   /** Concurrency limits (2 per server, 4 global), queued-abort and per-server backoff for every wire call. */
   const gate = createSessionGate({ now })
   /** Sync lookup for the G64 classifier seam: registration id -> tool -> class, filled from every registration main reads. */
@@ -201,6 +202,11 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
   async function reconcile(): Promise<Registration[]> {
     await deps.refreshPolicy?.()
     const policy = deps.policy()
+    if (policy.killSwitch !== killSwitchOn) {
+      // The one event an enterprise admin most wants to see: audit each flip once, by closed word.
+      killSwitchOn = policy.killSwitch
+      emit('custom_mcp.registry', { outcome: killSwitchOn ? 'kill_switch_on' : 'kill_switch_off' })
+    }
     const digest = policyDigest(policy)
     const all = await deps.registry.list()
     const out: Registration[] = []
