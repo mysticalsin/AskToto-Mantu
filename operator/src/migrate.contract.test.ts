@@ -110,7 +110,8 @@ describe('resolveDatabaseName (pure resolver, section 9d "Environments")', () =>
   it('resolves the top-level d1_databases binding with no env', () => {
     const resolved = resolveDatabaseName(wranglerJsonc, null)
     expect(resolved.databaseName).toBe('metis-operator')
-    expect(resolved.databaseId).toBe('8eb5a081-594c-407c-9470-6a5aa28b9f7c')
+    // The deployed id lives only in wrangler.jsonc; assert its shape, never its value (AUDIT3-X4).
+    expect(resolved.databaseId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)
   })
 
   it('resolves env.staging.d1_databases when --env staging is given', () => {
@@ -121,7 +122,8 @@ describe('resolveDatabaseName (pure resolver, section 9d "Environments")', () =>
   it('flags the staging placeholder database id so migrate.mjs refuses to run against it', () => {
     const resolved = resolveDatabaseName(wranglerJsonc, 'staging')
     expect(isPlaceholderDatabaseId(resolved.databaseId)).toBe(true)
-    expect(isPlaceholderDatabaseId('8eb5a081-594c-407c-9470-6a5aa28b9f7c')).toBe(false)
+    expect(isPlaceholderDatabaseId(resolveDatabaseName(wranglerJsonc, null).databaseId)).toBe(false)
+    expect(isPlaceholderDatabaseId('11111111-1111-1111-1111-111111111111')).toBe(false)
   })
 
   it('throws for an env that does not exist in wrangler.jsonc', () => {

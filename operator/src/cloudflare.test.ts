@@ -73,7 +73,7 @@ describe('Cloudflare Overview fail-loud', () => {
         return {
           status: 200,
           json: async () => ({
-            result: [{ name: 'metis-operator', uuid: '8eb5a081-594c-407c-9470-6a5aa28b9f7c' }]
+            result: [{ name: 'metis-operator', uuid: '11111111-1111-1111-1111-111111111111' }]
           })
         }
       }
