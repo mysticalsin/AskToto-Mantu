@@ -243,7 +243,8 @@ type TaggedEntry = { sourceId: string; localSeq: number; entry: CorrectionEntry 
 /** Stable cross-device identity for a correction — `seq` is deliberately excluded: it's assigned
  *  per-device by appendCorrectionEntry (the journal's own length at append time) and collides trivially
  *  once two devices' journals have forked, so it cannot identify an entry across a conflict-copy merge. */
-const journalEntryIdentity = (e: CorrectionEntry): string => JSON.stringify({ kind: e.kind, at: e.at, payload: e.payload })
+const journalEntryIdentity = (e: CorrectionEntry): string =>
+  JSON.stringify({ kind: e.kind, at: e.at, payload: e.payload })
 
 /**
  * Union multiple devices' journal entries into one deterministic, re-sequenced journal (Fix G — an
@@ -263,7 +264,8 @@ function mergeJournalSources(sources: Array<{ sourceId: string; entries: Correct
   const entriesBySource = new Map<string, CorrectionEntry[]>()
   for (const src of sources) entriesBySource.set(src.sourceId, src.entries)
   const tagged: TaggedEntry[] = []
-  for (const src of sources) src.entries.forEach((entry, localSeq) => tagged.push({ sourceId: src.sourceId, localSeq, entry }))
+  for (const src of sources)
+    src.entries.forEach((entry, localSeq) => tagged.push({ sourceId: src.sourceId, localSeq, entry }))
 
   // Minor (c): an entity_unmerge's base identity is just {kind, at, targetSeq}; two unmerges from
   // different devices that coincidentally share `at` and `targetSeq` but reference DIFFERENT merges would
@@ -388,7 +390,9 @@ export async function readCorrectionsJournalSafe(
     } catch (e) {
       mainLog.error('[brain] could not write corrections corruption lock — block may not persist:', e)
     }
-    mainLog.warn(`[brain] corrections journal was corrupt — preserved to ${quarantinedTo}, corrections BLOCKED until resolved`)
+    mainLog.warn(
+      `[brain] corrections journal was corrupt — preserved to ${quarantinedTo}, corrections BLOCKED until resolved`
+    )
     return {
       ok: false,
       entries: [],
@@ -428,7 +432,10 @@ export async function readCorrectionsJournalSafe(
       // forever. Rename it ONCE into the corrupt- namespace (excluded from isConflictCopyName), so it
       // stops being rechecked while its bytes stay preserved for inspection.
       try {
-        renameSync(join(root, name), join(root, `corrections.corrupt-conflict-${name.replace(/\.json$/i, '')}-${now().replace(/[:.]/g, '-')}.json`))
+        renameSync(
+          join(root, name),
+          join(root, `corrections.corrupt-conflict-${name.replace(/\.json$/i, '')}-${now().replace(/[:.]/g, '-')}.json`)
+        )
         mainLog.warn(`[brain] a corrupt OneDrive conflict copy (${name}) was preserved and set aside`)
       } catch (e) {
         mainLog.warn(`[brain] could not set aside corrupt conflict copy ${name}:`, e)
@@ -439,7 +446,10 @@ export async function readCorrectionsJournalSafe(
   await writeJson(s, CORRECTIONS_REL, journalToWrite(merged, unrecognized))
   for (const name of resolvedCopies) {
     try {
-      renameSync(join(root, name), join(root, `${name.replace(/\.json$/i, '')}.merged-${now().replace(/[:.]/g, '-')}.json`))
+      renameSync(
+        join(root, name),
+        join(root, `${name.replace(/\.json$/i, '')}.merged-${now().replace(/[:.]/g, '-')}.json`)
+      )
     } catch (e) {
       mainLog.warn(`[brain] could not rename resolved conflict copy ${name}:`, e)
     }
@@ -744,7 +754,11 @@ export function resolveEntitySlug(
 
 // ── Shared entity dispatch + alias union ──────────────────────────────────────
 
-function readTypedEntity(s: Settings, kind: EntityKind, slug: string): PersonEntity | AccountEntity | DealEntity | null {
+function readTypedEntity(
+  s: Settings,
+  kind: EntityKind,
+  slug: string
+): PersonEntity | AccountEntity | DealEntity | null {
   if (kind === 'person') return readPerson(s, slug)
   if (kind === 'account') return readAccount(s, slug)
   return readDeal(s, slug)
@@ -946,7 +960,11 @@ export async function renameEntity(
     if (payload.newName === entity.name) return { ok: true }
     const oldName = entity.name
     const sanitized = { kind: payload.kind, id, newName: payload.newName }
-    await appendCorrectionEntry(s, { seq: 0, at, kind: 'entity_rename', payload: sanitized, snapshot: { oldName } }, gate)
+    await appendCorrectionEntry(
+      s,
+      { seq: 0, at, kind: 'entity_rename', payload: sanitized, snapshot: { oldName } },
+      gate
+    )
     const r = await applyRename(s, sanitized, { oldName })
     if (!r.ok) return { ok: false, error: r.error }
     return { ok: true }
@@ -1130,7 +1148,10 @@ function precheckMerge(
   const into = readTypedEntity(s, payload.kind, payload.intoId)
   if (!from) return { ok: false, error: 'Source entity not found (already merged or does not exist).' }
   if (!into) return { ok: false, error: 'Target entity not found.' }
-  return { ok: true, snapshot: { fromEntity: JSON.parse(JSON.stringify(from)), intoEntity: JSON.parse(JSON.stringify(into)) } }
+  return {
+    ok: true,
+    snapshot: { fromEntity: JSON.parse(JSON.stringify(from)), intoEntity: JSON.parse(JSON.stringify(into)) }
+  }
 }
 
 /** Merge `fromId` into `intoId`: unions aliases (adding fromId's old display name + id as new aliases
@@ -1189,14 +1210,18 @@ function resolveUnmergeRestore(
   journal: CorrectionEntry[]
 ): { ok: true; resolved: ResolvedUnmerge } | { ok: false; error: string } {
   const matches = journal.filter(
-    (e): e is Extract<CorrectionEntry, { kind: 'entity_merge' }> => e.seq === payload.targetSeq && e.kind === 'entity_merge'
+    (e): e is Extract<CorrectionEntry, { kind: 'entity_merge' }> =>
+      e.seq === payload.targetSeq && e.kind === 'entity_merge'
   )
   // MQA-016: a journal that reached this build with a duplicated seq (written by a pre-fix build, or by a
   // fork resolved elsewhere) makes "Undo" ambiguous — and applyUnmerge whole-file overwrites BOTH sides
   // from the snapshot, so picking the first match silently restores an unrelated pair of entities over
   // their current state. Refuse instead; nothing is restored and nothing is journaled.
   if (matches.length > 1) {
-    return { ok: false, error: 'More than one merge shares this correction number — refusing to undo an ambiguous one.' }
+    return {
+      ok: false,
+      error: 'More than one merge shares this correction number — refusing to undo an ambiguous one.'
+    }
   }
   const entry = matches[0]
   if (!entry) return { ok: false, error: 'Correction not found.' }
@@ -1463,7 +1488,11 @@ export async function updateEntityField(
     // instead of a durably-pinned entity with no journal trace (which the next rebuild would revert).
     const pre = await applyFieldUpdate(s, sanitized, at, { dryRun: true })
     if (!pre.ok) return { ok: false, error: pre.error }
-    await appendCorrectionEntry(s, { seq: 0, at, kind: 'field_update', payload: { ...sanitized, value: sanitized.value }, snapshot: pre.snapshot }, gate)
+    await appendCorrectionEntry(
+      s,
+      { seq: 0, at, kind: 'field_update', payload: { ...sanitized, value: sanitized.value }, snapshot: pre.snapshot },
+      gate
+    )
     const r = await applyFieldUpdate(s, sanitized, at)
     if (!r.ok) return { ok: false, error: r.error }
     return { ok: true }
@@ -1599,8 +1628,11 @@ export async function replayCorrections(s: Settings): Promise<{ applied: number;
             // field, so it must land the way the live merge delivered it — folded, not pinned. Pinning it
             // clobbers the survivor's own pin, and the later entity_merge replay then re-elects the
             // clobbered value under foldProvenant rule 3, silently replacing the pin the human kept.
-            const mergedAway = hit !== undefined && hit.kind === entry.payload.kind && hit.id !== slugify(entry.payload.id)
-            r = await applyFieldUpdate(s, { ...entry.payload, id: resolvedId }, entry.at, { foldOntoSurvivor: mergedAway })
+            const mergedAway =
+              hit !== undefined && hit.kind === entry.payload.kind && hit.id !== slugify(entry.payload.id)
+            r = await applyFieldUpdate(s, { ...entry.payload, id: resolvedId }, entry.at, {
+              foldOntoSurvivor: mergedAway
+            })
             break
           }
           case 'commitment_reject': {
