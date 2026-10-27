@@ -17,7 +17,7 @@ import { adminManagedContent, managedPolicyAuthority } from '../../store'
 import { isPathAdminOnlyWritableAsync } from '../../win-security'
 import { auditSink } from './audit'
 import { createCustomMcpService, type CustomMcpSecrets, type CustomMcpWire } from './custom-mcp-service'
-import { readCustomMcpPolicy, type CustomMcpPolicy } from './policy'
+import { m365Refusal, readCustomMcpPolicy, type CustomMcpPolicy } from './policy'
 import { createCustomMcpRegistry, createFileCustomMcpStore, type CustomMcpStore } from './registry'
 import { createResearchSource } from './research-source'
 import { createCustomMcpSecretStore } from './secret-store'
@@ -25,6 +25,15 @@ import { createStdioLauncher, type StdioLauncher } from './stdio-launch'
 import type { StdioChild } from './stdio-transport'
 import { killTree } from './win-spawn'
 import { createWire } from './wire'
+
+/** Fail closed: a policy that cannot be read means Microsoft 365 is not allowed. */
+export function m365PolicyAllows(policy: () => CustomMcpPolicy): boolean {
+  try {
+    return m365Refusal(policy()) === null
+  } catch {
+    return false
+  }
+}
 
 export interface CustomMcpBootstrapDeps {
   ipcMain: Pick<IpcMain, 'handle'>
@@ -74,15 +83,16 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
     store: deps.store ?? createFileCustomMcpStore(deps.userDataPath),
     clearSecret: (id) => void secretStore.clear(id)
   })
+  const policy: () => CustomMcpPolicy =
+    deps.policy ??
+    (() => {
+      // An admin file that exists but is unreadable, untrusted or invalid denies; only a missing one is "no policy".
+      const content = adminManagedContent() // also records a present-but-unreadable/untrusted/invalid file
+      return readCustomMcpPolicy(content, userManaged, !managedPolicyAuthority.adminUsable)
+    })
   const service = createCustomMcpService({
     registry,
-    policy:
-      deps.policy ??
-      (() => {
-        // An admin file that exists but is unreadable, untrusted or invalid denies; only a missing one is "no policy".
-        const content = adminManagedContent() // also records a present-but-unreadable/untrusted/invalid file
-        return readCustomMcpPolicy(content, userManaged, !managedPolicyAuthority.adminUsable)
-      }),
+    policy,
     refreshPolicy: deps.policy
       ? undefined
       : async () => {
@@ -123,5 +133,6 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
     registry,
     service
   })
-  return { registry, service, research }
+  // The real policy source for the Microsoft 365 Settings card: admin `customMcp.m365.enabled`, off under the kill switch.
+  return { registry, service, research, m365Allowed: (): boolean => m365PolicyAllows(policy) }
 }

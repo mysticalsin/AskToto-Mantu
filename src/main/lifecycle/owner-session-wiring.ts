@@ -135,9 +135,9 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     ownerSession,
     userDataPath: () => app.getPath('userData')
   })
-  // M365 research source: default deny until the admin-policy slice supplies the gate (decision (a)).
+  // Microsoft 365 connect (Settings only; Ask does not use it yet): the admin policy decides (default deny, decision (a)).
   bootstrapM365({
-    policyAllows: () => false,
+    policyAllows: customMcp.m365Allowed,
     openExternal: (url) => shell.openExternal(url),
     userDataPath: () => app.getPath('userData'),
     ownerSession,
