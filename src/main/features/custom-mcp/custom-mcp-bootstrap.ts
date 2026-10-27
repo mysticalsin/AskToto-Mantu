@@ -17,8 +17,19 @@ import { adminManagedContent, managedPolicyAuthority } from '../../store'
 import { isPathAdminOnlyWritableAsync } from '../../win-security'
 import { auditSink } from './audit'
 import { createCustomMcpService, type CustomMcpSecrets, type CustomMcpWire } from './custom-mcp-service'
-import { m365Refusal, readCustomMcpPolicy, type CustomMcpPolicy } from './policy'
-import { createCustomMcpRegistry, createFileCustomMcpStore, type CustomMcpStore } from './registry'
+import {
+  listedHttpsServer,
+  m365Refusal,
+  readCustomMcpPolicy,
+  researchToolNamed,
+  type CustomMcpPolicy
+} from './policy'
+import {
+  createCustomMcpRegistry,
+  createFileCustomMcpStore,
+  type CustomMcpStore,
+  type Registration
+} from './registry'
 import { createResearchSource } from './research-source'
 import { createCustomMcpSecretStore } from './secret-store'
 import { createStdioLauncher, type StdioLauncher } from './stdio-launch'
@@ -98,6 +109,7 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
     killNow: (child) => killTreeNow(child),
     onWillQuit: (listener) => app.once('will-quit', listener)
   })
+  const stdioLauncher = deps.stdio ?? createStdioLauncher({ aclTrusted: isPathAdminOnlyWritableAsync })
   const service = createCustomMcpService({
     registry,
     policy,
@@ -112,7 +124,7 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
       createWire({
         stdio: { spawn: supervisor.spawn, killTree: supervisor.killTree }
       }),
-    stdio: deps.stdio ?? createStdioLauncher({ aclTrusted: isPathAdminOnlyWritableAsync }),
+    stdio: stdioLauncher,
     // The shared G64 broker: main mints the proposal, draws the card and takes the owner's decision. Never a renderer id.
     confirm: deps.confirm ?? connectorConfirmBroker(),
     catalogRevision: deps.catalogRevision ?? (() => connectorCatalog.current().revision),
@@ -133,8 +145,25 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
   })
   // CAP-30: the Ask research source. Only owner-opted, read-class, single-query tools are ever called (research-source).
   // Microsoft 365 is not passed yet: it needs the owner opt-in store, so it stays out of Ask until then.
+  // F8: the gate itself checks the signed-in scope AND the organisation policy (allow, kill switch), not only the scope.
+  const researchEnabled = (): boolean => {
+    if (scope() === null) return false
+    const p = policy()
+    return p.allow && !p.killSwitch
+  }
+  // F6: only a tool the admin's entry names (an explicit tools list) may be used for Ask.
+  const researchNamed = (reg: Registration, tool: string): boolean => {
+    const p = policy()
+    if (reg.transport.kind === 'stdio') {
+      const listed = stdioLauncher.listed(reg.transport, p)
+      return listed.listed && researchToolNamed(listed.entry, tool)
+    }
+    const listed = listedHttpsServer(p, reg.transport.url)
+    return listed.listed && researchToolNamed(listed.entry, tool)
+  }
   const research = createResearchSource({
-    enabled: () => scope() !== null,
+    enabled: researchEnabled,
+    adminNamesTool: researchNamed,
     registry,
     service
   })

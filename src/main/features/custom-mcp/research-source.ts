@@ -39,6 +39,11 @@ export interface ResearchGathered {
 export interface ResearchSourceDeps {
   /** Kill switch / policy: false means no tool is called at all. */
   enabled(): boolean
+  /**
+   * Does the organisation's policy name this tool for this server (an explicit `tools` list that contains it)?
+   * Required: a missing list is "no research use", so a server cannot make itself researchable by labelling a tool.
+   */
+  adminNamesTool(reg: Registration, tool: string): boolean
   registry: { list(): Promise<Registration[]> }
   service: Pick<CustomMcpService, 'callTool'>
   m365?: { tools(): Promise<readonly string[]>; read: ResearchGraphRead }
@@ -62,6 +67,7 @@ export function createResearchSource(deps: ResearchSourceDeps) {
       for (const name of reg.researchTools ?? []) {
         const tool = reg.tools.find((t) => t.name === name)
         if (!tool || !reg.allowedTools.includes(name)) continue
+        if (!deps.adminNamesTool(reg, name)) continue
         if (customToolEffectClass(tool) !== 'read' || !researchQueryArg(tool)) continue
         out.push({
           kind: 'custom',

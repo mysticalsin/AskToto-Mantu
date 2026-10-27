@@ -46,6 +46,7 @@ function setup(
     }) => Promise<unknown>
     m365?: { tools: string[]; call?: (tool: string, input: unknown) => Promise<GraphReadResult> }
     timeoutMs?: number
+    adminNamesTool?: (reg: Registration, tool: string) => boolean
   } = {}
 ) {
   const callTool = vi.fn(over.callTool ?? (async () => text('a hit')))
@@ -58,6 +59,7 @@ function setup(
   )
   const source = createResearchSource({
     enabled: over.enabled ?? (() => true),
+    adminNamesTool: over.adminNamesTool ?? (() => true),
     registry: { list: async () => regs },
     service: { callTool: callTool as never },
     ...(over.m365 ? { m365: { tools: async () => over.m365!.tools, read: { call: m365call } } } : {}),
@@ -99,6 +101,19 @@ describe('research source gather', () => {
   it('never calls a tool that is not opted in, even when allowed, and never a write tool', async () => {
     const { source, callTool } = setup([reg(ID1, { researchTools: [] }), reg(ID2, { researchTools: ['create_note'] })])
     expect(await source.gather('q')).toEqual({ blocks: [], sources: [] })
+    expect(callTool).not.toHaveBeenCalled()
+  })
+
+  it('CAP-30 F6: a read-looking, owner-opted tool the admin did not name is never called', async () => {
+    const asked: string[] = []
+    const { source, callTool } = setup([reg(ID1)], {
+      adminNamesTool: (_reg, name) => {
+        asked.push(name)
+        return false
+      }
+    })
+    expect(await source.gather('q')).toEqual({ blocks: [], sources: [] })
+    expect(asked).toEqual(['search_docs'])
     expect(callTool).not.toHaveBeenCalled()
   })
 

@@ -279,6 +279,13 @@ export const scopeListed = (entry: PolicyServer | null, scope: string): boolean 
 export const toolListed = (entry: PolicyServer | null, tool: string): boolean =>
   entry === null || entry.tools === null || entry.tools.includes(tool)
 
+/**
+ * Ask research (CAP-30 F6): the admin's entry must NAME the tool. No entry or no tools list = no research use, unlike
+ * `toolListed` (which lets a list-less entry allow every tool for the per-call confirm card).
+ */
+export const researchToolNamed = (entry: PolicyServer | null, tool: string): boolean =>
+  entry !== null && entry.tools !== null && entry.tools.includes(tool)
+
 /** Why the built-in Microsoft 365 read source may not run, or null. The kill switch applies to it as well. */
 export function m365Refusal(policy: CustomMcpPolicy): string | null {
   if (policy.killSwitch) return 'customMcp.killSwitch'
