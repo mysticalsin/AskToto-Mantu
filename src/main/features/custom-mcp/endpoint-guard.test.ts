@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { customAddressGuard, checkHttpsEndpoint, isPrivateOrLocalAddress } from './endpoint-guard'
 import { readCustomMcpPolicy, type CustomMcpPolicy } from './policy'
 
-const base = readCustomMcpPolicy(null, null)
+// Default deny: the static host checks run under an admin policy that is configured (the allowlist is not under test here).
+const base = readCustomMcpPolicy(JSON.stringify({ customMcp: { servers: [] } }), null)
 const privateOk: CustomMcpPolicy = { ...base, allowPrivateNetwork: true }
 const rule = (url: string, p: CustomMcpPolicy = base): string | null => {
   const r = checkHttpsEndpoint(url, p)

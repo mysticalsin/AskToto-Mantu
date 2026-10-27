@@ -20,6 +20,8 @@ const stdioPayload = (executable = '/usr/bin/true'): CustomMcpDraftPayload => ({
   auth: { type: 'none' }
 })
 
+const DEFAULT_ADMIN = JSON.stringify({ customMcp: { servers: [{ url: 'https://mcp.example.com/mcp' }] } })
+
 const key = (c: string) => c.repeat(64)
 const scope = { ownerKey: key('a'), tenantKey: key('b') }
 
@@ -37,7 +39,8 @@ const writeTool = {
 
 function setup(opts: { tools?: unknown[]; policyJson?: string; stdio?: StdioLaunchDeps } = {}) {
   let tools: unknown[] = opts.tools ?? [readTool, writeTool]
-  let adminJson: string | null = opts.policyJson ?? null
+  // Default deny: the tests' server is admitted through an admin list, as an organisation would.
+  let adminJson: string | null = opts.policyJson ?? DEFAULT_ADMIN
   let clock = 1_000_000
   const targets: WireTarget[] = []
   const calls: Array<{ name: string; args: Record<string, unknown> }> = []
@@ -186,7 +189,11 @@ describe('custom MCP service', () => {
 
   it('stdio without a launcher stays refused even when the admin policy allows it', async () => {
     const admin = JSON.stringify({
-      customMcp: { allowStdio: true, stdioExecutables: [{ path: '/usr/bin/true', sha256: 'a'.repeat(64) }] }
+      customMcp: {
+        allowStdio: true,
+        stdioExecutables: [{ path: '/usr/bin/true', sha256: 'a'.repeat(64) }],
+        servers: [{ command: { path: '/usr/bin/true', sha256: 'a'.repeat(64) }, tools: ['search_docs'] }]
+      }
     })
     const { service } = setup({ policyJson: admin })
     const r = await service.draft(stdioPayload())
@@ -198,7 +205,13 @@ describe('custom MCP service', () => {
     const SERVER = '/opt/srv/server'
     const adminFor = (over: Record<string, unknown> = {}) =>
       JSON.stringify({
-        customMcp: { allowStdio: true, stdioExecutables: [{ path: SERVER, sha256: HASH }], ...over }
+        customMcp: {
+          allowStdio: true,
+          stdioExecutables: [{ path: SERVER, sha256: HASH }],
+          // Default deny: the admin lists the command and (for stdio) the tools it may run.
+          servers: [{ command: { path: SERVER, sha256: HASH }, tools: ['search_docs'] }],
+          ...over
+        }
       })
     const launch = (over: Partial<StdioLaunchDeps> = {}): StdioLaunchDeps => ({
       platform: 'darwin',
@@ -246,7 +259,11 @@ describe('custom MCP service', () => {
     it('on win32 refuses a file or folder writable by non-admins with customMcp.stdioUntrustedAcl', async () => {
       const win = 'C:\\Tools\\Server.exe'
       const admin = JSON.stringify({
-        customMcp: { allowStdio: true, stdioExecutables: [{ path: win, sha256: HASH }] }
+        customMcp: {
+          allowStdio: true,
+          stdioExecutables: [{ path: win, sha256: HASH }],
+          servers: [{ command: { path: win, sha256: HASH }, tools: ['search_docs'] }]
+        }
       })
       const { service } = setup({
         policyJson: admin,
@@ -494,13 +511,13 @@ describe('custom MCP service', () => {
       expect(await t.enable(id, [])).toEqual({ ok: false, error: 'invalid_input' })
       expect(await t.enable(id, ['not_declared'])).toEqual({ ok: false, error: 'tool_not_allowed' })
       expect(await t.enable(`cmcp-${'0'.repeat(24)}`)).toEqual({ ok: false, error: 'not_found' })
-      t.setAdmin(JSON.stringify({ customMcp: { maxTools: 1 } }))
+      t.setAdmin(JSON.stringify({ customMcp: { maxTools: 1, servers: [{ url: 'https://mcp.example.com/mcp' }] } }))
       expect(await t.enable(id, ['search_docs'])).toEqual({
         ok: false,
         error: 'policy_blocked',
         rule: 'customMcp.maxTools'
       })
-      t.setAdmin(null)
+      t.setAdmin(DEFAULT_ADMIN)
       t.advance(11 * 60_000)
       expect(await t.enable(id, ['search_docs'])).toEqual({ ok: false, error: 'review_expired' })
       expect(t.pushed).toHaveLength(0)
@@ -785,7 +802,11 @@ describe('custom MCP service', () => {
   it('a grant-only policy change (digest) sends an enabled server back to stale_catalog', async () => {
     const t = setup()
     await t.onboard()
-    t.setAdmin(JSON.stringify({ customMcp: { allowedHosts: ['mcp.example.com'] } }))
+    t.setAdmin(
+      JSON.stringify({
+        customMcp: { allowedHosts: ['mcp.example.com'], servers: [{ url: 'https://mcp.example.com/mcp' }] }
+      })
+    )
     const list = await t.service.list()
     expect(list).toMatchObject({ ok: true, servers: [{ state: 'stale_catalog' }] })
   })

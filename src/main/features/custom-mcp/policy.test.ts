@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { policyDigest, readCustomMcpPolicy } from './policy'
+import { listedHttpsServer, policyDigest, readCustomMcpPolicy, urlShapeRefusal } from './policy'
 
 const admin = (block: unknown): string => JSON.stringify({ customMcp: block })
 
 describe('custom MCP policy', () => {
-  it('defaults deny stdio and private network', () => {
+  it('defaults deny everything (decision (a)), stdio and private network included', () => {
     const p = readCustomMcpPolicy(null, null)
     expect(p).toMatchObject({
-      allow: true,
+      allow: false,
+      deniedRule: 'customMcp.notConfigured',
+      servers: null,
       allowStdio: false,
       allowPrivateNetwork: false,
       allowedHosts: null,
@@ -41,7 +43,7 @@ describe('custom MCP policy', () => {
   })
 
   it('user file can restrict allow:false and narrow hosts', () => {
-    expect(readCustomMcpPolicy(null, admin({ allow: false }))).toMatchObject({
+    expect(readCustomMcpPolicy(admin({ servers: [] }), admin({ allow: false }))).toMatchObject({
       allow: false,
       deniedRule: 'customMcp.allow'
     })
@@ -65,10 +67,99 @@ describe('custom MCP policy', () => {
   })
 
   it('G63-3: an admin file that is present but unusable denies; an absent one does not', () => {
-    expect(readCustomMcpPolicy(null, null, false).allow).toBe(true)
+    expect(readCustomMcpPolicy(null, null, false)).toMatchObject({ deniedRule: 'customMcp.notConfigured' })
     expect(readCustomMcpPolicy(null, null, true)).toMatchObject({ allow: false, deniedRule: 'customMcp.invalid' })
     // Even when content survived (e.g. it failed a different validation), unusable still wins.
-    expect(readCustomMcpPolicy(admin({ allow: true }), null, true).allow).toBe(false)
+    expect(readCustomMcpPolicy(admin({ allow: true, servers: [] }), null, true).allow).toBe(false)
+  })
+})
+
+describe('custom MCP default deny [REVIEW-B-P1-1]', () => {
+  it('no admin file, or an admin block without a servers list, admits nothing: customMcp.notConfigured', () => {
+    for (const p of [
+      readCustomMcpPolicy(null, null),
+      readCustomMcpPolicy('{}', null),
+      readCustomMcpPolicy(admin({}), null),
+      readCustomMcpPolicy(admin({ allow: true }), null),
+      readCustomMcpPolicy(admin({ allow: true, servers: null }), null)
+    ]) {
+      expect(p).toMatchObject({ allow: false, deniedRule: 'customMcp.notConfigured' })
+    }
+  })
+
+  it('a user file cannot supply the servers list; only an admin list admits', () => {
+    const user = admin({ servers: [{ url: 'https://u.example/' }] })
+    expect(readCustomMcpPolicy(null, user)).toMatchObject({ allow: false, deniedRule: 'customMcp.notConfigured' })
+    expect(readCustomMcpPolicy(null, user).servers).toBeNull()
+  })
+
+  it('an admin list admits exactly its servers, and the explicit rules keep their own names', () => {
+    const p = readCustomMcpPolicy(admin({ servers: [{ url: 'https://a.example/mcp' }] }), null)
+    expect(p.allow).toBe(true)
+    expect(listedHttpsServer(p, 'https://a.example/mcp').listed).toBe(true)
+    expect(listedHttpsServer(p, 'https://b.example/mcp').listed).toBe(false)
+    expect(readCustomMcpPolicy(admin({ allow: false, servers: [] }), null).deniedRule).toBe('customMcp.allow')
+    expect(readCustomMcpPolicy(admin({ killSwitch: true }), null).deniedRule).toBe('customMcp.killSwitch')
+  })
+})
+
+describe('custom MCP scope hygiene [REVIEW-B-P2-1]', () => {
+  const url = 'https://a.example/mcp'
+  it.each([
+    'Sites.Read.All',
+    'Files.Read.All',
+    'Mail.Read.All',
+    'Group.Read.All',
+    'Mail.ReadWrite',
+    'Files.ReadWrite.AppFolder',
+    'https://graph.microsoft.com/.default',
+    '.default',
+    'api://x/.DEFAULT',
+    'sites.read.all'
+  ])('rejects scope %s in an admin list as customMcp.invalid', (scope) => {
+    const p = readCustomMcpPolicy(admin({ servers: [{ url, scopes: [scope] }] }), null)
+    expect(p).toMatchObject({ allow: false, deniedRule: 'customMcp.invalid' })
+  })
+
+  it('rejects them in a user list too, and accepts narrow read scopes', () => {
+    const adminBlock = admin({ servers: [{ url }] })
+    expect(
+      readCustomMcpPolicy(adminBlock, admin({ servers: [{ url, scopes: ['Files.Read.All'] }] })).deniedRule
+    ).toBe('customMcp.invalid')
+    const ok = readCustomMcpPolicy(
+      admin({ servers: [{ url, scopes: ['User.Read', 'Mail.Read', 'Calendars.Read', 'Files.Read'] }] }),
+      null
+    )
+    expect(ok.allow).toBe(true)
+  })
+
+  it('has no m365.sharePoint switch: a true value is invalid and the field is gone from the policy', () => {
+    expect(readCustomMcpPolicy(admin({ m365: { enabled: true, sharePoint: true } }), null)).toMatchObject({
+      deniedRule: 'customMcp.invalid'
+    })
+    const p = readCustomMcpPolicy(admin({ m365: { enabled: true } }), null)
+    expect(p.m365).toEqual({ enabled: true })
+    expect('sharePoint' in p.m365).toBe(false)
+  })
+})
+
+describe('custom MCP exact URL match [REVIEW-B-P2-2]', () => {
+  const p = readCustomMcpPolicy(admin({ servers: [{ url: 'https://a.example/mcp' }] }), null)
+  it.each(['https://a.example/mcp?x=1', 'https://a.example/mcp#f', 'https://a.example/mcp?', 'https://a.example/mcp#'])(
+    'refuses %s while a servers list is in force',
+    (u) => {
+      expect(listedHttpsServer(p, u).listed).toBe(false)
+      expect(urlShapeRefusal(p, u)).toBe('customMcp.url')
+    }
+  )
+  it('still admits the canonical spellings', () => {
+    expect(listedHttpsServer(p, 'https://a.example/mcp/').listed).toBe(true)
+    expect(urlShapeRefusal(p, 'https://a.example/mcp/')).toBeNull()
+  })
+  it('an admin list entry carrying a query or fragment is invalid, not silently trimmed', () => {
+    expect(readCustomMcpPolicy(admin({ servers: [{ url: 'https://a.example/mcp?x=1' }] }), null).deniedRule).toBe(
+      'customMcp.invalid'
+    )
   })
 })
 
@@ -76,18 +167,18 @@ describe('custom MCP per-organisation allowlist', () => {
   const sha = 'b'.repeat(64)
   const full = {
     servers: [
-      { url: 'HTTPS://Mcp.Example.com:443/mcp/?x=1', tools: ['search', 'read'], scopes: ['docs.read'] },
+      { url: 'HTTPS://Mcp.Example.com:443/mcp/', tools: ['search', 'read'], scopes: ['docs.read'] },
       { command: { path: '/opt/srv', sha256: sha.toUpperCase() } }
     ],
     killSwitch: false,
-    m365: { enabled: true, sharePoint: false }
+    m365: { enabled: true }
   }
 
   it('defaults: no server list, no kill switch, m365 off', () => {
     expect(readCustomMcpPolicy(null, null)).toMatchObject({
       servers: null,
       killSwitch: false,
-      m365: { enabled: false, sharePoint: false }
+      m365: { enabled: false }
     })
   })
 
@@ -98,14 +189,7 @@ describe('custom MCP per-organisation allowlist', () => {
       { kind: 'url', url: 'https://mcp.example.com/mcp', tools: ['read', 'search'], scopes: ['docs.read'] },
       { kind: 'command', path: '/opt/srv', sha256: sha, tools: null, scopes: null }
     ])
-    expect(p.m365).toEqual({ enabled: true, sharePoint: false })
-  })
-
-  it('sharePoint only counts when m365 is enabled', () => {
-    expect(readCustomMcpPolicy(admin({ m365: { enabled: false, sharePoint: true } }), null).m365).toEqual({
-      enabled: false,
-      sharePoint: false
-    })
+    expect(p.m365).toEqual({ enabled: true })
   })
 
   it.each([
@@ -122,8 +206,8 @@ describe('custom MCP per-organisation allowlist', () => {
     ['scopes not array', { servers: [{ url: 'https://a.example/', scopes: 'x' }] }],
     ['killSwitch not boolean', { killSwitch: 'yes' }],
     ['m365 not object', { m365: true }],
-    ['m365 enabled missing', { m365: { sharePoint: true } }],
-    ['m365 sharePoint not boolean', { m365: { enabled: true, sharePoint: 1 } }]
+    ['m365 enabled missing', { m365: {} }],
+    ['m365 sharePoint switch (removed)', { m365: { enabled: true, sharePoint: 1 } }]
   ])('malformed block fails closed as customMcp.invalid: %s', (_name, block) => {
     expect(readCustomMcpPolicy(admin(block), null)).toMatchObject({ allow: false, deniedRule: 'customMcp.invalid' })
   })
@@ -134,7 +218,7 @@ describe('custom MCP per-organisation allowlist', () => {
   })
 
   it('per-user file can set the kill switch but cannot clear it', () => {
-    expect(readCustomMcpPolicy(null, admin({ killSwitch: true }))).toMatchObject({
+    expect(readCustomMcpPolicy(admin({ servers: [] }), admin({ killSwitch: true }))).toMatchObject({
       allow: false,
       killSwitch: true,
       deniedRule: 'customMcp.killSwitch'
@@ -171,30 +255,23 @@ describe('custom MCP per-organisation allowlist', () => {
     expect(p.servers).toEqual([{ kind: 'url', url: 'https://a.example', tools: ['t1'], scopes: ['s1'] }])
   })
 
-  it('a user list under an admin with no list restricts to the user list; never widens when admin lists', () => {
-    expect(readCustomMcpPolicy(null, admin({ servers: [{ url: 'https://u.example/' }] })).servers).toEqual([
-      { kind: 'url', url: 'https://u.example', tools: null, scopes: null }
-    ])
+  it('a user list never widens: with no admin list it supplies nothing, with an admin list it only narrows', () => {
+    expect(readCustomMcpPolicy(null, admin({ servers: [{ url: 'https://u.example/' }] })).servers).toBeNull()
     expect(
       readCustomMcpPolicy(admin({ servers: [] }), admin({ servers: [{ url: 'https://u.example/' }] })).servers
     ).toEqual([])
   })
 
   it('user m365 can only switch off', () => {
-    expect(
-      readCustomMcpPolicy(admin({ m365: { enabled: false } }), admin({ m365: { enabled: true, sharePoint: true } }))
-        .m365
-    ).toEqual({ enabled: false, sharePoint: false })
-    expect(
-      readCustomMcpPolicy(
-        admin({ m365: { enabled: true, sharePoint: true } }),
-        admin({ m365: { enabled: true, sharePoint: false } })
-      ).m365
-    ).toEqual({ enabled: true, sharePoint: false })
-    expect(
-      readCustomMcpPolicy(admin({ m365: { enabled: true, sharePoint: true } }), admin({ m365: { enabled: false } }))
-        .m365
-    ).toEqual({ enabled: false, sharePoint: false })
+    expect(readCustomMcpPolicy(admin({ m365: { enabled: false } }), admin({ m365: { enabled: true } })).m365).toEqual({
+      enabled: false
+    })
+    expect(readCustomMcpPolicy(admin({ m365: { enabled: true } }), admin({ m365: { enabled: true } })).m365).toEqual({
+      enabled: true
+    })
+    expect(readCustomMcpPolicy(admin({ m365: { enabled: true } }), admin({ m365: { enabled: false } })).m365).toEqual({
+      enabled: false
+    })
   })
 
   it('a malformed user servers list fails closed', () => {
@@ -218,7 +295,6 @@ describe('custom MCP per-organisation allowlist', () => {
       { servers: [{ url: 'https://a.example/', tools: ['t'] }] },
       { servers: [{ url: 'https://a.example/', scopes: ['s'] }] },
       { servers: [{ url: 'https://a.example/' }], m365: { enabled: true } },
-      { servers: [{ url: 'https://a.example/' }], m365: { enabled: true, sharePoint: true } },
       { servers: [{ url: 'https://a.example/' }], killSwitch: true },
       {}
     ]
