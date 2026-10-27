@@ -23,7 +23,7 @@ export interface ExportDirectoryRequest {
 export type ExportOutcome = { ok: true } | { ok: false; cancelled: true } | { ok: false; error: string }
 
 export type RecordOrigin = 'meeting-capture' | 'import' | 'user-typed' | 'derived'
-export type SkipReason = 'not-downloaded' | 'not-owner-content' | 'unreadable'
+export type SkipReason = 'not-downloaded' | 'not-owner-content' | 'unreadable' | 'unreachable'
 
 export type MeetingRead =
   | { status: 'ok'; markdown: string; modifiedAt: number; origin: RecordOrigin }
@@ -45,6 +45,8 @@ export interface DataExportDeps {
   readMeeting(file: string): Promise<MeetingRead>
   /** Records from the other exportable stores (assistants, user memory, derived knowledge), already decrypted by main. */
   extraRecords(): Promise<readonly ExtraRecord[]>
+  /** Stores `extraRecords` could not read this time (for example an unreachable Operator). Called after it; each one is listed in the manifest so an omission is never silent. */
+  extraSkips?(): Promise<readonly { store: DataStoreId; reason: SkipReason }[]>
   exportDirectory(request: ExportDirectoryRequest): Promise<ExportOutcome>
   now(): Date
   appVersion(): string
@@ -120,6 +122,7 @@ export function createDataExport(deps: DataExportDeps): () => Promise<DataExport
         ...(extra.derivedFrom ? { derivedFrom: extra.derivedFrom } : {})
       })
     }
+    for (const skip of (await deps.extraSkips?.()) ?? []) skipped.push({ store: skip.store, reason: skip.reason })
 
     const manifest = {
       v: 1,

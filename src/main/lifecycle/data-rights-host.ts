@@ -3,7 +3,6 @@ import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DATA_STORES } from '@shared/data-store-inventory'
 import type { DataExportDeps, ErasureHost } from '../features/data-rights'
-import type { ExtraRecord } from '../features/data-rights/data-export'
 import type { AssistantService } from '../features/assistants'
 import type { ArtifactRegistry } from '../features/artifacts'
 import type { DictationMemory } from '../features/dictation'
@@ -29,27 +28,7 @@ import { deleteAllMeetings } from '../recall'
 import { getSettings } from '../store'
 import { taskBrowserRuntime } from '../task-browser/task-browser-runtime'
 import { resolveMeetingsFolder } from '../transcripts'
-import { collectExtraRecords, type ExportedEntity } from './data-rights-export-records'
-
-/** What the Operator holds about this person in the meeting tables (metadata only), as one export record; none when unreachable. */
-async function operatorMeetingRecords(): Promise<ExtraRecord[]> {
-  try {
-    const data = await getMeetingParticipantService().exportServerData()
-    if (!data) return []
-    return [
-      {
-        store: 'participant-notes',
-        name: 'operator-meeting-data',
-        sourceId: 'operator-meeting-data',
-        origin: 'derived',
-        modifiedAt: Date.now(),
-        text: JSON.stringify(data, null, 2)
-      }
-    ]
-  } catch {
-    return []
-  }
-}
+import { collectExtraRecords, operatorMeetingExport, type ExportedEntity } from './data-rights-export-records'
 
 export interface ProductionDataRightsParts {
   artifacts: Pick<ArtifactRegistry, 'clear'>
@@ -159,6 +138,7 @@ export function createProductionDataRights(parts: ProductionDataRightsParts): {
       return { failed: receipt.failed }
     }
   }
+  let operatorOmitted = false
   const exportDeps: Omit<DataExportDeps, 'now'> = {
     listMeetingFiles: ownedMeetings,
     async readMeeting(file) {
@@ -172,18 +152,24 @@ export function createProductionDataRights(parts: ProductionDataRightsParts): {
         return { status: error instanceof MeetingNotDownloadedError ? 'not-downloaded' : 'unreadable' }
       }
     },
-    extraRecords: async () => [
-      ...(await collectExtraRecords({
-        async assistants() {
-          const listed = await parts.assistants.list()
-          return listed.ok ? listed.assistants.filter((assistant) => !assistant.system) : []
-        },
-        userMemory: () => parts.userMemory.list(),
-        dictionary: () => parts.dictionary.dictionaryList(),
-        brainEntities: exportedEntities
-      })),
-      ...(await operatorMeetingRecords())
-    ],
+    extraRecords: async () => {
+      const operator = await operatorMeetingExport(getMeetingParticipantService(), Date.now)
+      operatorOmitted = operator.omitted
+      return [
+        ...(await collectExtraRecords({
+          async assistants() {
+            const listed = await parts.assistants.list()
+            return listed.ok ? listed.assistants.filter((assistant) => !assistant.system) : []
+          },
+          userMemory: () => parts.userMemory.list(),
+          dictionary: () => parts.dictionary.dictionaryList(),
+          brainEntities: exportedEntities
+        })),
+        ...operator.records
+      ]
+    },
+    // An unreachable Operator is named in the manifest rather than silently left out of the export.
+    extraSkips: async () => (operatorOmitted ? [{ store: 'participant-notes', reason: 'unreachable' }] : []),
     exportDirectory: (request) => exportService.exportDirectory(request),
     appVersion: () => app.getVersion()
   }
