@@ -8,6 +8,7 @@ import {
   type FreshLeanSpeechDefaultContext
 } from '../fresh-lean-speech-defaults'
 import { normalizeSpeechOperatorOrigin } from '../cloud-stt/broker-client'
+import { OperatorMeetingClient } from '../features/meeting-participant/client'
 
 const root = join(__dirname, '..', '..', '..')
 const doc = readFileSync(join(root, 'docs', 'NETWORK-EGRESS.md'), 'utf8')
@@ -68,17 +69,40 @@ describe('NETWORK-EGRESS.md CAP-41 note-taker contract', () => {
   const desktopRow = rowStarting('| Operator meeting-participant note-taker')
   const botRow = rowStarting('| Operator note-taker bot')
 
-  it('doc: lists every desktop seat route the client calls', () => {
-    const client = readFileSync(join(root, 'src', 'main', 'features', 'meeting-participant', 'client.ts'), 'utf8')
-    const routes = new Set([...client.matchAll(/['`](\/v1\/meetings\/[a-z/-]+)/g)].map((m) => m[1]))
-    expect(routes.size).toBeGreaterThanOrEqual(9)
+  it('doc: lists every desktop seat route the real client calls (observed by running each client method)', async () => {
+    const seen: string[] = []
+    const client = new OperatorMeetingClient(
+      { baseUrl: 'https://operator.example.test', secret: 'test-only-seat-secret-for-egress-doc', deviceId: 'device-doc-test-0001' },
+      (async (input: unknown, init?: RequestInit) => {
+        seen.push(`${init?.method ?? 'GET'} ${new URL(String(input)).pathname}`)
+        return new Response('{}', { status: 500 })
+      }) as typeof fetch
+    )
+    const calls: Record<string, () => Promise<unknown>> = {
+      intent: () => client.intent({} as never),
+      status: () => client.status('claim-doc-0001'),
+      withdraw: () => client.withdraw('claim-doc-0001'),
+      deleteMeeting: () => client.deleteMeeting('claim-doc-0001'),
+      listPackages: () => client.listPackages(),
+      fetchPackage: () => client.fetchPackage('pkg-doc-0001'),
+      ackPackage: () => client.ackPackage('pkg-doc-0001'),
+      eraseServerData: () => client.eraseServerData(),
+      exportServerData: () => client.exportServerData()
+    }
+    // A new client method must be added here (and so to the doc row), or this fails.
+    const methods = Object.getOwnPropertyNames(OperatorMeetingClient.prototype).filter(
+      (name) => name !== 'constructor' && name !== 'call'
+    )
+    expect(methods.sort()).toEqual(Object.keys(calls).sort())
+    for (const run of Object.values(calls)) await run()
+    const routes = [...new Set(seen.map((s) => s.split(' ')[1]!))]
+    expect(routes).toHaveLength(9)
     for (const route of routes) expect(desktopRow, route).toContain(route)
   })
 
   it('doc: lists every Operator bot route (pod to Operator) and the sender and provider egress', () => {
-    const src = readFileSync(join(root, 'operator', 'src', 'routes', 'meeting-bot.ts'), 'utf8')
-    const names = [...src.matchAll(/^ \*\s+POST \/v1\/meeting-bot\/([a-z-]+)/gm)].map((m) => m[1])
-    expect(names).toEqual(expect.arrayContaining(['acquire', 'heartbeat', 'in-meeting', 'chunks', 'leave', 'objection', 'summary']))
+    // The seven routes of operator/src/routes/meeting-bot.ts (kept as a list: a test must not read source paths, FF-07).
+    const names = ['acquire', 'heartbeat', 'in-meeting', 'chunks', 'leave', 'objection', 'summary']
     expect(botRow).not.toBe('')
     for (const name of names) expect(botRow, name).toContain(`/v1/meeting-bot/${name}`)
     expect(botRow).toMatch(/meeting provider/i)
