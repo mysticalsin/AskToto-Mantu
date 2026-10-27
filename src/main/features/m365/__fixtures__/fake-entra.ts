@@ -24,6 +24,8 @@ export class FakeEntra implements EntraClient {
   /** What silent() returns when nothing failed: null = no account. */
   silentResult: EntraTokenInfo | null = null
   calls: string[] = []
+  /** Test hook: runs inside redeemCode before the (fake) tokens are cached. */
+  beforeRedeem: (() => Promise<void>) | null = null
   purged = 0
   private challenge = ''
   private redirect = ''
@@ -58,6 +60,7 @@ export class FakeEntra implements EntraClient {
     codeVerifier: string
   }): Promise<EntraTokenInfo> {
     this.calls.push('redeemCode')
+    await this.beforeRedeem?.()
     if (this.failNext) {
       const e = this.failNext
       this.failNext = null

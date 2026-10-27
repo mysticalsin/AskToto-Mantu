@@ -58,7 +58,8 @@ const ERROR_TEXT: Record<M365ViewError, string> = {
   busy: 'Another connection attempt is already running.',
   timeout: 'The browser step took too long. Try again.',
   cancelled: 'The connection was cancelled.',
-  account_mismatch: 'The Microsoft account must be the one you are signed in to Métis with.'
+  account_mismatch: 'The Microsoft account must be the one you are signed in to Métis with.',
+  disconnect_failed: 'Métis could not remove the saved Microsoft sign-in, so you are still connected. Try again.'
 }
 
 interface StatusCopy {

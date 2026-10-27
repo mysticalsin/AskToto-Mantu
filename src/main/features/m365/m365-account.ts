@@ -24,7 +24,7 @@ export interface M365StatusView {
   /** Allowlisted scope names (no URL prefix) actually granted. */
   grantedScopes: string[]
   /** Closed-vocabulary reason, never raw Entra text. */
-  error?: EntraErrorKind | 'scope_refused' | 'busy' | 'timeout' | 'cancelled' | 'account_mismatch'
+  error?: EntraErrorKind | 'scope_refused' | 'busy' | 'timeout' | 'cancelled' | 'account_mismatch' | 'disconnect_failed'
   adminConsentUrl?: string
 }
 
@@ -81,6 +81,9 @@ function names(raw: readonly string[]): string[] {
 
 export function createM365Account(deps: M365AccountDeps): M365Account {
   let connecting = false
+  /** Bumped by sign-out and disconnect: a Connect that began earlier must not write tokens or state afterwards. */
+  let generation = 0
+  let pending: { cancel: () => void } | null = null
 
   const gate = (): M365StatusView | null => {
     const cfg = deps.readConfig()
@@ -143,6 +146,11 @@ export function createM365Account(deps: M365AccountDeps): M365Account {
     return view
   }
 
+  function invalidateConnect(): void {
+    generation += 1
+    pending?.cancel()
+  }
+
   const clearState = async (): Promise<void> => {
     try {
       await deps.state?.clear()
@@ -189,6 +197,7 @@ export function createM365Account(deps: M365AccountDeps): M365Account {
     },
 
     async disconnect() {
+      invalidateConnect()
       let outcome = 'disconnected'
       try {
         await deps.client.removeAll()
@@ -201,10 +210,13 @@ export function createM365Account(deps: M365AccountDeps): M365Account {
       } catch {
         /* audit must not undo the erasure */
       }
+      // Honest status: a refresh token may still be cached, so the owner is not told they are disconnected.
+      if (outcome !== 'disconnected') return { status: 'connected', grantedScopes: [], error: 'disconnect_failed' }
       return { status: 'not_connected', grantedScopes: [] }
     },
 
     async onSignedOut() {
+      invalidateConnect()
       await clearState()
     },
 
@@ -223,6 +235,7 @@ export function createM365Account(deps: M365AccountDeps): M365Account {
       if (!owner) return { status: 'blocked_by_policy', grantedScopes: [], error: 'account_mismatch' }
       if (connecting) return { status: 'not_connected', grantedScopes: [], error: 'busy' }
       connecting = true
+      const myGeneration = generation
       let session: Awaited<ReturnType<typeof startLoopback>> | null = null
       try {
         const state = newState()
@@ -232,6 +245,7 @@ export function createM365Account(deps: M365AccountDeps): M365Account {
         } catch {
           return { status: 'not_connected', grantedScopes: [], error: 'busy' }
         }
+        pending = session
         const redirectUri = session.redirectUri
         try {
           const url = await deps.client.authCodeUrl({
@@ -252,6 +266,22 @@ export function createM365Account(deps: M365AccountDeps): M365Account {
         if (got.kind === 'error') return failure(got.text, { scopes, redirectUri })
         try {
           const info = await deps.client.redeemCode({ code: got.code, scopes, redirectUri, codeVerifier: verifier })
+          // Sign-out or disconnect (or a different session) while the code was being redeemed: the cache plugin has
+          // just written tokens, so remove them again and record nothing.
+          const now = deps.sessionAccount()
+          if (
+            generation !== myGeneration ||
+            !now ||
+            now.email.trim().toLowerCase() !== owner.email.trim().toLowerCase()
+          ) {
+            try {
+              await deps.client.removeAccount(info.username.toLowerCase())
+            } catch {
+              /* best effort; the sign-out credential clearer also removes the cache file */
+            }
+            await clearState()
+            return { status: 'not_connected', grantedScopes: [], error: 'cancelled' }
+          }
           const guard = (await tenantGuard(info, cfg.tenantId)) ?? (await identityGuard(info, owner))
           if (guard) {
             await clearState()
@@ -265,6 +295,7 @@ export function createM365Account(deps: M365AccountDeps): M365Account {
         }
       } finally {
         session?.cancel()
+        if (pending === session) pending = null
         connecting = false
       }
     }
