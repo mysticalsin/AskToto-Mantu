@@ -195,7 +195,7 @@ describe('explicit speech-pack service boundary', () => {
           platform: 'darwin' as const,
           arch: 'arm64' as const,
           appVersion: '2.12.0',
-          electronVersion: '43.6.0',
+          electronVersion: '43.8.3',
           sourceCommit: 'a'.repeat(40),
           coreFiles: [],
           identity: 'b'.repeat(64)
@@ -247,7 +247,7 @@ describe('explicit speech-pack service boundary', () => {
         platform: 'darwin' as const,
         arch: 'arm64' as const,
         appVersion: '2.1.0',
-        electronVersion: '43.6.0',
+        electronVersion: '43.8.3',
         sourceCommit: 'a'.repeat(40),
         coreFiles: [],
         identity: 'b'.repeat(64)

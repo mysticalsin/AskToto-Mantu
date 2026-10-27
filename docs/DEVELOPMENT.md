@@ -19,7 +19,7 @@ version risks a native-module ABI mismatch with `sherpa-onnx-node` (see §4).
 
 `@dust-tt/client@1.2.6` still declares its publisher's exact Node 20.19.2 build environment, so npm
 prints one upstream `EBADENGINE` warning on install. Métis uses only its compiled `DustAPI` client.
-The application now pins Electron 43.6.0, whose runtime is Node 24.20.0; this is distinct from the
+The application now pins Electron 43.8.3, whose runtime is Node 24.22.0; this is distinct from the
 Node 22.22.3 build host. The warning does not establish account-integration compatibility: test Dust
 authentication and API workflows on each target platform. The unused bundled MCP server tree is removed from installers
 and verified from the finished `app.asar` by `scripts/check-packaged-runtime.mjs`.

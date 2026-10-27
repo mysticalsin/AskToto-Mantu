@@ -20,7 +20,7 @@ const packageInventoryPayload = {
   platform: 'win32',
   arch: 'x64',
   appVersion: '2.0.0',
-  electronVersion: '43.6.0',
+  electronVersion: '43.8.3',
   sourceCommit: 'a'.repeat(40),
   coreFiles: [
     {

@@ -34,7 +34,7 @@ async function fixture(profile: 'full' | 'lean' = 'lean'): Promise<string> {
     platform: 'darwin' as const,
     arch: 'arm64' as const,
     appVersion: '2.1.0',
-    electronVersion: '43.6.0',
+    electronVersion: '43.8.3',
     sourceCommit: 'a'.repeat(40),
     coreFiles
   }
@@ -59,7 +59,7 @@ describe('readPackageRuntimeContract', () => {
         appVersion: '2.1.0',
         platform: 'darwin',
         arch: 'arm64',
-        electronVersion: '43.6.0'
+        electronVersion: '43.8.3'
       })
     ).resolves.toMatchObject({ status: 'legacy-full', profile: 'full' })
   })
@@ -75,7 +75,7 @@ describe('readPackageRuntimeContract', () => {
         appVersion: '2.1.0',
         platform: 'darwin',
         arch: 'arm64',
-        electronVersion: '43.6.0'
+        electronVersion: '43.8.3'
       })
     ).resolves.toMatchObject({ status: 'legacy-full', profile: 'full', inventory: null })
   })
@@ -89,7 +89,7 @@ describe('readPackageRuntimeContract', () => {
         appVersion: '2.1.0',
         platform: 'darwin',
         arch: 'arm64',
-        electronVersion: '43.6.0'
+        electronVersion: '43.8.3'
       })
     ).resolves.toMatchObject({ status: 'verified', profile: 'lean' })
   })
@@ -105,7 +105,7 @@ describe('readPackageRuntimeContract', () => {
         appVersion: '2.1.0',
         platform: 'darwin',
         arch: 'arm64',
-        electronVersion: '43.6.0'
+        electronVersion: '43.8.3'
       })
     ).resolves.toMatchObject({ status: 'invalid', reason: 'inventory-missing' })
 
@@ -116,7 +116,7 @@ describe('readPackageRuntimeContract', () => {
         appVersion: '2.1.0',
         platform: 'darwin',
         arch: 'arm64',
-        electronVersion: '43.6.0'
+        electronVersion: '43.8.3'
       })
     ).resolves.toMatchObject({ status: 'invalid', reason: 'profile-mismatch' })
   })
@@ -131,7 +131,7 @@ describe('readPackageRuntimeContract', () => {
         appVersion: '2.1.0',
         platform: 'darwin',
         arch: 'arm64',
-        electronVersion: '43.6.0'
+        electronVersion: '43.8.3'
       })
     ).resolves.toMatchObject({ status: 'invalid' })
   })
@@ -144,7 +144,7 @@ describe('readPackageRuntimeContract', () => {
       appVersion: '2.1.0',
       platform: 'darwin' as const,
       arch: 'arm64' as const,
-      electronVersion: '43.6.0'
+      electronVersion: '43.8.3'
     }
     await expect(readPackageRuntimeContract(options)).resolves.toMatchObject({ status: 'verified', profile: 'lean' })
     await expect(readPackageRuntimeContract({ ...options, compiledProfile: 'full' })).resolves.toMatchObject({
@@ -174,7 +174,7 @@ describe('readPackageRuntimeContract', () => {
         appVersion: '2.1.0',
         platform: 'darwin',
         arch: 'arm64',
-        electronVersion: '43.6.0'
+        electronVersion: '43.8.3'
       })
     ).resolves.toMatchObject({ status: 'invalid', reason: 'inventory-invalid' })
 
@@ -184,7 +184,7 @@ describe('readPackageRuntimeContract', () => {
       platform: 'darwin',
       arch: 'universal',
       appVersion: '2.1.0',
-      electronVersion: '43.6.0',
+      electronVersion: '43.8.3',
       sourceCommit: 'a'.repeat(40),
       coreFiles: [
         {
@@ -208,7 +208,7 @@ describe('readPackageRuntimeContract', () => {
         appVersion: '2.1.0',
         platform: 'darwin',
         arch: 'arm64',
-        electronVersion: '43.6.0'
+        electronVersion: '43.8.3'
       })
     ).resolves.toMatchObject({ status: 'invalid', reason: 'target-mismatch' })
   })
@@ -221,7 +221,7 @@ describe('readPackageRuntimeContract', () => {
       appVersion: '2.1.0',
       platform: 'darwin',
       arch: 'arm64',
-      electronVersion: '43.6.0'
+      electronVersion: '43.8.3'
     })
     const first = await provider()
     await writeFile(join(root, 'package-inventory.json'), '{}')
@@ -240,7 +240,7 @@ describe('readPackageRuntimeContract', () => {
         appVersion: '2.1.0',
         platform: 'darwin',
         arch: 'arm64',
-        electronVersion: '43.6.0'
+        electronVersion: '43.8.3'
       })
     ).resolves.toMatchObject({ status: 'invalid', reason: 'inventory-invalid' })
   })

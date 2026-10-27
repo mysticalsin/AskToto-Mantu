@@ -928,7 +928,7 @@ describe('exclusive onboarding stage (never a mid-flow card)', () => {
     })
     expect(exclusiveMayUseSimpleFullScreen(true)).toBe(false)
     expect(exclusiveMayUseSimpleFullScreen(false)).toBe(true)
-    expect(exclusiveOsFullscreenAllowed({ electronVersion: '43.6.0', allowSfsEnv: '1' })).toBe(false)
+    expect(exclusiveOsFullscreenAllowed({ electronVersion: '43.8.3', allowSfsEnv: '1' })).toBe(false)
     expect(exclusiveOsFullscreenAllowed({ electronVersion: '39.8.10', allowSfsEnv: '1' })).toBe(true)
     expect(exclusiveOsFullscreenAllowed({ electronVersion: '39.8.10' })).toBe(false)
     expect(index).toMatch(/overlayWindowChrome\(onboardingLive\)/)

@@ -52,7 +52,7 @@ function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'provenance-fixture-'))
   writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'metis', version: VERSION }, null, 2))
   mkdirSync(join(root, 'node_modules', 'electron'), { recursive: true })
-  writeFileSync(join(root, 'node_modules', 'electron', 'package.json'), JSON.stringify({ version: '43.6.0' }))
+  writeFileSync(join(root, 'node_modules', 'electron', 'package.json'), JSON.stringify({ version: '43.8.3' }))
   mkdirSync(join(root, 'node_modules', 'electron-builder'), { recursive: true })
   writeFileSync(join(root, 'node_modules', 'electron-builder', 'package.json'), JSON.stringify({ version: '26.15.3' }))
   writeFileSync(join(root, 'electron-builder.yml'), 'base config for the fixture\n')
@@ -199,7 +199,7 @@ test('stage records the runner image, Node, Electron, electron-builder and per-f
       image_version: e.ImageVersion
     })
     assert.equal(record.node, NODE_VERSION)
-    assert.equal(record.electron, '43.6.0')
+    assert.equal(record.electron, '43.8.3')
     assert.equal(record.electron_builder, '26.15.3')
     assert.equal(record.platform, VARIANTS['mac-qa-identity'].platform)
     assert.deepEqual(record.run, { id: Number(e.GITHUB_RUN_ID), attempt: Number(e.GITHUB_RUN_ATTEMPT) })

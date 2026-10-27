@@ -29,7 +29,7 @@ function inventory(): PackageInventoryV1 {
     platform: 'darwin' as const,
     arch: 'arm64' as const,
     appVersion: '1.9.7',
-    electronVersion: '43.6.0',
+    electronVersion: '43.8.3',
     sourceCommit: 'a'.repeat(40),
     coreFiles: [
       { path: 'intelligence/index.html', bytes: 8, sha256: sha('index\n\n') },

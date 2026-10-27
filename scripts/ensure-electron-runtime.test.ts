@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-const EXPECTED = '43.6.0'
+const EXPECTED = '43.8.3'
 const HOST_PLATFORM = 'darwin'
 const HOST_ARCH = 'x64'
 const NODE = '/fixture/node'
@@ -37,7 +37,7 @@ function rootFixture(wrapperVersion = EXPECTED): {
       'node_modules/electron': { version: EXPECTED }
     }
   }))
-  // Complete published Electron 43.6.0 package shape relevant to this boundary.
+  // Complete published Electron 43.8.3 package shape relevant to this boundary.
   writeFileSync(join(electronDir, 'package.json'), JSON.stringify({
     name: 'electron',
     version: wrapperVersion,
@@ -182,7 +182,7 @@ describe('ensureElectronRuntime', () => {
     const { ensureElectronRuntime } = await loadHelper()
 
     await expect(ensureElectronRuntime(options(fixture.root, run))).rejects.toThrow(
-      'Electron npm package version mismatch: locked 43.6.0, installed 43.5.1.'
+      'Electron npm package version mismatch: locked 43.8.3, installed 43.5.1.'
     )
     expect(run).not.toHaveBeenCalled()
   })
@@ -228,8 +228,8 @@ describe('ensureElectronRuntime', () => {
 
   it.each([
     ['version', { electron: '40.10.3', platform: HOST_PLATFORM, arch: HOST_ARCH }, '40.10.3/darwin/x64'],
-    ['platform', { electron: EXPECTED, platform: 'win32', arch: HOST_ARCH }, '43.6.0/win32/x64'],
-    ['architecture', { electron: EXPECTED, platform: HOST_PLATFORM, arch: 'arm64' }, '43.6.0/darwin/arm64']
+    ['platform', { electron: EXPECTED, platform: 'win32', arch: HOST_ARCH }, '43.8.3/win32/x64'],
+    ['architecture', { electron: EXPECTED, platform: HOST_PLATFORM, arch: 'arm64' }, '43.8.3/darwin/arm64']
   ])('fails closed without reinstalling when an existing binary reports a different %s', async (_label, reported, display) => {
     const fixture = rootFixture()
     writeRuntime(fixture)
@@ -242,7 +242,7 @@ describe('ensureElectronRuntime', () => {
     const { ensureElectronRuntime } = await loadHelper()
 
     await expect(ensureElectronRuntime(options(fixture.root, run))).rejects.toThrow(
-      `Electron runtime mismatch: expected 43.6.0/darwin/x64, reported ${display}.`
+      `Electron runtime mismatch: expected 43.8.3/darwin/x64, reported ${display}.`
     )
     expect(run).toHaveBeenCalledOnce()
   })

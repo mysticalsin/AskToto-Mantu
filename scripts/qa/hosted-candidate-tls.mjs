@@ -57,7 +57,7 @@ export const TLS_RESIDUALS = Object.freeze({
 const ID_KEYS = ['candidate_run', 'producer_commit', 'installer_sha256', 'version', 'harness_commit', 'platform']
 const HASH40 = /^[0-9a-f]{40}$/
 const HASH64 = /^[0-9a-f]{64}$/
-const ELECTRON = '43.6.0'
+const ELECTRON = '43.8.3'
 const TOOL = '/opt/homebrew/opt/openssl@3/bin/openssl'
 const TOOL_REAL = '/opt/homebrew/Cellar/openssl@3/3.6.4/bin/openssl'
 const IMAGE = '20260907.0351.1'
@@ -608,7 +608,7 @@ export async function candidateOperation(expected, operation, ports, budgetMs) {
     const { app, net } = load('electron')
     const path = load('node:path')
     if (!app.isReady()) return { code: 'not-ready' }
-    if (process.versions.electron !== '43.6.0' || app.getVersion() !== expected.version) {
+    if (process.versions.electron !== '43.8.3' || app.getVersion() !== expected.version) {
       return { code: 'runtime-mismatch' }
     }
     const inside = (value) => {

@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 
 const root = process.cwd()
-const electronVersion = '43.6.0'
+const electronVersion = '43.8.3'
 const workerLoader = join(root, 'out', 'main', 'meeting-speech-worker.js')
 const workerBytecode = join(root, 'out', 'main', 'meeting-speech-worker.jsc')
 const sharedTestFiles = [

@@ -54,7 +54,7 @@ const leanContract: PackageRuntimeContract = {
     platform: 'darwin',
     arch: 'arm64',
     appVersion: '2.12.0',
-    electronVersion: '43.6.0',
+    electronVersion: '43.8.3',
     sourceCommit: 'a'.repeat(40),
     coreFiles: [],
     identity: 'b'.repeat(64)

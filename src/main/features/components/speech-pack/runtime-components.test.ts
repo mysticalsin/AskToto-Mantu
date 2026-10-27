@@ -11,7 +11,7 @@ import {
 const host: OptionalRuntimeHostFacts = {
   platform: 'darwin',
   arch: 'arm64',
-  electronVersion: '43.6.0',
+  electronVersion: '43.8.3',
   nodeAbi: '140',
   napiVersion: '10',
   chromiumVersion: '140.0.0.0'
@@ -27,7 +27,7 @@ function verified(over: Partial<PackageInventoryV1> = {}, profile: 'full' | 'lea
       platform: 'darwin',
       arch: 'arm64',
       appVersion: '2.1.0',
-      electronVersion: '43.6.0',
+      electronVersion: '43.8.3',
       sourceCommit: 'a'.repeat(40),
       coreFiles: [],
       identity: 'b'.repeat(64),

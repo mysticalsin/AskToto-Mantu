@@ -40,3 +40,23 @@ it('keeps every locked DOMPurify copy at or above the CI advisory floor', () => 
     ).toBe(true)
   }
 })
+
+it('SEC-DEPS keeps Electron at or above the advisory floor (43.8.1, GHSA-jr5w-w6x2-84p9)', () => {
+  const pkg = JSON.parse(readFileSync(join(__dirname, '..', 'package.json'), 'utf8')) as {
+    devDependencies: Record<string, string>
+  }
+  const lock = JSON.parse(readFileSync(join(__dirname, '..', 'package-lock.json'), 'utf8')) as {
+    packages: Record<string, { version?: string }>
+  }
+  const atLeast = (version: string | undefined, floor: [number, number, number]): boolean => {
+    const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(version ?? '')
+    if (!match) return false
+    const parts = match.slice(1, 4).map(Number)
+    for (let i = 0; i < 3; i++) {
+      if (parts[i] !== floor[i]) return parts[i] > floor[i]
+    }
+    return true
+  }
+  expect(atLeast(pkg.devDependencies.electron, [43, 8, 1]), `package.json electron ${pkg.devDependencies.electron}`).toBe(true)
+  expect(atLeast(lock.packages['node_modules/electron']?.version, [43, 8, 1]), 'locked electron').toBe(true)
+})

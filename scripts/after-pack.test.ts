@@ -105,9 +105,9 @@ describe('afterPack Windows runtime verification', () => {
       packager: {
         appInfo: { productFilename: 'Metis' },
         config: {
-          electronVersion: '43.6.0',
+          electronVersion: '43.8.3',
           electronDownload: {
-            checksums: { 'electron-v43.6.0-win32-x64.zip': createHash('sha256').update(archive).digest('hex') }
+            checksums: { 'electron-v43.8.3-win32-x64.zip': createHash('sha256').update(archive).digest('hex') }
           }
         }
       }

@@ -142,11 +142,11 @@ describe('lean package factory template cleanup', () => {
   })
 
   it('selects the verified architecture-specific custom Mac Electron archive', () => {
-    expect(electronFactoryArchivePath('/selected/resources/electron-dist', '43.6.0', 'darwin', 'arm64')).toBe(
-      join('/selected/resources/electron-dist', 'electron-v43.6.0-darwin-arm64.zip')
+    expect(electronFactoryArchivePath('/selected/resources/electron-dist', '43.8.3', 'darwin', 'arm64')).toBe(
+      join('/selected/resources/electron-dist', 'electron-v43.8.3-darwin-arm64.zip')
     )
-    expect(electronFactoryArchivePath('/selected/resources/electron-dist', '43.6.0', 'darwin', 'x64')).toBe(
-      join('/selected/resources/electron-dist', 'electron-v43.6.0-darwin-x64.zip')
+    expect(electronFactoryArchivePath('/selected/resources/electron-dist', '43.8.3', 'darwin', 'x64')).toBe(
+      join('/selected/resources/electron-dist', 'electron-v43.8.3-darwin-x64.zip')
     )
   })
 })
