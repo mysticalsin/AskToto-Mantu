@@ -31,11 +31,14 @@ const entry = (sourceId: string, bytes: number, label?: string): ContextManifest
   ...(label ? { label } : {})
 })
 
+type Research = NonNullable<Parameters<typeof createBrainContextDispatch>[0]['research']>
+
 function setup(
-  research: Parameters<typeof createBrainContextDispatch>[0]['research'],
+  researchIn: Omit<Research, 'question'> & { question?: Research['question'] },
   extra: Partial<Parameters<typeof createBrainContextDispatch>[0]> = {}
 ) {
-  const req: { id: string; prompt: string; transcript: string; brainContext?: string } = {
+  const research: Research = { question: () => 'Find the synthetic roadmap', ...researchIn }
+  const req: { id: string; prompt: string; transcript: string; brainContext?: string; researchContext?: string } = {
     id: 'turn-research-1',
     prompt: 'Find the synthetic roadmap',
     transcript: 'THEM: synthetic private meeting line'
@@ -70,7 +73,10 @@ describe('research in the brain context dispatch (CAP-30)', () => {
     expect(gather.mock.calls[0][0]).toBe('Find the synthetic roadmap')
     expect(gather.mock.calls[0][0]).not.toContain('private meeting line')
     expect(gather.mock.calls[0][1]).toBeInstanceOf(AbortSignal)
-    expect(t.req.brainContext).toContain('<context-data origin="connector" authority="data" source="Fake Wiki/search">')
+    expect(t.req.researchContext).toContain(
+      '<context-data origin="connector" authority="data" source="Fake Wiki/search">'
+    )
+    expect(t.req.brainContext).toBeUndefined()
     expect(t.applied[0]).toEqual([entry('mcp-fake-search', b.length, 'Fake Wiki')])
   })
 
@@ -84,8 +90,8 @@ describe('research in the brain context dispatch (CAP-30)', () => {
     const t = setup({ gather })
     t.brain.dispatch(undefined, t.dispatch)
     await vi.waitFor(() => expect(t.dispatch).toHaveBeenCalledTimes(1))
-    expect(t.req.brainContext?.length).toBeLessThanOrEqual(8000)
-    expect(t.req.brainContext).toContain('synthetic small')
+    expect(t.req.researchContext?.length).toBeLessThanOrEqual(8000)
+    expect(t.req.researchContext).toContain('synthetic small')
     expect(t.applied[0].map((e) => e.sourceId)).toEqual(['mcp-a-small'])
   })
 
@@ -99,7 +105,7 @@ describe('research in the brain context dispatch (CAP-30)', () => {
     const t = setup({ gather })
     t.brain.dispatch(undefined, t.dispatch)
     await vi.waitFor(() => expect(t.dispatch).toHaveBeenCalledTimes(1))
-    expect(t.req.brainContext).toBeUndefined()
+    expect(t.req.researchContext).toBeUndefined()
     expect(t.applied[0]).toEqual([])
   })
 
@@ -113,7 +119,7 @@ describe('research in the brain context dispatch (CAP-30)', () => {
     const t = setup({ gather }, { currentOwner: () => current })
     t.brain.dispatch(undefined, t.dispatch)
     await vi.waitFor(() => expect(t.dispatch).toHaveBeenCalledTimes(1))
-    expect(t.req.brainContext).toBeUndefined()
+    expect(t.req.researchContext).toBeUndefined()
     expect(t.applied[0]).toEqual([])
   })
 
@@ -167,22 +173,50 @@ describe('research in the brain context dispatch (CAP-30)', () => {
     expect(gather).not.toHaveBeenCalled()
   })
 
-  it('no question means no research', async () => {
+  it('no captured question means no research, whatever the prompt holds', async () => {
     const gather = vi.fn(async () => ({ blocks: [], sources: [] }))
-    const t = setup({ gather })
-    t.req.prompt = '   '
+    const t = setup({ gather, question: () => undefined })
     t.brain.dispatch(undefined, t.dispatch)
     await vi.waitFor(() => expect(t.dispatch).toHaveBeenCalledTimes(1))
     expect(gather).not.toHaveBeenCalled()
   })
 
-  it('sends only the redacted question to research', async () => {
+  it('research reads the captured question, never req.prompt', async () => {
     const gather = vi.fn(async (_prompt: string) => ({ blocks: [], sources: [] }))
     const t = setup({ gather })
-    t.req.prompt = 'plan, key sk-test-not-a-real-key-0123456789abcdef'
+    t.req.prompt = 'prompt that now holds THEM: synthetic private meeting line'
     t.brain.dispatch(undefined, t.dispatch)
     await vi.waitFor(() => expect(t.dispatch).toHaveBeenCalledTimes(1))
-    expect(gather.mock.calls[0][0]).not.toContain('sk-test-not-a-real-key-0123456789abcdef')
+    expect(gather.mock.calls[0][0]).toBe('Find the synthetic roadmap')
+  })
+
+  it('runs the fan-out once per ask: retries, failovers and hedged legs reuse it (REVIEW-S1419-P2-2)', async () => {
+    const b = block('synthetic hit')
+    const gather = vi.fn(async () => ({ blocks: [b], sources: [entry('mcp-a-b', b.length, 'Fake')] }))
+    const t = setup({ gather })
+    for (let i = 0; i < 3; i++) {
+      t.dispatch.mockClear()
+      t.brain.dispatch(undefined, t.dispatch)
+      await vi.waitFor(() => expect(t.dispatch).toHaveBeenCalledTimes(1))
+      expect(t.req.researchContext).toContain('synthetic hit')
+    }
+    await t.brain.refresh()
+    expect(gather).toHaveBeenCalledTimes(1)
+  })
+
+  it('a shared fan-out is dropped, not rerun, once the owner changed between attempts', async () => {
+    let current = owner
+    const b = block('synthetic hit')
+    const gather = vi.fn(async () => ({ blocks: [b], sources: [entry('mcp-a-b', b.length)] }))
+    const t = setup({ gather }, { currentOwner: () => current })
+    t.brain.dispatch(undefined, t.dispatch)
+    await vi.waitFor(() => expect(t.dispatch).toHaveBeenCalledTimes(1))
+    current = { ...owner, authSessionGeneration: 9 }
+    t.dispatch.mockClear()
+    t.brain.dispatch(undefined, t.dispatch)
+    await vi.waitFor(() => expect(t.dispatch).toHaveBeenCalledTimes(1))
+    expect(gather).toHaveBeenCalledTimes(1)
+    expect(t.req.researchContext).toBeUndefined()
   })
 })
 

@@ -1699,14 +1699,14 @@ export function App(): JSX.Element {
         // blank Enter ("look at my screen"). screenAsk keeps governing exactly those explicit paths.
         setView('answer')
         setCollapsed(false)
-        const id = ask.run({ mode: 'answer', prompt: q, history: historyRef.current })
+        const id = ask.run({ mode: 'answer', prompt: q, inputOrigin: 'user-typed', history: historyRef.current })
         pendingUserRef.current = { id, q }
       }
     } else {
       if (!q) return
       setView('answer')
       setCollapsed(false)
-      const id = ask.run({ mode: 'answer', prompt: q, history: historyRef.current })
+      const id = ask.run({ mode: 'answer', prompt: q, inputOrigin: 'user-typed', history: historyRef.current })
       pendingUserRef.current = { id, q } // recorded into memory when it completes
     }
     setInput('')

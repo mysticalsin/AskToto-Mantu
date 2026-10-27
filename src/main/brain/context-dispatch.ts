@@ -67,7 +67,7 @@ export interface BrainContextDispatchDeps {
   getSettings: () => Settings
   currentOwner: (settings: Settings) => BrainContextOwner
   /** The provider request whose main-only `brainContext` is refreshed. */
-  req: { id: string; prompt?: string; transcript?: string; brainContext?: string }
+  req: { id: string; prompt?: string; transcript?: string; brainContext?: string; researchContext?: string }
   streams: CancelRegistry
   onError: (err: unknown) => void
   /** The ask's conversation-context gate (G13): checked at every provider dispatch, before anything is sent. */
@@ -80,9 +80,15 @@ export interface BrainContextDispatchDeps {
   memoryServer?: { recall(query: string): Promise<MemoryServerResult<MemoryServerRecord[]>> }
   /**
    * CAP-30: owner-opted research sources (custom MCP read tools, Microsoft 365). Main picks the tools; `gather` gets the
-   * redacted question and an abort signal tied to the ask's cancel hold. `skip` (Private View) means it is never called.
+   * owner's redacted question and an abort signal tied to the ask's cancel hold. `skip` (Private View) means it is never
+   * called. The fan-out runs once per ask: a retry, failover or hedged leg reuses the first result.
    */
   research?: {
+    /**
+     * The owner's own typed question, captured BEFORE the transcript was filled into the prompt (see
+     * `ownerTypedResearchQuery`); undefined means this turn is not researched. Research never reads `req.prompt`.
+     */
+    question(): string | undefined
     gather(
       prompt: string,
       signal?: AbortSignal
@@ -141,6 +147,7 @@ function acceptResearch(
 export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
   let envelope: BrainContextEnvelope | undefined
   let refused = false
+  deps.req.researchContext = undefined // main-only: never trust a renderer-supplied value
   /** Aborted by the cancel hold, so an in-flight research fan-out stops with the ask. */
   let researchAbort: AbortController | undefined
   const abortResearch = (): void => researchAbort?.abort()
@@ -241,35 +248,47 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
     return sources
   }
 
+  type Gathered = { blocks: readonly string[]; sources: readonly ContextManifestEntry[] }
+  /** One fan-out per ask, shared by every provider attempt (retry, failover, hedged leg, auth replay). */
+  let researchRun: { promise: Promise<Gathered>; owner: BrainContextOwner } | undefined
+
+  const setApplied = (local: string | undefined, remote: readonly ContextManifestEntry[]): void => {
+    const text = [deps.req.brainContext, deps.req.researchContext].filter((part): part is string => !!part).join('\n\n')
+    deps.onApplied?.(text || undefined, appliedSources(local, remote))
+  }
+
+  const localOnly = (filesCurrent: boolean): void => {
+    deps.req.researchContext = undefined
+    const local = applyLocal(filesCurrent)
+    setApplied(local, [])
+  }
+
   const apply = (filesCurrent: boolean): void | Promise<void> => {
     const serverEnabled = deps.memoryServer !== undefined || memoryServerClientEnabled()
-    // Only the owner's own question leaves the device as a recall query, secrets redacted. The live transcript (meeting
-    // content) never does: it stays local unless a later owner decision says otherwise.
     const query = redactSecrets(deps.req.prompt ?? '')
       .trim()
       .slice(0, 4_000)
+    // Research is a separate decision: it never reads `req.prompt`, which by now holds the meeting transcript. Only the
+    // owner's own typed question, captured before `applyAskContext`, may leave the device to a research tool.
+    let question: string | undefined
     let researchOn = false
     try {
-      researchOn = !!deps.research && !!query && !deps.research.skip?.()
+      question = deps.research?.question()
+      researchOn = !!deps.research && !!question && !deps.research.skip?.()
     } catch {
       researchOn = false
     }
-    if ((!serverEnabled && !researchOn) || !query) {
-      const local = applyLocal(filesCurrent)
-      deps.onApplied?.(local, appliedSources(local, []))
-      return
-    }
+    const recallOn = serverEnabled && !!query
+    if (!recallOn && !researchOn) return localOnly(filesCurrent)
 
     let ownerBefore: BrainContextOwner
     try {
       ownerBefore = deps.currentOwner(deps.getSettings())
     } catch {
-      const local = applyLocal(filesCurrent)
-      deps.onApplied?.(local, appliedSources(local, []))
-      return
+      return localOnly(filesCurrent)
     }
     const recall = deps.memoryServer?.recall ?? recallMemoryForCurrentOwner
-    const recalled: Promise<MemoryServerResult<MemoryServerRecord[]>> = serverEnabled
+    const recalled: Promise<MemoryServerResult<MemoryServerRecord[]>> = recallOn
       ? recall(query).catch((err): MemoryServerResult<MemoryServerRecord[]> => {
           deps.onError(err)
           return { status: 'unavailable' }
@@ -277,29 +296,38 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
       : Promise.resolve({ status: 'unavailable' })
     // Research runs beside the recall, inside the ask's cancel hold (dispatch() aborts this signal with the hold). A
     // failure never reaches the prompt or onError: it only means there is no research this turn.
-    const ac = new AbortController()
-    researchAbort = ac
-    const researched = researchOn
-      ? Promise.resolve()
-          .then(() => deps.research!.gather(query, ac.signal))
-          .catch(() => ({ blocks: [] as string[], sources: [] as ContextManifestEntry[] }))
-      : Promise.resolve({ blocks: [] as string[], sources: [] as ContextManifestEntry[] })
-    return Promise.all([recalled, researched]).then(([result, gathered]) => {
-      if (researchAbort === ac) researchAbort = undefined
-      const local = applyLocal(filesCurrent)
-      const current = ownerStillCurrent(ownerBefore) && !ac.signal.aborted
-      const remote =
-        current && result.status === 'found'
-          ? renderServerRecords(result.value, Math.max(0, CONTEXT_BUDGET_CHARS - (local?.length ?? 0)))
-          : { block: undefined, sources: [] }
-      const used = (local?.length ?? 0) + (remote.block?.length ?? 0)
-      const research = current
-        ? acceptResearch(gathered, Math.max(0, CONTEXT_BUDGET_CHARS - used))
-        : { blocks: [], sources: [] }
-      const parts = [local, remote.block, ...research.blocks].filter((part): part is string => !!part)
-      deps.req.brainContext = parts.length ? parts.join('\n\n') : undefined
-      deps.onApplied?.(deps.req.brainContext, appliedSources(local, [...remote.sources, ...research.sources]))
-    })
+    if (researchOn && !researchRun) {
+      const ac = new AbortController()
+      researchAbort = ac
+      researchRun = {
+        owner: ownerBefore,
+        promise: Promise.resolve()
+          .then(() => deps.research!.gather(question!, ac.signal))
+          .catch((): Gathered => ({ blocks: [], sources: [] }))
+      }
+    }
+    const run = researchOn ? researchRun : undefined
+    return Promise.all([recalled, run?.promise ?? Promise.resolve<Gathered>({ blocks: [], sources: [] })]).then(
+      ([result, gathered]) => {
+        const local = applyLocal(filesCurrent)
+        const aborted = researchAbort?.signal.aborted ?? false
+        const current = ownerStillCurrent(ownerBefore) && !aborted
+        const remote =
+          current && result.status === 'found'
+            ? renderServerRecords(result.value, Math.max(0, CONTEXT_BUDGET_CHARS - (local?.length ?? 0)))
+            : { block: undefined, sources: [] }
+        const used = (local?.length ?? 0) + (remote.block?.length ?? 0)
+        // The shared fan-out is only reused while the owner it ran for is still in force.
+        const research =
+          current && run && ownerStillCurrent(run.owner)
+            ? acceptResearch(gathered, Math.max(0, CONTEXT_BUDGET_CHARS - used))
+            : { blocks: [], sources: [] }
+        const parts = [local, remote.block].filter((part): part is string => !!part)
+        deps.req.brainContext = parts.length ? parts.join('\n\n') : undefined
+        deps.req.researchContext = research.blocks.length ? research.blocks.join('\n\n') : undefined
+        setApplied(local, [...remote.sources, ...research.sources])
+      }
+    )
   }
 
   /** Synchronous (undefined) unless a ready envelope needs its entity/source files re-proved. */

@@ -829,12 +829,12 @@ const AskStartBaseSchema = z.object({
   redactPrompt: z.boolean().optional(),
   /** Pins a specific Dust agent sId regardless of tier routing (e.g. Spotlight Ref). Dust-only; ignored by other providers. */
   agentOverride: z.string().optional(),
-  /** Forces this one request to a specific provider regardless of the globally active `provider` setting —
-   *  e.g. cascading a recap/follow-up/Spotlight-Ref request into Dust even when Kimi/Anthropic/etc. is active. */
+  /** Forces this one request to a provider regardless of the active `provider` (e.g. cascading a recap into Dust). */
   providerOverride: ProviderIdSchema.optional(),
-  /** Receipt Mode: past-meeting knowledge assembled in main from the brain (main overwrites it after parse).
-   *  Injected per-turn into the user text so it never invalidates the cached system prompt. Capped. */
+  /** Receipt Mode: past-meeting knowledge assembled in main (main overwrites it after parse), injected per-turn into the
+   *  user text so it never invalidates the cached system prompt. `researchContext` (CAP-30): research-tool results. */
   brainContext: z.string().max(8000).optional(),
+  researchContext: z.string().max(8000).optional(),
   /** Renderer INTENT flag for a screen-ask fast-path: "answer this using the pre-analyzed screen context you
    *  have cached, instead of me capturing + uploading a fresh image." A boolean only — the renderer never
    *  supplies the description itself. main clears `screenContext` after parse and injects it from its OWN
