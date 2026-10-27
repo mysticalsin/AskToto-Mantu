@@ -9,6 +9,14 @@ describe('sanitizeToolOutput', () => {
     expect(r.text).toBe(`${'a'.repeat(hostile.length)}m\nn\to`)
   })
 
+  it('strips every listed bidi / zero-width range (class built from escapes)', () => {
+    const cps = [0x61c, 0x180e, 0x200b, 0x200c, 0x200d, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e]
+    const more = [0x2060, 0x2061, 0x2062, 0x2063, 0x2064, 0x2066, 0x2067, 0x2068, 0x2069, 0xfeff]
+    for (const cp of [...cps, ...more]) {
+      expect(sanitizeToolOutput([`a${String.fromCodePoint(cp)}b`]).text).toBe('ab')
+    }
+  })
+
   it('caps each part at 4000 chars and the total at 8000', () => {
     const r = sanitizeToolOutput(['x'.repeat(9000), 'y'.repeat(9000), 'z'.repeat(9000)])
     expect(r.parts[0].length).toBe(TOOL_OUTPUT_PART_MAX)
