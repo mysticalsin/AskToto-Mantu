@@ -1,4 +1,4 @@
-import { CUSTOM_MCP_MAX_TOOLS, isEntraResourceScope } from '@shared/custom-mcp'
+import { CUSTOM_MCP_MAX_TOOLS, entraScopeBoundToServer } from '@shared/custom-mcp'
 import { assertAllowedM365Scope } from '@shared/m365-scopes'
 import { actionDigest } from '../../action-guard'
 import { canonicalCommand, canonicalUrl } from './canonical'
@@ -100,11 +100,11 @@ function optList(value: unknown, accept: (v: string) => boolean = () => true): s
 /**
  * Owner decision (c): only the exact m365 allowlist (openid, profile, offline_access, User.Read, Mail.Read,
  * Calendars.Read, Files.Read) is accepted in any policy list. One source of truth: `assertAllowedM365Scope`.
- * Everything else (Mail.Send, Notes.Create, Sites.Selected, *.All, ReadWrite, .default, qualified URLs) is refused.
+ * Everything else (Mail.Send, Notes.Create, Sites.Selected, *.All, ReadWrite, .default, qualified URLs) is refused,
+ * except a delegated Entra scope for one remote MCP resource on a URL server (api://<guid>/<name> listed for that
+ * server, or https://<host>/<name> whose host is bound to the server's own host). The m365 check is separate.
  */
-const narrowScope = (scope: string): boolean => {
-  // A delegated scope for one remote MCP resource (entra bearer): api://<guid>/<name> or https://<host>/<name>.
-  if (isEntraResourceScope(scope)) return true
+const m365Scope = (scope: string): boolean => {
   try {
     assertAllowedM365Scope(scope)
     return true
@@ -112,6 +112,10 @@ const narrowScope = (scope: string): boolean => {
     return false
   }
 }
+const narrowScope =
+  (serverUrl: string | null) =>
+  (scope: string): boolean =>
+    m365Scope(scope) || (serverUrl !== null && entraScopeBoundToServer(scope, serverUrl))
 
 /** A server URL with a query or fragment can never be an exact canonical match (a gateway may route on it). */
 const hasQueryOrFragment = (raw: string): boolean => {
@@ -143,7 +147,8 @@ function parseServers(value: unknown, platform: NodeJS.Platform): PolicyServer[]
   for (const item of value) {
     if (!isRecord(item)) return null
     const tools = optList(item.tools)
-    const scopes = optList(item.scopes, narrowScope)
+    const scopeUrl = typeof item.url === 'string' ? canonicalUrl(item.url) : null
+    const scopes = optList(item.scopes, narrowScope(scopeUrl?.startsWith('https://') ? scopeUrl : null))
     if (tools === 'bad' || scopes === 'bad') return null
     const hasUrl = item.url !== undefined
     const hasCommand = item.command !== undefined
