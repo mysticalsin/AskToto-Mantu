@@ -44,7 +44,10 @@ behave as the fakes assume. That is exactly what section 1 verifies.
 
 ## 3. Owner-blocked: real machine or tenant required
 
-1. Dispatch the `windows-qa.yml` `scenarios` job on this branch and read the result (Codex or Tony).
+1. After this work is on `main`, dispatch the `windows-qa.yml` `scenarios` job from `main` (the job only runs on
+   `refs/heads/main` in the owner's repository) and read the result (Codex or Tony). The unit tests in section 2 already
+   run on `windows-latest` on every push, through the quality matrix in `build.yml`; this job adds the real-host
+   scenarios (`*.win32.test.ts`) that are skipped everywhere else.
 2. NTFS ACL trust on an admin-installed server and on a world-writable folder (needs a real domain-joined or
    standard-user machine; CI runner is an admin account).
 3. Corporate TLS inspection / enterprise root CA: not handled by the app; verify error classification on a
