@@ -81,7 +81,10 @@ export function renderToolOutput(input: {
 }): { block: string; provenance: OutputProvenance } {
   return {
     // Exported on its own, so it never trusts that the caller sanitised: strip and defuse again (idempotent).
-    block: quoteAsData(contextRecord('connector', cleanText(cut(input.text, TOOL_OUTPUT_TOTAL_MAX * 2))), `${input.label}/${input.tool}`),
+    block: quoteAsData(
+      contextRecord('connector', cleanText(cut(input.text, TOOL_OUTPUT_TOTAL_MAX * 2))),
+      `${input.label}/${input.tool}`
+    ),
     provenance: { serverId: input.serverId, tool: input.tool, effect: 'read', fetchedAt: input.fetchedAt }
   }
 }

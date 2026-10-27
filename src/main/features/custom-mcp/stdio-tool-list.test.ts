@@ -80,7 +80,13 @@ function setup(initialAdmin: string) {
     if (pushed.length === 0) return pending
     const card = pushed.splice(0, pushed.length).at(-1) as ConnectorConfirmCard
     clock += 400
-    broker.decide({ proposalId: card.proposalId, nonce: card.nonce, argsHash: card.argsHash, confirm: true, webContentsId: 7 })
+    broker.decide({
+      proposalId: card.proposalId,
+      nonce: card.nonce,
+      argsHash: card.argsHash,
+      confirm: true,
+      webContentsId: 7
+    })
     return pending
   }
   return { service, registry, draft, enable, calls, setAdmin: (j: string) => (adminJson = j) }

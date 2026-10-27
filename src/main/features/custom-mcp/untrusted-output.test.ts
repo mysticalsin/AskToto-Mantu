@@ -62,7 +62,9 @@ describe('sanitizeToolOutput', () => {
   })
 
   it('turns U+2028 / U+2029 into newlines', () => {
-    expect(sanitizeToolOutput([`a${String.fromCodePoint(0x2028)}b${String.fromCodePoint(0x2029)}c`]).text).toBe('a\nb\nc')
+    expect(sanitizeToolOutput([`a${String.fromCodePoint(0x2028)}b${String.fromCodePoint(0x2029)}c`]).text).toBe(
+      'a\nb\nc'
+    )
   })
 
   it('normalises CR and CRLF to newlines before stripping controls', () => {
