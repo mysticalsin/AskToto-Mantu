@@ -53,6 +53,29 @@ export function parseFuseWires(buffer) {
   return wires
 }
 
+/**
+ * A COPY of an Electron binary with one fuse switched on, for test drivers that need a Node inspector (Playwright's
+ * `_electron.launch` passes `--inspect` and waits for the debugger banner, which a binary with
+ * EnableNodeCliInspectArguments off never prints). The shipped binary keeps its policy: callers must write the result
+ * to a throwaway copy, never back over the package. Fails closed: every wire must carry the fuse as '0' or '1'.
+ */
+export function withFuseEnabled(buffer, index) {
+  const wires = parseFuseWires(buffer)
+  if (wires.length === 0) throw new Error('no fuse wire sentinel found: cannot enable a fuse')
+  const out = Buffer.from(buffer)
+  for (const wire of wires) {
+    const at = wire.offset + FUSE_SENTINEL.length + 2 + index
+    if (wire.truncated || wire.version !== SUPPORTED_VERSION || index >= wire.states.length) {
+      throw new Error(`fuse wire at ${wire.offset} cannot carry fuse ${index}`)
+    }
+    if (out[at] !== STATE_ENABLED && out[at] !== STATE_DISABLED) {
+      throw new Error(`fuse ${index} at ${wire.offset} is removed or unreadable`)
+    }
+    out[at] = STATE_ENABLED
+  }
+  return out
+}
+
 /** Human-readable problems with `wires`; an empty list means every wire matches FUSE_POLICY. Fails closed. */
 export function verifyFuseWires(wires) {
   if (wires.length === 0) return ['no fuse wire sentinel found: cannot prove any fuse is set']

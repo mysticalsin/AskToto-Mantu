@@ -45,10 +45,11 @@
  * Default target: release/win-unpacked/Metis.exe
  */
 import { _electron as electron } from 'playwright'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
+import { FUSE_POLICY, checkPackagedFuses, withFuseEnabled } from './lib/electron-fuses.mjs'
 import { assertPackagedAsrEvidence, installAsrObserver } from './lib/packaged-asr-evidence.mjs'
 import {
   describeFixture,
@@ -150,7 +151,42 @@ const env = {
 }
 for (const key of Object.keys(env)) if (/_API_KEY$/i.test(key)) delete env[key]
 
-console.log(`[check:packaged-asr] launching ${target}`)
+// ── 2b. The shipped package keeps EnableNodeCliInspectArguments OFF (scripts/lib/electron-fuses.mjs), and Playwright's
+// Electron driver needs `--inspect` (it waits for the debugger banner), so it can never launch the shipped binary. The
+// gate therefore (1) proves the shipped package still matches the fuse policy, then (2) runs a throwaway COPY of the
+// unpacked app whose Electron binary differs by exactly that one fuse byte. The product code, asar, native addons,
+// models and sidecars under test are the shipped bytes; only the copy's inspector switch differs. The shipped
+// package is never modified.
+const SHIPPED_DIR = dirname(target)
+const INSPECT_FUSE = Number(
+  Object.keys(FUSE_POLICY).find((i) => FUSE_POLICY[i].name === 'EnableNodeCliInspectArguments')
+)
+const shipped = checkPackagedFuses(SHIPPED_DIR)
+if (shipped.problems.length) {
+  console.error(
+    `[check:packaged-asr] FAIL — the shipped package does not match the fuse policy:\n  ${shipped.problems.join('\n  ')}`
+  )
+  process.exit(1)
+}
+const testAppDir = mkdtempSync(join(tmpdir(), 'metis-asr-app-'))
+cpSync(SHIPPED_DIR, testAppDir, { recursive: true })
+const testTarget = join(testAppDir, basename(target))
+const shippedBytes = readFileSync(target)
+const copyBytes = withFuseEnabled(shippedBytes, INSPECT_FUSE)
+let changedBytes = 0
+for (let i = 0; i < shippedBytes.length; i += 1) if (shippedBytes[i] !== copyBytes[i]) changedBytes += 1
+if (changedBytes !== 1) {
+  console.error(
+    `[check:packaged-asr] FAIL — expected the test copy to differ by exactly one fuse byte, got ${changedBytes}.`
+  )
+  process.exit(1)
+}
+writeFileSync(testTarget, copyBytes)
+console.log(
+  `[check:packaged-asr]   shipped package matches the fuse policy; test copy enables only EnableNodeCliInspectArguments (1 byte): ${testAppDir}`
+)
+
+console.log(`[check:packaged-asr] launching ${testTarget} (copy of ${target})`)
 console.log(`[check:packaged-asr]   isolated profile: ${userData}`)
 
 let app
@@ -190,12 +226,13 @@ async function fail(reason) {
   await sleep(500)
   safeRmSync(userData)
   safeRmSync(workDir)
+  safeRmSync(testAppDir)
   process.exit(1)
 }
 
 async function main() {
   try {
-    app = await electron.launch({ executablePath: target, env })
+    app = await electron.launch({ executablePath: testTarget, env })
     await app.evaluate(installAsrObserver)
   } catch (error) {
     return fail(
@@ -321,6 +358,7 @@ async function main() {
   await sleep(500)
   safeRmSync(userData)
   safeRmSync(workDir)
+  safeRmSync(testAppDir)
   process.exit(0)
 }
 

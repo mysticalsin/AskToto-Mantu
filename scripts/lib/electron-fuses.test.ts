@@ -8,7 +8,8 @@ import {
   checkPackagedFuses,
   findFuseBinaries,
   parseFuseWires,
-  verifyFuseWires
+  verifyFuseWires,
+  withFuseEnabled
 } from './electron-fuses.mjs'
 import { leanReleasePlan } from './lean-release-plan.mjs'
 
@@ -188,5 +189,44 @@ describe('the fuses are wired into packaging', () => {
     const plist = read('build', 'entitlements.mac.plist')
     expect(plist).toMatch(/disable-library-validation[\s\S]*<true\/>/)
     expect(plist).toMatch(/ad-hoc[\s\S]*fuse/i)
+  })
+})
+
+describe('inspectable test copy (the packaged ASR gate)', () => {
+  const INSPECT = 3
+
+  it('turns on exactly the inspector fuse, in every wire, and leaves the input untouched', () => {
+    const shipped = Buffer.concat([binaryWith(HARDENED_WIRE), binaryWith(HARDENED_WIRE)])
+    const before = Buffer.from(shipped)
+    const copy = withFuseEnabled(shipped, INSPECT)
+    expect(shipped.equals(before)).toBe(true)
+    const changed = [...copy].flatMap((byte, i) => (byte === shipped[i] ? [] : [i]))
+    expect(changed).toHaveLength(2)
+    for (const wire of parseFuseWires(copy)) {
+      expect(String.fromCharCode(...wire.states)).toBe(
+        HARDENED_WIRE.slice(0, INSPECT) + '1' + HARDENED_WIRE.slice(INSPECT + 1)
+      )
+    }
+    // Only the inspector fuse differs from policy: the copy is not mistaken for a shipping binary.
+    expect(verifyFuseWires(parseFuseWires(copy)).join('\n')).toMatch(/EnableNodeCliInspectArguments is enabled/)
+    expect(verifyFuseWires(parseFuseWires(copy))).toHaveLength(2) // one problem per wire, nothing else
+  })
+
+  it('fails closed on a binary with no wire, a short wire or an unknown version', () => {
+    expect(() => withFuseEnabled(Buffer.from('MZ-no-wire'), INSPECT)).toThrow(/no fuse wire/)
+    expect(() => withFuseEnabled(binaryWith('10'), INSPECT)).toThrow(/cannot carry/)
+    expect(() => withFuseEnabled(binaryWith(HARDENED_WIRE, 2), INSPECT)).toThrow(/cannot carry/)
+    expect(() => withFuseEnabled(binaryWith('111r1111'), INSPECT)).toThrow(/removed or unreadable/)
+  })
+
+  it('check-packaged-asr launches the copy, after proving the shipped package matches the policy', () => {
+    const src = read('scripts', 'check-packaged-asr.mjs')
+    expect(src).toMatch(/checkPackagedFuses\(SHIPPED_DIR\)/)
+    expect(src).toMatch(/withFuseEnabled\(shippedBytes, INSPECT_FUSE\)/)
+    expect(src).toMatch(/electron\.launch\(\{ executablePath: testTarget, env \}\)/)
+    expect(src).not.toMatch(/electron\.launch\(\{ executablePath: target\b/)
+    // The policy itself is unchanged: the shipped config still turns the inspector fuse off.
+    expect(FUSE_POLICY[INSPECT]).toEqual({ name: 'EnableNodeCliInspectArguments', enabled: false })
+    expect(read('electron-builder.yml')).toMatch(/enableNodeCliInspectArguments: false/)
   })
 })
