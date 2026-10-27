@@ -24,7 +24,21 @@ export interface CustomMcpPolicy {
 /** One allowlisted server. `tools` / `scopes` null = no restriction beyond the other checks. Lists are sorted. */
 export type PolicyServer =
   | { kind: 'url'; url: string; tools: string[] | null; scopes: string[] | null }
-  | { kind: 'command'; path: string; sha256: string; tools: string[] | null; scopes: string[] | null }
+  | {
+      kind: 'command'
+      path: string
+      sha256: string
+      tools: string[] | null
+      scopes: string[] | null
+      /**
+       * The exact argument vector the pin admits: a registration's args must equal it. For node mode `path`/`sha256`
+       * name the script and `args` are the arguments AFTER the script. Absent = args unpinned (never for an
+       * interpreter/shell, which the launcher refuses without it).
+       */
+      args?: string[]
+      /** Exact environment variable names the admin allows this server to be given (never a loader/interpreter hook). */
+      envKeys?: string[]
+    }
 
 const DEFAULT_M365: { enabled: boolean } = Object.freeze({ enabled: false })
 
@@ -100,6 +114,19 @@ const hasQueryOrFragment = (raw: string): boolean => {
   }
 }
 
+/** The pinned argument vector: order and duplicates kept (it is compared exactly). Absent = null, malformed = 'bad'. */
+function commandArgs(value: unknown): string[] | null | 'bad' {
+  if (value === undefined || value === null) return null
+  if (!Array.isArray(value) || value.length > 64) return 'bad'
+  return value.every((a) => typeof a === 'string' && !a.includes('\0') && a.length <= 4096) ? [...value] : 'bad'
+}
+
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
+
+function commandEnvKeys(value: unknown): string[] | null | 'bad' {
+  return optList(value, (k) => ENV_NAME.test(k))
+}
+
 function parseServers(value: unknown, platform: NodeJS.Platform): PolicyServer[] | null {
   if (!Array.isArray(value)) return null
   const out: PolicyServer[] = []
@@ -120,12 +147,17 @@ function parseServers(value: unknown, platform: NodeJS.Platform): PolicyServer[]
       const c = item.command
       if (!isRecord(c) || typeof c.path !== 'string' || !c.path.trim() || typeof c.sha256 !== 'string') return null
       if (!SHA256.test(c.sha256)) return null
+      const args = commandArgs(c.args)
+      const envKeys = commandEnvKeys(c.envKeys)
+      if (args === 'bad' || envKeys === 'bad') return null
       out.push({
         kind: 'command',
         path: canonicalCommand(c.path.trim(), platform),
         sha256: c.sha256.toLowerCase(),
         tools,
-        scopes
+        scopes,
+        ...(args ? { args } : {}),
+        ...(envKeys ? { envKeys } : {})
       })
     }
   }
@@ -140,7 +172,10 @@ function parseM365(value: unknown): { enabled: boolean } | null {
 }
 
 /** Identity of an allowlist entry (canonical URL, or canonical path plus pinned hash). */
-export const serverKey = (s: PolicyServer): string => (s.kind === 'url' ? `url:${s.url}` : `cmd:${s.path}:${s.sha256}`)
+export const serverKey = (s: PolicyServer): string =>
+  s.kind === 'url'
+    ? `url:${s.url}`
+    : `cmd:${s.path}:${s.sha256}${s.args ? `:args:${JSON.stringify(s.args)}` : ''}`
 
 const narrowList = (a: readonly string[] | null, b: readonly string[] | null): string[] | null =>
   a === null ? (b === null ? null : [...b]) : b === null ? [...a] : a.filter((x) => b.includes(x))

@@ -48,11 +48,20 @@ export interface StdioLaunchDeps {
 }
 
 export type StdioVerdict =
-  | { ok: true; command: string; args: string[]; env: Record<string, string> }
+  | { ok: true; command: string; args: string[]; env: Record<string, string>; windowsVerbatimArguments?: true }
   | { ok: false; rule: string; reason: StdioRefusalReason }
 
 /** What a wire awaits immediately before it spawns: the re-verified command, arguments and scrubbed environment. */
-export type StdioPrepare = () => Promise<{ command: string; args: string[]; env: Record<string, string> }>
+export type StdioPrepare = () => Promise<{
+  command: string
+  args: string[]
+  env: Record<string, string>
+  windowsVerbatimArguments?: true
+}>
+
+/** Shells, script hosts and interpreters: the executable's bytes do not bound what they run. */
+const INTERPRETER =
+  /^(cmd|powershell|powershell_ise|pwsh|bash|sh|zsh|dash|ksh|csh|tcsh|fish|python[\d.]*w?|py|pyw|uv|uvx|java|javaw|deno|bun|node|wscript|cscript|mshta|rundll32|regsvr32|perl|ruby|php|docker)(\.exe|\.cmd|\.bat|\.com)?$/i
 
 /** SHA-256 of a file, read as a stream (never loaded whole). */
 export function sha256File(file: string): Promise<string> {
@@ -126,9 +135,21 @@ export function createStdioLauncher(deps: StdioLaunchDeps = {}) {
     }
     const pin = policy.stdioExecutables.find((e) => samePinned(e.path))
     if (!pin) return null
-    if (policy.servers === null) return { sha256: pin.sha256, server: null }
-    const server = policy.servers.find((s) => s.kind === 'command' && s.sha256 === pin.sha256 && samePinned(s.path))
-    return server ? { sha256: pin.sha256, server } : null
+    // A shell or interpreter proves nothing by its bytes (`python -c ...`): it is only admitted with the full args pinned.
+    const interpreter = INTERPRETER.test(target.split(/[\\/]/).pop() ?? '')
+    if (policy.servers === null) return interpreter ? null : { sha256: pin.sha256, server: null }
+    const server = policy.servers.find(
+      (s): s is Extract<PolicyServer, { kind: 'command' }> =>
+        s.kind === 'command' && s.sha256 === pin.sha256 && samePinned(s.path)
+    )
+    if (!server) return null
+    if (interpreter && !server.args) return null
+    // The pin covers the invocation: the registration's arguments (after the script in node mode) must equal the pinned ones.
+    if (server.args) {
+      const given = isNodeMode(t) ? t.args.slice(1) : t.args
+      if (given.length !== server.args.length || given.some((a, i) => a !== server.args![i])) return null
+    }
+    return { sha256: pin.sha256, server }
   }
 
   return {
@@ -175,9 +196,25 @@ export function createStdioLauncher(deps: StdioLaunchDeps = {}) {
       } catch {
         return deny('not_pinned')
       }
+      // Node mode runs the managed node.exe: it and its folder must not be writable by a standard user either.
+      if (platform === 'win32' && isNodeMode(t) && !(await allTrusted([spawn.command, pathApi.dirname(spawn.command)]))) {
+        return deny('untrusted_acl')
+      }
       try {
-        const env = buildStdioEnv({ platform, baseEnv: deps.baseEnv, registrationEnv: t.env })
-        return { ok: true, command: spawn.command, args: spawn.args, env }
+        const env = buildStdioEnv({
+          platform,
+          baseEnv: deps.baseEnv,
+          registrationEnv: t.env,
+          adminEnvKeys: m.server?.kind === 'command' ? m.server.envKeys : undefined
+        })
+        // Only cmdShimSpawn (a vetted .cmd/.bat shim) may switch off libuv's argument quoting; never a basename guess.
+        return {
+          ok: true,
+          command: spawn.command,
+          args: spawn.args,
+          env,
+          ...(spawn.windowsVerbatimArguments === true ? { windowsVerbatimArguments: true } : {})
+        }
       } catch (e) {
         if (e instanceof StdioEnvError) return deny('bad_env')
         throw e
