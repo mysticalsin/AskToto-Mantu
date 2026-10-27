@@ -65,4 +65,18 @@ describe('delete-all copy matches what the eraser deletes (R1)', () => {
       expect(text, `${name} must say what is kept`).toMatch(/\bkeeps?\b|\bkept\b|stays/i)
     }
   })
+
+  // AUDIT4-S1: many more stores survive than the four retained ones (tasks, tool pushes, receipts, browser
+  // profile, main log, master key...). The kept list must therefore be open-ended and point to the full erase.
+  it('does not under-claim what is kept: open-ended wording that points to Erase my Métis data', () => {
+    const erased = new Set<string>(DELETE_ALL_ERASED_STORE_IDS)
+    const retained = new Set(dataStoresFor('retain').map((r) => r.id as string))
+    const survivors = dataStoresFor('delete').map((r) => r.id as string).filter((id) => !erased.has(id))
+    // there ARE surviving non-retained stores (so a closed list of four would under-claim)
+    expect(survivors.filter((id) => !retained.has(id)).length).toBeGreaterThan(0)
+    for (const text of [DELETE_ALL_MEETINGS_DETAIL, DELETE_ALL_MEETINGS_SETTINGS_DESC]) {
+      expect(text).toMatch(/\band other\b|\bother (?:data|stores|records)\b/i)
+      expect(text).toMatch(/Erase my Métis data/)
+    }
+  })
 })

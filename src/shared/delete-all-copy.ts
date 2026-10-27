@@ -12,9 +12,11 @@ export const DELETE_ALL_MEETINGS_DETAIL =
   'This permanently removes every saved transcript, the knowledge graph, voice signatures, your conversations, ' +
   'and memory, suggestions, routines and assistants, setup interview answers, context snapshots, ' +
   'meeting notes and drafts, crash reports and diagnostics, and the time-saved log from this device. ' +
-  'This cannot be undone. Métis keeps your settings, the audit log (no content), erasure receipts and account records.'
+  'This cannot be undone. Métis keeps your settings, the audit log (no content), erasure receipts, account records ' +
+  'and other data such as logs, task and connector data. Use Erase my Métis data in Settings to remove everything.'
 export const DELETE_ALL_MEETINGS_SETTINGS_DESC =
   'Permanently removes every saved meeting transcript, the knowledge graph, voice signatures, conversations, memory, ' +
   'suggestions, routines and assistants, setup interview answers, context snapshots, meeting notes and drafts, ' +
   'crash reports and diagnostics, and the time-saved log from this device. Cannot be undone. ' +
-  'Settings, the audit log (no content), erasure receipts and account records are kept.'
+  'Settings, the audit log (no content), erasure receipts, account records and other data such as logs, task and ' +
+  'connector data are kept. Use Erase my Métis data to remove everything.'
