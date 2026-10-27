@@ -50,3 +50,19 @@ node scripts/verify-audit-log.mjs
 
 What the app is allowed to contact, and through which hop, is listed in [`docs/NETWORK-EGRESS.md`](../NETWORK-EGRESS.md);
 check it before opening a firewall rule for a fleet.
+
+## 5. Helper programs and the Windows per-user install folder
+
+Fuses and the `app.asar` integrity check cover the Electron binary and its archive, not the helper programs shipped beside it
+(on macOS `metis-mac-helper`, ffmpeg, llama-server and managed Node; on Windows ffmpeg, llama-server, managed Node and the
+`win-ax` scripts). Only managed Node is hash-checked before it runs. On macOS the helpers are signature-checked after an
+update (`src/main/update/helper-reverify.ts`); a spawn-time hash pin cannot be generated before signing changes the binary,
+so it is tracked as an owner-side item rather than faked.
+
+The Windows installer is per-user (`perMachine: false` in `electron-builder.yml`): the default folder is under
+`%LOCALAPPDATA%\Programs`, which the signed-in user, and any process running as that user, can write to. Malware running as
+the user could therefore replace a helper there. Mitigations: install to `%ProgramFiles%` by choosing the folder in the
+installer (`allowToChangeInstallationDirectory`) on shared or managed machines; deploy through a managed software
+channel; keep the Windows candidates' publisher signature check on (`WINDOWS_SIGNING_REQUIRED`). Standard-user malware
+that can already run as the user can also read the user's data directly, which is why this is recorded as a hardening gap,
+not a boundary.

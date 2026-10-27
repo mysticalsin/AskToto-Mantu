@@ -196,4 +196,19 @@ describe('the fuses are wired into packaging', () => {
     expect(plist).toMatch(/disable-library-validation[\s\S]*<true\/>/)
     expect(plist).toMatch(/ad-hoc[\s\S]*fuse/i)
   })
+
+  // SEC-212 W11: the fuses protect the Electron binary and app.asar; they do not cover helper programs outside it.
+  it('does not claim the fuses protect the helper programs outside app.asar', () => {
+    const plist = read('build', 'entitlements.mac.plist')
+    expect(plist).not.toMatch(/stop a local process from\s+injecting its own code into the signed binary/i)
+    expect(plist).toMatch(/NOT cover[\s\S]*outside app\.asar/i)
+    expect(plist).toMatch(/metis-mac-helper[\s\S]*ffmpeg[\s\S]*llama/i)
+  })
+
+  it('documents the Windows per-user install folder risk in the operations runbook', () => {
+    const runbook = read('docs', 'runbooks', 'operations.md')
+    expect(runbook).toMatch(/per-user/i)
+    expect(runbook).toMatch(/%LOCALAPPDATA%/)
+    expect(runbook).toMatch(/helper/i)
+  })
 })
