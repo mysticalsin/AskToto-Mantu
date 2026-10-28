@@ -515,9 +515,11 @@ export function RightEdgeSidecar({
                 <span className="right-edge-sidecar__empty-mark">
                   <MantuMark size={22} round />
                 </span>
-                <p>Ready when you are</p>
-                <span>Ask Métis, capture your screen, or start a meeting.</span>
-                <div className="right-edge-sidecar__suggestions" role="group" aria-label="Suggestions">
+                <p>{busy ? 'Working on it…' : 'Ready when you are'}</p>
+                <span>
+                  {busy ? 'The answer will appear here.' : 'Ask Métis, capture your screen, or start a meeting.'}
+                </span>
+                <div className="right-edge-sidecar__suggestions" role="group" aria-label="Suggestions" hidden={busy}>
                   {onChange
                     ? SIDECAR_SUGGESTIONS.map((prompt) => (
                         <button

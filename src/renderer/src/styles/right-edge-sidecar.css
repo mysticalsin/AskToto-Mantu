@@ -353,7 +353,7 @@
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
-  padding: 12px 22px 18px;
+  padding: 12px 18px 18px;
   scroll-padding-block: 8px;
 }
 .right-edge-sidecar__answer {
@@ -369,6 +369,23 @@
   width: 100%;
   min-width: 0;
   max-width: none;
+}
+/* Docked answers read at a comfortable size, with visible list markers (Tailwind's preflight strips them). */
+.answer--sidecar .md {
+  font-size: 14.5px;
+  line-height: 1.6;
+}
+.answer--sidecar .md :where(ul) {
+  list-style: disc;
+}
+.answer--sidecar .md :where(ol) {
+  list-style: decimal;
+}
+.answer--sidecar .md :where(li + li) {
+  margin-top: 0.3em;
+}
+.answer--sidecar .md li::marker {
+  color: color-mix(in srgb, var(--color-accent, #7f00da) 55%, white);
 }
 .answer--sidecar .answer__footer-row {
   flex-wrap: wrap;

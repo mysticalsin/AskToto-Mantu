@@ -7,7 +7,7 @@ import { createSidecarFlow } from './sidecar-flow.mjs'
 
 const RIGHT_EDGE_MARGIN_PX = 12
 const RIGHT_EDGE_TAB = { width: 52, height: 52 }
-const RIGHT_EDGE_DRAWER = { width: 360, height: 560 }
+const RIGHT_EDGE_DRAWER = { width: 384, height: 560 }
 const TOP_CENTER_MARGIN_PX = 8
 const TOP_CENTER_BAR_WIDTH = 880
 const TOP_CENTER_BAR_HEIGHT = overlayChromeGeometry().barIdleHeightPx

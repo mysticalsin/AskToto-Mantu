@@ -430,7 +430,7 @@ describe('right-edge dock', () => {
   it('keeps a narrow accessible rail and a single fixed-composer body scroller without mounting Bar', () => {
     // D8a (M2-0202): the rail and drawer widths are the main process's, from the shared geometry authority.
     expect(RIGHT_EDGE_TAB_WIDTH).toBe(52)
-    expect(RIGHT_EDGE_DRAWER_WIDTH).toBe(360)
+    expect(RIGHT_EDGE_DRAWER_WIDTH).toBe(384)
     const rendered = renderToStaticMarkup(<RightEdgeSidecar open onOpen={() => undefined} onClose={() => undefined} />)
     expect(rendered).toContain(`width:${RIGHT_EDGE_TAB_WIDTH}px`)
     expect(rendered).toContain(`max-width:${RIGHT_EDGE_DRAWER_WIDTH}px`)
