@@ -111,13 +111,11 @@
     },
     "sharp": "^0.35.5",
     "fast-uri": "^3.1.6",
-    "@dust-tt/client": {
-      "zod": "$zod"
-    }
+    "zod": "$zod"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.106.0",
-    "@azure/msal-node": "^7.1.0",
+    "@azure/msal-node": "^7.1.1",
     "@dust-tt/client": "^1.2.6",
     "@huggingface/transformers": "^3.0.0",
     "@modelcontextprotocol/sdk": "^1.32.1",
@@ -128,7 +126,7 @@
     "electron-updater": "^6.8.9",
     "openai": "^6.45.0",
     "sherpa-onnx-node": "^1.13.3",
-    "undici": "^7.29.0",
+    "undici": "^7.30.1",
     "ws": "^8.21.3",
     "zod": "^4.6.6"
   },
