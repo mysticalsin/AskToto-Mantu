@@ -28,7 +28,12 @@ try {
   $psi.UseShellExecute = $false
   $psi.UserName = $UserName
   $psi.Domain = '.'
-  $psi.Password = ConvertTo-SecureString $env:ACC_PW -AsPlainText -Force
+  # Built by hand: ConvertTo-SecureString needs the Microsoft.PowerShell.Security module, which fails to load when the
+  # parent (a pwsh 7 runner step) leaked its PSModulePath into this Windows PowerShell 5.1 process.
+  $secure = New-Object System.Security.SecureString
+  foreach ($ch in $env:ACC_PW.ToCharArray()) { $secure.AppendChar($ch) }
+  $secure.MakeReadOnly()
+  $psi.Password = $secure
   $psi.LoadUserProfile = $true
   if ($WorkingDirectory -ne '') { $psi.WorkingDirectory = $WorkingDirectory }
   $psi.EnvironmentVariables.Clear()
