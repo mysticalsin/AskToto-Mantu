@@ -3,7 +3,6 @@ import { join } from 'node:path'
 import { app, safeStorage, type IpcMain, type IpcMainInvokeEvent } from 'electron'
 import type { OwnerSessionAuthority } from '../../lifecycle/owner-session-authority'
 import { auditLog } from '../../logger'
-import { spawnStdio } from '../../infra/process/stdio-spawn'
 import { clearMcpApiKey, getMcpApiKey, setMcpApiKey } from '../../mcp/mcpSecrets'
 import {
   connectorCatalog,
@@ -22,6 +21,7 @@ import { createCustomMcpRegistry, createFileCustomMcpStore, type CustomMcpStore 
 import { createResearchSource } from './research-source'
 import { createCustomMcpSecretStore } from './secret-store'
 import { createStdioLauncher, type StdioLauncher } from './stdio-launch'
+import { createRegisteredStdioSpawn } from './stdio-registered-spawn'
 import type { StdioChild } from './stdio-transport'
 import { killTree } from './win-spawn'
 import { createWire } from './wire'
@@ -62,6 +62,7 @@ async function readUserManaged(userDataPath: () => string): Promise<string | nul
 
 /** Main-only custom MCP: scoped registry, policy-gated service on the G60 executor, and the Settings IPC. */
 export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
+  const registeredSpawn = createRegisteredStdioSpawn()
   const scope = () => {
     const ownerKey = deps.ownerSession.currentOwnerKey()
     const tenantKey = deps.ownerSession.currentTenantKey()
@@ -103,7 +104,7 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
       deps.wire ??
       createWire({
         stdio: {
-          spawn: (command, args, options) => spawnStdio(command, args, options) as unknown as StdioChild,
+          spawn: (command, args, options) => registeredSpawn(command, args, options) as unknown as StdioChild,
           killTree: (child) => killTree(child)
         }
       }),

@@ -39,13 +39,21 @@ import { createStdioLauncher, stdioTarget } from '../../../../src/main/features/
 import { killTree } from '../../../../src/main/features/custom-mcp/win-spawn'
 import { createWire } from '../../../../src/main/features/custom-mcp/wire'
 import type { StdioChild } from '../../../../src/main/features/custom-mcp/stdio-transport'
-import { spawnStdio } from '../../../../src/main/infra/process/stdio-spawn'
+import { createRegisteredStdioSpawn } from '../../../../src/main/features/custom-mcp/stdio-registered-spawn'
+import { reapBootSidecars } from '../../../../src/main/infra/process/reaper'
+import { configureSidecarRegistry, createSidecarRegistry } from '../../../../src/main/infra/process/registry'
 import { isPathAdminOnlyWritableAsync } from '../../../../src/main/win-security'
 
 vi.mock('electron')
+vi.mock('../../../../src/main/logger', () => ({
+  mainLog: { info: () => undefined, warn: () => undefined },
+  auditLog: () => undefined
+}))
 
 const OUT = process.env.ACC_LIVE_OUT
-const MODE = process.env.ACC_LIVE_MODE === 'hardkill' ? 'hardkill' : 'cancel'
+const MODE =
+  process.env.ACC_LIVE_MODE === 'hardkill' ? 'hardkill' : process.env.ACC_LIVE_MODE === 'reap' ? 'reap' : 'cancel'
+const USERDATA = process.env.ACC_LIVE_USERDATA as string
 const SERVER_MODE = process.env.ACC_LIVE_SERVER === 'stubborn' ? 'stubborn' : 'polite'
 const SYS32 = join(process.env.SystemRoot || process.env.windir || 'C:\\Windows', 'System32')
 const ICACLS = join(SYS32, 'icacls.exe')
@@ -90,7 +98,7 @@ async function waitFor(check: () => boolean, ms: number): Promise<boolean> {
 }
 
 describe.runIf(Boolean(OUT) && process.platform === 'win32')('stdio MCP cancel on a real Windows host', () => {
-  it('cancels (or is hard-killed) with a call in flight', async () => {
+  it.runIf(MODE !== 'reap')('cancels (or is hard-killed) with a call in flight', async () => {
     const root = mkdtempSync(join(process.env.ProgramData || 'C:\\ProgramData', 'metis-acc-mcp-'))
     const dir = join(root, 'server')
     mkdirSync(dir)
@@ -127,9 +135,13 @@ describe.runIf(Boolean(OUT) && process.platform === 'win32')('stdio MCP cancel o
       obs.pinned = launcher.pinned(spec, policy)
       const verdict = await launcher.verify(spec, policy)
       obs.verify = verdict.ok ? 'ok' : verdict.reason
+      // The production registration: the same spawn wrapper the app's custom-MCP bootstrap uses, on a real registry.
+      const registry = createSidecarRegistry(USERDATA)
+      configureSidecarRegistry(registry)
+      const registeredSpawn = createRegisteredStdioSpawn()
       const wire = createWire({
         stdio: {
-          spawn: (command, a, options) => spawnStdio(command, a, options) as unknown as StdioChild,
+          spawn: (command, a, options) => registeredSpawn(command, a, options) as unknown as StdioChild,
           killTree: (child) => killTree(child),
           graceMs: 2000
         }
@@ -161,6 +173,17 @@ describe.runIf(Boolean(OUT) && process.platform === 'win32')('stdio MCP cancel o
       obs.pingCaptured = ping !== undefined
       obs.pidsReported = Object.keys(pids).filter((k) => k !== 'mode').length
       if (MODE === 'hardkill') {
+        // The descendant poll records ping.exe with its own identity; wait until it is in the registry file, as the
+        // app would have had seconds of runtime for before a crash.
+        obs.pingRegistered = await waitFor(() => {
+          try {
+            return readFileSync(registry.path, 'utf8')
+              .split('\n')
+              .some((line) => line.includes('"kind":"spawned"') && line.includes(`"pid":${ping}`))
+          } catch {
+            return false
+          }
+        }, 30_000)
         writeFileSync(OUT as string, JSON.stringify({ ...obs, pids, dir, ready: true }))
         // Abrupt end of the host: TerminateProcess, no cleanup, no 'exit' handlers.
         process.kill(process.pid, 'SIGKILL')
@@ -190,5 +213,26 @@ describe.runIf(Boolean(OUT) && process.platform === 'win32')('stdio MCP cancel o
         }
       }
     }
+  })
+  it.runIf(MODE === 'reap')('runs the boot reaper over the registry the hard-killed host left', async () => {
+    const audits: Array<{ event: string; reason?: unknown; name?: unknown }> = []
+    await reapBootSidecars({
+      userData: USERDATA,
+      currentMain: { pid: process.pid, osStartTime: new Date().toISOString(), exeRealpath: process.execPath, args: [] },
+      llamaServerRealpath: '',
+      adapters: {
+        // The legacy llama-server scan lists every process through a slow per-process query; it is not under test.
+        listProcesses: async () => [],
+        audit: (event, detail) => void audits.push({ event, reason: detail.reason, name: detail.name }),
+        logSkip: () => undefined
+      }
+    })
+    writeFileSync(
+      OUT as string,
+      JSON.stringify({
+        reaped: audits.filter((a) => a.event === 'sidecar.reaped').map((a) => a.name),
+        skipped: audits.filter((a) => a.event !== 'sidecar.reaped').map((a) => a.reason)
+      })
+    )
   })
 })

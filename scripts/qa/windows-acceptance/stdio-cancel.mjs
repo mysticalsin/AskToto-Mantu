@@ -123,10 +123,11 @@ export function cancelPart(obs) {
 }
 
 /**
- * The hard-kill part. `survivorRoles` names the recorded processes (server, cmd, idle, ping) alive after the settle
- * time; `strays` the new census rows. Any survivor is a FAIL: the host died with the call in flight.
+ * The hard-kill part. `before` / `after` name the recorded processes (server, cmd, idle, ping) alive 5 s after the host
+ * was hard-killed and after the boot reaper ran over the registry it left; `strays` the new census rows after the
+ * reap. PASS needs nothing left after the reap; the pre-reap survivors stay in the summary so the behaviour is visible.
  */
-export function hardKillPart(ready, survivorRoles, strays) {
+export function hardKillPart(ready, before, after, strays, reap) {
   const id = 'stdio-hard-kill'
   if (!ready?.ready || !ready.inFlight || ready.pingCaptured !== true)
     return {
@@ -134,17 +135,26 @@ export function hardKillPart(ready, survivorRoles, strays) {
       status: STATUS.FAIL,
       summary: 'the host never reached an in-flight tools/call with its descendants identified before the hard kill'
     }
+  if (ready.pingRegistered !== true)
+    return {
+      id,
+      status: STATUS.FAIL,
+      summary: 'the app registry never recorded the ping.exe grandchild while the host was running'
+    }
+  if (!reap)
+    return { id, status: STATUS.FAIL, summary: 'the boot reaper run over the left-over registry wrote no result' }
   const stray = Object.values(strays).reduce((a, b) => a + b, 0)
-  return survivorRoles.length === 0 && stray === 0
+  const seen = `before the reap ${before.length} recorded process(es) survived the host's hard kill (${before.join(', ') || 'none'}); the boot reaper reaped ${reap.reaped?.length ?? 0}`
+  return after.length === 0 && stray === 0
     ? {
         id,
         status: STATUS.PASS,
-        summary: `host hard-killed with a tools/call in flight: after ${SETTLE_MS / 1000} s no server, cmd.exe, node.exe or ping.exe from it was alive`
+        summary: `host hard-killed with a tools/call in flight: ${seen}; afterwards no server, cmd.exe, node.exe or ping.exe from it was alive`
       }
     : {
         id,
         status: STATUS.FAIL,
-        summary: `host hard-killed with a tools/call in flight: ${survivorRoles.length} recorded process(es) (${survivorRoles.join(', ') || 'none'}) and ${stray} new census process(es) survived the host's hard kill (the graceful cancel, which runs taskkill /T, leaves none)`
+        summary: `host hard-killed with a tools/call in flight: ${seen}; after the reap ${after.length} recorded process(es) (${after.join(', ') || 'none'}) and ${stray} new census process(es) were still alive`
       }
 }
 
@@ -183,7 +193,12 @@ export async function runStdioCancel({ repo, work }) {
   rmSync(cancelOut, { force: true })
   const cancelRun = vitestLive({
     repo,
-    env: { ACC_LIVE_OUT: cancelOut, ACC_LIVE_MODE: 'cancel', ACC_LIVE_SERVER: 'stubborn' },
+    env: {
+      ACC_LIVE_OUT: cancelOut,
+      ACC_LIVE_MODE: 'cancel',
+      ACC_LIVE_SERVER: 'stubborn',
+      ACC_LIVE_USERDATA: path.join(work, 'stdio-userdata-cancel')
+    },
     timeout: 300_000
   })
   const cancelObs = readJson(cancelOut)
@@ -192,45 +207,56 @@ export async function runStdioCancel({ repo, work }) {
   await sleep(SETTLE_MS)
   evidence.cancel.newProcessesAfter5s = newSince(baseline, censusPids())
 
-  for (const serverMode of ['stubborn']) {
-    const before = censusPids()
-    const readyFile = path.join(work, `stdio-hardkill-${serverMode}.json`)
-    rmSync(readyFile, { force: true })
-    const run = vitestLive({
-      repo,
-      env: { ACC_LIVE_OUT: readyFile, ACC_LIVE_MODE: 'hardkill', ACC_LIVE_SERVER: serverMode },
-      timeout: 300_000
-    })
-    const ready = readJson(readyFile)
-    await sleep(SETTLE_MS)
-    const pids = ready?.pids
-      ? Object.entries(ready.pids)
-          .filter(([k]) => k !== 'mode')
-          .map(([, v]) => v)
-      : []
-    const survivorPids = pids.filter((pid) => typeof pid === 'number' && isAlive(pid))
-    // The vitest main exits by itself once its worker is gone; its own pids are in the baseline diff only if it lingers.
-    const strays = newSince(before, censusPids())
-    const survivorsByRole = ready?.pids
-      ? Object.entries(ready.pids)
-          .filter(([k, v]) => k !== 'mode' && typeof v === 'number' && survivorPids.includes(v))
-          .map(([k]) => k)
-      : []
-    parts.push(hardKillPart(ready, survivorsByRole, strays))
-    const serverLog = serverEvents(ready?.dir)
-    evidence[`hardKill-${serverMode}`] = {
-      vitestExit: run.status,
-      inFlight: ready?.inFlight ?? false,
-      recordedProcesses: pids.length,
-      survivorRoles: survivorsByRole,
-      newCensusProcessesAfter5s: strays,
-      serverEvents: serverLog
-    }
-    for (const pid of survivorPids) killTreeQuiet(pid)
-    const after = censusPids()
-    for (const image of CENSUS_IMAGES) {
-      for (const pid of after[image]) if (!(before[image] ?? []).includes(pid)) killTreeQuiet(pid)
-    }
+  const userData = path.join(work, 'stdio-userdata')
+  rmSync(userData, { recursive: true, force: true })
+  const before = censusPids()
+  const readyFile = path.join(work, 'stdio-hardkill-stubborn.json')
+  rmSync(readyFile, { force: true })
+  const run = vitestLive({
+    repo,
+    env: {
+      ACC_LIVE_OUT: readyFile,
+      ACC_LIVE_MODE: 'hardkill',
+      ACC_LIVE_SERVER: 'stubborn',
+      ACC_LIVE_USERDATA: userData
+    },
+    timeout: 300_000
+  })
+  const ready = readJson(readyFile)
+  await sleep(SETTLE_MS)
+  const recorded = ready?.pids
+    ? Object.entries(ready.pids).filter(([k, v]) => k !== 'mode' && typeof v === 'number')
+    : []
+  const aliveRoles = () => recorded.filter(([, pid]) => isAlive(pid)).map(([role]) => role)
+  const survivorsBefore = aliveRoles()
+  const reapOut = path.join(work, 'stdio-reap.json')
+  rmSync(reapOut, { force: true })
+  const reapRun = vitestLive({
+    repo,
+    env: { ACC_LIVE_OUT: reapOut, ACC_LIVE_MODE: 'reap', ACC_LIVE_USERDATA: userData },
+    timeout: 300_000
+  })
+  const reap = readJson(reapOut)
+  await sleep(3000)
+  const survivorsAfter = aliveRoles()
+  const strays = newSince(before, censusPids())
+  parts.push(hardKillPart(ready, survivorsBefore, survivorsAfter, strays, reap))
+  evidence.hardKill = {
+    vitestExit: run.status,
+    reapVitestExit: reapRun.status,
+    inFlight: ready?.inFlight ?? false,
+    pingRegistered: ready?.pingRegistered ?? false,
+    recordedProcesses: recorded.length,
+    survivorRolesBeforeReap: survivorsBefore,
+    survivorRolesAfterReap: survivorsAfter,
+    reap,
+    newCensusProcessesAfterReap: strays,
+    serverEvents: serverEvents(ready?.dir)
+  }
+  for (const [, pid] of recorded) if (isAlive(pid)) killTreeQuiet(pid)
+  const after = censusPids()
+  for (const image of CENSUS_IMAGES) {
+    for (const pid of after[image]) if (!(before[image] ?? []).includes(pid)) killTreeQuiet(pid)
   }
   removeFixtures()
   return { parts, evidence }

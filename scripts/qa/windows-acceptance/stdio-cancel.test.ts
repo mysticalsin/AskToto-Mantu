@@ -31,18 +31,21 @@ describe('cancelPart', () => {
 })
 
 describe('hardKillPart', () => {
-  const ready = { ready: true, inFlight: true, pingCaptured: true }
-  it('passes with no survivor and no new census process', () => {
-    expect(hardKillPart(ready, [], {}).status).toBe(STATUS.PASS)
+  const ready = { ready: true, inFlight: true, pingCaptured: true, pingRegistered: true }
+  const reap = { reaped: ['custom-mcp-stdio-descendant'], skipped: [] }
+  it('passes only when nothing is alive after the reap, and still names what survived before it', () => {
+    const part = hardKillPart(ready, ['ping'], [], {}, reap)
+    expect(part.status).toBe(STATUS.PASS)
+    expect(part.summary).toMatch(/before the reap 1 recorded process\(es\) survived .*ping/)
   })
-  it('fails on a survivor (naming its role) or a new process, and when the descendants were never identified', () => {
-    const fail = hardKillPart(ready, ['ping'], {})
-    expect(fail.status).toBe(STATUS.FAIL)
-    expect(fail.summary).toMatch(/ping/)
-    expect(hardKillPart(ready, [], { 'node.exe': 1 }).status).toBe(STATUS.FAIL)
-    expect(hardKillPart({ ...ready, inFlight: false }, [], {}).status).toBe(STATUS.FAIL)
-    expect(hardKillPart({ ...ready, pingCaptured: false }, [], {}).status).toBe(STATUS.FAIL)
-    expect(hardKillPart(null, [], {}).status).toBe(STATUS.FAIL)
+  it('fails on anything alive after the reap, an unregistered grandchild, a missing reap result or missing setup', () => {
+    expect(hardKillPart(ready, ['ping'], ['ping'], {}, reap).status).toBe(STATUS.FAIL)
+    expect(hardKillPart(ready, [], [], { 'ping.exe': 1 }, reap).status).toBe(STATUS.FAIL)
+    expect(hardKillPart({ ...ready, pingRegistered: false }, [], [], {}, reap).status).toBe(STATUS.FAIL)
+    expect(hardKillPart(ready, [], [], {}, null).status).toBe(STATUS.FAIL)
+    expect(hardKillPart({ ...ready, inFlight: false }, [], [], {}, reap).status).toBe(STATUS.FAIL)
+    expect(hardKillPart({ ...ready, pingCaptured: false }, [], [], {}, reap).status).toBe(STATUS.FAIL)
+    expect(hardKillPart(null, [], [], {}, reap).status).toBe(STATUS.FAIL)
   })
 })
 

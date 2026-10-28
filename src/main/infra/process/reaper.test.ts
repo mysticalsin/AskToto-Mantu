@@ -44,11 +44,9 @@ function proc(overrides: Partial<ProcessIdentity> = {}): ProcessIdentity {
   }
 }
 
-function adapters(opts: {
-  records?: SidecarRecord[]
-  live?: ProcessIdentity | null
-  list?: ProcessIdentity[]
-} = {}): ReaperAdapters & { killed: number[]; audits: Array<{ event: string; detail: Record<string, unknown> }> } {
+function adapters(
+  opts: { records?: SidecarRecord[]; live?: ProcessIdentity | null; list?: ProcessIdentity[] } = {}
+): ReaperAdapters & { killed: number[]; audits: Array<{ event: string; detail: Record<string, unknown> }> } {
   const killed: number[] = []
   const audits: Array<{ event: string; detail: Record<string, unknown> }> = []
   return {
@@ -93,7 +91,10 @@ describe('boot sidecar reaper', () => {
   })
 
   it('REAP-2: logs corrupt registry entries and never kills from them', async () => {
-    const ad = adapters({ records: [{ ...spawned(), corrupt: true } as SidecarRecord & { corrupt: true }], live: proc() })
+    const ad = adapters({
+      records: [{ ...spawned(), corrupt: true } as SidecarRecord & { corrupt: true }],
+      live: proc()
+    })
 
     await run(ad)
 
@@ -161,7 +162,10 @@ describe('boot sidecar reaper', () => {
   })
 
   it('accepts helper argv that includes argv[0] before the recorded spawn arguments', async () => {
-    const ad = adapters({ records: [spawned()], live: proc({ args: [LLAMA, '-m', '/profile/local-llm/models/qwen/model.gguf'] }) })
+    const ad = adapters({
+      records: [spawned()],
+      live: proc({ args: [LLAMA, '-m', '/profile/local-llm/models/qwen/model.gguf'] })
+    })
 
     await run(ad)
 
@@ -311,8 +315,12 @@ describe('boot sidecar reaper', () => {
   })
 
   it('requires a provable absolute userData model path for the legacy orphan rule', () => {
-    expect(testOnly.legacyArgsPointAtUserModel(['-m', 'local-llm/models/qwen/model.gguf'], '/profile/local-llm/')).toBe(false)
-    expect(testOnly.legacyArgsPointAtUserModel(['-m', '/profile/local-llm/models/qwen/model.gguf'], '/profile/local-llm/')).toBe(true)
+    expect(testOnly.legacyArgsPointAtUserModel(['-m', 'local-llm/models/qwen/model.gguf'], '/profile/local-llm/')).toBe(
+      false
+    )
+    expect(
+      testOnly.legacyArgsPointAtUserModel(['-m', '/profile/local-llm/models/qwen/model.gguf'], '/profile/local-llm/')
+    ).toBe(true)
   })
 
   it('kills a registered sidecar only when PID, OS start time, and executable realpath all match', async () => {
@@ -334,7 +342,13 @@ describe('boot sidecar reaper', () => {
     })
     vi.mocked(ad.processInfo).mockImplementation(async (pid) => proc({ pid }))
 
-    await reapBootSidecars({ userData: USER_DATA, currentMain: MAIN, llamaServerRealpath: LLAMA, currentSessionId: 'current', adapters: ad })
+    await reapBootSidecars({
+      userData: USER_DATA,
+      currentMain: MAIN,
+      llamaServerRealpath: LLAMA,
+      currentSessionId: 'current',
+      adapters: ad
+    })
 
     expect(ad.killed).toEqual([43])
     expect(ad.processInfo).not.toHaveBeenCalledWith(42)
@@ -383,5 +397,56 @@ describe('boot sidecar reaper', () => {
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
+  })
+
+  it('REAP-STDIO-1: an observed descendant of a crashed stdio server is reaped when its identity still matches', async () => {
+    const args = ['ping.exe', '-n', '300', '127.0.0.1']
+    const rec = spawned({
+      name: 'custom-mcp-stdio-descendant',
+      pid: 77,
+      exeRealpath: 'C:\\Windows\\System32\\PING.EXE',
+      argsFingerprint: argsFingerprint(args)
+    })
+    const live = proc({ pid: 77, exeRealpath: 'C:\\Windows\\System32\\PING.EXE', args })
+    const ad = adapters({ records: [rec], live })
+    await run(ad)
+    expect(ad.killed).toEqual([77])
+  })
+
+  it('REAP-STDIO-2: a reused pid (other start time, other executable) is never killed', async () => {
+    const args = ['ping.exe', '-n', '300', '127.0.0.1']
+    const rec = spawned({
+      name: 'custom-mcp-stdio-descendant',
+      pid: 77,
+      exeRealpath: 'C:\\p\\PING.EXE',
+      argsFingerprint: argsFingerprint(args)
+    })
+    for (const live of [
+      proc({ pid: 77, exeRealpath: 'C:\\p\\PING.EXE', args, osStartTime: '2026-09-27T10:05:00.000Z' }),
+      proc({ pid: 77, exeRealpath: 'C:\\other\\app.exe', args })
+    ]) {
+      const ad = adapters({ records: [rec], live })
+      await run(ad)
+      expect(ad.killed).toEqual([])
+    }
+  })
+
+  it('REAP-STDIO-3: an `exited` record closes the earlier spawned record of the same session and pid only', async () => {
+    const exited = {
+      kind: 'exited',
+      sessionId: 's1',
+      name: 'custom-mcp-stdio',
+      pid: 42,
+      recordedAt: ''
+    } as SidecarRecord
+    const closed = adapters({ records: [spawned(), exited], live: proc() })
+    await run(closed)
+    expect(closed.killed).toEqual([])
+    const otherSession = adapters({ records: [spawned(), { ...exited, sessionId: 's2' }], live: proc() })
+    await run(otherSession)
+    expect(otherSession.killed).toEqual([42])
+    const reusedLater = adapters({ records: [exited, spawned()], live: proc() })
+    await run(reusedLater)
+    expect(reusedLater.killed).toEqual([42])
   })
 })
