@@ -1,6 +1,6 @@
 import { createCipheriv, randomBytes } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { classifyUnprotectFailure, decryptV10, extractDpapiBlob, isV10Blob } from './dpapi-probe.mjs'
+import { UNPROTECT_SCRIPT, classifyUnprotectFailure, decryptV10, extractDpapiBlob, isV10Blob } from './dpapi-probe.mjs'
 
 function v10(key: Buffer, plaintext: string) {
   const nonce = randomBytes(12)
@@ -55,5 +55,13 @@ describe('classifyUnprotectFailure', () => {
   it('maps only a CryptographicException to a denial', () => {
     expect(classifyUnprotectFailure('CryptographicException')).toBe('denied')
     expect(classifyUnprotectFailure('FileNotFoundException')).toBe('error')
+  })
+})
+
+describe('unprotect script', () => {
+  it('reports the innermost exception, so a refusal surfaces as CryptographicException and not the PowerShell wrapper', () => {
+    expect(UNPROTECT_SCRIPT).toContain('InnerException')
+    expect(classifyUnprotectFailure('CryptographicException')).toBe('denied')
+    expect(classifyUnprotectFailure('MethodInvocationException')).toBe('error')
   })
 })
