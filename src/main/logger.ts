@@ -1,8 +1,10 @@
 import log from 'electron-log'
+import type { ContractAuditEventName } from '@shared/contracts/audit-event'
 import { app } from 'electron'
 import { tmpdir } from 'node:os'
-import { join, dirname } from 'node:path'
+import { join, dirname, basename, extname } from 'node:path'
 import { createHash } from 'node:crypto'
+import { rm, stat } from 'node:fs/promises'
 import { existsSync, readFileSync, readdirSync, renameSync, unlinkSync } from 'node:fs'
 import {
   isObservabilityEvent,
@@ -48,6 +50,50 @@ export function initLogging(): void {
 
 /** The shared main logger (file + dev console). Use for diagnostics + crash dumps. */
 export const mainLog = log
+
+/**
+ * electron-log rotates `main.log` to main.old.log beside it once it passes `maxSize`. The rotated generation holds
+ * the same kind of lines as the live file, so an erasure has to remove it too (G95 P-06). Null when the path is unknown.
+ */
+function rotatedMainLogFile(): string | null {
+  try {
+    const live = log.transports.file.getFile().path
+    const ext = extname(live)
+    return join(dirname(live), `${basename(live, ext)}.old${ext}`)
+  } catch {
+    return null
+  }
+}
+
+/** True while a rotated main.old.log is still on disk: the data-rights eraser reports the log as present until it is gone. */
+export async function mainLogRotatedPresent(): Promise<boolean> {
+  const rotated = rotatedMainLogFile()
+  if (rotated === null) return false
+  try {
+    await stat(rotated)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * G82/G95: empties the diagnostic log for a data-rights erasure: the live `main.log` and the rotated main.old.log.
+ * The audit log is a separate logger and stays.
+ */
+export async function clearMainLogFile(): Promise<void> {
+  try {
+    log.transports.file.getFile().clear()
+  } catch {
+    /* best effort: a log that cannot be emptied never throws into the caller */
+  }
+  try {
+    const rotated = rotatedMainLogFile()
+    if (rotated) await rm(rotated, { force: true })
+  } catch {
+    /* absent or locked: mainLogRotatedPresent() tells the eraser whether it is still there */
+  }
+}
 
 // A separate, append-only AUDIT log for security-relevant events — one JSON object per line, its own
 // rotated file (userData/logs/audit.log), kept distinct from the noisy diagnostic log.
@@ -127,7 +173,10 @@ function loadChainTip(): void {
     if (tip === null) {
       const dir = dirname(live)
       const newest = existsSync(dir)
-        ? readdirSync(dir).filter((f) => /^audit-\d+\.log$/.test(f)).sort().pop()
+        ? readdirSync(dir)
+            .filter((f) => /^audit-\d+\.log$/.test(f))
+            .sort()
+            .pop()
         : undefined
       if (newest) tip = lastAuditLine(join(dir, newest))
     }
@@ -150,6 +199,7 @@ export type AuditEvent =
   | 'auth.signout'
   | 'auth.expired'
   | 'auth.refresh_failed'
+  | 'auth.session_unreadable'
   | 'auth.denied'
   | 'auth.state_mismatch'
   | 'auth.signin_failed'
@@ -158,17 +208,30 @@ export type AuditEvent =
   | 'dust.oauth.login'
   | 'key.set'
   | 'key.removed'
+  // Metadata-only (G20): credential id, identifier-shaped scope and a closed refusal code, never a value or error text.
+  | 'credential.read.denied'
+  | 'credential.cleanup'
+  | 'credential.account_switch'
+  // Metadata-only (G82): store ids, counts and closed codes of an owner erasure or export, never a path or content.
+  | 'data.erasure'
+  | 'data.export'
+  | 'memory.partition_adopted'
   | 'capture.screen'
   | 'capture.display_mismatch'
   | 'capture.blocked'
+  | 'capture.revoked'
+  | 'capture.dropped'
   | 'capture.failed'
   | 'capture.check'
   | 'transcript.saved'
+  // Q14: the main-side Start path (activation, readiness, transition) as stage/outcome/reason codes only.
+  | 'meeting.start'
   | 'writeup.span'
   | 'transcript.deleted'
   | 'transcript.renamed'
   | 'transcript.recap_edited'
   | 'transcript.recovered'
+  | 'transcript.temp_swept'
   | 'transcript.debrief'
   | 'transcript.imported'
   // Speaker Intelligence (Phases A/B): a Teams-transcript name backfill actually resolved >=1 name.
@@ -194,6 +257,8 @@ export type AuditEvent =
   | 'brain.index.quarantined'
   | 'brain.index.preserved_restore'
   | 'brain.index.preserved_delete'
+  // BRAIN-S1: a meeting's derived data was retracted from the brain. Reason, completeness and a count per store only.
+  | 'brain.meeting_retracted'
   // Task MI-5: the markdown mirror (main/brain/publish.ts).
   | 'transcript.confidential_set'
   | 'brain.publish.consent'
@@ -215,6 +280,14 @@ export type AuditEvent =
   | 'graph.purged'
   | 'calendar.read'
   | 'asr.model.fetch_requested'
+  // LS-2: the automatic on-device speech backup. Component id, byte counts, error kind and a closed reason only; never a path or URL.
+  | 'speech.backup.started'
+  | 'speech.backup.ready'
+  | 'speech.backup.failed'
+  | 'speech.backup.blocked'
+  | 'speech.backup.disabled_by_user'
+  // LS-2: a meeting continued on the on-device backup because cloud speech failed. Closed words only (from, to, phase, code); never text.
+  | 'speech.route.fallback'
   | 'asr.model.removed'
   | 'app.started'
   | 'app.renderer.ready'
@@ -296,6 +369,15 @@ export type AuditEvent =
   | 'plane.oauth.failed'
   | 'dust.conversation'
   | 'brain.ingest'
+  // Retention filter (S2, D8): per-meeting counts per category and skip reason codes, never content.
+  | 'brain.retention_filtered'
+  | 'brain.reclassified'
+  | 'brain.reingested_after_unflag'
+  | 'brain.recruiting_retracted'
+  // S4: retention sweep and data-subject erasure receipts: counts and a short id hash, never content.
+  | 'brain.retention_sweep'
+  | 'brain.person_forgotten'
+  | 'brain.analyse_past'
   | 'brain.backfill.start'
   // M2-0033: scheduler decisions (backfill scan counts, deferrals, maintenance window) — counts and enums only, never paths or names.
   | 'scheduler.job'
@@ -335,6 +417,11 @@ export type AuditEvent =
   // M2-0494: the packaged QA build is feeding a WAV from its isolated profile as the microphone
   // (main/qa-capture-source.ts). { active: true } only — never the path or file name.
   | 'qa.capture.file_source'
+  // V08: the packaged QA build's voice-actions hooks (main/qa-voice-hooks.ts). The chord FIFO source reports
+  // a state (open, closed or refused) and an optional reason, and the recording desktop sink reports the action id,
+  // outcome and args hash per dispatch. Never a path, an argument, a title or any speech.
+  | 'qa.chord_fifo'
+  | 'qa.desktop_action.dispatched'
   // M2-0482: the packaged, isolated-profile QA gate (qa-hk-m.ts qaHostFloorOverride) first lifted a RAM floor in this
   // process. Once per floor: { floor: "prewarm-available-ram" | "advertised-ram", hostTotalBytes, hostAvailableBytes }.
   | 'local.host-floor-override'
@@ -361,15 +448,87 @@ export type AuditEvent =
   // the full token; 'operator.gate.blocked' carries the feature name only, never any request content.
   | 'operator.license.activated'
   | 'operator.license.cleared'
+  // Zero-config reporting (O07/O10): enrolment applied or refused (origin, jti or reason only), the seat removed
+  // by an administrator, and a per-user reporting opt-out ignored because only machine policy is honoured.
+  | 'operator.enroll.applied'
+  | 'operator.enroll.revoked'
+  | 'operator.reporting.policy_ignored_user_scope'
   | 'operator.gate.blocked'
   // M2-0412: a fleet model policy fetched from the Operator failed schema validation or signature
   // verification (tampered in transit, or signed with a secret this device no longer holds) and was
   // rejected outright — the device keeps using its last known-good cached policy (or today's
   // defaults, if it never had one). Reason only, never the raw payload.
   | 'operator.model_policy.rejected'
+  | 'operator.brain_policy.rejected'
+  // WP07: confirmed desktop commands run as tasks. Action id and reason only, never request arguments.
+  // Metadata-only: the meeting speech worker thread was disabled for this launch (circuit breaker or load failure).
+  | 'meeting.speech.worker.degraded'
+  // Metadata-only: the live meeting journal refused or lost a record (reason enum + count), never content.
+  | 'meeting.journal.degraded'
+  // Metadata-only: launch recovery, purge and retention of the live meeting journal (outcome enum + counts), never content.
+  | 'meeting.journal.recovery'
+  // V02: one voice turn (phase and machine reason only, never speech, text, a title or a query).
+  | 'voice.turn'
+  // G22: one dictation turn (phase and machine reason only, never speech, text, an app name or a field).
+  | 'dictation.turn'
+  // G27: spoken-reply phases and machine reasons only, never reply text or voice ids.
+  | 'tts.playback'
+  // G23: one dictation insertion attempt into another app (outcome enum, method, flags and a length; never text, a hash of it, an app or a field).
+  | 'dictation.insert'
+  // G26: the dictation memory (journal sweeps and refusals, recovery offers, dictionary changes). Phase, enum reason and counts only; never text, a term, a path or an id.
+  | 'dictation.memory'
+  // G48: the assistant store (proposed, created, replayed, updated, archived, migrated, refused). Phase, enum reason and counts only; never a name, instructions or an id.
+  | 'assistant.store'
+  // G56: the onboarding role interview and setup meter (saved, proposed, completed, discarded, setup-ended, refused). Phase, enum reason and counts only; never an answer, a name or instructions.
+  | 'onboarding.interview'
+  // G66: the routine engine (phase, enum reason and counts only; never a title, a phrase, an assistant name or id, or meeting content).
+  | 'routine.engine'
+  // G49: persisted conversations (opened, appended, replayed, linked, draft-saved, draft-expired, refused). Phase, enum reason and counts only; never a turn, a draft, an id, an assistant or a meeting file.
+  | 'conversation.store'
+  | 'conversation.workspace'
+  // G51: the Home window (opened, focused, refused, rehomed, sender refused). Outcome and entry-point token only; never anything Home shows.
+  | 'home.window'
+  // G57: the user memory (a correction or delete of a remembered preference or project context). Action and outcome only; never text.
+  | 'user.memory'
+  | 'meeting.record'
+  // G67: the read-only research and suggestion pipeline (a run, an accept, a dismiss, a nudge, a refusal). Phase, enum reason, counts and milliseconds only; never a title, label, term or id.
+  | 'suggestion.research'
+  // V03: one voice action decision and its outcome (action id, class, source, status; never a title, query or words).
+  | 'voice.action'
+  // G44: one walkthrough event (started, planned, advanced, paused, completed, abandoned; step number and enum reason only, never the goal, an instruction or screen text).
+  | 'walkthrough.event'
+  | 'task.recovered'
+  | 'task.effect_uncertain'
+  | 'task.dispatch_denied'
+  // G32: Stop invalidated desktop tasks. Counts only (queued, running, dropped steers); never an action argument.
+  | 'task.stopped'
+  // G40: the separate decision before Métis takes foreground control, and Escape giving it back. Action id and closed enums only.
+  | 'task.focus_requested'
+  | 'task.escape_release'
+  // G38: a computer-control snapshot or act (closed words: outcome, reason, action, evidence, an element count; never a label, a value, a token, an app or a window).
+  | 'computer.snapshot'
+  | 'computer.act'
+  // G39: the helper supervisor held a call (backoff or restart budget spent) or reconciled an uncertain act (closed words only).
+  | 'computer.supervisor'
+  // G42: one line per action-loop run (closed words: status, stop reason, step count).
+  | 'computer.loop'
+  // G37: a scoped handoff envelope was shown for review, or refused. Origin (allowlisted) and kind, or a closed reason; never payload text.
+  | 'handoff.accepted'
+  | 'handoff.rejected'
+  // Metadata-only: the global voice hold chord watcher (V01). A kind and an event type, never a key or text.
+  | 'voice.chord'
+  // CAP-30: custom MCP. Closed words, ids, sizes and a duration only (src/main/features/custom-mcp/audit.ts); never
+  // a secret, argument, URL or tool output. `connector.refused` is the shared executor's typed refusal line.
+  | 'custom_mcp.call'
+  | 'custom_mcp.registry'
+  | 'connector.refused'
+  // WP02 contract names (content-free by schema).
+  | ContractAuditEventName
 
 /** What an event may carry: an observability event only its allowlisted fields. */
-export type AuditDetail<E extends AuditEvent> = E extends ObservabilityEvent ? ObservabilityDetail<E> : Record<string, unknown>
+export type AuditDetail<E extends AuditEvent> = E extends ObservabilityEvent
+  ? ObservabilityDetail<E>
+  : Record<string, unknown>
 export type AuditSink = typeof auditLog
 
 // Lazy actor resolver — set once by the main process (wired to authStatus().email) so every audit

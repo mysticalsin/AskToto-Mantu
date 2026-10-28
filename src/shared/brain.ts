@@ -1,4 +1,9 @@
 import { z } from 'zod'
+import type { RecallStatus } from './contracts/memory-partition'
+import { CallTypeSchema, RetentionSkipReasonSchema } from './call-type'
+import { BRAIN_RETENTION_RULES } from './brain-retention-prompt'
+import { lenientRecruiting } from './brain-recruiting'
+import { CallMetricsSchema, OpportunityBlockSchema } from './brain-opportunity'
 
 /**
  * Mantu Intelligence "Brain" — the LLM-maintained knowledge store built from meeting transcripts.
@@ -180,6 +185,15 @@ function normalizeDealNulls(v: unknown): unknown {
 
 export const MeetingExtractionSchema = z.object({
   schema_version: z.number().default(BRAIN_SCHEMA_VERSION),
+  /** Ingestion receipt for exact bounded source bytes; Main-only and stripped from renderer read payloads. */
+  sourceDigest: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+  sourceRootId: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
   title24: z.string().default(''),
   topics: z.array(z.string()).default([]),
   sentiment: BandSchema.default('mixed'),
@@ -252,6 +266,23 @@ export const MeetingExtractionSchema = z.object({
   // Stamped from the configured conversation mode, never inferred from transcript content.
   source_mode: z.string().default(''),
   source_use: SourceUseSchema.default('unknown'),
+  // Retention (additive, all optional): the meeting's CallType; when a recruiting extraction must be deleted by
+  // (ISO date); and why the meeting was not stored at all. A malformed model call_type is dropped, not fatal.
+  call_type: z.preprocess((v) => (CallTypeSchema.safeParse(v).success ? v : undefined), CallTypeSchema.optional()),
+  retain_until: z.string().optional(),
+  // The recruiting context's job-relevant evidence; only present on calls routed to recruiting (brain-recruiting.ts).
+  recruiting: lenientRecruiting,
+  retention_skipped: RetentionSkipReasonSchema.optional(),
+  // S3b: the second-pass opportunity block and the deterministic call metrics (sales / delivery calls only).
+  // A malformed stored block is dropped, never fatal to the whole extraction.
+  opportunity: z.preprocess(
+    (v) => (OpportunityBlockSchema.safeParse(v).success ? v : undefined),
+    OpportunityBlockSchema.optional()
+  ),
+  call_metrics: z.preprocess(
+    (v) => (CallMetricsSchema.safeParse(v).success ? v : undefined),
+    CallMetricsSchema.optional()
+  ),
   // Stamped by the ingest job (not the model): source transcript basename + its ISO date, so consumers
   // (call-grade timelines, meeting feeds) can join extractions back to meetings without re-reading refs.
   source_file: z.string().default(''),
@@ -267,7 +298,12 @@ export type MeetingExtraction = z.infer<typeof MeetingExtractionSchema>
 export const MeetingRefSchema = z.object({
   file: z.string(),
   date: z.string().default(''),
-  title: z.string().default('')
+  title: z.string().default(''),
+  /** Main-only SHA-256 identity of the canonical source root; stripped from renderer read payloads. */
+  sourceRootId: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional()
 })
 export type MeetingRef = z.infer<typeof MeetingRefSchema>
 
@@ -354,6 +390,7 @@ const CorrectionFieldUpdatePayloadSchema = z.object({
   kind: EntityKindSchema,
   id: z.string(),
   field: z.string(),
+  // zod 4 no longer infers a missing `z.unknown()` key as optional; the payload type keeps `value` optional.
   value: z.unknown().optional()
 })
 const CorrectionCommitmentRejectPayloadSchema = z.object({
@@ -526,6 +563,15 @@ export const BrainIndexSchema = z.object({
         error: z.string().optional(),
         /** mtime/size snapshot of the source consumed by this record. Missing means a legacy record. */
         sourceVersion: z.string().optional(),
+        /** Ingestion-bound SHA-256 of exact source bytes and canonical root identity; absent on legacy rows. */
+        sourceDigest: z
+          .string()
+          .regex(/^[a-f0-9]{64}$/)
+          .optional(),
+        sourceRootId: z
+          .string()
+          .regex(/^[a-f0-9]{64}$/)
+          .optional(),
         /** Consecutive failed extraction attempts for persisted retry pacing. */
         attempts: z.number().int().nonnegative().optional(),
         /** Earliest time an automatic background scan may retry this unchanged failed source. */
@@ -533,6 +579,10 @@ export const BrainIndexSchema = z.object({
         /** True once `attempts` reaches MAX_INGEST_ATTEMPTS (infra/scheduler/policy.ts). Automatic triggers
          *  never requeue it; only an explicit user Retry revives it. */
         exhausted: z.boolean().optional(),
+        /** Retention filter: the meeting was deliberately not stored (reason code), with its CallType. */
+        skipped: RetentionSkipReasonSchema.optional(),
+        callType: CallTypeSchema.optional(),
+        needsClassification: z.boolean().optional(),
         /** Set when this device could not read the source (a cloud-only placeholder, a lock, a vanished or
          *  undecryptable file). Such a failure spends no attempt; automatic scans retry once the file's ctime
          *  differs from `changedAtMs`. Replaced by the next outcome. */
@@ -644,6 +694,8 @@ export interface BrainStatus {
   /** Set while index.json exists but cannot be used on this device (M2-0003). Indexing is paused and
    *  nothing was changed. */
   indexUnavailable?: IndexUnavailableCause
+  /** What a read of the verified owner's partition found (G19): signed-out, locked, partition-empty, ... */
+  recallStatus?: RecallStatus
 }
 
 /**
@@ -670,14 +722,15 @@ Hard rules:
 - Ground everything in the transcript. A "quote" must be a verbatim line from it; if you cannot quote, use "" and mark the item INFERRED.
 - null / empty arrays are correct answers when the transcript doesn't support more. NEVER invent names, companies, dates, or numbers.
 - Only name an account/deal when the transcript makes it reasonably clear; personal or internal chats get account=null, deal=null.
-- sector is your best classification of the ACCOUNT's industry (e.g. L'Oréal → retail/consumer-goods, a bank → banking); tag it INFERRED unless the sector is stated outright.
+- sector: your best classification of the ACCOUNT's industry; INFERRED unless stated outright.
 - win_likelihood_band is a qualitative judgement with band_evidence citing why — never output probabilities.
 - velocity: "hard-calendar-gate" only for a concrete date/meeting commitment (quote it); vague intent is "soft-organizational-gate"; otherwise "no-hard-date-found".
-- deal.amount / deal.close_date: include ONLY when explicitly stated with a verbatim quote you can cite — omit the field entirely otherwise (never guess, never estimate, never carry one forward from a different meeting).
-- numeric_facts: every number worth recording (deal amounts, percentages, headcounts, years/dates) that was ACTUALLY STATED, each with its own verbatim supporting quote — value exactly as stated, never converted or computed (a "€2.4M" quote is value 2400000, never a recomputed figure). Omit a number entirely if you cannot quote where it was said; never guess one into existence.
-- commitments: only promises actually SPOKEN and owned ("I'll send the deck", "we'll intro you to Claire", "you'll have the numbers Friday"). "you" = the app's user, "them" = the other side generically, a name when the speaker is clear. Aspirations ("we should...") and process talk are NOT commitments. Quote the line whenever possible.
+- deal.amount / deal.close_date: only when explicitly stated with a verbatim quote; otherwise omit the field (never guess or carry one over).
+- numeric_facts: only numbers ACTUALLY STATED (amounts, percentages, headcounts, dates), each with its own verbatim quote; value exactly as stated, never converted or computed. Omit it if you cannot quote it.
+- commitments: only promises actually SPOKEN and owned ("I'll send the deck"). "you" = the app's user, "them" = the other side, or a name. Aspirations ("we should...") are not commitments.
 - A "## Debrief (off the record)" section, when present, is the user's own post-meeting gut-read (what was NOT said aloud). Use it for signals, missed_signals, and sentiment — always tagged INFERRED, never quoted as if spoken, and never a source of commitments.
 - feedback / missed_signals confidence: EXTRACTED only when you can quote the exact moment; a judgement without a quotable anchor is INFERRED; a stretch is AMBIGUOUS. Differentiate honestly — do not tag everything the same.
+${BRAIN_RETENTION_RULES}
 - Keep every string concise. Reply with the JSON object only.`
 
 const ELIGIBLE_SOURCE_MODES = new Set([

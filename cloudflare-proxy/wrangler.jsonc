@@ -22,6 +22,12 @@
   // and `wrangler deploy` died on the config parse before it uploaded anything.
   // "vars": { "CF_AI_GATEWAY_ID": "<YOUR_GATEWAY_ID>" },
 
+  // Global rate limiter (Durable Object). The Worker refuses authenticated traffic with 503 until this
+  // binding exists, so the owner must deploy once with it (the migration creates the class; SQLite-backed
+  // so it also works on the Workers Free plan).
+  "durable_objects": { "bindings": [{ "name": "RATE_LIMITER", "class_name": "ProxyRateLimiter" }] },
+  "migrations": [{ "tag": "v1-rate-limiter", "new_sqlite_classes": ["ProxyRateLimiter"] }],
+
   // Worker logs, so a failing deploy is diagnosable from the dashboard. The Worker logs no request or
   // response bodies, so this does not create a second copy of anyone's prompts. (AI Gateway logging is
   // separate and is configured on the account's gateway — see ../docs/CLOUDFLARE.md.)

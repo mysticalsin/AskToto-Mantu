@@ -8,8 +8,13 @@ import { createHash } from 'node:crypto'
 // cli-installer.ts imports `app` from electron for userData path resolution — mock it the same way
 // secrets-local-keystore.test.ts does (repo's __mocks__/electron.ts automock, getPath overridden per test).
 vi.mock('electron')
+vi.mock('./managed-node', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./managed-node')>()),
+  resolveManagedNode: vi.fn(() => null)
+}))
 
 import { app } from 'electron'
+import { resolveManagedNode } from './managed-node'
 import {
   installManagedCli,
   managedCliEntry,
@@ -166,13 +171,18 @@ describe('installManagedCli — happy path', () => {
 
     expect(managedCliEntry('claude')).toEqual({ entry: result.entry, version })
 
-    expect(managedCliCommand('claude')).toEqual({
-      command: process.execPath,
-      args: [result.entry],
-      env: { ELECTRON_RUN_AS_NODE: '1' }
-    })
+    const managedNode = join(userData, 'managed-node', 'bin', 'node')
+    vi.mocked(resolveManagedNode).mockReturnValue({ node: managedNode, npm: managedNode, source: 'packaged' })
+    const command = managedCliCommand('claude')
+    expect(command).toEqual({ command: managedNode, args: [result.entry], env: {} })
+    expect(command?.command).not.toBe(process.execPath)
+    expect(command?.env).not.toHaveProperty('ELECTRON_RUN_AS_NODE')
     // codex was never installed in this test — its command lookup must independently report null.
     expect(managedCliCommand('codex')).toBeNull()
+
+    // No managed Node (dev checkout / broken install): an honest error, never Electron-as-node.
+    vi.mocked(resolveManagedNode).mockReturnValue(null)
+    expect(() => managedCliCommand('claude')).toThrow(/bundled Node is missing/)
   })
 
   it('MANAGED_CLIS includes dust as a first-class install id', () => {
@@ -223,7 +233,10 @@ describe('installManagedCli — zip-slip protection', () => {
         { name: 'package/../evil.js', content: 'pwned\n' }
       ])
     )
-    const registryJson = { version, dist: { tarball: 'https://example.invalid/x.tgz', integrity: sha512Integrity(tgz) } }
+    const registryJson = {
+      version,
+      dist: { tarball: 'https://example.invalid/x.tgz', integrity: sha512Integrity(tgz) }
+    }
 
     vi.stubGlobal(
       'fetch',
@@ -252,7 +265,10 @@ describe('installManagedCli — cancellation', () => {
   it('aborting mid-download reports phase "error" with error "cancelled" and leaves no version dir', async () => {
     const version = '3.0.0'
     const tgz = gzipSync(buildTarball([{ name: 'package/cli.js', content: 'console.log(1)\n'.repeat(20) }]))
-    const registryJson = { version, dist: { tarball: 'https://example.invalid/x.tgz', integrity: sha512Integrity(tgz) } }
+    const registryJson = {
+      version,
+      dist: { tarball: 'https://example.invalid/x.tgz', integrity: sha512Integrity(tgz) }
+    }
 
     const controller = new AbortController()
     const mid = Math.floor(tgz.length / 2)
@@ -286,7 +302,10 @@ describe('installManagedCli — download ETA', () => {
   it('emits a finite etaMs once at least 2 progress samples exist', async () => {
     const version = '4.0.0'
     const tgz = gzipSync(buildTarball([{ name: 'package/cli.js', content: 'console.log(1)\n'.repeat(50) }]))
-    const registryJson = { version, dist: { tarball: 'https://example.invalid/x.tgz', integrity: sha512Integrity(tgz) } }
+    const registryJson = {
+      version,
+      dist: { tarball: 'https://example.invalid/x.tgz', integrity: sha512Integrity(tgz) }
+    }
 
     vi.stubGlobal(
       'fetch',

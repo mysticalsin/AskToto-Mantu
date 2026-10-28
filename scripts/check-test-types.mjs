@@ -64,17 +64,21 @@ try {
   output = execFileSync(
     process.execPath,
     [
+      // The tests project is large; give the compiler an explicit heap so a hosted runner's default cannot kill it.
+      '--max-old-space-size=6144',
       join(repoRoot, 'node_modules', 'typescript', 'bin', 'tsc'),
       '--noEmit',
       '-p',
       join(repoRoot, 'tsconfig.tests.json')
     ],
-    { encoding: 'utf8', stdio: 'pipe', cwd: repoRoot }
+    { encoding: 'utf8', stdio: 'pipe', cwd: repoRoot, maxBuffer: 64 * 1024 * 1024 }
   )
   compilerSucceeded = true
 } catch (e) {
   output = `${e.stdout ?? ''}${e.stderr ?? ''}`
   diagnosticExit = (e.status === 1 || e.status === 2) && e.signal == null && e.code == null
+  if (!diagnosticExit)
+    console.error(`[check:test-types] compiler ended: status=${e.status} signal=${e.signal} code=${e.code}`)
 }
 
 const lines = output.split(/\r?\n/).filter((l) => / error TS\d+: /.test(l))

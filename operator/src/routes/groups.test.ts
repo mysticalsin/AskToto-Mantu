@@ -1,14 +1,23 @@
 import { describe, expect, it } from 'vitest'
 import { handleRequest, type Env } from '../index'
 import { memoryStore, type SeatRow } from '../store'
+import { resolveSeatToGroup } from './groups'
 import { verifyOperatorLicense } from '../../../src/shared/operator-license'
-import { TEST_INGEST_SECRET, TEST_PROMPT_KEY, TEST_ADMIN_EMAILS, syntheticSecretLikeText } from '../test-fixtures'
+import {
+  testPurposeKey,
+  TEST_ROOT_SECRET,
+  TEST_INGEST_SECRET,
+  TEST_PROMPT_KEY,
+  TEST_ADMIN_EMAILS,
+  syntheticSecretLikeText
+} from '../test-fixtures'
 
 const NOW = 1_725_000_000_000
 
 function env(): Env {
   return {
     OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET,
+    OPERATOR_ROOT_SECRET: TEST_ROOT_SECRET,
     OPERATOR_PROMPT_KEY: TEST_PROMPT_KEY,
     ADMIN_EMAILS: TEST_ADMIN_EMAILS,
     OPERATOR_SKILL_PRIVATE_KEY: ''
@@ -176,8 +185,6 @@ describe('GET /v1/admin/groups', () => {
       lastActiveAt: null
     })
 
-    // SEC-T H1 hotfix: device-claimed e-mail is unverified; e-mail membership grants nothing until verified identity ships (2.12).
-    // The seat is therefore tied to the group by device-id membership; the e-mail member still counts as a member.
     await store.putGroupMember({
       group_id: groupId,
       member: 'member@example.test',
@@ -185,14 +192,9 @@ describe('GET /v1/admin/groups', () => {
       added_at: NOW,
       added_by: 'owner@example.test'
     })
-    await store.putGroupMember({
-      group_id: groupId,
-      member: 'dev-amaris-1',
-      kind: 'device',
-      added_at: NOW,
-      added_by: 'owner@example.test'
-    })
-    await store.upsertSeat(seat({ device_id: 'dev-amaris-1', sso_email: 'member@example.test', last_seen: NOW }))
+    await store.upsertSeat(
+      seat({ device_id: 'dev-amaris-1', sso_verified_email: 'member@example.test', last_seen: NOW })
+    )
 
     const generated = await json<{ jti: string }>(
       await call('POST', `/v1/admin/groups/${groupId}/licenses/generate`, store, { days: 30 })
@@ -209,7 +211,7 @@ describe('GET /v1/admin/groups', () => {
       }[]
     }>(await call('GET', '/v1/admin/groups', store))
     expect(populated.groups[0]).toMatchObject({
-      members: 2,
+      members: 1,
       licensesIssued: 1,
       licensesActive: 1,
       seatsLive: 1,
@@ -226,9 +228,7 @@ describe('GET /v1/admin/groups/:id', () => {
     )
     const groupId = created.group.id
     await call('POST', `/v1/admin/groups/${groupId}/members`, store, { member: 'member@example.test', kind: 'email' })
-    await store.upsertSeat(seat({ device_id: 'dev-amaris-1', sso_email: 'member@example.test' }))
-    // SEC-T H1 hotfix: the seat joins the group by device id; its claimed e-mail alone grants nothing (2.12 restores verified e-mail).
-    await call('POST', `/v1/admin/groups/${groupId}/members`, store, { member: 'dev-amaris-1', kind: 'device' })
+    await store.upsertSeat(seat({ device_id: 'dev-amaris-1', sso_verified_email: 'member@example.test' }))
     await call('POST', `/v1/admin/groups/${groupId}/licenses/generate`, store, {
       days: 30,
       member: 'member@example.test'
@@ -244,12 +244,9 @@ describe('GET /v1/admin/groups/:id', () => {
       activity: { action: string }[]
     }>(res)
     expect(body.group.id).toBe(groupId)
-    expect(body.members).toContainEqual({
-      member: 'member@example.test',
-      kind: 'email',
-      addedAt: NOW,
-      addedBy: 'owner@example.test'
-    })
+    expect(body.members).toEqual([
+      { member: 'member@example.test', kind: 'email', addedAt: NOW, addedBy: 'owner@example.test' }
+    ])
     expect(body.licenses).toHaveLength(1)
     expect(body.licenses[0].tier).toBe('metis')
     expect(body.licenses[0].member).toBe('member@example.test')
@@ -407,7 +404,7 @@ describe('POST /v1/admin/groups/:id/licenses/generate', () => {
     expect(body.tier).toBe('metis-light')
     expect(body.groupId).toBe(groupId)
 
-    const verified = await verifyOperatorLicense(TEST_INGEST_SECRET, body.license, NOW)
+    const verified = await verifyOperatorLicense(await testPurposeKey('license'), body.license, NOW)
     expect(verified.ok).toBe(true)
 
     const stored = await store.getIssuedLicense(body.jti)
@@ -514,5 +511,40 @@ describe('PATCH /v1/admin/tiers/:id', () => {
     const store = memoryStore()
     const res = await call('PATCH', '/v1/admin/tiers/bogus', store, { entitlements: ['ask'] })
     expect(res.status).toBe(404)
+  })
+})
+
+describe('resolveSeatToGroup: e-mail membership needs a verified identity (SEC-T1)', () => {
+  const members = [
+    { group_id: 'grp-cfo', member: 'cfo@example.test', kind: 'email' as const, added_at: NOW, added_by: null },
+    { group_id: 'grp-dev', member: 'device-1', kind: 'device' as const, added_at: NOW, added_by: null }
+  ]
+  const tiers = new Map([['grp-cfo', 'metis']])
+  const resolve = (s: Partial<SeatRow> & Pick<SeatRow, 'device_id'>) =>
+    resolveSeatToGroup(seat(s), new Map(), members, tiers, NOW)
+
+  it('does not resolve from a device-claimed sso_email with no verified e-mail', () => {
+    expect(resolve({ device_id: 'device-mallory', sso_email: 'cfo@example.test', sso_verified_email: null })).toBeNull()
+  })
+
+  it('does not resolve when the claimed e-mail differs from the verified one', () => {
+    expect(
+      resolve({
+        device_id: 'device-mallory',
+        sso_email: 'cfo@example.test',
+        sso_verified_email: 'mallory@example.test'
+      })
+    ).toBeNull()
+  })
+
+  it('resolves a seat whose verified e-mail is a member (case-insensitive)', () => {
+    expect(resolve({ device_id: 'device-cfo', sso_email: null, sso_verified_email: 'CFO@example.test' })).toEqual({
+      groupId: 'grp-cfo',
+      tier: 'metis'
+    })
+  })
+
+  it('still resolves by device-id membership', () => {
+    expect(resolve({ device_id: 'device-1', sso_email: null, sso_verified_email: null })?.groupId).toBe('grp-dev')
   })
 })

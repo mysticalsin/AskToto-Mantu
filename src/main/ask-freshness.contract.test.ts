@@ -5,6 +5,7 @@ import { BaseSettingsSchema, DEFAULT_SETTINGS, ASK_MEMORY_IDLE_MS } from '@share
 import { isTransient } from './llm/retry'
 import { createListeningStateHandler } from './listening-state-ipc'
 import { sourceIndexOf } from '../../scripts/lib/source-layout'
+import { readModuleSource } from '../test-helpers/module-source'
 
 // Source-contract lock for Tony's 2026-08-04 requirement: a plain typed/screen question asked OUTSIDE a
 // live meeting must not inherit the previous question's Q&A ("it uses the old conversation info in the
@@ -15,6 +16,12 @@ import { sourceIndexOf } from '../../scripts/lib/source-layout'
 // as pinned-agent-boundary.contract.test.ts), so the invariant is pinned here against the actual source.
 const indexSrc = readFileSync(join(__dirname, 'index.ts'), 'utf8')
 const appSrc = readFileSync(join(__dirname, '..', 'renderer', 'src', 'App.tsx'), 'utf8')
+// The follow-up-memory effects moved out of App.tsx into lib/conversation-memory.ts (c07eb166); App still
+// owns the refs and passes them in.
+const conversationMemorySrc = readModuleSource(
+  join(__dirname, '..', 'renderer', 'src'),
+  './lib/conversation-memory'
+).text
 const onboardingSrc = readFileSync(
   join(__dirname, '..', 'renderer', 'src', 'components', 'OnboardingExperience.tsx'),
   'utf8'
@@ -39,7 +46,7 @@ describe('fresh-question boundary at the askStart choke point', () => {
   it('the gate clears BOTH carriers together — renderer history and the server-side Dust conversation', () => {
     const start = sourceIndexOf(
       indexSrc,
-      'if (!s.askFollowUpMemory || Date.now() - lastPlainAskAt > ASK_MEMORY_IDLE_MS) {'
+      'if (!followUpMemoryContinues() || !s.askFollowUpMemory || Date.now() - lastPlainAskAt > ASK_MEMORY_IDLE_MS) {'
     )
     expect(start).toBeGreaterThan(-1)
     const body = indexSrc.slice(start, start + 200)
@@ -63,6 +70,7 @@ describe('fresh-question boundary at the askStart choke point', () => {
       assertMainWindow: () => {},
       requireAuth: () => true,
       acceptTransition: () => true,
+      consumeMeetingStartActivation: () => true,
       setListeningActive: (on) => {
         listeningActive = on
       },
@@ -102,12 +110,17 @@ describe('review fixes (2026-08-04) stay wired', () => {
   })
 
   it('flipping askFollowUpMemory clears the RENDERER history refs (pre-opt-in Q&A never surfaces)', () => {
-    const start = sourceIndexOf(appSrc, '// Flipping follow-up memory is itself a conversation boundary')
+    const start = sourceIndexOf(conversationMemorySrc, '// Flipping follow-up memory is itself a conversation boundary')
     expect(start).toBeGreaterThan(-1)
-    const body = appSrc.slice(start, start + 700)
-    expect(body).toMatch(/historyRef\.current = \[\]/)
-    expect(body).toMatch(/copilotHistoryRef\.current = \[\]/)
-    expect(body).toMatch(/\}, \[settings\?\.askFollowUpMemory\]\)/)
+    const body = conversationMemorySrc.slice(start, start + 700)
+    expect(body).toMatch(/history\.current = \[\]/)
+    expect(body).toMatch(/copilotHistory\.current = \[\]/)
+    expect(body).toMatch(/\}, \[askFollowUpMemory, assistantId\]\)/)
+    // ...and App feeds it the renderer's own refs and the live setting.
+    const wiring = appSrc.slice(appSrc.indexOf('useConversationMemory(ask.answer'))
+    expect(wiring.slice(0, 400)).toMatch(/settings\?\.askFollowUpMemory/)
+    expect(wiring.slice(0, 400)).toMatch(/history: historyRef/)
+    expect(wiring.slice(0, 400)).toMatch(/copilotHistory: copilotHistoryRef/)
   })
 
   it("screen-ask's stay-fast branch re-captures when history would be wiped (memory off or idle-expired)", () => {
@@ -130,7 +143,8 @@ describe('renderer clears its own carriers at every conversation boundary', () =
     const start = sourceIndexOf(appSrc, 'const reset = useCallback(() => {')
     expect(start).toBeGreaterThan(-1)
     const body = appSrc.slice(start, sourceIndexOf(appSrc, '}, [', start))
-    expect(body).toMatch(/historyRef\.current = \[\]/)
+    // G49: memory.newThread() clears historyRef itself and starts a fresh persisted thread.
+    expect(body).toMatch(/historyRef\.current = \[\]|memory\.newThread\(\)/)
     expect(body).toMatch(/copilotHistoryRef\.current = \[\]/)
     expect(body).toMatch(/window\.toto\.resetAskContext\(\)/)
   })
@@ -139,7 +153,7 @@ describe('renderer clears its own carriers at every conversation boundary', () =
     const start = sourceIndexOf(appSrc, 'const startListen = useCallback(')
     expect(start).toBeGreaterThan(-1)
     const body = appSrc.slice(start, sourceIndexOf(appSrc, '}, [', start))
-    expect(body).toMatch(/historyRef\.current = \[\]/)
+    expect(body).toMatch(/historyRef\.current = \[\]|memory\.newThread\(\)/)
     expect(body).toMatch(/copilotHistoryRef\.current = \[\]/)
   })
 })
@@ -190,14 +204,41 @@ describe('key-exhaustion failover classification (the "Kimi maxed out → next k
   })
 })
 
-describe('onboarding fires the real OS permission flow proactively (max legitimate automation)', () => {
-  it('macOS: setup-scene mount triggers the mic prompt + screen TCC registration without a button press', () => {
-    // Normalize CRLF so a 4k window is the same on Windows checkout as on Ubuntu.
-    const src = onboardingSrc.replace(/\r\n/g, '\n')
-    expect(src).toMatch(/if \(scene !== 'setup'\) return[\s\S]{0,5000}?window\.toto\.requestPermissionsUpfront\(\)/)
+describe("C26 (HIG P1/P3) — onboarding asks for a permission only from that row's Continue", () => {
+  // Reverses the earlier "fire the OS flow proactively on setup mount" contract (owner direction 2026-10-21,
+  // Apple HIG): the system alert must follow the row's why-copy and the person's Continue, never the scene
+  // appearing. Behaviour is covered by OnboardingPermissionRows.browser.test.ts; this pins the wiring.
+  const src = onboardingSrc.replace(/\r\n/g, '\n')
+  const mountScan = src.slice(
+    src.indexOf('// --- Setup scene: run the REAL checks the moment the scene mounts.'),
+    src.indexOf('// --- Live-poll while the scene stays mounted')
+  )
+
+  it('the setup-scene mount only reads status: no prompt, no microphone probe (macOS or Windows)', () => {
+    expect(mountScan).toContain('window.toto.getPermissions()')
+    expect(mountScan).not.toContain('requestPermissionsUpfront')
+    expect(mountScan).not.toContain('acquireInteractiveMic')
   })
 
-  it('Windows: mic consent resolves via a renderer getUserMedia probe (main has no ask API off darwin)', () => {
-    expect(onboardingSrc).toMatch(/getUserMedia\(\{ audio: true \}\)/)
+  it("the microphone row's Continue asks for the microphone only", () => {
+    expect(src).toMatch(/<MicSetupActions[\s\S]{0,200}?onContinue=\{\(\) => void requestMic\(\)\}/)
+    expect(src).toMatch(/const requestMic = async[\s\S]{0,200}?requestSetupMic\(manualMicRequestRef\)/)
+  })
+
+  it('the live poll re-checks the moment Métis becomes active again', () => {
+    const poll = src.slice(src.indexOf('// --- Live-poll while the scene stays mounted'), src.indexOf('const retryAsr'))
+    expect(poll).toMatch(/onAppActive\(\(\) => void poll\(\)\)/)
+  })
+
+  it('main raises only the prompts the call names', () => {
+    const handler = indexSrc.slice(
+      indexSrc.indexOf('ipcMain.handle(IPC.permissionsRequestUpfront'),
+      indexSrc.indexOf('ipcMain.handle(IPC.screenCaptureCheck')
+    )
+    expect(handler).toContain('permissionAskTargets(kind)')
+    expect(handler).toMatch(
+      /ask\.microphone && systemPreferences\.getMediaAccessStatus\('microphone'\) === 'not-determined'/
+    )
+    expect(handler).toMatch(/ask\.screenRecording && systemPreferences\.getMediaAccessStatus\('screen'\) !== 'granted'/)
   })
 })

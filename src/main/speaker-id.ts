@@ -4,7 +4,8 @@
  * Glue between three parts, each independently replaceable:
  *  - a sherpa-onnx SpeakerEmbeddingExtractor (same N-API addon Parakeet already ships — no new native
  *    dependency, identical on macOS and Windows) turning each ≤6s VAD turn into a voice embedding;
- *  - the persistent voiceprint store (userData/voiceprints.json): named profiles from explicit enrollment and
+ *  - the persistent voiceprint store (userData/voiceprints.bin, sealed at rest; an old clear voiceprints.json is
+ *    migrated and removed at start): named profiles from explicit enrollment and
  *    the Teams-VTT auto-enrollment flywheel, written only under the user's opt-in (SpeakerIdDeps.canSaveVoiceprints);
  *  - the pure session clusterer (speaker-cluster.ts) labelling un-enrolled voices "Speaker N".
  *
@@ -35,21 +36,15 @@
  * OPERATOR_PROFILE_NAME) that listProfiles() never surfaces — it exists purely for echo defense, never as a
  * "person" a user could see or delete from a future enrollment UI by mistake.
  */
-import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync, renameSync, unlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { app } from 'electron'
 import { mainLog } from './logger'
-import {
-  computeSpeakerEmbedding,
-  speakerEmbeddingAvailable
-} from './speaker-embedding-client'
+import { decryptSecret, encryptSecret } from './secrets'
+import { computeSpeakerEmbedding, speakerEmbeddingAvailable } from './speaker-embedding-client'
+import { registerVoiceprintCache } from './speaker-id-cache'
 import type { SpeakerEmbeddingOwner } from './speaker-embedding-protocol'
-import {
-  createSpeakerClusterer,
-  cosineSimilarity,
-  meanEmbedding,
-  type SpeakerClusterer
-} from './speaker-cluster'
+import { createSpeakerClusterer, cosineSimilarity, meanEmbedding, type SpeakerClusterer } from './speaker-cluster'
 
 /** Minimum cosine similarity for an enrolled-profile match. Deliberately above the session-cluster
  *  threshold (0.5): claiming "this is Jane" needs more evidence than "same unnamed voice as before". */
@@ -113,18 +108,18 @@ interface VoiceProfile {
 }
 
 interface EmbeddingExtractor {
-  compute: (
-    samples: Float32Array,
-    owner?: SpeakerEmbeddingOwner
-  ) => Float32Array | null | Promise<Float32Array | null>
+  compute: (samples: Float32Array, owner?: SpeakerEmbeddingOwner) => Float32Array | null | Promise<Float32Array | null>
   available?: (owner?: SpeakerEmbeddingOwner) => boolean | Promise<boolean>
 }
 
 export interface SpeakerIdDeps {
   /** Injected extractor factory (tests). Default builds a lazy facade over the isolated native child. */
   createExtractor?: () => EmbeddingExtractor | null
-  /** Injected store path (tests). */
+  /** Injected path of the LEGACY clear-JSON store (tests). The sealed store sits beside it as voiceprints.bin. */
   storePath?: () => string
+  /** At-rest cipher for the voiceprint store (tests). Default: the app's file-key AES-GCM (secrets.ts), the same
+   *  mechanism as the encrypted desktop-task store. */
+  seal?: { encrypt: (text: string) => Buffer; decrypt: (buf: Buffer) => string }
   /** True only while the user has opted in to saving voiceprints (Settings → Save voiceprints). Asked at every
    *  write, so turning it off stops the next one. Absent means never, so a caller cannot persist a voiceprint by
    *  omission. Matching against profiles already on disk does not depend on it. */
@@ -268,29 +263,88 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
   const snapshots = new Map<SpeakerEnrollmentSnapshot, EnrollmentSnapshotState>()
   let policyEpoch = 0
 
+  const seal = deps.seal ?? { encrypt: encryptSecret, decrypt: decryptSecret }
+  const sealedPath = (): string => join(dirname(storePath()), 'voiceprints.bin')
+
+  const parseProfiles = (text: string): VoiceProfile[] => {
+    const parsed = JSON.parse(text) as { profiles?: VoiceProfile[] }
+    return Array.isArray(parsed.profiles)
+      ? parsed.profiles.filter((p) => typeof p.name === 'string' && Array.isArray(p.centroid))
+      : []
+  }
+  /** Atomic write of the sealed store. Throws when sealing fails: plaintext is never the fallback. */
+  const writeSealed = (list: readonly VoiceProfile[]): void => {
+    const p = sealedPath()
+    const sealed = seal.encrypt(JSON.stringify({ version: 1, profiles: list }))
+    const tmp = `${p}.tmp`
+    writeFileSync(tmp, sealed, { mode: 0o600 }) // userData always exists, so no mkdir
+    renameSync(tmp, p)
+  }
+  /** The file's bytes, or null when it is absent or unreadable. */
+  const readBytes = (path: string): Buffer | null => {
+    try {
+      return readFileSync(path)
+    } catch {
+      return null
+    }
+  }
+  const removeFile = (path: string): void => {
+    try {
+      unlinkSync(path)
+    } catch {
+      /* absent, or retried at the next start */
+    }
+  }
+
   let profiles: VoiceProfile[] | null = null
   const loadProfiles = (): VoiceProfile[] => {
     if (profiles) return profiles
+    const legacy = storePath()
+    const sealedBytes = readBytes(sealedPath())
+    if (sealedBytes) {
+      try {
+        profiles = parseProfiles(seal.decrypt(sealedBytes))
+      } catch {
+        profiles = []
+      }
+      removeFile(legacy) // a clear file left beside a sealed store (a crash between the two steps below)
+      return profiles
+    }
+    const clearBytes = readBytes(legacy)
+    if (!clearBytes) return (profiles = [])
     try {
-      const parsed = JSON.parse(readFileSync(storePath(), 'utf8')) as { profiles?: VoiceProfile[] }
-      profiles = Array.isArray(parsed.profiles)
-        ? parsed.profiles.filter((p) => typeof p.name === 'string' && Array.isArray(p.centroid))
-        : []
+      profiles = parseProfiles(clearBytes.toString('utf8'))
     } catch {
-      profiles = []
+      return (profiles = [])
+    }
+    // One-time migration: seal the old clear store, then remove the clear file. If sealing or the read-back
+    // check fails the clear file stays, so no voice is ever lost.
+    try {
+      writeSealed(profiles)
+      const back = readBytes(sealedPath())
+      if (!back || parseProfiles(seal.decrypt(back)).length !== profiles.length) {
+        throw new Error('sealed copy does not match')
+      }
+      removeFile(legacy)
+    } catch (e) {
+      mainLog.warn('[speaker-id] voiceprint migration deferred', e instanceof Error ? e.message : String(e))
     }
     return profiles
   }
   const saveProfiles = (): void => {
     try {
-      const p = storePath()
-      mkdirSync(dirname(p), { recursive: true })
-      const tmp = `${p}.tmp`
-      writeFileSync(tmp, JSON.stringify({ version: 1, profiles: loadProfiles() }, null, 2), { mode: 0o600 })
-      renameSync(tmp, p)
+      writeSealed(loadProfiles())
     } catch (e) {
       mainLog.warn('[speaker-id] voiceprint save failed', e instanceof Error ? e.message : String(e))
     }
+  }
+  registerVoiceprintCache(() => {
+    profiles = null
+  })
+  try {
+    loadProfiles() // migrate an old clear store at start, not at the first voice
+  } catch {
+    profiles = null
   }
 
   const compute = async (
@@ -569,7 +623,10 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
       flushOperatorProfile(session)
       const clusterEmbeddings = new Map<string, Float32Array[]>()
       for (const [label, embeddings] of session.clusterEmbeddings) {
-        clusterEmbeddings.set(label, embeddings.map((embedding) => Float32Array.from(embedding)))
+        clusterEmbeddings.set(
+          label,
+          embeddings.map((embedding) => Float32Array.from(embedding))
+        )
       }
       clearSessionState(session)
 
@@ -594,3 +651,5 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     }
   }
 }
+
+export { resetVoiceprintCaches } from './speaker-id-cache'

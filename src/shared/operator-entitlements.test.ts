@@ -95,9 +95,9 @@ describe('effectiveOperatorEntitlements (grace window)', () => {
     expect(effectiveOperatorEntitlements(null, now)).toEqual(askOnlyOperatorEntitlements())
   })
   it('returns ask-only when the snapshot has never had a successful heartbeat (at <= 0)', () => {
-    expect(effectiveOperatorEntitlements({ tier: 'metis', entitlements: emptyOperatorEntitlements(), at: 0 }, now)).toEqual(
-      askOnlyOperatorEntitlements()
-    )
+    expect(
+      effectiveOperatorEntitlements({ tier: 'metis', entitlements: emptyOperatorEntitlements(), at: 0 }, now)
+    ).toEqual(askOnlyOperatorEntitlements())
   })
   it('honours the last known entitlements inside the grace window', () => {
     const entitlements = { ...emptyOperatorEntitlements(), ask: true, listen: true }
@@ -167,8 +167,22 @@ describe('parseOperatorIntegrationsResponse', () => {
       ok: true,
       version: 3,
       integrations: [
-        { id: 'i1', kind: 'hubspot', label: 'HubSpot', baseUrl: 'https://a.example', credential: 'sk', scopes: ['crm'] },
-        { id: 'i2', kind: 'custom-mcp', label: 'Internal MCP', baseUrl: 'https://b.example/mcp', credential: 'tok', scopes: [] }
+        {
+          id: 'i1',
+          kind: 'hubspot',
+          label: 'HubSpot',
+          baseUrl: 'https://a.example',
+          credential: 'sk',
+          scopes: ['crm']
+        },
+        {
+          id: 'i2',
+          kind: 'custom-mcp',
+          label: 'Internal MCP',
+          baseUrl: 'https://b.example/mcp',
+          credential: 'tok',
+          scopes: []
+        }
       ]
     })
     expect(parsed?.ok).toBe(true)
@@ -213,7 +227,9 @@ describe('parseOperatorIntegrationsResponse', () => {
     expect(parsed?.integrations[0].id).toBe('good')
   })
   it('fails closed on the not-entitled error shape', () => {
-    expect(parseOperatorIntegrationsResponse({ ok: false, error: 'seat not entitled', code: 'not-entitled' })).toBeNull()
+    expect(
+      parseOperatorIntegrationsResponse({ ok: false, error: 'seat not entitled', code: 'not-entitled' })
+    ).toBeNull()
   })
   it('fails closed on a non-object, missing version, or non-array integrations', () => {
     expect(parseOperatorIntegrationsResponse(null)).toBeNull()
@@ -232,5 +248,46 @@ describe('parseOperatorIntegrationsResponse', () => {
     }))
     const parsed = parseOperatorIntegrationsResponse({ ok: true, version: 1, integrations })
     expect(parsed?.integrations.map((i) => i.kind)).toEqual([...CONNECTOR_KINDS])
+  })
+})
+
+describe('Worker array wire shape (G79)', () => {
+  it('parses the Worker array wire shape into the boolean map', () => {
+    expect(parseOperatorEntitlements(['ask', 'operator_keys'])).toEqual({
+      ...emptyOperatorEntitlements(),
+      ask: true,
+      operator_keys: true
+    })
+  })
+  it('drops unknown and non-string array members', () => {
+    expect(parseOperatorEntitlements(['ask', 'bogus', 7, null, { listen: true }, true])).toEqual({
+      ...emptyOperatorEntitlements(),
+      ask: true
+    })
+  })
+  it('still parses the legacy boolean object shape', () => {
+    expect(parseOperatorEntitlements({ listen: true, ask: 'true' })).toEqual({
+      ...emptyOperatorEntitlements(),
+      listen: true
+    })
+  })
+  it('parseOperatorHeartbeatEntitlements returns parsed meters', () => {
+    const parsed = parseOperatorHeartbeatEntitlements({
+      tier: 'metis',
+      entitlements: ['ask'],
+      meters: [
+        {
+          id: 'managed_tokens',
+          label: 'Managed AI tokens',
+          unit: 'tokens',
+          limit: 50,
+          used: 5,
+          resetAt: 9,
+          window: 'day'
+        },
+        { id: 'bad', label: 'x', unit: 'tokens', limit: -1, used: 0, resetAt: null, window: 'day' }
+      ]
+    })
+    expect(parsed.meters.map((m) => m.id)).toEqual(['managed_tokens'])
   })
 })

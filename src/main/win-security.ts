@@ -16,8 +16,9 @@
 //
 // Both shell out to built-in Windows tools (powershell / icacls); everything is a no-op off win32.
 
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { closeSync, fstatSync, openSync, readFileSync, statSync, type Stats } from 'node:fs'
+import { constants as fsConstants, lstat, open, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
 // Via logger.ts, never `electron-log` directly — see the note on the same import in updater.ts.
 import { mainLog as log } from './logger'
@@ -98,11 +99,16 @@ export function readAclForTest(path: string): AclProbe | null {
   return readAcl(path)
 }
 
-function readAcl(path: string): AclProbe | null {
-  const ps = `
+/** Path bytes enter through stdin so no Windows path can become PowerShell source text. */
+const ACL_PROBE_SCRIPT = `
 $ErrorActionPreference='Stop'
+$env:PSModulePath=$PSHOME+'\\Modules'
+Import-Module ($PSHOME+'\\Modules\\Microsoft.PowerShell.Security\\Microsoft.PowerShell.Security.psd1') -ErrorAction Stop
+$inputBytes = New-Object System.IO.MemoryStream
+[Console]::OpenStandardInput().CopyTo($inputBytes)
+$path = [Text.Encoding]::UTF8.GetString($inputBytes.ToArray())
 try {
-  $a = Get-Acl -LiteralPath ${JSON.stringify(path)}
+  $a = Get-Acl -LiteralPath $path
   function SidOf($ref){ try { return $ref.Translate([System.Security.Principal.SecurityIdentifier]).Value } catch { return $ref.Value } }
   # MQA-008: the owner MUST come from GetOwner(), not from the .Owner property. FileSecurity.Owner is a
   # System.String (e.g. "BUILTIN\\Administrators"), not an IdentityReference — so SidOf() threw on
@@ -120,20 +126,98 @@ try {
   }
   $out | ConvertTo-Json -Compress -Depth 5
 } catch { '' }`
+
+/** The executable and module path are pinned to the same Windows PowerShell installation. */
+export function aclProbeCommand(path: string): { command: string; args: string[]; input: Buffer } {
+  return {
+    command: WINDOWS_POWERSHELL,
+    args: [
+      '-NoProfile',
+      '-NonInteractive',
+      '-EncodedCommand',
+      Buffer.from(ACL_PROBE_SCRIPT, 'utf16le').toString('base64')
+    ],
+    input: Buffer.from(path, 'utf8')
+  }
+}
+
+/** A partial or unparseable ACL is never authority for machine-managed settings. */
+export function parseAclOutput(output: string): AclProbe | null {
   try {
-    const out = execFileSync(WINDOWS_POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command', ps], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 8000
-    }).trim()
-    if (!out) return null
-    const parsed = JSON.parse(out)
-    // ConvertTo-Json emits a bare object for a single ACE; normalize to an array.
-    const aces = Array.isArray(parsed.aces) ? parsed.aces : parsed.aces ? [parsed.aces] : []
-    return { owner: String(parsed.owner || ''), aces }
+    const parsed: unknown = JSON.parse(output.trim())
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+    const record = parsed as Record<string, unknown>
+    if (typeof record.owner !== 'string' || !/^S-1-\d+(-\d+)+$/.test(record.owner)) return null
+    // ConvertTo-Json can emit one ACE as a bare object. Normalize before checking every field.
+    const entries = Array.isArray(record.aces) ? record.aces : record.aces ? [record.aces] : []
+    if (entries.length === 0) return null
+    const aces: AclProbe['aces'] = []
+    for (const entry of entries) {
+      if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return null
+      const ace = entry as Record<string, unknown>
+      if (
+        typeof ace.sid !== 'string' ||
+        !/^S-1-\d+(-\d+)+$/.test(ace.sid) ||
+        typeof ace.rights !== 'number' ||
+        !Number.isInteger(ace.rights) ||
+        (ace.type !== 'Allow' && ace.type !== 'Deny')
+      )
+        return null
+      aces.push({ sid: ace.sid, rights: ace.rights, type: ace.type })
+    }
+    return { owner: record.owner, aces }
   } catch {
     return null
   }
+}
+
+function readAcl(path: string): AclProbe | null {
+  const spec = aclProbeCommand(path)
+  try {
+    const output = execFileSync(spec.command, spec.args, {
+      input: spec.input,
+      encoding: 'utf8',
+      stdio: ['pipe', 'pipe', 'ignore'],
+      timeout: 8000
+    })
+    return parseAclOutput(output)
+  } catch {
+    return null
+  }
+}
+
+/** Upper bound for one async ACL probe; a wedged PowerShell is killed and the path is untrusted. */
+const ACL_ASYNC_TIMEOUT_MS = 8000
+
+/** Same probe as `readAcl`, but through the async `execFile`: the Electron main thread is never blocked. */
+function readAclAsync(path: string): Promise<AclProbe | null> {
+  const spec = aclProbeCommand(path)
+  return new Promise((resolve) => {
+    try {
+      const child = execFile(
+        spec.command,
+        spec.args,
+        { encoding: 'utf8', timeout: ACL_ASYNC_TIMEOUT_MS, windowsHide: true, maxBuffer: 1024 * 1024 },
+        (err, stdout) => resolve(err ? null : parseAclOutput(String(stdout)))
+      )
+      child.stdin?.on('error', () => undefined)
+      child.stdin?.end(spec.input)
+    } catch {
+      resolve(null)
+    }
+  })
+}
+
+/**
+ * Is this file or folder writable only by admin principals (owner and every write ACE)? ASYNC (no synchronous
+ * PowerShell on the main process); callers may probe a file and its folder in parallel. Fails closed: an unreadable
+ * ACL, an error or a timeout is untrusted. Not memoised (a spawn target is checked right before each launch).
+ * Non-win32: the OS decides.
+ */
+export async function isPathAdminOnlyWritableAsync(path: string): Promise<boolean> {
+  if (process.platform !== 'win32') return true
+  const acl = await readAclAsync(path)
+  return acl !== null && evaluateAclTrust(acl)
 }
 
 // The ACL verdict is memoized ONLY under a key its subject cannot forge, and ONLY for seconds.
@@ -220,8 +304,9 @@ function warnUntrusted(path: string): void {
  *
  * NOTE: this function alone is NOT enough to safely read the file's content — a caller that does
  * `if (isAdminManagedTrusted(p)) readFileSync(p)` reopens a TOCTOU between this check and that read
- * (the file can be swapped in between). Use readTrustedAdminManaged() below for the actual content;
- * this export remains for the boolean question and is what the unit tests exercise directly.
+ * (the file can be swapped in between). Use readTrustedAdminManaged() or
+ * readTrustedAdminManagedBytes() for actual content; this export remains for the boolean question and
+ * is what the unit tests exercise directly.
  */
 export function isAdminManagedTrusted(path: string = adminManagedConfigPath()): boolean {
   if (process.platform !== 'win32') return true
@@ -240,8 +325,8 @@ export function isAdminManagedTrusted(path: string = adminManagedConfigPath()): 
 
 /** The machine managed-config path, or null on win32 when it is not admin-trusted (see above).
  *  Path-only — safe for cache keys/mtime/display, but reading content by this path afterward reopens
- *  the check→read TOCTOU (see readTrustedAdminManaged). No current caller does that; content readers
- *  all use readTrustedAdminManaged() instead. */
+ *  the check→read TOCTOU (see readTrustedAdminManaged). Content readers use a held-descriptor reader
+ *  instead. */
 export function trustedAdminManagedPath(): string | null {
   const p = adminManagedConfigPath()
   return isAdminManagedTrusted(p) ? p : null
@@ -312,6 +397,129 @@ export function readTrustedAdminManaged(path: string = adminManagedConfigPath())
   } finally {
     closeSync(fd)
   }
+}
+
+const MAX_TRUSTED_ADMIN_MANAGED_BYTES = 1_048_576
+const TRUSTED_ADMIN_READ_CHUNK_BYTES = 64 * 1024
+
+function sameTrustedAdminSnapshot(left: Stats, right: Stats): boolean {
+  return (
+    left.isFile() &&
+    right.isFile() &&
+    left.dev === right.dev &&
+    left.ino === right.ino &&
+    left.size === right.size &&
+    left.mtimeMs === right.mtimeMs &&
+    left.ctimeMs === right.ctimeMs
+  )
+}
+
+export type ManagedPolicyAuthorityRead =
+  | { status: 'absent' }
+  | { status: 'invalid' }
+  | { status: 'present'; bytes: Uint8Array }
+
+/** Read bounded regular-file bytes from one verified descriptor; optionally require machine ACL trust. */
+export async function readManagedPolicyAuthorityFile(
+  path: string,
+  maxBytes = MAX_TRUSTED_ADMIN_MANAGED_BYTES,
+  requireAdminTrust = false
+): Promise<ManagedPolicyAuthorityRead> {
+  if (
+    typeof path !== 'string' ||
+    path.length === 0 ||
+    !Number.isSafeInteger(maxBytes) ||
+    maxBytes < 0 ||
+    maxBytes > MAX_TRUSTED_ADMIN_MANAGED_BYTES
+  )
+    return { status: 'invalid' }
+
+  let beforeOpen: Stats
+  try {
+    beforeOpen = await lstat(path)
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? { status: 'absent' } : { status: 'invalid' }
+  }
+  if (
+    beforeOpen.isSymbolicLink() ||
+    !beforeOpen.isFile() ||
+    !Number.isSafeInteger(beforeOpen.size) ||
+    beforeOpen.size < 0 ||
+    beforeOpen.size > maxBytes
+  )
+    return { status: 'invalid' }
+
+  let handle: FileHandle
+  try {
+    const flags =
+      fsConstants.O_RDONLY |
+      (fsConstants.O_NOFOLLOW ?? 0) |
+      // A hostile path replacement with a FIFO must not leave the main process blocked in open().
+      (fsConstants.O_NONBLOCK ?? 0)
+    handle = await open(path, flags)
+  } catch {
+    return { status: 'invalid' }
+  }
+
+  try {
+    const opened = await handle.stat()
+    const pathAtOpen = await lstat(path)
+    if (!sameTrustedAdminSnapshot(beforeOpen, opened) || !sameTrustedAdminSnapshot(beforeOpen, pathAtOpen))
+      return { status: 'invalid' }
+
+    if (requireAdminTrust && process.platform === 'win32') {
+      // Raw bytes establish fresh policy authority; the legacy path-only helpers keep their short ACL memo.
+      const acl = readAcl(path)
+      const trusted = acl !== null && evaluateAclTrust(acl)
+      if (!trusted) {
+        warnUntrusted(path)
+        return { status: 'invalid' }
+      }
+      const pathAfterAcl = await lstat(path)
+      const fdAfterAcl = await handle.stat()
+      if (!sameTrustedAdminSnapshot(beforeOpen, pathAfterAcl) || !sameTrustedAdminSnapshot(beforeOpen, fdAfterAcl))
+        return { status: 'invalid' }
+    }
+
+    // One extra byte detects growth beyond the caller's cap without allocating according to file size.
+    const buffer = Buffer.alloc(maxBytes + 1)
+    let total = 0
+    while (total <= maxBytes) {
+      const length = Math.min(TRUSTED_ADMIN_READ_CHUNK_BYTES, maxBytes + 1 - total)
+      const { bytesRead } = await handle.read(buffer, total, length, null)
+      if (bytesRead === 0) break
+      total += bytesRead
+    }
+    if (total > maxBytes) return { status: 'invalid' }
+
+    const afterRead = await handle.stat()
+    const pathAfterRead = await lstat(path)
+    if (
+      !sameTrustedAdminSnapshot(beforeOpen, afterRead) ||
+      !sameTrustedAdminSnapshot(beforeOpen, pathAfterRead) ||
+      total !== afterRead.size
+    )
+      return { status: 'invalid' }
+
+    return { status: 'present', bytes: Buffer.from(buffer.subarray(0, total)) }
+  } catch {
+    return { status: 'invalid' }
+  } finally {
+    try {
+      await handle.close()
+    } catch {
+      // A close failure cannot make an otherwise untrusted read safe to return.
+    }
+  }
+}
+
+/** Read exact bytes from one regular, non-symlink admin-policy file, failing closed on any race. */
+export async function readTrustedAdminManagedBytes(
+  path: string = adminManagedConfigPath(),
+  maxBytes = MAX_TRUSTED_ADMIN_MANAGED_BYTES
+): Promise<Uint8Array | null> {
+  const read = await readManagedPolicyAuthorityFile(path, maxBytes, true)
+  return read.status === 'present' ? read.bytes : null
 }
 
 /** Apply an owner-only DACL (current user + SYSTEM, inheritance removed) to a file on win32, where

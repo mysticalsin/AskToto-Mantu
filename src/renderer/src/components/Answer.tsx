@@ -1,20 +1,48 @@
 import { memo, useState } from 'react'
-import { Copy, Check, RefreshCw, FileDown, ShieldCheck, ChevronsDown, ThumbsUp, ThumbsDown, Eye, EyeOff, X } from 'lucide-react'
+import {
+  Copy,
+  Check,
+  RefreshCw,
+  FileDown,
+  ShieldCheck,
+  ChevronsDown,
+  ThumbsUp,
+  ThumbsDown,
+  Eye,
+  EyeOff,
+  X
+} from 'lucide-react'
 import { PROVIDERS, type ProviderId } from '@shared/providers'
 import { isScreenCapturePermissionError, needsAppRelaunchForScreenCapture } from '@shared/screen-capture'
 import { Markdown } from './Markdown'
 import { TextButton } from './ui'
 import { AgentStatus } from './AgentStatus'
+import { ArtifactChips, saveNoteForTurn } from './ArtifactChips'
+import { LinkFailureNotice } from './LinkFailureNotice'
+import { copyText } from '../lib/copy-text'
 import { useFlash } from '../lib/useFlash'
+import { OtherModeNote } from './OtherModeNote'
 import { accelLabel } from '../lib/keys'
 import { isOnboardingDemoActive } from '../lib/onboarding-demo-guard'
 
 /** A fact-check verdict: parse a leading "VERDICT: <X>" line; the rest is the bulleted reasoning. */
 const VERDICTS: Record<string, { label: string; chip: string }> = {
-  TRUE: { label: 'True', chip: 'bg-[var(--color-success)]/15 text-[var(--color-success)] border-[var(--color-success)]/30' },
-  FALSE: { label: 'False', chip: 'bg-[var(--color-danger)]/15 text-[var(--color-danger)] border-[var(--color-danger)]/30' },
-  MISLEADING: { label: 'Misleading', chip: 'bg-[var(--color-danger)]/10 text-[color:var(--color-danger)] border-[var(--color-danger)]/25' },
-  UNVERIFIABLE: { label: 'Unverifiable', chip: 'bg-white/[0.06] text-[color:var(--color-ink-2)] border-[var(--color-hair-soft)]' }
+  TRUE: {
+    label: 'True',
+    chip: 'bg-[var(--color-success)]/15 text-[var(--color-success)] border-[var(--color-success)]/30'
+  },
+  FALSE: {
+    label: 'False',
+    chip: 'bg-[var(--color-danger)]/15 text-[var(--color-danger)] border-[var(--color-danger)]/30'
+  },
+  MISLEADING: {
+    label: 'Misleading',
+    chip: 'bg-[var(--color-danger)]/10 text-[color:var(--color-danger)] border-[var(--color-danger)]/25'
+  },
+  UNVERIFIABLE: {
+    label: 'Unverifiable',
+    chip: 'bg-white/[0.06] text-[color:var(--color-ink-2)] border-[var(--color-hair-soft)]'
+  }
 }
 function parseVerdict(text: string): { key: string; rest: string } | null {
   const m = text.match(/VERDICT:\s*(TRUE|FALSE|MISLEADING|UNVERIFIABLE)\b/i)
@@ -29,14 +57,18 @@ function errorHint(error: string): string | null {
   // remedy is already complete, and the key hint below would send the user to re-enter an OAuth token the
   // Dust CLI minted — one they never typed and cannot re-paste.
   if (/dust session expired/.test(e)) return null
-  if (/rate.?limit|\b429\b|too many request/.test(e)) return 'The provider is rate-limiting you. Wait a moment, or switch providers in Settings.'
+  if (/rate.?limit|\b429\b|too many request/.test(e))
+    return 'The provider is rate-limiting you. Wait a moment, or switch providers in Settings.'
   // `expired` must carry key/api/token context: on its own it also matches a session/OAuth expiry, whose
   // fix is a reconnect, not a key edit.
   if (/invalid.*(key|api)|incorrect api key|unauthor|\b401\b|(api|key|token).*expired|expired.*(api|key|token)/.test(e))
     return 'Your API key may be invalid or expired. Update it in Settings → AI.'
-  if (/timed out|timeout|no response/.test(e)) return 'The model took too long. Retry, or pick a faster tier in Settings → Thinking mode.'
-  if (/network|fetch failed|enotfound|econnrefused|getaddrinfo|offline|dns/.test(e)) return 'Looks like a network problem. Check your connection, then retry.'
-  if (/quota|insufficient|billing|credit|payment/.test(e)) return 'The provider reports a quota or billing issue. Check your account, or switch providers in Settings.'
+  if (/timed out|timeout|no response/.test(e))
+    return 'The model took too long. Retry, or pick a faster tier in Settings → Thinking mode.'
+  if (/network|fetch failed|enotfound|econnrefused|getaddrinfo|offline|dns/.test(e))
+    return 'Looks like a network problem. Check your connection, then retry.'
+  if (/quota|insufficient|billing|credit|payment/.test(e))
+    return 'The provider reports a quota or billing issue. Check your account, or switch providers in Settings.'
   // No hint for the vision/screenshot case: the raw error ("… can't read screenshots. Switch to Claude
   // or GPT in Settings, or ask without a screen capture.") is already complete — a hint duplicates it.
   return null
@@ -52,6 +84,7 @@ export const Answer = memo(function Answer({
   label,
   kind,
   usedScreen,
+  modeId,
   provider,
   onRetry,
   onGoDeeper,
@@ -74,6 +107,8 @@ export const Answer = memo(function Answer({
   /** True when this answer was grounded in a screenshot — drives the "Viewed screen" trust chip
    *  independent of the displayed label/question (see state.ts AnswerState.usedScreen). */
   usedScreen?: boolean
+  /** The mode this answer was asked in (AnswerState.modeId); a note shows when the mode has changed since. */
+  modeId?: string
   /** Who is answering (from streamMeta) — names the brain in the waiting state instead of an anonymous
    *  spinner ("Asking your Dust agent…"). */
   provider?: ProviderId
@@ -95,6 +130,7 @@ export const Answer = memo(function Answer({
   const [saved, flashSaved] = useFlash(1800)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [rated, setRated] = useState<'up' | 'down' | null>(null)
+  const [artifactRefresh, setArtifactRefresh] = useState(0)
 
   // First-token wait. The orb is the liveness signal — no elapsed-time coaching.
   const thinking = !text && streaming
@@ -117,11 +153,11 @@ export const Answer = memo(function Answer({
     if (!text || isOnboardingDemoActive()) return
     // Save the user-facing label (the claim/question), NEVER the engineered prompt scaffold + guard line.
     const noteTitle = label || prompt || ''
-    window.toto
-      .saveNote({ title: noteTitle, mode: 'general', question: noteTitle, answer: text })
-      .then(() => {
+    saveNoteForTurn(window.toto, { askId, title: noteTitle, answer: text })
+      .then(({ refetch }) => {
         flashSaved()
         setSaveError(null)
+        if (refetch) setArtifactRefresh((n) => n + 1)
       })
       .catch((e) => setSaveError(`Save failed: ${e instanceof Error ? e.message : String(e)}`))
   }
@@ -133,7 +169,7 @@ export const Answer = memo(function Answer({
   // the header AND still carry this badge). When there's nothing else to show (a blank-Enter screen-ask),
   // the badge stands alone as its own header row; otherwise it's a small eyebrow above the real question.
   const screenContext = !!usedScreen && !display
-  const header = screenContext ? (
+  const headerBase = screenContext ? (
     <div className="flex w-fit items-center gap-1.5 rounded-full border border-[var(--color-accent)]/30 bg-[var(--color-accent-soft)] px-2.5 py-1 text-[11px] font-semibold text-[color:var(--color-ink-2)]">
       <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-accent-2)] shadow-[0_0_6px_var(--color-accent-2)]" />
       <Eye size={12} /> Viewed screen
@@ -160,6 +196,12 @@ export const Answer = memo(function Answer({
       {display}
     </div>
   ) : null
+  const header = (
+    <>
+      <OtherModeNote modeId={modeId} />
+      {headerBase}
+    </>
+  )
 
   // Capture-failure banner. It is amber because it reports a recoverable access/capture condition rather
   // than a model failure. Permission-denied visual asks intentionally stop here until the user retries.
@@ -228,78 +270,91 @@ export const Answer = memo(function Answer({
 
   const copy = (): void => {
     if (!text) return
-    navigator.clipboard
-      .writeText(text)
-      .then(() => {
-        flashCopied()
-        setCopyError(null)
-      })
-      .catch((e) => {
-        const msg = e instanceof Error ? e.message : String(e)
-        setCopyError(`Copy failed: ${msg}`)
-      })
+    void copyText(text, navigator.clipboard).then((failure) => {
+      if (failure) {
+        setCopyError(failure)
+        return
+      }
+      flashCopied()
+      setCopyError(null)
+    })
   }
 
-  const footer = !streaming && (text || error) ? (
-    <div className="answer__footer mt-1 flex flex-col gap-1.5">
-      <div className="answer__footer-row flex items-center gap-1.5">
-        <TextButton onClick={copy} disabled={!text}>
-          {copied ? <Check size={11} className="text-[var(--color-success)]" /> : <Copy size={11} />}
-          {copied ? 'Copied' : 'Copy'}
-        </TextButton>
-        {text && (
-          <TextButton onClick={saveNote} title="Save this answer as a markdown note">
-            {saved ? <Check size={11} className="text-[var(--color-success)]" /> : <FileDown size={11} />}
-            {saved ? 'Saved' : 'Save note'}
+  const footer =
+    !streaming && (text || error) ? (
+      <div className="answer__footer mt-1 flex flex-col gap-1.5">
+        <div className="answer__footer-row flex items-center gap-1.5">
+          <TextButton onClick={copy} disabled={!text}>
+            {copied ? <Check size={11} className="text-[var(--color-success)]" /> : <Copy size={11} />}
+            {copied ? 'Copied' : 'Copy'}
           </TextButton>
+          {text && (
+            <TextButton onClick={saveNote} title="Save this answer as a markdown note">
+              {saved ? <Check size={11} className="text-[var(--color-success)]" /> : <FileDown size={11} />}
+              {saved ? 'Saved' : 'Save note'}
+            </TextButton>
+          )}
+          {onRetry && (
+            <TextButton icon={RefreshCw} onClick={onRetry}>
+              Retry
+            </TextButton>
+          )}
+          {text && onGoDeeper && kind !== 'factcheck' && (
+            <TextButton icon={ChevronsDown} onClick={onGoDeeper} title="Re-answer with more depth and detail">
+              Go deeper
+            </TextButton>
+          )}
+          {text && (
+            <div className="ml-auto flex items-center gap-0.5" title="Was this useful?">
+              <button
+                type="button"
+                aria-label="Good answer"
+                onClick={() => rate('up')}
+                className={[
+                  'no-drag focus-ring flex items-center rounded-md p-1 transition-colors',
+                  rated === 'up'
+                    ? 'text-[color:var(--color-success)]'
+                    : 'text-[color:var(--color-ink-3)] hover:bg-white/10 hover:text-[color:var(--color-ink)]'
+                ].join(' ')}
+              >
+                <ThumbsUp size={11} />
+              </button>
+              <button
+                type="button"
+                aria-label="Bad answer"
+                onClick={() => rate('down')}
+                className={[
+                  'no-drag focus-ring flex items-center rounded-md p-1 transition-colors',
+                  rated === 'down'
+                    ? 'text-[color:var(--color-danger)]'
+                    : 'text-[color:var(--color-ink-3)] hover:bg-white/10 hover:text-[color:var(--color-ink)]'
+                ].join(' ')}
+              >
+                <ThumbsDown size={11} />
+              </button>
+            </div>
+          )}
+        </div>
+        <ArtifactChips turnId={askId} settled={!streaming} refreshKey={artifactRefresh} />
+        <LinkFailureNotice />
+        {saveError && (
+          <div
+            role="alert"
+            className="rounded-lg border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-2 py-1 text-[11px] text-[var(--color-danger)]"
+          >
+            {saveError}
+          </div>
         )}
-        {onRetry && <TextButton icon={RefreshCw} onClick={onRetry}>Retry</TextButton>}
-        {text && onGoDeeper && kind !== 'factcheck' && (
-          <TextButton icon={ChevronsDown} onClick={onGoDeeper} title="Re-answer with more depth and detail">Go deeper</TextButton>
-        )}
-        {text && (
-          <div className="ml-auto flex items-center gap-0.5" title="Was this useful?">
-            <button
-              type="button"
-              aria-label="Good answer"
-              onClick={() => rate('up')}
-              className={[
-                'no-drag focus-ring flex items-center rounded-md p-1 transition-colors',
-                rated === 'up'
-                  ? 'text-[color:var(--color-success)]'
-                  : 'text-[color:var(--color-ink-3)] hover:bg-white/10 hover:text-[color:var(--color-ink)]'
-              ].join(' ')}
-            >
-              <ThumbsUp size={11} />
-            </button>
-            <button
-              type="button"
-              aria-label="Bad answer"
-              onClick={() => rate('down')}
-              className={[
-                'no-drag focus-ring flex items-center rounded-md p-1 transition-colors',
-                rated === 'down'
-                  ? 'text-[color:var(--color-danger)]'
-                  : 'text-[color:var(--color-ink-3)] hover:bg-white/10 hover:text-[color:var(--color-ink)]'
-              ].join(' ')}
-            >
-              <ThumbsDown size={11} />
-            </button>
+        {copyError && (
+          <div
+            role="alert"
+            className="rounded-lg border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-2 py-1 text-[11px] text-[var(--color-danger)]"
+          >
+            {copyError}
           </div>
         )}
       </div>
-      {saveError && (
-        <div role="alert" className="rounded-lg border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-2 py-1 text-[11px] text-[var(--color-danger)]">
-          {saveError}
-        </div>
-      )}
-      {copyError && (
-        <div role="alert" className="rounded-lg border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-2 py-1 text-[11px] text-[var(--color-danger)]">
-          {copyError}
-        </div>
-      )}
-    </div>
-  ) : null
+    ) : null
 
   if (error) {
     const hint = errorHint(error)
@@ -315,10 +370,15 @@ export const Answer = memo(function Answer({
             <Markdown>{text}</Markdown>
           </div>
         )}
-        <div role="alert" className="rounded-lg border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-3 py-2.5 text-[13px] text-[var(--color-danger)] break-words [overflow-wrap:anywhere]">
+        <div
+          role="alert"
+          className="rounded-lg border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-3 py-2.5 text-[13px] text-[var(--color-danger)] break-words [overflow-wrap:anywhere]"
+        >
           {error}
           {hint && (
-            <div className="mt-1.5 text-[12px] leading-snug text-[color:var(--color-ink-2)] break-words [overflow-wrap:anywhere]">{hint}</div>
+            <div className="mt-1.5 text-[12px] leading-snug text-[color:var(--color-ink-2)] break-words [overflow-wrap:anywhere]">
+              {hint}
+            </div>
           )}
         </div>
         {footer}

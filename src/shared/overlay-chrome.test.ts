@@ -223,15 +223,9 @@ describe('overlay chrome modes', () => {
         hasAsk: true
       })
     ).toBe(false)
-    expect(
-      overlayAllowsHugWidth({ minimized: false, islandResting: false, restWidth: 8, nextWidth: 120 })
-    ).toBe(false)
-    expect(
-      overlayAllowsHugWidth({ minimized: true, islandResting: false, restWidth: 8, nextWidth: 120 })
-    ).toBe(true)
-    expect(
-      overlayAllowsHugWidth({ minimized: false, islandResting: true, restWidth: 142, nextWidth: 142 })
-    ).toBe(true)
+    expect(overlayAllowsHugWidth({ minimized: false, islandResting: false, restWidth: 8, nextWidth: 120 })).toBe(false)
+    expect(overlayAllowsHugWidth({ minimized: true, islandResting: false, restWidth: 8, nextWidth: 120 })).toBe(true)
+    expect(overlayAllowsHugWidth({ minimized: false, islandResting: true, restWidth: 142, nextWidth: 142 })).toBe(true)
     expect(WINDOW_RESIZE_HUG_FLOOR_PX).toBe(120)
     expect(overlayHugWidthFloor(true)).toBe(51)
     expect(overlayHugWidthFloor(false)).toBe(120)
@@ -248,12 +242,15 @@ describe('overlay chrome modes', () => {
     }
     expect(isShowMetisOnlyStub(ultronA40)).toBe(true)
     expect(isFullAskReveal(ultronA40)).toBe(false)
-    expect(
-      isShowMetisOnlyStub({ width: 120, height: 44, hasAsk: false, buttons: ['Show Métis'] })
-    ).toBe(true)
-    expect(
-      isFullAskReveal({ width: 880, height: 120, hasAsk: true })
-    ).toBe(true)
+    expect(isShowMetisOnlyStub({ width: 120, height: 44, hasAsk: false, buttons: ['Show Métis'] })).toBe(true)
+    // G52: the Island peek's sentence label is still the Show Métis stub.
+    expect(isShowMetisOnlyStub({ width: 880, height: 44, hasAsk: false, buttons: ['Show Métis. Listening.'] })).toBe(
+      true
+    )
+    expect(isShowMetisOnlyStub({ width: 40, height: 120, hasAsk: false, buttons: ['Show Métis in Finder'] })).toBe(
+      false
+    )
+    expect(isFullAskReveal({ width: 880, height: 120, hasAsk: true })).toBe(true)
     expect(isFullAskReveal({ width: 880, height: 1017, hasAsk: false })).toBe(false)
     expect(
       isShowMetisOnlyStub({
@@ -286,13 +283,15 @@ describe('overlay chrome modes', () => {
     expect(parkFn).not.toMatch(/ask\.clear/)
     expect(index).toMatch(/scheduleOverlayLeavePark/)
     expect(index).toMatch(/OVERLAY_LEAVE_PARK_MS/)
-    expect(overlayHoverIdle({
-      usesHover: true,
-      minimized: false,
-      onboardingDone: true,
-      view: 'answer',
-      capturing: false
-    })).toBe(true)
+    expect(
+      overlayHoverIdle({
+        usesHover: true,
+        minimized: false,
+        onboardingDone: true,
+        view: 'answer',
+        capturing: false
+      })
+    ).toBe(true)
   })
 
   it('Settings captions say what each chrome does (no em dash, no Vibe Island)', () => {

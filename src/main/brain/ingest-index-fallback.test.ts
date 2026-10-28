@@ -10,6 +10,11 @@ import { brainBackfillProgress, ingestFailureDetails, startBackfill } from './in
 import { readIndex } from './store'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
+import { installSpeechReadPolicy } from './__fixtures__/speech-read-policy'
+
+// S3b: the focused opportunity pass adds its own model call for sales/delivery meetings; it has its own suites
+// (opportunity-pass.test.ts, ingest-opportunity.test.ts), so this suite's exact call counts exercise the main extraction only.
+vi.mock('./opportunity-pass', () => ({ runOpportunityPass: async (_port: unknown, extraction: unknown) => extraction }))
 
 vi.mock('electron')
 
@@ -40,30 +45,42 @@ vi.mock('../llm', () => ({ createStream: createStreamMock }))
  * never got indexed. This suite covers the new `localLlm.fallback` last-resort candidate appended
  * to the END of pickProviderCandidates()'s cloud waterfall.
  */
+// Retention (S2): a generic-mode meeting needs a confident model call_type, or nothing is stored.
+const SALES_JSON = '{"call_type":{"category":"sales","confidence":0.9}}'
+
 describe('brain ingest — local last-resort index fallback', () => {
   let userData: string
   let meetingsFolder: string
+  let restoreSpeechReadPolicy = (): void => {}
 
   const waitForIdle = async (): Promise<void> => {
-    await vi.waitFor(() => {
-      expect(brainBackfillProgress().running).toBe(false)
-    }, { timeout: 10_000 })
+    await vi.waitFor(
+      () => {
+        expect(brainBackfillProgress().running).toBe(false)
+      },
+      { timeout: 10_000 }
+    )
     await settleBrainWritesForTests()
   }
 
-  const respondError = (message: string) => (opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
-    queueMicrotask(() => opts.handlers.onError(message))
-    return { abort: () => {} }
-  }
-  const respondJson = (json = '{}') => (opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
-    queueMicrotask(() => {
-      opts.handlers.onDelta(json)
-      opts.handlers.onDone({})
-    })
-    return { abort: () => {} }
-  }
+  const respondError =
+    (message: string) =>
+    (opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
+      queueMicrotask(() => opts.handlers.onError(message))
+      return { abort: () => {} }
+    }
+  const respondJson =
+    (json = SALES_JSON) =>
+    (opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
+      queueMicrotask(() => {
+        opts.handlers.onDelta(json)
+        opts.handlers.onDone({})
+      })
+      return { abort: () => {} }
+    }
 
   beforeEach(() => {
+    restoreSpeechReadPolicy = installSpeechReadPolicy()
     useStorageForTests()
     userData = mkdtempSync(join(tmpdir(), 'asktoto-index-fallback-test-'))
     meetingsFolder = mkdtempSync(join(tmpdir(), 'asktoto-index-fallback-meetings-'))
@@ -97,11 +114,27 @@ describe('brain ingest — local last-resort index fallback', () => {
   })
 
   afterEach(async () => {
-    await settleBrainWritesForTests()
-    rmSync(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
-    rmSync(meetingsFolder, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
-    vi.unstubAllEnvs()
-    vi.restoreAllMocks()
+    try {
+      await settleBrainWritesForTests()
+    } finally {
+      try {
+        rmSync(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+      } finally {
+        try {
+          rmSync(meetingsFolder, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+        } finally {
+          try {
+            vi.unstubAllEnvs()
+          } finally {
+            try {
+              vi.restoreAllMocks()
+            } finally {
+              restoreSpeechReadPolicy()
+            }
+          }
+        }
+      }
+    }
   })
 
   it('never contacts local when a cloud provider is configured and healthy (regression guard)', async () => {
@@ -177,7 +210,11 @@ describe('brain ingest — local last-resort index fallback', () => {
     writeFileSync(join(meetingsFolder, 'exclusive-local.md'), '---\ndate: 2026-01-05\n---\nAcme call.', 'utf8')
     setApiKey('anthropic', 'fake-anthropic-key') // a healthy cloud provider IS configured...
     setSettings({
-      localLlm: { ...getSettings().localLlm, useFor: { ...getSettings().localLlm.useFor, summary: true }, fallback: false }
+      localLlm: {
+        ...getSettings().localLlm,
+        useFor: { ...getSettings().localLlm.useFor, summary: true },
+        fallback: false
+      }
     })
     createStreamMock.mockImplementation(respondJson())
 
@@ -287,7 +324,11 @@ describe('brain ingest — local last-resort index fallback', () => {
     writeFileSync(join(meetingsFolder, 'everything-down.md'), '---\ndate: 2026-01-09\n---\nAcme call.', 'utf8')
     // Pin eligibility to exactly [anthropic, local] regardless of any key leaked from an earlier test —
     // see the zero-cloud test's comment on _apiKeyCache.
-    writeFileSync(join(userData, 'managed-config.json'), JSON.stringify({ allowedProviders: ['anthropic', 'local'] }), 'utf8')
+    writeFileSync(
+      join(userData, 'managed-config.json'),
+      JSON.stringify({ allowedProviders: ['anthropic', 'local'] }),
+      'utf8'
+    )
     setApiKey('anthropic', 'fake-anthropic-key')
     // Every call transport-fails (a real 5xx-shaped message, so isIngestTransportFailure keeps engaging
     // the failover walk each time — an unrecognizable message like "crashed" would read as PERMANENT and
@@ -303,6 +344,11 @@ describe('brain ingest — local last-resort index fallback', () => {
     // 2 candidates x (first pass + same-provider-pinned reminder retry, which with no servedBy re-walks
     // the full unpinned pool) = 4 calls, alternating [anthropic, local, anthropic, local] — matching
     // ingest-resilience.test.ts's "propagates the last error..." shape for a 2-candidate pool.
-    expect(createStreamMock.mock.calls.map((c) => c[0].providerId)).toEqual(['anthropic', 'local', 'anthropic', 'local'])
+    expect(createStreamMock.mock.calls.map((c) => c[0].providerId)).toEqual([
+      'anthropic',
+      'local',
+      'anthropic',
+      'local'
+    ])
   })
 })

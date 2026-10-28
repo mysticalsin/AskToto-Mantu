@@ -23,6 +23,11 @@ import {
 } from './ingest'
 import { readDeal, readIndex, setDealOutcome, withEntityLock, writeDeal } from './store'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
+import { installSpeechReadPolicy } from './__fixtures__/speech-read-policy'
+
+// S3b: the focused opportunity pass adds its own model call for sales/delivery meetings; it has its own suites
+// (opportunity-pass.test.ts, ingest-opportunity.test.ts), so this suite's exact call counts exercise the main extraction only.
+vi.mock('./opportunity-pass', () => ({ runOpportunityPass: async (_port: unknown, extraction: unknown) => extraction }))
 
 vi.mock('electron')
 
@@ -43,7 +48,9 @@ vi.mock('../llm/local-routing', () => ({
 
 // The sidecar's live state plus its attached-stream count — the two things brain ingest now reads before
 // it is willing to occupy a local slot (MQA-048). Everything else stays real.
-const localRuntimeStateMock = vi.hoisted(() => vi.fn<() => 'stopped' | 'starting' | 'running' | 'unavailable'>(() => 'stopped'))
+const localRuntimeStateMock = vi.hoisted(() =>
+  vi.fn<() => 'stopped' | 'starting' | 'running' | 'unavailable'>(() => 'stopped')
+)
 const activeStreamsMock = vi.hoisted(() => vi.fn<() => number>(() => 0))
 vi.mock('../llm/local-runtime', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../llm/local-runtime')>()),
@@ -79,24 +86,33 @@ vi.mock('./store', async (importOriginal) => {
  * (MQA-049), an expired Dust token that never self-heals during indexing (MQA-055), a connected Codex CLI
  * dropped from the waterfall (MQA-057), and an unserialized promise settlement (MQA-085).
  */
+// Retention (S2): a generic-mode meeting needs a confident model call_type, or nothing is stored.
+const SALES_JSON = '{"call_type":{"category":"sales","confidence":0.9}}'
+
 describe('brain ingest — audited fixes', () => {
   let userData: string
   let meetingsFolder: string
+  let restoreSpeechReadPolicy: () => void = () => {}
 
   const waitForIdle = async (): Promise<void> => {
-    await vi.waitFor(() => {
-      expect(brainBackfillProgress().running).toBe(false)
-    }, { timeout: 10_000 })
+    await vi.waitFor(
+      () => {
+        expect(brainBackfillProgress().running).toBe(false)
+      },
+      { timeout: 10_000 }
+    )
     await settleBrainWritesForTests()
   }
 
-  const respondJson = (json = '{}') => (opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
-    queueMicrotask(() => {
-      opts.handlers.onDelta(json)
-      opts.handlers.onDone({})
-    })
-    return { abort: () => {} }
-  }
+  const respondJson =
+    (json = SALES_JSON) =>
+    (opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
+      queueMicrotask(() => {
+        opts.handlers.onDelta(json)
+        opts.handlers.onDone({})
+      })
+      return { abort: () => {} }
+    }
 
   // Streams that stay open until the test decides — the only way to observe how many extractions are
   // actually in flight at once, and to hold jobs while the world changes underneath them.
@@ -105,7 +121,7 @@ describe('brain ingest — audited fixes', () => {
     held.push(opts.handlers)
     return { abort: () => {} }
   }
-  const releaseHeld = (json = '{}'): void => {
+  const releaseHeld = (json = SALES_JSON): void => {
     for (const handlers of held.splice(0, held.length)) {
       handlers.onDelta(json)
       handlers.onDone({} as never)
@@ -123,6 +139,7 @@ describe('brain ingest — audited fixes', () => {
   const settle = (ms = 30): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
   beforeEach(() => {
+    restoreSpeechReadPolicy = installSpeechReadPolicy()
     useStorageForTests()
     userData = mkdtempSync(join(tmpdir(), 'asktoto-audit-fixes-test-'))
     meetingsFolder = mkdtempSync(join(tmpdir(), 'asktoto-audit-fixes-meetings-'))
@@ -161,11 +178,27 @@ describe('brain ingest — audited fixes', () => {
   })
 
   afterEach(async () => {
-    await settleBrainWritesForTests()
-    rmSync(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
-    rmSync(meetingsFolder, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
-    vi.unstubAllEnvs()
-    vi.restoreAllMocks()
+    try {
+      await settleBrainWritesForTests()
+    } finally {
+      try {
+        rmSync(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+      } finally {
+        try {
+          rmSync(meetingsFolder, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+        } finally {
+          try {
+            vi.unstubAllEnvs()
+          } finally {
+            try {
+              vi.restoreAllMocks()
+            } finally {
+              restoreSpeechReadPolicy()
+            }
+          }
+        }
+      }
+    }
   })
 
   // ── MQA-049 ────────────────────────────────────────────────────────────────
@@ -213,6 +246,22 @@ describe('brain ingest — audited fixes', () => {
     releaseHeld()
     await vi.waitFor(() => expect(okCount()).toBe(1), { timeout: 10_000 })
     await settleBrainWritesForTests()
+  })
+
+  it('does not queue an import after its owner is held during source observation', async () => {
+    const file = writeMeeting('held-before-brain-queue.md')
+    const refusal = new Error('import attempt is no longer current')
+    const assertAdmission = vi.fn()
+    assertAdmission
+      .mockImplementationOnce(() => {})
+      .mockImplementationOnce(() => {
+        throw refusal
+      })
+
+    await expect(enqueueIngest(file, {}, assertAdmission)).rejects.toBe(refusal)
+    expect(assertAdmission).toHaveBeenCalledTimes(2)
+    expect(readIndex(getSettings()).ingested['held-before-brain-queue.md']).toBeUndefined()
+    expect(brainBackfillProgress().running).toBe(false)
   })
 
   // ── MQA-085 ────────────────────────────────────────────────────────────────
@@ -341,7 +390,12 @@ describe('brain ingest — audited fixes', () => {
 
     // The ~1h OAuth token lapsed mid-backfill; dust.ts calls this on the pre-token auth failure and
     // replays the request once with what it returns.
-    refreshDustCliSessionMock.mockResolvedValue({ ok: true, token: 'fresh-token', workspaceId: 'ws-new', baseUrl: 'https://eu.dust.tt' })
+    refreshDustCliSessionMock.mockResolvedValue({
+      ok: true,
+      token: 'fresh-token',
+      workspaceId: 'ws-new',
+      baseUrl: 'https://eu.dust.tt'
+    })
     await expect(opts.refreshDustAuth?.()).resolves.toEqual({
       apiKey: 'fresh-token',
       workspaceId: 'ws-new',
@@ -501,7 +555,9 @@ describe('brain ingest — audited fixes', () => {
     // The frozen readout: 3 of 4, still "running", yet nothing is in flight and nothing can restart it.
     // Waited for on the progress counter rather than the index, because finishJob bumps `done` AFTER the
     // ok record lands — an okCount()-based wait can observe the batch one job earlier than the readout.
-    await vi.waitFor(() => expect(brainBackfillProgress()).toMatchObject({ total: 4, done: 3, running: true }), { timeout: 10_000 })
+    await vi.waitFor(() => expect(brainBackfillProgress()).toMatchObject({ total: 4, done: 3, running: true }), {
+      timeout: 10_000
+    })
     expect(okCount()).toBe(3)
     expect(createStreamMock).toHaveBeenCalledTimes(3)
 

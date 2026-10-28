@@ -28,6 +28,7 @@
  */
 import { chromium } from 'playwright'
 import { spawn } from 'node:child_process'
+import { prepareInspectableCopy } from '../lib/inspectable-copy.mjs'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -751,16 +752,20 @@ async function main() {
   let child = null
   let browser = null
   let inspector = null
+  let inspectable = null
+  let drivenApp = null
   try {
+    // The capture reads main through --inspect, which the shipped binary ignores by policy: drive a one-fuse-byte copy.
+    inspectable = prepareInspectableCopy(executableOf(args.target), { prefix: 'metis-history-app-' })
+    drivenApp = { mode: inspectable.description, changedBytes: inspectable.changedBytes }
     const port = await freeLoopbackPort()
     const inspectPort = await freeLoopbackPort()
     const env = { ...process.env, ASKTOTO_USERDATA: profile }
     for (const key of Object.keys(env)) if (/_API_KEY$/i.test(key)) delete env[key]
-    child = spawn(
-      executableOf(args.target),
-      [`--remote-debugging-port=${port}`, `--inspect=127.0.0.1:${inspectPort}`],
-      { env, stdio: 'ignore' }
-    )
+    child = spawn(inspectable.exe, [`--remote-debugging-port=${port}`, `--inspect=127.0.0.1:${inspectPort}`], {
+      env,
+      stdio: 'ignore'
+    })
     child.once('error', (error) => {
       harnessError ??= `spawn failed: ${error.message}`
     })
@@ -810,6 +815,7 @@ async function main() {
       while (child.exitCode === null && child.signalCode === null && Date.now() < deadline) await sleep(250)
       if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
     }
+    if (inspectable && drivenApp) drivenApp.copyRemoved = inspectable.cleanup()
   }
   const audit = readAudit(profile)
   rmSync(profile, { recursive: true, force: true })
@@ -821,6 +827,7 @@ async function main() {
     ticket: 'M2-0032',
     verdict: harnessError ? 'INCOMPLETE' : designVerdict({ captures, transitions, expected }),
     harnessError,
+    drivenApp,
     app: started
       ? { version: started.version ?? null, platform: started.platform ?? null, arch: started.arch ?? null }
       : null,

@@ -7,7 +7,7 @@ describe('shared synchronous SHA-256', () => {
     '',
     'Métis',
     '株式会社アクメ',
-    'speaker 🎙️',
+    'speaker 🎙\uFE0F',
     'multi-block '.repeat(40),
     'a'.repeat(20_000)
   ])('matches Node crypto for a UTF-8 fixture', (text) => {

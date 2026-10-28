@@ -59,7 +59,7 @@ Mantu Intelligence into an evidence-first workspace") owns the fuller workspace 
 ## Acceptance (Ultron stamp)
 
 1. DESIGN this file ACK by Ultron (this FRAME).
-2. Mac: setup/scan lists at least the owner AI Second Brain (or configured OneDrive brain) and Connect sticks across relaunch.
+2. Mac: setup/scan lists at least the owner's existing brain (or configured OneDrive brain) and Connect sticks across relaunch.
 3. After two meetings sharing a person or account, Connections shows a concrete link both directions.
 4. Update Intelligence / 3x daily cadence still honors INTELLIGENCE-UPDATE.md.
 5. No Worker URL paste regression on CF Settings (F stays PASS).

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { STT_CLOUD_PROVIDER_IDS } from '../stt-provider'
 
 /**
  * Capability contract (TASK-005, M2-0064): which engine is selected, allowed and ready, per capability.
@@ -12,14 +13,7 @@ import { z } from 'zod'
  */
 
 /** Route A is Deepgram Nova-3; Route B is Cloudflare Workers AI Nova-3. Their engine ids stay distinct. */
-export const SpeechEngineIdSchema = z.enum([
-  'deepgram-nova3',
-  'cloudflare-nova3',
-  'soniox',
-  'parakeet',
-  'whisper',
-  'apple'
-])
+export const SpeechEngineIdSchema = z.enum([...STT_CLOUD_PROVIDER_IDS, 'parakeet', 'whisper', 'apple'])
 export type SpeechEngineId = z.infer<typeof SpeechEngineIdSchema>
 
 /**
@@ -89,11 +83,14 @@ function checkEngineSelection(
  * Checks the `capability` label before anything else: a value labelled for the other capability is rejected
  * once, at `capability`, and its engines are not checked against an engine set it never claimed.
  */
-function labelled<Schema extends z.ZodType<unknown, any>>(capability: 'speech' | 'generation', schema: Schema) {
-  return z
-    .object({ capability: z.literal(capability) })
-    .passthrough()
-    .pipe(schema)
+function labelled<Schema extends z.ZodType>(capability: 'speech' | 'generation', schema: Schema) {
+  return (
+    z
+      .object({ capability: z.literal(capability) })
+      .passthrough()
+      // zod 4 types a pipe target's input as the first stage's output, so the target is widened to accept any input.
+      .pipe(schema as z.ZodType<z.output<Schema>, any>)
+  )
 }
 
 export const SpeechCapabilitySchema = labelled(

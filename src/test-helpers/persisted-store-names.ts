@@ -1,0 +1,231 @@
+/**
+ * One shared scan of src/main for the names of persisted files and folders, and one reviewed registry that says what
+ * each is (Métis 2.12 G95, P-04). The inventory completeness test and the disclosure inventory test both read it, so a
+ * store cannot satisfy one and slip past the other.
+ *
+ * Every hit is reviewed against its OWNING MODULE: the registry key is `<module>::<name>`, so a name approved in one
+ * module never excuses the same name in another (the old `${scopeKey}.json` allowance did exactly that). A hit is
+ * either `store` (the top-level userData entry it lives in, which must be inventoried and disclosed) or `skip`
+ * (not owner data, with the reason). Whole modules whose files all live inside one reviewed folder are skipped by prefix.
+ *
+ * The scan sees quoted names and template literals, and names held in constants: `join(<userData>, NAME)` is resolved
+ * to the string `NAME` is declared as, in the same file or, for an imported constant, its unique declaration in src/main.
+ */
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { join, relative } from 'node:path'
+
+export interface PersistedHit {
+  /** Path relative to src/main, forward slashes. */
+  module: string
+  name: string
+}
+
+export type NameReview = { store: string } | { skip: string }
+
+const FILE_LITERAL = /['"`]([A-Za-z0-9_.${}-]+\.(?:bin|jsonl?|um1|dd1|dj1|log|flag|txt|sealed))['"`]/g
+const USER_DATA_CONST = /(?:[\w.]*[uU]serData\w*(?:\(\s*\))?|getPath\(\s*'userData'\s*\))\s*,\s*([A-Z][A-Z0-9_]+)\b/g
+const CONST_DECL = /\bconst\s+([A-Z][A-Z0-9_]+)\s*=\s*'([^'\\]+)'/g
+
+export function mainSources(mainRoot: string): string[] {
+  const out: string[] = []
+  const walk = (dir: string): void => {
+    for (const name of readdirSync(dir)) {
+      const path = join(dir, name)
+      if (statSync(path).isDirectory()) {
+        if (name !== '__fixtures__' && name !== 'node_modules') walk(path)
+      } else if (/\.tsx?$/.test(name) && !/\.(test|spec)\.tsx?$/.test(name) && !/^qa-hooks\.tsx?$/.test(name)) {
+        out.push(path)
+      }
+    }
+  }
+  walk(mainRoot)
+  return out
+}
+
+/** Modules whose persisted names all sit inside one folder that another row already covers. */
+export const SKIPPED_MODULE_PREFIXES: ReadonlyMap<string, string> = new Map([
+  ['brain/', 'files inside the brain root, erased whole by the brain rows'],
+  ['features/components/speech-pack/', 'speech model pack files, not owner data'],
+  ['asr-bundled-ensure.ts', 'speech model pack files, not owner data'],
+  ['asr-manifest.ts', 'speech model pack files, not owner data'],
+  ['asr-model-manifest.ts', 'speech model pack files, not owner data'],
+  ['parakeet.ts', 'speech model pack files, not owner data']
+])
+
+export function scanPersistedNames(mainRoot: string): PersistedHit[] {
+  const files = mainSources(mainRoot)
+  const texts = new Map(files.map((file) => [file, readFileSync(file, 'utf8')]))
+  const globalConsts = new Map<string, string | null>()
+  for (const text of texts.values()) {
+    for (const m of text.matchAll(CONST_DECL)) {
+      const [, name, value] = m as unknown as [string, string, string]
+      globalConsts.set(name, globalConsts.has(name) && globalConsts.get(name) !== value ? null : value)
+    }
+  }
+  const seen = new Set<string>()
+  const hits: PersistedHit[] = []
+  const add = (module: string, name: string): void => {
+    const key = `${module}::${name}`
+    if (seen.has(key)) return
+    seen.add(key)
+    hits.push({ module, name })
+  }
+  for (const [file, text] of texts) {
+    const module = relative(mainRoot, file).replace(/\\/g, '/')
+    for (const m of text.matchAll(FILE_LITERAL)) add(module, m[1] as string)
+    const local = new Map<string, string>()
+    for (const m of text.matchAll(CONST_DECL)) local.set(m[1] as string, m[2] as string)
+    for (const m of text.matchAll(USER_DATA_CONST)) {
+      const constName = m[1] as string
+      const value = local.get(constName) ?? globalConsts.get(constName)
+      if (value) add(module, value)
+    }
+  }
+  return hits
+}
+
+const store = (name: string): NameReview => ({ store: name })
+const skip = (reason: string): NameReview => ({ skip: reason })
+
+const CREDENTIAL = 'credential file, owned by the credential inventory (G20)'
+const MANIFEST = 'a manifest or resource read from the app or an install folder, not written as owner data'
+const RESOURCE = 'a public key or resource shipped with the app, read only'
+
+/** `<module>::<name>` → what it is. A new persisted name in any module fails the tests until it is added here. */
+export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<string, NameReview>([
+  ['auth-speech-boundary.ts::auth-configured.flag', store('auth-configured.flag')],
+  ['auth-speech-boundary.ts::auth-lkg-config.json', store('auth-lkg-config.json')],
+  ['auth-speech-boundary.ts::managed-config.json', store('managed-config.json')],
+  ['auth.ts::auth-configured.flag', store('auth-configured.flag')],
+  ['auth.ts::auth-lkg-config.json', store('auth-lkg-config.json')],
+  ['auth.ts::auth-session.bin', store('auth-session.bin')],
+  ['auth.ts::managed-config.json', store('managed-config.json')],
+  ['auth.ts::msal-cache.bin', store('msal-cache.bin')],
+  ['boot-sentinel.ts::boot-incomplete.json', store('boot-incomplete.json')],
+  ['boot-sentinel.ts::run-alive.json', skip('run liveness state, no content')],
+  ['boot-sentinel.ts::run-state.json', skip('run state, no content')],
+  ['mac-helper.ts::run-alive.json', skip('run liveness state, no content')],
+  ['mac-helper.ts::package.json', skip(MANIFEST)],
+  ['cli-installer.ts::current.json', skip(MANIFEST)],
+  ['cli-installer.ts::package.json', skip(MANIFEST)],
+  ['computer-control/receipt-file-io.ts::${partitionId}.json', store('computer-control-receipts')],
+  ['credential-clearers.ts::key-bidstack.bin', skip(CREDENTIAL)],
+  ['credential-clearers.ts::key-mcp-plane-refresh.bin', skip(CREDENTIAL)],
+  ['mcp/mcpSecrets.ts::key-bidstack.bin', skip(CREDENTIAL)],
+  ['mcp/mcpSecrets.ts::key-mcp-${connectionId}-client.bin', skip(CREDENTIAL)],
+  ['mcp/mcpSecrets.ts::key-mcp-${connectionId}-refresh.bin', skip(CREDENTIAL)],
+  ['mcp/mcpSecrets.ts::key-mcp-${connectionId}.bin', skip(CREDENTIAL)],
+  ['secrets.ts::secret-key.bin', skip(CREDENTIAL)],
+  ['store.ts::dust-refresh.bin', skip(CREDENTIAL)],
+  ['store.ts::key-soniox.bin', skip(CREDENTIAL)],
+  ['store.ts::key-${provider}.bin', skip(CREDENTIAL)],
+  ['store.ts::managed-config.json', store('managed-config.json')],
+  ['store.ts::settings.json', store('settings.json')],
+  ['embedded-cloudflare-key.ts::key.json', skip(RESOURCE)],
+  ['embedded-operator-enroll.ts::enroll.json', skip(RESOURCE)],
+  ['license-lease-key.ts::pubkey.json', skip(RESOURCE)],
+  ['operator-skill-key.ts::pubkey.json', skip(RESOURCE)],
+  ['features/connectors/account-store.ts::${scopeKey}.json', store('connector-accounts')],
+  ['features/custom-mcp/custom-mcp-bootstrap.ts::managed-config.json', store('managed-config.json')],
+  ['features/custom-mcp/registry.ts::${scopeKey}.json', store('custom-mcp')],
+  ['features/m365/index.ts::m365-research.json', store('m365-research.json')],
+  ['features/m365/m365-state-store.ts::m365-research.json', store('m365-research.json')],
+  [
+    'features/data-rights/data-export.ts::manifest.json',
+    skip('the manifest of an export written to the folder the owner picks')
+  ],
+  ['features/data-rights/receipt-log.ts::erasure-receipts.jsonl', store('data-rights')],
+  ['features/data-rights/person-erasure.ts::person-erasure-receipts.jsonl', store('data-rights')],
+  ['features/dictation/dictation-dictionary.ts::${partition}.dd1', store('dictation-memory')],
+  ['features/dictation/dictation-journal.ts::${id}.dj1', store('dictation-memory')],
+  ['features/user-memory/user-memory-store.ts::${partition}.um1', store('user-memory')],
+  ['features/export/diagnostics-bundle.ts::boot-incomplete.json', store('boot-incomplete.json')],
+  [
+    'features/export/diagnostics-bundle.ts::MANIFEST.txt',
+    skip('a file inside the support bundle the owner previews and exports')
+  ],
+  ['features/export/diagnostics-bundle.ts::upgrade-receipts.jsonl', store('upgrade-receipts.jsonl')],
+  ['features/handoff/handoff-wiring.ts::handoff-nonces.json', store('handoff-nonces.json')],
+  ['features/meetings/main-save-receipts.ts::receipts.v1.json', store('transcript-receipts')],
+  ['features/context-grants/snapshot-io.ts::${id}.sealed', store('context-snapshots')],
+  ['features/meetings/live-meeting-journal.ts::meeting-journal', store('meeting-journal')],
+  ['infra/storage/meeting-journal-purge.ts::meeting-journal', store('meeting-journal')],
+  [
+    'infra/storage/paths.ts::.copied-legacy-asktoto-meetings',
+    skip('a content-free marker that the legacy meetings copy-forward ran')
+  ],
+  ['fresh-lean-speech-defaults.ts::settings.json', store('settings.json')],
+  ['profile-recovery-files.ts::auth-configured.flag', store('auth-configured.flag')],
+  ['profile-recovery-files.ts::auth-session.bin', store('auth-session.bin')],
+  ['profile-recovery-files.ts::settings.json', store('settings.json')],
+  ['selftest.ts::managed-config.json', store('managed-config.json')],
+  ['selftest.ts::settings.json', store('settings.json')],
+  ['graphify.ts::graph.json', store('graph')],
+  ['import-job-store.ts::summary-only-hold-all.json', store('import-jobs')],
+  ['import-job-store.ts::job-${jobId}.hold.json', store('import-jobs')],
+  ['import-job-store.ts::job-${jobId}.json', store('import-jobs')],
+  ['index.ts::act1-dom.json', store('logs')],
+  ['index.ts::export-receipts.jsonl', store('export-receipts.jsonl')],
+  ['index.ts::settings.json', store('settings.json')],
+  ['index.ts::smoke-park-state.json', store('smoke-park-state.json')],
+  ['infra/observability/responsiveness-recorder.ts::responsiveness-report.json', store('logs')],
+  ['infra/observability/upgrade-receipts.ts::upgrade-receipts.jsonl', store('upgrade-receipts.jsonl')],
+  ['infra/observability/run-observability.ts::upgrade-receipts.jsonl', store('upgrade-receipts.jsonl')],
+  [
+    'infra/observability/stall-bundle.ts::${capture.bootId}.${capture.capturedAtMs}.${capture.stalledMs}.txt',
+    store('diagnostics')
+  ],
+  ['infra/process/registry.ts::sidecars-${sessionId}.json', store('run')],
+  ['infra/process/supervisor.ts::package.json', skip(MANIFEST)],
+  ['license/install.ts::identity.json', store('identity.json')],
+  ['license/secret-store.ts::license-cache.bin', store('license-cache.bin')],
+  ['license.ts::machine-id.txt', store('machine-id.txt')],
+  ['lifecycle/assistants-wiring.ts::${partitionId}.bin', store('assistants')],
+  ['lifecycle/conversations-wiring.ts::${name}.bin', store('conversations')],
+  ['lifecycle/conversations-wiring.ts::${partition}.bin', store('conversations')],
+  ['lifecycle/onboarding-interview-wiring.ts::${partitionId}.bin', store('onboarding')],
+  ['lifecycle/routines-wiring.ts::${partitionId}.bin', store('routines')],
+  ['lifecycle/suggestions-wiring.ts::${partitionId}.bin', store('suggestions')],
+  ['llm/local-runtime.ts::package.json', skip(MANIFEST)],
+  ['logger.ts::audit.log', store('logs')],
+  ['logger.ts::main.log', store('logs')],
+  ['metrics.ts::audit.log', store('logs')],
+  ['mcp/pushQueue.ts::mcp-push-queue.json', store('mcp-push-queue.json')],
+  ['memory-partition/erasure-fence.ts::erasures.v1.json', store('identity')],
+  ['memory-partition/partition-ledger.ts::memory-partitions.v1.json', store('identity')],
+  ['mode-skills.ts::lock.json', skip(MANIFEST)],
+  ['mode-skills.ts::package.json', skip(MANIFEST)],
+  ['model-policy-client.ts::model-policy-cache.json', store('model-policy-cache.json')],
+  ['brain-policy-client.ts::brain-policy-cache.json', store('brain-policy-cache.json')],
+  ['operator-enrollment-runtime.ts::managed-config.json', store('managed-config.json')],
+  ['operator-queue.ts::operator-queue.json', store('operator-queue.json')],
+  ['speaker-id.ts::package.json', skip(MANIFEST)],
+  ['speaker-id.ts::voiceprints.bin', store('voiceprints.bin')],
+  ['speaker-id.ts::voiceprints.json', store('voiceprints.json')],
+  ['speech-desktop-boundary.ts::managed-config.json', store('managed-config.json')],
+  ['speech-pack-bootstrap.ts::component-offload-receipts.json', store('component-offload-receipts.json')],
+  ['tasks/desktop-action-task-runtime.ts::desktop-action-acks.json', store('desktop-action-acks.json')],
+  ['tasks/desktop-action-task-runtime.ts::desktop-action-tasks.bin', store('desktop-action-tasks.bin')],
+  ['task-browser/task-browser-runtime.ts::task-browser-disclosure.txt', store('task-browser-disclosure.txt')],
+  ['time-saved-log.ts::time-saved.jsonl', store('time-saved.jsonl')],
+  [
+    'lifecycle/startup-reason.ts::metis-startup-reason.json',
+    skip(
+      'content-free startup quit codes in the OS temp dir (outside userData, no personal data); overwritten per launch and cleared by the OS temp cleanup'
+    )
+  ],
+  ['update/update-receipt.ts::update-receipt.json', store('update-receipt.json')],
+  ['voice/safe-targets.ts::con.txt', skip('a reserved device name tested against, not a file written')],
+  ['voice/safe-targets.ts::${stem}.txt', skip('a note the owner asked for, written to their Documents folder')],
+  ['win-security.ts::managed-config.json', store('managed-config.json')]
+])
+
+/** The review of one hit, or undefined when none exists (the tests then fail with the hit's key). */
+export function reviewOf(hit: PersistedHit): NameReview | undefined {
+  for (const [prefix, reason] of SKIPPED_MODULE_PREFIXES) {
+    if (hit.module === prefix || (prefix.endsWith('/') && hit.module.startsWith(prefix))) return { skip: reason }
+  }
+  return PERSISTED_NAME_REVIEW.get(`${hit.module}::${hit.name}`)
+}
+
+export const hitKey = (hit: PersistedHit): string => `${hit.module}::${hit.name}`

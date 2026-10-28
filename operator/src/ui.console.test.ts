@@ -4,7 +4,13 @@ import { hmacHex } from './hmac'
 import { sha256Hex } from './crypto'
 import { ingestCanonical, OPERATOR_HMAC_HEADERS } from '../../src/shared/operator-hmac'
 import { memoryStore } from './store'
-import { TEST_INGEST_SECRET, TEST_PROMPT_KEY, TEST_ADMIN_EMAILS, syntheticSecretLikeText } from './test-fixtures'
+import {
+  TEST_ROOT_SECRET,
+  TEST_INGEST_SECRET,
+  TEST_PROMPT_KEY,
+  TEST_ADMIN_EMAILS,
+  syntheticSecretLikeText
+} from './test-fixtures'
 import { findBandSubpaths } from './map-bands'
 import { FORBIDDEN_NAV, NAV_IDS } from './nav'
 import { tokenPatternForTests } from './redact'
@@ -15,6 +21,7 @@ const NOW = 1_725_000_000_000
 function env(): Env {
   return {
     OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET,
+    OPERATOR_ROOT_SECRET: TEST_ROOT_SECRET,
     OPERATOR_PROMPT_KEY: TEST_PROMPT_KEY,
     ADMIN_EMAILS: TEST_ADMIN_EMAILS,
     OPERATOR_SKILL_PRIVATE_KEY: 'unused'
@@ -62,12 +69,7 @@ async function page(store = memoryStore()): Promise<string> {
  * (plan D3: no inline <style>), not inline in the page HTML. Fetch it the same way a browser
  * would via the <link> the page prints. */
 async function cssOf(store = memoryStore()): Promise<string> {
-  const res = await handleRequest(
-    new Request(`https://operator.test${SPA_CSS_PATH}`),
-    env(),
-    {},
-    { store, now: NOW }
-  )
+  const res = await handleRequest(new Request(`https://operator.test${SPA_CSS_PATH}`), env(), {}, { store, now: NOW })
   return res.text()
 }
 
@@ -242,11 +244,16 @@ describe('product sidebar (#105)', () => {
     )
     expect(
       (
-        await handleRequest(req, env(), {}, {
-          store,
-          now: NOW,
-          geo: { country: 'CA', city: 'Longueuil', region: 'Quebec', lat: 45.531, lon: -73.518 }
-        })
+        await handleRequest(
+          req,
+          env(),
+          {},
+          {
+            store,
+            now: NOW,
+            geo: { country: 'CA', city: 'Longueuil', region: 'Quebec', lat: 45.531, lon: -73.518 }
+          }
+        )
       ).status
     ).toBe(200)
     const html = await page(store)
@@ -278,11 +285,16 @@ describe('map has no repeating horizontal band', () => {
     )
     expect(
       (
-        await handleRequest(req, env(), {}, {
-          store,
-          now: NOW,
-          geo: { country: 'CA', city: 'Longueuil', lat: 45.531, lon: -73.518 }
-        })
+        await handleRequest(
+          req,
+          env(),
+          {},
+          {
+            store,
+            now: NOW,
+            geo: { country: 'CA', city: 'Longueuil', lat: 45.531, lon: -73.518 }
+          }
+        )
       ).status
     ).toBe(200)
     const html = await handleRequest(
@@ -309,13 +321,31 @@ describe('events keep seat OS after a later ask ingest', () => {
       JSON.stringify({ os: 'darwin', appVersion: '1.8.2', hostname: 'Example-MacBook-Pro' }),
       { deviceId: 'mac-keep-os' }
     )
-    expect((await handleRequest(hb, env(), {}, { store, now: NOW, geo: { country: 'CA', city: 'Longueuil', lat: 45.5, lon: -73.5 } })).status).toBe(200)
+    expect(
+      (
+        await handleRequest(
+          hb,
+          env(),
+          {},
+          { store, now: NOW, geo: { country: 'CA', city: 'Longueuil', lat: 45.5, lon: -73.5 } }
+        )
+      ).status
+    ).toBe(200)
     const ask = await signedRequest(
       '/v1/ingest',
       JSON.stringify({ id: 'ask-keep-os', provider: 'claude-cli', mode: 'answer' }),
       { deviceId: 'mac-keep-os', nonce: 'ask-keep-os' }
     )
-    expect((await handleRequest(ask, env(), {}, { store, now: NOW, geo: { country: 'CA', city: 'Longueuil', lat: 45.5, lon: -73.5 } })).status).toBe(200)
+    expect(
+      (
+        await handleRequest(
+          ask,
+          env(),
+          {},
+          { store, now: NOW, geo: { country: 'CA', city: 'Longueuil', lat: 45.5, lon: -73.5 } }
+        )
+      ).status
+    ).toBe(200)
     const html = await handleRequest(
       new Request('https://operator.test/'),
       env(),
@@ -557,11 +587,16 @@ describe('realtime.geo.json is city-level Shoey rows', () => {
     )
     expect(
       (
-        await handleRequest(req, env(), {}, {
-          store,
-          now: NOW,
-          geo: { country: 'CA', city: 'Longueuil', region: 'Quebec', lat: 45.531, lon: -73.518 }
-        })
+        await handleRequest(
+          req,
+          env(),
+          {},
+          {
+            store,
+            now: NOW,
+            geo: { country: 'CA', city: 'Longueuil', region: 'Quebec', lat: 45.531, lon: -73.518 }
+          }
+        )
       ).status
     ).toBe(200)
     const res = await handleRequest(

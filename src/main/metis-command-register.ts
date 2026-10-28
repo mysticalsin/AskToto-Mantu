@@ -3,7 +3,9 @@
  * Keeps index.ts thin. Pack HOLD. OAuth LAST.
  */
 
-import { resolveOperatorBaseUrl, resolveOperatorCredential } from '@shared/operator'
+import { resolveOperatorBaseUrl } from '@shared/operator'
+import { operatorManagedCredential } from './operator-seat'
+import { commandJevEnabled } from './operator-decision-providers-state'
 import { createMetisCommandRuntime, type MetisCommandRuntime } from './metis-command-runtime'
 import type { PublicSettings } from '@shared/ipc'
 import type { CommandControl } from './command-control'
@@ -15,10 +17,12 @@ export function getMetisCommandRuntime(): MetisCommandRuntime | null {
 }
 
 export function ensureMetisCommandRuntime(opts: {
-  getSettings: () => PublicSettings | { operatorUrl?: string; operatorLicenseToken?: string; operatorIngestSecret?: string }
+  getSettings: () =>
+    | PublicSettings
+    | { operatorUrl?: string; operatorLicenseToken?: string; operatorIngestSecret?: string }
   commandControl?: CommandControl
   getCommandOwner?: () => { webContentsId: number } | null
-  /** Optional: decisionProviders.jev from last heartbeat (Cap1). Default false = deterministic only. */
+  /** Optional override. Default: decisionProviders.jev from the last managed heartbeat (fail closed, off until the Operator emits it). */
   jevEnabled?: () => boolean
 }): MetisCommandRuntime {
   if (runtime) return runtime
@@ -40,17 +44,29 @@ export function ensureMetisCommandRuntime(opts: {
       lastProposalId = null
       const owner = opts.getCommandOwner?.()
       if (!owner || !opts.commandControl) return
-      opts.commandControl.propose(
-        { webContentsId: owner.webContentsId, revision: proposal.utteranceRevision },
-        proposal.request
-      )
+      // Marked before the checks run so a repeat of the same state cannot propose twice, and so a retraction
+      // while they run (stillWanted) drops the card instead of showing a stale one.
       lastProposalId = proposal.id
+      const proposalId = proposal.id
+      opts.commandControl
+        .proposeChecked(
+          { webContentsId: owner.webContentsId, revision: proposal.utteranceRevision },
+          proposal.request,
+          { stillWanted: () => lastProposalId === proposalId }
+        )
+        .then((shown) => {
+          // A refused preflight or an unpreviewable action shows no card: forget it so the same words can retry.
+          if (shown === null && lastProposalId === proposalId) lastProposalId = null
+        })
+        .catch(() => {
+          if (lastProposalId === proposalId) lastProposalId = null
+        })
     },
-    jevEnabled: () => opts.jevEnabled?.() === true,
+    jevEnabled: () => (opts.jevEnabled ?? (() => commandJevEnabled(opts.getSettings)))() === true,
     operatorDecideAuth: () => {
       const s = opts.getSettings()
       const base = resolveOperatorBaseUrl(s)
-      const secret = resolveOperatorCredential(s)
+      const secret = operatorManagedCredential(s)
       if (!base || !secret) return null
       // Seat uses same license/HMAC material as ask/heartbeat — never a TypeSafe key.
       return { baseUrl: base, authorizationHeader: `Bearer ${secret}` }

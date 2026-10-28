@@ -42,10 +42,10 @@ describe('installer branding', () => {
 describe('deterministic packaging toolchain', () => {
   it('pins the audited Electron build stack exactly', () => {
     expect(pkg.devDependencies['@electron/asar']).toBe('3.4.1')
-    expect(pkg.devDependencies.electron).toBe('43.6.0')
+    expect(pkg.devDependencies.electron).toBe('43.8.3')
     expect(pkg.devDependencies['electron-builder']).toBe('26.15.3')
     expect(pkg.devDependencies['electron-vite']).toBe('5.0.0')
-    expect(pkg.devDependencies.vite).toBe('7.3.6')
+    expect(pkg.devDependencies.vite).toBe('7.3.7')
   })
 
   it('uses the maintained Electron extractor rather than the vulnerable legacy package', () => {

@@ -10,7 +10,7 @@
  * was `it.skip`ped off-platform, and every report of that run said zero failures and was telling the
  * truth. A skip is an untested path wearing a green tick.
  *
- * The skips themselves are legitimate — they drive the real macOS keychain, real signed binaries, and a
+ * The skips themselves are legitimate — they drive real platform helpers, real signed binaries, and a
  * real llama-server. They cannot run on Windows and faking them would test the fake. So the fix is not to
  * unskip them; it is to make them impossible to forget:
  *
@@ -23,7 +23,7 @@
  * Run: `npm run check:skips [root-report.json]`. With no report argument it produces its own report;
  * a supplied report is evidence from a completed root run and must be complete and successful.
  */
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -38,10 +38,6 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
  * this platform, so the next person can judge whether it still holds rather than inheriting a silent gap.
  */
 const REASONS = [
-  {
-    match: 'dustcli.test.ts',
-    why: 'Drives the REAL macOS login keychain through `security add-generic-password`. Faking it would test the fake — the whole point is that Metis reads the session `dust login` actually wrote. The region-mapping and partial-session LOGIC is covered cross-platform in dustcli.logic.test.ts.'
-  },
   {
     match: 'mac-helper.test.ts',
     why: 'Pipes an image through the real compiled Swift helper. The binary only exists and only runs on macOS.'
@@ -59,6 +55,24 @@ const REASONS = [
     why: 'Spawns a real mac llama-server against real weights. Its spawn-ARGUMENT contract is covered cross-platform by buildSpawnArgs tests in the same file, which is the part that regressed as `-c undefined`.'
   },
   {
+    match:
+      'llm/local-runtime.concurrency.test.ts :: uses one real supervisor wrapper and waits for forwarded health and registry receipt',
+    exact: true,
+    why: 'Drives the macOS supervisor wrapper (macSupervisorHelperPath, resolveBinaryPath for mac) with its exact spawn argv and registry receipt ordering. The wrapper is a macOS-only helper and this describe is gated to darwin; the cross-platform start(), generation-guard and Windows-fallback cancellation cases in the same file run on every platform.'
+  },
+  {
+    match:
+      'llm/local-runtime.concurrency.test.ts :: does not launch a direct fallback when stop precedes a supervised helper setup failure',
+    exact: true,
+    why: 'Exercises the macOS supervised-helper setup-failure path, which only exists where the macOS supervisor wrapper does. The Windows candidate-fallback cancellation cases in the same file run on every platform.'
+  },
+  {
+    match:
+      'llm/local-runtime.concurrency.test.ts :: keeps a healthy successor when the old supervised generation emits delayed output and exit',
+    exact: true,
+    why: 'Exercises generation ownership of delayed output and exit from a macOS supervised wrapper. The same generation guard is covered cross-platform for unsupervised sidecars by the G1 and detached-start cases in the same file.'
+  },
+  {
     match: 'fetch-llama-server.test.ts',
     why: 'Exercises Windows zip/bsdtar extraction of the llama-server release asset. On linux/darwin the platform-specific zip path is skipped; cross-platform unpack logic is covered by the same file’s non-skipped cases where tar is available.'
   },
@@ -68,7 +82,7 @@ const REASONS = [
   },
   {
     match: 'ffmpeg-decoder.test.ts',
-    why: "Needs the packaged ffmpeg sidecar binary for this OS. CI linux images without the sidecar skip the live decode; contract tests cover window sizing without spawning ffmpeg. The cancel test's SIGTERM-immune stand-in is a POSIX shell script; Windows has no signals to ignore (kill is TerminateProcess), so it runs on linux and darwin only."
+    why: "Needs the packaged ffmpeg sidecar binary for this OS. CI linux images without the sidecar skip the live decode; contract tests cover window sizing without spawning ffmpeg. The cancel test's SIGTERM-immune stand-in and (Q12, D9-9) the canned-stderr ffmpeg stand-in are POSIX shell scripts with no Windows shebang equivalent, so they run on linux and darwin only; the stderr-to-plain-copy mapping itself is unit-tested on every platform."
   },
   {
     match: 'win-security.test.ts',
@@ -79,7 +93,7 @@ const REASONS = [
     why: 'Runs the real Windows PowerShell attribute probe against an NTFS file carrying FILE_ATTRIBUTE_OFFLINE. The binary and the attribute exist only on Windows; the shared wire protocol, decoding and failure policy run on every platform through a stand-in probe.'
   },
   {
-    match: 'gateway.test.ts',
+    match: 'gateway-fifo-posix.test.ts',
     why: 'Pins libuv pool threads with real FIFOs, the kernel-blocking stand-in for a cloud-only read. Windows has no FIFOs; the admission, deadline, sharing and dataless rules run on every platform through an in-memory fs whose calls can be held open.'
   },
   {
@@ -92,7 +106,7 @@ const REASONS = [
   },
   {
     match: 'history-actions.test.ts',
-    why: 'Opens and exports a meeting file that is a real FIFO, the kernel-blocking stand-in for a cloud-only read, to prove History settles within the read deadline with the event loop free. Windows has no FIFOs; the Open and Export copy decoding, missing-file and cloud-only paths run on every platform in the same file.'
+    why: 'Opens and exports a meeting file that is a real FIFO, the kernel-blocking stand-in for a cloud-only read, to prove History settles within the read deadline with the event loop free; and (Q06) asserts the decrypted Open copy is mode 0o444, a POSIX permission bit Windows does not have. Windows has no FIFOs or POSIX modes; the Open and Export copy decoding, missing-file and cloud-only paths run on every platform in the same file.'
   },
   {
     match: 'OnboardingExperience.browser.test.ts',
@@ -105,6 +119,30 @@ const REASONS = [
   {
     match: 'verify-signing.test.ts',
     why: 'Loads a real Windows Authenticode signature through the system PowerShell with an inherited, incompatible PSModulePath (MQA-300) — needs the real windows powershell.exe and its built-in signature module, so it only runs on a Windows host.'
+  },
+  {
+    match: 'windows/baseline.contract.test.ts',
+    why: 'Drives the real PowerShell 7 `pwsh` against scripts/qa/windows/baseline.ps1. Hosted CI runners all ship pwsh and always run these four cases (a missing pwsh fails them there); only an off-CI host without PowerShell skips them, and the baseline below is raised by exactly four for that host so the allowance cannot hide a skip on CI. The workflow-lane cases in the same file run everywhere.'
+  },
+  {
+    match: 'win-ax-helper.script.test.ts',
+    why: 'Runs the real Windows PowerShell 5.1 (pinned System32 powershell.exe) to parse resources/win-ax/metis-win-ax.ps1 and to start it with an invalid command word, a request without a process start time, and a request that matches no focused field (G24). Only a Windows host has that binary; hosted windows-latest runs all four cases, so the win32 baseline is unchanged and darwin and linux are raised by exactly four.'
+  },
+  {
+    match: 'custom-mcp/win-spawn.win32.test.ts',
+    why: 'CAP-30 Windows scenarios: spawns a real .exe and a temporary .cmd through the cmd shim, kills the process tree, and checks 8.3 short names, long paths, stream names and device paths against the real Win32 filesystem. Only a Windows host has those semantics; hosted windows-latest runs all eight cases on every push, so the win32 baseline is unchanged and darwin and linux are raised by exactly eight.'
+  },
+  {
+    match: 'custom-mcp/stdio-transport.win32.test.ts',
+    why: 'CAP-30 Windows scenarios: round-trips JSON-RPC with a real Windows child over stdio and proves tree-kill and stderr discard on win32. Hosted windows-latest runs all three cases; darwin and linux are raised by exactly three. The cross-platform transport cases run everywhere in stdio-transport.test.ts.'
+  },
+  {
+    match: 'lib/inspectable-copy.test.ts',
+    why: 'Proves the inspectable test copy never alters the shipped app: one case copies a real macOS bundle with the system ditto (macOS only), the other copies through a real hard link and is guarded off Windows by its own skipIf. macOS runs both and Linux runs the hard-link case on every push; the fake-copier cases run everywhere. win32 is raised by exactly two and linux by exactly one.'
+  },
+  {
+    match: 'sandbox-acceptance/session.test.ts',
+    why: 'Direct-spawns a fake macOS bundle executable (an extension-less bash script at Contents/MacOS/<name>) to exercise the sandbox launch path. Windows cannot execute that script and the harness launches only the macOS QA bundle; the guard, layout, environment and dry-run logic in the same directory run on every platform.'
   },
   {
     match: 'install-proxy.test.ts',
@@ -136,17 +174,39 @@ const REASONS = [
       'qa/candidate-report-readback.test.ts :: rejects a swapped producer or CI identity inside otherwise valid members',
     exact: true,
     why: 'Runs the real Linux system unzip against owned synthetic ZIPs only on hosted GitHub CI. The metadata and report-validation cases in the same file run cross-platform.'
+  },
+  {
+    match: 'main/qa-voice-hooks.test.ts',
+    why: 'V08 QA chord source on a real named pipe (mkfifo): Windows has no POSIX FIFOs, so the three real-FIFO cases (open/close/kill, symlink-out-of-profile and regular-file refusals) run on macOS and Linux only. The FIFO path decision, the desktop sink and the QA-identity gating run on every platform.'
   }
 ]
 
 /** Skips accepted on this platform. Each accepted skip is a platform-bound test with a REASON above.
  *  Lower it when a skip is retired; never raise it for an undeclared skip. */
 const hostedCi = process.env.CI === 'true' && process.env.GITHUB_ACTIONS === 'true'
-const BASELINE = { win32: 38, darwin: 6, linux: hostedCi ? 28 : 32 }
+// The six Dust CLI import cases now run against a mocked process boundary on every platform.
+// Hosted macos-latest (quality matrix leg since 2e1e9b08) has no provisioned native binaries (ffmpeg sidecar,
+// mac-helper, llama-server, Apple speech), no Windows tooling and no candidate artifacts: 30 declared skips, all
+// listed in REASONS. A provisioned local Mac keeps the stricter 6.
+// Q09 (2.12) added three cases to the declared opt-in OnboardingExperience browser check (focus on scene change,
+// short-window scroll, managed-lock toggle): +3 on every platform.
+// Q06 added the POSIX read-only Open-copy case to history-actions.test.ts: +1 on win32 only.
+// Q12 added the POSIX-only canned-stderr ffmpeg stand-in case: +1 on win32 only.
+// V08 added three real-FIFO cases to qa-voice-hooks.test.ts (POSIX named pipes): +3 on win32 only.
+// G24 added four win32-only powershell.exe script cases (win-ax-helper.script.test.ts): +4 on darwin and linux.
+// CAP-30 added eleven win32-only custom-mcp spawn/transport cases (win-spawn, stdio-transport .win32 tests): +11 on
+// darwin and linux.
+const BASELINE = { win32: 51, darwin: hostedCi ? 49 : 24, linux: hostedCi ? 45 : 48 }
+// windows/baseline.contract.test.ts skips its four pwsh-driven cases only off hosted CI on a host with no
+// `pwsh`; on hosted CI they must run, so the allowance never applies there.
+const PWSH_BASELINE_SKIPS = 4
+const pwshMissing =
+  !hostedCi && spawnSync('pwsh', ['-NoProfile', '-Command', 'exit 0'], { timeout: 30_000 }).status !== 0
 const reasonFor = (id) => REASONS.find((reason) => (reason.exact ? id === reason.match : id.includes(reason.match)))
 
 const platform = process.platform
-const allowed = BASELINE[platform]
+const allowed =
+  BASELINE[platform] === undefined ? undefined : BASELINE[platform] + (pwshMissing ? PWSH_BASELINE_SKIPS : 0)
 if (allowed === undefined) {
   console.error(`[check:skips] FAIL — no declared skip baseline for platform ${platform}.`)
   process.exit(1)

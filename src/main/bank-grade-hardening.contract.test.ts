@@ -1,7 +1,8 @@
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { sourceIndexOf } from '../../scripts/lib/source-layout'
+import { readModuleSource } from '../test-helpers/module-source'
 
 /**
  * Source-contract pins for the 2026-09-05 bank-grade hardening pass (see .rocket-fuel/METIS-BANK-GRADE-RECEIPT.md).
@@ -55,9 +56,27 @@ describe('overlay window reports a wedged renderer', () => {
 describe('session-long de-duplication sets are bounded', () => {
   it('notifiedImportJobs and notifiedKeys are BoundedSets, not bare Sets', () => {
     expect(src).toMatch(/const notifiedImportJobs = new BoundedSet<string>\(\d+\)/)
-    expect(src).toMatch(/const notifiedKeys = new BoundedSet<string>\([\d_]+\)/)
+    // The meeting notifier's dedupe set lives with its tick logic in calendar/meeting-alert (D2-9 extraction).
+    const alert = readModuleSource(__dirname, './calendar/meeting-alert').text
+    expect(alert).toMatch(/const notifiedKeys = new BoundedSet<string>\([\d_]+\)/)
     expect(src).not.toMatch(/const notifiedImportJobs = new Set</)
-    expect(src).not.toMatch(/const notifiedKeys = new Set</)
+    expect(alert).not.toMatch(/const notifiedKeys = new Set</)
+  })
+})
+
+describe('custom MCP never spawns through a shell', () => {
+  it('no non-test source under features/custom-mcp sets shell: true', () => {
+    const dir = join(__dirname, 'features', 'custom-mcp')
+    const files = readdirSync(dir).filter((f) => /^[\w-]+(?<!\.test)\.t[s]$/.test(f))
+    expect(files.length).toBeGreaterThan(5)
+    let pinned = 0
+    for (const f of files) {
+      const text = readFileSync(join(dir, f), 'utf8')
+      expect(text, f).not.toMatch(/shell\s*:\s*(true|['"`])/)
+      expect(text, f).not.toMatch(/\b(exec|execSync)\s*\(/)
+      if (/shell:\s*false/.test(text)) pinned++
+    }
+    expect(pinned).toBeGreaterThan(0)
   })
 })
 

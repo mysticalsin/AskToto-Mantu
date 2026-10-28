@@ -7,14 +7,15 @@
  * side of the same contract.
  */
 import { isConnectorKind, type ConnectorKind } from './operator-connectors'
+import { parseOperatorMeters, type OperatorMeter } from './operator-meters'
 
 // ── Heartbeat response additions ──────────────────────────────────────────────────────────────────
 
-export const OPERATOR_TIERS = ['metis', 'metis-light'] as const
+export const OPERATOR_TIERS = ['metis', 'metis-light', 'reporting'] as const
 export type OperatorTier = (typeof OPERATOR_TIERS)[number]
 
 export function parseOperatorTier(raw: unknown): OperatorTier | null {
-  return raw === 'metis' || raw === 'metis-light' ? raw : null
+  return raw === 'metis' || raw === 'metis-light' || raw === 'reporting' ? raw : null
 }
 
 export const OPERATOR_ENTITLEMENT_KEYS = [
@@ -53,6 +54,13 @@ export function askOnlyOperatorEntitlements(): OperatorEntitlements {
 export function parseOperatorEntitlements(raw: unknown): OperatorEntitlements {
   const out = emptyOperatorEntitlements()
   if (!raw || typeof raw !== 'object') return out
+  // The Worker heartbeat sends a string array of granted keys; unknown or non-string members are dropped.
+  if (Array.isArray(raw)) {
+    for (const key of OPERATOR_ENTITLEMENT_KEYS) {
+      if (raw.includes(key)) out[key] = true
+    }
+    return out
+  }
   const obj = raw as Record<string, unknown>
   for (const key of OPERATOR_ENTITLEMENT_KEYS) {
     if (obj[key] === true) out[key] = true
@@ -70,6 +78,7 @@ export interface OperatorHeartbeatEntitlementFields {
   tier: OperatorTier | null
   entitlements: OperatorEntitlements
   integrationsVersion: number
+  meters: OperatorMeter[]
 }
 
 /** Parse the three PLAN.md-section-3 additions off a heartbeat response body. `approved` and
@@ -77,13 +86,14 @@ export interface OperatorHeartbeatEntitlementFields {
  *  the NEW fields only. */
 export function parseOperatorHeartbeatEntitlements(json: unknown): OperatorHeartbeatEntitlementFields {
   if (!json || typeof json !== 'object') {
-    return { tier: null, entitlements: emptyOperatorEntitlements(), integrationsVersion: 0 }
+    return { tier: null, entitlements: emptyOperatorEntitlements(), integrationsVersion: 0, meters: [] }
   }
   const obj = json as Record<string, unknown>
   return {
     tier: parseOperatorTier(obj.tier),
     entitlements: parseOperatorEntitlements(obj.entitlements),
-    integrationsVersion: parseOperatorIntegrationsVersion(obj.integrationsVersion)
+    integrationsVersion: parseOperatorIntegrationsVersion(obj.integrationsVersion),
+    meters: parseOperatorMeters(obj.meters)
   }
 }
 
@@ -193,7 +203,15 @@ function parseOperatorIntegration(raw: unknown): OperatorIntegration | null {
   const baseUrl = typeof rawBase === 'string' && rawBase.trim() ? rawBase.trim() : null
   const credential = typeof rawCredential === 'string' && rawCredential ? rawCredential : null
   const scopes = Array.isArray(o.scopes) ? o.scopes.filter((s): s is string => typeof s === 'string') : []
-  return { id: o.id, kind: o.kind, label: o.label, baseUrl, credential, scopes, ...(brokered ? { brokered: true as const } : {}) }
+  return {
+    id: o.id,
+    kind: o.kind,
+    label: o.label,
+    baseUrl,
+    credential,
+    scopes,
+    ...(brokered ? { brokered: true as const } : {})
+  }
 }
 
 export interface OperatorIntegrationsResponse {

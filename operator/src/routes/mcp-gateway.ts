@@ -9,13 +9,19 @@
 import { decryptVault } from '../crypto'
 import { readIntegrationExtra } from '../connectors/data'
 import { verifyGatewayToken } from '../connectors/gateway-token'
+import { purposeSecret } from '../purpose-keys'
 import { getConnectorCatalogEntry } from '../connectors/catalog'
 import type { D1DatabaseLike } from '../d1'
 import { seatAuthorizedForKeys } from '../fleet'
 import { json } from '../http'
 import type { OperatorStore } from '../store'
 import { resolveTierAndEntitlements } from '../tiers'
-import { decodeOAuthPayload, parseIntegrationScope, refreshDirectOAuthCredential, seatInScope } from './integrations-seat'
+import {
+  decodeOAuthPayload,
+  parseIntegrationScope,
+  refreshDirectOAuthCredential,
+  seatInScope
+} from './integrations-seat'
 
 /** Largest JSON-RPC request body the gateway will forward. */
 export const MCP_GATEWAY_MAX_BODY_BYTES = 256 * 1024
@@ -34,16 +40,22 @@ export function mcpGatewayConnectionId(pathname: string): string | null {
 export async function handleMcpGateway(
   request: Request,
   store: OperatorStore,
-  env: { OPERATOR_VAULT_KEY?: string; OPERATOR_INGEST_SECRET: string; DB?: D1DatabaseLike },
+  env: {
+    OPERATOR_VAULT_KEY?: string
+    OPERATOR_INGEST_SECRET: string
+    OPERATOR_ROOT_SECRET?: string
+    DB?: D1DatabaseLike
+  },
   connectionId: string,
   now: number,
   upstreamFetch: typeof fetch = fetch
 ): Promise<Response> {
   if (request.method !== 'POST') return json({ ok: false, error: 'method not allowed' }, 405)
-  if (!env.OPERATOR_VAULT_KEY || !env.OPERATOR_INGEST_SECRET) return json({ ok: false, error: 'vault key unbound' }, 503)
+  const gatewayKey = await purposeSecret(env, 'gateway-token')
+  if (!env.OPERATOR_VAULT_KEY || !gatewayKey) return json({ ok: false, error: 'vault key unbound' }, 503)
   const bearer = /^Bearer\s+(.+)$/i.exec(request.headers.get('authorization') ?? '')
   if (!bearer) return json({ ok: false, error: 'missing gateway token' }, 401)
-  const verified = await verifyGatewayToken(env.OPERATOR_INGEST_SECRET, bearer[1].trim(), now)
+  const verified = await verifyGatewayToken(gatewayKey, bearer[1].trim(), now)
   if (!verified.ok) return json({ ok: false, error: verified.error, code: verified.code }, 401)
   const { device, connection } = verified.claims
   if (connection !== connectionId) return json({ ok: false, error: 'gateway token is for another connection' }, 403)
@@ -57,11 +69,16 @@ export async function handleMcpGateway(
     return json({ ok: false, error: 'seat not entitled', code: 'not-entitled' }, 403)
   }
   const row = await store.getIntegration(connectionId)
-  if (!row || row.status !== 'active' || !(await seatInScope(store, parseIntegrationScope(row.scope_json), seat, tier))) {
+  if (
+    !row ||
+    row.status !== 'active' ||
+    !(await seatInScope(store, parseIntegrationScope(row.scope_json), seat, tier))
+  ) {
     return json({ ok: false, error: 'not found' }, 404)
   }
   const extra = readIntegrationExtra(row as unknown as Record<string, unknown>)
-  if (extra.mode !== 'brokered' || !row.base_url || !row.cipher || !row.iv) return json({ ok: false, error: 'not found' }, 404)
+  if (extra.mode !== 'brokered' || !row.base_url || !row.cipher || !row.iv)
+    return json({ ok: false, error: 'not found' }, 404)
 
   // A declared oversize length is refused before any of the body is read.
   const declared = Number(request.headers.get('content-length'))
@@ -81,7 +98,8 @@ export async function handleMcpGateway(
   }
   if (getConnectorCatalogEntry(row.kind)?.oauth?.flow === 'auth-code') {
     const payload = decodeOAuthPayload(credential)
-    if (payload) credential = await refreshDirectOAuthCredential(store, env, row, payload, extra.config_json, now, upstreamFetch)
+    if (payload)
+      credential = await refreshDirectOAuthCredential(store, env, row, payload, extra.config_json, now, upstreamFetch)
   }
 
   const headers = new Headers({

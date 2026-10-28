@@ -7,6 +7,7 @@ import { slug } from '../lib/slug'
 import { Timeline } from '../components/Timeline'
 import { AcceptSuggestion } from '../components/AcceptSuggestion'
 import { EmptyState } from '../components/EmptyState'
+import { DeliveryHealthPanel } from '../components/opportunity/DeliveryHealthPanel'
 
 interface Props {
   data: DashboardData
@@ -200,6 +201,7 @@ export function AccountsView({ data }: Props) {
           </div>
 
           <div className="lg:col-span-2 space-y-6">
+            <DeliveryHealthPanel accountSlug={account.slug} calls={data.calls ?? []} />
             <div>
               <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-white/60">
                 Why you win ({account.win_reasons.length})

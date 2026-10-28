@@ -48,17 +48,15 @@ jobs:
         run: bash scripts/ci/native-changes.sh
 
   quality:
-    # Matrix over both host platforms is LOAD-BEARING. This job was ubuntu-only for the app's whole
-    # history, so every Windows-gated test was a silent false-pass: nothing ever executed the win32
-    # branches of the suite, and three POSIX-only assertions in check-ffmpeg-sidecar.test.ts sat broken
-    # on main undetected because the only Windows job (build-windows) packages without running tests.
-    # A Windows runner here is the gate that keeps win32 test breakage from reaching main again.
+    # Matrix over all three host platforms is LOAD-BEARING: cross-platform runtime cases and Darwin-only
+    # supervision cases must execute on the platforms they target, while Windows-only test branches stay
+    # covered on Windows. Packaging remains gated on every quality matrix entry below.
     name: Quality checks (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     # Windows runners are consistently slower at npm ci + the Electron build than ubuntu.
     timeout-minutes: 30
     steps:
@@ -76,17 +74,6 @@ jobs:
       # regression test that cites its MQA id, so a re-broken bug fails a named test instead of
       # silently shipping again. Runs before the suite — it is fast and its failure is unambiguous.
       - run: npm run check:bugs
-      # FF-01: production code never imports across a process or layer boundary. Fails the job on any
-      # such import; test-only crossings are warnings held by the ratchet below.
-      - name: Architecture layering
-        if: runner.os == 'Linux'
-        run: npm run check:layering
-      # FF-01 test crossings and FF-02..FF-14 as per-file counts that may only fall
-      # (scripts/architecture-baseline.json). Blocking since 2026-09-28 (M2-0237): the report-only period
-      # (M2-0047) is over, so a differing count fails the job instead of only showing here.
-      - name: Architecture ratchet
-        if: runner.os == 'Linux'
-        run: npm run check:architecture
       - run: npm run build
       - name: QA fault-hook deterministic repeat
         shell: bash
@@ -104,6 +91,7 @@ jobs:
       # The root config adds JSON only when this quality-scoped destination is set. Keep npm test as the
       # sole mode-lock/root/proxy/Operator pipeline and clear only this attempt's report before it starts.
       - name: Run complete test pipeline
+        id: complete_tests
         env:
           METIS_CI_ROOT_REPORT: ${{ runner.temp }}/metis-ci-root-report-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}.json
         run: |
@@ -111,10 +99,52 @@ jobs:
       # MQA-252 (M2-0048): every skipped test must be declared and stay within its per-OS baseline, so a
       # newly-skipped test fails the build instead of quietly joining the pile. Audit the JSON from the
       # root suite npm test just completed rather than starting a second root Vitest pass.
+      # Inspect the same report after pipeline failure too; the original strict audit still rejects a
+      # failed/incomplete root report. This never converts a failed pipeline into a successful job.
       - name: Audit declared skips from root report
+        id: declared_skips
+        if: ${{ !cancelled() && (steps.complete_tests.outcome == 'success' || steps.complete_tests.outcome == 'failure') }}
         env:
           METIS_CI_ROOT_REPORT: ${{ runner.temp }}/metis-ci-root-report-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}.json
         run: npm run check:skips -- "${{ env.METIS_CI_ROOT_REPORT }}"
+      # Diagnostic only: retain bounded counts and source-bound skip digests in existing job logs.
+      # The complete pipeline and original audit remain authoritative; missing/failed evidence is not PASS.
+      - name: Log bounded root report diagnostic
+        if: ${{ always() }}
+        env:
+          METIS_CI_ROOT_REPORT: ${{ runner.temp }}/metis-ci-root-report-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}.json
+          METIS_CI_RUNNER_TEMP: ${{ runner.temp }}
+          METIS_CI_WORKSPACE: ${{ github.workspace }}
+          METIS_CI_RUN_ID: ${{ github.run_id }}
+          METIS_CI_RUN_ATTEMPT: ${{ github.run_attempt }}
+          METIS_CI_MATRIX_OS: ${{ matrix.os }}
+          METIS_CI_PIPELINE_OUTCOME: ${{ steps.complete_tests.outcome }}
+          METIS_CI_AUDIT_OUTCOME: ${{ steps.declared_skips.outcome }}
+        run: node scripts/ci/root-report-diagnostic.mjs
+      # Retain only the original hermetic root-suite report, including failed attempts. The bounded
+      # diagnostic stays content-free; the unchanged strict audit and pipeline remain authoritative.
+      - name: Retain original root test report
+        if: ${{ !cancelled() && (steps.complete_tests.outcome == 'success' || steps.complete_tests.outcome == 'failure') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: metis-ci-root-report-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}
+          path: ${{ runner.temp }}/metis-ci-root-report-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}.json
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: false
+      # Run after retaining the root report so architecture failures cannot hide test/skip inventory.
+      # Keep both Linux gates blocking; they also run after a failed root attempt unless cancelled.
+      # FF-01: production code never imports across a process or layer boundary. Test-only crossings are
+      # warnings held by the ratchet below.
+      - name: Architecture layering
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: npm run check:layering
+      # FF-01 test crossings and FF-02..FF-14 as per-file counts that may only fall
+      # (scripts/architecture-baseline.json). Blocking since 2026-09-28 (M2-0237): the report-only period
+      # (M2-0047) is over, so a differing count fails the job instead of only showing here.
+      - name: Architecture ratchet
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: npm run check:architecture
       # M2-0411: hex colour literals in renderer .css/.tsx may only ratchet down from
       # scripts/color-literal-baseline.json, and design tokens live only in tokens.css.
       - run: npm run check:colors
@@ -266,6 +296,11 @@ jobs:
       # an unformatted changed file (FORMAT_BLOCKING_FROM in lint-ratchet.mjs), so this step needs no edit.
       - name: Format check (changed files)
         run: npm run format:changed
+        id: format_check
+      # Review material only: the blocking check above keeps its failure result.
+      - name: Emit formatter repair patch
+        if: ${{ failure() && steps.format_check.outcome == 'failure' }}
+        run: node scripts/ci/lint-ratchet.mjs format-patch
 
   license-server:
     # license-server is a separate npm project (own package-lock) that neither `quality` nor `operator`
@@ -631,6 +666,19 @@ jobs:
           # dist applies a complete ad-hoc signature for runtime verification; it is not Developer ID
           # signed/notarized and must never be substituted for release.yml's customer artifacts.
           ASKTOTO_DISABLE_CP: '1'
+      # G90: measure the package this job just built against scripts/qa/packaged-budgets.json and bind the
+      # report to the exact bytes (commit, run, app.asar and installer sha256). Runs the app on a throwaway
+      # profile with provider keys stripped. Values it cannot measure are NOT_MEASURED, never a pass.
+      - name: Measure packaged budgets
+        run: node scripts/qa/measure-packaged.mjs release/mac-universal/Metis.app --installer "$(ls release/*.dmg | head -n 1)" --out measure-report/packaged-measurements.json --launch --require-binding
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        with:
+          name: metis-macos-measurements
+          retention-days: 3
+          if-no-files-found: warn
+          path: measure-report/packaged-measurements.json
       # Upload installers only — never release/* wholesale. The unpacked mac-arm64/ app dir pushed a
       # single run's artifact to ~6 GB and repeated runs blew the org's Actions storage quota, which
       # then failed every packaging job at the upload step. Installers + update metadata are all a PR
@@ -721,6 +769,19 @@ jobs:
       # AppX packaging only works on Windows runners (needs the Windows SDK). This verification job sets
       # no Windows certificate, so its EXE/AppX artifacts are unsigned and are not customer releases.
       - run: npm run dist:win:appx
+      # G90: size budgets and the exact-artifact binding. Launch, idle CPU and memory are reported
+      # NOT_MEASURED on Windows (no headless process sampler in this repository), never as a pass.
+      - name: Measure packaged budgets
+        shell: bash
+        run: node scripts/qa/measure-packaged.mjs release/win-unpacked/Metis.exe --installer "$(ls release/*.exe | head -n 1)" --out measure-report/packaged-measurements.json --launch --require-binding
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        with:
+          name: metis-windows-measurements
+          retention-days: 3
+          if-no-files-found: warn
+          path: measure-report/packaged-measurements.json
       # Installers only, same rationale as the macOS job (win-unpacked/ was ~7.5 GB per run).
       # continue-on-error is about WHAT THIS JOB PROVES. Everything that verifies the package — the
       # predist asset gates, the build, electron-builder, check-packaged-runtime and

@@ -101,7 +101,7 @@ Stage API: `exclusiveOnboardingBounds(display.bounds, display.workArea)`; exit o
 
 **Portal close.** When `onboardingDone` is about to flip (Ready Get started only): reverse the same soft pill into the top-center island (1.1–1.4s), play the CLOSE tone with the collapse, then exit exclusive fullscreen and park path A (`Y >= 25`). Do not snap to a 120×50 hole while the stage is still full-bleed. Do not call `setSimpleFullScreen(false)` before the close has been seen (or reduced-motion skip). Renderer plays close, then persists `onboardingDone` so main can `exitExclusiveOnboardingStage`. Do not leave a 1800×1169 hole or a `y=0` peek.
 
-**No Skip.** Users cannot skip onboarding. There is no Skip the tour chip, no skip scene, no Skip to the end, and no path that sets `onboardingDone` without completing Ready. Replay after a completed tour (Settings) still works and still calls `haltAllOnboardingAudio()` first.
+**Skip only after the permissions step (D-27, G56).** There is no Skip the tour chip, no skip scene and no Skip to the end. Before and during Your setup there is no skip at all. From personalize, the role interview and license, a quiet "Skip setup" text button (top right, beside mute) appears once recording consent is ticked (`canSkipOnboarding`). It opens an in-stage sheet ("Keep going" is the default and Escape); Skip runs one ordered cleanup (`lib/onboarding-skip.ts`: abort the mic request, discard an unfinished interview, the same audio teardown as Ready, the durable save, then exit) and persists `onboardingDone` with consent. Downloads are not cancelled and the appearance choice stays. Replay after a completed tour (Settings) still works and still calls `haltAllOnboardingAudio()` first; it never recreates assistants the interview already made.
 
 **Onboarding flow (Tony 11:52–11:53pm).** Full contract: `docs/design/ONBOARDING-FLOW.md`.
 
@@ -109,7 +109,7 @@ Stage API: `exclusiveOnboardingBounds(display.bounds, display.workArea)`; exit o
 hero → problem → reveal → appearance → setup → personalize → [license if enabled] → ready
 ```
 
-GUIDED_SCENES is problem / reveal / appearance / setup / personalize. Reveal Continue uses `sceneAfterReveal()` → appearance. Appearance Continue → setup. Personalize Continue → license or Ready (never appearance). License → Ready. No Skip.
+GUIDED_SCENES is problem / reveal / appearance / setup / personalize / interview. Reveal Continue uses `sceneAfterReveal()` → appearance. Appearance Continue → setup. Personalize Continue → the role interview when signed in, else license or Ready (never appearance). Interview → license or Ready. License → Ready. Skip setup only from personalize, interview and license.
 
 **Your setup loading orb.** Downloading / idle transcription and downloading / starting on-device model are `SetupRowState 'loading'`, not `'action'`. They show the Jakub thinking-orb (`InlineOrb` / `AgentStatus` kind=loading). Real progress in (0, 1) becomes a determinate % next to the orb. Empty progress: orb only, no fake 0%. `'action'` / **needed** is user work only (Allow Microphone, disk full, Retry). Continue stays blocked only while ASR is genuinely not ready and the list does not already claim complete. A complete-looking setup with a dead muted Continue is FAIL.
 
@@ -129,7 +129,7 @@ Persist the existing overlay setting. Seed from `settings.overlayLayout` (replay
 
 Do **not** change Hide park **8×2**, Island hover (camera / notch square, `hoverWatchRestRect` at `bounds.y`), cursor-watch, or overlay park leftover (PR 94). After exclusive exit, park the layout they picked using the existing rest surfaces. Windows: no fake notch in the preview either.
 
-Original Métis copy. No em dash. No Vibe Island trademark strings. Continue is `onboard-cta`, always visible, full opacity. Appearance scene mounts the KineticGrid bed (not hero, not the lady+universe video). See `docs/design/ONBOARDING-KINETIC-GRID.md`. No Skip. Starfield / space-with-moving-lights does not mount after the first beat.
+Original Métis copy. No em dash. No Vibe Island trademark strings. Continue is `onboard-cta`, always visible, full opacity. Appearance scene mounts the KineticGrid bed (not hero, not the lady+universe video). See `docs/design/ONBOARDING-KINETIC-GRID.md`. No Skip before the permissions step. Starfield / space-with-moving-lights does not mount after the first beat.
 
 Out of scope: Operator, Listen, ClickUp, overlay park PR 94, pack, Goldberg Aria, merge. READY TO MERGE stays no until Tony Mac-shows.
 
@@ -163,7 +163,7 @@ User-facing onboarding copy never uses an em dash (U+2014). Use a comma, period,
 - Why: Saying it out loud is how we stay transparent and aligned with GDPR.
 - Checkbox: I'll tell everyone on the call before I record.
 
-Skip does not exist. Ready is the only finish. Incomplete ASR is Retry, not a dead screen.
+Ready is the only finish of the tour; Skip setup (after the permissions step, with consent) runs the same teardown and save. Role interview (G56): four one-line questions with chip answers and static "2 of 4" dots, then "Here's your team" with three editable cards created only through the G48 confirm path; every step is saved so a quit resumes at the same question. Setup work goes to the setup meter bucket, never a usage meter, and Ready says so. Motion is the existing `.scene-enter` plus a 180 ms sheet fade and 6 px rise, transform and opacity only, off under reduced motion. Incomplete ASR is Retry, not a dead screen.
 
 Act 3 shows on-device model **download/install progress** (weights already fetch via `ensureLocalModel` on app open). Never copy "not installed" as a dead state. If RAM-gated, say so honestly.
 
@@ -172,6 +172,27 @@ Act 3 shows on-device model **download/install progress** (weights already fetch
 Each built-in mode (`BUILTIN_MODE_LABELS`: general, meeting, sales, interview, recruiting, negotiation, presentation, support, cold-call) has its **own** recap section layout via `recapPromptFor` / `MODE_RECAP_LAYOUTS`. Not one generic skeleton plus a footnote. Sales focuses on next steps and what a seller must know. Recruiting is an interview sheet. Meeting is decisions and owners. Ship layouts for all nine.
 
 The Summary / recap body Tony reads after a session (Review inside `Panel`, plus History / Agenda / Brain in that same shell) must **fit or scroll**. Never clip under the overlay Bar, a fixed footer, window chrome, or a parent `overflow: hidden` with no scroller. `Panel` is the one overflow-y surface; its cap leaves room for Bar chrome (including the 64 thinking-orb), root padding, gap, resize quantization, and main's `workArea - 48` ceiling. Last paragraph, actions, and footer chips stay reachable. No "scroll here" hint.
+
+## Transient pointers (D-04)
+
+Persistent UI stays at the **top edge** (bar, island, pill, confirm card, Home, peek). Only a **transient pointer** may sit away from it, and only where it must point at a target: a screen mark (point, box, arrow, numbered step anchor), a walkthrough coach mark, or a dictation caret hint. Never a panel, an answer, a menu or a button beside the cursor.
+
+- **Where.** Marks are drawn by the per-display annotation window (G43): click-through, never focusable, `showInactive` only, content-protected always, so Métis never captures or records its own marks. A mark sits exactly on its target in display points; it is never offset to follow the cursor.
+- **What a mark says.** Nothing but a step number (1–15). Instructions and status live in the **coach card** in the sidecar, never on the screen next to the target. A mark never carries text read from the screen.
+- **Contrast.** Every mark has a dark halo outside its accent stroke so it reads on white documents and dark apps alike. Fill is at most `--color-accent-soft`; the target under a box stays legible.
+- **Motion.** Enter 180 ms (fade + scale 0.94 → 1, `--ease-spring`). One focus pulse on the current step's mark (a single 600 ms ring), then still — no looping animation, no idle CPU. Exit 140 ms fade. A stale mark disappears at once (it never animates onto a different screenshot). `prefers-reduced-motion`: no scale, no pulse, opacity only.
+- **Coach card.** In the sidecar with the task cards: "Step 2 of 6", the instruction Métis wrote, one status sentence, and only the controls that work now (I did it / Pause or Resume / Stop). Paused and stopped states say why in one sentence. The 15-step budget is visible only when it matters ("Step 15 of 15 — the last one Métis can guide").
+
+## Home (G51)
+
+Home is the one window that composes the person's assistants, conversations and their main-owned state (selection, read and unread, pins, archive, search). It is an ordinary titled macOS window at the normal level (never always-on-top), so switching to another app puts it behind that app. It follows Hide from screen capture like every visible Métis window.
+
+- **Entry points.** The Island peek click (hover and focus still only reveal the bar), the global shortcut (Control+Command+A on macOS, Alt+Shift+H on Windows, rebindable in Settings, Shortcuts, with the usual conflict and failure handling), the tray item Open Home, and the Dock while Home is open (an activation brings Home forward and leaves the overlay parked). A launch activation never opens Home. Every entry point opens or focuses the same single window, so all of them show the same selection and unread state.
+- **Place.** Top edge (D-04): centred, below the bar's idle band so the always-on-top bar never covers Home's title bar. The person's move or resize is remembered per display as fractions of that display's work area. Home always lies wholly inside one work area: on open, after a resolution change, and after a display is unplugged (it returns to that display's remembered place or the default).
+- **Look.** The window theme (`--cl-*`, as Settings) with the shared focus, radius and spacing tokens. Header: title, the unread count main derived, and three role state cues as pills, each with its own glyph shape and words (role name or "No role" / "Role unknown"; "Recording" / "No meeting"; "Quiet now" / "Quiet in calls" / "Quiet always" / "Quiet off"). Never colour alone. Sidebar: search, assistant filter chips with unread badges, Show archived, then Pinned and Recent. Detail: the open conversation, newest reply in view, with Mark as Read or Mark as Unread, Pin or Unpin, Archive or Restore.
+- **Keyboard and VoiceOver.** The conversation list is one listbox with roving focus (arrow keys, Home, End, Return); every row's name is a full sentence (name, unread replies, pinned, archived, ended, updated time). Command-F finds, Escape clears the search, Command-W closes. A failed action is one sentence in a polite live region.
+- **Motion.** One 180 ms settle when a conversation opens (opacity and a 4 px rise, `--ease-spring`). Off under Reduce Motion.
+- **Honesty.** Opening a conversation in Home marks it read through its newest reply; following a selection made elsewhere does not. A source Home cannot read is said plainly (sign in, try again), never shown as empty.
 
 ## Copy
 

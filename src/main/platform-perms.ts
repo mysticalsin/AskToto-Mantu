@@ -11,6 +11,13 @@ import type { PermissionStatus, PlatformPermissions } from '@shared/ipc'
 
 export type { PermissionStatus, PlatformPermissions }
 
+/** Which OS prompts one permissions:requestUpfront call may raise (Apple HIG: request only what the feature
+ *  needs, at the moment of need). An onboarding row's Continue names its own permission, so it raises only that
+ *  prompt; no argument, or anything else, raises nothing (D1-12: a call can never raise both prompts at once). */
+export function permissionAskTargets(kind?: unknown): { microphone: boolean; screenRecording: boolean } {
+  return { microphone: kind === 'microphone', screenRecording: kind === 'screenRecording' }
+}
+
 /** M2-0429: the Screen Recording diagnosis and this build's identity, supplied by main once it has built
  *  them (capture-permissions/screen-permission.ts). Registered rather than imported so every existing
  *  getPlatformPermissions() caller reports the diagnosis with no change of its own. */
@@ -76,7 +83,9 @@ function macStatus(accessType: 'microphone' | 'camera' | 'screen'): PermissionSt
   if (systemPreferences.getMediaAccessStatus) {
     const s = systemPreferences.getMediaAccessStatus(accessType)
     if (s === 'granted') return 'granted'
-    if (s === 'denied') return 'denied'
+    // 'restricted' is a profile or parental control the person cannot lift from here: it reads as blocked, never
+    // as a prompt that would do nothing (D1-5).
+    if (s === 'denied' || s === 'restricted') return 'denied'
   }
   return 'unknown'
 }
@@ -94,6 +103,25 @@ export function windowsScreenStatus(): PermissionStatus {
   // actual capture attempt produced (probeScreenCapture, run at startup). Unprobed stays 'unknown' —
   // never assume 'granted', or the readiness UI would promise a capability it has not demonstrated.
   return screenProbeResult ?? 'unknown'
+}
+
+/** Current native speech permission statuses, without diagnosis reads, capture probes, or cached grants. */
+export function getNativeSpeechPermissions(): Pick<PlatformPermissions, 'microphone' | 'screenRecording'> {
+  const nativeStatus = (kind: 'microphone' | 'screen'): PermissionStatus => {
+    try {
+      return macStatus(kind)
+    } catch {
+      return 'unknown'
+    }
+  }
+  if (process.platform === 'darwin') {
+    return { microphone: nativeStatus('microphone'), screenRecording: nativeStatus('screen') }
+  }
+  if (process.platform === 'win32') {
+    // No native static screen status exists on Windows; the caller owns the separate capture grant.
+    return { microphone: nativeStatus('microphone'), screenRecording: 'unknown' }
+  }
+  return { microphone: 'not-required', screenRecording: 'not-required' }
 }
 
 export function getPlatformPermissions(): PlatformPermissions {

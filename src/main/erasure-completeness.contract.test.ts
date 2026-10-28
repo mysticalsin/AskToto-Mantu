@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { sourceIndexOf } from '../../scripts/lib/source-layout'
+import { ipcModuleSource } from '../../scripts/lib/ipc-module-source'
 
 /**
  * Erasure completeness — "Delete all Metis data" is a GDPR right-to-erasure promise ("This permanently
@@ -16,19 +17,28 @@ import { sourceIndexOf } from '../../scripts/lib/source-layout'
  * brain/publish.test.ts, purgeGraphArtifacts in graphify.test.ts, purgeBrain in brain/brain.test.ts.
  */
 const indexSrc = readFileSync(join(__dirname, 'index.ts'), 'utf8')
+const recallIpcSrc = ipcModuleSource('recall-ipc')
+const brainIpcSrc = ipcModuleSource('brain-ipc')
 
 /** Slice the source from `from` up to (excluding) the next occurrence of `to`. Sliced inside each test so
  *  one drifted marker reports as its own failure instead of aborting collection for the whole file. */
-function sliceBetween(from: string, to: string): string {
-  const start = sourceIndexOf(indexSrc, from)
+function sliceBetween(from: string, to: string, source = indexSrc): string {
+  const start = sourceIndexOf(source, from)
   expect(start, `marker not found: ${from}`).toBeGreaterThan(-1)
-  const end = sourceIndexOf(indexSrc, to, start + 1)
+  const end = sourceIndexOf(source, to, start + 1)
   expect(end, `end marker not found after ${from}: ${to}`).toBeGreaterThan(-1)
-  return indexSrc.slice(start, end)
+  return source.slice(start, end)
+}
+
+/** Slice `source` from `from` to its end — for the last handler of a register function module. */
+function sliceToEnd(from: string, source: string): string {
+  const start = sourceIndexOf(source, from)
+  expect(start, `marker not found: ${from}`).toBeGreaterThan(-1)
+  return source.slice(start)
 }
 
 describe('MQA-149 — a full erasure takes the published wiki mirror with it', () => {
-  const deleteAll = (): string => sliceBetween('ipcMain.handle(IPC.recallDeleteAll', '// --- Parakeet ASR engine ---')
+  const deleteAll = (): string => sliceToEnd('ipcMain.handle(IPC.recallDeleteAll', recallIpcSrc)
 
   it('deletes the cleartext wiki/ mirror alongside the transcripts, the brain and the graph', () => {
     // A plain statement, never guarded: a mirror outlives publishBrainPages being turned off whenever
@@ -60,9 +70,32 @@ describe('MQA-149 — a full erasure takes the published wiki mirror with it', (
   it('removes the deleted meeting note card on the single-delete path', () => {
     // recallDelete only requested a source refresh, and maybeStartSourceRefresh bails on a busy queue /
     // pending replay / no usable provider — so the orphan card could outlive the transcript forever.
-    expect(sliceBetween('ipcMain.handle(IPC.recallDelete,', '// Recall rename:')).toMatch(
+    expect(sliceBetween('ipcMain.handle(IPC.recallDelete,', '// Recall rename:', recallIpcSrc)).toMatch(
       /publishMeetingCard\(getSettings\(\), safeName\)/
     )
+  })
+})
+
+describe('SEC M4/M5 — delete-all covers the brain backup, voiceprints, import jobs and the time-saved log, and is honest', () => {
+  const deleteAll = (): string => sliceToEnd('ipcMain.handle(IPC.recallDeleteAll', recallIpcSrc)
+
+  it('runs the residue eraser unconditionally and audits whether it succeeded', () => {
+    const body = deleteAll()
+    expect(body).toMatch(/await eraseDeleteAllResidue\(/)
+    expect(body).toMatch(/residueRemoved: residue\.ok/)
+  })
+
+  it('returns ok:false when something remained instead of a silent success', () => {
+    expect(deleteAll()).toMatch(/if \(!residue\.ok\) \{[\s\S]*?\.\.\.result,[\s\S]*?ok: false,[\s\S]*?error:/)
+  })
+
+  it('the inventory lists each leftover store as a delete row with a path the eraser removes', async () => {
+    const { DATA_STORES } = await import('@shared/data-store-inventory')
+    const paths = (id: string): readonly string[] => DATA_STORES.find((e) => e.id === id)?.paths ?? []
+    expect(paths('voiceprints')).toEqual(expect.arrayContaining(['voiceprints.json', 'voiceprints.bin']))
+    expect(paths('import-jobs')).toContain('import-jobs')
+    expect(paths('time-saved-log')).toContain('time-saved.jsonl')
+    expect(DATA_STORES.find((e) => e.id === 'brain-backup')?.erase).toBe('delete')
   })
 })
 
@@ -84,7 +117,7 @@ describe('MQA-170 — the graph purge covers the runner directory and only audit
 })
 
 describe('MQA-230 — single-meeting delete erases its derived data without waiting for a provider', () => {
-  const singleDelete = (): string => sliceBetween('ipcMain.handle(IPC.recallDelete,', '// Recall rename:')
+  const singleDelete = (): string => sliceBetween('ipcMain.handle(IPC.recallDelete,', '// Recall rename:', recallIpcSrc)
 
   it('excises the extraction + ledger row synchronously, before the deferred refresh', () => {
     // The deferred source refresh no-ops for as long as no provider is usable, so the meeting's own
@@ -107,14 +140,31 @@ describe('MQA-230 — single-meeting delete erases its derived data without wait
     const ingestSrc = readFileSync(join(__dirname, 'brain', 'ingest.ts'), 'utf8')
     const start = ingestSrc.indexOf('export async function exciseDeletedMeeting')
     expect(start).toBeGreaterThan(-1)
-    const body = ingestSrc.slice(start, start + 600)
+    const body = ingestSrc.slice(start, start + 1000)
     expect(body).toMatch(/removeMeetingExtraction\(s, extractionSlug\(key\)\)/)
     expect(body).toMatch(/delete idx\.ingested\[key\]/)
     expect(body).toMatch(/idx\.revision \+= 1/)
+    // BRAIN-S1: everything derived from the meeting is retracted first, while the extraction still names it.
+    expect(body).toMatch(/await retractMeeting\(s, key\)/)
+    expect(body.indexOf('retractMeeting(s, key)')).toBeLessThan(body.indexOf('removeMeetingExtraction('))
+  })
+
+  it('import cancel goes through deleteMeetingAndRetract (which runs exciseDeletedMeeting)', () => {
+    expect(indexSrc).toMatch(/deleteMeetingAndRetract as deleteMeeting/)
+  })
+
+  it('flagging a meeting confidential retracts its derived data (plan D3)', () => {
+    const body = sliceBetween(
+      'ipcMain.handle(IPC.recallSetConfidential,',
+      'ipcMain.handle(IPC.recallSetCrmPushed',
+      recallIpcSrc
+    )
+    expect(body).toMatch(/retractMeeting\(s, parsed\.data\.file, \{ reason: 'confidential' \}\)/)
+    expect(body.indexOf('retractMeeting(')).toBeLessThan(body.indexOf('publishAll(s)'))
   })
 
   it('the pending entity residue is visible, not silent: brainStatus carries cleanupPending', () => {
-    const status = sliceBetween('ipcMain.handle(IPC.brainStatus', 'ipcMain.handle(IPC.brainRead')
+    const status = sliceBetween('ipcMain.handle(IPC.brainStatus', 'ipcMain.handle(IPC.brainRead', brainIpcSrc)
     expect(status).toMatch(/cleanupPending: idx\.sourceRefreshRequested === true/)
   })
 

@@ -3,14 +3,18 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-const EXPECTED = '43.6.0'
+const EXPECTED = '43.8.3'
 const HOST_PLATFORM = 'darwin'
 const HOST_ARCH = 'x64'
 const NODE = '/fixture/node'
 const scratch: string[] = []
-const externalPathLinkCases: Array<[string, boolean]> = process.platform === 'win32'
-  ? [['existing junction', true]]
-  : [['dangling file symlink', false], ['existing file symlink', true]]
+const externalPathLinkCases: Array<[string, boolean]> =
+  process.platform === 'win32'
+    ? [['existing junction', true]]
+    : [
+        ['dangling file symlink', false],
+        ['existing file symlink', true]
+      ]
 
 afterEach(() => {
   for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true })
@@ -26,37 +30,55 @@ function rootFixture(wrapperVersion = EXPECTED): {
   scratch.push(root)
   const electronDir = join(root, 'node_modules', 'electron')
   mkdirSync(electronDir, { recursive: true })
-  writeFileSync(join(root, 'package.json'), JSON.stringify({
-    devDependencies: { electron: EXPECTED }
-  }))
-  writeFileSync(join(root, 'package-lock.json'), JSON.stringify({
-    name: 'asktoto',
-    lockfileVersion: 3,
-    packages: {
-      '': { devDependencies: { electron: EXPECTED } },
-      'node_modules/electron': { version: EXPECTED }
-    }
-  }))
-  // Complete published Electron 43.6.0 package shape relevant to this boundary.
-  writeFileSync(join(electronDir, 'package.json'), JSON.stringify({
-    name: 'electron',
-    version: wrapperVersion,
-    repository: 'https://github.com/electron/electron',
-    description: 'Build cross platform desktop apps with JavaScript, HTML, and CSS',
-    license: 'MIT',
-    author: 'Electron Community',
-    keywords: ['electron'],
-    main: 'index.js',
-    types: 'electron.d.ts',
-    bin: { electron: 'cli.js', 'install-electron': 'install.js' },
-    files: ['LICENSE', 'README.md', 'abi_version', 'checksums.json', 'cli.js', 'electron.d.ts', 'index.js', 'install.js'],
-    engines: { node: '>= 22.12.0' },
-    dependencies: {
-      '@electron-internal/extract-zip': '^1.0.1',
-      '@electron/get': '^5.0.0',
-      '@types/node': '^24.9.0'
-    }
-  }))
+  writeFileSync(
+    join(root, 'package.json'),
+    JSON.stringify({
+      devDependencies: { electron: EXPECTED }
+    })
+  )
+  writeFileSync(
+    join(root, 'package-lock.json'),
+    JSON.stringify({
+      name: 'asktoto',
+      lockfileVersion: 3,
+      packages: {
+        '': { devDependencies: { electron: EXPECTED } },
+        'node_modules/electron': { version: EXPECTED }
+      }
+    })
+  )
+  // Complete published Electron 43.8.3 package shape relevant to this boundary.
+  writeFileSync(
+    join(electronDir, 'package.json'),
+    JSON.stringify({
+      name: 'electron',
+      version: wrapperVersion,
+      repository: 'https://github.com/electron/electron',
+      description: 'Build cross platform desktop apps with JavaScript, HTML, and CSS',
+      license: 'MIT',
+      author: 'Electron Community',
+      keywords: ['electron'],
+      main: 'index.js',
+      types: 'electron.d.ts',
+      bin: { electron: 'cli.js', 'install-electron': 'install.js' },
+      files: [
+        'LICENSE',
+        'README.md',
+        'abi_version',
+        'checksums.json',
+        'cli.js',
+        'electron.d.ts',
+        'index.js',
+        'install.js'
+      ],
+      engines: { node: '>= 22.12.0' },
+      dependencies: {
+        '@electron-internal/extract-zip': '^1.0.1',
+        '@electron/get': '^5.0.0',
+        '@types/node': '^24.9.0'
+      }
+    })
+  )
   const installer = join(electronDir, 'install.js')
   writeFileSync(installer, '// official Electron package installer fixture\n')
   const runtime = join(electronDir, 'dist', 'Electron.app', 'Contents', 'MacOS', 'Electron')
@@ -70,7 +92,12 @@ function writeRuntime(fixture: ReturnType<typeof rootFixture>): void {
 }
 
 function healthyProbe() {
-  return { status: 0, signal: null, stdout: JSON.stringify({ electron: EXPECTED, platform: HOST_PLATFORM, arch: HOST_ARCH }), stderr: '' }
+  return {
+    status: 0,
+    signal: null,
+    stdout: JSON.stringify({ electron: EXPECTED, platform: HOST_PLATFORM, arch: HOST_ARCH }),
+    stderr: ''
+  }
 }
 
 function options(root: string, run: ReturnType<typeof vi.fn>, extra: Record<string, unknown> = {}) {
@@ -97,15 +124,19 @@ describe('ensureElectronRuntime', () => {
     const run = vi.fn(() => healthyProbe())
     const { ensureElectronRuntime } = await loadHelper()
 
-    await expect(ensureElectronRuntime(options(fixture.root, run, {
-      env: {
-        SENTINEL: 'kept',
-        NODE_OPTIONS: '--require=/tmp/injected.js',
-        NODE_PATH: '/tmp/injected-modules',
-        NODE_EXTRA_CA_CERTS: '/enterprise/ca.pem',
-        HTTPS_PROXY: 'https://proxy.example'
-      }
-    }))).resolves.toEqual({
+    await expect(
+      ensureElectronRuntime(
+        options(fixture.root, run, {
+          env: {
+            SENTINEL: 'kept',
+            NODE_OPTIONS: '--require=/tmp/injected.js',
+            NODE_PATH: '/tmp/injected-modules',
+            NODE_EXTRA_CA_CERTS: '/enterprise/ca.pem',
+            HTTPS_PROXY: 'https://proxy.example'
+          }
+        })
+      )
+    ).resolves.toEqual({
       version: EXPECTED,
       executable: fixture.runtime,
       installed: false
@@ -131,25 +162,31 @@ describe('ensureElectronRuntime', () => {
 
   it('uses the pinned package install.js only when the runtime is missing, then verifies the installed binary', async () => {
     const fixture = rootFixture()
-    const run = vi.fn((command: string, args: string[], invocation: { env: Record<string, string>; timeout: number; maxBuffer: number; killSignal: string }) => {
-      if (command === NODE) {
-        expect(args).toEqual([realpathSync(fixture.installer)])
-        expect(invocation.timeout).toBe(600_000)
-        expect(invocation.maxBuffer).toBe(1_048_576)
-        expect(invocation.killSignal).toBe('SIGKILL')
-        expect(invocation.env).toMatchObject({
-          SENTINEL: 'kept',
-          ELECTRON_INSTALL_PLATFORM: HOST_PLATFORM,
-          ELECTRON_INSTALL_ARCH: HOST_ARCH,
-          npm_config_platform: HOST_PLATFORM,
-          npm_config_arch: HOST_ARCH
-        })
-        writeRuntime(fixture)
-        return { status: 0, signal: null, stdout: null, stderr: null }
+    const run = vi.fn(
+      (
+        command: string,
+        args: string[],
+        invocation: { env: Record<string, string>; timeout: number; maxBuffer: number; killSignal: string }
+      ) => {
+        if (command === NODE) {
+          expect(args).toEqual([realpathSync(fixture.installer)])
+          expect(invocation.timeout).toBe(600_000)
+          expect(invocation.maxBuffer).toBe(1_048_576)
+          expect(invocation.killSignal).toBe('SIGKILL')
+          expect(invocation.env).toMatchObject({
+            SENTINEL: 'kept',
+            ELECTRON_INSTALL_PLATFORM: HOST_PLATFORM,
+            ELECTRON_INSTALL_ARCH: HOST_ARCH,
+            npm_config_platform: HOST_PLATFORM,
+            npm_config_arch: HOST_ARCH
+          })
+          writeRuntime(fixture)
+          return { status: 0, signal: null, stdout: null, stderr: null }
+        }
+        expect(command).toBe(fixture.runtime)
+        return healthyProbe()
       }
-      expect(command).toBe(fixture.runtime)
-      return healthyProbe()
-    })
+    )
     const { ensureElectronRuntime } = await loadHelper()
 
     await expect(ensureElectronRuntime(options(fixture.root, run))).resolves.toEqual({
@@ -163,16 +200,21 @@ describe('ensureElectronRuntime', () => {
   it.each([
     ['check-only argument', { args: ['--check-only'], env: { SENTINEL: 'kept' } }],
     ['offline argument', { args: ['--offline'], env: { SENTINEL: 'kept' } }],
-    ['npm offline mode', {
-      args: [],
-      env: { SENTINEL: 'kept', npm_config_offline: '', NPM_CONFIG_OFFLINE: 'true' }
-    }]
+    [
+      'npm offline mode',
+      {
+        args: [],
+        env: { SENTINEL: 'kept', npm_config_offline: '', NPM_CONFIG_OFFLINE: 'true' }
+      }
+    ]
   ])('does not invoke the installer for a missing runtime in %s', async (_label, extra) => {
     const fixture = rootFixture()
     const run = vi.fn()
     const { ensureElectronRuntime } = await loadHelper()
 
-    await expect(ensureElectronRuntime(options(fixture.root, run, extra))).rejects.toThrow(/missing.*verification-only/i)
+    await expect(ensureElectronRuntime(options(fixture.root, run, extra))).rejects.toThrow(
+      /missing.*verification-only/i
+    )
     expect(run).not.toHaveBeenCalled()
   })
 
@@ -182,7 +224,7 @@ describe('ensureElectronRuntime', () => {
     const { ensureElectronRuntime } = await loadHelper()
 
     await expect(ensureElectronRuntime(options(fixture.root, run))).rejects.toThrow(
-      'Electron npm package version mismatch: locked 43.6.0, installed 43.5.1.'
+      'Electron npm package version mismatch: locked 43.8.3, installed 43.5.1.'
     )
     expect(run).not.toHaveBeenCalled()
   })
@@ -192,13 +234,16 @@ describe('ensureElectronRuntime', () => {
     ['resolved package', EXPECTED, '43.5.1']
   ])('fails before execution when the lockfile %s disagrees with package.json', async (_label, rootLock, resolved) => {
     const fixture = rootFixture()
-    writeFileSync(join(fixture.root, 'package-lock.json'), JSON.stringify({
-      lockfileVersion: 3,
-      packages: {
-        '': { devDependencies: { electron: rootLock } },
-        'node_modules/electron': { version: resolved }
-      }
-    }))
+    writeFileSync(
+      join(fixture.root, 'package-lock.json'),
+      JSON.stringify({
+        lockfileVersion: 3,
+        packages: {
+          '': { devDependencies: { electron: rootLock } },
+          'node_modules/electron': { version: resolved }
+        }
+      })
+    )
     const run = vi.fn()
     const { ensureElectronRuntime } = await loadHelper()
 
@@ -209,10 +254,13 @@ describe('ensureElectronRuntime', () => {
   })
 
   it.each([
-    ['a nonempty mixed-case alias shadowed by an empty canonical key', {
-      ELECTRON_EXEC_PATH: '',
-      electron_exec_path: '/tmp/unreviewed-electron'
-    }],
+    [
+      'a nonempty mixed-case alias shadowed by an empty canonical key',
+      {
+        ELECTRON_EXEC_PATH: '',
+        electron_exec_path: '/tmp/unreviewed-electron'
+      }
+    ],
     ['a whitespace-only value', { ELECTRON_EXEC_PATH: ' ' }]
   ])('rejects ELECTRON_EXEC_PATH with %s because electron-vite could bypass the verified package runtime', async (_label, env) => {
     const fixture = rootFixture()
@@ -220,16 +268,20 @@ describe('ensureElectronRuntime', () => {
     const run = vi.fn()
     const { ensureElectronRuntime } = await loadHelper()
 
-    await expect(ensureElectronRuntime(options(fixture.root, run, {
-      env
-    }))).rejects.toThrow('Unset ELECTRON_EXEC_PATH; electron-vite would bypass the verified package runtime.')
+    await expect(
+      ensureElectronRuntime(
+        options(fixture.root, run, {
+          env
+        })
+      )
+    ).rejects.toThrow('Unset ELECTRON_EXEC_PATH; electron-vite would bypass the verified package runtime.')
     expect(run).not.toHaveBeenCalled()
   })
 
   it.each([
     ['version', { electron: '40.10.3', platform: HOST_PLATFORM, arch: HOST_ARCH }, '40.10.3/darwin/x64'],
-    ['platform', { electron: EXPECTED, platform: 'win32', arch: HOST_ARCH }, '43.6.0/win32/x64'],
-    ['architecture', { electron: EXPECTED, platform: HOST_PLATFORM, arch: 'arm64' }, '43.6.0/darwin/arm64']
+    ['platform', { electron: EXPECTED, platform: 'win32', arch: HOST_ARCH }, '43.8.3/win32/x64'],
+    ['architecture', { electron: EXPECTED, platform: HOST_PLATFORM, arch: 'arm64' }, '43.8.3/darwin/arm64']
   ])('fails closed without reinstalling when an existing binary reports a different %s', async (_label, reported, display) => {
     const fixture = rootFixture()
     writeRuntime(fixture)
@@ -242,7 +294,7 @@ describe('ensureElectronRuntime', () => {
     const { ensureElectronRuntime } = await loadHelper()
 
     await expect(ensureElectronRuntime(options(fixture.root, run))).rejects.toThrow(
-      `Electron runtime mismatch: expected 43.6.0/darwin/x64, reported ${display}.`
+      `Electron runtime mismatch: expected 43.8.3/darwin/x64, reported ${display}.`
     )
     expect(run).toHaveBeenCalledOnce()
   })
@@ -310,20 +362,24 @@ describe('ensureElectronRuntime', () => {
     })
     const { ensureElectronRuntime } = await loadHelper()
 
-    await expect(ensureElectronRuntime(options(fixture.root, run, {
-      env: {
-        SENTINEL: 'kept',
-        NODE_OPTIONS: '--require=/tmp/injected.js',
-        NODE_PATH: '/tmp/injected-modules',
-        NODE_EXTRA_CA_CERTS: '/enterprise/ca.pem',
-        HTTPS_PROXY: 'https://proxy.example',
-        ELECTRON_OVERRIDE_DIST_PATH: '/tmp/untrusted-dist',
-        electron_use_remote_checksums: '1',
-        npm_config_electron_use_remote_checksums: 'true',
-        NODE_TLS_REJECT_UNAUTHORIZED: '0',
-        npm_config_strict_ssl: 'false'
-      }
-    }))).rejects.toThrow('Official Electron installer failed')
+    await expect(
+      ensureElectronRuntime(
+        options(fixture.root, run, {
+          env: {
+            SENTINEL: 'kept',
+            NODE_OPTIONS: '--require=/tmp/injected.js',
+            NODE_PATH: '/tmp/injected-modules',
+            NODE_EXTRA_CA_CERTS: '/enterprise/ca.pem',
+            HTTPS_PROXY: 'https://proxy.example',
+            ELECTRON_OVERRIDE_DIST_PATH: '/tmp/untrusted-dist',
+            electron_use_remote_checksums: '1',
+            npm_config_electron_use_remote_checksums: 'true',
+            NODE_TLS_REJECT_UNAUTHORIZED: '0',
+            npm_config_strict_ssl: 'false'
+          }
+        })
+      )
+    ).rejects.toThrow('Official Electron installer failed')
   })
 
   it('rejects a path.txt escape without executing an outside binary', async () => {
@@ -338,7 +394,9 @@ describe('ensureElectronRuntime', () => {
     expect(run).not.toHaveBeenCalled()
   })
 
-  it.each(externalPathLinkCases)('rejects a %s external path.txt link before installer execution', async (_label, targetExists) => {
+  it.each(
+    externalPathLinkCases
+  )('rejects a %s external path.txt link before installer execution', async (_label, targetExists) => {
     const fixture = rootFixture()
     const outside = mkdtempSync(join(tmpdir(), 'metis-electron-outside-path-'))
     scratch.push(outside)
@@ -347,7 +405,11 @@ describe('ensureElectronRuntime', () => {
       if (process.platform === 'win32') mkdirSync(externalPathFile)
       else writeFileSync(externalPathFile, 'Electron.app/Contents/MacOS/Electron')
     }
-    symlinkSync(externalPathFile, join(fixture.electronDir, 'path.txt'), process.platform === 'win32' ? 'junction' : 'file')
+    symlinkSync(
+      externalPathFile,
+      join(fixture.electronDir, 'path.txt'),
+      process.platform === 'win32' ? 'junction' : 'file'
+    )
     const run = vi.fn()
     const { ensureElectronRuntime } = await loadHelper()
 

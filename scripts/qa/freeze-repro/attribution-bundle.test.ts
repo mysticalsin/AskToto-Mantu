@@ -1,8 +1,16 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { EXCERPT_FILES, STALLS_FILE, excerptOf, excerptRows, stallBundleNames, writeAttributionBundle } from './attribution-bundle.mjs'
+import {
+  EXCERPT_FILES,
+  STALLS_FILE,
+  excerptOf,
+  excerptRows,
+  stallBundleNames,
+  writeAttributionBundle
+} from './attribution-bundle.mjs'
 
 const BOOT = '0f8fad5b-d9cb-469f-a165-70867728950e'
 const jsonl = (rows: object[]): string => rows.map((row) => `${JSON.stringify(row)}\n`).join('')
@@ -62,18 +70,29 @@ describe('M2-0194 attribution excerpts', () => {
       )
       mkdirSync(join(out, 'samples'), { recursive: true })
       writeFileSync(join(out, 'samples', 'row-1-history-open-main.sample.txt'), mainThreadSample)
-      writeFileSync(join(out, 'sample-index.jsonl'), jsonl([
-        { row: 'row-1-history-open', role: 'main', capturedMs: Date.parse('2026-10-02T12:00:01.009Z'), file: 'samples/row-1-history-open-main.sample.txt' }
-      ]))
-      writeFileSync(join(out, 'matrix.jsonl'), jsonl([
-        {
-          row: 'row-1-history-open',
-          operator_result: 'pass',
-          automatic: true,
-          row_started_ms: Date.parse('2026-10-02T12:00:00.000Z'),
-          row_finished_ms: Date.parse('2026-10-02T12:00:02.000Z')
-        }
-      ]))
+      writeFileSync(
+        join(out, 'sample-index.jsonl'),
+        jsonl([
+          {
+            row: 'row-1-history-open',
+            role: 'main',
+            capturedMs: Date.parse('2026-10-02T12:00:01.009Z'),
+            file: 'samples/row-1-history-open-main.sample.txt'
+          }
+        ])
+      )
+      writeFileSync(
+        join(out, 'matrix.jsonl'),
+        jsonl([
+          {
+            row: 'row-1-history-open',
+            operator_result: 'pass',
+            automatic: true,
+            row_started_ms: Date.parse('2026-10-02T12:00:00.000Z'),
+            row_finished_ms: Date.parse('2026-10-02T12:00:02.000Z')
+          }
+        ])
+      )
       writeAttributionBundle({ profiles: [profile], out })
       const read = (file: string): string => readFileSync(join(out, file), 'utf8')
       expect(read(EXCERPT_FILES.sampler)).toContain('app.stall.sampled')
@@ -84,7 +103,9 @@ describe('M2-0194 attribution excerpts', () => {
       expect(read(EXCERPT_FILES.sidecar)).toContain('sidecar.spawn')
       expect(read(EXCERPT_FILES.stall)).toContain('app.stall')
       expect(read(EXCERPT_FILES.stall)).toContain('"stalledMs":31000')
-      expect(read(STALLS_FILE)).toContain('"frames":[{"symbol":"start","image":"dyld"},{"symbol":"main","image":"Metis"},{"symbol":"-[NSApplication run]","image":"AppKit"}]')
+      expect(read(STALLS_FILE)).toContain(
+        '"frames":[{"symbol":"start","image":"dyld"},{"symbol":"main","image":"Metis"},{"symbol":"-[NSApplication run]","image":"AppKit"}]'
+      )
       expect(read(STALLS_FILE)).not.toContain('worker_secret')
       expect(read(STALLS_FILE)).not.toContain('SecretRenderer')
       expect(read(STALLS_FILE)).toContain('"row":"row-1-history-open"')
@@ -101,18 +122,22 @@ describe('M2-0194 attribution excerpts', () => {
     const out = mkdtempSync(join(tmpdir(), 'attribution-windows-out-'))
     try {
       mkdirSync(join(profile, 'logs'))
-      writeFileSync(join(profile, 'logs', 'audit.log'), jsonl([
-        { event: 'app.stall', ts: '2026-10-02T12:00:01.000Z', durationMs: 31000 }
-      ]))
-      writeFileSync(join(out, 'matrix.jsonl'), jsonl([
-        {
-          row: 'row-1-history-open',
-          operator_result: 'pass',
-          automatic: true,
-          row_started_ms: Date.parse('2026-10-02T12:00:00.000Z'),
-          row_finished_ms: Date.parse('2026-10-02T12:00:02.000Z')
-        }
-      ]))
+      writeFileSync(
+        join(profile, 'logs', 'audit.log'),
+        jsonl([{ event: 'app.stall', ts: '2026-10-02T12:00:01.000Z', durationMs: 31000 }])
+      )
+      writeFileSync(
+        join(out, 'matrix.jsonl'),
+        jsonl([
+          {
+            row: 'row-1-history-open',
+            operator_result: 'pass',
+            automatic: true,
+            row_started_ms: Date.parse('2026-10-02T12:00:00.000Z'),
+            row_finished_ms: Date.parse('2026-10-02T12:00:02.000Z')
+          }
+        ])
+      )
       writeAttributionBundle({ profiles: [profile], out, host: 'windows-latest' })
       const stalls = readFileSync(join(out, STALLS_FILE), 'utf8')
       expect(stalls).toContain('"status":"NOT_APPLICABLE"')
@@ -133,6 +158,23 @@ describe('M2-0194 attribution excerpts', () => {
       expect(JSON.parse(readFileSync(join(out, 'stall-bundle-names.json'), 'utf8'))).toEqual({ names: [] })
     } finally {
       rmSync(out, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('M2-0194 attribution bundle CLI entry point', () => {
+  it('writes the bundle when run through a symlinked path to the script', () => {
+    const root = mkdtempSync(join(tmpdir(), 'm2-0194-cli-symlink-'))
+    try {
+      const link = join(root, 'linked-attribution-bundle.mjs')
+      symlinkSync(join(__dirname, 'attribution-bundle.mjs'), link)
+      const out = join(root, 'out')
+      const run = spawnSync(process.execPath, [link, '--out', out], { encoding: 'utf8', timeout: 30_000 })
+      expect(run.status, run.stderr).toBe(0)
+      for (const file of Object.values(EXCERPT_FILES)) expect(readFileSync(join(out, file), 'utf8')).toBe('')
+      expect(readFileSync(join(out, STALLS_FILE), 'utf8')).toBe('')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
     }
   })
 })

@@ -35,7 +35,7 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { isDemoTagged } from '@shared/demo-guard'
 import { getSettings, setSettings } from './store'
-import type { AskMode, LicenseActivateResult, LicenseConfigResult } from '@shared/ipc'
+import type { AskMode, LicenseActivateReply, LicenseActivateResult, LicenseConfigResult } from '@shared/ipc'
 import { getLicenseLeasePublicKeyRaw } from './license-lease-key'
 import { isLeaseValidNow, verifyLeaseToken, type LeasePayload } from './license-lease-verify'
 import { shouldStartTrial, trialStatus } from './license-trial'
@@ -80,7 +80,11 @@ function reclaimStaleRepairLock(lockPath: string): boolean {
   // then accidentally removing one another's new lock. An unidentifiable/active owner stays locked.
   const recoveryPath = `${lockPath}.recover`
   let recovery: number
-  try { recovery = openSync(recoveryPath, 'wx', 0o600) } catch { return false }
+  try {
+    recovery = openSync(recoveryPath, 'wx', 0o600)
+  } catch {
+    return false
+  }
   try {
     const raw = readFileSync(lockPath, 'utf8')
     const owner: unknown = JSON.parse(raw)
@@ -95,8 +99,16 @@ function reclaimStaleRepairLock(lockPath: string): boolean {
   } catch {
     return false
   } finally {
-    try { closeSync(recovery) } catch { /* best effort */ }
-    try { rmSync(recoveryPath, { force: true }) } catch { /* fail closed on a stale recovery gate */ }
+    try {
+      closeSync(recovery)
+    } catch {
+      /* best effort */
+    }
+    try {
+      rmSync(recoveryPath, { force: true })
+    } catch {
+      /* fail closed on a stale recovery gate */
+    }
   }
 }
 
@@ -115,12 +127,18 @@ function acquireRepairLock(lockPath: string): (() => void) | null {
     return () => {
       try {
         if (readFileSync(lockPath, 'utf8') === owner) rmSync(lockPath)
-      } catch { /* fail closed if ownership changed */ }
+      } catch {
+        /* fail closed if ownership changed */
+      }
     }
   } catch {
     return null
   } finally {
-    try { rmSync(staged, { force: true }) } catch { /* best effort */ }
+    try {
+      rmSync(staged, { force: true })
+    } catch {
+      /* best effort */
+    }
   }
 }
 
@@ -136,7 +154,11 @@ function repairEmptyMachineId(path: string, id: string): void {
   } catch {
     // A missing/unwritable file is not durable. Retry on the next call without using this ID online.
   } finally {
-    try { rmSync(tempPath, { force: true }) } catch { /* best effort */ }
+    try {
+      rmSync(tempPath, { force: true })
+    } catch {
+      /* best effort */
+    }
     release()
   }
 }
@@ -257,6 +279,12 @@ export async function activateLicense(serverUrl: string, licenseKey: string): Pr
   return r
 }
 
+/** `activateLicense` for the renderer-facing IPC reply: the signed lease holds the licence key, so it never leaves main. */
+export async function activateLicenseForRenderer(serverUrl: string, licenseKey: string): Promise<LicenseActivateReply> {
+  const { lease: _lease, ...reply } = await activateLicense(serverUrl, licenseKey)
+  return reply
+}
+
 /** Bare remote servers use HTTPS; only loopback development servers default to HTTP. */
 export function normalizeServerUrl(raw: string): string {
   return normalizeLicenseServerUrl(raw)
@@ -289,7 +317,9 @@ export async function heartbeat(): Promise<LicenseActivateResult> {
     // (license-wide), not_activated (an admin freed this seat in the dashboard), or invalid (the license
     // was deleted). Only genuine connectivity noise — 'network', timeout, malformed response — leaves
     // licenseValid untouched, so a flaky connection alone can't brick a working install.
-    setSettings({ licenseValid: false })
+    // The signed lease outranks licenseValid in checkLicenseGrace, so it goes too: a revoked or freed seat
+    // must not keep working for the rest of the lease's 14 days (D7-1).
+    setSettings({ licenseValid: false, licenseLease: '' })
   }
   return r
 }
@@ -319,6 +349,14 @@ export function verifyLease(lease: string | null | undefined): LeasePayload | nu
   return verifyLeaseToken(lease, getLicenseLeasePublicKeyRaw())
 }
 
+/** The settings' lease, only when it verifies AND was issued for this licence key on this device. A lease
+ *  copied from another install, or issued for a key that is no longer the saved one, grants nothing (D7-1). */
+function leaseForThisInstall(s: { licenseLease: string; licenseKey: string }): LeasePayload | null {
+  const lease = verifyLease(s.licenseLease)
+  if (!lease || lease.licenseKey !== s.licenseKey.trim()) return null
+  return lease.machineId === getDurableMachineId() ? lease : null
+}
+
 /** Called by the license:gate IPC handler (main/index.ts), which backs the renderer's boot gate
  *  (App.tsx's <LicenseGate/>). Offline-first: a valid, recently-checked license never touches the network.
  *
@@ -333,7 +371,7 @@ export function checkLicenseGrace(): LicenseGraceResult {
   const s = getSettings()
   if (!s.licenseGateEnabled) return { allowed: true }
 
-  const lease = verifyLease(s.licenseLease)
+  const lease = leaseForThisInstall(s)
   if (isLeaseValidNow(lease)) {
     return { allowed: true, leaseExpiresAt: (lease as LeasePayload).notAfter }
   }
@@ -402,7 +440,7 @@ export interface LicenseDisplayStatus {
 }
 export function licenseDisplayStatus(): LicenseDisplayStatus {
   const s = getSettings()
-  const lease = verifyLease(s.licenseLease)
+  const lease = leaseForThisInstall(s)
   const leaseExpiresAt = isLeaseValidNow(lease) ? (lease as LeasePayload).notAfter : null
   const trial = s.licenseValid ? { state: 'none' as const, daysRemaining: 0 } : trialStatus(s.trialStartedAt)
   return {
@@ -428,7 +466,10 @@ export async function fetchLicenseConfig(serverUrl: string): Promise<LicenseConf
   const url = normalizeServerUrl(serverUrl)
   if (!isSecureLicenseServerUrl(url)) return { ok: false, error: 'insecure_url' }
   try {
-    const res = await fetch(`${url}/license/config`, { redirect: 'error', signal: AbortSignal.timeout(CONFIG_FETCH_TIMEOUT_MS) })
+    const res = await fetch(`${url}/license/config`, {
+      redirect: 'error',
+      signal: AbortSignal.timeout(CONFIG_FETCH_TIMEOUT_MS)
+    })
     const parsed = LicenseConfigResponseSchema.safeParse(await res.json())
     if (!parsed.success) return { ok: false, error: 'network' }
     return {

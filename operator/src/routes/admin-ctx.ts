@@ -5,26 +5,36 @@
  * `index.ts` imports both back and re-exports them for callers that already do
  * `import { type Env } from './index'` (every test file).
  */
+import type { Mailer } from '../meeting-delivery'
 import type { CfGeo } from '../geo'
 import type { AccessCtx } from '../access'
 import type { D1DatabaseLike } from '../d1'
 import type { OperatorStore } from '../store'
+import type { JwksCache, JwksFetch } from '../jwt-rs256'
+import type { SpeechPolicyEvidence } from '../speech/policy'
+import type { SpeechReadinessEnv } from '../speech/readiness'
 import { missingCloudflareOverview, pullCloudflareOverview, type CloudflareOverview } from '../cloudflare'
 import { activeCloudflareAccount } from '../keys'
 import { looksLikeSecret } from '../redact'
 
-export interface Env {
+export interface Env extends SpeechReadinessEnv {
   DB?: D1DatabaseLike
   /** Workers Static Assets binding (plan D5, B8): fonts, flags and connector logos. */
   ASSETS?: { fetch(request: Request): Promise<Response> }
   ADMIN_EMAILS?: string
   OWNER_EMAILS?: string
   OPERATOR_INGEST_SECRET: string
+  /** Worker-only root for purpose-derived signing keys (purpose-keys.ts). Never given to devices. Unset = fail closed. */
+  OPERATOR_ROOT_SECRET?: string
   OPERATOR_PROMPT_KEY: string
   OPERATOR_SKILL_PRIVATE_KEY: string
   OPERATOR_SKILL_PUBLIC_KEY?: string
   OPERATOR_VAULT_KEY?: string
   OPERATOR_SESSION_SECRET?: string
+  /** CAP-41: signs the per-claim bot bearer token (`meeting-bot-token.ts`). Worker secret; absent = bot routes refuse (503). */
+  MEETING_BOT_SECRET?: string
+  /** CAP-41 global kill switch binding (`1`/`true`); OR-ed with the stored admin switch. */
+  MEETING_BOT_DISABLED?: string
   OPERATOR_VERSION?: string
   OPERATOR_BUILT_AT?: string
   OPERATOR_ENV?: string
@@ -35,6 +45,40 @@ export interface Env {
   CF_OAUTH_AUTHORIZE_URL?: string
   CF_OAUTH_TOKEN_URL?: string
   CF_ACCOUNT_ID?: string
+  /** Zero-config enrolment (O04), set as Worker secrets so no tenant id lives in the public repository.
+   *  `method: 'sso'` answers `enroll-unconfigured` unless all three are present and well-formed. */
+  ENROLL_SSO_TENANT_ID?: string
+  /** Comma-separated Entra application (client) ids accepted as the ID token `aud`. */
+  ENROLL_SSO_CLIENT_IDS?: string
+  /** Comma-separated e-mail domains accepted for a verified sign-in. */
+  ENROLL_SSO_ALLOWED_DOMAINS?: string
+  /** Optional Workers Rate Limiting binding, keyed by client IP (never stored). Absent = per-token caps only. */
+  ENROLL_IP_LIMITER?: { limit(options: { key: string }): Promise<{ success: boolean }> }
+  /** Speech broker deployment policy. Missing values fail closed; never set from request fields. */
+  SPEECH_TENANT_ID?: string
+  SPEECH_AUDIENCE?: string
+  SPEECH_POLICY_VERSION?: string
+  SPEECH_ROUTE_ID?: string
+  SPEECH_MODEL_ID?: string
+  SPEECH_CONFIG_VERSION?: string
+  SPEECH_ALLOWED_LANGUAGES?: string
+  SPEECH_MAX_CONCURRENT_SESSIONS?: string
+  SPEECH_MAX_CONCURRENT_TRACKS?: string
+  SPEECH_BUDGET_WINDOW_MS?: string
+  SPEECH_BUDGET_MAX_MS?: string
+  SPEECH_MAX_SESSION_MS?: string
+  SPEECH_DEPLOYMENT_ID?: string
+  SPEECH_GATEWAY_ID?: string
+  SPEECH_IMPLEMENTATION_REVISION?: string
+  SPEECH_GATEWAY_MANAGEMENT_TOKEN?: string
+  SPEECH_GATEWAY_RUN_TOKEN?: string
+  SPEECH_DEEPGRAM_API_KEY?: string
+  SPEECH_SESSION_DO?: SpeechSessionDurableObjectNamespace
+}
+
+export interface SpeechSessionDurableObjectNamespace {
+  idFromName(name: string): unknown
+  get(id: unknown): { fetch(request: Request): Promise<Response> }
 }
 
 export interface HandleOpts {
@@ -44,6 +88,13 @@ export interface HandleOpts {
   geo?: CfGeo
   cfFetch?: typeof fetch
   providerFetch?: typeof fetch
+  /** Internal CI injection only; no Worker production handler supplies synthetic route evidence. */
+  speechPolicyEvidence?: SpeechPolicyEvidence
+  /** Tests only: the Entra JWKS transport and cache for `POST /v1/enroll`, so no test touches the network. */
+  entraFetch?: JwksFetch
+  entraJwksCache?: JwksCache
+  /** CAP-41 email port for the summary route. The production Worker supplies none (email rows stay pending). */
+  meetingMailer?: Mailer | null
 }
 
 export type AdminCtx = {

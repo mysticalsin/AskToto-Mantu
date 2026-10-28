@@ -1,25 +1,45 @@
 import { z } from 'zod'
+import { ConversationReplySchema } from './conversation/conversation-session'
+export { MetisCommandCancellationSchema, MetisCommandConfirmationSchema } from './metis-command-contract'
+export type { MetisCommandCancellation, MetisCommandConfirmation, MetisCommandState } from './metis-command-contract'
+import { AttachmentSendFieldsSchema } from './attachments'
+import { McpConnectionSchema } from './mcp-connections'
+import { TranscriptLineSchema, type TranscriptLine } from './transcript-line'
+import { CloudSpeechSettingsSchema, DEFAULT_CLOUD_SPEECH_SETTINGS } from './broker-speech-settings'
 import type { ProviderId } from './providers'
 import { LocalVisionEvidenceSchema } from './local-ai'
+import { AskContextRequestSchema } from './session-context-request'
 import { EntityKindSchema } from './brain'
 import { OPERATOR_LICENSE_MAX } from './operator-license'
+import { OPERATOR_TIERS } from './operator-entitlements'
+import { OPERATOR_REPORTING_SETTINGS_DEFAULTS, OperatorReportingSettingsShape } from './operator-reporting-settings'
+import { VOICE_SETTINGS_SHAPE, DEFAULT_VOICE_SETTINGS } from './voice-settings-composition'
 import { RECAP_STATUSES, recapStatusValidationError, type RecapStatus } from './recap-status'
 import { RENDERER_VIEWS } from './renderer-view'
 import { DEFAULT_PERMISSION_STATE, PermissionStateSchema } from './screen-permission'
+export type {
+  InputSessionContext,
+  InputSessionFailureReason,
+  InputSessionLease,
+  InputSessionResult,
+  InputSessionRevoked,
+  InputSessionStart,
+  InputSessionStartRequest,
+  InputSessionStop,
+  InputSessionStopRequest,
+  InputSessionStopResult,
+  MeetingMicCaptureGrant,
+  MeetingMicCaptureRevoked
+} from './input-session'
 export type { PermissionStatus, PlatformPermissions, ScreenCaptureCheckResult } from './screen-permission'
+export * from './mcp-connections'
 export {
   ScreenCaptureCheckPassSchema,
   ScreenCaptureCheckPayloadSchema,
   ScreenCaptureCheckResultSchema
 } from './screen-permission'
 
-/** The existing persisted meeting start is also its live audio owner. Never coerce or create a clock. */
-export const LiveMeetingStartedAtSchema = z.number().int().positive().max(8.64e15)
-export const ListeningStatePayloadSchema = z.object({
-  on: z.boolean(),
-  startedAt: LiveMeetingStartedAtSchema.optional()
-})
-export type ListeningStatePayload = z.infer<typeof ListeningStatePayloadSchema>
+export * from './live-meeting-contracts'
 
 export type PreservedBrainIndexCopy = {
   id: string
@@ -63,8 +83,7 @@ export const ProviderIdSchema = z.enum([
   'custom'
 ])
 
-// Compile-time parity guard: ProviderIdSchema (this enum) must match the ProviderId union in
-// providers.ts exactly. If either side drifts, this assignment fails to typecheck.
+// ProviderIdSchema must match ProviderId in providers.ts exactly; drift fails this compile-time parity guard.
 type _ProviderIdEnum = z.infer<typeof ProviderIdSchema>
 const _providerIdParity: [_ProviderIdEnum] extends [ProviderId]
   ? [ProviderId] extends [_ProviderIdEnum]
@@ -122,8 +141,7 @@ export const IPC = {
   parakeetFeed: 'parakeet:feed',
   parakeetProgress: 'parakeet:progress',
   // Apple Speech (SFSpeechRecognizer, on-device via the mac-helper sidecar) — opt-in third ASR engine.
-  // No status/ensure/progress channels: unlike Parakeet there is no bundled model to download: the
-  // helper binary either transcribes or the call resolves to '' (see main/apple-speech.ts).
+  // No status/progress channels: nothing to download; the helper transcribes or resolves '' (main/apple-speech.ts).
   appleSpeechFeed: 'apple-speech:feed',
   // Cloud STT live WebSocket (Nova-3 / Soniox) — main holds credentials; renderer streams PCM.
   cloudSttStart: 'cloud-stt:start',
@@ -132,6 +150,7 @@ export const IPC = {
   cloudSttUpdateLang: 'cloud-stt:update-lang',
   cloudSttFinal: 'cloud-stt:final',
   cloudSttError: 'cloud-stt:error',
+  cloudSttTrackRecovered: 'cloud-stt:track-recovered',
   cloudSttInterim: 'cloud-stt:interim',
   cloudSttSetSonioxKey: 'cloud-stt:set-soniox-key',
   cloudSttClearSonioxKey: 'cloud-stt:clear-soniox-key',
@@ -153,6 +172,12 @@ export const IPC = {
   armAudio: 'audio:arm',
   saveTranscript: 'transcript:save',
   saveDraftTranscript: 'transcript:saveDraft',
+  appendMeetingJournal: 'transcript:journalAppend',
+  preserveDraftTranscript: 'transcript:preserveDraft',
+  discardDraftTranscript: 'transcript:discardDraft',
+  discardSavedTranscript: 'transcript:discardSaved',
+  recoveredDraftCount: 'transcript:recoveredDraftCount',
+  transcriptsRecovered: 'transcript:recovered',
   saveNote: 'note:save',
   importAudioPick: 'import-audio:pick',
   importAudioOffer: 'import-audio:offer',
@@ -192,11 +217,14 @@ export const IPC = {
   // MQA-092: durable "this recap already reached the CRM" marker, so a relaunch cannot re-arm the push
   // and file a byte-identical duplicate record. See recall.ts's setMeetingCrmPushed.
   recallSetCrmPushed: 'recall:set-crm-pushed',
+  // Q07: the generalised durable push marker (crm, ClickUp, "Book next steps").
+  recallSetPushMarker: 'recall:set-push-marker',
   recallBackfillSpeakers: 'recall:backfillSpeakers',
   recallDeleteAll: 'recall:deleteAll',
-  // Support diagnosability: copy the log trail (main + audit + crash dumps + boot sentinel) into a
-  // user-chosen folder — the ONLY way that data reaches support, since nothing uploads by design.
+  // Copy the redacted log trail into a user-chosen folder: the ONLY way it reaches support (nothing uploads).
   diagnosticsExport: 'diagnostics:export',
+  diagnosticsPreview: 'diagnostics:preview', // G84: read-only preview of exactly what that export writes
+  exportReveal: 'export:reveal', // G58: open/reveal a finished export by receipt id
   debriefSave: 'debrief:save',
   brainCommitmentSettle: 'brain:commitmentSettle',
   brainSetDealOutcome: 'brain:setDealOutcome',
@@ -221,6 +249,8 @@ export const IPC = {
   windowToggle: 'window:toggle',
   windowQuit: 'window:quit',
   windowRelaunch: 'window:relaunch',
+  // Renderer -> main (one way): the live meeting is flushed, so a pending quit may proceed (Q02).
+  quitFlushDone: 'window:quitFlushDone',
   windowMinimize: 'window:minimize',
   // Vibe-Island auto-hide: pin the overlay to the top-center of its current display and re-arm the
   // resizeTo anchor there, so the peek strip / revealed bar grow downward from the top edge. Never
@@ -237,15 +267,15 @@ export const IPC = {
   rightEdgeSurface: 'right-edge:surface',
   // Renderer finished the hide spring (or 400ms fallback) — now park the rest rect.
   overlayParkAfterHide: 'overlay:parkAfterHide',
-  // Renderer ErrorBoundary catch (React render-throw) → persisted crash-*.log, same sink as onFatal's
-  // main-process crashes. Distinct from render-process-gone (whole renderer dies): this is a caught JS
-  // exception the renderer survives, previously visible only via ASKTOTO_DEBUG_RENDERER console mirroring.
+  // Renderer ErrorBoundary catch, window error or unhandled rejection → persisted crash-*.log, same sink as
+  // onFatal's main-process crashes. Not render-process-gone (the renderer dies): a JS error it survives.
   rendererCrash: 'renderer:crash',
   hotkey: 'hotkey',
   metisCommandState: 'metis-command:state',
   metisCommandConfirm: 'metis-command:confirm',
   metisCommandCancel: 'metis-command:cancel',
   shortcutFailures: 'shortcuts:failures',
+  shortcutFailuresChanged: 'shortcuts:failuresChanged',
   permissionsGet: 'permissions:get',
   permissionsOpenSettings: 'permissions:openSettings',
   permissionsRequestUpfront: 'permissions:requestUpfront',
@@ -257,6 +287,26 @@ export const IPC = {
   // Result stays on this device — never forwarded to a teammate, CRM, or askStart overlay chat.
   screenCaptureCheck: 'permissions:screenCaptureCheck',
   listeningState: 'listening:state',
+  inputSessionStart: 'input-session:start',
+  inputSessionStop: 'input-session:stop',
+  inputSessionConfirm: 'input-session:confirm',
+  inputSessionContext: 'input-session:context',
+  inputSessionRevoked: 'input-session:revoked',
+  meetingMicAdmission: 'meeting:mic-admission',
+  meetingMicCaptureConfirm: 'meeting:mic-capture-confirm',
+  meetingMicCaptureRelease: 'meeting:mic-capture-release',
+  meetingMicCaptureRevoked: 'meeting:mic-capture-revoked',
+  meetingStartActivationObserved: 'meeting:start-activation-observed',
+  meetingStartActivationReady: 'meeting:start-activation-ready',
+  meetingStartActivationCancel: 'meeting:start-activation-cancel',
+  commandMicActivationObserved: 'command-mic:activation-observed',
+  commandMicActivationReady: 'command-mic:activation-ready',
+  commandMicActivationCancel: 'command-mic:activation-cancel',
+  commandMicAvailability: 'command-mic:availability',
+  commandSpeechStart: 'command-speech:start',
+  commandSpeechFrame: 'command-speech:frame',
+  commandSpeechFinish: 'command-speech:finish',
+  commandSpeechCancel: 'command-speech:cancel',
   asrBundled: 'asr:bundled',
   // Onboarding + Settings: live Parakeet/Whisper-floor readiness (bundled or userData). Distinct from
   // asrBundled, which only answers “is the installer/repo resources/ manifest complete?”
@@ -264,14 +314,15 @@ export const IPC = {
   asrAssetsEnsure: 'asr:assets-ensure',
   speechPackState: 'speech-pack:state',
   speechPackAction: 'speech-pack:action',
+  speechPackPlanPreview: 'speech-pack:plan-preview',
+  speechPackInstallWithPlan: 'speech-pack:install-with-plan',
   speechPackProgress: 'speech-pack:progress',
   // Métis Local (on-device LLM): readiness metadata plus a start/retry that does not require toggling
   // Local AI (routing) on. Cancel/delete stay off the renderer — main owns the transfer.
   localModelsList: 'localModels:list',
   localModelsEnsure: 'localModels:ensure',
-  // MQA-247: the high-accuracy transcription model. Its own pair rather than folded into the LLM
-  // channel above — different asset, different size, different consent, and a user may want one
-  // and not the other.
+  // MQA-247: the high-accuracy transcription model. Its own pair rather than folded into the LLM channel above:
+  // different asset, different size, different consent, and a user may want one and not the other.
   asrModelState: 'asrModel:state',
   asrModelFetch: 'asrModel:fetch',
   asrModelRemove: 'asrModel:remove',
@@ -324,6 +375,7 @@ export const IPC = {
   // Read-only snapshot of Operator entitlement/integration state for Settings — mirrors licenseStatus's
   // "local settings only, never touches the network" contract.
   operatorStatus: 'operator:status',
+  operatorReportingStatus: 'operator:reportingStatus',
   licenseActivate: 'license:activate',
   licenseStatus: 'license:status',
   licenseGate: 'license:gate',
@@ -407,8 +459,7 @@ export const BUILTIN_MODE_LABELS: Record<BuiltinMode, string> = {
   'cold-call': 'Cold Calling'
 }
 
-/** A user-created custom mode (id + display label). Its prompt lives in settings.modePrompts[id] and its
- *  context files in settings.contextDocs[id]. Built-in modes are never stored here. */
+/** A user-created custom mode (id + label). Prompt: settings.modePrompts[id]; context files: settings.contextDocs[id]. Never built-ins. */
 export interface CustomMode {
   id: string
   label: string
@@ -440,39 +491,12 @@ export const ProfileSchema = z.object({
 })
 export type Profile = z.infer<typeof ProfileSchema>
 
-export const TranscriptLineSchema = z.object({
-  // Imported recordings have speech but no diarization. `unknown` prevents the UI and recap prompt from
-  // inventing that every imported sentence was spoken by the operator.
-  speaker: z.enum(['them', 'you', 'unknown']),
-  text: z.string(),
-  t: z.number(),
-  // Speaker Intelligence (Phase A) — the resolved human display name for this line's speaker, backfilled
-  // best-effort from the meeting's own Microsoft Teams transcript after the meeting ends (see
-  // main/graph-transcript.ts + shared/transcript-align.ts). Additive only: the SIDE (`speaker` — them/
-  // you/unknown) is never inferred or changed by this. Optional so every previously saved meeting, and
-  // any line no name was ever resolved for, still parses unchanged.
-  name: z.string().optional(),
-  // Detected spoken language of this line (shared/lang-id.ts display name, e.g. 'Portuguese') — tagged
-  // by commitLine so mixed-language meetings render "[conversation switches to …]" markers in the recap
-  // prompt and the saved transcript (the LLM otherwise has no way to know a switch happened). Absent
-  // when detection wasn't confident, and on every line saved before this field existed.
-  lang: z.string().optional(),
-  // Streaming first-caption placeholder (docs/asr/QUALITY.md). Never persisted; transcriptToText drops it.
-  provisional: z.boolean().optional()
-})
-export type TranscriptLine = z.infer<typeof TranscriptLineSchema>
-
-/** ASR quality (1B.2b) — strip UI-only provisional placeholders (see TranscriptLineSchema.provisional
- *  above) before a transcript reaches disk or the recap prompt. `transcriptToText` (renderer/lib/
- *  transcript.ts) is the live-text guard; this is the save-path guard, applied once at the IPC boundary
- *  (main/index.ts's saveTranscript/saveDraftTranscript handlers) so every caller is covered even one that
- *  forgot to filter — belt-and-suspenders, since commitLine already removes the placeholder it's
- *  replacing before pushing the real line, so in the common case there is nothing left to strip. Returns
- *  the input array unchanged (same reference) when nothing needed removing, so a save of an ordinary
- *  meeting with no provisional lines never pays a spurious copy. */
-export function stripProvisionalLines(lines: TranscriptLine[]): TranscriptLine[] {
-  return lines.some((l) => l.provisional) ? lines.filter((l) => !l.provisional) : lines
-}
+export {
+  TranscriptLineSchema,
+  stripProvisionalLines,
+  type TranscriptLine,
+  type SaveDraftTranscriptResult
+} from './transcript-line'
 
 /** Single source of truth for the import pipeline's decode window. Both decoders that turn a recording
  *  into PCM windows — main's ffmpeg sidecar (main/ffmpeg-decoder.ts) and the renderer's Chromium
@@ -497,7 +521,8 @@ export const SaveMeetingSchema = z
     durationMs: z.number().finite().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
     lines: z.array(TranscriptLineSchema),
     recap: z.string().default(''),
-    recapStatus: z.enum(RECAP_STATUSES).optional()
+    recapStatus: z.enum(RECAP_STATUSES).optional(),
+    modesUsed: z.array(z.string().min(1).max(64)).max(16).optional()
   })
   .superRefine(validateRecapStatus)
 export type SaveMeeting = z.infer<typeof SaveMeetingSchema>
@@ -575,34 +600,8 @@ export type ImportAudioOffer = z.infer<typeof ImportAudioOfferSchema>
 
 export type { ImportAssetsProgress, AsrAssetsStatus } from './asr-assets'
 
-export type ImportJobState =
-  | 'queued'
-  | 'decoding'
-  | 'transcribing'
-  | 'saving'
-  | 'recapping'
-  | 'done'
-  | 'failed'
-  | 'cancelled'
-
-/** Sanitised job state exposed to the overlay. Source paths remain main-process-only. */
-export interface ImportJobView {
-  jobId: string
-  title: string
-  state: ImportJobState
-  cursor: number
-  totalChunks: number
-  /** Null means the decoder has not supplied a trustworthy denominator yet. */
-  pct: number | null
-  error?: string
-  recapError?: string
-  file?: string
-  createdAt: number
-  updatedAt: number
-  queuePosition?: number
-}
-
-export const ImportJobIdSchema = z.object({ jobId: z.string().min(1).max(200) })
+export type { ImportJobState, ImportJobView, ImportJobsSnapshot, ImportAudioProgress } from './import-jobs'
+export { ImportJobIdSchema } from './import-jobs'
 
 /** Result of one import-audio:transcribe call. Only `file`/`title`/`lines` are populated on the final
  *  (done) chunk, once the accumulated transcript has actually been saved. */
@@ -612,12 +611,6 @@ export interface ImportAudioChunkResult {
   file?: string
   title?: string
   lines?: TranscriptLine[]
-}
-
-/** Pushed via webContents.send while a session is transcribing/saving — drives the "Import audio"
- *  button's progress label in RecallView. */
-export interface ImportAudioProgress {
-  job: ImportJobView
 }
 
 /** Main validates every one of these payloads again and accepts them only from the dedicated decoder. */
@@ -683,18 +676,17 @@ export const EntityUpdateFieldPayloadSchema = z.object({
   field: z.string().min(1).max(60),
   value: z.unknown()
 })
-/** Payload for brain:field-decision (dashboard suggestion accept/dismiss, deferred CRM pattern 3) — the
- *  human reviews one provenance-bearing field (see ProvenantField/RENDERABLE_PROVENANCE_STATES in
- *  shared/brain.ts) and either accepts or dismisses the extraction. `field` is bounded the same way
- *  brain:entityUpdateField's is; the legal (kind, field) set is validated in corrections.ts, not here.
- *  `decision: 'dismiss'` is accepted by this schema but currently always refused by the handler — there
- *  is no correction-engine mutation that clears/reverts a field's value, only ones that pin a NEW one
- *  (see readFieldProvenance's doc comment in corrections.ts). */
+/** Payload for brain:field-decision (dashboard suggestion accept/dismiss) — the human reviews one
+ *  provenance-bearing field (see ProvenantField in shared/brain.ts) and accepts or dismisses it. `field` is
+ *  bounded like brain:entityUpdateField's; the legal (kind, field) set is validated in corrections.ts.
+ *  `dismiss` is accepted here but always refused by the handler: no mutation clears a field's value. Accept
+ *  pins `expectedValue` (the value reviewed, D8-11) and is refused if the stored value has since changed. */
 export const FieldDecisionPayloadSchema = z.object({
   entityKind: EntityKindSchema,
   entityId: z.string().min(1).max(200).regex(SLUG_RE, 'Invalid entity id.'),
   field: z.string().min(1).max(60),
-  decision: z.enum(['accept', 'dismiss'])
+  decision: z.enum(['accept', 'dismiss']),
+  expectedValue: z.unknown().optional()
 })
 
 /** `dealSlug` is optional — a commitment spoken in a deal-less meeting (x.deal is null) lives ONLY on
@@ -794,8 +786,7 @@ export const RecapExportSchema = z.object({
 export type RecapExport = z.infer<typeof RecapExportSchema>
 
 /** Opted-in follow-up memory expires after this much ask inactivity. Shared so the renderer's screen-ask
- *  fast path (which relies on history carrying the prior screen description) and main's fresh-question
- *  gate (which wipes stale history) can never disagree about what "still fresh" means. */
+ *  fast path and main's fresh-question gate (which wipes stale history) agree on what "still fresh" means. */
 export const ASK_MEMORY_IDLE_MS = 10 * 60 * 1000
 
 export const ChatTurnSchema = z.object({
@@ -808,7 +799,10 @@ export type ChatTurn = z.infer<typeof ChatTurnSchema>
 const AskStartBaseSchema = z.object({
   id: z.string(),
   mode: z.enum(['answer', 'vision', 'suggest', 'summary', 'recap']),
+  outputIntent: z.enum(['direct', 'ambient']).optional(),
   prompt: z.string().default(''),
+  inputOrigin: z.enum(['user-typed', 'user-spoken-by-owner']).optional(), // provenance only; grants no authority
+  conversationReply: ConversationReplySchema.optional(),
   /** base64 image (JPEG from screen capture; no data: prefix) for vision mode. Max ~5.5 MB base64. */
   image: z
     .string()
@@ -818,31 +812,30 @@ const AskStartBaseSchema = z.object({
     )
     .optional(),
   /** UUID of the append-only local transcript session used by eligible local asks. */
-  localSessionId: z.string().uuid().optional(),
+  localSessionId: z.guid().optional(),
   /** Bounded evidence from the packaged local vision worker. */
   visionEvidence: LocalVisionEvidenceSchema.optional(),
-  /** raw transcript text for suggest mode */
+  /** Saved-meeting transcript for summary and recap only. Live context is main-derived: see `context`. */
   transcript: z.string().optional(),
+  recapMode: z.enum(CONVERSATION_MODES).optional(), // saved-meeting recap layout: a built-in id only
+  /** Which conversation context main derives from its own ledger for this ask (suggest, screen, follow-up). */
+  context: AskContextRequestSchema.optional(),
   /** 'deeper' = the user tapped "Go deeper" → re-ask for a fuller answer (injected per-turn, never cached) */
   depth: z.enum(['deeper']).optional(),
   /** 'factcheck' = a verification ask → the router sends it to the strongest model (verifier path). */
   kind: z.enum(['answer', 'factcheck']).optional(),
-  /** When true, main redacts high-confidence secrets (cards, API keys, SSNs, private keys — same
-   *  redactSecrets() used on req.transcript) out of THIS request's `prompt` before it reaches a cloud
-   *  model. For prompts built from auto-captured content (e.g. fact-check's transcript fallback), never
-   *  from the user's own typed text — the "typed questions are never changed" promise depends on this
-   *  staying unset on any typed-claim/typed-question ask. Optional/undefined (not defaulted) like the
-   *  other per-turn flags above so every existing caller is unaffected. */
+  /** When true, main redacts high-confidence secrets (as redactSecrets() does for the transcript) out of THIS
+   *  request's `prompt` before it reaches a cloud model. Captured content only, never the user's typed text:
+   *  "typed questions are never changed" depends on it staying unset there. Optional like the other flags. */
   redactPrompt: z.boolean().optional(),
   /** Pins a specific Dust agent sId regardless of tier routing (e.g. Spotlight Ref). Dust-only; ignored by other providers. */
   agentOverride: z.string().optional(),
-  /** Forces this one request to a specific provider regardless of the globally active `provider` setting —
-   *  e.g. cascading a recap/follow-up/Spotlight-Ref request into Dust even when Kimi/Anthropic/etc. is active. */
+  /** Forces this one request to a provider regardless of the active `provider` (e.g. cascading a recap into Dust). */
   providerOverride: ProviderIdSchema.optional(),
-  /** Receipt Mode: relevant past-meeting knowledge, assembled in main from the brain (never sent by the
-   *  renderer — main overwrites it after parse). Injected per-turn into the user text so it never pollutes
-   *  or invalidates the cached system prompt. Capped for defense-in-depth against a hostile renderer. */
+  /** Receipt Mode: past-meeting knowledge from main (overwritten after parse), injected per-turn into the user text
+   *  so it never invalidates the cached system prompt. `researchContext` (CAP-30): research-tool results. */
   brainContext: z.string().max(8000).optional(),
+  researchContext: z.string().max(8000).optional(),
   /** Renderer INTENT flag for a screen-ask fast-path: "answer this using the pre-analyzed screen context you
    *  have cached, instead of me capturing + uploading a fresh image." A boolean only — the renderer never
    *  supplies the description itself. main clears `screenContext` after parse and injects it from its OWN
@@ -852,25 +845,16 @@ const AskStartBaseSchema = z.object({
    *  conversation tail when a meeting is live). Main-assembled ONLY — cleared after parse and set from the
    *  local cache — so a hostile renderer can't smuggle screen text into the prompt. Capped like brainContext. */
   screenContext: z.string().max(8000).optional(),
-  // Bounded (defense-in-depth, mirrors brainContext's cap above) — an unbounded array let a hostile/buggy
-  // renderer hand main an ever-growing history to serialize/forward per ask.
-  history: z.array(ChatTurnSchema).max(50).default([])
+  // Bounded like brainContext above: an unbounded array let a hostile renderer make main forward an ever-growing history.
+  history: z.array(ChatTurnSchema).max(50).default([]),
+  // Composer attachments (G54): ids main issued and the conversation shown. Never contents; main refuses a mismatch.
+  ...AttachmentSendFieldsSchema
 })
 export const AskStartSchema = AskStartBaseSchema.superRefine((value, context) => {
-  if (value.visionEvidence && value.mode !== 'vision') {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      message: 'visionEvidence is allowed only in vision mode.',
-      path: ['visionEvidence']
-    })
-  }
-  if (value.visionEvidence && value.image !== undefined) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      message: 'visionEvidence and image are mutually exclusive.',
-      path: ['visionEvidence']
-    })
-  }
+  const issue = (message: string): void =>
+    context.addIssue({ code: z.ZodIssueCode.custom, message, path: ['visionEvidence'] })
+  if (value.visionEvidence && value.mode !== 'vision') issue('visionEvidence is allowed only in vision mode.')
+  if (value.visionEvidence && value.image !== undefined) issue('visionEvidence and image are mutually exclusive.')
 })
 export type AskStart = z.infer<typeof AskStartSchema>
 
@@ -925,41 +909,6 @@ const BundledLocalModelIdSchema = z.preprocess(
   (value) => (value === undefined || value === 'qwen3.5-2b' ? BUNDLED_LOCAL_MODEL_ID : value),
   z.string().refine((value) => (LOCAL_MODEL_IDS as readonly string[]).includes(value), 'Unknown bundled local model.')
 )
-
-// ─── MCP connections (generalized from the single BidStack connection) ──────────────────────────────
-// 'clickup' is a first-class connection: OAuth 2.1 + PKCE (clickupOAuth.ts, PR 73 loopback DCR) and
-// post-meeting create-task (docs/design/CLICKUP-PUSH.md). The access token is a bearer key on
-// mcpClient.ts like any other connection.
-export const McpConnectionKindSchema = z.enum(['bidstack', 'clickup', 'plane'])
-export type McpConnectionKind = z.infer<typeof McpConnectionKindSchema>
-
-export const McpConnectionSchema = z.object({
-  // v1 constraint: exactly one connection per kind, so id === kind. Kept as its own field (not derived)
-  // because the id is what secrets/IPC key off — a future multi-workspace case (two Plane workspaces)
-  // changes id generation without touching every call site that reads `kind`.
-  // TYPED as the kind enum, not a free string: the id is interpolated into mcpSecrets.ts's
-  // `key-mcp-<id>.bin`, so letting an arbitrary string reach it is a path-traversal primitive. Widening
-  // this later is a deliberate change that must keep that filename safe (mcpSecrets.ts enforces it at
-  // runtime too, for any caller that bypasses these types).
-  id: McpConnectionKindSchema,
-  kind: McpConnectionKindSchema,
-  // Display name used in UI copy and classifyError() messages — replaces the hardcoded "Polo Pre-Sales"
-  // string literal in mcpClient.ts. Defaults to a per-kind label (e.g. "Plane") but is user-editable.
-  label: z.string().min(1).max(60),
-  endpointUrl: z.string().default(''),
-  connected: z.boolean().default(false),
-  tools: z.array(z.string()).default([]),
-  // Transport-level extra headers beyond `Authorization: Bearer <key>` — Plane's hosted PAT endpoint
-  // requires `X-Workspace-slug` alongside the bearer token. Generic (not `planeWorkspaceSlug`) because
-  // it's a mechanical transport concern, not a Plane-specific business field, and BidStack already
-  // proves the "zero extra headers" case — two real shapes justify the generalization.
-  extraHeaders: z.record(z.string(), z.string()).default({}),
-  // ClickUp last-successful list (main-owned; renderer cannot patch mcpConnections). Empty until
-  // Connect discovers one or a create-task lands. See docs/design/CLICKUP-PUSH.md.
-  clickupListId: z.string().max(40).optional(),
-  clickupListName: z.string().max(120).optional()
-})
-export type McpConnection = z.infer<typeof McpConnectionSchema>
 
 /**
  * The operator-deployed Worker Métis talks to by default. A URL, never a credential: the Cloudflare
@@ -1067,6 +1016,8 @@ export const BaseSettingsSchema = z.object({
   // at the meetings folder) needs to read the raw markdown — Métis's own recall/search already decrypts
   // transparently either way. See main/transcripts.ts.
   encryptTranscripts: z.boolean().default(true),
+  meetingSpeechWorker: z.boolean().default(true), // WP03 kill switch: off runs speech codecs inline, same output
+  liveMeetingJournal: z.boolean().default(true), // WP03 kill switch: off = no live-journal I/O at all
   // Task MI-5 — publish a plaintext markdown mirror (entity pages + per-meeting note cards + an
   // llms.txt-shaped index) under `<meetingsFolder>/wiki/` so Dust/graphify/any agent can read the
   // CRM-corrected brain even while encryptTranscripts keeps the raw transcripts locked. First-run
@@ -1110,7 +1061,7 @@ export const BaseSettingsSchema = z.object({
   micDeviceId: z.string().default(''),
   suggestEverySec: z.number().min(5).max(120),
   mode: z.string().min(1).max(60).default('general'),
-  profile: ProfileSchema.prefault({}),
+  profile: ProfileSchema.prefault({}), // not .default(): zod 4 returns a default unparsed, skipping the profile's own defaults
   // Values may be EMPTY: '' is the codebase's unbind sentinel, not a malformed entry. resolveShortcut
   // (main/index.ts) resolves with `??` so a stored '' survives instead of falling back to the shipped
   // default, and registerShortcuts skips falsy accelerators. A `.min(1)` here made Settings' "Clear"
@@ -1184,28 +1135,9 @@ export const BaseSettingsSchema = z.object({
   // NOTE: this zod default is effectively dead — store.ts layers DEFAULT_SETTINGS under the user file
   // before parsing, so the key is always present. Keep both declarations identical so neither lies.
   asrEngine: z.enum(['whisper', 'parakeet', 'apple']).default('parakeet'),
-  /**
-   * Managed enterprise-live profile (1.9.1). Trusted via managed-config defaults / org policy.
-   * CLOUD_ONLY disables local STT fallback; summaryOnly omits fresh Full transcript sections.
-   */
-  enterpriseLive: z
-    .object({
-      managed: z.boolean().default(false),
-      inferenceMode: z.enum(['legacy', 'cloud-only']).default('legacy'),
-      summaryOnly: z.boolean().default(false)
-    })
-    .default({ managed: false, inferenceMode: 'legacy', summaryOnly: false }),
-  /**
-   * Cloud speech provider for managed enterprise-live Listen.
-   * Under CLOUD_ONLY, Settings + Listen treat unconfigured as Cloudflare Nova-3
-   * (see shared/cloud-stt-provider.ts). Soniox is selectable when approved.
-   * Legacy profiles keep on-device asrEngine; this field stays unconfigured.
-   */
-  cloudSttProvider: z.enum(['cloudflare-nova3', 'soniox', 'unconfigured']).default('unconfigured'),
-  /**
-   * Cloudflare AI Gateway id for Nova-3 live WS (Operator verifyDefaultGatewayPrivacy uses `default`).
-   * Blank → resolveCloudSttGatewayId falls through env then `default`. Not a secret.
-   */
+  ...CloudSpeechSettingsSchema.shape,
+  ...VOICE_SETTINGS_SHAPE,
+  /** Cloudflare AI Gateway id for Nova-3 live WS (verifyDefaultGatewayPrivacy uses `default`); blank falls through env then `default`. Not a secret. */
   cfAiGatewayId: z.string().max(128).default(''),
   /**
    * Cloudflare account id (32 hex) when cloudflareBaseUrl is a Worker proxy without /accounts/<id>/.
@@ -1479,21 +1411,15 @@ export const BaseSettingsSchema = z.object({
    *  from renderer patches for the same reason as licenseLease — a plain settings patch must not be
    *  able to grant a fresh 14-day trial. */
   trialStartedAt: z.number().nullable().default(null),
-  // Operator control plane (Cloudflare Worker `metis-operator`). Empty URL = off. Not the Fly
-  // license-server and not cloudflare-proxy. Ingest secret is the HMAC shared with the Worker;
-  // it is a Wrangler secret on the server and a Settings power field here. Never commit it.
+  // Operator control plane (Cloudflare Worker `metis-operator`). Empty URL = the shipped default.
   operatorUrl: z
     .string()
     .refine((v) => v === '' || /^https:\/\//i.test(v), 'Operator URL must be an https:// URL')
     .default(''),
   operatorIngestSecret: z.string().default(''),
   sendAskText: z.boolean().default(false),
-  // Operator-issued seat license (METIS-OP-1, PLAN.md P2.2b). The pasted token is stored verbatim — it
-  // rides in the same settings.json blob as operatorIngestSecret above, so it gets the same at-rest
-  // encryption (store.ts's ATKENC2/safeStorage backend) without a bespoke secret store. Only the jti
-  // (licenseId) and last4 are telemetry. The token authenticates HTTPS requests to the Operator in a
-  // dedicated credential header; it must never appear in telemetry, renderer settings, or logs.
-  // Empty token = no license activated.
+  // Operator-issued seat license (METIS-OP-1): stored verbatim, encrypted at rest with the settings file,
+  // never in telemetry, renderer settings or logs. Empty = none activated.
   operatorLicenseToken: z.string().max(OPERATOR_LICENSE_MAX).default(''),
   /** Parsed from operatorLicenseToken at activation time (format-only; the Worker verifies the
    *  signature). 16 lowercase hex chars, or '' when no license is activated. */
@@ -1507,7 +1433,7 @@ export const BaseSettingsSchema = z.object({
   // class as licenseValid/licenseLease above) — a compromised renderer must not be able to self-grant
   // Operator entitlements. Persisted (not just in-memory) so a cold start before the first heartbeat can
   // still honour the last known grant for the grace window (operator-entitlements.ts).
-  operatorTier: z.enum(['metis', 'metis-light']).nullable().default(null),
+  operatorTier: z.enum(OPERATOR_TIERS).nullable().default(null),
   operatorEntitlements: z
     .object({
       ask: z.boolean(),
@@ -1525,6 +1451,7 @@ export const BaseSettingsSchema = z.object({
   /** Epoch ms of the last successful heartbeat that carried entitlements. 0 = never — grace window
    *  (operator-entitlements.ts) treats this the same as "no snapshot at all". */
   operatorEntitlementsAt: z.number().default(0),
+  ...OperatorReportingSettingsShape,
   /** Main-owned Screen Recording history (M2-0429); see shared/screen-permission.ts. */
   permissionState: PermissionStateSchema.default(DEFAULT_PERMISSION_STATE)
 })
@@ -1544,6 +1471,7 @@ export const PublicSettingsSchema = BaseSettingsSchema.extend({
   /** Non-secret transport readiness. Raw Operator credentials never reach the renderer. */
   operatorConfigured: z.boolean().optional(),
   operatorLegacyCredentialConfigured: z.boolean().optional(),
+  operatorReporting: z.enum(['off-by-policy', 'pending', 'enrolled', 'revoked']).optional(),
   /** Active provider is actually usable (key present AND any provider-specific setup done) — drives the
    *  "add your key" CTA so it only shows when the app genuinely can't answer yet. */
   /** MQA-261: this build shipped a Cloudflare key, so a user who removed theirs can get it back.
@@ -1608,20 +1536,19 @@ export const PublicSettingsSchema = BaseSettingsSchema.extend({
     .nullable()
     .default(null),
   /** Background on-device screen pre-analysis can actually run RIGHT NOW, straight from the engine's own
-   *  gate (screen-preprocess.ts canRun(), never recomputed renderer-side): session valid, the
-   *  `backgroundScreenContext` setting on, an on-device reader available (local model OR the macOS Vision
-   *  OCR helper), and a live OS foreground-window signal. Lets Settings say "on" vs the right reason it
-   *  is not — pair it with `localReady` to tell "no on-device reader" from "no window signal". */
+   *  gate (screen-preprocess.ts canRun(), never recomputed renderer-side): session valid, the setting on,
+   *  an on-device reader (local model OR macOS Vision OCR helper) and a live OS foreground-window signal.
+   *  Pair it with `localReady` to tell "no on-device reader" from "no window signal". */
   backgroundScreenReady: z.boolean().default(false),
-  /** Whether the llama-server sidecar process is running RIGHT NOW — distinct from `localReady` (which is
-   *  eligibility to route there, not live process state; the sidecar starts lazily on first local request
-   *  and idle-stops after 15 min, see local-runtime.ts). Drives the Local AI card's status line only. */
+  /** Whether the llama-server sidecar is running RIGHT NOW, unlike `localReady` (eligibility to route there;
+   *  it starts lazily and idle-stops after 15 min, see local-runtime.ts). Drives the Local AI status line only. */
   localRuntimeRunning: z.boolean().default(false),
-  /** Precise sidecar lifecycle state — lets the Local AI card distinguish a normal idle 'stopped' from a
-   *  session-long 'unavailable' lockout (restart-budget exhausted, cleared only by relaunch). */
+  /** Precise sidecar state: tells a normal idle 'stopped' from a session-long 'unavailable' lockout (restart
+   *  budget exhausted, cleared only by relaunch). */
   localRuntimeState: z.enum(['stopped', 'starting', 'running', 'unavailable']).default('stopped'),
   hasKeys: z.record(z.string(), z.boolean()),
   hasEncryption: z.boolean(),
+  masterKeyInKeychain: z.boolean().default(false),
   resolvedMeetingsFolder: z.string(),
   managedKeys: z.array(z.string()).default([]),
   /** Providers whose key is set via an environment variable — in-app Remove is a no-op for these. */
@@ -1654,6 +1581,7 @@ export type SettingsPatch = Partial<
     | 'localRuntimeState'
     | 'hasKeys'
     | 'hasEncryption'
+    | 'masterKeyInKeychain'
     | 'resolvedMeetingsFolder'
     | 'managedKeys'
     | 'envKeys'
@@ -1697,6 +1625,8 @@ export const DEFAULT_SETTINGS: Settings = {
   outputLanguage: 'auto',
   summaryLanguage: 'auto',
   encryptTranscripts: true,
+  meetingSpeechWorker: true,
+  liveMeetingJournal: true,
   publishBrainPages: false,
   transcriptRetentionDays: 0,
   systemPrompt:
@@ -1742,8 +1672,8 @@ export const DEFAULT_SETTINGS: Settings = {
   showFullTranscriptInReview: false,
   asrQuality: 'best',
   asrEngine: 'parakeet',
-  enterpriseLive: { managed: false, inferenceMode: 'legacy', summaryOnly: false },
-  cloudSttProvider: 'unconfigured',
+  ...DEFAULT_CLOUD_SPEECH_SETTINGS,
+  ...DEFAULT_VOICE_SETTINGS,
   cfAiGatewayId: '',
   cloudflareAccountId: '',
   asrLanguage: 'auto',
@@ -1800,27 +1730,9 @@ export const DEFAULT_SETTINGS: Settings = {
   operatorEntitlements: null,
   operatorIntegrationsVersion: 0,
   operatorEntitlementsAt: 0,
+  ...OPERATOR_REPORTING_SETTINGS_DEFAULTS,
   permissionState: DEFAULT_PERMISSION_STATE
 }
-
-export const HOTKEY_ACTIONS: HotkeyAction[] = [
-  'ask',
-  'hide',
-  'reset',
-  'toggle-listen',
-  'metis-command',
-  'capture',
-  'factcheck',
-  'whatnext',
-  'explain',
-  'summarize',
-  'spotlight-ref',
-  'scroll-up',
-  'scroll-down',
-  'scroll-left',
-  'scroll-right',
-  'settings'
-]
 
 export type HotkeyAction =
   | 'ask'
@@ -1841,6 +1753,7 @@ export type HotkeyAction =
   | 'scroll-left'
   | 'scroll-right'
   | 'settings'
+  | 'home'
   | 'agenda'
 
 // This file is bundled into main (real Node `process`), preload (same), and the sandboxed renderer
@@ -1875,20 +1788,16 @@ export const DEFAULT_SHORTCUTS: Record<HotkeyAction, string> = {
   'scroll-left': isWindowsPlatform() ? 'Alt+Shift+Left' : 'CommandOrControl+Alt+Left',
   'scroll-right': isWindowsPlatform() ? 'Alt+Shift+Right' : 'CommandOrControl+Alt+Right',
   settings: '', // no global shortcut by default; opened from bar or tray
+  home: isWindowsPlatform() ? 'Alt+Shift+H' : 'Control+Command+A', // G51 Home (Clicky's Control+Command+A on macOS)
   // Agenda is reached from the tray only (the Cluely bar redesign dropped its toolbar button). Kept out
   // of HOTKEY_ACTIONS so it gets no global key / no Settings row, but typed so the tray can trigger it.
   agenda: ''
 }
 
-/** Renderer-safe command state. It intentionally excludes transcript text and action request data. */
-export type MetisCommandState =
-  | { proposalId: null }
-  | { proposalId: string; nonce: string; expiresAt: number; revision: number }
+/** Every bindable global shortcut, in Settings order: the DEFAULT_SHORTCUTS keys except the tray-only agenda. */
+export const HOTKEY_ACTIONS = (Object.keys(DEFAULT_SHORTCUTS) as HotkeyAction[]).filter((a) => a !== 'agenda')
 
-export const MetisCommandConfirmationSchema = z
-  .object({ proposalId: z.string().regex(/^[a-f0-9]{32}$/), nonce: z.string().regex(/^[a-f0-9]{64}$/) })
-  .strict()
-export type MetisCommandConfirmation = z.infer<typeof MetisCommandConfirmationSchema>
+export * from './command-speech'
 
 /** A hotkey main failed to bind (combo already held by another app, or OS-reserved) — IPC.shortcutFailures. */
 export interface ShortcutFailure {
@@ -1907,6 +1816,8 @@ export interface MeetingSummary {
   /** Task MI-5: frontmatter `confidential: true` — excludes this meeting from every published wiki
    *  surface (note card, entity timelines/current-facts, indexes). Undefined/false = not confidential. */
   confidential?: boolean
+  /** Frontmatter `status: recovered` — this meeting was promoted from an interrupted autosave draft. */
+  recovered?: boolean
   /** True for a real encrypted meeting this device can't decrypt: a locked stub (no preview), never silently dropped. */
   locked?: boolean
   notDownloaded?: boolean // bytes not on this device: listed by name, never read; an explicit open downloads it
@@ -2041,27 +1952,6 @@ export const RecallBackfillSpeakersPayloadSchema = z.object({
 })
 export type RecallBackfillSpeakersPayload = z.infer<typeof RecallBackfillSpeakersPayloadSchema>
 
-/** Result of reading a saved meeting back for "Resume session" (decoded transcript + recap). */
-export interface RecallReadResult {
-  ok: boolean
-  error?: string
-  title?: string
-  mode?: string
-  startedAt?: number
-  durationMs?: number
-  recap?: string
-  /** Absent on legacy/unspecified notes; text length is not proof of generation completion. */
-  recapStatus?: RecapStatus
-  lines?: TranscriptLine[]
-  /** Task MI-5 — frontmatter `confidential: true`, so a reopened past meeting's toggle reflects its
-   *  actual saved state instead of always starting unflagged. */
-  confidential?: boolean
-  /** MQA-092 — frontmatter `crm_pushed: <payload fingerprint>`. Seeds Review's push state on mount so a
-   *  meeting pushed before the last relaunch does not offer to push itself again. Absent = never pushed;
-   *  a DIFFERENT fingerprint means the recap was edited since, which correctly re-arms the chip. */
-  crmPushedKey?: string
-}
-
 /** Result of update:check — the manual Settings-driven check against the public releases feed. Exists
  *  alongside electron-updater's silent flow because unsigned macOS builds can't auto-install; the user
  *  still deserves to SEE a newer version was published (Settings → About → Updates). */
@@ -2083,26 +1973,15 @@ export interface UpdateDownloadStart {
   reason?: string
 }
 
-/** Result of recall:export-plain — a user-initiated decrypted markdown copy of one saved meeting, so
- *  external tools (Claude local ingesting into the second brain, an email, an archive) can read it even
- *  when at-rest encryption is on. Always explicit per meeting; never a bulk decrypt. */
-export interface DiagnosticsExportResult {
-  ok: boolean
-  /** Folder the bundle was written to. */
-  path?: string
-  /** How many files were copied. */
-  files?: number
-  cancelled?: boolean
-  error?: string
-}
-
-export interface RecallExportPlainResult {
-  ok: boolean
-  /** Absolute path the copy was written to (absent when the user cancelled the save dialog). */
-  path?: string
-  cancelled?: boolean
-  error?: string
-}
+export type {
+  DiagnosticsExportResult,
+  ExportConflictResolution,
+  ExportKind,
+  ExportReceipt,
+  ExportRevealResult,
+  RecallExportPlainResult,
+  RecapPdfResult
+} from './export-types'
 
 /** Result of recall:backfillSpeakers (Speaker Intelligence) — `named` is how many transcript lines
  *  received a resolved display name; 0 is a normal, non-error outcome (no Teams transcript existed for
@@ -2215,50 +2094,6 @@ export interface BrainEntityNamesResult {
   names: string[]
 }
 
-// ─── MCP connections (CRM push + "Book next steps") ────────────────────────
-// Generalized from the single BidStack-only mcpCrm:* IPC channels. `connectionId` identifies WHICH
-// mcpConnections entry a call targets (id === kind in v1 — see McpConnectionSchema); main looks the
-// connection up in settings.mcpConnections rather than trusting an endpoint/key the renderer hands it,
-// same defense-in-depth as the old single-connection handlers.
-
-export const McpTestConnectionPayloadSchema = z.object({
-  connectionId: McpConnectionKindSchema,
-  endpointUrl: z.string().min(1, 'Enter the MCP endpoint URL.'),
-  apiKey: z.string().min(1, 'Enter the API key.'),
-  extraHeaders: z.record(z.string(), z.string()).default({})
-})
-export type McpTestConnectionPayload = z.infer<typeof McpTestConnectionPayloadSchema>
-
-export const McpSaveConnectionPayloadSchema = McpTestConnectionPayloadSchema.extend({
-  label: z.string().min(1, 'Name this connection.').max(60)
-})
-export type McpSaveConnectionPayload = z.infer<typeof McpSaveConnectionPayloadSchema>
-
-// connectionId is the KIND enum, never a free string: main feeds it straight into
-// mcpSecrets.ts's `key-mcp-<id>.bin` path, so an unconstrained value ('../../secret-key') would let a
-// compromised renderer rmSync an arbitrary .bin — including secret-key.bin, the AES file key that every
-// stored provider credential is encrypted under. mcpSecrets.ts rejects such an id on its own too; this
-// is the outer half of that pair. v1 keeps id === kind (see McpConnectionSchema).
-export const McpDisconnectPayloadSchema = z.object({
-  connectionId: McpConnectionKindSchema
-})
-export type McpDisconnectPayload = z.infer<typeof McpDisconnectPayloadSchema>
-
-// Push args are always a small, flat object built by Review.tsx (title/date/summary strings, or a task
-// title/description) — bound the shape so a tampered/buggy caller can't hand the MCP tool call an
-// unbounded or deeply-nested payload.
-const McpArgValueSchema = z.union([z.string().max(50_000), z.number(), z.boolean(), z.null()])
-export const McpPushPayloadSchema = z.object({
-  connectionId: McpConnectionKindSchema,
-  toolName: z.string().min(1, 'Choose an MCP tool to push to.'),
-  args: z
-    .record(z.string(), McpArgValueSchema)
-    .refine((a) => Object.keys(a).length <= 20, { message: 'Too many fields in the push payload.' }),
-  /** Basename of the saved meeting markdown — main re-reads frontmatter for confidential (never trust UI alone). */
-  meetingFile: z.string().min(1).max(260).optional()
-})
-export type McpPushPayload = z.infer<typeof McpPushPayloadSchema>
-
 /** Result of testing or saving an MCP connection — mirrors the SDK's listTools() discovery. */
 export interface McpConnectResult {
   ok: boolean
@@ -2297,139 +2132,9 @@ export const OutlookEventPayloadSchema = z.object({
 })
 export type OutlookEventPayload = z.infer<typeof OutlookEventPayloadSchema>
 
-// ─── Métis Local (on-device LLM) — bundled model readiness (see main/llm/local-models.ts) ─────────────
-// ipc.ts is bundled into the renderer too, so it cannot import local-models.ts (touches node:fs/electron
-// at module scope), so this structurally mirrors its renderer-safe summary. `.strict()` prevents a future
-// path, port, or session key from silently crossing the main-to-renderer boundary.
-
-/** Renderer-safe readiness for the installed compact model and optional downloaded models. A broken
- * bundle needs repair/reinstall; a failed optional download needs Retry, not a new installer. */
-export const LocalModelSummarySchema = z
-  .object({
-    id: z.string(),
-    label: z.string(),
-    minTotalRamGB: z.number(),
-    ready: z.boolean(),
-    source: z.enum(['bundled', 'download']).optional(),
-    unavailableReason: z
-      .enum([
-        'invalid-bundle',
-        'insufficient-ram',
-        'insufficient-disk',
-        'downloading',
-        'download-failed',
-        'not-downloaded'
-      ])
-      .nullable(),
-    /** 0..1 while `unavailableReason === 'downloading'`, 0 otherwise. */
-    downloadProgress: z.number().min(0).max(1),
-    /** Concrete refuse/fail reason while `unavailableReason === 'download-failed'`. */
-    downloadError: z.string().max(2000).nullable().optional()
-  })
-  .strict()
-export type LocalModelSummary = z.infer<typeof LocalModelSummarySchema>
-
-/** Payload for local:prewarm — a debounced live-meeting transcript tail (PLAN.md §4.4's pre-warm path),
- *  sent fire-and-forget from the renderer's instant-suggestions effect so the sidecar's per-slot KV cache
- *  stays hot between real suggest requests. The renderer already clips this to the same ~6000-char tail
- *  the suggest mode itself sends (llm/shared.ts's `.slice(-6000)`) before it ever reaches IPC; the 24000
- *  cap here is defense-in-depth against a compromised/malfunctioning renderer, not the real bound.
- *  M2-0430: `purpose: 'summary'` is the Stop-time warm of the summary slot. It carries the whole meeting
- *  so far (the recap's own prefix), bounded by the 80,000-char local summary transcript cap. */
-export const LocalPrewarmPayloadSchema = z.union([
-  z.object({ text: z.string().min(1).max(24_000), purpose: z.literal('suggest').optional() }),
-  z.object({ text: z.string().min(1).max(80_000), purpose: z.literal('summary') })
-])
-export type LocalPrewarmPayload = z.infer<typeof LocalPrewarmPayloadSchema>
-
-/** Content-free post-meeting latency spans (M2-0430), measured in the renderer from the Stop click. */
-export const WRITEUP_SPANS = ['stop_to_transcript_saved', 'stop_to_first_recap_token', 'stop_to_recap_done'] as const
-export type WriteupSpan = (typeof WRITEUP_SPANS)[number]
-export const WriteupSpanPayloadSchema = z
-  .object({
-    span: z.enum(WRITEUP_SPANS),
-    ms: z
-      .number()
-      .int()
-      .min(0)
-      .max(24 * 60 * 60_000)
-  })
-  .strict()
-export type WriteupSpanPayload = z.infer<typeof WriteupSpanPayloadSchema>
-
-/** Settings' view of Apple's on-device engine. 'unlicensed' needs the owner to accept the CLI terms. */
-export const APPLE_ENGINE_STATUSES = ['unsupported', 'disabled', 'available', 'unlicensed', 'unavailable'] as const
-export type AppleEngineStatus = (typeof APPLE_ENGINE_STATUSES)[number]
-
-// ─── Licensing (phone-home activation against a self-hosted license server; see main/license.ts) ──────
-export const LicenseActivatePayloadSchema = z.object({
-  serverUrl: z.string().min(1, 'Enter the license server URL.'),
-  licenseKey: z.string().min(1, 'Enter a license key.')
-})
-export type LicenseActivatePayload = z.infer<typeof LicenseActivatePayloadSchema>
-
-export const LicenseConfigPayloadSchema = z.object({
-  serverUrl: z.string().min(1, 'Enter the license server URL.')
-})
-export type LicenseConfigPayload = z.infer<typeof LicenseConfigPayloadSchema>
-
-/** Result of an activate/heartbeat call. `error` carries either the server's own code ('invalid' |
- *  'revoked' | 'expired' | 'seat_limit_reached') or a client-side code for cases the server never sees:
- *  'network' (unreachable or a malformed response) and 'not_activated' (heartbeat with no activation on
- *  file yet). Settings.tsx maps every code to plain-language copy. */
-export interface LicenseActivateResult {
-  ok: boolean
-  error?: string
-  companyName?: string
-  seatCap?: number
-  expiresAt?: number | null
-  /** Compact signed offline lease (MQA-282), when this server has lease signing configured. Absent on
-   *  an unconfigured/older server — additive-only, see license-server/README.md. */
-  lease?: string
-}
-
-/** Cached license state for display — read straight from settings, no network call (see the
- *  license:status handler). Deliberately excludes seatsUsed: that's only a point-in-time snapshot from
- *  the last activate/heartbeat response, not a live count, so the UI shows seatCap only. */
-export interface LicenseStatusResult {
-  licenseServerUrl: string
-  licenseCompanyName: string
-  licenseSeatCap: number
-  licenseExpiresAt: number | null
-  licenseValid: boolean
-  licenseLastValidatedAt: number
-  licenseGateEnabled: boolean
-  /** Act 5 (MQA-281/282) — live-verified lease/trial status, independent of licenseGateEnabled (see
-   *  main/license.ts's licenseDisplayStatus). null/false/0 whenever neither applies. */
-  leaseExpiresAt: number | null
-  trialActive: boolean
-  trialDaysRemaining: number
-}
-
-/** Startup-gate verdict for App.tsx's boot gate, derived by calling checkLicenseGrace() fresh on every
- *  call (see the license:gate handler in main/index.ts). Deliberately its own small shape rather than a
- *  field on LicenseStatusResult: license:status is gated behind requireAuth() (an SSO-signed-in check),
- *  but this channel must be reachable even when signed out — a revoked or unlicensed device has to learn
- *  that BEFORE burning an SSO round trip, not after (license outranks SSO in App.tsx's gate order). */
-export interface LicenseGateVerdict {
-  gateEnabled: boolean
-  allowed: boolean
-  reason?: 'not_activated' | 'expired_grace' | 'trial_expired'
-  leaseExpiresAt?: number
-  trialActive?: boolean
-  trialDaysRemaining?: number
-}
-
-/** GET /license/config's declared-intent pair (license-server's lib/license-gate.mjs) — informational
- *  only, read by the ActLicense onboarding scene. `error` mirrors LicenseActivateResult's client-side
- *  codes ('network' for unreachable/malformed; the server route itself never returns a business error). */
-export interface LicenseConfigResult {
-  ok: boolean
-  error?: string
-  licenseEnforcement?: boolean
-  licenseUiEnabled?: boolean
-  drift?: boolean
-}
+export * from './local-model-ipc'
+export * from './license-ipc'
+export * from './recall-meeting'
 
 export {
   LICENSE_ACTIVATION_OPEN,
@@ -2441,18 +2146,7 @@ export {
   type MemberLicenseStatus
 } from './license-types'
 
-export const CaptureResultSchema = z.object({
-  /** base64 JPEG, no data: prefix */
-  image: z.string(),
-  width: z.number(),
-  height: z.number(),
-  /** Epoch ms when the screenshot was captured or cache-filled; used for real freshness UI. */
-  capturedAt: z.number().int().nonnegative(),
-  /** True when the captured monitor didn't match the cursor's display (fell back to sources[0]);
-   *  the renderer surfaces a soft "captured a different monitor" notice. */
-  displayMismatch: z.boolean().optional()
-})
-export type CaptureResult = z.infer<typeof CaptureResultSchema>
+export { CaptureResultSchema, type CaptureResult } from './screen-observation'
 
 /** Result of the screen:context IPC — a pre-analyzed, on-device description of the current screen, or null
  *  when none is fresh (window changed / too old / feature off). The renderer uses a non-null result to take

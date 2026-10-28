@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, startTransition } from 'react'
 import type {
-  AskMode,
-  ChatTurn,
   PublicSettings,
   SettingsPatch,
   PlatformPermissions,
@@ -15,6 +13,13 @@ import type {
   SignInResult
 } from '@shared/ipc'
 import type { ProviderId } from '@shared/providers'
+import { composerAttachments } from './lib/composer-attachments'
+import { reportCardOutcomeAfterReceipt, reportDisplayReceiptWhenPainted } from './lib/display-receipt'
+import { lexicalDuplicateScore, SuggestionCardController } from './lib/duplicate-review'
+import { buildAskStart } from './lib/ask-start'
+import { getActiveMode } from './lib/active-mode'
+import type { AnswerState, AskRequest } from './lib/ask-types'
+export { useQuietRelease } from './lib/quiet-release'
 
 export function uid(): string {
   return Math.random().toString(36).slice(2) + Date.now().toString(36)
@@ -182,11 +187,7 @@ export function useAutoResize(): (el: HTMLElement | null) => void {
       // the next animation frame and would cancel that batch. Page Visibility is the explicit condition for
       // the frozen-safe fallback; timers are no help there because they are frozen alongside rAF.
       if (!rafRef.current) rafRef.current = requestAnimationFrame(measureAndPush)
-      if (
-        !microRef.current &&
-        typeof document !== 'undefined' &&
-        document.visibilityState === 'hidden'
-      ) {
+      if (!microRef.current && typeof document !== 'undefined' && document.visibilityState === 'hidden') {
         microRef.current = true
         void Promise.resolve().then(() => {
           microRef.current = false
@@ -207,62 +208,13 @@ export function useAutoResize(): (el: HTMLElement | null) => void {
   }, [])
 }
 
-export interface AnswerState {
-  id: string
-  text: string
-  streaming: boolean
-  /** Missing is legacy/unspecified; only the current request's successful terminal event is complete. */
-  completion?: 'pending' | 'complete' | 'incomplete'
-  error: string | null
-  prompt: string
-  // User-facing header (the claim/question being asked). The `prompt` is the engineered scaffold that
-  // goes to the model and must NEVER be shown; `label` is what the UI displays. Falls back to '' (hidden).
-  label?: string
-  kind?: 'answer' | 'factcheck' // drives the verdict-card rendering for fact-checks
-  // True when this answer was grounded in a screenshot (req.mode === 'vision') — drives the "Viewed
-  // screen" trust chip independent of `label`/`prompt`, so a real typed question can show as the header
-  // AND still carry the trust chip (previously the chip only showed when label was the literal string
-  // 'Viewed screen', which overwrote — and so could never coexist with — the user's actual question).
-  usedScreen?: boolean
-  // True when this answer ASKED for the screen fast path and main reported it had no screen context left
-  // to inject (MQA-180: the description expired, focus moved, or Private View went on between the ask and
-  // the send — routine on a Retry / "Go deeper" replay, which re-sends the intent flag minutes later).
-  // The badge above is already cleared by then; this is what lets the UI say WHY, instead of degrading
-  // silently — the same contract the live capture path holds for a failed capture.
-  screenMissed?: boolean
-  // True only for AMBIENT auto-suggestions (req.mode === 'suggest'). Marks the card as auto-answer.
-  // Ambient cards stay until Tony clicks or a new question replaces them. No TTL. Never auto-send.
-  ephemeral?: boolean
-  // Who is answering (from streamMeta, sent before any token) — lets the waiting UI name the brain
-  // ("Asking your Dust agent…") instead of an anonymous spinner. Follows the latest retry/failover.
-  provider?: ProviderId
-  tier?: 'base' | 'think' | 'deep'
-}
-
-export interface AskRequest {
-  mode: AskMode
-  prompt?: string
-  label?: string
-  kind?: 'answer' | 'factcheck'
-  /** When true, main runs secret-redaction over `prompt` (not just `transcript`). Set only when the
-   *  prompt embeds transcript-derived text (e.g. the fact-check transcript fallback) — never on a
-   *  user's typed question, which must never be altered. */
-  redactPrompt?: boolean
-  image?: string
-  transcript?: string
-  history?: ChatTurn[]
-  depth?: 'deeper' // set by "Go deeper" → ask for a fuller answer than the brief default
-  agentOverride?: string // pins a specific Dust agent sId regardless of tier routing (e.g. Spotlight Ref)
-  providerOverride?: ProviderId // forces this one request to a provider regardless of the active `provider` setting
-  // Screen fast-path: answer using main's pre-analyzed, on-device screen context instead of a fresh capture.
-  // A boolean intent only — main injects the actual description from its own cache (see screen-preprocess.ts).
-  wantsScreenContext?: boolean
-}
+export type { AnswerState, AskRequest } from './lib/ask-types'
 
 /** Owns the streaming answer lifecycle over IPC. */
 export function useAsk(): {
   answer: AnswerState | null
   run: (req: AskRequest) => string
+  currentId: () => string | null
   fail: (error: string, label?: string) => string
   retry: () => string
   deeper: () => string
@@ -292,15 +244,44 @@ export function useAsk(): {
   // onto it. If the request ends with no real output at all (onDone/onError with zero deltas), the stale
   // text is cleared then instead — so a copy/feedback action can never act on the wrong answer.
   const pendingReplaceRef = useRef(false)
-  const updateAnswer = useCallback((update: (current: AnswerState | null) => AnswerState | null): AnswerState | null => {
-    const next = update(answerRef.current)
-    answerRef.current = next
-    // All first-mount publications, including a fast terminal event, stay in the transition lane so
-    // lazy Answer/Copilot mounting cannot suspend synchronous input (React #426).
-    if (answerMountedRef.current) setAnswer(next)
-    else startTransition(() => setAnswer(next))
-    return next
-  }, [])
+  const updateAnswer = useCallback(
+    (update: (current: AnswerState | null) => AnswerState | null): AnswerState | null => {
+      const next = update(answerRef.current)
+      answerRef.current = next
+      // All first-mount publications, including a fast terminal event, stay in the transition lane so
+      // lazy Answer/Copilot mounting cannot suspend synchronous input (React #426).
+      if (answerMountedRef.current) setAnswer(next)
+      else startTransition(() => setAnswer(next))
+      return next
+    },
+    []
+  )
+
+  // G71: card identity and the guarded duplicate review. All review logic lives in SuggestionCardController.
+  const revisionRef = useRef(0) // monotonic per hook; bumps on every visible card change
+  const previousCardRef = useRef<{ askId: string; card: AnswerState } | null>(null)
+  const cardsRef = useRef<SuggestionCardController | null>(null)
+  const cards = useCallback((): SuggestionCardController => {
+    cardsRef.current ??= new SuggestionCardController({
+      reviewer: (previous, candidate) => lexicalDuplicateScore(previous, candidate),
+      setTimer: (fn, ms) => setTimeout(fn, ms),
+      clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
+      onRollback: (previous, replacedAskId) => {
+        if (answerRef.current?.id !== replacedAskId) return false
+        updateAnswer(() => ({ ...previous, revision: ++revisionRef.current }))
+        return true
+      },
+      onOutcome: reportCardOutcomeAfterReceipt
+    })
+    return cardsRef.current
+  }, [updateAnswer])
+  useEffect(
+    () => () => {
+      cardsRef.current?.dispose()
+      cardsRef.current = null // a remount (StrictMode) gets a fresh controller, never a disposed one
+    },
+    []
+  )
 
   const flush = useCallback((): void => {
     if (rafRef.current) cancelAnimationFrame(rafRef.current)
@@ -311,24 +292,33 @@ export function useAsk(): {
     const replace = pendingReplaceRef.current
     pendingRef.current = ''
     pendingReplaceRef.current = false
-    updateAnswer((a) => a && a.id === id ? { ...a, text: replace ? chunk : a.text + chunk } : a)
+    updateAnswer((a) => (a && a.id === id ? { ...a, text: replace ? chunk : a.text + chunk } : a))
   }, [updateAnswer])
 
-  const finishCurrent = useCallback((
-    completion: 'complete' | 'incomplete', error: string | null, retainPrevious = false
-  ): AnswerState | null => {
-    const id = idRef.current
-    if (!id) return answerRef.current
-    flush() // includes current tokens that have not reached their animation frame or first paint
-    idRef.current = '' // terminal ownership ends now; duplicate or late IPC events are inert
-    const noOutput = pendingReplaceRef.current
-    pendingReplaceRef.current = false
-    return updateAnswer((a) => a && a.id === id ? {
-      ...a, streaming: false, completion, error,
-      text: noOutput && !retainPrevious ? '' : a.text,
-      usedScreen: noOutput && !retainPrevious ? false : a.usedScreen
-    } : a)
-  }, [flush, updateAnswer])
+  const finishCurrent = useCallback(
+    (completion: 'complete' | 'incomplete', error: string | null, retainPrevious = false): AnswerState | null => {
+      const id = idRef.current
+      if (!id) return answerRef.current
+      flush() // includes current tokens that have not reached their animation frame or first paint
+      idRef.current = '' // terminal ownership ends now; duplicate or late IPC events are inert
+      if (completion === 'incomplete') cardsRef.current?.invalidate('incomplete')
+      const noOutput = pendingReplaceRef.current
+      pendingReplaceRef.current = false
+      return updateAnswer((a) =>
+        a && a.id === id
+          ? {
+              ...a,
+              streaming: false,
+              completion,
+              error,
+              text: noOutput && !retainPrevious ? '' : a.text,
+              usedScreen: noOutput && !retainPrevious ? false : a.usedScreen
+            }
+          : a
+      )
+    },
+    [flush, updateAnswer]
+  )
 
   useEffect(() => {
     const offDelta = window.toto.onDelta((d: StreamDelta) => {
@@ -339,13 +329,22 @@ export function useAsk(): {
       if (!firstTokenSentRef.current) {
         firstTokenSentRef.current = true
         flush()
+        // Painted-or-finished, not replaced: a newer request owning idRef means this card was swapped out.
+        if (lastReqRef.current?.mode === 'suggest') {
+          if (answerRef.current?.id === d.id) cards().painted(answerRef.current)
+          reportDisplayReceiptWhenPainted(d.id, () => idRef.current === d.id || !idRef.current)
+        }
       } else if (!rafRef.current) {
         rafRef.current = requestAnimationFrame(flush)
       }
     })
     const offDone = window.toto.onDone((d: StreamDone) => {
       if (!idRef.current || d.id !== idRef.current) return
-      finishCurrent('complete', null)
+      const final = finishCurrent('complete', null)
+      if (lastReqRef.current?.mode === 'suggest' && final?.id === d.id && final.completion === 'complete') {
+        const previous = previousCardRef.current
+        cards().completed(final, previous?.askId === d.id ? previous.card : null)
+      }
     })
     const offMeta = window.toto.onMeta((m: StreamMeta) => {
       if (!idRef.current || m.id !== idRef.current) return
@@ -359,17 +358,14 @@ export function useAsk(): {
               // the INTENT flag it sent, and on the fast path main decides at send time whether its
               // on-device description still existed (MQA-180). Absent = no verdict (plain/vision asks),
               // so the optimistic value stands.
-              ...(m.usedScreen === undefined
-                ? {}
-                : { usedScreen: m.usedScreen, screenMissed: !m.usedScreen })
+              ...(m.usedScreen === undefined ? {} : { usedScreen: m.usedScreen, screenMissed: !m.usedScreen })
             }
           : a
       )
     })
     const offErr = window.toto.onError((e: StreamError) => {
       if (!idRef.current || e.id !== idRef.current) return
-      // Cancellation detaches before IPC. Any still-owned error is real, even if its wording says
-      // "abort" or "cancel"; preserve current partial text without swallowing that failure.
+      // Cancellation detaches before IPC. A still-owned error is real even if it says "abort" or "cancel"; keep partial text, never swallow it.
       finishCurrent('incomplete', e.message)
     })
     return () => {
@@ -379,7 +375,7 @@ export function useAsk(): {
       offErr()
       if (rafRef.current) cancelAnimationFrame(rafRef.current)
     }
-  }, [finishCurrent, flush, updateAnswer])
+  }, [cards, finishCurrent, flush, updateAnswer])
 
   const resetBuffer = useCallback((): void => {
     pendingRef.current = ''
@@ -417,8 +413,17 @@ export function useAsk(): {
       //
       // Follow-up asks (Answer already mounted): paint synchronously so the first stream delta never races
       // a deferred transition and drops / delays TTFT.
+      const shown = answerRef.current
+      previousCardRef.current =
+        req.mode === 'suggest' && shown?.ephemeral && shown.completion === 'complete' && shown.text
+          ? { askId: id, card: shown }
+          : null
+      if (req.mode === 'suggest') cards().superseded()
+      else cardsRef.current?.invalidate('non-suggest')
       updateAnswer((prev) => ({
         id,
+        cardId: id,
+        revision: ++revisionRef.current,
         text: prev?.text ?? '',
         streaming: true,
         completion: 'pending',
@@ -426,30 +431,19 @@ export function useAsk(): {
         prompt: req.prompt ?? '',
         label: req.label,
         kind: req.kind,
+        outputIntent: req.outputIntent ?? 'direct',
         usedScreen: req.mode === 'vision' || !!req.wantsScreenContext,
-        ephemeral: req.mode === 'suggest'
+        ephemeral: req.mode === 'suggest',
+        modeId: getActiveMode()
       }))
-      void window.toto.ask({
-        id,
-        mode: req.mode,
-        prompt: req.prompt ?? '',
-        image: req.image,
-        transcript: req.transcript,
-        depth: req.depth,
-        kind: req.kind,
-        redactPrompt: req.redactPrompt,
-        agentOverride: req.agentOverride,
-        providerOverride: req.providerOverride,
-        wantsScreenContext: req.wantsScreenContext,
-        history: req.history ?? []
-      }).catch(() => {
+      void window.toto.ask({ ...buildAskStart(id, req), ...composerAttachments.takeForSend() }).catch(() => {
         // A rejected IPC start may have no stream event. Settle only its still-owned run, using local
         // copy rather than exposing arbitrary transport details. Late rejections cannot undo success.
         if (idRef.current === id) finishCurrent('incomplete', 'Could not start the response. Please try again.')
       })
       return id
     },
-    [resetBuffer, updateAnswer, finishCurrent]
+    [resetBuffer, updateAnswer, finishCurrent, cards]
   )
 
   const fail = useCallback(
@@ -462,7 +456,18 @@ export function useAsk(): {
       lastReqRef.current = null
       // Same #426 hazard/fix as run() above — fail() is the path a gate-free entry point (e.g. Spotlight
       // Ref with no ref agent configured) uses to mount <Answer> for the very first time in a session.
-      updateAnswer(() => ({ id, text: '', streaming: false, completion: 'incomplete', error, prompt: '', label }))
+      cardsRef.current?.invalidate('fail')
+      updateAnswer(() => ({
+        id,
+        cardId: id,
+        revision: ++revisionRef.current,
+        text: '',
+        streaming: false,
+        completion: 'incomplete',
+        error,
+        prompt: '',
+        label
+      }))
       return id
     },
     [resetBuffer, updateAnswer]
@@ -484,6 +489,8 @@ export function useAsk(): {
     const id = idRef.current
     idRef.current = ''
     resetBuffer()
+    cardsRef.current?.invalidate('clear')
+    revisionRef.current += 1
     updateAnswer(() => null)
     if (id) void window.toto.cancel(id)
   }, [resetBuffer, updateAnswer])
@@ -495,22 +502,29 @@ export function useAsk(): {
   // window — answers fresh, same as any other plain ask. Contamination-free beats replay-continuity.
   const retry = useCallback((): string => (lastReqRef.current ? run(lastReqRef.current) : ''), [run])
 
-  // "Go deeper": replay the last request (mode + image + transcript + history — subject to the same
-  // fresh-question boundary as retry above) with the depth flag set, so the model expands its answer.
-  const deeper = useCallback(
-    (): string => (lastReqRef.current ? run({ ...lastReqRef.current, depth: 'deeper' }) : ''),
-    [run]
-  )
+  // "Go deeper": replay the last request (mode + image + history — subject to the same fresh-question boundary
+  // as retry above) with the depth flag set, so the model expands its answer. It is a follow-up output: main
+  // builds its context from the conversation as it is now, never from what the first answer saw.
+  const deeper = useCallback((): string => {
+    const last = lastReqRef.current
+    if (!last) return ''
+    return run({
+      ...last,
+      depth: 'deeper',
+      ...(last.context ? { context: { ...last.context, kind: 'followup' } } : {})
+    })
+  }, [run])
+
+  const currentId = useCallback((): string | null => idRef.current || null, [])
 
   // Memoized so consumers (App.tsx passes this whole object around as a dependency) only see a new
   // identity when the answer itself actually changes — run/fail/retry/deeper/cancel/clear are already
   // useCallback-stable, so without this the returned object was a fresh literal on every render.
   return useMemo(
-    () => ({ answer, run, fail, retry, deeper, cancel, clear }),
-    [answer, run, fail, retry, deeper, cancel, clear]
+    () => ({ answer, run, currentId, fail, retry, deeper, cancel, clear }),
+    [answer, run, currentId, fail, retry, deeper, cancel, clear]
   )
 }
-
 
 /** Bound a boot IPC so a hung invoke (never settles) advances retries instead of spinning forever. */
 export const BOOT_IPC_TIMEOUT_MS = 2000

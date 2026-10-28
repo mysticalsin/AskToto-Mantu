@@ -13,6 +13,7 @@ import { decryptVault, encryptVault } from '../crypto'
 import { readIntegrationExtra, writeIntegrationExtraColumns } from '../connectors/data'
 import type { D1DatabaseLike } from '../d1'
 import { mintGatewayToken } from '../connectors/gateway-token'
+import { purposeSecret } from '../purpose-keys'
 import { getConnectorCatalogEntry } from '../connectors/catalog'
 import { oauthTokenNeedsRefresh, refreshOAuthToken, type OAuthTokenPayload } from '../connectors/oauth'
 import { seatAuthorizedForKeys } from '../fleet'
@@ -146,17 +147,22 @@ export function parseIntegrationScope(raw: string): IntegrationScope {
 export async function seatInScope(
   store: Pick<OperatorStore, 'listGroupMembers'>,
   scope: IntegrationScope,
-  seat: Pick<SeatRow, 'device_id' | 'sso_email'>,
+  seat: Pick<SeatRow, 'device_id'> & { sso_verified_email?: string | null },
   tier: string | null
 ): Promise<boolean> {
+  // E-mail membership uses only the Worker-verified identity; the device-claimed `sso_email` is untrusted.
+  const verifiedEmail = seat.sso_verified_email?.trim().toLowerCase() || null
   const tiers = scope.tiers ?? []
   const groups = scope.groups ?? []
   if (!tiers.length && !groups.length) return true
   if (tier && tiers.includes(tier)) return true
   for (const groupId of groups) {
     const members = await store.listGroupMembers(groupId)
-    // SEC-T H1 hotfix: device-claimed e-mail is unverified; e-mail membership grants nothing until verified identity ships (2.12).
-    const matched = members.some((m) => m.kind === 'device' && m.member === seat.device_id)
+    const matched = members.some(
+      (m) =>
+        (m.kind === 'device' && m.member === seat.device_id) ||
+        (m.kind === 'email' && verifiedEmail !== null && m.member.trim().toLowerCase() === verifiedEmail)
+    )
     if (matched) return true
   }
   return false
@@ -164,7 +170,7 @@ export async function seatInScope(
 
 async function entitledInScopeRows(
   store: Pick<OperatorStore, 'listIntegrationRows' | 'listGroupMembers'>,
-  seat: Pick<SeatRow, 'device_id' | 'sso_email'>,
+  seat: Pick<SeatRow, 'device_id' | 'sso_verified_email'>,
   tier: string | null
 ): Promise<IntegrationRow[]> {
   const rows = (await store.listIntegrationRows()).filter((r) => r.status === 'active')
@@ -179,7 +185,7 @@ async function entitledInScopeRows(
  *  if none. Carried on every heartbeat so the desktop knows to re-pull `/v1/integrations`. */
 export async function computeIntegrationsVersion(
   store: Pick<OperatorStore, 'listIntegrationRows' | 'listGroupMembers'>,
-  seat: Pick<SeatRow, 'device_id' | 'sso_email'>,
+  seat: Pick<SeatRow, 'device_id' | 'sso_verified_email'>,
   tier: string | null
 ): Promise<number> {
   const rows = await entitledInScopeRows(store, seat, tier)
@@ -215,7 +221,12 @@ export type DeliveredIntegration = DeliveredIntegrationDirect | DeliveredIntegra
 
 export async function handleIntegrationsSeat(
   store: OperatorStore,
-  env: { OPERATOR_VAULT_KEY?: string; OPERATOR_INGEST_SECRET: string; DB?: D1DatabaseLike },
+  env: {
+    OPERATOR_VAULT_KEY?: string
+    OPERATOR_INGEST_SECRET: string
+    OPERATOR_ROOT_SECRET?: string
+    DB?: D1DatabaseLike
+  },
   deviceId: string,
   now: number,
   /** Injected for the OAuth refresh's token-endpoint call (task item 4) - defaults to the ambient
@@ -262,6 +273,10 @@ export async function handleIntegrationsSeat(
         scopes: parseIntegrationScope(row.scope_json)
       })
     } else {
+      // Gateway tokens are signed with a purpose-derived key, never the legacy fleet secret. No root
+      // secret bound = no brokered delivery (fail closed).
+      const gatewayKey = await purposeSecret(env, 'gateway-token')
+      if (!gatewayKey) continue
       delivered.push({
         id: row.id,
         kind: row.kind,
@@ -269,7 +284,7 @@ export async function handleIntegrationsSeat(
         transport: extra.transport ?? 'rest',
         mode: 'brokered',
         endpoint: `/v1/mcp/${row.id}`,
-        gatewayToken: await mintGatewayToken(env.OPERATOR_INGEST_SECRET, deviceId, row.id, now),
+        gatewayToken: await mintGatewayToken(gatewayKey, deviceId, row.id, now),
         scopes: parseIntegrationScope(row.scope_json)
       })
     }

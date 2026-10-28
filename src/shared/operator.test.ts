@@ -8,8 +8,11 @@ import {
   formatUsdEstimate,
   mapAnthropicUsage,
   mapOpenAIUsage,
+  operatorManagedSeat,
   operatorUrlConfigured,
   projectOperatorIngestMetadata,
+  resolveOperatorCredential,
+  resolveOperatorTelemetryCredential,
   shouldSendAskText,
   unsupportedCacheUsage
 } from './operator'
@@ -266,8 +269,74 @@ describe('projectOperatorIngestMetadata', () => {
     })
   })
 
+  describe('voice_action (V08): the only fields are the allowlisted metadata', () => {
+    const record = {
+      event: 'voice_action',
+      id: 'va-123',
+      ts: 456,
+      source: 'hold',
+      actionId: 'desktop.create_note',
+      class: 'create',
+      outcome: 'done',
+      latencyBucket: 'under_1s'
+    }
+
+    it('keeps exactly id, ts, source, actionId, class, outcome and latencyBucket', () => {
+      expect(projectOperatorIngestMetadata(record)).toEqual(record)
+    })
+
+    it('drops every content-bearing field: transcript, title, query, app name, arguments, hash and nested objects', () => {
+      const projected = projectOperatorIngestMetadata({
+        ...record,
+        transcript: 'create a note called groceries',
+        text: 'groceries',
+        title: 'Groceries',
+        query: 'capital of France',
+        appName: 'Notes',
+        args: { title: 'Groceries' },
+        argsHash: 'a'.repeat(64),
+        preview: { title: 'Create a note in Notes', argument: 'Groceries' },
+        error: 'could not open https://private.example/customer'
+      })
+      expect(projected).toEqual(record)
+      expect(JSON.stringify(projected)).not.toMatch(/groceries|france|private|Notes/i)
+    })
+
+    it('drops a field whose value is outside its closed set, and never lets free text stand in for an action id', () => {
+      const projected = projectOperatorIngestMetadata({
+        ...record,
+        source: 'create a note called groceries',
+        class: 'groceries',
+        outcome: 'Opened Notes',
+        latencyBucket: '1234ms',
+        actionId: 'create a note called groceries'
+      })
+      expect(projected).toEqual({ event: 'voice_action', id: 'va-123', ts: 456 })
+    })
+
+    it('accepts only catalog and application action ids', () => {
+      for (const actionId of ['desktop.open_notes', 'desktop.google_search', 'apps.open', 'apps.focus', 'apps.quit']) {
+        expect(projectOperatorIngestMetadata({ ...record, actionId })).toMatchObject({ actionId })
+      }
+      expect(projectOperatorIngestMetadata({ ...record, actionId: 'groceries' })).not.toHaveProperty('actionId')
+    })
+
+    it('needs a safe id, and a record with no event type is still an Ask, never a voice action', () => {
+      expect(projectOperatorIngestMetadata({ ...record, id: 'not safe because of spaces' })).toBeNull()
+      expect(
+        projectOperatorIngestMetadata({ id: 'a-1', source: 'hold', actionId: 'desktop.open_notes' })
+      ).not.toHaveProperty('actionId')
+    })
+  })
+
   it('drops developer-efficiency metrics from every event payload', () => {
-    const devMetrics = { graphTokens: 1200, compactionTokens: 800, indexCommit: 'abc1234', searchCount: 9, devTokens: 5000 }
+    const devMetrics = {
+      graphTokens: 1200,
+      compactionTokens: 800,
+      indexCommit: 'abc1234',
+      searchCount: 9,
+      devTokens: 5000
+    }
     const sources = [
       { id: 'ask-1', ts: 1, outcome: 'ok', inputTokens: 3, ...devMetrics },
       { event: 'rating', id: 'rate-1', rating: 'up', ...devMetrics },
@@ -327,10 +396,34 @@ describe('projectOperatorIngestMetadata', () => {
     })
     expect(Object.keys(projected ?? {}).sort()).toEqual(
       [
-        'id', 'ts', 'mode', 'skillId', 'skillVersion', 'provider', 'model', 'ttftMs', 'totalMs',
-        'inputTokens', 'outputTokens', 'cacheRead', 'cacheWrite', 'cacheUncached', 'cacheStatus',
-        'cacheTtl', 'outcome', 'questionType', 'error', 'seatHash', 'os', 'appVersion', 'hostname',
-        'ssoEmail', 'license', 'licenseId', 'licenseLast4', 'lastIndexAt'
+        'id',
+        'ts',
+        'mode',
+        'skillId',
+        'skillVersion',
+        'provider',
+        'model',
+        'ttftMs',
+        'totalMs',
+        'inputTokens',
+        'outputTokens',
+        'cacheRead',
+        'cacheWrite',
+        'cacheUncached',
+        'cacheStatus',
+        'cacheTtl',
+        'outcome',
+        'questionType',
+        'error',
+        'seatHash',
+        'os',
+        'appVersion',
+        'hostname',
+        'ssoEmail',
+        'license',
+        'licenseId',
+        'licenseLast4',
+        'lastIndexAt'
       ].sort()
     )
   })
@@ -348,13 +441,40 @@ describe('projectOperatorIngestMetadata', () => {
     return [...read].sort()
   }
 
-  const SEAT_READ_KEYS = ['seatHash', 'os', 'appVersion', 'hostname', 'ssoEmail', 'license', 'licenseId', 'licenseLast4', 'lastIndexAt']
+  const SEAT_READ_KEYS = [
+    'seatHash',
+    'os',
+    'appVersion',
+    'hostname',
+    'ssoEmail',
+    'license',
+    'licenseId',
+    'licenseLast4',
+    'lastIndexAt'
+  ]
 
   it('freezes the input keys the ask path reads: a new projected field needs an explicit change here', () => {
     const frozen = [
-      'id', 'ts', 'mode', 'skillId', 'skillVersion', 'provider', 'model', 'ttftMs', 'totalMs',
-      'inputTokens', 'outputTokens', 'cacheRead', 'cacheWrite', 'cacheUncached', 'cacheStatus',
-      'cacheTtl', 'outcome', 'questionType', 'error', ...SEAT_READ_KEYS
+      'id',
+      'ts',
+      'mode',
+      'skillId',
+      'skillVersion',
+      'provider',
+      'model',
+      'ttftMs',
+      'totalMs',
+      'inputTokens',
+      'outputTokens',
+      'cacheRead',
+      'cacheWrite',
+      'cacheUncached',
+      'cacheStatus',
+      'cacheTtl',
+      'outcome',
+      'questionType',
+      'error',
+      ...SEAT_READ_KEYS
     ]
     expect(readKeys({ id: 'ask-reads', ts: 1, graphTokens: 1, devTokens: 1 })).toEqual([...frozen, 'event'].sort())
   })
@@ -367,7 +487,18 @@ describe('projectOperatorIngestMetadata', () => {
       expect(readKeys({ event, id: `${event}-1` })).toEqual(['event', 'id', 'ts', 'minutes', ...SEAT_READ_KEYS].sort())
     }
     expect(readKeys({ event: 'crm', id: 'c-1', status: 'failed' })).toEqual(
-      ['event', 'id', 'ts', 'status', 'connector', 'attempt', 'latencyMs', 'credentialSource', 'error', ...SEAT_READ_KEYS].sort()
+      [
+        'event',
+        'id',
+        'ts',
+        'status',
+        'connector',
+        'attempt',
+        'latencyMs',
+        'credentialSource',
+        'error',
+        ...SEAT_READ_KEYS
+      ].sort()
     )
   })
 
@@ -375,7 +506,9 @@ describe('projectOperatorIngestMetadata', () => {
     expect(projectOperatorIngestMetadata({ event: 'future-event', id: 'future-1', body: 'private' })).toBeNull()
     expect(projectOperatorIngestMetadata({ event: 'rating', id: 'contains private words', rating: 'up' })).toBeNull()
     expect(projectOperatorIngestMetadata({ event: 'crm', id: 'crm-1', status: 'made-up' })).toBeNull()
-    expect(projectOperatorIngestMetadata({ id: 'ask-unknown-error', outcome: 'error', error: 'Example Customer failed' })).toMatchObject({
+    expect(
+      projectOperatorIngestMetadata({ id: 'ask-unknown-error', outcome: 'error', error: 'Example Customer failed' })
+    ).toMatchObject({
       id: 'ask-unknown-error',
       error: 'unknown'
     })
@@ -386,5 +519,43 @@ describe('cacheBadge', () => {
   it('does not treat missing as a hit', () => {
     expect(cacheBadge({ cacheStatus: 'not-reported' })).toBe('not-reported')
     expect(cacheBadge({ cacheRead: 10 })).toBe('hit')
+  })
+})
+
+describe('transport split (O08)', () => {
+  const URL_OK = 'https://operator.test'
+  const LICENCE = 'METIS-OP-1.0123456789abcdef.1.2.AAAAAAAAAAAAAAAAAAAA'
+  const none = {}
+
+  it('telemetry accepts the reporting-only licence; the managed resolver never sees it', () => {
+    const auto = { operatorUrl: URL_OK, operatorReportingToken: LICENCE }
+    expect(resolveOperatorTelemetryCredential(auto, none)).toBe(LICENCE)
+    expect(resolveOperatorCredential(auto, none)).toBe('')
+    expect(operatorManagedSeat(auto, 'reporting', none)).toBe(false)
+  })
+
+  it('an admin licence or legacy secret is managed whatever the tier', () => {
+    expect(operatorManagedSeat({ operatorUrl: URL_OK, operatorLicenseToken: LICENCE }, null, none)).toBe(true)
+    expect(
+      operatorManagedSeat(
+        { operatorUrl: URL_OK, operatorLicenseToken: LICENCE, operatorLicenseOrigin: 'admin' },
+        'reporting',
+        none
+      )
+    ).toBe(true)
+    expect(operatorManagedSeat({ operatorUrl: URL_OK, operatorIngestSecret: 'legacy' }, 'reporting', none)).toBe(true)
+  })
+
+  it('an auto licence in the managed slot is managed only while the confirmed tier is a real tier', () => {
+    const promoted = { operatorUrl: URL_OK, operatorLicenseToken: LICENCE, operatorLicenseOrigin: 'sso' as const }
+    expect(operatorManagedSeat(promoted, 'metis', none)).toBe(true)
+    expect(operatorManagedSeat(promoted, 'metis-light', none)).toBe(true)
+    expect(operatorManagedSeat(promoted, 'reporting', none)).toBe(false)
+    expect(operatorManagedSeat(promoted, null, none)).toBe(false)
+  })
+
+  it('an unconfigured install is not managed', () => {
+    expect(operatorManagedSeat({ operatorUrl: URL_OK }, null, none)).toBe(false)
+    expect(operatorManagedSeat({}, null, none)).toBe(false)
   })
 })

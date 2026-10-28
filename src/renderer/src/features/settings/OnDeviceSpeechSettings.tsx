@@ -4,7 +4,11 @@ import { isWindows } from '../../lib/keys'
 import { FieldHint } from '../../components/ui'
 import { ManagedChip } from '../../ui/ManagedChip'
 import { ctl } from '../../ui/ctl'
-import { CoreAsrAssetsRow, WhisperQualityRow } from './AiSection'
+import { WhisperQualityRow } from './AiSection'
+import { CoreAsrAssetsRow } from './CoreAsrAssetsRow'
+import { OptionalComponentsSection, type OptionalComponentsBridge } from './OptionalComponentsSection'
+import { SpeechBackupStatus, useSpeechBackup } from './SpeechBackupStatus'
+import { parakeetOptionLabel } from './speech-backup-copy'
 import { SpeechPackSection, type SpeechPackBridge } from './SpeechPackSection'
 
 type SpeechSettings = Pick<PublicSettings, 'asrEngine' | 'asrQuality' | 'managedKeys'>
@@ -18,13 +22,25 @@ export function OnDeviceSpeechSettings({
 }: {
   settings: SpeechSettings
   patch: (p: Partial<PublicSettings>) => void
-  bridge: SpeechPackBridge
+  bridge: SpeechPackBridge & OptionalComponentsBridge
   bundled: boolean
 }): JSX.Element {
+  const speech = useSpeechBackup(bridge)
   return (
     <>
       <CoreAsrAssetsRow />
-      <SpeechPackSection bridge={bridge} selectedEngine={settings.asrEngine} />
+      {/* A lean package has no reviewed install: it downloads an on-device backup by itself and reports its real state. */}
+      {speech.lean === true ? (
+        <SpeechBackupStatus
+          bridge={bridge}
+          backup={speech.backup}
+          parakeet={speech.parakeet}
+          refresh={speech.refresh}
+        />
+      ) : speech.lean === false ? (
+        <SpeechPackSection bridge={bridge} selectedEngine={settings.asrEngine} />
+      ) : null}
+      <OptionalComponentsSection bridge={bridge} />
       <WhisperQualityRow bundled={bundled} settings={settings} patch={patch} />
       <div className="flex flex-col gap-1.5 px-1 py-1">
         <label className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
@@ -44,7 +60,7 @@ export function OnDeviceSpeechSettings({
           aria-label="Transcription engine"
           className={'w-full ' + ctl}
         >
-          <option value="parakeet">Parakeet · European languages</option>
+          <option value="parakeet">{parakeetOptionLabel(speech.lean === true, speech.backup)}</option>
           <option value="whisper">Whisper · multilingual</option>
           <option value="apple">Apple Speech · on-device{isWindows ? ' (macOS only)' : ''}</option>
         </select>

@@ -252,7 +252,10 @@ describe('MQA-134: a zero-token leg with nowhere left to fail over must not end 
   it('gates that terminal path through markDead instead of falling into streamDone', () => {
     // The shared failure closure can precede onDone; locate this completion-specific path after
     // its actual flush, not the first (error-path) failover expression elsewhere in the attempt.
-    const at = indexSrc.indexOf("if (!gotToken && provider !== 'local' && failover(", indexSrc.indexOf('paint(think.flush())'))
+    const at = indexSrc.indexOf(
+      "if (!gotToken && provider !== 'local' && failover(",
+      indexSrc.indexOf('paint(think.flush())')
+    )
     expect(at, 'the zero-token failover attempt was not found').toBeGreaterThan(-1)
     // Immediately after the failover attempt, before the local branch and before any success handling.
     const body = indexSrc.slice(at, at + 1400)
@@ -266,7 +269,7 @@ describe('MQA-134: a zero-token leg with nowhere left to fail over must not end 
     const at = indexSrc.indexOf("if (!gotToken && provider !== 'local') {")
     const body = indexSrc.slice(at, at + 700)
     // The markDead bail-out precedes the delete, so a suppressed leg never touches the combined handle.
-    expect(body.indexOf("markDead")).toBeLessThan(body.indexOf('streams.delete(req.id)'))
+    expect(body.indexOf('markDead')).toBeLessThan(body.indexOf('streams.delete(req.id)'))
   })
 })
 
@@ -281,7 +284,7 @@ describe('MQA-143/144: the race reports the right provider and releases its hand
   // then won, the UI's last streamMeta named the loser — the answer was attributed to a provider that
   // produced none of it.
   it('MQA-143: a losing leg never announces itself, and the winner re-asserts on its first token', () => {
-    const send = indexSrc.indexOf('win?.webContents.send(IPC.streamMeta')
+    const send = indexSrc.indexOf('turn.send(IPC.streamMeta')
     expect(send).toBeGreaterThan(-1)
     // The start-time announcement is gated on not having already lost.
     expect(indexSrc.slice(send - 220, send)).toMatch(/!race \|\| !race\.gate\.isLoser\(race\.leg\)/)
@@ -296,7 +299,7 @@ describe('MQA-143/144: the race reports the right provider and releases its hand
     // Success, the raced error, and both zero-token dead ends.
     const deletes = [...indexSrc.matchAll(/if \(race\) streams\.delete\(req\.id\)/g)]
     expect(deletes.length).toBeGreaterThanOrEqual(4)
-    const err = indexSrc.indexOf('win?.webContents.send(IPC.streamError, { id: req.id, message: friendly })')
+    const err = indexSrc.indexOf('turn.send(IPC.streamError, { id: req.id, message: friendly })')
     expect(err).toBeGreaterThan(-1)
     // Looking further back: the keep-substantial-answer branch (plus the Act 5 trial hook it also fires,
     // MQA-281) sits between the race delete and streamError — widened from 700 once noteQualifyingUse's
@@ -322,12 +325,23 @@ describe('MQA-161: the hedge backup is picked against every provider the primary
   it('MQA-161 — attempt() records the live provider chain of the primary leg', () => {
     const at = indexSrc.indexOf('const primaryChain: ProviderId[] = []')
     expect(at, 'no primaryChain — the hedge can still race the provider the primary moved to').toBeGreaterThan(-1)
-    const attemptAt = indexSrc.indexOf('const attempt = (provider: ProviderId')
+    const attemptAt = indexSrc.search(/const attempt = \(\s*provider: ProviderId/)
     expect(attemptAt).toBeGreaterThan(-1)
     // Recorded on ENTRY, before any eligibility work, so a provider the primary bounced off still counts.
-    expect(indexSrc.slice(attemptAt, attemptAt + 400)).toMatch(
-      /race\?\.leg === 'primary' &&[\s\S]*primaryChain\.push\(provider\)/
-    )
+    // The brain-context refresh follows the record and may defer the attempt while its async file proofs
+    // run: that single re-entry (`refreshed`) is the only return allowed before the first eligibility read.
+    const eligibilityAt = indexSrc.indexOf('const def = PROVIDERS[provider]', attemptAt)
+    expect(eligibilityAt).toBeGreaterThan(attemptAt)
+    const entry = indexSrc.slice(attemptAt, eligibilityAt).replace(/\/\/[^\n]*/g, '')
+    expect(entry).toMatch(/race\?\.leg === 'primary' &&[\s\S]*primaryChain\.push\(provider\)/)
+    const deferral = /if \(!refreshed\) return brain\.dispatch\([^\n]*\n/
+    // D5-3: a leg that already lost makes no attempt at all, so its pending retry cannot dispatch. That guard
+    // is the first statement and the only other return allowed before the first eligibility read.
+    const loserGuard = /if \(race && race\.gate\.isLoser\(race\.leg\)\) return\s*\n/
+    expect(entry).toMatch(deferral)
+    expect(entry.search(/primaryChain\.push\(provider\)/)).toBeLessThan(entry.search(deferral))
+    expect(entry.search(loserGuard)).toBeLessThan(entry.search(/primaryChain\.push\(provider\)/))
+    expect(entry.replace(deferral, '').replace(loserGuard, '')).not.toMatch(/\breturn\b/)
   })
 
   it('MQA-161 — startHedgeLeg excludes the whole chain, not just the original primary id', () => {

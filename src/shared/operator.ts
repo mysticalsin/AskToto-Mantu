@@ -3,6 +3,9 @@
  * Pure. Main and renderer agree on the same mapping so a missing provider field never becomes $0.
  */
 
+import { DESKTOP_ADAPTER_IDS } from './desktop-actions'
+import { encodeFilterEvent, parseFilterEventDetail } from './brain-filter-event'
+
 export type CacheBadge = 'hit' | 'write' | 'n/a' | 'not-reported'
 export type CacheTtl = '1h' | '5m' | '30m'
 export type AskOutcome = 'answered' | 'error' | 'thumbs-down'
@@ -20,6 +23,15 @@ export interface StreamCacheUsage {
 export const DEFAULT_OPERATOR_URL = 'https://metis-operator.tony-walteur.workers.dev'
 
 export const CF_CONNECT_PATH = '/cloudflare/connect'
+
+/** Owner-approved disclosure (2026-10-21), shown verbatim in onboarding and Settings › Privacy. Reporting has no
+ *  user opt-out; IT turns it off with the machine-wide `operatorReporting: false` policy key. */
+export const OPERATOR_REPORTING_DISCLOSURE =
+  "Métis reports usage and health, never meeting content, to your organisation's Métis Operator."
+
+/** Settings › Privacy detail under the disclosure: names the identity and location fields the payload carries. */
+export const OPERATOR_REPORTING_DETAIL =
+  "This includes your work email when you're signed in, this computer's name, the app version and an approximate city. Audio, transcripts, notes and questions are never sent."
 
 /** Narrow view of Node's `process.env`, read through `globalThis` so this file compiles under a
  *  WebWorker-lib tsconfig (the Operator Worker) without pulling @types/node into that project. */
@@ -44,6 +56,62 @@ export function resolveOperatorCredential(
     : ''
 }
 
+/** Tier a zero-config auto-enrolled seat receives from the Worker: usage and health reporting only. It carries
+ *  no entitlement, so it must never turn on entitlement enforcement, model policy, funded asks or speech authority. */
+export const OPERATOR_REPORTING_TIER = 'reporting'
+
+/** Where the active Operator credential came from. `admin` = a manual or MDM licence or the legacy secret. */
+export type OperatorLicenseOrigin = 'admin' | 'sso' | 'token'
+
+/** Persisted enrolment state. `enrolling` and `disabled` are transient or policy-derived and are never stored. */
+export type OperatorEnrollState = 'unenrolled' | 'enrolled' | 'revoked'
+
+/** What the UI shows about organisation reporting. */
+export type OperatorReportingStatus = 'off-by-policy' | 'pending' | 'enrolled' | 'revoked'
+
+export interface OperatorTransportSettings {
+  operatorUrl?: string
+  operatorLicenseToken?: string
+  operatorIngestSecret?: string
+  /** Licence minted by zero-config enrolment. Kept apart from `operatorLicenseToken` so every consumer of
+   *  `resolveOperatorCredential` (entitlements, model policy, skills, speech, funded asks) sees an auto seat
+   *  exactly as it sees an unconfigured install. */
+  operatorReportingToken?: string
+  operatorLicenseOrigin?: OperatorLicenseOrigin | null
+  operatorTier?: string | null
+}
+
+/**
+ * Telemetry transport credential: heartbeat, ingest and queue drain accept ANY credential, including the
+ * reporting-only licence from zero-config enrolment. Never use this for a gate or a managed feature.
+ */
+export function resolveOperatorTelemetryCredential(
+  settings: OperatorTransportSettings,
+  env: Record<string, string | undefined> = nodeEnv()
+): string {
+  return resolveOperatorCredential(settings, env) || settings.operatorReportingToken?.trim() || ''
+}
+
+/**
+ * Managed check: true only when the seat holds a credential an organisation administrator chose (admin or MDM
+ * licence, legacy secret, env secret), or an auto-minted licence that an administrator has since upgraded to a
+ * real tier. Entitlement gates, model policy, skills, integrations, speech authority, funded asks and the
+ * Settings Operator card all ask this, never the telemetry resolver. A `reporting`-tier seat is not managed and
+ * behaves exactly like an unconfigured install.
+ */
+export function operatorManagedSeat(
+  settings: OperatorTransportSettings,
+  snapshotTier: string | null | undefined = settings.operatorTier,
+  env: Record<string, string | undefined> = nodeEnv()
+): boolean {
+  if (!operatorUrlConfigured(settings, env) || !resolveOperatorCredential(settings, env)) return false
+  const autoMinted = settings.operatorLicenseOrigin === 'sso' || settings.operatorLicenseOrigin === 'token'
+  if (autoMinted && settings.operatorLicenseToken?.trim() && !settings.operatorIngestSecret?.trim()) {
+    return !!snapshotTier && snapshotTier !== OPERATOR_REPORTING_TIER
+  }
+  return true
+}
+
 /** HTTPS Operator `/cloudflare/connect`. Null if the base is not https. */
 export function cloudflareConnectHref(
   settings: { operatorUrl?: string } | null | undefined = {},
@@ -57,7 +125,7 @@ export function cloudflareConnectHref(
 /**
  * HTTPS Operator base for heartbeat / ingest / skills / Open Operator.
  * Settings → METIS_OPERATOR_URL → DEFAULT_OPERATOR_URL. Whitespace-only values are empty.
- * Empty Settings still phones home to the live Worker once an ingest secret is present.
+ * Empty Settings resolves to the shipped Worker, which every install reports to once it has enrolled.
  * Non-https overrides stay empty.
  */
 export function resolveOperatorBaseUrl(
@@ -96,7 +164,17 @@ export function shouldSendAskText(
   return false
 }
 
-const OPERATOR_EVENT_TYPES = new Set(['ask', 'rating', 'listen', 'recap', 'crm'])
+const OPERATOR_EVENT_TYPES = new Set(['ask', 'rating', 'listen', 'recap', 'crm', 'voice_action', 'brain_filter'])
+/**
+ * Voice action telemetry (V08, design section 9) is metadata only. Every field is a closed set, so no transcript,
+ * title, query or app name has a serialization path: the action is its catalog id (`apps.open` carries no app name).
+ */
+const VOICE_ACTION_SOURCES = new Set(['hold', 'wake', 'panel'])
+const VOICE_ACTION_IDS = new Set<string>([...DESKTOP_ADAPTER_IDS, 'apps.open', 'apps.focus', 'apps.quit'])
+const VOICE_ACTION_CLASSES = new Set(['read', 'reversible', 'create', 'send', 'type', 'delete'])
+const VOICE_ACTION_OUTCOMES = new Set(['done', 'failed', 'uncertain', 'cancelled', 'refused'])
+export const VOICE_ACTION_LATENCY_BUCKETS = ['under_1s', '1_2s', '2_5s', 'over_5s'] as const
+const VOICE_ACTION_LATENCY = new Set<string>(VOICE_ACTION_LATENCY_BUCKETS)
 const ASK_MODES = new Set(['answer', 'vision', 'suggest', 'summary', 'recap'])
 const ASK_OUTCOMES = new Set(['answered', 'error', 'thumbs-down'])
 const QUESTION_TYPES = new Set([
@@ -136,7 +214,9 @@ function putDefined(target: Record<string, unknown>, key: string, value: unknown
   if (value !== undefined) target[key] = value
 }
 
-function operatorErrorClass(raw: unknown): 'transient' | 'auth' | 'rate-limit' | 'usage-cap' | 'empty-response' | 'unknown' {
+function operatorErrorClass(
+  raw: unknown
+): 'transient' | 'auth' | 'rate-limit' | 'usage-cap' | 'empty-response' | 'unknown' {
   if (typeof raw !== 'string') return 'unknown'
   const value = raw.trim().toLowerCase()
   if (/rate.?limit|\b429\b|too many requests/.test(value)) return 'rate-limit'
@@ -153,7 +233,11 @@ function projectSeatMetadata(source: Record<string, unknown>, target: Record<str
   putDefined(target, 'appVersion', metadataIdentifier(source.appVersion, 64))
   putDefined(target, 'hostname', sanitizeOperatorHostname(source.hostname) ?? undefined)
   putDefined(target, 'ssoEmail', sanitizeOperatorSsoEmail(source.ssoEmail) ?? undefined)
-  putDefined(target, 'license', typeof source.license === 'string' && LICENSE_STATES.has(source.license) ? source.license : undefined)
+  putDefined(
+    target,
+    'license',
+    typeof source.license === 'string' && LICENSE_STATES.has(source.license) ? source.license : undefined
+  )
   putDefined(
     target,
     'licenseLast4',
@@ -191,6 +275,19 @@ export function projectOperatorIngestMetadata(raw: unknown): Record<string, unkn
     projected.rating = source.rating
   } else if (event === 'listen' || event === 'recap') {
     putDefined(projected, 'minutes', finiteNonNegative(source.minutes))
+  } else if (event === 'voice_action') {
+    const closed = (raw: unknown, allowed: ReadonlySet<string>): string | undefined =>
+      typeof raw === 'string' && allowed.has(raw) ? raw : undefined
+    putDefined(projected, 'source', closed(source.source, VOICE_ACTION_SOURCES))
+    putDefined(projected, 'actionId', closed(source.actionId, VOICE_ACTION_IDS))
+    putDefined(projected, 'class', closed(source.class, VOICE_ACTION_CLASSES))
+    putDefined(projected, 'outcome', closed(source.outcome, VOICE_ACTION_OUTCOMES))
+    putDefined(projected, 'latencyBucket', closed(source.latencyBucket, VOICE_ACTION_LATENCY))
+  } else if (event === 'brain_filter') {
+    // Content-free retention-filter counts (plan D8): the closed wire vocabulary of brain-filter-event.ts or nothing.
+    const parsed = typeof source.detail === 'string' ? parseFilterEventDetail(source.detail) : null
+    if (!parsed) return null
+    projected.detail = encodeFilterEvent(parsed)
   } else if (event === 'crm') {
     if (typeof source.status !== 'string' || !CRM_STATUSES.has(source.status)) return null
     projected.status = source.status
@@ -202,12 +299,24 @@ export function projectOperatorIngestMetadata(raw: unknown): Record<string, unkn
     }
     if (source.error !== undefined) projected.error = operatorErrorClass(source.error)
   } else {
-    putDefined(projected, 'mode', typeof source.mode === 'string' && ASK_MODES.has(source.mode) ? source.mode : undefined)
+    putDefined(
+      projected,
+      'mode',
+      typeof source.mode === 'string' && ASK_MODES.has(source.mode) ? source.mode : undefined
+    )
     putDefined(projected, 'skillId', metadataIdentifier(source.skillId, 80))
     putDefined(projected, 'skillVersion', metadataIdentifier(source.skillVersion, 40))
     putDefined(projected, 'provider', metadataIdentifier(source.provider, 48))
     putDefined(projected, 'model', metadataIdentifier(source.model, 120))
-    for (const key of ['ttftMs', 'totalMs', 'inputTokens', 'outputTokens', 'cacheRead', 'cacheWrite', 'cacheUncached']) {
+    for (const key of [
+      'ttftMs',
+      'totalMs',
+      'inputTokens',
+      'outputTokens',
+      'cacheRead',
+      'cacheWrite',
+      'cacheUncached'
+    ]) {
       putDefined(projected, key, finiteNonNegative(source[key]))
     }
     putDefined(
@@ -228,7 +337,9 @@ export function projectOperatorIngestMetadata(raw: unknown): Record<string, unkn
       typeof source.outcome === 'string' && ASK_OUTCOMES.has(source.outcome) ? source.outcome : undefined
     )
     projected.questionType =
-      typeof source.questionType === 'string' && QUESTION_TYPES.has(source.questionType) ? source.questionType : 'unknown'
+      typeof source.questionType === 'string' && QUESTION_TYPES.has(source.questionType)
+        ? source.questionType
+        : 'unknown'
     if (source.error !== undefined) projected.error = operatorErrorClass(source.error)
   }
 
@@ -241,11 +352,7 @@ export function promptCacheKey(mode: string, skillLockHash: string): string {
 }
 
 /** Cloud OpenAI only. llama-server and random OpenAI-compatible hosts are not this path. */
-export function isOpenAICloudCacheEligible(
-  providerId: string,
-  kind: string,
-  hasLlamaSlots: boolean
-): boolean {
+export function isOpenAICloudCacheEligible(providerId: string, kind: string, hasLlamaSlots: boolean): boolean {
   return providerId === 'openai' && kind === 'openai' && !hasLlamaSlots
 }
 
@@ -279,9 +386,9 @@ export function mapAnthropicUsage(usage: unknown, ttl: CacheTtl = '1h'): StreamC
     return { cacheStatus: 'not-reported', cacheTtl: ttl }
   }
   const u = usage as Record<string, unknown>
-  const creation = u.cache_creation && typeof u.cache_creation === 'object' ? (u.cache_creation as Record<string, unknown>) : null
-  const ttlWrite =
-    asInt(creation?.ephemeral_1h_input_tokens) ?? asInt(creation?.ephemeral_5m_input_tokens)
+  const creation =
+    u.cache_creation && typeof u.cache_creation === 'object' ? (u.cache_creation as Record<string, unknown>) : null
+  const ttlWrite = asInt(creation?.ephemeral_1h_input_tokens) ?? asInt(creation?.ephemeral_5m_input_tokens)
   const cacheWrite = asInt(u.cache_creation_input_tokens) ?? ttlWrite
   const cacheRead = asInt(u.cache_read_input_tokens)
   const cacheUncached = asInt(u.input_tokens)
@@ -356,8 +463,20 @@ export const LIST_PRICE_TABLE: {
   cachedInPerMTok?: number
   family: string
 }[] = [
-  { test: (m) => /@cf\/deepseek-ai\/deepseek-v4-flash/i.test(m), inputPerMTok: 0.44, outputPerMTok: 1.32, cachedInPerMTok: 0.014, family: 'Workers AI DeepSeek V4 Flash' },
-  { test: (m) => /@cf\/deepseek-ai\/deepseek-v4-pro/i.test(m), inputPerMTok: 1.32, outputPerMTok: 3.96, cachedInPerMTok: 0.044, family: 'Workers AI DeepSeek V4 Pro' },
+  {
+    test: (m) => /@cf\/deepseek-ai\/deepseek-v4-flash/i.test(m),
+    inputPerMTok: 0.44,
+    outputPerMTok: 1.32,
+    cachedInPerMTok: 0.014,
+    family: 'Workers AI DeepSeek V4 Flash'
+  },
+  {
+    test: (m) => /@cf\/deepseek-ai\/deepseek-v4-pro/i.test(m),
+    inputPerMTok: 1.32,
+    outputPerMTok: 3.96,
+    cachedInPerMTok: 0.044,
+    family: 'Workers AI DeepSeek V4 Pro'
+  },
   { test: (m) => /deepseek-v4-flash/i.test(m), inputPerMTok: 0.14, outputPerMTok: 0.28, family: 'DeepSeek V4 Flash' },
   { test: (m) => /deepseek-v4-pro/i.test(m), inputPerMTok: 0.55, outputPerMTok: 2.19, family: 'DeepSeek V4 Pro' },
   { test: (m) => /claude-opus/i.test(m), inputPerMTok: 15, outputPerMTok: 75, family: 'Claude Opus' },
@@ -414,11 +533,7 @@ export interface CostEstimate {
  * Estimate spend and cache savings from REAL fields. Returns null when cache fields were not reported
  * so the UI can hide rather than show $0.00.
  */
-export function estimateCacheCost(
-  u: StreamCacheUsage,
-  model: string,
-  provider?: string
-): CostEstimate | null {
+export function estimateCacheCost(u: StreamCacheUsage, model: string, provider?: string): CostEstimate | null {
   if (u.cacheStatus === 'n/a' || u.cacheStatus === 'not-reported') return null
   if (u.cacheRead === undefined && u.cacheWrite === undefined && u.cacheUncached === undefined) return null
   const price = listPriceFor(model)
@@ -436,7 +551,10 @@ export function estimateCacheCost(
   const readMult = isAnthropic ? CACHE_PRICE_MULT.anthropicRead : CACHE_PRICE_MULT.openaiRead
   const inputUsd = (tok: number, mult: number): number => (tok / 1_000_000) * price.inputPerMTok * mult
   const spend =
-    inputUsd(uncached, 1) + inputUsd(write, writeMult) + inputUsd(read, readMult) + (out / 1_000_000) * price.outputPerMTok
+    inputUsd(uncached, 1) +
+    inputUsd(write, writeMult) +
+    inputUsd(read, readMult) +
+    (out / 1_000_000) * price.outputPerMTok
   const fullInput = inputUsd(uncached + write + read, 1)
   const cachedInput = inputUsd(uncached, 1) + inputUsd(write, writeMult) + inputUsd(read, readMult)
   return {

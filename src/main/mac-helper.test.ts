@@ -21,6 +21,14 @@ import {
   getBundleCopies,
   parseCodeIdentity,
   parseBundleCopies,
+  macTccStatusSpawnSpec,
+  macWatchModifiersSpawnSpec,
+  macSpeakArgs,
+  macSpeakSpawnSpec,
+  macSpeakVoicesSpawnSpec,
+  watchModifiersArgs,
+  parseTccStatus,
+  getTccStatus,
   type OcrResult
 } from './mac-helper'
 import { formatCommand, releasePlans } from '../../scripts/release/orchestrate.mjs'
@@ -283,5 +291,130 @@ describe('packaging locks from the Sonnet audit (source-scan)', () => {
     expect(buildIdx).toBeGreaterThan(-1)
     expect(checkIdx).toBeGreaterThan(buildIdx)
     expect(ebIdx).toBeGreaterThan(checkIdx)
+  })
+})
+
+describe('tcc-status (G10 — read-only Input Monitoring and Automation probes)', () => {
+  it('spawn specs name the probe, and the bundle id only for automation', () => {
+    const listen = macTccStatusSpawnSpec('listen-event')
+    const automation = macTccStatusSpawnSpec('automation', 'com.apple.systemevents')
+    if (existsSync(macHelperPath())) {
+      expect(listen).toEqual({ command: macHelperPath(), args: ['tcc-status', 'listen-event'] })
+      expect(automation).toEqual({
+        command: macHelperPath(),
+        args: ['tcc-status', 'automation', 'com.apple.systemevents']
+      })
+    } else {
+      expect(listen).toBeNull()
+      expect(automation).toBeNull()
+    }
+  })
+
+  it('an automation probe without a plausible bundle id never spawns', () => {
+    for (const bad of [undefined, '', '-x', 'a b', 'com.apple.systemevents; rm', '../x']) {
+      expect(macTccStatusSpawnSpec('automation', bad)).toBeNull()
+    }
+  })
+
+  it('degrades to null (never throws) where the helper cannot exist', async () => {
+    const originalPlatform = process.platform
+    try {
+      Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+      expect(macTccStatusSpawnSpec('listen-event')).toBeNull()
+      await expect(getTccStatus('listen-event')).resolves.toBeNull()
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    }
+  })
+
+  it('parses the documented JSON and rejects anything else', () => {
+    for (const status of ['granted', 'denied', 'unknown'] as const) {
+      expect(parseTccStatus(JSON.stringify({ status }))).toBe(status)
+    }
+    expect(parseTccStatus(JSON.stringify({ status: 'prompted' }))).toBeNull()
+    expect(parseTccStatus('garbage')).toBeNull()
+    expect(parseTccStatus('')).toBeNull()
+  })
+
+  it('the Swift side is a read-only preflight: it never calls a request or prompt API', () => {
+    const source = readFileSync(join(REPO_ROOT, 'native', 'mac-helper', 'main.swift'), 'utf8')
+    const swift = source.replace(/\/\/[^\r\n]*/g, '') // comments may name the calls they avoid
+    expect(swift).toMatch(/case "tcc-status":/)
+    expect(swift).toMatch(/CGPreflightListenEventAccess\(\)/)
+    expect(swift).toMatch(/AEDeterminePermissionToAutomateTarget\([^\r\n]*, false\)/)
+    expect(swift).not.toMatch(/CGRequestListenEventAccess|AXIsProcessTrustedWithOptions/)
+  })
+})
+
+describe('watch-modifiers (V01 — the voice hold chord helper)', () => {
+  it('spawn spec names the subcommand and a bounded poll interval', () => {
+    const spec = macWatchModifiersSpawnSpec()
+    if (existsSync(macHelperPath())) {
+      expect(spec).toEqual({ command: macHelperPath(), args: ['watch-modifiers', '--interval-ms', '40'] })
+      expect(macWatchModifiersSpawnSpec(100)?.args).toEqual(['watch-modifiers', '--interval-ms', '100'])
+    } else {
+      expect(spec).toBeNull()
+    }
+  })
+
+  it('clamps the interval to the 20-200 ms range the helper accepts, and falls back on non-integers', () => {
+    expect(watchModifiersArgs(40)).toEqual(['watch-modifiers', '--interval-ms', '40'])
+    expect(watchModifiersArgs(1)[2]).toBe('20')
+    expect(watchModifiersArgs(5_000)[2]).toBe('200')
+    expect(watchModifiersArgs(Number.NaN)[2]).toBe('40')
+    expect(watchModifiersArgs(33.7)[2]).toBe('40')
+  })
+
+  it('degrades to null where the helper cannot exist', () => {
+    const originalPlatform = process.platform
+    try {
+      Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+      expect(macWatchModifiersSpawnSpec()).toBeNull()
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    }
+  })
+})
+
+describe('speak (G27 — spoken replies through AVSpeechSynthesizer)', () => {
+  it('builds argv with an explicit installed voice and a clamped rate, and never any text', () => {
+    expect(macSpeakArgs('com.apple.voice.compact.en-US.Samantha', 1)).toEqual([
+      'speak',
+      '--voice',
+      'com.apple.voice.compact.en-US.Samantha',
+      '--rate',
+      '1'
+    ])
+    expect(macSpeakArgs('com.apple.voice.compact.en-US.Samantha', 1.25)).toEqual([
+      'speak',
+      '--voice',
+      'com.apple.voice.compact.en-US.Samantha',
+      '--rate',
+      '1.25'
+    ])
+    expect(macSpeakArgs('com.apple.voice.compact.en-US.Samantha', 0.1)[4]).toBe('0.5')
+    expect(macSpeakArgs('com.apple.voice.compact.en-US.Samantha', 9)[4]).toBe('1.5')
+    expect(macSpeakArgs('com.apple.voice.compact.en-US.Samantha', Number.NaN)[4]).toBe('1')
+  })
+
+  it('has spawn specs that degrade to null where the helper cannot exist', () => {
+    const present = existsSync(macHelperPath())
+    expect(macSpeakSpawnSpec('com.apple.voice.compact.en-US.Samantha', 1)).toEqual(
+      present
+        ? {
+            command: macHelperPath(),
+            args: ['speak', '--voice', 'com.apple.voice.compact.en-US.Samantha', '--rate', '1']
+          }
+        : null
+    )
+    expect(macSpeakVoicesSpawnSpec()).toEqual(present ? { command: macHelperPath(), args: ['speak-voices'] } : null)
+    const originalPlatform = process.platform
+    try {
+      Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+      expect(macSpeakSpawnSpec('com.apple.voice.compact.en-US.Samantha', 1)).toBeNull()
+      expect(macSpeakVoicesSpawnSpec()).toBeNull()
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    }
   })
 })

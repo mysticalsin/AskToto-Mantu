@@ -35,7 +35,8 @@ async function metadataFilesPresent(paths: readonly string[]): Promise<boolean> 
 
 async function parakeetReady(options: AsrMetadataReadinessOptions, dir: string): Promise<boolean> {
   if (options.profile.profile === 'lean') {
-    return options.selectedEngine === 'parakeet' ? options.resolveLeanComponent('parakeet') : false
+    // Lean Parakeet is the backup and resolves whatever engine is selected (gated by the backup state).
+    return options.resolveLeanComponent('parakeet')
   }
   return metadataFilesPresent(options.parakeetFiles.map((name) => join(dir, name)))
 }
@@ -46,6 +47,17 @@ async function whisperFloorReady(options: AsrMetadataReadinessOptions, root: str
   }
   const dir = join(root, ...options.whisperFloorId.split('/'))
   return metadataFilesPresent(options.whisperFloorFiles.map((name) => join(dir, name)))
+}
+
+/** Cheap selected-engine Whisper readiness; metadata presence is not model integrity evidence. */
+export async function whisperMetadataStatusReady(options: AsrMetadataReadinessOptions): Promise<boolean> {
+  if (options.profile.profile === null) return false
+  if (options.profile.profile === 'lean') {
+    return options.selectedEngine === 'whisper' ? options.resolveLeanComponent('whisper') : false
+  }
+  if (options.packaged) return whisperFloorReady(options, options.bundledModelsRoot)
+  if (await whisperFloorReady(options, options.bundledModelsRoot)) return true
+  return whisperFloorReady(options, options.userDataModelsRoot)
 }
 
 /** Cheap status-only metadata checks. Operational model gates keep their content validation separately. */

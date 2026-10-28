@@ -1,5 +1,6 @@
 import { OPERATOR_LICENSE_HEADER } from '../../src/shared/operator-hmac'
-import { operatorLicenseLast4, verifyOperatorLicense, type OperatorLicenseClaims } from '../../src/shared/operator-license'
+import { operatorLicenseLast4, type OperatorLicenseClaims } from '../../src/shared/operator-license'
+import { licenseVerifySecrets, verifyLicenseToken, type PurposeKeyEnv } from './purpose-keys'
 import { sha256Hex } from './crypto'
 import { timingSafeEqualHex, verifyIngestHmac, type HmacCheck, type HmacFail } from './hmac'
 import type { IssuedLicenseRow, OperatorStore, SeatRow } from './store'
@@ -46,21 +47,30 @@ export async function verifyDeviceRequest(
   bodyText: string,
   serverSecret: string,
   store: OperatorStore,
-  now: number
+  now: number,
+  keyEnv?: PurposeKeyEnv
 ): Promise<DeviceAuth | HmacFail> {
   const licenseHeader = request.headers.get(OPERATOR_LICENSE_HEADER)
   if (licenseHeader === null) {
     // The no-licence path proves knowledge of the fleet-wide secret, not a device. It is retired on a
     // fixed date so every seat has moved to a per-device licence signature before it stops working.
     if (now >= LEGACY_FLEET_HMAC_SUNSET_MS) {
-      return refused('legacy-hmac-retired', 'Unlicensed device requests are no longer accepted. Activate a Métis licence.', 401)
+      return refused(
+        'legacy-hmac-retired',
+        'Unlicensed device requests are no longer accepted. Activate a Métis licence.',
+        401
+      )
     }
     return verifyIngestHmac(request, bodyText, serverSecret, now, (nonce) => store.takeNonce(nonce, now))
   }
   const token = licenseHeader.trim()
-  const mintingSecret = serverSecret?.trim() || ''
-  if (!mintingSecret) return refused('license-unavailable', 'Licence verification is temporarily unavailable.', 503)
-  const verified = await verifyOperatorLicense(mintingSecret, token, now)
+  // Licences verify under the purpose-derived key; the legacy secret only covers pre-derivation licences
+  // until LEGACY_LICENSE_VERIFY_SUNSET_MS (purpose-keys.ts). Each is still bound to its issued_licenses row.
+  const env: PurposeKeyEnv = { ...keyEnv, OPERATOR_INGEST_SECRET: serverSecret?.trim() || '' }
+  if ((await licenseVerifySecrets(env, now)).length === 0) {
+    return refused('license-unavailable', 'Licence verification is temporarily unavailable.', 503)
+  }
+  const verified = await verifyLicenseToken(env, token, now)
   if (!verified.ok) {
     return verified.error === 'expired'
       ? refused('license-expired', 'This Métis licence has expired.')
@@ -70,10 +80,7 @@ export async function verifyDeviceRequest(
   const hmac = await verifyIngestHmac(request, bodyText, token, now)
   if (!hmac.ok) return hmac
   const keyHash = await sha256Hex(token)
-  const [issued, seat] = await Promise.all([
-    store.getIssuedLicense(verified.claims.jti),
-    store.getSeat(hmac.deviceId)
-  ])
+  const [issued, seat] = await Promise.all([store.getIssuedLicense(verified.claims.jti), store.getSeat(hmac.deviceId)])
   const failure = issuedLicenseFailure(issued, seat, verified.claims, keyHash, hmac.deviceId, now)
   if (failure) return failure
   // Only setup's heartbeat may select a different licence. All other calls must use the licence
@@ -90,8 +97,10 @@ export async function verifyDeviceRequest(
       store.getIssuedLicense(verified.claims.jti),
       store.getSeat(hmac.deviceId)
     ])
-    return issuedLicenseFailure(currentLicense, currentSeat, verified.claims, keyHash, hmac.deviceId, now)
-      ?? refused('license-device', 'This Métis licence could not be linked to this device.')
+    return (
+      issuedLicenseFailure(currentLicense, currentSeat, verified.claims, keyHash, hmac.deviceId, now) ??
+      refused('license-device', 'This Métis licence could not be linked to this device.')
+    )
   }
   return { ...hmac, license: { jti: verified.claims.jti, last4: operatorLicenseLast4(token) } }
 }
@@ -101,7 +110,5 @@ export function withVerifiedLicense(
   body: Record<string, unknown>,
   license?: VerifiedDeviceLicense
 ): Record<string, unknown> {
-  return license
-    ? { ...body, license: 'licensed', licenseId: license.jti, licenseLast4: license.last4 }
-    : body
+  return license ? { ...body, license: 'licensed', licenseId: license.jti, licenseLast4: license.last4 } : body
 }

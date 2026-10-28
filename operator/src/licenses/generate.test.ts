@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { mintOperatorLicense } from './generate'
 import { memoryStore } from '../store'
 import { verifyOperatorLicense } from '../../../src/shared/operator-license'
-import { TEST_INGEST_SECRET } from '../test-fixtures'
+import { testPurposeKey, TEST_INGEST_SECRET, TEST_ROOT_SECRET } from '../test-fixtures'
 import type { AdminCtx, Env } from '../routes/admin-ctx'
 
 const NOW = 1_725_000_000_000
@@ -10,6 +10,7 @@ const NOW = 1_725_000_000_000
 function env(overrides: Partial<Env> = {}): Env {
   return {
     OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET,
+    OPERATOR_ROOT_SECRET: TEST_ROOT_SECRET,
     OPERATOR_PROMPT_KEY: 'unused',
     OPERATOR_SKILL_PRIVATE_KEY: 'unused',
     ...overrides
@@ -41,7 +42,7 @@ describe('mintOperatorLicense', () => {
     expect(stored?.last4).toBe(result.last4)
     expect(JSON.stringify(stored)).not.toContain(result.token)
 
-    const verified = await verifyOperatorLicense(TEST_INGEST_SECRET, result.token, NOW)
+    const verified = await verifyOperatorLicense(await testPurposeKey('license'), result.token, NOW)
     expect(verified.ok).toBe(true)
   })
 
@@ -89,9 +90,15 @@ describe('mintOperatorLicense', () => {
     expect(await c.store.listAudit(10)).toHaveLength(0)
   })
 
-  it('rejects when the Operator ingest secret is missing', async () => {
-    const c = ctx({ env: env({ OPERATOR_INGEST_SECRET: '' }) })
+  it('rejects when the Operator root signing secret is missing, even with the legacy ingest secret bound', async () => {
+    const c = ctx({ env: env({ OPERATOR_ROOT_SECRET: '' }) })
     const result = await mintOperatorLicense(c, { days: 30, actor: c.email })
-    expect(result).toEqual({ ok: false, error: 'Operator ingest secret missing', status: 503 })
+    expect(result).toEqual({ ok: false, error: 'Operator root signing secret missing', status: 503 })
+  })
+
+  it('rejects when the root secret equals the legacy ingest secret', async () => {
+    const c = ctx({ env: env({ OPERATOR_ROOT_SECRET: TEST_INGEST_SECRET }) })
+    const result = await mintOperatorLicense(c, { days: 30, actor: c.email })
+    expect(result).toMatchObject({ ok: false, status: 503 })
   })
 })

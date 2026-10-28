@@ -37,9 +37,9 @@ directories:
 electronDownload:
   force: false
   checksums:
-    electron-v43.6.0-darwin-arm64.zip: 5183a2b15d013517386edd9f1ea8e3402755f6c3ea17893f92acb20052f3a2e7
-    electron-v43.6.0-darwin-x64.zip: 27f0ba89978e6a8a2fea212f8be8b114a60f5747df41f42f424b8b0131477ec4
-    electron-v43.6.0-win32-x64.zip: 4140545d6ed47b59c35900f266dea6c02f4a5496069ece7f6e7bc825e0d959c2
+    electron-v43.8.3-darwin-arm64.zip: 08e693ae36cfd230105aabe70c626b1a243c13534a529c35a80c1b87cb8da7b4
+    electron-v43.8.3-darwin-x64.zip: 3e16ccaed7473a763e1a8cd16e8f17e796229d2a269b9c36bfbb6d93a6ba8443
+    electron-v43.8.3-win32-x64.zip: 98efbd2d1c7bd44150c0aa800cd9ac5fefcefd2d44fd94958a95d6744d86c6de
 files:
   - out/**/*
   - package.json
@@ -60,6 +60,20 @@ files:
   - '!out/renderer/assets/ort-wasm-*.wasm'
   - '!**/*.d.ts'
 asar: true
+# Electron fuses (SEC-T H3), flipped by electron-builder at pack time right before signing. Local malware must not be
+# able to launch the signed binary with its own code (NODE_OPTIONS, --inspect) or swap app.asar and inherit Métis's
+# mic/screen permissions. scripts/check-electron-fuses.mjs reads the finished package and fails on any drift;
+# scripts/lib/electron-fuses.mjs holds the policy and scripts/lib/electron-fuses.test.ts pins this block to it.
+# runAsNode is off: the managed Claude/Codex/Dust CLIs and the managed npm install run on the vendored managed Node
+# (src/main/managed-node.ts, extraResources managed-node/* in every package profile), never process.execPath with
+# ELECTRON_RUN_AS_NODE=1. Keep the policy module in step.
+electronFuses:
+  runAsNode: false
+  enableCookieEncryption: true
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
 # Native addons (.node) must live outside the asar to be loadable at runtime. sherpa-onnx-node (Parakeet
 # engine) + its per-platform binary packages are unpacked here so they ship + load in the installed app.
 # onnxruntime-node + sharp are @huggingface/transformers' own Node-backend native deps (main/whisper-import.ts,
@@ -73,6 +87,14 @@ asarUnpack:
   # FITO-185-W: Chromium media pipeline cannot decode <video>/<audio> from inside app.asar
   # (OS open). Unpack Vite-emitted Act 1 hero mp4 so file:// can play after asar→unpacked rewrite.
   - '**/*.mp4'
+# PACKAGE PROFILES. The release profile is `lean` (METIS_PACKAGE_PROFILE=lean, built by scripts/lean-release.mjs
+# through scripts/lib/lean-release-plan.mjs): scripts/before-pack.mjs replaces this whole extraResources list with a
+# staged core set (build/lean-stage/resources) that carries no local model, speech model or inference runtime. The
+# local LLM, Whisper and Parakeet are optional components, described in
+# src/main/features/components/speech-pack/optional-component-descriptors.ts and offered with consent.
+# Everything below is the LEGACY `full` profile (dist, dist:local, dist:win, release*): it stays buildable for 1.9.x
+# hotfixes and so an install upgraded in place from 1.9.7 keeps working. Do not add a payload here without saying
+# which profile it is for.
 extraResources:
   - from: build/speech-pack-profile.json
     to: speech-pack-profile.json
@@ -94,6 +116,9 @@ extraResources:
     to: tray
   - from: resources/graphify_runner.py
     to: graphify_runner.py
+  # G24: Windows dictation helper script (UI Automation + SendInput), run by powershell.exe -File. Harmless on macOS.
+  - from: resources/win-ax
+    to: win-ax
   - from: THIRD_PARTY_NOTICES.md
     to: THIRD_PARTY_NOTICES.md
   # The existing compact Local AI default ships ready for offline opt-in. Copy only its reviewed
@@ -135,6 +160,14 @@ extraResources:
     to: ort
   - from: resources/runtime-assets-manifest.json
     to: runtime-assets-manifest.json
+  # App-owned Sigstore trust snapshot and acquisition receipt. The reviewed runtime catalog pins the
+  # exact root bytes/source; candidate runtime rows remain empty until native payload promotion is reviewed.
+  - from: resources/runtime-catalog.json
+    to: runtime-catalog.json
+  - from: resources/runtime-trust/sigstore-trusted-root.json
+    to: runtime-trust/sigstore-trusted-root.json
+  - from: resources/runtime-trust/acquisition-receipt.json
+    to: runtime-trust/acquisition-receipt.json
   # Locked conversation-mode skills + shared humanizer + Ask caveman. Hashed in src/shared/mode-skills.lock.json.
   # Main verifies SHA-256 on load; a tampered file fails the ask out loud.
   - from: skills
@@ -150,6 +183,15 @@ extraResources:
   # into the package. The blob is OBFUSCATION, not secrecy — extractable with effort; see docs/CLOUDFLARE.md.
   - from: build/cloudflare-embed
     to: cloudflare-embed
+  # Build-embedded Operator enrolment token (src/main/embedded-operator-enroll.ts). Same shape as the
+  # cloudflare-embed directory above: tracked via .gitkeep, EMPTY on a build with no token (that build
+  # enrols through SSO only), and otherwise holding the AES-256-GCM blob enroll.json written by
+  # scripts/embed-operator-enroll-token.mjs. scripts/check-embedded-operator-enroll.mjs gates every chain.
+  # Obfuscated, not secret: the token is scoped to enrolment on the Worker, `reporting` tier, capped, revocable.
+  # The lean package profile stages this directory too (scripts/prepare-lean-package-stage.mjs), empty or holding
+  # the blob, and scripts/check-embedded-operator-enroll.mjs checks the packaged copy against what was staged.
+  - from: build/operator-embed
+    to: operator-embed
   # Operator skill-pack signing public key (src/main/operator-skill-key.ts) and license-lease public key
   # (src/main/license-lease-key.ts) — both mandatory-in-release credential families, both real, always-
   # present directories (tracked via .gitkeep) that are EMPTY on a normal build, exactly like
@@ -161,8 +203,17 @@ extraResources:
     to: operator
   - from: resources/license-lease
     to: license-lease
+# G37: the scoped handoff scheme, metis://handoff?e=... (src/main/features/handoff). Registers the scheme in the macOS
+# Info.plist (CFBundleURLTypes) and the Windows installer; the app also claims it at runtime when packaged.
+protocols:
+  name: Métis handoff
+  schemes:
+    - metis
 mac:
   category: public.app-category.productivity
+  # D-26: system-audio taps need macOS 14.4. Equals MIN_MACOS.label in src/shared/platform-support.ts (contract-tested);
+  # electron-builder writes it to LSMinimumSystemVersion.
+  minimumSystemVersion: '14.4'
   # electron-builder treats a target-specific `files` override as the complete app allowlist. Keep the
   # same minimal source set here while excluding the Windows Sherpa package before the asar header is
   # written; otherwise a shared checkout can pull in ignored worktrees and leave dangling references.
@@ -241,13 +292,25 @@ mac:
     # here: Electron resolves the helper bundle path from CFBundleName at runtime, so it must match the
     # ASCII "Metis Helper" dirs electron-builder creates. See the productName note at the top of this file.
     CFBundleDisplayName: Métis
-    NSMicrophoneUsageDescription: Métis transcribes audio on-device to give you live AI suggestions.
-    NSScreenCaptureUsageDescription: Métis captures system audio and your screen so the AI can help.
-    NSAudioCaptureUsageDescription: Métis captures meeting audio from your screen so it can transcribe the other side of a call.
+    # Purpose strings (Apple HIG, C26): one brief, specific, active sentence ending with a period. They are the
+    # body of the system alert, so they say what Métis does with the access, never "to help". Pinned by
+    # scripts/macos-purpose-strings.test.ts; the mas block below and the helper's Info.plist use the same words.
+    NSMicrophoneUsageDescription: Métis uses the microphone to transcribe your side of the meetings you start.
+    # ScreenCaptureKit shows its own Screen Recording alert and Apple documents no Info.plist key for it, so this
+    # key is harmless; kept so any surface that does read it gets an accurate sentence (see native-app/project.yml).
+    NSScreenCaptureUsageDescription: Métis uses screen recording to hear meeting audio and to see your screen when you ask.
+    # macOS 14.4+ system audio capture (Core Audio process taps).
+    NSAudioCaptureUsageDescription: Métis uses system audio to transcribe the other side of the meetings you start.
     # Apple Speech ASR engine (opt-in, on-device via SFSpeechRecognizer) — required or the OS kills the
     # app the moment the mac-helper sidecar calls requestAuthorization. Only shown if the user picks
     # "Apple Speech" in Settings → Audio; Parakeet/Whisper never touch this permission.
-    NSSpeechRecognitionUsageDescription: Métis transcribes meeting audio on-device using Apple Speech so it can caption who said what.
+    NSSpeechRecognitionUsageDescription: Métis uses Apple Speech to transcribe meetings on this Mac when you choose it in Settings.
+    # Desktop commands (src/main/desktop-adapters.ts) drive Notes / Photo Booth through /usr/bin/osascript after
+    # the person confirms them; macOS attributes those Apple Events to Métis and shows this sentence.
+    NSAppleEventsUsageDescription: Métis uses Apple Events to carry out desktop commands you confirm, such as creating a note.
+    # Apple Calendar events (G65, EventKit through the mac helper) after the person confirms them.
+    NSCalendarsFullAccessUsageDescription: Métis uses your calendar to add events you confirm and to check they were saved.
+    NSCalendarsUsageDescription: Métis uses your calendar to add events you confirm and to check they were saved.
     LSUIElement: true
 mas:
   # Mac App Store builds are opt-in: run `npm run release:mas`.
@@ -258,10 +321,13 @@ mas:
   extendInfo:
     # See mac.extendInfo above: ASCII bundle/helper names, accented display name only.
     CFBundleDisplayName: Métis
-    NSMicrophoneUsageDescription: Métis transcribes audio on-device to give you live AI suggestions.
-    NSScreenCaptureUsageDescription: Métis captures system audio and your screen so the AI can help.
-    NSAudioCaptureUsageDescription: Métis captures meeting audio from your screen so it can transcribe the other side of a call.
-    NSSpeechRecognitionUsageDescription: Métis transcribes meeting audio on-device using Apple Speech so it can caption who said what.
+    NSMicrophoneUsageDescription: Métis uses the microphone to transcribe your side of the meetings you start.
+    NSScreenCaptureUsageDescription: Métis uses screen recording to hear meeting audio and to see your screen when you ask.
+    NSAudioCaptureUsageDescription: Métis uses system audio to transcribe the other side of the meetings you start.
+    NSSpeechRecognitionUsageDescription: Métis uses Apple Speech to transcribe meetings on this Mac when you choose it in Settings.
+    NSAppleEventsUsageDescription: Métis uses Apple Events to carry out desktop commands you confirm, such as creating a note.
+    NSCalendarsFullAccessUsageDescription: Métis uses your calendar to add events you confirm and to check they were saved.
+    NSCalendarsUsageDescription: Métis uses your calendar to add events you confirm and to check they were saved.
     LSUIElement: true
 masDev:
   entitlements: build/entitlements.mas.plist

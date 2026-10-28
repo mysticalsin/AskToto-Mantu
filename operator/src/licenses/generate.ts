@@ -14,6 +14,7 @@ import {
   OPERATOR_LICENSE_MAX,
   parseOperatorLicenseDays
 } from '../../../src/shared/operator-license'
+import { purposeSecret } from '../purpose-keys'
 import { auditMeta, safeAuditText, type AdminCtx } from '../routes/admin-ctx'
 
 export interface MintLicenseInput {
@@ -27,6 +28,12 @@ export interface MintLicenseInput {
   actor: string
   /** Audit action name. Defaults to `generate-license` (the plain flow's existing action). */
   action?: string
+  /** Zero-config enrolment (O04): 'sso-enroll' | 'token-enroll'. Omitted (null) for every admin-issued licence. */
+  origin?: string | null
+  /** jti this licence replaces. The old one is revoked only after this one binds through a heartbeat. */
+  supersedes?: string | null
+  /** Replaces the default audit detail text (enrolment writes `method · kid · last4`). */
+  auditDetail?: (minted: { last4: string; jti: string }) => string
 }
 
 export type MintLicenseResult =
@@ -44,7 +51,13 @@ export type MintLicenseResult =
     }
   | { ok: false; error: string; status: number }
 
-function auditDetail(last4: string, days: number, groupId: string | null, tier: string | null, member: string | null): string {
+function auditDetail(
+  last4: string,
+  days: number,
+  groupId: string | null,
+  tier: string | null,
+  member: string | null
+): string {
   const parts = [`${last4} ${days}d`]
   if (groupId) parts.push(`group ${groupId}`)
   if (tier) parts.push(`tier ${tier}`)
@@ -55,8 +68,9 @@ function auditDetail(last4: string, days: number, groupId: string | null, tier: 
 export async function mintOperatorLicense(ctx: AdminCtx, input: MintLicenseInput): Promise<MintLicenseResult> {
   const days = parseOperatorLicenseDays(input.days)
   if (!days) return { ok: false, error: 'days must be 1-365', status: 400 }
-  const secret = ctx.env.OPERATOR_INGEST_SECRET?.trim() || ''
-  if (!secret) return { ok: false, error: 'Operator ingest secret missing', status: 503 }
+  // Never the legacy fleet secret: licences are signed with the purpose-derived key (purpose-keys.ts).
+  const secret = await purposeSecret(ctx.env, 'license')
+  if (!secret) return { ok: false, error: 'Operator root signing secret missing', status: 503 }
   const minted = await generateOperatorLicense(secret, { days, now: ctx.now })
   if (minted.token.length > OPERATOR_LICENSE_MAX) {
     return { ok: false, error: 'generated license too long', status: 500 }
@@ -76,7 +90,9 @@ export async function mintOperatorLicense(ctx: AdminCtx, input: MintLicenseInput
     created_by: input.actor,
     group_id: groupId,
     tier,
-    member
+    member,
+    ...(input.origin ? { origin: input.origin } : {}),
+    ...(input.supersedes ? { supersedes: input.supersedes } : {})
   })
   await ctx.store.audit(
     crypto.randomUUID(),
@@ -84,7 +100,8 @@ export async function mintOperatorLicense(ctx: AdminCtx, input: MintLicenseInput
     input.actor,
     input.action ?? 'generate-license',
     null,
-    auditDetail(minted.last4, days, groupId, tier, member),
+    input.auditDetail?.({ last4: minted.last4, jti: minted.claims.jti }) ??
+      auditDetail(minted.last4, days, groupId, tier, member),
     auditMeta(ctx)
   )
   return {

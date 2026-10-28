@@ -8,14 +8,19 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { readModuleSource } from '../test-helpers/module-source'
 
 const indexSrc = readFileSync(join(__dirname, 'index.ts'), 'utf8')
 const preloadSrc = readFileSync(join(__dirname, '..', 'preload', 'index.ts'), 'utf8')
 
+// G58: the handler moved out of index.ts into the export feature; the bundle contents live beside it.
+const exportIpcSrc = readModuleSource(__dirname, './ipc/export-ipc').text
+const bundleSrc = readModuleSource(__dirname, './features/export/diagnostics-bundle').text
+
 function handler(): string {
-  const start = indexSrc.indexOf('ipcMain.handle(IPC.diagnosticsExport')
+  const start = exportIpcSrc.indexOf('ipcMain.handle(IPC.diagnosticsExport')
   expect(start, 'diagnosticsExport handler must exist').toBeGreaterThan(-1)
-  return indexSrc.slice(start, indexSrc.indexOf('ipcMain.handle(', start + 1))
+  return exportIpcSrc.slice(start) + '\n' + bundleSrc
 }
 
 describe('diagnostics export — logs out, content never', () => {
@@ -33,6 +38,10 @@ describe('diagnostics export — logs out, content never', () => {
     expect(body).toMatch(/MANIFEST\.txt/)
   })
 
+  it('includes the responsiveness report, which is counts and latencies only', () => {
+    expect(handler()).toMatch(/responsiveness-report\\\.json/)
+  })
+
   it('NEVER reaches for meetings, the brain store, the wiki mirror, or settings.json', () => {
     const body = handler()
     expect(body).not.toMatch(/resolveMeetingsFolder/)
@@ -44,13 +53,34 @@ describe('diagnostics export — logs out, content never', () => {
   })
 
   it('audits the export (metadata only) and the event is a declared AuditEvent', () => {
-    expect(handler()).toMatch(/auditLog\('diagnostics\.export', \{ files: copied\.length \}\)/)
+    expect(handler()).toMatch(/audit\('diagnostics\.export', \{ files: bundle\.files \}\)/)
     const loggerSrc = readFileSync(join(__dirname, 'logger.ts'), 'utf8')
     expect(loggerSrc).toMatch(/\| 'diagnostics\.export'/)
   })
 
+  it('routes through the shared export service and is wired from index.ts', () => {
+    expect(exportIpcSrc).toMatch(/exporter\.exportDirectory\(/)
+    expect(indexSrc).toMatch(/registerExportIpc\(/)
+  })
+
+  it('G84: the preview is gated, read-only and shares the export collector (no second code path)', () => {
+    const start = exportIpcSrc.indexOf('ipcMain.handle(IPC.diagnosticsPreview')
+    expect(start, 'diagnosticsPreview handler must exist').toBeGreaterThan(-1)
+    const body = exportIpcSrc.slice(start, exportIpcSrc.indexOf('ipcMain.handle(IPC.diagnosticsExport'))
+    expect(body).toMatch(/assertMainWindow\(e\)/)
+    expect(body).toMatch(/if \(!requireAuth\(\)\)/)
+    expect(body).toMatch(/collectDiagnosticsBundle\(/)
+    expect(body).not.toMatch(/exporter\.|audit\(|showSaveDialog|fetch\(/)
+  })
+
+  it('G84: every collected text file passes the redaction gate', () => {
+    expect(bundleSrc).toMatch(/redactDiagnosticsText\(/)
+  })
+
   it('is exposed to the renderer through the preload bridge', () => {
-    expect(preloadSrc).toMatch(/diagnosticsExport: \(\): Promise<DiagnosticsExportResult> => ipcRenderer\.invoke\(IPC\.diagnosticsExport\)/)
+    expect(preloadSrc).toMatch(
+      /diagnosticsExport: \(\): Promise<DiagnosticsExportResult> => ipcRenderer\.invoke\(IPC\.diagnosticsExport\)/
+    )
   })
 })
 

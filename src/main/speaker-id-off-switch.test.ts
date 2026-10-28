@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -7,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { app } from 'electron'
 import { getSettings, setSettings } from './store'
 import { createSpeakerId, type SpeakerId, type SpeakerIdDeps, type SpeakerLabel } from './speaker-id'
+import { createImportMeetingWriteAdapters } from './import-meeting-write-adapters'
 
 vi.mock('electron')
 
@@ -72,12 +74,34 @@ function importDeps(settings: { speakerId: { enabled: boolean } }, speakerId: Re
     liveSpeakerReceipts,
     importSpeakerOwners
   })
-  const finalizeImportSpeakers = vi.fn(() => (settings.speakerId.enabled ? new Map([['Speaker 1', 'Speaker 1']]) : null))
+  const finalizeImportSpeakers = vi.fn(() =>
+    settings.speakerId.enabled ? new Map([['Speaker 1', 'Speaker 1']]) : null
+  )
   actualFunction('initializeImportJobs', {
     importJobs: null,
+    randomUUID,
     wireIntelligenceIndexWork: noop,
-    ImportJobManager: class { constructor(deps: Record<string, any>) { captured = deps } },
+    ImportJobManager: class {
+      constructor(deps: Record<string, any>) {
+        captured = deps
+      }
+    },
     EncryptedImportJobStore: class {},
+    createImportMeetingWriteAdapters,
+    saveMeeting: async (_settings: unknown, _meeting: unknown, beforeReplace?: () => void) => {
+      beforeReplace?.()
+      return 'synthetic-import.md'
+    },
+    updateMeetingRecap: async (
+      _settings: unknown,
+      _file: string,
+      _recap: string,
+      _status: unknown,
+      beforeReplace?: () => void
+    ) => {
+      beforeReplace?.()
+      return { ok: true }
+    },
     getSettings: () => ({ ...settings, asrLanguage: 'auto', asrEngine: 'parakeet', mode: 'meeting' }),
     getSpeakerId: () => speakerId,
     speakerIdProcessingEnabled,
@@ -174,7 +198,12 @@ describe('Speaker Intelligence hard off-switch wiring', () => {
     let resolve!: (value: { name: string }) => void
     const speakerId = {
       discardSession: vi.fn(),
-      labelSessionWindow: vi.fn(() => new Promise((done) => { resolve = done }))
+      labelSessionWindow: vi.fn(
+        () =>
+          new Promise((done) => {
+            resolve = done
+          })
+      )
     }
     const applySpeakerIdPolicy = actualFunction('applySpeakerIdPolicy', {
       speakerIdInstance: speakerId,
@@ -261,11 +290,47 @@ describe('Speaker Intelligence hard off-switch wiring', () => {
 
     await expect(backfill('synthetic.md')).resolves.toEqual({ ok: true, named: 1 })
     expect(speakerId.autoEnrollFromLabeledWindows).not.toHaveBeenCalled()
-    expect(updateMeetingTranscript).toHaveBeenCalledWith(
-      settings,
-      'synthetic.md',
-      [{ ...lines[0], name: 'Resolved person' }]
-    )
+    expect(updateMeetingTranscript).toHaveBeenCalledWith(settings, 'synthetic.md', [
+      { ...lines[0], name: 'Resolved person' }
+    ])
+  })
+
+  it('speaker backfill re-ingests that meeting only and never asks for a whole-brain rebuild (Q04b)', async () => {
+    const lines = [{ t: 1_000, text: 'Synthetic transcript text', name: 'Speaker 1', speaker: 'them' }]
+    const settings = { speakerId: { enabled: false } }
+    const enqueueIngest = vi.fn(async () => undefined)
+    const speakerId = { discardSession: vi.fn(), autoEnrollFromLabeledWindows: vi.fn(() => 1) }
+    const applySpeakerIdPolicy = actualFunction('applySpeakerIdPolicy', {
+      speakerIdInstance: speakerId,
+      ...speakerIdPolicyGlobals
+    })
+    const speakerIdProcessingEnabled = actualFunction('speakerIdProcessingEnabled', {
+      getSettings: () => settings,
+      applySpeakerIdPolicy
+    })
+    const backfill = actualFunction('backfillSpeakerNames', {
+      requireAuth: () => true,
+      getSettings: () => settings,
+      speakerIdProcessingEnabled,
+      safeMeetingBasename: (file: string) => file,
+      recallRead: async () => ({ ok: true, lines, startedAt: 1_000 }),
+      fetchTeamsTranscriptForMeeting: async () => ({ entries: [] }),
+      authStatus: () => ({ name: 'Synthetic operator' }),
+      applySpeakerNames: () => ({ named: 1, lines: [{ ...lines[0], name: 'Resolved person' }] }),
+      clusterNamePairsFromAlignment: () => [{ clusterLabel: 'Speaker 1', name: 'Resolved person' }],
+      getSpeakerId: () => speakerId,
+      auditLog: vi.fn(),
+      updateMeetingTranscript: vi.fn(async () => ({ ok: true })),
+      enqueueIngest,
+      resolveMeetingsFolder: () => '/unused',
+      join,
+      mainLog: { warn: vi.fn() }
+    })
+
+    await backfill('synthetic.md')
+
+    expect(enqueueIngest).toHaveBeenCalledTimes(1)
+    expect(enqueueIngest).toHaveBeenCalledWith(join('/unused', 'synthetic.md'), { force: true, reingest: true })
   })
 
   it('settings persistence and managed settings reads both apply the saved speaker policy', () => {
@@ -291,7 +356,9 @@ describe('Speaker Intelligence hard off-switch wiring', () => {
 describe('Save voiceprints opt-in wiring', () => {
   const OPERATOR_VOICE = 4
   let userData: string
-  const voiceprints = (): string => join(userData, 'voiceprints.json')
+  // Voiceprints are sealed at rest (SEC-M5): the store is voiceprints.bin, and no clear voiceprints.json is ever written.
+  const voiceprints = (): string => join(userData, 'voiceprints.bin')
+  const clearVoiceprints = (): string => join(userData, 'voiceprints.json')
   const windowFor = (axis: number): Float32Array => Float32Array.from([axis])
   const voice = (axis: number): Float32Array => {
     const embedding = new Float32Array(8)
@@ -313,7 +380,10 @@ describe('Save voiceprints opt-in wiring', () => {
       speakerIdInstance: null,
       getSettings,
       createSpeakerId: (deps: SpeakerIdDeps = {}) =>
-        createSpeakerId({ ...deps, createExtractor: () => ({ compute: async (samples: Float32Array) => voice(samples[0]) }) })
+        createSpeakerId({
+          ...deps,
+          createExtractor: () => ({ compute: async (samples: Float32Array) => voice(samples[0]) })
+        })
     })
     return getSpeakerId()
   }
@@ -350,8 +420,10 @@ describe('Save voiceprints opt-in wiring', () => {
 
     const restarted = startApp()
     expect(restarted.createSession('live:2')).toBe(true)
-    await expect(restarted.labelSessionWindow('live:2', windowFor(2), 'live'))
-      .resolves.toMatchObject({ name: 'Jane Doe', source: 'profile' })
+    await expect(restarted.labelSessionWindow('live:2', windowFor(2), 'live')).resolves.toMatchObject({
+      name: 'Jane Doe',
+      source: 'profile'
+    })
   })
 
   it('turning Save voiceprints off stops the next write and keeps what was saved', async () => {
@@ -363,5 +435,6 @@ describe('Save voiceprints opt-in wiring', () => {
     setSettings({ speakerId: { enabled: true, saveVoiceprints: false } })
     expect((await holdMeeting(id, 'live:2', 5, 'Bob Smith')).enrolled).toBe(0)
     expect(readFileSync(voiceprints())).toEqual(saved)
+    expect(existsSync(clearVoiceprints())).toBe(false)
   })
 })

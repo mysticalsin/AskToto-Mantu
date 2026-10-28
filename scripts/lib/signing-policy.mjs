@@ -17,7 +17,10 @@ export function assertSigningHost(host) {
 export function windowsPowerShell(env = process.env) {
   return win32.join(
     env.SystemRoot || env.windir || 'C:\\Windows',
-    'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'
+    'System32',
+    'WindowsPowerShell',
+    'v1.0',
+    'powershell.exe'
   )
 }
 

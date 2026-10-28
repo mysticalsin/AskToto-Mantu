@@ -14,12 +14,17 @@ export function macHelperSpeechUsage(binary, arch) {
   }
   // otool prints a slice address followed by little-endian 32-bit words.
   // The final one to three bytes are printed individually.
-  const words = dump.split('\n').filter((line) => /^[0-9a-f]{16}\s+/i.test(line)).flatMap((line) => line.trim().split(/\s+/).slice(1))
+  const words = dump
+    .split('\n')
+    .filter((line) => /^[0-9a-f]{16}\s+/i.test(line))
+    .flatMap((line) => line.trim().split(/\s+/).slice(1))
   if (!words.length || words.some((word) => !/^(?:[0-9a-f]{2}){1,4}$/i.test(word))) return null
-  const plist = Buffer.concat(words.map((word) => {
-    const bytes = Buffer.from(word, 'hex')
-    return bytes.length > 1 ? bytes.reverse() : bytes
-  }))
+  const plist = Buffer.concat(
+    words.map((word) => {
+      const bytes = Buffer.from(word, 'hex')
+      return bytes.length > 1 ? bytes.reverse() : bytes
+    })
+  )
   try {
     const usage = execFileSync('plutil', ['-extract', SPEECH_KEY, 'raw', '-o', '-', '-'], {
       input: plist,

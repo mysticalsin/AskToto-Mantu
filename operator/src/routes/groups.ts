@@ -194,9 +194,9 @@ export interface GroupSeatResolution {
 }
 
 /** License-based resolution (an active Operator-issued license carrying a `group_id`) wins; a
- *  `group_members` email or device match is the fallback, in that order (prior plan 9c "Groups"). */
+ *  `group_members` verified-email or device match is the fallback, in that order (prior plan 9c "Groups"). */
 export function resolveSeatToGroup(
-  seat: Pick<SeatRow, 'device_id' | 'license_jti' | 'sso_email'>,
+  seat: Pick<SeatRow, 'device_id' | 'license_jti' | 'sso_verified_email'>,
   issuedByJti: Map<string, IssuedLicenseRow>,
   members: GroupMemberRow[],
   groupTierById: Map<string, string>,
@@ -208,8 +208,12 @@ export function resolveSeatToGroup(
     const resolved = resolveSeatGroup(seat, issued, now)
     if (resolved) return resolved
   }
-  // SEC-T H1 hotfix: device-claimed e-mail is unverified; e-mail membership grants nothing until verified identity ships (2.12).
-  const matched = members.find((m) => m.kind === 'device' && m.member === seat.device_id)
+  // Only the Worker-verified e-mail counts; the device-claimed `sso_email` is attacker-controlled.
+  const email = (seat.sso_verified_email || '').trim().toLowerCase()
+  const emailMember = email
+    ? members.find((m) => m.kind === 'email' && m.member.trim().toLowerCase() === email)
+    : undefined
+  const matched = emailMember ?? members.find((m) => m.kind === 'device' && m.member === seat.device_id)
   if (!matched) return null
   return { groupId: matched.group_id, tier: groupTierById.get(matched.group_id) ?? DEFAULT_TIER }
 }

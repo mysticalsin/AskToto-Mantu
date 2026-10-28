@@ -4,8 +4,7 @@ import { ANSWER_FIRST_RAIL } from '@shared/answer-first'
 import type { AskStart, Profile } from '@shared/ipc'
 
 const EMPTY_PROFILE: Profile = { name: '', role: '', company: '', resume: '', jobDescription: '', notes: '' }
-const req = (mode: AskStart['mode']): AskStart =>
-  ({ id: 'x', mode, prompt: 'hello', history: [] }) as AskStart
+const req = (mode: AskStart['mode']): AskStart => ({ id: 'x', mode, prompt: 'hello', history: [] }) as AskStart
 
 describe('buildSystem — multilingual language policy', () => {
   it('suggest (live assist) mirrors the speaker’s language', () => {
@@ -66,7 +65,7 @@ describe('buildSystem — grounding & trust', () => {
 
   it('summary / recap use their dedicated prompts and skip the grounding rail', () => {
     const summary = buildSystem(req('summary'), 'general', EMPTY_PROFILE, {}, [])
-    expect(summary).toContain('Summarize the conversation transcript')
+    expect(summary).toContain('You are Métis producing a General recap') // same layout as the recap (mode switch)
     const recap = buildSystem(req('recap'), 'general', EMPTY_PROFILE, {}, [])
     expect(recap).toContain('You are Métis producing a General recap')
     expect(recap).toContain('## Overview:')
