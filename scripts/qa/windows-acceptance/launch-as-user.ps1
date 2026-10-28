@@ -48,5 +48,9 @@ try {
   while ($inner.InnerException) { $inner = $inner.InnerException }
   $code = 0
   if ($inner -is [System.ComponentModel.Win32Exception]) { $code = $inner.NativeErrorCode }
+  # The step log (never the report) gets the line and the message with the user name and password scrubbed.
+  $msg = [string]$_.Exception.Message
+  foreach ($secret in @($env:ACC_PW, $UserName)) { if ($secret) { $msg = $msg.Replace($secret, '<scrubbed>') } }
+  [Console]::Error.WriteLine("launch-as-user failed at line $($_.InvocationInfo.ScriptLineNumber): $($inner.GetType().FullName): $msg")
   [ordered]@{ ok = $false; stage = 'start'; type = $inner.GetType().Name; code = $code } | ConvertTo-Json -Compress
 }

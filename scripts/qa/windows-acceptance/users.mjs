@@ -221,7 +221,7 @@ export function launchAsUser({ filePath, argumentLine = '', userName, env, envDi
         workingDirectory,
         wait: false
       }),
-      { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }
+      { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true }
     )
     let out = ''
     child.stdout.on('data', (chunk) => {
@@ -266,7 +266,7 @@ export function runAsUserAndWait({
         wait: true,
         timeoutSeconds
       }),
-      { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }
+      { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true }
     )
     let out = ''
     child.stdout.on('data', (chunk) => {

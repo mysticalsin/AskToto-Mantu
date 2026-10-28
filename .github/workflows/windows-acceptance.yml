@@ -64,6 +64,14 @@ jobs:
         with:
           node-version: 22.22.3
       - run: ./scripts/qa/windows-acceptance/launch-diag.ps1
+      - run: npm ci --ignore-scripts
+      - run: node scripts/qa/windows-acceptance/checks.mjs generate-password
+      - name: real hostile-profile prime with a dummy Setup
+        run: |
+          "x" | Set-Content "$env:RUNNER_TEMP/dummy-setup.exe"
+          $env:ACC_SETUP = "$env:RUNNER_TEMP/dummy-setup.exe"
+          node scripts/qa/windows-acceptance/checks.mjs hostile-profile
+          Get-Content acceptance-report/checks/hostile-profile.json
 
   acceptance:
     if: github.event_name == 'workflow_dispatch' && !inputs.diag
