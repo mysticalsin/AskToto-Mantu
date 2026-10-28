@@ -17,13 +17,15 @@ const SOURCE_REFERENCE_EXPECTATIONS = Object.freeze([
     reference_commit: '5afcf673fab5c6fd12161b9223e13b7e200904d8',
     reference_path: 'src/main/brain/corrections.ts',
     // Re-pinned after G82 (2.12): a conflict copy's pre-erasure entries are dropped (same line numbers).
-    expected_sha256: '5b47495ea1122d6580eda678ba94bf54e87be01efead81a4ac9d432ffba52116',
+    // Re-pinned after BRAIN-S1 (2.12): retracted-tombstone journal kind recognised (isRetractedTombstone import).
+    expected_sha256: 'c5323873a332ca6b99fbadb38ee835c108c6b2704060f1124eeb07b62e5cbc8f',
     hash_policy: SOURCE_REFERENCE_HASH_POLICY
   },
   {
     reference_commit: 'bf38b0bc74c91a7cf35b22829a0aac85746034e8',
     reference_path: 'src/main/brain/publish.ts',
-    expected_sha256: '816569fbd476427ed9ac34660c00fc5cfafcb81e4cbc1e3e2c96ad8dcb8f0a26',
+    // Re-pinned after BRAIN-S1 (2.12): meeting-retraction hook added to the publish path.
+    expected_sha256: 'd1b67e5799d752765308dbf67ab70221f690337667459c10ce93cb7ff0e66179',
     hash_policy: SOURCE_REFERENCE_HASH_POLICY
   },
   {
