@@ -1,21 +1,23 @@
 import type { ChildProcess, SpawnOptions } from 'node:child_process'
+import { createDescendantPoller, type DescendantPoller } from '../../infra/process/descendant-poller'
 import {
   createDescendantTracker,
+  listProductionLinks,
   productionDescendantAdapters,
   type DescendantAdapters
 } from '../../infra/process/descendant-tracker'
 import { activeSidecarRegistry, type SidecarRegistry } from '../../infra/process/registry'
 import { spawnStdio } from '../../infra/process/stdio-spawn'
-import { startStdioDescendantPoll } from '../../infra/scheduler/stdio-descendant-poll'
+import { scheduleStdioDescendantTick } from '../../infra/scheduler/stdio-descendant-poll'
 
 export const STDIO_SIDECAR_NAME = 'custom-mcp-stdio'
-export const STDIO_DESCENDANT_POLL_MS = 1000
 
 export interface RegisteredStdioSpawnDeps {
   registry?: () => SidecarRegistry | null
   spawn?: (command: string, args: readonly string[], options: SpawnOptions) => ChildProcess
   adapters?: DescendantAdapters
-  pollMs?: number
+  /** The shared poll; the default is one process-wide poller on the production listing. */
+  poller?: DescendantPoller
 }
 
 /**
@@ -23,6 +25,10 @@ export interface RegisteredStdioSpawnDeps {
  * its descendants are recorded while it runs, and an orderly exit closes the records. If the app is hard-killed the
  * boot reaper (reaper.ts) kills whatever is still alive from those records.
  */
+let sharedPoller: DescendantPoller | null = null
+const productionPoller = (): DescendantPoller =>
+  (sharedPoller ??= createDescendantPoller({ listLinks: listProductionLinks, schedule: scheduleStdioDescendantTick }))
+
 export function createRegisteredStdioSpawn(deps: RegisteredStdioSpawnDeps = {}) {
   const spawn = deps.spawn ?? spawnStdio
   const registryOf = deps.registry ?? activeSidecarRegistry
@@ -38,7 +44,7 @@ export function createRegisteredStdioSpawn(deps: RegisteredStdioSpawnDeps = {}) 
       rootPid: pid,
       adapters: deps.adapters ?? productionDescendantAdapters
     })
-    const stopPoll = startStdioDescendantPoll(() => void tracker.poll(), deps.pollMs ?? STDIO_DESCENDANT_POLL_MS)
+    const stopPoll = (deps.poller ?? productionPoller()).add(tracker)
     child.once('exit', () => {
       stopPoll()
       tracker.stop()

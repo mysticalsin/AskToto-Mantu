@@ -15,7 +15,6 @@ export interface ProcessLink {
 }
 
 export interface DescendantAdapters {
-  readonly listLinks: () => Promise<ProcessLink[]>
   readonly getIdentity: (pid: number) => Promise<ProcessIdentity | null>
 }
 
@@ -49,16 +48,15 @@ export function parseLinks(text: string): ProcessLink[] {
   return out
 }
 
-async function listProductionLinks(): Promise<ProcessLink[]> {
+/** The one Windows listing per tick: pid and parent pid of every process. */
+export const WINDOWS_LINKS_SCRIPT =
+  'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId)" }'
+
+export async function listProductionLinks(): Promise<ProcessLink[]> {
   if (process.platform === 'win32') {
     const { stdout } = await execFileAsync(
       WINDOWS_POWERSHELL,
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId)" }'
-      ],
+      ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_LINKS_SCRIPT],
       { encoding: 'utf8', timeout: 15_000, windowsHide: true }
     )
     return parseLinks(stdout)
@@ -68,13 +66,12 @@ async function listProductionLinks(): Promise<ProcessLink[]> {
 }
 
 export const productionDescendantAdapters: DescendantAdapters = {
-  listLinks: listProductionLinks,
   getIdentity: (pid) => getProcessIdentity(pid)
 }
 
 export interface DescendantTracker {
-  /** One look at the tree; records every descendant not seen before. Never throws. */
-  readonly poll: () => Promise<void>
+  /** One look at the tree in `links` (the shared listing); records every descendant not seen before. Never throws. */
+  readonly poll: (links: readonly ProcessLink[]) => Promise<void>
   /** The root ended in an orderly way: closes the records of every descendant seen. */
   readonly stop: () => void
 }
@@ -90,11 +87,11 @@ export function createDescendantTracker(deps: {
   const attempted = new Set<number>()
   let polling = false
   return {
-    async poll() {
+    async poll(links) {
       if (polling) return
       polling = true
       try {
-        for (const pid of descendantsOf(deps.rootPid, await adapters.listLinks())) {
+        for (const pid of descendantsOf(deps.rootPid, links)) {
           if (attempted.has(pid)) continue
           attempted.add(pid)
           const identity = await adapters.getIdentity(pid)

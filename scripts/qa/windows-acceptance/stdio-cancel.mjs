@@ -12,11 +12,42 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { readFileSync, readdirSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { STATUS } from './lib.mjs'
+import { powershell51Env, powershellPath } from './users.mjs'
 
 const CENSUS_IMAGES = ['node.exe', 'cmd.exe', 'ping.exe', 'acc-mcp-server.exe']
 const SETTLE_MS = 5000
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/**
+ * Wall and CPU time of the app's own Windows process listing (the script the descendant poll runs once per tick),
+ * run `runs` times in a fresh Windows PowerShell. CPU is that PowerShell's TotalProcessorTime, read by itself at the end.
+ */
+/** Must equal WINDOWS_LINKS_SCRIPT in src/main/infra/process/descendant-tracker.ts (stdio-cancel.test.ts checks it). */
+export const LISTING_SCRIPT =
+  'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId)" }'
+
+export function measureListingCost(runs = 3, exec = execFileSync) {
+  const script = `${LISTING_SCRIPT} | Out-Null; [int](Get-Process -Id $PID).TotalProcessorTime.TotalMilliseconds`
+  const wallMs = []
+  const cpuMs = []
+  for (let i = 0; i < runs; i += 1) {
+    const started = Date.now()
+    try {
+      const out = exec(powershellPath(), ['-NoProfile', '-NonInteractive', '-Command', script], {
+        encoding: 'utf8',
+        env: powershell51Env(),
+        windowsHide: true,
+        timeout: 60_000
+      })
+      wallMs.push(Date.now() - started)
+      cpuMs.push(Number(String(out).trim().split(/\r?\n/).pop()))
+    } catch {
+      /* a failed measurement is simply absent */
+    }
+  }
+  return { runs: wallMs.length, wallMs, cpuMs }
+}
 
 /** pids per image name, from tasklist (no command lines, no user names). */
 export function censusPids(exec = execFileSync) {
@@ -203,6 +234,7 @@ export async function runStdioCancel({ repo, work }) {
   })
   const cancelObs = readJson(cancelOut)
   parts.push(cancelPart(cancelObs))
+  evidence.listingCost = measureListingCost()
   evidence.cancel = { vitestExit: cancelRun.status, observation: cancelObs }
   await sleep(SETTLE_MS)
   evidence.cancel.newProcessesAfter5s = newSince(baseline, censusPids())

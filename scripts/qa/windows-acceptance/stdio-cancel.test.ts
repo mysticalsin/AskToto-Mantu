@@ -1,6 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+
+vi.mock('electron', () => ({ app: { isPackaged: false, getPath: () => '/tmp' } }))
+vi.mock('../../../src/main/logger', () => ({ mainLog: { info: vi.fn(), warn: vi.fn() }, auditLog: vi.fn() }))
+
 import { STATUS } from './lib.mjs'
-import { cancelPart, hardKillPart, newSince } from './stdio-cancel.mjs'
+import { WINDOWS_LINKS_SCRIPT } from '../../../src/main/infra/process/descendant-tracker'
+import { LISTING_SCRIPT, cancelPart, hardKillPart, newSince } from './stdio-cancel.mjs'
 import { oneDriveEnv, samePath, simulationPart } from './onedrive-sim.mjs'
 
 const good = {
@@ -79,5 +84,11 @@ describe('simulated OneDrive redirection', () => {
     )
     expect(simulationPart({ run: run('fail'), redirected, resolved: undefined }).status).toBe(STATUS.FAIL)
     expect(simulationPart({ run: run('blocked'), redirected, resolved: undefined }).status).toBe(STATUS.BLOCKED)
+  })
+})
+
+describe('listing cost probe', () => {
+  it('measures the exact script the app runs', () => {
+    expect(LISTING_SCRIPT).toBe(WINDOWS_LINKS_SCRIPT)
   })
 })

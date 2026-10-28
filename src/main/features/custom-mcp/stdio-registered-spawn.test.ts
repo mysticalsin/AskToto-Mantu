@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 vi.mock('electron', () => ({ app: { isPackaged: false, getPath: () => '/tmp' } }))
 vi.mock('../../logger', () => ({ mainLog: { info: vi.fn(), warn: vi.fn() }, auditLog: vi.fn() }))
 
+import { createDescendantPoller } from '../../infra/process/descendant-poller'
 import { createRegisteredStdioSpawn } from './stdio-registered-spawn'
 
 function fakeChild(pid?: number): ChildProcess {
@@ -30,9 +31,15 @@ describe('createRegisteredStdioSpawn', () => {
     const spawn = createRegisteredStdioSpawn({
       registry: () => registry,
       spawn: () => child,
-      pollMs: 60_000,
-      adapters: {
+      poller: createDescendantPoller({
         listLinks: async () => [{ pid: 11, ppid: 10 }],
+        // Only the first (immediate) tick runs; a re-armed timer never fires in this test.
+        schedule: (run, ms) => {
+          if (ms === 0) queueMicrotask(run)
+          return () => undefined
+        }
+      }),
+      adapters: {
         getIdentity: async (pid) => ({
           pid,
           osStartTime: '2026-01-01T00:00:00.000Z',

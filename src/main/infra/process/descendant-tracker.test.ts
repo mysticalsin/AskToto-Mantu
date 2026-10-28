@@ -56,12 +56,12 @@ describe('createDescendantTracker', () => {
       },
       name: 'custom-mcp-stdio-descendant',
       rootPid: 1,
-      adapters: { listLinks: async () => links, getIdentity }
+      adapters: { getIdentity }
     })
-    await tracker.poll()
+    await tracker.poll(links)
     links = [...links, { pid: 3, ppid: 2 }, { pid: 50, ppid: 49 }]
-    await tracker.poll()
-    await tracker.poll()
+    await tracker.poll(links)
+    await tracker.poll(links)
     expect(observed).toEqual([2, 3])
     expect(getIdentity).toHaveBeenCalledTimes(2)
     tracker.stop()
@@ -74,11 +74,6 @@ describe('createDescendantTracker', () => {
       name: 'n',
       rootPid: 1,
       adapters: {
-        listLinks: async () => [
-          { pid: 2, ppid: 1 },
-          { pid: 3, ppid: 1 },
-          { pid: 4, ppid: 1 }
-        ],
         getIdentity: async (pid) => {
           if (pid === 2) return null
           if (pid === 3) return ident(99)
@@ -86,7 +81,13 @@ describe('createDescendantTracker', () => {
         }
       }
     })
-    await expect(tracker.poll()).resolves.toBeUndefined()
+    await expect(
+      tracker.poll([
+        { pid: 2, ppid: 1 },
+        { pid: 3, ppid: 1 },
+        { pid: 4, ppid: 1 }
+      ])
+    ).resolves.toBeUndefined()
     expect(observed).toEqual([])
   })
 })
