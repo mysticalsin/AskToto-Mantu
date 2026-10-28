@@ -10,6 +10,11 @@ vi.mock('../logger', () => ({
   auditLog: audit,
   mainLog: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }
 }))
+// No erased people here; forget-suppress.test.ts covers the suppression list (and its disk read) itself.
+vi.mock('./forget-suppress', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./forget-suppress')>()),
+  suppressForgotten: (_s: unknown, extraction: unknown) => ({ extraction, changed: 0 })
+}))
 
 import { setBrainFilterSink } from './brain-filter-sink'
 import { runGatedOpportunityPass } from './opportunity-gate'

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, readdirSync, statSync, existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { Settings } from '@shared/ipc'
 import { MeetingExtractionSchema, type MeetingExtraction } from '@shared/brain'
@@ -238,7 +238,7 @@ describe('re-evaluation of skipped meetings', () => {
     expect(enqueued).toEqual([])
     policy({ employment: 'recruiting' })
     expect((await run()).reevaluated).toBe(1)
-    expect(enqueued.map((f) => f.split('/').pop())).toEqual([INT_NEW])
+    expect(enqueued.map((f) => basename(f))).toEqual([INT_NEW])
   })
 
   it('re-ingests brain_disabled meetings only while the brain is enabled; retention_expired meetings never come back', async () => {
@@ -248,7 +248,7 @@ describe('re-evaluation of skipped meetings', () => {
     expect((await run()).reevaluated).toBe(0)
     policy({ enabled: true })
     await run()
-    expect(enqueued.map((f) => f.split('/').pop())).toEqual([NEW])
+    expect(enqueued.map((f) => basename(f))).toEqual([NEW])
   })
 
   it('is throttled per run and resumable: the ledger rows are the cursor', async () => {
@@ -262,7 +262,7 @@ describe('re-evaluation of skipped meetings', () => {
     expect(first.more).toBe(true)
     // the queue handles the first batch (rows are no longer skipped); the next run picks up the rest
     const idx = readIndex(s)
-    for (const f of enqueued) delete idx.ingested[f.split('/').pop() as string]
+    for (const f of enqueued) delete idx.ingested[basename(f)]
     await writeIndex(s, idx)
     const second = await run()
     expect(second.reevaluated).toBe(5)

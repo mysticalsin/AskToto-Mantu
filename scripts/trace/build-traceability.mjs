@@ -14,16 +14,20 @@ const SOURCE_REFERENCE_EXPECTATIONS = Object.freeze([
     // Re-pinned after Q05 (2.12): alias-map cache, unmerge guard and accept re-check added; the journal-first
     // order and the strict write gate the M2-0018 evidence below cites are unchanged (Opus review of d292ed59).
     // Re-pinned after G19 (2.12): the corruption-lock path follows the memory partition (one line, same line numbers).
-    reference_commit: '5afcf673fab5c6fd12161b9223e13b7e200904d8',
+    reference_commit: '70cd9e9d5054c4e818d795c1ff4571bad6ad66bf',
     reference_path: 'src/main/brain/corrections.ts',
     // Re-pinned after G82 (2.12): a conflict copy's pre-erasure entries are dropped (same line numbers).
-    expected_sha256: '5b47495ea1122d6580eda678ba94bf54e87be01efead81a4ac9d432ffba52116',
+    // Re-pinned after BRAIN-S1 (2.12): a retracted meeting's journal tombstones are recognised; the journal gate,
+    // append-before-apply and locked replay cited below are unchanged at the same line numbers (Opus review).
+    expected_sha256: 'c5323873a332ca6b99fbadb38ee835c108c6b2704060f1124eeb07b62e5cbc8f',
     hash_policy: SOURCE_REFERENCE_HASH_POLICY
   },
   {
-    reference_commit: 'bf38b0bc74c91a7cf35b22829a0aac85746034e8',
+    reference_commit: 'a94f7c6d0d1439e57b34b2f44706a6037ff3c4e6',
     reference_path: 'src/main/brain/publish.ts',
-    expected_sha256: '816569fbd476427ed9ac34660c00fc5cfafcb81e4cbc1e3e2c96ad8dcb8f0a26',
+    // Re-pinned after BRAIN-S2/S3A (2.12): recruiting extractions never reach the wiki; the confidentiality gates and
+    // once-per-regeneration scans cited below are unchanged, at the line numbers updated there (Opus review).
+    expected_sha256: 'a6f836202fa662c20e0e4d5f2988f7d5b18930bc1a3f684148e5cccf8b16e970',
     hash_policy: SOURCE_REFERENCE_HASH_POLICY
   },
   {
@@ -123,9 +127,9 @@ const ticketActions = [
       text: 'Record that publish.ts was read in full and its current confidentiality gates, batch scans, and owned-wiki deletion constraints are covered by existing code.'
     },
     evidence: [
-      'src/main/brain/publish.ts:238 readConfidentialMeetings fails closed on unreadable/confidential meetings.',
-      'src/main/brain/publish.ts:541 publishEntity removes confidential-only entity pages.',
-      'src/main/brain/publish.ts:947 publishAll batches confidential and alias scans once per regeneration.'
+      'src/main/brain/publish.ts:250 readConfidentialMeetings fails closed on unreadable/confidential meetings.',
+      'src/main/brain/publish.ts:496 publishEntity removes confidential-only entity pages.',
+      'src/main/brain/publish.ts:916 publishAll batches confidential and alias scans once per regeneration.'
     ]
   },
   {

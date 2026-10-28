@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BrainIndex, MeetingExtraction } from '@shared/brain'
 import type { Settings } from '@shared/ipc'
@@ -79,7 +80,7 @@ describe('reclassifyFile (end to end with mocks)', () => {
     expect(m.setLabel).toHaveBeenCalledWith(s, FILE, 'recruiting/screening')
     expect(m.retract).toHaveBeenCalledWith(s, FILE, { reason: 'reclassify' })
     expect(m.index.ingested[FILE]).toBeUndefined()
-    expect(p.enqueueIngest).toHaveBeenCalledWith(`/meetings/${FILE}`, { force: true, reingest: true })
+    expect(p.enqueueIngest).toHaveBeenCalledWith(join('/meetings', FILE), { force: true, reingest: true })
     expect(m.audit).toHaveBeenCalledWith(
       'brain.reclassified',
       expect.objectContaining({ outcome: 'rerouted', from: 'sales', to: 'recruiting', source: 'user' })
@@ -164,7 +165,7 @@ describe('confidential unflag and recruiting policy', () => {
     m.index.ingested['other.md'] = { at: 1, ok: true, attempts: 0 }
     const p = port()
     expect(await reingestAfterUnflag(s, FILE, p)).toBe(true)
-    expect(p.enqueueIngest).toHaveBeenCalledWith(`/meetings/${FILE}`, { force: true, reingest: true })
+    expect(p.enqueueIngest).toHaveBeenCalledWith(join('/meetings', FILE), { force: true, reingest: true })
     expect(await reingestAfterUnflag(s, 'other.md', p)).toBe(false)
     expect(await reingestAfterUnflag(s, '../x.md', p)).toBe(false)
     expect(p.enqueueIngest).toHaveBeenCalledTimes(1)

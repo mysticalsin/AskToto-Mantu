@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Settings } from '@shared/ipc'
 
@@ -40,7 +41,7 @@ describe('setMeetingCallType', () => {
   it('writes a call_type frontmatter line and leaves the rest of the file alone', async () => {
     expect(await setMeetingCallType(s, '2026-10-01_1000-call.md', 'Sales/Negotiation')).toEqual({ ok: true })
     const { text, path } = m.writes[0]
-    expect(path).toBe('/meetings/2026-10-01_1000-call.md')
+    expect(path).toBe(join('/meetings', '2026-10-01_1000-call.md'))
     expect(readMeetingFields(text).call_type).toBe('sales/negotiation')
     expect(text.replace(/call_type: .*\n/, '')).toBe(DOC)
   })
@@ -71,7 +72,7 @@ describe('setMeetingCallType', () => {
     expect(await setMeetingCallType(s, 'index.md', 'sales')).toMatchObject({ ok: false })
     // A traversal attempt is reduced to its basename inside the meetings folder, never written outside it.
     await setMeetingCallType(s, '../../outside/a.md', 'sales')
-    expect(m.writes.at(-1)?.path).toBe('/meetings/a.md')
+    expect(m.writes.at(-1)?.path).toBe(join('/meetings', 'a.md'))
     m.writes = []
     m.text = 'no frontmatter'
     expect(await setMeetingCallType(s, 'a.md', 'sales')).toMatchObject({ ok: false })
