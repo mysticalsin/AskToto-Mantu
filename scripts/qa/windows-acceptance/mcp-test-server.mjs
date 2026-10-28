@@ -10,13 +10,25 @@
  *     polite    exits when stdin closes (what a well-behaved server does)
  *     stubborn  ignores stdin closing and stays alive (the case only a tree kill can end)
  */
-import { spawn } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
+import { execFileSync, spawn } from 'node:child_process'
+import { appendFileSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
 const [mode = 'polite', pidsFile = ''] = process.argv.slice(2)
 const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`)
 const children = []
+const logFile = pidsFile ? `${pidsFile}.log` : ''
+const note = (event) => {
+  if (!logFile) return
+  try {
+    appendFileSync(logFile, `${Date.now()} ${event}\n`)
+  } catch {
+    /* the log is evidence only */
+  }
+}
+note(`start ${mode}`)
+process.on('exit', (code) => note(`exit ${code}`))
+for (const signal of ['SIGTERM', 'SIGINT', 'SIGBREAK', 'SIGHUP']) process.on(signal, () => note(`signal ${signal}`))
 
 const rl = createInterface({ input: process.stdin })
 rl.on('line', (line) => {
@@ -65,10 +77,12 @@ rl.on('line', (line) => {
   }
 })
 rl.on('close', () => {
+  note('stdin-closed')
   if (mode !== 'polite') return
+  // A well-behaved server ends its own descendants (the whole tree, ping.exe included) before it exits.
   for (const child of children) {
     try {
-      child.kill()
+      execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' })
     } catch {
       /* already gone */
     }

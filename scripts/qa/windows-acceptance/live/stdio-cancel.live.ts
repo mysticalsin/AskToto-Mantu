@@ -135,7 +135,7 @@ describe.runIf(Boolean(OUT) && process.platform === 'win32')('stdio MCP cancel o
       const pids = obs.inFlight ? (JSON.parse(readFileSync(pidsFile, 'utf8')) as Record<string, number>) : {}
       obs.pidsReported = Object.keys(pids).filter((k) => k !== 'mode').length
       if (MODE === 'hardkill') {
-        writeFileSync(OUT as string, JSON.stringify({ ...obs, pids, ready: true }))
+        writeFileSync(OUT as string, JSON.stringify({ ...obs, pids, dir, ready: true }))
         // Abrupt end of the host: TerminateProcess, no cleanup, no 'exit' handlers.
         process.kill(process.pid, 'SIGKILL')
         await sleep(60_000)

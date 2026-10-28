@@ -64,6 +64,18 @@ function killTreeQuiet(pid) {
   }
 }
 
+/** The event names the test server logged (e.g. stdin-closed, exit), without timestamps. */
+export function serverEvents(dir) {
+  try {
+    return readFileSync(path.join(dir, 'pids.json.log'), 'utf8')
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => line.replace(/^\d+ /, ''))
+  } catch {
+    return null
+  }
+}
+
 function readJson(file) {
   try {
     return JSON.parse(readFileSync(file, 'utf8'))
@@ -195,12 +207,14 @@ export async function runStdioCancel({ repo, work }) {
           .map(([k]) => k)
       : []
     parts.push(hardKillPart(serverMode, ready, survivorPids.length, strays))
+    const serverLog = serverEvents(ready?.dir)
     evidence[`hardKill-${serverMode}`] = {
       vitestExit: run.status,
       inFlight: ready?.inFlight ?? false,
       recordedProcesses: pids.length,
       survivorRoles: survivorsByRole,
-      newCensusProcessesAfter5s: strays
+      newCensusProcessesAfter5s: strays,
+      serverEvents: serverLog
     }
     for (const pid of survivorPids) killTreeQuiet(pid)
     const after = censusPids()

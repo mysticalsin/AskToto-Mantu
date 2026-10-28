@@ -152,7 +152,7 @@ export function isLocalAdministrator(userName, exec = execFileSync) {
 /** The profile directory Windows created for the user (after its first profile load). */
 export function resolveProfilePath(userName) {
   const script =
-    `$sid=(New-Object System.Security.Principal.NTAccount('.\\${userName}')).Translate([System.Security.Principal.SecurityIdentifier]).Value;` +
+    `$sid=(New-Object System.Security.Principal.NTAccount($env:COMPUTERNAME + '\\${userName}')).Translate([System.Security.Principal.SecurityIdentifier]).Value;` +
     '(Get-CimInstance Win32_UserProfile -Filter ("SID=\'" + $sid + "\'")).LocalPath'
   const out = execFileSync(powershellPath(), ['-NoProfile', '-NonInteractive', '-Command', script], {
     encoding: 'utf8',
