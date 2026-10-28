@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Check, ChevronRight, Combine, Pencil, Search, Undo2, X } from 'lucide-react'
+import { Check, ChevronRight, Combine, Pencil, Search, X } from 'lucide-react'
 import type {
   AccountEntity,
   Band,
@@ -15,6 +15,8 @@ import type { AttentionItem } from '@shared/ipc'
 import { Chip, TextButton } from './ui'
 import { InlineOrb } from './AgentStatus'
 import { MeetingTimeline } from './history/MeetingTimeline'
+import { MergeBanner } from './MergeBanner'
+import { ForgetPerson } from './ForgetPerson'
 
 /** Which entity the record page is currently showing — BrainView owns this as in-component navigation
  *  state (no router), matching how it already handles internal sections. */
@@ -478,19 +480,11 @@ export function BrainRecordPage({
 
   return (
     <div className="flex flex-col gap-3">
-      {recentMerge && mergeBannerApplies(recentMerge, recordRef) && (
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--color-hair-soft)] bg-[var(--color-accent-soft)] px-3 py-2 text-[12px] text-[color:var(--color-ink-2)]">
-          <span>
-            Merged {recentMerge.fromLabel} into {recentMerge.intoLabel}.
-          </span>
-          <span className="flex items-center gap-1">
-            <TextButton icon={Undo2} onClick={onUndoMerge}>
-              Undo
-            </TextButton>
-            <TextButton icon={X} ariaLabel="Dismiss" onClick={onDismissMerge} />
-          </span>
-        </div>
-      )}
+      <MergeBanner
+        merge={mergeBannerApplies(recentMerge, recordRef) ? recentMerge : null}
+        onUndo={onUndoMerge}
+        onDismiss={onDismissMerge}
+      />
 
       {/* Header */}
       <div className="flex flex-col gap-1.5 rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] px-3 py-3">
@@ -810,6 +804,8 @@ export function BrainRecordPage({
           <MeetingTimeline meetings={meetings} onOpen={onOpenMeeting} />
         </div>
       )}
+
+      {person && <ForgetPerson id={person.id} name={person.name} onDone={onRefresh} onError={onError} />}
     </div>
   )
 }

@@ -3,6 +3,7 @@ import { motion } from 'framer-motion'
 import { useNavigate } from 'react-router-dom'
 import type { DashboardData } from '../types/data'
 import { InsightCard } from '../components/InsightCard'
+import { AnalysePast } from '../components/opportunity/AnalysePast'
 import { CallCard, FocusCard } from '../components/opportunity/CoachingParts'
 import { Trend } from '../components/opportunity/Trend'
 import { CoverageNote, EmptyNote, SectionTitle } from '../components/opportunity/parts'
@@ -57,6 +58,9 @@ export function CoachingView({ data }: Props) {
         </p>
         <div className="mt-2">
           <CoverageNote calls={calls} />
+        </div>
+        <div className="mt-3">
+          <AnalysePast />
         </div>
       </motion.div>
 

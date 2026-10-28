@@ -3,10 +3,48 @@ import { createPortal } from 'react-dom'
 import { ChevronDown, Tag } from 'lucide-react'
 import { callTypeName, callTypeText, CALL_SOURCE_LABEL } from '@shared/call-type-catalog'
 import type { CallTypeListItem } from '@shared/call-type-ipc'
-import { changeCallType, useCallTypes } from './call-type-store'
+import { changeCallType, dismissCallTypeUndo, undoCallType, useCallTypes } from './call-type-store'
 import { currentValue, menuGroups, menuKey } from '@shared/call-type-menu'
 
 const MENU_WIDTH = 232
+const UNDO_VISIBLE_MS = 12000
+
+/** "Marked as Personal. Restore previous type": a polite status with one action, shown while the offer is open. */
+export function CallTypeUndoToast({ file }: { file: string }): JSX.Element | null {
+  const { undo } = useCallTypes()
+  const active = undo?.file === file
+  useEffect(() => {
+    if (!active) return
+    const t = setTimeout(dismissCallTypeUndo, UNDO_VISIBLE_MS)
+    return () => clearTimeout(t)
+  }, [active])
+  if (!active || !undo) return null
+  return createPortal(
+    <div
+      role="status"
+      aria-live="polite"
+      className="fixed bottom-4 left-1/2 z-[70] flex -translate-x-1/2 items-center gap-3 rounded-xl border border-[var(--color-hair-soft)] bg-[var(--glass-fill-strong)] px-3 py-2 text-[12px] text-[color:var(--color-ink-2)] shadow-xl backdrop-blur-xl"
+    >
+      <span>Marked as Personal. Nothing from this meeting is kept.</span>
+      <button
+        type="button"
+        onClick={() => void undoCallType()}
+        className="no-drag focus-ring rounded-lg px-2 py-0.5 font-medium text-[color:var(--color-accent-text)] hover:bg-white/[0.08]"
+      >
+        Restore previous type
+      </button>
+      <button
+        type="button"
+        aria-label="Dismiss"
+        onClick={dismissCallTypeUndo}
+        className="no-drag focus-ring rounded-lg px-1 text-[color:var(--color-ink-3)] hover:text-[color:var(--color-ink)]"
+      >
+        ×
+      </button>
+    </div>,
+    document.body
+  )
+}
 const GROUPS = menuGroups()
 
 /** The words on the chip, the tooltip and the accessible name. One place, so the three never drift apart. */
@@ -117,6 +155,7 @@ export function CallTypeControl({ file, tabIndex }: { file: string; tabIndex?: n
         )}
         <ChevronDown size={10} className="shrink-0" aria-hidden="true" />
       </button>
+      <CallTypeUndoToast file={file} />
       {notes[file] && !error && (
         <span role="status" className="sr-only">
           {notes[file]}
