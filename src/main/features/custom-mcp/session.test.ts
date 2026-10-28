@@ -161,7 +161,12 @@ describe('TLS inspection classification', () => {
     const inner = Object.assign(new Error('internal text with host corp.example'), { code })
     return new TypeError('fetch failed', { cause: inner })
   }
-  it.each(['UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'SELF_SIGNED_CERT_IN_CHAIN', 'CERT_UNTRUSTED'])('%s', (code) => {
+  it.each([
+    'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+    'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+    'SELF_SIGNED_CERT_IN_CHAIN',
+    'CERT_UNTRUSTED'
+  ])('%s', (code) => {
     expect(isTlsInspectionError(withCode(code))).toBe(true)
   })
   it('does not match other failures', () => {

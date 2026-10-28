@@ -101,8 +101,8 @@ describe('windows-acceptance.yml contract', () => {
 
   it('uploads exactly one report artifact per leg, even after a failure', () => {
     const uploads = lines.flatMap((l, i) => (l.includes('actions/upload-artifact@') ? [i] : []))
-    // Two report uploads plus the Setup hand-off from the x64 job to the Windows 11 job.
-    expect(uploads).toHaveLength(3)
+    // Two report uploads plus two hand-offs from the x64 job to the Windows 11 job: the Setup and the QA-identity app.
+    expect(uploads).toHaveLength(4)
     const steps = uploads.map((at) => lines.slice(at - 1, at + 10).join('\n'))
     const reports = steps.filter((step) => /path:\s*acceptance-report\//.test(step))
     expect(reports).toHaveLength(2)
@@ -114,11 +114,17 @@ describe('windows-acceptance.yml contract', () => {
       expect(step).toMatch(/if:.*always\(\)/)
       expect(step).toMatch(/if-no-files-found:\s*error/)
     }
-    const setup = steps.filter((step) => !/path:\s*acceptance-report\//.test(step))
+    const handoffs = steps.filter((step) => !/path:\s*acceptance-report\//.test(step))
+    expect(handoffs).toHaveLength(2)
+    const setup = handoffs.filter((step) => /name:\s*windows-setup-x64\n/.test(step))
     expect(setup).toHaveLength(1)
-    expect(setup[0]).toMatch(/name:\s*windows-setup-x64\n/)
     expect(setup[0]).toMatch(/path:\s*setup-x64\//)
     expect(setup[0]).toMatch(/retention-days:\s*[1-7]\b/)
+    // WIN-TLS: the QA-identity unpacked app the tls-inspection check drives (the shipped Setup has no QA seam).
+    const qaApp = handoffs.filter((step) => /name:\s*windows-qa-app-x64\n/.test(step))
+    expect(qaApp).toHaveLength(1)
+    expect(qaApp[0]).toMatch(/path:\s*release\/qa-win\/win-unpacked\//)
+    expect(qaApp[0]).toMatch(/retention-days:\s*[1-7]\b/)
   })
 
   it('adds a Windows 11 ARM64 leg that reuses the x64 Setup and says so in its report', () => {
