@@ -5,7 +5,7 @@
  * publish). Prints the launch exe path on its last stdout line. Runs only in the hosted-VM acceptance workflow.
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { appendFileSync, existsSync } from 'node:fs'
 import path from 'node:path'
 
 const OUT = 'release/qa-win'
@@ -19,6 +19,10 @@ function run(command, args) {
     process.exit(result.status ?? 1)
   }
 }
+
+// The workflow's own outputs (the report folder and the Setup hand-off folder) are untracked files in this checkout.
+// Exclude them locally (.git/info/exclude is never committed) so the clean-checkout rule sees only source changes.
+appendFileSync('.git/info/exclude', '\n/acceptance-report/\n/setup-x64/\n')
 
 // The lean staging step refuses a dirty checkout. Name what is dirty (paths only) so a refusal is diagnosable.
 const dirty = spawnSync('git', ['status', '--porcelain', '--untracked-files=normal'], {
