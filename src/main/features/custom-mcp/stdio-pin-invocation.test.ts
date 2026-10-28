@@ -261,6 +261,16 @@ describe('interpreter detection follows the resolved and pinned file [REVIEW-S12
       realpath: (p) => map[p] ?? p,
       hashFile: async () => HASH,
       aclTrusted: async () => true,
+      // posix trust is judged on a fake root-owned tree, not the host's /usr/bin (a symlink on Linux, a file on macOS).
+      fileInfo: (p: string) => ({
+        uid: 0,
+        mode: Object.values(map).includes(p) ? 0o100755 : 0o040755,
+        dev: 1,
+        ino: p.length,
+        size: 1,
+        mtimeMs: 1
+      }),
+      uid: 1000,
       spawnDeps: platform === 'win32' ? spawnDeps() : undefined,
       baseEnv: { SystemRoot: 'C:\\Windows' }
     })
