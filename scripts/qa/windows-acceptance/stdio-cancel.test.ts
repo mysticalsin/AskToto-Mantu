@@ -7,8 +7,9 @@ const good = {
   verify: 'ok',
   listedTools: ['hold'],
   inFlight: true,
-  pidsReported: 3,
-  aliveBeforeCancel: 3,
+  pingCaptured: true,
+  pidsReported: 4,
+  aliveBeforeCancel: 4,
   callSettled: 'rejected',
   allGoneAfterCancel: true,
   survivors: 0
@@ -30,15 +31,18 @@ describe('cancelPart', () => {
 })
 
 describe('hardKillPart', () => {
-  const ready = { ready: true, inFlight: true }
+  const ready = { ready: true, inFlight: true, pingCaptured: true }
   it('passes with no survivor and no new census process', () => {
-    expect(hardKillPart('polite', ready, 0, {}).status).toBe(STATUS.PASS)
+    expect(hardKillPart(ready, [], {}).status).toBe(STATUS.PASS)
   })
-  it('fails on a survivor or a new process, and when the host never got a call in flight', () => {
-    expect(hardKillPart('stubborn', ready, 3, {}).status).toBe(STATUS.FAIL)
-    expect(hardKillPart('polite', ready, 0, { 'node.exe': 1 }).status).toBe(STATUS.FAIL)
-    expect(hardKillPart('polite', { ready: true, inFlight: false }, 0, {}).status).toBe(STATUS.FAIL)
-    expect(hardKillPart('polite', null, 0, {}).status).toBe(STATUS.FAIL)
+  it('fails on a survivor (naming its role) or a new process, and when the descendants were never identified', () => {
+    const fail = hardKillPart(ready, ['ping'], {})
+    expect(fail.status).toBe(STATUS.FAIL)
+    expect(fail.summary).toMatch(/ping/)
+    expect(hardKillPart(ready, [], { 'node.exe': 1 }).status).toBe(STATUS.FAIL)
+    expect(hardKillPart({ ...ready, inFlight: false }, [], {}).status).toBe(STATUS.FAIL)
+    expect(hardKillPart({ ...ready, pingCaptured: false }, [], {}).status).toBe(STATUS.FAIL)
+    expect(hardKillPart(null, [], {}).status).toBe(STATUS.FAIL)
   })
 })
 

@@ -63,6 +63,23 @@ function alive(pid: number): boolean {
   }
 }
 
+/** pids of ping.exe right now (the test server's cmd.exe starts one; nothing else here does). */
+function pingPids(): number[] {
+  try {
+    const text = execFileSync(join(SYS32, 'tasklist.exe'), ['/FI', 'IMAGENAME eq ping.exe', '/FO', 'CSV', '/NH'], {
+      encoding: 'utf8',
+      windowsHide: true
+    })
+    return text
+      .split(/\r?\n/)
+      .map((line) => /^"[^"]+","(\d+)"/.exec(line)?.[1])
+      .filter((pid): pid is string => Boolean(pid))
+      .map(Number)
+  } catch {
+    return []
+  }
+}
+
 async function waitFor(check: () => boolean, ms: number): Promise<boolean> {
   const end = Date.now() + ms
   while (Date.now() < end) {
@@ -121,6 +138,7 @@ describe.runIf(Boolean(OUT) && process.platform === 'win32')('stdio MCP cancel o
       const tools = (await wire.listTools(target)) as Array<{ name?: string }>
       obs.listedTools = tools.map((t) => t.name)
 
+      const pingBefore = pingPids()
       const controller = new AbortController()
       let settled: 'pending' | 'rejected' | 'resolved' = 'pending'
       const call = wire.callTool({ ...target, signal: controller.signal }, 'hold', {}).then(
@@ -133,6 +151,14 @@ describe.runIf(Boolean(OUT) && process.platform === 'win32')('stdio MCP cancel o
       )
       obs.inFlight = await waitFor(() => existsSync(pidsFile), 30_000)
       const pids = obs.inFlight ? (JSON.parse(readFileSync(pidsFile, 'utf8')) as Record<string, number>) : {}
+      // ping.exe is a grandchild started by the server's cmd.exe (not by Node): the case a kill-on-close job cannot reach.
+      let ping: number | undefined
+      await waitFor(() => {
+        ping = pingPids().find((pid) => !pingBefore.includes(pid))
+        return ping !== undefined
+      }, 10_000)
+      if (ping !== undefined) pids.ping = ping
+      obs.pingCaptured = ping !== undefined
       obs.pidsReported = Object.keys(pids).filter((k) => k !== 'mode').length
       if (MODE === 'hardkill') {
         writeFileSync(OUT as string, JSON.stringify({ ...obs, pids, dir, ready: true }))

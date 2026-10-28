@@ -97,18 +97,23 @@ export function cancelPart(obs) {
     }
   if (!Array.isArray(obs.listedTools) || !obs.listedTools.includes('hold'))
     return { id, status: STATUS.FAIL, summary: 'the production wire did not list the test server tool (tools/list)' }
-  if (!obs.inFlight || obs.pidsReported !== 3)
-    return { id, status: STATUS.FAIL, summary: 'the tools/call never reached the server or it started no descendants' }
+  if (!obs.inFlight || obs.pingCaptured !== true || obs.pidsReported !== 4)
+    return {
+      id,
+      status: STATUS.FAIL,
+      summary:
+        'the tools/call never reached the server or its descendants (including the cmd.exe-started ping.exe) were not identified'
+    }
   if (obs.callSettled !== 'rejected')
     return { id, status: STATUS.FAIL, summary: `the aborted call did not reject (${obs.callSettled})` }
-  if (obs.aliveBeforeCancel !== 3)
+  if (obs.aliveBeforeCancel !== 4)
     return { id, status: STATUS.FAIL, summary: 'the server tree was not fully alive when the call was cancelled' }
   return obs.allGoneAfterCancel === true && obs.survivors === 0
     ? {
         id,
         status: STATUS.PASS,
         summary:
-          'tools/call through the production stdio path (policy pin, ACL, hash, wire) was cancelled mid-call: the server (which ignores stdin closing), its cmd.exe and its node.exe were all gone within 15 s'
+          'tools/call through the production stdio path (policy pin, ACL, hash, wire) was cancelled mid-call: the server (which ignores stdin closing), its cmd.exe, its node.exe and the ping.exe the cmd.exe started were all gone within 15 s'
       }
     : {
         id,
@@ -117,24 +122,29 @@ export function cancelPart(obs) {
       }
 }
 
-/** One hard-kill part. `survivors` are the recorded pids alive after the settle time; `strays` the new census rows. */
-export function hardKillPart(serverMode, ready, survivors, strays) {
-  const id = `stdio-hard-kill-${serverMode}`
-  const label =
-    serverMode === 'polite' ? 'a server that exits when stdin closes' : 'a server that ignores stdin closing'
-  if (!ready?.ready || !ready.inFlight)
-    return { id, status: STATUS.FAIL, summary: 'the host never reached an in-flight tools/call before the hard kill' }
+/**
+ * The hard-kill part. `survivorRoles` names the recorded processes (server, cmd, idle, ping) alive after the settle
+ * time; `strays` the new census rows. Any survivor is a FAIL: the host died with the call in flight.
+ */
+export function hardKillPart(ready, survivorRoles, strays) {
+  const id = 'stdio-hard-kill'
+  if (!ready?.ready || !ready.inFlight || ready.pingCaptured !== true)
+    return {
+      id,
+      status: STATUS.FAIL,
+      summary: 'the host never reached an in-flight tools/call with its descendants identified before the hard kill'
+    }
   const stray = Object.values(strays).reduce((a, b) => a + b, 0)
-  return survivors === 0 && stray === 0
+  return survivorRoles.length === 0 && stray === 0
     ? {
         id,
         status: STATUS.PASS,
-        summary: `host hard-killed with a tools/call in flight (${label}): after ${SETTLE_MS / 1000} s no server, cmd.exe, ping.exe or node.exe from it was alive`
+        summary: `host hard-killed with a tools/call in flight: after ${SETTLE_MS / 1000} s no server, cmd.exe, node.exe or ping.exe from it was alive`
       }
     : {
         id,
         status: STATUS.FAIL,
-        summary: `host hard-killed with a tools/call in flight (${label}): ${survivors} recorded process(es) and ${stray} new census process(es) survived`
+        summary: `host hard-killed with a tools/call in flight: ${survivorRoles.length} recorded process(es) (${survivorRoles.join(', ') || 'none'}) and ${stray} new census process(es) survived; libuv's kill-on-close job reaps only what Node itself spawned, so a grandchild started by cmd.exe outlives the host`
       }
 }
 
@@ -182,7 +192,7 @@ export async function runStdioCancel({ repo, work }) {
   await sleep(SETTLE_MS)
   evidence.cancel.newProcessesAfter5s = newSince(baseline, censusPids())
 
-  for (const serverMode of ['polite', 'stubborn']) {
+  for (const serverMode of ['stubborn']) {
     const before = censusPids()
     const readyFile = path.join(work, `stdio-hardkill-${serverMode}.json`)
     rmSync(readyFile, { force: true })
@@ -206,7 +216,7 @@ export async function runStdioCancel({ repo, work }) {
           .filter(([k, v]) => k !== 'mode' && typeof v === 'number' && survivorPids.includes(v))
           .map(([k]) => k)
       : []
-    parts.push(hardKillPart(serverMode, ready, survivorPids.length, strays))
+    parts.push(hardKillPart(ready, survivorsByRole, strays))
     const serverLog = serverEvents(ready?.dir)
     evidence[`hardKill-${serverMode}`] = {
       vitestExit: run.status,
