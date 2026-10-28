@@ -68,6 +68,8 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
         ;(window as unknown as { toto: unknown }).toto = {
           asrAssetsEnsure: async () => ready,
           asrAssetsStatus: async () => ready,
+          // The scene reads the package profile on mount; an absent projection is the historical (full) UI.
+          speechPackState: async () => ({}),
           onImportAssetsProgress: () => () => {}
         }
       })
@@ -90,6 +92,8 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
         ;(window as unknown as { toto: unknown }).toto = {
           asrAssetsEnsure: async () => ready,
           asrAssetsStatus: async () => ready,
+          // The scene reads the package profile on mount; an absent projection is the historical (full) UI.
+          speechPackState: async () => ({}),
           onImportAssetsProgress: () => () => {}
         }
       })
@@ -120,6 +124,8 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
         ;(window as unknown as { toto: unknown }).toto = {
           asrAssetsEnsure: async () => ready,
           asrAssetsStatus: async () => ready,
+          // The scene reads the package profile on mount; an absent projection is the historical (full) UI.
+          speechPackState: async () => ({}),
           onImportAssetsProgress: () => () => {}
         }
       })
@@ -148,6 +154,8 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
           ;(window as unknown as { toto: unknown }).toto = {
             asrAssetsEnsure: async () => ready,
             asrAssetsStatus: async () => ready,
+            // The scene reads the package profile on mount; an absent projection is the historical (full) UI.
+            speechPackState: async () => ({}),
             onImportAssetsProgress: () => () => {}
           }
         })
@@ -198,7 +206,16 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
         const base: Record<string, unknown> = {
           asrAssetsEnsure: async () => ready,
           asrAssetsStatus: async () => ready,
+          // The scene reads the package profile on mount; an absent projection is the historical (full) UI.
+          speechPackState: async () => ({}),
           onImportAssetsProgress: () => () => {},
+          // G56: the role interview asks main whether it can run; signed out it answers "unavailable".
+          onboardingInterview: {
+            load: async () => ({ ok: false, reason: 'unavailable' }),
+            save: async () => ({ ok: false, reason: 'unavailable' }),
+            discard: async () => ({ ok: false, reason: 'unavailable' }),
+            setupEnded: async () => ({ ok: false, reason: 'unavailable' })
+          },
           localModelsList: async () => [],
           getPermissions: async () => {
             calls.reads += 1
@@ -258,6 +275,8 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
         ;(window as unknown as { toto: unknown }).toto = {
           asrAssetsEnsure: async () => ready,
           asrAssetsStatus: async () => ready,
+          // The scene reads the package profile on mount; an absent projection is the historical (full) UI.
+          speechPackState: async () => ({}),
           onImportAssetsProgress: () => () => {}
         }
       })
@@ -299,7 +318,16 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
     const base: Record<string, unknown> = {
       asrAssetsEnsure: async () => ready,
       asrAssetsStatus: async () => ready,
+      // The scene reads the package profile on mount; an absent projection is the historical (full) UI.
+      speechPackState: async () => ({}),
       onImportAssetsProgress: () => () => {},
+      // G56: the role interview asks main whether it can run; signed out it answers "unavailable".
+      onboardingInterview: {
+        load: async () => ({ ok: false, reason: 'unavailable' }),
+        save: async () => ({ ok: false, reason: 'unavailable' }),
+        discard: async () => ({ ok: false, reason: 'unavailable' }),
+        setupEnded: async () => ({ ok: false, reason: 'unavailable' })
+      },
       localModelsList: async () => [],
       getPermissions: async () => perms,
       requestPermissionsUpfront: async () => perms
@@ -405,6 +433,73 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
       await page.getByText('Managed by your organization.').first().waitFor({ state: 'visible' })
       await toggle.click({ force: true })
       expect(await page.evaluate(() => (window as unknown as { __patches: unknown[] }).__patches.length)).toBe(0)
+    } finally {
+      await page.close()
+    }
+  }, 30_000)
+
+  it('G56: the role interview sits between personalize and Ready, and Skip setup leaves it cleanly', async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' })
+    try {
+      await page.addInitScript(SETUP_INIT, SETTINGS)
+      await page.addInitScript(() => {
+        // Signed in with an open memory partition: main answers the interview's load with a fresh, unanswered doc.
+        const w = window as unknown as {
+          toto: Record<string, unknown>
+          __onboardingTestProps: Record<string, unknown>
+          __interview: { discards: number; done: number }
+        }
+        const calls = { discards: 0, done: 0 }
+        w.__interview = calls
+        const api = {
+          load: async () => ({
+            ok: true,
+            view: { status: 'in-progress', step: 0, answers: {}, drafts: [], createdIds: [] }
+          }),
+          save: async () => ({ ok: true }),
+          discard: async () => {
+            calls.discards += 1
+            return { ok: true }
+          },
+          setupEnded: async () => ({ ok: true })
+        }
+        const inner = w.toto
+        w.toto = new Proxy(inner, { get: (t, k: string) => (k === 'onboardingInterview' ? api : t[k]) })
+        w.__onboardingTestProps = {
+          ...w.__onboardingTestProps,
+          onDone: async () => {
+            calls.done += 1
+          }
+        }
+      })
+      await page.goto(url)
+      // Setup -> personalize (consent required) -> the interview scene instead of Ready.
+      await page
+        .getByRole('button', { name: /^Continue( anyway)?$/ })
+        .last()
+        .click({ timeout: 10_000 })
+      await page.getByRole('checkbox').check()
+      await page.getByRole('button', { name: 'Continue', exact: true }).click()
+      await page.getByRole('heading', { name: 'What do you do?' }).waitFor({ state: 'visible', timeout: 10_000 })
+      expect(await page.getByText('A few quick questions').count()).toBe(1)
+      expect(await page.getByLabel(/^1 of \d+$/).count()).toBe(1)
+      // Continue is held until the question is answered; answering moves to the next question.
+      expect(await page.getByRole('button', { name: 'Continue', exact: true }).isDisabled()).toBe(true)
+      await page.getByRole('button', { name: 'Consulting', exact: true }).click()
+      await page.getByRole('button', { name: 'Continue', exact: true }).click()
+      await page.getByRole('heading', { name: 'Which meetings fill your week?' }).waitFor({ state: 'visible' })
+      // The interview is not a trap: Skip setup is offered here, clears the interview and finishes.
+      await page.getByRole('button', { name: 'Skip setup' }).click()
+      await page.getByRole('button', { name: 'Skip', exact: true }).click()
+      await page.waitForFunction(
+        () => (window as unknown as { __interview: { done: number } }).__interview.done === 1,
+        undefined,
+        { timeout: 10_000 }
+      )
+      const discards = await page.evaluate(
+        () => (window as unknown as { __interview: { discards: number } }).__interview.discards
+      )
+      expect(discards).toBe(1)
     } finally {
       await page.close()
     }
