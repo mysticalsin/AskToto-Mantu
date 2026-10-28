@@ -48,11 +48,17 @@ if (plan.action === 'skip') {
 }
 if (plan.action === 'refuse') {
   console.error(`[embed:cf-key] REFUSING to embed (${plan.code}${plan.variable ? `, from ${plan.variable}` : ''}).`)
-  console.error('[embed:cf-key] The installer carries ONLY a scoped Worker proxy key — the value you put in the Worker\'s')
+  console.error(
+    "[embed:cf-key] The installer carries ONLY a scoped Worker proxy key — the value you put in the Worker's"
+  )
   console.error('[embed:cf-key] METIS_PROXY_KEYS under the label "embedded-default" (docs/CLOUDFLARE.md). It never')
-  console.error('[embed:cf-key] carries a Cloudflare account/API token or global key, and never a Cloudflare account URL.')
+  console.error(
+    '[embed:cf-key] carries a Cloudflare account/API token or global key, and never a Cloudflare account URL.'
+  )
   console.error('[embed:cf-key] Set METIS_PROXY_KEY to that proxy key. The retired METIS_CLOUDFLARE_API_TOKEN,')
-  console.error('[embed:cf-key] METIS_CLOUDFLARE_ACCOUNT_ID and METIS_CLOUDFLARE_BASE_URL inputs are refused: unset them.')
+  console.error(
+    '[embed:cf-key] METIS_CLOUDFLARE_ACCOUNT_ID and METIS_CLOUDFLARE_BASE_URL inputs are refused: unset them.'
+  )
   process.exit(1)
 }
 
@@ -65,14 +71,18 @@ const blob = encryptProxyKey(payload)
 // at build time. Prove the round-trip here, on the real parameters, so a broken build never ships.
 const roundTrip = decryptProxyKey(blob)
 if (roundTrip !== payload) {
-  throw new Error('[embed:cf-key] internal error — the encrypted blob did not decrypt back to the payload; refusing to write it')
+  throw new Error(
+    '[embed:cf-key] internal error — the encrypted blob did not decrypt back to the payload; refusing to write it'
+  )
 }
 
 // Paranoia gate: the serialized blob must not contain the plaintext token anywhere (a bug in the shape,
 // or a stray field, must never leak it into the file this whole step exists to keep encrypted).
 const serialized = JSON.stringify(blob, null, 2)
 if (serialized.includes(token)) {
-  throw new Error('[embed:cf-key] internal error — the serialized blob contains the plaintext token; refusing to write it')
+  throw new Error(
+    '[embed:cf-key] internal error — the serialized blob contains the plaintext token; refusing to write it'
+  )
 }
 
 mkdirSync(outDir, { recursive: true })
@@ -84,4 +94,6 @@ console.log(
 console.log('[embed:cf-key] The plaintext key was NOT written to disk. The blob is OBFUSCATED, not secret — it is')
 console.log('[embed:cf-key] extractable from the installer with effort (docs/CLOUDFLARE.md). Use a revocable,')
 console.log('[embed:cf-key] rate-limited "embedded-default" label on the Worker, never the operator\'s own key.')
-console.log('[embed:cf-key] To PACKAGE it you must also set METIS_EMBED_CLOUDFLARE_KEY=1 (the second, explicit opt-in).')
+console.log(
+  '[embed:cf-key] To PACKAGE it you must also set METIS_EMBED_CLOUDFLARE_KEY=1 (the second, explicit opt-in).'
+)

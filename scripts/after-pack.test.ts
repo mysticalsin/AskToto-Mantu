@@ -277,7 +277,12 @@ describe('afterPack macOS signature', () => {
       arch: 3,
       electronPlatformName: 'darwin',
       appOutDir,
-      packager: { appInfo: { productFilename: 'Metis' }, config: { electronFuses }, generateFuseConfig, addElectronFuses }
+      packager: {
+        appInfo: { productFilename: 'Metis' },
+        config: { electronFuses },
+        generateFuseConfig,
+        addElectronFuses
+      }
     }
 
     await afterPack(context)

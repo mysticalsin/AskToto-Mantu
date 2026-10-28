@@ -41,10 +41,7 @@ export function resolveWindowsSystemRootForHost(
  * `osDrive`, when given, is a drive the OS reports independently of the environment. A root on any other drive
  * than the fixed fallback's must match it, so a planted-but-self-consistent `D:\Windows` cannot be honoured.
  */
-export function resolveWindowsSystemRoot(
-  env: Readonly<Record<string, string | undefined>>,
-  osDrive?: string
-): string {
+export function resolveWindowsSystemRoot(env: Readonly<Record<string, string | undefined>>, osDrive?: string): string {
   const roots = [lookup(env, 'SystemRoot'), lookup(env, 'windir')].filter((v): v is string => v !== undefined)
   if (roots.length === 0) return WINDOWS_SYSTEM_ROOT_FALLBACK
   const trimmed = roots.map((v) => v.replace(/\\$/, ''))
@@ -57,7 +54,10 @@ export function resolveWindowsSystemRoot(
       return WINDOWS_SYSTEM_ROOT_FALLBACK
     }
   }
-  if (osDrive !== undefined && first.slice(0, 2).toLowerCase() !== WINDOWS_SYSTEM_ROOT_FALLBACK.slice(0, 2).toLowerCase()) {
+  if (
+    osDrive !== undefined &&
+    first.slice(0, 2).toLowerCase() !== WINDOWS_SYSTEM_ROOT_FALLBACK.slice(0, 2).toLowerCase()
+  ) {
     if (!DRIVE.test(osDrive) || osDrive.toLowerCase() !== first.slice(0, 2).toLowerCase()) {
       return WINDOWS_SYSTEM_ROOT_FALLBACK
     }

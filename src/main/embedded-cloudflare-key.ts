@@ -61,7 +61,9 @@ function parseCredentialPlaintext(plaintext: string): EmbeddedCloudflareCredenti
   if (!raw) return null
   const verdict = classifyProxyKey(raw)
   if (!verdict.ok) {
-    mainLog.warn(`[embedded-cloudflare-key] refused an embedded payload that is not a Worker proxy key (${verdict.code})`)
+    mainLog.warn(
+      `[embedded-cloudflare-key] refused an embedded payload that is not a Worker proxy key (${verdict.code})`
+    )
     return null
   }
   return { token: raw }

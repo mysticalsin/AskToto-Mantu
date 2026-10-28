@@ -35,10 +35,20 @@ describe('production wiring intent (documented off state)', () => {
   })
 
   it('the stdio environment: MCP_* and LOG_LEVEL are accepted without an admin pin, an arbitrary name is not', () => {
-    const env = buildStdioEnv({ platform: 'linux', baseEnv: {}, registrationEnv: { MCP_REGION: 'x', LOG_LEVEL: 'info' } })
+    const env = buildStdioEnv({
+      platform: 'linux',
+      baseEnv: {},
+      registrationEnv: { MCP_REGION: 'x', LOG_LEVEL: 'info' }
+    })
     expect(env).toMatchObject({ MCP_REGION: 'x', LOG_LEVEL: 'info' })
     expect(() => buildStdioEnv({ platform: 'linux', baseEnv: {}, registrationEnv: { SOME_NAME: 'x' } })).toThrow()
-    expect(buildStdioEnv({ platform: 'linux', baseEnv: {}, registrationEnv: { SOME_NAME: 'x' }, adminEnvKeys: ['SOME_NAME'] }))
-      .toMatchObject({ SOME_NAME: 'x' })
+    expect(
+      buildStdioEnv({
+        platform: 'linux',
+        baseEnv: {},
+        registrationEnv: { SOME_NAME: 'x' },
+        adminEnvKeys: ['SOME_NAME']
+      })
+    ).toMatchObject({ SOME_NAME: 'x' })
   })
 })

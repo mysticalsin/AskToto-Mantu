@@ -33,7 +33,9 @@ describe('delete-all copy matches what the eraser deletes (R1)', () => {
     const ids: DataStoreId[] = [...DELETE_ALL_ERASED_STORE_IDS]
     // The sweep's own-file list in erasers.ts must be fully covered by the exported list.
     const src = readModuleSource(__dirname, './erasers').text
-    for (const m of src.matchAll(/\[\s*'([a-z0-9-]+)',\s*\(\) => (?:crashLogs|minidumps|participantNotes|leftovers)\(/g)) {
+    for (const m of src.matchAll(
+      /\[\s*'([a-z0-9-]+)',\s*\(\) => (?:crashLogs|minidumps|participantNotes|leftovers)\(/g
+    )) {
       expect(ids, `sweep store ${m[1]} missing from DELETE_ALL_ERASED_STORE_IDS`).toContain(m[1])
     }
     expect([...ids].sort()).toEqual(Object.keys(COPY_TERM).sort())
@@ -71,7 +73,9 @@ describe('delete-all copy matches what the eraser deletes (R1)', () => {
   it('does not under-claim what is kept: open-ended wording that points to Erase my Métis data', () => {
     const erased = new Set<string>(DELETE_ALL_ERASED_STORE_IDS)
     const retained = new Set(dataStoresFor('retain').map((r) => r.id as string))
-    const survivors = dataStoresFor('delete').map((r) => r.id as string).filter((id) => !erased.has(id))
+    const survivors = dataStoresFor('delete')
+      .map((r) => r.id as string)
+      .filter((id) => !erased.has(id))
     // there ARE surviving non-retained stores (so a closed list of four would under-claim)
     expect(survivors.filter((id) => !retained.has(id)).length).toBeGreaterThan(0)
     for (const text of [DELETE_ALL_MEETINGS_DETAIL, DELETE_ALL_MEETINGS_SETTINGS_DESC]) {

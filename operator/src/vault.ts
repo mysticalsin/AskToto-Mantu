@@ -72,9 +72,7 @@ export function decodeVaultPlaintext(plain: string): { secret: string; accountId
   return { secret: trimmed }
 }
 
-export function fundedProvidersFromMeta(
-  rows: { provider: string; status: string }[]
-): string[] {
+export function fundedProvidersFromMeta(rows: { provider: string; status: string }[]): string[] {
   const out: string[] = []
   const seen = new Set<string>()
   for (const row of rows) {

@@ -56,7 +56,9 @@ try {
   const verdict = classifyProxyKey(proxyKey)
   if (!verdict.ok) {
     console.error(`[check:cf-key] FAIL — the embedded payload is not a Worker proxy key (${verdict.code}).`)
-    console.error('[check:cf-key]   The installer carries ONLY a scoped Worker proxy key, never a Cloudflare token or URL.')
+    console.error(
+      '[check:cf-key]   The installer carries ONLY a scoped Worker proxy key, never a Cloudflare token or URL.'
+    )
     process.exit(1)
   }
 } catch (e) {
@@ -116,7 +118,7 @@ clearTimeout(timer)
 if (res.status === 401 || res.status === 403) {
   console.error(`[check:cf-key] FAIL — the Worker REJECTED the embedded key (HTTP ${res.status}).`)
   console.error('')
-  console.error('  The key exists locally but is not in the Worker\'s METIS_PROXY_KEYS, so every fresh')
+  console.error("  The key exists locally but is not in the Worker's METIS_PROXY_KEYS, so every fresh")
   console.error('  install would finish onboarding "configured" and then 401 on the first question.')
   console.error('')
   console.error('  Provision it (the value is in build/cloudflare-embed/key.json):')
@@ -135,4 +137,6 @@ if (!res.ok) {
   process.exit(1)
 }
 
-console.log(`[check:cf-key] OK — the Worker accepted the embedded key (HTTP ${res.status}); a fresh install needs no pasted key.`)
+console.log(
+  `[check:cf-key] OK — the Worker accepted the embedded key (HTTP ${res.status}); a fresh install needs no pasted key.`
+)

@@ -369,13 +369,27 @@ describe('licence-authenticated device requests', () => {
     { event: 'rating', extra: { rating: 'up' } },
     { event: 'crm', extra: { status: 'sent' } },
     { event: undefined, extra: { mode: 'chat' } }
-  ])('does not let a legacy /v1/ingest ($event) bind an unbound licence, nor a later heartbeat (NEW-1)', async ({ event, extra }) => {
+  ])('does not let a legacy /v1/ingest ($event) bind an unbound licence, nor a later heartbeat (NEW-1)', async ({
+    event,
+    extra
+  }) => {
     const minted = await issue(store)
-    const ingested = await call(await signed(null, {
-      device: OTHER_DEVICE,
-      path: '/v1/ingest',
-      body: { ...(event ? { event } : {}), id: 'evt-new1', ...extra, os: 'win32', appVersion: '1.8.9', licenseId: minted.claims.jti, license: 'licensed', licenseLast4: minted.last4 }
-    }))
+    const ingested = await call(
+      await signed(null, {
+        device: OTHER_DEVICE,
+        path: '/v1/ingest',
+        body: {
+          ...(event ? { event } : {}),
+          id: 'evt-new1',
+          ...extra,
+          os: 'win32',
+          appVersion: '1.8.9',
+          licenseId: minted.claims.jti,
+          license: 'licensed',
+          licenseLast4: minted.last4
+        }
+      })
+    )
     expect(ingested.status).toBeLessThan(500)
     expect((await store.getSeat(OTHER_DEVICE))?.license_jti ?? null).toBeNull()
     const beat = await call(await signed(null, { device: OTHER_DEVICE, body: { os: 'win32', appVersion: '1.8.9' } }))

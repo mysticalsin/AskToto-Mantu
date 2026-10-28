@@ -35,7 +35,9 @@ export function retireDirectCloudflareState(deps: RetireDirectCloudflareDeps): {
       if (!verdict.ok) {
         deps.deleteCloudflareKey()
         clearedKey = true
-        log(`[cloudflare-migration] removed a stored Cloudflare secret that is not a Worker proxy key (${verdict.code})`)
+        log(
+          `[cloudflare-migration] removed a stored Cloudflare secret that is not a Worker proxy key (${verdict.code})`
+        )
       }
     }
   } catch {

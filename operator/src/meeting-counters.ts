@@ -72,15 +72,24 @@ export async function readMeetingCounters(db: D1DatabaseLike, orgId: string): Pr
     .bind(orgId)
     .all<{ channel: string; status: string; n: number }>()
   for (const r of delivered.results ?? []) {
-    if ((CHANNELS as readonly string[]).includes(r.channel) && (DELIVERY_STATUSES as readonly string[]).includes(r.status)) {
+    if (
+      (CHANNELS as readonly string[]).includes(r.channel) &&
+      (DELIVERY_STATUSES as readonly string[]).includes(r.status)
+    ) {
       deliveries[r.channel as (typeof CHANNELS)[number]][r.status as (typeof DELIVERY_STATUSES)[number]] = Number(r.n)
     }
   }
   const gaps = foldNames(
-    await groupCounts(db, `SELECT reason AS k, COUNT(*) AS n FROM meeting_gaps WHERE ${IN_ORG} GROUP BY reason`, [orgId, orgId])
+    await groupCounts(db, `SELECT reason AS k, COUNT(*) AS n FROM meeting_gaps WHERE ${IN_ORG} GROUP BY reason`, [
+      orgId,
+      orgId
+    ])
   )
   const events = foldNames(
-    await groupCounts(db, `SELECT event AS k, COUNT(*) AS n FROM meeting_audit WHERE ${IN_ORG} GROUP BY event`, [orgId, orgId])
+    await groupCounts(db, `SELECT event AS k, COUNT(*) AS n FROM meeting_audit WHERE ${IN_ORG} GROUP BY event`, [
+      orgId,
+      orgId
+    ])
   )
   return { sessions, claims, deliveries, gaps, events }
 }

@@ -120,7 +120,7 @@ export function createMsalEntraClient(deps: EntraClientDeps): EntraClient & Entr
     }
   }
   const binding = deps.binding ?? ((): EntraBinding | null => readConfig() ?? null)
-  const refused: EntraResourceOutcome ={ ok: false, kind: 'interaction_required' }
+  const refused: EntraResourceOutcome = { ok: false, kind: 'interaction_required' }
   /** The cached account for the Métis session (case-insensitive), as auth.ts does; null when there is none. */
   const sessionAccount = async (app: MsalLike): Promise<MsalAccount | null> => {
     const email = deps.sessionEmail()?.trim().toLowerCase()

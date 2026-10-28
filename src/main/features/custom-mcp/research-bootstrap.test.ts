@@ -87,7 +87,11 @@ function setup(tools: unknown[]) {
   const setPolicy = (customMcp: Record<string, unknown>) => (adminJson = JSON.stringify({ customMcp }))
   /** Onboard the server through the real draft + owner-confirmed enable, then opt the tool in for Ask. */
   async function onboard(researchTool: string) {
-    const d = await boot.service.draft({ label: 'Docs', transport: { kind: 'https', url: URL }, auth: { type: 'none' } })
+    const d = await boot.service.draft({
+      label: 'Docs',
+      transport: { kind: 'https', url: URL },
+      auth: { type: 'none' }
+    })
     if (!d.ok) throw new Error(`draft refused ${d.error}`)
     const pending = boot.service.requestEnable({ id: d.server.id, ownerWebContentsId: OWNER })
     await vi.waitFor(() => expect(pushed.length).toBeGreaterThan(0))

@@ -31,7 +31,10 @@ export function missingCloudflareOverview(range = '24h'): CloudflareOverview {
   }
 }
 
-type CfFetch = (input: string, init: { method?: string; headers: Record<string, string>; body?: string }) => Promise<{
+type CfFetch = (
+  input: string,
+  init: { method?: string; headers: Record<string, string>; body?: string }
+) => Promise<{
   status: number
   json(): Promise<unknown>
 }>
@@ -50,7 +53,20 @@ function asList(result: unknown): { name?: string; uuid?: string; id?: string }[
 }
 
 function graphqlTotals(json: unknown): { requests: number; errors: number; cpuMs: number } | null {
-  const data = json && typeof json === 'object' ? (json as { data?: { viewer?: { accounts?: { workersInvocationsAdaptive?: { sum?: { requests?: number; errors?: number; cpuTimeMs?: number } }[] }[] } } }).data : null
+  const data =
+    json && typeof json === 'object'
+      ? (
+          json as {
+            data?: {
+              viewer?: {
+                accounts?: {
+                  workersInvocationsAdaptive?: { sum?: { requests?: number; errors?: number; cpuTimeMs?: number } }[]
+                }[]
+              }
+            }
+          }
+        ).data
+      : null
   const rows = data?.viewer?.accounts?.[0]?.workersInvocationsAdaptive
   if (!Array.isArray(rows) || !rows.length) return { requests: 0, errors: 0, cpuMs: 0 }
   let requests = 0

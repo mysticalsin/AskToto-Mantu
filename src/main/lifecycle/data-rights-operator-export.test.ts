@@ -14,7 +14,11 @@ const reply = (status: number, body: unknown): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 const client = (f: unknown) =>
   new OperatorMeetingClient(
-    { baseUrl: 'https://operator.test', secret: 'test-only-seat-secret-for-client-tests', deviceId: 'device-ada-example-0001' },
+    {
+      baseUrl: 'https://operator.test',
+      secret: 'test-only-seat-secret-for-client-tests',
+      deviceId: 'device-ada-example-0001'
+    },
     f as typeof fetch,
     () => NOW
   )
@@ -33,7 +37,9 @@ describe('service.exportServerOutcome', () => {
       data: { claims: [], deliveries: [], audit: [] }
     })
     expect(
-      await service(client(vi.fn(async () => reply(403, { ok: false, reason: 'identity_unverified' })))).exportServerOutcome()
+      await service(
+        client(vi.fn(async () => reply(403, { ok: false, reason: 'identity_unverified' })))
+      ).exportServerOutcome()
     ).toEqual({ status: 'nothing' })
     expect(await service(null).exportServerOutcome()).toEqual({ status: 'not-configured' })
     expect(await service(client(vi.fn(async () => reply(500, { ok: false })))).exportServerOutcome()).toEqual({
@@ -86,11 +92,16 @@ describe('data export manifest', () => {
     return { deps, requests }
   }
   const skippedOf = (request: ExportDirectoryRequest) =>
-    (JSON.parse(request.entries.find((e) => e.name === 'manifest.json')!.bytes.toString('utf8')) as { skipped: unknown[] })
-      .skipped
+    (
+      JSON.parse(request.entries.find((e) => e.name === 'manifest.json')!.bytes.toString('utf8')) as {
+        skipped: unknown[]
+      }
+    ).skipped
 
   it('lists a store the export could not read as skipped with a closed reason', async () => {
-    const { deps, requests } = build({ extraSkips: async () => [{ store: 'participant-notes', reason: 'unreachable' }] })
+    const { deps, requests } = build({
+      extraSkips: async () => [{ store: 'participant-notes', reason: 'unreachable' }]
+    })
     expect(await createDataExport(deps)()).toEqual({ ok: true, records: 0, skipped: 1 })
     expect(skippedOf(requests[0]!)).toEqual([{ store: 'participant-notes', reason: 'unreachable' }])
   })

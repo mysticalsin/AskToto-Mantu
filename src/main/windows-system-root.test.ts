@@ -36,7 +36,9 @@ describe('resolveWindowsSystemRoot', () => {
     expect(resolveWindowsSystemRoot({ SystemRoot: 'D:\\Windows', windir: 'C:\\Windows' })).toBe(
       WINDOWS_SYSTEM_ROOT_FALLBACK
     )
-    expect(resolveWindowsSystemRoot({ SystemRoot: 'D:\\Windows', SystemDrive: 'C:' })).toBe(WINDOWS_SYSTEM_ROOT_FALLBACK)
+    expect(resolveWindowsSystemRoot({ SystemRoot: 'D:\\Windows', SystemDrive: 'C:' })).toBe(
+      WINDOWS_SYSTEM_ROOT_FALLBACK
+    )
   })
 
   it('AUDIT3-N8: a non-C: root must be corroborated by a drive the OS (not the environment) reports', () => {

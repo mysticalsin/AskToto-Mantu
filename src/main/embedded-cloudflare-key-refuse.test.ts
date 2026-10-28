@@ -45,7 +45,8 @@ import { classifyProxyKey as classifyBuild } from '../../scripts/lib/embedded-ke
 const rnd = (n: number, alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789'): string =>
   Array.from({ length: n }, (_, i) => alphabet[(i * 7 + 3) % alphabet.length]).join('')
 const goodKey = (): string => 'cfpk_' + rnd(32)
-const accountUrl = (): string => ['https://api', 'cloudflare.com/client/v4/accounts/' + rnd(32, '0123456789abcdef') + '/ai/v1'].join('.')
+const accountUrl = (): string =>
+  ['https://api', 'cloudflare.com/client/v4/accounts/' + rnd(32, '0123456789abcdef') + '/ai/v1'].join('.')
 
 const refusedPayloads = (): Record<string, string> => ({
   directJson: JSON.stringify({ token: goodKey(), baseUrl: accountUrl() }),

@@ -120,9 +120,7 @@ function segmentId(scope: CloudSttScope, messageSequence: string | number, index
  * Start gate for Listen under a managed profile. Returns ok when cloud STT may proceed,
  * or an honest error (never silently boots Whisper/Parakeet).
  */
-export function planCloudSttSession(
-  config: CloudSttSessionConfig
-):
+export function planCloudSttSession(config: CloudSttSessionConfig):
   | {
       ok: true
       provider: CloudSttProviderId
@@ -168,7 +166,6 @@ export function allowLocalSttFallback(
   return { allowed: true }
 }
 
-
 // N1: the direct Nova-3 gateway URL builder (account id + gateway id) is removed with the direct-token path.
 
 /**
@@ -207,8 +204,7 @@ export function normalizeCloudSttTokens(
 ): CloudSttNormalizeResult {
   const finals: CloudSttFinalSegment[] = []
   const partial: string[] = []
-  let group: { cluster: string; language: string; startMs: number; endMs: number; text: string } | null =
-    null
+  let group: { cluster: string; language: string; startMs: number; endMs: number; text: string } | null = null
   const flush = (): void => {
     if (!group) return
     if (group.text.trim()) {
@@ -273,8 +269,7 @@ export function normalizeSonioxMessage(
   nonNegative(streamOffsetMs, 'INVALID_STREAM_OFFSET')
   const finals: CloudSttFinalSegment[] = []
   const partial: string[] = []
-  let group: { cluster: string; language: string; startMs: number; endMs: number; text: string } | null =
-    null
+  let group: { cluster: string; language: string; startMs: number; endMs: number; text: string } | null = null
   const flush = (): void => {
     if (!group) return
     if (group.text.trim()) {
@@ -416,7 +411,10 @@ export function normalizeNova3ResultsMessage(
   if (!isFinal) {
     return {
       finals: [],
-      interimText: tokens.map((t) => t.text).join('').trimEnd(),
+      interimText: tokens
+        .map((t) => t.text)
+        .join('')
+        .trimEnd(),
       finished: false
     }
   }

@@ -593,8 +593,8 @@ export function DustSetup({
             <div className="flex items-start gap-1.5 text-[color:var(--cl-foreground)]">
               <ShieldCheck size={13} className="mt-0.5 shrink-0 text-[color:var(--cl-primary)]" />
               <span>
-                Métis cannot unlock the existing encrypted profile. Restore{' '}
-                {profileCredentialStore(settings)} access and retry, or start a fresh local profile (old data is kept).
+                Métis cannot unlock the existing encrypted profile. Restore {profileCredentialStore(settings)} access
+                and retry, or start a fresh local profile (old data is kept).
               </span>
             </div>
             <button

@@ -81,12 +81,29 @@ try {
     // binary's minimum — built on a macOS 27 beta box, dyld on a macOS 26 user machine would refuse to
     // load the helper and silently degrade screen context. Vision text recognition + NSWorkspace need
     // nothing newer than macOS 13.
-    execFileSync('xcrun', [
-      'swiftc', '-O', '-target', target.triple,
-      '-Xlinker', '-sectcreate', '-Xlinker', '__TEXT', '-Xlinker', '__info_plist', '-Xlinker', privacyPlist,
-      '-o', slicePaths[i], ...sources], {
-      stdio: 'inherit'
-    })
+    execFileSync(
+      'xcrun',
+      [
+        'swiftc',
+        '-O',
+        '-target',
+        target.triple,
+        '-Xlinker',
+        '-sectcreate',
+        '-Xlinker',
+        '__TEXT',
+        '-Xlinker',
+        '__info_plist',
+        '-Xlinker',
+        privacyPlist,
+        '-o',
+        slicePaths[i],
+        ...sources
+      ],
+      {
+        stdio: 'inherit'
+      }
+    )
   }
   // swiftc cannot emit a fat binary directly, so build each slice and merge. lipo is the same tool
   // electron-builder's universal target uses for the app itself.

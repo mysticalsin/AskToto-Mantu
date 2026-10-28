@@ -92,7 +92,9 @@ describe('bootstrapM365 owns the Graph token seam [REVIEW-S1011-F11-1]', () => {
     expect(fetchImpl).not.toHaveBeenCalled()
     // policy re-read at call time: allowing it later lets the very same reader work (no stale cached verdict)
     allowed = true
-    ;(fetchImpl as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(new Response(JSON.stringify({ value: [] }), { status: 200 }))
+    ;(fetchImpl as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(
+      new Response(JSON.stringify({ value: [] }), { status: 200 })
+    )
     await graphRead.call('m365.calendar.upcoming', {})
     expect(entra.tokenScopes).toEqual(['Calendars.Read'])
   })

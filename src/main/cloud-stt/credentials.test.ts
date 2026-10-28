@@ -106,5 +106,4 @@ describe('legacy direct path after N1', () => {
       model: null
     })
   })
-
 })

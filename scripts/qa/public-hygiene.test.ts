@@ -47,8 +47,27 @@ describe('public docs hygiene (audit2 A3)', () => {
 // N-6: real-looking personal identifiers must not creep back into unit-test fixtures. Home-directory fixtures use
 // placeholder names only, and the only company-domain addresses allowed are the two generic placeholders below.
 const PLACEHOLDER_HOME = new Set([
-  'example-owner', 'someone', 'example', 'x', 'o', 'me', 'owner', 'janedoe', 'jo', 'real-owner', 'private',
-  'Shared', 'user', 'name', 'username', 'test', 'tester', 'alice', 'bob', 'foo', 'runner'
+  'example-owner',
+  'someone',
+  'example',
+  'x',
+  'o',
+  'me',
+  'owner',
+  'janedoe',
+  'jo',
+  'real-owner',
+  'private',
+  'Shared',
+  'user',
+  'name',
+  'username',
+  'test',
+  'tester',
+  'alice',
+  'bob',
+  'foo',
+  'runner'
 ])
 const PLACEHOLDER_MAIL = new Set(['user@mantu.com', 'a@mantu.com'])
 

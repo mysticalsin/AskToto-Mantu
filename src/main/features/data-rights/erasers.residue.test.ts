@@ -5,7 +5,12 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { DATA_STORES, dataStoresFor } from '@shared/data-store-inventory'
-import { DELETE_ALL_ERASED_STORE_IDS, createProductionErasers, eraseDeleteAllResidue, type ErasureHost } from './erasers'
+import {
+  DELETE_ALL_ERASED_STORE_IDS,
+  createProductionErasers,
+  eraseDeleteAllResidue,
+  type ErasureHost
+} from './erasers'
 import { readModuleSource } from '../../../test-helpers/module-source'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -132,7 +137,9 @@ describe('eraseDeleteAllResidue reports honestly', () => {
     const l = layout()
     put(join(l.user, 'voiceprints.bin'))
     put(join(l.user, 'conversations', `${'c'.repeat(24)}.bin`))
-    const bound = DELETE_ALL_ERASED_STORE_IDS.filter((id) => DATA_STORES.find((e) => e.id === id)?.partitionPaths?.length)
+    const bound = DELETE_ALL_ERASED_STORE_IDS.filter(
+      (id) => DATA_STORES.find((e) => e.id === id)?.partitionPaths?.length
+    )
     expect(bound.length).toBeGreaterThan(0)
     const result = await eraseDeleteAllResidue({ ...hostFor(l), partitionId: () => null })
     expect(result.ok).toBe(false)

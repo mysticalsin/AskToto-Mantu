@@ -128,8 +128,7 @@ describe('F2 posix: owner and write permissions of the pinned file and every fol
   it('refuses when the permissions turn writable while the file is being hashed', async () => {
     let hashed = false
     const stat = tree(FILE)
-    const fileInfo = (p: string): FileInfo =>
-      p === '/opt/srv' && hashed ? { ...stat(p), mode: DIR | 0o777 } : stat(p)
+    const fileInfo = (p: string): FileInfo => (p === '/opt/srv' && hashed ? { ...stat(p), mode: DIR | 0o777 } : stat(p))
     const v = await run(fileInfo, {
       hashFile: async () => {
         hashed = true
@@ -292,7 +291,11 @@ describe('F3: child working directory and Windows exe search', () => {
       hashFile: async () => HASH,
       aclTrusted: async () => true,
       baseEnv: { SystemRoot: 'C:\\Windows' },
-      spawnDeps: { platform: 'win32', cmdShimSpawn: (b, a) => ({ command: b, args: a }), resolveManagedNode: () => null }
+      spawnDeps: {
+        platform: 'win32',
+        cmdShimSpawn: (b, a) => ({ command: b, args: a }),
+        resolveManagedNode: () => null
+      }
     }).verify(stdio(exe), policyFor(pinOnly(exe), 'win32'))
     expect(v).toMatchObject({ ok: true, cwd: 'C:\\Tools', env: { NoDefaultCurrentDirectoryInExePath: '1' } })
   })
@@ -323,7 +326,10 @@ describe('F4: interpreter and npx rules follow the resolved file, and unpinned a
   it('a user symlink to a pinned interpreter is still an interpreter (no pinned args = refused)', async () => {
     const l = launcher()
     for (const policy of [policyFor(pinOnly(REAL)), policyFor(pinWithServer(REAL))]) {
-      expect(await l.verify(stdio(ALIAS, ['-c', 'import os']), policy)).toMatchObject({ ok: false, reason: 'not_pinned' })
+      expect(await l.verify(stdio(ALIAS, ['-c', 'import os']), policy)).toMatchObject({
+        ok: false,
+        reason: 'not_pinned'
+      })
       expect(l.pinned(stdio(ALIAS, ['-c', 'x']), policy)).toBe(false)
     }
   })
@@ -349,16 +355,25 @@ describe('F4: interpreter and npx rules follow the resolved file, and unpinned a
     expect(l.pinned(stdio('/home/u/tool'), policyFor(pinOnly(real)))).toBe(false)
   })
 
-  it.each(['env', 'osascript', 'git', 'awk', 'gawk', 'npm', 'pnpm', 'yarn', 'bunx', 'node', 'python3'])(
-    'interpreter %s needs its arguments pinned',
-    async (name) => {
-      const exe = `/usr/bin/${name}`
-      const l = createStdioLauncher(posix(tree(exe)))
-      expect(await l.verify(stdio(exe, ['x']), policyFor(pinOnly(exe)))).toMatchObject({ ok: false })
-      expect(await l.verify(stdio(exe, ['x']), policyFor(pinWithServer(exe)))).toMatchObject({ ok: false })
-      expect(await l.verify(stdio(exe, ['x']), policyFor(pinWithServer(exe, ['x'])))).toMatchObject({ ok: true })
-    }
-  )
+  it.each([
+    'env',
+    'osascript',
+    'git',
+    'awk',
+    'gawk',
+    'npm',
+    'pnpm',
+    'yarn',
+    'bunx',
+    'node',
+    'python3'
+  ])('interpreter %s needs its arguments pinned', async (name) => {
+    const exe = `/usr/bin/${name}`
+    const l = createStdioLauncher(posix(tree(exe)))
+    expect(await l.verify(stdio(exe, ['x']), policyFor(pinOnly(exe)))).toMatchObject({ ok: false })
+    expect(await l.verify(stdio(exe, ['x']), policyFor(pinWithServer(exe)))).toMatchObject({ ok: false })
+    expect(await l.verify(stdio(exe, ['x']), policyFor(pinWithServer(exe, ['x'])))).toMatchObject({ ok: true })
+  })
 
   describe('node mode', () => {
     const managed = '/opt/managed/node'
@@ -389,9 +404,11 @@ describe('F4: interpreter and npx rules follow the resolved file, and unpinned a
       expect(await l.verify(stdio('node', [script, 'exec']), policyFor(pinWithServer(script)))).toMatchObject({
         ok: false
       })
-      expect(await l.verify(stdio('node', [script, 'exec']), policyFor(pinWithServer(script, ['exec'])))).toMatchObject({
-        ok: true
-      })
+      expect(await l.verify(stdio('node', [script, 'exec']), policyFor(pinWithServer(script, ['exec'])))).toMatchObject(
+        {
+          ok: true
+        }
+      )
     })
 
     it('an ordinary script with a pin-only entry (no server list) still launches', async () => {
@@ -411,7 +428,9 @@ describe('F4: interpreter and npx rules follow the resolved file, and unpinned a
 
     it('admits it with the exact args pinned, an empty pinned list means "no arguments"', async () => {
       const l = createStdioLauncher(posix(tree(FILE)))
-      expect(await l.verify(stdio(FILE, ['--ok']), policyFor(pinWithServer(FILE, ['--ok'])))).toMatchObject({ ok: true })
+      expect(await l.verify(stdio(FILE, ['--ok']), policyFor(pinWithServer(FILE, ['--ok'])))).toMatchObject({
+        ok: true
+      })
       expect(await l.verify(stdio(FILE, []), policyFor(pinWithServer(FILE, [])))).toMatchObject({ ok: true })
       expect(await l.verify(stdio(FILE, ['--evil']), policyFor(pinWithServer(FILE, [])))).toMatchObject({ ok: false })
     })

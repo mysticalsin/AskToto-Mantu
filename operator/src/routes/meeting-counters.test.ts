@@ -99,7 +99,17 @@ describe('O4 operator counters are content-free and org-scoped', () => {
     expect(leaves.every((n) => Number.isInteger(n) && (n as number) >= 0)).toBe(true)
     // No content of any kind.
     const text = JSON.stringify(body)
-    for (const forbidden of ['@', 'Ada Example', 'hunter2', 'meet.google.com', 'Synthetic', ADA, ada, 'm1:', 'org-other']) {
+    for (const forbidden of [
+      '@',
+      'Ada Example',
+      'hunter2',
+      'meet.google.com',
+      'Synthetic',
+      ADA,
+      ada,
+      'm1:',
+      'org-other'
+    ]) {
       expect(text, forbidden).not.toContain(forbidden)
     }
     expect(rows(w.kit.raw, 'SELECT * FROM meeting_audit').length).toBeGreaterThan(0)
@@ -117,7 +127,9 @@ describe('O4 operator counters are content-free and org-scoped', () => {
     )
     const key = rows<{ meeting_key: string }>(w.kit.raw, 'SELECT meeting_key FROM meeting_sessions')[0].meeting_key
     w.kit.raw
-      .prepare("INSERT INTO meeting_gaps (meeting_key, from_at, to_at, reason) VALUES (?, ?, NULL, 'Ada said: budget is 5M')")
+      .prepare(
+        "INSERT INTO meeting_gaps (meeting_key, from_at, to_at, reason) VALUES (?, ?, NULL, 'Ada said: budget is 5M')"
+      )
       .run(key, NOW)
     const body = await j(await adminGet(w, TEST_OWNER_EMAIL))
     expect(JSON.stringify(body)).not.toContain('budget')

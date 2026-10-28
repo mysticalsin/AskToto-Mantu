@@ -30,7 +30,10 @@ export function hasAuthenticodeBlob(buf) {
 
 /** @returns {{ ok: boolean, level: 'notice' | 'warning' | 'error', message: string }} */
 export function evaluateSigningGate({ dir, required }) {
-  const enforce = String(required ?? '').trim().toLowerCase() === 'true'
+  const enforce =
+    String(required ?? '')
+      .trim()
+      .toLowerCase() === 'true'
   let installers = []
   try {
     installers = readdirSync(dir).filter((n) => INSTALLER.test(n))
@@ -56,7 +59,10 @@ export function evaluateSigningGate({ dir, required }) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const result = evaluateSigningGate({ dir: process.argv[2] ?? 'downloads', required: process.env.WINDOWS_SIGNING_REQUIRED })
+  const result = evaluateSigningGate({
+    dir: process.argv[2] ?? 'downloads',
+    required: process.env.WINDOWS_SIGNING_REQUIRED
+  })
   console.log(`::${result.level}::${result.message}`)
   process.exit(result.ok ? 0 : 1)
 }

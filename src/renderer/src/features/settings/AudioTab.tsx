@@ -476,8 +476,8 @@ export function AudioTab({
                   <div className="mt-1 flex flex-col gap-2 rounded-[10px] border border-[var(--cl-input)] bg-white/[0.02] p-2.5">
                     <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
                       Nova-3 runs only through the licensed Métis route. Nothing is entered here, and a Cloudflare
-                      credential saved on this device is not used for speech. Without the licensed route, pick Soniox
-                      or contact your admin.
+                      credential saved on this device is not used for speech. Without the licensed route, pick Soniox or
+                      contact your admin.
                     </p>
                   </div>
                 )}

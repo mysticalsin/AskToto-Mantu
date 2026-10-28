@@ -93,5 +93,4 @@ describe('enterprise-live Speech: cloud transcript source', () => {
     expect(html.includes('Save Soniox key')).toBe(true)
     expect(html.includes('—')).toBe(false)
   })
-
 })

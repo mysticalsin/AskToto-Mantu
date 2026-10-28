@@ -27,7 +27,10 @@ describe('operator source carries no account resource IDs', () => {
     walk(__dirname)
     expect(offenders).toEqual([])
     for (const file of ['cloudflare.test.ts', 'migrate.contract.test.ts']) {
-      const uuids = readFileSync(join(__dirname, file), 'utf8').match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi) ?? []
+      const uuids =
+        readFileSync(join(__dirname, file), 'utf8').match(
+          /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi
+        ) ?? []
       // placeholders are all-zero / all-one patterns only
       expect(uuids.filter((u) => !/^(?:0{8}-0{4}-4?0{3}-8?0{3}-0{12}|1{8}-1{4}-1{4}-1{4}-1{12})$/i.test(u))).toEqual([])
     }

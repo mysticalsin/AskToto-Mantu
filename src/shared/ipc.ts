@@ -961,7 +961,10 @@ export const BaseSettingsSchema = z.object({
   cloudflareBaseUrl: z
     .string()
     .refine((v) => v === '' || /^https:\/\//i.test(v), 'Cloudflare Worker endpoint must be an https:// URL')
-    .refine((v) => !isCloudflareControlPlaneUrl(v), 'Cloudflare Worker endpoint must be your Worker URL, not a Cloudflare API host')
+    .refine(
+      (v) => !isCloudflareControlPlaneUrl(v),
+      'Cloudflare Worker endpoint must be your Worker URL, not a Cloudflare API host'
+    )
     .default(METIS_WORKER_URL),
   // Per-provider THINKING-tier model override (parallel to providerModels). For Dust this is the
   // thinking agent sId. Empty → fall back to the provider's built-in think model. See shared/routing.ts.

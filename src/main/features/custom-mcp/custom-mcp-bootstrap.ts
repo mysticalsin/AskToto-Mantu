@@ -20,19 +20,8 @@ import { auditSink } from './audit'
 import { createEntraBearer, type EntraTokenSource } from './entra-auth'
 import { closedEntraTokenSource } from './entra-session-source'
 import { createCustomMcpService, type CustomMcpSecrets, type CustomMcpWire } from './custom-mcp-service'
-import {
-  listedHttpsServer,
-  m365Refusal,
-  readCustomMcpPolicy,
-  researchToolNamed,
-  type CustomMcpPolicy
-} from './policy'
-import {
-  createCustomMcpRegistry,
-  createFileCustomMcpStore,
-  type CustomMcpStore,
-  type Registration
-} from './registry'
+import { listedHttpsServer, m365Refusal, readCustomMcpPolicy, researchToolNamed, type CustomMcpPolicy } from './policy'
+import { createCustomMcpRegistry, createFileCustomMcpStore, type CustomMcpStore, type Registration } from './registry'
 import { createResearchSource } from './research-source'
 import { createCustomMcpSecretStore } from './secret-store'
 import { createStdioLauncher, type StdioLauncher } from './stdio-launch'

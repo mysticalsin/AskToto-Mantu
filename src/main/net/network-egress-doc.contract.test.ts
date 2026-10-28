@@ -72,7 +72,11 @@ describe('NETWORK-EGRESS.md CAP-41 note-taker contract', () => {
   it('doc: lists every desktop seat route the real client calls (observed by running each client method)', async () => {
     const seen: string[] = []
     const client = new OperatorMeetingClient(
-      { baseUrl: 'https://operator.example.test', secret: 'test-only-seat-secret-for-egress-doc', deviceId: 'device-doc-test-0001' },
+      {
+        baseUrl: 'https://operator.example.test',
+        secret: 'test-only-seat-secret-for-egress-doc',
+        deviceId: 'device-doc-test-0001'
+      },
       (async (input: unknown, init?: RequestInit) => {
         seen.push(`${init?.method ?? 'GET'} ${new URL(String(input)).pathname}`)
         return new Response('{}', { status: 500 })
@@ -141,6 +145,8 @@ describe('NETWORK-EGRESS.md CAP-41 note-taker contract', () => {
   it('AUDIT3-N9: the operations runbook does not tell admins to "keep on" a signature check that is off by default', () => {
     const ops = readFileSync(join(root, 'docs', 'runbooks', 'operations.md'), 'utf8')
     expect(ops).not.toMatch(/keep the Windows candidates' publisher signature check on/i)
-    expect(ops).toMatch(/WINDOWS_SIGNING_REQUIRED[^.]*\.?[^.]*off by default|off by default[^.]*WINDOWS_SIGNING_REQUIRED/is)
+    expect(ops).toMatch(
+      /WINDOWS_SIGNING_REQUIRED[^.]*\.?[^.]*off by default|off by default[^.]*WINDOWS_SIGNING_REQUIRED/is
+    )
   })
 })

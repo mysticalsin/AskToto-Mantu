@@ -79,10 +79,7 @@ async function decryptAesGcm(
   return dec.decode(plain)
 }
 
-export async function encryptPrompt(
-  plaintext: string,
-  keyRaw: string
-): Promise<{ cipher: string; iv: string }> {
+export async function encryptPrompt(plaintext: string, keyRaw: string): Promise<{ cipher: string; iv: string }> {
   return encryptAesGcm(plaintext, decodeAesKey(keyRaw, 'OPERATOR_PROMPT_KEY'))
 }
 
@@ -110,9 +107,7 @@ export interface SkillPackPayload {
 }
 
 export async function signSkillPack(payload: SkillPackPayload, privateKeyPkcs8Pem: string): Promise<string> {
-  const pem = privateKeyPkcs8Pem.includes('BEGIN')
-    ? privateKeyPkcs8Pem
-    : atob(privateKeyPkcs8Pem)
+  const pem = privateKeyPkcs8Pem.includes('BEGIN') ? privateKeyPkcs8Pem : atob(privateKeyPkcs8Pem)
   const pkcs8 = pemToPkcs8(pem)
   const key = await crypto.subtle.importKey('pkcs8', pkcs8, { name: 'Ed25519' }, false, ['sign'])
   const payloadB64 = bytesToB64url(enc.encode(JSON.stringify(payload)))
@@ -139,7 +134,10 @@ export async function verifySkillPack(token: string, publicKeyRaw: string): Prom
 }
 
 function pemToPkcs8(pem: string): ArrayBuffer {
-  const b64 = pem.replace(/-----BEGIN [^-]+-----/, '').replace(/-----END [^-]+-----/, '').replace(/\s+/g, '')
+  const b64 = pem
+    .replace(/-----BEGIN [^-]+-----/, '')
+    .replace(/-----END [^-]+-----/, '')
+    .replace(/\s+/g, '')
   const bytes = b64ToBytes(b64)
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
 }

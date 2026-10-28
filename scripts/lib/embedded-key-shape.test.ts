@@ -17,7 +17,10 @@ const tokenShapes = (): Record<string, string> => ({
   globalKeyPrefix: 'cfk_' + rnd(40),
   globalKey37Hex: rnd(37, '0123456789abcdef'),
   legacyApiToken40: rnd(40, 'ABCDEFGHIJKLMnopqrstuvwxyz0123456789_-'),
-  jsonDirectShape: JSON.stringify({ token: proxyKey(), baseUrl: ['https://api', 'cloudflare.com/client/v4/accounts/x/ai/v1'].join('.') }),
+  jsonDirectShape: JSON.stringify({
+    token: proxyKey(),
+    baseUrl: ['https://api', 'cloudflare.com/client/v4/accounts/x/ai/v1'].join('.')
+  }),
   urlShaped: 'https://' + ['api', 'cloudflare', 'com'].join('.') + '/client/v4/accounts/' + rnd(32, '0123456789abcdef')
 })
 

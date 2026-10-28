@@ -16,8 +16,12 @@ describe('meeting seal row binding (AAD)', () => {
   it('refuses another row, another channel and another meeting', async () => {
     const sealed = await sealText('payload', TEST_VAULT_KEY, rowA)
     expect(await unsealText(sealed, TEST_VAULT_KEY, rowB)).toBeNull()
-    expect(await unsealText(sealed, TEST_VAULT_KEY, packageSealAad('meeting-key-a', 'ada@example.test', 'email'))).toBeNull()
-    expect(await unsealText(sealed, TEST_VAULT_KEY, packageSealAad('meeting-key-b', 'ada@example.test', 'vault'))).toBeNull()
+    expect(
+      await unsealText(sealed, TEST_VAULT_KEY, packageSealAad('meeting-key-a', 'ada@example.test', 'email'))
+    ).toBeNull()
+    expect(
+      await unsealText(sealed, TEST_VAULT_KEY, packageSealAad('meeting-key-b', 'ada@example.test', 'vault'))
+    ).toBeNull()
   })
 
   it('refuses a bound blob when the caller names no row', async () => {

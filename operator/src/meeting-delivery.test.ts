@@ -446,7 +446,9 @@ describe('seat side: list, fetch, ack, expiry', () => {
       "SELECT package_sealed FROM meeting_deliveries WHERE user_id = 'ada@example.test'"
     )!
     s.raw
-      .prepare("UPDATE meeting_deliveries SET package_sealed = ? WHERE user_id = 'dee@example.test' AND channel = 'vault'")
+      .prepare(
+        "UPDATE meeting_deliveries SET package_sealed = ? WHERE user_id = 'dee@example.test' AND channel = 'vault'"
+      )
       .run(ada.package_sealed)
     const [deeItem] = await listPendingPackages(s.db, { now: NOW, userId: 'dee@example.test' })
     expect(
@@ -477,7 +479,9 @@ describe('seat side: list, fetch, ack, expiry', () => {
       "SELECT package_sealed FROM meeting_deliveries WHERE user_id = 'dee@example.test' AND channel = 'vault'"
     )!
     s.raw
-      .prepare("UPDATE meeting_deliveries SET package_sealed = ? WHERE user_id = 'dee@example.test' AND channel = 'email'")
+      .prepare(
+        "UPDATE meeting_deliveries SET package_sealed = ? WHERE user_id = 'dee@example.test' AND channel = 'email'"
+      )
       .run(deeVault.package_sealed)
     const mailer = new FakeMailer()
     await sendQueuedEmails(s.db, { now: NOW, meetingKey: s.meetingKey, vaultKey: TEST_VAULT_KEY, mailer, emailFor })

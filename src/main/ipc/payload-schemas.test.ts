@@ -27,7 +27,14 @@ describe('parseIpcPayload', () => {
 })
 
 describe('cloudSttStart payload', () => {
-  const ok = { provider: 'soniox', asrLanguage: 'en', pinnedLang: null, profileName: 'A', meetingId: '1', captureId: 'c' }
+  const ok = {
+    provider: 'soniox',
+    asrLanguage: 'en',
+    pinnedLang: null,
+    profileName: 'A',
+    meetingId: '1',
+    captureId: 'c'
+  }
   it('accepts exactly what the preload sends, including omitted optionals', () => {
     expect(parseIpcPayload(CloudSttStartPayloadSchema, ok)).toEqual(ok)
     expect(parseIpcPayload(CloudSttStartPayloadSchema, { provider: 'soniox' })).toEqual({ provider: 'soniox' })
@@ -50,7 +57,9 @@ describe('speakerEmbed payload', () => {
     rejects(SpeakerEmbedPayloadSchema, { samples: new Float32Array(1), speaker: 'you', extra: 1 })
     rejects(SpeakerEmbedPayloadSchema, { samples: [1, 2], speaker: 'you' })
     rejects(SpeakerEmbedPayloadSchema, { samples: new Float32Array(16_000 * 30 + 1), speaker: 'you' })
-    expect(parseIpcPayload(SpeakerEmbedPayloadSchema, { samples: new Float32Array(16_000 * 30), speaker: 'you' })).toBeDefined()
+    expect(
+      parseIpcPayload(SpeakerEmbedPayloadSchema, { samples: new Float32Array(16_000 * 30), speaker: 'you' })
+    ).toBeDefined()
   })
 })
 
@@ -86,14 +95,20 @@ describe('answerFeedback payload', () => {
 
 describe('recapPdf and openMailDraft payloads', () => {
   it('recapPdf accepts markdown and an optional title; refuses extras', () => {
-    expect(parseIpcPayload(RecapPdfPayloadSchema, { markdown: '# x', title: 't' })).toEqual({ markdown: '# x', title: 't' })
+    expect(parseIpcPayload(RecapPdfPayloadSchema, { markdown: '# x', title: 't' })).toEqual({
+      markdown: '# x',
+      title: 't'
+    })
     expect(parseIpcPayload(RecapPdfPayloadSchema, { markdown: '# x' })).toBeDefined()
     rejects(RecapPdfPayloadSchema, { markdown: '# x', path: '/etc/passwd' })
     rejects(RecapPdfPayloadSchema, { markdown: 5 })
     rejects(RecapPdfPayloadSchema, {})
   })
   it('openMailDraft accepts subject and body; refuses extras such as recipients', () => {
-    expect(parseIpcPayload(OpenMailDraftPayloadSchema, { subject: 's', body: 'b' })).toEqual({ subject: 's', body: 'b' })
+    expect(parseIpcPayload(OpenMailDraftPayloadSchema, { subject: 's', body: 'b' })).toEqual({
+      subject: 's',
+      body: 'b'
+    })
     rejects(OpenMailDraftPayloadSchema, { subject: 's', body: 'b', to: 'a@b.c' })
     rejects(OpenMailDraftPayloadSchema, { subject: 1, body: 'b' })
   })

@@ -531,8 +531,9 @@ export function AiSection({
             <div className="flex items-start gap-1.5 text-[color:var(--cl-foreground)]">
               <ShieldCheck size={13} className="mt-0.5 shrink-0 text-[color:var(--cl-primary)]" />
               <span>
-                This install cannot unlock the existing encrypted profile. You can restore {profileCredentialStore(settings)}{' '}
-                access and try again, or create a fresh local profile while Métis preserves the old encrypted data.
+                This install cannot unlock the existing encrypted profile. You can restore{' '}
+                {profileCredentialStore(settings)} access and try again, or create a fresh local profile while Métis
+                preserves the old encrypted data.
               </span>
             </div>
             <button

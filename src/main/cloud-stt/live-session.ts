@@ -308,12 +308,7 @@ export class CloudSttLiveSession {
     throw new CloudSttEgressError()
   }
 
-  private attachWs(
-    channel: CloudSttLineSpeaker,
-    ws: WebSocket,
-    diarize: boolean,
-    kind: 'soniox'
-  ): Promise<void> {
+  private attachWs(channel: CloudSttLineSpeaker, ws: WebSocket, diarize: boolean, kind: 'soniox'): Promise<void> {
     return new Promise((resolve, reject) => {
       const track: TrackSession = {
         channel,

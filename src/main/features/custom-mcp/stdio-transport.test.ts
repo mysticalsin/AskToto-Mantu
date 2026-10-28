@@ -181,7 +181,14 @@ describe('StdioTransport (injected spawn)', () => {
 
   it('passes the cwd to spawn only when given (F3)', async () => {
     const f = fakeSpawn()
-    const t = new StdioTransport({ command: 'x', args: [], env: {}, spawn: f.spawn, killTree: vi.fn(), cwd: '/opt/srv' })
+    const t = new StdioTransport({
+      command: 'x',
+      args: [],
+      env: {},
+      spawn: f.spawn,
+      killTree: vi.fn(),
+      cwd: '/opt/srv'
+    })
     await t.start()
     expect(f.calls[0].options.cwd).toBe('/opt/srv')
     const g = fakeSpawn()
