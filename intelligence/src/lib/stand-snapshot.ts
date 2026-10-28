@@ -65,6 +65,15 @@ export function buildStandSnapshot(data: DashboardData, now = Date.now()): Stand
   const peoplePresent = Array.isArray(data.people)
   const meetingsPresent = Array.isArray(data.meetings_feed) || typeof data.status?.meetings === 'number'
 
+  // A brain with nothing in it at all is "not enough data yet", not "on track". A brain that has data
+  // but zero deals stays a real zero.
+  const brainEmpty =
+    (!dealsPresent || data.deals.length === 0) &&
+    (!peoplePresent || data.people.length === 0) &&
+    (!Array.isArray(data.accounts) || data.accounts.length === 0) &&
+    (!Array.isArray(data.meetings_feed) || data.meetings_feed.length === 0) &&
+    !(data.status?.meetings > 0)
+
   const opens = dealsPresent ? openDeals(data) : []
   const goingCold = Array.isArray(data.going_cold) ? data.going_cold : null
 
@@ -126,8 +135,13 @@ export function buildStandSnapshot(data: DashboardData, now = Date.now()): Stand
   // 1 overall
   {
     const facts: StandFact[] = []
-    if (!dealsPresent) {
-      facts.push({ kind: 'missing', key: 'openDeals', label: 'Open deals', reason: 'deals collection absent' })
+    if (!dealsPresent || brainEmpty) {
+      facts.push({
+        kind: 'missing',
+        key: 'openDeals',
+        label: 'Open deals',
+        reason: brainEmpty ? 'not enough data yet' : 'deals collection absent'
+      })
     } else {
       facts.push({ kind: 'count', key: 'openDeals', value: opens.length, label: 'Open deals' })
       facts.push({
@@ -369,7 +383,7 @@ export function buildStandSnapshot(data: DashboardData, now = Date.now()): Stand
 
   // Local hint only (not Jev)
   let deterministicHint: JevIntelLabel = 'on track'
-  if (!dealsPresent) deterministicHint = 'insufficient'
+  if (!dealsPresent || brainEmpty) deterministicHint = 'insufficient'
   else if (blockedItems && blockedItems.length > 0) deterministicHint = 'blocked'
   else if (goingCold && goingCold.length > 0 && concerning && concerning.length > 0) deterministicHint = 'needs attention'
   else if (goingCold && goingCold.length > 0) deterministicHint = 'stale'

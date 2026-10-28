@@ -7,6 +7,7 @@ import {
   type BrainStatusSnapshot
 } from './status-refresh'
 import { withTimeout } from './with-timeout'
+import { friendlyLoadError } from './load-error'
 import { INTELLIGENCE_STATUS_UNAVAILABLE_COPY } from './intelligence-update'
 
 interface State {
@@ -88,7 +89,10 @@ export function useDashboardData(): State & {
         .then((data) => {
           if (!cancelled && myId === requestId) setState({ data, loading: false, error: null, stale: null })
         })
-        .catch((err: Error) => {
+        .catch((raw: Error) => {
+          // The technical message (e.g. "intelligence.getData timed out after 8000ms") is for the log only.
+          console.warn('[intelligence] data load failed:', raw.message)
+          const err = friendlyLoadError(raw)
           if (!cancelled && myId === requestId)
             setState((prev) => ({
               data: prev.data,

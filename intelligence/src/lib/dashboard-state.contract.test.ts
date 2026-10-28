@@ -161,3 +161,10 @@ describe('MI-1 — the live brain read can never hang the dashboard forever', ()
     expect(app).toMatch(/onRetry/)
   })
 })
+
+describe('MI-4 — the timeout error shown on screen is plain copy', () => {
+  it('the hook routes load errors through friendlyLoadError before they reach state', () => {
+    const start = hook.indexOf('.catch(')
+    expect(hook.slice(start, start + 400)).toMatch(/friendlyLoadError\(/)
+  })
+})
