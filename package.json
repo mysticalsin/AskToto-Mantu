@@ -110,7 +110,7 @@
       "vite": "$vite"
     },
     "sharp": "^0.35.5",
-    "fast-uri": "^3.1.6",
+    "fast-uri": "^3.1.9",
     "zod": "$zod",
     "@dust-tt/client": {
       "zod": "$zod"
@@ -144,7 +144,7 @@
     "@types/react-dom": "^18.3.0",
     "@types/ws": "^8.18.1",
     "@vitejs/plugin-react": "^4.3.1",
-    "@vitest/coverage-v8": "^4.1.11",
+    "@vitest/coverage-v8": "^4.1.12",
     "dependency-cruiser": "18.4.0",
     "electron": "43.8.3",
     "electron-builder": "26.15.3",
@@ -165,7 +165,7 @@
     "three": "0.143.0",
     "typescript": "^5.6.3",
     "vite": "7.3.7",
-    "vitest": "^4.1.11",
+    "vitest": "^4.1.12",
     "wrangler": "4.153.0"
   }
 }
