@@ -9030,8 +9030,8 @@ protocol.registerSchemesAsPrivileged([
 ])
 
 const handoffDeps = { app, commandControl, getWindow: () => win, audit: auditLog }
-const claimArgs = { app, dialog, ...startupDiagnostics(app), argv: handleSmokeReopenProbe }
-if (!claimStartup({ ...claimArgs, reveal: () => reveal('second-instance', { focus: true }) })) {
+const ctx = { app, dialog, ...startupDiagnostics(app) }
+if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: true }), argv: handleSmokeReopenProbe })) {
   // G85: unsupported OS or lost the single-instance lock; quit requested, nothing booted.
 } else {
   installHandoff(handoffDeps) // G37: only the lock winner registers metis:// and second-instance forwarding
