@@ -8,11 +8,13 @@ const trustError = () =>
 
 function setup(opts: { settled?: boolean; status?: string } = {}) {
   let settled = opts.settled ?? false
+  let generation = 0
   const install = vi.fn(() => {
     settled = true
+    if ((opts.status ?? 'installed') === 'installed') generation += 1
     return { status: opts.status ?? 'installed' }
   })
-  const deps: TrustRetryDeps = { isSettled: () => settled, install }
+  const deps: TrustRetryDeps = { isSettled: () => settled, install, generation: () => generation }
   return { deps, install }
 }
 
@@ -78,6 +80,32 @@ describe('CA-DEFER withOsTrustRetry', () => {
     await expect(withOsTrustRetry(base, deps)('https://a.example/')).rejects.toBe(err)
     expect(base).toHaveBeenCalledTimes(1)
     expect(install).not.toHaveBeenCalled()
+  })
+
+  it('QA-2121 retries a concurrent request that failed before another request installed the trust', async () => {
+    const { deps, install } = setup()
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    const base = vi.fn(async (input: RequestInfo | URL) => {
+      if (base.mock.calls.filter((c) => c[0] === input).length > 1) return new Response('ok')
+      await gate
+      throw trustError()
+    })
+    const wrapped = withOsTrustRetry(base as unknown as typeof fetch, deps)
+    const both = Promise.allSettled([wrapped('https://a.example/'), wrapped('https://b.example/')])
+    release()
+    const results = await both
+    expect(results.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled'])
+    expect(install).toHaveBeenCalledTimes(1)
+    expect(base).toHaveBeenCalledTimes(4)
+  })
+
+  it('QA-2121 does not retry a request that started after the install and still fails', async () => {
+    const { deps } = setup({ settled: true })
+    const err = trustError()
+    const base = vi.fn().mockRejectedValue(err)
+    await expect(withOsTrustRetry(base, deps)('https://a.example/')).rejects.toBe(err)
+    expect(base).toHaveBeenCalledTimes(1)
   })
 
   it('installOsTrustRetryFetch wraps once and never stacks', async () => {

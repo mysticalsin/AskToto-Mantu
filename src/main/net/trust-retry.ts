@@ -1,5 +1,5 @@
 import { isTlsInspectionError } from '../features/custom-mcp/session'
-import { installSystemCaTrust, isSystemCaTrustSettled } from './system-ca'
+import { installSystemCaTrust, isSystemCaTrustSettled, systemCaTrustGeneration } from './system-ca'
 
 /**
  * On-demand OS trust for main-process fetch (CA-DEFER).
@@ -10,7 +10,8 @@ import { installSystemCaTrust, isSystemCaTrustSettled } from './system-ca'
  * been installed yet, install it now and replay that request exactly once.
  *
  * Invariants:
- *   - At most one retry per call, never a loop. A second trust error after the install is surfaced as-is.
+ *   - At most one retry per call, never a loop. A call whose request began before another call installed the trust also
+ *     gets its one retry. A second trust error after the install is surfaced as-is.
  *   - Only a replayable request is retried: no body, or a string / ArrayBuffer / typed array / URLSearchParams body, or a
  *     Request without a body. A stream, Blob, FormData or any other body is never replayed.
  *   - Only when the install actually changed the trust (status `installed`); an empty or unsupported store retries nothing.
@@ -34,17 +35,29 @@ function isReplayable(input: Parameters<FetchFn>[0], init: Parameters<FetchFn>[1
 export interface TrustRetryDeps {
   isSettled: () => boolean
   install: () => { status: string }
+  /** Increments each time an install changed the trust; a request compares it with the value at its start. */
+  generation: () => number
 }
 
-const defaultDeps: TrustRetryDeps = { isSettled: isSystemCaTrustSettled, install: installSystemCaTrust }
+const defaultDeps: TrustRetryDeps = {
+  isSettled: isSystemCaTrustSettled,
+  install: installSystemCaTrust,
+  generation: systemCaTrustGeneration
+}
 
 export function withOsTrustRetry(base: FetchFn, deps: TrustRetryDeps = defaultDeps): FetchFn {
   return (async (input, init) => {
+    const startedAt = deps.generation()
     try {
       return await base(input, init)
     } catch (e) {
-      if (!isTlsInspectionError(e) || deps.isSettled() || !isReplayable(input, init)) throw e
-      if (deps.install().status !== 'installed') throw e
+      if (!isTlsInspectionError(e) || !isReplayable(input, init)) throw e
+      // A concurrent request may have installed the trust after this one started: its failure predates the install,
+      // so it still gets its one retry. A request that started after the install and failed is a real trust error.
+      const installedMeanwhile = deps.generation() !== startedAt
+      if (!installedMeanwhile) {
+        if (deps.isSettled() || deps.install().status !== 'installed') throw e
+      }
       return await base(input, init)
     }
   }) as FetchFn
