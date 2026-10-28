@@ -1124,7 +1124,8 @@ describe('smokeReport', () => {
       'navigationGuard',
       'rightEdgeHide',
       'overlayStability',
-      'processes'
+      'processes',
+      'drivenApp'
     ])
     expect(Object.keys(report.app ?? {})).toEqual(['version', 'platform', 'arch'])
     expect(Object.keys(report.events)).toEqual(LIFECYCLE_EVENTS)

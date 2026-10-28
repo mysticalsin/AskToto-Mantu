@@ -2,6 +2,7 @@
 // Support-only, exact QA-identity bytes on a clean hosted Mac. Never owner isolation, shipping-byte
 // qualification or performance evidence. Importing this module starts no process, server or transport.
 import { spawn } from 'node:child_process'
+import { prepareInspectableCopy } from '../lib/inspectable-copy.mjs'
 import { X509Certificate, createPrivateKey, createPublicKey } from 'node:crypto'
 import {
   closeSync,
@@ -164,7 +165,7 @@ export function createHostedTlsReport(identity) {
     identity,
     outcome: 'PRECONDITION',
     failure: 'invalid-context',
-    launch: 'direct-owned-inspector-only',
+    launch: 'direct-owned-inspector-copy',
     rows: TLS_ROWS.map((id) => ({ id, status: 'NOT_RUN' })),
     teardown: 'NOT_ATTEMPTED',
     cleanup: 'NOT_CREATED',
@@ -194,7 +195,7 @@ export function hostedTlsReportProblems(report) {
       !identityValid(report.identity) ||
       !['PASS', 'FAIL', 'PRECONDITION'].includes(report.outcome) ||
       !FAILURES.has(report.failure) ||
-      report.launch !== 'direct-owned-inspector-only' ||
+      report.launch !== 'direct-owned-inspector-copy' ||
       !['NOT_ATTEMPTED', 'ACKNOWLEDGED', 'UNACKNOWLEDGED'].includes(report.teardown) ||
       !['NOT_CREATED', 'REMOVED', 'RETAINED'].includes(report.cleanup) ||
       !exact(report.residuals, Object.keys(TLS_RESIDUALS)) ||
@@ -1026,6 +1027,7 @@ export async function runHostedTls(args, provenance) {
     report.rows.find((item) => item.id === id).status = 'PASS'
   }
   let profile = null
+  let inspectable = null
   let child = null
   let inspector = null
   let audit = null
@@ -1063,7 +1065,19 @@ export async function runHostedTls(args, provenance) {
     row('fixture-health')
     if (performance.now() >= workDeadline) fail('deadline')
     const endpoint = createEndpointLatch()
-    child = ownedChild(executable, ['--inspect=127.0.0.1:0'], {
+    // The shipped candidate ignores --inspect (EnableNodeCliInspectArguments is off by policy). Drive a throwaway copy
+    // that differs by that one fuse byte (re-signed ad hoc on the copy only); the identity checked above is the
+    // shipped app's, and the report's `launch` says the driven process is the inspectable copy.
+    try {
+      inspectable = prepareInspectableCopy(executable, {
+        platform: 'darwin',
+        parentDir: realpathSync(process.env.TMPDIR),
+        prefix: 'metis-hosted-tls-app-'
+      })
+    } catch {
+      fail('launch-failed')
+    }
+    child = ownedChild(inspectable.exe, ['--inspect=127.0.0.1:0'], {
       detached: true,
       stdio: ['ignore', 'ignore', 'pipe'],
       env: strictLaunchEnvironment(process.env, profile.paths, 'darwin')
@@ -1234,6 +1248,9 @@ export async function runHostedTls(args, provenance) {
     if (observationFailure) {
       report.failure = report.failure === 'none' ? observationFailure : report.failure
       clean = false
+    }
+    if (inspectable && (!child || report.teardown === 'ACKNOWLEDGED')) {
+      if (!inspectable.cleanup()) clean = false
     }
     if (clean && profile) {
       try {

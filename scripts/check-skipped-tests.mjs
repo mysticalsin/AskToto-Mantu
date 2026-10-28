@@ -137,6 +137,10 @@ const REASONS = [
     why: 'CAP-30 Windows scenarios: round-trips JSON-RPC with a real Windows child over stdio and proves tree-kill and stderr discard on win32. Hosted windows-latest runs all three cases; darwin and linux are raised by exactly three. The cross-platform transport cases run everywhere in stdio-transport.test.ts.'
   },
   {
+    match: 'lib/inspectable-copy.test.ts',
+    why: 'Proves the inspectable test copy never alters the shipped app: one case copies a real macOS bundle with the system ditto (macOS only), the other copies through a real hard link and is guarded off Windows by its own skipIf. macOS runs both and Linux runs the hard-link case on every push; the fake-copier cases run everywhere. win32 is raised by exactly two and linux by exactly one.'
+  },
+  {
     match: 'sandbox-acceptance/session.test.ts',
     why: 'Direct-spawns a fake macOS bundle executable (an extension-less bash script at Contents/MacOS/<name>) to exercise the sandbox launch path. Windows cannot execute that script and the harness launches only the macOS QA bundle; the guard, layout, environment and dry-run logic in the same directory run on every platform.'
   },
@@ -192,7 +196,7 @@ const hostedCi = process.env.CI === 'true' && process.env.GITHUB_ACTIONS === 'tr
 // G24 added four win32-only powershell.exe script cases (win-ax-helper.script.test.ts): +4 on darwin and linux.
 // CAP-30 added eleven win32-only custom-mcp spawn/transport cases (win-spawn, stdio-transport .win32 tests): +11 on
 // darwin and linux.
-const BASELINE = { win32: 49, darwin: hostedCi ? 49 : 24, linux: hostedCi ? 44 : 47 }
+const BASELINE = { win32: 51, darwin: hostedCi ? 49 : 24, linux: hostedCi ? 45 : 48 }
 // windows/baseline.contract.test.ts skips its four pwsh-driven cases only off hosted CI on a host with no
 // `pwsh`; on hosted CI they must run, so the allowance never applies there.
 const PWSH_BASELINE_SKIPS = 4

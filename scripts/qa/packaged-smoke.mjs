@@ -55,6 +55,7 @@
  */
 
 import { spawn } from 'node:child_process'
+import { prepareInspectableCopy } from '../lib/inspectable-copy.mjs'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
@@ -262,7 +263,17 @@ export function smokeReport(observation) {
     processes: {
       atQuit: observation.ownedAtQuit === null ? null : roleCounts(observation.ownedAtQuit),
       survivors: observation.survivors === null ? null : roleCounts(observation.survivors)
-    }
+    },
+    // What was actually driven: the shipped package is only read; the main launch is a copy with the inspector fuse on.
+    // Booleans, a label and a byte count only - no path.
+    drivenApp: observation.drivenApp
+      ? {
+          prepared: observation.drivenApp.prepared === true,
+          mode: observation.drivenApp.mode ?? null,
+          changedBytes: observation.drivenApp.changedBytes ?? null,
+          copyRemoved: observation.drivenApp.copyRemoved ?? null
+        }
+      : null
   }
 }
 
@@ -506,8 +517,11 @@ async function main() {
   }
 
   const platform = process.platform
+  // `installRoot`/`executable`/`driveTarget` start at the installed app under test and move to
+  // the inspectable copy for the main launch (below). Only the main launch needs the Node inspector.
   let installRoot
   let executable
+  let driveTarget = target
   if (platform === 'darwin') {
     installRoot = realpathSync.native(target)
     executable = join(installRoot, 'Contents', 'MacOS', basename(installRoot, '.app'))
@@ -515,6 +529,7 @@ async function main() {
     executable = realpathSync.native(target)
     installRoot = dirname(executable)
   }
+  let inspectable = null
 
   const observation = {
     installRootBusy: false,
@@ -535,7 +550,8 @@ async function main() {
     rightEdgeHide: initialRightEdgeHideRows(),
     overlayStability: initialOverlayStabilityRows(),
     survivors: null,
-    survivorsGoneMs: null
+    survivorsGoneMs: null,
+    drivenApp: null
   }
 
   let profile = null
@@ -557,6 +573,26 @@ async function main() {
         return
       }
     }
+
+    // The RE-HIDE / overlay rows read the main process through `--inspect`, which the shipped binary ignores
+    // (EnableNodeCliInspectArguments is off by policy). Drive a throwaway copy that differs by that one fuse byte;
+    // the shipped package is only read. The LaunchServices boot row above ran on the shipped app (CDP only).
+    try {
+      inspectable = prepareInspectableCopy(target, { platform, prefix: 'metis-smoke-app-' })
+    } catch (error) {
+      observation.launchFailed = true
+      observation.drivenApp = { prepared: false }
+      console.error(`[packaged-smoke] ${error?.message ?? error}`)
+      return
+    }
+    observation.drivenApp = {
+      prepared: true,
+      mode: inspectable.description,
+      changedBytes: inspectable.changedBytes
+    }
+    executable = inspectable.exe
+    installRoot = inspectable.dir
+    driveTarget = platform === 'darwin' ? inspectable.dir : target
 
     profile = mkdtempSync(join(tmpdir(), 'metis-smoke-'))
     seedOnboardedProfile(profile)
@@ -607,7 +643,7 @@ async function main() {
 
     if (observation.readyMs !== null && !observation.exitedEarly) {
       await runPackagedNavigationGuardRows({ port, rows: observation.navigationGuard, executable, env })
-      await runPackagedRvRows({ platform, target, executable, auditLogPath, rows: observation.rv, env })
+      await runPackagedRvRows({ platform, target: driveTarget, executable, auditLogPath, rows: observation.rv, env })
       await runPackagedOverlayStabilityRows({ port, inspectPort, auditLogPath, rows: observation.overlayStability })
       await runPackagedRightEdgeHideRows({ port, inspectPort, rows: observation.rightEdgeHide })
 
@@ -692,6 +728,9 @@ async function main() {
       killOwned(targets)
     } catch {
       /* best effort — the report still reflects what was actually observed */
+    }
+    if (inspectable) {
+      observation.drivenApp.copyRemoved = inspectable.cleanup()
     }
     if (profile) {
       try {

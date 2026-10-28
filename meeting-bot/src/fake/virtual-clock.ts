@@ -18,6 +18,7 @@ export class VirtualClock implements Clock, Scheduler {
   private t: number
   private seq = 0
   private readonly timers: Timer[] = []
+  private busy = 0
 
   constructor(startMs = 0) {
     this.t = startMs
@@ -60,14 +61,29 @@ export class VirtualClock implements Clock, Scheduler {
     for (let i = this.timers.length - 1; i >= 0; i--) if (this.timers[i].cancelled) this.timers.splice(i, 1)
   }
 
-  /** Drain pending microtasks/IO callbacks without moving time. */
+  /**
+   * Mark a real asynchronous operation (a fetch into the Operator handler, say) as in flight until it settles.
+   * advance() will not move time while any tracked operation is pending: one event-loop turn is not enough on a slow
+   * host, and an advance that ends early leaves the code under test waiting on timers nobody will fire.
+   */
+  track<T>(operation: Promise<T>): Promise<T> {
+    this.busy += 1
+    const done = (): void => {
+      this.busy -= 1
+    }
+    operation.then(done, done)
+    return operation
+  }
+
+  /** Drain pending microtasks/IO callbacks, and tracked operations, without moving time. */
   async settle(): Promise<void> {
     await flush()
+    while (this.busy > 0) await flush()
   }
 
   async advance(ms: number): Promise<void> {
     const target = this.t + ms
-    await flush()
+    await this.settle()
     for (;;) {
       const first = this.next(target)
       if (!first) break
@@ -79,9 +95,9 @@ export class VirtualClock implements Clock, Scheduler {
         x.fn()
       }
       this.prune()
-      await flush()
+      await this.settle()
     }
     this.t = target
-    await flush()
+    await this.settle()
   }
 }

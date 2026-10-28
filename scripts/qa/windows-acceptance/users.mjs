@@ -81,36 +81,72 @@ export function parseLauncherOutput(text) {
   return { ok: false, stage: 'launcher', type: 'BadOutput', code: 0 }
 }
 
-function net(args) {
-  // execFileSync passes an argv array, so "&" and spaces in a user name never reach a shell.
-  return execFileSync('net', args, {
-    stdio: ['ignore', 'pipe', 'pipe'],
-    encoding: 'utf8'
-  })
+/**
+ * A failed `net` command, named by stage and exit status only. execFileSync's own message carries the command line
+ * (user name and the in-run password), so it is never forwarded: `code` is what the check record shows.
+ */
+export class NetCommandError extends Error {
+  constructor(stage, status, systemError) {
+    super(`net ${stage} failed`)
+    this.name = 'NetCommandError'
+    this.stage = stage
+    this.status = status
+    this.systemError = systemError
+    this.code = `${stage}:exit${status ?? 'none'}${systemError ? `:sys${systemError}` : ''}`
+  }
 }
 
-/** Create a standard user (member of Users only) with the in-run password. */
-export function createStandardUser(userName, password = process.env.ACC_PW) {
+function net(args, stage, exec = execFileSync) {
+  // execFileSync passes an argv array, so "&" and spaces in a user name never reach a shell.
+  try {
+    return exec('net', args, {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      encoding: 'utf8'
+    })
+  } catch (error) {
+    const text = `${error?.stdout ?? ''}\n${error?.stderr ?? ''}`
+    const systemError = /System error (\d{1,5}) has occurred/i.exec(text)?.[1] ?? null
+    throw new NetCommandError(stage, typeof error?.status === 'number' ? error.status : null, systemError)
+  }
+}
+
+/** True iff `userName` is listed as a member of the local group `group`. */
+export function isLocalGroupMember(group, userName, exec = execFileSync) {
+  const wanted = userName.toLowerCase()
+  return net(['localgroup', group], 'group-list', exec)
+    .split(/\r?\n/)
+    .map((l) => l.trim().toLowerCase())
+    .some((l) => l === wanted || l.endsWith(`\\${wanted}`))
+}
+
+/**
+ * Create a standard user (member of Users only) with the in-run password.
+ *
+ * `net user /add` already puts a new local account into BUILTIN\Users, so the explicit `localgroup Users /add` that
+ * follows fails with System error 1378 ("already a member") on a healthy machine. That is the end state this wants,
+ * so the group add is verified by membership instead of by its exit status.
+ */
+export function createStandardUser(userName, password = process.env.ACC_PW, exec = execFileSync) {
   if (!password) throw new Error('ACC_PW is not set')
-  net(['user', userName, password, '/add', '/y', '/expires:never'])
-  net(['localgroup', 'Users', userName, '/add'])
+  net(['user', userName, password, '/add', '/y', '/expires:never'], 'user-add', exec)
+  try {
+    net(['localgroup', 'Users', userName, '/add'], 'users-group-add', exec)
+  } catch (error) {
+    if (!isLocalGroupMember('Users', userName, exec)) throw error
+  }
 }
 
 export function removeUser(userName) {
   try {
-    net(['user', userName, '/delete'])
+    net(['user', userName, '/delete'], 'user-delete')
   } catch {
     /* best effort on an ephemeral VM */
   }
 }
 
 /** True iff `userName` is a member of the local Administrators group. */
-export function isLocalAdministrator(userName) {
-  const out = net(['localgroup', 'Administrators'])
-  return out
-    .split(/\r?\n/)
-    .map((l) => l.trim().toLowerCase())
-    .some((l) => l === userName.toLowerCase() || l.endsWith(`\\${userName.toLowerCase()}`))
+export function isLocalAdministrator(userName, exec = execFileSync) {
+  return isLocalGroupMember('Administrators', userName, exec)
 }
 
 /** The profile directory Windows created for the user (after its first profile load). */

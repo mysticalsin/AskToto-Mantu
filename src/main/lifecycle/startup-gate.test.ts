@@ -140,4 +140,62 @@ describe('claimStartup (D-26 minimum OS, single instance)', () => {
     ).toBe(false)
     expect(app.quit).toHaveBeenCalledTimes(1)
   })
+
+  it('records which gate refused, with the userData path handed over for its length only', () => {
+    const os = makeOs()
+    const holder = new os.FakeApp('a')
+    const loser = new os.FakeApp('b')
+    const base = {
+      dialog: dialogs(),
+      platform: 'darwin' as const,
+      systemVersion: '15.1',
+      reveal: vi.fn(),
+      argv: vi.fn()
+    }
+    expect(claimStartup({ ...base, app: holder })).toBe(true)
+    const report = vi.fn()
+    expect(claimStartup({ ...base, app: loser, userData: '/p/profile', report })).toBe(false)
+    expect(report).toHaveBeenCalledWith('single_instance_lock_denied', '/p/profile')
+    expect(loser.quit).toHaveBeenCalledTimes(1)
+
+    const reportOs = vi.fn()
+    const old = new os.FakeApp('c')
+    claimStartup({ ...base, app: old, systemVersion: '12.0', report: reportOs })
+    expect(reportOs).toHaveBeenCalledWith('unsupported_os', undefined)
+  })
+
+  it('waits for an async report before quitting, and quits even if it rejects or throws', async () => {
+    const os = makeOs()
+    const holder = new os.FakeApp('a')
+    const base = {
+      dialog: dialogs(),
+      platform: 'darwin' as const,
+      systemVersion: '15.1',
+      reveal: vi.fn(),
+      argv: vi.fn()
+    }
+    claimStartup({ ...base, app: holder })
+    let release: () => void = () => {}
+    const slow = new os.FakeApp('b')
+    claimStartup({ ...base, app: slow, report: () => new Promise<void>((r) => (release = r)) })
+    expect(slow.quit).not.toHaveBeenCalled()
+    release()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(slow.quit).toHaveBeenCalledTimes(1)
+
+    const rejecting = new os.FakeApp('c')
+    claimStartup({ ...base, app: rejecting, report: () => Promise.reject(new Error('disk')) })
+    const throwing = new os.FakeApp('d')
+    claimStartup({
+      ...base,
+      app: throwing,
+      report: () => {
+        throw new Error('sync')
+      }
+    })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(rejecting.quit).toHaveBeenCalledTimes(1)
+    expect(throwing.quit).toHaveBeenCalledTimes(1)
+  })
 })

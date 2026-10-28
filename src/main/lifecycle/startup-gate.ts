@@ -8,6 +8,7 @@
  * Returns true when this launch may continue booting.
  */
 import { evaluatePlatformSupport } from '../../shared/platform-support'
+import type { StartupReasonCode } from './startup-reason'
 
 export interface StartupApp {
   requestSingleInstanceLock(): boolean
@@ -27,6 +28,10 @@ export interface ClaimStartupArgs {
   reveal: () => void
   /** ...and forwards only its argv (smoke probe, deeplink handoff); it never boots anything. */
   argv: (commandLine: readonly string[]) => unknown
+  /** Resolved userData path; only its length is ever recorded. */
+  userData?: string
+  /** Leaves a content-free reason when the launch quits (WIN-LONGPATH). Quit waits for it when it returns a promise. */
+  report?: (code: StartupReasonCode, userData: string | undefined) => Promise<void> | void
 }
 
 export function claimStartup({
@@ -35,8 +40,24 @@ export function claimStartup({
   platform = process.platform,
   systemVersion = process.getSystemVersion?.(),
   reveal,
-  argv
+  argv,
+  userData,
+  report
 }: ClaimStartupArgs): boolean {
+  const quitWith = (code: StartupReasonCode): void => {
+    let pending: Promise<void> | void
+    try {
+      pending = report?.(code, userData)
+    } catch {
+      pending = undefined
+    }
+    if (pending)
+      void pending.then(
+        () => app.quit(),
+        () => app.quit()
+      )
+    else app.quit()
+  }
   const support = evaluatePlatformSupport(platform, systemVersion)
   if (!support.supported) {
     try {
@@ -44,11 +65,11 @@ export function claimStartup({
     } catch {
       /* no display to show it on; still quit */
     }
-    app.quit()
+    quitWith('unsupported_os')
     return false
   }
   if (!app.requestSingleInstanceLock()) {
-    app.quit()
+    quitWith('single_instance_lock_denied')
     return false
   }
   app.on('second-instance', (_event, commandLine) => {

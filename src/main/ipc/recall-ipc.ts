@@ -32,6 +32,7 @@ import { mainLog, auditLog } from '../logger'
 import { auditMeetingRef } from '../audit-meeting-ref'
 import { acknowledgeMetadataEdit, enqueueIngest, exciseDeletedMeeting, requestSourceRefresh } from '../brain/ingest'
 import { publishAll, publishMeetingCard, removeWiki } from '../brain/publish'
+import { retractMeeting } from '../brain/retract-meeting'
 import { purgeBrain } from '../brain/store'
 import { safeMeetingBasename } from '../meeting-path'
 import { resolveMeetingsFolder, appendDebrief } from '../transcripts'
@@ -247,6 +248,14 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
       })
       // Q04b / D8-1: a flag write changes the file's version but nothing the extraction read.
       await acknowledgeEdit(s, parsed.data.file)
+      // BRAIN-S1 (plan D3): a confidential meeting is not part of the brain. Flagging it retracts what was already
+      // derived from it (entities, journal, marks, graph, copies, wiki pages) now, with no provider needed; the
+      // transcript itself stays. The ledger row stays too, so a rescan does not ingest it again.
+      if (parsed.data.confidential) {
+        await retractMeeting(s, parsed.data.file, { reason: 'confidential' }).catch((error) => {
+          mainLog.warn(`[confidential] retraction failed: ${error instanceof Error ? error.message : String(error)}`)
+        })
+      }
       // MQA-075: the republish IS the enforcement — the wiki is static markdown, so until it regenerates
       // the meeting's title/TL;DR/decisions/deal facts are still on every published page. Fired detached
       // it could fail (a locked wiki file, an EPERM mkdir) while this handler had already returned ok, so

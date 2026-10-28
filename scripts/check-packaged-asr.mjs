@@ -49,6 +49,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { prepareInspectableCopy } from './lib/inspectable-copy.mjs'
 import { assertPackagedAsrEvidence, installAsrObserver } from './lib/packaged-asr-evidence.mjs'
 import {
   describeFixture,
@@ -150,7 +151,26 @@ const env = {
 }
 for (const key of Object.keys(env)) if (/_API_KEY$/i.test(key)) delete env[key]
 
-console.log(`[check:packaged-asr] launching ${target}`)
+// ── 2b. The shipped package keeps EnableNodeCliInspectArguments OFF (scripts/lib/electron-fuses.mjs), and Playwright's
+// Electron driver needs `--inspect` (it waits for the debugger banner), so it can never launch the shipped binary. The
+// gate therefore (1) proves the shipped package still matches the fuse policy, then (2) runs a throwaway COPY of the
+// unpacked app whose Electron binary differs by exactly that one fuse byte. The product code, asar, native addons,
+// models and sidecars under test are the shipped bytes; only the copy's inspector switch differs. The shipped
+// package is never modified.
+let inspectable
+try {
+  inspectable = prepareInspectableCopy(target, { prefix: 'metis-asr-app-' })
+} catch (error) {
+  console.error(`[check:packaged-asr] FAIL — ${error instanceof Error ? error.message : String(error)}`)
+  process.exit(1)
+}
+const testAppDir = inspectable.workDir
+const testTarget = inspectable.exe
+console.log(
+  `[check:packaged-asr]   shipped package matches the fuse policy; test copy enables only EnableNodeCliInspectArguments (${inspectable.changedBytes} byte): ${testAppDir}`
+)
+
+console.log(`[check:packaged-asr] launching ${testTarget} (copy of ${target})`)
 console.log(`[check:packaged-asr]   isolated profile: ${userData}`)
 
 let app
@@ -190,12 +210,13 @@ async function fail(reason) {
   await sleep(500)
   safeRmSync(userData)
   safeRmSync(workDir)
+  safeRmSync(testAppDir)
   process.exit(1)
 }
 
 async function main() {
   try {
-    app = await electron.launch({ executablePath: target, env })
+    app = await electron.launch({ executablePath: testTarget, env })
     await app.evaluate(installAsrObserver)
   } catch (error) {
     return fail(
@@ -321,6 +342,7 @@ async function main() {
   await sleep(500)
   safeRmSync(userData)
   safeRmSync(workDir)
+  safeRmSync(testAppDir)
   process.exit(0)
 }
 

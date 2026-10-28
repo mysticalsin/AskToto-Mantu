@@ -19,6 +19,7 @@ import path from 'node:path'
 import { attach, freeLoopbackPort, killOwned, sleep } from '../lib/app-driver.mjs'
 import { AUDIT_POLL_MS, isOverlayUrl, parseAuditLog, readAuditLog } from '../golden-flows/smoke-support.mjs'
 import { listProcesses, ownedProcesses, roleCounts, survivors as computeSurvivors } from '../owned-processes.mjs'
+import { prepareInspectableCopy } from '../../lib/inspectable-copy.mjs'
 import { seedOnboardedProfile } from '../packaged-smoke.mjs'
 import { isLaunchBlocking } from './lib.mjs'
 import { buildUserEnv, launchAsUser } from './users.mjs'
@@ -141,7 +142,32 @@ export function lifecycleEvidence(obs, verdict) {
     strays: obs.strays === null ? null : roleCounts(obs.strays),
     auditShutdownClean: hasEvent(obs.audit, 'app.shutdown.clean'),
     cleanMarker: obs.marker,
+    drivenApp: obs.drivenApp,
+    ...(obs.earlyExit ? { earlyExit: obs.earlyExit } : {}),
     ...(obs.hook ? { hook: obs.hook } : {})
+  }
+}
+
+/** Audit event names are a closed vocabulary (`app.renderer.ready`); anything else is dropped, never printed. */
+const SAFE_EVENT = /^[a-z0-9_.-]{1,64}$/i
+
+/**
+ * What an app that vanished before it was ready leaves behind, as codes only: how long it lived, the process exit
+ * code (not available for a process started as another user) or the spawn error code, and which audit events it
+ * managed to write. Without this an `exited_early` row cannot tell a crash at launch from a clean refusal to start.
+ */
+export function earlyExitEvidence({ aliveMs, exitCode, spawnErrorCode, audit }) {
+  const events = []
+  for (const record of Array.isArray(audit) ? audit : []) {
+    const name = record?.event
+    if (typeof name === 'string' && SAFE_EVENT.test(name) && !events.includes(name)) events.push(name)
+  }
+  return {
+    aliveMs: Number.isFinite(aliveMs) ? Math.max(0, Math.round(aliveMs)) : null,
+    exitCode: Number.isInteger(exitCode) ? exitCode : null,
+    spawnErrorCode:
+      typeof spawnErrorCode === 'string' && /^[A-Z0-9_]{1,32}$/.test(spawnErrorCode) ? spawnErrorCode : null,
+    auditEvents: events.slice(0, 24)
   }
 }
 
@@ -213,7 +239,13 @@ export async function evaluateInMain(inspectPort, expression, timeoutMs = 60_000
 
 /**
  * Run one lifecycle. Options:
- *  executable, installRoot  the installed app and its directory (the census root)
+ *  executable, installRoot  the SHIPPED installed app and its directory. The app is not driven from here: the Node
+ *                           inspector the harness needs is off in the shipped binary (fuse policy), so each run
+ *                           launches an inspectable copy (scripts/lib/inspectable-copy.mjs, one fuse byte
+ *                           differs) and the report says so. The shipped root is still checked for residents.
+ *  copyParent               where the copy goes. Default: next to the install for `runAs` (inside the user profile
+ *                           under test, so the other user can read and run it and the path stays in that profile),
+ *                           the OS temp dir for the runner user.
  *  userData                 ASKTOTO_USERDATA for this run (created and seeded as an onboarded profile)
  *  runAs                    null (the runner user) or { userName, profile, envDir }: start the app as that user
  *  afterReady               async ({ port, inspectPort, userData, mainPid }) => object, run once the renderer is up
@@ -224,8 +256,10 @@ export async function runLifecycle({
   installRoot,
   userData,
   runAs = null,
+  copyParent = null,
   afterReady = null,
-  harnessPid = process.pid
+  harnessPid = process.pid,
+  prepareCopy = prepareInspectableCopy
 }) {
   const platform = 'win32'
   const obs = {
@@ -248,9 +282,16 @@ export async function runLifecycle({
     audit: [],
     marker: null,
     hook: null,
+    drivenApp: null,
+    earlyExit: null,
     error: false
   }
+  let spawnErrorCode = null
+  let launchStart = Date.now()
   let mainPid = null
+  let driven = null
+  let drivenRoot = installRoot
+  let driveExe = executable
   let child = null
   const exitInfo = { settled: false, code: null }
   const alive = () => (mainPid === null ? false : runAs ? pidAlive(mainPid) : !exitInfo.settled)
@@ -266,6 +307,34 @@ export async function runLifecycle({
       obs.installRootBusy = true
       return finish(obs)
     }
+    // The shipped app is only read (policy check, copy source); the driven process is the inspectable copy.
+    try {
+      driven = prepareCopy(executable, {
+        platform,
+        parentDir: copyParent ?? (runAs ? path.win32.dirname(installRoot) : undefined),
+        prefix: 'metis-acc-'
+      })
+    } catch (error) {
+      console.error(`[windows-acceptance] ${error?.message ?? error}`)
+      obs.drivenApp = { prepared: false, reason: 'inspectable-copy-unavailable' }
+      obs.launchFailed = true
+      return finish(obs)
+    }
+    obs.drivenApp = {
+      prepared: true,
+      mode: driven.description,
+      changedBytes: driven.changedBytes,
+      // Which path was driven, without printing it: the install-path checks need to know it was not the shipped one.
+      placement: copyParent
+        ? 'caller-chosen folder'
+        : runAs
+          ? 'sibling of the install, inside the user profile under test'
+          : 'runner temp folder',
+      drivenPathLength: driven.exe.length,
+      shippedPathLength: executable.length
+    }
+    drivenRoot = driven.dir
+    driveExe = driven.exe
     mkdirSync(userData, { recursive: true })
     seedOnboardedProfile(userData)
     const baseline = baselineKeys(listProcesses(platform))
@@ -273,17 +342,17 @@ export async function runLifecycle({
     const inspectPort = await freeLoopbackPort()
     const auditLogPath = path.join(userData, 'logs', 'audit.log')
     const appArgs = [`--remote-debugging-port=${port}`, `--inspect=127.0.0.1:${inspectPort}`]
-    const launchStart = Date.now()
+    launchStart = Date.now()
 
     if (runAs) {
       const env = buildUserEnv(buildAppEnv(process.env, userData), runAs.userName, runAs.profile)
       const launched = await launchAsUser({
-        filePath: executable,
+        filePath: driveExe,
         argumentLine: appArgs.join(' '),
         userName: runAs.userName,
         env,
         envDir: runAs.envDir,
-        workingDirectory: path.win32.dirname(executable)
+        workingDirectory: path.win32.dirname(driveExe)
       })
       if (!launched.ok) {
         // A refused logon or desktop is the runner's limit, not the app's.
@@ -296,12 +365,13 @@ export async function runLifecycle({
       }
       mainPid = launched.pid
     } else {
-      child = spawn(executable, appArgs, {
+      child = spawn(driveExe, appArgs, {
         env: buildAppEnv(process.env, userData),
         stdio: 'ignore'
       })
-      child.once('error', () => {
+      child.once('error', (error) => {
         obs.launchFailed = true
+        spawnErrorCode = typeof error?.code === 'string' ? error.code : null
       })
       child.once('exit', (code) => {
         exitInfo.settled = true
@@ -358,7 +428,7 @@ export async function runLifecycle({
 
     obs.ownedAtQuit = ownedProcesses(listProcesses(platform), {
       mainPid,
-      installRoot,
+      installRoot: drivenRoot,
       platform
     })
     if (!obs.ownedAtQuit.some((entry) => entry.pid === mainPid) || obs.ownedAtQuit.length < 2) return finish(obs)
@@ -384,14 +454,14 @@ export async function runLifecycle({
     const goneStart = Date.now()
     let table = listProcesses(platform)
     let left = computeSurvivors(obs.ownedAtQuit, table, {
-      installRoot,
+      installRoot: drivenRoot,
       platform
     })
     while (left.length > 0 && Date.now() < goneStart + SURVIVOR_BOUND_MS) {
       await sleep(CENSUS_POLL_MS)
       table = listProcesses(platform)
       left = computeSurvivors(obs.ownedAtQuit, table, {
-        installRoot,
+        installRoot: drivenRoot,
         platform
       })
     }
@@ -408,6 +478,7 @@ export async function runLifecycle({
 
   function finish(observation) {
     const tail = { audit: [], marker: null }
+    const exitedBeforeReady = observation.exitedEarly || (observation.launchFailed && observation.launched)
     try {
       tail.audit = parseAuditLog(readAuditLog(path.join(userData, 'logs', 'audit.log')))
       tail.marker = readCleanMarker(userData)
@@ -416,12 +487,29 @@ export async function runLifecycle({
     }
     observation.audit = tail.audit
     observation.marker = tail.marker
+    if (exitedBeforeReady || spawnErrorCode) {
+      observation.earlyExit = earlyExitEvidence({
+        aliveMs: Date.now() - launchStart,
+        exitCode: runAs ? null : exitInfo.code,
+        spawnErrorCode,
+        audit: tail.audit
+      })
+    }
     try {
       const table = listProcesses(platform)
-      const targets = ownedProcesses(table, { mainPid, installRoot, platform })
+      // Anything running out of the driven copy or, defensively, out of the shipped root.
+      const targets = [
+        ...ownedProcesses(table, { mainPid, installRoot: drivenRoot, platform }),
+        ...(drivenRoot === installRoot ? [] : ownedProcesses(table, { mainPid: null, installRoot, platform }))
+      ]
       killOwned(targets.filter((entry) => entry.pid !== harnessPid))
     } catch {
       /* best effort */
+    }
+    // The copy is throwaway; the shipped install is never touched. The report keeps the removal result.
+    if (driven) {
+      const removed = driven.cleanup()
+      if (observation.drivenApp) observation.drivenApp.copyRemoved = removed
     }
     const verdict = lifecycleVerdict(observation)
     return {

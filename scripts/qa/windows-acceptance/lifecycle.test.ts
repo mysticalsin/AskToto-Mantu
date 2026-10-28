@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { baselineKeys, buildAppEnv, deepPath, findStrays, lifecycleEvidence, lifecycleVerdict } from './lifecycle.mjs'
+import {
+  baselineKeys,
+  buildAppEnv,
+  deepPath,
+  earlyExitEvidence,
+  findStrays,
+  lifecycleEvidence,
+  lifecycleVerdict
+} from './lifecycle.mjs'
 import { buildUserEnv, isHostileName, parseLauncherOutput } from './users.mjs'
 
 const proc = (pid: number, ppid: number, startedMs: number, role: string) => ({
@@ -175,5 +183,67 @@ describe('users helpers', () => {
       ok: false,
       type: 'BadOutput'
     })
+  })
+})
+
+describe('driven app evidence', () => {
+  it('records that the driven app was an inspectable copy, with no path', () => {
+    const obs = {
+      ...base(),
+      drivenApp: {
+        prepared: true,
+        mode: 'inspectable copy, 1 fuse byte',
+        changedBytes: 1,
+        placement: 'runner temp folder',
+        drivenPathLength: 60,
+        shippedPathLength: 40,
+        copyRemoved: true
+      }
+    }
+    const evidence = lifecycleEvidence(obs, { result: 'pass', failures: [] })
+    expect(evidence.drivenApp).toMatchObject({ mode: 'inspectable copy, 1 fuse byte', changedBytes: 1 })
+    expect(JSON.stringify(evidence)).not.toContain('C:\\')
+  })
+})
+
+describe('earlyExitEvidence', () => {
+  it('keeps codes, a lifetime and the audit event names the app wrote, nothing else', () => {
+    expect(
+      earlyExitEvidence({
+        aliveMs: 4321.6,
+        exitCode: 3221225477,
+        spawnErrorCode: undefined,
+        audit: [{ event: 'app.start' }, { event: 'app.start' }, { event: 'C:\\Users\\x\\secret' }, { nope: 1 }, null]
+      })
+    ).toEqual({ aliveMs: 4322, exitCode: 3221225477, spawnErrorCode: null, auditEvents: ['app.start'] })
+  })
+
+  it('records a spawn error code and no exit code for a process that never started', () => {
+    expect(earlyExitEvidence({ aliveMs: 12, exitCode: null, spawnErrorCode: 'EACCES', audit: [] })).toEqual({
+      aliveMs: 12,
+      exitCode: null,
+      spawnErrorCode: 'EACCES',
+      auditEvents: []
+    })
+    expect(
+      earlyExitEvidence({ aliveMs: NaN, exitCode: 'x', spawnErrorCode: 'has spaces and a path C:\\x', audit: 7 })
+    ).toEqual({
+      aliveMs: null,
+      exitCode: null,
+      spawnErrorCode: null,
+      auditEvents: []
+    })
+  })
+
+  it('reaches the lifecycle evidence only when an early exit was observed', () => {
+    const obs = { ...base(), earlyExit: null as unknown, drivenApp: null }
+    const verdict = lifecycleVerdict(obs)
+    expect('earlyExit' in lifecycleEvidence(obs, verdict)).toBe(false)
+    const early = {
+      ...obs,
+      exitedEarly: true,
+      earlyExit: { aliveMs: 1, exitCode: 1, spawnErrorCode: null, auditEvents: [] }
+    }
+    expect(lifecycleEvidence(early, lifecycleVerdict(early)).earlyExit).toEqual(early.earlyExit)
   })
 })

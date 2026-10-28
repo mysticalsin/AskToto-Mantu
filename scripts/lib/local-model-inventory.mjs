@@ -22,8 +22,12 @@ export async function verifyLocalModelPayload(
     if (!parts.length || /[\\:]/.test(asset.path) || parts.some((part) => !part || part === '.' || part === '..')) {
       throw new Error(`Unsafe local-model manifest path: ${asset.path}`)
     }
-    if (files.has(asset.path) || !Number.isSafeInteger(asset.bytes) || asset.bytes <= 0 ||
-        !/^[a-f0-9]{64}$/.test(asset.sha256)) {
+    if (
+      files.has(asset.path) ||
+      !Number.isSafeInteger(asset.bytes) ||
+      asset.bytes <= 0 ||
+      !/^[a-f0-9]{64}$/.test(asset.sha256)
+    ) {
       throw new Error(`Invalid local-model manifest pin: ${asset.path}`)
     }
     files.set(asset.path, asset)
@@ -46,8 +50,13 @@ export async function verifyLocalModelPayload(
         visit(path)
       } else if (entry.isFile()) {
         // Git can check out the tracked blank placeholder with LF or CRLF; installers never get it.
-        if (allowBuildGitkeep && path === '.gitkeep' && entry.size <= 2 &&
-            /^(?:\r?\n)?$/.test(readFileSync(join(root, path), 'utf8'))) continue
+        if (
+          allowBuildGitkeep &&
+          path === '.gitkeep' &&
+          entry.size <= 2 &&
+          /^(?:\r?\n)?$/.test(readFileSync(join(root, path), 'utf8'))
+        )
+          continue
         const pin = files.get(path)
         if (!pin) throw new Error(`Unexpected local-model file: ${path}`)
         if (entry.size !== pin.bytes) {

@@ -8,12 +8,13 @@ import {
   checkPackagedFuses,
   findFuseBinaries,
   parseFuseWires,
-  verifyFuseWires
+  verifyFuseWires,
+  withFuseEnabled
 } from './electron-fuses.mjs'
 import { leanReleasePlan } from './lean-release-plan.mjs'
 
 const ROOT = join(__dirname, '..', '..')
-const read = (...parts: string[]) => readFileSync(join(ROOT, ...parts), 'utf8')
+const read = (...parts: string[]) => readFileSync(join(ROOT, ...parts), 'utf8').replace(/\r\n/g, '\n')
 
 /** The fuse wire Electron ships: every fuse in its upstream default (RunAsNode, NODE_OPTIONS, inspect ON). */ const DEFAULT_WIRE =
   '10110001'
@@ -210,5 +211,63 @@ describe('the fuses are wired into packaging', () => {
     expect(runbook).toMatch(/per-user/i)
     expect(runbook).toMatch(/%LOCALAPPDATA%/)
     expect(runbook).toMatch(/helper/i)
+  })
+})
+
+describe('inspectable test copy (the packaged ASR gate)', () => {
+  const INSPECT = 3
+
+  it('turns on exactly the inspector fuse, in every wire, and leaves the input untouched', () => {
+    const shipped = Buffer.concat([binaryWith(HARDENED_WIRE), binaryWith(HARDENED_WIRE)])
+    const before = Buffer.from(shipped)
+    const copy = withFuseEnabled(shipped, INSPECT)
+    expect(shipped.equals(before)).toBe(true)
+    const changed = [...copy].flatMap((byte, i) => (byte === shipped[i] ? [] : [i]))
+    expect(changed).toHaveLength(2)
+    for (const wire of parseFuseWires(copy)) {
+      expect(String.fromCharCode(...wire.states)).toBe(
+        HARDENED_WIRE.slice(0, INSPECT) + '1' + HARDENED_WIRE.slice(INSPECT + 1)
+      )
+    }
+    // Only the inspector fuse differs from policy: the copy is not mistaken for a shipping binary.
+    expect(verifyFuseWires(parseFuseWires(copy)).join('\n')).toMatch(/EnableNodeCliInspectArguments is enabled/)
+    expect(verifyFuseWires(parseFuseWires(copy))).toHaveLength(2) // one problem per wire, nothing else
+  })
+
+  it('fails closed on a binary with no wire, a short wire or an unknown version', () => {
+    expect(() => withFuseEnabled(Buffer.from('MZ-no-wire'), INSPECT)).toThrow(/no fuse wire/)
+    expect(() => withFuseEnabled(binaryWith('10'), INSPECT)).toThrow(/cannot carry/)
+    expect(() => withFuseEnabled(binaryWith(HARDENED_WIRE, 2), INSPECT)).toThrow(/cannot carry/)
+    expect(() => withFuseEnabled(binaryWith('111r1111'), INSPECT)).toThrow(/removed or unreadable/)
+  })
+
+  it('every harness that needs the Node inspector drives the shared inspectable copy, never the shipped binary', () => {
+    const harnesses: Array<[string[], RegExp]> = [
+      [
+        ['scripts', 'qa', 'packaged-smoke.mjs'],
+        /spawn\(executable, \[`--remote-debugging-port=\$\{port\}`, `--inspect=/
+      ],
+      [['scripts', 'qa', 'windows-acceptance', 'lifecycle.mjs'], /spawn\(driveExe, appArgs/],
+      [['scripts', 'qa', 'st-1.mjs'], /spawnCandidate\(inspectable\.exe,/],
+      [['scripts', 'qa', 'history-design-capture.mjs'], /spawn\(inspectable\.exe,\s*\[`--remote-debugging-port/],
+      [['scripts', 'qa', 'hosted-candidate-tls.mjs'], /ownedChild\(inspectable\.exe, \['--inspect=/]
+    ]
+    for (const [path, launch] of harnesses) {
+      const src = read(...path)
+      expect(src, path.join('/')).toMatch(/prepareInspectableCopy/)
+      expect(src, path.join('/')).toMatch(launch)
+    }
+    expect(read('scripts', 'qa', 'packaged-smoke.mjs')).toMatch(/executable = inspectable\.exe/)
+  })
+
+  it('check-packaged-asr launches the copy, after proving the shipped package matches the policy', () => {
+    const src = read('scripts', 'check-packaged-asr.mjs')
+    expect(src).toMatch(/prepareInspectableCopy\(target,/)
+    expect(src).toMatch(/const testTarget = inspectable\.exe/)
+    expect(src).toMatch(/electron\.launch\(\{ executablePath: testTarget, env \}\)/)
+    expect(src).not.toMatch(/electron\.launch\(\{ executablePath: target\b/)
+    // The policy itself is unchanged: the shipped config still turns the inspector fuse off.
+    expect(FUSE_POLICY[INSPECT]).toEqual({ name: 'EnableNodeCliInspectArguments', enabled: false })
+    expect(read('electron-builder.yml')).toMatch(/enableNodeCliInspectArguments: false/)
   })
 })

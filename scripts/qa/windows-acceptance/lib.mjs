@@ -66,8 +66,46 @@ export const NOT_COVERED = Object.freeze([
   'windows-11-client-sku: the hosted image is Windows Server, not a Windows 11 client',
   'onedrive-redirected-profile: no OneDrive known-folder redirection on the hosted VM',
   'corporate-edr: only Microsoft Defender runs, not a third-party EDR agent',
-  'custom-mcp-stdio-live: custom MCP stdio servers are refused in this build, so no live stdio workload exists'
+  'custom-mcp-stdio-live: the app is not configured with an admin-pinned stdio executable, so no live stdio workload runs inside the packaged app (the launch gate is probed on real ACLs by writable-server-folder)'
 ])
+
+/** The Windows 11 leg (windows-11-arm) runs the x64 Setup from the server leg under x64 emulation. */
+export const LEG = Object.freeze({
+  SERVER_X64: 'server-x64',
+  WIN11_ARM64: 'win11-arm64'
+})
+
+export function legFromEnv(env) {
+  return env.ACC_LEG === LEG.WIN11_ARM64 ? LEG.WIN11_ARM64 : LEG.SERVER_X64
+}
+
+/** What the given leg cannot prove. The win11 leg is a real client SKU but not a native arm64 build. */
+export function notCoveredFor(leg) {
+  if (leg !== LEG.WIN11_ARM64) return NOT_COVERED
+  return Object.freeze([
+    ...NOT_COVERED.filter((item) => !item.startsWith('windows-11-client-sku:')),
+    'native-arm64-build: the app under test is the x64 Setup built on the server leg, run under Windows 11 ARM64 x64 emulation'
+  ])
+}
+
+/** The installer-sha256 part of build-install. `origin` is 'job1-artifact' when the Setup was downloaded, not built. */
+export function installerShaPart(sha, origin) {
+  if (!/^[0-9a-f]{64}$/.test(sha ?? '')) {
+    return {
+      id: 'installer-sha256',
+      status: STATUS.FAIL,
+      summary: 'no installer sha256 was recorded'
+    }
+  }
+  return {
+    id: 'installer-sha256',
+    status: STATUS.PASS,
+    summary:
+      origin === 'job1-artifact'
+        ? 'Setup downloaded from the x64 job artifact and its sha256 verified against SHA256SUMS'
+        : 'Setup built unsigned and its sha256 is recorded'
+  }
+}
 
 const STATUS_RANK = Object.freeze({ PASS: 0, BLOCKED: 1, FAIL: 2 })
 
@@ -194,7 +232,10 @@ export function generatePassword(random = randomBytes) {
 
 /** Runner image and OS facts. `osRelease` is os.release() ("10.0.26100"), `osVersion` os.version(). */
 export function runnerFacts({ env, osRelease, osVersion, osArch, nodeVersion }) {
+  const leg = legFromEnv(env)
   return {
+    leg,
+    appUnderTest: leg === LEG.WIN11_ARM64 ? { arch: 'x64', emulated: true } : { arch: osArch ?? null, emulated: false },
     runnerImageOs: env.ImageOS ?? null,
     runnerImageVersion: env.ImageVersion ?? null,
     windowsBuild: osRelease ?? null,
@@ -231,7 +272,7 @@ export function assembleReport({ records, facts, installerSha256 }) {
     runner: facts,
     installerSha256: installerSha256 ?? null,
     checks,
-    notCovered: NOT_COVERED
+    notCovered: notCoveredFor(facts.leg)
   }
 }
 

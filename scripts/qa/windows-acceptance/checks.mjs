@@ -7,7 +7,9 @@
  * plus `generate-password`, `assemble` and `cleanup`. Every check writes a content-free record through runCheck, even
  * when it throws. Inputs come from the workflow's environment:
  *   ACC_APP         the installed Metis.exe (the runner-user install the build-install step made)
- *   ACC_SETUP       the NSIS Setup the build produced
+ *   ACC_SETUP       the NSIS Setup the build produced (or, on the win11 leg, downloaded from the server leg)
+ *   ACC_SETUP_ORIGIN  'job1-artifact' when the Setup was downloaded and sha-verified instead of built
+ *   ACC_LEG         'win11-arm64' on the windows-11-arm leg; anything else is the server x64 leg
  *   ACC_PW          the in-run password for the synthetic users (set by generate-password, masked, never printed)
  *   ACC_REPORT_DIR  where records and artifacts go (default: ./acceptance-report)
  *   RUNNER_TEMP     scratch space
@@ -38,6 +40,7 @@ import {
   STATUS,
   assembleReport,
   gateExitCode,
+  installerShaPart,
   generatePassword,
   readRecords,
   runCheck,
@@ -49,14 +52,17 @@ import {
   defenderParts,
   dpapiParts,
   exclusionsCovering,
+  STARTUP_REASON_FILE,
+  longPathAwareInManifest,
   longPathPart,
   parseDefenderStatus,
+  parseStartupReason,
   parseLongPathsValue,
-  stdioSeamState,
   tlsEvidence,
   tlsInspectionCodePresent,
   tlsParts,
-  tlsProbeExpression
+  tlsProbeExpression,
+  writableFolderParts
 } from './probes.mjs'
 import {
   HOSTILE_USER,
@@ -149,17 +155,7 @@ async function buildInstall() {
   const installExit = process.env.ACC_INSTALL_EXIT === undefined ? null : Number(process.env.ACC_INSTALL_EXIT)
   const sha = process.env.ACC_SETUP_SHA256 ?? ''
   const parts = [
-    /^[0-9a-f]{64}$/.test(sha)
-      ? {
-          id: 'installer-sha256',
-          status: STATUS.PASS,
-          summary: 'Setup built unsigned and its sha256 is recorded'
-        }
-      : {
-          id: 'installer-sha256',
-          status: STATUS.FAIL,
-          summary: 'no installer sha256 was recorded'
-        },
+    installerShaPart(sha, process.env.ACC_SETUP_ORIGIN),
     installExit === 0
       ? {
           id: 'silent-install',
@@ -475,15 +471,52 @@ function setLongPaths(value) {
   return readLongPaths()
 }
 
+/** The app's startup-reason record (codes and path length only), consumed so the next launch starts clean. */
+function takeStartupReason() {
+  const file = path.join(os.tmpdir(), STARTUP_REASON_FILE)
+  let reason = null
+  try {
+    reason = parseStartupReason(readFileSync(file, 'utf8'))
+  } catch {
+    /* none written */
+  }
+  rmSync(file, { force: true })
+  return reason
+}
+
+async function experiment(app, userData) {
+  takeStartupReason()
+  try {
+    const run = await runLifecycle({ executable: app, installRoot: installRootOf(app), userData })
+    return {
+      pathLength: userData.length,
+      result: run.verdict.result,
+      startupReason: takeStartupReason(),
+      lifecycle: run.evidence
+    }
+  } catch {
+    return { pathLength: userData.length, result: 'error', startupReason: takeStartupReason(), lifecycle: null }
+  } finally {
+    rmSync(userData.startsWith('\\\\?\\') ? userData : `\\\\?\\${userData}`, { recursive: true, force: true })
+  }
+}
+
 async function longPaths() {
   const app = requireEnv('ACC_APP')
   const original = readLongPaths()
   const parts = []
-  const evidence = { original, modes: {} }
+  let manifest = null
+  try {
+    manifest = longPathAwareInManifest(readFileSync(app))
+  } catch {
+    /* unreadable: recorded as null */
+  }
+  const evidence = { original, exeManifestLongPathAware: manifest, modes: {} }
   try {
     for (const mode of [0, 1]) {
       const readback = setLongPaths(mode)
       const userData = deepPath(`C:\\acc-lp\\mode${mode}`, 290)
+      takeStartupReason()
       const run =
         readback === mode
           ? await runLifecycle({
@@ -492,6 +525,7 @@ async function longPaths() {
               userData
             })
           : { verdict: { result: 'blocked', failures: [] }, evidence: null }
+      const startupReason = takeStartupReason()
       parts.push(
         longPathPart({
           mode,
@@ -503,9 +537,14 @@ async function longPaths() {
       evidence.modes[mode] = {
         readback,
         pathLength: userData.length,
+        startupReason,
         lifecycle: run.evidence
       }
       rmSync(`\\\\?\\${userData}`, { recursive: true, force: true })
+      // Ungraded control: a path just under MAX_PATH, so a failure above is attributable to the path length.
+      if (readback === mode) {
+        evidence.modes[mode].under260 = await experiment(app, deepPath(`C:\\acc-lp\\u${mode}`, 225))
+      }
     }
   } finally {
     if (original !== null) setLongPaths(original)
@@ -531,6 +570,18 @@ const ps = (script) => {
   } catch {
     return ''
   }
+}
+
+/**
+ * The NSIS Setup removes the previously registered install of the same app when it installs, wherever /D= points.
+ * The defender check installs a second copy, which therefore deletes the build-install copy (ACC_APP) that
+ * orphan-processes and tls-inspection launch afterwards. Put the shared install back, and say what happened.
+ */
+export function restoreSharedInstall(setup, app, deps = { exists: existsSync, install: installAsRunner }) {
+  if (!app) return { restored: false, reason: 'ACC_APP not set' }
+  if (deps.exists(app)) return { presentAfterDefenderInstall: true, restored: false }
+  const installExit = deps.install(setup, installRootOf(app))
+  return { presentAfterDefenderInstall: false, restored: deps.exists(app), installExit }
 }
 
 async function defender() {
@@ -568,6 +619,7 @@ async function defender() {
         evidence: null
       }
   const after2 = parseDefenderStatus(ps(DEFENDER_STATUS_SCRIPT))
+  const restored = restoreSharedInstall(setup, process.env.ACC_APP)
   const parts = defenderParts({
     after: after2.available ? after2 : after,
     covering,
@@ -589,7 +641,8 @@ async function defender() {
       exclusionsRemaining: covering.length,
       installExit,
       threatDetections: threats,
-      lifecycle: launch.evidence
+      lifecycle: launch.evidence,
+      sharedInstall: restored
     }
   }
 }
@@ -661,7 +714,7 @@ async function orphanProcesses() {
     id: 'stdio-mcp-cancel',
     status: STATUS.BLOCKED,
     summary:
-      'no stdio custom-MCP workload exists to cancel mid-call: stdio servers are refused in this build (CAP-30 stdio lands later); the sidecar and hard-kill census above stand in'
+      'no stdio custom-MCP workload is cancelled mid-call here: stdio admission exists (CAP-30) but needs an admin-pinned executable in the app policy, which this workflow does not configure; the sidecar and hard-kill census above stand in'
   })
   return {
     summary: 'quit and hard-kill censuses for orphaned node.exe, cmd.exe and Metis processes',
@@ -685,17 +738,31 @@ async function orphanProcesses() {
 /* ---------------------------------------------------------------------------------------------------------- */
 
 async function writableServerFolder() {
-  const source = readFileSync(path.join(REPO, 'src', 'main', 'features', 'custom-mcp', 'custom-mcp-service.ts'), 'utf8')
-  const seam = stdioSeamState(source)
+  mkdirSync(WORK, { recursive: true })
+  const out = path.join(WORK, 'writable-folder-observations.json')
+  rmSync(out, { force: true })
+  // The PRODUCTION stdio launch gate and Windows ACL probe, run under vitest on real folders (live/ in this directory).
+  const run = spawnSync(
+    process.execPath,
+    [
+      path.join(REPO, 'node_modules', 'vitest', 'vitest.mjs'),
+      'run',
+      '--config',
+      path.join(REPO, 'scripts', 'qa', 'windows-acceptance', 'vitest.live.config.mjs')
+    ],
+    { cwd: REPO, env: { ...process.env, ACC_LIVE_OUT: out }, stdio: 'ignore', timeout: 480_000 }
+  )
+  let observations = null
+  try {
+    observations = JSON.parse(readFileSync(out, 'utf8'))
+  } catch {
+    /* reported as a FAIL part */
+  }
   return {
-    status: STATUS.BLOCKED,
-    summary: seam.refused
-      ? 'stdio custom-MCP admission does not exist on this branch: registration is refused with policy_blocked (customMcp.allowStdio), so there is no folder-writability rule to exercise (CAP-30 stdio lands later)'
-      : 'the stdio refusal seam in custom-mcp-service.ts changed: stdio admission may now exist, so this check needs a live writable-folder probe before it can pass',
-    evidence: {
-      stdioRefusedAtRegistration: seam.refusesRegistration,
-      stdioRefusedAtRuntime: seam.refusesAtRuntime
-    }
+    summary:
+      'the production stdio launch gate and Windows ACL probe, run on real folders: an admin-only folder is admitted, a folder or executable a standard user can write to is refused',
+    parts: writableFolderParts(observations),
+    evidence: { vitestExit: run.status, observations }
   }
 }
 

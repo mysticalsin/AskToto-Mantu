@@ -52,3 +52,30 @@ export async function realInside(root: string, target: string): Promise<boolean>
     return false
   }
 }
+
+const SETTLING_DELETE_CODES = ['EPERM', 'EBUSY', 'ENOTEMPTY', 'EACCES']
+
+/**
+ * Removes a tree whose delete may race another delete of the same tree. On Windows a recursive delete that overlaps
+ * another one (or a handle that is still closing) reports EPERM/EBUSY/ENOTEMPTY/EACCES while the directory is
+ * delete-pending, and the tree is gone a few milliseconds later. Retry those codes with backoff, then settle without
+ * throwing: the speech-pack cancel must report `cancelled` rather than leave the pack running, and whatever is left is
+ * a hash-verified resumable partial. Any other error still throws.
+ */
+export async function removeTreeSettling(
+  path: string,
+  sleep: (ms: number) => Promise<void>,
+  attempts = 6,
+  retryMs = 40
+): Promise<void> {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      await rm(path, { recursive: true, force: true })
+      return
+    } catch (error) {
+      if (!SETTLING_DELETE_CODES.includes((error as NodeJS.ErrnoException).code ?? '')) throw error
+      await sleep(retryMs * (attempt + 1))
+    }
+  }
+  await rm(path, { recursive: true, force: true }).catch(() => undefined)
+}

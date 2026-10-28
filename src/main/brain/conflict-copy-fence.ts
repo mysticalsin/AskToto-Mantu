@@ -10,3 +10,13 @@ import { isErasureFenced } from '../memory-partition/erasure-fence'
 export function unerasedEntries(entries: CorrectionEntry[]): CorrectionEntry[] {
   return entries.filter((entry) => !isErasureFenced(Date.parse(entry.at)))
 }
+
+/**
+ * BRAIN-S1: a journal entry whose content came from a deleted meeting is replaced by `{ seq, at, kind: 'retracted' }`.
+ * It is a kind CorrectionEntrySchema does not know, so parseJournalFile carries it through every rewrite like any
+ * other forward-compat entry, and replay ignores it. The kind is named here, beside the other journal fence, so
+ * corrections.ts can recognise it without importing the retraction module.
+ */
+export const RETRACTED_KIND = 'retracted'
+export const isRetractedTombstone = (item: unknown): boolean =>
+  !!item && typeof item === 'object' && (item as { kind?: unknown }).kind === RETRACTED_KIND

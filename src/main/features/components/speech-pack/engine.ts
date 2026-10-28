@@ -68,7 +68,7 @@ import {
 import { createSpeechPackStateEvents, type SpeechPackState, type SpeechPackStateEvent } from './state-events'
 import { SpeechPackOperationQueue } from './operation-queue'
 import { evictGuarded, type SpeechPackEvictResult } from '../offload/evict-pack'
-import { sweepAside } from '../offload/fs-evict'
+import { removeTreeSettling, sweepAside } from '../offload/fs-evict'
 
 export const DISK_HEADROOM_BYTES = 512 * 1024 * 1024
 export const EMIT_INTERVAL_MS = 250
@@ -725,7 +725,7 @@ export function createSpeechPackEngine(options: SpeechPackEngineOptions): Speech
     } catch (err) {
       if (controller.signal.aborted) {
         if (controller.signal.reason === 'cancel' || cancelRequested.has(id)) {
-          await rm(join(rootDir, '.staging', c.id), { recursive: true, force: true })
+          await removeTreeSettling(join(rootDir, '.staging', c.id), deps.sleep)
           set(id, { status: 'error', kind: 'cancelled' })
         } else {
           set(id, { status: 'paused' })

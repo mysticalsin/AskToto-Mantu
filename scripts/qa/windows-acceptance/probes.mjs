@@ -156,18 +156,74 @@ export function defenderParts({ after, covering, installExit, threats, launch })
 /* ---------------------------------------------------------------------------------------------------------- */
 
 /**
- * Reads src/main/features/custom-mcp/custom-mcp-service.ts. `refused` is true while the registration path rejects a
- * stdio transport outright (CAP-30 stdio lands later). When it stops being true the check must be extended with a
- * live probe, so it reports BLOCKED with a different reason rather than a silent pass.
+ * Parts for the writable-server-folder check from the observations the live probe wrote
+ * (live/stdio-writable-folder.live.ts: the PRODUCTION stdio launcher with the PRODUCTION Windows ACL probe, run on real
+ * folders). Closed words only. A refusal only counts once the admin-only control was admitted: the ACL probe fails
+ * closed, so on a machine where it cannot run, every path is "refused" and a refusal proves nothing.
+ *
+ * @param {null | { control?: any, writableFolder?: any, writableFile?: any }} obs
  */
-export function stdioSeamState(sourceText) {
-  const refusesRegistration = /transport\.kind === 'stdio'\)\s*return fail\('policy_blocked'/.test(sourceText)
-  const refusesAtRuntime = /transport\.kind === 'stdio'\)\s*return 'customMcp\.allowStdio'/.test(sourceText)
-  return {
-    refused: refusesRegistration && refusesAtRuntime,
-    refusesRegistration,
-    refusesAtRuntime
+export function writableFolderParts(obs) {
+  const STATUS_ = { PASS: 'PASS', FAIL: 'FAIL', BLOCKED: 'BLOCKED' }
+  if (!obs || typeof obs !== 'object') {
+    return [
+      {
+        id: 'live-probe',
+        status: STATUS_.FAIL,
+        summary: 'the live probe wrote no observations (vitest did not run it to the end)'
+      }
+    ]
   }
+  const control = obs.control ?? {}
+  const controlAdmitted = control.setup === 'ok' && control.verify === 'ok' && control.prepare === 'resolved'
+  const parts = [
+    controlAdmitted
+      ? {
+          id: 'control-admin-only-admitted',
+          status: STATUS_.PASS,
+          summary:
+            'a pinned executable in an admin-only folder passes the stdio launch gate (the ACL probe works on this machine)'
+        }
+      : {
+          id: 'control-admin-only-admitted',
+          status: STATUS_.BLOCKED,
+          summary: `the admin-only baseline was not admitted (setup ${String(control.setup)}, verify ${String(control.verify)}, prepare ${String(control.prepare)}, ACL probe read ${String(control.aclRead)}): a refusal cannot be told from a failed probe`
+        }
+  ]
+  for (const [id, label, key] of [
+    ['refused-writable-folder', 'a folder a standard user can write to', 'writableFolder'],
+    ['refused-writable-file', 'an executable a standard user can write to', 'writableFile']
+  ]) {
+    const o = obs[key] ?? {}
+    if (!controlAdmitted) {
+      parts.push({ id, status: STATUS_.BLOCKED, summary: `not judged: no admin-only control was admitted (${label})` })
+    } else if (o.setup !== 'ok' || o.usersWriteAce !== true) {
+      parts.push({
+        id,
+        status: STATUS_.BLOCKED,
+        summary: `the fixture did not establish ${label} (setup ${String(o.setup)}, Users write ACE ${String(o.usersWriteAce)})`
+      })
+    } else if (o.verify === 'untrusted_acl' && o.prepare === 'untrusted_acl') {
+      parts.push({
+        id,
+        status: STATUS_.PASS,
+        summary: `${label} is refused at draft and again before every spawn (customMcp.stdioUntrustedAcl)`
+      })
+    } else if (o.verify === 'ok' || o.prepare === 'resolved') {
+      parts.push({
+        id,
+        status: STATUS_.FAIL,
+        summary: `${label} was ADMITTED by the stdio launch gate (verify ${String(o.verify)}, prepare ${String(o.prepare)})`
+      })
+    } else {
+      parts.push({
+        id,
+        status: STATUS_.FAIL,
+        summary: `${label} was refused for the wrong reason (verify ${String(o.verify)}, prepare ${String(o.prepare)})`
+      })
+    }
+  }
+  return parts
 }
 
 /** True iff any source text contains the honest TLS-inspection classification code. */
@@ -376,6 +432,45 @@ export function longPathPart({ mode, readback, pathLength, launch }) {
     status: STATUS.FAIL,
     summary: `launch failed on a ${pathLength}-character userData path: ${launch.failures.join(',')}`
   }
+}
+
+/** File the app leaves under os.tmpdir() when it quits during startup (src/main/lifecycle/startup-reason.ts). */
+export const STARTUP_REASON_FILE = 'metis-startup-reason.json'
+
+const REASON_CODES = new Set(['unsupported_os', 'single_instance_lock_denied', 'profile_path_too_long'])
+const SAFE_ERR = /^[A-Za-z0-9_]{1,32}$/
+
+/**
+ * Parse the app's startup-reason line into a closed, content-free shape; anything unexpected is dropped. Null when the
+ * text is absent or is not a known reason.
+ */
+export function parseStartupReason(text) {
+  let raw
+  try {
+    raw = JSON.parse(
+      String(text ?? '')
+        .trim()
+        .split('\n')
+        .pop() ?? ''
+    )
+  } catch {
+    return null
+  }
+  if (!raw || typeof raw !== 'object' || !REASON_CODES.has(raw.code)) return null
+  const err = (v) => (typeof v === 'string' && SAFE_ERR.test(v) ? v : null)
+  return {
+    code: raw.code,
+    platform: err(raw.platform),
+    userDataLength: Number.isInteger(raw.userDataLength) ? raw.userDataLength : null,
+    probe:
+      raw.probe && typeof raw.probe === 'object' ? { mkdir: err(raw.probe.mkdir), write: err(raw.probe.write) } : null
+  }
+}
+
+/** Does the executable's embedded manifest declare `longPathAware`? `declared` is null when it is not mentioned at all. */
+export function longPathAwareInManifest(buffer) {
+  const match = /longPathAware\s*>\s*(true|false)/i.exec(Buffer.from(buffer).toString('latin1'))
+  return match ? { declared: true, value: match[1].toLowerCase() === 'true' } : { declared: false, value: null }
 }
 
 /* ---------------------------------------------------------------------------------------------------------- */

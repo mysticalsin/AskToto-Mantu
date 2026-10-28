@@ -4,10 +4,12 @@ import {
   defenderParts,
   dpapiParts,
   exclusionsCovering,
+  longPathAwareInManifest,
   longPathPart,
+  parseStartupReason,
   parseDefenderStatus,
   parseLongPathsValue,
-  stdioSeamState,
+  writableFolderParts,
   tlsEvidence,
   tlsInspectionCodePresent,
   tlsParts,
@@ -120,23 +122,64 @@ describe('defenderParts', () => {
   })
 })
 
-describe('stdioSeamState', () => {
-  it('detects the refusal in both places', () => {
-    const text = [
-      "if (reg.transport.kind === 'stdio') return 'customMcp.allowStdio'",
-      "if (payload.transport.kind === 'stdio') return fail('policy_blocked', 'customMcp.allowStdio')"
-    ].join('\n')
-    expect(stdioSeamState(text)).toEqual({
-      refused: true,
-      refusesRegistration: true,
-      refusesAtRuntime: true
+describe('writableFolderParts', () => {
+  const okControl = { setup: 'ok', aclRead: true, verify: 'ok', prepare: 'resolved' }
+  const refused = { setup: 'ok', usersWriteAce: true, verify: 'untrusted_acl', prepare: 'untrusted_acl' }
+  const status = (parts: Array<{ id: string; status: string }>) =>
+    Object.fromEntries(parts.map((p) => [p.id, p.status]))
+
+  it('passes only when the control is admitted and both writable fixtures are refused for the ACL', () => {
+    expect(status(writableFolderParts({ control: okControl, writableFolder: refused, writableFile: refused }))).toEqual(
+      {
+        'control-admin-only-admitted': 'PASS',
+        'refused-writable-folder': 'PASS',
+        'refused-writable-file': 'PASS'
+      }
+    )
+  })
+
+  it('FAILS when a user-writable folder or file is admitted', () => {
+    const admitted = { setup: 'ok', usersWriteAce: true, verify: 'ok', prepare: 'resolved' }
+    const s = status(writableFolderParts({ control: okControl, writableFolder: admitted, writableFile: refused }))
+    expect(s['refused-writable-folder']).toBe('FAIL')
+    expect(s['refused-writable-file']).toBe('PASS')
+  })
+
+  it('FAILS a refusal for the wrong reason instead of crediting it', () => {
+    const wrong = { setup: 'ok', usersWriteAce: true, verify: 'not_pinned', prepare: 'not_pinned' }
+    expect(
+      status(writableFolderParts({ control: okControl, writableFolder: wrong, writableFile: refused }))[
+        'refused-writable-folder'
+      ]
+    ).toBe('FAIL')
+  })
+
+  it('never credits a refusal when the admin-only control was not admitted (a failed ACL probe refuses everything)', () => {
+    const s = status(
+      writableFolderParts({
+        control: { setup: 'ok', aclRead: false, verify: 'untrusted_acl', prepare: 'untrusted_acl' },
+        writableFolder: refused,
+        writableFile: refused
+      })
+    )
+    expect(s).toEqual({
+      'control-admin-only-admitted': 'BLOCKED',
+      'refused-writable-folder': 'BLOCKED',
+      'refused-writable-file': 'BLOCKED'
     })
   })
-  it('stops claiming a refusal once the seam changes', () => {
-    expect(stdioSeamState('nothing here').refused).toBe(false)
-    expect(stdioSeamState("if (payload.transport.kind === 'stdio') return fail('policy_blocked', 'x')").refused).toBe(
-      false
-    )
+
+  it('is BLOCKED, not credited, when the fixture did not establish a Users write ACE', () => {
+    const noAce = { setup: 'ok', usersWriteAce: false, verify: 'untrusted_acl', prepare: 'untrusted_acl' }
+    expect(
+      status(writableFolderParts({ control: okControl, writableFolder: noAce, writableFile: refused }))[
+        'refused-writable-folder'
+      ]
+    ).toBe('BLOCKED')
+  })
+
+  it('FAILS when the probe wrote nothing', () => {
+    expect(status(writableFolderParts(null))).toEqual({ 'live-probe': 'FAIL' })
   })
 })
 
@@ -258,6 +301,35 @@ describe('long paths', () => {
         launch: { result: 'fail', failures: ['renderer_not_ready'] }
       }).status
     ).toBe('FAIL')
+  })
+})
+
+describe('startup reason and manifest probes', () => {
+  it('keeps only codes from the app startup-reason line', () => {
+    const line = JSON.stringify({
+      code: 'single_instance_lock_denied',
+      platform: 'win32',
+      userDataLength: 315,
+      probe: { mkdir: 'ok', write: 'ENOENT' },
+      path: 'C:\\secret',
+      pid: 4
+    })
+    expect(parseStartupReason(`${line}\n`)).toEqual({
+      code: 'single_instance_lock_denied',
+      platform: 'win32',
+      userDataLength: 315,
+      probe: { mkdir: 'ok', write: 'ENOENT' }
+    })
+    expect(parseStartupReason('not json')).toBeNull()
+    expect(parseStartupReason('{"code":"made_up"}')).toBeNull()
+    expect(parseStartupReason(null)).toBeNull()
+  })
+  it('reads longPathAware from manifest bytes', () => {
+    expect(longPathAwareInManifest(Buffer.from('<ws2:longPathAware>true</ws2:longPathAware>'))).toEqual({
+      declared: true,
+      value: true
+    })
+    expect(longPathAwareInManifest(Buffer.from('<a>false-ish</a>'))).toEqual({ declared: false, value: null })
   })
 })
 

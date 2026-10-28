@@ -37,4 +37,30 @@ describe('VirtualClock', () => {
     await c.advance(200)
     expect(seen).toEqual([100])
   })
+
+  it('waits for tracked real I/O before it moves time, so a slow host cannot strand a chain of timers', async () => {
+    const c = new VirtualClock(0)
+    const log: string[] = []
+    // Real work that takes longer than one event-loop turn (the Operator handler's crypto and database calls do),
+    // then schedules the next timer. A single setImmediate drain would end advance() before this timer exists.
+    const slow = c.track(
+      new Promise<void>((resolve) =>
+        setTimeout(() => {
+          c.setTimeout(() => log.push(`next@${c.now()}`), 100)
+          resolve()
+        }, 25)
+      )
+    )
+    await c.advance(1_000)
+    await slow
+    expect(log).toEqual(['next@100'])
+  })
+
+  it('does not hang when a tracked operation rejects', async () => {
+    const c = new VirtualClock(0)
+    const failed = c.track(Promise.reject(new Error('operator down')))
+    await expect(failed).rejects.toThrow('operator down')
+    await c.advance(10)
+    expect(c.now()).toBe(10)
+  })
 })
