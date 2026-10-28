@@ -11,6 +11,9 @@ import {
 } from 'undici'
 import { session } from 'electron'
 import { mainLog, auditLog } from '../logger'
+import { QA_IDENTITY_BUILD } from '../qa-identity'
+import { installQaTlsProbe } from '../qa-tls-probe'
+import { installSystemCaTrust } from './system-ca'
 import {
   classifyElectronProxy,
   detectProxyFromEnv,
@@ -162,6 +165,9 @@ function installSystemProxy(resolved: string, late: boolean): SystemProxyKind {
 }
 
 export async function installProxyAwareFetch(): Promise<void> {
+  // First, before any request: trust the OS certificate store too (see system-ca.ts). Never throws.
+  installSystemCaTrust()
+  if (QA_IDENTITY_BUILD) installQaTlsProbe()
   try {
     const envProxy = detectProxyFromEnv(process.env)
     if (envProxy) {

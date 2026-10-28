@@ -60,6 +60,7 @@ import {
   parseLongPathsValue,
   tlsEvidence,
   tlsInspectionCodePresent,
+  tlsAppProbeExpression,
   tlsParts,
   tlsProbeExpression,
   writableFolderParts
@@ -822,7 +823,8 @@ function certIssuerIsMitm(port) {
 }
 
 async function tlsInspection() {
-  const app = requireEnv('ACC_APP')
+  // The shipped build has no QA seam; the harness drives the QA-identity unpacked build when the workflow made one.
+  const app = process.env.ACC_QA_APP || requireEnv('ACC_APP')
   const confdir = path.join(WORK, 'mitm')
   mkdirSync(confdir, { recursive: true })
   const log = path.join(WORK, 'mitm.log')
@@ -882,12 +884,47 @@ async function tlsInspection() {
       }
     })
   }
+  // Untrusted case: take the CA back out of the machine store (verified), relaunch so the app re-reads the OS store,
+  // and read what the app itself reports for a request through the same interception proxy.
+  let caRemoved = false
+  let probeWithoutCa = null
+  let runWithoutCa = null
+  if (probe && thumbprint) {
+    try {
+      execFileSync('certutil', ['-delstore', 'Root', thumbprint], { stdio: 'ignore' })
+    } catch {
+      /* verified below */
+    }
+    try {
+      execFileSync('certutil', ['-store', 'Root', thumbprint], { stdio: 'ignore' })
+      caRemoved = false
+    } catch {
+      caRemoved = true
+    }
+    if (caRemoved) {
+      runWithoutCa = await runLifecycle({
+        executable: app,
+        installRoot: installRootOf(app),
+        userData: path.join(TEMP, 'tls-userdata-no-ca'),
+        afterReady: async ({ inspectPort }) => {
+          probeWithoutCa = await evaluateInMain(
+            inspectPort,
+            tlsAppProbeExpression({ proxyPort: MITM_PORT, host: TLS_HOST }),
+            90_000
+          )
+          return { probeReturned: true }
+        }
+      })
+    }
+  }
   const sources = walkSources(path.join(REPO, 'src')).map((file) => readFileSync(file, 'utf8'))
   const parts = tlsParts({
     caInstalled,
     interceptionActive,
     probe,
-    classificationCodePresent: tlsInspectionCodePresent(sources)
+    classificationCodePresent: tlsInspectionCodePresent(sources),
+    caRemoved,
+    probeWithoutCa
   })
   if (run)
     parts.push(
@@ -902,8 +939,9 @@ async function tlsInspection() {
     parts,
     evidence: {
       proxy: 'mitmproxy 11.1.3 on loopback',
-      probe: tlsEvidence(probe),
-      lifecycle: run?.evidence ?? null
+      probe: tlsEvidence(probe, probeWithoutCa),
+      lifecycle: run?.evidence ?? null,
+      lifecycleWithoutCa: runWithoutCa?.evidence ?? null
     }
   }
 }
