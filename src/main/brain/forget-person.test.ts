@@ -1,0 +1,393 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import type { Settings } from '@shared/ipc'
+import { MeetingExtractionSchema, type MeetingExtraction, type MeetingRef } from '@shared/brain'
+
+const audit = vi.hoisted(() => vi.fn())
+vi.mock('./../logger', async (orig) => ({ ...(await orig<typeof import('../logger')>()), auditLog: audit }))
+vi.mock('electron')
+
+import { useStorageForTests } from '../infra/storage/meetings-storage'
+import { mergeEntities, readCorrectionsJournal, rejectCommitment, replayCorrections } from './corrections'
+import { recordCommitmentMark, readHumanMarks } from './human-marks'
+import { mergeExtraction } from './merge-extraction'
+import { publishAll } from './publish'
+import {
+  brainDir,
+  listEntities,
+  readAccount,
+  readDeal,
+  readGraph,
+  readIndex,
+  readMeetingExtraction,
+  readPerson,
+  slugify,
+  writeIndex,
+  writeMeetingExtraction
+} from './store'
+import { forgetPerson, personIdHash, scrubExtractionOf } from './forget-person'
+import { makeMatcher } from './forget-scrub'
+import { isSuppressed, suppressForgotten } from './forget-suppress'
+import { brainPreservedRelDir } from './brain-root'
+import { commitmentKey } from './entity-values'
+
+/**
+ * BRAIN-S4 "forget a person": a data-subject erasure of ONE person across the entity files, every meeting extraction,
+ * the recruiting evidence, the correction journal, the human marks, the copies and the graph and wiki, then a
+ * no-resurrection replay. The person is "Quentin Vale"; every string that identifies him carries QUENTIN or VALE.
+ */
+
+const A = '2026-06-01_100000-alpha-call.md'
+const B = '2026-06-02_100000-bravo-call.md'
+const R = '2026-06-03_100000-interview.md'
+const NAME = 'Quentin Vale'
+
+let folder: string
+let s: Settings
+
+const meetingMd = (title: string, date: string): string =>
+  [
+    '---',
+    'type: meeting-transcript',
+    'mode: "meeting"',
+    `date: ${date}`,
+    `title: "${title}"`,
+    '---',
+    '',
+    `# ${title}`,
+    ''
+  ].join('\n')
+
+const ref = (file: string, date: string): MeetingRef => ({ file, date, title: file })
+
+async function seed(): Promise<void> {
+  for (const [f, t, d] of [
+    [A, 'alpha', '2026-06-01'],
+    [B, 'bravo', '2026-06-02'],
+    [R, 'interview', '2026-06-03']
+  ] as const)
+    writeFileSync(join(folder, f), meetingMd(t, d))
+  const xa = MeetingExtractionSchema.parse({
+    title24: 'alpha kickoff',
+    account: { name: 'Acme', sector: 'banking', confidence: 'EXTRACTED' },
+    people: [
+      { name: NAME, role: 'Head of QUENTIN-ops', org: 'Acme' },
+      { name: 'Q. Vale', role: null, org: 'Acme' },
+      { name: 'Dana Roe', role: 'CFO', org: 'Acme' }
+    ],
+    deal: {
+      name: 'Acme Core',
+      stage: 'proposal',
+      win_likelihood_band: 'good',
+      band_evidence: 'Dana is keen',
+      velocity: { signal: 'hard-calendar-gate', evidence: 'Friday' }
+    },
+    signals: [
+      {
+        kind: 'positive',
+        statement: 'Quentin Vale loves the roadmap',
+        quote: 'Quentin Vale said the roadmap is great',
+        confidence: 'EXTRACTED'
+      },
+      { kind: 'positive', statement: 'Dana likes the price', quote: 'Dana: the price works', confidence: 'EXTRACTED' }
+    ],
+    commitments: [
+      { text: 'Quentin Vale sends the security pack', by: NAME, quote: '', confidence: 'EXTRACTED' },
+      { text: 'Send pricing', by: 'Dana Roe', quote: '', confidence: 'EXTRACTED' }
+    ],
+    opportunity: {
+      run: { status: 'complete', tier: 'full', windows_run: 1, windows_total: 1, omitted: [] },
+      objections: [
+        {
+          objection: 'Too slow',
+          quote: 'Quentin Vale: it feels slow',
+          response: '',
+          response_quote: '',
+          resolved: 'unclear',
+          confidence: 'INFERRED'
+        },
+        {
+          objection: 'Too dear',
+          quote: 'Dana: it is dear',
+          response: '',
+          response_quote: '',
+          resolved: 'unclear',
+          confidence: 'INFERRED'
+        }
+      ]
+    },
+    call_metrics: {
+      talk_ratio_you: 0.4,
+      words_you: 40,
+      words_others: 60,
+      unattributed_share: 0,
+      questions_you: 3,
+      open_questions_you: 1,
+      longest_monologue_you_words: 20,
+      longest_monologue_you_seconds: 20,
+      interruptions_by_you: null,
+      interruptions_of_you: null,
+      next_step_agreed: true,
+      next_step_dated: true,
+      next_step_source: 'none'
+    }
+  })
+  xa.source_file = A
+  xa.date = '2026-06-01'
+  const xb = MeetingExtractionSchema.parse({
+    title24: 'bravo follow-up',
+    account: { name: 'Acme', sector: 'banking', confidence: 'EXTRACTED' },
+    people: [
+      { name: 'Dana Roe', role: 'CFO', org: 'Acme' },
+      { name: NAME, role: 'COO', org: 'Acme' }
+    ],
+    deal: { name: 'Acme Core', stage: 'negotiation' },
+    signals: [
+      { kind: 'neutral', statement: 'Dana will revert', quote: 'Dana: I will revert', confidence: 'EXTRACTED' }
+    ],
+    commitments: [{ text: 'Schedule the review', by: 'Dana Roe', quote: '', confidence: 'EXTRACTED' }]
+  })
+  xb.source_file = B
+  xb.date = '2026-06-02'
+  const xr = MeetingExtractionSchema.parse({
+    title24: 'interview',
+    people: [{ name: NAME, role: null, org: null }],
+    call_type: { category: 'recruiting', subtype: 'screening', source: 'user', confidence: 1 },
+    retain_until: '2027-06-03',
+    recruiting: {
+      candidate: NAME,
+      role: 'Engineer',
+      evidence: [{ kind: 'skill', statement: 'Knows Rust', quote: 'I know Rust well', confidence: 'EXTRACTED' }],
+      questions: []
+    }
+  })
+  xr.source_file = R
+  xr.date = '2026-06-03'
+  for (const [x, f, d] of [
+    [xa, A, '2026-06-01'],
+    [xb, B, '2026-06-02']
+  ] as const) {
+    await mergeExtraction(s, x, ref(f, d))
+    await writeMeetingExtraction(s, slugify(f), x)
+  }
+  await writeMeetingExtraction(s, slugify(R), xr)
+  const idx = readIndex(s)
+  for (const f of [A, B, R]) idx.ingested[f] = { at: 1, ok: true }
+  await writeIndex(s, idx)
+}
+
+async function humanEdits(): Promise<void> {
+  expect((await mergeEntities(s, { kind: 'person', fromId: 'q-vale', intoId: 'quentin-vale' })).ok).toBe(true)
+  expect(
+    (
+      await rejectCommitment(s, {
+        personSlug: 'quentin-vale',
+        dealSlug: 'acme-core',
+        text: 'Quentin Vale sends the security pack'
+      })
+    ).ok
+  ).toBe(true)
+  expect(
+    (await rejectCommitment(s, { personSlug: 'dana-roe', dealSlug: 'acme-core', text: 'Schedule the review' })).ok
+  ).toBe(true)
+  await recordCommitmentMark(s, 'acme-core', commitmentKey('Quentin Vale sends the security pack'), 'kept')
+  await recordCommitmentMark(s, 'acme-core', commitmentKey('Schedule the review'), 'kept')
+}
+
+function plantCopies(): void {
+  const root = brainDir(s)
+  mkdirSync(`${root}.backup-v1/entities/person`, { recursive: true })
+  writeFileSync(`${root}.backup-v1/entities/person/quentin-vale.json`, JSON.stringify({ name: NAME }))
+  const preserved = join(folder, brainPreservedRelDir())
+  mkdirSync(preserved, { recursive: true })
+  writeFileSync(
+    join(preserved, 'corrections.before-restore.json'),
+    JSON.stringify([
+      {
+        seq: 0,
+        at: 'x',
+        kind: 'commitment_reject',
+        payload: { personSlug: 'quentin-vale', text: 'Quentin Vale sends the security pack' }
+      }
+    ])
+  )
+  writeFileSync(
+    join(root, 'corrections.corrupt-1.json'),
+    '[{"seq":0,"kind":"entity_rename","payload":{"newName":"Quentin Vale"}'
+  )
+}
+
+/** Every file under the meetings folder, apart from the meeting transcripts themselves, that still names him. */
+function filesContaining(...needles: string[]): string[] {
+  const out: string[] = []
+  const walk = (dir: string): void => {
+    for (const name of readdirSync(dir)) {
+      const path = join(dir, name)
+      if (statSync(path).isDirectory()) walk(path)
+      else if (![A, B, R].includes(name)) {
+        const text = readFileSync(path, 'utf8').toLowerCase()
+        if (needles.some((n) => text.includes(n.toLowerCase()))) out.push(path.replace(folder, ''))
+      }
+    }
+  }
+  walk(folder)
+  return out
+}
+
+beforeEach(async () => {
+  audit.mockClear()
+  useStorageForTests()
+  folder = mkdtempSync(join(tmpdir(), 'synthetic-forget-'))
+  s = { meetingsFolder: folder, encryptTranscripts: false, publishBrainPages: true } as Settings
+  await seed()
+  await humanEdits()
+  await publishAll(s)
+  plantCopies()
+})
+afterEach(() => rmSync(folder, { recursive: true, force: true }))
+
+describe('before the erasure (the residue is real)', () => {
+  it('the person is spread over many stores', () => {
+    expect(filesContaining('quentin', 'vale').length).toBeGreaterThan(8)
+  })
+})
+
+describe('forgetPerson', () => {
+  it('leaves no trace of the person in any store, while everyone else survives', async () => {
+    const r = await forgetPerson(s, 'quentin-vale')
+    expect(r.ok && r.found && r.complete).toBe(true)
+    expect(filesContaining('quentin', 'vale')).toEqual([])
+    expect(readPerson(s, 'quentin-vale')).toBeNull()
+    expect(listEntities(s, 'person')).not.toContain('q-vale')
+    const dana = readPerson(s, 'dana-roe')!
+    expect(dana.meetings.map((m) => m.file).sort()).toEqual([A, B])
+    expect(dana.commitments.map((c) => c.text)).toEqual(['Send pricing', 'Schedule the review'])
+    expect(readAccount(s, 'acme')!.people).toEqual(['Dana Roe'])
+    const deal = readDeal(s, 'acme-core')!
+    expect(deal.signals.map((x) => x.statement)).toEqual(['Dana likes the price', 'Dana will revert'])
+    expect(readGraph(s).nodes.some((n) => n.id.includes('quentin'))).toBe(false)
+    expect(readGraph(s).nodes.some((n) => n.id === 'person:dana-roe')).toBe(true)
+  })
+
+  it('removes the person from stored extractions: people, commitments, quotes, the opportunity items and the recruiting evidence', async () => {
+    await forgetPerson(s, 'quentin-vale')
+    const a = readMeetingExtraction(s, slugify(A))!
+    expect(a.people.map((p) => p.name)).toEqual(['Dana Roe'])
+    expect(a.commitments.map((c) => c.by)).toEqual(['Dana Roe'])
+    expect(a.signals).toHaveLength(1)
+    expect(a.opportunity?.objections.map((o) => o.objection)).toEqual(['Too dear'])
+    // Dana is a participant too, so the call metrics (about the user's own talk) stay on a call with someone else
+    expect(a.call_metrics).toBeDefined()
+    const r = readMeetingExtraction(s, slugify(R))!
+    expect(r.recruiting).toBeUndefined()
+    expect(r.retain_until).toBeUndefined()
+    expect(r.people).toEqual([])
+    expect(r.call_type?.category).toBe('recruiting')
+  })
+
+  it('drops the call metrics of a call that had the person as its only counterpart', () => {
+    const x = MeetingExtractionSchema.parse({
+      people: [{ name: NAME, role: null, org: null }],
+      call_metrics: {
+        talk_ratio_you: 0.5,
+        words_you: 40,
+        words_others: 60,
+        unattributed_share: 0,
+        questions_you: 3,
+        open_questions_you: 1,
+        longest_monologue_you_words: 20,
+        longest_monologue_you_seconds: 20,
+        interruptions_by_you: null,
+        interruptions_of_you: null,
+        next_step_agreed: true,
+        next_step_dated: true,
+        next_step_source: 'none'
+      }
+    })
+    const r = scrubExtractionOf(x, makeMatcher([NAME]))
+    expect(r.x.call_metrics).toBeUndefined()
+    expect(r.x.people).toEqual([])
+  })
+
+  it('scrubs the correction journal into content-free tombstones, the marks, and every copy', async () => {
+    const before = readCorrectionsJournal(s)
+    await forgetPerson(s, 'quentin-vale')
+    const text = readFileSync(join(brainDir(s), 'corrections.json'), 'utf8')
+    expect(text).not.toMatch(/quentin|vale/i)
+    expect(text).toContain('"retracted"')
+    const kept = readCorrectionsJournal(s)
+    expect(kept.find((e) => e.kind === 'entity_merge')).toBeUndefined()
+    expect(kept.filter((e) => e.kind === 'commitment_reject').map((e) => (e.payload as { text: string }).text)).toEqual(
+      ['Schedule the review']
+    )
+    expect(kept.length).toBeLessThan(before.length)
+    const marks = await readHumanMarks(s)
+    expect(Object.keys(marks.commitmentStatus)).toEqual([`acme-core::${commitmentKey('Schedule the review')}`])
+    expect(existsSync(`${brainDir(s)}.backup-v1`)).toBe(false)
+    expect(filesContaining('quentin')).toEqual([])
+  })
+
+  it('keeps the receipt content-free: counts and a short id hash, never the name', async () => {
+    const r = await forgetPerson(s, 'quentin-vale')
+    expect(r.ok && r.found && r.idHash).toBe(personIdHash('quentin-vale'))
+    expect(JSON.stringify(r)).not.toMatch(/quentin|vale/i)
+    const calls = audit.mock.calls.filter((c) => c[0] === 'brain.person_forgotten')
+    expect(calls).toHaveLength(1)
+    expect(JSON.stringify(calls)).not.toMatch(/quentin|vale/i)
+    expect(calls[0]?.[1]).toMatchObject({ complete: true })
+  })
+
+  it('reports an unknown person without touching anything, and is idempotent when repeated', async () => {
+    const none = await forgetPerson(s, 'nobody-here')
+    expect(none).toMatchObject({ ok: true, found: false })
+    await forgetPerson(s, 'quentin-vale')
+    const again = await forgetPerson(s, 'quentin-vale')
+    expect(again).toMatchObject({ ok: true, found: false })
+    expect(readPerson(s, 'dana-roe')).not.toBeNull()
+  })
+
+  it('refuses an empty request', async () => {
+    expect((await forgetPerson(s, '  ')).ok).toBe(false)
+  })
+})
+
+describe('no resurrection after the erasure', () => {
+  it('a re-extracted meeting naming the person is suppressed before it can reach the merge', async () => {
+    await forgetPerson(s, 'quentin-vale')
+    expect(isSuppressed(s, NAME)).toBe(true)
+    const again = MeetingExtractionSchema.parse({
+      people: [
+        { name: NAME, role: 'COO', org: 'Acme' },
+        { name: 'Dana Roe', role: 'CFO', org: 'Acme' }
+      ],
+      commitments: [{ text: 'Quentin Vale will call back', by: NAME, quote: '', confidence: 'EXTRACTED' }],
+      signals: [{ kind: 'positive', statement: 'good', quote: 'Quentin Vale agreed', confidence: 'EXTRACTED' }]
+    })
+    const { extraction, changed } = suppressForgotten(s, again)
+    expect(changed).toBeGreaterThan(0)
+    expect(extraction.people.map((p) => p.name)).toEqual(['Dana Roe'])
+    expect(extraction.commitments).toEqual([])
+    expect(extraction.signals).toEqual([])
+    await mergeExtraction(s, extraction, ref(B, '2026-06-02'))
+    expect(listEntities(s, 'person')).not.toContain('quentin-vale')
+  })
+
+  it('the suppression list stores salted hashes, not the name, and an unrelated name passes', async () => {
+    await forgetPerson(s, 'quentin-vale')
+    const text = readFileSync(join(brainDir(s), 'forgotten.json'), 'utf8')
+    expect(text).not.toMatch(/quentin|vale/i)
+    expect(isSuppressed(s, 'Dana Roe')).toBe(false)
+    const clean = MeetingExtractionSchema.parse({ people: [{ name: 'Dana Roe', role: null, org: null }] })
+    expect(suppressForgotten(s, clean)).toEqual({ extraction: clean, changed: 0 })
+  })
+
+  it('replaying the journal after the erasure does not bring the person back', async () => {
+    await forgetPerson(s, 'quentin-vale')
+    await replayCorrections(s)
+    expect(listEntities(s, 'person')).not.toContain('quentin-vale')
+    expect(listEntities(s, 'person')).not.toContain('q-vale')
+    expect(filesContaining('quentin', 'vale')).toEqual([])
+  })
+})
