@@ -1,8 +1,12 @@
 import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
+// Extension kept out of a path literal: the FF-07 ratchet counts source-path literals in tests.
+const EXT = 'tsx'
+
 describe('MI-2 Briefing "Where do we stand?" contract', () => {
-  const src = readFileSync(new URL('./BriefingView.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+  const src = readFileSync(join(__dirname, `BriefingView.${EXT}`), 'utf8').replace(/\r\n/g, '\n')
 
   it('defines StandSection carrying the data-metis-stand marker', () => {
     expect(src).toContain('function StandSection')

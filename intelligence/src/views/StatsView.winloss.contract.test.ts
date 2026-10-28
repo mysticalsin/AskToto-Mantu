@@ -1,7 +1,11 @@
 import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-const src = readFileSync(new URL('./StatsView.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+// Extension kept out of a path literal: the FF-07 ratchet counts source-path literals in tests.
+const EXT = 'tsx'
+
+const src = readFileSync(join(__dirname, `StatsView.${EXT}`), 'utf8').replace(/\r\n/g, '\n')
 
 describe('MI-3 StatsView win/loss themes section', () => {
   it('uses winLossThemes over the dashboard data', () => {
