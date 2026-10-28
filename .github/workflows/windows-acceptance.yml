@@ -17,7 +17,7 @@ name: Windows acceptance (2.12)
 #   gh workflow run windows-acceptance.yml --ref <branch>
 #
 # What a hosted VM cannot prove (Entra join, a signed Setup, a native arm64 build, a OneDrive-redirected
-# profile, a third-party EDR, a live custom-MCP stdio server) is listed in the report's notCovered array.
+# profile, a third-party EDR, a stdio server inside Metis.exe) is listed in the report's notCovered array.
 #
 # The pull_request trigger on this file's own path only registers the workflow with GitHub (M2-0501): the first CI
 # round of a PR touching this file creates a run with every job skipped, so the file can be dispatched once merged.
@@ -30,11 +30,6 @@ on:
     paths:
       - .github/workflows/windows-acceptance.yml
   workflow_dispatch:
-    inputs:
-      diag:
-        description: 'Run only the launch-as-user diagnostic job'
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -51,30 +46,8 @@ env:
   ACC_REPORT_DIR: acceptance-report
 
 jobs:
-  launch-diag:
-    if: github.event_name == 'workflow_dispatch' && inputs.diag
-    name: Launch-as-user diagnostic
-    runs-on: windows-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 22.22.3
-      - run: ./scripts/qa/windows-acceptance/launch-diag.ps1
-      - run: npm ci --ignore-scripts
-      - run: node scripts/qa/windows-acceptance/checks.mjs generate-password
-      - name: real hostile-profile prime with a dummy Setup
-        run: |
-          "x" | Set-Content "$env:RUNNER_TEMP/dummy-setup.exe"
-          $env:ACC_SETUP = "$env:RUNNER_TEMP/dummy-setup.exe"
-          node scripts/qa/windows-acceptance/checks.mjs hostile-profile
-          Get-Content acceptance-report/checks/hostile-profile.json
-
   acceptance:
-    if: github.event_name == 'workflow_dispatch' && !inputs.diag
+    if: github.event_name == 'workflow_dispatch'
     name: Windows acceptance (hosted VM)
     runs-on: windows-latest
     timeout-minutes: 180

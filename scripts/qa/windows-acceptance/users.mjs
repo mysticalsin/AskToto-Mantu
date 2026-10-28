@@ -331,3 +331,23 @@ export function grantModify(dir, userName) {
     stdio: 'ignore'
   })
 }
+
+/** The OS caption and ProductType (1 client, 2 domain controller, 3 server) the runner reports; nulls when unreadable. */
+export function osProductFacts(exec = execFileSync) {
+  const script =
+    '$o = Get-CimInstance Win32_OperatingSystem; ConvertTo-Json -Compress @{ caption = $o.Caption; productType = [int]$o.ProductType }'
+  try {
+    const out = exec(powershellPath(), ['-NoProfile', '-NonInteractive', '-Command', script], {
+      encoding: 'utf8',
+      env: powershell51Env(),
+      timeout: 60_000
+    })
+    const parsed = JSON.parse(out.trim().split('\n').pop() ?? '{}')
+    return {
+      osCaption: typeof parsed.caption === 'string' ? parsed.caption.slice(0, 120) : null,
+      productType: Number.isInteger(parsed.productType) ? parsed.productType : null
+    }
+  } catch {
+    return { osCaption: null, productType: null }
+  }
+}

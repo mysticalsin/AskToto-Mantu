@@ -1,0 +1,213 @@
+/**
+ * Runner side of the stdio-mcp-cancel part (orphan-processes check). It runs live/stdio-cancel.live.ts under vitest
+ * (the PRODUCTION custom-MCP stdio path: policy, launch gate, ACL probe, wire, transport, killTree) against the
+ * harness's own test server, then takes the process census itself.
+ *
+ *   cancel          the caller aborts a tools/call the server never answers; the server tree must be gone
+ *   hard-kill       the host process is terminated abruptly with the call in flight; 5 s later no process may remain
+ *
+ * Importing this module starts nothing.
+ */
+import { execFileSync, spawnSync } from 'node:child_process'
+import { readFileSync, readdirSync, rmSync } from 'node:fs'
+import path from 'node:path'
+import { STATUS } from './lib.mjs'
+
+const CENSUS_IMAGES = ['node.exe', 'cmd.exe', 'ping.exe', 'acc-mcp-server.exe']
+const SETTLE_MS = 5000
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** pids per image name, from tasklist (no command lines, no user names). */
+export function censusPids(exec = execFileSync) {
+  const out = {}
+  for (const image of CENSUS_IMAGES) {
+    let text = ''
+    try {
+      text = exec('tasklist', ['/FI', `IMAGENAME eq ${image}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8' })
+    } catch {
+      /* none */
+    }
+    out[image] = text
+      .split(/\r?\n/)
+      .map((line) => /^"[^"]+","(\d+)"/.exec(line)?.[1])
+      .filter(Boolean)
+      .map(Number)
+  }
+  return out
+}
+
+/** Per image: pids present now that were not in the baseline. */
+export function newSince(baseline, now) {
+  const out = {}
+  for (const image of CENSUS_IMAGES) {
+    const fresh = (now[image] ?? []).filter((pid) => !(baseline[image] ?? []).includes(pid))
+    if (fresh.length) out[image] = fresh.length
+  }
+  return out
+}
+
+const isAlive = (pid) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function killTreeQuiet(pid) {
+  try {
+    execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' })
+  } catch {
+    /* already gone */
+  }
+}
+
+function readJson(file) {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+/** The cancel part: PASS only on a measured, complete observation. */
+export function cancelPart(obs) {
+  const id = 'stdio-mcp-cancel'
+  if (!obs) return { id, status: STATUS.FAIL, summary: 'the live stdio probe wrote no observation' }
+  if (obs.error) return { id, status: STATUS.FAIL, summary: `the live stdio probe stopped early (${obs.error})` }
+  if (obs.verify !== 'ok')
+    return {
+      id,
+      status: STATUS.FAIL,
+      summary: `the production launch gate refused the pinned test server (${obs.verify})`
+    }
+  if (!Array.isArray(obs.listedTools) || !obs.listedTools.includes('hold'))
+    return { id, status: STATUS.FAIL, summary: 'the production wire did not list the test server tool (tools/list)' }
+  if (!obs.inFlight || obs.pidsReported !== 3)
+    return { id, status: STATUS.FAIL, summary: 'the tools/call never reached the server or it started no descendants' }
+  if (obs.callSettled !== 'rejected')
+    return { id, status: STATUS.FAIL, summary: `the aborted call did not reject (${obs.callSettled})` }
+  if (obs.aliveBeforeCancel !== 3)
+    return { id, status: STATUS.FAIL, summary: 'the server tree was not fully alive when the call was cancelled' }
+  return obs.allGoneAfterCancel === true && obs.survivors === 0
+    ? {
+        id,
+        status: STATUS.PASS,
+        summary:
+          'tools/call through the production stdio path (policy pin, ACL, hash, wire) was cancelled mid-call: the server (which ignores stdin closing), its cmd.exe and its node.exe were all gone within 15 s'
+      }
+    : {
+        id,
+        status: STATUS.FAIL,
+        summary: `${obs.survivors} process(es) of the cancelled stdio server tree survived the cancel`
+      }
+}
+
+/** One hard-kill part. `survivors` are the recorded pids alive after the settle time; `strays` the new census rows. */
+export function hardKillPart(serverMode, ready, survivors, strays) {
+  const id = `stdio-hard-kill-${serverMode}`
+  const label =
+    serverMode === 'polite' ? 'a server that exits when stdin closes' : 'a server that ignores stdin closing'
+  if (!ready?.ready || !ready.inFlight)
+    return { id, status: STATUS.FAIL, summary: 'the host never reached an in-flight tools/call before the hard kill' }
+  const stray = Object.values(strays).reduce((a, b) => a + b, 0)
+  return survivors === 0 && stray === 0
+    ? {
+        id,
+        status: STATUS.PASS,
+        summary: `host hard-killed with a tools/call in flight (${label}): after ${SETTLE_MS / 1000} s no server, cmd.exe, ping.exe or node.exe from it was alive`
+      }
+    : {
+        id,
+        status: STATUS.FAIL,
+        summary: `host hard-killed with a tools/call in flight (${label}): ${survivors} recorded process(es) and ${stray} new census process(es) survived`
+      }
+}
+
+function vitestLive({ repo, env, timeout }) {
+  return spawnSync(
+    process.execPath,
+    [
+      path.join(repo, 'node_modules', 'vitest', 'vitest.mjs'),
+      'run',
+      '--config',
+      path.join(repo, 'scripts', 'qa', 'windows-acceptance', 'vitest.live.config.mjs'),
+      'stdio-cancel'
+    ],
+    { cwd: repo, env: { ...process.env, ...env }, stdio: 'ignore', timeout }
+  )
+}
+
+function removeFixtures() {
+  const base = process.env.ProgramData || 'C:\\ProgramData'
+  try {
+    for (const name of readdirSync(base)) {
+      if (name.startsWith('metis-acc-mcp-')) rmSync(path.join(base, name), { recursive: true, force: true })
+    }
+  } catch {
+    /* best effort on an ephemeral VM */
+  }
+}
+
+/** Runs the cancel scenario and both hard-kill scenarios. Windows only. */
+export async function runStdioCancel({ repo, work }) {
+  const parts = []
+  const evidence = {}
+  const baseline = censusPids()
+
+  const cancelOut = path.join(work, 'stdio-cancel.json')
+  rmSync(cancelOut, { force: true })
+  const cancelRun = vitestLive({
+    repo,
+    env: { ACC_LIVE_OUT: cancelOut, ACC_LIVE_MODE: 'cancel', ACC_LIVE_SERVER: 'stubborn' },
+    timeout: 300_000
+  })
+  const cancelObs = readJson(cancelOut)
+  parts.push(cancelPart(cancelObs))
+  evidence.cancel = { vitestExit: cancelRun.status, observation: cancelObs }
+  await sleep(SETTLE_MS)
+  evidence.cancel.newProcessesAfter5s = newSince(baseline, censusPids())
+
+  for (const serverMode of ['polite', 'stubborn']) {
+    const before = censusPids()
+    const readyFile = path.join(work, `stdio-hardkill-${serverMode}.json`)
+    rmSync(readyFile, { force: true })
+    const run = vitestLive({
+      repo,
+      env: { ACC_LIVE_OUT: readyFile, ACC_LIVE_MODE: 'hardkill', ACC_LIVE_SERVER: serverMode },
+      timeout: 300_000
+    })
+    const ready = readJson(readyFile)
+    await sleep(SETTLE_MS)
+    const pids = ready?.pids
+      ? Object.entries(ready.pids)
+          .filter(([k]) => k !== 'mode')
+          .map(([, v]) => v)
+      : []
+    const survivorPids = pids.filter((pid) => typeof pid === 'number' && isAlive(pid))
+    // The vitest main exits by itself once its worker is gone; its own pids are in the baseline diff only if it lingers.
+    const strays = newSince(before, censusPids())
+    const survivorsByRole = ready?.pids
+      ? Object.entries(ready.pids)
+          .filter(([k, v]) => k !== 'mode' && typeof v === 'number' && survivorPids.includes(v))
+          .map(([k]) => k)
+      : []
+    parts.push(hardKillPart(serverMode, ready, survivorPids.length, strays))
+    evidence[`hardKill-${serverMode}`] = {
+      vitestExit: run.status,
+      inFlight: ready?.inFlight ?? false,
+      recordedProcesses: pids.length,
+      survivorRoles: survivorsByRole,
+      newCensusProcessesAfter5s: strays
+    }
+    for (const pid of survivorPids) killTreeQuiet(pid)
+    const after = censusPids()
+    for (const image of CENSUS_IMAGES) {
+      for (const pid of after[image]) if (!(before[image] ?? []).includes(pid)) killTreeQuiet(pid)
+    }
+  }
+  removeFixtures()
+  return { parts, evidence }
+}
