@@ -20,6 +20,12 @@ function run(command, args) {
   }
 }
 
+// The lean staging step refuses a dirty checkout. Name what is dirty (paths only) so a refusal is diagnosable.
+const dirty = spawnSync('git', ['status', '--porcelain', '--untracked-files=normal'], {
+  encoding: 'utf8'
+}).stdout.trim()
+if (dirty) console.log(`[build-qa-app] dirty paths before the build:\n${dirty.split('\n').slice(0, 40).join('\n')}`)
+
 run('npm', ['run', 'build'])
 run('npx', [
   'electron-builder',
