@@ -250,6 +250,7 @@ export function tlsProbeExpression({ proxyPort, host }) {
   const http = req('node:http')
   const electron = req('electron')
   const code = (e) => String((e && (e.code || e.name)) || 'error').slice(0, 64)
+  ${APP_SEAM}
   const nodeDirect = await new Promise((resolve) => {
     const s = tls.connect({ host: ${JSON.stringify(host)}, port: 443, servername: ${JSON.stringify(host)} }, () => {
       resolve({ authorized: s.authorized === true, code: null })
@@ -281,12 +282,54 @@ export function tlsProbeExpression({ proxyPort, host }) {
     const match = /net::ERR_[A-Z_]+/.exec(String(e && e.message))
     chromiumViaProxy = { ok: false, status: null, code: match ? match[0] : code(e) }
   }
-  return { nodeDirect, nodeViaProxy, chromiumViaProxy }
+  const app = await appSeam(${port}, ${JSON.stringify(host)})
+  return { nodeDirect, nodeViaProxy, chromiumViaProxy, app }
+})()`
+}
+
+/** The QA-identity seam call, shared by both probe expressions: null when the build has no seam (a shipping build). */
+const APP_SEAM = `const appSeam = async (port, host) => {
+    const seam = globalThis.METIS_QA_TLS_PROBE
+    if (typeof seam !== 'function') return null
+    try { return await seam(port, host) } catch (e) { return { ok: false, status: null, code: 'seam_' + String((e && e.name) || 'error').slice(0, 32), classifiedTlsInspection: false } }
+  }`
+
+/**
+ * After the CA has been removed from the machine store and the app relaunched: only what the app itself reports for
+ * a real request through the interception proxy (the QA-identity seam), plus Chromium as the control that the
+ * removal took effect. Codes and booleans only.
+ */
+export function tlsAppProbeExpression({ proxyPort, host }) {
+  const port = Number(proxyPort)
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) throw new Error('bad proxy port')
+  if (!/^[a-z0-9.-]+$/i.test(host)) throw new Error('bad host')
+  return `(async () => {
+  const electron = process.mainModule.require('electron')
+  ${APP_SEAM}
+  let chromiumViaProxy
+  try {
+    const ses = electron.session.fromPartition('acc-tls-probe-2')
+    await ses.setProxy({ proxyRules: 'http://127.0.0.1:${port}' })
+    const response = await ses.fetch(${JSON.stringify(`https://${host}/`)})
+    chromiumViaProxy = { ok: true, status: response.status, code: null }
+  } catch (e) {
+    const match = /net::ERR_[A-Z_]+/.exec(String(e && e.message))
+    chromiumViaProxy = { ok: false, status: null, code: match ? match[0] : String((e && (e.code || e.name)) || 'error').slice(0, 64) }
+  }
+  const app = await appSeam(${port}, ${JSON.stringify(host)})
+  return { chromiumViaProxy, app }
 })()`
 }
 
 /** Verdict parts for the TLS check from the observations. */
-export function tlsParts({ caInstalled, interceptionActive, probe, classificationCodePresent }) {
+export function tlsParts({
+  caInstalled,
+  interceptionActive,
+  probe,
+  classificationCodePresent,
+  caRemoved = false,
+  probeWithoutCa = null
+}) {
   const parts = []
   parts.push(
     caInstalled
@@ -340,6 +383,8 @@ export function tlsParts({ caInstalled, interceptionActive, probe, classificatio
             summary: `Chromium network stack rejected the intercepted chain (${chromiumViaProxy.code})`
           }
     )
+    const appOk = probe.app?.ok === true
+    const trusted = nodeViaProxy.authorized && (probe.app == null || appOk)
     parts.push(
       !nodeDirect.authorized
         ? {
@@ -347,37 +392,81 @@ export function tlsParts({ caInstalled, interceptionActive, probe, classificatio
             status: STATUS.BLOCKED,
             summary: `control failed: Node could not reach the host without the proxy (${nodeDirect.code})`
           }
-        : {
-            id: 'node-trusts-os-store',
-            status: STATUS.PASS,
-            summary: nodeViaProxy.authorized
-              ? 'MEASURED: Electron main-process Node TLS TRUSTS the OS store (accepted the intercepted chain)'
-              : `MEASURED: Electron main-process Node TLS does NOT trust the OS store (${nodeViaProxy.code})`
-          }
+        : trusted
+          ? {
+              id: 'node-trusts-os-store',
+              status: STATUS.PASS,
+              summary: probe.app
+                ? 'MEASURED: Electron main-process Node TLS TRUSTS the OS store (raw TLS and the app request both accepted the intercepted chain)'
+                : 'MEASURED: Electron main-process Node TLS TRUSTS the OS store (accepted the intercepted chain)'
+            }
+          : {
+              id: 'node-trusts-os-store',
+              status: interceptionActive && caInstalled ? STATUS.FAIL : STATUS.BLOCKED,
+              summary: `MEASURED: Electron main-process Node TLS does NOT trust the OS store (raw ${nodeViaProxy.code ?? 'ok'}, app ${probe.app ? (probe.app.code ?? 'ok') : 'no seam'})`
+            }
     )
   }
-  parts.push(
-    classificationCodePresent
-      ? {
-          id: 'tls-inspection-classification',
-          status: STATUS.BLOCKED,
-          summary:
-            'a tls_inspection code exists in source, but this workflow has no app-level seam to read what the app reports live'
-        }
-      : {
-          id: 'tls-inspection-classification',
-          status: STATUS.BLOCKED,
-          summary:
-            'no tls_inspection classification exists in src/ at this commit, so the app has nothing honest to report yet'
-        }
-  )
+  parts.push(classificationPart({ classificationCodePresent, caRemoved, probeWithoutCa }))
   return parts
 }
 
+/** The live classification row: what the app itself reports for a request through the proxy once its CA is gone. */
+function classificationPart({ classificationCodePresent, caRemoved, probeWithoutCa }) {
+  const id = 'tls-inspection-classification'
+  if (!classificationCodePresent) {
+    return {
+      id,
+      status: STATUS.BLOCKED,
+      summary:
+        'no tls_inspection classification exists in src/ at this commit, so the app has nothing honest to report yet'
+    }
+  }
+  if (!caRemoved) {
+    return {
+      id,
+      status: STATUS.BLOCKED,
+      summary: 'the proxy CA could not be removed from the machine store, so the untrusted case was not measured'
+    }
+  }
+  const app = probeWithoutCa?.app
+  if (!app) {
+    return {
+      id,
+      status: STATUS.BLOCKED,
+      summary: 'no app-level seam answered (not a QA-identity build, or the inspector was unavailable)'
+    }
+  }
+  if (app.ok) {
+    return {
+      id,
+      status: STATUS.BLOCKED,
+      summary: 'control failed: the app still reached the host through the proxy after its CA was removed'
+    }
+  }
+  return app.classifiedTlsInspection
+    ? {
+        id,
+        status: STATUS.PASS,
+        summary: `MEASURED: with the CA removed the app's request failed (${app.code}) and the app classified it as tls_inspection`
+      }
+    : {
+        id,
+        status: STATUS.FAIL,
+        summary: `MEASURED: with the CA removed the app's request failed (${app.code}) but was NOT classified as tls_inspection`
+      }
+}
+
 /** Flatten a probe result to codes and booleans for the record (no URLs, no certificate fields). */
-export function tlsEvidence(probe) {
+export function tlsEvidence(probe, probeWithoutCa = null) {
   if (!probe) return null
+  const app = (p) =>
+    p?.app
+      ? { ok: p.app.ok, status: p.app.status, code: p.app.code, classifiedTlsInspection: p.app.classifiedTlsInspection }
+      : null
   return {
+    app: app(probe),
+    appWithoutCa: app(probeWithoutCa),
     nodeDirect: {
       authorized: probe.nodeDirect.authorized,
       code: probe.nodeDirect.code

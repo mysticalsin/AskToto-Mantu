@@ -10,6 +10,7 @@ import {
   parseDefenderStatus,
   parseLongPathsValue,
   writableFolderParts,
+  tlsAppProbeExpression,
   tlsEvidence,
   tlsInspectionCodePresent,
   tlsParts,
@@ -213,6 +214,16 @@ describe('tlsProbeExpression', () => {
   })
 })
 
+describe('tlsAppProbeExpression', () => {
+  it('is a valid async expression that calls the QA seam and returns codes only', () => {
+    const expression = tlsAppProbeExpression({ proxyPort: 18080, host: 'example.com' })
+    expect(() => new Function(`return ${expression}`)).not.toThrow()
+    expect(expression).toContain('METIS_QA_TLS_PROBE')
+    expect(expression).not.toMatch(/getPeerCertificate|\.text\(|\.json\(|\.body/)
+    expect(() => tlsAppProbeExpression({ proxyPort: 0, host: 'example.com' })).toThrow()
+  })
+})
+
 describe('tlsParts', () => {
   const probe = {
     nodeDirect: { authorized: true, code: null },
@@ -220,7 +231,7 @@ describe('tlsParts', () => {
     chromiumViaProxy: { ok: true, status: 200, code: null }
   }
   const by = (parts: { id: string; status: string; summary: string }[], id: string) => parts.find((p) => p.id === id)!
-  it('measures Node trust as a result and keeps the classification BLOCKED while no code exists', () => {
+  it('FAILs when Node rejects an intercepted chain whose CA is in the machine store, and keeps the classification BLOCKED while no code exists', () => {
     const parts = tlsParts({
       caInstalled: true,
       interceptionActive: true,
@@ -228,19 +239,55 @@ describe('tlsParts', () => {
       classificationCodePresent: false
     })
     expect(by(parts, 'chromium-trusts-os-store').status).toBe('PASS')
-    expect(by(parts, 'node-trusts-os-store').status).toBe('PASS')
+    expect(by(parts, 'node-trusts-os-store').status).toBe('FAIL')
     expect(by(parts, 'node-trusts-os-store').summary).toContain('does NOT trust')
     expect(by(parts, 'tls-inspection-classification').status).toBe('BLOCKED')
     expect(by(parts, 'tls-inspection-classification').summary).toContain('no tls_inspection classification')
   })
-  it('reports Node trusting the store when the intercepted chain is accepted', () => {
+  it('PASSes Node trust only when both raw TLS and the app request accept the intercepted chain', () => {
+    const accepted = {
+      ...probe,
+      nodeViaProxy: { authorized: true, code: null },
+      app: { ok: true, status: 200, code: null, classifiedTlsInspection: false }
+    }
     const parts = tlsParts({
       caInstalled: true,
       interceptionActive: true,
-      probe: { ...probe, nodeViaProxy: { authorized: true, code: null } },
+      probe: accepted,
       classificationCodePresent: true
     })
+    expect(by(parts, 'node-trusts-os-store').status).toBe('PASS')
     expect(by(parts, 'node-trusts-os-store').summary).toContain('TRUSTS')
+    const appRejects = {
+      ...accepted,
+      app: { ok: false, status: null, code: 'SELF_SIGNED_CERT_IN_CHAIN', classifiedTlsInspection: true }
+    }
+    expect(
+      by(
+        tlsParts({ caInstalled: true, interceptionActive: true, probe: appRejects, classificationCodePresent: true }),
+        'node-trusts-os-store'
+      ).status
+    ).toBe('FAIL')
+  })
+  it('classification PASSes only on a measured, classified failure with the CA removed', () => {
+    const base = { caInstalled: true, interceptionActive: true, probe, classificationCodePresent: true }
+    const failed = {
+      app: { ok: false, status: null, code: 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY', classifiedTlsInspection: true }
+    }
+    const row = (extra: object) => by(tlsParts({ ...base, ...extra }), 'tls-inspection-classification')
+    expect(row({ caRemoved: true, probeWithoutCa: failed }).status).toBe('PASS')
+    expect(
+      row({ caRemoved: true, probeWithoutCa: { app: { ...failed.app, classifiedTlsInspection: false } } }).status
+    ).toBe('FAIL')
+    expect(
+      row({
+        caRemoved: true,
+        probeWithoutCa: { app: { ok: true, status: 200, code: null, classifiedTlsInspection: false } }
+      }).status
+    ).toBe('BLOCKED')
+    expect(row({ caRemoved: false, probeWithoutCa: failed }).status).toBe('BLOCKED')
+    expect(row({ caRemoved: true, probeWithoutCa: { app: null } }).status).toBe('BLOCKED')
+    expect(row({ caRemoved: true, probeWithoutCa: null }).status).toBe('BLOCKED')
   })
   it('FAILs when Chromium rejects a chain whose CA is in the machine store', () => {
     const parts = tlsParts({
