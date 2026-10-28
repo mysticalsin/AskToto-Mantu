@@ -543,7 +543,8 @@ export function startOperatorRuntime(getSettings: () => OperatorRuntimeSettings,
         if (changed) hooks?.onReadinessChanged?.()
       })
       // The brain policy rides the same poll and the same retry; its own change is applied by brain-governance.
-      await refreshBrainPolicy(getSettings())
+      // Independent of the model policy's retry and in-flight accounting: a slow brain-policy fetch must never delay it.
+      void refreshBrainPolicy(getSettings()).catch((e) => mainLog.warn('[operator] brain policy refresh failed:', e))
     } catch {
       schedulePolicyRetry()
     }

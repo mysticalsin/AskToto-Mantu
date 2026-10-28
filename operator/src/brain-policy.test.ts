@@ -72,17 +72,15 @@ describe('readBrainPolicy / writeBrainPolicy', () => {
     expect(await readBrainPolicy(db)).toBeNull()
     raw.prepare("INSERT INTO brain_policy VALUES ('fleet', '{not json', 1, 'x')").run()
     expect(await readBrainPolicy(db)).toBeNull()
-    raw
-      .prepare('UPDATE brain_policy SET policy_json = ?')
-      .run(
-        JSON.stringify({
-          ...DEFAULT_BRAIN_POLICY_BODY,
-          confidential: 'include',
-          version: 1,
-          updatedAt: 1,
-          updatedBy: 'x'
-        })
-      )
+    raw.prepare('UPDATE brain_policy SET policy_json = ?').run(
+      JSON.stringify({
+        ...DEFAULT_BRAIN_POLICY_BODY,
+        confidential: 'include',
+        version: 1,
+        updatedAt: 1,
+        updatedBy: 'x'
+      })
+    )
     expect(await readBrainPolicy(db)).toBeNull()
   })
 

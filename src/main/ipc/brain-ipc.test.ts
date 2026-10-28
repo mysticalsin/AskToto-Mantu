@@ -28,6 +28,11 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('./call-type-ipc', () => ({ registerCallTypeIpc: vi.fn() }))
+vi.mock('./brain-governance-ipc', () => ({ registerBrainGovernanceIpc: vi.fn() }))
+vi.mock('./brain-governance-live', () => ({ forgetPersonWithReceipt: vi.fn() }))
+vi.mock('../brain/brain-governance', () => ({ startBrainGovernance: vi.fn() }))
+vi.mock('../brain/second-pass-port', () => ({ liveSecondPassDeps: {}, setSecondPassSettings: vi.fn() }))
+vi.mock('../brain/call-type-port', () => ({ liveCallTypePort: {} }))
 vi.mock('../store', () => ({ getSettings: () => settings, setSettings: vi.fn() }))
 vi.mock('../logger', () => ({
   auditLog: mocks.auditLog,

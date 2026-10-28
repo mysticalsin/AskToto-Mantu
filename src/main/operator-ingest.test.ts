@@ -95,6 +95,7 @@ const policyClientMock = vi.hoisted(() => ({
 vi.mock('./store', () => ({ getSettings: metadata.getSettings, setSettings: metadata.setSettings }))
 vi.mock('./auth', () => ({ authStatus: metadata.authStatus }))
 vi.mock('./brain/intelligence-index', () => ({ lastIndexedAt: metadata.lastIndexedAt }))
+vi.mock('./brain-policy-client', () => ({ refreshBrainPolicy: vi.fn(async () => ({ ok: true, changed: false })) }))
 vi.mock('./model-policy-client', () => ({
   getActiveModelPolicy: () => policyClientMock.activePolicy,
   refreshModelPolicyChecked: policyClientMock.refreshModelPolicy
