@@ -71,6 +71,11 @@ import {
 } from '../brain/store'
 import { brainStatusCounts, readBrainDashboard } from '../brain/dashboard-read'
 import { registerCallTypeIpc } from './call-type-ipc'
+import { startBrainGovernance } from '../brain/brain-governance'
+import { registerBrainGovernanceIpc } from './brain-governance-ipc'
+import { forgetPersonWithReceipt } from './brain-governance-live'
+import { liveSecondPassDeps, setSecondPassSettings } from '../brain/second-pass-port'
+import { liveCallTypePort } from '../brain/call-type-port'
 import { isSalesReadable } from '@shared/call-type-visibility'
 import {
   runIntelligenceIndex,
@@ -97,6 +102,17 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
   const { ipcMain, assertMainWindow, assertBrainReader, requireAuth, showMessageBox } = deps
   const BAR_COLLAPSED_MAX_HEIGHT = deps.barCollapsedMaxHeight
   registerCallTypeIpc({ ipcMain, assertMainWindow, assertBrainReader, requireAuth })
+  startBrainGovernance({ settings: getSettings, port: liveCallTypePort, requireAuth })
+  setSecondPassSettings(getSettings)
+  registerBrainGovernanceIpc({
+    ipcMain,
+    assertMainWindow,
+    assertBrainReader,
+    requireAuth,
+    settings: getSettings,
+    secondPass: liveSecondPassDeps,
+    forget: forgetPersonWithReceipt
+  })
   // --- Mantu Intelligence brain (see src/main/brain/) ---
   ipcMain.handle(IPC.brainOpenDashboard, (e) => {
     assertMainWindow(e)

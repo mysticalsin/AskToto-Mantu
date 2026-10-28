@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { BrainRead, BrainStatus, EntityKind } from '@shared/brain'
 import type { CallTypeListResult, SetCallTypeResult } from '@shared/call-type-ipc'
 import type { RecruitingModel } from '@shared/recruiting-model'
+import type { GovernanceStatusView, SecondPassStartView, SecondPassStatusView } from '@shared/brain-governance-ipc'
 
 /**
  * Preload for the Mantu Intelligence dashboard window — deliberately tiny. The dashboard is a
@@ -38,6 +39,9 @@ const api = {
   setCallType: (file: string, callType: string): Promise<SetCallTypeResult> =>
     ipcRenderer.invoke('brain:setCallType', { file, callType }),
   getRecruiting: (): Promise<RecruitingModel> => ipcRenderer.invoke('brain:recruiting'),
+  getGovernance: (): Promise<GovernanceStatusView> => ipcRenderer.invoke('brain:governanceStatus'),
+  getSecondPassStatus: (): Promise<SecondPassStatusView | null> => ipcRenderer.invoke('brain:secondPassStatus'),
+  startSecondPass: (): Promise<SecondPassStartView> => ipcRenderer.invoke('brain:secondPassStart'),
   fieldDecision: (payload: {
     entityKind: EntityKind
     entityId: string
