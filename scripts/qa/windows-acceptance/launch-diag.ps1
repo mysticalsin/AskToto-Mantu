@@ -65,5 +65,22 @@ Start-Sleep -Seconds 8
 Say ("task out exists=" + (Test-Path $out))
 if (Test-Path $out) { Say ("task whoami=" + (Get-Content $out)) }
 schtasks /Query /TN accdiag /V /FO LIST | Select-String 'Last Result|Status|Run As'
+# 4. the real launcher with the real env file
+$envScript = @'
+import { buildUserEnv } from './scripts/qa/windows-acceptance/users.mjs'
+import { writeFileSync } from 'node:fs'
+const env = buildUserEnv(process.env, 'Metis Q&A User', 'C:\\Users\\Metis Q&A User')
+writeFileSync(process.argv[2], JSON.stringify(env))
+console.log('DIAG: envkeys=' + Object.keys(env).length + ' lower-dupes=' + (Object.keys(env).length - new Set(Object.keys(env).map(k => k.toLowerCase())).size))
+'@
+Set-Content -Path "$tmp\mkenv.mjs" -Value $envScript
+Copy-Item "$tmp\mkenv.mjs" ./mkenv.mjs
+node ./mkenv.mjs "$tmp\env.json"
+& $ps51 -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ./scripts/qa/windows-acceptance/launch-as-user.ps1 -FilePath "$env:SystemRoot\System32\cmd.exe" -Arguments '/c exit 0' -UserName $user -EnvFile "$tmp\env.json" -Wait
+Say "launcher exit=$LASTEXITCODE"
+# 4b. same, but with a minimal env
+$min = @{ SystemRoot = $env:SystemRoot; ComSpec = $env:ComSpec; PATH = "$env:SystemRoot\System32" } | ConvertTo-Json -Compress
+Set-Content -Path "$tmp\min.json" -Value $min
+& $ps51 -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ./scripts/qa/windows-acceptance/launch-as-user.ps1 -FilePath "$env:SystemRoot\System32\cmd.exe" -Arguments '/c exit 0' -UserName $user -EnvFile "$tmp\min.json" -Wait
 net user $user /delete | Out-Null
 exit 0
