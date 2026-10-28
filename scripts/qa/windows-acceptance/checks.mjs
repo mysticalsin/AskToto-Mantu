@@ -65,6 +65,8 @@ import {
   tlsProbeExpression,
   writableFolderParts
 } from './probes.mjs'
+import { runOneDriveSimulation } from './onedrive-sim.mjs'
+import { runStdioCancel } from './stdio-cancel.mjs'
 import {
   HOSTILE_USER,
   OTHER_USER,
@@ -74,6 +76,7 @@ import {
   grantModify,
   isHostileName,
   isLocalAdministrator,
+  osProductFacts,
   powershellPath,
   primeProfile,
   processRunsAs,
@@ -348,10 +351,21 @@ async function hostileProfile() {
     hostileInstall: installDir,
     encryptedFiles: encrypted
   })
+  const sim = await runOneDriveSimulation({
+    lifecycle: runLifecycle,
+    evaluateInMain,
+    executable: exe,
+    installRoot: installDir,
+    userName: HOSTILE_USER,
+    profile,
+    envDir: WORK,
+    userData: path.win32.join(profile, 'AppData', 'Local', 'MetisAcc', 'userdata-onedrive')
+  })
+  parts.push(sim.part)
   return {
     summary: 'standard user with a space and "&" in its name installed and ran the app from its own profile',
     parts,
-    evidence: { lifecycle: run.evidence, encryptedFilesWritten: encrypted }
+    evidence: { lifecycle: run.evidence, encryptedFilesWritten: encrypted, onedriveSimulated: sim.evidence }
   }
 }
 
@@ -711,12 +725,9 @@ async function orphanProcesses() {
             summary: `HK-W failed: ${hkSummary.failures.join('; ')}`
           }
   )
-  parts.push({
-    id: 'stdio-mcp-cancel',
-    status: STATUS.BLOCKED,
-    summary:
-      'no stdio custom-MCP workload is cancelled mid-call here: stdio admission exists (CAP-30) but needs an admin-pinned executable in the app policy, which this workflow does not configure; the sidecar and hard-kill census above stand in'
-  })
+  // The production stdio path against the harness's own test server: cancel mid-call, then a hard-killed host.
+  const stdio = await runStdioCancel({ repo: REPO, work: WORK })
+  parts.push(...stdio.parts)
   return {
     summary: 'quit and hard-kill censuses for orphaned node.exe, cmd.exe and Metis processes',
     parts,
@@ -729,7 +740,8 @@ async function orphanProcesses() {
         cyclesWithSurvivors: hkSummary.cyclesWithSurvivors,
         survivorRoles: hkSummary.survivorRoles,
         observedRoles: hkSummary.observedRoles
-      }
+      },
+      stdio: stdio.evidence
     }
   }
 }
@@ -973,7 +985,8 @@ function assemble() {
     osRelease: os.release(),
     osVersion: typeof os.version === 'function' ? os.version() : null,
     osArch: os.arch(),
-    nodeVersion: process.version
+    nodeVersion: process.version,
+    ...osProductFacts()
   })
   const report = assembleReport({
     records,

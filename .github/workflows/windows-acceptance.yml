@@ -17,7 +17,7 @@ name: Windows acceptance (2.12)
 #   gh workflow run windows-acceptance.yml --ref <branch>
 #
 # What a hosted VM cannot prove (Entra join, a signed Setup, a native arm64 build, a OneDrive-redirected
-# profile, a third-party EDR, a live custom-MCP stdio server) is listed in the report's notCovered array.
+# profile, a third-party EDR, a stdio server inside Metis.exe) is listed in the report's notCovered array.
 #
 # The pull_request trigger on this file's own path only registers the workflow with GitHub (M2-0501): the first CI
 # round of a PR touching this file creates a run with every job skipped, so the file can be dispatched once merged.

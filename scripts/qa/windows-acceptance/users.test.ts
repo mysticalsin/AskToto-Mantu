@@ -82,3 +82,15 @@ describe('isLocalAdministrator', () => {
     expect(isLocalAdministrator('Metis Q&A User', list(['HOST\\Metis Q&A User']))).toBe(true)
   })
 })
+
+describe('powershell51Env', () => {
+  it('drops the PSModulePath a pwsh 7 runner step leaks into Windows PowerShell 5.1, whatever its case', async () => {
+    const { powershell51Env } = await import('./users.mjs')
+    const env = powershell51Env({
+      PSModulePath: 'C:\\Program Files\\PowerShell\\7\\Modules',
+      Path: 'C:\\x',
+      psmodulepath: 'y'
+    })
+    expect(Object.keys(env)).toEqual(['Path'])
+  })
+})

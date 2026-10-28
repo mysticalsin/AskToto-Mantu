@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   CHECK_IDS,
   NOT_COVERED,
+  coveredFor,
+  isWindows11Client,
   LEG,
   installerShaPart,
   legFromEnv,
@@ -214,7 +216,9 @@ describe('windows 11 arm64 leg', () => {
     osRelease: '10.0.26100',
     osVersion: 'Windows 11 Enterprise',
     osArch: 'arm64',
-    nodeVersion: 'v22.22.3'
+    nodeVersion: 'v22.22.3',
+    osCaption: 'Microsoft Windows 11 Enterprise',
+    productType: 1
   })
   it('defaults to the server leg unless ACC_LEG says win11-arm64', () => {
     expect(legFromEnv({})).toBe(LEG.SERVER_X64)
@@ -230,7 +234,7 @@ describe('windows 11 arm64 leg', () => {
   })
   it('claims the client SKU covered, and a native arm64 build missing, only on the win11 leg', () => {
     expect(notCoveredFor(LEG.SERVER_X64)).toEqual(NOT_COVERED)
-    const win11 = notCoveredFor(LEG.WIN11_ARM64).join('\n')
+    const win11 = notCoveredFor(LEG.WIN11_ARM64, win11Facts).join('\n')
     expect(win11).not.toMatch(/windows-11-client-sku/)
     expect(win11).toMatch(/native-arm64-build/)
     expect(win11).toMatch(/Entra/)
@@ -239,7 +243,22 @@ describe('windows 11 arm64 leg', () => {
       facts: win11Facts,
       installerSha256: 'd'.repeat(64)
     })
-    expect(report.notCovered).toEqual(notCoveredFor(LEG.WIN11_ARM64))
+    expect(report.notCovered).toEqual(notCoveredFor(LEG.WIN11_ARM64, win11Facts))
+    expect(report.covered).toEqual([
+      expect.objectContaining({
+        id: 'windows-11-client-sku',
+        status: 'PASS',
+        evidence: expect.objectContaining({ productType: 1, osCaption: 'Microsoft Windows 11 Enterprise' })
+      })
+    ])
+  })
+  it('keeps the client SKU not covered when the OS facts do not prove it', () => {
+    const unproven = runnerFacts({ env: { ACC_LEG: 'win11-arm64' }, osRelease: '10.0.26100', osArch: 'arm64' })
+    expect(notCoveredFor(LEG.WIN11_ARM64, unproven).join('\n')).toMatch(/windows-11-client-sku/)
+    expect(coveredFor(unproven)).toEqual([])
+    const server = runnerFacts({ env: {}, osCaption: 'Microsoft Windows Server 2025 Datacenter', productType: 3 })
+    expect(isWindows11Client(server)).toBe(false)
+    expect(notCoveredFor(LEG.WIN11_ARM64, server).join('\n')).toMatch(/windows-11-client-sku/)
   })
   it('says a downloaded Setup was sha-verified, and still fails without a sha', () => {
     expect(installerShaPart('e'.repeat(64), 'job1-artifact')).toMatchObject({

@@ -64,9 +64,9 @@ export const NOT_COVERED = Object.freeze([
   'entra-joined-device: the hosted VM is a workgroup machine, not Entra-joined or domain-joined',
   'signed-nsis: the build is unsigned (no signing secret reaches this workflow)',
   'windows-11-client-sku: the hosted image is Windows Server, not a Windows 11 client',
-  'onedrive-redirected-profile: no OneDrive known-folder redirection on the hosted VM',
+  'onedrive-redirected-profile: no real OneDrive sync client or Files On-Demand on the hosted VM; only a SIMULATED Documents redirection runs (hostile-profile/onedrive-redirect-simulated)',
   'corporate-edr: only Microsoft Defender runs, not a third-party EDR agent',
-  'custom-mcp-stdio-live: the app is not configured with an admin-pinned stdio executable, so no live stdio workload runs inside the packaged app (the launch gate is probed on real ACLs by writable-server-folder)'
+  'custom-mcp-stdio-in-packaged-app: the stdio path is exercised through the production modules on the VM (orphan-processes/stdio-*), not inside Metis.exe, because enabling a server needs a signed-in Entra owner session and the owner confirm card'
 ])
 
 /** The Windows 11 leg (windows-11-arm) runs the x64 Setup from the server leg under x64 emulation. */
@@ -79,13 +79,37 @@ export function legFromEnv(env) {
   return env.ACC_LEG === LEG.WIN11_ARM64 ? LEG.WIN11_ARM64 : LEG.SERVER_X64
 }
 
-/** What the given leg cannot prove. The win11 leg is a real client SKU but not a native arm64 build. */
-export function notCoveredFor(leg) {
+/** True iff the facts prove a Windows 11 client SKU (ProductType 1 and a "Windows 11" caption). */
+/** @param {any} [facts] */
+export function isWindows11Client(facts) {
+  return facts?.productType === 1 && /windows 11/i.test(String(facts?.osCaption ?? ''))
+}
+
+/**
+ * What the given leg cannot prove. The client SKU is dropped only when the OS facts measured on the runner prove it
+ * (caption and ProductType); the win11 leg is not a native arm64 build.
+ */
+/** @param {string} leg @param {any} [facts] */
+export function notCoveredFor(leg, facts = undefined) {
   if (leg !== LEG.WIN11_ARM64) return NOT_COVERED
   return Object.freeze([
-    ...NOT_COVERED.filter((item) => !item.startsWith('windows-11-client-sku:')),
+    ...NOT_COVERED.filter((item) => !(item.startsWith('windows-11-client-sku:') && isWindows11Client(facts))),
     'native-arm64-build: the app under test is the x64 Setup built on the server leg, run under Windows 11 ARM64 x64 emulation'
   ])
+}
+
+/** What this runner measured as covered, with its evidence (never a claim without the OS facts behind it). */
+/** @param {any} [facts] */
+export function coveredFor(facts) {
+  if (!isWindows11Client(facts)) return []
+  return [
+    {
+      id: 'windows-11-client-sku',
+      status: STATUS.PASS,
+      summary: 'the runner is a Windows 11 client SKU (Win32_OperatingSystem ProductType 1, caption names Windows 11)',
+      evidence: { osCaption: facts.osCaption, productType: facts.productType, windowsBuild: facts.windowsBuild }
+    }
+  ]
 }
 
 /** The installer-sha256 part of build-install. `origin` is 'job1-artifact' when the Setup was downloaded, not built. */
@@ -231,13 +255,16 @@ export function generatePassword(random = randomBytes) {
 }
 
 /** Runner image and OS facts. `osRelease` is os.release() ("10.0.26100"), `osVersion` os.version(). */
-export function runnerFacts({ env, osRelease, osVersion, osArch, nodeVersion }) {
+/** @param {{ env: any, osRelease?: any, osVersion?: any, osArch?: any, nodeVersion?: any, osCaption?: any, productType?: any }} input */
+export function runnerFacts({ env, osRelease, osVersion, osArch, nodeVersion, osCaption, productType }) {
   const leg = legFromEnv(env)
   return {
     leg,
     appUnderTest: leg === LEG.WIN11_ARM64 ? { arch: 'x64', emulated: true } : { arch: osArch ?? null, emulated: false },
     runnerImageOs: env.ImageOS ?? null,
     runnerImageVersion: env.ImageVersion ?? null,
+    osCaption: osCaption ?? null,
+    productType: Number.isInteger(productType) ? productType : null,
     windowsBuild: osRelease ?? null,
     windowsEdition: osVersion ?? null,
     arch: osArch ?? null,
@@ -272,7 +299,8 @@ export function assembleReport({ records, facts, installerSha256 }) {
     runner: facts,
     installerSha256: installerSha256 ?? null,
     checks,
-    notCovered: notCoveredFor(facts.leg)
+    covered: coveredFor(facts),
+    notCovered: notCoveredFor(facts.leg, facts)
   }
 }
 
@@ -294,6 +322,8 @@ export function summaryMarkdown(report) {
       .map((part) => `- ${check.id}/${part.id}: ${part.status} - ${part.summary}`)
   )
   if (open.length > 0) lines.push('', 'Parts that are not a pass:', ...open)
+  if (report.covered?.length)
+    lines.push('', 'Covered on this runner:', ...report.covered.map((item) => `- ${item.id}: ${item.summary}`))
   lines.push('', 'Not covered by a hosted VM:', ...report.notCovered.map((item) => `- ${item}`))
   return `${lines.join('\n')}\n`
 }

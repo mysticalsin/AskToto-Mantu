@@ -152,10 +152,11 @@ export function isLocalAdministrator(userName, exec = execFileSync) {
 /** The profile directory Windows created for the user (after its first profile load). */
 export function resolveProfilePath(userName) {
   const script =
-    `$sid=(New-Object System.Security.Principal.NTAccount('.\\${userName}')).Translate([System.Security.Principal.SecurityIdentifier]).Value;` +
+    `$sid=(New-Object System.Security.Principal.NTAccount($env:COMPUTERNAME + '\\${userName}')).Translate([System.Security.Principal.SecurityIdentifier]).Value;` +
     '(Get-CimInstance Win32_UserProfile -Filter ("SID=\'" + $sid + "\'")).LocalPath'
   const out = execFileSync(powershellPath(), ['-NoProfile', '-NonInteractive', '-Command', script], {
-    encoding: 'utf8'
+    encoding: 'utf8',
+    env: powershell51Env()
   })
   const profile = out.trim()
   if (!profile) throw new Error('profile not created')
@@ -167,12 +168,23 @@ export function processRunsAs(pid, userName) {
   const script = `$o = Invoke-CimMethod -InputObject (Get-CimInstance Win32_Process -Filter 'ProcessId=${Number(pid)}') -MethodName GetOwner; $o.User`
   try {
     const out = execFileSync(powershellPath(), ['-NoProfile', '-NonInteractive', '-Command', script], {
-      encoding: 'utf8'
+      encoding: 'utf8',
+      env: powershell51Env()
     })
     return out.trim().toLowerCase() === userName.toLowerCase()
   } catch {
     return false
   }
+}
+
+/**
+ * The environment Windows PowerShell 5.1 is spawned with. The runner's steps run under pwsh 7, whose PSModulePath
+ * would otherwise point 5.1 at 7's modules ("ConvertTo-SecureString ... module could not be loaded").
+ */
+export function powershell51Env(baseEnv = process.env) {
+  const env = { ...baseEnv }
+  for (const key of Object.keys(env)) if (key.toLowerCase() === 'psmodulepath') delete env[key]
+  return env
 }
 
 function launcherArgs({ filePath, argumentLine, userName, envFile, workingDirectory, wait, timeoutSeconds }) {
@@ -221,7 +233,7 @@ export function launchAsUser({ filePath, argumentLine = '', userName, env, envDi
         workingDirectory,
         wait: false
       }),
-      { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }
+      { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true, env: powershell51Env() }
     )
     let out = ''
     child.stdout.on('data', (chunk) => {
@@ -266,7 +278,7 @@ export function runAsUserAndWait({
         wait: true,
         timeoutSeconds
       }),
-      { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }
+      { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true, env: powershell51Env() }
     )
     let out = ''
     child.stdout.on('data', (chunk) => {
@@ -318,4 +330,24 @@ export function grantModify(dir, userName) {
   execFileSync('icacls', [dir, '/grant', `${userName}:(OI)(CI)M`, '/T', '/Q'], {
     stdio: 'ignore'
   })
+}
+
+/** The OS caption and ProductType (1 client, 2 domain controller, 3 server) the runner reports; nulls when unreadable. */
+export function osProductFacts(exec = execFileSync) {
+  const script =
+    '$o = Get-CimInstance Win32_OperatingSystem; ConvertTo-Json -Compress @{ caption = $o.Caption; productType = [int]$o.ProductType }'
+  try {
+    const out = exec(powershellPath(), ['-NoProfile', '-NonInteractive', '-Command', script], {
+      encoding: 'utf8',
+      env: powershell51Env(),
+      timeout: 60_000
+    })
+    const parsed = JSON.parse(out.trim().split('\n').pop() ?? '{}')
+    return {
+      osCaption: typeof parsed.caption === 'string' ? parsed.caption.slice(0, 120) : null,
+      productType: Number.isInteger(parsed.productType) ? parsed.productType : null
+    }
+  } catch {
+    return { osCaption: null, productType: null }
+  }
 }

@@ -249,6 +249,7 @@ export async function evaluateInMain(inspectPort, expression, timeoutMs = 60_000
  *  userData                 ASKTOTO_USERDATA for this run (created and seeded as an onboarded profile)
  *  runAs                    null (the runner user) or { userName, profile, envDir }: start the app as that user
  *  afterReady               async ({ port, inspectPort, userData, mainPid }) => object, run once the renderer is up
+ *  extraEnv                 extra environment for a run as another user (e.g. OneDrive variables)
  *  harnessPid               process.pid by default
  */
 export async function runLifecycle({
@@ -259,7 +260,8 @@ export async function runLifecycle({
   copyParent = null,
   afterReady = null,
   harnessPid = process.pid,
-  prepareCopy = prepareInspectableCopy
+  prepareCopy = prepareInspectableCopy,
+  extraEnv = {}
 }) {
   const platform = 'win32'
   const obs = {
@@ -345,7 +347,7 @@ export async function runLifecycle({
     launchStart = Date.now()
 
     if (runAs) {
-      const env = buildUserEnv(buildAppEnv(process.env, userData), runAs.userName, runAs.profile)
+      const env = buildUserEnv(buildAppEnv(process.env, userData), runAs.userName, runAs.profile, extraEnv)
       const launched = await launchAsUser({
         filePath: driveExe,
         argumentLine: appArgs.join(' '),
