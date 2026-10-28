@@ -88,6 +88,11 @@ export function installSystemCaTrust(api: TlsTrustApi = nodeTls as unknown as Tl
   }
 }
 
+/** True once installSystemCaTrust has decided (any status): the OS store is not read again. */
+export function isSystemCaTrustSettled(): boolean {
+  return outcome !== null
+}
+
 /** Test seam: forget the recorded outcome. */
 export function resetSystemCaTrustForTests(): void {
   outcome = null

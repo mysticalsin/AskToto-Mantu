@@ -14,6 +14,7 @@ import { mainLog, auditLog } from '../logger'
 import { QA_IDENTITY_BUILD } from '../qa-identity'
 import { installQaTlsProbe } from '../qa-tls-probe'
 import { installSystemCaTrust } from './system-ca'
+import { installOsTrustRetryFetch } from './trust-retry'
 import {
   classifyElectronProxy,
   detectProxyFromEnv,
@@ -164,9 +165,22 @@ function installSystemProxy(resolved: string, late: boolean): SystemProxyKind {
   return kind
 }
 
-export async function installProxyAwareFetch(): Promise<void> {
-  // First, before any request: trust the OS certificate store too (see system-ca.ts). Never throws.
-  installSystemCaTrust()
+/** Where deferred boot work is queued (BootWork.run); structural so index.ts passes its gate unchanged. */
+export interface DeferredBootWork {
+  run(name: string, job: () => unknown): void
+}
+
+/**
+ * CA-DEFER: the OS certificate store is NOT read here. Reading and parsing the whole keychain root set is synchronous and
+ * lands on the boot critical path (window construction), and replacing the default CA list makes every later TLS context
+ * parse every root. The install is queued behind the first show instead (`bootWork`), and a request that hits a TLS trust
+ * error before then installs it on demand and retries once (trust-retry.ts). Without `bootWork` only the on-demand path runs.
+ */
+export async function installProxyAwareFetch(bootWork?: DeferredBootWork): Promise<void> {
+  bootWork?.run('installSystemCaTrust', () => {
+    installSystemCaTrust() // idempotent, never throws
+  })
+  installOsTrustRetryFetch()
   if (QA_IDENTITY_BUILD) installQaTlsProbe()
   try {
     const envProxy = detectProxyFromEnv(process.env)
