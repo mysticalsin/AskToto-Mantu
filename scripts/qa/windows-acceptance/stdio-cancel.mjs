@@ -144,7 +144,7 @@ export function hardKillPart(ready, survivorRoles, strays) {
     : {
         id,
         status: STATUS.FAIL,
-        summary: `host hard-killed with a tools/call in flight: ${survivorRoles.length} recorded process(es) (${survivorRoles.join(', ') || 'none'}) and ${stray} new census process(es) survived; libuv's kill-on-close job reaps only what Node itself spawned, so a grandchild started by cmd.exe outlives the host`
+        summary: `host hard-killed with a tools/call in flight: ${survivorRoles.length} recorded process(es) (${survivorRoles.join(', ') || 'none'}) and ${stray} new census process(es) survived the host's hard kill (the graceful cancel, which runs taskkill /T, leaves none)`
       }
 }
 

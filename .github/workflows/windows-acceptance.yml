@@ -30,11 +30,6 @@ on:
     paths:
       - .github/workflows/windows-acceptance.yml
   workflow_dispatch:
-    inputs:
-      diag:
-        description: 'Run only the stdio diagnostic'
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -51,24 +46,8 @@ env:
   ACC_REPORT_DIR: acceptance-report
 
 jobs:
-  stdio-diag:
-    if: github.event_name == 'workflow_dispatch' && inputs.diag
-    name: Stdio diagnostic
-    runs-on: windows-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 22.22.3
-      - run: npm ci --ignore-scripts
-      - run: |
-          New-Item -ItemType Directory -Force -Path $env:RUNNER_TEMP/acc | Out-Null
-          node -e "import('./scripts/qa/windows-acceptance/stdio-cancel.mjs').then(async (m) => { const r = await m.runStdioCancel({ repo: process.cwd(), work: process.env.RUNNER_TEMP + '/acc' }); console.log(JSON.stringify(r, null, 1)) })"
   acceptance:
-    if: github.event_name == 'workflow_dispatch' && !inputs.diag
+    if: github.event_name == 'workflow_dispatch'
     name: Windows acceptance (hosted VM)
     runs-on: windows-latest
     timeout-minutes: 180
