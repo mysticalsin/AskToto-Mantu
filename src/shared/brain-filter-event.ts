@@ -23,7 +23,8 @@ export const BRAIN_SKIP_REASONS = [
   'employment_excluded',
   'personal',
   'unclassified',
-  'brain_disabled'
+  'brain_disabled',
+  'retention_expired'
 ] as const
 export type BrainSkipReason = (typeof BRAIN_SKIP_REASONS)[number]
 
@@ -71,7 +72,12 @@ export function parseFilterEventDetail(detail: string | null | undefined): Brain
   for (const part of detail.slice(2).split(',')) {
     const [k, v] = part.split('=')
     const n = Number(v)
-    if ((BRAIN_FILTER_COUNT_KEYS as readonly string[]).includes(k ?? '') && Number.isInteger(n) && n >= 0 && n < 100_000)
+    if (
+      (BRAIN_FILTER_COUNT_KEYS as readonly string[]).includes(k ?? '') &&
+      Number.isInteger(n) &&
+      n >= 0 &&
+      n < 100_000
+    )
       counts[k as BrainFilterCountKey] = n
   }
   return { kind: 'filtered', counts }

@@ -1,4 +1,5 @@
 import { app, net, powerMonitor } from 'electron'
+import { randomUUID } from 'node:crypto'
 import { hostname as osHostname } from 'node:os'
 import { filterFundedProviders } from '@shared/ask-routing'
 import { inspectBundleResponse } from '@shared/bundle-response'
@@ -36,6 +37,8 @@ import {
 import { maybeRefreshOperatorIntegrations, resetOperatorIntegrationsState } from './operator-integrations'
 import { parseOperatorHeartbeatEntitlements } from '@shared/operator-entitlements'
 import { getActiveModelPolicy, refreshModelPolicyChecked } from './model-policy-client'
+import { refreshBrainPolicy } from './brain-policy-client'
+import { encodeFilterEvent, type BrainFilterEvent } from '@shared/brain-filter-event'
 import { startMeetingParticipantRuntime, stopMeetingParticipantRuntime } from './features/meeting-participant/runtime'
 
 export const HEARTBEAT_MS = 60_000
@@ -539,6 +542,8 @@ export function startOperatorRuntime(getSettings: () => OperatorRuntimeSettings,
         else schedulePolicyRetry()
         if (changed) hooks?.onReadinessChanged?.()
       })
+      // The brain policy rides the same poll and the same retry; its own change is applied by brain-governance.
+      await refreshBrainPolicy(getSettings())
     } catch {
       schedulePolicyRetry()
     }
@@ -739,4 +744,18 @@ export async function recordOperatorRating(
   const route = ingestRoute(settings)
   if (!askId) return
   await dispatchIngest(route, { event: 'rating', id: askId, rating, ...seatMeta(settings) })
+}
+
+/** One content-free retention-filter event (counts or a skip reason; plan D8) toward the Operator. Never throws. */
+export async function recordOperatorBrainFilter(
+  settings: OperatorRuntimeSettings,
+  event: BrainFilterEvent
+): Promise<void> {
+  await dispatchIngest(ingestRoute(settings), {
+    event: 'brain_filter',
+    id: randomUUID(),
+    ts: Date.now(),
+    detail: encodeFilterEvent(event),
+    ...seatMeta(settings)
+  })
 }

@@ -61,12 +61,13 @@ export const DEFAULT_BRAIN_POLICY_BODY: BrainPolicyBody = Object.freeze({
 /**
  * Applied while a managed device cannot show a verified policy (first launch offline, a forged or tampered reply, a
  * rotated credential). The safest reading: new meetings are not ingested, no recruiting data, no second pass, no
- * coaching. Nothing stored is deleted by it; the verified policy decides that later.
+ * coaching. Nothing stored is deleted or shortened by it; only a VERIFIED policy decides that.
  */
 export const SAFEST_BRAIN_POLICY_BODY: BrainPolicyBody = Object.freeze({
   enabled: false,
   employment: 'exclude',
-  recruitingRetentionMonths: 1,
+  // Not shortened: an unverified policy must never trigger a deletion, so the sweep keeps the plan's own limits.
+  recruitingRetentionMonths: RECRUITING_DEFAULT_RETENTION_MONTHS,
   brainRetentionMonths: BRAIN_MAX_RETENTION_MONTHS,
   opportunityPass: false,
   coaching: false,

@@ -22,6 +22,9 @@ import {
   type CallType,
   type RetentionSkipReason
 } from '@shared/call-type'
+import { filterEventFromReport } from '@shared/brain-filter-event'
+import { emitBrainFilterEvent } from './brain-filter-sink'
+import { suppressForgotten } from './forget-suppress'
 import { hasMeetingFlag, readMeetingFields } from '../features/meetings/meeting-document'
 import { auditLog, mainLog } from '../logger'
 
@@ -62,9 +65,25 @@ export function setEmploymentExcludedHandler(handler: (() => Promise<unknown>) |
   onEmploymentExcluded = handler
 }
 
-/** The effective policy: settings value (when present) and the admin override, never looser than the default. */
+let adminProvider: ((s: Settings) => unknown) | null = null
+/**
+ * The live source of the admin policy (the signed Operator policy client, fail-closed for a managed seat that has
+ * not verified one). Read on every decision, so a policy change or a lost verification applies to the next meeting.
+ */
+export function setAdminBrainPolicyProvider(provider: ((s: Settings) => unknown) | null): void {
+  adminProvider = provider
+}
+
+/** The effective policy: settings value (when present) and the admin policy, never looser than the default. */
 export function readBrainRetentionPolicy(s: Settings): BrainRetentionPolicy {
-  return resolveBrainRetentionPolicy((s as { brainRetention?: unknown }).brainRetention, adminOverride)
+  let admin: unknown = adminOverride
+  try {
+    if (adminProvider) admin = adminProvider(s)
+  } catch {
+    // A provider that throws cannot be trusted to say "unrestricted": use the safe stance for the fields it controls.
+    admin = { enabled: false, employment: 'exclude', opportunityPass: false, coaching: false }
+  }
+  return resolveBrainRetentionPolicy(s.brainRetention, admin)
 }
 
 /** Steps 1-3 of the CallType order from the meeting's own frontmatter. */
@@ -115,6 +134,9 @@ export function policySkipMarker(reason: RetentionSkipReason, callType?: CallTyp
 
 /** Before the model is called: a meeting that must never be extracted yields its skip marker. */
 export function retentionGate(s: Settings, md: string): MeetingExtraction | null {
+  // An admin pause, or a managed seat with no verified policy yet (fail closed): nothing new enters the brain. The
+  // skipped row is re-evaluated by the retention sweep once the policy allows ingest again.
+  if (!readBrainRetentionPolicy(s).enabled) return policySkipMarker('brain_disabled')
   if (hasMeetingFlag(md, 'confidential')) return policySkipMarker('confidential')
   const ct = classifyMeetingDeterministic(md)
   if (!ct) return null
@@ -151,11 +173,13 @@ export function retainExtraction(
 
   const { extraction, report } = applyRetentionFilter(x, preparedText, route, policy)
   const out: MeetingExtraction = { ...extraction, call_type: callType }
-  if (route === 'sales' || route === 'delivery') {
+  if (policy.coaching && (route === 'sales' || route === 'delivery')) {
     // S3b: deterministic metrics from the whole saved transcript (not the overlapping windows), no model involved.
     const metrics = computeCallMetrics(md, nextStepFrom(out.opportunity, out.commitments))
     if (metrics) out.call_metrics = metrics
   }
+  // Coaching switched off: the model's "do differently" moments and the call metrics are never stored.
+  if (!policy.coaching && out.opportunity) out.opportunity = { ...out.opportunity, do_differently: [] }
   if (route === 'recruiting') {
     const f = readMeetingFields(md)
     out.retain_until = addMonths(f.date || f.start || '', policy.recruitingRetentionMonths)
@@ -168,7 +192,9 @@ export function retainExtraction(
     ...retentionAuditDetail(report, callType),
     pii_pre_extraction: stripContactPii(md).counts
   })
-  return out
+  emitBrainFilterEvent(filterEventFromReport(report))
+  // A person erased by a data-subject request stays erased when their meetings are extracted again (forget-suppress.ts).
+  return suppressForgotten(s, out).extraction
 }
 
 /** Ingest-log entry for a meeting that was deliberately not stored, plus the content-free audit event. */
@@ -202,4 +228,5 @@ export async function recordRetentionSkip(
     call_category: callType?.category ?? null,
     call_source: callType?.source ?? null
   })
+  emitBrainFilterEvent({ kind: 'skipped', reason })
 }

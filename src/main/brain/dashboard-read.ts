@@ -1,5 +1,7 @@
 import type { Settings } from '@shared/ipc'
 import { isSalesReadable } from '@shared/call-type-visibility'
+import { withoutCoaching } from '@shared/brain-coaching-gate'
+import { readBrainRetentionPolicy } from './retention-stage'
 import {
   loadIndexForStatus,
   loadGraph,
@@ -57,6 +59,7 @@ export async function readBrainDashboard(s: Settings) {
   ])
   // Source receipts bind private on-device paths/bytes to ingestion. Keep them Main-only even though the
   // dashboard needs the ordinary meeting refs and extraction fields.
+  const coachingAllowed = readBrainRetentionPolicy(s).coaching
   const stripMeetingReceipt = <T extends { sourceRootId?: string }>(meeting: T) => {
     const { sourceRootId: _sourceRootId, ...visible } = meeting
     return visible
@@ -78,7 +81,7 @@ export async function readBrainDashboard(s: Settings) {
     .filter((meeting): meeting is NonNullable<typeof meeting> => !!meeting && !!index.ingested[meeting.source_file]?.ok)
     .map((meeting) => {
       const { sourceDigest: _sourceDigest, sourceRootId: _sourceRootId, ...visible } = meeting
-      return visible
+      return coachingAllowed ? visible : withoutCoaching(visible)
     })
   return {
     index: publicIndex,

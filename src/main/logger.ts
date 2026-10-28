@@ -374,6 +374,10 @@ export type AuditEvent =
   | 'brain.reclassified'
   | 'brain.reingested_after_unflag'
   | 'brain.recruiting_retracted'
+  // S4: retention sweep and data-subject erasure receipts: counts and a short id hash, never content.
+  | 'brain.retention_sweep'
+  | 'brain.person_forgotten'
+  | 'brain.analyse_past'
   | 'brain.backfill.start'
   // M2-0033: scheduler decisions (backfill scan counts, deferrals, maintenance window) — counts and enums only, never paths or names.
   | 'scheduler.job'
@@ -455,6 +459,7 @@ export type AuditEvent =
   // rejected outright — the device keeps using its last known-good cached policy (or today's
   // defaults, if it never had one). Reason only, never the raw payload.
   | 'operator.model_policy.rejected'
+  | 'operator.brain_policy.rejected'
   // WP07: confirmed desktop commands run as tasks. Action id and reason only, never request arguments.
   // Metadata-only: the meeting speech worker thread was disabled for this launch (circuit breaker or load failure).
   | 'meeting.speech.worker.degraded'

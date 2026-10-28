@@ -90,7 +90,9 @@ describe('strictness-only merge into the effective retention policy', () => {
   it('the safest body is stricter than the default on every axis', () => {
     const p = resolveBrainRetentionPolicy(undefined, brainPolicyOverride(SAFEST_BRAIN_POLICY_BODY))
     expect(p).toMatchObject({ enabled: false, employment: 'exclude', opportunityPass: false, coaching: false })
-    expect(p.recruitingRetentionMonths).toBe(1)
+    // fail-closed never shortens retention: that could delete data on an offline first launch
+    expect(p.recruitingRetentionMonths).toBe(12)
+    expect(p.brainRetentionMonths).toBe(24)
     expect(p.confidential).toBe('exclude')
   })
 

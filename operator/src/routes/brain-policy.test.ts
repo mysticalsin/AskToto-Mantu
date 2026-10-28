@@ -6,7 +6,13 @@ import { hmacHex } from '../hmac'
 import { sha256Hex } from '../crypto'
 import type { D1DatabaseLike } from '../d1'
 import { memoryStore, type OperatorStore } from '../store'
-import { TEST_INGEST_SECRET, TEST_PROMPT_KEY, TEST_ADMIN_EMAILS, TEST_ADMIN_EMAIL, TEST_OWNER_EMAIL } from '../test-fixtures'
+import {
+  TEST_INGEST_SECRET,
+  TEST_PROMPT_KEY,
+  TEST_ADMIN_EMAILS,
+  TEST_ADMIN_EMAIL,
+  TEST_OWNER_EMAIL
+} from '../test-fixtures'
 import { ingestCanonical, OPERATOR_HMAC_HEADERS } from '../../../src/shared/operator-hmac'
 import {
   DEFAULT_BRAIN_POLICY_BODY,
@@ -75,7 +81,13 @@ const put = (db: D1DatabaseLike, body: unknown, access: unknown, store: Operator
     { store, now: at }
   )
 
-async function signed(path: string, method: string, body: string, secret = TEST_INGEST_SECRET, device = 'd'.repeat(32)) {
+async function signed(
+  path: string,
+  method: string,
+  body: string,
+  secret = TEST_INGEST_SECRET,
+  device = 'd'.repeat(32)
+) {
   const ts = String(NOW)
   const nonce = randomUUID()
   const sig = await hmacHex(secret, ingestCanonical(ts, nonce, device, await sha256Hex(body)))
@@ -99,14 +111,24 @@ describe('admin brain policy routes', () => {
       ['PUT', '/v1/admin/brain-policy.json'],
       ['GET', '/v1/admin/brain-privacy.json']
     ] as const) {
-      const res = await handleRequest(new Request(`https://operator.test${path}`, { method, ...(method === 'PUT' ? { body: '{}' } : {}) }), env(), { access: nobody } as never, { store: memoryStore(), now: NOW })
+      const res = await handleRequest(
+        new Request(`https://operator.test${path}`, { method, ...(method === 'PUT' ? { body: '{}' } : {}) }),
+        env(),
+        { access: nobody } as never,
+        { store: memoryStore(), now: NOW }
+      )
       expect(res.status).toBe(401)
     }
   })
 
   it('GET reports null policy and the caller owner state', async () => {
     const get = (access: unknown) =>
-      handleRequest(new Request('https://operator.test/v1/admin/brain-policy.json'), { ...env(), DB: sqliteD1(freshDb()) }, { access } as never, { store: memoryStore(), now: NOW })
+      handleRequest(
+        new Request('https://operator.test/v1/admin/brain-policy.json'),
+        { ...env(), DB: sqliteD1(freshDb()) },
+        { access } as never,
+        { store: memoryStore(), now: NOW }
+      )
     expect(await (await get(ownerAccess)).json()).toMatchObject({ ok: true, policy: null, isOwner: true })
     expect(await (await get(adminAccess)).json()).toMatchObject({ isOwner: false })
   })
@@ -118,15 +140,32 @@ describe('admin brain policy routes', () => {
     expect(res.status).toBe(403)
     expect(await store.listAudit(10, { action: 'brain-policy.denied' })).toHaveLength(1)
     expect(await store.listAudit(10, { action: 'brain-policy.update' })).toHaveLength(0)
-    const get = await handleRequest(new Request('https://operator.test/v1/admin/brain-policy.json'), { ...env(), DB: db }, { access: ownerAccess } as never, { store, now: NOW })
+    const get = await handleRequest(
+      new Request('https://operator.test/v1/admin/brain-policy.json'),
+      { ...env(), DB: db },
+      { access: ownerAccess } as never,
+      { store, now: NOW }
+    )
     expect(((await get.json()) as { policy: unknown }).policy).toBeNull()
   })
 
   it('the owner saves, it is audited with before/after, and a tightening save follows a tightening save', async () => {
     const db = sqliteD1(freshDb())
     const store = memoryStore()
-    expect((await put(db, { ...DEFAULT_BRAIN_POLICY_BODY, brainRetentionMonths: 12 }, ownerAccess, store)).status).toBe(200)
-    expect((await put(db, { ...DEFAULT_BRAIN_POLICY_BODY, brainRetentionMonths: 6, coaching: false }, ownerAccess, store, NOW + 5)).status).toBe(200)
+    expect((await put(db, { ...DEFAULT_BRAIN_POLICY_BODY, brainRetentionMonths: 12 }, ownerAccess, store)).status).toBe(
+      200
+    )
+    expect(
+      (
+        await put(
+          db,
+          { ...DEFAULT_BRAIN_POLICY_BODY, brainRetentionMonths: 6, coaching: false },
+          ownerAccess,
+          store,
+          NOW + 5
+        )
+      ).status
+    ).toBe(200)
     const rows = await store.listAudit(10, { action: 'brain-policy.update' })
     expect(rows).toHaveLength(2)
     expect(rows[0]?.detail).toContain('brainRetentionMonths')
@@ -147,8 +186,21 @@ describe('admin brain policy routes', () => {
 
   it('serves the content-free filter report to admins', async () => {
     const store = memoryStore()
-    await store.insertEvent({ id: 'b1', ts: NOW - 10, kind: 'brain_filter', actor: null, device_id: 'd', country: null, detail: 's:confidential' })
-    const res = await handleRequest(new Request('https://operator.test/v1/admin/brain-privacy.json'), env(), { access: adminAccess } as never, { store, now: NOW })
+    await store.insertEvent({
+      id: 'b1',
+      ts: NOW - 10,
+      kind: 'brain_filter',
+      actor: null,
+      device_id: 'd',
+      country: null,
+      detail: 's:confidential'
+    })
+    const res = await handleRequest(
+      new Request('https://operator.test/v1/admin/brain-privacy.json'),
+      env(),
+      { access: adminAccess } as never,
+      { store, now: NOW }
+    )
     const body = (await res.json()) as { report: { skipped: number; skippedByReason: Record<string, number> } }
     expect(body.report.skipped).toBe(1)
     expect(body.report.skippedByReason.confidential).toBe(1)
@@ -157,27 +209,72 @@ describe('admin brain policy routes', () => {
 
 describe('GET /v1/brain-policy (device)', () => {
   it('signs "not managed" so a forged null cannot be mistaken for it', async () => {
-    const res = await handleRequest(await signed('/v1/brain-policy', 'GET', ''), { ...env(), DB: sqliteD1(freshDb()) }, {}, { store: memoryStore(), now: NOW })
+    const res = await handleRequest(
+      await signed('/v1/brain-policy', 'GET', ''),
+      { ...env(), DB: sqliteD1(freshDb()) },
+      {},
+      { store: memoryStore(), now: NOW }
+    )
     const body = (await res.json()) as { policy: unknown; issuedAt: number; signature: string }
     expect(body.policy).toBeNull()
-    expect(await verifyBrainPolicyPayload(TEST_INGEST_SECRET, canonicalUnmanagedBrainPolicyPayload(body.issuedAt), body.signature)).toBe(true)
+    expect(
+      await verifyBrainPolicyPayload(
+        TEST_INGEST_SECRET,
+        canonicalUnmanagedBrainPolicyPayload(body.issuedAt),
+        body.signature
+      )
+    ).toBe(true)
   })
 
   it('returns the saved policy signed with the secret the request proved', async () => {
     const db = sqliteD1(freshDb())
     await put(db, { ...DEFAULT_BRAIN_POLICY_BODY, employment: 'exclude' }, ownerAccess)
-    const res = await handleRequest(await signed('/v1/brain-policy', 'GET', ''), { ...env(), DB: db }, {}, { store: memoryStore(), now: NOW })
+    const res = await handleRequest(
+      await signed('/v1/brain-policy', 'GET', ''),
+      { ...env(), DB: db },
+      {},
+      { store: memoryStore(), now: NOW }
+    )
     const body = (await res.json()) as { policy: BrainPolicyDocument; signature: string }
     expect(body.policy.employment).toBe('exclude')
-    expect(await verifyBrainPolicyPayload(TEST_INGEST_SECRET, canonicalBrainPolicyPayload(body.policy), body.signature)).toBe(true)
-    expect(await verifyBrainPolicyPayload(TEST_INGEST_SECRET, canonicalBrainPolicyPayload({ ...body.policy, employment: 'recruiting' }), body.signature)).toBe(false)
+    expect(
+      await verifyBrainPolicyPayload(TEST_INGEST_SECRET, canonicalBrainPolicyPayload(body.policy), body.signature)
+    ).toBe(true)
+    expect(
+      await verifyBrainPolicyPayload(
+        TEST_INGEST_SECRET,
+        canonicalBrainPolicyPayload({ ...body.policy, employment: 'recruiting' }),
+        body.signature
+      )
+    ).toBe(false)
   })
 
   it('rejects unsigned and wrongly signed requests, and non-GET methods', async () => {
     const e = { ...env(), DB: sqliteD1(freshDb()) }
-    expect((await handleRequest(new Request('https://operator.test/v1/brain-policy'), e, {}, { store: memoryStore(), now: NOW })).status).toBe(401)
-    expect((await handleRequest(await signed('/v1/brain-policy', 'GET', '', 'wrong'), e, {}, { store: memoryStore(), now: NOW })).status).toBe(401)
-    expect((await handleRequest(await signed('/v1/brain-policy', 'POST', '{}'), e, {}, { store: memoryStore(), now: NOW })).status).toBe(405)
+    expect(
+      (
+        await handleRequest(
+          new Request('https://operator.test/v1/brain-policy'),
+          e,
+          {},
+          { store: memoryStore(), now: NOW }
+        )
+      ).status
+    ).toBe(401)
+    expect(
+      (
+        await handleRequest(
+          await signed('/v1/brain-policy', 'GET', '', 'wrong'),
+          e,
+          {},
+          { store: memoryStore(), now: NOW }
+        )
+      ).status
+    ).toBe(401)
+    expect(
+      (await handleRequest(await signed('/v1/brain-policy', 'POST', '{}'), e, {}, { store: memoryStore(), now: NOW }))
+        .status
+    ).toBe(405)
   })
 })
 
@@ -199,13 +296,20 @@ describe('brain_filter ingest', () => {
     expect(res.status).toBe(200)
     const events = (await store.listEvents(10)).filter((e) => e.kind === 'brain_filter')
     expect(events).toHaveLength(1)
-    expect(events[0]?.detail).toBe('f:special=2,personal=1,protected=0,contact=3,evidence=1,outofscope=0,kept=9,dropped=4')
+    expect(events[0]?.detail).toBe(
+      'f:special=2,personal=1,protected=0,contact=3,evidence=1,outofscope=0,kept=9,dropped=4'
+    )
     expect(JSON.stringify(events)).not.toMatch(/alice|diagnosis|verbatim|acme/i)
   })
 
   it('ignores a malformed or free-text detail and dedupes a replay', async () => {
     const store = memoryStore()
-    await post(store, { event: 'brain_filter', id: 'bf-2', ts: NOW, detail: 'Alice Example was rejected because of age' })
+    await post(store, {
+      event: 'brain_filter',
+      id: 'bf-2',
+      ts: NOW,
+      detail: 'Alice Example was rejected because of age'
+    })
     await post(store, { event: 'brain_filter', id: 'bf-3', ts: NOW, detail: 's:employment_excluded' })
     await post(store, { event: 'brain_filter', id: 'bf-3', ts: NOW, detail: 's:employment_excluded' })
     const events = (await store.listEvents(10)).filter((e) => e.kind === 'brain_filter')

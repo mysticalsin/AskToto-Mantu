@@ -12,7 +12,14 @@ describe('renderBrain', () => {
 
   it('offers only the permitted controls and states what is fixed', async () => {
     const html = renderBrain(await fixtureDashboard(), CTX)
-    for (const name of ['enabled', 'recruiting', 'recruitingRetentionMonths', 'brainRetentionMonths', 'opportunityPass', 'coaching'])
+    for (const name of [
+      'enabled',
+      'recruiting',
+      'recruitingRetentionMonths',
+      'brainRetentionMonths',
+      'opportunityPass',
+      'coaching'
+    ])
       expect(html).toContain(`name="${name}"`)
     expect(html).toContain('max="24"')
     expect(html).toContain('max="12"')

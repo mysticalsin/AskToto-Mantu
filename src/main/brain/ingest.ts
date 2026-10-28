@@ -48,7 +48,7 @@ import {
 import { refreshDustCliSession } from '../dustcli'
 import { auditLog, mainLog } from '../logger'
 import { okLedgerRecord, recordRetentionSkip, retainExtraction, retentionGate } from './retention-stage'
-import { runOpportunityPass } from './opportunity-pass'
+import { runGatedOpportunityPass } from './opportunity-gate'
 import { redactPathsInError } from './ingest-error-redact'
 import { appendTimeSavedEvent } from '../time-saved-log'
 import { estimateSecondBrainMinutes } from '@shared/time-saved-events'
@@ -154,7 +154,7 @@ function hasUsableProviderForRoute(s: Settings, route: IngestRoute = 'default'):
  *  keep on-device. Otherwise, when localLlm.fallback is on and local is ready, local is appended as
  *  the LAST candidate after the whole cloud waterfall — so a meeting still gets indexed when every cloud
  *  provider is down or none is configured, instead of never being indexed at all. */
-function pickProviderCandidates(s: Settings, route: IngestRoute = 'default'): IntelligencePassCandidate[] {
+export function pickProviderCandidates(s: Settings, route: IngestRoute = 'default'): IntelligencePassCandidate[] {
   // Update Intelligence button only: Local first when ready, configured API once as failover.
   // Must not reuse the default cloud-first waterfall, or a ready Local would be skipped.
   if (route === 'intelligence-pass') return pickIntelligencePassCandidates(s)
@@ -362,7 +362,7 @@ async function runCompletionYielding(
  *  attempt to that ONE already-eligible candidate — used to pin the JSON-reminder retry (see
  *  extractMeeting) to the SAME provider that produced the malformed output, rather than restarting the
  *  waterfall. Returns the provider that actually served the completion. */
-async function runCompletion(
+export async function runCompletion(
   s: Settings,
   system: string,
   userText: string,
@@ -460,7 +460,7 @@ async function extractMeeting(
   const preparedText = windows.join('\n')
   const complete = (sys: string, user: string, id: string) => runCompletion(s, sys, user, id, undefined, route)
   const verified = verifyExtraction(combined, preparedText)
-  const extraction = await runOpportunityPass({ local: fit.local, complete }, verified, transcriptMd, windows)
+  const extraction = await runGatedOpportunityPass(s, { local: fit.local, complete }, verified, transcriptMd, windows)
   return { extraction, preparedText }
 }
 

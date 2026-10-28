@@ -52,7 +52,8 @@ export function registerBrainPolicyRoutes(): void {
         return json({ ok: false, error: 'Only the owner may change the brain policy.', code: 'not-owner' }, 403)
       }
       const body = (await request.json().catch(() => null)) as unknown
-      if (!body || typeof body !== 'object' || Array.isArray(body)) return json({ ok: false, error: 'invalid json' }, 400)
+      if (!body || typeof body !== 'object' || Array.isArray(body))
+        return json({ ok: false, error: 'invalid json' }, 400)
       const before = await readBrainPolicy(ctx.env.DB)
       const result = await writeBrainPolicy(ctx.env.DB, body, ctx.email, ctx.now)
       if (!result.ok) return json({ ok: false, error: result.error }, result.error === 'db unbound' ? 503 : 400)
@@ -60,7 +61,10 @@ export function registerBrainPolicyRoutes(): void {
         ctx,
         'brain-policy.update',
         null,
-        safeAuditText(`before ${JSON.stringify(before ? stripMeta(before) : null)} after ${JSON.stringify(stripMeta(result.policy))}`, 500)
+        safeAuditText(
+          `before ${JSON.stringify(before ? stripMeta(before) : null)} after ${JSON.stringify(stripMeta(result.policy))}`,
+          500
+        )
       )
       return json({ ok: true, policy: result.policy })
     }
@@ -78,7 +82,11 @@ export interface BrainPolicyFetchEnv {
 }
 
 /** `GET /v1/brain-policy`, device-authenticated. `null` policy = "not managed" (the plan defaults), never an error. */
-export async function handleBrainPolicyFetch(env: BrainPolicyFetchEnv, request: Request, now: number): Promise<Response> {
+export async function handleBrainPolicyFetch(
+  env: BrainPolicyFetchEnv,
+  request: Request,
+  now: number
+): Promise<Response> {
   const policy = await readBrainPolicy(env.DB)
   const licenseToken = request.headers.get(OPERATOR_LICENSE_HEADER)?.trim()
   const secret = licenseToken || env.OPERATOR_INGEST_SECRET

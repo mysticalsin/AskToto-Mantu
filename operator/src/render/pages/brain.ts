@@ -29,7 +29,8 @@ export const BRAIN_SKIP_LABELS: Record<(typeof BRAIN_SKIP_REASONS)[number], stri
   employment_excluded: 'Interviews (recruiting switched off)',
   personal: 'Personal calls',
   unclassified: 'Waiting for a call type',
-  brain_disabled: 'Brain switched off'
+  brain_disabled: 'Brain switched off',
+  retention_expired: 'Past the retention limit'
 }
 
 function script(nonce: string): string {

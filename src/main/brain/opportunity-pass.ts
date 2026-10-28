@@ -32,6 +32,8 @@ import { classifyMeetingDeterministic } from './retention-stage'
 export interface OpportunityPort {
   /** True when the first eligible provider is the on-device model. */
   local: boolean
+  /** false (policy: opportunity analysis off): the pass does not run and no opportunity block is written. */
+  enabled?: boolean
   complete: (system: string, user: string, id: string) => Promise<{ text: string; provider: string }>
 }
 
@@ -142,7 +144,7 @@ export async function runOpportunityPass(
   md: string,
   windows: readonly string[]
 ): Promise<MeetingExtraction> {
-  if (x.retention_skipped) return x
+  if (x.retention_skipped || port.enabled === false) return x
   const callType = resolveCallType(classifyMeetingDeterministic(md), x.call_type)
   const route = routeFor(callType)
   if (route !== 'sales' && route !== 'delivery') return x

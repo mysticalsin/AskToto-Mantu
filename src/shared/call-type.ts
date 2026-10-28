@@ -18,7 +18,14 @@ export const CallTypeSourceSchema = z.enum(['user', 'mode', 'calendar', 'model']
 export type CallTypeSource = z.infer<typeof CallTypeSourceSchema>
 
 /** Why a meeting was not extracted into the brain (content-free reason codes). */
-export const RetentionSkipReasonSchema = z.enum(['confidential', 'employment_excluded', 'personal', 'unclassified', 'brain_disabled'])
+export const RetentionSkipReasonSchema = z.enum([
+  'confidential',
+  'employment_excluded',
+  'personal',
+  'unclassified',
+  'brain_disabled',
+  'retention_expired'
+])
 export type RetentionSkipReason = z.infer<typeof RetentionSkipReasonSchema>
 
 export const CALL_TYPE_MIN_CONFIDENCE = 0.7

@@ -426,12 +426,18 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     leavesDeviceDetail: `${OPERATOR_REPORTING_DISCLOSURE} ${OPERATOR_REPORTING_DETAIL}`,
     retention: NOT_YET_STATED,
     howToDelete: 'Your organisation controls this; see Organisation reporting in Settings › Privacy.',
-    userDataEntries: ['managed-config.json', 'operator-queue.json', 'model-policy-cache.json'],
+    userDataEntries: [
+      'managed-config.json',
+      'operator-queue.json',
+      'model-policy-cache.json',
+      'brain-policy-cache.json'
+    ],
     evidence: [
       'src/shared/operator',
       'src/main/operator-enrollment-runtime',
       'src/main/operator-queue',
-      'src/main/model-policy-client'
+      'src/main/model-policy-client',
+      'src/main/brain-policy-client'
     ]
   },
   {

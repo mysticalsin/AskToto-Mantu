@@ -70,7 +70,10 @@ export function resolveBrainRetentionPolicy(local?: unknown, admin?: unknown): B
       a.recruitingRetentionMonths,
       stricterMonths(l.recruitingRetentionMonths, d.recruitingRetentionMonths)
     ),
-    brainRetentionMonths: stricterMonths(a.brainRetentionMonths, stricterMonths(l.brainRetentionMonths, d.brainRetentionMonths)),
+    brainRetentionMonths: stricterMonths(
+      a.brainRetentionMonths,
+      stricterMonths(l.brainRetentionMonths, d.brainRetentionMonths)
+    ),
     // `enabled` is an admin decision only: a local setting cannot pause the brain through this object.
     enabled: a.enabled !== false,
     opportunityPass: !off('opportunityPass'),
