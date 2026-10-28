@@ -523,6 +523,10 @@ async function routeRequest(request: Request, env: Env, ctx: AccessCtx, opts: Ha
       return json({ ok: false, error: 'rate limited', retryAfterMs: RATE_WINDOW_MS }, 429)
     }
     const geo = opts.geo ?? geoFromRequest(request)
+    if ((url.pathname === '/v1/heartbeat' || url.pathname === '/v1/ingest') && !isJsonObjectBody(bodyText)) {
+      // A validly signed device can still send junk: refuse it as a client error, never a Worker 500 (STRESS-D4).
+      return json({ ok: false, error: 'invalid body' }, 400)
+    }
     if (url.pathname === '/v1/heartbeat') return heartbeat(store, hmac.deviceId, bodyText, now, geo, hmac.license)
     if (url.pathname === '/v1/skills/manifest') return manifest(store)
     if (url.pathname === '/v1/integrations') {
@@ -612,6 +616,17 @@ async function dropUnprovenLicenseClaim(
   const issued = claimed ? await store.getIssuedLicense(claimed) : null
   if (!(issued && issued.activated_device === deviceId)) {
     for (const k of ['licenseId', 'license', 'licenseLast4']) delete body[k]
+  }
+}
+
+/** True when the body is empty or a JSON object (not null, an array or a scalar). Never throws. */
+function isJsonObjectBody(bodyText: string): boolean {
+  if (!bodyText) return true
+  try {
+    const parsed: unknown = JSON.parse(bodyText)
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+  } catch {
+    return false
   }
 }
 

@@ -66,7 +66,9 @@ describe('HMAC ingest', () => {
   it('uses the signed durable device ID when queued metadata omits a transient seat hash', async () => {
     const store = memoryStore()
     const deviceId = 'durable-device-1'
-    const req = await signedRequest('/v1/ingest', JSON.stringify({ id: 'queued-without-seat-hash', ts: NOW }), { deviceId })
+    const req = await signedRequest('/v1/ingest', JSON.stringify({ id: 'queued-without-seat-hash', ts: NOW }), {
+      deviceId
+    })
 
     const res = await handleRequest(req, env(), {}, { store, now: NOW })
 
@@ -77,19 +79,22 @@ describe('HMAC ingest', () => {
   it('accepts a valid legacy Ask but stores only approved metadata, never question content or ciphertext', async () => {
     const store = memoryStore()
     const question = 'How do I close a consulting offer this week?'
-    const req = await signedRequest('/v1/ingest', JSON.stringify({
-      id: 'ask-1',
-      mode: 'private customer strategy',
-      skillId: 'interview',
-      question,
-      questionType: 'how-to',
-      cacheRead: 800,
-      cacheWrite: 200,
-      cacheUncached: 40,
-      cacheStatus: 'hit',
-      provider: 'anthropic',
-      model: 'claude-sonnet-4-6'
-    }))
+    const req = await signedRequest(
+      '/v1/ingest',
+      JSON.stringify({
+        id: 'ask-1',
+        mode: 'private customer strategy',
+        skillId: 'interview',
+        question,
+        questionType: 'how-to',
+        cacheRead: 800,
+        cacheWrite: 200,
+        cacheUncached: 40,
+        cacheStatus: 'hit',
+        provider: 'anthropic',
+        model: 'claude-sonnet-4-6'
+      })
+    )
     const res = await handleRequest(req, env(), {}, { store, now: NOW })
     expect(res.status).toBe(200)
     const row = await store.getAsk('ask-1')
@@ -154,12 +159,7 @@ describe('Access on admin routes', () => {
     expect(res.status).toBe(401)
     expect(await res.json()).toEqual({ ok: false, error: 'Access required' })
     const homeJson = new Request('https://operator.test/', { headers: { accept: 'application/json' } })
-    const home = await handleRequest(
-      homeJson,
-      { ...env(), TEAM_DOMAIN: TEST_TEAM_DOMAIN },
-      {},
-      { store, now: NOW }
-    )
+    const home = await handleRequest(homeJson, { ...env(), TEAM_DOMAIN: TEST_TEAM_DOMAIN }, {}, { store, now: NOW })
     expect(home.status).toBe(302)
     expect(home.headers.get('location') || '').toMatch(/login/i)
     const postKeys = await handleRequest(
@@ -206,11 +206,30 @@ describe('Access on admin routes', () => {
   it('refuses legacy Ask reveal without decrypting stored ciphertext', async () => {
     const store = memoryStore()
     await store.insertAsk({
-      id: 'ask-3', device_id: 'device-a', ts: NOW, mode: 'answer', skill_id: null, skill_version: null,
-      provider: 'anthropic', model: 'claude', ttft_ms: null, total_ms: null, input_tokens: null,
-      output_tokens: null, cache_read: null, cache_write: null, cache_uncached: null, cache_status: null,
-      cache_ttl: null, outcome: null, rating: null, prompt_cipher: 'legacy-ciphertext', prompt_iv: 'legacy-iv',
-      preview: 'legacy private question', question_type: 'factual', path_tag: null
+      id: 'ask-3',
+      device_id: 'device-a',
+      ts: NOW,
+      mode: 'answer',
+      skill_id: null,
+      skill_version: null,
+      provider: 'anthropic',
+      model: 'claude',
+      ttft_ms: null,
+      total_ms: null,
+      input_tokens: null,
+      output_tokens: null,
+      cache_read: null,
+      cache_write: null,
+      cache_uncached: null,
+      cache_status: null,
+      cache_ttl: null,
+      outcome: null,
+      rating: null,
+      prompt_cipher: 'legacy-ciphertext',
+      prompt_iv: 'legacy-iv',
+      preview: 'legacy private question',
+      question_type: 'factual',
+      path_tag: null
     })
     const reveal = await handleRequest(
       new Request('https://operator.test/v1/admin/asks/ask-3'),
@@ -306,7 +325,12 @@ describe('health', () => {
     })
     await store.audit('a-1', NOW - 500, 'system', 'platform.heartbeat', null, 'events 0')
     const res = await handleRequest(new Request('https://operator.test/health'), env(), {}, { store, now: NOW })
-    const body = (await res.json()) as { d1: string; schema: string; lastIngestAt: number | null; lastCronAt: number | null }
+    const body = (await res.json()) as {
+      d1: string
+      schema: string
+      lastIngestAt: number | null
+      lastCronAt: number | null
+    }
     expect(body.d1).toBe('unbound')
     expect(body.schema).toBe('unbound')
     expect(body.lastIngestAt).toBe(NOW - 1000)
@@ -364,11 +388,16 @@ describe('packed console map and geo', () => {
         ip: '203.0.113.9'
       })
     )
-    const res = await handleRequest(req, env(), {}, {
-      store,
-      now: NOW,
-      geo: { country: 'FR', city: 'Paris', lat: 48.857, lon: 2.351 }
-    })
+    const res = await handleRequest(
+      req,
+      env(),
+      {},
+      {
+        store,
+        now: NOW,
+        geo: { country: 'FR', city: 'Paris', lat: 48.857, lon: 2.351 }
+      }
+    )
     expect(res.status).toBe(200)
     const seats = await store.listSeats()
     expect(seats[0]?.country).toBe('FR')
@@ -410,6 +439,28 @@ describe('packed console map and geo', () => {
   })
 })
 
+describe('hostile bodies on a validly signed request [STRESS-D4]', () => {
+  const hostile: Array<[string, string]> = [
+    ['not JSON', 'this is not json'],
+    ['a NUL byte', '{"os":"win"\u0000'],
+    ['JSON null', 'null'],
+    ['a JSON array', '[1,2,3]'],
+    ['a JSON string', '"x"']
+  ]
+  for (const path of ['/v1/heartbeat', '/v1/ingest']) {
+    for (const [label, bodyText] of hostile) {
+      it(`${path} answers 400, not a Worker 500, for ${label}, and writes nothing`, async () => {
+        const store = memoryStore()
+        const req = await signedRequest(path, bodyText)
+        const res = await handleRequest(req, env(), {}, { store, now: NOW })
+        expect(res.status).toBe(400)
+        expect(((await res.json()) as { ok: boolean }).ok).toBe(false)
+        expect(await store.listSeats()).toEqual([])
+      })
+    }
+  }
+})
+
 describe('CRM send board', () => {
   it('funnel counts are real rows; Retry on Failed does not auto-send', async () => {
     const store = memoryStore()
@@ -436,7 +487,11 @@ describe('CRM send board', () => {
     expect(before.crm.counts.failed).toBe(1)
     expect(before.crm.rows[0]?.status).toBe('failed')
     const retry = await handleRequest(
-      new Request('https://operator.test/v1/admin/crm/crm-1/retry', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }),
+      new Request('https://operator.test/v1/admin/crm/crm-1/retry', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}'
+      }),
       env(),
       { access: ownerAccess },
       { store, now: NOW }
@@ -470,10 +525,21 @@ describe('CRM send board', () => {
   it('stores only canonical CRM delivery metadata and clears legacy content-bearing columns', async () => {
     const store = memoryStore()
     await store.upsertCrm({
-      id: 'crm-ok', device_id: 'device-a', ts: NOW - 1, status: 'pending', title: 'Legacy Example Customer',
-      connector: 'plane', meeting_file: '/legacy/private.md', meeting_hash: 'aabbccddeeff0011',
-      last_error: 'Legacy customer error text', retry_requested: 0, attempt: 1, latency_ms: 10,
-      remote_id: 'legacy-deal', remote_url: 'https://crm.example/legacy-deal', action: 'legacy-action'
+      id: 'crm-ok',
+      device_id: 'device-a',
+      ts: NOW - 1,
+      status: 'pending',
+      title: 'Legacy Example Customer',
+      connector: 'plane',
+      meeting_file: '/legacy/private.md',
+      meeting_hash: 'aabbccddeeff0011',
+      last_error: 'Legacy customer error text',
+      retry_requested: 0,
+      attempt: 1,
+      latency_ms: 10,
+      remote_id: 'legacy-deal',
+      remote_url: 'https://crm.example/legacy-deal',
+      action: 'legacy-action'
     })
     const ingest = await signedRequest(
       '/v1/ingest',
@@ -495,9 +561,19 @@ describe('CRM send board', () => {
     expect((await handleRequest(ingest, env(), {}, { store, now: NOW })).status).toBe(200)
     const row = await store.getCrm('crm-ok')
     expect(row).toMatchObject({
-      id: 'crm-ok', status: 'success', title: 'CRM delivery', connector: 'plane', last_error: 'transient',
-      retry_requested: 0, attempt: 2, latency_ms: 345, meeting_file: null, meeting_hash: null,
-      remote_id: null, remote_url: null, action: null
+      id: 'crm-ok',
+      status: 'success',
+      title: 'CRM delivery',
+      connector: 'plane',
+      last_error: 'transient',
+      retry_requested: 0,
+      attempt: 2,
+      latency_ms: 345,
+      meeting_file: null,
+      meeting_hash: null,
+      remote_id: null,
+      remote_url: null,
+      action: null
     })
     expect(JSON.stringify(row)).not.toContain('Example Customer')
     expect(JSON.stringify(row)).not.toContain('deal-99')
@@ -507,8 +583,15 @@ describe('CRM send board', () => {
       { access: ownerAccess },
       { store, now: NOW }
     )
-    const body = (await dash.json()) as { crm: { rows: { title: string; error: string; remoteId: string | null; meetingHash: string | null }[] } }
-    expect(body.crm.rows[0]).toMatchObject({ title: 'CRM delivery', error: 'transient', remoteId: null, meetingHash: null })
+    const body = (await dash.json()) as {
+      crm: { rows: { title: string; error: string; remoteId: string | null; meetingHash: string | null }[] }
+    }
+    expect(body.crm.rows[0]).toMatchObject({
+      title: 'CRM delivery',
+      error: 'transient',
+      remoteId: null,
+      meetingHash: null
+    })
     expect(JSON.stringify(body)).not.toContain('/private/synthetic-home')
   })
 
@@ -516,20 +599,41 @@ describe('CRM send board', () => {
     const store = memoryStore()
     const privatePath = '/private/synthetic-home/Customer Alpha/private-meeting.md'
     const privateText = 'Customer Alpha acquisition plan'
-    const req = await signedRequest('/v1/heartbeat', JSON.stringify({
-      os: 'darwin', appVersion: '2.0.0', path: privatePath, text: privateText,
-      crm: [{
-        event: 'crm', id: 'crm-heartbeat', status: 'failed', connector: 'hubspot',
-        title: privateText, error: `timeout ${privateText}`, remoteId: 'customer-alpha-42',
-        remoteUrl: 'https://crm.example/customer-alpha-42', meetingHash: 'aabbccddeeff0011', action: 'send-private'
-      }]
-    }))
+    const req = await signedRequest(
+      '/v1/heartbeat',
+      JSON.stringify({
+        os: 'darwin',
+        appVersion: '2.0.0',
+        path: privatePath,
+        text: privateText,
+        crm: [
+          {
+            event: 'crm',
+            id: 'crm-heartbeat',
+            status: 'failed',
+            connector: 'hubspot',
+            title: privateText,
+            error: `timeout ${privateText}`,
+            remoteId: 'customer-alpha-42',
+            remoteUrl: 'https://crm.example/customer-alpha-42',
+            meetingHash: 'aabbccddeeff0011',
+            action: 'send-private'
+          }
+        ]
+      })
+    )
     expect((await handleRequest(req, env(), {}, { store, now: NOW })).status).toBe(200)
 
     const crm = await store.getCrm('crm-heartbeat')
     expect(crm).toMatchObject({
-      status: 'failed', title: 'CRM delivery', connector: 'hubspot', last_error: 'transient',
-      meeting_hash: null, remote_id: null, remote_url: null, action: null
+      status: 'failed',
+      title: 'CRM delivery',
+      connector: 'hubspot',
+      last_error: 'transient',
+      meeting_hash: null,
+      remote_id: null,
+      remote_url: null,
+      action: null
     })
     const events = await store.listEvents(10)
     const persisted = JSON.stringify({ crm, events })
@@ -640,7 +744,12 @@ describe('CRM send board', () => {
       )
       expect((await handleRequest(ingest, env(), {}, { store, now: NOW })).status).toBe(200)
     }
-    const page = await handleRequest(new Request('https://operator.test/'), env(), { access: ownerAccess }, { store, now: NOW })
+    const page = await handleRequest(
+      new Request('https://operator.test/'),
+      env(),
+      { access: ownerAccess },
+      { store, now: NOW }
+    )
     const html = await page.text()
     expect(html).toContain('data-retry="row-failed"')
     expect(html).toContain('data-retry="row-expired"')
