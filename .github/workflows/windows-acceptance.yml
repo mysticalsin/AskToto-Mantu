@@ -30,6 +30,11 @@ on:
     paths:
       - .github/workflows/windows-acceptance.yml
   workflow_dispatch:
+    inputs:
+      diag:
+        description: 'Run only the launch-as-user diagnostic job'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -46,8 +51,19 @@ env:
   ACC_REPORT_DIR: acceptance-report
 
 jobs:
+  launch-diag:
+    if: github.event_name == 'workflow_dispatch' && inputs.diag
+    name: Launch-as-user diagnostic
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: ./scripts/qa/windows-acceptance/launch-diag.ps1
+
   acceptance:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && !inputs.diag
     name: Windows acceptance (hosted VM)
     runs-on: windows-latest
     timeout-minutes: 180
