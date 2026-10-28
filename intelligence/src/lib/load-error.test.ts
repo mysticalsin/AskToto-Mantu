@@ -16,4 +16,13 @@ describe('friendlyLoadError (MI-4)', () => {
     const e = new Error('Live brain bridge unavailable')
     expect(friendlyLoadError(e)).toBe(e)
   })
+
+  it('shows the plain reason from a rejected IPC call, not the Electron wrapper [STRESS-D1]', () => {
+    const wrapped = new Error(
+      "Error invoking remote method 'brain:read': Error: Mantu Intelligence couldn't read your brain just now. Nothing was changed. Try again in a moment."
+    )
+    expect(friendlyLoadError(wrapped).message).toBe(
+      "Mantu Intelligence couldn't read your brain just now. Nothing was changed. Try again in a moment."
+    )
+  })
 })

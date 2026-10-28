@@ -742,6 +742,21 @@ export async function loadEntitySlugs(s: Settings, kind: 'person' | 'account' | 
   )
 }
 
+/** Like loadEntitySlugs, but null when the folder could not be listed at all (storage degraded or unreadable),
+ *  so a caller that must not mistake "cannot read" for "nothing there" can tell the two apart. */
+export async function loadEntitySlugsOrNull(
+  s: Settings,
+  kind: 'person' | 'account' | 'deal'
+): Promise<string[] | null> {
+  const names = await listBrainNames(s, join('entities', kind))
+  return names
+    ? names
+        .filter((f) => f.endsWith('.json'))
+        .map((f) => basename(f, '.json'))
+        .sort()
+    : null
+}
+
 export function listMeetingExtractions(s: Settings): string[] {
   const dir = join(brainDir(s), 'meetings')
   if (!existsSync(dir)) return []
