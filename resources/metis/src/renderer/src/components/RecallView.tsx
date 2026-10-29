@@ -1,11 +1,10 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Search,
   FolderOpen,
   FileDown,
   FileText,
   Network,
-  ExternalLink,
   ChevronLeft,
   Trash2,
   Pencil,
@@ -14,355 +13,46 @@ import {
   Lock
 } from 'lucide-react'
 import { TextButton } from './ui'
-import { AgentStatus, InlineOrb } from './AgentStatus'
-import { WorkProgressMeter } from './WorkProgressMeter'
-import { describeMeetingIndexProgress } from './work-progress'
-import { IntelligenceUpdateButton } from './IntelligenceUpdateButton'
-import { runIntelligenceUpdateClick } from '../lib/intelligence-update'
+import { AgentStatus } from './AgentStatus'
 import { beginHistoryRequest, type HistoryRequest } from '../lib/history-trace'
-import { brainStatusError, brainStatusIsWorking } from './brain-status-refresh'
-import { INTELLIGENCE_STATUS_UNAVAILABLE } from '@shared/intelligence-pass'
 import { accelLabel } from '../lib/keys'
-import { ImportQueue } from './ImportQueue'
+import { ImportQueueSection } from './ImportQueueSection'
 import { UpcomingSection } from './UpcomingSection'
-import { isImportDropFile, pickedFiles, skippedImportMessage } from './import-queue'
-import { RowDownloadButton, RowIcon, RowStatusChip, useRecallHydration } from './history/RowStatusChip'
+import { useImportQueue } from './useImportQueue'
+import { RowIcon, RowStatusChip, useRecallHydration } from './history/RowStatusChip'
+import { RowTrailing } from './history/RowTrailing'
+import { CallTypeFilterBar, useCallTypeFilter } from './history/call-type-filter'
 import { openOnRow, type RowHydration } from './history/hydration'
 import { DegradedBanner } from './history/DegradedBanner'
+import { GraphBar } from './history/GraphBar'
+import { Related } from './history/Related'
+import { fetchHistory, type HistoryItem } from './history/list-fetch'
+import { tabStopFile } from './history/list-keyboard'
+import { useRelistOnFocus } from './history/relist'
+import { useRowKeyboard } from './history/use-row-keyboard'
 import { armSlowNotice, degradedBanner, listBody, nextListPhase, type ListPhase } from './history/list-status'
-import type {
-  MeetingSummary,
-  RecallHit,
-  GraphStatus,
-  GraphRelated,
-  ImportAudioPickResult,
-  ImportAssetsProgress,
-  ImportJobView
-} from '@shared/ipc'
+import { RECALL_SEARCH_MAX_CHARS, searchCapNotice } from '@shared/recall-search'
+import type { MeetingSummary, RecallHit } from '@shared/ipc'
+import { useExportNotice } from '../features/export/ExportReceiptNotice'
+import {
+  formatDurationMin,
+  meetingIndexStatus,
+  meetingTime,
+  groupByLocalDate,
+  friendlyDate,
+  type MeetingIndexStatus
+} from './history/recall-view-helpers'
 
-// ---------------------------------------------------------------------------
-// Helpers duplicated from Review.tsx — DO NOT edit Review.tsx; it owns these.
-// Exception: the local-date-grouping helpers below (localDateKey / groupByLocalDate / friendlyDate)
-// had a same-shaped UTC/local mismatch bug in both copies, so both were fixed in lockstep — see the
-// identical (unexported) copy in Review.tsx's "Recent meetings" panel.
-// ---------------------------------------------------------------------------
+export {
+  friendlyDate,
+  groupByLocalDate,
+  localDateKey,
+  meetingIndexStatus,
+  type MeetingIndexStatus
+} from './history/recall-view-helpers'
 
-function formatDurationMin(min: number): string {
-  if (min < 60) return `${min}m`
-  const h = Math.floor(min / 60)
-  const m = min % 60
-  return m === 0 ? `${h}h` : `${h}h ${m}m`
-}
-
-function meetingTime(dateStr: string): string {
-  if (!dateStr) return ''
-  const d = new Date(dateStr)
-  if (isNaN(d.getTime())) return ''
-  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-}
-
-/**
- * Local (not UTC) calendar-day key for a timestamp, as "YYYY-MM-DD". Meetings are saved with a full
- * ISO instant (e.g. "2026-07-02T17:50:34.312Z"); truncating that string to its first 10 characters
- * grabs the UTC date, which is a different calendar day from the local one for roughly half of every
- * 24h cycle in any timezone west of UTC — so a meeting saved moments ago could key under "yesterday".
- * `toLocaleDateString('en-CA')` formats as plain YYYY-MM-DD using the LOCAL timezone, which keeps the
- * key anchored to the same wall-clock day the user actually sees. Exported for unit testing.
- */
-export function localDateKey(dateStr: string): string {
-  const d = new Date(dateStr)
-  if (isNaN(d.getTime())) return dateStr.slice(0, 10)
-  return d.toLocaleDateString('en-CA')
-}
-
-/** Group meetings by their LOCAL calendar day. Exported for unit testing. */
-export function groupByLocalDate(
-  meetings: (MeetingSummary | RecallHit)[]
-): [string, (MeetingSummary | RecallHit)[]][] {
-  const map = new Map<string, (MeetingSummary | RecallHit)[]>()
-  for (const m of meetings) {
-    const d = localDateKey(m.date)
-    if (!map.has(d)) map.set(d, [])
-    map.get(d)!.push(m)
-  }
-  return Array.from(map.entries())
-}
-
-/**
- * `dateKey` is a LOCAL "YYYY-MM-DD" string from `localDateKey`/`groupByLocalDate` — compared as a
- * plain string against today's/yesterday's own local keys (computed the same way), so the comparison
- * never re-enters ISO/UTC date parsing. The fallback display date is built from the key's numeric
- * y/m/d via the `Date(y, m, d)` constructor, which — unlike `new Date("YYYY-MM-DD")` — is specified to
- * construct local midnight, not UTC midnight. Exported for unit testing.
- */
-export function friendlyDate(dateKey: string): string {
-  const [y, m, d] = dateKey.split('-').map(Number)
-  if (!y || !m || !d) return dateKey
-  const today = new Date()
-  if (dateKey === today.toLocaleDateString('en-CA')) return 'Today'
-  const yesterday = new Date(today)
-  yesterday.setDate(today.getDate() - 1)
-  if (dateKey === yesterday.toLocaleDateString('en-CA')) return 'Yesterday'
-  return new Date(y, m - 1, d).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })
-}
-
-/** "1 meeting" / "2 meetings" (or an irregular plural like "person" → "people") — the Intelligence strip's
- *  counts below used to always render the plural noun, reading as "1 meetings · 1 people · 0 accounts". */
-function countLabel(count: number, singular: string, plural = `${singular}s`): string {
-  return `${count} ${count === 1 ? singular : plural}`
-}
-
-// T6 6d — per-meeting Mantu Intelligence status: the smallest-possible dot+tooltip on each row.
-export type MeetingIndexStatus = 'indexed' | 'pending' | 'failed'
-
-/** indexed (in the brain, ok) / failed (last extraction returned ok:false) / pending (a backfill/live
- *  ingest was requested but this file hasn't settled either way yet) / null (no ingest signal at all —
- *  brain status hasn't loaded yet, or a backfill was never requested). Exported for unit testing. */
-export function meetingIndexStatus(
-  file: string,
-  ingest: { indexed: ReadonlySet<string>; failed: ReadonlySet<string>; backfillRequested: boolean } | null
-): MeetingIndexStatus | null {
-  if (!ingest) return null
-  if (ingest.indexed.has(file)) return 'indexed'
-  if (ingest.failed.has(file)) return 'failed'
-  return ingest.backfillRequested ? 'pending' : null
-}
-
-// ---------------------------------------------------------------------------
-// Knowledge-graph status bar — unchanged from original
-// ---------------------------------------------------------------------------
-
-function formatLastIndexedAt(at?: number): string {
-  if (!at || !Number.isFinite(at) || at <= 0) return ''
-  return new Date(at).toLocaleString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit'
-  })
-}
-
-function GraphBar({
-  onOpenSettings,
-  onDashboardOpen
-}: {
-  onOpenSettings?: () => void
-  /** Called once the full Mantu Intelligence dashboard window actually opened successfully. */
-  onDashboardOpen?: () => void
-}): JSX.Element | null {
-  // Mantu Intelligence — the meeting brain (people, accounts, deals, win/loss reasons, graph).
-  // Replaces the old graphify note-graph as the "open graph" surface in History.
-  const [brain, setBrain] = useState<import('@shared/brain').BrainStatus | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [statusError, setStatusError] = useState<string | null>(null)
-  // Distinguishes the deferred "no-provider" error (fixable via Settings → AI) from any other backfill
-  // failure (network blip, etc.) — only the former gets an Open Settings action below.
-  const [noProvider, setNoProvider] = useState(false)
-  const applyStatus = (st: import('@shared/brain').BrainStatus | null): void => {
-    setBrain(st)
-    setStatusError(st ? null : INTELLIGENCE_STATUS_UNAVAILABLE)
-    if (st?.intelligenceIndex?.running) setError(null)
-  }
-  useEffect(() => {
-    void window.toto
-      .brainStatus()
-      .then(applyStatus)
-      .catch(() => setStatusError(INTELLIGENCE_STATUS_UNAVAILABLE))
-  }, [])
-
-  // Historical batches and newly saved/imported meetings both update in main. Keep a lightweight status
-  // poll alive while this panel is visible: a live job can start after this component mounted, and a
-  // permanent 5s idle poll is cheaper and more reliable than a filesystem watcher over OneDrive.
-  const liveRunning = !!brain?.live?.running
-  const preparing = !!brain?.backfill?.preparing
-  const brainWorking = brainStatusIsWorking(brain) || busy
-  useEffect(() => {
-    const iv = setInterval(() => {
-      void window.toto
-        .brainStatus()
-        .then(applyStatus)
-        .catch(() => setStatusError(INTELLIGENCE_STATUS_UNAVAILABLE))
-    }, brainWorking ? 1000 : 5000)
-    return () => clearInterval(iv)
-  }, [brainWorking])
-
-  const backfill = async (): Promise<void> => {
-    setBusy(true)
-    setError(null)
-    setNoProvider(false)
-    try {
-      const { error: clickError } = await runIntelligenceUpdateClick(() => window.toto.brainBackfill())
-      if (clickError) {
-        setError(clickError)
-        setNoProvider(/provider/i.test(clickError))
-        return
-      }
-      applyStatus(await window.toto.brainStatus())
-    } catch {
-      setStatusError(INTELLIGENCE_STATUS_UNAVAILABLE)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const openDashboard = async (): Promise<void> => {
-    const r = await window.toto.brainOpenDashboard().catch((e) => ({ ok: false, error: String(e) }))
-    if (!r.ok) setError(r.error || 'Could not open Mantu Intelligence.')
-    else onDashboardOpen?.()
-  }
-
-  const backfilling = !!brain?.backfill?.running || preparing
-  const livePending = brain?.live?.pending ?? 0
-  const backfillFailed = brain?.backfill?.failed ?? 0
-  const indexProgress = brain?.backfill ? describeMeetingIndexProgress(brain.backfill) : null
-  const lastIndexed = formatLastIndexedAt(brain?.lastIndexedAt)
-  const updating = brainWorking
-  const displayError = error || statusError || brainStatusError(brain)
-  return (
-    <div className="rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.03] px-3 py-2">
-      <div className="flex items-center justify-between gap-2">
-        <div className="min-w-0 flex-1 text-[11px] text-[color:var(--color-ink-2)]">
-          <div className="flex items-center gap-1.5">
-            <Network size={12} className="shrink-0 text-[var(--color-accent)]" />
-            {displayError ? (
-              <span className="text-[var(--color-danger)]">{displayError}</span>
-            ) : updating ? (
-              <span aria-atomic="true" aria-live="polite">
-                {backfilling && indexProgress
-                  ? indexProgress.label
-                  : liveRunning
-                    ? `Updating Intelligence from ${livePending} new meeting${livePending === 1 ? '' : 's'}…`
-                    : 'Updating…'}
-              </span>
-            ) : backfillFailed > 0 && indexProgress ? (
-              <span className="text-[var(--color-danger)]" role="alert">
-                {indexProgress.label}. Retry Update Intelligence after checking AI settings.
-              </span>
-            ) : brain && brain.meetings > 0 ? (
-              <>
-                Intelligence · {countLabel(brain.meetings, 'meeting')} · {countLabel(brain.people, 'person', 'people')} ·{' '}
-                {countLabel(brain.accounts, 'account')}
-                {brain.deals > 0 ? ` · ${countLabel(brain.deals, 'deal')}` : ''}
-              </>
-            ) : (
-              'Mantu Intelligence: build a brain from your meetings.'
-            )}
-          </div>
-          {lastIndexed && !displayError && !updating && (
-            <div className="mt-0.5 text-[10px] text-[color:var(--color-ink-3)]">Last indexed {lastIndexed}</div>
-          )}
-          {updating && (
-            <div className="mt-1.5 flex items-center gap-2">
-              <InlineOrb kind="searching" />
-              {backfilling && indexProgress && (
-                <WorkProgressMeter
-                  active
-                  ariaLabel="Mantu Intelligence meeting index progress"
-                  className="min-w-0 flex-1"
-                  percent={indexProgress.percent}
-                  valueText={indexProgress.valueText}
-                />
-              )}
-            </div>
-          )}
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-          {noProvider && onOpenSettings && <TextButton onClick={onOpenSettings}>Open Settings</TextButton>}
-          <IntelligenceUpdateButton
-            variant="text"
-            updating={updating}
-            disabled={busy}
-            onClick={() => void backfill()}
-          />
-          <TextButton onClick={() => void openDashboard()} title="Open the Mantu Intelligence dashboard">
-            <ExternalLink size={11} /> Mantu Intelligence
-          </TextButton>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-// ---------------------------------------------------------------------------
-// Inline connections panel — unchanged from original
-// ---------------------------------------------------------------------------
-
-function Related({
-  file,
-  onOpen
-}: {
-  file: string
-  onOpen: (file: string) => void
-}): JSX.Element {
-  const [data, setData] = useState<GraphRelated | null>(null)
-  useEffect(() => {
-    let alive = true
-    window.toto
-      .graphifyRelated(file)
-      .then((r) => alive && setData(r))
-      .catch(() => {})
-    return () => {
-      alive = false
-    }
-  }, [file])
-
-  if (!data)
-    return (
-      <div className="px-2 py-1 text-[11px] text-[color:var(--color-ink-3)]">
-        Loading connections…
-      </div>
-    )
-  if (!data.ok)
-    return (
-      <div className="px-2 py-1 text-[11px] text-[color:var(--color-ink-3)]">
-        {data.error || 'No graph yet.'}
-      </div>
-    )
-  if (data.topics.length === 0 && data.notes.length === 0)
-    return (
-      <div className="px-2 py-1 text-[11px] text-[color:var(--color-ink-3)]">
-        No connections found yet.
-      </div>
-    )
-
-  return (
-    <div className="flex flex-col gap-1.5 px-2 py-1.5">
-      {data.topics.length > 0 && (
-        <div className="flex flex-wrap gap-1">
-          {data.topics.map((t) => (
-            <span
-              key={t}
-              className="truncate max-w-full rounded-full bg-[var(--color-accent-soft)] px-2 py-0.5 text-[10px] font-medium text-[color:var(--color-accent-text)]"
-            >
-              {t}
-            </span>
-          ))}
-        </div>
-      )}
-      {data.notes.map((n) => (
-        <button
-          key={n.file}
-          type="button"
-          onClick={() => onOpen(n.file)}
-          className="no-drag focus-ring flex flex-col gap-0.5 rounded-lg px-2 py-1 text-left hover:bg-white/[0.06]"
-        >
-          <span className="truncate text-[12px] text-[color:var(--color-ink)]">{n.title}</span>
-          {n.via.length > 0 && (
-            <span className="truncate text-[10px] text-[color:var(--color-ink-3)]">
-              via {n.via.join(', ')}
-            </span>
-          )}
-        </button>
-      ))}
-    </div>
-  )
-}
-
-// Cap the first paint of the meeting list to the most recent N — a daily user can accumulate hundreds of
-// saved meetings, and rendering all of them (grouped, per-row) on every keystroke in the search box (which
-// re-renders before the debounced IPC search even replaces `items`) visibly stutters. The "Show all"
-// button below opts into the full list once the user actually wants it.
+// Cap the first paint to the most recent N: a daily user accumulates hundreds of meetings, and rendering all of
+// them on every keystroke (before the debounced search replaces `items`) stutters. "Show all" opts into the rest.
 const INITIAL_RENDER_CAP = 100
 
 // ---------------------------------------------------------------------------
@@ -374,6 +64,7 @@ const INITIAL_RENDER_CAP = 100
 export const MeetingRow = memo(function MeetingRow({
   meeting,
   isSelected,
+  isTabStop = true,
   isActive,
   isDeleting,
   isEditing,
@@ -397,6 +88,8 @@ export const MeetingRow = memo(function MeetingRow({
 }: {
   meeting: MeetingSummary | RecallHit
   isSelected: boolean
+  /** The one row whose buttons are Tab stops (roving tabindex); Up/Down move between rows. Default: every row. */
+  isTabStop?: boolean
   isActive: boolean
   isDeleting: boolean
   /** This row's inline rename input is open. */
@@ -429,6 +122,7 @@ export const MeetingRow = memo(function MeetingRow({
   onCancelEdit: () => void
 }): JSX.Element {
   const m = meeting
+  const tab = isTabStop ? undefined : -1
   const hit = 'snippet' in m ? (m as RecallHit) : null
   // One string for both the pointer tooltip and the accessible name — the dot is this row's only
   // per-meeting surface of the failure reason, so the two must never drift apart.
@@ -475,6 +169,9 @@ export const MeetingRow = memo(function MeetingRow({
           <>
             <button
               type="button"
+              data-meeting-row={m.file}
+              data-not-downloaded={m.notDownloaded ? 'true' : undefined}
+              tabIndex={isTabStop ? 0 : -1}
               onClick={() => onSelect(m.file)}
               onDoubleClick={() => (m.notDownloaded ? onDownload : onOpen)(m.file)}
               className="no-drag focus-ring flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-white/[0.06]"
@@ -500,6 +197,17 @@ export const MeetingRow = memo(function MeetingRow({
               <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-[color:var(--color-ink)]">
                 {m.title}
               </span>
+
+              {m.recovered && (
+                <span
+                  role="img"
+                  aria-label="Recovered after interruption"
+                  title="Recovered after interruption"
+                  className="shrink-0 rounded-full bg-[var(--color-accent-soft)] px-2 py-0.5 text-[10px] font-medium text-[color:var(--color-accent-text)]"
+                >
+                  Recovered
+                </span>
+              )}
 
               <RowStatusChip meeting={m} hydration={hydration} />
 
@@ -531,18 +239,17 @@ export const MeetingRow = memo(function MeetingRow({
                     {m.durationMin > 0 ? formatDurationMin(m.durationMin) : '<1m'}
                   </span>
                 )}
-                <span className="tabular-nums text-[11px] text-[color:var(--color-ink-3)]">
-                  {meetingTime(m.date)}
-                </span>
+                <span className="tabular-nums text-[11px] text-[color:var(--color-ink-3)]">{meetingTime(m.date)}</span>
               </div>
             </button>
 
-            <RowDownloadButton meeting={m} hydration={hydration} onOpen={onDownload} />
+            <RowTrailing meeting={m} hydration={hydration} onOpen={onDownload} tabIndex={tab} />
 
             {/* Rename — opens an inline title input; see onStartEdit. */}
             <button
               type="button"
               aria-label="Rename meeting"
+              tabIndex={tab}
               title="Rename"
               disabled={isRenaming}
               onClick={() => onStartEdit(m.file, m.title)}
@@ -555,6 +262,7 @@ export const MeetingRow = memo(function MeetingRow({
             <button
               type="button"
               aria-label="Show connections"
+              tabIndex={tab}
               aria-expanded={isOpen}
               title="Connections"
               onClick={() => onToggleConnections(m.file)}
@@ -568,6 +276,7 @@ export const MeetingRow = memo(function MeetingRow({
             <button
               type="button"
               aria-label="Export meeting copy"
+              tabIndex={tab}
               title="Export copy (.md)"
               onClick={() => onExport(m.file)}
               className="no-drag focus-ring grid h-7 w-7 shrink-0 place-items-center rounded-full text-[color:var(--color-ink-3)] transition-colors hover:bg-white/[0.06] hover:text-[color:var(--color-ink)]"
@@ -579,6 +288,7 @@ export const MeetingRow = memo(function MeetingRow({
             <button
               type="button"
               aria-label="Delete meeting"
+              tabIndex={tab}
               title="Delete"
               disabled={isDeleting}
               onClick={() => onTrash(m.file, m.title)}
@@ -595,9 +305,7 @@ export const MeetingRow = memo(function MeetingRow({
 
       {/* Search snippet (RecallHit only) */}
       {hit?.snippet && (
-        <div className="line-clamp-2 px-7 pb-1 text-[11px] text-[color:var(--color-ink-2)]">
-          …{hit.snippet}…
-        </div>
+        <div className="line-clamp-2 px-7 pb-1 text-[11px] text-[color:var(--color-ink-2)]">…{hit.snippet}…</div>
       )}
 
       {/* Topic chips — up to 3, derived from the recap's "## Tags" section (see saveMeeting). */}
@@ -678,7 +386,9 @@ export function RecallView({
   // delay the search IPC call itself already waited for below), so every keystroke's re-render groups
   // against this stable value instead of re-running groupByLocalDate synchronously on each keystroke.
   const [debouncedQ, setDebouncedQ] = useState('')
-  const [items, setItems] = useState<(MeetingSummary | RecallHit)[]>([])
+  const [items, setItems] = useState<HistoryItem[]>([])
+  /** How many meetings the current search matched in all (main returns at most the top few). */
+  const [matchTotal, setMatchTotal] = useState(0)
   /** The list request's phase (list-status.ts): bounded loading, slow, failed or answered. */
   const [phase, setPhase] = useState<ListPhase>('loading')
   /** Bumped by the degraded banner's Retry to re-run the fetch effect below for the same query. */
@@ -707,11 +417,6 @@ export function RecallView({
   /** The scrollable meeting-list container — focused before a row unmounts (e.g. on delete) so a
    *  keyboard user's focus doesn't fall through to <body> when the focused Delete button is removed. */
   const listRef = useRef<HTMLDivElement>(null)
-  /** Main-owned jobs survive navigation and overlay closure; this component only renders their live state. */
-  const [importJobs, setImportJobs] = useState<ImportJobView[]>([])
-  const [importError, setImportError] = useState<string | null>(null)
-  const [importAssets, setImportAssets] = useState<ImportAssetsProgress | null>(null)
-  const [importDragOver, setImportDragOver] = useState(false)
   /** T6 6d: per-meeting Mantu Intelligence status feed — indexed/failed filename sets plus whether a
    *  backfill is currently requested, everything meetingIndexStatus needs for the row dot. A separate
    *  poll from GraphBar's own brainStatus fetch below (that bar's busy/error/backfill-run state is local
@@ -764,52 +469,76 @@ export function RecallView({
     setRowErrors((prev) => ({ ...prev, [file]: message }))
   }, [])
 
+  /** Open the selected file (or the first item as a fallback) — in-app recap when wired, else OS-open. */
+  const openMeeting = useCallback(
+    (f: string, reportError?: (message: string) => void): void => {
+      if (onOpenMeeting) {
+        onOpenMeeting(f, reportError)
+        return
+      }
+      // shell.openPath (behind recallOpen) resolves to an empty string on success, or an error message
+      // on failure — that was the only signal a caller could get, and it went un-awaited, so a failure
+      // (missing file, no default handler for .md, etc.) was a silent no-op. Surface it on the row, same
+      // as a rename/delete failure.
+      void window.toto.recallOpen(f).then((err) => {
+        if (err) flagRowError(f, err)
+      })
+    },
+    [onOpenMeeting, flagRowError]
+  )
+  const downloadMeeting = useCallback(
+    (f: string): void => openOnRow(f, { clear: clearRowError, flag: flagRowError }, openMeeting),
+    [clearRowError, flagRowError, openMeeting]
+  )
+  const selectFile = useCallback((file: string): void => setSelectedFile(file), [])
+  const { rowKeyDown, focusAfterRemoval } = useRowKeyboard(listRef, selectFile, (file, notDownloaded) =>
+    (notDownloaded ? downloadMeeting : openMeeting)(file)
+  )
+
   // Meetings are always saved; deletion is the user's to undo that. The main process pops a native,
   // unmissable confirm dialog before actually deleting (single click here is unambiguous — no "did that
   // register?" two-click pattern), then removes the .md + its index row.
-  const onTrash = useCallback(async (file: string, title: string): Promise<void> => {
-    setDeletingFiles((s) => (s.has(file) ? s : new Set(s).add(file)))
-    const r = await window.toto
-      .recallDelete(file, title)
-      .catch((e): { ok: boolean; error?: string } => ({
+  const onTrash = useCallback(
+    async (file: string, title: string): Promise<void> => {
+      setDeletingFiles((s) => (s.has(file) ? s : new Set(s).add(file)))
+      const r = await window.toto.recallDelete(file, title).catch((e): { ok: boolean; error?: string } => ({
         ok: false,
         error: e instanceof Error ? e.message : String(e)
       }))
-    setDeletingFiles((s) => {
-      if (!s.has(file)) return s
-      const next = new Set(s)
-      next.delete(file)
-      return next
-    })
-    if (r.ok) {
-      listRef.current?.focus()
-      setItems((xs) => xs.filter((x) => x.file !== file))
-      setSelectedFile((s) => (s === file ? null : s))
-      setOpen((o) => (o === file ? null : o))
-    } else if (r.error !== 'cancelled') {
-      flagRowError(file, r.error || 'Could not delete meeting.')
-    }
-  }, [flagRowError])
+      setDeletingFiles((s) => {
+        if (!s.has(file)) return s
+        const next = new Set(s)
+        next.delete(file)
+        return next
+      })
+      if (r.ok) {
+        focusAfterRemoval(file) // before the row unmounts, so focus never falls through to <body>
+        setItems((xs) => xs.filter((x) => x.file !== file))
+        setSelectedFile((s) => (s === file ? null : s))
+        setOpen((o) => (o === file ? null : o))
+      } else if (r.error !== 'cancelled') {
+        flagRowError(file, r.error || 'Could not delete meeting.')
+      }
+    },
+    [flagRowError, focusAfterRemoval]
+  )
   // Fire-and-forget wrapper matching MeetingRow's sync onTrash prop — kept stable via useCallback so the
   // memoized row doesn't re-render just because this component re-rendered.
-  const trashMeeting = useCallback((file: string, title: string): void => {
-    void onTrash(file, title)
-  }, [onTrash])
-  // Export a decrypted .md copy: the save dialog in main IS the interaction — only a real failure needs
-  // inline surfacing here (a cancelled dialog is a non-event, same contract as recallDelete's confirm).
-  const exportMeeting = useCallback((file: string): void => {
-    void window.toto
-      .recallExportPlain(file)
-      .then((r) => {
-        if (!r.ok && !r.cancelled) flagRowError(file, r.error || 'Could not export the meeting.')
-      })
-      .catch((e) => flagRowError(file, e instanceof Error ? e.message : String(e)))
-  }, [flagRowError])
-  const selectFile = useCallback((file: string): void => setSelectedFile(file), [])
-  const toggleConnections = useCallback(
-    (file: string): void => setOpen((o) => (o === file ? null : file)),
-    []
+  const trashMeeting = useCallback(
+    (file: string, title: string): void => {
+      void onTrash(file, title)
+    },
+    [onTrash]
   )
+  // Export a decrypted .md copy: main owns the save dialog, preview and conflict choice; this shows the receipt.
+  const exportNotice = useExportNotice()
+  const exportMeeting = useCallback(
+    (file: string): void => {
+      void window.toto.recallExportPlain(file).then(exportNotice.report).catch(exportNotice.fail)
+    },
+    [exportNotice.report, exportNotice.fail]
+  )
+  const toggleConnections = useCallback((file: string): void => setOpen((o) => (o === file ? null : file)), [])
 
   // Rename: fix an auto-generated title after the fact. Opens an inline input pre-filled with the
   // current title; Enter/blur commits, Escape cancels (mirrors Settings.tsx's mode-rename idiom).
@@ -818,12 +547,15 @@ export function RecallView({
   // reference for these props, so a keystroke in one row's rename input only re-renders that row (the
   // memoized rows compare props shallowly; a changing callback identity would defeat that for all of them).
   const editingRef = useRef<{ file: string | null; value: string }>({ file: null, value: '' })
-  const startEdit = useCallback((file: string, title: string): void => {
-    editingRef.current = { file, value: title }
-    setEditingFile(file)
-    setEditingValue(title)
-    clearRowError(file)
-  }, [clearRowError])
+  const startEdit = useCallback(
+    (file: string, title: string): void => {
+      editingRef.current = { file, value: title }
+      setEditingFile(file)
+      setEditingValue(title)
+      clearRowError(file)
+    },
+    [clearRowError]
+  )
   const changeEditValue = useCallback((value: string): void => {
     editingRef.current.value = value
     setEditingValue(value)
@@ -878,127 +610,36 @@ export function RecallView({
   const refreshList = useCallback((): void => {
     const query = qRef.current.trim()
     const seq = ++fetchSeqRef.current
-    const p = query ? window.toto.recallSearch(query) : window.toto.recallList()
-    p.then((l) => {
-      if (seq !== fetchSeqRef.current) return
-      setItems(l)
-      // This answer superseded whatever request was still out, so it also ends that request's spinner.
-      setPhase((current) => nextListPhase(current, 'answered'))
-    }).catch(() => {})
+    fetchHistory(query)
+      .then((l) => {
+        if (seq !== fetchSeqRef.current) return
+        setItems(l.items)
+        setMatchTotal(l.total)
+        // This answer superseded whatever request was still out, so it also ends that request's spinner.
+        setPhase((current) => nextListPhase(current, 'answered'))
+      })
+      .catch(() => {})
   }, [])
+  useRelistOnFocus(refreshList, () => qRef.current.trim() === '') // a meeting synced while History stayed open
   const hydrations = useRecallHydration(refreshList) // a finished download re-lists, so its row shows the meeting
 
-  const upsertImportJob = useCallback((job: ImportJobView): void => {
-    setImportJobs((jobs) => [job, ...jobs.filter((existing) => existing.jobId !== job.jobId)])
-  }, [])
-
-  useEffect(() => {
-    let stale = false
-    window.toto.importJobsList().then((jobs) => {
-      if (!stale) setImportJobs(jobs)
-    }).catch(() => {})
-    const unsub = window.toto.onImportAudioProgress(({ job }) => {
-      if (stale) return
-      upsertImportJob(job)
-      if (job.state === 'done') refreshList()
-    })
-    const unsubAssets = window.toto.onImportAssetsProgress((progress) => {
-      if (!stale) setImportAssets(progress)
-    })
-    return () => {
-      stale = true
-      unsub()
-      unsubAssets()
-    }
-  }, [refreshList, upsertImportJob])
-
-  const startPickedImports = useCallback(
-    async (picked: ImportAudioPickResult): Promise<void> => {
-      const files = pickedFiles(picked)
-      const skip = skippedImportMessage(picked)
-      if (skip) setImportError(skip)
-      if (!files.length) {
-        if (!skip) setImportError(picked.error || 'Could not prepare the selected recordings.')
-        return
-      }
-      try {
-        const started = await window.toto.importAudioStartBatch(files.map((file) => file.token))
-        for (const job of started) upsertImportJob(job)
-      } catch (e) {
-        setImportError(e instanceof Error ? e.message : 'Could not start the imports.')
-      }
-    },
-    [upsertImportJob]
-  )
-
-  // Pick only creates single-use capabilities. The main process owns decoding, transcription,
-  // checkpointing, saving, and recap generation after this call returns.
-  const importAudio = useCallback(async (): Promise<void> => {
-    setImportError(null)
-    let picked: ImportAudioPickResult
-    try {
-      picked = await window.toto.importAudioPick()
-    } catch (e) {
-      setImportError(e instanceof Error ? e.message : 'Could not open the file picker.')
-      return
-    }
-    if (picked.cancelled) return
-    await startPickedImports(picked)
-  }, [startPickedImports])
-
-  const onImportDragOver = useCallback((e: DragEvent): void => {
-    if (![...e.dataTransfer.types].includes('Files')) return
-    e.preventDefault()
-    e.dataTransfer.dropEffect = 'copy'
-    setImportDragOver(true)
-  }, [])
-
-  const onImportDragLeave = useCallback((e: DragEvent): void => {
-    if (e.currentTarget.contains(e.relatedTarget as Node)) return
-    setImportDragOver(false)
-  }, [])
-
-  const onImportDrop = useCallback(
-    async (e: DragEvent): Promise<void> => {
-      e.preventDefault()
-      setImportDragOver(false)
-      const files = [...e.dataTransfer.files].filter(isImportDropFile)
-      if (!files.length) {
-        setImportError('Drop audio or video recordings to import them.')
-        return
-      }
-      setImportError(null)
-      try {
-        await startPickedImports(await window.toto.importAudioDrop(files))
-      } catch (err) {
-        setImportError(err instanceof Error ? err.message : 'Could not import the dropped recordings.')
-      }
-    },
-    [startPickedImports]
-  )
-
-  const cancelImport = useCallback((jobId: string): void => {
-    void window.toto.importJobCancel(jobId).catch((error) => {
-      setImportError(error instanceof Error ? error.message : 'Could not cancel the import.')
-    })
-  }, [])
-
-  const resumeImport = useCallback((jobId: string): void => {
-    void window.toto.importJobResume(jobId).then(upsertImportJob).catch((error) => {
-      setImportError(error instanceof Error ? error.message : 'Could not resume the import.')
-    })
-  }, [upsertImportJob])
-
-  // Permanently dismisses a failed import. Unlike cancel/resume, there is no further job state to push
-  // back from main (the job is gone), so this is the one action here that updates `importJobs` itself
-  // instead of waiting on onImportAudioProgress.
-  const dismissImport = useCallback((jobId: string): void => {
-    void window.toto.importJobRemove(jobId).then(() => {
-      setImportJobs((jobs) => jobs.filter((job) => job.jobId !== jobId))
-    }).catch((error) => {
-      setImportError(error instanceof Error ? error.message : 'Could not dismiss the import.')
-    })
-  }, [])
+  const {
+    jobs: importJobs,
+    policyBlocked: importPolicyBlocked,
+    policyHeldJobIds: policyHeldImportIds,
+    inventoryOverflow: importInventoryOverflow,
+    policyHoldOverflow,
+    error: importError,
+    assets: importAssets,
+    dragOver: importDragOver,
+    importAudio,
+    onDragOver: onImportDragOver,
+    onDragLeave: onImportDragLeave,
+    onDrop: onImportDrop,
+    cancel: cancelImport,
+    resume: resumeImport,
+    dismiss: dismissImport
+  } = useImportQueue(refreshList)
 
   // Single fetch owner: immediate on mount / empty query, debounced for typed searches.
   // A stale-guard drops out-of-order resolutions so a slow earlier response can't overwrite a newer one.
@@ -1015,22 +656,23 @@ export function RecallView({
       const seq = ++fetchSeqRef.current
       const query = q.trim()
       const request = query ? null : beginHistoryRequest()
-      const p = query ? window.toto.recallSearch(query) : window.toto.recallList(request?.trace)
-      p.then((l) => {
-        request?.resolved()
-        // fetchSeqRef guards against refreshList's post-import fetch (or another run of this same effect)
-        // resolving out of order; `stale` additionally covers this effect's own cleanup (q changed again
-        // before this particular run resolved).
-        if (!stale && seq === fetchSeqRef.current) {
-          setItems(l)
-          setDebouncedQ(q)
-          if (request) {
-            unpaintedRequestRef.current?.discarded()
-            unpaintedRequestRef.current = request
-          }
-        } else request?.discarded()
-        if (!stale) setPhase((current) => nextListPhase(current, 'answered'))
-      })
+      fetchHistory(query, request?.trace)
+        .then((l) => {
+          request?.resolved()
+          // fetchSeqRef guards against refreshList's post-import fetch (or another run of this same effect)
+          // resolving out of order; `stale` additionally covers this effect's own cleanup (q changed again
+          // before this particular run resolved).
+          if (!stale && seq === fetchSeqRef.current) {
+            setItems(l.items)
+            setMatchTotal(l.total)
+            setDebouncedQ(q)
+            if (request) {
+              unpaintedRequestRef.current?.discarded()
+              unpaintedRequestRef.current = request
+            }
+          } else request?.discarded()
+          if (!stale) setPhase((current) => nextListPhase(current, 'answered'))
+        })
         .catch(() => {
           request?.failed()
           // A failure superseded by refreshList's newer answer is not a failed list.
@@ -1062,27 +704,6 @@ export function RecallView({
 
   useEffect(() => () => unpaintedRequestRef.current?.discarded(), [])
 
-  /** Open the selected file (or the first item as a fallback) — in-app recap when wired, else OS-open. */
-  const openMeeting = useCallback(
-    (f: string, reportError?: (message: string) => void): void => {
-      if (onOpenMeeting) {
-        onOpenMeeting(f, reportError)
-        return
-      }
-      // shell.openPath (behind recallOpen) resolves to an empty string on success, or an error message
-      // on failure — that was the only signal a caller could get, and it went un-awaited, so a failure
-      // (missing file, no default handler for .md, etc.) was a silent no-op. Surface it on the row, same
-      // as a rename/delete failure.
-      void window.toto.recallOpen(f).then((err) => {
-        if (err) flagRowError(f, err)
-      })
-    },
-    [onOpenMeeting, flagRowError]
-  )
-  const downloadMeeting = useCallback(
-    (f: string): void => openOnRow(f, { clear: clearRowError, flag: flagRowError }, openMeeting),
-    [clearRowError, flagRowError, openMeeting]
-  )
   const openSelected = (): void => {
     // While a debounced search is still in flight, `items` still holds the PREVIOUS query's results —
     // don't fall back to items[0] until it actually reflects the current query text. An explicit
@@ -1092,11 +713,10 @@ export function RecallView({
     if (f) openMeeting(f)
   }
 
-  // Keyed on [items, debouncedQ] rather than the raw per-keystroke `q` — items only changes when the
-  // debounced search actually resolves, so this recomputes once per real result instead of once per
-  // keystroke. debouncedQ is included only so the memo is legibly tied to "the query these items answer",
-  // not because grouping itself reads it.
-  const allGroups = useMemo(() => groupByLocalDate(items), [items, debouncedQ])
+  // Keyed on the debounced results, not the per-keystroke `q`: it recomputes once per real result. debouncedQ
+  // only ties the memo to "the query these items answer". The call-type filter narrows to unclassified meetings.
+  const callTypes = useCallTypeFilter(items)
+  const allGroups = useMemo(() => groupByLocalDate(callTypes.shown), [callTypes.shown, debouncedQ])
 
   // Cap the first paint to the most recent INITIAL_RENDER_CAP meetings (across groups, in existing order —
   // recallList/recallSearch already return newest-first) unless the user opted into "Show all".
@@ -1114,6 +734,17 @@ export function RecallView({
     return capped
   }, [allGroups, showAll, totalCount])
 
+  // Roving tabindex: the selected row (else the first shown) is the list's one Tab stop.
+  const tabStop = useMemo(
+    () =>
+      tabStopFile(
+        groups.flatMap(([, rows]) => rows.map((row) => row.file)),
+        selectedFile
+      ),
+    [groups, selectedFile]
+  )
+  // A search answer holds only the best matches: say so when more meetings matched than are shown.
+  const capNotice = debouncedQ ? searchCapNotice(items.length, matchTotal) : null
   const body = listBody(phase, totalCount)
   const banner = useMemo(() => degradedBanner(phase, items), [phase, items])
 
@@ -1149,6 +780,7 @@ export function RecallView({
               if (e.key === 'Enter' && !e.nativeEvent.isComposing && q === debouncedQ) openSelected()
             }}
             placeholder="Ask or search anything"
+            maxLength={RECALL_SEARCH_MAX_CHARS}
             spellCheck={false}
             aria-label="Search past meetings"
             className="no-drag font-body flex-1 bg-transparent text-[13px] text-[color:var(--color-ink)] placeholder:text-[color:var(--color-ink-3)]"
@@ -1158,16 +790,25 @@ export function RecallView({
         <TextButton
           icon={Upload}
           onClick={() => void importAudio()}
-          title="Import one or more recordings. They keep processing in the background while you navigate."
+          disabled={importPolicyBlocked}
+          title={
+            importPolicyBlocked
+              ? 'Your organization’s summary-only policy prevents recording import.'
+              : 'Import one or more recordings. They keep processing in the background while you navigate.'
+          }
         >
           Import meetings
         </TextButton>
       </div>
-      <ImportQueue
+      <ImportQueueSection
         jobs={importJobs}
+        policyBlocked={importPolicyBlocked}
+        policyHeldJobIds={policyHeldImportIds}
+        inventoryOverflow={importInventoryOverflow}
+        policyHoldOverflow={policyHoldOverflow}
+        error={importError}
         assets={importAssets}
         dragOver={importDragOver}
-        error={importError}
         onCancel={cancelImport}
         onResume={resumeImport}
         onDismiss={dismissImport}
@@ -1183,33 +824,38 @@ export function RecallView({
       </div>
 
       {banner && <DegradedBanner banner={banner} onRetry={retryList} />}
+      <CallTypeFilterBar filter={callTypes} />
 
       {/* ── DATE-GROUPED MEETING LIST ───────────────────────────────────── */}
-      <div ref={listRef} tabIndex={-1} className="scroll-thin min-h-0 flex-1 overflow-y-auto pr-1">
+      <div
+        ref={listRef}
+        tabIndex={-1}
+        onKeyDown={rowKeyDown}
+        className="scroll-thin min-h-0 flex-1 overflow-y-auto pr-1"
+      >
         {body === 'spinner' ? (
           <div className="py-2">
             <AgentStatus kind="searching" size="inline" caption />
           </div>
         ) : body === 'blank' ? null : body === 'empty' ? (
           <div className="py-2 text-[13px] text-[color:var(--color-ink-2)]">
-            {q.trim()
-              ? 'No matching meetings.'
-              : 'No meetings saved yet. Finish one with End & review.'}
+            {q.trim() ? 'No matching meetings.' : 'No meetings saved yet. Finish one with End & review.'}
           </div>
         ) : (
           <>
+            {capNotice && <div className="px-1 pt-2 text-[11px] text-[color:var(--color-ink-3)]">{capNotice}</div>}
+            {exportNotice.node}
             {groups.map(([date, meetingsForDate]) => (
               <div key={date}>
                 {/* Date group header */}
-                <div className="cl-eyebrow px-1 pb-1 pt-2 text-[color:var(--color-ink-3)]">
-                  {friendlyDate(date)}
-                </div>
+                <div className="cl-eyebrow px-1 pb-1 pt-2 text-[color:var(--color-ink-3)]">{friendlyDate(date)}</div>
 
                 {meetingsForDate.map((m) => (
                   <MeetingRow
                     key={m.file}
                     meeting={m}
                     isSelected={selectedFile === m.file}
+                    isTabStop={m.file === tabStop}
                     isActive={activeFile === m.file}
                     isDeleting={deletingFiles.has(m.file)}
                     isEditing={editingFile === m.file}
@@ -1252,9 +898,13 @@ export function RecallView({
         <div className="flex items-center gap-1.5">
           <TextButton onClick={openSelected} disabled={items.length === 0}>
             Open
-            <kbd className="rounded bg-white/[0.06] px-1 py-0.5 text-[10px] text-[color:var(--color-ink-3)]">{accelLabel('Return')}</kbd>
+            <kbd className="rounded bg-white/[0.06] px-1 py-0.5 text-[10px] text-[color:var(--color-ink-3)]">
+              {accelLabel('Return')}
+            </kbd>
           </TextButton>
-          <TextButton icon={FolderOpen} onClick={onOpenFolder}>Open folder</TextButton>
+          <TextButton icon={FolderOpen} onClick={onOpenFolder}>
+            Open folder
+          </TextButton>
           {onIntelligence && (
             <button
               type="button"
@@ -1270,7 +920,9 @@ export function RecallView({
         {onNewChat && (
           <TextButton onClick={onNewChat}>
             New chat
-            <kbd className="rounded bg-white/[0.06] px-1 py-0.5 text-[10px] text-[color:var(--color-ink-3)]">{accelLabel('CommandOrControl+R')}</kbd>
+            <kbd className="rounded bg-white/[0.06] px-1 py-0.5 text-[10px] text-[color:var(--color-ink-3)]">
+              {accelLabel('CommandOrControl+R')}
+            </kbd>
           </TextButton>
         )}
       </div>

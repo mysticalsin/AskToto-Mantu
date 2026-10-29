@@ -95,7 +95,7 @@ Two things `npm install` at the repo root does **not** cover:
 - **The LGPL ffmpeg sidecar binaries** under `resources/ffmpeg/<platform>-<arch>/` are deliberately
   git-ignored and not fetched by `npm install`; the reviewed hash manifest and LGPL license in the
   directory are tracked. Missing binaries don't break `npm run dev` — only "import audio file" cannot
-  decode. See `docs/ENTERPRISE_RELEASE.md`'s ffmpeg sidecar section to provision them locally.
+  decode. See `docs/ENTERPRISE_RELEASE.md`'s ffmpeg sidecar section for provisioning requirements.
 
 ## Script reference
 
@@ -222,8 +222,12 @@ native-binary provisioning (sherpa-onnx, ffmpeg), and the roadmap: **[`docs/askt
   both written, but enforcement is switched off in the app itself (`LICENSE_ENFORCEMENT` in `App.tsx` and
   `LICENSE_UI_ENABLED` in `Settings.tsx`), so `licenseGateEnabled` activates nothing today. See
   [`docs/license-platform-plan.md`](docs/license-platform-plan.md).
-- **Encryption at rest.** Settings/keys always encrypted (keychain); transcripts envelope-encrypted
-  (AES-256-GCM) by default — can be disabled per user or locked on via managed config.
+- **Encryption at rest.** Settings/keys always encrypted with an AES-256-GCM master key; transcripts
+  envelope-encrypted by default — can be disabled per user or locked on via managed config. Where the master key
+  lives: on macOS it is kept in your login Keychain (a copy of the Métis folder cannot be decrypted, but other
+  apps running as you could still request it) and falls back to `secret-key.bin` in the app folder, readable by
+  any process running as you, if the Keychain is unavailable; Windows wraps it with DPAPI. Métis does not use
+  Electron `safeStorage` on macOS because, without a Developer ID signature, it prompts for the login password at boot.
 
 ## Hotkeys (global)
 
@@ -280,13 +284,13 @@ superseded. The operating procedures are the runbooks — [QA](docs/runbooks/qa.
 - [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) — dev-environment setup, gotchas, and internal patterns
   (IPC contract, state management, native-module packaging, debugging)
 - [`docs/SIGNING.md`](docs/SIGNING.md) — code-signing / notarization setup
-- [`docs/ENTERPRISE_RELEASE.md`](docs/ENTERPRISE_RELEASE.md) — enterprise release checklist
+- [`docs/ENTERPRISE_RELEASE.md`](docs/ENTERPRISE_RELEASE.md) — release build requirements
 - [`docs/CLOUDFLARE.md`](docs/CLOUDFLARE.md) — the Cloudflare provider: why it needs a Worker the
   operator deploys, what that operator stands up, and what a user types into Settings
 - [`docs/asktoto-architecture.md`](docs/asktoto-architecture.md) — architecture reference
 - [`docs/qa/BUG-LEDGER.md`](docs/qa/BUG-LEDGER.md) — defect ledger
 - [`docs/asktoto-hardening-backlog.md`](docs/asktoto-hardening-backlog.md) — deferred hardening items
-- [`docs/license-platform-plan.md`](docs/license-platform-plan.md) — license/activation platform design
+- [`docs/license-platform-plan.md`](docs/license-platform-plan.md) — licensing implementation status
 - `docs/design/` — design spec
 
 ## Known gaps (honest)

@@ -1,12 +1,4 @@
-import {
-  Image,
-  Eye,
-  EyeOff,
-  AudioLines,
-  LayoutGrid,
-  FileText,
-  Pause
-} from 'lucide-react'
+import { Image, Eye, EyeOff, AudioLines, LayoutGrid, FileText, Pause } from 'lucide-react'
 import { InlineOrb } from './AgentStatus'
 import { accelLabel } from '../lib/keys'
 
@@ -107,6 +99,7 @@ export function ControlBar(props: ControlBarProps): JSX.Element {
       {/* Listen / rec indicator */}
       <button
         type="button"
+        data-metis-meeting-start={!listening ? '' : undefined}
         title={listening ? 'End meeting & get summary' : 'Start listening'}
         aria-label={listening ? 'End meeting' : 'Start listening'}
         onClick={onToggleListen}

@@ -1,4 +1,5 @@
 import type { MeetingExtraction, DealEntity, LedgerCommitment } from './brain'
+import { isSalesReadable } from './call-type-visibility'
 import { RENDERABLE_PROVENANCE_STATES } from './brain'
 
 /**
@@ -78,7 +79,7 @@ export function buildMarsWeek(extractions: MeetingExtraction[], deals: DealEntit
   const startDay = localDay(start)
   const endDay = localDay(end)
 
-  const dated = extractions.filter((x) => Number.isFinite(parse(x.date)))
+  const dated = extractions.filter((x) => isSalesReadable(x) && Number.isFinite(parse(x.date)))
   const inWeek = (x: MeetingExtraction): boolean => {
     const d = localDay(x.date)
     return d >= startDay && d <= endDay
@@ -115,14 +116,22 @@ export function buildMarsWeek(extractions: MeetingExtraction[], deals: DealEntit
   // A deal counts for THIS week when its most recent meeting falls inside the window.
   const touchedThisWeek = (d: DealEntity): boolean =>
     d.meetings.some((m) => m.date && localDay(m.date) >= startDay && localDay(m.date) <= endDay)
-  const won = deals.filter((d) => d.outcome === 'won' && touchedThisWeek(d)).map((d) => ({ name: d.name, account: d.account }))
-  const lost = deals.filter((d) => d.outcome === 'lost' && touchedThisWeek(d)).map((d) => ({ name: d.name, account: d.account }))
+  const won = deals
+    .filter((d) => d.outcome === 'won' && touchedThisWeek(d))
+    .map((d) => ({ name: d.name, account: d.account }))
+  const lost = deals
+    .filter((d) => d.outcome === 'lost' && touchedThisWeek(d))
+    .map((d) => ({ name: d.name, account: d.account }))
   const atRisk = deals
     .filter((d) => d.outcome === 'open' && d.win_likelihood_band === 'concerning')
     .map((d) => ({ name: d.name, account: d.account, evidence: d.band_evidence }))
 
   const openFollowups = deals
-    .flatMap((d) => (d.commitments ?? []).filter((c: LedgerCommitment) => c.status === 'open').map((c) => ({ ...c, dealName: d.name })))
+    .flatMap((d) =>
+      (d.commitments ?? [])
+        .filter((c: LedgerCommitment) => c.status === 'open')
+        .map((c) => ({ ...c, dealName: d.name }))
+    )
     .sort((a, b) => (a.date || '').localeCompare(b.date || ''))
     .map((c) => ({ text: c.text, by: c.by, due_hint: c.due_hint, deal: c.dealName, date: c.date }))
 
@@ -141,7 +150,17 @@ export function buildMarsWeek(extractions: MeetingExtraction[], deals: DealEntit
     .map(([currency, total]) => ({ currency, total }))
     .sort((a, b) => a.currency.localeCompare(b.currency))
 
-  return { weekStart: startDay, weekEnd: endDay, meetings, newAccounts, won, lost, openFollowups, atRisk, pipelineValue }
+  return {
+    weekStart: startDay,
+    weekEnd: endDay,
+    meetings,
+    newAccounts,
+    won,
+    lost,
+    openFollowups,
+    atRisk,
+    pipelineValue
+  }
 }
 
 /** Render the week as a paste-ready markdown draft, honest about what the data can and cannot claim. */
@@ -149,7 +168,9 @@ export function renderMarsMarkdown(w: MarsWeek): string {
   const lines: string[] = []
   lines.push(`# Mars week draft: ${w.weekStart} → ${w.weekEnd}`)
   lines.push('')
-  lines.push('_Auto-drafted from recorded meetings. Counts are facts; the Mars bucket (prospection / cold call / QM) is yours to confirm._')
+  lines.push(
+    '_Auto-drafted from recorded meetings. Counts are facts; the Mars bucket (prospection / cold call / QM) is yours to confirm._'
+  )
   lines.push('')
 
   lines.push(`## Meetings this week (${w.meetings.length})`)
@@ -170,24 +191,35 @@ export function renderMarsMarkdown(w: MarsWeek): string {
   lines.push('')
 
   lines.push(`## Projects won (${w.won.length})`)
-  lines.push(w.won.length ? w.won.map((d) => `- ${d.name}${d.account ? ` (${d.account})` : ''}`).join('\n') : '- none marked won this week')
+  lines.push(
+    w.won.length
+      ? w.won.map((d) => `- ${d.name}${d.account ? ` (${d.account})` : ''}`).join('\n')
+      : '- none marked won this week'
+  )
   lines.push('')
 
   lines.push(`## Projects lost (${w.lost.length})`)
-  lines.push(w.lost.length ? w.lost.map((d) => `- ${d.name}${d.account ? ` (${d.account})` : ''}`).join('\n') : '- none marked lost this week')
+  lines.push(
+    w.lost.length
+      ? w.lost.map((d) => `- ${d.name}${d.account ? ` (${d.account})` : ''}`).join('\n')
+      : '- none marked lost this week'
+  )
   lines.push('')
 
   lines.push(`## Open follow-ups (${w.openFollowups.length})`)
   if (w.openFollowups.length === 0) lines.push('- none open')
   for (const f of w.openFollowups) {
     const owner = f.by === 'you' ? 'You' : f.by === 'them' ? 'Them' : f.by
-    lines.push(`- ${owner}: ${f.text}${f.due_hint ? ` (${f.due_hint})` : ''}, ${f.deal}${f.date ? `, from ${f.date}` : ''}`)
+    lines.push(
+      `- ${owner}: ${f.text}${f.due_hint ? ` (${f.due_hint})` : ''}, ${f.deal}${f.date ? `, from ${f.date}` : ''}`
+    )
   }
   lines.push('')
 
   if (w.atRisk.length) {
     lines.push(`## At risk (${w.atRisk.length})`)
-    for (const d of w.atRisk) lines.push(`- ${d.name}${d.account ? ` (${d.account})` : ''}${d.evidence ? `: ${d.evidence}` : ''}`)
+    for (const d of w.atRisk)
+      lines.push(`- ${d.name}${d.account ? ` (${d.account})` : ''}${d.evidence ? `: ${d.evidence}` : ''}`)
     lines.push('')
   }
 

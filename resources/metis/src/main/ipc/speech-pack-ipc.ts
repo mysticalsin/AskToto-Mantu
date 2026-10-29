@@ -1,4 +1,5 @@
 import { IPC } from '@shared/ipc'
+import type { SpeechPackActionResult } from '@shared/speech-pack'
 import type { SpeechPackService } from '../features/components'
 
 type SpeechPackIpcEvent = Electron.IpcMainInvokeEvent
@@ -10,8 +11,15 @@ export function registerSpeechPackIpc(options: {
   assertMainWindow: (event: SpeechPackIpcEvent) => void
   sendProgress: Parameters<SpeechPackService['subscribe']>[0]
   service: SpeechPackService
+  /** The lean backup's `backup-*` actions; resolves null for any other request, which the service then handles. */
+  backupAction?: (request: unknown) => Promise<SpeechPackActionResult | null>
 }): () => void {
-  const channels = [IPC.speechPackState, IPC.speechPackAction] as const
+  const channels = [
+    IPC.speechPackState,
+    IPC.speechPackAction,
+    IPC.speechPackPlanPreview,
+    IPC.speechPackInstallWithPlan
+  ] as const
   for (const channel of channels) {
     try {
       options.ipcMain.removeHandler(channel)
@@ -28,7 +36,18 @@ export function registerSpeechPackIpc(options: {
     })
     options.ipcMain.handle(IPC.speechPackAction, (event, request) => {
       options.assertMainWindow(event)
-      return options.service.action(request)
+      const backup = options.backupAction?.(request)
+      return backup
+        ? backup.then((result) => result ?? options.service.action(request))
+        : options.service.action(request)
+    })
+    options.ipcMain.handle(IPC.speechPackPlanPreview, (event, request) => {
+      options.assertMainWindow(event)
+      return options.service.planPreview(request)
+    })
+    options.ipcMain.handle(IPC.speechPackInstallWithPlan, (event, request) => {
+      options.assertMainWindow(event)
+      return options.service.installWithPlan(request)
     })
     unsubscribe = options.service.subscribe(options.sendProgress)
   } catch (error) {

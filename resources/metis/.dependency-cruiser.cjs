@@ -12,12 +12,12 @@
 const TEST_FILE = '\\.(test|spec)\\.tsx?$'
 
 // Modules the app loads by file path rather than by import: the electron-vite inputs in
-// electron.vite.config.ts, the scripts of src/renderer/{index,decoder}.html, and the
-// `new Worker(new URL(...))` target in listen.ts.
+// electron.vite.config.ts (including the meeting speech worker), the scripts of src/renderer/{index,decoder,permission-helper,annotation,home,confirm-window}.html,
+// and the `new Worker(new URL(...))` target in listen.ts.
 const ENTRY_POINTS = [
-  '^src/main/(index|parakeet-asr-host|parakeet-extract-host|speaker-embedding-host|whisper-asr-host)\\.ts$',
-  '^src/preload/(index|intelligence|import-decoder)\\.ts$',
-  '^src/renderer/src/(main\\.tsx|import-decoder\\.ts|design-capture/main\\.tsx)$',
+  '^src/main/(index|meeting-speech-worker|parakeet-asr-host|parakeet-extract-host|speaker-embedding-host|whisper-asr-host)\\.ts$',
+  '^src/preload/(index|intelligence|import-decoder|permission-helper|annotation|home|confirm-window)\\.ts$',
+  '^src/renderer/src/(main\\.tsx|import-decoder\\.ts|design-capture/main\\.tsx|permission-helper/main\\.tsx|annotation/main\\.tsx|home/main\\.tsx|confirm-window/main\\.tsx)$',
   '^src/renderer/src/lib/whisper\\.worker\\.ts$',
 ]
 
@@ -53,6 +53,15 @@ module.exports = {
       'Another feature is reached only through its index.ts.',
       '^src/main/features/([^/]+)/',
       { path: '^src/main/features/[^/]+/', pathNot: ['^src/main/features/$1/', '^src/main/features/[^/]+/index\\.ts$'] }),
+    {
+      name: 'ff01-m365-graph-read-only-via-bootstrap',
+      comment:
+        'The Graph reader is built only by features/m365/index.ts (bootstrapM365), so nothing else can mint a reader ' +
+        'with its own token source. Type-only imports are fine.',
+      severity: 'error',
+      from: { path: '^src/', pathNot: [TEST_FILE, '^src/main/features/m365/index\\.ts$', '^src/main/features/m365/graph-read\\.ts$'] },
+      to: { path: '^src/main/features/m365/graph-read\\.ts$', dependencyTypesNot: ['type-only'] },
+    },
     {
       name: 'ff01-contracts-import-beyond-zod',
       comment: 'Contracts are plain zod schemas: they import zod and each other, nothing else.',

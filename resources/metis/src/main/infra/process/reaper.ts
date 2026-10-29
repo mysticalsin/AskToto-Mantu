@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, realpathSync } from 'node:fs'
-import { realpath } from 'node:fs/promises'
+import { realpath, unlink } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { basename, join, posix, resolve, win32 } from 'node:path'
 import type * as childProcess from 'node:child_process'
@@ -9,11 +9,21 @@ import { app } from 'electron'
 import { auditLog, mainLog } from '../../logger'
 import { resolveBinaryPath } from '../../llm/local-runtime'
 import { WINDOWS_POWERSHELL } from '../../win-security'
-import { activeSidecarRegistry, argsFingerprint, getProcessIdentity, type SidecarRecord } from './registry'
+import {
+  activeSidecarRegistry,
+  argsFingerprint,
+  getProcessIdentity,
+  sidecarRegistryFile,
+  type SidecarRecord
+} from './registry'
 
 const require = createRequire(import.meta.url)
 
-function execFileAsync(command: string, args: readonly string[], options: ExecFileOptions & { encoding: 'utf8' }): Promise<{ stdout: string; stderr: string }> {
+function execFileAsync(
+  command: string,
+  args: readonly string[],
+  options: ExecFileOptions & { encoding: 'utf8' }
+): Promise<{ stdout: string; stderr: string }> {
   const { execFile } = require('node:child_process') as typeof childProcess
   return promisify(execFile)(command, [...args], options) as Promise<{ stdout: string; stderr: string }>
 }
@@ -29,6 +39,8 @@ export interface ProcessIdentity {
 
 export interface ReaperAdapters {
   readonly readRegistryRecords: (runDir: string) => SidecarRecord[]
+  /** Deletes a previous session's registry file once nothing in it can still need reaping. Best effort. */
+  readonly removeRegistryFile?: (runDir: string, sessionId: string) => void | Promise<void>
   readonly processInfo: (pid: number) => Promise<ProcessIdentity | null>
   readonly listProcesses: () => Promise<ProcessIdentity[]>
   readonly kill: (pid: number) => void
@@ -58,16 +70,36 @@ type SkipReason =
   | 'kill-failed'
   | 'ambiguous-entry'
 
+/** The session a record belongs to; a corrupt record carries its file name instead of the session id. */
+function sessionOf(record: SidecarRecord): string {
+  const match = /^sidecars-([a-zA-Z0-9-]+)\.json$/.exec(record.sessionId)
+  return match ? (match[1] as string) : record.sessionId
+}
+
 export async function reapBootSidecars(options: ReaperOptions): Promise<void> {
   const adapters = { ...defaultAdapters(), ...options.adapters }
   const runDir = join(options.userData, 'run')
   const records = adapters.readRegistryRecords(runDir)
-  await reapRegistryRecords(records.filter((record) => record.sessionId !== options.currentSessionId), adapters)
+  const previous = records.filter((record) => record.sessionId !== options.currentSessionId)
+  const retained = await reapRegistryRecords(previous, adapters)
+  // The registry files of earlier launches would otherwise pile up forever: drop each one that has nothing left to reap.
+  for (const sessionId of new Set(previous.map(sessionOf))) {
+    if (sessionId === options.currentSessionId || retained.has(sessionId)) continue
+    try {
+      await adapters.removeRegistryFile?.(runDir, sessionId)
+    } catch {
+      /* best effort: the next boot tries again */
+    }
+  }
   await reapLegacyLlamaOrphans(options, adapters, registeredPids(records))
 }
 
-async function reapRegistryRecords(records: SidecarRecord[], adapters: ReaperAdapters): Promise<void> {
-  const spawnedRecords = records.filter((record) => record.kind === 'spawned')
+/** Reaps what it can; returns the sessions that may still have a live process (or an unreadable entry) to retry. */
+async function reapRegistryRecords(records: SidecarRecord[], adapters: ReaperAdapters): Promise<Set<string>> {
+  const retained = new Set<string>()
+  for (const record of records)
+    if ((record as SidecarRecord & { corrupt?: boolean }).corrupt) retained.add(sessionOf(record))
+  const spawnedRecords = withoutExited(records)
   const ambiguousPids = new Set<number>()
   const recordsByPid = new Map<number, SidecarRecord[]>()
   const duplicatePids = new Set<number>()
@@ -86,14 +118,34 @@ async function reapRegistryRecords(records: SidecarRecord[], adapters: ReaperAda
   for (const record of spawnedRecords) {
     if (typeof record.pid === 'number' && ambiguousPids.has(record.pid)) {
       skip(adapters, 'ambiguous-entry', { pid: record.pid, name: record.name })
+      retained.add(sessionOf(record))
       continue
     }
     if (typeof record.pid === 'number' && duplicatePids.has(record.pid)) {
       if (processedDuplicatePids.has(record.pid)) continue
       processedDuplicatePids.add(record.pid)
     }
-    await reapRegistryRecord(record, adapters)
+    if (await reapRegistryRecord(record, adapters)) retained.add(sessionOf(record))
   }
+  return retained
+}
+
+/** Spawned records minus those a later `exited` record of the same session and pid closed (an orderly end). */
+function withoutExited(records: readonly SidecarRecord[]): SidecarRecord[] {
+  // Index of the last `exited` record per session and pid, so each spawn is checked in constant time.
+  const lastExit = new Map<string, number>()
+  records.forEach((record, index) => {
+    if (record.kind === 'exited' && typeof record.pid === 'number')
+      lastExit.set(`${record.sessionId}\u0000${record.pid}`, index)
+  })
+  const out: SidecarRecord[] = []
+  records.forEach((record, index) => {
+    if (record.kind !== 'spawned') return
+    const closed =
+      typeof record.pid === 'number' && (lastExit.get(`${record.sessionId}\u0000${record.pid}`) ?? -1) > index
+    if (!closed) out.push(record)
+  })
+  return out
 }
 
 function registeredPids(records: readonly SidecarRecord[]): Set<number> {
@@ -118,10 +170,10 @@ function sameRegisteredIdentity(records: readonly SidecarRecord[]): boolean {
   )
 }
 
-async function reapRegistryRecord(record: SidecarRecord, adapters: ReaperAdapters): Promise<void> {
+async function reapRegistryRecord(record: SidecarRecord, adapters: ReaperAdapters): Promise<boolean> {
   if ((record as SidecarRecord & { corrupt?: boolean }).corrupt) {
     skip(adapters, 'corrupt-registry', { pid: record.pid, name: record.name })
-    return
+    return true
   }
   const incomplete =
     typeof record.pid !== 'number' ||
@@ -131,40 +183,42 @@ async function reapRegistryRecord(record: SidecarRecord, adapters: ReaperAdapter
     !record.name
   if (incomplete) {
     skip(adapters, 'incomplete-entry', { pid: record.pid, name: record.name })
-    return
+    return false
   }
   let live: ProcessIdentity | null
   try {
     live = await adapters.processInfo(record.pid!)
   } catch (error) {
     skip(adapters, 'process-info-failed', { pid: record.pid, name: record.name, error: errorMessage(error) })
-    return
+    return true
   }
   if (!live) {
     skip(adapters, 'pid-not-alive', { pid: record.pid, name: record.name })
-    return
+    return false
   }
   if (live.pid !== record.pid) {
     skip(adapters, 'pid-mismatch', { pid: record.pid, name: record.name })
-    return
+    return false
   }
   if (live.osStartTime !== record.osStartTime) {
     skip(adapters, 'start-time-mismatch', { pid: record.pid, name: record.name })
-    return
+    return false
   }
   if (live.exeRealpath !== record.exeRealpath) {
     skip(adapters, 'exe-mismatch', { pid: record.pid, name: record.name })
-    return
+    return false
   }
   if (!liveArgsMatchFingerprint(live, record.argsFingerprint)) {
     skip(adapters, 'args-mismatch', { pid: record.pid, name: record.name })
-    return
+    return false
   }
   try {
     adapters.kill(record.pid!)
     adapters.audit('sidecar.reaped', { name: record.name, pid: record.pid, reason: 'registry' })
+    return false
   } catch (error) {
     skip(adapters, 'kill-failed', { pid: record.pid, name: record.name, error: errorMessage(error) })
+    return true
   }
 }
 
@@ -174,7 +228,11 @@ function liveArgsMatchFingerprint(live: ProcessIdentity, expected: string): bool
   return false
 }
 
-async function reapLegacyLlamaOrphans(options: ReaperOptions, adapters: ReaperAdapters, registryPids: ReadonlySet<number>): Promise<void> {
+async function reapLegacyLlamaOrphans(
+  options: ReaperOptions,
+  adapters: ReaperAdapters,
+  registryPids: ReadonlySet<number>
+): Promise<void> {
   const modelRoot = normalizeModelRoot(options.userData)
   const procs = await adapters.listProcesses()
   for (const proc of procs) {
@@ -256,16 +314,30 @@ export function readRegistryRecords(runDir: string): SidecarRecord[] {
     const path = join(runDir, file)
     let lines: string[]
     try {
-      lines = readFileSync(path, 'utf8').split('\n').filter((line) => line.trim().length > 0)
+      lines = readFileSync(path, 'utf8')
+        .split('\n')
+        .filter((line) => line.trim().length > 0)
     } catch {
-      records.push({ kind: 'spawned', sessionId: basename(file), name: '', recordedAt: '', corrupt: true } as SidecarRecord & { corrupt: true })
+      records.push({
+        kind: 'spawned',
+        sessionId: basename(file),
+        name: '',
+        recordedAt: '',
+        corrupt: true
+      } as SidecarRecord & { corrupt: true })
       continue
     }
     for (const line of lines) {
       try {
         records.push(JSON.parse(line) as SidecarRecord)
       } catch {
-        records.push({ kind: 'spawned', sessionId: basename(file), name: '', recordedAt: '', corrupt: true } as SidecarRecord & { corrupt: true })
+        records.push({
+          kind: 'spawned',
+          sessionId: basename(file),
+          name: '',
+          recordedAt: '',
+          corrupt: true
+        } as SidecarRecord & { corrupt: true })
       }
     }
   }
@@ -277,7 +349,12 @@ export async function runBootSidecarReaper(userData = app.getPath('userData')): 
     const currentMain = await getProductionProcessInfo(process.pid)
     const llama = productionLlamaRealpath()
     if (!currentMain || !llama) return
-    await reapBootSidecars({ userData, currentMain, llamaServerRealpath: llama, currentSessionId: activeSidecarRegistry()?.sessionId })
+    await reapBootSidecars({
+      userData,
+      currentMain,
+      llamaServerRealpath: llama,
+      currentSessionId: activeSidecarRegistry()?.sessionId
+    })
   } catch (error) {
     mainLog.warn('[sidecar.reaper] boot reaper failed', error)
   }
@@ -286,6 +363,9 @@ export async function runBootSidecarReaper(userData = app.getPath('userData')): 
 function defaultAdapters(): ReaperAdapters {
   return {
     readRegistryRecords,
+    removeRegistryFile(runDir, sessionId) {
+      return unlink(sidecarRegistryFile(runDir, sessionId))
+    },
     processInfo: getProductionProcessInfo,
     listProcesses: listProductionProcesses,
     kill(pid) {
@@ -360,7 +440,14 @@ async function parsePosixPsListing(
     } catch {
       continue
     }
-    out.push({ pid: parsed.pid, ppid: parsed.ppid, pgid: parsed.pgid, osStartTime: parsed.osStartTime, exeRealpath, args: parsed.args })
+    out.push({
+      pid: parsed.pid,
+      ppid: parsed.ppid,
+      pgid: parsed.pgid,
+      osStartTime: parsed.osStartTime,
+      exeRealpath,
+      args: parsed.args
+    })
   }
   return out
 }
@@ -430,6 +517,7 @@ function errorMessage(error: unknown): string {
 }
 
 export const testOnly = {
+  withoutExited,
   argsFingerprint,
   legacyArgsPointAtUserModel,
   liveArgsMatchFingerprint,

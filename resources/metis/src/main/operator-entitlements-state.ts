@@ -10,7 +10,7 @@
  * just the impure glue: read/write settings, expose the in-memory snapshot, and offer one `operatorGate`
  * call that every gated action in main uses.
  */
-import { operatorUrlConfigured, resolveOperatorBaseUrl, resolveOperatorCredential } from '@shared/operator'
+import { resolveOperatorBaseUrl, resolveOperatorCredential } from '@shared/operator'
 import {
   emptyOperatorEntitlements,
   operatorGate as pureOperatorGate,
@@ -20,15 +20,20 @@ import {
   type OperatorEntitlements,
   type OperatorGateResult
 } from '@shared/operator-entitlements'
+import type { OperatorMeter } from '@shared/operator-meters'
+import { deriveOperatorPlan, type OperatorPlan } from '@shared/operator-plan'
+import { operatorManaged } from './operator-seat'
 import { getSettings, setSettings } from './store'
 
 let memorySnapshot: OperatorEntitlementSnapshot | null = null
 let memoryConnection = ''
+let memoryMeters: OperatorMeter[] = []
 
 /** Drop session grants when transport identity changes; persisted offline leases remain separate. */
 export function resetOperatorEntitlementsState(): void {
   memorySnapshot = null
   memoryConnection = ''
+  memoryMeters = []
 }
 
 function connectionIdentity(): string {
@@ -48,7 +53,11 @@ function settingsToSnapshot(s: {
   operatorEntitlementsAt: number
 }): OperatorEntitlementSnapshot | null {
   if (!s.operatorEntitlementsAt) return null
-  return { tier: s.operatorTier, entitlements: s.operatorEntitlements ?? emptyOperatorEntitlements(), at: s.operatorEntitlementsAt }
+  return {
+    tier: s.operatorTier,
+    entitlements: s.operatorEntitlements ?? emptyOperatorEntitlements(),
+    at: s.operatorEntitlementsAt
+  }
 }
 
 /** In-memory first (this session's own heartbeats), falling back to the persisted copy for the window
@@ -68,6 +77,7 @@ export function recordOperatorHeartbeatResult(ok: boolean, json: unknown, now: n
   if (!ok) return
   const parsed = parseOperatorHeartbeatEntitlements(json)
   memorySnapshot = { tier: parsed.tier, entitlements: parsed.entitlements, at: now }
+  memoryMeters = parsed.meters
   memoryConnection = connectionIdentity()
   try {
     setSettings({
@@ -81,15 +91,34 @@ export function recordOperatorHeartbeatResult(ok: boolean, json: unknown, now: n
   }
 }
 
-function isOperatorConfigured(s: { operatorUrl?: string; operatorIngestSecret?: string; operatorLicenseToken?: string }): boolean {
-  return operatorUrlConfigured(s) && !!resolveOperatorCredential(s)
+/** The snapshot from a successful heartbeat this run for the CURRENT connection, or null ("checking"). */
+function liveSnapshot(): OperatorEntitlementSnapshot | null {
+  return memorySnapshot && memoryConnection === connectionIdentity() ? memorySnapshot : null
+}
+
+/** Server-defined meters from the last successful heartbeat of this run; empty when none or on a denial. */
+export function operatorLiveMeters(): OperatorMeter[] {
+  return liveSnapshot() ? memoryMeters : []
+}
+
+/** What Settings may say about the plan right now (G79). Read-only; never opens or closes a gate. */
+export function operatorPlanSnapshot(now: number = Date.now(), fundedProviders: string[] = []): OperatorPlan {
+  const s = getSettings()
+  return deriveOperatorPlan({
+    managed: operatorManaged(s),
+    live: liveSnapshot(),
+    persisted: settingsToSnapshot(s),
+    fundedProviders,
+    meters: operatorLiveMeters(),
+    now
+  })
 }
 
 /** The one gate every gated action in main consults. Reads live settings each call (cheap, in-memory
  *  store) so a mid-session Operator URL/secret change or license activation takes effect immediately. */
 export function operatorGate(feature: OperatorEntitlementKey, now: number = Date.now()): OperatorGateResult {
   const s = getSettings()
-  return pureOperatorGate(feature, isOperatorConfigured(s), currentSnapshot(), now)
+  return pureOperatorGate(feature, operatorManaged(s), currentSnapshot(), now)
 }
 
 /** Convenience boolean form for call sites that don't need the refusal reason (e.g. filtering a list). */

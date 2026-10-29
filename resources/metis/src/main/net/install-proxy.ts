@@ -11,7 +11,18 @@ import {
 } from 'undici'
 import { session } from 'electron'
 import { mainLog, auditLog } from '../logger'
-import { detectProxyFromEnv, parseElectronProxy, PROXY_ENV_VARS, redactProxyUrl } from './proxy-url'
+import { QA_IDENTITY_BUILD } from '../qa-identity'
+import { installQaTlsProbe } from '../qa-tls-probe'
+import { installSystemCaTrust } from './system-ca'
+import { installOsTrustRetryFetch } from './trust-retry'
+import {
+  classifyElectronProxy,
+  detectProxyFromEnv,
+  parseElectronProxy,
+  PROXY_ENV_VARS,
+  redactProxyUrl,
+  type SystemProxyKind
+} from './proxy-url'
 
 /**
  * Make the main process' built-in `fetch` reach providers through whatever proxy the machine is behind.
@@ -137,9 +148,13 @@ function useRoute(next: Route): void {
   setGlobalDispatcher(routeDispatcher())
 }
 
-function installSystemProxy(resolved: string, late: boolean): boolean {
-  const systemProxy = parseElectronProxy(resolved)
-  if (!systemProxy) return false
+function installSystemProxy(resolved: string, late: boolean): SystemProxyKind {
+  const kind = classifyElectronProxy(resolved)
+  if (kind === 'socks-unsupported') {
+    mainLog.warn("[net] system proxy is SOCKS-only, which Métis can't use; set HTTPS_PROXY to an HTTP proxy.")
+  }
+  const systemProxy = kind === 'http' ? parseElectronProxy(resolved) : null
+  if (!systemProxy) return kind
   useRoute({ kind: 'system', proxy: systemProxy })
   mainLog.info(
     `[net] proxy-aware fetch installed from system config${late ? ' (late — after the boot deadline)' : ''}`,
@@ -147,10 +162,26 @@ function installSystemProxy(resolved: string, late: boolean): boolean {
     `(resolved: ${resolved})`
   )
   auditLog('net.proxy', { source: late ? 'system-late' : 'system', proxy: systemProxy })
-  return true
+  return kind
 }
 
-export async function installProxyAwareFetch(): Promise<void> {
+/** Where deferred boot work is queued (BootWork.run); structural so index.ts passes its gate unchanged. */
+export interface DeferredBootWork {
+  run(name: string, job: () => unknown): void
+}
+
+/**
+ * CA-DEFER: the OS certificate store is NOT read here. Reading and parsing the whole keychain root set is synchronous and
+ * lands on the boot critical path (window construction), and replacing the default CA list makes every later TLS context
+ * parse every root. The install is queued behind the first show instead (`bootWork`), and a request that hits a TLS trust
+ * error before then installs it on demand and retries once (trust-retry.ts). Without `bootWork` only the on-demand path runs.
+ */
+export async function installProxyAwareFetch(bootWork?: DeferredBootWork): Promise<void> {
+  bootWork?.run('installSystemCaTrust', () => {
+    installSystemCaTrust() // idempotent, never throws
+  })
+  installOsTrustRetryFetch()
+  if (QA_IDENTITY_BUILD) installQaTlsProbe()
   try {
     const envProxy = detectProxyFromEnv(process.env)
     if (envProxy) {
@@ -187,11 +218,16 @@ export async function installProxyAwareFetch(): Promise<void> {
       return
     }
 
-    if (installSystemProxy(resolved, false)) return
+    const kind = installSystemProxy(resolved, false)
+    if (kind === 'http') return
 
     // Direct connection.
     useRoute({ kind: 'direct' })
-    mainLog.info('[net] no proxy configured (direct); keep-alive fetch agent installed')
+    mainLog.info(
+      kind === 'none'
+        ? '[net] no proxy configured (direct); keep-alive fetch agent installed'
+        : '[net] direct connection; keep-alive fetch agent installed'
+    )
   } catch (e) {
     mainLog.warn('[net] could not install proxy-aware fetch; requests stay on the default path', e)
   }

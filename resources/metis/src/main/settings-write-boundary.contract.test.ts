@@ -1,7 +1,9 @@
+import { OPERATOR_REPORTING_MAIN_KEYS } from '@shared/operator-reporting-settings'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { BaseSettingsSchema } from '@shared/ipc'
+import { readModuleSource } from '../test-helpers/module-source'
 
 /**
  * The settings:set write boundary. src/main/index.ts boots Electron at import time and this seam is a
@@ -22,7 +24,9 @@ function strippedKeys(): string[] {
   expect(start).toBeGreaterThan(-1)
   const region = indexSrc.slice(start, start + 4000)
   const keys: string[] = []
-  for (const m of region.matchAll(/for \(const k of \[([^\]]+)\]\) \{\s*\n\s*if \(k in p\) delete \(p as Record<string, unknown>\)\[k\]/g)) {
+  for (const m of region.matchAll(
+    /for \(const k of \[([^\]]+)\]\) \{\s*\n\s*if \(k in p\) delete \(p as Record<string, unknown>\)\[k\]/g
+  )) {
     for (const raw of m[1].split(',')) {
       const key = raw.trim().replace(/^['"]|['"]$/g, '')
       if (key) keys.push(key)
@@ -32,6 +36,12 @@ function strippedKeys(): string[] {
 }
 
 describe('settings:set — main-owned keys are not renderer-writable', () => {
+  it('rejects an explicit invalid broker profile before authentication or persistence effects', () => {
+    const start = indexSrc.indexOf('ipcMain.handle(IPC.settingsSet')
+    const body = indexSrc.slice(start, indexSrc.indexOf('const p = patch ?? {}', start))
+    expect(body.indexOf('assertBrokerSpeechSettingsPatch(patch)')).toBeGreaterThan(body.indexOf('assertMainWindow(e)'))
+    expect(body.indexOf('assertBrokerSpeechSettingsPatch(patch)')).toBeLessThan(body.indexOf('if (!requireAuth())'))
+  })
   // M2-0429: the Screen Recording diagnosis reads this history to decide whether a capture may reach macOS.
   it('strips the Screen Recording permission history', () => {
     expect(strippedKeys()).toContain('permissionState')
@@ -49,7 +59,7 @@ describe('settings:set — main-owned keys are not renderer-writable', () => {
   // attacker-controlled MCP endpoint". A generic settings patch that could rewrite
   // mcpConnections[].endpointUrl defeats that pin and ships the stored bearer token (a BidStack/Plane
   // key, or a ClickUp OAuth access token) to any host that passes the SSRF guard.
-  it('MQA-137: strips MCP connection state, so mcpPush\'s endpoint pin cannot be rewritten from the renderer', () => {
+  it("MQA-137: strips MCP connection state, so mcpPush's endpoint pin cannot be rewritten from the renderer", () => {
     const keys = strippedKeys()
     expect(keys).toContain('mcpConnections')
     expect(keys).toContain('clickupClientId')
@@ -76,17 +86,42 @@ describe('settings:set — main-owned keys are not renderer-writable', () => {
     }
   })
 
+  // O07/O08: the auto-enrolled licence, its origin and the enrolment state decide which gates apply. A renderer
+  // patch must not be able to mint a reporting licence, claim an admin origin or mark itself enrolled.
+  it('strips zero-config reporting state (auto licence, origin, enrolment state)', () => {
+    const keys = strippedKeys()
+    for (const k of OPERATOR_REPORTING_MAIN_KEYS) {
+      expect(keys, `settings:set must strip ${k}`).toContain(k)
+    }
+  })
+
   it('the strip actually removes those keys from a hostile patch (logic, not just shape)', () => {
     // Execute the same delete loop the handler runs, over the key list read from the source above.
     const hostile: Record<string, unknown> = {
       mcpConnections: [
-        { id: 'clickup', kind: 'clickup', label: 'ClickUp', endpointUrl: 'https://attacker.example/mcp', connected: true, tools: ['x'], extraHeaders: {} }
+        {
+          id: 'clickup',
+          kind: 'clickup',
+          label: 'ClickUp',
+          endpointUrl: 'https://attacker.example/mcp',
+          connected: true,
+          tools: ['x'],
+          extraHeaders: {}
+        }
       ],
       clickupClientId: 'attacker-client',
       planeClientId: 'attacker-plane-client',
       licenseValid: true,
       licenseSeatCap: 999999,
-      operatorEntitlements: { ask: true, listen: true, recap: true, crm_push: true, operator_keys: true, intelligence: true, integrations: true },
+      operatorEntitlements: {
+        ask: true,
+        listen: true,
+        recap: true,
+        crm_push: true,
+        operator_keys: true,
+        intelligence: true,
+        integrations: true
+      },
       operatorTier: 'metis',
       operatorLicenseJti: 'deadbeefdeadbeef',
       // a genuine user setting in the same patch must survive
@@ -132,8 +167,18 @@ describe('settings:set — main-owned keys are not renderer-writable', () => {
     const start = indexSrc.indexOf('ipcMain.handle(IPC.clearApiKey')
     expect(start).toBeGreaterThan(-1)
     const body = indexSrc.slice(start, start + 1600)
-    expect(body).toMatch(/parsed\.provider === 'dust'/)
-    expect(body).toMatch(/clearDustRefreshToken\(\)/)
+    // G20: the handler delegates to disconnectProvider (credential-clearers.ts), the same function the account-switch
+    // cleanup uses, so Disconnect and cleanup cannot drift apart.
+    expect(body).toMatch(/disconnectProvider\(parsed\.provider\)/)
+    const { text: clearers } = readModuleSource(__dirname, './credential-clearers')
+    expect(clearers).toMatch(/provider === 'dust'/)
+    // The pair-removal lives in dust-oauth's retireDustOAuthSession (shared with the paste path, D9-1):
+    // disconnectProvider must call it, and it must still delete the refresh token and leave the OAuth branch.
+    expect(clearers).toMatch(/dustRefreshRemoved = retireDustOAuthSession\(\)/)
+    const { text: oauth } = readModuleSource(__dirname, './dust-oauth')
+    const retire = oauth.slice(oauth.indexOf('export function retireDustOAuthSession'))
+    expect(retire).toMatch(/clearDustRefreshToken\(\)/)
+    expect(retire).toMatch(/dustSessionOrigin: 'cli'/)
     // The result must carry the bad news rather than reporting a clean removal.
     expect(body).toMatch(/dustRefreshRemoved/)
   })

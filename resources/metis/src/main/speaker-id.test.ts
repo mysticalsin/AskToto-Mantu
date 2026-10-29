@@ -33,11 +33,22 @@ function windowFor(axis: number): Float32Array {
   return Float32Array.from([axis, 0.5, 0.5])
 }
 
+/** A reversible stand-in for the app's at-rest cipher: the ciphertext never contains the plaintext. */
+const testSeal = {
+  encrypt: (text: string): Buffer => Buffer.from(`SEAL1:${Buffer.from(text, 'utf8').reverse().toString('base64')}`),
+  decrypt: (buf: Buffer): string => {
+    const s = buf.toString('utf8')
+    if (!s.startsWith('SEAL1:')) throw new Error('not sealed')
+    return Buffer.from(s.slice(6), 'base64').reverse().toString('utf8')
+  }
+}
+
 /** An identifier whose user has opted in to saving voiceprints: the behaviour the suites below pin. */
 function makeId(dir: string, opts: { extractor?: ReturnType<typeof fakeExtractor> | null; now?: () => number } = {}) {
   return createSpeakerId({
     createExtractor: () => (opts.extractor === undefined ? fakeExtractor() : opts.extractor),
     storePath: () => join(dir, 'voiceprints.json'),
+    seal: testSeal,
     canSaveVoiceprints: () => true,
     now: opts.now
   })
@@ -116,7 +127,7 @@ describe('labelWindow', () => {
 describe('voiceprints are saved only after the user opts in', () => {
   /** What a caller that never asked the user builds: no canSaveVoiceprints. */
   const withoutOptIn = () =>
-    createSpeakerId({ createExtractor: fakeExtractor, storePath: () => join(dir, 'voiceprints.json') })
+    createSpeakerId({ createExtractor: fakeExtractor, storePath: () => join(dir, 'voiceprints.json'), seal: testSeal })
 
   it('without the opt-in, a meeting still gets session labels but writes no voiceprint', async () => {
     const id = withoutOptIn()
@@ -140,7 +151,7 @@ describe('voiceprints are saved only after the user opts in', () => {
     expect(readdirSync(dir)).toEqual([])
   })
 
-  it('keeps a voiceprint store from an earlier version byte-for-byte and still names its voices', async () => {
+  it('keeps the voices of a store from an earlier version (migrated to the sealed file) and still names them', async () => {
     const store = join(dir, 'voiceprints.json')
     const earlier = JSON.stringify({
       version: 1,
@@ -154,7 +165,84 @@ describe('voiceprints are saved only after the user opts in', () => {
     for (let i = 0; i < 3; i++) await id.labelWindow(windowFor(5))
     expect(id.autoEnrollFromLabeledWindows([{ clusterLabel: 'Speaker 1', name: 'Bob Smith' }])).toBe(0)
     expect(id.listProfiles()).toEqual([{ name: 'Jane Doe', samples: 4 }])
-    expect(readFileSync(store, 'utf8')).toBe(earlier)
+    // The clear file is gone; its voices live on in the sealed file (details: the migration suite below).
+    expect(existsSync(store)).toBe(false)
+    expect(readFileSync(join(dir, 'voiceprints.bin'), 'utf8')).not.toContain('Jane Doe')
+  })
+})
+
+describe('voiceprints are sealed at rest (SEC M5)', () => {
+  const clearStore = (): string => join(dir, 'voiceprints.json')
+  const sealedStore = (): string => join(dir, 'voiceprints.bin')
+  const clear = JSON.stringify({
+    version: 1,
+    profiles: [{ name: 'Jane Doe', centroid: [0, 0, 1, 0, 0, 0, 0, 0.1], samples: 4 }]
+  })
+
+  it('never writes a voiceprint as clear JSON', async () => {
+    await makeId(dir).enroll('Jane Doe', [windowFor(2)])
+    expect(existsSync(clearStore())).toBe(false)
+    const raw = readFileSync(sealedStore(), 'utf8')
+    expect(raw).not.toContain('Jane Doe')
+    expect(raw).not.toContain('centroid')
+    expect(makeId(dir).listProfiles()).toEqual([{ name: 'Jane Doe', samples: 1 }])
+  })
+
+  it('migrates an old clear store once: sealed copy written, clear file removed, voices kept', () => {
+    writeFileSync(clearStore(), clear)
+    const id = makeId(dir)
+    expect(id.listProfiles()).toEqual([{ name: 'Jane Doe', samples: 4 }])
+    expect(existsSync(clearStore())).toBe(false)
+    expect(testSeal.decrypt(readFileSync(sealedStore()))).toContain('Jane Doe')
+    expect(makeId(dir).listProfiles()).toEqual([{ name: 'Jane Doe', samples: 4 }])
+  })
+
+  it('migrates at construction, before any voice is heard', () => {
+    writeFileSync(clearStore(), clear)
+    makeId(dir)
+    expect(existsSync(clearStore())).toBe(false)
+    expect(existsSync(sealedStore())).toBe(true)
+  })
+
+  it('keeps the clear file when it cannot be sealed (fails closed to the old behaviour, never loses voices)', () => {
+    writeFileSync(clearStore(), clear)
+    const id = createSpeakerId({
+      createExtractor: fakeExtractor,
+      storePath: () => clearStore(),
+      seal: {
+        encrypt: () => {
+          throw new Error('no key')
+        },
+        decrypt: testSeal.decrypt
+      }
+    })
+    expect(id.listProfiles()).toEqual([{ name: 'Jane Doe', samples: 4 }])
+    expect(existsSync(clearStore())).toBe(true)
+    expect(existsSync(sealedStore())).toBe(false)
+  })
+
+  it('writes no clear JSON when sealing fails on save', async () => {
+    const id = createSpeakerId({
+      createExtractor: fakeExtractor,
+      storePath: () => clearStore(),
+      canSaveVoiceprints: () => true,
+      seal: {
+        encrypt: () => {
+          throw new Error('no key')
+        },
+        decrypt: testSeal.decrypt
+      }
+    })
+    await id.enroll('Jane Doe', [windowFor(2)])
+    expect(readdirSync(dir)).toEqual([])
+  })
+
+  it('removes a stale clear file when the sealed store already exists', async () => {
+    await makeId(dir).enroll('Jane Doe', [windowFor(2)])
+    writeFileSync(clearStore(), clear)
+    makeId(dir)
+    expect(existsSync(clearStore())).toBe(false)
+    expect(makeId(dir).listProfiles()).toEqual([{ name: 'Jane Doe', samples: 1 }])
   })
 })
 

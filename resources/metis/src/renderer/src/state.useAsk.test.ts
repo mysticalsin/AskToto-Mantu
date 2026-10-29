@@ -143,6 +143,8 @@ import { useAsk } from './state'
 type TotoStub = {
   ask: ReturnType<typeof vi.fn>
   cancel: ReturnType<typeof vi.fn>
+  reportDisplayReceipt: ReturnType<typeof vi.fn>
+  reportCardOutcome: ReturnType<typeof vi.fn>
   onDelta: (cb: (d: StreamDelta) => void) => () => void
   onDone: (cb: (d: StreamDone) => void) => () => void
   onMeta: (cb: (d: unknown) => void) => () => void
@@ -156,9 +158,8 @@ type TotoStub = {
 // state.ts batches every delta after the first via requestAnimationFrame, which node doesn't provide.
 // Its own settle() only needs the flush to eventually run and land its setState in a microtask, so a
 // setTimeout(0) stand-in is faithful enough here (this test isn't asserting anything about frame timing).
-;(globalThis as unknown as { requestAnimationFrame: (cb: () => void) => number }).requestAnimationFrame = (
-  cb
-) => setTimeout(cb, 0) as unknown as number
+;(globalThis as unknown as { requestAnimationFrame: (cb: () => void) => number }).requestAnimationFrame = (cb) =>
+  setTimeout(cb, 0) as unknown as number
 ;(globalThis as unknown as { cancelAnimationFrame: (id: number) => void }).cancelAnimationFrame = (id) =>
   clearTimeout(id)
 
@@ -170,6 +171,8 @@ function installTotoStub(): TotoStub {
   const stub: TotoStub = {
     ask: vi.fn().mockResolvedValue(undefined),
     cancel: vi.fn().mockResolvedValue(undefined),
+    reportDisplayReceipt: vi.fn().mockResolvedValue(undefined),
+    reportCardOutcome: vi.fn().mockResolvedValue(undefined),
     onDelta: (cb) => {
       deltaCb = cb
       return () => {
@@ -276,7 +279,6 @@ describe('useAsk follow-up turns replace, never concatenate', () => {
   })
 })
 
-
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────
 // MQA-180 / MQA-182 — the "Viewed screen" trust badge must never outrun the data behind it.
 //
@@ -354,7 +356,9 @@ describe('live incomplete responses preserve buffered partial text', () => {
     toto.__fireError({ id, message: 'Response incomplete. Try again.' })
     await host.__settle()
     expect(view.result.answer).toMatchObject({
-      id, text: 'Current partial notes still buffered', streaming: false,
+      id,
+      text: 'Current partial notes still buffered',
+      streaming: false,
       error: 'Response incomplete. Try again.'
     })
   })
@@ -378,15 +382,25 @@ describe('useAsk completion and cancellation ownership', () => {
     toto.__fireDelta({ id, text: 'notes' }) // drain the pending frame too, not only the first token
     await host.__settle()
     expect(view.result.answer).toMatchObject({
-      id, text: 'Current partial notes', completion: 'incomplete', streaming: false,
+      id,
+      text: 'Current partial notes',
+      completion: 'incomplete',
+      streaming: false,
       error: 'Could not start the response. Please try again.'
     })
     expect(JSON.stringify(view.result.answer)).not.toContain('private transport detail')
   })
 
-  it.each(['replace', 'clear', 'cancel', 'done'] as const)('ignores a late start rejection after %s', async (action) => {
+  it.each([
+    'replace',
+    'clear',
+    'cancel',
+    'done'
+  ] as const)('ignores a late start rejection after %s', async (action) => {
     let reject!: (reason: Error) => void
-    const pending = new Promise<void>((_resolve, fail) => { reject = fail })
+    const pending = new Promise<void>((_resolve, fail) => {
+      reject = fail
+    })
     void pending.catch(() => undefined)
     toto.ask.mockReturnValueOnce(pending)
     const view = renderAsk()
@@ -417,6 +431,25 @@ describe('useAsk completion and cancellation ownership', () => {
     expect(view.result.answer).toMatchObject({ id, text: 'Completed notes', completion: 'complete', streaming: false })
   })
 
+  it('forwards the recognized owner-input provenance to the main ask request', async () => {
+    const view = renderAsk()
+    const id = view.result.run({
+      mode: 'answer',
+      prompt: 'Call me Ada',
+      inputOrigin: 'user-spoken-by-owner'
+    })
+    await host.__settle()
+
+    expect(toto.ask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id,
+        mode: 'answer',
+        prompt: 'Call me Ada',
+        inputOrigin: 'user-spoken-by-owner'
+      })
+    )
+  })
+
   it('drains the current pending frame before marking an error incomplete', async () => {
     const view = renderAsk()
     const id = view.result.run({ mode: 'summary' })
@@ -426,7 +459,10 @@ describe('useAsk completion and cancellation ownership', () => {
     toto.__fireError({ id, message: 'The remote host aborted the response.' })
     await host.__settle()
     expect(view.result.answer).toMatchObject({
-      id, text: 'Partial buffered notes', completion: 'incomplete', streaming: false,
+      id,
+      text: 'Partial buffered notes',
+      completion: 'incomplete',
+      streaming: false,
       error: 'The remote host aborted the response.'
     })
   })
@@ -458,7 +494,13 @@ describe('useAsk completion and cancellation ownership', () => {
       return Promise.resolve()
     })
     const snapshot = view.result.cancel()
-    expect(snapshot).toMatchObject({ id, text: 'Current unpainted tail', completion: 'incomplete', streaming: false, error: null })
+    expect(snapshot).toMatchObject({
+      id,
+      text: 'Current unpainted tail',
+      completion: 'incomplete',
+      streaming: false,
+      error: null
+    })
     await host.__settle()
     expect(view.result.answer).toEqual(snapshot)
     expect(view.result.answer?.provider).toBeUndefined()
@@ -470,7 +512,10 @@ describe('useAsk completion and cancellation ownership', () => {
     expect(view.result.answer).toEqual(snapshot)
   })
 
-  it.each(['recap', 'summary'] as const)('does not return carried previous-answer text when %s is cancelled before output', async (mode) => {
+  it.each([
+    'recap',
+    'summary'
+  ] as const)('does not return carried previous-answer text when %s is cancelled before output', async (mode) => {
     const view = renderAsk()
     const previous = view.result.run({ mode: 'answer' })
     await host.__settle()
@@ -498,7 +543,11 @@ describe('useAsk completion and cancellation ownership', () => {
     expect(view.result.answer).toEqual(snapshot)
   })
 
-  it.each(['done', 'error', 'cancel'] as const)('preserves fast first-mount tokens when %s arrives before the first paint', async (terminal) => {
+  it.each([
+    'done',
+    'error',
+    'cancel'
+  ] as const)('preserves fast first-mount tokens when %s arrives before the first paint', async (terminal) => {
     const view = renderAsk()
     const id = view.result.run({ mode: 'recap' })
     toto.__fireDelta({ id, text: 'Fast ' })
@@ -508,7 +557,9 @@ describe('useAsk completion and cancellation ownership', () => {
     else expect(view.result.cancel()).toMatchObject({ id, text: 'Fast current notes', completion: 'incomplete' })
     await host.__settle()
     expect(view.result.answer).toMatchObject({
-      id, text: 'Fast current notes', streaming: false,
+      id,
+      text: 'Fast current notes',
+      streaming: false,
       completion: terminal === 'done' ? 'complete' : 'incomplete'
     })
   })
@@ -534,7 +585,13 @@ describe('useAsk completion and cancellation ownership', () => {
     const view = renderAsk()
     const id = view.result.run({ mode: 'recap', prompt: 'current meeting' })
     const snapshot = view.result.cancel()
-    expect(snapshot).toMatchObject({ id, text: '', completion: 'incomplete', streaming: false, prompt: 'current meeting' })
+    expect(snapshot).toMatchObject({
+      id,
+      text: '',
+      completion: 'incomplete',
+      streaming: false,
+      prompt: 'current meeting'
+    })
     view.result.clear()
     expect(view.result.cancel()).toBeNull()
     toto.__fireDelta({ id, text: 'Late text' })
@@ -563,7 +620,10 @@ describe('useAsk completion and cancellation ownership', () => {
     expect(view.result.answer?.provider).toBeUndefined()
   })
 
-  it.each(['done', 'error'] as const)('does not change a settled %s outcome on later cancel or duplicate callbacks', async (terminal) => {
+  it.each([
+    'done',
+    'error'
+  ] as const)('does not change a settled %s outcome on later cancel or duplicate callbacks', async (terminal) => {
     const view = renderAsk()
     const id = view.result.run({ mode: 'recap' })
     await host.__settle()
@@ -621,5 +681,177 @@ describe('MQA-182 — a request that produced nothing stops claiming it viewed t
 
     expect(view.result.answer?.text).toBe('The screen shows a stack trace')
     expect(view.result.answer?.usedScreen).toBe(true)
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────
+// G12 — the display receipt. A suggestion counts as displayed only when the renderer says it painted it.
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────
+describe('G12 — the renderer confirms a suggestion is on screen', () => {
+  let toto: TotoStub
+
+  beforeEach(() => {
+    host.__reset()
+    toto = installTotoStub()
+  })
+
+  /** The rAF stand-in above is a setTimeout(0): one macrotask is one frame. */
+  const nextFrame = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 5))
+
+  it('sends one receipt, for the first painted token of a suggestion, never for later tokens', async () => {
+    const view = renderAsk()
+    const id = view.result.run({ mode: 'suggest', prompt: 'ambient' })
+    await host.__settle()
+    expect(toto.reportDisplayReceipt).not.toHaveBeenCalled()
+    toto.__fireDelta({ id, text: 'Try ' })
+    await host.__settle()
+    await nextFrame()
+    toto.__fireDelta({ id, text: 'this.' })
+    await host.__settle()
+    await nextFrame()
+    expect(toto.reportDisplayReceipt).toHaveBeenCalledTimes(1)
+    expect(toto.reportDisplayReceipt).toHaveBeenCalledWith(id)
+  })
+
+  it('stays silent for every other mode', async () => {
+    const view = renderAsk()
+    const id = view.result.run({ mode: 'answer', prompt: 'a question' })
+    await host.__settle()
+    toto.__fireDelta({ id, text: 'An answer.' })
+    await host.__settle()
+    await nextFrame()
+    expect(toto.reportDisplayReceipt).not.toHaveBeenCalled()
+  })
+
+  it('sends nothing when the suggestion was replaced before the frame painted', async () => {
+    const view = renderAsk()
+    const first = view.result.run({ mode: 'suggest', prompt: 'ambient' })
+    await host.__settle()
+    toto.__fireDelta({ id: first, text: 'Try ' })
+    const second = view.result.run({ mode: 'suggest', prompt: 'newer' })
+    await host.__settle()
+    await nextFrame()
+    expect(toto.reportDisplayReceipt).not.toHaveBeenCalledWith(first)
+    expect(second).not.toBe(first)
+  })
+
+  it('never lets a failed receipt surface as an error', async () => {
+    toto.reportDisplayReceipt.mockRejectedValue(new Error('synthetic ipc failure'))
+    const view = renderAsk()
+    const id = view.result.run({ mode: 'suggest', prompt: 'ambient' })
+    await host.__settle()
+    toto.__fireDelta({ id, text: 'Try this.' })
+    await host.__settle()
+    await nextFrame()
+    expect(view.result.answer).toMatchObject({ id, text: 'Try this.' })
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────
+// G71 — card identity, revision and the guarded duplicate review. Synthetic text only.
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────
+describe('G71 — suggestion card identity and duplicate review', () => {
+  let toto: TotoStub
+
+  beforeEach(() => {
+    host.__reset()
+    toto = installTotoStub()
+  })
+
+  const nextFrame = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 10))
+
+  async function suggestion(view: { result: ReturnType<typeof useAsk> }, text: string, finish = true): Promise<string> {
+    const id = view.result.run({ mode: 'suggest', prompt: 'ambient' })
+    await host.__settle()
+    toto.__fireDelta({ id, text })
+    await host.__settle()
+    if (finish) {
+      toto.__fireDone({ id })
+      await host.__settle()
+    }
+    return id
+  }
+
+  it('answer carries cardId equal to the ask id and a revision that increases per card', async () => {
+    const view = renderAsk()
+    const first = await suggestion(view, 'Synthetic card alpha')
+    const firstRevision = view.result.answer?.revision
+    expect(view.result.answer?.cardId).toBe(first)
+    const second = await suggestion(view, 'Synthetic beta timeline risk')
+    expect(view.result.answer?.cardId).toBe(second)
+    expect(view.result.answer?.revision).toBeGreaterThan(firstRevision as number)
+  })
+
+  it('a duplicate suggestion is replaced by the previous suggestion after done', async () => {
+    const view = renderAsk()
+    const first = await suggestion(view, 'Synthetic card alpha')
+    const firstRevision = view.result.answer?.revision as number
+    const second = await suggestion(view, 'Synthetic card alpha')
+    await nextFrame()
+    await host.__settle()
+    expect(view.result.answer).toMatchObject({ id: first, cardId: first, text: 'Synthetic card alpha' })
+    expect(view.result.answer?.revision).toBeGreaterThan(firstRevision)
+    expect(second).not.toBe(first)
+  })
+
+  it('keeps a distinct suggestion', async () => {
+    const view = renderAsk()
+    await suggestion(view, 'Synthetic card alpha')
+    const second = await suggestion(view, 'Synthetic beta timeline risk')
+    await nextFrame()
+    await host.__settle()
+    expect(view.result.answer).toMatchObject({ id: second, text: 'Synthetic beta timeline risk' })
+    expect(toto.reportCardOutcome).toHaveBeenCalledWith(second, 'duplicate_retained')
+  })
+
+  it('clear during duplicate review keeps the card cleared', async () => {
+    const view = renderAsk()
+    await suggestion(view, 'Synthetic card alpha')
+    const second = await suggestion(view, 'Synthetic card alpha', false)
+    toto.__fireDone({ id: second })
+    view.result.clear()
+    await host.__settle()
+    await nextFrame()
+    await host.__settle()
+    expect(view.result.answer).toBeNull()
+    expect(toto.reportCardOutcome).not.toHaveBeenCalled()
+  })
+
+  it('answer-mode asks never enter duplicate review', async () => {
+    const view = renderAsk()
+    for (const text of ['Synthetic card alpha', 'Synthetic card alpha']) {
+      const id = view.result.run({ mode: 'answer', prompt: 'q' })
+      await host.__settle()
+      toto.__fireDelta({ id, text })
+      await host.__settle()
+      toto.__fireDone({ id })
+      await host.__settle()
+    }
+    await nextFrame()
+    await host.__settle()
+    expect(view.result.answer?.id).toBe(view.result.answer?.cardId)
+    expect(toto.reportCardOutcome).not.toHaveBeenCalled()
+  })
+
+  it('display receipt is sent once per painted suggestion and not for a rollback restore', async () => {
+    const view = renderAsk()
+    const first = await suggestion(view, 'Synthetic card alpha')
+    await nextFrame()
+    const second = await suggestion(view, 'Synthetic card alpha')
+    await nextFrame()
+    await host.__settle()
+    await nextFrame()
+    expect(view.result.answer?.id).toBe(first)
+    expect(toto.reportDisplayReceipt.mock.calls).toEqual([[first], [second]])
+  })
+
+  it('reportCardOutcome receives only the ask id and outcome, never card text', async () => {
+    const view = renderAsk()
+    await suggestion(view, 'Synthetic card alpha')
+    const second = await suggestion(view, 'Synthetic card alpha')
+    await nextFrame()
+    await host.__settle()
+    await nextFrame()
+    expect(toto.reportCardOutcome.mock.calls).toEqual([[second, 'duplicate_rolled_back']])
   })
 })

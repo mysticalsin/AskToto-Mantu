@@ -7,6 +7,7 @@ import { COOLING_DAYS } from '../lib/goingCold'
 import { StatTile } from '../components/charts'
 import { EmptyState } from '../components/EmptyState'
 import { buildStandLayers, type StandFact } from '../lib/stand-snapshot'
+import { PreCallBrief } from '../components/opportunity/PreCallBrief'
 
 // framer-motion wrapper around the router Link, so the attention rows animate in like every other
 // list on this page while still navigating through HashRouter (raw hash anchors are reserved for
@@ -210,6 +211,8 @@ export function BriefingView({ data }: Props) {
           What needs your attention this morning, ranked by real signals already sitting in your data.
         </p>
       </motion.div>
+
+      <PreCallBrief data={data} />
 
       {/* Cap3 — Where do we stand? (deterministic first; Jev classify optional) */}
       <section className="mb-8 rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-5" data-metis-stand="1">

@@ -6,6 +6,7 @@ import { DustAPI } from '@dust-tt/client'
 import { authStatus } from '../auth'
 import { mainLog, auditLog } from '../logger'
 import { type StreamOptions, type StreamHandle, errMsg, idleWatchdog, userText } from './shared'
+import { registerDustConversationState } from './dust-conversation-state'
 import { attachScreenshot, type DustFileContentFragment } from './dust-attachments'
 import { redactSecrets } from '@shared/redact'
 import { dustAgentUnavailableMessage } from '@shared/quick-actions'
@@ -35,10 +36,16 @@ const DUST_BENIGN =
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function isDustAuthError(err: any): boolean {
   if (!err) return false
+  // Status and code first: they are what an auth failure actually carries.
+  if (err.status === 401) return true
   const blob = `${err.type ?? ''} ${err.code ?? ''} ${err.message ?? err}`.toLowerCase()
+  // Free text. "expired" alone is not auth (a conversation link, an invitation, a trial) and used to cost a
+  // refresh and a full replay of the run, so it only counts beside a token, session or credential word.
   return (
-    err.status === 401 ||
-    /oauth|unauthor|expired|invalid.*(token|credential)|authenticat\w*\s+credential|credential.*authenticat/.test(blob)
+    /oauth|unauthor|invalid.*(token|credential)|authenticat\w*\s+credential|credential.*authenticat/.test(blob) ||
+    /(token|session|credential|login)s?\s+(has\s+|have\s+|is\s+)?(been\s+)?expired|expired\s+(\w+\s+)?(token|session|credential|login)/.test(
+      blob
+    )
   )
 }
 
@@ -127,7 +134,10 @@ function dustLogger(): Console {
 // against, and the map only ever holds the handful of agents used inside one meeting.
 type DustConversationRef = { conversationId: string; workspaceId: string; agentId: string; createdAt: number }
 const DUST_CONVERSATION_TTL_MS = 2 * 60 * 60 * 1000 // 2h — covers a meeting plus an immediate follow-up draft
-const conversationKey = (workspaceId: string, agentId: string): string => `${workspaceId}::${agentId}`
+// The mode is part of the key: a mode switch starts a new conversation, so nothing the old mode's prompt shaped
+// is replayed to the new one. A prewarmed conversation carries no mode (it is empty): the first ask adopts it.
+const conversationKey = (workspaceId: string, agentId: string, mode?: string): string =>
+  mode ? `${workspaceId}::${agentId}::${mode}` : `${workspaceId}::${agentId}`
 const activeConversations = new Map<string, DustConversationRef>()
 // Serializes conversation CREATION per (workspaceId, agentId): two Dust requests fired close together
 // (e.g. the auto-recap and a manual "Generate follow-up" click) must not both see no cached conversation
@@ -139,6 +149,12 @@ const creationInFlight = new Map<string, Promise<void>>()
 // Bumped on every reset so an in-flight createConversation that straddles a meeting-boundary reset can
 // detect it happened and skip repopulating the cache with the (now-stale) previous meeting's conversation.
 let conversationEpoch = 0
+// G49: persisted conversations stamp this epoch, so a thread can tell its remote conversation was dropped.
+registerDustConversationState(() => ({
+  epoch: conversationEpoch,
+  active: activeConversations.size > 0,
+  ttlMs: DUST_CONVERSATION_TTL_MS
+}))
 
 /** Call when a new meeting/listening session starts — the next Dust request begins a fresh conversation. */
 export function resetDustConversation(): void {
@@ -267,12 +283,14 @@ export function streamDust(opts: StreamOptions): StreamHandle {
         } catch {
           /* --projectName is optional; never invent a name */
         }
+        if (controller.signal.aborted || settled) return
         const r = await runManagedDustChat({
           message: prompt,
           apiKey: opts.apiKey,
           workspaceId: opts.workspaceId || '',
           baseUrl: opts.baseURL,
-          projectName
+          projectName,
+          signal: controller.signal
         })
         if (controller.signal.aborted || settled) return
         if (!r.ok) {
@@ -343,12 +361,20 @@ export function streamDust(opts: StreamOptions): StreamHandle {
       screenshotFragment = attached.contentFragment
     }
     const workspaceId = creds.workspaceId || ''
-    const cacheKey = conversationKey(workspaceId, opts.model)
+    const cacheKey = conversationKey(workspaceId, opts.model, opts.systemParts?.mode)
+    const unclaimedKey = conversationKey(workspaceId, opts.model)
     // freshConversation (background jobs like brain ingest): never join OR become the cached meeting
     // conversation — an extraction must not see meeting context, and the meeting must not see it.
     const cachedConversation = (): DustConversationRef | null => {
       if (opts.freshConversation) return null
-      const c = activeConversations.get(cacheKey)
+      let c = activeConversations.get(cacheKey)
+      if (!c && cacheKey !== unclaimedKey) {
+        c = activeConversations.get(unclaimedKey) // the empty prewarmed conversation: this ask claims it
+        if (c && Date.now() - c.createdAt < DUST_CONVERSATION_TTL_MS) {
+          activeConversations.delete(unclaimedKey)
+          activeConversations.set(cacheKey, c)
+        }
+      }
       return c && Date.now() - c.createdAt < DUST_CONVERSATION_TTL_MS ? c : null
     }
 
@@ -357,7 +383,7 @@ export function streamDust(opts: StreamOptions): StreamHandle {
     // requests skip the gate entirely: they never touch the shared cache.
     let releaseCreationGate: (() => void) | null = null
     while (!opts.freshConversation && !cachedConversation()) {
-      const pending = creationInFlight.get(cacheKey)
+      const pending = creationInFlight.get(cacheKey) ?? creationInFlight.get(unclaimedKey)
       if (!pending) {
         creationInFlight.set(
           cacheKey,
@@ -370,6 +396,9 @@ export function streamDust(opts: StreamOptions): StreamHandle {
       await pending.catch(() => {})
     }
 
+    // Dust may replay this request internally after auth refresh without re-entering main's attempt().
+    // Refresh main-owned context immediately before building any outbound message.
+    await opts.beforeProviderAttempt?.()
     const messageBody = {
       content: preamble + userText(opts.req),
       mentions: [{ configurationId: opts.model }],
@@ -472,6 +501,9 @@ export function streamDust(opts: StreamOptions): StreamHandle {
       if (allowRetry && !gotToken && opts.refreshDustAuth && isAuthErr(streamed.error)) {
         const fresh = await opts.refreshDustAuth().catch(() => null)
         if (fresh) {
+          // This retry reattaches to a message already posted; still recheck the caller's owner boundary
+          // before the provider retry, matching the main dispatch contract.
+          await opts.beforeProviderAttempt?.()
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           const freshApi: any = new DustAPI(
             { url: fresh.baseURL || 'https://dust.tt' },
@@ -500,15 +532,16 @@ export function streamDust(opts: StreamOptions): StreamHandle {
           }
         }
       } else if (event.type === 'user_message_error' || event.type === 'agent_error') {
-        return fail(isDustAgentUnavailableError(event.error) ? dustAgentUnavailableMessage(opts.model === DUST_SPOTLIGHT_REF_AGENT_ID) : (event.error?.message || 'Dust returned an error.'))
+        return fail(
+          isDustAgentUnavailableError(event.error)
+            ? dustAgentUnavailableMessage(opts.model === DUST_SPOTLIGHT_REF_AGENT_ID)
+            : event.error?.message || 'Dust returned an error.'
+        )
       } else if (event.type === 'agent_message_success') {
         if (!settled) {
           settled = true
           wd.clear()
-          opts.handlers.onDone(
-            { cacheStatus: 'n/a' },
-            { status: 'complete', reason: 'agent_message_success' }
-          )
+          opts.handlers.onDone({ cacheStatus: 'n/a' }, { status: 'complete', reason: 'agent_message_success' })
         }
         return
       }

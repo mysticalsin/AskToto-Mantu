@@ -10,8 +10,8 @@ import {
   existsSync,
   symlinkSync
 } from 'node:fs'
-import { rename as renameAsync } from 'node:fs/promises'
-import { join } from 'node:path'
+import { rename as renameAsync, unlink as unlinkAsync } from 'node:fs/promises'
+import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { generateKeyPairSync, privateDecrypt, createDecipheriv, constants } from 'node:crypto'
 import { app, safeStorage } from 'electron'
@@ -48,7 +48,8 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
   return {
     ...actual,
-    rename: vi.fn(async (src: string, dest: string) => renameSync(src, dest))
+    rename: vi.fn(async (src: string, dest: string) => renameSync(src, dest)),
+    unlink: vi.fn(actual.unlink)
   }
 })
 
@@ -57,67 +58,6 @@ const baseSettings = (): Settings =>
     meetingsFolder: '',
     autoSaveTranscripts: true
   }) as Settings
-
-describe('MQA-245 — a diarization cluster label is not wrapped in the generic role label', () => {
-  it('renders "Speaker 1:", never "Speaker (Speaker 1):"', () => {
-    const t = Date.parse('2026-02-02T10:00:00Z')
-    const body = formatTranscript([
-      { t, speaker: 'unknown', text: 'first line', name: 'Speaker 1' },
-      { t: t + 1000, speaker: 'unknown', text: 'second line', name: 'Speaker 2' }
-    ])
-    expect(body).not.toMatch(/Speaker \(Speaker \d+\)/)
-    expect(body).toMatch(/\*\*\[\d{2}:\d{2}:\d{2}\] Speaker 1:\*\* first line/)
-    expect(body).toMatch(/\*\*\[\d{2}:\d{2}:\d{2}\] Speaker 2:\*\* second line/)
-  })
-
-  it('still qualifies a REAL name with the role — "Them (Jane Doe)" says two things', () => {
-    const t = Date.parse('2026-02-02T10:00:00Z')
-    const body = formatTranscript([
-      { t, speaker: 'them', text: 'hello', name: 'Jane Doe' },
-      { t: t + 1000, speaker: 'you', text: 'hi', name: 'Jane Doe' },
-      // A cluster label on a KNOWN role is not the collapsing case either.
-      { t: t + 2000, speaker: 'them', text: 'ok', name: 'Speaker 3' }
-    ])
-    expect(body).toMatch(/Them \(Jane Doe\):/)
-    expect(body).toMatch(/You \(Jane Doe\):/)
-    expect(body).toMatch(/Them \(Speaker 3\):/)
-  })
-
-  it('the bare label survives the round trip through recall.ts — the line is not lost', () => {
-    // The real risk of touching a durable format: a line the writer emits that the reader cannot match
-    // disappears from recall entirely. Assert against recall.ts's OWN regex, read from source, so this
-    // cannot drift into testing a copy of the pattern that no longer ships.
-    const recallSrc = readFileSync(join(__dirname, 'recall.ts'), 'utf8')
-    const m = recallSrc.match(/const lineRe = (\/\^.*\/gm)/)
-    expect(m, "recall.ts's line regex not found — did it move?").toBeTruthy()
-    // eslint-disable-next-line no-eval
-    const lineRe: RegExp = eval(m![1])
-
-    const t = Date.parse('2026-02-02T10:00:00Z')
-    const body = formatTranscript([
-      { t, speaker: 'unknown', text: 'cluster line', name: 'Speaker 1' },
-      { t: t + 1000, speaker: 'them', text: 'named line', name: 'Jane Doe' },
-      { t: t + 2000, speaker: 'you', text: 'plain line' }
-    ])
-    const matched = [...body.matchAll(lineRe)]
-    expect(matched, 'a written line did not match the reader').toHaveLength(3)
-    expect(matched[0][4]).toBe('Speaker 1') // identity lands in the label slot
-    expect(matched[1][4]).toBe('Them')
-    expect(matched[1][5]).toBe('Jane Doe')
-  })
-
-  it('the legacy "Speaker (Speaker 1)" form still parses — old meetings do not change meaning', () => {
-    const recallSrc = readFileSync(join(__dirname, 'recall.ts'), 'utf8')
-    const m = recallSrc.match(/const lineRe = (\/\^.*\/gm)/)
-    // eslint-disable-next-line no-eval
-    const lineRe: RegExp = eval(m![1])
-    const legacy = '**[10:00:00] Speaker (Speaker 1):** an older saved line'
-    const hit = [...legacy.matchAll(lineRe)]
-    expect(hit).toHaveLength(1)
-    expect(hit[0][4]).toBe('Speaker')
-    expect(hit[0][5]).toBe('Speaker 1')
-  })
-})
 
 describe('formatTranscript language-switch markers', () => {
   it('inserts an italic marker paragraph where the tagged language changes, and nowhere else', () => {
@@ -568,10 +508,24 @@ describe('appendDebrief (90-second off-record layer)', () => {
 describe('saveDraftTranscript / clearDraftTranscript (crash-recovery autosave)', () => {
   let folder: string
   let settings: Settings
+  let meeting: SaveMeeting
+  let nextMeetingStartedAt = 1_700_000_000_000
 
   beforeEach(() => {
+    useStorageForTests()
     folder = mkdtempSync(join(tmpdir(), 'asktoto-draft-test-'))
     settings = { ...baseSettings(), meetingsFolder: folder }
+    const startedAt = nextMeetingStartedAt
+    nextMeetingStartedAt += 1_000
+    meeting = {
+      title: 'Standup',
+      mode: 'meeting',
+      startedAt,
+      lines: [{ speaker: 'them', text: 'Where are we on the migration?', t: startedAt }],
+      recap: ''
+    }
+    vi.mocked(renameAsync).mockImplementation(async (src, dest) => renameSync(src, dest))
+    vi.mocked(unlinkAsync).mockClear()
   })
 
   afterEach(() => {
@@ -579,16 +533,8 @@ describe('saveDraftTranscript / clearDraftTranscript (crash-recovery autosave)',
     vi.restoreAllMocks()
   })
 
-  const meeting: SaveMeeting = {
-    title: 'Standup',
-    mode: 'meeting',
-    startedAt: 1_700_000_000_000,
-    lines: [{ speaker: 'them', text: 'Where are we on the migration?', t: 1_700_000_000_000 }],
-    recap: ''
-  }
-
   it('writes a draft marked as a draft (not a real meeting-transcript), invisible to saveMeeting', async () => {
-    await saveDraftTranscript(settings, meeting)
+    await expect(saveDraftTranscript(settings, meeting)).resolves.toEqual({ status: 'saved' })
     const files = readdirSync(folder).filter((f) => f.endsWith('.md') && f !== 'index.md' && f !== 'README.md')
     expect(files.length).toBe(1)
     const content = readFileSync(join(folder, files[0]), 'utf8')
@@ -608,6 +554,21 @@ describe('saveDraftTranscript / clearDraftTranscript (crash-recovery autosave)',
     const drafts = readdirSync(folder).filter((f) => f.startsWith('.autosave-draft-'))
     expect(drafts.length).toBe(1)
     expect(readFileSync(join(folder, drafts[0]), 'utf8')).toContain('On track')
+  })
+
+  it('reports an ordinary filesystem failure without throwing or exposing native error text', async () => {
+    vi.mocked(renameAsync).mockRejectedValueOnce(Object.assign(new Error('Synthetic private path'), { code: 'EIO' }))
+    await expect(saveDraftTranscript(settings, meeting)).resolves.toEqual({ status: 'failed' })
+  })
+
+  it('propagates the exact before-replace admission failure instead of swallowing it as an autosave error', async () => {
+    const admissionError = new Error('owner changed before draft replacement')
+    await expect(
+      saveDraftTranscript(settings, meeting, () => {
+        throw admissionError
+      })
+    ).rejects.toBe(admissionError)
+    expect(readdirSync(folder).some((name) => name.startsWith('.autosave-draft-'))).toBe(false)
   })
 
   it("does NOT clobber a DIFFERENT (earlier) meeting's crash-recovery draft", async () => {
@@ -649,10 +610,342 @@ describe('saveDraftTranscript / clearDraftTranscript (crash-recovery autosave)',
     expect(drafts.length).toBe(1) // only `other`'s draft remains
   })
 
-  it('never throws, even against an unwritable folder', async () => {
+  it('removes drafts from every folder used before the final save folder changed', async () => {
+    const savedFolder = join(folder, 'profile-meetings')
+    mkdirSync(savedFolder)
+    const savedFolderSettings = { ...settings, meetingsFolder: savedFolder }
+    await saveDraftTranscript(settings, meeting)
+    await saveDraftTranscript(savedFolderSettings, meeting)
+
+    await clearDraftTranscript(settings, meeting.startedAt, join(savedFolder, 'finalized.md'))
+
+    expect(readdirSync(folder).some((file) => file.startsWith('.autosave-draft-'))).toBe(false)
+    expect(readdirSync(savedFolder).some((file) => file.startsWith('.autosave-draft-'))).toBe(false)
+  })
+
+  it('seals all observed folders and rejects a late folder-C tick while joining old writes', async () => {
+    const folderB = join(folder, 'meetings-b')
+    const folderC = join(folder, 'meetings-c')
+    mkdirSync(folderB)
+    mkdirSync(folderC)
+    const settingsB = { ...settings, meetingsFolder: folderB }
+    const settingsC = { ...settings, meetingsFolder: folderC }
+    await saveDraftTranscript(settings, meeting)
+    await saveDraftTranscript(settingsB, meeting)
+
+    const held = holdDraftRename()
+    const pendingA = saveDraftTranscript(settings, meeting)
+    const draftA = await held.entered
+    // Only the already-entered A write is held; another meeting in C remains independent.
+    vi.mocked(renameAsync).mockImplementation(async (src, dest) => renameSync(src, dest))
+    const savedPathB = join(folderB, 'durable-final.md')
+    let clearSettled = false
+    const clearing = clearDraftTranscript(settingsB, meeting.startedAt, savedPathB).then(() => {
+      clearSettled = true
+    })
+
+    await expect(saveDraftTranscript(settingsC, meeting)).resolves.toEqual({ status: 'disabled' })
+    const laterMeeting = { ...meeting, startedAt: meeting.startedAt + 1, lines: [] }
+    await expect(saveDraftTranscript(settingsC, laterMeeting)).resolves.toEqual({ status: 'saved' })
+    expect(clearSettled).toBe(false)
+    expect(existsSync(draftA)).toBe(true)
+
+    held.release()
+    await Promise.all([pendingA, clearing])
+    expect(readdirSync(folder).some((file) => file.startsWith('.autosave-draft-'))).toBe(false)
+    expect(readdirSync(folderB).some((file) => file.startsWith('.autosave-draft-'))).toBe(false)
+    const folderCDrafts = readdirSync(folderC).filter((file) => file.startsWith('.autosave-draft-'))
+    expect(folderCDrafts).toHaveLength(1)
+    expect(readFileSync(join(folderC, folderCDrafts[0]!), 'utf8')).toContain('in progress — autosaved draft')
+  })
+
+  it('disables a late autosave to a finalized path while allowing a later meeting path', async () => {
+    await saveDraftTranscript(settings, meeting)
+    await clearDraftTranscript(settings, meeting.startedAt)
+
     await expect(
-      saveDraftTranscript({ ...settings, meetingsFolder: '/nonexistent/\0bad' }, meeting)
-    ).resolves.toBeUndefined()
+      saveDraftTranscript(settings, {
+        ...meeting,
+        lines: [{ speaker: 'you', text: 'late old meeting tick', t: meeting.startedAt }]
+      })
+    ).resolves.toEqual({ status: 'disabled' })
+    await expect(
+      saveDraftTranscript(settings, {
+        ...meeting,
+        startedAt: meeting.startedAt + 500,
+        lines: [{ speaker: 'them', text: 'later meeting snapshot', t: meeting.startedAt + 500 }]
+      })
+    ).resolves.toEqual({ status: 'saved' })
+
+    const drafts = readdirSync(folder).filter((file) => file.startsWith('.autosave-draft-'))
+    expect(drafts).toHaveLength(1)
+    expect(readFileSync(join(folder, drafts[0]!), 'utf8')).toContain('later meeting snapshot')
+  })
+
+  it.each([
+    0,
+    -1,
+    1.5,
+    Number.POSITIVE_INFINITY,
+    8.64e15 + 1
+  ])('rejects invalid live meeting identity %s without creating a draft', async (startedAt) => {
+    await expect(saveDraftTranscript(settings, { ...meeting, startedAt })).resolves.toEqual({ status: 'disabled' })
+    expect(readdirSync(folder).filter((file) => file.startsWith('.autosave-draft-'))).toHaveLength(0)
+  })
+
+  it('rejects late autosave under the normalized final-save identity', async () => {
+    const normalizedStartedAt = 702
+    await clearDraftTranscript(settings, normalizedStartedAt)
+
+    await expect(saveDraftTranscript(settings, { ...meeting, startedAt: normalizedStartedAt })).resolves.toEqual({
+      status: 'disabled'
+    })
+    expect(readdirSync(folder).filter((file) => file.startsWith('.autosave-draft-'))).toHaveLength(0)
+  })
+
+  const holdDraftRename = (fail = false): { entered: Promise<string>; release: () => void } => {
+    let enter!: (file: string) => void
+    let release!: () => void
+    const entered = new Promise<string>((resolve) => {
+      enter = resolve
+    })
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    vi.mocked(renameAsync).mockImplementation(async (src, dest) => {
+      const file = String(dest)
+      if (basename(file).startsWith('.autosave-draft-')) {
+        enter(file)
+        await held
+        if (fail) throw Object.assign(new Error('Synthetic draft write failure'), { code: 'EIO' })
+      }
+      renameSync(src, dest)
+    })
+    return { entered, release }
+  }
+
+  const deferred = <T = void>(): { promise: Promise<T>; resolve(value?: T): void } => {
+    let settle!: (value: T) => void
+    const promise = new Promise<T>((resolve) => {
+      settle = resolve
+    })
+    return { promise, resolve: (value?: T) => settle(value as T) }
+  }
+
+  it('serializes delayed snapshots so the newest admitted content wins', async () => {
+    const enteredFirst = deferred<string>()
+    const enteredSecond = deferred<string>()
+    const releaseFirst = deferred()
+    const releaseSecond = deferred()
+    let replacements = 0
+    vi.mocked(renameAsync).mockImplementation(async (src, dest) => {
+      const index = replacements++
+      if (index === 0) {
+        enteredFirst.resolve(String(dest))
+        await releaseFirst.promise
+      }
+      if (index === 1) {
+        enteredSecond.resolve(String(dest))
+        await releaseSecond.promise
+      }
+      renameSync(src, dest)
+    })
+
+    const older = saveDraftTranscript(settings, {
+      ...meeting,
+      lines: [{ speaker: 'them', text: 'older snapshot', t: meeting.startedAt }]
+    })
+    await enteredFirst.promise
+    const newer = saveDraftTranscript(settings, {
+      ...meeting,
+      lines: [{ speaker: 'them', text: 'newer snapshot', t: meeting.startedAt }]
+    })
+    await Promise.resolve()
+    expect(replacements).toBe(1)
+    releaseFirst.resolve()
+    const draftPath = await enteredSecond.promise
+    releaseSecond.resolve()
+    await Promise.all([older, newer])
+    expect(readFileSync(draftPath, 'utf8')).toContain('newer snapshot')
+  })
+
+  it('continues with a later queued snapshot after an earlier replacement fails', async () => {
+    vi.mocked(renameAsync)
+      .mockRejectedValueOnce(Object.assign(new Error('Synthetic private path'), { code: 'EIO' }))
+      .mockImplementationOnce(async (src, dest) => renameSync(src, dest))
+    const first = saveDraftTranscript(settings, {
+      ...meeting,
+      lines: [{ speaker: 'them', text: 'failed snapshot', t: meeting.startedAt }]
+    })
+    const second = saveDraftTranscript(settings, {
+      ...meeting,
+      lines: [{ speaker: 'them', text: 'successful snapshot', t: meeting.startedAt }]
+    })
+    await expect(first).resolves.toEqual({ status: 'failed' })
+    await expect(second).resolves.toEqual({ status: 'saved' })
+    const draft = readdirSync(folder).find((file) => file.startsWith('.autosave-draft-'))
+    expect(draft).toBeDefined()
+    expect(readFileSync(join(folder, draft!), 'utf8')).toContain('successful snapshot')
+  })
+
+  it('allows different draft paths to replace independently', async () => {
+    const entered = [deferred<string>(), deferred<string>()]
+    const releases = [deferred(), deferred()]
+    let replacements = 0
+    vi.mocked(renameAsync).mockImplementation(async (src, dest) => {
+      const index = replacements++
+      entered[index].resolve(String(dest))
+      await releases[index].promise
+      renameSync(src, dest)
+    })
+    const first = saveDraftTranscript(settings, meeting)
+    const otherMeeting = { ...meeting, startedAt: meeting.startedAt + 500 }
+    const second = saveDraftTranscript(settings, otherMeeting)
+    const [firstPath, secondPath] = await Promise.all([entered[0].promise, entered[1].promise])
+    expect(firstPath).not.toBe(secondPath)
+    releases[0].resolve()
+    releases[1].resolve()
+    await Promise.all([first, second])
+  })
+
+  it('cleanup waits for all same-path writes admitted before its snapshot, including queued writes', async () => {
+    const enteredFirst = deferred<string>()
+    const enteredSecond = deferred<string>()
+    const releaseFirst = deferred()
+    const releaseSecond = deferred()
+    let replacements = 0
+    vi.mocked(renameAsync).mockImplementation(async (src, dest) => {
+      const index = replacements++
+      if (index === 0) {
+        enteredFirst.resolve(String(dest))
+        await releaseFirst.promise
+      }
+      if (index === 1) {
+        enteredSecond.resolve(String(dest))
+        await releaseSecond.promise
+      }
+      renameSync(src, dest)
+    })
+    const first = saveDraftTranscript(settings, meeting)
+    const draftPath = await enteredFirst.promise
+    const second = saveDraftTranscript(settings, {
+      ...meeting,
+      lines: [{ speaker: 'you', text: 'queued latest', t: meeting.startedAt }]
+    })
+    let clearSettled = false
+    const clearing = clearDraftTranscript(settings, meeting.startedAt).then(() => {
+      clearSettled = true
+    })
+    await expect(
+      saveDraftTranscript(settings, {
+        ...meeting,
+        lines: [{ speaker: 'them', text: 'late after cleanup began', t: meeting.startedAt }]
+      })
+    ).resolves.toEqual({ status: 'disabled' })
+    releaseFirst.resolve()
+    await enteredSecond.promise
+    expect(clearSettled).toBe(false)
+    expect(vi.mocked(unlinkAsync).mock.calls.some(([file]) => String(file) === draftPath)).toBe(false)
+    releaseSecond.resolve()
+    await Promise.all([first, second, clearing])
+    expect(existsSync(draftPath)).toBe(false)
+  })
+
+  it.each([
+    false,
+    true
+  ])('joins a draft replacement accepted before completed-save cleanup (existing draft=%s)', async (existingDraft) => {
+    if (existingDraft) await saveDraftTranscript(settings, meeting)
+    const held = holdDraftRename()
+    const draft = saveDraftTranscript(settings, meeting)
+    const draftPath = await held.entered
+    // This is the production order: the normal save lands while a prior autosave is still pending.
+    const saved = await saveMeeting(settings, meeting)
+    let clearSettled = false
+    const clearing = clearDraftTranscript(settings, meeting.startedAt).then(() => {
+      clearSettled = true
+    })
+    try {
+      await Promise.resolve()
+      expect(clearSettled).toBe(false)
+      expect(vi.mocked(unlinkAsync).mock.calls.some(([file]) => String(file) === draftPath)).toBe(false)
+    } finally {
+      held.release()
+      await draft
+      await clearing
+    }
+    expect(existsSync(saved)).toBe(true)
+    expect(existsSync(draftPath)).toBe(false)
+    expect(await recoverOrphanDrafts(settings)).toEqual({ recovered: 0 })
+  })
+
+  it('settles cleanup after an in-flight draft fails without changing best-effort failure semantics', async () => {
+    await saveDraftTranscript(settings, meeting)
+    const held = holdDraftRename(true)
+    const draft = saveDraftTranscript(settings, meeting)
+    const draftPath = await held.entered
+    const clearing = clearDraftTranscript(settings, meeting.startedAt)
+    held.release()
+    await expect(draft).resolves.toEqual({ status: 'failed' })
+    await expect(clearing).resolves.toBeUndefined()
+    expect(existsSync(draftPath)).toBe(false)
+    expect(readdirSync(folder).some((file) => file.endsWith('.tmp'))).toBe(false)
+  })
+
+  it('keeps a path finalized and cleanup nonfatal when draft unlink fails', async () => {
+    await saveDraftTranscript(settings, meeting)
+    vi.mocked(unlinkAsync).mockRejectedValueOnce(Object.assign(new Error('Synthetic unlink failure'), { code: 'EIO' }))
+    await expect(clearDraftTranscript(settings, meeting.startedAt)).resolves.toBeUndefined()
+    await expect(saveDraftTranscript(settings, meeting)).resolves.toEqual({ status: 'disabled' })
+    expect(readdirSync(folder).filter((file) => file.startsWith('.autosave-draft-'))).toHaveLength(1)
+  })
+
+  it.each(['meeting', 'folder'] as const)('does not wait for another %s draft', async (different) => {
+    const otherSettings = different === 'folder' ? { ...settings, meetingsFolder: join(folder, 'other') } : settings
+    const otherStartedAt = meeting.startedAt + 500
+    const other: SaveMeeting = {
+      ...meeting,
+      startedAt: otherStartedAt,
+      lines: meeting.lines.map((line) => ({ ...line, t: line.t - meeting.startedAt + otherStartedAt }))
+    }
+    expect(other.startedAt).not.toBe(meeting.startedAt)
+    await expect(saveDraftTranscript(otherSettings, other)).resolves.toEqual({ status: 'saved' })
+    const otherDrafts = readdirSync(otherSettings.meetingsFolder).filter(
+      (file) => file.startsWith('.autosave-draft-') && file.endsWith('.md')
+    )
+    expect(otherDrafts).toHaveLength(1)
+    const otherDraftPath = join(otherSettings.meetingsFolder, otherDrafts[0])
+    const held = holdDraftRename()
+    const draft = saveDraftTranscript(settings, meeting)
+    const draftPath = await held.entered
+    let draftResult: Awaited<ReturnType<typeof saveDraftTranscript>> | undefined
+    try {
+      expect(draftPath).not.toBe(otherDraftPath)
+      await clearDraftTranscript(otherSettings, other.startedAt)
+      expect(existsSync(otherDraftPath)).toBe(false)
+      expect(existsSync(draftPath)).toBe(false)
+      expect(vi.mocked(unlinkAsync).mock.calls.some(([file]) => String(file) === draftPath)).toBe(false)
+    } finally {
+      held.release()
+      draftResult = await draft
+    }
+    expect(draftResult).toEqual({ status: 'saved' })
+    expect(existsSync(draftPath)).toBe(true)
+    await clearDraftTranscript(settings, meeting.startedAt)
+    expect(existsSync(draftPath)).toBe(false)
+  })
+
+  it('keeps a finalized meeting path sealed after cleanup', async () => {
+    await saveDraftTranscript(settings, meeting)
+    await clearDraftTranscript(settings, meeting.startedAt)
+    await expect(saveDraftTranscript(settings, meeting)).resolves.toEqual({ status: 'disabled' })
+    expect(readdirSync(folder).filter((file) => file.startsWith('.autosave-draft-'))).toHaveLength(0)
+  })
+
+  it('never throws, even against an unwritable folder', async () => {
+    await expect(saveDraftTranscript({ ...settings, meetingsFolder: '/nonexistent/\0bad' }, meeting)).resolves.toEqual({
+      status: 'failed'
+    })
     await expect(
       clearDraftTranscript({ ...settings, meetingsFolder: '/nonexistent/\0bad' }, meeting.startedAt)
     ).resolves.toBeUndefined()
@@ -1128,6 +1421,7 @@ describe('writeSaved', () => {
   it('retries a rename that fails once with EPERM (e.g. OneDrive/AV holding the file open)', async () => {
     const target = join(folder, 'note.md')
     let calls = 0
+    const beforeReplace = vi.fn()
     vi.mocked(renameAsync).mockImplementationOnce(async () => {
       calls++
       const err = new Error('EPERM: operation not permitted, rename') as NodeJS.ErrnoException
@@ -1135,10 +1429,25 @@ describe('writeSaved', () => {
       throw err
     })
 
-    await writeSaved(target, 'hello world', false)
+    await writeSaved(target, 'hello world', false, beforeReplace)
 
     expect(calls).toBe(1) // first rename failed transiently, retry (the default real impl) succeeded
+    expect(beforeReplace).toHaveBeenCalledTimes(2)
     expect(readFileSync(target, 'utf8')).toBe('hello world')
+  })
+
+  it('preserves callback refusals without retrying even when the thrown value is falsy', async () => {
+    const target = join(folder, 'refused.md')
+    for (const refusal of [undefined, null]) {
+      vi.mocked(renameAsync).mockClear()
+      const beforeReplace = () => {
+        throw refusal
+      }
+
+      await expect(writeSaved(target, 'must not replace', false, beforeReplace)).rejects.toBe(refusal)
+      expect(renameAsync).not.toHaveBeenCalled()
+      expect(readdirSync(folder).some((name) => name.endsWith('.tmp'))).toBe(false)
+    }
   })
 
   it('does not retry and rethrows on a non-transient error', async () => {

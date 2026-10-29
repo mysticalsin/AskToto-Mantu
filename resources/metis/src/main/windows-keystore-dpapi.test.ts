@@ -87,7 +87,7 @@ async function seedLegacyWindowsProfile(): Promise<Buffer> {
   await writeSaved(meetingFile(), TRANSCRIPT_BODY, true)
   writeFileSync(
     join(userData, 'auth-session.bin'),
-    encryptSecret(JSON.stringify({ email: 'tony@mantu.com', domain: 'mantu.com', tid: 'tid', at: Date.now() })),
+    encryptSecret(JSON.stringify({ email: 'owner@example.test', domain: 'example.test', tid: 'tid', at: Date.now() })),
     { mode: 0o600 }
   )
 
@@ -271,9 +271,7 @@ describe('windows keystore — fail-closed when DPAPI cannot unwrap the key', ()
     await boot({ packaged: true, forceLocalKeystore: false, dpapi: 'denied' })
     const { setApiKey } = await import('./store')
 
-    expect(() => setApiKey('openai', 'sk-replacement')).toThrow(
-      'Métis could not unlock the existing encrypted profile'
-    )
+    expect(() => setApiKey('openai', 'sk-replacement')).toThrow('Métis could not unlock the existing encrypted profile')
     expect(readFileSync(join(userData, 'key-openai.bin'))).toEqual(apiKeyBefore)
   })
 })

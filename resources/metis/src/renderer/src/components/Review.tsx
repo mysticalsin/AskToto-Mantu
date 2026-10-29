@@ -1,6 +1,25 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { transcriptDisplayName } from '@shared/speaker-names'
-import { Copy, Check, FileText, ListTree, FolderOpen, Save, RotateCcw, Play, ChevronDown, Download, Clock, Mail, Send, AlertCircle, EarOff, ArrowLeft, Pencil, X, Sparkles, Trash2, Lock, PhoneCall } from 'lucide-react'
+import {
+  Copy,
+  Check,
+  ListTree,
+  FolderOpen,
+  RotateCcw,
+  Save,
+  Play,
+  Download,
+  Clock,
+  Mail,
+  Send,
+  AlertCircle,
+  ArrowLeft,
+  Pencil,
+  X,
+  Sparkles,
+  Trash2,
+  Lock,
+  PhoneCall
+} from 'lucide-react'
 import type { TranscriptLine, MeetingSummary, McpConnection, RecapExport } from '@shared/ipc'
 import type { RecapStatus } from '@shared/recap-status'
 import type { AnswerState } from '../state'
@@ -9,170 +28,70 @@ import { isNonSpeechLine } from '@shared/transcript-filter'
 import { reviewDurationSeconds } from '@shared/meeting-duration'
 import { reviewSpeakerLabel } from '@shared/speaker-summary'
 import { talkStats } from '@shared/talkstats'
-import { fnv1a } from '@shared/hash'
 import { Markdown } from './Markdown'
-import { ModeRecapView, modeRecapSections } from './ModeRecap'
 import { Chip, TextButton, Spinner } from './ui'
+import { FollowupFooter } from './FollowupFooter'
 import { AgentStatus, InlineOrb } from './AgentStatus'
+import { RecapPdfExportButton } from '../features/export/RecapPdfExportButton'
 import { ReviewEntityStrip } from './ReviewEntityStrip'
 import { useFlash } from '../lib/useFlash'
 import { accelLabel } from '../lib/keys'
 import { OutlookDraftLifecycle, outlookDraftIntent } from './outlook-draft-lifecycle'
+import {
+  clock,
+  speakerDisplay,
+  formatDuration,
+  formatDurationMin,
+  groupByDate,
+  friendlyDate,
+  meetingTime
+} from './review/review-format'
+import { ReviewTranscript } from './review/ReviewTranscript'
+import {
+  crmPushDone,
+  crmPushKey,
+  markCrmPushed,
+  markNextStepPushed,
+  nextStepPushKey,
+  nextStepPushed,
+  seedCrmPushed,
+  seedNextStepsPushed,
+  type CrmPayload,
+  type CrmPushPhase,
+  type NextStepArgs,
+  type NextStepPhase
+} from '../lib/review-push-memory'
+import { PUSH_FAILED_COPY, REPLACE_EDITED_NOTES_CONFIRMATION } from './review/review-confirmations'
+import { ReviewClickupSection } from './review/ReviewClickupSection'
+import { ReviewDebrief } from './review/ReviewDebrief'
+import { useClickupPush } from './review/useClickupPush'
+import { useConfirm } from '../ui/confirm-context'
+export {
+  crmPushDone,
+  crmPushKey,
+  markCrmPushed,
+  markNextStepPushed,
+  nextStepPushed,
+  seedCrmPushed,
+  type CrmPayload,
+  type NextStepArgs
+} from '../lib/review-push-memory'
 
-export const INCOMPLETE_RECAP_COPY = 'This summary may be incomplete. Review it before using it, or retry.'
-
-function clock(t: number): string {
-  try {
-    return new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-  } catch {
-    return ''
-  }
-}
-
-/** Display label for a transcript line's speaker: confirmed/cluster name wins; mic side uses
- *  profile youLabel when provided; else honest You/Them/Unknown (never invent people). */
-function speakerDisplay(l: TranscriptLine, youLabel?: string | null): string {
-  return transcriptDisplayName(l, { youLabel })
-}
-
-function formatDuration(sec: number): string {
-  const m = Math.floor(sec / 60)
-  const s = Math.floor(sec % 60)
-  return `${m}:${s.toString().padStart(2, '0')}`
-}
-
-function formatDurationMin(min: number): string {
-  if (min < 60) return `${min}m`
-  const h = Math.floor(min / 60)
-  const m = min % 60
-  return m === 0 ? `${h}h` : `${h}h ${m}m`
-}
-
-// Local (not UTC) calendar-day key for a timestamp, as "YYYY-MM-DD" — see the identical helper (and its
-// full rationale) in RecallView.tsx, which owns this logic. Truncating the raw ISO instant to its first
-// 10 characters grabs the UTC date, which is a different calendar day from the local one for roughly
-// half of every 24h cycle in any timezone west of UTC, so a meeting saved moments ago could key under
-// "yesterday". `toLocaleDateString('en-CA')` formats as plain YYYY-MM-DD using the LOCAL timezone.
-function localDateKey(dateStr: string): string {
-  const d = new Date(dateStr)
-  if (isNaN(d.getTime())) return dateStr.slice(0, 10)
-  return d.toLocaleDateString('en-CA')
-}
-
-/** Group an array of MeetingSummary by their LOCAL calendar day. */
-function groupByDate(meetings: import('@shared/ipc').MeetingSummary[]): [string, import('@shared/ipc').MeetingSummary[]][] {
-  const map = new Map<string, import('@shared/ipc').MeetingSummary[]>()
-  for (const m of meetings) {
-    const d = localDateKey(m.date)
-    if (!map.has(d)) map.set(d, [])
-    map.get(d)!.push(m)
-  }
-  return Array.from(map.entries())
-}
-
-// `dateKey` is a LOCAL "YYYY-MM-DD" string from localDateKey/groupByDate — compared as a plain string
-// against today's/yesterday's own local keys (computed the same way), so the comparison never re-enters
-// ISO/UTC date parsing. The fallback display date is built from the key's numeric y/m/d via the
-// `Date(y, m, d)` constructor, which — unlike `new Date("YYYY-MM-DD")` — constructs local midnight.
-function friendlyDate(dateKey: string): string {
-  const [y, m, d] = dateKey.split('-').map(Number)
-  if (!y || !m || !d) return dateKey
-  const today = new Date()
-  if (dateKey === today.toLocaleDateString('en-CA')) return 'Today'
-  const yesterday = new Date(today)
-  yesterday.setDate(today.getDate() - 1)
-  if (dateKey === yesterday.toLocaleDateString('en-CA')) return 'Yesterday'
-  return new Date(y, m - 1, d).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })
-}
-
-function meetingTime(dateStr: string): string {
-  try {
-    return new Date(dateStr).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-  } catch {
-    return ''
-  }
-}
-
-/** An in-place recap edit that was saved, paired with the recap text it replaced. */
-export type EditedRecap = { base: string; text: string }
-
-/** The recap markdown every consumer reads (Markdown render, Copy Summary, Export JSON/PDF, CRM payload),
- *  so an edit reflects everywhere at once. The in-place copy of a saved edit stands only while App is
- *  still handing back the text that edit was made against: Regenerate re-runs the recap and OVERWRITES
- *  this meeting on disk, and a copy that outlived that write kept the old edited text on screen — and in
- *  every export and the CRM payload — while the file said something else, with no recovery short of
- *  leaving the screen and reopening. Comparing against `base` makes the override yield to the streaming
- *  regeneration and then to the regenerated recap the moment either arrives. */
-export function displayedRecapText(edited: EditedRecap | null, incoming: string | undefined): string {
-  const text = incoming ?? ''
-  return edited && edited.base === text ? edited.text : text
-}
-
-function RecapBody({ text, mode }: { text: string; mode: string }): JSX.Element {
-  const sections = modeRecapSections(text, mode)
-  if (sections.length >= 2) return <ModeRecapView mode={mode} sections={sections} />
-  return <Markdown>{text}</Markdown>
-}
-
-/** The line under a save-failure banner. It used to be an unconditional present-tense "Retrying… attempt
- *  N / M" gated on nothing but `attempts > 0`, so once App's backoff ladder stopped scheduling attempts
- *  the screen went on promising a retry that would never come — the user's only cue said "in progress"
- *  while the meeting sat unwritten. A status line may only claim work that is actually pending; when the
- *  ladder has given up it names the Save chip instead, which is armed in exactly this state. */
-export function saveStatusLine(attempts: number, max: number, gaveUp: boolean): string | null {
-  if (gaveUp) return 'Automatic retries have stopped. Press Save to try again.'
-  if (attempts > 0) return `Retrying… attempt ${Math.min(attempts, max)} / ${max}`
-  return null
-}
-
-/** Cold Calling Mode — whether the coaching notes' "People to invite or send to" section actually names
- *  anyone, so the "Book meetings" action is never offered against an empty section or a "None." verdict.
- *  Line-based (not a single regex): a blank line separating the heading from the next "## " section is
- *  itself whitespace, so a naive `\s*` boundary swallows it and misreads the FOLLOWING section as this
- *  one's body. */
-export function coldCallHasPeopleToFollowUp(coachingText: string): boolean {
-  const lines = coachingText.split(/\r?\n/)
-  const start = lines.findIndex((l) => /^##\s*People to invite or send to\s*:?\s*$/i.test(l.trim()))
-  if (start === -1) return false
-  const body: string[] = []
-  for (let i = start + 1; i < lines.length && !/^##\s/.test(lines[i]); i++) body.push(lines[i])
-  const text = body.join('\n').trim()
-  return text.length > 0 && !/^none\.?$/i.test(text)
-}
-
-/** The exact payload "Push to CRM" sends — deliberately thin (see the note on the push panel below). */
-export type CrmPayload = { title: string; date: string; summary: string }
-type CrmPushPhase = 'idle' | 'sending' | 'sent' | 'error'
-
-// Session memory of the CRM pushes that already landed. `pushState` below is plain component state:
-// leaving for History unmounts Review entirely, and re-opening a meeting resets it, so on its own an
-// already-pushed meeting re-arms "Push to CRM" and a second Confirm push files a byte-identical duplicate
-// record. Keyed on the payload rather than the meeting file because the payload is what the CRM actually
-// receives — and because savedPath is still null while a live meeting's autosave is retrying, so a file
-// key would miss a push made in that window. Module scope, not a ref: it has to outlive the component.
-const pushedCrmPayloads = new Set<string>()
-
-/**
- * MQA-092 — the payload's fingerprint, and the single identity both memories agree on: this in-session
- * Set and the durable `crm_pushed` frontmatter marker main writes (recall.ts's setMeetingCrmPushed).
- * A hash rather than the payload itself because it has to survive into a YAML scalar; base-36 FNV-1a
- * because it already exists in shared/hash.ts and this is dedupe, not security. An edited recap hashes
- * differently and correctly re-arms the chip — that is a different record, not a duplicate.
- */
-export function crmPushKey(p: CrmPayload): string {
-  return fnv1a(JSON.stringify([p.title, p.date, p.summary])).toString(36)
-}
-
-/** Remember a push the CRM accepted, so re-opening this meeting doesn't offer to send it again. */
-export function markCrmPushed(p: CrmPayload): void {
-  pushedCrmPayloads.add(crmPushKey(p))
-}
-
-/** Seed the session memory from a meeting's durable marker, so a push made before the last relaunch is
- *  still known. Takes the raw fingerprint (not a payload) because that is what the frontmatter holds. */
-export function seedCrmPushed(key: string | undefined): void {
-  if (key) pushedCrmPayloads.add(key)
-}
+import {
+  INCOMPLETE_RECAP_COPY,
+  RecapBody,
+  coldCallHasPeopleToFollowUp,
+  displayedRecapText,
+  saveStatusLine
+} from './review/review-recap'
+import type { EditedRecap } from './review/review-recap'
+export {
+  INCOMPLETE_RECAP_COPY,
+  coldCallHasPeopleToFollowUp,
+  displayedRecapText,
+  saveStatusLine
+} from './review/review-recap'
+export type { EditedRecap } from './review/review-recap'
 
 /**
  * MQA-092 — a push that landed before the meeting had a file yet.
@@ -189,37 +108,6 @@ export function seedCrmPushed(key: string | undefined): void {
  */
 let pendingCrmMarker: string | null = null
 
-/** Whether THIS payload already reached the CRM — drives both the "Pushed to Polo Pre-Sales." line and
- *  the hiding of the "Push to CRM" chip, so neither depends on Review still being mounted. A changed
- *  recap is a different payload and re-arms the chip, which is correct: it is no longer the same record. */
-export function crmPushDone(phase: CrmPushPhase, p: CrmPayload): boolean {
-  return phase === 'sent' || pushedCrmPayloads.has(crmPushKey(p))
-}
-
-// ── "Book next steps" — push recap action items to a connected task manager (Plane today) ──────────────
-// One MCP task per (action item × connection) — see the design note on NextStepArgs below for the exact
-// wire shape. Per-card push status; a card that already succeeded this session is remembered the same
-// way pushedCrmPayloads remembers a CRM push, so leaving Review and coming back never re-arms it.
-type NextStepPhase = 'idle' | 'sending' | 'sent' | 'error'
-/** The exact args a single "Book next steps" push sends. `containerId` (when the user filled in a target,
- *  e.g. a Plane project id) rides in as `project_id` — the one container-scoping key name the design this
- *  feature was built against calls out as known (unlike the due-date argument name, which is NOT sent
- *  structured — see dueDateText's own doc comment in shared/ipc.ts). */
-export type NextStepArgs = { title: string; description: string; project_id?: string }
-const pushedNextSteps = new Set<string>()
-const nextStepKey = (connectionId: string, args: NextStepArgs): string =>
-  JSON.stringify([connectionId, args.title, args.description, args.project_id ?? ''])
-
-/** Remember a next-step push that succeeded, so re-opening this meeting doesn't re-offer it. */
-export function markNextStepPushed(connectionId: string, args: NextStepArgs): void {
-  pushedNextSteps.add(nextStepKey(connectionId, args))
-}
-
-/** Whether THIS (connectionId, args) pair already landed — mirrors crmPushDone above. */
-export function nextStepPushed(phase: NextStepPhase, connectionId: string, args: NextStepArgs): boolean {
-  return phase === 'sent' || pushedNextSteps.has(nextStepKey(connectionId, args))
-}
-
 export const Review = memo(function Review({
   mode = 'general',
   recap,
@@ -234,8 +122,13 @@ export const Review = memo(function Review({
   durationMs,
   showTranscript,
   meetingMeta,
+  recovered,
   confidential,
   crmPushedKey,
+  clickupPushedKey,
+  nextStepsPushedKeys,
+  recapEdited,
+  summaryOnly,
   followupDraft,
   winsToggle,
   onOpenFolder,
@@ -273,12 +166,22 @@ export const Review = memo(function Review({
   durationMs?: number
   showTranscript?: boolean // opt-in: auto-expand the full transcript; default summary-only
   meetingMeta?: { title: string; date: string }
+  /** True only for a saved meeting marked `status: recovered` in its frontmatter. */
+  recovered?: boolean
   /** Task MI-5 — this meeting's saved `confidential` frontmatter flag, so the toggle below reflects the
    *  actual persisted state (a reopened past meeting) instead of always starting unflagged. */
   confidential?: boolean
   /** MQA-092 — this meeting's saved `crm_pushed` fingerprint, so a recap pushed to the CRM before the
    *  last relaunch does not re-arm "Push to CRM". Undefined for a live meeting and for one never pushed. */
   crmPushedKey?: string
+  /** Q07 (D4-6) — this meeting's saved `clickup_pushed` fingerprint and `next_steps_pushed` list, so a task that
+   *  already landed in the tracker is not offered again after a remount or relaunch. */
+  clickupPushedKey?: string
+  nextStepsPushedKeys?: string[]
+  /** Q07 (D4-3) — the saved notes carry `recap_edited: true`: a person wrote them, so Regenerate asks first. */
+  recapEdited?: boolean
+  /** Q07 (D4-4) — a managed summary-only meeting keeps no transcript to attach a debrief to, so the panel is hidden. */
+  summaryOnly?: boolean
   /** Draft follow-up email from the locked follow-up Dust agent — null until Generate is clicked. */
   followupDraft?: AnswerState | null
   onOpenFolder: () => void
@@ -331,6 +234,7 @@ export const Review = memo(function Review({
     onBookMeetings: () => void
   }
 }): JSX.Element {
+  const askToConfirm = useConfirm()
   const [copied, flashCopied] = useFlash(1500)
   const [notesCopied, flashNotesCopied] = useFlash(1500)
   const [jsonCopied, flashJsonCopied] = useFlash(1500)
@@ -342,36 +246,34 @@ export const Review = memo(function Review({
   // false for a just-ended live one) and updated optimistically on toggle.
   const [confidentialFlag, setConfidentialFlag] = useState(!!confidential)
   const [confidentialBusy, setConfidentialBusy] = useState(false)
-  useEffect(() => setConfidentialFlag(!!confidential), [confidential, savedPath])
-  const toggleConfidential = async (): Promise<void> => {
+  // Q07 (D4-1): why the last change did not fully take, and the value a retry should aim for.
+  const [confidentialError, setConfidentialError] = useState<{ message: string; target: boolean } | null>(null)
+  useEffect(() => {
+    setConfidentialFlag(!!confidential)
+    setConfidentialError(null)
+  }, [confidential, savedPath])
+  const changeConfidential = async (next: boolean): Promise<void> => {
     if (!savedPath || confidentialBusy) return
     const file = savedPath.split('/').pop() ?? savedPath
-    const next = !confidentialFlag
     setConfidentialBusy(true)
-    setConfidentialFlag(next) // optimistic — reverted below on failure
+    setConfidentialFlag(next) // optimistic — reverted below only when main did not save it
+    setConfidentialError(null)
     try {
       const r = await window.toto.recallSetConfidential(file, next)
-      if (!r.ok) setConfidentialFlag(!next)
+      if (!r.ok) {
+        // `flagSaved`: the frontmatter write is durable and only the republish failed, so the toggle keeps the
+        // value the file really has and the reason says what is still wrong. Anything else did not save.
+        if (!r.flagSaved) setConfidentialFlag(!next)
+        setConfidentialError({ message: r.error || "Couldn't change the confidential flag. Try again.", target: next })
+      }
     } catch {
       setConfidentialFlag(!next)
+      setConfidentialError({ message: "Couldn't change the confidential flag. Try again.", target: next })
     } finally {
       setConfidentialBusy(false)
     }
   }
-  // 90-Second Debrief (innovation #6): the off-record layer — what was NOT said out loud.
-  const [debrief, setDebrief] = useState('')
-  const [debriefState, setDebriefState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
-  const saveDebrief = async (): Promise<void> => {
-    if (!savedPath || !debrief.trim() || debriefState === 'saving') return
-    setDebriefState('saving')
-    try {
-      const file = savedPath.split('/').pop() ?? savedPath
-      const r = await window.toto.debriefSave(file, debrief)
-      setDebriefState(r.ok ? 'saved' : 'error')
-    } catch {
-      setDebriefState('error')
-    }
-  }
+  const toggleConfidential = (): Promise<void> => changeConfidential(!confidentialFlag)
   // Frozen at mount: by the time Review shows, the meeting has ENDED, so its duration is a constant.
   // A ticking wall-clock here made the Duration chip keep growing after Stop whenever a session ended
   // with ≤1 transcript line (the wall-clock fallback below) — a stopped meeting must never keep counting.
@@ -393,8 +295,11 @@ export const Review = memo(function Review({
   const [recapSaving, setRecapSaving] = useState(false)
   const [recapEditError, setRecapEditError] = useState<string | null>(null)
   const [editedRecap, setEditedRecap] = useState<EditedRecap | null>(null)
+  const recapEditIdentityRef = useRef({ session: 0, draftRevision: 0 })
   // A different meeting loaded into this reused Review instance → drop any in-progress/edited state.
   useEffect(() => {
+    recapEditIdentityRef.current.session += 1
+    recapEditIdentityRef.current.draftRevision = 0
     setEditingRecap(false)
     setEditedRecap(null)
     setRecapEditError(null)
@@ -419,41 +324,75 @@ export const Review = memo(function Review({
   // comparing the two alone would still read "dirty" once editingRecap is already false.
   const recapDirty = editingRecap && recapDraft !== recapText
   const startEditRecap = (): void => {
+    recapEditIdentityRef.current.session += 1
+    recapEditIdentityRef.current.draftRevision = 0
     setRecapDraft(recapText)
     setRecapEditError(null)
     setEditingRecap(true)
   }
   const cancelEditRecap = (): void => {
+    recapEditIdentityRef.current.session += 1
+    recapEditIdentityRef.current.draftRevision = 0
     setEditingRecap(false)
     setRecapEditError(null)
   }
+  // Esc with unsaved changes asks first (Q07, D4-22), through the same "Save recap changes?" sheet as leaving
+  // the screen. The Cancel button stays a deliberate discard: pressing it already says "throw this away".
+  const requestCancelEditRecap = async (): Promise<void> => {
+    if (!recapDirty) {
+      cancelEditRecap()
+      return
+    }
+    if (await guardRecapEditNavigation()) cancelEditRecap()
+  }
+  const handleRecapDraftChange = (draft: string): void => {
+    recapEditIdentityRef.current.draftRevision += 1
+    setRecapDraft(draft)
+  }
+  // The dialog may retain this render's save callback while the user edits or reopens the editor.
+  // Keep its draft and identity together; an older callback must not borrow the new edit's identity.
+  const recapEditSnapshot = { ...recapEditIdentityRef.current }
   const saveRecap = async (): Promise<boolean> => {
-    if (!savedPath || recapSaving) return false
+    if (
+      !savedPath ||
+      recapSaving ||
+      savedPathRef.current !== savedPath ||
+      recapEditIdentityRef.current.session !== recapEditSnapshot.session ||
+      recapEditIdentityRef.current.draftRevision !== recapEditSnapshot.draftRevision
+    )
+      return false
     const forPath = savedPath
+    const submittedSession = recapEditSnapshot.session
+    const submittedDraftRevision = recapEditSnapshot.draftRevision
+    const submittedDraft = recapDraft
+    const submittedText = submittedDraft.trim()
     setRecapSaving(true)
     setRecapEditError(null)
     try {
       const file = savedPath.split('/').pop() ?? savedPath
       const r = await (onUpdateRecap
-        ? onUpdateRecap(file, recapDraft)
-        : window.toto.recallUpdateRecap(file, recapDraft))
+        ? onUpdateRecap(file, submittedDraft)
+        : window.toto.recallUpdateRecap(file, submittedDraft))
       // The disk write already targeted the right file, but if the user navigated to a different meeting
       // while it was in flight, drop the result rather than paint meeting A's edit onto meeting B.
       if (savedPathRef.current !== forPath) return false
       if (r.ok) {
         // Store the trimmed value so the in-place copy matches exactly what a disk re-read would return
         // (updateMeetingRecap + recallRead both trim the recap section).
-        const saved = recapDraft.trim()
-        setEditedRecap({ base: recap?.text ?? '', text: saved })
-        onRecapSaved?.(saved)
-        setEditingRecap(false)
-        return true
+        setEditedRecap({ base: recap?.text ?? '', text: submittedText })
+        onRecapSaved?.(submittedText)
+        const editIsUnchanged =
+          recapEditIdentityRef.current.session === submittedSession &&
+          recapEditIdentityRef.current.draftRevision === submittedDraftRevision
+        if (editIsUnchanged) setEditingRecap(false)
+        return editIsUnchanged
       } else {
+        if (recapEditIdentityRef.current.session !== submittedSession) return false
         setRecapEditError(r.error || 'Could not save your changes.')
         return false
       }
     } catch (e) {
-      if (savedPathRef.current !== forPath) return false
+      if (savedPathRef.current !== forPath || recapEditIdentityRef.current.session !== submittedSession) return false
       setRecapEditError(`Could not save your changes: ${e instanceof Error ? e.message : String(e)}`)
       return false
     } finally {
@@ -474,7 +413,8 @@ export const Review = memo(function Review({
     if (!recapDirty) return true
     const choice = await navigationGuard.request({
       title: 'Save recap changes?',
-      message: 'You have unsaved edits in this recap. Save them before leaving, discard them, or cancel to keep editing.',
+      message:
+        'You have unsaved edits in this recap. Save them before leaving, discard them, or cancel to keep editing.',
       saveLabel: 'Save',
       discardLabel: 'Discard',
       cancelLabel: 'Cancel',
@@ -488,7 +428,10 @@ export const Review = memo(function Review({
   useEffect(() => {
     // Keyed on savedPath (not just mount): the meeting's own async save lands AFTER this screen mounts,
     // so a mount-only fetch never includes the meeting you just finished. Re-fetch when the save resolves.
-    window.toto.recallList().then((list) => setRecentMeetings(list.slice(0, 20))).catch(() => {})
+    window.toto
+      .recallList()
+      .then((list) => setRecentMeetings(list.slice(0, 20)))
+      .catch(() => {})
   }, [savedPath])
 
   // Drop non-speech captions ("[BELL RINGS]", "(applause)"…) from the displayed/copied transcript. New
@@ -500,9 +443,17 @@ export const Review = memo(function Review({
     [speechLines]
   )
 
-  const durationSec = useMemo(() => reviewDurationSeconds({
-    durationMs, lines, startedAt, isPastMeeting, endedAt: endedAtRef.current
-  }), [durationMs, lines, startedAt, isPastMeeting])
+  const durationSec = useMemo(
+    () =>
+      reviewDurationSeconds({
+        durationMs,
+        lines,
+        startedAt,
+        isPastMeeting,
+        endedAt: endedAtRef.current
+      }),
+    [durationMs, lines, startedAt, isPastMeeting]
+  )
 
   const speakerCountLabel = useMemo(() => reviewSpeakerLabel(speechLines), [speechLines])
 
@@ -547,23 +498,13 @@ export const Review = memo(function Review({
       .catch((e) => setExportError(`Export failed: ${e instanceof Error ? e.message : String(e)}`))
   }
 
-  const [pdfBusy, setPdfBusy] = useState(false)
-  const exportPdf = (): void => {
-    const md = recapText
-    if (!md) return
-    setPdfBusy(true)
-    setExportError(null)
-    window.toto
-      .recapPdf({ markdown: md, title: meetingMeta?.title })
-      .catch((e) => setExportError(`PDF export failed: ${e instanceof Error ? e.message : String(e)}`))
-      .finally(() => setPdfBusy(false))
-  }
-
   // Editable follow-up draft: seeded from the streaming followupDraft.text until the user edits it, so
   // their edits never get clobbered by a late token — a fresh draft (new id) re-arms seeding.
   const outlookDraftSubject = meetingMeta?.title ? `Follow-up: ${meetingMeta.title}` : 'Follow-up'
   // startedAt is stable when a live meeting's savedPath arrives later; a regeneration id is not identity.
-  const outlookDraftMeeting = startedAt ? `started:${startedAt}` : savedPath || followupDraft?.id || meetingMeta?.date || ''
+  const outlookDraftMeeting = startedAt
+    ? `started:${startedAt}`
+    : savedPath || followupDraft?.id || meetingMeta?.date || ''
   const outlookDraftLifecycleRef = useRef<OutlookDraftLifecycle | null>(null)
   if (!outlookDraftLifecycleRef.current) outlookDraftLifecycleRef.current = new OutlookDraftLifecycle()
   const outlookDraftLifecycle = outlookDraftLifecycleRef.current
@@ -640,6 +581,10 @@ export const Review = memo(function Review({
   useEffect(() => {
     seedCrmPushed(crmPushedKey)
   }, [crmPushedKey])
+  // Q07 (D4-6): the same durable memory for ClickUp and next-step tasks.
+  useEffect(() => {
+    seedNextStepsPushed(nextStepsPushedKeys)
+  }, [nextStepsPushedKeys])
   // ...and stamp a push that beat the meeting's own autosave, once the file finally exists. Guarded on
   // the fingerprint matching THIS payload, so a marker can never land on a different meeting's file.
   const crmPayloadKey = crmPushKey(crmPayload)
@@ -665,12 +610,19 @@ export const Review = memo(function Review({
     const payload = crmPayload
     const file = savedPath
     setPushState({ phase: 'sending', error: null })
-    const r = await window.toto.mcpPush({
-      connectionId: 'bidstack',
-      toolName: pushTool,
-      args: { ...payload, confidential: confidentialFlag },
-      ...(file ? { meetingFile: file.split(/[/\\]/).pop() || file } : {})
-    })
+    let r: Awaited<ReturnType<typeof window.toto.mcpPush>>
+    try {
+      r = await window.toto.mcpPush({
+        connectionId: 'bidstack',
+        toolName: pushTool,
+        args: { ...payload, confidential: confidentialFlag },
+        ...(file ? { meetingFile: file.split(/[/\\]/).pop() || file } : {})
+      })
+    } catch {
+      // A rejected IPC must not leave the card on "Pushing…" with its in-flight guard blocking every retry.
+      setPushState({ phase: 'error', error: PUSH_FAILED_COPY })
+      return
+    }
     if (r.ok) {
       markCrmPushed(payload)
       setPushState({ phase: 'sent', error: null })
@@ -693,81 +645,14 @@ export const Review = memo(function Review({
     [mcpConnections]
   )
   const clickupConn = mcpConnections?.find((c) => c.kind === 'clickup' && c.connected)
-  const [clickupResolvedDest, setClickupResolvedDest] = useState('')
-  const [clickupResolving, setClickupResolving] = useState(false)
-  const clickupDiscoveringRef = useRef(false)
-  const clickupDestName = (clickupResolvedDest || clickupConn?.clickupListName || clickupConn?.clickupListId || '').trim()
-  const [clickupOpen, setClickupOpen] = useState(false)
-  const [clickupState, setClickupState] = useState<{ phase: CrmPushPhase; error: string | null; destinationName?: string; taskUrl?: string }>({
-    phase: 'idle',
-    error: null
+  const clickup = useClickupPush({
+    clickupConn,
+    savedPath,
+    confidentialFlag,
+    payload: crmPayload,
+    clickupPushedKey
   })
-  useEffect(() => {
-    setClickupOpen(false)
-    setClickupState({ phase: 'idle', error: null })
-    setClickupResolvedDest('')
-    setClickupResolving(false)
-    clickupDiscoveringRef.current = false
-  }, [savedPath])
-
-  const ensureClickupDest = async (): Promise<void> => {
-    if (!clickupConn) return
-    if (clickupDestName || clickupDiscoveringRef.current) return
-    clickupDiscoveringRef.current = true
-    setClickupResolving(true)
-    try {
-      const r = await window.toto.mcpClickupDiscoverDestination()
-      const named = (r.clickupListName || r.clickupListId || '').trim()
-      if (r.ok && named) {
-        setClickupResolvedDest(named)
-        setClickupState((s) =>
-          s.phase === 'error' && /could not name the destination/i.test(s.error || '')
-            ? { phase: 'idle', error: null }
-            : s
-        )
-      } else {
-        setClickupState({ phase: 'error', error: r.error || 'ClickUp could not name the destination.' })
-      }
-    } finally {
-      clickupDiscoveringRef.current = false
-      setClickupResolving(false)
-    }
-  }
-
-  const sendToClickup = async (): Promise<void> => {
-    if (clickupState.phase === 'sending' || !clickupConn) return
-    if (confidentialFlag) {
-      setClickupState({ phase: 'error', error: 'This meeting is marked confidential. ClickUp push is blocked.' })
-      return
-    }
-    if (!clickupDestName) {
-      setClickupState({ phase: 'error', error: 'ClickUp could not name the destination.' })
-      return
-    }
-    const file = savedPath
-    setClickupState({ phase: 'sending', error: null })
-    const r = await window.toto.mcpPush({
-      connectionId: 'clickup',
-      toolName: 'clickup_create_task',
-      args: {
-        name: crmPayload.title,
-        title: crmPayload.title,
-        description: crmPayload.summary,
-        confidential: confidentialFlag
-      },
-      ...(file ? { meetingFile: file.split(/[/\\]/).pop() || file } : {})
-    })
-    if (r.ok) {
-      setClickupState({
-        phase: 'sent',
-        error: null,
-        destinationName: r.destinationName || clickupDestName,
-        taskUrl: r.taskUrl
-      })
-    } else {
-      setClickupState({ phase: 'error', error: r.error || 'ClickUp rejected the task.' })
-    }
-  }
+  const { destName: clickupDestName, resolving: clickupResolving, ensureDest: ensureClickupDest } = clickup
   const [nextStepsOpen, setNextStepsOpen] = useState(false)
   const [nextStepsData, setNextStepsData] = useState<RecapExport['actionItems'] | null>(null)
   const [nextStepsLoading, setNextStepsLoading] = useState(false)
@@ -892,14 +777,31 @@ export const Review = memo(function Review({
         const key = `${i}:${conn.id}`
         if (nextStepPushed(stepStatus[key]?.phase ?? 'idle', conn.id, args)) continue
         setStepStatus((s) => ({ ...s, [key]: { phase: 'sending', error: null } }))
-        const r = await window.toto.mcpPush({
-          connectionId: conn.id,
-          toolName: tool,
-          args: { ...args, confidential: confidentialFlag },
-          ...(savedPath ? { meetingFile: savedPath.split(/[/\\]/).pop() || savedPath } : {})
-        })
+        let r: Awaited<ReturnType<typeof window.toto.mcpPush>>
+        try {
+          r = await window.toto.mcpPush({
+            connectionId: conn.id,
+            toolName: tool,
+            args: { ...args, confidential: confidentialFlag },
+            ...(savedPath ? { meetingFile: savedPath.split(/[/\\]/).pop() || savedPath } : {})
+          })
+        } catch {
+          // One rejected push must not strand this card on "Sending" or abort the rest of the batch.
+          setStepStatus((s) => ({ ...s, [key]: { phase: 'error', error: PUSH_FAILED_COPY } }))
+          continue
+        }
         if (r.ok) {
           markNextStepPushed(conn.id, args)
+          // Durable half (Q07, D4-6): the task exists, so recording it is best-effort and never a push failure.
+          if (savedPath) {
+            void window.toto
+              .recallSetPushMarker(
+                savedPath.split(/[/\\]/).pop() || savedPath,
+                'next_steps_pushed',
+                nextStepPushKey(conn.id, args)
+              )
+              .catch(() => {})
+          }
           setStepStatus((s) => ({ ...s, [key]: { phase: 'sent', error: null } }))
         } else {
           setStepStatus((s) => ({ ...s, [key]: { phase: 'error', error: r.error || 'Push failed.' } }))
@@ -953,7 +855,9 @@ export const Review = memo(function Review({
     if (!followupText.trim()) return
     if (!outlook?.signedIn || !outlook.canDraft) {
       setOutlookDraftLocalError(
-        outlook?.signedIn ? 'Outlook draft permission is not granted. Métis will not send mail. Use Open in Mail.' : 'Connect Outlook in Settings → Calendar. Métis will not send mail.'
+        outlook?.signedIn
+          ? 'Outlook draft permission is not granted. Métis will not send mail. Use Open in Mail.'
+          : 'Connect Outlook in Settings → Calendar. Métis will not send mail.'
       )
       return
     }
@@ -968,9 +872,23 @@ export const Review = memo(function Review({
 
   return (
     <div className="flex flex-col gap-3">
+      {isPastMeeting && recovered === true && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-lg border border-amber-400/25 bg-amber-400/[0.08] px-3 py-2 text-[12px] text-[color:var(--color-ink-2)]"
+        >
+          This meeting was recovered after an interruption. Review the transcript and notes.
+        </div>
+      )}
       {meetingMeta && (
         <div className="mb-0.5">
-          <div className="font-ui text-[15px] font-semibold text-[color:var(--color-ink)]" aria-label="Review meeting title">{meetingMeta.title}</div>
+          <div
+            className="font-ui text-[15px] font-semibold text-[color:var(--color-ink)]"
+            aria-label="Review meeting title"
+          >
+            {meetingMeta.title}
+          </div>
           <div className="mt-0.5 text-[12px] text-[color:var(--color-ink-3)]">{meetingMeta.date}</div>
         </div>
       )}
@@ -979,9 +897,7 @@ export const Review = memo(function Review({
           {durationSec > 0 && (
             <span className="rounded-full bg-white/[0.06] px-2 py-0.5">Duration {formatDuration(durationSec)}</span>
           )}
-          <span className="rounded-full bg-white/[0.06] px-2 py-0.5">
-            {speakerCountLabel}
-          </span>
+          <span className="rounded-full bg-white/[0.06] px-2 py-0.5">{speakerCountLabel}</span>
           {/* Talk ratio — word share over real speech lines. Amber past 70%: in a client meeting,
               the one selling should not be the one talking. Details on hover. */}
           {(() => {
@@ -1001,31 +917,31 @@ export const Review = memo(function Review({
         </div>
         <div className="flex items-center gap-1.5">
           {onResume && (
-            <Chip
-              icon={Play}
-              onClick={() => {
-                void (async () => {
-                  if (await guardRecapEditNavigation()) onResume()
-                })()
-              }}
-              variant="accent"
-            >
-              Resume session
-            </Chip>
+            <span data-metis-meeting-start>
+              <Chip
+                icon={Play}
+                onClick={() => {
+                  void (async () => {
+                    if (await guardRecapEditNavigation()) onResume()
+                  })()
+                }}
+                variant="accent"
+              >
+                Resume session
+              </Chip>
+            </span>
           )}
           {onSave && (
             // A missing recap must not block saving captured speech: keyless, cancelled-before-token and
             // hollow-summary sessions still have an ASR transcript worth keeping.
-            <TextButton
-              icon={Save}
-              onClick={onSave}
-              disabled={lines.length === 0 || !!savedPath || !!recap?.streaming}
-            >
+            <TextButton icon={Save} onClick={onSave} disabled={lines.length === 0 || !!savedPath || !!recap?.streaming}>
               Save
             </TextButton>
           )}
           {onDiscard && (
-            <TextButton icon={Trash2} onClick={onDiscard} title="Discard this meeting without keeping it">Disregard</TextButton>
+            <TextButton icon={Trash2} onClick={onDiscard} title="Discard this meeting without keeping it">
+              Disregard
+            </TextButton>
           )}
           {onDone && (
             <Chip
@@ -1072,28 +988,51 @@ export const Review = memo(function Review({
           card, entity timelines/current-facts, indexes). Available for both a just-saved live meeting
           and a reopened past one — anything with a real savedPath. */}
       {savedPath && (
-        <button
-          type="button"
-          onClick={() => void toggleConfidential()}
-          disabled={confidentialBusy}
-          aria-pressed={confidentialFlag}
-          className={[
-            'no-drag focus-ring flex items-center gap-2 rounded-xl border px-3 py-2 text-left text-[12px] disabled:opacity-60',
-            confidentialFlag
-              ? 'border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10'
-              : 'border-[var(--color-hair-soft)] bg-white/[0.02] hover:bg-white/[0.05]'
-          ].join(' ')}
-        >
-          <Lock size={13} className={confidentialFlag ? 'text-[var(--color-danger)]' : 'text-[color:var(--color-ink-3)]'} />
-          <span className="flex-1 text-[color:var(--color-ink-2)]">
-            {confidentialFlag
-              ? 'Confidential: excluded from published intelligence.'
-              : 'Confidential: exclude from published intelligence'}
-          </span>
-          <span className={confidentialFlag ? 'font-medium text-[var(--color-danger)]' : 'text-[color:var(--color-ink-3)]'}>
-            {confidentialFlag ? 'On' : 'Off'}
-          </span>
-        </button>
+        <>
+          <button
+            type="button"
+            onClick={() => void toggleConfidential()}
+            disabled={confidentialBusy}
+            aria-pressed={confidentialFlag}
+            aria-describedby={confidentialError ? 'review-confidential-error' : undefined}
+            className={[
+              'no-drag focus-ring flex items-center gap-2 rounded-xl border px-3 py-2 text-left text-[12px] disabled:opacity-60',
+              confidentialFlag
+                ? 'border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10'
+                : 'border-[var(--color-hair-soft)] bg-white/[0.02] hover:bg-white/[0.05]'
+            ].join(' ')}
+          >
+            <Lock
+              size={13}
+              className={confidentialFlag ? 'text-[var(--color-danger)]' : 'text-[color:var(--color-ink-3)]'}
+            />
+            <span className="flex-1 text-[color:var(--color-ink-2)]">
+              {confidentialFlag
+                ? 'Confidential: excluded from published intelligence.'
+                : 'Confidential: exclude from published intelligence'}
+            </span>
+            <span
+              className={
+                confidentialFlag ? 'font-medium text-[var(--color-danger)]' : 'text-[color:var(--color-ink-3)]'
+              }
+            >
+              {confidentialFlag ? 'On' : 'Off'}
+            </span>
+          </button>
+          {confidentialError && (
+            <div
+              id="review-confidential-error"
+              role="alert"
+              className="flex items-start gap-1.5 px-1 text-[11px] text-[var(--color-danger)]"
+            >
+              <AlertCircle size={13} className="mt-px shrink-0" />
+              <span className="flex-1">{confidentialError.message}</span>
+              <TextButton onClick={() => void changeConfidential(confidentialError.target)} disabled={confidentialBusy}>
+                Try Again
+              </TextButton>
+            </div>
+          )}
+        </>
       )}
 
       {/* Entities in this meeting (Task MI-3) — the moment-of-truth correction strip. Renders nothing
@@ -1101,41 +1040,9 @@ export const Review = memo(function Review({
           layout for anyone else; dismissible; blocks no other Review interaction. */}
       <ReviewEntityStrip file={savedPath} />
 
-      {/* 90-SECOND DEBRIEF — the unsaid, captured while it's still warm. Live reviews only (a past
-          meeting's moment has passed). Stored inside the saved meeting file: same encryption, same
-          retention, same deletion; the brain folds it into signals on re-ingest. */}
-      {savedPath && !meetingMeta && (
-        <div className="rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] px-3 py-2.5">
-          <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
-            <EarOff size={12} /> 90-second debrief, off the record
-          </div>
-          {debriefState === 'saved' ? (
-            <div className="flex items-center gap-2 text-[12px] text-[color:var(--color-ink-2)]">
-              <Check size={13} className="text-[var(--color-success)]" />
-              Saved with the meeting. It feeds your intelligence brain, never a follow-up email.
-            </div>
-          ) : (
-            <>
-              <textarea
-                value={debrief}
-                onChange={(e) => setDebrief(e.target.value)}
-                rows={2}
-                placeholder="What wasn't said out loud? Hallway remarks, hesitation, your gut read…"
-                className="no-drag focus-ring w-full resize-none rounded-lg border border-[var(--color-hair-soft)] bg-white/[0.03] px-2.5 py-1.5 text-[12px] text-[color:var(--color-ink)] placeholder:text-[color:var(--color-ink-3)]"
-              />
-              <div className="mt-1.5 flex items-center justify-between">
-                <span className="text-[10px] text-[color:var(--color-ink-3)]">
-                  {debriefState === 'error' ? 'Could not save. Try again.' : 'Impressions, not transcript. 90 seconds, then move on.'}
-                </span>
-                <TextButton onClick={() => void saveDebrief()} disabled={!debrief.trim() || debriefState === 'saving'}>
-                  {debriefState === 'saving' ? <InlineOrb kind="writing" /> : <Save size={11} />}
-                  Save debrief
-                </TextButton>
-              </div>
-            </>
-          )}
-        </div>
-      )}
+      {/* 90-SECOND DEBRIEF: live reviews only, and never for a summary-only meeting (it keeps no transcript to
+          attach it to). */}
+      {savedPath && !meetingMeta && !summaryOnly && <ReviewDebrief key={savedPath} savedPath={savedPath} />}
 
       <section ref={summaryRef} tabIndex={-1} aria-live="polite" aria-atomic="false">
         <div className="mb-1.5 flex items-center justify-between">
@@ -1186,7 +1093,11 @@ export const Review = memo(function Review({
                       because this button unmounts the instant regeneration clears recapText (mirrors Retry). */}
                   {onRetryRecap && (
                     <TextButton
-                      onClick={() => {
+                      onClick={async () => {
+                        // Q07 (D4-3): notes a person edited are not the generation's to replace without asking.
+                        if (recapEdited || editedRecap !== null) {
+                          if (!(await askToConfirm(REPLACE_EDITED_NOTES_CONFIRMATION))) return
+                        }
                         summaryRef.current?.focus()
                         onRetryRecap?.()
                       }}
@@ -1194,17 +1105,21 @@ export const Review = memo(function Review({
                       title="Regenerate this summary from the transcript"
                     >
                       {recap?.streaming ? <InlineOrb kind="writing" /> : <RotateCcw size={11} />}
-                      {recap?.streaming ? 'Regenerating' : recapStatus === 'incomplete' ? 'Retry summary' : 'Regenerate'}
+                      {recap?.streaming
+                        ? 'Regenerating'
+                        : recapStatus === 'incomplete'
+                          ? 'Retry summary'
+                          : 'Regenerate'}
                     </TextButton>
                   )}
-                  <TextButton onClick={exportJson} title="Copy structured JSON (decisions + action items) for Jira/Asana/Notion">
+                  <TextButton
+                    onClick={exportJson}
+                    title="Copy structured JSON (decisions + action items) for Jira/Asana/Notion"
+                  >
                     {jsonCopied ? <Check size={11} className="text-[var(--color-success)]" /> : <Download size={11} />}
                     {jsonCopied ? 'Copied' : 'Export JSON'}
                   </TextButton>
-                  <TextButton onClick={exportPdf} disabled={pdfBusy} title="Save this summary as a PDF">
-                    {pdfBusy ? <InlineOrb kind="loading" /> : <FileText size={11} />}
-                    Export PDF
-                  </TextButton>
+                  <RecapPdfExportButton markdown={recapText} title={meetingMeta?.title} />
                 </>
               )}
             </div>
@@ -1221,14 +1136,14 @@ export const Review = memo(function Review({
             <textarea
               value={recapDraft}
               autoFocus
-              onChange={(e) => setRecapDraft(e.target.value)}
+              onChange={(e) => handleRecapDraftChange(e.target.value)}
               onKeyDown={(e) => {
                 // Escape cancels; stopPropagation keeps it from bubbling to App's global Escape handler
                 // (which would otherwise act on the whole overlay). Cmd/Ctrl+Enter saves, matching the
                 // app's other commit shortcuts.
                 if (e.key === 'Escape') {
                   e.stopPropagation()
-                  cancelEditRecap()
+                  void requestCancelEditRecap()
                 } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
                   e.stopPropagation()
                   e.preventDefault()
@@ -1243,7 +1158,8 @@ export const Review = memo(function Review({
             />
             {recapEditError && <div className="text-[11px] text-[var(--color-danger)]">{recapEditError}</div>}
             <div className="text-[11px] text-[color:var(--color-ink-3)]">
-              Markdown supported. Changes are saved to this meeting. {accelLabel('CommandOrControl+Return')} to save, Esc to cancel.
+              Markdown supported. Changes are saved to this meeting. {accelLabel('CommandOrControl+Return')} to save,
+              Esc to cancel.
             </div>
           </div>
         ) : recap?.error ? (
@@ -1283,7 +1199,9 @@ export const Review = memo(function Review({
             <div className="text-[13px] text-[color:var(--color-ink-2)]">No summary text was generated.</div>
             {onRetryRecap && (
               <div className="flex items-center gap-1.5">
-                <TextButton icon={RotateCcw} onClick={onRetryRecap}>Retry summary</TextButton>
+                <TextButton icon={RotateCcw} onClick={onRetryRecap}>
+                  Retry summary
+                </TextButton>
               </div>
             )}
           </div>
@@ -1294,9 +1212,7 @@ export const Review = memo(function Review({
             No notes saved for this meeting. Select Edit to add some.
           </div>
         ) : !recap && lines.length === 0 ? (
-          <div className="text-[13px] text-[color:var(--color-ink-2)]">
-            No speech was captured this session.
-          </div>
+          <div className="text-[13px] text-[color:var(--color-ink-2)]">No speech was captured this session.</div>
         ) : recapUnavailable ? (
           // No AI provider configured — the recap was never requested (see App.tsx maybeFireRecap), so
           // without this branch a transcript with no recap would fall through to the spinner below and
@@ -1305,9 +1221,7 @@ export const Review = memo(function Review({
             <div className="text-[13px] text-[color:var(--color-ink-2)]">{recapUnavailable.message}</div>
             {recapUnavailable.onOpenSettings && (
               <div className="flex items-center gap-1.5">
-                <TextButton onClick={recapUnavailable.onOpenSettings}>
-                  Open Settings
-                </TextButton>
+                <TextButton onClick={recapUnavailable.onOpenSettings}>Open Settings</TextButton>
               </div>
             )}
           </div>
@@ -1327,7 +1241,9 @@ export const Review = memo(function Review({
               <PhoneCall size={12} /> Cold call coaching
             </div>
             {coldCall.coaching?.error && coldCall.onRetryCoaching && (
-              <TextButton icon={RotateCcw} onClick={coldCall.onRetryCoaching}>Retry</TextButton>
+              <TextButton icon={RotateCcw} onClick={coldCall.onRetryCoaching}>
+                Retry
+              </TextButton>
             )}
           </div>
           {coldCall.coaching?.error ? (
@@ -1340,7 +1256,9 @@ export const Review = memo(function Review({
                   {coldCall.booking?.error ? (
                     <div className="flex items-center gap-1.5">
                       <div className="text-[12px] text-[var(--color-danger)]">{coldCall.booking.error}</div>
-                      <TextButton icon={RotateCcw} onClick={coldCall.onBookMeetings}>Retry</TextButton>
+                      <TextButton icon={RotateCcw} onClick={coldCall.onBookMeetings}>
+                        Retry
+                      </TextButton>
                     </div>
                   ) : coldCall.booking ? (
                     <div className="flex flex-col gap-2">
@@ -1351,7 +1269,9 @@ export const Review = memo(function Review({
                       )}
                       {!coldCall.booking.streaming && (
                         <div className="flex items-center gap-1.5">
-                          <TextButton icon={RotateCcw} onClick={coldCall.onBookMeetings}>Redo</TextButton>
+                          <TextButton icon={RotateCcw} onClick={coldCall.onBookMeetings}>
+                            Redo
+                          </TextButton>
                         </div>
                       )}
                     </div>
@@ -1413,7 +1333,9 @@ export const Review = memo(function Review({
             <div className="flex flex-col gap-2">
               <div className="text-[13px] text-[var(--color-danger)]">{followupDraft.error}</div>
               <div className="flex items-center gap-1.5">
-                <TextButton icon={RotateCcw} onClick={onGenerateFollowup}>Retry</TextButton>
+                <TextButton icon={RotateCcw} onClick={onGenerateFollowup}>
+                  Retry
+                </TextButton>
               </div>
             </div>
           ) : followupDraft?.streaming && !followupText ? (
@@ -1424,7 +1346,10 @@ export const Review = memo(function Review({
                 value={followupText}
                 onChange={(e) => {
                   const next = e.target.value
-                  const nextIntent = outlookDraftIntent(outlookDraftMeeting, { subject: outlookDraftSubject, body: next })
+                  const nextIntent = outlookDraftIntent(outlookDraftMeeting, {
+                    subject: outlookDraftSubject,
+                    body: next
+                  })
                   if (outlookDraftLifecycle.select(nextIntent)) setOutlookDraftLocalError(null)
                   setFollowupEdited(true)
                   setFollowupText(next)
@@ -1443,9 +1368,16 @@ export const Review = memo(function Review({
                 {outlook?.signedIn && outlook.canDraft ? (
                   <TextButton
                     onClick={() => void createOutlookDraft()}
-                    disabled={!followupText || outlookDraftSession.phase === 'saving' || outlookDraftSession.phase === 'saved'}
+                    disabled={
+                      !followupText || outlookDraftSession.phase === 'saving' || outlookDraftSession.phase === 'saved'
+                    }
                   >
-                    <Mail size={11} /> {outlookDraftSession.phase === 'saved' ? 'Draft created' : outlookDraftSession.phase === 'saving' ? 'Creating draft…' : 'Create Outlook draft'}
+                    <Mail size={11} />{' '}
+                    {outlookDraftSession.phase === 'saved'
+                      ? 'Draft created'
+                      : outlookDraftSession.phase === 'saving'
+                        ? 'Creating draft…'
+                        : 'Create Outlook draft'}
                   </TextButton>
                 ) : (
                   <TextButton
@@ -1462,11 +1394,11 @@ export const Review = memo(function Review({
               </div>
               {mailError && <div className="text-[11px] text-[var(--color-danger)]">{mailError}</div>}
               {(outlookDraftLocalError || outlookDraftSession.error) && (
-                <div className="text-[11px] text-[var(--color-danger)]">{outlookDraftLocalError || outlookDraftSession.error}</div>
+                <div className="text-[11px] text-[var(--color-danger)]">
+                  {outlookDraftLocalError || outlookDraftSession.error}
+                </div>
               )}
-              <div className="text-[11px] text-[color:var(--color-ink-3)]">
-                Review before sending. Outlook creates a draft only. Nothing sends itself.
-              </div>
+              <FollowupFooter title={meetingMeta?.title} />
             </div>
           ) : null}
         </section>
@@ -1515,8 +1447,8 @@ export const Review = memo(function Review({
                 </label>
               ) : (
                 <div className="text-[11px] text-[color:var(--color-danger)]">
-                  Polo Pre-Sales has no tools in this key's scope, so there's nothing to push to. Check the key's
-                  scopes in Settings.
+                  Polo Pre-Sales has no tools in this key's scope, so there's nothing to push to. Check the key's scopes
+                  in Settings.
                 </div>
               )}
 
@@ -1555,11 +1487,7 @@ export const Review = memo(function Review({
                     `if (!pushTool)` guard — a dead click with no feedback. Gating the Chip here leaves only
                     Cancel plus the "reported no tools" note, so the button is never a silent no-op. */}
                 {pushTool && (
-                  <Chip
-                    onClick={() => void sendToCrm()}
-                    variant="accent"
-                    disabled={pushState.phase === 'sending'}
-                  >
+                  <Chip onClick={() => void sendToCrm()} variant="accent" disabled={pushState.phase === 'sending'}>
                     {pushState.phase === 'sending' ? <InlineOrb kind="connecting" /> : <Send size={13} />}
                     {pushState.phase === 'sending' ? 'Pushing…' : 'Confirm push'}
                   </Chip>
@@ -1580,92 +1508,7 @@ export const Review = memo(function Review({
       )}
 
       {recapText && !recap?.error && !editingRecap && clickupConn && (
-        <section aria-live="polite">
-          <div className="mb-1.5 flex items-center justify-between">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
-              <Send size={12} /> ClickUp
-            </div>
-            {!clickupOpen && clickupState.phase !== 'sent' && !confidentialFlag && (
-              <Chip
-                onClick={() => {
-                  setClickupOpen(true)
-                  void ensureClickupDest()
-                }}
-                variant="accent"
-              >
-                <Send size={13} /> Push to ClickUp
-              </Chip>
-            )}
-            {confidentialFlag && (
-              <span className="text-[11px] text-[color:var(--color-ink-3)]">ClickUp push blocked (confidential)</span>
-            )}
-          </div>
-
-          {clickupState.phase === 'sent' ? (
-            <div className="flex flex-col gap-1 text-[13px] text-[var(--color-success)]">
-              <div className="flex items-center gap-1.5">
-                <Check size={13} /> Created in {clickupState.destinationName || clickupDestName || 'ClickUp'}.
-              </div>
-              {clickupState.taskUrl ? (
-                <a href={clickupState.taskUrl} className="text-[11px] text-[color:var(--color-ink-2)] underline" target="_blank" rel="noreferrer">
-                  {clickupState.taskUrl}
-                </a>
-              ) : null}
-            </div>
-          ) : clickupOpen ? (
-            <div className="flex flex-col gap-2">
-              <div className="text-[12px] text-[color:var(--color-ink-2)]">
-                {clickupResolving
-                  ? 'Finding the ClickUp list…'
-                  : clickupDestName
-                    ? `Task in ${clickupDestName}`
-                    : 'ClickUp could not name the destination.'}
-              </div>
-              <div className="rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] p-3 text-[12px]">
-                <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
-                  Payload preview
-                </div>
-                <div className="flex flex-col gap-1 text-[color:var(--color-ink-2)]">
-                  <div>
-                    <span className="text-[color:var(--color-ink-3)]">Name: </span>
-                    {crmPayload.title}
-                  </div>
-                  <div className="text-[color:var(--color-ink-3)]">Description:</div>
-                  <div className="scroll-thin max-h-32 overflow-y-auto whitespace-pre-wrap rounded-lg bg-white/[0.03] p-2 text-[color:var(--color-ink)]">
-                    {crmPayload.summary || '(empty)'}
-                  </div>
-                </div>
-              </div>
-              {clickupState.phase === 'error' && clickupState.error && (
-                <div className="flex items-start gap-1.5 text-[11px] text-[var(--color-danger)]">
-                  <AlertCircle size={13} className="mt-px shrink-0" />
-                  <span>{clickupState.error}</span>
-                </div>
-              )}
-              <div className="flex items-center gap-1.5">
-                {clickupDestName && !clickupResolving ? (
-                  <Chip
-                    onClick={() => void sendToClickup()}
-                    variant="accent"
-                    disabled={clickupState.phase === 'sending'}
-                  >
-                    {clickupState.phase === 'sending' ? <InlineOrb kind="connecting" /> : <Send size={13} />}
-                    {clickupState.phase === 'sending' ? 'Pushing…' : 'Confirm push'}
-                  </Chip>
-                ) : null}
-                <TextButton
-                  onClick={() => {
-                    setClickupOpen(false)
-                    setClickupState({ phase: 'idle', error: null })
-                  }}
-                  disabled={clickupState.phase === 'sending'}
-                >
-                  Cancel
-                </TextButton>
-              </div>
-            </div>
-          ) : null}
-        </section>
+        <ReviewClickupSection push={clickup} payload={crmPayload} confidentialFlag={confidentialFlag} />
       )}
 
       {recapText && !recap?.error && !editingRecap && taskConnections.length > 0 && (
@@ -1734,7 +1577,10 @@ export const Review = memo(function Review({
                       const checked = connChecked[conn.id] ?? true
                       const tool = connTool[conn.id] || conn.tools[0] || ''
                       return (
-                        <div key={conn.id} className="flex flex-col gap-1.5 rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] p-2.5">
+                        <div
+                          key={conn.id}
+                          className="flex flex-col gap-1.5 rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] p-2.5"
+                        >
                           <label className="flex items-center gap-2 text-[12px] font-medium text-[color:var(--color-ink)]">
                             <input
                               type="checkbox"
@@ -1800,7 +1646,10 @@ export const Review = memo(function Review({
                           const status = stepStatus[key]
                           const done = nextStepPushed(status?.phase ?? 'idle', conn.id, args)
                           return (
-                            <div key={key} className="rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] p-2.5 text-[12px]">
+                            <div
+                              key={key}
+                              className="rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] p-2.5 text-[12px]"
+                            >
                               <div className="mb-1 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
                                 <span>{conn.label}</span>
                                 {done ? (
@@ -1815,9 +1664,13 @@ export const Review = memo(function Review({
                               </div>
                               <div className="text-[color:var(--color-ink)]">{args.title}</div>
                               {conn.kind === 'clickup' && clickupDestName ? (
-                                <div className="mt-0.5 text-[11px] text-[color:var(--color-ink-3)]">Task in {clickupDestName}</div>
+                                <div className="mt-0.5 text-[11px] text-[color:var(--color-ink-3)]">
+                                  Task in {clickupDestName}
+                                </div>
                               ) : null}
-                              <div className="mt-0.5 whitespace-pre-wrap text-[color:var(--color-ink-2)]">{args.description}</div>
+                              <div className="mt-0.5 whitespace-pre-wrap text-[color:var(--color-ink-2)]">
+                                {args.description}
+                              </div>
                               {status?.phase === 'error' && status.error && (
                                 <div className="mt-1 flex items-start gap-1.5 text-[11px] text-[var(--color-danger)]">
                                   <AlertCircle size={12} className="mt-px shrink-0" />
@@ -1844,66 +1697,17 @@ export const Review = memo(function Review({
         </section>
       )}
 
-      {lines.length === 0 ? null : !transcriptOpen ? (
-        // Summary-first: the full transcript is hidden behind a one-click disclosure unless the user has
-        // opted in (Settings → showFullTranscriptInReview). The notes above are the payoff.
-        <button
-          type="button"
-          onClick={() => setTranscriptOpen(true)}
-          className="no-drag focus-ring flex w-fit items-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-medium text-[color:var(--color-ink-3)] hover:bg-white/[0.06] hover:text-[color:var(--color-ink-2)]"
-        >
-          <FileText size={12} />
-          Show Transcript
-          <span className="text-[color:var(--color-ink-3)] opacity-60">· {speechLines.length} lines</span>
-          <ChevronDown size={12} className="-rotate-90" />
-        </button>
-      ) : (
-      <section>
-        <div className="mb-1.5 flex items-center justify-between">
-          <button
-            type="button"
-            onClick={() => setTranscriptOpen(false)}
-            className="no-drag focus-ring flex items-center gap-1.5 rounded-md px-1 py-0.5 text-[11px] font-medium uppercase tracking-wide text-[color:var(--color-ink-3)] hover:text-[color:var(--color-ink-2)]"
-          >
-            <FileText size={12} /> Full transcript · {speechLines.length} lines <ChevronDown size={12} />
-          </button>
-          <TextButton onClick={copy}>
-            {copied ? <Check size={11} className="text-[var(--color-success)]" /> : <Copy size={11} />}
-            {copied ? 'Copied' : 'Copy'}
-          </TextButton>
-        </div>
-        {copyError && (
-          <div className="mb-2 rounded-lg border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-2 py-1 text-[11px] text-[var(--color-danger)]">
-            {copyError}
-          </div>
-        )}
-        {/* No inner scroll: the transcript flows in full and the single review panel scrolls as one, so the
-            whole Overview + transcript is visible without fighting a nested 300px scroll box. */}
-        <div className="flex flex-col gap-2 rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] p-3">
-          {speechLines.length === 0 ? (
-            <div className="text-[13px] text-[color:var(--color-ink-2)]">No transcript captured.</div>
-          ) : (
-            speechLines.map((l, i) => (
-              <div key={i} className="flex gap-2 text-[13px] leading-snug">
-                <span className="shrink-0 font-mono text-[10px] text-[color:var(--color-ink-3)]">
-                  {clock(l.t)}
-                </span>
-                <span
-                  className={
-                    'shrink-0 text-[10px] font-semibold uppercase ' +
-                    (l.speaker === 'them'
-                      ? 'text-[color:var(--color-ink-2)]'
-                      : 'text-[color:var(--color-ink-3)]')
-                  }
-                >
-                  {speakerDisplay(l)}
-                </span>
-                <span className="min-w-0 flex-1 break-words text-[color:var(--color-ink)]">{l.text}</span>
-              </div>
-            ))
-          )}
-        </div>
-      </section>
+      {/* No inner scroll: the transcript flows in full and the single review panel scrolls as one. */}
+      {lines.length === 0 ? null : (
+        <ReviewTranscript
+          savedFile={isPastMeeting ? savedPath?.split(/[\\/]/).pop() : null}
+          speechLines={speechLines}
+          open={transcriptOpen}
+          onOpenChange={setTranscriptOpen}
+          copied={copied}
+          copyError={copyError}
+          onCopy={copy}
+        />
       )}
 
       {/* Recent meetings list */}

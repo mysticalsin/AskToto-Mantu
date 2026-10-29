@@ -10,9 +10,9 @@ describe('MQA-313 reproducible deployment tools', () => {
     const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
     const lock = JSON.parse(readFileSync(resolve(root, 'package-lock.json'), 'utf8'))
     expect(pkg.version).toBe(lock.version)
-    expect(pkg.devDependencies.wrangler).toBe('4.131.1')
-    expect(lock.packages[''].devDependencies.wrangler).toBe('4.131.1')
-    expect(lock.packages['node_modules/wrangler'].version).toBe('4.131.1')
+    expect(pkg.devDependencies.wrangler).toBe('4.153.0')
+    expect(lock.packages[''].devDependencies.wrangler).toBe('4.153.0')
+    expect(lock.packages['node_modules/wrangler'].version).toBe('4.153.0')
   })
 
   it('requires the installed Wrangler to match the committed pin', () => {
@@ -37,11 +37,14 @@ describe('MQA-313 reproducible deployment tools', () => {
   })
 
   it('preserves unexplained process exits and signals in diagnostics', () => {
-    expect(commandFailureDetails({ status: 1, signal: null, stdout: '', stderr: '' }))
-      .toContain('exit=1 signal=none error=none')
-    expect(commandFailureDetails({ status: null, signal: 'SIGKILL', stdout: '', stderr: '' }))
-      .toContain('exit=null signal=SIGKILL error=none')
-    expect(commandFailureDetails({ status: null, signal: null, error: { code: 'ENOENT' } }))
-      .toContain('exit=null signal=none error=ENOENT')
+    expect(commandFailureDetails({ status: 1, signal: null, stdout: '', stderr: '' })).toContain(
+      'exit=1 signal=none error=none'
+    )
+    expect(commandFailureDetails({ status: null, signal: 'SIGKILL', stdout: '', stderr: '' })).toContain(
+      'exit=null signal=SIGKILL error=none'
+    )
+    expect(commandFailureDetails({ status: null, signal: null, error: { code: 'ENOENT' } })).toContain(
+      'exit=null signal=none error=ENOENT'
+    )
   })
 })

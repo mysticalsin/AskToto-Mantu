@@ -27,6 +27,7 @@ const NAV_ICON_BY_ID: Record<NavId, string> = {
   keys: 'key-round',
   connectors: 'plug',
   models: 'cpu',
+  brain: 'shield',
   audit: 'scroll-text',
   settings: 'cog'
 }

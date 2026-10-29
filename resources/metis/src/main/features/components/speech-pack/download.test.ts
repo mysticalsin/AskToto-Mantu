@@ -1,10 +1,19 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
 import { open as openAsync, rm as rmAsync } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_TIMING, downloadVerified, type DownloadDeps } from './download'
+import { DEFAULT_TIMING, downloadVerified, reuseVerifiedFiles, type DownloadDeps } from './download'
 import { SpeechPackError } from './errors'
 import { rangeHandler, serve, sha256Hex, type FixtureServer } from './test-helpers/test-server.fixture'
 
@@ -97,15 +106,58 @@ describe('downloadVerified', () => {
 
   it('resumes a transfer cut at 30% with a guarded Range request', async () => {
     const cut = Math.floor(body.length * 0.3)
-    server = await serve(rangeHandler(body, { cutFirstAt: cut }))
-    await downloadVerified(request(`${server.base}/pin/model.bin`), deps())
+    let releaseCut!: () => void
+    const cutReleased = new Promise<void>((resolve) => {
+      releaseCut = resolve
+    })
+    let confirmCutPersisted!: () => void
+    const cutPersisted = new Promise<void>((resolve) => {
+      confirmCutPersisted = resolve
+    })
+    const controller = new AbortController()
+    server = await serve(rangeHandler(body, { cutFirstAt: cut, dropFirstAfter: cutReleased }))
+    const transfer = downloadVerified(
+      {
+        ...request(`${server.base}/pin/model.bin`, controller.signal),
+        onProgress: (bytes) => {
+          if (bytes === cut) confirmCutPersisted()
+        }
+      },
+      deps()
+    )
+    let handshakeTimer: ReturnType<typeof setTimeout> | undefined
+    const handshakeTimeout = new Promise<never>((_resolve, reject) => {
+      handshakeTimer = setTimeout(() => {
+        const error = new Error('guarded-resume fixture did not complete within 5 seconds')
+        controller.abort(error)
+        reject(error)
+      }, 5_000)
+    })
+    let completed = false
+    try {
+      await Promise.race([
+        cutPersisted,
+        handshakeTimeout,
+        transfer.then(() => {
+          throw new Error('download completed before the cut prefix was persisted')
+        })
+      ])
+      releaseCut()
+      await transfer
+      completed = true
+    } finally {
+      if (handshakeTimer) clearTimeout(handshakeTimer)
+      // Always let the fixture finish its first response, then settle the transfer before teardown.
+      releaseCut()
+      if (!completed && !controller.signal.aborted) controller.abort(new Error('guarded-resume test is cleaning up'))
+      await transfer.catch(() => undefined)
+    }
     expect(readFileSync(join(dir, 'model.bin')).equals(body)).toBe(true)
     expect(server.requests).toHaveLength(2)
     const resumed = server.requests[1].headers
     expect(resumed['if-range']).toBe('"v1"')
     const from = Number(/^bytes=(\d+)-$/.exec(resumed.range ?? '')?.[1])
-    expect(from).toBeGreaterThan(0)
-    expect(from).toBeLessThanOrEqual(cut)
+    expect(from).toBe(cut)
   })
 
   it('discards partial bytes owned by a prior service session before a new explicit request', async () => {
@@ -137,17 +189,41 @@ describe('downloadVerified', () => {
 
   it('rejects a 206 response with a changed validator before appending its body', async () => {
     const progressByRequest: Array<{ requestCount: number; bytes: number }> = []
-    server = await serve(rangeHandler(body, { cutFirstAt: 60_000, changeValidatorOnResume: true }))
-    await downloadVerified(
-      {
-        ...request(`${server.base}/pin/model.bin`),
-        onProgress: (bytes) => progressByRequest.push({ requestCount: server!.requests.length, bytes })
-      },
-      deps()
+    const cut = 60_000
+    let releaseCut!: () => void
+    const cutPersisted = new Promise<void>((resolve) => {
+      releaseCut = resolve
+    })
+    const controller = new AbortController()
+    server = await serve(
+      rangeHandler(body, { cutFirstAt: cut, dropFirstAfter: cutPersisted, changeValidatorOnResume: true })
     )
+    const handshakeTimer = setTimeout(
+      () => controller.abort(new Error('changed-validator fixture did not complete within 5 seconds')),
+      5_000
+    )
+    try {
+      await downloadVerified(
+        {
+          ...request(`${server.base}/pin/model.bin`, controller.signal),
+          onProgress: (bytes) => {
+            const requestCount = server!.requests.length
+            progressByRequest.push({ requestCount, bytes })
+            // A slow client must persist the prefix before the fixture drops its connection.
+            if (requestCount === 1 && bytes === cut) releaseCut()
+          }
+        },
+        deps()
+      )
+    } finally {
+      clearTimeout(handshakeTimer)
+      releaseCut()
+    }
     expect(readFileSync(join(dir, 'model.bin'))).toEqual(body)
+    expect(progressByRequest).toContainEqual({ requestCount: 1, bytes: cut })
     expect(server.requests).toHaveLength(3)
     expect(server.requests[1].headers.range).toBe('bytes=60000-')
+    expect(server.requests[1].headers['if-range']).toBe('"v1"')
     expect(server.requests[2].headers.range).toBeUndefined()
     expect(progressByRequest.some(({ requestCount, bytes }) => requestCount === 2 && bytes > 60_000)).toBe(false)
   })
@@ -520,6 +596,41 @@ describe('downloadVerified', () => {
     expect(existsSync(join(dir, 'model.bin'))).toBe(false)
   })
 
+  it('stops as a disk error without retrying when the disk fills mid-transfer, keeping the resumable prefix', async () => {
+    server = await serve(rangeHandler(body))
+    // The disk fills once half the body is on disk, whatever chunk sizes the socket delivers (a single 200 KB
+    // chunk on one host, many small ones on another): the write that crosses the limit lands its prefix, then fails.
+    const capacity = Math.floor(body.length / 2)
+    let written = 0
+    const openFile = (async (path, flags) => {
+      const handle = await openAsync(path, flags)
+      const actualWrite = handle.write.bind(handle) as (chunk: Uint8Array) => Promise<unknown>
+      handle.write = (async (chunk: Uint8Array) => {
+        if (written + chunk.length > capacity) {
+          const room = capacity - written
+          if (room > 0) await actualWrite(chunk.subarray(0, room))
+          written = capacity
+          throw Object.assign(new Error('no space left on device'), { code: 'ENOSPC' })
+        }
+        written += chunk.length
+        return actualWrite(chunk)
+      }) as typeof handle.write
+      return handle
+    }) as typeof openAsync
+    const err = await failure(downloadVerified(request(`${server.base}/pin/model.bin`), deps({ openFile })))
+    expect(err).toBeInstanceOf(SpeechPackError)
+    expect(err.kind).toBe('disk')
+    // A full disk is not a flaky network: the transfer is not retried and the budget is not slept away.
+    expect(server.requests).toHaveLength(1)
+    expect(sleeps).toEqual([])
+    expect(existsSync(join(dir, 'model.bin'))).toBe(false)
+    // The bytes already written are a correct prefix and stay for an explicit resume once space is freed.
+    const partial = readFileSync(join(dir, 'model.bin.partial'))
+    expect(partial.length).toBeGreaterThan(0)
+    expect(partial.length).toBeLessThan(body.length)
+    expect(partial.equals(body.subarray(0, partial.length))).toBe(true)
+  })
+
   it('refuses a URL that names a branch before touching the network', async () => {
     server = await serve(rangeHandler(body))
     const err = await failure(downloadVerified(request(`${server.base}/x/resolve/main/model.bin`), deps()))
@@ -567,5 +678,84 @@ describe('downloadVerified', () => {
     expect(readFileSync(join(dir, 'model.bin.partial')).length).toBe(32_000)
     expect(existsSync(join(dir, 'model.bin'))).toBe(false)
     expect(cancelled).toBe(true)
+  })
+})
+
+describe('reuseVerifiedFiles', () => {
+  it('copies only pinned bytes from a held regular file and rechecks content after copy', async () => {
+    const source = join(dir, 'source')
+    const destination = join(dir, 'destination')
+    mkdirSync(source)
+    mkdirSync(destination)
+    const pinned = Buffer.from('previously verified model bytes')
+    writeFileSync(join(source, 'weights.bin'), pinned)
+    const authorize = vi.fn(() => true)
+    const copied = await reuseVerifiedFiles({
+      candidates: [source],
+      destination,
+      files: [{ path: 'weights.bin', bytes: pinned.length, sha256: createHash('sha256').update(pinned).digest('hex') }],
+      authorize,
+      validateCurrent: () => true
+    })
+    expect(copied).toBe(true)
+    expect(readFileSync(join(destination, 'weights.bin'))).toEqual(pinned)
+    expect(authorize).toHaveBeenCalledTimes(2)
+  })
+
+  it('rejects a changed or linked candidate without leaving copied data', async () => {
+    const source = join(dir, 'source')
+    const destination = join(dir, 'destination')
+    mkdirSync(source)
+    mkdirSync(destination)
+    const outside = join(dir, 'outside.bin')
+    writeFileSync(outside, 'changed bytes')
+    symlinkSync(outside, join(source, 'weights.bin'))
+    await expect(
+      reuseVerifiedFiles({
+        candidates: [source],
+        destination,
+        files: [{ path: 'weights.bin', bytes: 13, sha256: createHash('sha256').update('changed bytes').digest('hex') }],
+        authorize: () => true,
+        validateCurrent: () => true
+      })
+    ).resolves.toBe(false)
+    expect(existsSync(join(destination, 'weights.bin'))).toBe(false)
+    expect(readFileSync(outside, 'utf8')).toBe('changed bytes')
+  })
+
+  it.each([
+    ['held read', 12],
+    ['partial write', 14]
+  ] as const)('stops after a revoked %s and preserves a foreign destination replacement', async (_step, revokeAt) => {
+    const source = join(dir, 'source')
+    const destination = join(dir, 'destination')
+    mkdirSync(source)
+    mkdirSync(destination)
+    const bytes = Buffer.from('pinned copied model data')
+    const target = join(destination, 'weights.bin')
+    const moved = join(destination, 'owned-copy-moved-aside')
+    writeFileSync(join(source, 'weights.bin'), bytes)
+    let checks = 0
+    let revoked = false
+    const copied = await reuseVerifiedFiles({
+      candidates: [source],
+      destination,
+      files: [{ path: 'weights.bin', bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }],
+      authorize: () => true,
+      validateCurrent: () => {
+        checks++
+        if (!revoked && checks === revokeAt) {
+          revoked = true
+          renameSync(target, moved)
+          writeFileSync(target, 'foreign replacement')
+          return false
+        }
+        return true
+      }
+    })
+    expect(copied).toBe(false)
+    expect(revoked).toBe(true)
+    expect(readFileSync(target, 'utf8')).toBe('foreign replacement')
+    expect(existsSync(moved)).toBe(true)
   })
 })

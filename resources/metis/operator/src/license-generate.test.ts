@@ -2,11 +2,19 @@ import { describe, expect, it } from 'vitest'
 import { handleRequest, type Env } from './index'
 import { hmacHex } from './hmac'
 import { sha256Hex } from './crypto'
-import { ingestCanonical, OPERATOR_HMAC_HEADERS } from '../../src/shared/operator-hmac'
+import { ingestCanonical, OPERATOR_HMAC_HEADERS, OPERATOR_LICENSE_HEADER } from '../../src/shared/operator-hmac'
 import { verifyOperatorLicense } from '../../src/shared/operator-license'
 import { buildDashboard } from './dashboard'
 import { memoryStore } from './store'
-import { TEST_INGEST_SECRET, TEST_PROMPT_KEY, TEST_ADMIN_EMAILS, TEST_VAULT_KEY, syntheticProviderKey } from './test-fixtures'
+import {
+  testPurposeKey,
+  TEST_ROOT_SECRET,
+  TEST_INGEST_SECRET,
+  TEST_PROMPT_KEY,
+  TEST_ADMIN_EMAILS,
+  TEST_VAULT_KEY,
+  syntheticProviderKey
+} from './test-fixtures'
 
 const NOW = 1_725_000_000_000
 const SECRET = syntheticProviderKey('anthropic')
@@ -14,6 +22,7 @@ const SECRET = syntheticProviderKey('anthropic')
 function env(): Env {
   return {
     OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET,
+    OPERATOR_ROOT_SECRET: TEST_ROOT_SECRET,
     OPERATOR_PROMPT_KEY: TEST_PROMPT_KEY,
     ADMIN_EMAILS: TEST_ADMIN_EMAILS,
     OPERATOR_SKILL_PRIVATE_KEY: 'unused',
@@ -28,16 +37,21 @@ async function signed(
   body: Record<string, unknown>,
   deviceId: string,
   nonce: string,
-  now = NOW
+  now = NOW,
+  licenseToken?: string
 ) {
   const bodyText = JSON.stringify(body)
   const ts = String(now)
-  const sig = await hmacHex(TEST_INGEST_SECRET, ingestCanonical(ts, nonce, deviceId, await sha256Hex(bodyText)))
+  const sig = await hmacHex(
+    licenseToken ?? TEST_INGEST_SECRET,
+    ingestCanonical(ts, nonce, deviceId, await sha256Hex(bodyText))
+  )
   return handleRequest(
     new Request(`https://operator.test${path}`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
+        ...(licenseToken ? { [OPERATOR_LICENSE_HEADER]: licenseToken } : {}),
         [OPERATOR_HMAC_HEADERS.ts]: ts,
         [OPERATOR_HMAC_HEADERS.nonce]: nonce,
         [OPERATOR_HMAC_HEADERS.device]: deviceId,
@@ -93,7 +107,7 @@ describe('Operator generate license', () => {
     expect(body.license.length).toBeLessThanOrEqual(200)
     expect(JSON.stringify(await store.listIssuedLicenses())).not.toContain(body.license)
     expect((await store.getIssuedLicense(body.jti))?.last4).toBe(body.last4)
-    const verified = await verifyOperatorLicense(TEST_INGEST_SECRET, body.license, NOW)
+    const verified = await verifyOperatorLicense(await testPurposeKey('license'), body.license, NOW)
     expect(verified.ok).toBe(true)
 
     const badDays = await handleRequest(
@@ -131,7 +145,7 @@ describe('Operator generate license', () => {
       { access: ownerAccess },
       { store, now: NOW }
     )
-    const lic = (await minted.json()) as { jti: string; last4: string; exp: number }
+    const lic = (await minted.json()) as { jti: string; last4: string; exp: number; license: string }
 
     const pending = await signed(
       '/v1/heartbeat',
@@ -153,7 +167,9 @@ describe('Operator generate license', () => {
         licenseId: lic.jti
       },
       'device-lic',
-      'hb-lic'
+      'hb-lic',
+      NOW,
+      lic.license
     )
     const activeJson = (await active.json()) as { approved?: boolean; fundedProviders?: string[] }
     expect(activeJson.approved).toBe(true)
@@ -188,10 +204,13 @@ describe('Operator generate license', () => {
         store,
         now: NOW,
         providerFetch: async () =>
-          new Response(JSON.stringify({ content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 1, output_tokens: 1 } }), {
-            status: 200,
-            headers: { 'content-type': 'application/json' }
-          })
+          new Response(
+            JSON.stringify({ content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 1, output_tokens: 1 } }),
+            {
+              status: 200,
+              headers: { 'content-type': 'application/json' }
+            }
+          )
       }
     )
     expect(useOk.status).toBe(200)
@@ -227,7 +246,7 @@ describe('Operator generate license', () => {
       { access: ownerAccess },
       { store, now: NOW }
     )
-    const lic = (await minted.json()) as { jti: string; last4: string }
+    const lic = (await minted.json()) as { jti: string; last4: string; license: string }
 
     const activate = await signed(
       '/v1/heartbeat',
@@ -240,7 +259,9 @@ describe('Operator generate license', () => {
         licenseId: lic.jti
       },
       'baa2dc6edd670a9894ed402b5a9b9246',
-      'hb-member-unlicensed'
+      'hb-member-unlicensed',
+      NOW,
+      lic.license
     )
     expect(activate.status).toBe(200)
     const seat = await store.getSeat('baa2dc6edd670a9894ed402b5a9b9246')

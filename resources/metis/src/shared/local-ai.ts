@@ -25,13 +25,12 @@ const RESYNC_LINES_MAX = 20_000
 const RESYNC_BYTES_MAX = 2 * 1024 * 1024
 const VISION_EVIDENCE_BYTES_MAX = 64 * 1024
 
-const utf8ByteLength = (value: unknown): number =>
-  new TextEncoder().encode(JSON.stringify(value)).length
+const utf8ByteLength = (value: unknown): number => new TextEncoder().encode(JSON.stringify(value)).length
 const RevisionSchema = z.number().int().nonnegative().max(SIGNED_INT32_MAX)
 
 export const LocalTranscriptLineSchema = z
   .object({
-    id: z.string().uuid(),
+    id: z.guid(),
     speaker: z.enum(['them', 'you', 'unknown']),
     text: z.string().min(1).max(4000),
     t: z.number().int().nonnegative()
@@ -41,7 +40,7 @@ export type LocalTranscriptLine = z.infer<typeof LocalTranscriptLineSchema>
 
 export const LocalTranscriptBeginSchema = z
   .object({
-    sessionId: z.string().uuid(),
+    sessionId: z.guid(),
     revision: z.literal(0),
     lines: z.array(LocalTranscriptLineSchema).max(APPEND_LINES_MAX)
   })
@@ -53,7 +52,7 @@ export type LocalTranscriptBegin = z.infer<typeof LocalTranscriptBeginSchema>
 
 export const LocalTranscriptAppendSchema = z
   .object({
-    sessionId: z.string().uuid(),
+    sessionId: z.guid(),
     baseRevision: RevisionSchema,
     revision: RevisionSchema,
     lines: z.array(LocalTranscriptLineSchema).max(APPEND_LINES_MAX)
@@ -70,7 +69,7 @@ export type LocalTranscriptAppend = z.infer<typeof LocalTranscriptAppendSchema>
 
 export const LocalTranscriptResyncSchema = z
   .object({
-    sessionId: z.string().uuid(),
+    sessionId: z.guid(),
     revision: RevisionSchema,
     lines: z.array(LocalTranscriptLineSchema).max(RESYNC_LINES_MAX)
   })
@@ -80,9 +79,7 @@ export const LocalTranscriptResyncSchema = z
   })
 export type LocalTranscriptResync = z.infer<typeof LocalTranscriptResyncSchema>
 
-export const LocalTranscriptEndSchema = z
-  .object({ sessionId: z.string().uuid() })
-  .strict()
+export const LocalTranscriptEndSchema = z.object({ sessionId: z.guid() }).strict()
 export type LocalTranscriptEnd = z.infer<typeof LocalTranscriptEndSchema>
 
 export const LocalTranscriptAckSchema = z
@@ -93,10 +90,7 @@ export const LocalTranscriptAckSchema = z
   })
   .strict()
   .refine(
-    (value) =>
-      value.resyncRequired
-        ? value.expectedRevision !== undefined
-        : value.expectedRevision === undefined,
+    (value) => (value.resyncRequired ? value.expectedRevision !== undefined : value.expectedRevision === undefined),
     {
       message: 'expectedRevision is required exactly when resyncRequired is true',
       path: ['expectedRevision']
@@ -148,8 +142,7 @@ export const LocalVisionEvidenceSchema = z
 export type LocalVisionEvidence = z.infer<typeof LocalVisionEvidenceSchema>
 
 const FutureProviderIdSchema = z.custom<ProviderId>(
-  (value): value is ProviderId =>
-    typeof value === 'string' && PROVIDER_IDS.includes(value as ProviderId),
+  (value): value is ProviderId => typeof value === 'string' && PROVIDER_IDS.includes(value as ProviderId),
   'Unknown provider.'
 )
 

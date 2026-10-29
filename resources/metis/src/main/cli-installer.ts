@@ -5,10 +5,9 @@
  *
  * HOW THIS AVOIDS REQUIRING NODE: the npm package is fetched straight from the registry as a tarball and
  * unpacked into userData — no `npm` invocation at all. Running the resulting `cli.js` needs a JS runtime;
- * Electron's own binary IS a JS runtime (V8 + a bundled Node core) and, when spawned with the
- * ELECTRON_RUN_AS_NODE=1 env var, boots as a plain Node.js process instead of Electron/Chromium — so
- * `process.execPath` (this app's own executable) can run the installed entry point directly (see
- * managedCliCommand below). This is a documented Electron capability, not a private trick.
+ * the vendored managed Node (src/main/managed-node.ts, shipped in every package profile) runs the
+ * installed entry point (see managedCliCommand below). Electron's RunAsNode fuse is OFF, so the app's own
+ * binary is never used as a Node runtime; a missing managed Node is an honest error, not a fallback.
  *
  * SECURITY INVARIANTS (never relax):
  *   - Tarball bytes are verified against the npm registry's published `dist.integrity` (sha512) BEFORE
@@ -38,6 +37,7 @@ import { spawn } from 'node:child_process'
 import { app } from 'electron'
 import { ensureManagedNode, resolveManagedNode } from './managed-node'
 import {
+  MANAGED_NODE_MISSING_CLI_ERROR,
   NPM_MISSING_NODE_ERROR,
   humanizeNpmInstallError,
   npmInstallLooksLikeMissingBinary
@@ -469,25 +469,22 @@ export function managedCliEntry(id: ManagedCliId): { entry: string; version: str
   }
 }
 
-/** The { command, args, env } to spawn `id`'s managed CLI, or null if it isn't installed. Runs Electron's
- *  own binary (process.execPath) as the interpreter: ELECTRON_RUN_AS_NODE='1' makes Electron boot as a
- *  plain Node.js runtime (its bundled Node core, currently >=22) instead of Electron/Chromium, so the JS
- *  entry point runs exactly as it would under a system `node` — without the user ever installing one.
- *  Dust uses a vendored portable Node when present so keytar's native addon can load. */
-export function managedCliCommand(id: ManagedCliId): { command: string; args: string[]; env: Record<string, string> } | null {
+/** Absolute path of the vendored managed Node. Throws an honest error when it is missing (dev checkout
+ *  without provisioning, or a broken install) — never falls back to Electron-as-node. */
+export function requireManagedNodePath(): string {
+  const node = resolveManagedNode()
+  if (!node) throw new Error(MANAGED_NODE_MISSING_CLI_ERROR)
+  return node.node
+}
+
+/** The { command, args, env } to spawn `id`'s managed CLI, or null if it isn't installed. Always runs the
+ *  vendored managed Node (also what lets Dust's keytar native addon load); throws if that Node is missing. */
+export function managedCliCommand(
+  id: ManagedCliId
+): { command: string; args: string[]; env: Record<string, string> } | null {
   const found = managedCliEntry(id)
   if (!found) return null
-  if (id === 'dust') {
-    const portable = resolveManagedNode()
-    if (portable) {
-      return { command: portable.node, args: [found.entry], env: {} }
-    }
-  }
-  return {
-    command: process.execPath,
-    args: [found.entry],
-    env: { ELECTRON_RUN_AS_NODE: '1' }
-  }
+  return { command: requireManagedNodePath(), args: [found.entry], env: {} }
 }
 
 const NPM_INSTALL_ARGS = ['install', '--omit=dev', '--no-fund', '--no-audit'] as const
@@ -552,28 +549,38 @@ export async function verifyManagedDustReady(entry: string, version: string, sig
   if (!portable) throw new Error('Dust CLI startup check requires the managed Node runtime')
   const home = mkdtempSync(join(dirname(entry), '.metis-readiness-'))
   const homeDrive = process.platform === 'win32' ? parse(home).root.replace(/[\\/]$/, '') : ''
-  const env = withNodeOnPath({
-    ...sanitizedSpawnEnv(),
-    HOME: home,
-    USERPROFILE: home,
-    HOMEDRIVE: homeDrive,
-    HOMEPATH: home.slice(homeDrive.length),
-    APPDATA: join(home, 'appdata'),
-    LOCALAPPDATA: join(home, 'localappdata'),
-    XDG_CONFIG_HOME: join(home, 'config'),
-    XDG_DATA_HOME: join(home, 'data'),
-    XDG_CACHE_HOME: join(home, 'cache'),
-    CI: '1',
-    NO_UPDATE_NOTIFIER: '1'
-  }, portable.node)
+  const env = withNodeOnPath(
+    {
+      ...sanitizedSpawnEnv(),
+      HOME: home,
+      USERPROFILE: home,
+      HOMEDRIVE: homeDrive,
+      HOMEPATH: home.slice(homeDrive.length),
+      APPDATA: join(home, 'appdata'),
+      LOCALAPPDATA: join(home, 'localappdata'),
+      XDG_CONFIG_HOME: join(home, 'config'),
+      XDG_DATA_HOME: join(home, 'data'),
+      XDG_CACHE_HOME: join(home, 'cache'),
+      CI: '1',
+      NO_UPDATE_NOTIFIER: '1'
+    },
+    portable.node
+  )
   let cleanupDeferred = false
   const cleanupHome = (): void => {
-    try { rmSync(home, { recursive: true, force: true }) } catch { /* temporary, credential-free profile */ }
+    try {
+      rmSync(home, { recursive: true, force: true })
+    } catch {
+      /* temporary, credential-free profile */
+    }
   }
   try {
     await new Promise<void>((resolve, reject) => {
       const child = spawn(portable.node, [entry, '--version'], {
-        cwd: dirname(entry), env, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore']
+        cwd: dirname(entry),
+        env,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'ignore']
       })
       let output = ''
       let settled = false
@@ -592,7 +599,10 @@ export async function verifyManagedDustReady(entry: string, version: string, sig
         else resolve()
       }
       const afterExit = (cleanup: () => void): void => {
-        if (exitConfirmed) { cleanup(); return }
+        if (exitConfirmed) {
+          cleanup()
+          return
+        }
         const run = (): void => {
           child.removeListener('exit', run)
           child.removeListener('close', run)
@@ -602,12 +612,19 @@ export async function verifyManagedDustReady(entry: string, version: string, sig
         child.once('close', run)
       }
       const kill = (signal: NodeJS.Signals): void => {
-        try { child.kill(signal) } catch { /* escalation still runs; never assume kill means exited */ }
+        try {
+          child.kill(signal)
+        } catch {
+          /* escalation still runs; never assume kill means exited */
+        }
       }
       const stop = (error: Error): void => {
         if (settled || terminationError) return
         terminationError = error
-        if (exitConfirmed) { finish(error); return }
+        if (exitConfirmed) {
+          finish(error)
+          return
+        }
         clearTimeout(timer)
         kill('SIGTERM')
         killTimer = setTimeout(() => {
@@ -642,7 +659,8 @@ export async function verifyManagedDustReady(entry: string, version: string, sig
         exitConfirmed = true
         if (terminationError) finish(terminationError)
         else if (code !== 0) finish(new Error(`Dust CLI startup check failed (exit ${code ?? 'unknown'})`))
-        else if (output.trim() !== `Dust CLI v${version}`) finish(new Error('Dust CLI startup check returned the wrong version'))
+        else if (output.trim() !== `Dust CLI v${version}`)
+          finish(new Error('Dust CLI startup check returned the wrong version'))
         else finish()
       })
       signal?.addEventListener('abort', onAbort, { once: true })
@@ -654,10 +672,7 @@ export async function verifyManagedDustReady(entry: string, version: string, sig
 }
 
 /** Official Node: win32 `node.exe` sits next to `node_modules/npm`; darwin/linux `bin/node` uses `../lib`. */
-export function resolveNpmCliJs(
-  nodePath: string,
-  exists: (p: string) => boolean = existsSync
-): string | null {
+export function resolveNpmCliJs(nodePath: string, exists: (p: string) => boolean = existsSync): string | null {
   const dir = dirname(nodePath)
   const parent = dirname(dir)
   const candidates = [
@@ -682,28 +697,20 @@ function withNodeOnPath(env: Record<string, string>, nodePath: string): Record<s
  * Always spawn the Node binary + npm-cli.js. Never the `bin/npm` shebang (#!/usr/bin/env node)
  * and never a PATH `npm`. Electron GUI PATH has no node: that was exit 127.
  */
-export function planNpmInstallSpawn(input: {
-  portableNode: string | null
-  execPath: string
-  exists?: (p: string) => boolean
-}): { command: string; args: string[]; env: Record<string, string> } {
+export function planNpmInstallSpawn(input: { portableNode: string | null; exists?: (p: string) => boolean }): {
+  command: string
+  args: string[]
+  env: Record<string, string>
+} {
   const exists = input.exists ?? existsSync
-  if (input.portableNode && exists(input.portableNode)) {
-    const npmCli = resolveNpmCliJs(input.portableNode, exists)
-    if (!npmCli) throw new ManagedNpmMissingError()
-    return { command: input.portableNode, args: [npmCli, ...NPM_INSTALL_ARGS], env: {} }
-  }
-  const npmCli = resolveNpmCliJs(input.execPath, exists)
+  if (!input.portableNode || !exists(input.portableNode)) throw new ManagedNpmMissingError()
+  const npmCli = resolveNpmCliJs(input.portableNode, exists)
   if (!npmCli) throw new ManagedNpmMissingError()
-  return { command: input.execPath, args: [npmCli, ...NPM_INSTALL_ARGS], env: { ELECTRON_RUN_AS_NODE: '1' } }
+  return { command: input.portableNode, args: [npmCli, ...NPM_INSTALL_ARGS], env: {} }
 }
 
 export function npmInstallProductionSpawn(): { command: string; args: string[]; env: Record<string, string> } {
-  const portable = resolveManagedNode()
-  return planNpmInstallSpawn({
-    portableNode: portable?.node ?? null,
-    execPath: process.execPath
-  })
+  return planNpmInstallSpawn({ portableNode: resolveManagedNode()?.node ?? null })
 }
 
 /** Local `npm install --omit=dev` inside the extracted package — not `npm i -g`, not a system Node. */
@@ -730,11 +737,7 @@ export function npmInstallProduction(packageDir: string, signal?: AbortSignal): 
     signal?.addEventListener('abort', onAbort)
     child.once('error', (err) => {
       signal?.removeEventListener('abort', onAbort)
-      reject(
-        npmInstallLooksLikeMissingBinary(null, err)
-          ? new Error(humanizeNpmInstallError(err))
-          : err
-      )
+      reject(npmInstallLooksLikeMissingBinary(null, err) ? new Error(humanizeNpmInstallError(err)) : err)
     })
     child.once('close', (code) => {
       signal?.removeEventListener('abort', onAbort)

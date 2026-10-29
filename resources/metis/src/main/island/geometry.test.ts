@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { readAppCss } from '../../../scripts/lib/read-app-css.mjs'
 import { describe, it, expect } from 'vitest'
+import ts from 'typescript'
 import {
   clampAxis,
   clampAxisMargin,
@@ -68,6 +69,92 @@ import { RE_REVEAL_DWELL_MS, RE_UNHOVERED_REVEAL_GRACE_MS } from '@shared/right-
 const RETINA_WORK_AREA: Rect = { x: 0, y: 0, width: 3840, height: 2112 }
 const LAPTOP_WORK_AREA: Rect = { x: 0, y: 0, width: 1512, height: 944 } // 14"/16" MBP notch dims
 const LAPTOP_RIGHT_WORK_AREA: Rect = { x: 3840, y: 0, width: 1512, height: 944 }
+
+/** Follow the extracted welcome component, so an unused copy cannot satisfy the byline contract. */
+function connectedWelcome(experience: string, welcome: string): boolean {
+  // This parser label is synthetic; keep real source-read paths literal below.
+  const fixtureExtension = '.' + 'tsx'
+  const parse = (source: string) =>
+    ts.createSourceFile('welcome' + fixtureExtension, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+  const find = <T extends ts.Node>(node: ts.Node, predicate: (item: ts.Node) => item is T): T | undefined => {
+    if (predicate(node)) return node
+    return ts.forEachChild(node, (child) => find(child, predicate))
+  }
+  const main = parse(experience)
+  const component = parse(welcome)
+  const importsWelcome = main.statements.some(
+    (node) =>
+      ts.isImportDeclaration(node) &&
+      ts.isStringLiteral(node.moduleSpecifier) &&
+      node.moduleSpecifier.text === './OnboardingWelcomeScene' &&
+      !node.importClause?.isTypeOnly &&
+      node.importClause?.namedBindings &&
+      ts.isNamedImports(node.importClause.namedBindings) &&
+      node.importClause.namedBindings.elements.some(
+        (binding) => binding.name.text === 'HeroWelcome' && !binding.propertyName && !binding.isTypeOnly
+      )
+  )
+  const hero = component.statements.find(
+    (node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === 'HeroWelcome'
+  )
+  const screen = main.statements.find(
+    (node): node is ts.FunctionDeclaration =>
+      ts.isFunctionDeclaration(node) && node.name?.text === 'OnboardingExperience'
+  )
+  if (
+    !importsWelcome ||
+    !hero?.body ||
+    !hero.modifiers?.some((item) => item.kind === ts.SyntaxKind.ExportKeyword) ||
+    !screen?.body
+  )
+    return false
+  const attribute = (node: ts.JsxAttributes, name: string) =>
+    node.properties.find((item): item is ts.JsxAttribute => ts.isJsxAttribute(item) && item.name.getText() === name)
+      ?.initializer
+  const literal = (node: ts.JsxAttributes, name: string) => {
+    const value = attribute(node, name)
+    return value && ts.isStringLiteral(value) ? value.text : undefined
+  }
+  const anchor = find(
+    hero.body,
+    (node): node is ts.JsxElement =>
+      ts.isJsxElement(node) &&
+      node.openingElement.tagName.getText() === 'a' &&
+      literal(node.openingElement.attributes, 'href') === 'https://www.linkedin.com/in/tonywalteur/' &&
+      literal(node.openingElement.attributes, 'target') === '_blank' &&
+      literal(node.openingElement.attributes, 'rel') === 'noopener noreferrer' &&
+      node.children.some((child) => ts.isJsxText(child) && child.text.trim() === 'Metis Maintainers')
+  )
+  const next = find(hero.body, (node): node is ts.JsxElement => {
+    if (!ts.isJsxElement(node) || node.openingElement.tagName.getText() !== 'button') return false
+    const attrs = node.openingElement.attributes
+    const click = attribute(attrs, 'onClick')
+    return (
+      literal(attrs, 'className') === 'onboard-cta no-drag focus-ring' &&
+      !!click &&
+      ts.isJsxExpression(click) &&
+      click.expression?.getText() === 'onBegin' &&
+      node.children.some((child) => ts.isJsxText(child) && child.text.trim() === 'Next')
+    )
+  })
+  const render = find(screen.body, (node): node is ts.JsxSelfClosingElement => {
+    if (!ts.isJsxSelfClosingElement(node) || node.tagName.getText() !== 'HeroWelcome') return false
+    const begin = attribute(node.attributes, 'onBegin')
+    if (!begin || !ts.isJsxExpression(begin) || !begin.expression || !ts.isArrowFunction(begin.expression)) return false
+    const body = begin.expression.body
+    if (!ts.isBlock(body) || body.statements[0]?.getText().replace(/\s/g, '') !== "setScene('problem')") return false
+    for (let parent: ts.Node | undefined = node.parent; parent && parent !== screen; parent = parent.parent) {
+      if (
+        ts.isBinaryExpression(parent) &&
+        parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
+        parent.left.getText().replace(/\s/g, '') === "scene==='hero'"
+      )
+        return true
+    }
+    return false
+  })
+  return !!anchor && !!next && !!render
+}
 
 function metrics(overrides: Partial<DisplayMetrics> & { workArea: Rect }): DisplayMetrics {
   return {
@@ -653,7 +740,8 @@ describe('island reveal/collapse wiring (index.ts)', () => {
     )
     expect(reanchor).toMatch(/parkOverlayAfterHideSpring\(\)/)
     expect(reanchor).toMatch(/parkedHoverReanchor/)
-    expect(reanchor.indexOf('parkOverlayAfterHideSpring')).toBeLessThan(reanchor.indexOf('const height = clampHeight'))
+    // A parked rest keeps its park rect: the app's re-anchor never clamps a height or slides into the work area.
+    expect(reanchor).not.toMatch(/clampHeight|clampAxis/)
     const hideTick = index.slice(
       index.indexOf('function tickOverlayCursorWatch'),
       index.indexOf('function notifyOverlayCursorHover')
@@ -689,6 +777,8 @@ describe('island reveal/collapse wiring (index.ts)', () => {
 })
 
 describe('exclusive onboarding stage (never a mid-flow card)', () => {
+  const experience = readFileSync(join(__dirname, '../../renderer/src/components/OnboardingExperience.tsx'), 'utf8')
+  const welcome = readFileSync(join(__dirname, '../../renderer/src/components/OnboardingWelcomeScene.tsx'), 'utf8')
   // Example live fail (Totos-Mac, 64c3967): Electron Métis Y=39 Width=880 Height=816 X=460.
   const tonyCard: Rect = { x: 460, y: 39, width: 880, height: 816 }
   const macbookBounds: Rect = { x: 0, y: 0, width: 1512, height: 982 }
@@ -726,11 +816,10 @@ describe('exclusive onboarding stage (never a mid-flow card)', () => {
       index.indexOf('ipcMain.handle(IPC.settingsSet')
     )
     expect(completionEvent).toMatch(/exitExclusiveOnboardingStage\(\)/)
-    const experience = readFileSync(join(__dirname, '../../renderer/src/components/OnboardingExperience.tsx'), 'utf8')
     const finish = experience.slice(experience.indexOf('const finish = async'))
     expect(finish.indexOf('closeOnboardingPortal')).toBeGreaterThan(-1)
     expect(finish.indexOf('closeOnboardingPortal')).toBeLessThan(
-      finish.indexOf('onDone({ mode, recordingConsent: true, destination })')
+      finish.indexOf('onDone({ mode: modeTouchedRef.current ? mode : undefined, recordingConsent: true, destination })')
     )
     expect(index).toMatch(/if \(onboardingExclusiveLive\(\)\) \{\s*applyExclusiveOnboardingStage\(win\)/)
     expect(index).not.toMatch(/Math\.min\(680/)
@@ -775,7 +864,6 @@ describe('exclusive onboarding stage (never a mid-flow card)', () => {
   })
 
   it('primary onboarding CTAs use onboard-cta (min 52×220) and Act 2 is full-bar Métis + Intelligence', () => {
-    const experience = readFileSync(join(__dirname, '../../renderer/src/components/OnboardingExperience.tsx'), 'utf8')
     const demo = readFileSync(join(__dirname, '../../renderer/src/components/OnboardingDemoScene.tsx'), 'utf8')
     const css = readAppCss()
     const index = readFileSync(join(__dirname, '../index.ts'), 'utf8')
@@ -817,9 +905,7 @@ describe('exclusive onboarding stage (never a mid-flow card)', () => {
     expect(demo).toMatch(/Set me up/)
     expect(demo).toMatch(/This clip plays on its own/)
     expect(demo).not.toMatch(/anywhere on the stage/)
-    expect(experience).toMatch(/href="https:\/\/www\.linkedin\.com\/in\/tonywalteur\/"/)
-    expect(experience).toMatch(/Metis Maintainers/)
-    expect(experience).toMatch(/<a[\s\S]*tonywalteur[\s\S]*Metis Maintainers/)
+    expect(connectedWelcome(experience, welcome)).toBe(true)
     expect(experience).toMatch(/createOnboardingMusicBed/)
     expect(experience).toMatch(/onboard-mute/)
     expect(experience).toMatch(/Mute music/)
@@ -842,13 +928,52 @@ describe('exclusive onboarding stage (never a mid-flow card)', () => {
     })
     expect(exclusiveMayUseSimpleFullScreen(true)).toBe(false)
     expect(exclusiveMayUseSimpleFullScreen(false)).toBe(true)
-    expect(exclusiveOsFullscreenAllowed({ electronVersion: '43.6.0', allowSfsEnv: '1' })).toBe(false)
+    expect(exclusiveOsFullscreenAllowed({ electronVersion: '43.8.3', allowSfsEnv: '1' })).toBe(false)
     expect(exclusiveOsFullscreenAllowed({ electronVersion: '39.8.10', allowSfsEnv: '1' })).toBe(true)
     expect(exclusiveOsFullscreenAllowed({ electronVersion: '39.8.10' })).toBe(false)
     expect(index).toMatch(/overlayWindowChrome\(onboardingLive\)/)
     expect(index).toMatch(/transparent: chrome\.transparent/)
     expect(index).toMatch(/backgroundColor: chrome\.backgroundColor/)
     expect(index).not.toMatch(/transparent:\s*true/)
+  })
+
+  it('rejects a disconnected welcome, unsafe byline or disconnected Next action', () => {
+    const mutations = [
+      ['experience', "from './OnboardingWelcomeScene'", "from './UnusedWelcomeScene'"],
+      [
+        'experience',
+        'import { HeroWelcome, OnboardingHeroVideo, prefersReducedMotion }',
+        'import type { HeroWelcome, OnboardingHeroVideo, prefersReducedMotion }'
+      ],
+      [
+        'experience',
+        'import { HeroWelcome, OnboardingHeroVideo, prefersReducedMotion }',
+        'import { type HeroWelcome, OnboardingHeroVideo, prefersReducedMotion }'
+      ],
+      ['experience', '<HeroWelcome', '<UnusedWelcome'],
+      ['experience', "scene === 'hero' && (", "scene === 'unused' && ("],
+      ['experience', "setScene('problem')", "setScene('hero')"],
+      ['welcome', 'https://www.linkedin.com/in/tonywalteur/', 'https://example.test/'],
+      ['welcome', 'Metis Maintainers', 'Unused Maintainers'],
+      ['welcome', 'rel="noopener noreferrer"', 'rel="opener"'],
+      ['welcome', 'target="_blank"', 'target="_self"'],
+      ['welcome', 'onClick={onBegin}', 'onClick={() => undefined}'],
+      ['welcome', 'className="onboard-cta no-drag focus-ring"', 'className="no-drag focus-ring"']
+    ] as const
+    for (const [file, before, after] of mutations) {
+      const source = file === 'experience' ? experience : welcome
+      expect(source, before).toContain(before)
+      const changed = source.replace(before, after)
+      expect(changed, before).not.toBe(source)
+      expect(
+        connectedWelcome(file === 'experience' ? changed : experience, file === 'welcome' ? changed : welcome),
+        before
+      ).toBe(false)
+    }
+    // Correct markup in an unused component cannot hide a broken real HeroWelcome anchor.
+    const decoy =
+      '\nexport function UnusedByline() { return <a href="https://www.linkedin.com/in/tonywalteur/" target="_blank" rel="noopener noreferrer">Metis Maintainers</a> }'
+    expect(connectedWelcome(experience, welcome.replace('Metis Maintainers', 'Other') + decoy)).toBe(false)
   })
 })
 

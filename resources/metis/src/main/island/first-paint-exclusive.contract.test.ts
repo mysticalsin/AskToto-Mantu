@@ -87,7 +87,7 @@ describe('first-paint exclusive stage while !onboardingDone', () => {
     expect(live.roundedCorners).toBe(false)
     expect(exclusiveMayUseSimpleFullScreen(live.transparent)).toBe(true)
     // FITO-185-S: Electron 43+ never OS SFS even with ASKTOTO_ALLOW_SFS
-    expect(exclusiveOsFullscreenAllowed({ electronVersion: '43.6.0', allowSfsEnv: '1' })).toBe(false)
+    expect(exclusiveOsFullscreenAllowed({ electronVersion: '43.8.3', allowSfsEnv: '1' })).toBe(false)
     expect(exclusiveOsFullscreenAllowed({ electronVersion: '39.8.10', allowSfsEnv: '1' })).toBe(true)
     expect(exclusiveOsFullscreenAllowed({ electronVersion: '39.8.10', allowSfsEnv: undefined })).toBe(false)
     expect(exclusiveOsFullscreenAllowed({ electronVersion: '39.8.10', allowSfsEnv: '1', shotEnv: '1' })).toBe(false)
@@ -284,7 +284,7 @@ describe('FITO-185-T exclusive Act 1 visible without forever Loading', () => {
   })
 
   it('FITO-185-S still hard-disables SFS on Electron 43+', () => {
-    expect(exclusiveOsFullscreenAllowed({ electronVersion: '43.6.0', allowSfsEnv: '1' })).toBe(false)
+    expect(exclusiveOsFullscreenAllowed({ electronVersion: '43.8.3', allowSfsEnv: '1' })).toBe(false)
     const apply = readFileSync(join(__dirname, '../index.ts'), 'utf8')
     const body = apply.slice(
       apply.indexOf('function applyExclusiveOnboardingStage'),

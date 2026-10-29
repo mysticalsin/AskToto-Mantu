@@ -79,7 +79,10 @@ function decodeJwtPayload(jwt: string): Record<string, unknown> | null {
   try {
     const part = jwt.split('.')[1]
     if (!part) return null
-    const padded = part.replace(/-/g, '+').replace(/_/g, '/').padEnd(part.length + ((4 - (part.length % 4)) % 4), '=')
+    const padded = part
+      .replace(/-/g, '+')
+      .replace(/_/g, '/')
+      .padEnd(part.length + ((4 - (part.length % 4)) % 4), '=')
     return JSON.parse(Buffer.from(padded, 'base64').toString('utf8')) as Record<string, unknown>
   } catch {
     return null
@@ -258,6 +261,21 @@ export function completeDustOAuthLogin(opts: {
     dustSessionOrigin: 'oauth'
   })
   auditLog('dust.oauth.login', { workspaceId: opts.workspaceId })
+}
+
+/**
+ * Take the session OFF the OAuth refresh branch and delete its refresh token. Used when the user disconnects
+ * Dust AND when they paste a Dust key by hand (D9-1). refreshAndPersistDust only re-mints while
+ * dustSessionOrigin === 'oauth', so leaving the origin there lets a later 401 silently overwrite a pasted key
+ * with a token minted from the account the user just replaced or removed. Whichever way the user connects
+ * next sets the origin itself (OAuth at completeDustOAuthLogin, CLI at dustImportCli), so 'cli' is inert
+ * until then. Returns false when the refresh-token file could not be deleted, so the caller can say so
+ * instead of claiming a clean removal while the secret survives.
+ */
+export function retireDustOAuthSession(): boolean {
+  const removed = clearDustRefreshToken()
+  setSettings({ dustSessionOrigin: 'cli', dustTokenMintedAt: 0 })
+  return removed
 }
 
 // Single-flight + short result cache — same discipline as dustcli.ts's refreshDustCliSession, and for the

@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -7,9 +7,14 @@ import { describe, expect, it } from 'vitest'
 const REPO = join(__dirname, '..')
 const CHECKER = join(REPO, 'scripts', 'check-skipped-tests.mjs')
 const hostedCi = process.env.CI === 'true' && process.env.GITHUB_ACTIONS === 'true'
-const BASELINE: Record<string, number> = { win32: 38, darwin: 6, linux: hostedCi ? 28 : 32 }
-const allowed = BASELINE[process.platform]
-if (allowed === undefined) throw new Error(`No synthetic skip baseline for ${process.platform}`)
+const BASELINE: Record<string, number> = { win32: 51, darwin: hostedCi ? 49 : 24, linux: hostedCi ? 45 : 48 }
+// Mirrors check-skipped-tests.mjs: off hosted CI on a host without `pwsh`, windows/baseline.contract.test.ts
+// skips its four pwsh-driven cases and the checker raises the baseline by exactly four.
+const pwshMissing =
+  !hostedCi && spawnSync('pwsh', ['-NoProfile', '-Command', 'exit 0'], { timeout: 30_000 }).status !== 0
+const base = BASELINE[process.platform]
+if (base === undefined) throw new Error(`No synthetic skip baseline for ${process.platform}`)
+const allowed = base + (pwshMissing ? 4 : 0)
 
 type Assertion = { status: string; title: string }
 type TestResult = {
@@ -95,7 +100,7 @@ function successfulReport(): VitestReport {
     numFailedTests: 0,
     numPendingTests: allowed,
     numTodoTests: 1,
-    testResults: [{ name: '/synthetic/__fixtures__/dustcli.test.ts', status: 'passed', assertionResults }]
+    testResults: [{ name: '/synthetic/__fixtures__/mac-helper.test.ts', status: 'passed', assertionResults }]
   }
 }
 
@@ -159,6 +164,19 @@ function expectExplicitFailure(fixture: Fixture, result: RunResult, label: strin
 }
 
 describe('MQA-252 explicit root-report handoff', () => {
+  it('rejects a skipped Dust CLI contract now that it has no host credential-store dependency', () => {
+    const fixture = createFixture()
+    try {
+      const report = successfulReport()
+      report.testResults[0].name = '/synthetic/__fixtures__/dustcli.test.ts'
+      const reportPath = join(fixture.root, 'dustcli-skip.json')
+      writeFileSync(reportPath, JSON.stringify(report))
+      expectExplicitFailure(fixture, run(fixture, [reportPath]), 'no declared reason for:')
+    } finally {
+      rmSync(fixture.root, { recursive: true, force: true })
+    }
+  })
+
   it.each(nativeCanarySkipCases)('requires the exact native canary skip title: %s', (title, accepted) => {
     const fixture = createFixture()
     try {

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   SpeechPackActionRequestSchema,
   SpeechPackActionResultSchema,
+  SpeechPackInstallWithPlanRequestSchema,
+  SpeechPackPlanPreviewRequestSchema,
   SpeechPackProgressSchema,
   SpeechPackSnapshotSchema
 } from './speech-pack'
@@ -24,6 +26,21 @@ const snapshot = {
   profileError: null,
   selectedEngine: 'whisper',
   selectedComponent: componentId,
+  packageProfile: {
+    status: 'verified',
+    profile: 'lean',
+    identity,
+    platform: 'darwin',
+    arch: 'arm64',
+    reason: null
+  },
+  engineReadiness: {
+    engine: 'whisper',
+    state: 'not-configured',
+    modelComponentId: componentId,
+    runtimeComponentIds: ['runtime.asr-whisper-worker']
+  },
+  optionalRuntimeReadiness: { speakerEmbedding: 'not-configured', localLlm: 'not-configured' },
   components: [row],
   progress: null
 }
@@ -55,6 +72,21 @@ describe('speech pack boundary', () => {
         components: [{ ...row, sourceHost: null, state: 'not-configured' }]
       }).success
     ).toBe(true)
+  })
+
+  it('binds plan preview and execution to opaque main-owned plan identities', () => {
+    expect(SpeechPackPlanPreviewRequestSchema.safeParse({ componentId, manifestIdentity: identity }).success).toBe(true)
+    expect(
+      SpeechPackPlanPreviewRequestSchema.safeParse({ componentId, manifestIdentity: identity, action: 'repair' })
+        .success
+    ).toBe(true)
+    expect(
+      SpeechPackPlanPreviewRequestSchema.safeParse({ componentId, manifestIdentity: identity, url: 'https://x' })
+        .success
+    ).toBe(false)
+    expect(SpeechPackInstallWithPlanRequestSchema.safeParse({ planId: 'not-a-uuid', action: 'install' }).success).toBe(
+      false
+    )
   })
 
   it('rejects duplicate components, wrong selected engine and contradictory profiles', () => {
@@ -100,5 +132,45 @@ describe('speech pack boundary', () => {
     ]) {
       expect(SpeechPackActionResultSchema.safeParse(value).success).toBe(false)
     }
+  })
+})
+
+describe('snapshot backup field (LS-2)', () => {
+  const backup = { state: 'downloading', bytesDone: 5, bytesTotal: 10, nextAttemptAt: null } as const
+  it('accepts a backup status, an absent one, and the optional space facts', async () => {
+    const { SpeechBackupSnapshotSchema } = await import('./speech-pack')
+    expect(SpeechBackupSnapshotSchema.safeParse(backup).success).toBe(true)
+    expect(
+      SpeechBackupSnapshotSchema.safeParse({ ...backup, state: 'needs-space', requiredBytes: 9, freeBytes: 1 }).success
+    ).toBe(true)
+  })
+  it('rejects unknown keys, unknown states and impossible byte counts', async () => {
+    const { SpeechBackupSnapshotSchema } = await import('./speech-pack')
+    expect(SpeechBackupSnapshotSchema.safeParse({ ...backup, url: 'https://x.invalid' }).success).toBe(false)
+    expect(SpeechBackupSnapshotSchema.safeParse({ ...backup, state: 'available' }).success).toBe(false)
+    expect(SpeechBackupSnapshotSchema.safeParse({ ...backup, bytesDone: 11 }).success).toBe(false)
+    expect(SpeechBackupSnapshotSchema.safeParse({ ...backup, bytesDone: -1 }).success).toBe(false)
+  })
+})
+
+describe('backup actions on the speech-pack action channel (LS-2)', () => {
+  it.each(['backup-disable', 'backup-enable', 'backup-retry'])('accepts %s', (action) => {
+    expect(SpeechPackActionRequestSchema.safeParse({ componentId, manifestIdentity: identity, action }).success).toBe(
+      true
+    )
+  })
+  it('still rejects an unknown action and extra keys', () => {
+    expect(
+      SpeechPackActionRequestSchema.safeParse({ componentId, manifestIdentity: identity, action: 'backup-delete' })
+        .success
+    ).toBe(false)
+    expect(
+      SpeechPackActionRequestSchema.safeParse({
+        componentId,
+        manifestIdentity: identity,
+        action: 'backup-retry',
+        url: 'x'
+      }).success
+    ).toBe(false)
   })
 })

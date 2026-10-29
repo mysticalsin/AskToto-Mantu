@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { sourceIndexOf } from '../../scripts/lib/source-layout'
+import { claimStartup } from './lifecycle/startup-gate'
 
 /**
  * Source-contract tests for the main-process lifecycle findings (MQA-155, MQA-172). Same pattern as
@@ -87,16 +88,28 @@ describe('MQA-155 — a failed post-sweep source refresh is observed, never fabr
 })
 
 describe('MQA-172 — a second launch after a failed boot window recreates it instead of doing nothing', () => {
-  /** Execute the real `app.on('second-instance', ...)` registration and hand back the handler it installs. */
+  /** Run the real claimStartup with the `reveal:` expression lifted from index.ts; hand back the installed handler. */
   const secondInstanceHandler = (reveal: (reason: string, options: { focus?: boolean }) => void): (() => void) => {
-    const src = sliceBetween("app.on('second-instance'", 'app.whenReady()')
+    const src = sliceBetween('!claimStartup({', 'argv: handleSmokeReopenProbe')
+    const expr = /reveal: (\(\) => reveal\([^\n]*?\)),\s*$/.exec(src.replace(/\n\s*/g, ' ').replace(/, $/, ','))?.[1]
+    expect(expr, 'reveal hook in claimStartup call').toBeDefined()
+    const hook = new Function('reveal', `return ${expr}`)(reveal) as () => void
     let handler: (() => void) | null = null
     const app = {
-      on: (_event: string, fn: () => void) => {
+      requestSingleInstanceLock: () => true,
+      quit: () => {},
+      on: (_event: string, fn: (...a: never[]) => void) => {
         handler = fn
       }
     }
-    ;(new Function('app', 'reveal', src) as (...args: unknown[]) => void)(app, reveal)
+    claimStartup({
+      app,
+      dialog: { showErrorBox: () => {} },
+      platform: 'darwin',
+      systemVersion: '15.0',
+      reveal: hook,
+      argv: () => {}
+    })
     expect(handler, 'second-instance handler was never registered').not.toBeNull()
     return handler as unknown as () => void
   }
@@ -152,8 +165,10 @@ describe('MQA-172 — a second launch after a failed boot window recreates it in
 
   it('MQA-340 — a destroyed overlay never dereferences its own dead WebContents in the closed callback', () => {
     const closed = sliceBetween('const self = win', '// Security: never let model-output')
-    expect(closed).toMatch(/const selfWebContentsId = self\.webContents\.id/)
-    expect(closed).toMatch(/invalidateCloudSttOwner\(selfWebContentsId\)/)
+    expect(closed).toMatch(/const selfWebContents = self\.webContents/)
+    expect(closed).toMatch(/const selfOwner: CloudSttWindowOwner<BrowserWindow, Electron\.WebContents>/)
+    expect(closed).toMatch(/webContentsId: selfWebContents\.id/)
+    expect(closed).toMatch(/invalidateCloudSttOwner\(selfOwner\)/)
     expect(closed).not.toMatch(/invalidateCloudSttOwner\(self\.webContents\.id\)/)
   })
 })
@@ -178,12 +193,22 @@ describe('MQA-340 — onboarding durable saves reply before opaque-window replac
     const replayEvent = sliceBetween('ipcMain.on(IPC.onboardingEnter', 'ipcMain.on(IPC.onboardingExit')
     expect(replayEvent).toMatch(/if \(!isMainWindowSender\(e\)\) return/)
     expect(replayEvent).not.toMatch(/assertMainWindow\(e\)/)
-    expect(replayEvent).toMatch(/if \(!onboardingExclusiveLive\(\)\) return/)
+    expect(replayEvent).toMatch(/if \(!onboardingExclusiveLive\(\) \|\| recordingPowerSaveBlockerId !== null\) return/)
     // The persisted false value makes onboardingExclusiveLive() true before the opaque replacement;
     // `overlayWindowTransparent` is the actual stage-state guard for a replay request.
     expect(replayEvent).toMatch(/!overlayWindowTransparent/)
     expect(replayEvent).toMatch(/replaceTransparentOverlayWithExclusiveOnboarding\(\)/)
     expect(replayEvent).not.toMatch(/showForExclusiveOnboarding\(win\)/)
+  })
+
+  it('refuses an onboarding replay while a meeting is being recorded, before the window swap (Q10, D1-1)', () => {
+    const replayEvent = sliceBetween('ipcMain.on(IPC.onboardingEnter', 'ipcMain.on(IPC.onboardingExit')
+    // The Settings button is dimmed while listening; this is the main-side backstop for a race. The swap would
+    // otherwise hard-stop input capture ('owner-replaced') with no check that a meeting is live.
+    const guard = replayEvent.indexOf('recordingPowerSaveBlockerId !== null')
+    expect(guard).toBeGreaterThan(-1)
+    expect(replayEvent.slice(guard, guard + 80)).toContain('return')
+    expect(guard).toBeLessThan(replayEvent.indexOf('replaceTransparentOverlayWithExclusiveOnboarding()'))
   })
 
   it('recovers a completed opaque onboarding window only when its renderer misses the normal exit handoff', () => {
@@ -230,7 +255,7 @@ describe('MQA-345 — constructor swaps keep the retiring renderer trusted until
     expect(retired).toMatch(/frame\.parent === null && frame\.url === sender\.url/)
     expect(retired).toMatch(/sender\.expiresAt <= Date\.now\(\)/)
 
-    const localModels = sliceBetween('ipcMain.handle(IPC.localModelsList', '// Explicit Download/Retry')
+    const localModels = sliceBetween('ipcMain.handle(IPC.localModelsList', '// MQA-247:')
     const park = sliceBetween('ipcMain.handle(IPC.overlayParkAfterHide', '// Renderer ErrorBoundary')
     const asrIpc = sliceBetween("runStep('asrAssetsIpc'", "runStep('asrModelProtocol'")
     expect(localModels.indexOf('isRecentlyRetiredOverlaySender(e)')).toBeLessThan(

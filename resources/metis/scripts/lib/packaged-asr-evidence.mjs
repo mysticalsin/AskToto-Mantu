@@ -13,7 +13,9 @@ export function installAsrObserver({ utilityProcess }) {
     const pending = new Map()
     let tier
     let modelsPath
-    child.on('spawn', () => { host.pid = child.pid })
+    child.on('spawn', () => {
+      host.pid = child.pid
+    })
     const postMessage = child.postMessage.bind(child)
     child.postMessage = (...messages) => {
       const message = messages[0]
@@ -54,31 +56,40 @@ export function installAsrObserver({ utilityProcess }) {
 
 const WHISPER_MODEL = 'Xenova/whisper-base'
 const PARAKEET_MODEL = 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8'
-const normalizePath = (path) => String(path ?? '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+const normalizePath = (path) =>
+  String(path ?? '')
+    .replace(/\\/g, '/')
+    .replace(/\/+$/, '')
+    .toLowerCase()
 const recognizable = (text) => /seven million|revenue/i.test(String(text ?? ''))
 
 export function assertPackagedAsrEvidence(engine, evidence) {
   if (engine !== 'whisper' && engine !== 'parakeet') throw new Error(`Unsupported ASR gate engine: ${engine}`)
-  if (!recognizable(evidence.transcript)) throw new Error(`${engine}: the saved transcript has no recognizable fixture content`)
+  if (!recognizable(evidence.transcript))
+    throw new Error(`${engine}: the saved transcript has no recognizable fixture content`)
   if (/whisper transcriber unavailable|falling back to Parakeet/i.test(evidence.mainLog ?? '')) {
     throw new Error(`${engine}: the import used a silent Whisper-to-Parakeet fallback`)
   }
   const root = normalizePath(evidence.resourcesPath)
   if (!root) throw new Error('Missing packaged resources path')
   const expectedEntry = `${root}/app.asar/out/main/${engine}-asr-host.js`
-  const hosts = (evidence.hosts ?? []).filter((host) =>
-    normalizePath(host.entry).endsWith(`/${engine}-asr-host.js`)
-  )
+  const hosts = (evidence.hosts ?? []).filter((host) => normalizePath(host.entry).endsWith(`/${engine}-asr-host.js`))
   const results = []
   const processIds = new Set()
   let unfinished = 0
   for (const host of hosts) {
     const requests = host.requests.filter((request) => request.sequence > evidence.afterSequence)
     if (!requests.length) continue
-    const serviceMatches = engine === 'whisper'
-      ? host.serviceName === 'metis-whisper-import'
-      : /^metis-parakeet-asr-\d+$/.test(host.serviceName ?? '')
-    if (normalizePath(host.entry) !== expectedEntry || !serviceMatches || !Number.isInteger(host.pid) || host.pid <= 0) {
+    const serviceMatches =
+      engine === 'whisper'
+        ? host.serviceName === 'metis-whisper-import'
+        : /^metis-parakeet-asr-\d+$/.test(host.serviceName ?? '')
+    if (
+      normalizePath(host.entry) !== expectedEntry ||
+      !serviceMatches ||
+      !Number.isInteger(host.pid) ||
+      host.pid <= 0
+    ) {
       throw new Error(`${engine}: native helper identity is not the expected packaged utility process`)
     }
     for (const request of requests) {
@@ -96,7 +107,12 @@ export function assertPackagedAsrEvidence(engine, evidence) {
           throw new Error('Whisper did not decode with the bundled installation models')
         }
       } else {
-        for (const [key, name] of Object.entries({ encoder: 'encoder.int8.onnx', decoder: 'decoder.int8.onnx', joiner: 'joiner.int8.onnx', tokens: 'tokens.txt' })) {
+        for (const [key, name] of Object.entries({
+          encoder: 'encoder.int8.onnx',
+          decoder: 'decoder.int8.onnx',
+          joiner: 'joiner.int8.onnx',
+          tokens: 'tokens.txt'
+        })) {
           if (normalizePath(request.files?.[key]) !== `${root}/asr/${PARAKEET_MODEL}/${name}`) {
             throw new Error(`Parakeet model mismatch: ${key}`)
           }
@@ -106,10 +122,16 @@ export function assertPackagedAsrEvidence(engine, evidence) {
       processIds.add(host.pid)
     }
   }
-  if (!results.length) throw new Error(`No successful ${engine === 'whisper' ? 'Whisper' : 'Parakeet'} native PCM decode was observed`)
+  if (!results.length)
+    throw new Error(`No successful ${engine === 'whisper' ? 'Whisper' : 'Parakeet'} native PCM decode was observed`)
   if (unfinished) throw new Error(`${engine}: ${unfinished} native decode request(s) are unfinished`)
   if (!recognizable(results.map((result) => result.text ?? '').join(' '))) {
     throw new Error(`${engine}: the native engine result has no recognizable fixture content`)
   }
-  return { engine, model: engine === 'whisper' ? WHISPER_MODEL : PARAKEET_MODEL, processIds: [...processIds], resultCount: results.length }
+  return {
+    engine,
+    model: engine === 'whisper' ? WHISPER_MODEL : PARAKEET_MODEL,
+    processIds: [...processIds],
+    resultCount: results.length
+  }
 }

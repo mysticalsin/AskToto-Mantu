@@ -10,12 +10,20 @@
  *     hydrates a file: only an explicit open does (recallRead in recall.ts, meetingOpenTarget).
  *   - A newer search aborts the one still queued at the gateway (searchMeetingsLatest).
  */
+import { getMeetingSpeechReadLimitBytes, publicMeetingTextAsync } from './features/meetings/meeting-speech'
 import { join } from 'node:path'
-import { resolveMeetingsFolder, decodeSaved, isEncryptedBytes } from './transcripts'
+import { resolveMeetingsFolder, decodeSavedMeetingAsync, isEncryptedBytes } from './transcripts'
 import { classifyAll, storageAt } from './infra/storage/meetings-storage'
 import type { FileClass } from './infra/storage/gateway'
 import { getSettings } from './store'
 import type { MeetingSummary, RecallHit } from '@shared/ipc'
+import {
+  RECALL_SEARCH_MAX_CHARS,
+  RECALL_SEARCH_MAX_TERMS,
+  RECALL_SEARCH_RESULT_CAP,
+  type RecallSearchResult
+} from '@shared/recall-search'
+import { ByteBudgetCache, READ_CACHE_MAX_BYTES } from './history-read-cache'
 import { readMeetingFields as frontmatter, stripMeetingFrontmatter } from './features/meetings/meeting-document'
 
 // `meeting-summary` is a first-class saved meeting under managed summary-only retention. Keep the accepted
@@ -101,30 +109,28 @@ interface CacheEntry {
   size: number
   read: Read | null
 }
-// Least-recently-used, so a pathological folder (or repeated folder switches) cannot grow it without
-// limit and a full cache drops one cold entry instead of every warm one. A Map iterates in insertion
-// order, so re-inserting on every hit keeps the coldest entry first.
+// Least-recently-used and byte-bounded (history-read-cache.ts), so a pathological folder cannot grow it
+// without limit, a large library cannot keep its decrypted text resident, and a full cache drops the cold
+// entries instead of every warm one. An entry is accounted at its file size when it holds text.
 const READ_CACHE_MAX = 2000
-const readCache = new Map<string, CacheEntry>()
+const readCache = new ByteBudgetCache<CacheEntry>(READ_CACHE_MAX, READ_CACHE_MAX_BYTES)
 const newestFirstDateCollator = new Intl.Collator()
 
 export function compareMeetingRowsNewestFirst(a: Pick<HistoryRow, 'date'>, b: Pick<HistoryRow, 'date'>): number {
   return newestFirstDateCollator.compare(b.date || '', a.date || '')
 }
 
+/** An account switch or a sign-out ends the session the decrypted text was cached for (G19). */
+export function clearHistoryReadCache(): void {
+  readCache.clear()
+}
+
 function cachedRead(path: string): CacheEntry | undefined {
-  const entry = readCache.get(path)
-  if (entry) {
-    readCache.delete(path)
-    readCache.set(path, entry)
-  }
-  return entry
+  return readCache.get(path)
 }
 
 function cacheRead(path: string, entry: CacheEntry): void {
-  readCache.delete(path)
-  readCache.set(path, entry)
-  if (readCache.size > READ_CACHE_MAX) readCache.delete(readCache.keys().next().value as string)
+  readCache.set(path, entry, entry.read?.text ? entry.size : 0)
 }
 
 /** Sentinel for "this file could not be READ at all" — an unhydrated OneDrive Files-On-Demand
@@ -147,11 +153,29 @@ function unavailableRow(file: string): Read | null {
   return stub ? { text: '', sum: { ...stub, unavailable: true } } : null
 }
 
+/** The row for a file whose bytes read fine but cannot be projected: the same bytes fail every time, so the
+ *  verdict is cached against (mtimeMs, size) like any other, and the row says so instead of "try again". */
+function unprojectableRow(file: string): Read | null {
+  const stub = lockedStub(file, 'Could not read this meeting file')
+  return stub ? { text: '', sum: { ...stub, unavailable: true } } : null
+}
+
+/** A thrown projection error is permanent for these bytes only when the deterministic projector itself refuses
+ *  them (UNPROJECTABLE). A worker refusal, crash or resource limit is transient: not cached, retried next listing. */
+export function isTransientProjectionError(error: unknown): boolean {
+  return !(error instanceof Error && error.name === 'UNPROJECTABLE')
+}
+
 /** Read + decode one file (async), parse its frontmatter. Null if it isn't a saved meeting.
  *  `fileClass` comes from the listing's one batched classify, so a file classified dataless or unknown is
  *  answered as a 'Not downloaded' row without ever being read. Served from readCache when the file is
  *  unchanged since the last read. */
-async function readMeeting(folder: string, file: string, fileClass: FileClass | undefined, signal?: AbortSignal): Promise<Read | null> {
+async function readMeeting(
+  folder: string,
+  file: string,
+  fileClass: FileClass | undefined,
+  signal?: AbortSignal
+): Promise<Read | null> {
   const path = join(folder, file)
   if (!fileClass || fileClass.status === 'missing') {
     readCache.delete(path)
@@ -183,13 +207,18 @@ async function readMeeting(folder: string, file: string, fileClass: FileClass | 
     readCache.delete(path)
     return unavailableRow(file)
   }
-  cacheRead(path, { mtimeMs, size, read })
-  return read
+  const verdict = read === UNPROJECTABLE ? unprojectableRow(file) : read
+  cacheRead(path, { mtimeMs, size, read: verdict })
+  return verdict
 }
 
 /** Reads one listing's files: a single batched classify, then a read of each file classified local. Aborting
  *  `signal` ends the queued classify and every queued read at the gateway, and the listing comes back empty. */
-export async function readMeetings(folder: string, files: readonly string[], signal?: AbortSignal): Promise<Array<Read | null>> {
+export async function readMeetings(
+  folder: string,
+  files: readonly string[],
+  signal?: AbortSignal
+): Promise<Array<Read | null>> {
   const gateway = storageAt(folder)
   const classes = await classifyAll({ ...gateway, classify: (paths) => gateway.classify(paths, { signal }) }, files)
   if (signal?.aborted) return []
@@ -200,9 +229,16 @@ export async function readMeetings(folder: string, files: readonly string[], sig
 
 /** The gateway says this file's bytes are not on this device (or would not arrive in time). */
 const NOT_LOCAL = Symbol('not-local')
+/** The file read fine but its speech-provenance projection threw: permanent for these bytes. */
+const UNPROJECTABLE = Symbol('unprojectable')
 
-async function readMeetingUncached(folder: string, file: string, signal?: AbortSignal): Promise<Read | null | typeof UNREADABLE | typeof NOT_LOCAL> {
-  const raw = await storageAt(folder).read(file, { signal })
+async function readMeetingUncached(
+  folder: string,
+  file: string,
+  signal?: AbortSignal
+): Promise<Read | null | typeof UNREADABLE | typeof NOT_LOCAL | typeof UNPROJECTABLE> {
+  const maxBytes = getMeetingSpeechReadLimitBytes()
+  const raw = await storageAt(folder).read(file, { signal, ...(maxBytes ? { maxBytes } : {}) })
   if (raw.status !== 'ok') {
     if (raw.status === 'dataless' || raw.status === 'unknown' || raw.status === 'timeout') return NOT_LOCAL
     // A THROWN read means "can't read it right now", which is not the same verdict as "not a meeting
@@ -211,7 +247,18 @@ async function readMeetingUncached(folder: string, file: string, signal?: AbortS
     return UNREADABLE
   }
   try {
-    const text = decodeSaved(raw.bytes)
+    const decoded = await decodeSavedMeetingAsync(raw.bytes, false, join(folder, file))
+    if (!decoded.ok) {
+      if (!isEncryptedBytes(raw.bytes)) return null
+      const stub = lockedStub(file)
+      return stub ? { text: '', sum: stub } : null
+    }
+    let text: string
+    try {
+      text = await publicMeetingTextAsync(decoded.text)
+    } catch (error) {
+      return isTransientProjectionError(error) ? UNREADABLE : UNPROJECTABLE
+    }
     if (!text) {
       // decodeSaved returns '' both for "not a meeting file" and for a REAL meeting encrypted at rest
       // that this device's keychain can't decrypt (a different machine/user — see transcripts.ts's
@@ -223,7 +270,10 @@ async function readMeetingUncached(folder: string, file: string, signal?: AbortS
     }
     const fm = frontmatter(text)
     if (!isMeetingDocumentType(fm.type)) return null
-    const topics = (fm.topics || '').split(',').map((s) => s.trim()).filter(Boolean)
+    const topics = (fm.topics || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
     return {
       text,
       sum: {
@@ -232,8 +282,12 @@ async function readMeetingUncached(folder: string, file: string, signal?: AbortS
         date: fm.date || '',
         mode: fm.mode || 'general',
         durationMin: Number(fm.duration_min || 0),
-        participants: (fm.participants || '').split(',').map((s) => s.trim()).filter(Boolean),
+        participants: (fm.participants || '')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
         ...(topics.length ? { topics } : {}),
+        ...(fm.status === 'recovered' ? { recovered: true } : {}),
         ...(fm.confidential === 'true' ? { confidential: true } : {})
       }
     }
@@ -252,11 +306,22 @@ export async function listMeetings(): Promise<HistoryRow[]> {
     .sort(compareMeetingRowsNewestFirst)
 }
 
-/** Keyword search across saved meetings; returns scored hits with a snippet. */
-export async function searchMeetings(query: string, signal?: AbortSignal): Promise<RecallHit[]> {
+/** The search terms: the query cut at the character cap, lowercased, one-character words dropped, at most the
+ *  term cap. Bounding them bounds the scoring work a pasted wall of text could cost the main process. */
+export function parseSearchTerms(query: string): string[] {
+  return query
+    .slice(0, RECALL_SEARCH_MAX_CHARS)
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((t) => t.length > 1)
+    .slice(0, RECALL_SEARCH_MAX_TERMS)
+}
+
+/** Keyword search across saved meetings; returns the best scored hits with a snippet, and how many matched. */
+export async function searchMeetings(query: string, signal?: AbortSignal): Promise<RecallSearchResult> {
   const folder = resolveMeetingsFolder(getSettings())
-  const terms = query.toLowerCase().split(/\s+/).filter((t) => t.length > 1)
-  if (!terms.length) return []
+  const terms = parseSearchTerms(query)
+  if (!terms.length) return { hits: [], total: 0 }
   const read = await readMeetings(folder, await meetingFiles(folder, signal), signal)
   const hits: RecallHit[] = []
   for (const r of read) {
@@ -279,17 +344,20 @@ export async function searchMeetings(query: string, signal?: AbortSignal): Promi
     const anchor = terms.find((t) => lc.includes(t)) ?? terms[0]
     const first = lc.indexOf(anchor)
     const start = Math.max(0, first - 60)
-    const snippet = body.slice(start, start + 200).replace(/\s+/g, ' ').trim()
+    const snippet = body
+      .slice(start, start + 200)
+      .replace(/\s+/g, ' ')
+      .trim()
     hits.push({ ...sum, snippet, score })
   }
-  return hits.sort((a, b) => b.score - a.score).slice(0, 25)
+  return { hits: hits.sort((a, b) => b.score - a.score).slice(0, RECALL_SEARCH_RESULT_CAP), total: hits.length }
 }
 
 let activeSearch: AbortController | null = null
 
 /** The IPC search: a newer keystroke aborts the search still queued at the storage gateway, whose caller
- *  gets `[]`. */
-export function searchMeetingsLatest(query: string): Promise<RecallHit[]> {
+ *  gets no hits. */
+export function searchMeetingsLatest(query: string): Promise<RecallSearchResult> {
   activeSearch?.abort()
   const search = (activeSearch = new AbortController())
   return searchMeetings(query, search.signal).finally(() => {

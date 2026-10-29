@@ -6,46 +6,48 @@
  * not yet been provisioned.
  */
 import { app, net } from 'electron'
-import {
-  closeSync,
-  createWriteStream,
-  existsSync,
-  mkdirSync,
-  openSync,
-  readSync,
-  renameSync,
-  rmSync,
-  statSync
-} from 'node:fs'
-import { dirname, join } from 'node:path'
-import { execFile } from 'node:child_process'
-import { pipeline } from 'node:stream/promises'
-import { promisify } from 'node:util'
-import { Readable } from 'node:stream'
+import { closeSync, existsSync, mkdirSync, openSync, readSync, renameSync, rmSync, statSync } from 'node:fs'
+import { join } from 'node:path'
 import {
   BUNDLE_GOT_LOGIN_HTML,
   BUNDLE_NETWORK,
   bundleFailureUserMessage,
-  bundleKindForUrl,
-  inspectBundleResponse,
   looksLikeAccessRedirect,
   looksLikeHtmlBytes
 } from '@shared/bundle-response'
 import { mainLog } from './logger'
-import { extractParakeetArchiveWindows } from './parakeet-extract'
+import { downloadPinnedComponent } from './asr-pinned-download'
+import { PARAKEET_TDT_V3_INT8, WHISPER_BASE_Q8 } from './features/components/speech-pack/manifest'
 import { asrManifestComplete } from './asr-manifest'
-import { asrMetadataStatusReady, parakeetMetadataStatusReady } from './asr-metadata-readiness'
-import { getSettings } from './store'
 import {
-  PARAKEET_TDT_V3_INT8,
-  WHISPER_BASE_Q8,
-  readSpeechPackProfile,
-  resolveSpeechPack,
-  type SpeechPackComponentId,
-  type SpeechPackReadiness
-} from './features/components'
+  asrMetadataStatusReady,
+  parakeetMetadataStatusReady,
+  whisperMetadataStatusReady
+} from './asr-metadata-readiness'
+import { selectedAsrEngine, setSelectedAsrEngineOverride } from './asr-selected-engine'
+import { readSpeechPackProfile, legacyRuntimeClosureAvailable } from './features/components'
 
-const execFileAsync = promisify(execFile)
+import {
+  ASR_SPEECH_PACK_MISSING,
+  leanMissingMessage,
+  ASR_SPEECH_PROFILE_INVALID,
+  AsrSpeechPackNotReadyError,
+  requireLeanSpeechPack,
+  resolveSelectedSpeechPack,
+  userDataSpeechPackRoot
+} from './asr-lean-pack'
+
+// The Windows archive extractor is no longer used by the pinned per-file download; it stays reachable for a future
+// archive-pinned Parakeet mirror (see PARAKEET_ARCHIVE_PIN) until the owner decides to delete it.
+export { extractParakeetArchiveWindows } from './parakeet-extract'
+
+export {
+  ASR_SPEECH_PACK_MISSING,
+  ASR_SPEECH_PROFILE_INVALID,
+  AsrSpeechPackNotReadyError,
+  resolveSelectedSpeechPack,
+  userDataSpeechPackRoot
+}
 
 export const PARAKEET_MODEL_NAME = 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8'
 export const PARAKEET_REQUIRED_FILES = [
@@ -54,7 +56,6 @@ export const PARAKEET_REQUIRED_FILES = [
   'joiner.int8.onnx',
   'tokens.txt'
 ] as const
-export const PARAKEET_ARCHIVE_URL = `https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/${PARAKEET_MODEL_NAME}.tar.bz2`
 
 export const WHISPER_FLOOR_ID = 'Xenova/whisper-base'
 export const WHISPER_FLOOR_REQUIRED_FILES = [
@@ -67,9 +68,6 @@ export const WHISPER_FLOOR_REQUIRED_FILES = [
   'preprocessor_config.json'
 ] as const
 
-const HF_BASE = `https://huggingface.co/${WHISPER_FLOOR_ID}/resolve/main`
-const REQUEST_TIMEOUT_MS = 60_000
-const IDLE_TIMEOUT_MS = 120_000
 const MAX_REDIRECTS = 8
 
 /** Follow https hops. Access 302 HTML is never a bundle. */
@@ -95,18 +93,6 @@ export async function fetchBundleResponse(
 export const ASR_ASSETS_MISSING = 'Could not get the transcription files. Check your connection and try again.'
 export const ASR_PACKAGED_ASSETS_MISSING =
   'This Métis installation is missing its built-in transcription files. Repair or reinstall the official Métis package.'
-export const ASR_SPEECH_PACK_MISSING = 'Download the selected on-device speech pack in Settings to use it.'
-export const ASR_SPEECH_PROFILE_INVALID =
-  'This Métis installation has an invalid speech-pack profile. Repair or reinstall the official package.'
-
-export class AsrSpeechPackNotReadyError extends Error {
-  readonly code = 'ASR_SPEECH_PACK_NOT_READY'
-  constructor(readonly reason: 'lean-pack-not-installed' | 'invalid-profile') {
-    super(reason === 'invalid-profile' ? ASR_SPEECH_PROFILE_INVALID : ASR_SPEECH_PACK_MISSING)
-    this.name = 'AsrSpeechPackNotReadyError'
-  }
-}
-
 export interface AsrAssetsProgress {
   status: 'idle' | 'downloading' | 'ready' | 'error'
   progress: number
@@ -145,6 +131,7 @@ let state: AsrAssetsProgress = { status: 'idle', progress: 0, label: '' }
 
 export function setAsrEnsureTestHooks(hooks: AsrEnsureTestHooks | null): void {
   testHooks = hooks
+  setSelectedAsrEngineOverride(hooks?.selectedAsrEngine ?? null)
 }
 
 export function resetAsrEnsureStateForTests(): void {
@@ -168,46 +155,7 @@ export function speechPackBuildProfile(): ReturnType<typeof readSpeechPackProfil
   return readSpeechPackProfile(bundledResourceRoot(), app.isPackaged)
 }
 
-export function selectedAsrEngine(): 'whisper' | 'parakeet' | 'apple' {
-  return testHooks?.selectedAsrEngine?.() ?? getSettings().asrEngine
-}
-
-export function userDataSpeechPackRoot(): string {
-  return join(app.getPath('userData'), 'speech-packs')
-}
-
-export async function resolveSelectedSpeechPack(engine = selectedAsrEngine()): Promise<{
-  componentId: SpeechPackComponentId | null
-  readiness: SpeechPackReadiness | null
-  path: string | null
-}> {
-  if (selectedAsrEngine() !== engine) return { componentId: null, readiness: null, path: null }
-  const component = engine === 'whisper' ? WHISPER_BASE_Q8 : engine === 'parakeet' ? PARAKEET_TDT_V3_INT8 : null
-  if (!component) return { componentId: null, readiness: null, path: null }
-  const root = userDataSpeechPackRoot()
-  const readiness = await resolveSpeechPack(root, component)
-  if (selectedAsrEngine() !== engine) return { componentId: null, readiness: null, path: null }
-  return {
-    componentId: component.id,
-    readiness,
-    path: readiness.status === 'ready' ? join(root, component.id, component.version) : null
-  }
-}
-
-async function requireLeanSpeechPack(
-  engine: 'whisper' | 'parakeet',
-  profile: Awaited<ReturnType<typeof speechPackBuildProfile>>
-): Promise<string> {
-  if (profile.profile === null) throw new AsrSpeechPackNotReadyError('invalid-profile')
-  if (profile.profile !== 'lean' || selectedAsrEngine() !== engine) {
-    throw new AsrSpeechPackNotReadyError('lean-pack-not-installed')
-  }
-  const pack = await resolveSelectedSpeechPack(engine)
-  if (selectedAsrEngine() !== engine || pack.readiness?.status !== 'ready' || !pack.path) {
-    throw new AsrSpeechPackNotReadyError('lean-pack-not-installed')
-  }
-  return pack.path
-}
+export { selectedAsrEngine }
 
 export function userDataAsrRoot(): string {
   return join(app.getPath('userData'), 'asr-models')
@@ -248,10 +196,7 @@ async function parakeetFilesReadyForProfile(
   profile: Awaited<ReturnType<typeof speechPackBuildProfile>>
 ): Promise<boolean> {
   if (profile.profile === null) return false
-  if (profile.profile === 'lean')
-    return (
-      selectedAsrEngine() === 'parakeet' && (await resolveSelectedSpeechPack('parakeet')).readiness?.status === 'ready'
-    )
+  if (profile.profile === 'lean') return (await resolveSelectedSpeechPack('parakeet')).readiness?.status === 'ready'
   return PARAKEET_REQUIRED_FILES.every((name) => filePresent(join(dir, name)))
 }
 
@@ -328,6 +273,7 @@ export async function asrModelProtocolSpeechPackOptions(): Promise<{
   speechPackModelsRoot?: string
 }> {
   const profile = await speechPackBuildProfile()
+  if (!(await legacyRuntimeClosureAvailable())) return { useOnlySpeechPackModels: true }
   if (profile.profile === 'full' || profile.profile === 'development') return { useOnlySpeechPackModels: false }
   if (profile.profile === null) return { useOnlySpeechPackModels: true }
   const selected = selectedAsrEngine()
@@ -363,7 +309,21 @@ async function importAsrAssetsReadyForProfile(
 
 export async function importAsrAssetsReady(): Promise<boolean> {
   const profile = await speechPackBuildProfile()
+  if (profile.profile === 'lean' && !(await legacyRuntimeClosureAvailable())) return false
   return asrMetadataStatusReady(asrMetadataOptions(profile))
+}
+
+/** Read the selected engine's actual model metadata without creating, probing, or warming a runtime. */
+export async function asrModelMetadataReadyForEngine(
+  engine: 'whisper' | 'parakeet' | 'apple',
+  verifiedProfile?: 'full' | 'lean' | 'development' | null
+): Promise<boolean> {
+  if (engine === 'apple') return process.platform === 'darwin'
+  if (verifiedProfile === null) return false
+  const profile = verifiedProfile === undefined ? await speechPackBuildProfile() : { profile: verifiedProfile }
+  if (profile.profile === null) return false
+  const options = { ...asrMetadataOptions(profile), selectedEngine: engine }
+  return engine === 'parakeet' ? parakeetMetadataStatusReady(options) : whisperMetadataStatusReady(options)
 }
 
 function asrMetadataOptions(
@@ -400,14 +360,15 @@ export async function asrAssetsStatusSnapshot(): Promise<AsrAssetsProgress & { r
       reason: 'invalid-profile'
     }
   }
-  const ready = await asrMetadataStatusReady(asrMetadataOptions(profile))
+  const runtimeReady = await legacyRuntimeClosureAvailable()
+  const ready = runtimeReady && (await asrMetadataStatusReady(asrMetadataOptions(profile)))
   if (profile.profile === 'lean' && !ready) {
     return {
       ready: false,
       status: 'error',
       progress: 0,
-      label: ASR_SPEECH_PACK_MISSING,
-      error: ASR_SPEECH_PACK_MISSING,
+      label: leanMissingMessage(),
+      error: leanMissingMessage(),
       reason: 'lean-pack-not-installed'
     }
   }
@@ -439,82 +400,6 @@ function publish(next: AsrAssetsProgress, onProgress?: AsrProgressReporter): voi
     onProgress?.(Math.round(next.progress * 100), next.label)
 }
 
-async function downloadTo(url: string, dest: string, onChunk?: (n: number, total: number) => void): Promise<void> {
-  mkdirSync(dirname(dest), { recursive: true })
-  const partial = `${dest}.partial`
-  rmSync(partial, { force: true })
-
-  const ctrl = new AbortController()
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const arm = (ms: number, why: string): void => {
-    clearTimeout(timer)
-    timer = setTimeout(() => ctrl.abort(new Error(why)), ms)
-  }
-  arm(REQUEST_TIMEOUT_MS, `request timeout for ${url}`)
-
-  try {
-    const res = await fetchBundleResponse(url, ctrl.signal)
-    const inspected = inspectBundleResponse({
-      status: res.status,
-      contentType: res.headers.get('content-type'),
-      location: res.headers.get('location'),
-      expected: bundleKindForUrl(url)
-    })
-    if (!inspected.ok) throw new Error(inspected.message)
-    if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`)
-    if (!res.body) throw new Error(`empty body for ${url}`)
-    const declared = Number(res.headers.get('content-length') || 0)
-    const reader = res.body.getReader()
-    const first = await reader.read()
-    if (first.value && looksLikeHtmlBytes(first.value)) {
-      await reader.cancel().catch(() => undefined)
-      throw new Error(BUNDLE_GOT_LOGIN_HTML)
-    }
-    arm(IDLE_TIMEOUT_MS, `stalled downloading ${url}`)
-    let got = first.value?.byteLength ?? 0
-    if (first.value) onChunk?.(got, declared)
-    await pipeline(
-      Readable.from(
-        (async function* () {
-          if (first.value) yield first.value
-          if (first.done) return
-          for (;;) {
-            const { done, value } = await reader.read()
-            if (done) return
-            if (!value) continue
-            got += value.byteLength
-            arm(IDLE_TIMEOUT_MS, `stalled downloading ${url}`)
-            onChunk?.(got, declared)
-            yield value
-          }
-        })()
-      ),
-      createWriteStream(partial)
-    )
-    const size = statSync(partial).size
-    if (declared && size !== declared) throw new Error(`incomplete download: got ${size} of ${declared} bytes`)
-    if (size <= 0) throw new Error(`empty download for ${url}`)
-    renameSync(partial, dest)
-  } catch (err) {
-    ctrl.abort()
-    rmSync(partial, { force: true })
-    throw err
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
-const EXTRACTION_TIMEOUT_MS = 10 * 60_000
-
-async function extractTarBz2(archive: string, destDir: string): Promise<void> {
-  mkdirSync(destDir, { recursive: true })
-  if (process.platform === 'win32') {
-    await extractParakeetArchiveWindows(archive, destDir)
-    return
-  }
-  await execFileAsync('tar', ['xjf', archive, '-C', destDir], { timeout: EXTRACTION_TIMEOUT_MS })
-}
-
 async function fetchParakeetToUserData(onProgress?: AsrProgressReporter): Promise<void> {
   const destDir = parakeetUserDir()
   if (await parakeetFilesReady(destDir)) return
@@ -525,24 +410,25 @@ async function fetchParakeetToUserData(onProgress?: AsrProgressReporter): Promis
   }
 
   mkdirSync(userDataAsrRoot(), { recursive: true })
-  const archive = join(userDataAsrRoot(), `${PARAKEET_MODEL_NAME}.tar.bz2`)
-  const stagingRoot = join(userDataAsrRoot(), `.${PARAKEET_MODEL_NAME}.extracting`)
-  const stagedModelDir = join(stagingRoot, PARAKEET_MODEL_NAME)
+  const stagingRoot = join(userDataAsrRoot(), `.${PARAKEET_MODEL_NAME}.staging`)
   publish({ status: 'downloading', progress: 0.02, label: 'Getting transcription files…' }, onProgress)
-  await downloadTo(PARAKEET_ARCHIVE_URL, archive, (got, total) => {
-    const frac = total ? Math.min(0.9, got / total) : 0.3
-    publish({ status: 'downloading', progress: frac, label: 'Getting transcription files…' }, onProgress)
-  })
-  publish({ status: 'downloading', progress: 0.92, label: 'Preparing transcription files…' }, onProgress)
   rmSync(stagingRoot, { recursive: true, force: true })
   try {
-    await extractTarBz2(archive, stagingRoot)
-    if (!(await parakeetFilesReady(stagedModelDir))) throw new Error(ASR_ASSETS_MISSING)
-    // Only replace the incomplete fallback after the complete staged model passes the same readiness
-    // predicate as the live engine. A stalled/corrupt archive can never become a half-ready model.
+    // Commit-pinned per-file URLs; every file is length + sha256 verified by downloadVerified before it is
+    // renamed inside staging. A wrong or truncated file throws and the staging directory is discarded.
+    await downloadPinnedComponent({
+      component: PARAKEET_TDT_V3_INT8,
+      destRoot: stagingRoot,
+      only: [...PARAKEET_REQUIRED_FILES],
+      fetchImpl: net.fetch as typeof fetch,
+      onProgress: (fraction) =>
+        publish({ status: 'downloading', progress: fraction * 0.95, label: 'Getting transcription files…' }, onProgress)
+    })
+    if (!(await parakeetFilesReady(stagingRoot))) throw new Error(ASR_ASSETS_MISSING)
+    // Only replace the incomplete fallback after the complete verified staged model passes the same
+    // readiness predicate as the live engine.
     rmSync(destDir, { recursive: true, force: true })
-    renameSync(stagedModelDir, destDir)
-    rmSync(archive, { force: true })
+    renameSync(stagingRoot, destDir)
   } finally {
     rmSync(stagingRoot, { recursive: true, force: true })
   }
@@ -558,31 +444,15 @@ async function fetchWhisperFloorToUserData(onProgress?: AsrProgressReporter): Pr
     return
   }
 
-  const destDir = join(destRoot, ...WHISPER_FLOOR_ID.split('/'))
-  mkdirSync(destDir, { recursive: true })
-  let done = 0
-  const total = WHISPER_FLOOR_REQUIRED_FILES.length
-  for (const rel of WHISPER_FLOOR_REQUIRED_FILES) {
-    const dest = join(destDir, rel)
-    if (filePresent(dest)) {
-      done += 1
-      publish({ status: 'downloading', progress: done / total, label: 'Getting transcription files…' }, onProgress)
-      continue
-    }
-    await downloadTo(`${HF_BASE}/${rel}`, dest, (got, bytes) => {
-      const fraction = bytes > 0 ? Math.min(1, got / bytes) : 0
-      publish(
-        {
-          status: 'downloading',
-          progress: (done + fraction) / total,
-          label: `Getting transcription files… (${done + 1}/${total})`
-        },
-        onProgress
-      )
-    })
-    done += 1
-    publish({ status: 'downloading', progress: done / total, label: 'Getting transcription files…' }, onProgress)
-  }
+  // Commit-pinned URLs; each file is length + sha256 verified before it is renamed into place.
+  await downloadPinnedComponent({
+    component: WHISPER_BASE_Q8,
+    destRoot,
+    only: WHISPER_FLOOR_REQUIRED_FILES.map((rel) => `${WHISPER_FLOOR_ID}/${rel}`),
+    fetchImpl: net.fetch as typeof fetch,
+    onProgress: (fraction) =>
+      publish({ status: 'downloading', progress: fraction, label: 'Getting transcription files…' }, onProgress)
+  })
   if (!(await whisperFloorReady(destRoot))) throw new Error(ASR_ASSETS_MISSING)
 }
 
@@ -602,11 +472,8 @@ async function runParakeetEnsure(operation: ParakeetEnsureOperation, onProgress?
   const profile = await speechPackBuildProfile()
   if (profile.profile === null) throw new AsrSpeechPackNotReadyError('invalid-profile')
   if (profile.profile === 'lean') {
-    if (
-      selectedAsrEngine() !== 'parakeet' ||
-      (await resolveSelectedSpeechPack('parakeet')).readiness?.status !== 'ready'
-    ) {
-      throw new AsrSpeechPackNotReadyError('lean-pack-not-installed')
+    if ((await resolveSelectedSpeechPack('parakeet')).readiness?.status !== 'ready') {
+      throw new AsrSpeechPackNotReadyError('lean-pack-not-installed', 'parakeet')
     }
     onProgress?.(100)
     return
@@ -725,6 +592,9 @@ export function ensureImportAsrAssets(onProgress?: (pct: number) => void): Promi
 }
 
 async function runEnsure(onProgress?: (pct: number) => void): Promise<void> {
+  if (!(await legacyRuntimeClosureAvailable())) {
+    throw new Error('An ASR runtime is not configured for this package.')
+  }
   const profile = await speechPackBuildProfile()
   if (profile.profile === null) throw new AsrSpeechPackNotReadyError('invalid-profile')
   if (profile.profile === 'lean') {

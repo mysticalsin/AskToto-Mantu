@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Check, ExternalLink, RefreshCw } from 'lucide-react'
-import type { UpdateCheckResult } from '@shared/ipc'
+import type { DiagnosticsPreviewResult } from '@shared/export-types'
+import type { DiagnosticsExportResult, UpdateCheckResult } from '@shared/ipc'
+import { UPDATE_DEFERRED_COPY, UPDATE_QUARANTINE_COPY, type UpdateLifecycleState } from '@shared/update-lifecycle'
+import { ExportReceiptNotice } from '../export/ExportReceiptNotice'
 import { TextButton } from '../../components/ui'
 import { Section } from '../../ui/Section'
 import { AgentStatus } from '../../components/AgentStatus'
@@ -10,7 +13,17 @@ import { AgentStatus } from '../../components/AgentStatus'
  *  dumps and the boot sentinel into a folder they choose — never meetings, the brain, or settings. */
 export function SupportBundleSection(): JSX.Element {
   const [busy, setBusy] = useState(false)
-  const [result, setResult] = useState<{ ok: boolean; path?: string; files?: number; error?: string; cancelled?: boolean } | null>(null)
+  const [result, setResult] = useState<DiagnosticsExportResult | null>(null)
+  const [preview, setPreview] = useState<DiagnosticsPreviewResult | null>(null)
+  const [previewing, setPreviewing] = useState(false)
+  const previewBundle = async (): Promise<void> => {
+    setPreviewing(true)
+    try {
+      setPreview(await window.toto.diagnosticsPreview())
+    } finally {
+      setPreviewing(false)
+    }
+  }
   const exportBundle = async (): Promise<void> => {
     setBusy(true)
     try {
@@ -20,16 +33,38 @@ export function SupportBundleSection(): JSX.Element {
     }
   }
   return (
-    <Section title="Diagnostics" desc="Export the app's logs for support. Never includes meetings, notes, or the knowledge graph.">
+    <Section
+      title="Diagnostics"
+      desc="Export the app's logs for support. Never includes meetings, notes, or the knowledge graph."
+    >
       <div className="flex flex-col items-center gap-2">
+        <TextButton onClick={() => void previewBundle()} disabled={previewing}>
+          {previewing ? 'Preparing preview…' : 'Preview what would be exported'}
+        </TextButton>
+        {preview?.ok && (
+          <div className="flex w-full flex-col gap-1.5 text-[12px] text-[color:var(--cl-muted-foreground)]">
+            <span>
+              {preview.files.length} files, {preview.totalBytes.toLocaleString()} bytes, {preview.totalRedactions}{' '}
+              values redacted. Nothing is uploaded; you choose where the folder is saved.
+            </span>
+            {preview.files.map((file) => (
+              <details key={file.name}>
+                <summary>
+                  {file.name} · {file.bytes.toLocaleString()} bytes · {file.redactions.total} redacted
+                </summary>
+                <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all text-[11px]">
+                  {file.text}
+                  {file.textTruncated ? '\n… (preview shortened; the export contains the full file)' : ''}
+                </pre>
+              </details>
+            ))}
+          </div>
+        )}
+        {preview && !preview.ok && <span className="text-[12px] text-[var(--color-danger)]">{preview.error}</span>}
         <TextButton onClick={() => void exportBundle()} disabled={busy}>
           {busy ? 'Exporting…' : 'Export diagnostics bundle'}
         </TextButton>
-        {result?.ok && (
-          <span className="text-[12px] text-[color:var(--cl-muted-foreground)]">
-            Exported {result.files} file{result.files === 1 ? '' : 's'} to {result.path}
-          </span>
-        )}
+        {result?.ok && result.receipt && <ExportReceiptNotice receipt={result.receipt} />}
         {result && !result.ok && !result.cancelled && (
           <span className="text-[12px] text-[var(--color-danger)]">{result.error}</span>
         )}
@@ -52,6 +87,12 @@ export function UpdatesSection(): JSX.Element {
   const [phase, setPhase] = useState<'idle' | 'downloading' | 'ready' | 'blocked'>('idle')
   const [percent, setPercent] = useState(0)
   const [downloadError, setDownloadError] = useState<string | null>(null)
+  // G86: the main-owned lifecycle says when an install is waiting on a meeting or task, or helpers failed their check.
+  const [lifecycle, setLifecycle] = useState<UpdateLifecycleState>({ phase: 'idle' })
+  useEffect(() => {
+    void window.toto.getUpdateState().then(setLifecycle)
+    return window.toto.onUpdateState(setLifecycle)
+  }, [])
 
   const check = useCallback((): void => {
     setChecking(true)
@@ -108,10 +149,16 @@ export function UpdatesSection(): JSX.Element {
   }, [])
 
   return (
-    <Section title="Updates" desc="Métis installs a QA-approved Latest from Metis-Releases. Draft and prerelease builds are never offered." icon={RefreshCw}>
+    <Section
+      title="Updates"
+      desc="Métis installs a QA-approved Latest from Metis-Releases. Draft and prerelease builds are never offered."
+      icon={RefreshCw}
+    >
       <div className="flex flex-col items-center gap-2">
         {result?.current ? (
-          <span className="text-[12px] text-[color:var(--cl-muted-foreground)]">Installed version: {result.current}</span>
+          <span className="text-[12px] text-[color:var(--cl-muted-foreground)]">
+            Installed version: {result.current}
+          </span>
         ) : null}
 
         {result?.ok && result.available && phase === 'idle' && (
@@ -140,8 +187,21 @@ export function UpdatesSection(): JSX.Element {
             onClick={() => void window.toto.installUpdate()}
             className="no-drag focus-ring rounded-full bg-[color:var(--cl-primary)] px-3 py-1.5 text-[12px] font-medium text-[color:var(--cl-primary-foreground)] transition-colors hover:opacity-90"
           >
-            Restart &amp; install now
+            Install and relaunch
           </button>
+        )}
+
+        {lifecycle.phase === 'install-deferred' && (
+          <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">{UPDATE_DEFERRED_COPY}</span>
+        )}
+
+        {lifecycle.phase === 'helpers-quarantined' && lifecycle.rollbackUrl && (
+          <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">
+            {UPDATE_QUARANTINE_COPY}.{' '}
+            <a href={lifecycle.rollbackUrl} target="_blank" rel="noopener noreferrer" className="underline">
+              Reinstall {lifecycle.fromVersion}
+            </a>
+          </span>
         )}
 
         {/* Download-page fallback: a build that cannot self-install (portable / Store / managed / unsigned mac),
@@ -159,7 +219,9 @@ export function UpdatesSection(): JSX.Element {
         {downloadError && <span className="text-[11px] text-[var(--color-danger)]">{downloadError}</span>}
 
         {result?.ok && !result.available && phase === 'idle' && (
-          <span className="text-[12px] text-[color:var(--cl-muted-foreground)]">You&apos;re on the latest version.</span>
+          <span className="text-[12px] text-[color:var(--cl-muted-foreground)]">
+            You&apos;re on the latest version.
+          </span>
         )}
         {result && !result.ok && <span className="text-[12px] text-[var(--color-danger)]">{result.error}</span>}
         <TextButton onClick={check} disabled={checking}>
