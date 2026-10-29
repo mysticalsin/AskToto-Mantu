@@ -28,13 +28,10 @@ describe('G85 startup ordering', () => {
   })
 
   it('the second-instance handler only reveals and forwards argv', () => {
-    // argv now rides in the shared `claimArgs` object declared just before the claimStartup call.
     const body = index.slice(
-      index.indexOf('const claimArgs = {'),
+      index.indexOf('claimStartup('),
       index.indexOf('.whenReady()', index.indexOf('claimStartup('))
     )
-    expect(index.indexOf('const claimArgs = {')).toBeGreaterThan(-1)
-    expect(body).toMatch(/claimStartup\(\{ \.\.\.claimArgs, reveal:/)
     expect(body).toMatch(/reveal\('second-instance', \{ focus: true \}\)/)
     expect(body).toMatch(/argv: handleSmokeReopenProbe/)
     expect(body).not.toMatch(/createWindow|startMic|auditLog/)

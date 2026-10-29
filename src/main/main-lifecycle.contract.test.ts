@@ -90,11 +90,8 @@ describe('MQA-155 — a failed post-sweep source refresh is observed, never fabr
 describe('MQA-172 — a second launch after a failed boot window recreates it instead of doing nothing', () => {
   /** Run the real claimStartup with the `reveal:` expression lifted from index.ts; hand back the installed handler. */
   const secondInstanceHandler = (reveal: (reason: string, options: { focus?: boolean }) => void): (() => void) => {
-    // The call is `claimStartup({ ...claimArgs, reveal: ... })`; argv: handleSmokeReopenProbe rides in claimArgs.
-    const claimArgsSrc = sliceBetween('const claimArgs = {', 'if (!claimStartup(')
-    expect(claimArgsSrc, 'argv forwarding in claimArgs').toContain('argv: handleSmokeReopenProbe')
-    const src = sliceBetween('!claimStartup({ ...claimArgs,', '})) {')
-    const expr = /reveal: (\(\) => reveal\([^\n]*?\))\s*\}?\s*$/.exec(src.replace(/\n\s*/g, ' '))?.[1]
+    const src = sliceBetween('!claimStartup({', 'argv: handleSmokeReopenProbe')
+    const expr = /reveal: (\(\) => reveal\([^\n]*?\)),\s*$/.exec(src.replace(/\n\s*/g, ' ').replace(/, $/, ','))?.[1]
     expect(expr, 'reveal hook in claimStartup call').toBeDefined()
     const hook = new Function('reveal', `return ${expr}`)(reveal) as () => void
     let handler: (() => void) | null = null
