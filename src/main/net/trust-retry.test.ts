@@ -86,7 +86,7 @@ describe('CA-DEFER withOsTrustRetry', () => {
     const { deps, install } = setup()
     let release!: () => void
     const gate = new Promise<void>((r) => (release = r))
-    const base = vi.fn(async (input: RequestInfo | URL) => {
+    const base = vi.fn(async (input: string | URL | Request) => {
       if (base.mock.calls.filter((c) => c[0] === input).length > 1) return new Response('ok')
       await gate
       throw trustError()

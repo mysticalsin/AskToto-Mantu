@@ -52,7 +52,11 @@ vi.mock('undici', () => ({
 }))
 
 const installTrust = vi.hoisted(() => vi.fn(() => ({ status: 'installed' })))
-vi.mock('./system-ca', () => ({ installSystemCaTrust: installTrust, isSystemCaTrustSettled: () => false, systemCaTrustGeneration: () => 0 }))
+vi.mock('./system-ca', () => ({
+  installSystemCaTrust: installTrust,
+  isSystemCaTrustSettled: () => false,
+  systemCaTrustGeneration: () => 0
+}))
 
 import { installProxyAwareFetch, routeDispatcher } from './install-proxy'
 import { mainLog } from '../logger'

@@ -1,5 +1,5 @@
-import { readdirSync, readFileSync, realpathSync, unlinkSync } from 'node:fs'
-import { realpath } from 'node:fs/promises'
+import { readdirSync, readFileSync, realpathSync } from 'node:fs'
+import { realpath, unlink } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { basename, join, posix, resolve, win32 } from 'node:path'
 import type * as childProcess from 'node:child_process'
@@ -9,7 +9,13 @@ import { app } from 'electron'
 import { auditLog, mainLog } from '../../logger'
 import { resolveBinaryPath } from '../../llm/local-runtime'
 import { WINDOWS_POWERSHELL } from '../../win-security'
-import { activeSidecarRegistry, argsFingerprint, getProcessIdentity, type SidecarRecord } from './registry'
+import {
+  activeSidecarRegistry,
+  argsFingerprint,
+  getProcessIdentity,
+  sidecarRegistryFile,
+  type SidecarRecord
+} from './registry'
 
 const require = createRequire(import.meta.url)
 
@@ -34,7 +40,7 @@ export interface ProcessIdentity {
 export interface ReaperAdapters {
   readonly readRegistryRecords: (runDir: string) => SidecarRecord[]
   /** Deletes a previous session's registry file once nothing in it can still need reaping. Best effort. */
-  readonly removeRegistryFile?: (runDir: string, sessionId: string) => void
+  readonly removeRegistryFile?: (runDir: string, sessionId: string) => void | Promise<void>
   readonly processInfo: (pid: number) => Promise<ProcessIdentity | null>
   readonly listProcesses: () => Promise<ProcessIdentity[]>
   readonly kill: (pid: number) => void
@@ -80,7 +86,7 @@ export async function reapBootSidecars(options: ReaperOptions): Promise<void> {
   for (const sessionId of new Set(previous.map(sessionOf))) {
     if (sessionId === options.currentSessionId || retained.has(sessionId)) continue
     try {
-      adapters.removeRegistryFile?.(runDir, sessionId)
+      await adapters.removeRegistryFile?.(runDir, sessionId)
     } catch {
       /* best effort: the next boot tries again */
     }
@@ -91,7 +97,8 @@ export async function reapBootSidecars(options: ReaperOptions): Promise<void> {
 /** Reaps what it can; returns the sessions that may still have a live process (or an unreadable entry) to retry. */
 async function reapRegistryRecords(records: SidecarRecord[], adapters: ReaperAdapters): Promise<Set<string>> {
   const retained = new Set<string>()
-  for (const record of records) if ((record as SidecarRecord & { corrupt?: boolean }).corrupt) retained.add(sessionOf(record))
+  for (const record of records)
+    if ((record as SidecarRecord & { corrupt?: boolean }).corrupt) retained.add(sessionOf(record))
   const spawnedRecords = withoutExited(records)
   const ambiguousPids = new Set<number>()
   const recordsByPid = new Map<number, SidecarRecord[]>()
@@ -128,7 +135,8 @@ function withoutExited(records: readonly SidecarRecord[]): SidecarRecord[] {
   // Index of the last `exited` record per session and pid, so each spawn is checked in constant time.
   const lastExit = new Map<string, number>()
   records.forEach((record, index) => {
-    if (record.kind === 'exited' && typeof record.pid === 'number') lastExit.set(`${record.sessionId}\u0000${record.pid}`, index)
+    if (record.kind === 'exited' && typeof record.pid === 'number')
+      lastExit.set(`${record.sessionId}\u0000${record.pid}`, index)
   })
   const out: SidecarRecord[] = []
   records.forEach((record, index) => {
@@ -356,7 +364,7 @@ function defaultAdapters(): ReaperAdapters {
   return {
     readRegistryRecords,
     removeRegistryFile(runDir, sessionId) {
-      unlinkSync(join(runDir, `sidecars-${sessionId}.json`))
+      return unlink(sidecarRegistryFile(runDir, sessionId))
     },
     processInfo: getProductionProcessInfo,
     listProcesses: listProductionProcesses,

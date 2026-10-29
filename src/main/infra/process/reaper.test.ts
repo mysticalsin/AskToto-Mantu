@@ -486,12 +486,16 @@ describe('QA-2121 registry growth', () => {
       writeFileSync(file('cur'), line({ sessionId: 'cur', pid: 42 })) // current session
       writeFileSync(file('stuck'), line({ sessionId: 'stuck', pid: 77 })) // live and cannot be killed
       writeFileSync(file('torn'), `${line({ sessionId: 'torn', pid: 43 })}{not json\n`) // unreadable line
-      const ad = adapters({ live: null })
-      ;(ad as { readRegistryRecords: ReaperAdapters['readRegistryRecords'] }).readRegistryRecords = readRegistryRecords
-      ad.processInfo = vi.fn(async (pid: number) => (pid === 77 ? proc({ pid: 77 }) : null))
-      ad.kill = vi.fn((pid: number) => {
-        if (pid === 77) throw new Error('EPERM')
-      })
+      const base = adapters({ live: null })
+      const ad: ReaperAdapters = {
+        ...base,
+        readRegistryRecords,
+        removeRegistryFile: (dir, id) => rmSync(join(dir, `sidecars-${id}.json`)),
+        processInfo: vi.fn(async (pid: number) => (pid === 77 ? proc({ pid: 77 }) : null)),
+        kill: vi.fn((pid: number) => {
+          if (pid === 77) throw new Error('EPERM')
+        })
+      }
       await reapBootSidecars({
         userData: root,
         currentMain: MAIN,
