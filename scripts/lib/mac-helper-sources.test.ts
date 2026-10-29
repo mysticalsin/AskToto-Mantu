@@ -29,7 +29,7 @@ describe('mac helper Swift sources (build contract)', () => {
     // No single hard-coded main.swift source any more.
     expect(script).not.toMatch(/join\(repoRoot, 'native', 'mac-helper', 'main\.swift'\)/)
     // swiftc gets every source, spread after the output path.
-    expect(script).toMatch(/'-o', slicePaths\[i\], \.\.\.sources\]/)
+    expect(script).toMatch(/'-o',\s*slicePaths\[i\],\s*\.\.\.sources\s*\]/)
     // The mtime test covers every source plus the privacy plist.
     expect(script).toMatch(/\.\.\.sources\.map\(\(s\) => statSync\(s\)\.mtimeMs\)/)
   })

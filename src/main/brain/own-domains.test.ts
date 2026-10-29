@@ -3,7 +3,7 @@ import { deriveOwnDomains } from './own-domains'
 
 describe('deriveOwnDomains', () => {
   it('returns the configured org domain and the account domain, lower-case and de-duplicated', () => {
-    expect(deriveOwnDomains({ email: 'Tony@Mantu.com', domain: '@Mantu.com' })).toEqual(['mantu.com'])
+    expect(deriveOwnDomains({ email: 'User@Mantu.com', domain: '@Mantu.com' })).toEqual(['mantu.com'])
     expect(deriveOwnDomains({ email: 'a@sub.mantu.com', domain: 'mantu.com' }).sort()).toEqual([
       'mantu.com',
       'sub.mantu.com'

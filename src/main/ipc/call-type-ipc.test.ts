@@ -8,7 +8,7 @@ const m = vi.hoisted(() => ({
   setOwnDomainsProvider: vi.fn(),
   setEmploymentExcludedHandler: vi.fn(),
   retractAllRecruiting: vi.fn(async () => 2),
-  authStatus: vi.fn(() => ({ email: 'tony@Mantu.com', domain: 'mantu.com', signedIn: true }))
+  authStatus: vi.fn(() => ({ email: 'user@Mantu.com', domain: 'mantu.com', signedIn: true }))
 }))
 vi.mock('../store', () => ({ getSettings: () => ({}) }))
 vi.mock('../auth', () => ({ authStatus: m.authStatus }))

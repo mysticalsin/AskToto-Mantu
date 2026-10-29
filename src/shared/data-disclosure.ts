@@ -406,8 +406,7 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
       'diagnostics',
       'Crashpad',
       'smoke-park-state.json',
-      'boot-incomplete.json',
-      '.startup-probe'
+      'boot-incomplete.json'
     ],
     evidence: [
       'src/main/logger',

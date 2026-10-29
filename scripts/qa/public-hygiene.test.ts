@@ -77,7 +77,7 @@ function personalIdentifierHits(text: string): string[] {
     if (!PLACEHOLDER_HOME.has(m[1])) hits.push(`home directory of ${m[1]}`)
   }
   for (const m of text.matchAll(/[A-Za-z0-9._+-]+@mantu\.com/gi)) {
-    if (!PLACEHOLDER_MAIL.has(m[0])) hits.push(`company address ${m[0]}`)
+    if (!PLACEHOLDER_MAIL.has(m[0].toLowerCase())) hits.push(`company address ${m[0]}`)
   }
   return hits
 }

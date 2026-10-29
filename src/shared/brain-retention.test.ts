@@ -348,7 +348,7 @@ describe('CallType classification (D9)', () => {
   it('calendar: internal-only domains mean internal, keywords decide customer calls, domains are all that is read', () => {
     const own = ['mantu.com']
     expect(
-      classifyCallDeterministic({ attendees: 'a@mantu.com, "B" <b@mantu.com>', ownDomains: own, title: 'Sync' })
+      classifyCallDeterministic({ attendees: 'a@mantu.com, "B" <user@mantu.com>', ownDomains: own, title: 'Sync' })
     ).toMatchObject({ category: 'internal', source: 'calendar' })
     expect(
       classifyCallDeterministic({
