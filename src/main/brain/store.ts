@@ -41,6 +41,7 @@ import { readStableSnapshotBytes } from '../infra/storage/stable-read'
 import { mainLog, auditLog } from '../logger'
 import { fileKeyState, isKeychainAvailable } from '../secrets'
 import { cloneEntity } from './entity-values'
+import type { BrainEntityKind } from './entity-snapshot'
 import { indexUnavailableMessage } from './index-messages'
 import { migrateAccount, migrateDeal, migratePerson } from './entity-migrate'
 import { HUMAN_MARKS_FILE, recordDealOutcomeMark } from './human-marks'
@@ -721,9 +722,8 @@ export async function setDealOutcome(
   })
 }
 
-/** List entity slugs of a kind (file basenames sans .json). Sorted: readdirSync order is
- *  platform/filesystem-dependent, and readAliasMap iterates this — a stable order makes alias-key
- *  collision resolution (last write wins) deterministic across machines and runs. */
+/** Entity slugs of a kind (basenames sans .json), sorted: readdirSync order is platform-dependent, and readAliasMap
+ *  iterates this, so a stable order keeps alias-key collisions (last write wins) deterministic across machines. */
 export function listEntities(s: Settings, kind: 'person' | 'account' | 'deal'): string[] {
   const dir = join(brainDir(s), 'entities', kind)
   if (!existsSync(dir)) return []
@@ -733,28 +733,13 @@ export function listEntities(s: Settings, kind: 'person' | 'account' | 'deal'): 
     .sort()
 }
 
-export async function loadEntitySlugs(s: Settings, kind: 'person' | 'account' | 'deal'): Promise<string[]> {
-  return (
-    (await listBrainNames(s, join('entities', kind)))
-      ?.filter((f) => f.endsWith('.json'))
-      .map((f) => basename(f, '.json'))
-      .sort() ?? []
-  )
+export async function loadEntitySlugs(s: Settings, kind: BrainEntityKind): Promise<string[]> {
+  return (await loadEntitySlugsOrNull(s, kind)) ?? []
 }
-
-/** Like loadEntitySlugs, but null when the folder could not be listed at all (storage degraded or unreadable),
- *  so a caller that must not mistake "cannot read" for "nothing there" can tell the two apart. */
-export async function loadEntitySlugsOrNull(
-  s: Settings,
-  kind: 'person' | 'account' | 'deal'
-): Promise<string[] | null> {
-  const names = await listBrainNames(s, join('entities', kind))
-  return names
-    ? names
-        .filter((f) => f.endsWith('.json'))
-        .map((f) => basename(f, '.json'))
-        .sort()
-    : null
+/** Null when the folder cannot be listed at all (degraded or unreadable): "cannot read" is not "nothing there". */
+export async function loadEntitySlugsOrNull(s: Settings, kind: BrainEntityKind): Promise<string[] | null> {
+  const slugs = (await listBrainNames(s, join('entities', kind)))?.filter((f) => f.endsWith('.json'))
+  return slugs?.map((f) => basename(f, '.json')).sort() ?? null
 }
 
 export function listMeetingExtractions(s: Settings): string[] {

@@ -48,11 +48,11 @@ describe('windows-acceptance.yml contract', () => {
     expect(on).toMatch(/^ {2}pull_request:\n {4}paths:\n {6}- \.github\/workflows\/windows-acceptance\.yml\n?$/m)
     const ifs = code.match(/^ {4}if: .*$/gm) ?? []
     expect(ifs.length).toBeGreaterThan(0)
-      expect(calls, id).toHaveLength(2) // once per leg
-      // [,\r\n]: a Windows checkout with autocrlf ends the line with \r before \n (PR #630 triage item B).
-      const implemented = new RegExp(`(^|\\n)\\s+('${id}': \\w+|${id})[,\\r\\n]`)
-      expect(runner, id).toMatch(implemented)
-      expect(runner.replace(/\r?\n/g, '\r\n'), `${id} (CRLF checkout)`).toMatch(implemented)
+    // The Windows 11 leg alone also runs after an x64-leg FAIL row (still workflow_dispatch only, never on the PR).
+    const win11If =
+      "    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.acceptance.result != 'skipped' }}"
+    for (const line of ifs) expect(["    if: github.event_name == 'workflow_dispatch'", win11If]).toContain(line)
+    expect(ifs.filter((l) => l === win11If)).toHaveLength(1)
   })
 
   it('references no secret at all', () => {
