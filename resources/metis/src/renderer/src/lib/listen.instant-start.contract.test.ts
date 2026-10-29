@@ -1,18 +1,18 @@
 /**
  * MQA-285 — Listen click-to-transcript must be immediate.
  *
- * Diagnosis (locked): start() awaited ASR/IPC (setListeningState, parakeetEnsure, getAsrBundled)
- * BEFORE acquireMic(), so the click gesture and the first second of audio were spent behind a
- * model/IPC round trip. Prewarm was delayed 4s and then idle-unloaded the hot engine after 3 min,
- * so the next Listen (or a click before the delay finished) paid a cold start. Recap waited on
- * that same drain/cold-start path.
+ * Capture waits for Main's meeting admission, then proceeds independently of model readiness.
+ * Concrete Whisper choices prewarm at app-ready and stay hot; recap does not await Stop drain.
  *
- * There is no jsdom harness for useListen, so this pins the source-observable contract:
- * same-turn mic capture, concrete-Whisper app-ready prewarm, no idle-unload of that hot engine.
+ * These source checks complement the pending/denied/stale-admission behavior cases in
+ * listen.stop-drain.test.ts, which run the real hook against fake browser/audio boundaries.
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { CLOUD_ONLY_LOCAL_FALLBACK_BLOCKED, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
+import { cloudSttLanguageForListen } from './listen-cloud-language'
+import { resolveStartEngine, whisperFallbackGate } from './listen-engine-fallback'
 import { sourceIndexOf } from '../../../../scripts/lib/source-layout'
 
 const SRC = readFileSync(join(__dirname, 'listen.ts'), 'utf8').replace(/\r\n/g, '\n')
@@ -43,20 +43,22 @@ const finishTeardown = codeOnly(
 )
 const endReview = codeOnly(blockBetween(APP, 'const endReview = useCallback(', 'const toggleListen = useCallback('))
 
-describe('MQA-285 — same-turn capture: acquireMic before any await in start()', () => {
-  it('kicks acquireMic() before the first await so the click gesture covers getUserMedia', () => {
+describe('MQA-285 — admitted capture proceeds without waiting for ASR readiness', () => {
+  it('awaits Main admission before either microphone acquisition or loopback arming', () => {
+    const admission = startBody.search(/await window\.toto\.setListeningState\(true, startedAt\)/)
     const micKick = startBody.search(/acquireMic\(/)
-    const firstAwait = startBody.search(/\bawait\s/)
+    const systemArm = startBody.search(/await window\.toto\.armAudio\(true\)/)
+    expect(admission).toBeGreaterThan(-1)
     expect(micKick).toBeGreaterThan(-1)
-    expect(firstAwait).toBeGreaterThan(-1)
-    expect(micKick).toBeLessThan(firstAwait)
+    expect(systemArm).toBeGreaterThan(-1)
+    expect(admission).toBeLessThan(micKick)
+    expect(admission).toBeLessThan(systemArm)
   })
 
-  it('does not await setListeningState, parakeetStatus, parakeetEnsure, or getAsrBundled before kicking the mic', () => {
+  it('does not await parakeetStatus, parakeetEnsure, or getAsrBundled before kicking the admitted mic', () => {
     const micKick = startBody.search(/acquireMic\(/)
     expect(micKick).toBeGreaterThan(-1)
     const beforeMic = startBody.slice(0, micKick)
-    expect(beforeMic).not.toMatch(/await window\.toto\.setListeningState/)
     expect(beforeMic).not.toMatch(/await window\.toto\.parakeetStatus/)
     expect(beforeMic).not.toMatch(/await window\.toto\.parakeetEnsure/)
     expect(beforeMic).not.toMatch(/await getAsrBundled/)
@@ -105,9 +107,9 @@ describe('MQA-285 — recap/write after stop does not block the click', () => {
 
 describe('enterprise-live CLOUD_ONLY — local ASR start gate', () => {
   it('asserts cloud-only before local whisper/parakeet/apple start and surfaces CLOUD_ONLY_LOCAL_FALLBACK_BLOCKED', () => {
-    expect(startBody).toMatch(/assertCloudOnlyAllowsEngine/)
-    expect(startBody).toMatch(/CLOUD_ONLY_LOCAL_FALLBACK_BLOCKED/)
-    const assertAt = startBody.search(/assertCloudOnlyAllowsEngine/)
+    expect(startBody).toMatch(/resolveStartEngine/)
+    expect(startBody).toMatch(/startGate\.error/)
+    const assertAt = startBody.search(/resolveStartEngine/)
     const parakeetAt = startBody.search(/engine === 'parakeet'/)
     const whisperAt = startBody.search(/engineRef\.current === 'whisper'/)
     expect(assertAt).toBeGreaterThan(-1)
@@ -118,8 +120,11 @@ describe('enterprise-live CLOUD_ONLY — local ASR start gate', () => {
 
   it('blocks silent Parakeet→Whisper fallback under CLOUD_ONLY', () => {
     const fb = codeOnly(blockBetween(SRC, 'const fallBackToWhisper = useCallback', 'const networkRetryCleanupRef'))
-    expect(fb).toMatch(/assertCloudOnlyAllowsEngine/)
-    expect(fb).toMatch(/CLOUD_ONLY_LOCAL_FALLBACK_BLOCKED/)
+    expect(fb).toMatch(/whisperFallbackGate/)
+    expect(whisperFallbackGate({ managed: true, inferenceMode: 'cloud-only' })).toEqual({
+      ok: false,
+      error: CLOUD_ONLY_LOCAL_FALLBACK_BLOCKED
+    })
   })
 })
 
@@ -133,7 +138,9 @@ describe('enterprise-live cloud STT language (FR Listen)', () => {
   })
 
   it('does not hardcode English-only for cloud STT language', () => {
-    expect(SRC).toMatch(/export function cloudSttLanguageForListen/)
+    expect(cloudSttLanguageForListen('auto', null).asrLanguage).toBe('auto')
+    expect(cloudSttLanguageForListen('fr', null).asrLanguage).toBe('fr')
+    expect(SRC).toMatch(/export \{ cloudSttLanguageForListen \}/)
   })
 })
 
@@ -141,9 +148,16 @@ describe('enterprise-live cloud engine path', () => {
   it('starts a cloud engine branch without booting Whisper/Parakeet', () => {
     expect(startBody).toMatch(/if \(engine === 'cloud'\)/)
     expect(startBody).toMatch(/cloud STT session planned/)
-    expect(startBody).toMatch(/shouldUseCloudSttEngine/)
-    expect(APP).toMatch(/shouldUseCloudSttEngine/)
-    expect(APP).toMatch(/useCloud \? 'cloud'/)
+    expect(startBody).toMatch(/resolveStartEngine/)
+    expect(
+      resolveStartEngine(
+        'whisper',
+        resolveEnterpriseLiveProfile({ managed: true, inferenceMode: 'cloud-only' }),
+        undefined
+      ).engine
+    ).toBe('cloud')
+    expect(APP).toMatch(/resolveListenEngine\(settings\)/)
+    expect(APP).toMatch(/listen\.start\([\s\S]{0,180}engine/)
   })
 
   it('attaches live cloud WS (cloudSttStart) and streams PCM (cloudSttPush)', () => {

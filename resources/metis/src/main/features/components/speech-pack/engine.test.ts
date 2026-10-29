@@ -10,6 +10,7 @@ import {
   symlinkSync,
   writeFileSync
 } from 'node:fs'
+import { open } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -24,7 +25,7 @@ import {
 } from './engine'
 import type { SpeechPackComponent, SpeechPackComponentId } from './manifest'
 import { rangeHandler, serve, sha256Hex, type FixtureServer } from './test-helpers/test-server.fixture'
-import { componentManifestIdentity } from './resolver'
+import { componentManifestIdentity, resolveSpeechPack } from './resolver'
 
 const WHISPER: SpeechPackComponentId = 'asr.whisper-base-q8'
 const PARAKEET: SpeechPackComponentId = 'asr.parakeet-tdt-0.6b-v3-int8'
@@ -119,6 +120,20 @@ describe('speech-pack engine', () => {
       manifestIdentity: componentManifestIdentity(c)
     })
     expect(existsSync(join(root, '.staging', WHISPER, '1'))).toBe(false)
+  })
+
+  it('keeps the rollback transaction alive when a ready listener synchronously cancels', async () => {
+    server = await serveFiles()
+    const c = whisper(server.base)
+    const engine = make([c])
+    engine.subscribe(({ id, state }) => {
+      if (id === WHISPER && state.status === 'ready') engine.cancel(id)
+    })
+    engine.enqueue([WHISPER])
+    await engine.whenIdle()
+    expect(engine.getState(WHISPER)).toEqual({ status: 'error', kind: 'cancelled' })
+    expect(existsSync(join(root, WHISPER, '1'))).toBe(false)
+    expect(existsSync(marker(WHISPER))).toBe(false)
   })
 
   it('refuses on a disk shortfall with the required and free bytes, and writes nothing', async () => {
@@ -273,6 +288,32 @@ describe('speech-pack engine', () => {
       expect(existsSync(join(root, '.staging', WHISPER))).toBe(false)
     })
 
+    it('a cancel after a pause on a running transfer still removes staging and ends cancelled [SEC-2]', async () => {
+      server = await hanging()
+      const engine = make([whisper(server.base)])
+      engine.enqueue([WHISPER])
+      await vi.waitFor(() => expect(server?.requests.length).toBe(1))
+      await vi.waitFor(() => expect(existsSync(join(root, '.staging', WHISPER))).toBe(true))
+      engine.pause(WHISPER)
+      engine.cancel(WHISPER)
+      await engine.whenIdle()
+      expect(engine.getState(WHISPER)).toEqual({ status: 'error', kind: 'cancelled' })
+      expect(existsSync(join(root, '.staging', WHISPER))).toBe(false)
+    })
+
+    it('the policy-block sequence (pause, cancel, a failed early rm) ends with staging removed once idle [SEC-2]', async () => {
+      server = await hanging()
+      const engine = make([whisper(server.base)])
+      engine.enqueue([WHISPER])
+      await vi.waitFor(() => expect(existsSync(join(root, '.staging', WHISPER))).toBe(true))
+      engine.pause(WHISPER) // service.policyChanged()
+      engine.cancel(WHISPER) // discardPartial -> service.action('cancel')
+      // discardPartial's own rm may fail on Windows while the handle is open; only the engine's rm is relied on.
+      await engine.whenIdle()
+      expect(existsSync(join(root, '.staging', WHISPER))).toBe(false)
+      expect(engine.getState(WHISPER)).toEqual({ status: 'error', kind: 'cancelled' })
+    })
+
     it('cancel also works on a queued pack', async () => {
       server = await hanging()
       const engine = make([whisper(server.base), parakeetFiles(server.base)])
@@ -283,7 +324,11 @@ describe('speech-pack engine', () => {
       await engine.whenIdle()
     })
 
-    it('pause keeps the partial file and a later enqueue resumes with Range', async () => {
+    /**
+     * A synthetic origin that sends a strong-ETag prefix of a.bin and then holds the connection open, with the
+     * openFile seam reporting exactly when the partial file is open and when its bytes are persisted.
+     */
+    const heldPrefix = async (prefixBytes: number) => {
       let healthy = false
       const ok = rangeHandler(contents['a.bin'])
       server = await serve((req, res, i) => {
@@ -293,23 +338,91 @@ describe('speech-pack engine', () => {
         }
         res.setHeader('etag', '"v1"')
         res.setHeader('content-length', String(contents['a.bin'].length))
-        res.write(contents['a.bin'].subarray(0, 5_000))
+        res.write(contents['a.bin'].subarray(0, prefixBytes))
       })
-      const c = whisper(server.base)
-      const engine = make([{ ...c, files: [c.files[0]] }])
+      const partial = join(root, '.staging', WHISPER, '1', 'a.bin.partial')
+      let opened!: () => void
+      let persisted!: () => void
+      const whenOpened = new Promise<void>((resolve) => (opened = resolve))
+      const whenPersisted = new Promise<void>((resolve) => (persisted = resolve))
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => (release = resolve))
+      return {
+        partial,
+        whenOpened,
+        whenPersisted,
+        release,
+        serveHealthy: () => (healthy = true),
+        /** gateOpen holds the downloader after the (still empty) partial exists and before any byte is written. */
+        openFile: (gateOpen: boolean) =>
+          (async (path, flags) => {
+            const handle = await open(path, flags)
+            const actualWrite = handle.write.bind(handle) as (...args: unknown[]) => Promise<{ bytesWritten: number }>
+            let written = 0
+            handle.write = (async (...args: unknown[]) => {
+              const result = await actualWrite(...args)
+              written += result.bytesWritten
+              if (written >= prefixBytes) persisted()
+              return result
+            }) as typeof handle.write
+            opened()
+            if (gateOpen) await gate
+            return handle
+          }) as typeof open
+      }
+    }
+
+    it('pause keeps the partial file and a later enqueue resumes with Range', async () => {
+      const held = await heldPrefix(5_000)
+      const c = whisper(server!.base)
+      const engine = make([{ ...c, files: [c.files[0]] }], { openFile: held.openFile(false) })
       engine.enqueue([WHISPER])
-      await vi.waitFor(() => expect(server?.requests.length).toBe(1))
-      await vi.waitFor(() => expect(existsSync(join(root, '.staging', WHISPER, '1', 'a.bin.partial'))).toBe(true))
+      // Wait for the 5000 persisted bytes, not for the file to exist: the file is opened before the first chunk.
+      await held.whenPersisted
       engine.pause(WHISPER)
       await engine.whenIdle()
       expect(engine.getState(WHISPER)).toEqual({ status: 'paused' })
-      expect(existsSync(join(root, '.staging', WHISPER, '1', 'a.bin.partial'))).toBe(true)
+      const prefix = contents['a.bin'].subarray(0, 5_000)
+      expect(readFileSync(held.partial).length).toBe(5_000)
+      expect(readFileSync(held.partial).equals(prefix)).toBe(true)
+      expect(JSON.parse(readFileSync(`${held.partial}.json`, 'utf8')).validator).toBe('"v1"')
 
-      healthy = true
+      held.serveHealthy()
       engine.enqueue([WHISPER])
       await engine.whenIdle()
       expect(engine.getState(WHISPER)).toEqual({ status: 'ready' })
-      expect(server.requests[1].headers.range).toMatch(/^bytes=\d+-$/)
+      expect(server!.requests).toHaveLength(2)
+      expect(server!.requests[1].headers.range).toBe('bytes=5000-')
+      expect(server!.requests[1].headers['if-range']).toBe('"v1"')
+      expect(readFileSync(join(root, WHISPER, '1', 'a.bin')).equals(contents['a.bin'])).toBe(true)
+    })
+
+    it('a pause before any byte is written leaves an empty partial and the resume sends no Range', async () => {
+      const held = await heldPrefix(5_000)
+      const c = whisper(server!.base)
+      const engine = make([{ ...c, files: [c.files[0]] }], { openFile: held.openFile(true) })
+      try {
+        engine.enqueue([WHISPER])
+        // The partial exists and is empty while the downloader is held before its first read/write.
+        await held.whenOpened
+        expect(existsSync(held.partial)).toBe(true)
+        expect(readFileSync(held.partial).length).toBe(0)
+        engine.pause(WHISPER)
+      } finally {
+        held.release()
+      }
+      await engine.whenIdle()
+      expect(engine.getState(WHISPER)).toEqual({ status: 'paused' })
+      expect(readFileSync(held.partial).length).toBe(0)
+
+      held.serveHealthy()
+      engine.enqueue([WHISPER])
+      await engine.whenIdle()
+      expect(engine.getState(WHISPER)).toEqual({ status: 'ready' })
+      expect(server!.requests).toHaveLength(2)
+      expect(server!.requests[1].headers.range).toBeUndefined()
+      expect(server!.requests[1].headers['if-range']).toBeUndefined()
+      expect(readFileSync(join(root, WHISPER, '1', 'a.bin')).equals(contents['a.bin'])).toBe(true)
     })
 
     describe('cancel wins over activation', () => {
@@ -362,7 +475,8 @@ describe('speech-pack engine', () => {
         const first = make([c])
         first.enqueue([WHISPER])
         await first.whenIdle()
-        rmSync(marker(WHISPER))
+        const priorMarker = readFileSync(marker(WHISPER))
+        const priorBytes = c.files.map((file) => readFileSync(join(root, WHISPER, '1', file.path)))
 
         let replacing!: ReturnType<typeof make>
         replacing = make([c], {
@@ -370,12 +484,13 @@ describe('speech-pack engine', () => {
             if (step === 'marker-written') replacing.cancel(WHISPER)
           }
         })
-        replacing.enqueue([WHISPER])
+        replacing.repair(WHISPER)
         await replacing.whenIdle()
 
         expect(replacing.getState(WHISPER)).toEqual({ status: 'error', kind: 'cancelled' })
         expect(packMatches(c, join(root, WHISPER, '1'))).toBe(true)
-        expect(existsSync(marker(WHISPER))).toBe(false)
+        expect(readFileSync(marker(WHISPER))).toEqual(priorMarker)
+        expect(c.files.map((file) => readFileSync(join(root, WHISPER, '1', file.path)))).toEqual(priorBytes)
       })
 
       it.each([
@@ -414,7 +529,8 @@ describe('speech-pack engine', () => {
         const first = make([c])
         first.enqueue([WHISPER])
         await first.whenIdle()
-        rmSync(marker(WHISPER))
+        const priorMarker = readFileSync(marker(WHISPER))
+        const priorBytes = c.files.map((file) => readFileSync(join(root, WHISPER, '1', file.path)))
 
         let entered = false
         let releaseGate!: () => void
@@ -430,7 +546,7 @@ describe('speech-pack engine', () => {
             }
           }
         })
-        replacing.enqueue([WHISPER])
+        replacing.repair(WHISPER)
         try {
           await vi.waitFor(() => expect(entered).toBe(true))
           replacing.cancel(WHISPER)
@@ -440,8 +556,50 @@ describe('speech-pack engine', () => {
         await replacing.whenIdle()
         expect(replacing.getState(WHISPER)).toEqual({ status: 'error', kind: 'cancelled' })
         expect(packMatches(c, join(root, WHISPER, '1'))).toBe(true)
-        expect(existsSync(marker(WHISPER))).toBe(false)
+        expect(readFileSync(marker(WHISPER))).toEqual(priorMarker)
+        expect(c.files.map((file) => readFileSync(join(root, WHISPER, '1', file.path)))).toEqual(priorBytes)
         expect(readdirSync(join(root, WHISPER)).some((name) => name.includes('.old-'))).toBe(false)
+      })
+
+      it.each([
+        'marker-written',
+        'ready-check'
+      ] as const)('never restores unmarked bytes as active when cancelled at %s', async (step) => {
+        server = await serveFiles()
+        const c = whisper(server.base)
+        const first = make([c])
+        first.enqueue([WHISPER])
+        await first.whenIdle()
+        const priorBytes = c.files.map((file) => readFileSync(join(root, WHISPER, '1', file.path)))
+        rmSync(marker(WHISPER))
+
+        let originalAside: string | undefined
+        let replacing!: ReturnType<typeof make>
+        replacing = make([c], {
+          onActivationStep: (at) => {
+            if (at === 'old-moved-aside') {
+              const asides = readdirSync(join(root, WHISPER)).filter((name) => name.includes('.old-'))
+              expect(asides).toHaveLength(1)
+              originalAside = join(root, WHISPER, asides[0])
+            }
+            if (at === step) replacing.cancel(WHISPER)
+          }
+        })
+        replacing.enqueue([WHISPER])
+        await replacing.whenIdle()
+
+        expect(replacing.getState(WHISPER)).toEqual({ status: 'error', kind: 'cancelled' })
+        expect(originalAside).toBeDefined()
+        expect(packMatches(c, originalAside!)).toBe(true)
+        expect(c.files.map((file) => readFileSync(join(originalAside!, file.path)))).toEqual(priorBytes)
+        expect(existsSync(marker(WHISPER))).toBe(false)
+        expect(existsSync(join(root, WHISPER, '1'))).toBe(false)
+        const next = make([c])
+        await next.initialise()
+        expect(next.getState(WHISPER)).toEqual({ status: 'not-installed' })
+        expect(existsSync(marker(WHISPER))).toBe(false)
+        expect(existsSync(join(root, WHISPER, '1'))).toBe(false)
+        expect(packMatches(c, originalAside!)).toBe(true)
       })
     })
   })
@@ -488,16 +646,36 @@ describe('speech-pack engine', () => {
       const before = server.requests.length
       const next = make([c])
       await next.initialise()
-      expect(asideDirs()).toEqual([])
       if (step === 'old-moved-aside') {
+        expect(next.getState(WHISPER)).toEqual({ status: 'not-installed' })
+        expect(packMatches(c, active)).toBe(false)
+        expect(asideDirs()).toHaveLength(1)
+      } else if (step === 'marker-written') {
         expect(next.getState(WHISPER)).toEqual({ status: 'ready' })
         expect(packMatches(c, active)).toBe(true)
+      } else {
+        expect(next.getState(WHISPER)).toEqual({ status: 'not-installed' })
       }
+      // A complete but unmarked set is reusable only after this explicit install request re-verifies
+      // and self-tests it; startup never creates an activation receipt on the user's behalf.
+      const retainedBeforeInstall = asideDirs()
       next.enqueue([WHISPER])
       await next.whenIdle()
       expect(next.getState(WHISPER)).toEqual({ status: 'ready' })
       expect(packMatches(c, active)).toBe(true)
       expect(existsSync(marker(WHISPER))).toBe(true)
+      const retainedAfterInstall = asideDirs()
+      if (step === 'marker-written') expect(retainedAfterInstall).toEqual([])
+      else expect(retainedAfterInstall.length).toBeGreaterThan(0)
+      expect(retainedAfterInstall).toEqual(expect.arrayContaining(retainedBeforeInstall))
+      for (const aside of retainedAfterInstall) expect(packMatches(c, join(root, WHISPER, aside))).toBe(true)
+      const activatedMarker = readFileSync(marker(WHISPER))
+      // Only a later startup with a verified active pack and receipt may discard rollback bytes.
+      const later = make([c])
+      await later.initialise()
+      expect(later.getState(WHISPER)).toEqual({ status: 'ready' })
+      expect(readFileSync(marker(WHISPER))).toEqual(activatedMarker)
+      expect(packMatches(c, active)).toBe(true)
       expect(asideDirs()).toEqual([])
       expect(server.requests.length).toBe(before)
     })
@@ -524,10 +702,16 @@ describe('speech-pack engine', () => {
       }
       if (step !== 'marker-written') expect(existsSync(marker(WHISPER))).toBe(false)
 
-      // The next start recovers: a complete unmarked pack is adopted, an unfinished one is finished.
+      // Startup observes the disk without activating an unmarked pack; the explicit request below
+      // verifies and self-tests retained complete bytes without refetching them.
       const before = server.requests.length
       const next = make([c])
       await next.initialise()
+      if (step === 'marker-written') {
+        expect(next.getState(WHISPER)).toEqual({ status: 'ready' })
+      } else {
+        expect(next.getState(WHISPER)).toEqual({ status: 'not-installed' })
+      }
       next.enqueue([WHISPER])
       await next.whenIdle()
       expect(next.getState(WHISPER)).toEqual({ status: 'ready' })
@@ -535,6 +719,74 @@ describe('speech-pack engine', () => {
       expect(JSON.parse(readFileSync(marker(WHISPER), 'utf8')).component).toBe(WHISPER)
       // Verified files are never fetched again.
       expect(server.requests.length).toBe(before)
+    })
+
+    it('rechecks fresh authority immediately before activation and preserves the previous marker', async () => {
+      server = await serveFiles()
+      const previous = whisper(server.base)
+      const first = make([previous])
+      first.enqueue([WHISPER])
+      await first.whenIdle()
+      const previousMarker = readFileSync(marker(WHISPER))
+      const nextComponent = { ...previous, version: '2' }
+      let activationRevoked = false
+      const replacing = make([nextComponent], {
+        authorizeActivation: async () => !activationRevoked,
+        onActivationStep: (step) => {
+          if (step === 'self-tested') activationRevoked = true
+        }
+      })
+      replacing.enqueue([WHISPER])
+      await replacing.whenIdle()
+      expect(replacing.getState(WHISPER)).toMatchObject({ status: 'error', kind: 'policy' })
+      expect(readFileSync(marker(WHISPER))).toEqual(previousMarker)
+      expect(packMatches(previous, join(root, WHISPER, '1'))).toBe(true)
+    })
+
+    it('keeps the prior marker and exact same-version backup when owned rollback is denied', async () => {
+      server = await serveFiles()
+      const previous = whisper(server.base)
+      const first = make([previous])
+      first.enqueue([WHISPER])
+      await first.whenIdle()
+      const previousMarker = readFileSync(marker(WHISPER))
+      let activationRevoked = false
+      const replacing = make([previous], {
+        authorizeActivation: async () => !activationRevoked,
+        authorizeRollback: async () => false,
+        onActivationStep: (step) => {
+          if (step === 'renamed') activationRevoked = true
+        }
+      })
+      replacing.repair(WHISPER)
+      await replacing.whenIdle()
+      expect(replacing.getState(WHISPER)).toMatchObject({ status: 'error', kind: 'policy' })
+      expect(readFileSync(marker(WHISPER))).toEqual(previousMarker)
+      expect(activationRevoked).toBe(true)
+      expect(asideDirs()).toHaveLength(1)
+      expect(packMatches(previous, join(root, WHISPER, asideDirs()[0]))).toBe(true)
+    })
+
+    it('preserves the prior version directory and marker when a newer activation is revoked', async () => {
+      server = await serveFiles()
+      const previous = whisper(server.base)
+      const first = make([previous])
+      first.enqueue([WHISPER])
+      await first.whenIdle()
+      const previousMarker = readFileSync(marker(WHISPER))
+      let activationRevoked = false
+      const newer = make([{ ...previous, version: '2' }], {
+        authorizeActivation: async () => !activationRevoked,
+        onActivationStep: (step) => {
+          if (step === 'renamed') activationRevoked = true
+        }
+      })
+      newer.enqueue([WHISPER])
+      await newer.whenIdle()
+      expect(newer.getState(WHISPER)).toMatchObject({ status: 'error', kind: 'policy' })
+      expect(readFileSync(marker(WHISPER))).toEqual(previousMarker)
+      expect(packMatches(previous, join(root, WHISPER, '1'))).toBe(true)
+      expect(existsSync(join(root, WHISPER, '2'))).toBe(false)
     })
 
     describe('component version transitions', () => {
@@ -663,11 +915,156 @@ describe('speech-pack engine', () => {
         expect(packMatches(previous, join(root, WHISPER, '1'))).toBe(true)
         expect(packMatches(nextVersion, join(root, WHISPER, '2'))).toBe(true)
 
-        const recovered = make([nextVersion])
+        const before = server.requests.length
+        const selfTest = vi.fn(async ({ packDir }: { packDir: string }) => {
+          expect(packDir).toBe(join(root, '.staging', WHISPER, '2'))
+          expect(packMatches(nextVersion, packDir)).toBe(true)
+          expect(readFileSync(marker(WHISPER))).toEqual(previousMarker)
+          return 'hello world'
+        })
+        const recovered = make([nextVersion], { selfTest })
         await recovered.initialise()
+        expect(recovered.getState(WHISPER)).toEqual({ status: 'not-installed' })
+        expect(readFileSync(marker(WHISPER))).toEqual(previousMarker)
+        expect(packMatches(nextVersion, join(root, WHISPER, '2'))).toBe(true)
+        expect(selfTest).not.toHaveBeenCalled()
+        recovered.enqueue([WHISPER])
+        await recovered.whenIdle()
         expect(recovered.getState(WHISPER)).toEqual({ status: 'ready' })
+        expect(selfTest).toHaveBeenCalledTimes(1)
         expect(JSON.parse(readFileSync(marker(WHISPER), 'utf8')).version).toBe('2')
         expect(packMatches(previous, join(root, WHISPER, '1'))).toBe(true)
+        expect(packMatches(nextVersion, join(root, WHISPER, '2'))).toBe(true)
+        expect(server.requests.length).toBe(before)
+      })
+
+      it('refuses a tampered update and leaves the prior verified version active and byte-identical', async () => {
+        server = await serveFiles()
+        const previous = whisper(server.base)
+        const first = make([previous])
+        first.enqueue([WHISPER])
+        await first.whenIdle()
+        const previousMarker = readFileSync(marker(WHISPER))
+        const priorBytes = previous.files.map((file) => readFileSync(join(root, WHISPER, '1', file.path)))
+        await server.close()
+
+        const flipped = Buffer.from(contents['sub/b.bin'])
+        flipped[7] ^= 0xff
+        server = await serve((req, res, i) => {
+          const key = decodeURIComponent((req.url ?? '').replace(/^\/pin\//, ''))
+          rangeHandler(key === 'sub/b.bin' ? flipped : contents[key])(req, res, i)
+        })
+        const nextVersion = { ...whisper(server.base), version: '2' }
+        const selfTest = vi.fn(async () => 'hello world')
+        const next = make([nextVersion], { selfTest })
+        next.enqueue([WHISPER])
+        await next.whenIdle()
+        expect(next.getState(WHISPER)).toEqual({
+          status: 'error',
+          kind: 'tamper'
+        })
+        expect(selfTest).not.toHaveBeenCalled()
+        expect(existsSync(join(root, WHISPER, '2'))).toBe(false)
+        expect(readFileSync(marker(WHISPER))).toEqual(previousMarker)
+        expect(packMatches(previous, join(root, WHISPER, '1'))).toBe(true)
+        expect(previous.files.map((file) => readFileSync(join(root, WHISPER, '1', file.path)))).toEqual(priorBytes)
+
+        // The tampered attempt does not disturb the previous manifest's activation after a restart.
+        const restarted = make([previous])
+        await restarted.initialise()
+        expect(restarted.getState(WHISPER)).toEqual({ status: 'ready' })
+      })
+
+      it('keeps the prior version active when the disk fills mid-update, and only an explicit retry resumes', async () => {
+        server = await serveFiles()
+        const previous = whisper(server.base)
+        const first = make([previous])
+        first.enqueue([WHISPER])
+        await first.whenIdle()
+        const previousMarker = readFileSync(marker(WHISPER))
+        const nextVersion = { ...previous, version: '2' }
+        const before = server.requests.length
+
+        let diskFull = true
+        let writes = 0
+        const openFile = (async (path, flags) => {
+          const handle = await open(path, flags)
+          const actualWrite = handle.write.bind(handle) as (...args: unknown[]) => Promise<unknown>
+          handle.write = (async (...args: unknown[]) => {
+            if (diskFull && ++writes > 1)
+              throw Object.assign(new Error('no space left on device'), {
+                code: 'ENOSPC'
+              })
+            return actualWrite(...args)
+          }) as typeof handle.write
+          return handle
+        }) as typeof open
+        const selfTest = vi.fn(async () => 'hello world')
+        const next = make([nextVersion], { openFile, selfTest })
+        next.enqueue([WHISPER])
+        await next.whenIdle()
+        expect(next.getState(WHISPER)).toMatchObject({
+          status: 'error',
+          kind: 'disk'
+        })
+        expect(selfTest).not.toHaveBeenCalled()
+        expect(existsSync(join(root, WHISPER, '2'))).toBe(false)
+        expect(readFileSync(marker(WHISPER))).toEqual(previousMarker)
+        expect(packMatches(previous, join(root, WHISPER, '1'))).toBe(true)
+        // A full disk is terminal for this attempt: no automatic retry hammered the server.
+        expect(server.requests.length - before).toBeLessThanOrEqual(nextVersion.files.length)
+
+        const restarted = make([previous])
+        await restarted.initialise()
+        expect(restarted.getState(WHISPER)).toEqual({ status: 'ready' })
+
+        // Space is freed; only an explicit enqueue activates the update.
+        diskFull = false
+        const idleRequests = server.requests.length
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        expect(server.requests.length).toBe(idleRequests)
+        expect(next.getState(WHISPER)).toMatchObject({
+          status: 'error',
+          kind: 'disk'
+        })
+        next.enqueue([WHISPER])
+        await next.whenIdle()
+        expect(next.getState(WHISPER)).toEqual({ status: 'ready' })
+        expect(JSON.parse(readFileSync(marker(WHISPER), 'utf8')).version).toBe('2')
+        expect(packMatches(nextVersion, join(root, WHISPER, '2'))).toBe(true)
+      })
+
+      it('restores the prior version when the replacement rename fails after the old pack was moved aside', async () => {
+        server = await serveFiles()
+        const previous = whisper(server.base)
+        const first = make([previous])
+        first.enqueue([WHISPER])
+        await first.whenIdle()
+        const previousMarker = readFileSync(marker(WHISPER))
+        const priorBytes = previous.files.map((file) => readFileSync(join(root, WHISPER, '1', file.path)))
+
+        // Occupying the destination with a non-empty directory makes the staging-to-final rename fail.
+        const replacing = make([previous], {
+          onActivationStep: (step) => {
+            if (step === 'old-moved-aside') {
+              mkdirSync(join(root, WHISPER, '1'), { recursive: true })
+              writeFileSync(join(root, WHISPER, '1', 'squatter.bin'), 'x')
+            }
+          }
+        })
+        replacing.repair(WHISPER)
+        await replacing.whenIdle()
+        expect(replacing.getState(WHISPER)).toMatchObject({ status: 'error' })
+        expect(replacing.getState(WHISPER)).not.toEqual({ status: 'ready' })
+        expect(readFileSync(marker(WHISPER))).toEqual(previousMarker)
+        expect(packMatches(previous, join(root, WHISPER, '1'))).toBe(true)
+        expect(existsSync(join(root, WHISPER, '1', 'squatter.bin'))).toBe(false)
+        expect(previous.files.map((file) => readFileSync(join(root, WHISPER, '1', file.path)))).toEqual(priorBytes)
+        expect(asideDirs()).toEqual([])
+
+        const restarted = make([previous])
+        await restarted.initialise()
+        expect(restarted.getState(WHISPER)).toEqual({ status: 'ready' })
       })
     })
 
@@ -952,6 +1349,78 @@ describe('speech-pack engine', () => {
       await engine.whenIdle()
       expect(engine.getState(PARAKEET)).toMatchObject({ status: 'error', kind: 'http' })
     })
+  })
+})
+
+describe('speech-pack engine evict (G87)', () => {
+  it('evict removes only that component and the resolver reports not-installed', async () => {
+    server = await serveFiles()
+    const w = whisper(server.base)
+    const p = parakeetFiles(server.base)
+    const engine = make([w, p])
+    engine.enqueue([WHISPER, PARAKEET])
+    await engine.whenIdle()
+    const sibling = join(dir, 'meetings', 'note.txt')
+    mkdirSync(join(dir, 'meetings'), { recursive: true })
+    writeFileSync(sibling, 'keep')
+    const events: string[] = []
+    engine.subscribe(({ id, state }) => events.push(`${id}:${state.status}`))
+
+    const result = await engine.evict(WHISPER)
+
+    expect(result.ok).toBe(true)
+    // Measured from the files on disk: the pack files plus the marker, never less than the pinned weights.
+    expect(result.ok && result.bytesFreed).toBeGreaterThanOrEqual(total(w))
+    expect(existsSync(join(root, WHISPER))).toBe(false)
+    expect(existsSync(join(root, '.staging', WHISPER))).toBe(false)
+    expect((await resolveSpeechPack(root, w)).status).toBe('not-installed')
+    expect(engine.getState(WHISPER)).toEqual({ status: 'not-installed' })
+    expect(events).toContain(`${WHISPER}:not-installed`)
+    expect(packMatches(p, join(root, PARAKEET, '1'))).toBe(true)
+    expect((await resolveSpeechPack(root, p)).status).toBe('ready')
+    expect(readFileSync(sibling, 'utf8')).toBe('keep')
+  })
+
+  it('evict reports absent when nothing is installed', async () => {
+    server = await serveFiles()
+    const engine = make([whisper(server.base)])
+    expect(await engine.evict(WHISPER)).toEqual({ ok: false, reason: 'absent' })
+  })
+
+  it('evict refuses while the component is queued or downloading', async () => {
+    server = await serveFiles()
+    const w = whisper(server.base)
+    const engine = make([w])
+    engine.enqueue([WHISPER])
+    expect(await engine.evict(WHISPER)).toEqual({ ok: false, reason: 'busy' })
+    await engine.whenIdle()
+    expect(engine.getState(WHISPER)).toEqual({ status: 'ready' })
+    expect(packMatches(w, join(root, WHISPER, '1'))).toBe(true)
+  })
+
+  it('evict refuses a symlinked component directory instead of following it', async () => {
+    server = await serveFiles()
+    const w = whisper(server.base)
+    const engine = make([w])
+    const outside = join(dir, 'outside')
+    mkdirSync(outside, { recursive: true })
+    writeFileSync(join(outside, 'x.txt'), 'keep')
+    mkdirSync(root, { recursive: true })
+    symlinkSync(outside, join(root, WHISPER), 'dir')
+    expect(await engine.evict(WHISPER)).toEqual({ ok: false, reason: 'failed' })
+    expect(readFileSync(join(outside, 'x.txt'), 'utf8')).toBe('keep')
+  })
+
+  it('a crash after the rename leaves an evict-* entry that initialise sweeps', async () => {
+    server = await serveFiles()
+    const w = whisper(server.base)
+    const leftover = join(root, '.staging', WHISPER, 'evict-0123')
+    mkdirSync(leftover, { recursive: true })
+    writeFileSync(join(leftover, 'a.bin'), contents['a.bin'])
+    const engine = make([w])
+    await engine.initialise()
+    expect(existsSync(leftover)).toBe(false)
+    expect(engine.getState(WHISPER)).toEqual({ status: 'not-installed' })
   })
 })
 

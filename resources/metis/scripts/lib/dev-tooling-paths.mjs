@@ -8,7 +8,8 @@
 // M2-0074 / M2-0169: resources/graphify_runner.py is the only graphify file allowed to ship.
 export const ALLOWED_PATHS = ['resources/graphify_runner.py']
 
-const PYTHON_INTERPRETER = /^(pythonw?\d*(\.\d+)*(\.exe)?|libpython\d.*|python\d+(\.dll|\.zip|\._pth)|python\d*\.framework)$/
+const PYTHON_INTERPRETER =
+  /^(pythonw?\d*(\.\d+)*(\.exe)?|libpython\d.*|python\d+(\.dll|\.zip|\._pth)|python\d*\.framework)$/
 
 /** Why a single path segment is forbidden, or null when it is fine. */
 function segmentViolation(segment) {
@@ -20,7 +21,10 @@ function segmentViolation(segment) {
 
 /** Normalise a path to lower-case forward slashes with no leading "./" or "/". */
 function normalise(path) {
-  return path.replace(/\\/g, '/').replace(/^(\.\/|\/)+/, '').toLowerCase()
+  return path
+    .replace(/\\/g, '/')
+    .replace(/^(\.\/|\/)+/, '')
+    .toLowerCase()
 }
 
 /** The forbidden-tooling findings in a list of package-relative paths: [{ path, reason }]. */

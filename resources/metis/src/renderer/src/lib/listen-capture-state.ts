@@ -83,6 +83,11 @@ export function captureHealthIfCurrent<T>(currentEpoch: number, eventEpoch: numb
   return currentEpoch === eventEpoch ? next : current
 }
 
+/** A speaker label belongs only to the meeting epoch that dispatched its async embedding request. */
+export function speakerEmbedResultIsStale(requestEpoch: number, currentEpoch: number): boolean {
+  return requestEpoch !== currentEpoch
+}
+
 export function sameCaptureHealth(left: CaptureHealth | null, right: CaptureHealth | null): boolean {
   return (
     left === right ||
@@ -116,7 +121,9 @@ export function shouldShowNoSpeechWarning(
 export function listenSpeechEngine(engine: unknown, cloudProvider?: unknown): Capture['engine'] | null {
   if (engine === 'whisper' || engine === 'parakeet' || engine === 'apple') return engine
   if (engine !== 'cloud') return null
-  return cloudProvider === 'cloudflare-nova3' || cloudProvider === 'soniox' ? cloudProvider : null
+  return cloudProvider === 'cloudflare-nova3' || cloudProvider === 'deepgram-nova3' || cloudProvider === 'soniox'
+    ? cloudProvider
+    : null
 }
 
 function requestedTracksFor(source: unknown): Track[] {
@@ -222,4 +229,32 @@ export function degradedAfterMicRecovery(
 
 export function themRecoveryFailureIsNoop(error: string | null, captureDegraded: CaptureDegraded | null): boolean {
   return error !== null && captureDegraded !== null
+}
+
+type NoteSlots = { error: string | null; captureDegraded: CaptureDegraded | null }
+
+/** The microphone side is down: one note in both banner slots (the same text keeps the exact-string clears working). */
+export function micLostState<T extends NoteSlots>(state: T, note: string): T {
+  return { ...state, error: note, captureDegraded: { side: 'you', note, permission: false } }
+}
+
+/** The microphone reopened: drop its own lost/exhausted notes and fall back to the 'them' degradation if any. */
+export function micRecoveredState<T extends NoteSlots>(
+  state: T,
+  lostNotes: readonly string[],
+  themDegraded: CaptureDegraded | null,
+  wantsSystem: boolean,
+  hasThemChannel: boolean
+): T {
+  return {
+    ...state,
+    error: state.error !== null && lostNotes.includes(state.error) ? null : state.error,
+    captureDegraded: degradedAfterMicRecovery(state.captureDegraded, themDegraded, wantsSystem, hasThemChannel)
+  }
+}
+
+/** The audio source a capture asked for, from its requested tracks (both when unknown, as a resumed capture assumes). */
+export function audioSourceForTracks(requested: readonly Track[]): 'mic' | 'system' | 'both' {
+  if (requested.length === 2) return 'both'
+  return requested[0] === 'microphone' ? 'mic' : requested[0] === 'system' ? 'system' : 'both'
 }

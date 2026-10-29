@@ -85,9 +85,9 @@ describe('MQA-250 — npm install failure advice', () => {
       [
         'npm error code EEXIST',
         'npm error syscall mkdir',
-        "npm error path /Users/kennys/.npm/_cacache/content-v2/sha512/79/da",
+        'npm error path /Users/example/.npm/_cacache/content-v2/sha512/79/da',
         'npm error errno EEXIST',
-        "npm error Invalid response body while trying to fetch https://registry.npmjs.org/eventsource-parser: EACCES: permission denied, mkdir '/Users/kennys/.npm/_cacache/content-v2/sha512/79/da'"
+        "npm error Invalid response body while trying to fetch https://registry.npmjs.org/eventsource-parser: EACCES: permission denied, mkdir '/Users/example/.npm/_cacache/content-v2/sha512/79/da'"
       ].join('\n')
     )
     expect(out).toMatch(/npm cache is owned by root/i)
@@ -103,7 +103,7 @@ describe('MQA-250 — npm install failure advice', () => {
       [
         'npm error code EACCES',
         'npm error syscall mkdir',
-        "npm error path /usr/local/lib/node_modules/@openai",
+        'npm error path /usr/local/lib/node_modules/@openai',
         "npm error Error: EACCES: permission denied, mkdir '/usr/local/lib/node_modules/@openai'"
       ].join('\n')
     )

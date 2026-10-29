@@ -19,7 +19,14 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const MATERIAL_PATH = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src', 'main', 'embedded-key-material.json')
+const MATERIAL_PATH = join(
+  dirname(fileURLToPath(import.meta.url)),
+  '..',
+  '..',
+  'src',
+  'main',
+  'embedded-key-material.json'
+)
 
 // AES-GCM authentication tag length, in bytes. Pinned to the full 16 (128 bits) and enforced on BOTH
 // encrypt and decrypt so a truncated tag can never be accepted — a shorter tag weakens forgery resistance
@@ -30,7 +37,8 @@ const GCM_TAG_LENGTH = 16
  *  silently-wrong parameter would produce a blob the runtime cannot decrypt, which is worse than failing. */
 export function loadMaterial() {
   const m = JSON.parse(readFileSync(MATERIAL_PATH, 'utf8'))
-  if (m.algorithm !== 'aes-256-gcm') throw new Error(`embedded-key-material.json: unexpected algorithm "${m.algorithm}"`)
+  if (m.algorithm !== 'aes-256-gcm')
+    throw new Error(`embedded-key-material.json: unexpected algorithm "${m.algorithm}"`)
   if (m.kdf !== 'scrypt') throw new Error(`embedded-key-material.json: unexpected kdf "${m.kdf}"`)
   if (typeof m.appId !== 'string' || !m.appId) throw new Error('embedded-key-material.json: missing appId')
   if (typeof m.obfuscationSecret !== 'string' || m.obfuscationSecret.length < 16) {

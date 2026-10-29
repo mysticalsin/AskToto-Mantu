@@ -8,10 +8,17 @@ import { BrainIndexSchema } from '@shared/brain'
 import type { StreamHandlers, StreamOptions, StreamHandle } from '../llm/shared'
 import { MAX_INGEST_ATTEMPTS } from '../infra/scheduler/policy'
 import { clearApiKey, getSettings, setApiKey, setSettings } from '../store'
-import { brainBackfillProgress, ingestFailureCounts, ingestFailureDetails, startBackfill, type BackfillStartOptions } from './ingest'
+import {
+  brainBackfillProgress,
+  ingestFailureCounts,
+  ingestFailureDetails,
+  startBackfill,
+  type BackfillStartOptions
+} from './ingest'
 import { readIndex } from './store'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
+import { installSpeechReadPolicy } from './__fixtures__/speech-read-policy'
 
 vi.mock('electron')
 
@@ -28,27 +35,38 @@ const userTrigger: BackfillStartOptions = { trigger: 'user' }
 describe('brain ingest resilience (T6 6a/6b)', () => {
   let userData: string
   let meetingsFolder: string
+  let restoreSpeechReadPolicy = (): void => {}
 
   const waitForIdle = async (): Promise<void> => {
-    await vi.waitFor(() => {
-      expect(brainBackfillProgress().running).toBe(false)
-    }, { timeout: 10_000 })
+    // Not a fixed 10 s poll: a loaded Windows runner can spend longer than that in index/entity file I/O. Await the real
+    // drain/finalization promises each pass (they may not be registered yet on the first one, hence the loop). A genuine
+    // hang is bounded by the test's own timeout.
+    while (brainBackfillProgress().running) {
+      await settleBrainWritesForTests()
+      if (brainBackfillProgress().running) await new Promise((resolve) => setTimeout(resolve, 10))
+    }
     await settleBrainWritesForTests()
+    expect(brainBackfillProgress().running).toBe(false)
   }
 
-  const respondError = (message: string) => (opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
-    queueMicrotask(() => opts.handlers.onError(message))
-    return { abort: () => {} }
-  }
-  const respondJson = (json = '{}') => (opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
-    queueMicrotask(() => {
-      opts.handlers.onDelta(json)
-      opts.handlers.onDone({})
-    })
-    return { abort: () => {} }
-  }
+  const respondError =
+    (message: string) =>
+    (opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
+      queueMicrotask(() => opts.handlers.onError(message))
+      return { abort: () => {} }
+    }
+  const respondJson =
+    (json = '{}') =>
+    (opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
+      queueMicrotask(() => {
+        opts.handlers.onDelta(json)
+        opts.handlers.onDone({})
+      })
+      return { abort: () => {} }
+    }
 
   beforeEach(() => {
+    restoreSpeechReadPolicy = installSpeechReadPolicy()
     useStorageForTests()
     userData = mkdtempSync(join(tmpdir(), 'asktoto-resilience-test-'))
     meetingsFolder = mkdtempSync(join(tmpdir(), 'asktoto-resilience-meetings-'))
@@ -74,14 +92,30 @@ describe('brain ingest resilience (T6 6a/6b)', () => {
   })
 
   afterEach(async () => {
-    // The queue draining is not the same as the writes landing: the last job’s index.json record is
-    // still on ingest.ts’s serialized lane at that moment. Await it, or the stale write lands during
-    // the NEXT test (and races this rmSync — ENOTEMPTY on the Windows CI runner).
-    await settleBrainWritesForTests()
-    rmSync(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
-    rmSync(meetingsFolder, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
-    vi.unstubAllEnvs()
-    vi.restoreAllMocks()
+    try {
+      // The queue draining is not the same as the writes landing: the last job’s index.json record is
+      // still on ingest.ts’s serialized lane at that moment. Await it, or the stale write lands during
+      // the NEXT test (and races this rmSync — ENOTEMPTY on the Windows CI runner).
+      await settleBrainWritesForTests()
+    } finally {
+      try {
+        rmSync(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+      } finally {
+        try {
+          rmSync(meetingsFolder, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+        } finally {
+          try {
+            vi.unstubAllEnvs()
+          } finally {
+            try {
+              vi.restoreAllMocks()
+            } finally {
+              restoreSpeechReadPolicy()
+            }
+          }
+        }
+      }
+    }
   })
 
   it('fails over to the next eligible provider on a transport failure without needing the same-provider reminder retry', async () => {
@@ -89,7 +123,9 @@ describe('brain ingest resilience (T6 6a/6b)', () => {
     setApiKey('anthropic', 'fake-anthropic-key')
     setApiKey('openai', 'fake-openai-key')
 
-    createStreamMock.mockImplementationOnce(respondError('503 Service Unavailable')).mockImplementationOnce(respondJson())
+    createStreamMock
+      .mockImplementationOnce(respondError('503 Service Unavailable'))
+      .mockImplementationOnce(respondJson())
 
     expect(await startBackfill()).toEqual({ queued: 1 })
     await waitForIdle()

@@ -1,0 +1,306 @@
+import type { SpeechPackProgress } from '@shared/speech-pack'
+import { BACKUP_MIN_FIRST_ATTEMPT_MS, backupBackoff } from '../../../infra/scheduler/speech-backup-schedule'
+import type {
+  AutoBackupPorts,
+  BackupAction,
+  BackupActionResult,
+  BackupState,
+  BackupStatus,
+  BackupBlockReason
+} from './auto-backup-types'
+import type { PackageRuntimeContract } from './package-contract'
+import type { AutoBackupAdmitResult } from './service-auto-backup'
+import { freshBackupState, type SpeechBackupErrorKind, type SpeechBackupState } from './speech-backup-state'
+
+/**
+ * The automatic on-device speech backup (LS-2): pure scheduling logic over injected ports. A lean install uses cloud
+ * speech by default and downloads the pinned Parakeet model in the background at low priority; this module decides
+ * when to try, how long to wait after a failure and what to tell the user. It never touches the network, the disk or
+ * a timer itself. The service admits the transfer (`admitAutoBackup`), the engine moves and verifies the bytes, and
+ * `infra/scheduler/speech-backup-schedule.ts` owns the single outer timer. Every event it audits is content-free.
+ */
+export const AUTO_BACKUP_MAX_BYTES_PER_SECOND = 2 * 1024 * 1024
+const RECHECK_MS = 15_000
+const SOON_MS = 5_000
+const DISK_RECHECK_MS = 60 * 60_000
+
+export type {
+  AutoBackupPorts,
+  BackupAction,
+  BackupActionResult,
+  BackupAuditEvent,
+  BackupBlockReason,
+  BackupState,
+  BackupStatus
+} from './auto-backup-types'
+
+/** The backup exists only on a verified lean package; full and development packages bundle Parakeet. */
+export function shouldArmAutoBackup(contract: PackageRuntimeContract): boolean {
+  return contract.status === 'verified' && contract.profile === 'lean'
+}
+
+export function createAutoBackup(ports: AutoBackupPorts) {
+  let state: SpeechBackupState | null = null
+  let cancelTimer: (() => void) | null = null
+  let unsubscribe: (() => void) | null = null
+  let stopped = false
+  let inFlight = false
+  let started = false
+  let downloadEvents = 0
+  let ready = false
+  let blocked: BackupBlockReason | null = null
+  let diskWaitBytes: number | null = null
+  let status: BackupStatus = { state: 'waiting', bytesDone: 0, bytesTotal: ports.bytesTotal, nextAttemptAt: null }
+
+  const setStatus = (next: Partial<BackupStatus> & { state: BackupState }): void => {
+    status = { bytesDone: status.bytesDone, bytesTotal: ports.bytesTotal, nextAttemptAt: null, ...next }
+    try {
+      ports.onStatus?.({ ...status })
+    } catch {
+      // A broken observer must not change the schedule.
+    }
+  }
+  const persist = async (patch: Partial<SpeechBackupState>): Promise<void> => {
+    if (!state) return
+    state = { ...state, ...patch }
+    await ports.store.save(state).catch(() => undefined)
+  }
+  const clearTimer = (): void => {
+    cancelTimer?.()
+    cancelTimer = null
+  }
+  const schedule = (ms: number): void => {
+    clearTimer()
+    if (stopped) return
+    cancelTimer = ports.arm(ms, () => void attempt())
+  }
+  const soon = (): void => {
+    setStatus({ state: 'waiting' })
+    schedule(SOON_MS)
+  }
+  /** Drops the partial download (no resume) and gives the next transfer a new scope; the verified pack is never touched. */
+  const discard = async (): Promise<void> => {
+    await ports.discardPartial().catch(() => undefined)
+    await persist({ resumeScope: freshBackupState(ports.newScope).resumeScope })
+  }
+  /** The status of a verified pack: off when the user turned the backup off, otherwise ready. */
+  const readyStatus = (): void =>
+    setStatus(state?.userDisabled ? { state: 'off' } : { state: 'ready', bytesDone: ports.bytesTotal })
+  const markReady = async (announce: boolean): Promise<void> => {
+    inFlight = false
+    ready = true
+    diskWaitBytes = null
+    readyStatus()
+    if (announce) ports.audit('speech.backup.ready', { componentId: ports.componentId })
+    await persist({ attempts: 0, consecutiveTamper: 0, lastErrorKind: null, nextAttemptAt: null })
+  }
+  const applyBlock = (): boolean => {
+    const reason = ports.blockReason()
+    if (reason === null) return false
+    if (blocked !== reason) {
+      blocked = reason
+      clearTimer()
+      // A block (or turning the backup off) discards the partial, even if the transfer was already paused by the
+      // policy change; only a quit, or a policy change that still allows the transfer, leaves it paused.
+      if (!ready) void discard()
+      ports.audit('speech.backup.blocked', { reason })
+    }
+    setStatus({ state: 'blocked-by-policy', bytesDone: ready ? ports.bytesTotal : status.bytesDone })
+    return true
+  }
+
+  async function attempt(): Promise<void> {
+    cancelTimer = null
+    if (stopped || !state || inFlight || ready) return
+    if (state.userDisabled) return setStatus({ state: 'off' })
+    if (await ports.isReady().catch(() => false)) return markReady(false)
+    if (applyBlock()) return
+    if (ports.captureActive()) {
+      setStatus({ state: 'waiting' })
+      return schedule(RECHECK_MS)
+    }
+    if (diskWaitBytes !== null) {
+      const free = await ports.freeBytes().catch(() => 0)
+      if (free < diskWaitBytes) return schedule(DISK_RECHECK_MS)
+    }
+    inFlight = true
+    started = false
+    downloadEvents = 0
+    const result = await ports.admit({
+      componentId: ports.componentId,
+      manifestIdentity: ports.manifestIdentity,
+      resumeScope: state.resumeScope
+    })
+    if (stopped) return
+    if (!result.ok) {
+      inFlight = false
+      return onRefused(result.reason)
+    }
+    setStatus({ state: 'waiting', bytesDone: status.bytesDone })
+  }
+
+  async function onRefused(reason: Extract<AutoBackupAdmitResult, { ok: false }>['reason']): Promise<void> {
+    if (reason === 'already-ready') return markReady(false)
+    if (reason === 'capture-active' || reason === 'busy') {
+      setStatus({ state: 'waiting' })
+      return schedule(reason === 'busy' ? SOON_MS : RECHECK_MS)
+    }
+    if (reason === 'policy-blocked' || reason === 'egress-blocked') {
+      if (!applyBlock()) {
+        blocked = reason === 'egress-blocked' ? 'egress' : 'policy'
+        ports.audit('speech.backup.blocked', { reason: blocked })
+        setStatus({ state: 'blocked-by-policy' })
+      }
+      return
+    }
+    if (reason !== 'closing') await fail('http')
+  }
+
+  async function fail(
+    kind: SpeechBackupErrorKind,
+    bytes?: { requiredBytes?: number; freeBytes?: number }
+  ): Promise<void> {
+    if (!state) return
+    inFlight = false
+    const attempts = kind === 'disk' ? state.attempts : state.attempts + 1
+    const consecutiveTamper = kind === 'tamper' ? state.consecutiveTamper + 1 : 0
+    const plan = backupBackoff({ attempt: attempts, kind, consecutiveTamper, random: ports.random })
+    const nextAttemptAt = plan.delayMs === null ? null : ports.now() + plan.delayMs
+    diskWaitBytes = kind === 'disk' ? (bytes?.requiredBytes ?? 0) : null
+    setStatus({
+      state: kind === 'disk' ? 'needs-space' : plan.terminal ? 'failed' : 'retrying',
+      nextAttemptAt,
+      ...(kind === 'disk' ? { requiredBytes: bytes?.requiredBytes, freeBytes: bytes?.freeBytes } : {})
+    })
+    ports.audit('speech.backup.failed', { componentId: ports.componentId, kind, attempt: attempts })
+    if (plan.delayMs !== null) schedule(plan.delayMs)
+    await persist({ attempts, consecutiveTamper, lastErrorKind: kind, nextAttemptAt })
+  }
+
+  async function onError(): Promise<void> {
+    if (stopped || !inFlight) return
+    const engineState = ports.engineState()
+    const kind = engineState.status === 'error' ? engineState.kind : 'http'
+    if (kind === 'cancelled' || kind === 'policy') {
+      inFlight = false
+      if (state?.userDisabled || blocked !== null) return
+      if (kind === 'policy' && applyBlock()) return
+      setStatus({ state: 'waiting' })
+      return schedule(RECHECK_MS)
+    }
+    await fail(kind, engineState.status === 'error' ? engineState : undefined)
+  }
+
+  const onProgress = (progress: SpeechPackProgress): void => {
+    if (stopped || progress.componentId !== ports.componentId || !inFlight) return
+    if (progress.state === 'downloading') {
+      // The engine's first event is its own zero; the second reports the bytes already on disk, so it is the resume point.
+      downloadEvents += 1
+      if (!started && downloadEvents >= 2) {
+        started = true
+        ports.audit('speech.backup.started', {
+          componentId: ports.componentId,
+          bytesTotal: progress.bytesTotal,
+          resumedBytes: progress.bytesDone
+        })
+      }
+      setStatus({ state: 'downloading', bytesDone: progress.bytesDone, bytesTotal: progress.bytesTotal })
+    } else if (progress.state === 'verifying' || progress.state === 'self-testing') {
+      setStatus({ state: 'verifying', bytesDone: progress.bytesTotal, bytesTotal: progress.bytesTotal })
+    } else if (progress.state === 'ready') {
+      void markReady(true)
+    } else if (progress.state === 'paused') {
+      // Paused by a meeting (the capture fence), the user or a policy block: not a failure. Range resumes it later.
+      inFlight = false
+      if (state?.userDisabled || blocked !== null) return
+      setStatus({ state: 'waiting', bytesDone: status.bytesDone })
+      schedule(RECHECK_MS)
+    } else if (progress.state === 'error') {
+      void onError()
+    }
+  }
+
+  return {
+    /** Loads the persisted schedule and arms the first attempt (at least 60 s after launch). */
+    async start(): Promise<void> {
+      let loaded: SpeechBackupState
+      try {
+        loaded = await ports.store.load()
+      } catch {
+        // The saved choice (maybe "turn off backup") cannot be read: fail closed. Never arm, never download and
+        // never write the state file this launch (state stays null, so persist/stop/action all do nothing).
+        if (!stopped) setStatus({ state: 'off' })
+        return
+      }
+      if (stopped) return
+      state = loaded
+      if (state.manifestIdentity !== ports.manifestIdentity) {
+        // No history keeps its fresh scope. A different manifest gets a fresh schedule and a new scope, so no old partial is reused.
+        state =
+          state.manifestIdentity === null
+            ? { ...state, manifestIdentity: ports.manifestIdentity }
+            : {
+                ...freshBackupState(ports.newScope),
+                manifestIdentity: ports.manifestIdentity,
+                userDisabled: state.userDisabled
+              }
+        await ports.store.save(state).catch(() => undefined)
+      }
+      unsubscribe = ports.subscribe(onProgress)
+      if (state.userDisabled) setStatus({ state: 'off' })
+      if (await ports.isReady().catch(() => false)) await markReady(false)
+      if (stopped || ready || applyBlock() || state.userDisabled) return
+      const wait = Math.max(BACKUP_MIN_FIRST_ATTEMPT_MS, (state.nextAttemptAt ?? 0) - ports.now())
+      setStatus({ state: state.lastErrorKind ? 'retrying' : 'waiting', nextAttemptAt: state.nextAttemptAt })
+      schedule(wait)
+    },
+    /** Called on the existing 1 s authority poll: stops a transfer that a policy change forbids, and resumes after it clears. */
+    refresh(): void {
+      if (stopped || !state) return
+      if (applyBlock()) return
+      if (blocked === null) return
+      blocked = null
+      if (ready || state.userDisabled) readyStatus()
+      else if (!inFlight) soon()
+    },
+    async action(action: BackupAction): Promise<BackupActionResult> {
+      if (!state || stopped) return { ok: false, reason: 'unavailable' }
+      if (ports.blockReason() !== null) return { ok: false, reason: 'policy-blocked' }
+      if (action === 'backup-disable') {
+        clearTimer()
+        setStatus({ state: 'off', bytesDone: ready ? ports.bytesTotal : 0 })
+        // Persist first: state.userDisabled is set synchronously, so the cancel event that follows is not mistaken for a failure.
+        await persist({ userDisabled: true })
+        if (!ready) await discard()
+        ports.audit('speech.backup.disabled_by_user', {})
+        return { ok: true }
+      }
+      if (action === 'backup-enable') {
+        if (state.userDisabled) {
+          await persist({ userDisabled: false })
+          if (ready) readyStatus()
+          else if (!inFlight) soon()
+        }
+        return { ok: true }
+      }
+      if (state.userDisabled) return { ok: false, reason: 'unavailable' }
+      if (ready || inFlight) return { ok: true }
+      await persist({ attempts: 0, consecutiveTamper: 0, nextAttemptAt: null })
+      soon()
+      return { ok: true }
+    },
+    status: (): BackupStatus => ({ ...status }),
+    /** Cancels the timer and writes the state before the service shuts down. */
+    async stop(): Promise<void> {
+      stopped = true
+      clearTimer()
+      unsubscribe?.()
+      unsubscribe = null
+      if (state) await ports.store.save(state).catch(() => undefined)
+    }
+  }
+}
+/** Whether the on-device backup may be used for fallback or command speech: only a verified, enabled, allowed pack. */
+export const backupUsable = (status: Pick<BackupStatus, 'state'>): boolean => status.state === 'ready'
+
+export type AutoBackup = ReturnType<typeof createAutoBackup>

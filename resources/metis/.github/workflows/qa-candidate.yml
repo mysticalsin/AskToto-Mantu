@@ -7,6 +7,12 @@ name: QA candidate
 # consume these bytes by sha256, and promote-candidate.yml publishes the same bytes. This workflow never
 # signs with a Developer ID, publishes, or pushes a tag.
 #
+# The package profile is the `profile` dispatch input: `full` (the default, exactly the build this lane has always
+# made) or `lean` (G11, opt-in). Lean builds no bundled local model, speech model or inference runtime, so it needs the
+# optional-component download artifacts (owner decision) before it can be the default: a lean install cannot yet
+# fetch Whisper, Parakeet or the local LLM. Lean macOS builds one DMG and zip per architecture; its QA identity zip
+# is arm64 only. Pull request self-tests are always full. scripts/lean-release.mjs runs the lean build plan.
+#
 # A pull request that changes the lane's own files runs it as a self-test. Such a run builds the PR's
 # merge commit and can never be promoted.
 run-name: ${{ github.event_name == 'pull_request' && format('QA candidate self-test (PR {0})', github.event.pull_request.number) || format('QA candidate {0}', inputs.commit) }}
@@ -18,10 +24,20 @@ on:
         description: the dispatched branch's current commit (main or release/1.9.x; full 40-character SHA)
         required: true
         type: string
+      profile:
+        description: package profile to build; full is the default, lean is opt-in (needs the optional-component downloads to be the default)
+        required: false
+        default: full
+        type: choice
+        options:
+          - full
+          - lean
   pull_request:
     paths:
       - .github/workflows/qa-candidate.yml
       - build/qa-identity.electron-builder.yml
+      - scripts/lean-release.mjs
+      - scripts/lib/lean-release-plan.mjs
       - scripts/qa/provenance.mjs
       - scripts/qa/release-line.mjs
       - scripts/qa/st-1.mjs
@@ -55,6 +71,10 @@ concurrency:
 defaults:
   run:
     shell: bash
+
+env:
+  # full unless a dispatch asks for lean; a pull request self-test has no inputs and is always full.
+  METIS_CANDIDATE_PROFILE: ${{ inputs.profile || 'full' }}
 
 jobs:
   guard:
@@ -136,14 +156,20 @@ jobs:
     name: Build ${{ matrix.variant }}
     needs: guard
     runs-on: macos-latest
+    # Binds the QA identity and QA enrolment secrets to a named environment (no Developer ID here).
+    environment: qa-candidate
     timeout-minutes: 120
     strategy:
       matrix:
         include:
           - variant: mac
             script: dist
+            arches: arm64 x64
+            flags: ''
           - variant: mac-qa-identity
             script: dist:qa-identity
+            arches: arm64
+            flags: --qa-identity
     steps:
       - name: Build once
         run: |
@@ -174,6 +200,7 @@ jobs:
       - run: npm ci
       # Same key as build.yml. fetch-models.mjs reuses cached files only after its exact manifest gate.
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        if: inputs.profile != 'lean'
         with:
           path: |
             resources/models
@@ -218,8 +245,26 @@ jobs:
             exit 1
           fi
           echo "ASKTOTO_MAC_SIGN_IDENTITY=$fingerprint" >> "$GITHUB_ENV"
+      - name: Build the lean ${{ matrix.variant }} installers
+        if: inputs.profile == 'lean'
+        run: |
+          for arch in ${{ matrix.arches }}; do
+            node scripts/lean-release.mjs mac "$arch" ${{ matrix.flags }}
+          done
+        env:
+          # scripts/lean-release.mjs runs embed-operator-enroll-token.mjs --qa for --qa-identity. Unset, the QA
+          # build enrols through SSO only. The plain variant never embeds a token.
+          METIS_OPERATOR_ENROLL_TOKEN_QA: ${{ secrets.METIS_OPERATOR_ENROLL_TOKEN_QA }}
+          METIS_OPERATOR_ENROLL_URL_QA: ${{ vars.METIS_OPERATOR_ENROLL_URL_QA }}
       - name: Build the ${{ matrix.variant }} installers
+        if: inputs.profile != 'lean'
         run: npm run ${{ matrix.script }}
+        env:
+          # QA-identity builds embed a `staging`-channel enrolment token (dist:qa-identity runs
+          # embed-operator-enroll-token.mjs --qa). Unset, the QA build enrols through SSO only. The plain `dist`
+          # variant never embeds a token.
+          METIS_OPERATOR_ENROLL_TOKEN_QA: ${{ secrets.METIS_OPERATOR_ENROLL_TOKEN_QA }}
+          METIS_OPERATOR_ENROLL_URL_QA: ${{ vars.METIS_OPERATOR_ENROLL_URL_QA }}
       - name: Refuse any installer over GitHub's per-asset limit
         run: npm run check:release
         env:
@@ -273,6 +318,7 @@ jobs:
           cache: npm
       - run: npm ci
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        if: inputs.profile != 'lean'
         with:
           path: |
             resources/models
@@ -282,7 +328,11 @@ jobs:
             resources/local-llm
           key: runtime-assets-${{ runner.os }}-${{ hashFiles('scripts/fetch-models.mjs', 'resources/runtime-assets-manifest.json') }}-${{ hashFiles('scripts/fetch-llama-server.mjs') }}-${{ hashFiles('scripts/fetch-local-model.mjs', 'scripts/local-model-assets.mjs') }}
       # No signing secret reaches this job, so electron-builder leaves both installers unsigned.
+      - name: Build the lean win installers
+        if: inputs.profile == 'lean'
+        run: node scripts/lean-release.mjs win x64
       - name: Build the win installers
+        if: inputs.profile != 'lean'
         run: npm run dist:win
       - name: Refuse any installer over GitHub's per-asset limit
         run: npm run check:release
@@ -407,6 +457,11 @@ jobs:
               [ "$(shasum -a 1 "$RUNNER_TEMP/certificate/c0" | cut -d' ' -f1)" = "$expected" ] \
                 || { echo "::error::$installer is not signed with the QA certificate its provenance records."; exit 1; }
             fi
+            # Lean only: the hosted macOS runner is Apple Silicon. An Intel installer is verified above by sha256 and
+            # signature, and at build time by the lean package gates; launching it needs an Intel host.
+            case "$name" in
+              *-x64.*) echo "::notice::$name targets Intel and is not launched on this Apple Silicon runner."; continue ;;
+            esac
             ASKTOTO_MAC_LAUNCH_GATE=1 node scripts/check-packaged-launch.mjs "$app" \
               --report "launch-reports/$name.launch.json" \
               --installer "$name" \
@@ -422,6 +477,7 @@ jobs:
           status=0
           for installer in assets/*; do
             name=$(basename "$installer")
+            case "$name" in *-x64.*) continue ;; esac
             sha=$(jq -r --arg v "$VARIANT" --arg n "$name" '.builds[] | select(.variant == $v) | .assets[] | select(.name == $n) | .sha256' provenance/provenance.json)
             jq -e --arg n "$name" --arg h "$sha" '.installer == $n and .verdict == "PASS" and .artifact_sha256 == $h' "launch-reports/$name.launch.json" > /dev/null \
               || { echo "::error::$name has no PASS launch report bound to its provenance sha256."; status=1; }
@@ -715,7 +771,9 @@ jobs:
         if: always()
         run: |
           mkdir -p stat-flags-report
-          dmg=$(find assets-mac -maxdepth 1 -name '*.dmg' -print -quit)
+          # Lean holds one DMG per architecture (this runner is arm64); full holds one universal DMG.
+          dmg=$(find assets-mac -maxdepth 1 -name '*-arm64.dmg' -print -quit)
+          [ -n "$dmg" ] || dmg=$(find assets-mac -maxdepth 1 -name '*.dmg' -print -quit)
           if [ -z "$dmg" ]; then
             echo "::error::candidate-mac did not contain a dmg."
             exit 1
@@ -1021,7 +1079,8 @@ jobs:
       - name: Install the DMG into a fresh directory
         id: install
         run: |
-          dmgs=(assets/*.dmg)
+          dmgs=(assets/*-arm64.dmg)
+          [ -e "${dmgs[0]}" ] || dmgs=(assets/*.dmg)
           if [ "${#dmgs[@]}" -ne 1 ] || [ ! -f "${dmgs[0]}" ]; then
             echo "::error::candidate-mac must hold exactly one DMG, found ${#dmgs[@]}."
             exit 1

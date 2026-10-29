@@ -52,6 +52,7 @@ vi.mock('node:child_process', async (importActual) => {
 const managedMock = vi.hoisted(() => ({
   managedCliEntry: vi.fn((): { entry: string; version: string } | null => null),
   managedCliCommand: vi.fn((): { command: string; args: string[]; env: Record<string, string> } | null => null),
+  requireManagedNodePath: vi.fn((): string => '/managed-node/bin/node'),
   installManagedCli: vi.fn(
     async (_id: string, onProgress: (p: { phase: string }) => void): Promise<{ entry: string; version: string }> => {
       onProgress({ phase: 'downloading' })
@@ -86,7 +87,11 @@ function setPlatform(p: NodeJS.Platform): void {
 
 /** A fake ChildProcess: real Readable streams (so readline's createInterface behaves exactly as it
  *  does against a real spawn) wrapped in a real EventEmitter. */
-function fakeChild(): { child: EventEmitter & { stdout: PassThrough; stderr: PassThrough; kill: ReturnType<typeof vi.fn> }; stdout: PassThrough; stderr: PassThrough } {
+function fakeChild(): {
+  child: EventEmitter & { stdout: PassThrough; stderr: PassThrough; kill: ReturnType<typeof vi.fn> }
+  stdout: PassThrough
+  stderr: PassThrough
+} {
   const stdout = new PassThrough()
   const stderr = new PassThrough()
   const child = Object.assign(new EventEmitter(), { stdout, stderr, kill: vi.fn() })
@@ -97,7 +102,8 @@ const tick = (): Promise<void> => new Promise((r) => setImmediate(r))
 
 describe('parseWhereOutput — Windows `where` stdout parsing', () => {
   it('returns the first line ending in .cmd', () => {
-    const out = 'C:\\Users\\tony\\AppData\\Roaming\\npm\\claude.cmd\r\nC:\\Users\\tony\\AppData\\Roaming\\npm\\claude\r\n'
+    const out =
+      'C:\\Users\\tony\\AppData\\Roaming\\npm\\claude.cmd\r\nC:\\Users\\tony\\AppData\\Roaming\\npm\\claude\r\n'
     expect(parseWhereOutput(out)).toBe('C:\\Users\\tony\\AppData\\Roaming\\npm\\claude.cmd')
   })
 
@@ -343,9 +349,7 @@ describe('isCmdShim / cmdShimSpawn / resolveSpawnTarget — Windows shim launch 
   it('succeeds when the bin path contains spaces, parens, or an ampersand — quoted, not rejected', () => {
     // The resolved bin path is never free text (it comes from resolveBin), so a legitimate install
     // location like "Program Files (x86)" or a "R&D" account profile must still be launchable.
-    expect(() =>
-      cmdShimSpawn('C:\\Program Files (x86)\\nodejs\\claude.cmd', ['-p'])
-    ).not.toThrow()
+    expect(() => cmdShimSpawn('C:\\Program Files (x86)\\nodejs\\claude.cmd', ['-p'])).not.toThrow()
     expect(() => cmdShimSpawn('C:\\Users\\R&D\\AppData\\Roaming\\npm\\claude.cmd', [])).not.toThrow()
     const r = cmdShimSpawn('C:\\Users\\Smith (IT)\\AppData\\Roaming\\npm\\claude.cmd', ['-p'])
     expect(r.args[3]).toBe('""C:\\Users\\Smith (IT)\\AppData\\Roaming\\npm\\claude.cmd" "-p""')
@@ -426,6 +430,21 @@ describe('isCmdShim / cmdShimSpawn / resolveSpawnTarget — Windows shim launch 
     else process.env.SystemRoot = savedSystemRoot
   })
 
+  it('resolveSpawnTarget runs a managed-CLI entry on the managed Node, with no ELECTRON_RUN_AS_NODE', () => {
+    const entry = '/tmp/managed-cli/claude/package/cli.js'
+    const target = resolveSpawnTarget(entry, ['-p'])
+    expect(target).toEqual({ command: '/managed-node/bin/node', args: [entry, '-p'], env: {} })
+    expect(target.command).not.toBe(process.execPath)
+    expect(target.env).not.toHaveProperty('ELECTRON_RUN_AS_NODE')
+  })
+
+  it('resolveSpawnTarget surfaces a missing managed Node instead of falling back to Electron-as-node', () => {
+    managedMock.requireManagedNodePath.mockImplementationOnce(() => {
+      throw new Error('bundled Node is missing')
+    })
+    expect(() => resolveSpawnTarget('/tmp/managed-cli/codex/bin/codex.js', ['exec'])).toThrow(/bundled Node is missing/)
+  })
+
   it('resolveSpawnTarget leaves a plain unix bin untouched (mac/Linux path stays byte-identical)', () => {
     expect(resolveSpawnTarget('/usr/local/bin/claude', ['-p', '--model', 'opus'])).toEqual({
       command: '/usr/local/bin/claude',
@@ -436,7 +455,7 @@ describe('isCmdShim / cmdShimSpawn / resolveSpawnTarget — Windows shim launch 
 
 describe('INSTALL_PERMISSION_ERROR_RE — routes global-install failures to the Terminal/console fallback', () => {
   it('matches mac/Linux EACCES', () => {
-    expect(INSTALL_PERMISSION_ERROR_RE.test('Error: EACCES: permission denied, mkdir \'/usr/local/lib\'')).toBe(true)
+    expect(INSTALL_PERMISSION_ERROR_RE.test("Error: EACCES: permission denied, mkdir '/usr/local/lib'")).toBe(true)
   })
 
   it('matches Windows EPERM', () => {

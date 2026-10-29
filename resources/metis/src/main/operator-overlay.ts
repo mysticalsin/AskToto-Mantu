@@ -1,11 +1,13 @@
 import { inspectBundleResponse } from '@shared/bundle-response'
 import { HUMANIZER_SKILL_ID, isBuiltinConversationMode, type ModeSkillId } from '@shared/mode-skills'
-import { operatorUrlConfigured, resolveOperatorBaseUrl, resolveOperatorCredential } from '@shared/operator'
+import { resolveOperatorBaseUrl } from '@shared/operator'
+import { operatorManagedCredential } from './operator-seat'
 import { applyOverlaySkillFile } from './mode-skills'
 import { hashOperatorId, operatorHmacHeaders } from './operator-hmac-sign'
 import { getDurableMachineId } from './license'
 import { verifyOperatorSkillPack } from './operator-skill-verify'
 import { mainLog } from './logger'
+import { lateBoundFetch } from './net/late-fetch'
 
 const POLL_MS = 6 * 60 * 60 * 1000
 
@@ -16,13 +18,13 @@ export interface OverlayRuntimeSettings {
 }
 
 let pollTimer: ReturnType<typeof setInterval> | null = null
-let fetchImpl: typeof fetch = fetch
+let fetchImpl: typeof fetch = lateBoundFetch
 let manifestGeneration = 0
 let manifestConnection = ''
 const pendingManifests = new Set<AbortController>()
 
 export function setOperatorOverlayFetchForTests(fn: typeof fetch | null): void {
-  fetchImpl = fn ?? fetch
+  fetchImpl = fn ?? lateBoundFetch
 }
 
 export function stopOperatorOverlayPoll(): void {
@@ -45,7 +47,7 @@ function resolveUrl(settings: OverlayRuntimeSettings, env = process.env): string
 }
 
 function resolveSecret(settings: OverlayRuntimeSettings, env = process.env): string {
-  return resolveOperatorCredential(settings, env)
+  return operatorManagedCredential(settings, env)
 }
 
 function isOverlaySkillId(id: string): id is ModeSkillId {
@@ -55,7 +57,7 @@ function isOverlaySkillId(id: string): id is ModeSkillId {
 export async function pullOperatorSkillManifest(settings: OverlayRuntimeSettings): Promise<number> {
   const url = resolveUrl(settings)
   const secret = resolveSecret(settings)
-  if (!operatorUrlConfigured(settings) || !secret) {
+  if (!url || !secret) {
     invalidateManifests()
     return 0
   }
@@ -76,7 +78,9 @@ export async function pullOperatorSkillManifest(settings: OverlayRuntimeSettings
   const headers = operatorHmacHeaders(secret, hashOperatorId(machineId), '')
   try {
     const res = await fetchImpl(`${url}/v1/skills/manifest`, {
-      method: 'GET', headers, redirect: 'manual',
+      method: 'GET',
+      headers,
+      redirect: 'manual',
       signal: AbortSignal.any([abort.signal, AbortSignal.timeout(15_000)])
     })
     const text = await res.text()
@@ -135,7 +139,7 @@ export function applySignedSkillPack(token: string, publicKeyRaw?: string): bool
 export function startOperatorOverlayPoll(getSettings: () => OverlayRuntimeSettings): void {
   stopOperatorOverlayPoll()
   const settings = getSettings()
-  if (!operatorUrlConfigured(settings) || !resolveSecret(settings)) return
+  if (!resolveUrl(settings) || !resolveSecret(settings)) return
   void pullOperatorSkillManifest(settings).catch((e) => mainLog.warn('[operator] manifest poll failed:', e))
   pollTimer = setInterval(() => {
     void pullOperatorSkillManifest(getSettings()).catch((e) => mainLog.warn('[operator] manifest poll failed:', e))

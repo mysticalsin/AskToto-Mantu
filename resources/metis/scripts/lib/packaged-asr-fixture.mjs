@@ -37,9 +37,12 @@ export function inspectWav(bytes) {
   const { audioFormat, channels, sampleRate, bitsPerSample } = format
   const sampleBytes = bitsPerSample / 8
   const read =
-    audioFormat === 1 && bitsPerSample === 16 ? (at) => data.bytes.readInt16LE(at) / 32768
-      : audioFormat === 1 && bitsPerSample === 8 ? (at) => (data.bytes.readUInt8(at) - 128) / 128
-        : audioFormat === 3 && bitsPerSample === 32 ? (at) => data.bytes.readFloatLE(at)
+    audioFormat === 1 && bitsPerSample === 16
+      ? (at) => data.bytes.readInt16LE(at) / 32768
+      : audioFormat === 1 && bitsPerSample === 8
+        ? (at) => (data.bytes.readUInt8(at) - 128) / 128
+        : audioFormat === 3 && bitsPerSample === 32
+          ? (at) => data.bytes.readFloatLE(at)
           : null
   if (!read || channels < 1 || sampleRate < 1) {
     throw new Error(`unsupported WAVE format ${audioFormat}/${bitsPerSample}-bit/${channels}ch/${sampleRate}Hz`)
@@ -67,8 +70,10 @@ export function fixtureProblem(bytes) {
   } catch (error) {
     return `unreadable WAV: ${error instanceof Error ? error.message : String(error)}`
   }
-  if (info.dataBytes < info.declaredDataBytes) return `truncated: ${info.dataBytes} of ${info.declaredDataBytes} data bytes`
-  if (info.durationMs < MIN_FIXTURE_DURATION_MS) return `too short: ${info.durationMs} ms < ${MIN_FIXTURE_DURATION_MS} ms`
+  if (info.dataBytes < info.declaredDataBytes)
+    return `truncated: ${info.dataBytes} of ${info.declaredDataBytes} data bytes`
+  if (info.durationMs < MIN_FIXTURE_DURATION_MS)
+    return `too short: ${info.durationMs} ms < ${MIN_FIXTURE_DURATION_MS} ms`
   if (info.rms < MIN_FIXTURE_RMS) return `silent: RMS ${info.rms.toFixed(5)} < ${MIN_FIXTURE_RMS}`
   return null
 }
@@ -76,8 +81,18 @@ export function fixtureProblem(bytes) {
 /** The fixture's size, format, duration and energy as plain numbers, or its size and why it is unreadable. */
 export function fixtureFacts(bytes) {
   try {
-    const { fileBytes, sampleRate, channels, bitsPerSample, dataBytes, declaredDataBytes, durationMs, rms } = inspectWav(bytes)
-    return { fileBytes, sampleRate, channels, bitsPerSample, dataBytes, declaredDataBytes, durationMs, rms: Number(rms.toFixed(4)) }
+    const { fileBytes, sampleRate, channels, bitsPerSample, dataBytes, declaredDataBytes, durationMs, rms } =
+      inspectWav(bytes)
+    return {
+      fileBytes,
+      sampleRate,
+      channels,
+      bitsPerSample,
+      dataBytes,
+      declaredDataBytes,
+      durationMs,
+      rms: Number(rms.toFixed(4))
+    }
   } catch (error) {
     return { fileBytes: Buffer.byteLength(bytes), error: error instanceof Error ? error.message : String(error) }
   }
@@ -86,8 +101,10 @@ export function fixtureFacts(bytes) {
 /** One line for fixtureFacts(): size, format, duration and energy. Content-free. */
 function formatFixture(facts) {
   if (facts.error !== undefined) return `${facts.fileBytes} bytes, unreadable WAV (${facts.error})`
-  return `${facts.fileBytes} bytes, ${facts.sampleRate} Hz ${facts.bitsPerSample}-bit ${facts.channels}ch, ` +
+  return (
+    `${facts.fileBytes} bytes, ${facts.sampleRate} Hz ${facts.bitsPerSample}-bit ${facts.channels}ch, ` +
     `${facts.durationMs} ms, RMS ${facts.rms.toFixed(4)}`
+  )
 }
 
 /** One line describing the fixture: size, format, duration and energy. Content-free. */
@@ -96,7 +113,8 @@ export function describeFixture(bytes) {
 }
 
 /** Main-log tags that record the import pipeline, its ASR helpers and its storage reads. */
-const PIPELINE_LOG = /\[(?:import|import-jobs|import-decoder|whisper-host|whisper-import|parakeet|parakeet-host|asr-assets|asr-model|dataless|storage)\]/
+const PIPELINE_LOG =
+  /\[(?:import|import-jobs|import-decoder|whisper-host|whisper-import|parakeet|parakeet-host|asr-assets|asr-model|dataless|storage)\]/
 
 /**
  * What the gate saw of one import, as a plain JSON-serializable record (the shape a content-free JSON
@@ -114,17 +132,25 @@ export function importReport({ engine, job, meeting, fixture, observed, afterSeq
         id: request.id,
         sequence: request.sequence,
         pcmBytes: request.pcmBytes ?? null,
-        ...(request.error ? { outcome: 'error', error: request.error }
-          : request.complete ? { outcome: 'result', resultChars: String(request.text ?? '').length } : { outcome: 'pending' })
+        ...(request.error
+          ? { outcome: 'error', error: request.error }
+          : request.complete
+            ? { outcome: 'result', resultChars: String(request.text ?? '').length }
+            : { outcome: 'pending' })
       }))
   )
   return {
     engine,
     job: { state: job?.state ?? 'missing', error: job?.error ?? null, file: !!job?.file },
-    recallRead: meeting === undefined ? null : { ok: meeting?.ok === true, error: meeting?.error ?? null, lines: meeting?.lines?.length ?? 0 },
+    recallRead:
+      meeting === undefined
+        ? null
+        : { ok: meeting?.ok === true, error: meeting?.error ?? null, lines: meeting?.lines?.length ?? 0 },
     fixture,
     asrRequests,
-    mainLog: String(mainLog ?? '').split(/\r?\n/).filter((line) => PIPELINE_LOG.test(line))
+    mainLog: String(mainLog ?? '')
+      .split(/\r?\n/)
+      .filter((line) => PIPELINE_LOG.test(line))
   }
 }
 
@@ -138,9 +164,15 @@ export function importDiagnostics(input) {
   ]
   if (!asrRequests.length) out.push('asr requests: none observed')
   for (const request of asrRequests) {
-    const outcome = request.outcome === 'error' ? `error=${JSON.stringify(request.error)}`
-      : request.outcome === 'result' ? `result chars=${request.resultChars}` : 'pending'
-    out.push(`asr request: host=${request.host ?? 'unknown'} pid=${request.pid ?? 'unknown'} id=${request.id} seq=${request.sequence} pcmBytes=${request.pcmBytes ?? 'none'} ${outcome}`)
+    const outcome =
+      request.outcome === 'error'
+        ? `error=${JSON.stringify(request.error)}`
+        : request.outcome === 'result'
+          ? `result chars=${request.resultChars}`
+          : 'pending'
+    out.push(
+      `asr request: host=${request.host ?? 'unknown'} pid=${request.pid ?? 'unknown'} id=${request.id} seq=${request.sequence} pcmBytes=${request.pcmBytes ?? 'none'} ${outcome}`
+    )
   }
   if (!mainLog.length) out.push('main log: no import/ASR/storage lines')
   for (const line of mainLog) out.push(`main log: ${line}`)

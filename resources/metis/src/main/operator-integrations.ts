@@ -15,14 +15,17 @@
 import { hashOperatorId, operatorHmacHeaders } from './operator-hmac-sign'
 import { getDurableMachineId } from './license'
 import { inspectBundleResponse } from '@shared/bundle-response'
-import { resolveOperatorBaseUrl, resolveOperatorCredential } from '@shared/operator'
+import { resolveOperatorBaseUrl } from '@shared/operator'
+import { operatorManagedCredential } from './operator-seat'
 import {
   parseOperatorIntegrationsResponse,
   type OperatorIntegration,
   type OperatorIntegrationKind
 } from '@shared/operator-entitlements'
-import { connectMcp, pushToMcp, type McpPushResult } from './mcp/mcpClient'
+import { connectMcp, type McpPushResult } from './mcp/mcpClient'
+import { mcpCallRuntime, pushTransport } from './features/connectors/mcp-call-runtime'
 import { mainLog } from './logger'
+import { lateBoundFetch } from './net/late-fetch'
 
 const REFRESH_INTERVAL_MS = 6 * 60 * 60 * 1000
 /** A brokered row's gateway token lives 1 h on the Worker; refetch well inside that so the MCP client
@@ -100,9 +103,9 @@ export function reconcileOperatorMcpRegistry(
   return next
 }
 
-let fetchImpl: typeof fetch = fetch
+let fetchImpl: typeof fetch = lateBoundFetch
 export function setOperatorIntegrationsFetchForTests(fn: typeof fetch | null): void {
-  fetchImpl = fn ?? fetch
+  fetchImpl = fn ?? lateBoundFetch
 }
 
 let integrationsCache: OperatorIntegrationsCache = emptyOperatorIntegrationsCache()
@@ -138,7 +141,7 @@ async function refreshOperatorMcpTools(): Promise<void> {
         if (generation !== connectionGeneration) return
         const stillCurrent = mcpRegistry.get(id)
         if (!stillCurrent || stillCurrent.baseUrl !== reg.baseUrl || stillCurrent.credential !== reg.credential) return
-        mcpRegistry.set(id, { ...stillCurrent, tools: result.ok ? result.tools ?? [] : [] })
+        mcpRegistry.set(id, { ...stillCurrent, tools: result.ok ? (result.tools ?? []) : [] })
       } catch (e) {
         mainLog.warn(`[operator-integrations] tool discovery failed for ${reg.label}:`, e)
       }
@@ -160,7 +163,7 @@ export interface OperatorIntegrationsSettings {
 
 function useConnection(settings: OperatorIntegrationsSettings): { url: string; secret: string } | null {
   const url = resolveOperatorBaseUrl(settings)
-  const secret = resolveOperatorCredential(settings)
+  const secret = operatorManagedCredential(settings)
   const identity = url && secret ? `${url}\n${secret}` : ''
   if (identity !== connectionIdentity) {
     resetOperatorIntegrationsState()
@@ -196,7 +199,9 @@ export async function fetchOperatorIntegrations(
       const deviceId = hashOperatorId(machineId)
       const headers = operatorHmacHeaders(secret, deviceId, '')
       const res = await fetchImpl(`${url}/v1/integrations`, {
-        method: 'GET', headers, redirect: 'manual',
+        method: 'GET',
+        headers,
+        redirect: 'manual',
         signal: AbortSignal.any([abort.signal, AbortSignal.timeout(15_000)])
       })
       if (generation !== connectionGeneration) return null
@@ -286,14 +291,22 @@ export function operatorMcpServer(id: string): OperatorMcpRegistration | null {
 export async function callOperatorMcpTool(
   id: string,
   toolName: string,
-  args: Record<string, unknown>
+  args: Record<string, unknown>,
+  ownerWebContentsId?: number
 ): Promise<McpPushResult> {
   const reg = mcpRegistry.get(id)
   if (!reg) return { ok: false, error: 'This Operator connection is not available.' }
   if (reg.tools && !reg.tools.includes(toolName)) {
     return { ok: false, error: `Unknown ${reg.label} tool.` }
   }
-  return pushToMcp(reg.baseUrl, reg.credential, {}, toolName, args, reg.label)
+  // G64: an Operator tool is classified like any other (unknown means irreversible) and waits for the confirm card.
+  return mcpCallRuntime().write({
+    target: { source: 'operator', connectionKind: id, connectionId: id, label: reg.label },
+    toolName,
+    args,
+    ...(ownerWebContentsId !== undefined ? { ownerWebContentsId } : {}),
+    transport: pushTransport(reg.baseUrl, reg.credential, {}, reg.label)
+  })
 }
 
 // ── CRM push credential substitution (PLAN.md P2.2b #3) ──────────────────────────────────────────────
@@ -323,7 +336,12 @@ export function operatorCrmCredentialFor(connectionKind: string): OperatorCrmCre
   const integration = operatorIntegrationFor(connectionKind as OperatorIntegrationKind)
   if (!integration || !integration.baseUrl || !integration.credential) return null
   const reg = mcpRegistry.get(integration.id)
-  return { endpointUrl: integration.baseUrl, apiKey: integration.credential, label: integration.label, tools: reg?.tools ?? [] }
+  return {
+    endpointUrl: integration.baseUrl,
+    apiKey: integration.credential,
+    label: integration.label,
+    tools: reg?.tools ?? []
+  }
 }
 
 /** Pure decision: which credential actually got used for a CRM push, for the ingest event's

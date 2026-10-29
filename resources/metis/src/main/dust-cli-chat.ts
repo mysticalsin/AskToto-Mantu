@@ -12,7 +12,7 @@ import { spawn } from 'node:child_process'
 import { existsSync, writeFileSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DUST_SPOTLIGHT_REF_AGENT_ID } from '@shared/ipc'
-import { humanizeNpmInstallError } from '@shared/managed-npm'
+import { MANAGED_NODE_MISSING_CLI_ERROR, humanizeNpmInstallError } from '@shared/managed-npm'
 import { dustAgentUnavailableMessage } from '@shared/quick-actions'
 import { installManagedCli, managedCliEntry, type CliInstallProgress } from './cli-installer'
 import { ensureManagedNode, resolveManagedNode, vcredistExePath, vcredistQuietArgs } from './managed-node'
@@ -58,9 +58,7 @@ export function classifyDustCliChatFailure(text: string, opts?: { cliInstalled?:
   if (!opts?.cliInstalled || /cannot find|enoent|not installed|no such file.*dust|managed dust cli/i.test(text)) {
     if (/enoent|not installed|cannot find|no such file/i.test(blob)) return 'missing-cli'
   }
-  if (
-    /agent not found|no agent found matching|no agents available|agent with sid .* not found/i.test(blob)
-  ) {
+  if (/agent not found|no agent found matching|no agents available|agent with sid .* not found/i.test(blob)) {
     return 'missing-agent'
   }
   if (/authentication required|run `dust login`|re-log/i.test(blob)) return 'auth'
@@ -78,7 +76,8 @@ export function spotlightRefMissingAgentMessage(): string {
 export function messageForDustCliKind(kind: DustChatKind, fallback: string): string {
   if (kind === 'missing-cli') return spotlightRefMissingCliMessage()
   if (kind === 'missing-agent') return spotlightRefMissingAgentMessage()
-  if (kind === 'auth') return 'Dust is not signed in. Open Settings → AI and click Set up Dust to install the CLI and sign in.'
+  if (kind === 'auth')
+    return 'Dust is not signed in. Open Settings → AI and click Set up Dust to install the CLI and sign in.'
   return fallback
 }
 
@@ -109,10 +108,7 @@ export function parseDustChatStdout(stdout: string): { agentAnswer?: string; err
   return { raw: stdout, agentAnswer: trimmed }
 }
 
-export function projectNameForDataAndAiAsk(
-  prompt: string,
-  projectNames: readonly string[]
-): string | undefined {
+export function projectNameForDataAndAiAsk(prompt: string, projectNames: readonly string[]): string | undefined {
   if (!/\bdata\b.*\bai\b|\bai\b.*\bdata\b|data and ai/i.test(prompt)) return undefined
   const exact = projectNames.find((n) => n.trim().toLowerCase() === 'data and ai')
   if (exact) return exact
@@ -126,24 +122,23 @@ export interface DustCliSpawnPlan {
 }
 
 /**
- * How to spawn the managed Dust CLI. Uses portable Node when present so keytar loads.
- * Falls back to Electron-as-node only when no portable Node exists (dev Linux).
+ * How to spawn the managed Dust CLI: always the vendored managed Node (so keytar loads). With no managed
+ * Node the plan is an honest 'missing-node' error — never Electron-as-node.
  */
-export function planManagedDustSpawn(cliArgs: string[]): DustCliSpawnPlan | { error: 'missing-cli' } {
+export function planManagedDustSpawn(cliArgs: string[]): DustCliSpawnPlan | { error: 'missing-cli' | 'missing-node' } {
   const found = managedCliEntry('dust')
   if (!found) return { error: 'missing-cli' }
   const node = resolveManagedNode()
-  if (node) {
-    return { command: node.node, args: [found.entry, ...cliArgs], env: {} }
-  }
-  return {
-    command: process.execPath,
-    args: [found.entry, ...cliArgs],
-    env: { ELECTRON_RUN_AS_NODE: '1' }
-  }
+  if (!node) return { error: 'missing-node' }
+  return { command: node.node, args: [found.entry, ...cliArgs], env: {} }
 }
 
-/** Write a tiny ESM seeder next to the installed CLI so keytar (same Node ABI) stores the Métis session. */
+/**
+ * Write a tiny ESM seeder next to the installed CLI so keytar (same Node ABI) stores the Métis session.
+ * `--clear-if-match` is the inverse (D9-3): it deletes the three dust-cli items, but only when the stored
+ * access_token is the very token Métis seeded (DUST_API_KEY). A different token is the user's own CLI
+ * session and is left alone; keytar failing to load simply exits non-zero.
+ */
 export function writeDustKeytarSeedScript(packageDir: string): string {
   const dest = join(packageDir, '.metis-seed-session.mjs')
   mkdirSync(dirname(dest), { recursive: true })
@@ -154,6 +149,14 @@ export function writeDustKeytarSeedScript(packageDir: string): string {
       'const token = process.env.DUST_API_KEY',
       'const workspace = process.env.DUST_WORKSPACE_ID',
       'const [region] = process.argv.slice(2)',
+      'if (region === "--clear-if-match") {',
+      '  const stored = token ? await keytar.getPassword("dust-cli", "access_token") : null',
+      '  if (stored && stored === token) {',
+      '    for (const account of ["access_token", "workspace_sid", "region"]) await keytar.deletePassword("dust-cli", account)',
+      '    console.log("cleared")',
+      '  } else console.log("kept")',
+      '  process.exit(0)',
+      '}',
       'if (!token || !workspace) { console.error("missing token or workspace"); process.exit(2) }',
       'await keytar.setPassword("dust-cli", "access_token", token)',
       'await keytar.setPassword("dust-cli", "workspace_sid", workspace)',
@@ -207,6 +210,59 @@ export async function ensureManagedDustCli(
   }
 }
 
+/**
+ * The token Disconnect may clean out of the shared dust-cli keychain, or '' when it must not touch it. Only a
+ * session Métis minted itself (OAuth) was seeded by Métis. A session imported from the user's own CLI
+ * ("Import CLI session") holds the user's own login, so it is never cleaned, even though the tokens match.
+ * Read the origin BEFORE the disconnect resets it.
+ */
+export function seededDustTokenForDisconnect(origin: string | undefined, token: string): string {
+  return origin === 'oauth' ? token : ''
+}
+
+/**
+ * Disconnect cleanup (D9-3): the Spotlight seed copies Métis's Dust token into the global `dust-cli`
+ * keychain service, which survives a disconnect. Remove those items, but only while they still hold
+ * `token` (Métis's token as it was before the key was cleared). Never throws and tolerates a missing CLI:
+ * nothing seeded means nothing to clean.
+ */
+export async function clearSeededDustCliSession(token: string): Promise<{ cleared: boolean }> {
+  if (!token) return { cleared: false }
+  const found = managedCliEntry('dust')
+  if (!found) return { cleared: false }
+  try {
+    const plan = planManagedDustSpawn([])
+    if ('error' in plan) return { cleared: false }
+    const seed = writeDustKeytarSeedScript(dirname(found.entry))
+    return await new Promise<{ cleared: boolean }>((resolve) => {
+      const child = spawn(plan.command, [seed, '--clear-if-match'], {
+        env: { ...process.env, ...plan.env, ...dustChatEnv({ apiKey: token }) },
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe']
+      })
+      let out = ''
+      child.stdout?.on('data', (d: Buffer) => {
+        out += d.toString('utf8')
+      })
+      const t = setTimeout(() => {
+        killWindowsProcessTree(child.pid)
+        child.kill('SIGTERM')
+        resolve({ cleared: false })
+      }, 15_000)
+      child.once('close', (code) => {
+        clearTimeout(t)
+        resolve({ cleared: code === 0 && out.includes('cleared') })
+      })
+      child.once('error', () => {
+        clearTimeout(t)
+        resolve({ cleared: false })
+      })
+    })
+  } catch {
+    return { cleared: false }
+  }
+}
+
 const CHAT_TIMEOUT_MS = 180_000
 
 export async function runManagedDustChat(opts: {
@@ -216,8 +272,11 @@ export async function runManagedDustChat(opts: {
   baseUrl?: string
   projectName?: string
   onProgress?: (p: CliInstallProgress) => void
+  signal?: AbortSignal
 }): Promise<{ ok: true; text: string } | { ok: false; kind: DustChatKind; error: string }> {
+  if (opts.signal?.aborted) return { ok: false, kind: 'error', error: 'Dust chat canceled.' }
   const ensured = await ensureManagedDustCli(opts.onProgress)
+  if (opts.signal?.aborted) return { ok: false, kind: 'error', error: 'Dust chat canceled.' }
   if (!ensured.ok) {
     return { ok: false, kind: 'missing-cli', error: messageForDustCliKind('missing-cli', ensured.error) }
   }
@@ -234,6 +293,7 @@ export async function runManagedDustChat(opts: {
 
   const plan = planManagedDustSpawn(argv)
   if ('error' in plan) {
+    if (plan.error === 'missing-node') return { ok: false, kind: 'error', error: MANAGED_NODE_MISSING_CLI_ERROR }
     return { ok: false, kind: 'missing-cli', error: spotlightRefMissingCliMessage() }
   }
 
@@ -245,13 +305,12 @@ export async function runManagedDustChat(opts: {
 
   const packageDir = dirname(ensured.entry)
   const seed = writeDustKeytarSeedScript(packageDir)
-  const nodeBin = plan.env.ELECTRON_RUN_AS_NODE ? process.execPath : plan.command
   if (existsSync(seed) && opts.apiKey && opts.workspaceId) {
     await new Promise<void>((resolve) => {
       // MQA-315: process command lines are visible to process-inspection tools. The child already
       // receives these credentials through its dedicated environment, never argv or the script file.
-      const child = spawn(nodeBin, [seed, dustRegionFromBaseUrl(opts.baseUrl)], {
-        env: { ...env, ...(plan.env.ELECTRON_RUN_AS_NODE ? { ELECTRON_RUN_AS_NODE: '1' } : {}) },
+      const child = spawn(plan.command, [seed, dustRegionFromBaseUrl(opts.baseUrl)], {
+        env,
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe']
       })
@@ -271,6 +330,7 @@ export async function runManagedDustChat(opts: {
     })
   }
 
+  if (opts.signal?.aborted) return { ok: false, kind: 'error', error: 'Dust chat canceled.' }
   return new Promise((resolve) => {
     const child = spawn(plan.command, plan.args, {
       env,

@@ -6,7 +6,7 @@
  * logged. When there's no token (SSO unconfigured, signed out, or consent not yet granted) we return
  * needsConsent so the UI can offer a one-click connect (re-runs sign-in) instead of erroring.
  */
-import { getGraphToken } from './auth'
+import { getGraphToken, getGraphTokenOutcome } from './auth'
 import { auditLog } from './logger'
 import type { CalendarEvent, CalendarTodayResult } from '@shared/ipc'
 import { safeHref } from '@shared/safe-url'
@@ -96,9 +96,35 @@ function toEvent(ev: any): CalendarEvent {
 }
 
 export async function calendarToday(tz: string): Promise<CalendarTodayResult> {
+  // Legacy renderer path keeps the token-only contract (getGraphToken); health metadata is connector-only.
   const token = await getGraphToken(['Calendars.Read'])
   if (!token) return { ok: false, needsConsent: true }
+  const { healthSignal: _healthSignal, ...legacy } = await fetchCalendarToday(token, tz)
+  return legacy
+}
 
+export type CalendarConnectorResult = CalendarTodayResult & {
+  healthSignal?: 'consent_required' | 'transient_failure' | 'operation_succeeded'
+}
+
+/** Connector-only variant keeps provider outcome metadata in main; the legacy renderer result remains unchanged. */
+export async function calendarTodayForConnector(tz: string): Promise<CalendarConnectorResult> {
+  let outcome: Awaited<ReturnType<typeof getGraphTokenOutcome>>
+  try {
+    outcome = await getGraphTokenOutcome(['Calendars.Read'])
+  } catch {
+    return { ok: false, error: 'Calendar unavailable — try again.', healthSignal: 'transient_failure' }
+  }
+  if (!outcome.ok) {
+    if (outcome.reason === 'transient') {
+      return { ok: false, error: 'Calendar unavailable — try again.', healthSignal: 'transient_failure' }
+    }
+    return { ok: false, needsConsent: true, healthSignal: 'consent_required' }
+  }
+  return fetchCalendarToday(outcome.token, tz)
+}
+
+async function fetchCalendarToday(token: string, tz: string): Promise<CalendarConnectorResult> {
   const zone = safeTimeZone(tz)
 
   try {
@@ -110,13 +136,21 @@ export async function calendarToday(tz: string): Promise<CalendarTodayResult> {
       headers: { Authorization: `Bearer ${token}`, Prefer: `outlook.timezone="${zone}"` },
       signal: AbortSignal.timeout(GRAPH_TIMEOUT_MS)
     })
-    if (res.status === 401 || res.status === 403) return { ok: false, needsConsent: true }
-    if (!res.ok) return { ok: false, error: 'Calendar unavailable — try again.' }
+    if (res.status === 401 || res.status === 403) {
+      return { ok: false, needsConsent: true, healthSignal: 'consent_required' }
+    }
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: 'Calendar unavailable — try again.',
+        ...(res.status >= 500 ? { healthSignal: 'transient_failure' as const } : {})
+      }
+    }
     const data = (await res.json()) as { value?: unknown[] }
     const events = Array.isArray(data.value) ? data.value.map(toEvent) : []
     auditLog('calendar.read', { count: events.length }) // metadata only — never the event bodies
-    return { ok: true, events }
+    return { ok: true, events, healthSignal: 'operation_succeeded' }
   } catch {
-    return { ok: false, error: 'Calendar unavailable — try again.' }
+    return { ok: false, error: 'Calendar unavailable — try again.', healthSignal: 'transient_failure' }
   }
 }

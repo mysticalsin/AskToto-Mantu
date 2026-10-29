@@ -6,6 +6,7 @@ import {
   readFileSync,
   writeFileSync,
   existsSync,
+  readdirSync,
   renameSync,
   statSync
 } from 'node:fs'
@@ -24,6 +25,7 @@ import {
   updateMeetingRecap,
   renameMeeting,
   setMeetingCrmPushed,
+  setMeetingPushMarker,
   setMeetingConfidential,
   isMeetingConfidentialOnDisk,
   meetingTextNeedsRecap,
@@ -32,6 +34,7 @@ import {
   HYDRATION_FAILED_MSG
 } from './recall'
 import { meetingOpenTarget } from './history-actions'
+import { publishMeetingCard, wikiDir } from './brain/publish'
 import type { Settings, SaveMeeting } from '@shared/ipc'
 import type { RecallHydration } from '@shared/recall-hydration'
 import { useStorageForTests } from './infra/storage/meetings-storage'
@@ -238,7 +241,7 @@ describe('recall — managed summary-only meetings', () => {
     const file = basename(saved)
 
     expect((await listMeetings()).map((meeting) => meeting.file)).toContain(file)
-    expect((await searchMeetings('processing region')).map((meeting) => meeting.file)).toContain(file)
+    expect((await searchMeetings('processing region')).hits.map((meeting) => meeting.file)).toContain(file)
     expect(readFileSync(saved, 'utf8')).not.toContain('VERBATIM_MUST_NOT_SURVIVE')
 
     const firstRead = await recallRead(file)
@@ -431,6 +434,55 @@ describe('recall — sweepExpiredMeetings (retention)', () => {
     expect(remaining.length).toBe(1)
     expect(remaining[0].title).toBe('Recent one')
   })
+
+  it('retention sweep removes the published note card of each expired meeting', async () => {
+    testSettings = { ...testSettings, publishBrainPages: true } as Settings
+    const old = await saveMeeting(testSettings, {
+      title: 'Old pricing call',
+      mode: 'meeting',
+      startedAt: Date.now() - 100 * 24 * 60 * 60 * 1000,
+      lines: [{ speaker: 'them', text: 'Quote the enterprise tier', t: Date.now() - 100 * 24 * 60 * 60 * 1000 }],
+      recap: '## Overview:\nPricing was discussed.'
+    })
+    const recent = await saveMeeting(testSettings, {
+      title: 'Recent pricing call',
+      mode: 'meeting',
+      startedAt: Date.now() - 24 * 60 * 60 * 1000,
+      lines: [{ speaker: 'them', text: 'Follow up on the quote', t: Date.now() - 24 * 60 * 60 * 1000 }],
+      recap: '## Overview:\nFollow up.'
+    })
+    await publishMeetingCard(testSettings, basename(old))
+    await publishMeetingCard(testSettings, basename(recent))
+    const cards = (): string[] => readdirSync(join(wikiDir(testSettings), 'meetings'))
+    expect(cards()).toHaveLength(2)
+
+    const purgeGraph = vi.fn(() => true)
+    const rebuildGraph = vi.fn(async () => {})
+    const r = await sweepExpiredMeetings(30, { purgeGraph, rebuildGraph })
+    expect(r.deleted).toBe(1)
+    expect(existsSync(old)).toBe(false)
+    // exactly the expired meeting's card is gone, the recent meeting's card stays
+    expect(cards()).toHaveLength(1)
+    expect(cards()[0]).toContain('recent')
+    // the derived graph still names the deleted meeting, so it is purged and rebuilt once
+    expect(purgeGraph).toHaveBeenCalledTimes(1)
+    expect(rebuildGraph).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not touch the graph when nothing expired', async () => {
+    await saveMeeting(testSettings, {
+      title: 'Fresh',
+      mode: 'meeting',
+      startedAt: Date.now(),
+      lines: [],
+      recap: 'r'
+    })
+    const purgeGraph = vi.fn(() => true)
+    const rebuildGraph = vi.fn(async () => {})
+    expect((await sweepExpiredMeetings(30, { purgeGraph, rebuildGraph })).deleted).toBe(0)
+    expect(purgeGraph).not.toHaveBeenCalled()
+    expect(rebuildGraph).not.toHaveBeenCalled()
+  })
 })
 
 describe('recall — recallRead recap extraction', () => {
@@ -553,6 +605,33 @@ describe('recall — updateMeetingRecap', () => {
       expect(linesOf(read)[1]).toMatchObject({ speaker: 'you', text: 'Agreed, ship Q3' })
       expect(read.title).toBe('Q3 planning sync') // frontmatter untouched by a recap edit
     }
+  })
+
+  it('refuses a recap replace when the final writer admission callback rejects it', async () => {
+    const file = await saveMeeting(testSettings, meeting)
+    const original = readFileSync(file, 'utf8')
+    const refusal = new Error('held import')
+    const beforeReplace = vi.fn(() => {
+      throw refusal
+    })
+
+    await expect(
+      updateMeetingRecap(testSettings, file, 'A replacement recap.', 'complete', beforeReplace)
+    ).rejects.toBe(refusal)
+    expect(beforeReplace).toHaveBeenCalledTimes(1)
+    expect(readFileSync(file, 'utf8')).toBe(original)
+  })
+
+  it.each([null, undefined])('preserves a falsy final writer refusal (%s)', async (refusal) => {
+    const file = await saveMeeting(testSettings, meeting)
+    const original = readFileSync(file, 'utf8')
+
+    await expect(
+      updateMeetingRecap(testSettings, file, 'A replacement recap.', 'complete', () => {
+        throw refusal
+      })
+    ).rejects.toBe(refusal)
+    expect(readFileSync(file, 'utf8')).toBe(original)
   })
 
   it('preserves a transcript recap that uses a Retention heading', async () => {
@@ -763,7 +842,7 @@ describe('recall — undecryptable rows degrade gracefully', () => {
     await saveMeeting(testSettings, goodMeeting)
     writeCorruptEncryptedFile('2024-01-01_000000-corrupt.md')
 
-    const hits = await searchMeetings('decrypts')
+    const { hits } = await searchMeetings('decrypts')
     expect(hits).toHaveLength(1)
     expect(hits[0].title).toBe('Readable meeting')
   })
@@ -937,10 +1016,10 @@ describe('recall — a transient read failure never hides a meeting (MQA-033)', 
     const file = await saveMeeting(testSettings, meeting)
 
     unreadablePaths.add(file)
-    expect(await searchMeetings('march')).toHaveLength(0) // nothing to match on while it can't be read
+    expect((await searchMeetings('march')).hits).toHaveLength(0) // nothing to match on while it can't be read
 
     unreadablePaths.delete(file)
-    const hits = await searchMeetings('march')
+    const { hits } = await searchMeetings('march')
     expect(hits).toHaveLength(1)
     expect(hits[0].title).toBe('Renault kickoff')
   })
@@ -1171,6 +1250,139 @@ describe('setMeetingCrmPushed — the durable "already pushed to the CRM" marker
   })
 })
 
+// Q07 (D4-6): ClickUp and "Book next steps" pushes had only module memory, so a remount or relaunch re-armed
+// them and a second Confirm created a duplicate task in the team tracker. Same durable-marker shape as the CRM.
+describe('setMeetingPushMarker — durable markers for every outbound push (Q07, D4-6)', () => {
+  let folder: string
+  const meeting: SaveMeeting = {
+    title: 'Acme renewal',
+    mode: 'meeting',
+    startedAt: 1_700_000_000_000,
+    lines: [{ speaker: 'them', text: 'Send the revised pricing', t: 1_700_000_000_000 }],
+    recap: 'Agreed to revise pricing.'
+  }
+
+  beforeEach(() => {
+    useStorageForTests()
+    folder = mkdtempSync(join(tmpdir(), 'asktoto-recall-push-'))
+    testSettings = { meetingsFolder: folder, encryptTranscripts: false } as Settings
+  })
+  afterEach(() => rmSync(folder, { recursive: true, force: true }))
+
+  it('push markers round-trip', async () => {
+    const file = await saveMeeting(testSettings, meeting)
+    const name = basename(file)
+    const before = await recallRead(name)
+    expect(before.clickupPushedKey).toBeUndefined()
+    expect(before.nextStepsPushedKeys).toBeUndefined()
+
+    expect(await setMeetingPushMarker(testSettings, name, 'crm_pushed', 'crm1')).toEqual({ ok: true })
+    expect(await setMeetingPushMarker(testSettings, name, 'clickup_pushed', 'click1')).toEqual({ ok: true })
+    expect(await setMeetingPushMarker(testSettings, name, 'next_steps_pushed', 'step1')).toEqual({ ok: true })
+    expect(await setMeetingPushMarker(testSettings, name, 'next_steps_pushed', 'step2')).toEqual({ ok: true })
+    expect(await setMeetingPushMarker(testSettings, name, 'next_steps_pushed', 'step1')).toEqual({ ok: true })
+
+    const text = readFileSync(file, 'utf8')
+    expect(text).toMatch(/^clickup_pushed: click1$/m)
+    expect(text).toMatch(/^next_steps_pushed: step1,step2$/m)
+    const read = await recallRead(name)
+    expect(read.crmPushedKey).toBe('crm1')
+    expect(read.clickupPushedKey).toBe('click1')
+    expect(read.nextStepsPushedKeys).toEqual(['step1', 'step2'])
+  })
+
+  it('keeps the next-steps list within 2 KB, dropping the oldest keys first', async () => {
+    const file = await saveMeeting(testSettings, meeting)
+    const name = basename(file)
+    for (let i = 0; i < 200; i++) {
+      await setMeetingPushMarker(
+        testSettings,
+        name,
+        'next_steps_pushed',
+        `k${String(i).padStart(3, '0')}${'a'.repeat(20)}`
+      )
+    }
+    const line = readFileSync(file, 'utf8').match(/^next_steps_pushed: (.*)$/m)?.[1] ?? ''
+    expect(line.length).toBeGreaterThan(0)
+    expect(line.length).toBeLessThanOrEqual(2048)
+    const read = await recallRead(name)
+    expect(read.nextStepsPushedKeys?.at(-1)).toMatch(/^k199/)
+    expect(read.nextStepsPushedKeys).not.toContain(`k000${'a'.repeat(20)}`)
+  })
+
+  it('refuses an unknown field and any key that could break out of the YAML scalar', async () => {
+    const file = await saveMeeting(testSettings, meeting)
+    const name = basename(file)
+    expect((await setMeetingPushMarker(testSettings, name, 'confidential' as never, 'x1')).ok).toBe(false)
+    for (const bad of ['a\nconfidential: true', 'has: colon', 'UPPER', '', 'x'.repeat(33), 'a,b']) {
+      expect((await setMeetingPushMarker(testSettings, name, 'clickup_pushed', bad)).ok).toBe(false)
+      expect((await setMeetingPushMarker(testSettings, name, 'next_steps_pushed', bad)).ok).toBe(false)
+    }
+    const text = readFileSync(file, 'utf8')
+    expect(text).not.toMatch(/clickup_pushed|next_steps_pushed|confidential/)
+  })
+
+  it('concurrent markers on one meeting keep every one of them', async () => {
+    const file = await saveMeeting(testSettings, meeting)
+    const name = basename(file)
+    await Promise.all([
+      setMeetingPushMarker(testSettings, name, 'next_steps_pushed', 'aa1'),
+      setMeetingPushMarker(testSettings, name, 'next_steps_pushed', 'bb2'),
+      setMeetingPushMarker(testSettings, name, 'clickup_pushed', 'cc3'),
+      setMeetingCrmPushed(testSettings, name, 'dd4')
+    ])
+    const read = await recallRead(name)
+    expect(read.nextStepsPushedKeys?.slice().sort()).toEqual(['aa1', 'bb2'])
+    expect(read.clickupPushedKey).toBe('cc3')
+    expect(read.crmPushedKey).toBe('dd4')
+  })
+})
+
+// Q07 (D4-3): Regenerate and Retry share one handler, so a regeneration silently replaced hand-edited notes.
+// A durable `recap_edited` marker lets Review ask first, across a relaunch.
+describe('updateMeetingRecap — the recap_edited marker (Q07, D4-3)', () => {
+  let folder: string
+  const meeting: SaveMeeting = {
+    title: 'Acme renewal',
+    mode: 'meeting',
+    startedAt: 1_700_000_000_000,
+    lines: [{ speaker: 'them', text: 'Send the revised pricing', t: 1_700_000_000_000 }],
+    recap: 'Generated notes.'
+  }
+
+  beforeEach(() => {
+    useStorageForTests()
+    folder = mkdtempSync(join(tmpdir(), 'asktoto-recall-edited-'))
+    testSettings = { meetingsFolder: folder, encryptTranscripts: false } as Settings
+  })
+  afterEach(() => rmSync(folder, { recursive: true, force: true }))
+
+  it('human recap edit sets recap_edited; a generated write clears it', async () => {
+    const file = await saveMeeting(testSettings, meeting)
+    const name = basename(file)
+    expect((await recallRead(name)).recapEdited).toBeUndefined()
+
+    expect(await updateMeetingRecap(testSettings, name, 'My own wording.')).toEqual({ ok: true })
+    expect(readFileSync(file, 'utf8')).toMatch(/^recap_edited: true$/m)
+    expect((await recallRead(name)).recapEdited).toBe(true)
+
+    expect(await updateMeetingRecap(testSettings, name, '## Overview:\nA fresh summary.', 'complete')).toEqual({
+      ok: true
+    })
+    expect(readFileSync(file, 'utf8')).not.toMatch(/recap_edited/)
+    expect((await recallRead(name)).recapEdited).toBeUndefined()
+  })
+
+  it('a failed regeneration that restores the edited text keeps the marker', async () => {
+    const file = await saveMeeting(testSettings, meeting)
+    const name = basename(file)
+    await updateMeetingRecap(testSettings, name, 'My own wording.')
+    // recapPersistAction writes target.priorText back with an 'incomplete' status when the run produced nothing.
+    expect(await updateMeetingRecap(testSettings, name, 'My own wording.', 'incomplete')).toEqual({ ok: true })
+    expect((await recallRead(name)).recapEdited).toBe(true)
+  })
+})
+
 describe('isMeetingConfidentialOnDisk — MCP push defense-in-depth', () => {
   let folder: string
   const meeting: SaveMeeting = {
@@ -1193,6 +1405,40 @@ describe('isMeetingConfidentialOnDisk — MCP push defense-in-depth', () => {
     await expect(isMeetingConfidentialOnDisk(testSettings, basename(file))).resolves.toBe(false)
     expect(await setMeetingConfidential(testSettings, basename(file), true)).toEqual({ ok: true })
     await expect(isMeetingConfidentialOnDisk(testSettings, basename(file))).resolves.toBe(true)
+  })
+
+  it('concurrent setMeetingConfidential and updateMeetingRecap keep both changes', async () => {
+    const file = await saveMeeting(testSettings, meeting)
+    const name = basename(file)
+    const recap = '## Overview:\nBoth writers must survive.'
+    const results = await Promise.all([
+      setMeetingConfidential(testSettings, name, true),
+      updateMeetingRecap(testSettings, name, recap)
+    ])
+    expect(results).toEqual([{ ok: true }, { ok: true }])
+    await expect(isMeetingConfidentialOnDisk(testSettings, name)).resolves.toBe(true)
+    const read = await recallRead(name)
+    expect(read.ok && read.recap).toBe(recap)
+  })
+
+  it('serialises a burst of writers on one file and releases the lock after a failure', async () => {
+    const file = await saveMeeting(testSettings, meeting)
+    const name = basename(file)
+    const burst = await Promise.all([
+      renameMeeting(testSettings, name, 'Renamed once'),
+      setMeetingCrmPushed(testSettings, name, 'abc123'),
+      setMeetingConfidential(testSettings, name, true),
+      updateMeetingRecap(testSettings, name, 'Final recap.')
+    ])
+    expect(burst.every((r) => r.ok)).toBe(true)
+    const text = readFileSync(file, 'utf8')
+    expect(text).toContain('title: "Renamed once"')
+    expect(text).toContain('crm_pushed: abc123')
+    expect(text).toContain('confidential: true')
+    expect(text).toContain('Final recap.')
+    // a writer that cannot read its file fails alone and does not wedge the next one
+    expect((await renameMeeting(testSettings, 'missing.md', 'x')).ok).toBe(false)
+    expect(await setMeetingConfidential(testSettings, name, false)).toEqual({ ok: true })
   })
 
   it('fails closed when a duplicated confidential field has any true value', async () => {
@@ -1290,8 +1536,8 @@ describe('recall — dataless files are listed, never read (M2-0193)', () => {
     cloudOnly.add(remote)
     reads.length = 0
 
-    expect(await searchMeetings('march')).toHaveLength(0)
-    expect(await searchMeetings('marc')).toHaveLength(0)
+    expect((await searchMeetings('march')).hits).toHaveLength(0)
+    expect((await searchMeetings('marc')).hits).toHaveLength(0)
     expect(reads).toEqual([])
   })
 
@@ -1323,7 +1569,7 @@ describe('recall — dataless files are listed, never read (M2-0193)', () => {
     const row = (await listMeetings()).find((m) => m.file === basename(odd))
     expect(row?.title).toContain('Unavailable')
     expect(row?.unavailable).toBe(true)
-    expect(await searchMeetings('march')).toHaveLength(0)
+    expect((await searchMeetings('march')).hits).toHaveLength(0)
     expect(await recallRead(basename(odd))).toEqual({ ok: false, error: 'Could not read the meeting file.' })
     expect(reads).toEqual([])
   })
@@ -1350,12 +1596,55 @@ describe('recall — dataless files are listed, never read (M2-0193)', () => {
     expect(row?.notDownloaded).toBeUndefined()
   })
 
+  const plainMeeting = (name: string, body: string): string => {
+    const file = join(folder, name)
+    writeFileSync(
+      file,
+      `---\ntype: meeting-transcript\ntitle: "${name}"\ndate: 2026-03-01T10:00:00Z\n---\n\n${body}\n`,
+      'utf8'
+    )
+    return file
+  }
+
+  it('search caps terms at 16 and reports total', async () => {
+    for (let i = 0; i < 27; i += 1) plainMeeting(`2026-03-01_1000${String(i).padStart(2, '0')}-m${i}.md`, 'pilot march')
+    plainMeeting('2026-03-02_100000-tail.md', 'needleword')
+    const found = await searchMeetings('march')
+    expect(found.hits).toHaveLength(25)
+    expect(found.total).toBe(27)
+
+    const filler = (n: number): string => Array.from({ length: n }, (_, i) => `filler${i}`).join(' ')
+    expect((await searchMeetings(`${filler(15)} needleword`)).hits.map((h) => h.file)).toEqual([
+      '2026-03-02_100000-tail.md'
+    ])
+    // The 17th term is dropped, so the one meeting that holds it no longer matches.
+    expect(await searchMeetings(`${filler(16)} needleword`)).toEqual({ hits: [], total: 0 })
+  })
+
+  it('projection error is cached for unchanged bytes', async () => {
+    const name = '2026-03-03_100000-broken.md'
+    const file = plainMeeting(name, '<!-- /metis-speech-provenance -->')
+    const row = (await listMeetings()).find((m) => m.file === name)
+    expect(row?.title).toContain('Could not read this meeting file')
+    expect(row?.unavailable).toBe(true)
+
+    const readsAfterFirst = reads.filter((p) => p === file).length
+    expect(readsAfterFirst).toBeGreaterThan(0)
+    await listMeetings()
+    await searchMeetings('broken')
+    expect(reads.filter((p) => p === file)).toHaveLength(readsAfterFirst)
+
+    // Changed bytes are read (and judged) again.
+    plainMeeting(name, 'now a readable body, longer than before')
+    expect((await listMeetings()).find((m) => m.file === name)?.title).toBe(name)
+  })
+
   it('a search superseded by a newer one returns nothing while the newer one answers', async () => {
     await saveMeeting(testSettings, meeting('Local sync', 1_700_000_000_000))
     const first = searchMeetingsLatest('march')
     const second = searchMeetingsLatest('march')
-    expect(await first).toEqual([])
-    expect(await second).toHaveLength(1)
+    expect(await first).toEqual({ hits: [], total: 0 })
+    expect((await second).hits).toHaveLength(1)
   })
 
   it('an aborted search returns nothing and reads nothing', async () => {
@@ -1363,7 +1652,7 @@ describe('recall — dataless files are listed, never read (M2-0193)', () => {
     reads.length = 0
     const controller = new AbortController()
     controller.abort()
-    expect(await searchMeetings('march', controller.signal)).toEqual([])
+    expect(await searchMeetings('march', controller.signal)).toEqual({ hits: [], total: 0 })
     expect(reads).toEqual([])
   })
 
@@ -1382,7 +1671,7 @@ describe('recall — dataless files are listed, never read (M2-0193)', () => {
       new Promise((resolve) => setTimeout(() => resolve('still classifying'), 1_000))
     ])
     release()
-    expect(settled).toEqual([])
+    expect(settled).toEqual({ hits: [], total: 0 })
     expect(reads).toEqual([])
   })
 
@@ -1501,7 +1790,7 @@ describe('recall — dataless files are listed, never read (M2-0193)', () => {
         expect(list.find((m) => m.file === first)?.notDownloaded).toBe(true)
         expect(list.find((m) => m.file === second)?.notDownloaded).toBe(true)
         expect(list.find((m) => m.file === local)?.title).toBe('Local sync')
-        expect((await searchMeetings('march')).map((m) => m.file)).toEqual([local])
+        expect((await searchMeetings('march')).hits.map((m) => m.file)).toEqual([local])
         expect((await openRead(local, send)).ok).toBe(true)
         expect(reads).not.toContain(secondPath)
         expect(events).toHaveLength(2)

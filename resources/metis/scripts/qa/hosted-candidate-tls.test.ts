@@ -54,7 +54,7 @@ const provenance = () => ({
       variant: 'mac-qa-identity',
       artifact: 'candidate-mac-qa-identity',
       platform: 'mac',
-      electron: '43.6.0',
+      electron: '43.8.3',
       assets: [{ name: 'Metis-QA-1.9.7.zip', size: 12, sha256: identity.installer_sha256 }]
     }
   ]
@@ -440,7 +440,7 @@ describe('fixed candidate network expression (synthetic, not real TLS evidence)'
     }
     const process = {
       pid: overrides.pid ?? 42,
-      versions: { electron: overrides.electron ?? '43.6.0' },
+      versions: { electron: overrides.electron ?? '43.8.3' },
       mainModule: { require: (name: string) => (name === 'node:path' ? path.posix : { app, net: { fetch } }) }
     }
     return runInNewContext(`(${candidateOperation.toString()})(expected, operation, ports, 50)`, {

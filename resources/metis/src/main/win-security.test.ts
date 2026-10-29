@@ -1,5 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync
+} from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
@@ -7,13 +18,46 @@ import { tmpdir } from 'node:os'
 // tests at the bottom of this file assert HOW MANY actually happen. Count them at the one choke point
 // every probe goes through, passing the call straight on so the live Get-Acl cases stay real.
 const probes = vi.hoisted(() => ({ count: 0 }))
+const managedBytesRace = vi.hoisted(() => ({
+  afterOpen: null as ((path: string) => void) | null,
+  beforeRead: null as ((path: string) => void) | null,
+  aclOutput: null as string | null,
+  captureProbe: null as ((args: unknown[]) => void) | null
+}))
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>()
   return {
     ...actual,
     execFileSync: (...args: unknown[]) => {
       probes.count++
+      managedBytesRace.captureProbe?.(args)
+      if (managedBytesRace.aclOutput !== null) return managedBytesRace.aclOutput
       return (actual.execFileSync as (...a: unknown[]) => unknown)(...args)
+    }
+  }
+})
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  return {
+    ...actual,
+    open: async (...args: Parameters<typeof actual.open>) => {
+      const [filePath] = args
+      const handle = await actual.open(...args)
+      managedBytesRace.afterOpen?.(String(filePath))
+      const read = handle.read.bind(handle)
+      return new Proxy(handle, {
+        get(target, property) {
+          if (property === 'read')
+            return async (...readArgs: Parameters<typeof handle.read>) => {
+              const beforeRead = managedBytesRace.beforeRead
+              managedBytesRace.beforeRead = null
+              beforeRead?.(String(filePath))
+              return read(...readArgs)
+            }
+          const value = Reflect.get(target, property, target)
+          return typeof value === 'function' ? value.bind(target) : value
+        }
+      })
     }
   }
 })
@@ -23,7 +67,11 @@ import {
   evaluateAclTrust,
   isAdminManagedTrusted,
   readAclForTest,
+  aclProbeCommand,
+  parseAclOutput,
+  readManagedPolicyAuthorityFile,
   readTrustedAdminManaged,
+  readTrustedAdminManagedBytes,
   trustedAdminManagedPath,
   WINDOWS_POWERSHELL,
   resetAclMemoForTests,
@@ -36,6 +84,12 @@ function setPlatform(p: NodeJS.Platform): void {
   Object.defineProperty(process, 'platform', { value: p, configurable: true })
 }
 afterEach(() => Object.defineProperty(process, 'platform', { value: REAL_PLATFORM, configurable: true }))
+afterEach(() => {
+  managedBytesRace.afterOpen = null
+  managedBytesRace.beforeRead = null
+  managedBytesRace.aclOutput = null
+  managedBytesRace.captureProbe = null
+})
 
 // The ACL verdict memo is a module singleton; clear it before every test so the probe-count assertions
 // in this file are order-independent (a prior test's still-valid memo would otherwise absorb the first
@@ -53,6 +107,74 @@ const USERS = 'S-1-5-32-545'
 const AUTH_USERS = 'S-1-5-11'
 const EVERYONE = 'S-1-1-0'
 const ATTACKER = 'S-1-5-21-111-222-333-1005' // a normal domain/local user RID
+
+describe('ACL probe transport and parser', () => {
+  it('passes a quoted Unicode path as UTF-8 data to a pinned encoded command', () => {
+    const path = String.raw`C:\temp\Métis $() &; ' quote\policy.json`
+    const spec = aclProbeCommand(path)
+    expect(spec.command).toBe(WINDOWS_POWERSHELL)
+    expect(spec.args.slice(0, 3)).toEqual(['-NoProfile', '-NonInteractive', '-EncodedCommand'])
+    expect(spec.input).toEqual(Buffer.from(path, 'utf8'))
+    const script = Buffer.from(spec.args[3], 'base64').toString('utf16le')
+    expect(script).not.toContain(path)
+    expect(script).toContain('Get-Acl -LiteralPath $path')
+    expect(script).toContain('Microsoft.PowerShell.Security.psd1')
+  })
+
+  it('accepts a real SID and a single complete ACE', () => {
+    expect(
+      parseAclOutput(JSON.stringify({ owner: SYSTEM, aces: { sid: SYSTEM, rights: FULL, type: 'Allow' } }))
+    ).toEqual({
+      owner: SYSTEM,
+      aces: [{ sid: SYSTEM, rights: FULL, type: 'Allow' }]
+    })
+  })
+
+  it.each([
+    '',
+    'not json',
+    '{}',
+    JSON.stringify({ owner: '', aces: [{ sid: SYSTEM, rights: FULL, type: 'Allow' }] }),
+    JSON.stringify({ owner: SYSTEM, aces: [] }),
+    JSON.stringify({ owner: SYSTEM, aces: [{ sid: 'BUILTIN\\Users', rights: FULL, type: 'Allow' }] }),
+    JSON.stringify({ owner: SYSTEM, aces: [{ sid: SYSTEM, rights: 'FullControl', type: 'Allow' }] })
+  ])('rejects incomplete or malformed ACL output: %s', (output) => {
+    expect(parseAclOutput(output)).toBeNull()
+  })
+
+  it('uses the encoded transport and fail-closed parser through the actual ACL reader', () => {
+    const path = "C:\\temp\\Métis $env:USERNAME $(1+1) `n &; ' quote\\policy.json"
+    const captured: unknown[][] = []
+    managedBytesRace.captureProbe = (args) => captured.push(args)
+    const acl: AclProbe = { owner: SYSTEM, aces: [{ sid: SYSTEM, rights: FULL, type: 'Allow' }] }
+    managedBytesRace.aclOutput = JSON.stringify(acl)
+    expect(readAclForTest(path)).toEqual(acl)
+    expect(captured).toHaveLength(1)
+    const [command, args, options] = captured[0] as [
+      string,
+      string[],
+      { input: Buffer; stdio: string[]; timeout: number }
+    ]
+    expect(command).toBe(WINDOWS_POWERSHELL)
+    expect(args).toHaveLength(4)
+    expect(args.slice(0, 3)).toEqual(['-NoProfile', '-NonInteractive', '-EncodedCommand'])
+    expect(options.input).toEqual(Buffer.from(path, 'utf8'))
+    expect(options.stdio).toEqual(['pipe', 'pipe', 'ignore'])
+    expect(options.timeout).toBe(8000)
+    const script = Buffer.from(args[3], 'base64').toString('utf16le')
+    expect(script).not.toContain(path)
+    expect(script).not.toContain('$env:USERNAME')
+    expect(script).not.toContain('$(1+1)')
+    expect(script).toContain('Get-Acl -LiteralPath $path')
+    expect(script).toContain('Microsoft.PowerShell.Security.psd1')
+    managedBytesRace.aclOutput = JSON.stringify({
+      owner: SYSTEM,
+      aces: [{ sid: SYSTEM, rights: 'FullControl', type: 'Allow' }]
+    })
+    expect(readAclForTest(path)).toBeNull()
+    expect(captured).toHaveLength(2)
+  })
+})
 
 describe('WINDOWS_POWERSHELL — the shared pinned interpreter path', () => {
   // Every main-process powershell spawn resolves through this constant, so pin its shape here once:
@@ -197,23 +319,141 @@ describe('readTrustedAdminManaged — content read tied to the trust decision', 
   })
 })
 
-// Live end-to-end proof through the real PowerShell Get-Acl reader: a file a standard (non-elevated)
-// user can create under %ProgramData% must NOT be honored as admin policy. Windows-only; self-cleaning.
-describe.runIf(process.platform === 'win32')('isAdminManagedTrusted — real ProgramData ACL (win32)', () => {
-  const dir = join(process.env.ProgramData || 'C:\\ProgramData', 'Metis__wsectest')
-  const file = join(dir, 'managed-config.json')
+describe('readTrustedAdminManagedBytes — bounded raw bytes from one trusted file identity', () => {
+  const tmpDir = join(tmpdir(), `wsec-readbytes-${process.pid}`)
+  const file = join(tmpDir, 'managed-config.json')
   afterEach(() => {
     try {
-      if (existsSync(dir)) rmSync(dir, { recursive: true, force: true })
+      if (existsSync(tmpDir)) rmSync(tmpDir, { recursive: true, force: true })
     } catch {
       /* best-effort */
     }
   })
 
-  it('rejects a policy file planted by the current non-admin user (owner=self, Users:Write inherited)', () => {
-    mkdirSync(dir, { recursive: true }) // inherits ProgramData's Users:Write ACE, like the real attack
+  it('returns original invalid UTF-8 bytes instead of decoding and replacing them', async () => {
+    setPlatform('darwin')
+    mkdirSync(tmpDir, { recursive: true })
+    const invalidUtf8 = Buffer.from([0x7b, 0xff, 0x7d])
+    writeFileSync(file, invalidUtf8)
+
+    const bytes = await readTrustedAdminManagedBytes(file)
+    expect(bytes).toEqual(invalidUtf8)
+  })
+
+  it('refuses a path replaced after inspection, even when the held descriptor remains readable', async () => {
+    setPlatform('darwin')
+    mkdirSync(tmpDir, { recursive: true })
+    writeFileSync(file, '{"allowedProviders":[]}')
+    const replacement = `${file}.replacement`
+    writeFileSync(replacement, '{"allowedProviders":[]}')
+    managedBytesRace.afterOpen = () => {
+      rmSync(file)
+      renameSync(replacement, file)
+    }
+
+    await expect(readTrustedAdminManagedBytes(file)).resolves.toBeNull()
+  })
+
+  it.each([
+    ['growth', (path: string) => writeFileSync(path, Buffer.alloc(1025, 0x20))],
+    ['shrink', (path: string) => writeFileSync(path, '{}')]
+  ])('refuses %s after the file identity snapshot', async (_label, mutate) => {
+    setPlatform('darwin')
+    mkdirSync(tmpDir, { recursive: true })
+    writeFileSync(file, Buffer.alloc(1024, 0x20))
+    managedBytesRace.beforeRead = () => mutate(file)
+
+    await expect(readTrustedAdminManagedBytes(file, 1024)).resolves.toBeNull()
+  })
+
+  it('rejects an untrusted Windows ACL before returning any bytes', async () => {
+    setPlatform('win32')
+    mkdirSync(tmpDir, { recursive: true })
+    writeFileSync(file, '{"allowedProviders":[]}')
+    managedBytesRace.aclOutput = JSON.stringify({ owner: ATTACKER, aces: [] })
+    probes.count = 0
+    resetAclMemoForTests()
+
+    await expect(readTrustedAdminManagedBytes(file)).resolves.toBeNull()
+    expect(probes.count).toBe(1)
+  })
+
+  it('does not renew a trusted legacy ACL memo after the file ACL changes', async () => {
+    setPlatform('win32')
+    mkdirSync(tmpDir, { recursive: true })
+    writeFileSync(file, '{"allowedProviders":[]}')
+    managedBytesRace.aclOutput = JSON.stringify({ owner: SYSTEM, aces: [{ sid: SYSTEM, rights: FULL, type: 'Allow' }] })
+    probes.count = 0
+    resetAclMemoForTests()
+
+    expect(isAdminManagedTrusted(file)).toBe(true)
+    expect(probes.count).toBe(1)
+
+    managedBytesRace.aclOutput = JSON.stringify({ owner: ATTACKER, aces: [] })
+    await expect(readTrustedAdminManagedBytes(file)).resolves.toBeNull()
+    expect(probes.count).toBe(2)
+
+    // The raw reader uses the fresh refusal without overwriting the existing legacy memo entry.
+    expect(isAdminManagedTrusted(file)).toBe(true)
+    expect(probes.count).toBe(2)
+  })
+
+  it('rejects nonregular paths and symlinks before opening them', async () => {
+    setPlatform('darwin')
+    mkdirSync(tmpDir, { recursive: true })
+    writeFileSync(file, '{}')
+    const link = join(tmpDir, 'managed-link.json')
+    symlinkSync(file, link)
+
+    await expect(readTrustedAdminManagedBytes(tmpDir)).resolves.toBeNull()
+    await expect(readTrustedAdminManagedBytes(link)).resolves.toBeNull()
+  })
+
+  it('rejects an already oversized file before allocating from its size', async () => {
+    setPlatform('darwin')
+    mkdirSync(tmpDir, { recursive: true })
+    writeFileSync(file, Buffer.alloc(1_048_577, 0x20))
+
+    await expect(readTrustedAdminManagedBytes(file)).resolves.toBeNull()
+  })
+})
+
+// Live end-to-end proof through the real PowerShell Get-Acl reader: a policy file writable by
+// BUILTIN\Users must not be honored. This does not establish a standard-user attack on an admin host.
+describe.runIf(process.platform === 'win32')('isAdminManagedTrusted — real ProgramData ACL (win32)', () => {
+  let dir = ''
+  let file = ''
+  const icacls = join(process.env.SystemRoot || process.env.windir || 'C:\\Windows', 'System32', 'icacls.exe')
+  beforeEach(() => {
+    dir = mkdtempSync(join(process.env.ProgramData || 'C:\\ProgramData', 'Metis__wsectest-'))
+    file = join(dir, 'managed-config.json')
+  })
+  function grantUsersWriteToFixture(): void {
+    // Only this test-created file receives the broad write ACE; no recursive or inherited ACL edit.
+    execFileSync(icacls, [file, '/grant:r', `*${USERS}:(M)`], { stdio: 'pipe', windowsHide: true, timeout: 8000 })
+  }
+  function assertUsersWritableFixture(): void {
+    expect(managedBytesRace.aclOutput).toBeNull() // The fixture precondition must use the live probe.
+    const probe = readAclForTest(file)
+    expect(probe).not.toBeNull()
+    if (!probe) throw new Error('Live ACL fixture precondition could not be established')
+    expect(probe.owner).toMatch(/^S-1-\d+(-\d+)+$/)
+    expect(probe.aces.some((ace) => ace.sid === USERS && ace.type === 'Allow' && (ace.rights & WRITE) !== 0)).toBe(true)
+  }
+  afterEach(() => {
+    try {
+      if (dir && existsSync(dir)) rmSync(dir, { recursive: true, force: true })
+    } catch {
+      /* best-effort */
+    }
+  })
+
+  it('rejects a policy file with a live-proven BUILTIN Users write ACE', () => {
+    mkdirSync(dir, { recursive: true })
     writeFileSync(file, JSON.stringify({ escrowPubKey: 'ATTACKER', requireAuth: true }))
-    // The file exists and parses, but the ACL reader sees a non-admin owner + inherited Users write.
+    grantUsersWriteToFixture()
+    assertUsersWritableFixture()
+    // A broad write ACE must prevent trust regardless of whether the runner account is an admin.
     expect(isAdminManagedTrusted(file)).toBe(false)
     // Budget must clear the code's OWN limit: the ACL read spawns System32 powershell.exe with an
     // 8s execFileSync timeout, which already exceeds vitest's 5s per-test default — so on a cold CI
@@ -262,6 +502,8 @@ describe.runIf(process.platform === 'win32')('isAdminManagedTrusted — real Pro
   it('readTrustedAdminManaged never returns content for that same untrusted file', () => {
     mkdirSync(dir, { recursive: true })
     writeFileSync(file, JSON.stringify({ escrowPubKey: 'ATTACKER', requireAuth: true }))
+    grantUsersWriteToFixture()
+    assertUsersWritableFixture()
     // Content must not leak even though the file exists and parses — the ACL is untrusted, so the
     // held-fd read is refused before ever handing the caller a string to JSON.parse.
     expect(readTrustedAdminManaged(file)).toBeNull()
@@ -310,6 +552,18 @@ describe('ACL verdict memo — one probe per burst, never across a swap (MQA-028
     expect(readTrustedAdminManaged(file)).toBe(first)
     // Four privileged reads — the shape of a single settings:set turn — one powershell.exe.
     expect(probes.count).toBe(1)
+  }, 20_000)
+
+  it('forces a new descriptor-bound ACL probe at an explicit authority boundary', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(Date.now())
+    managedBytesRace.aclOutput = JSON.stringify({ owner: SYSTEM, aces: [{ sid: SYSTEM, rights: FULL, type: 'Allow' }] })
+    const first = readTrustedAdminManaged(file)
+    expect(first).toBe(CONTENT)
+    const fresh = await readManagedPolicyAuthorityFile(file, undefined, true)
+    expect(fresh.status).toBe('present')
+    if (fresh.status === 'present') expect(Buffer.from(fresh.bytes).toString('utf8')).toBe(first)
+    expect(probes.count).toBe(2)
   }, 20_000)
 
   it('re-probes after a delete-and-replace even with mtime and size forged to match', () => {

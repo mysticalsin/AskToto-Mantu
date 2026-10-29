@@ -11,8 +11,7 @@
   /* 3-layer glass: white specular tint → ~0.6 purple fill → dark scrim (same technique as .glass) */
   background:
     linear-gradient(var(--glass-tint-white), var(--glass-tint-white)),
-    linear-gradient(var(--glass-fill), var(--glass-fill)),
-    var(--glass-scrim-bar);
+    linear-gradient(var(--glass-fill), var(--glass-fill)), var(--glass-scrim-bar);
   -webkit-backdrop-filter: blur(var(--blur-panel)) saturate(var(--blur-saturate));
   backdrop-filter: blur(var(--blur-panel)) saturate(var(--blur-saturate));
   border: 1px solid var(--color-hair);
@@ -188,6 +187,97 @@
 }
 .overlay-peek--stealth .overlay-peek__grip > span {
   background: rgba(219, 190, 255, 0.85);
+}
+/* G52 read-only status row inside the frozen 132×15 capsule: glyphs left, one short label right. */
+.overlay-peek__row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+  padding: 0 10px;
+  animation: overlay-peek-fade 160ms ease-out;
+}
+.overlay-peek__glyph {
+  flex: none;
+  display: block;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--color-ink-3);
+}
+.overlay-peek__glyph--listening,
+.overlay-peek__glyph--speaking {
+  background: var(--color-accent);
+}
+.overlay-peek__glyph--working {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--color-accent);
+}
+.overlay-peek__glyph--degraded {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--color-warn);
+}
+.overlay-peek__glyph--confirm {
+  background: var(--color-warn);
+}
+.overlay-peek__glyph--next {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--color-ink-3);
+}
+.overlay-peek__glyph--quiet {
+  width: 6px;
+  height: 2px;
+  border-radius: 1px;
+}
+.overlay-peek__glyph--pulse {
+  animation: overlay-peek-pulse 1.6s ease-in-out infinite;
+}
+.overlay-peek__badge {
+  flex: none;
+  font-size: 9px;
+  line-height: 11px;
+  min-width: 11px;
+  padding: 0 3px;
+  border-radius: 999px;
+  text-align: center;
+  color: var(--color-ink-2);
+  background: color-mix(in oklab, var(--color-warn) 30%, transparent);
+  font-variant-numeric: tabular-nums;
+}
+.overlay-peek__label {
+  margin-left: auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 10px;
+  line-height: 13px;
+  color: var(--color-ink-2);
+  font-variant-numeric: tabular-nums;
+}
+@keyframes overlay-peek-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+@keyframes overlay-peek-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .overlay-peek__row,
+  .overlay-peek__glyph--pulse {
+    animation: none;
+  }
 }
 .overlay-chrome-grid {
   display: grid;

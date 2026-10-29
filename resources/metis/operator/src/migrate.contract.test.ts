@@ -1,7 +1,13 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { isPlaceholderDatabaseId, parseStatements, resolveDatabaseName, stripJsonComments } from '../scripts/migrate.mjs'
+import {
+  isPlaceholderDatabaseId,
+  parseStatements,
+  resolveDatabaseName,
+  stripJsonComments
+} from '../scripts/migrate.mjs'
+import { USAGE_MIGRATIONS } from './usage-reconcile'
 
 const OPERATOR_ROOT = join(__dirname, '..')
 const schemaSql = readFileSync(join(OPERATOR_ROOT, 'schema.sql'), 'utf8')
@@ -40,8 +46,18 @@ describe('migrate.mjs statement parsing and idempotency contract', () => {
     }
   })
 
-  it('schema-alter.sql only ever ALTERs seats, crm_sends, issued_licenses, audit, and integrations (the tables with additive columns)', () => {
-    const allowed = new Set(['seats', 'crm_sends', 'issued_licenses', 'audit', 'pulses', 'asks', 'integrations'])
+  it('schema-alter.sql ALTERs only known additive tables, including versioned speech columns', () => {
+    const allowed = new Set([
+      'seats',
+      'crm_sends',
+      'issued_licenses',
+      'audit',
+      'pulses',
+      'asks',
+      'integrations',
+      'speech_sessions',
+      'speech_grants'
+    ])
     for (const stmt of parseStatements(schemaAlterSql)) {
       const m = /^ALTER TABLE (\w+)/i.exec(stmt)
       if (m) expect(allowed.has(m[1])).toBe(true)
@@ -70,7 +86,21 @@ describe('migrate.mjs statement parsing and idempotency contract', () => {
     // very old D1). operator_settings (task B6) is the one deliberate exception: a wholly new table
     // that has never existed anywhere else, so it is introduced directly in schema-alter.sql with
     // nothing to "agree" with in schema.sql.
-    const ALTER_ONLY_NEW_TABLES = new Set(['operator_settings', 'model_policy', 'model_policy_history'])
+    const ALTER_ONLY_NEW_TABLES = new Set([
+      'operator_settings',
+      'model_policy',
+      'model_policy_history',
+      'brain_policy',
+      'brain_policy_history',
+      'seat_usage_daily',
+      'meeting_sessions',
+      'meeting_claims',
+      'meeting_aliases',
+      'meeting_gaps',
+      'meeting_transcript_chunks',
+      'meeting_deliveries',
+      'meeting_audit'
+    ])
     for (const table of fromAlter) {
       if (ALTER_ONLY_NEW_TABLES.has(table)) continue
       expect(fromSchema.has(table)).toBe(true)
@@ -138,7 +168,12 @@ describe('schema-alter.sql operator_settings table (task B6, operator/src/routes
   it('creates operator_settings with exactly the four columns the settings store needs', () => {
     const stmt = parseStatements(schemaAlterSql).find((s) => /^CREATE TABLE IF NOT EXISTS operator_settings\b/i.test(s))
     expect(stmt).toBeTruthy()
-    for (const col of ['key TEXT PRIMARY KEY', 'value_json TEXT NOT NULL', 'updated_at INTEGER NOT NULL', 'updated_by TEXT NOT NULL']) {
+    for (const col of [
+      'key TEXT PRIMARY KEY',
+      'value_json TEXT NOT NULL',
+      'updated_at INTEGER NOT NULL',
+      'updated_by TEXT NOT NULL'
+    ]) {
       expect(stmt.replace(/\s+/g, ' ')).toContain(col)
     }
   })
@@ -158,7 +193,12 @@ describe('schema-alter.sql model_policy table (M2-0412, operator/src/model-polic
   it('creates model_policy with exactly the four columns the policy store needs', () => {
     const stmt = parseStatements(schemaAlterSql).find((s) => /^CREATE TABLE IF NOT EXISTS model_policy\b/i.test(s))
     expect(stmt).toBeTruthy()
-    for (const col of ['id TEXT PRIMARY KEY', 'policy_json TEXT NOT NULL', 'updated_at INTEGER NOT NULL', 'updated_by TEXT NOT NULL']) {
+    for (const col of [
+      'id TEXT PRIMARY KEY',
+      'policy_json TEXT NOT NULL',
+      'updated_at INTEGER NOT NULL',
+      'updated_by TEXT NOT NULL'
+    ]) {
       expect(stmt.replace(/\s+/g, ' ')).toContain(col)
     }
   })
@@ -171,5 +211,170 @@ describe('schema-alter.sql model_policy table (M2-0412, operator/src/model-polic
   it('is never targeted by an ALTER TABLE statement (a policy write always replaces the whole row)', () => {
     const alters = parseStatements(schemaAlterSql).filter((s) => /^ALTER TABLE model_policy\b/i.test(s))
     expect(alters).toHaveLength(0)
+  })
+})
+
+describe('schema-alter.sql seat_usage_daily table (G81, operator/src/usage-reconcile.ts)', () => {
+  const statement = () =>
+    parseStatements(schemaAlterSql).find((s) => /^CREATE TABLE IF NOT EXISTS seat_usage_daily\b/i.test(s))
+
+  it('seat_usage_daily has exactly the seven columns and composite key', () => {
+    const flat = (statement() ?? '').replace(/\s+/g, ' ')
+    expect(flat).not.toBe('')
+    const columns = [
+      'device_id TEXT NOT NULL',
+      'day INTEGER NOT NULL',
+      'meter_id TEXT NOT NULL',
+      'used INTEGER NOT NULL',
+      'asks INTEGER NOT NULL',
+      'unknown_asks INTEGER NOT NULL',
+      'reconciled_at INTEGER NOT NULL'
+    ]
+    for (const col of [...columns, 'PRIMARY KEY (device_id, day, meter_id)']) expect(flat).toContain(col)
+    expect(flat.match(/\b(?:TEXT|INTEGER)\b/g)).toHaveLength(columns.length)
+    expect(flat).not.toMatch(/preview|prompt|model|cipher/i)
+  })
+
+  it('USAGE_MIGRATIONS mirrors the schema-alter.sql statement', () => {
+    const norm = (t: string) => t.replace(/\s+/g, ' ').replace(/;\s*$/, '').trim()
+    expect(norm(USAGE_MIGRATIONS[0])).toBe(norm(statement() ?? ''))
+  })
+})
+
+describe('speech broker additive schema (M2-0107)', () => {
+  it('creates durable session reservations and one-use grants in both fresh and upgrade schemas', () => {
+    for (const sql of [schemaSql, schemaAlterSql]) {
+      const statements = parseStatements(sql)
+      const sessions = statements.find((statement) => /^CREATE TABLE IF NOT EXISTS speech_sessions\b/i.test(statement))
+      const grants = statements.find((statement) => /^CREATE TABLE IF NOT EXISTS speech_grants\b/i.test(statement))
+      expect(sessions).toBeTruthy()
+      expect(grants).toBeTruthy()
+      for (const column of [
+        'id TEXT PRIMARY KEY',
+        'tenant_id TEXT NOT NULL',
+        'audience TEXT NOT NULL',
+        'license_jti TEXT NOT NULL',
+        'device_id TEXT NOT NULL',
+        'capture_generation INTEGER NOT NULL',
+        'route_id TEXT NOT NULL',
+        'model_id TEXT NOT NULL',
+        'config_version TEXT NOT NULL',
+        'language TEXT',
+        'track_count INTEGER NOT NULL',
+        'reserved_ms INTEGER NOT NULL',
+        'settled_ms INTEGER NOT NULL',
+        'budget_window_start INTEGER NOT NULL',
+        'lease_expires_at INTEGER NOT NULL'
+      ])
+        expect(sessions?.replace(/\s+/g, ' ')).toContain(column)
+      for (const column of [
+        'token_hash TEXT NOT NULL UNIQUE',
+        'session_id TEXT NOT NULL',
+        'track TEXT NOT NULL',
+        'capture_generation INTEGER NOT NULL',
+        'route_id TEXT NOT NULL',
+        'model_id TEXT NOT NULL',
+        'config_version TEXT NOT NULL',
+        'language TEXT',
+        'expires_at INTEGER NOT NULL',
+        'redeemed_at INTEGER',
+        'revoked_at INTEGER'
+      ])
+        expect(grants?.replace(/\s+/g, ' ')).toContain(column)
+      expect(grants).not.toMatch(/\btoken\s+TEXT\b/i)
+      expect(grants).not.toMatch(/audio|transcript|content/i)
+      expect(
+        statements.some((statement) => /^CREATE INDEX IF NOT EXISTS speech_sessions_active_tenant\b/i.test(statement))
+      ).toBe(true)
+      expect(
+        statements.some((statement) => /^CREATE INDEX IF NOT EXISTS speech_grants_session\b/i.test(statement))
+      ).toBe(true)
+    }
+  })
+})
+
+describe('speech relay durable lifecycle schema (M2-0108)', () => {
+  it('adds metadata-only relay streams and owner-reviewed route evidence to fresh and upgrade schemas', () => {
+    expect(schemaSql).toContain('consented_tracks_json TEXT NOT NULL')
+    const freshStatements = parseStatements(schemaSql)
+    const upgradeStatements = parseStatements(schemaAlterSql)
+    const freshSessions = freshStatements.find((statement) =>
+      /^CREATE TABLE IF NOT EXISTS speech_sessions\b/i.test(statement)
+    )
+    expect(freshSessions?.replace(/\s+/g, ' ')).toContain('consented_tracks_json TEXT NOT NULL')
+    expect(
+      upgradeStatements.some((statement) =>
+        /ALTER TABLE speech_sessions ADD COLUMN consented_tracks_json TEXT/.test(statement)
+      )
+    ).toBe(true)
+    for (const sql of [schemaSql, schemaAlterSql]) {
+      const statements = parseStatements(sql)
+      const streams = statements.find((statement) => /^CREATE TABLE IF NOT EXISTS speech_streams\b/i.test(statement))
+      const evidence = statements.find((statement) =>
+        /^CREATE TABLE IF NOT EXISTS speech_route_evidence\b/i.test(statement)
+      )
+      const epochs = statements.find((statement) =>
+        /^CREATE TABLE IF NOT EXISTS speech_capture_epochs\b/i.test(statement)
+      )
+      const sessions = statements.find((statement) => /^CREATE TABLE IF NOT EXISTS speech_sessions\b/i.test(statement))
+      expect(streams).toBeTruthy()
+      expect(evidence).toBeTruthy()
+      expect(epochs).toBeTruthy()
+      for (const column of [
+        'session_id TEXT NOT NULL',
+        'grant_id TEXT NOT NULL',
+        'track TEXT NOT NULL',
+        'stream_epoch INTEGER NOT NULL',
+        'transport_attempted_at INTEGER',
+        'opened_at INTEGER',
+        'stop_requested_at INTEGER',
+        'close_confirmed_at INTEGER',
+        'settled_at INTEGER',
+        'input_bytes INTEGER NOT NULL',
+        'output_bytes INTEGER NOT NULL'
+      ])
+        expect(streams?.replace(/\s+/g, ' ')).toContain(column)
+      for (const column of [
+        'finish_requested_at INTEGER',
+        'provider_complete_at INTEGER',
+        'last_sequence INTEGER NOT NULL',
+        'tail_status TEXT'
+      ])
+        expect(streams?.replace(/\s+/g, ' ')).toContain(column)
+      for (const column of [
+        'capture_generation INTEGER NOT NULL',
+        'track TEXT NOT NULL',
+        'last_epoch INTEGER NOT NULL',
+        'expires_at INTEGER NOT NULL'
+      ])
+        expect(epochs?.replace(/\s+/g, ' ')).toContain(column)
+      for (const column of [
+        'evidence_key TEXT NOT NULL UNIQUE',
+        'tenant_id TEXT NOT NULL',
+        'audience TEXT NOT NULL',
+        'deployment_id TEXT NOT NULL',
+        'account_id TEXT NOT NULL',
+        'gateway_id TEXT NOT NULL',
+        'route_id TEXT NOT NULL',
+        'model_id TEXT NOT NULL',
+        'config_version TEXT NOT NULL',
+        'policy_version TEXT NOT NULL',
+        'implementation_revision TEXT NOT NULL',
+        'reviewer_email TEXT NOT NULL',
+        'evidence_refs_json TEXT NOT NULL',
+        'expires_at INTEGER NOT NULL',
+        'version INTEGER NOT NULL',
+        'revoked_at INTEGER'
+      ])
+        expect(evidence?.replace(/\s+/g, ' ')).toContain(column)
+      expect(streams).not.toMatch(/audio|transcript|content/i)
+      expect(evidence).not.toMatch(/token\s+TEXT|secret\s+TEXT/i)
+      expect(
+        statements.some((statement) => /^CREATE INDEX IF NOT EXISTS speech_streams_active\b/i.test(statement))
+      ).toBe(true)
+      expect(
+        statements.some((statement) => /^CREATE INDEX IF NOT EXISTS speech_evidence_lookup\b/i.test(statement))
+      ).toBe(true)
+    }
   })
 })

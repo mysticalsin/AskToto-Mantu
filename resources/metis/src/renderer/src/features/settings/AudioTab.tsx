@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { AlertCircle, Headphones, Info, MessageSquare, MessageSquareQuote, Mic, Volume2 } from 'lucide-react'
 import type { PublicSettings } from '@shared/ipc'
 import { LANGUAGE_OPTIONS } from '@shared/lang-id'
 import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { effectiveCloudSttProvider, type CloudSttProviderId } from '@shared/cloud-stt-provider'
 import { MODEL_POLICY_CAPABILITY_LABELS } from '@shared/model-policy'
+import { ocrUnavailableCopy } from '@shared/ocr-availability'
 import { isWindows } from '../../lib/keys'
 import { FieldHint, TextButton } from '../../components/ui'
 import { LazyInput } from '../../ui/LazyText'
@@ -13,162 +14,25 @@ import { ManagedChip } from '../../ui/ManagedChip'
 import { Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
 import { AsrModelRow } from './AiSection'
+import type { OptionalComponentsBridge } from './OptionalComponentsSection'
 import type { SpeechPackBridge } from './SpeechPackSection'
 import { OnDeviceSpeechSettings } from './OnDeviceSpeechSettings'
+import { CloudSpeechSection } from './CloudSpeechSection'
+import { MicLevelMeter } from './MicLevelMeter'
+import { VoiceActionsSection } from './VoiceActionsSection'
+import { LiveTranslationRow } from './LiveTranslationRow'
+import { VocabCorrectionsTextarea, VocabSuggestions } from './AudioVocab'
+import { SpokenRepliesSection } from './SpokenRepliesSection'
+import { ProactiveControlsSection } from './ProactiveControlsSection'
+import { parseAsrCorrections, sameAsrCorrections, serializeAsrCorrections } from '../../lib/asr-corrections'
+import { acquireInteractiveMic } from '../../lib/input-mic-admission'
+export { parseAsrCorrections, sameAsrCorrections, serializeAsrCorrections } from '../../lib/asr-corrections'
 
 export { LazyTextarea } from '../../ui/LazyText'
 // Local extension until PublicSettings exposes the WebGPU-to-WASM ASR downgrade marker.
 type SettingsWithAsrWebgpuFallback = PublicSettings & { asrWebgpuFallbackAt?: number | null }
 type AsrCorrection = PublicSettings['asrCorrections'][number]
 
-/** One `heard => correct` line per correction, in order. Exported for a focused test. */
-export function serializeAsrCorrections(items: AsrCorrection[]): string {
-  return items.map((c) => `${c.from} => ${c.to}`).join('\n')
-}
-
-/** Inverse of serializeAsrCorrections. Pure. Exported for a focused test. */
-export function parseAsrCorrections(raw: string): AsrCorrection[] {
-  return raw
-    .split('\n')
-    .map((line) => {
-      const i = line.indexOf('=>')
-      if (i < 0) return null
-      const from = line.slice(0, i).trim()
-      const to = line.slice(i + 2).trim()
-      return from ? { from, to } : null
-    })
-    .filter((c): c is AsrCorrection => c != null)
-    .slice(0, 100)
-}
-
-/** Value-equality for two correction arrays; order-sensitive by design. */
-export function sameAsrCorrections(a: AsrCorrection[], b: AsrCorrection[]): boolean {
-  return a.length === b.length && a.every((c, i) => c.from === b[i].from && c.to === b[i].to)
-}
-
-/** Keeps in-progress typing intact while lossy correction parsing round-trips through settings. */
-function VocabCorrectionsTextarea({
-  corrections,
-  onCommit,
-  disabled,
-  placeholder,
-  className
-}: {
-  corrections: AsrCorrection[]
-  onCommit: (next: AsrCorrection[]) => void
-  disabled?: boolean
-  placeholder?: string
-  className?: string
-}): JSX.Element {
-  const [local, setLocal] = useState(() => serializeAsrCorrections(corrections))
-  const lastCommitted = useRef(corrections)
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  useEffect(() => {
-    if (!sameAsrCorrections(corrections, lastCommitted.current)) {
-      lastCommitted.current = corrections
-      setLocal(serializeAsrCorrections(corrections))
-    }
-  }, [corrections])
-
-  const commit = (raw: string): void => {
-    const parsed = parseAsrCorrections(raw)
-    lastCommitted.current = parsed
-    onCommit(parsed)
-  }
-  const onChange = (v: string): void => {
-    setLocal(v)
-    if (timer.current) clearTimeout(timer.current)
-    timer.current = setTimeout(() => commit(v), 350)
-  }
-  const onBlur = (): void => {
-    if (timer.current) clearTimeout(timer.current)
-    commit(local)
-  }
-
-  return (
-    <textarea
-      value={local}
-      disabled={disabled}
-      placeholder={placeholder}
-      onChange={(e) => onChange(e.target.value)}
-      onBlur={onBlur}
-      rows={3}
-      className={className}
-    />
-  )
-}
-/**
- * "Suggest names from your meetings" — one-click seeding of the vocabulary-corrections list from the
- * brain's known people/account names (brain:entityNames). Fetches lazily on first click (not on every
- * Settings open), then shows names not already covered by an existing correction (same `from`, folded to
- * lowercase) or already present byte-identical as a correction's `to`. Clicking a chip appends
- * `<lowercased name> => <Canonical Name>`, respecting the same 100-entry cap the textarea itself enforces.
- */
-function VocabSuggestions({
-  settings,
-  patch
-}: {
-  settings: PublicSettings
-  patch: (p: Partial<PublicSettings>) => void
-}): JSX.Element {
-  const [names, setNames] = useState<string[] | null>(null)
-  const [loading, setLoading] = useState(false)
-  const locked = settings.managedKeys.includes('asrCorrections')
-
-  const load = useCallback((): void => {
-    setLoading(true)
-    void window.toto
-      .brainEntityNames()
-      .then((r) => setNames(r.names))
-      .catch(() => setNames([]))
-      .finally(() => setLoading(false))
-  }, [])
-
-  if (names === null) {
-    return (
-      <div className="mt-0.5">
-        <TextButton onClick={load} disabled={loading || locked}>
-          {loading ? 'Looking…' : 'Suggest names from your meetings'}
-        </TextButton>
-      </div>
-    )
-  }
-
-  const covered = new Set(settings.asrCorrections.flatMap((c) => [c.from.trim().toLowerCase(), c.to.trim()]))
-  const suggestions = names.filter((n) => !covered.has(n.toLowerCase()) && !covered.has(n))
-  const atCap = settings.asrCorrections.length >= 100
-
-  if (suggestions.length === 0) {
-    return (
-      <div className="mt-0.5 text-[11px] text-[color:var(--cl-muted-foreground)]">
-        No new names to suggest from your meetings.
-      </div>
-    )
-  }
-
-  return (
-    <div className="mt-1 flex flex-wrap gap-1.5">
-      {suggestions.slice(0, 20).map((name) => (
-        <button
-          key={name}
-          type="button"
-          disabled={locked || atCap}
-          title={`Add "${name.toLowerCase()} => ${name}"`}
-          onClick={() =>
-            patch({
-              asrCorrections: [...settings.asrCorrections, { from: name.toLowerCase(), to: name }].slice(0, 100)
-            })
-          }
-          className="no-drag focus-ring rounded-full border border-[var(--cl-border)] bg-white/[0.04] px-2 py-0.5 text-[11px] text-[color:var(--cl-foreground)] hover:bg-white/[0.09] disabled:opacity-40"
-        >
-          + {name}
-        </button>
-      ))}
-    </div>
-  )
-}
-/** Seat Soniox API key for cloud STT (optional; Nova is the default transcript source). */
 function SonioxKeySeat({
   hasKey,
   envLocked,
@@ -265,7 +129,7 @@ function getAudioChoices(): {
   perm: string
   icon: typeof Mic
 }[] {
-  const isWin = window.navigator.platform.toLowerCase().includes('win')
+  const isWin = isWindows
   return [
     {
       id: 'both',
@@ -328,143 +192,6 @@ function AudioChoices({
   )
 }
 
-// Full-scale RMS for the level meter below. Well above the VAD's own "is speaking" threshold
-// (lib/vad.ts ON = 0.012) so normal close-mic speech visibly moves the bar without pegging it on
-// every breath; this is a "do I have signal" indicator, not a calibrated VU meter.
-const MIC_METER_FULL_SCALE = 0.2
-
-/** Live input-level meter for MicPicker: opens its own getUserMedia + AnalyserNode against whichever
- *  device is selected (or the system default) so a user can confirm a mic — especially a newly paired
- *  Bluetooth/iPhone mic — is actually delivering signal before a meeting, without starting a real
- *  capture. Entirely separate from the app's real capture pipeline (lib/listen.ts); it never touches
- *  settings or recording state, only visualizes.
- *
- *  RMS math mirrors lib/vad.ts / whisper-worklet-src.ts (sum of squares over the buffer, then sqrt) so
- *  the bar reflects the same "how loud is this" signal the transcription pipeline itself computes.
- *
- *  Cleanup is the load-bearing part: a leaked getUserMedia stream keeps the mic hot and the OS
- *  recording indicator lit. teardown() stops every track, closes the AudioContext, and cancels the
- *  rAF loop; the effect calls it on every unmount AND every deviceId change (effect cleanup runs
- *  before the next effect body), so switching devices or leaving the Audio tab (this component
- *  unmounts with it — see the `tab === 'audio'` guard around MicPicker) always fully releases the mic. */
-function MicLevelMeter({
-  deviceId,
-  permissionNonce
-}: {
-  deviceId: string
-  /** Bumped by MicPicker's unlockLabels() after a fresh mic-permission grant. deviceId alone doesn't
-   *  change when permission is granted in the same panel, so the meter would otherwise stay stuck on
-   *  "No signal" until some unrelated device switch re-ran this effect. */
-  permissionNonce?: number
-}): JSX.Element {
-  // null = not blocked. Otherwise the getUserMedia failure kind, so the hint below can name the actual
-  // cause instead of always saying "allow microphone access" (wrong for a disconnected/OverconstrainedError device).
-  const [blockedReason, setBlockedReason] = useState<'permission' | 'device' | 'other' | null>(null)
-  const barRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    let cancelled = false
-    let stream: MediaStream | null = null
-    let ctx: AudioContext | null = null
-    let raf = 0
-
-    const teardown = (): void => {
-      if (raf) cancelAnimationFrame(raf)
-      raf = 0
-      stream?.getTracks().forEach((t) => t.stop())
-      stream = null
-      if (ctx && ctx.state !== 'closed') void ctx.close()
-      ctx = null
-    }
-
-    void (async (): Promise<void> => {
-      try {
-        const s = await navigator.mediaDevices.getUserMedia({
-          audio: deviceId ? { deviceId: { exact: deviceId } } : true
-        })
-        if (cancelled) {
-          s.getTracks().forEach((t) => t.stop()) // effect already torn down (unmount/device switch) mid-await
-          return
-        }
-        stream = s
-        const audioCtx = new AudioContext()
-        ctx = audioCtx
-        void audioCtx.resume() // some autoplay policies create it suspended; harmless no-op if already running
-        const analyser = audioCtx.createAnalyser()
-        analyser.fftSize = 512
-        // A node graph that never reaches the destination is never pulled by the renderer, so the
-        // analyser would silently stop updating — route it through a GAIN-0 node into destination to
-        // keep it live without ever making the mic audible (no feedback through speakers).
-        const mute = audioCtx.createGain()
-        mute.gain.value = 0
-        audioCtx.createMediaStreamSource(s).connect(analyser).connect(mute).connect(audioCtx.destination)
-        const data = new Float32Array(analyser.fftSize)
-        setBlockedReason(null)
-
-        const tick = (): void => {
-          analyser.getFloatTimeDomainData(data)
-          let sumSquares = 0
-          for (let i = 0; i < data.length; i++) {
-            const v = data[i]
-            sumSquares += v * v
-          }
-          const rms = Math.sqrt(sumSquares / data.length)
-          const level = Math.min(1, rms / MIC_METER_FULL_SCALE)
-          if (barRef.current) {
-            barRef.current.style.width = `${level * 100}%`
-            barRef.current.style.opacity = String(0.35 + level * 0.65)
-          }
-          raf = requestAnimationFrame(tick)
-        }
-        raf = requestAnimationFrame(tick)
-      } catch (e) {
-        // Never throw, just show the hint below instead of the bar — but branch the copy on the actual
-        // cause: permission denied vs. a device that vanished (OverconstrainedError from the
-        // {deviceId:{exact}} constraint above, or NotFoundError) vs. anything else.
-        if (cancelled) return
-        const name = e instanceof Error ? e.name : ''
-        if (name === 'NotAllowedError') setBlockedReason('permission')
-        else if (name === 'OverconstrainedError' || name === 'NotFoundError') setBlockedReason('device')
-        else setBlockedReason('other')
-      }
-    })()
-
-    return () => {
-      cancelled = true
-      teardown()
-    }
-  }, [deviceId, permissionNonce])
-
-  if (blockedReason) {
-    const hint =
-      blockedReason === 'permission'
-        ? 'No signal. Allow microphone access to test this device.'
-        : blockedReason === 'device'
-          ? 'Device unavailable, choose another mic, or reconnect it and retry.'
-          : 'No signal from this microphone.'
-    return (
-      <FieldHint text={hint}>
-        <span className="flex h-2 w-16 shrink-0 items-center justify-center text-[color:var(--cl-muted-foreground)]">
-          <AlertCircle size={12} />
-        </span>
-      </FieldHint>
-    )
-  }
-
-  return (
-    <div
-      role="meter"
-      aria-label="Microphone input level"
-      className="h-2 w-16 shrink-0 overflow-hidden rounded-full bg-white/10"
-    >
-      <div
-        ref={barRef}
-        className="h-full w-0 rounded-full bg-[var(--cl-primary)] opacity-40 transition-[width,opacity] duration-75 ease-out"
-      />
-    </div>
-  )
-}
-
 /** Microphone chooser: system default plus any input device (built-in, AirPods, iPhone, a headset).
  *  Device labels are blank until mic permission is granted once, so we offer a one-click reveal. The
  *  actual capture (lib/listen.ts) falls back to the default if the chosen device has disconnected. */
@@ -475,6 +202,7 @@ function MicPicker({
   settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => void
 }): JSX.Element {
+  const unlockAbortRef = useRef<AbortController | null>(null)
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
   const [needsPerm, setNeedsPerm] = useState(false)
   // Bumped whenever unlockLabels() lands a fresh permission grant — passed to MicLevelMeter so it
@@ -497,14 +225,27 @@ function MicPicker({
     return () => navigator.mediaDevices.removeEventListener('devicechange', refresh)
   }, [refresh])
 
+  useEffect(() => () => unlockAbortRef.current?.abort(), [])
+
   const unlockLabels = useCallback(async (): Promise<void> => {
+    const controller = new AbortController()
+    unlockAbortRef.current?.abort()
+    unlockAbortRef.current = controller
     try {
-      const s = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const { stream: s, admission } = await acquireInteractiveMic(
+        { audio: true },
+        'conversation',
+        'deliberate-talk',
+        controller.signal
+      )
       s.getTracks().forEach((t) => t.stop()) // just needed the grant so labels populate
+      await admission.release()
       await refresh()
       setPermNonce((n) => n + 1)
     } catch {
       /* denied — leave the generic names in place */
+    } finally {
+      if (unlockAbortRef.current === controller) unlockAbortRef.current = null
     }
   }, [refresh])
 
@@ -527,7 +268,11 @@ function MicPicker({
             </option>
           ))}
         </select>
-        <MicLevelMeter deviceId={settings.micDeviceId} permissionNonce={permNonce} />
+        <MicLevelMeter
+          deviceId={settings.micDeviceId}
+          permissionNonce={permNonce}
+          onPermissionGranted={() => void refresh()}
+        />
       </div>
       {needsPerm ? (
         <button
@@ -559,10 +304,12 @@ export function AudioTab({
   tapControl: ReactNode
 }): JSX.Element {
   // Root wires these methods through the validated preload API; keep the local feature contract narrow.
-  const speechPackBridge: SpeechPackBridge = window.toto
+  const speechPackBridge: SpeechPackBridge & OptionalComponentsBridge = window.toto
   // Match the worker's fail-closed source selection. A failed/absent probe cannot expose a development
   // preference that has no effect in a production build.
   const [asrBundled, setAsrBundled] = useState(true)
+  const quietTitleId = useId()
+  const quietHelpId = useId()
   useEffect(() => {
     void window.toto
       .asrBundled()
@@ -597,6 +344,9 @@ export function AudioTab({
           </span>
         </div>
       )}
+      <VoiceActionsSection settings={settings} patch={patch} />
+      <SpokenRepliesSection settings={settings} patch={patch} />
+      <ProactiveControlsSection settings={settings} patch={patch} />
       <Section title="Listen to" desc="Whose audio Métis transcribes during a meeting." icon={Mic}>
         <div className="mb-2">
           <ManagedChip keys={settings.managedKeys} k="audioSource" />
@@ -618,7 +368,7 @@ export function AudioTab({
             <span className="flex shrink-0 items-center gap-2">
               {!isWindows && (
                 <TextButton onClick={() => void window.toto.openPermissionSettings('screenRecording')}>
-                  Open Screen Recording settings
+                  Open System Settings
                 </TextButton>
               )}
               <TextButton onClick={() => patch({ micOnlyFallbackAt: null })}>Dismiss</TextButton>
@@ -628,6 +378,25 @@ export function AudioTab({
       </Section>
       {tapControl}
       <Section title="In meetings" icon={Headphones}>
+        <label className="flex flex-col gap-1 px-1 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
+          <span className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
+            <span id={quietTitleId}>Quiet mode</span> <ManagedChip keys={settings.managedKeys} k="quietMode" />
+          </span>
+          <span id={quietHelpId}>Stay quiet during calls and screen sharing</span>
+          <select
+            aria-labelledby={quietTitleId}
+            aria-describedby={quietHelpId}
+            value={settings.quietMode}
+            onChange={(e) => patch({ quietMode: e.target.value as PublicSettings['quietMode'] })}
+            disabled={settings.managedKeys.includes('quietMode')}
+            className={'w-full ' + ctl}
+          >
+            <option value="off">Off</option>
+            <option value="calls-and-screen-sharing">During calls and screen sharing</option>
+            <option value="always">Always</option>
+          </select>
+        </label>
+        <LiveTranslationRow settings={settings} patch={patch} />
         <ToggleRow
           label="Auto-answer"
           desc="Draft a reply the moment they ask a question."
@@ -672,6 +441,7 @@ export function AudioTab({
         {!isCloudOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive)) && (
           <OnDeviceSpeechSettings settings={settings} patch={patch} bridge={speechPackBridge} bundled={asrBundled} />
         )}
+        <CloudSpeechSection settings={settings} patch={patch} />
         {(() => {
           const liveProfile = resolveEnterpriseLiveProfile(settings.enterpriseLive)
           const cloudOnly = isCloudOnlyProfile(liveProfile)
@@ -794,6 +564,15 @@ export function AudioTab({
             <TextButton onClick={() => patch({ asrLastFallbackAt: null })}>Dismiss</TextButton>
           </div>
         )}
+        {settings.speechLastCloudFallbackAt != null && (
+          <div className="-mt-1 flex min-w-0 flex-wrap items-start justify-between gap-2 pl-1 text-[12px] text-[color:var(--color-ink-3)]">
+            <span className="min-w-0 flex-1 break-words">
+              Cloud speech wasn&apos;t available, so a recent meeting continued with on-device speech.{' '}
+              {new Date(settings.speechLastCloudFallbackAt).toLocaleString()}.
+            </span>
+            <TextButton onClick={() => patch({ speechLastCloudFallbackAt: null })}>Dismiss</TextButton>
+          </div>
+        )}
         {!isCloudOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive)) && (
           <AsrModelRow engine={settings.asrEngine} />
         )}
@@ -869,7 +648,9 @@ export function AudioTab({
                     // what raises the system prompt (MQA-209). The renderer can't tell the two
                     // apart, so name the actionable one first rather than guess wrong.
                     'Not running on this machine. Check Screen Recording under Permissions below (a new grant needs a restart). Screen asks capture live instead.'
-                : 'Enable Local AI (below) to use this. The background reader never leaves your device.'
+                : isWindows
+                  ? `${ocrUnavailableCopy('platform-unsupported')} Enable Local AI (below) to use this. The background reader never leaves your device.`
+                  : 'Enable Local AI (below) to use this. The background reader never leaves your device.'
           }
           on={settings.backgroundScreenContext}
           onChange={(v) => patch({ backgroundScreenContext: v })}

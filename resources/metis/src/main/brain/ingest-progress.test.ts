@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync, unlinkSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { app } from 'electron'
@@ -12,11 +13,17 @@ import {
   brainLiveIngestProgress,
   enqueueIngest,
   reconcileMeetingsInBackground,
-  ingestExtraction } from './ingest'
+  ingestExtraction
+} from './ingest'
 import { MeetingExtractionSchema } from '@shared/brain'
 import { readAccount, readIndex, slugify, writeMeetingExtraction } from './store'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
+import { installSpeechReadPolicy } from './__fixtures__/speech-read-policy'
+
+// S3b: the focused opportunity pass adds its own model call for sales/delivery meetings; it has its own suites
+// (opportunity-pass.test.ts, ingest-opportunity.test.ts), so this suite's exact call counts exercise the main extraction only.
+vi.mock('./opportunity-pass', () => ({ runOpportunityPass: async (_port: unknown, extraction: unknown) => extraction }))
 
 vi.mock('electron')
 
@@ -28,7 +35,7 @@ vi.mock('electron')
 vi.mock('../llm', () => ({
   createStream: vi.fn((opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
     queueMicrotask(() => {
-      opts.handlers.onDelta('{}')
+      opts.handlers.onDelta('{"call_type":{"category":"sales","confidence":0.9}}')
       opts.handlers.onDone({})
     })
     return { abort: () => {} }
@@ -46,15 +53,20 @@ vi.mock('../llm', () => ({
 describe('backfill progress bookkeeping across runs', () => {
   let userData: string
   let meetingsFolder: string
+  let restoreSpeechReadPolicy: () => void = () => {}
 
   const waitForIdle = async (): Promise<void> => {
-    await vi.waitFor(() => {
-      expect(brainBackfillProgress().running).toBe(false)
-    }, { timeout: 10_000 })
+    await vi.waitFor(
+      () => {
+        expect(brainBackfillProgress().running).toBe(false)
+      },
+      { timeout: 10_000 }
+    )
     await settleBrainWritesForTests()
   }
 
   beforeEach(() => {
+    restoreSpeechReadPolicy = installSpeechReadPolicy()
     useStorageForTests()
     userData = mkdtempSync(join(tmpdir(), 'asktoto-progress-test-'))
     meetingsFolder = mkdtempSync(join(tmpdir(), 'asktoto-progress-meetings-'))
@@ -75,14 +87,30 @@ describe('backfill progress bookkeeping across runs', () => {
   })
 
   afterEach(async () => {
-    // The queue draining is not the same as the writes landing: the last job’s index.json record is
-    // still on ingest.ts’s serialized lane at that moment. Await it, or the stale write lands during
-    // the NEXT test (and races this rmSync — ENOTEMPTY on the Windows CI runner).
-    await settleBrainWritesForTests()
-    rmSync(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
-    rmSync(meetingsFolder, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
-    vi.unstubAllEnvs()
-    vi.restoreAllMocks()
+    try {
+      // The queue draining is not the same as the writes landing: the last job’s index.json record is
+      // still on ingest.ts’s serialized lane at that moment. Await it, or the stale write lands during
+      // the NEXT test (and races this rmSync — ENOTEMPTY on the Windows CI runner).
+      await settleBrainWritesForTests()
+    } finally {
+      try {
+        rmSync(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+      } finally {
+        try {
+          rmSync(meetingsFolder, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+        } finally {
+          try {
+            vi.unstubAllEnvs()
+          } finally {
+            try {
+              vi.restoreAllMocks()
+            } finally {
+              restoreSpeechReadPolicy()
+            }
+          }
+        }
+      }
+    }
   })
 
   it('resets total/done for a fresh run instead of accumulating stale counts from a finished one', async () => {
@@ -98,9 +126,12 @@ describe('backfill progress bookkeeping across runs', () => {
     // backfillDone again just because backfillTotal was still > 0 from the completed run.
     writeFileSync(join(meetingsFolder, 'live-1.md'), '---\ndate: 2026-01-03\n---\nlive', 'utf8')
     enqueueIngest(join(meetingsFolder, 'live-1.md'))
-    await vi.waitFor(() => {
-      expect(readIndex(getSettings()).ingested['live-1.md']?.ok).toBe(true)
-    }, { timeout: 10_000 })
+    await vi.waitFor(
+      () => {
+        expect(readIndex(getSettings()).ingested['live-1.md']?.ok).toBe(true)
+      },
+      { timeout: 10_000 }
+    )
     expect(brainBackfillProgress()).toEqual({ total: 2, done: 2, running: false }) // untouched by the live job
 
     // A second, later backfill run over new transcripts must start its OWN fresh total/done, not
@@ -125,7 +156,7 @@ describe('backfill progress bookkeeping across runs', () => {
     const { createStream } = await import('../llm')
     vi.mocked(createStream).mockImplementationOnce((opts) => {
       void gate.then(() => {
-        opts.handlers.onDelta('{}')
+        opts.handlers.onDelta('{"call_type":{"category":"sales","confidence":0.9}}')
         opts.handlers.onDone({})
       })
       return { abort: () => {} }
@@ -134,9 +165,12 @@ describe('backfill progress bookkeeping across runs', () => {
     const first = await startBackfill()
     expect(first.queued).toBe(1)
     // Give pump() a tick to splice the job out of `queue` and start processing it.
-    await vi.waitFor(() => {
-      expect(brainBackfillProgress().running).toBe(true)
-    }, { timeout: 10_000 })
+    await vi.waitFor(
+      () => {
+        expect(brainBackfillProgress().running).toBe(true)
+      },
+      { timeout: 10_000 }
+    )
 
     // Re-click "Index meetings" while the only candidate file is still mid-extraction.
     const second = await startBackfill()
@@ -162,16 +196,19 @@ describe('backfill progress bookkeeping across runs', () => {
     vi.mocked(createStream).mockImplementationOnce((opts) => {
       liveExtractionStarted = true
       void gate.then(() => {
-        opts.handlers.onDelta('{}')
+        opts.handlers.onDelta('{"call_type":{"category":"sales","confidence":0.9}}')
         opts.handlers.onDone({})
       })
       return { abort: () => {} }
     })
 
     await enqueueIngest(liveFile)
-    await vi.waitFor(() => {
-      expect(liveExtractionStarted).toBe(true)
-    }, { timeout: 10_000 })
+    await vi.waitFor(
+      () => {
+        expect(liveExtractionStarted).toBe(true)
+      },
+      { timeout: 10_000 }
+    )
 
     // A live-only job must not be painted as a user-requested batch.
     expect(brainBackfillProgress().running).toBe(false)
@@ -181,9 +218,12 @@ describe('backfill progress bookkeeping across runs', () => {
     expect(readIndex(getSettings()).backfillRequested).toBe(true)
 
     releaseLive()
-    await vi.waitFor(() => {
-      expect(readIndex(getSettings()).ingested['live-only.md']?.ok).toBe(true)
-    }, { timeout: 10_000 })
+    await vi.waitFor(
+      () => {
+        expect(readIndex(getSettings()).ingested['live-only.md']?.ok).toBe(true)
+      },
+      { timeout: 10_000 }
+    )
   })
 
   it('persists a live meeting as pending background work, then clears that state only after it is indexed', async () => {
@@ -197,71 +237,183 @@ describe('backfill progress bookkeeping across runs', () => {
     const { createStream } = await import('../llm')
     vi.mocked(createStream).mockImplementationOnce((opts) => {
       void gate.then(() => {
-        opts.handlers.onDelta('{}')
+        opts.handlers.onDelta('{"call_type":{"category":"sales","confidence":0.9}}')
         opts.handlers.onDone({})
       })
       return { abort: () => {} }
     })
 
     await enqueueIngest(liveFile)
-    await vi.waitFor(() => {
-      expect(readIndex(getSettings()).backfillRequested).toBe(true)
-      expect(brainLiveIngestProgress()).toEqual({ pending: 1, running: true })
-    }, { timeout: 10_000 })
+    await vi.waitFor(
+      () => {
+        expect(readIndex(getSettings()).backfillRequested).toBe(true)
+        expect(brainLiveIngestProgress()).toEqual({ pending: 1, running: true })
+      },
+      { timeout: 10_000 }
+    )
 
     releaseLive()
-    await vi.waitFor(() => {
-      expect(readIndex(getSettings()).ingested['durable-live.md']?.ok).toBe(true)
-      expect(brainLiveIngestProgress()).toEqual({ pending: 0, running: false })
-      expect(readIndex(getSettings()).backfillRequested).toBe(false)
-    }, { timeout: 10_000 })
+    await vi.waitFor(
+      () => {
+        expect(readIndex(getSettings()).ingested['durable-live.md']?.ok).toBe(true)
+        expect(brainLiveIngestProgress()).toEqual({ pending: 0, running: false })
+        expect(readIndex(getSettings()).backfillRequested).toBe(false)
+      },
+      { timeout: 10_000 }
+    )
   })
 
   it('reconciles a saved extraction with no successful ingest record instead of making Index meetings a no-op', async () => {
     const file = 'partial-after-write.md'
-    writeFileSync(join(meetingsFolder, file), '---\ndate: 2026-01-05\n---\nAcme asked for a follow-up.', 'utf8')
+    const path = join(meetingsFolder, file)
+    writeFileSync(path, '---\ndate: 2026-01-05\n---\nAcme asked for a follow-up.', 'utf8')
+    const sourceDigest = createHash('sha256').update(readFileSync(path)).digest('hex')
+    const sourceRootId = createHash('sha256').update(realpathSync.native(meetingsFolder), 'utf8').digest('hex')
     await writeMeetingExtraction(
       getSettings(),
       slugify(file),
       MeetingExtractionSchema.parse({
         title24: 'Acme follow-up',
-        account: { name: 'Acme', sector: 'technology', confidence: 'EXTRACTED' }
+        call_type: { category: 'sales', source: 'model', confidence: 0.9 },
+        account: { name: 'Acme', sector: 'technology', confidence: 'EXTRACTED' },
+        sourceDigest,
+        sourceRootId
       })
     )
 
     // This models a crash or OneDrive error after extraction.json was saved but before entity merge +
     // index.json could record success. It must re-merge the saved extraction without calling the model.
+    const { createStream } = await import('../llm')
+    const providerCallsBefore = vi.mocked(createStream).mock.calls.length
     expect(await startBackfill()).toEqual({ queued: 1 })
     await waitForIdle()
 
+    const indexed = readIndex(getSettings()).ingested[file]
     expect(readIndex(getSettings()).ingested[file]?.ok).toBe(true)
+    expect(vi.mocked(createStream).mock.calls.length - providerCallsBefore).toBe(0)
+    expect(indexed?.sourceDigest).toBe(sourceDigest)
+    expect(indexed?.sourceRootId).toBe(sourceRootId)
     expect(readAccount(getSettings(), slugify('Acme'))?.meetings.map((m) => m.file)).toContain(file)
+  })
+
+  it.each([
+    {
+      guard: 'missing digest',
+      fileSuffix: 'missing-digest',
+      omitDigest: true,
+      omitRoot: false,
+      changedBytes: false,
+      foreignRoot: false
+    },
+    {
+      guard: 'missing root',
+      fileSuffix: 'missing-root',
+      omitDigest: false,
+      omitRoot: true,
+      changedBytes: false,
+      foreignRoot: false
+    },
+    {
+      guard: 'changed bytes',
+      fileSuffix: 'changed-bytes',
+      omitDigest: false,
+      omitRoot: false,
+      changedBytes: true,
+      foreignRoot: false
+    },
+    {
+      guard: 'foreign root',
+      fileSuffix: 'foreign-root',
+      omitDigest: false,
+      omitRoot: false,
+      changedBytes: false,
+      foreignRoot: true
+    }
+  ])('re-extracts when saved checkpoint has $guard receipts', async ({
+    fileSuffix,
+    omitDigest,
+    omitRoot,
+    changedBytes,
+    foreignRoot
+  }) => {
+    const file = `partial-after-write-${fileSuffix}.md`
+    const path = join(meetingsFolder, file)
+    const original = '---\ndate: 2026-01-05\n---\nAcme asked for a follow-up.'
+    writeFileSync(path, original, 'utf8')
+
+    const savedDigest = createHash('sha256').update(readFileSync(path)).digest('hex')
+    const meetingsRootId = createHash('sha256').update(realpathSync.native(meetingsFolder), 'utf8').digest('hex')
+    const savedRootId = foreignRoot
+      ? createHash('sha256').update(realpathSync.native(userData), 'utf8').digest('hex')
+      : meetingsRootId
+    await writeMeetingExtraction(
+      getSettings(),
+      slugify(file),
+      MeetingExtractionSchema.parse({
+        title24: 'Acme follow-up',
+        call_type: { category: 'sales', source: 'model', confidence: 0.9 },
+        account: { name: 'Acme', sector: 'technology', confidence: 'EXTRACTED' },
+        ...(omitDigest ? {} : { sourceDigest: savedDigest }),
+        ...(omitRoot ? {} : { sourceRootId: savedRootId })
+      })
+    )
+
+    if (changedBytes) writeFileSync(path, `${original}\nAdditional synthetic text after checkpoint seeding.`, 'utf8')
+
+    const currentDigest = createHash('sha256').update(readFileSync(path)).digest('hex')
+    const currentRootId = createHash('sha256').update(realpathSync.native(meetingsFolder), 'utf8').digest('hex')
+    const { createStream } = await import('../llm')
+    const providerCallsBefore = vi.mocked(createStream).mock.calls.length
+
+    expect(await startBackfill()).toEqual({ queued: 1 })
+    await waitForIdle()
+
+    const indexed = readIndex(getSettings()).ingested[file]
+    expect(vi.mocked(createStream).mock.calls.length - providerCallsBefore).toBe(1)
+    expect(indexed?.ok).toBe(true)
+    expect(indexed?.sourceDigest).toBe(currentDigest)
+    expect(indexed?.sourceRootId).toBe(currentRootId)
+    expect(readAccount(getSettings(), slugify('Acme'))).toBeNull()
   })
 
   it('reconciles the meeting folder in the background without waiting for someone to open Intelligence', async () => {
     const file = 'background-scan.md'
-    writeFileSync(join(meetingsFolder, file), '---\ndate: 2026-01-06\n---\nA synced meeting should be indexed automatically.', 'utf8')
+    writeFileSync(
+      join(meetingsFolder, file),
+      '---\ndate: 2026-01-06\n---\nA synced meeting should be indexed automatically.',
+      'utf8'
+    )
 
     reconcileMeetingsInBackground()
 
-    await vi.waitFor(() => {
-      expect(readIndex(getSettings()).ingested[file]?.ok).toBe(true)
-    }, { timeout: 10_000 })
+    await vi.waitFor(
+      () => {
+        expect(readIndex(getSettings()).ingested[file]?.ok).toBe(true)
+      },
+      { timeout: 10_000 }
+    )
     // The index write lands before the queue drains — leaving the pump running would let this test's
     // backfill spill into the NEXT test's temp profile and eat its mockImplementationOnce responses.
     await waitForIdle()
   })
 
   it('returns a preparing state before scanning a historical meeting folder', async () => {
-    writeFileSync(join(meetingsFolder, 'queued-from-ui.md'), '---\ndate: 2026-01-04\n---\nprepare the folder before mapping', 'utf8')
+    writeFileSync(
+      join(meetingsFolder, 'queued-from-ui.md'),
+      '---\ndate: 2026-01-04\n---\nprepare the folder before mapping',
+      'utf8'
+    )
 
     // The UI must get a state to animate before the synchronous folder scan starts on the next turn.
     expect(await requestBackfill()).toEqual({ queued: 0, preparing: true })
     expect(brainBackfillProgress()).toMatchObject({ preparing: true, running: true })
 
-    await vi.waitFor(() => {
-      expect(readIndex(getSettings()).ingested['queued-from-ui.md']?.ok).toBe(true)
-    }, { timeout: 10_000 })
+    await vi.waitFor(
+      () => {
+        expect(readIndex(getSettings()).ingested['queued-from-ui.md']?.ok).toBe(true)
+      },
+      { timeout: 10_000 }
+    )
     await waitForIdle() // same reason: don't hand a still-running pump to the next test
   })
 
@@ -292,32 +444,41 @@ describe('backfill progress bookkeeping across runs', () => {
     })
   })
 
-  it('rebuilds changed indexed sources so facts removed from a meeting cannot remain in Intelligence', async () => {
+  it('re-ingests a changed indexed source in place instead of rebuilding the whole brain (Q04 / D8-1)', async () => {
     const file = 'source-edited.md'
     const path = join(meetingsFolder, file)
     const original = '---\ndate: 2026-01-07\n---\nAcme discussed the original scope.'
     writeFileSync(path, original, 'utf8')
     await ingestExtraction(
       getSettings(),
-      MeetingExtractionSchema.parse({ account: { name: 'Acme', sector: 'technology', confidence: 'EXTRACTED' } }),
+      MeetingExtractionSchema.parse({
+        account: { name: 'Acme', sector: 'technology', confidence: 'EXTRACTED' },
+        call_type: { category: 'sales', confidence: 0.9 }
+      }),
       original,
       path,
       original
     )
     expect(readAccount(getSettings(), slugify('Acme'))).not.toBeNull()
+    const staleVersion = readIndex(getSettings()).ingested[file]?.sourceVersion
 
-    // Same filename, materially different source. A normal incremental merge cannot remove Acme's old
-    // entity, so the background scan must perform a clean rebuild before presenting current Intelligence.
+    // Same filename, materially different source. Only this meeting is extracted again: the tick no longer
+    // wipes the whole brain for one edit. Known limit (accepted in the Q04 design): entities the old version
+    // contributed are not subtracted, so Acme stays until a full rebuild. A deletion still rebuilds (below).
     writeFileSync(path, '---\ndate: 2026-01-07\n---\nA different topic replaced the original scope entirely.', 'utf8')
     reconcileMeetingsInBackground()
 
-    await vi.waitFor(() => {
-      const idx = readIndex(getSettings())
-      expect(idx.sourceRefreshRequested).toBe(false)
-      expect(idx.ingested[file]?.ok).toBe(true)
-      expect(readAccount(getSettings(), slugify('Acme'))).toBeNull()
-      expect(idx.revision).toBeGreaterThan(1)
-    }, { timeout: 10_000 })
+    await vi.waitFor(
+      () => {
+        const idx = readIndex(getSettings())
+        expect(idx.ingested[file]?.ok).toBe(true)
+        expect(idx.ingested[file]?.sourceVersion).not.toBe(staleVersion)
+        expect(idx.revision).toBeGreaterThan(1)
+      },
+      { timeout: 10_000 }
+    )
+    expect(readIndex(getSettings()).sourceRefreshRequested).toBe(false)
+    expect(readAccount(getSettings(), slugify('Acme'))).not.toBeNull()
     await waitForIdle() // same reason: don't hand a still-running pump to the next test
   })
 
@@ -328,7 +489,10 @@ describe('backfill progress bookkeeping across runs', () => {
     writeFileSync(path, source, 'utf8')
     await ingestExtraction(
       getSettings(),
-      MeetingExtractionSchema.parse({ account: { name: 'Globex', sector: 'technology', confidence: 'EXTRACTED' } }),
+      MeetingExtractionSchema.parse({
+        account: { name: 'Globex', sector: 'technology', confidence: 'EXTRACTED' },
+        call_type: { category: 'sales', confidence: 0.9 }
+      }),
       source,
       path,
       source
@@ -338,11 +502,14 @@ describe('backfill progress bookkeeping across runs', () => {
     unlinkSync(path)
     reconcileMeetingsInBackground()
 
-    await vi.waitFor(() => {
-      const idx = readIndex(getSettings())
-      expect(idx.sourceRefreshRequested).toBe(false)
-      expect(idx.ingested[file]).toBeUndefined()
-      expect(readAccount(getSettings(), slugify('Globex'))).toBeNull()
-    }, { timeout: 10_000 })
+    await vi.waitFor(
+      () => {
+        const idx = readIndex(getSettings())
+        expect(idx.sourceRefreshRequested).toBe(false)
+        expect(idx.ingested[file]).toBeUndefined()
+        expect(readAccount(getSettings(), slugify('Globex'))).toBeNull()
+      },
+      { timeout: 10_000 }
+    )
   })
 })

@@ -7,7 +7,7 @@ import { createSidecarFlow } from './sidecar-flow.mjs'
 
 const RIGHT_EDGE_MARGIN_PX = 12
 const RIGHT_EDGE_TAB = { width: 52, height: 52 }
-const RIGHT_EDGE_DRAWER = { width: 360, height: 560 }
+const RIGHT_EDGE_DRAWER = { width: 384, height: 560 }
 const TOP_CENTER_MARGIN_PX = 8
 const TOP_CENTER_BAR_WIDTH = 880
 const TOP_CENTER_BAR_HEIGHT = overlayChromeGeometry().barIdleHeightPx
@@ -822,20 +822,32 @@ export function createOnboardingFlows(ctx) {
     const replay = ctx.win.getByRole('button', { name: 'Replay onboarding', exact: true })
     await replay.waitFor({ state: 'visible', timeout: 5_000 })
     const retiringWindowId = await armReplayOpaqueCoverageTrace()
-    const confirmation = new Promise((resolveConfirmation, rejectConfirmation) => {
-      ctx.win.once('dialog', (dialog) => {
-        if (dialog.type() !== 'confirm') {
-          rejectConfirmation(new Error(`Unexpected dialog while replaying onboarding: ${dialog.type()}`))
-          return
-        }
-        void dialog.accept().then(resolveConfirmation, rejectConfirmation)
-      })
-    })
-    await withTimeout(
-      Promise.all([confirmation, replay.click({ timeout: 5_000 })]),
-      8_000,
-      'Replay onboarding confirmation did not complete.'
-    )
+    // The confirmation is the app's own sheet (settings-confirmations.ts REPLAY_ONBOARDING_CONFIRMATION through
+    // ConfirmSheet), not a native dialog: click Replay, then confirm in the sheet. A native confirm must not appear.
+    let nativeDialog = null
+    const onDialog = (dialog) => {
+      nativeDialog = dialog.type()
+      void dialog.dismiss().catch(() => undefined)
+    }
+    ctx.win.on('dialog', onDialog)
+    try {
+      await withTimeout(
+        (async () => {
+          await replay.click({ timeout: 5_000 })
+          const sheet = ctx.win
+            .locator('[role="alertdialog"], [role="dialog"]')
+            .filter({ hasText: 'Replay onboarding?' })
+          await sheet.waitFor({ state: 'visible', timeout: 5_000 })
+          await sheet.getByRole('button', { name: 'Replay', exact: true }).click({ timeout: 5_000 })
+        })(),
+        8_000,
+        'Replay onboarding confirmation did not complete.'
+      )
+    } finally {
+      ctx.win.off('dialog', onDialog)
+    }
+    if (nativeDialog)
+      throw new Error(`Replay onboarding opened a native ${nativeDialog} dialog instead of the in-app sheet.`)
     await assertReplayOpaqueCoverage(retiringWindowId)
     ctx.win = await latestMétisWindow({ onboardingDone: false })
     await ctx.win.locator('.onboard-stage').first().waitFor({ state: 'visible', timeout: 8_000 })
@@ -856,18 +868,36 @@ export function createOnboardingFlows(ctx) {
     ) {
       throw new Error('Top-center presentation rendered right-edge dock chrome.')
     }
+    let lastBarCandidate = null
     const geometry = await waitFor(async () => {
       const candidate = await overlayWindowGeometry()
+      lastBarCandidate = candidate
       if (!candidate) return null
       const expectedX = Math.round(candidate.workArea.x + (candidate.workArea.width - candidate.bounds.width) / 2)
       const expectedY = candidate.workArea.y + TOP_CENTER_MARGIN_PX
+      // The window hugs the renderer's measured content (useAutoResize: ceil((content + 2) / 24) * 24 on first
+      // grow, exact content + 2 after a shrink settle). BAR_IDLE_HEIGHT_PX (84) is only the restore seed: the
+      // real idle bar is the widget (ask row + toolbar row) plus the optional "connect a provider" CTA row
+      // when the isolated profile has no key. So assert a hug of the measured content, never a fixed number.
+      const content = await ctx.win.evaluate(() => {
+        const root = document.getElementById('root')?.firstElementChild
+        return root instanceof HTMLElement
+          ? Math.max(...Array.from(root.children, (c) => c.getBoundingClientRect().bottom), 0) + 6
+          : 0
+      })
+      const hugSlackPx = candidate.bounds.height - content
       return candidate.bounds.width === TOP_CENTER_BAR_WIDTH &&
-        candidate.bounds.height === TOP_CENTER_BAR_HEIGHT &&
+        candidate.bounds.height >= TOP_CENTER_BAR_HEIGHT &&
+        content > 0 &&
+        hugSlackPx >= 0 &&
+        hugSlackPx <= 24 + 8 &&
         Math.abs(candidate.bounds.x - expectedX) <= 2 &&
         Math.abs(candidate.bounds.y - expectedY) <= 2
         ? candidate
         : null
-    }, 'Top-center Bar did not occupy its native centered placement.')
+    }, 'Top-center Bar did not occupy its native centered placement.').catch((error) => {
+      throw new Error(`${error.message} Last observed: ${JSON.stringify(lastBarCandidate)}`)
+    })
     ok(`top-center native Bar is centered at ${geometry.bounds.x},${geometry.bounds.y}`)
     ok('top-center idle bar rendered')
 

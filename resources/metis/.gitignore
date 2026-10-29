@@ -25,9 +25,17 @@ release-appx/
 build/cloudflare-embed/*
 !build/cloudflare-embed/.gitkeep
 
+# Build-embedded Operator enrolment blob (scripts/embed-operator-enroll-token.mjs): ciphertext only, written at
+# build time from METIS_OPERATOR_ENROLL_TOKEN. Never tracked; only .gitkeep is.
+build/operator-embed/*
+!build/operator-embed/.gitkeep
+
 # Operator-local build inputs that may hold credentials are never tracked.
 build/*.local.json
 build/*.ps1
+# Per-target lean package staging output (profile marker, core inventory and builder inputs).
+build/lean-stage/
+build/lean-measurements/
 # Pre-sized tray images, generated from build/icon.png by scripts/make-tray-icons.mjs in prebuild.
 build/tray/
 .vite/
@@ -144,3 +152,7 @@ operator/backups/
 
 # wrangler dev bundle/state scratch (operator/.wrangler/), never source.
 .wrangler/
+
+# Private planning and working records (not application source)
+.codex-plans/
+.codex-plan-*.md

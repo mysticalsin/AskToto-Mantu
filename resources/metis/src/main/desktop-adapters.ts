@@ -1,268 +1,443 @@
 /**
- * Métis 2.0 Cap 2 — thin OS adapters for the video allowlist.
- * No new mic/ASR. No silent app substitution. Photo never uploaded to Jev.
+ * Métis desktop adapters (V03): thin OS adapters for the voice action catalog.
+ *
+ * Rules every branch here keeps:
+ * - Every process starts through src/main/infra/process/desktop-exec.ts: `execFile`/`spawn` with an argv array
+ *   and `shell: false`. The executable and every URL scheme and host are fixed in this file or built by
+ *   safe-targets.ts; spoken text is only ever a single argv element or data written to a file.
+ * - AppleScript is a static literal. Spoken text reaches it as argv (`on run argv`), never by interpolation, so
+ *   it can never become script. There is no `do shell script` and no `cmd /c`.
+ * - Targets are allowlisted: https Google search and the fixed X address in a browser, fixed bundle ids and
+ *   executables. A request that fails the catalog's validation never reaches a process.
+ * - No silent app substitution: Arc is used only when named, and a missing Arc is a visible failure.
+ * - `verified` requires a receipt bound to this dispatch (the envelope main derived) that records an observed
+ *   fact: the frontmost app came up, Notes returned the new note's id, a file was written. Handing a URL to the
+ *   operating system proves nothing and stays `unknown`. An acknowledgement that may follow an effect (timeout,
+ *   odd exit) is `unknown`, never `failed`, and nothing is ever retried.
+ * - Photo capture stays local: nothing here sends it anywhere.
  */
-
-import { execFile, spawn } from 'node:child_process'
 import { win32 } from 'node:path'
-import { promisify } from 'node:util'
 import {
   WINDOWS_DESKTOP_EQUIVALENTS,
   type DesktopActionRequest,
   type DesktopActionResult,
   type DesktopAdapterId
 } from '@shared/desktop-actions'
+import { validateDesktopRequest } from '@shared/voice/catalog'
+import type { ActionEnvelope } from './action-guard'
+import { runDesktopExec, spawnDesktopGui, type DesktopExec, type DesktopSpawnGui } from './infra/process/desktop-exec'
+import type { FrontmostVerifier } from './desktop-frontmost-verifier'
+import { googleSearchUrl, isAllowedBrowserUrl, noteHtml, noteText, planWindowsNote, X_URL } from './voice/safe-targets'
 
-const execFileAsync = promisify(execFile)
-
-// This inherited layer deliberately remains a fixed demo allowlist. Keep every executable,
-// URL, and AppleScript literal in source: future command ingress must not be able to turn text
-// into an OS command or script.
-const FIXED_DEMO_NOTE_TITLE = 'hello'
-const FIXED_DEMO_SEARCH_QUERY = 'Norbert Wiener'
-const GOOGLE_NORBERT_WIENER_URL = 'https://www.google.com/search?q=Norbert%20Wiener'
-const X_URL = 'https://x.com'
 const WINDOWS_ROOT = process.env.SystemRoot || 'C:\\Windows'
 const WINDOWS_EXPLORER = win32.join(WINDOWS_ROOT, 'explorer.exe')
 const WINDOWS_NOTEPAD = win32.join(WINDOWS_ROOT, 'notepad.exe')
 const WINDOWS_STICKY_NOTES = 'shell:AppsFolder\\Microsoft.MicrosoftStickyNotes_8wekyb3d8bbwe!App'
 const WINDOWS_CAMERA = 'microsoft.windows.camera:'
-const CREATE_HELLO_NOTE_SCRIPT =
-  'tell application "Notes"\n' +
-  'activate\n' +
-  'make new note with properties {name:"hello", body:"hello"}\n' +
-  'end tell'
-const PHOTO_BOOTH_SHUTTER_SCRIPT =
-  'tell application "Photo Booth" to activate\n' +
-  'delay 0.8\n' +
-  'tell application "System Events"\n' +
-  '  if exists process "Photo Booth" then\n' +
-  '    tell process "Photo Booth" to keystroke return\n' +
-  '  end if\n' +
-  'end tell'
+const MAC_OPEN = '/usr/bin/open'
+const MAC_OSASCRIPT = '/usr/bin/osascript'
 
-type MacAppName = 'Notes' | 'Arc' | 'Photo Booth'
-type MacUrl = typeof GOOGLE_NORBERT_WIENER_URL | typeof X_URL
-type WindowsShellTarget = typeof WINDOWS_STICKY_NOTES | typeof GOOGLE_NORBERT_WIENER_URL | typeof X_URL | typeof WINDOWS_CAMERA
-type MacAppleScript = typeof CREATE_HELLO_NOTE_SCRIPT | typeof PHOTO_BOOTH_SHUTTER_SCRIPT
+/** The one list of target apps: the adapters dispatch to them and the pre-dispatch preflight checks the same ones. */
+export const DESKTOP_BUNDLE_IDS = {
+  notes: 'com.apple.Notes',
+  arc: 'company.thebrowser.Browser',
+  photoBooth: 'com.apple.PhotoBooth',
+  systemEvents: 'com.apple.systemevents'
+} as const
+const BUNDLE_NOTES = DESKTOP_BUNDLE_IDS.notes
+const BUNDLE_ARC = DESKTOP_BUNDLE_IDS.arc
+const BUNDLE_PHOTO_BOOTH = DESKTOP_BUNDLE_IDS.photoBooth
+const BUNDLE_SYSTEM_EVENTS = DESKTOP_BUNDLE_IDS.systemEvents
+
+/** How long the frontmost stream has to show the app after the launch was acknowledged. */
+const FRONTMOST_WINDOW_MS = 3_000
+/** A first automation request shows a system prompt the person may still be reading. */
+const NOTES_SCRIPT_TIMEOUT_MS = 45_000
+/** AppleScript's "not authorized to send Apple events" error: the request was refused, so nothing happened. */
+const APPLE_EVENTS_DENIED = '-1743'
+const NOTE_ID = /^x-coredata:\/\/\S{1,500}$/
+/** The first argv item is a fixed word that never starts with a dash, so osascript cannot read a spoken title as an option. */
+const ARGV_MARKER = 'metis-voice-argv'
+
+// A static script. `argv` is [marker, name, html]; the person's text is data and is never part of this source.
+const CREATE_NOTE_SCRIPT_LINES = [
+  'on run argv',
+  'set noteName to item 2 of argv',
+  'set noteBody to item 3 of argv',
+  'tell application "Notes"',
+  'set newNote to make new note with properties {name:noteName, body:noteBody}',
+  'activate',
+  'return id of newNote',
+  'end tell',
+  'end run'
+] as const
+const PHOTO_BOOTH_SHUTTER_SCRIPT_LINES = [
+  'tell application "Photo Booth" to activate',
+  'delay 0.8',
+  'tell application "System Events"',
+  '  if exists process "Photo Booth" then',
+  '    tell process "Photo Booth" to keystroke return',
+  '  end if',
+  'end tell'
+] as const
 
 export type DesktopAdapterPlatform = 'darwin' | 'win32' | 'linux' | 'other'
 
-export function detectDesktopAdapterPlatform(
-  platform: NodeJS.Platform = process.platform
-): DesktopAdapterPlatform {
+export function detectDesktopAdapterPlatform(platform: NodeJS.Platform = process.platform): DesktopAdapterPlatform {
   if (platform === 'darwin' || platform === 'win32' || platform === 'linux') return platform
   return 'other'
 }
 
-async function run(
-  command: string,
-  args: string[],
-  opts?: { timeoutMs?: number }
-): Promise<{ ok: boolean; stdout: string; stderr: string }> {
-  try {
-    const { stdout, stderr } = await execFileAsync(command, args, {
-      timeout: opts?.timeoutMs ?? 15_000,
-      windowsHide: true,
-      maxBuffer: 1024 * 1024
-    })
-    return { ok: true, stdout: String(stdout || ''), stderr: String(stderr || '') }
-  } catch (e) {
-    const err = e as { stdout?: string; stderr?: string; message?: string }
-    return {
-      ok: false,
-      stdout: String(err.stdout || ''),
-      stderr: String(err.stderr || err.message || 'exec failed')
-    }
-  }
+export interface NoteFileSystem {
+  mkdir(directory: string): Promise<void>
+  /** Create the file only if it does not exist (flag `wx`); rejects with `code: 'EEXIST'` otherwise. */
+  writeNewFile(file: string, contents: string): Promise<void>
+  sizeOf(file: string): Promise<number>
 }
 
-function fail(
-  id: DesktopAdapterId,
-  detail: string,
-  extra?: Partial<DesktopActionResult>
-): DesktopActionResult {
+/** Everything OS-facing, injected. Absent entries fail closed (no verification, no assumed permission). */
+export interface DesktopAdapterDeps {
+  exec: DesktopExec
+  spawnGui: DesktopSpawnGui
+  frontmost?: FrontmostVerifier
+  /** Read-only Automation consent for one app (G10). Missing reads as unknown. */
+  automationStatus?(bundleId: string): Promise<'granted' | 'denied' | 'unknown'>
+  /** In-process Accessibility trust, read without the prompt flag. Missing reads as not trusted. */
+  accessibilityTrusted?(): boolean
+  /** Whether a Mac app is installed. Missing means "do not claim it is absent". */
+  macAppInstalled?(app: 'Arc'): Promise<boolean>
+  documentsDir?(): string | null
+  notesFs?: NoteFileSystem
+}
+
+export interface ExecuteDesktopOptions {
+  platform?: DesktopAdapterPlatform
+  /** What main derived for this dispatch. Without it nothing can be reported verified. */
+  envelope?: ActionEnvelope
+  deps?: Partial<DesktopAdapterDeps>
+  /** Cancellation of the owning confirmed task. It cannot undo an effect already dispatched. */
+  signal?: AbortSignal
+}
+
+interface Context {
+  req: DesktopActionRequest
+  envelope: ActionEnvelope | undefined
+  deps: DesktopAdapterDeps
+  signal: AbortSignal | undefined
+  effectDispatched: boolean
+}
+
+function fail(id: DesktopAdapterId, detail: string, extra?: Partial<DesktopActionResult>): DesktopActionResult {
   return { id, ok: false, outcome: 'failed', detail, ...extra }
 }
 
-function okResult(
-  id: DesktopAdapterId,
-  outcome: DesktopActionResult['outcome'] = 'unknown',
-  detail?: string
-): DesktopActionResult {
-  return { id, ok: true, outcome, detail }
+function okResult(id: DesktopAdapterId, detail?: string): DesktopActionResult {
+  return { id, ok: true, outcome: 'unknown', detail }
 }
 
-async function macOpenApp(name: MacAppName): Promise<{ ok: boolean; detail: string }> {
-  const r = await run('/usr/bin/open', ['-a', name])
-  if (!r.ok) {
-    return {
-      ok: false,
-      detail: `Could not open ${name}. ${r.stderr || 'missing app?'}`.trim()
+function unknownResult(id: DesktopAdapterId, detail: string): DesktopActionResult {
+  return { id, ok: false, outcome: 'unknown', detail }
+}
+
+function stopped(ctx: Context): DesktopActionResult {
+  return ctx.effectDispatched
+    ? unknownResult(ctx.req.id, 'The action may have taken effect before Stop.')
+    : { id: ctx.req.id, ok: false, outcome: 'cancelled', detail: 'stopped' }
+}
+
+function cancelled(ctx: Context): boolean {
+  return ctx.signal?.aborted === true
+}
+
+/** Verified only with an envelope to bind the receipt to; otherwise the honest outcome is unknown. */
+function verified(ctx: Context, observation: string, detail: string): DesktopActionResult {
+  if (!ctx.envelope) return okResult(ctx.req.id, detail)
+  return {
+    id: ctx.req.id,
+    ok: true,
+    outcome: 'verified',
+    detail,
+    receipt: {
+      idempotencyKey: ctx.envelope.idempotencyKey,
+      argsHash: ctx.envelope.argsHash,
+      observation
     }
   }
-  return { ok: true, detail: `Opened ${name}` }
 }
 
-async function macOpenUrl(url: MacUrl, app?: 'Arc'): Promise<{ ok: boolean; detail: string }> {
-  const args = app ? ['-a', app, url] : [url]
-  const r = await run('/usr/bin/open', args)
-  if (!r.ok) return { ok: false, detail: r.stderr || `open failed for ${url}` }
-  return { ok: true, detail: `Opened ${url}` }
+/** Start the frontmost stream, launch, then see whether the app came up. Cancels the stream on every path. */
+async function launchAndObserve(
+  ctx: Context,
+  bundleId: string,
+  launch: () => Promise<{ ok: boolean }>
+): Promise<{ acknowledged: boolean; frontmost: boolean; stopped: boolean }> {
+  const observation = ctx.deps.frontmost?.observe(bundleId, FRONTMOST_WINDOW_MS)
+  let observationCancelled = false
+  const cancelObservation = (): void => {
+    if (observationCancelled) return
+    observationCancelled = true
+    observation?.cancel()
+  }
+  ctx.signal?.addEventListener('abort', cancelObservation, { once: true })
+  try {
+    const ready = observation ? await observation.ready() : false
+    if (cancelled(ctx)) return { acknowledged: false, frontmost: false, stopped: true }
+    ctx.effectDispatched = true
+    const launched = await launch()
+    if (!launched.ok) return { acknowledged: false, frontmost: false, stopped: cancelled(ctx) }
+    if (cancelled(ctx)) return { acknowledged: true, frontmost: false, stopped: true }
+    const frontmost = Boolean(observation && ready && (await observation.matched()))
+    return { acknowledged: true, frontmost, stopped: cancelled(ctx) }
+  } finally {
+    ctx.signal?.removeEventListener('abort', cancelObservation)
+    cancelObservation()
+  }
 }
 
-async function macOsascript(source: MacAppleScript): Promise<{ ok: boolean; detail: string }> {
-  const r = await run('/usr/bin/osascript', ['-e', source])
-  if (!r.ok) return { ok: false, detail: r.stderr || 'osascript failed' }
-  return { ok: true, detail: r.stdout.trim() || 'ok' }
+async function macOpenBundle(ctx: Context, bundleId: string, label: string): Promise<DesktopActionResult> {
+  const result = await launchAndObserve(ctx, bundleId, async () => ({
+    ok: (await ctx.deps.exec(MAC_OPEN, ['-b', bundleId])).ok
+  }))
+  const id = ctx.req.id
+  if (result.frontmost) return verified(ctx, `${bundleId} became the frontmost app`, `Opened ${label}`)
+  if (result.stopped) return stopped(ctx)
+  if (!result.acknowledged) return unknownResult(id, `${label} launch acknowledgment is uncertain.`)
+  return okResult(id, `Opened ${label}`)
 }
 
-async function winOpenTarget(target: WindowsShellTarget): Promise<{ ok: boolean; detail: string }> {
+/** Hand an allowlisted https URL to the default browser, or to Arc when it was named. No readback exists. */
+async function macOpenUrl(ctx: Context, url: string, browser: 'arc' | undefined): Promise<DesktopActionResult> {
+  const id = ctx.req.id
+  if (cancelled(ctx)) return stopped(ctx)
+  if (!isAllowedBrowserUrl(url)) return fail(id, 'url_not_allowed', { outcome: 'unsupported' })
+  if (browser === 'arc' && ctx.deps.macAppInstalled) {
+    const installed = await ctx.deps.macAppInstalled('Arc')
+    if (cancelled(ctx)) return stopped(ctx)
+    if (!installed) return fail(id, 'preferred_missing', { preferredMissing: true })
+  }
+  if (cancelled(ctx)) return stopped(ctx)
+  const args = browser === 'arc' ? ['-b', BUNDLE_ARC, url] : [url]
+  ctx.effectDispatched = true
+  const acknowledged = (await ctx.deps.exec(MAC_OPEN, args)).ok
+  if (cancelled(ctx)) return stopped(ctx)
+  return acknowledged
+    ? okResult(id, 'Opened the page')
+    : unknownResult(id, 'Browser launch acknowledgment is uncertain.')
+}
+
+async function winOpenTarget(ctx: Context, target: string): Promise<DesktopActionResult> {
   // explorer.exe is pinned to SystemRoot. Unlike `cmd /c start`, it does not parse a shell command.
-  const r = await run(WINDOWS_EXPLORER, [target])
-  if (!r.ok) return { ok: false, detail: r.stderr || `open failed for ${target}` }
-  return { ok: true, detail: `Open request accepted for ${target}` }
+  const id = ctx.req.id
+  if (cancelled(ctx)) return stopped(ctx)
+  ctx.effectDispatched = true
+  const acknowledged = (await ctx.deps.exec(WINDOWS_EXPLORER, [target])).ok
+  if (cancelled(ctx)) return stopped(ctx)
+  return acknowledged
+    ? okResult(id, 'Open request accepted')
+    : unknownResult(id, 'Windows app launch acknowledgment is uncertain.')
 }
 
-async function winOpenNotepad(): Promise<{ ok: boolean; detail: string }> {
-  // Notepad is a persistent GUI process. A launch acknowledgement must not wait for it to exit
-  // or impose the command/script timeout used by `run`.
-  return new Promise((resolve) => {
-    let settled = false
-    const finish = (result: { ok: boolean; detail: string }) => {
-      if (settled) return
-      settled = true
-      resolve(result)
-    }
+async function winOpenUrl(ctx: Context, url: string): Promise<DesktopActionResult> {
+  if (!isAllowedBrowserUrl(url)) return fail(ctx.req.id, 'url_not_allowed', { outcome: 'unsupported' })
+  return winOpenTarget(ctx, url)
+}
 
+function searchUrl(req: Extract<DesktopActionRequest, { id: 'desktop.google_search' }>): string | null {
+  return googleSearchUrl(req.args.q)
+}
+
+async function createNoteMac(
+  ctx: Context,
+  req: Extract<DesktopActionRequest, { id: 'desktop.create_note' }>
+): Promise<DesktopActionResult> {
+  const id = req.id
+  if (cancelled(ctx)) return stopped(ctx)
+  // Read-only consent check. A refusal here means nothing was attempted, so it is a clean failure.
+  const consent = await ctx.deps.automationStatus?.(BUNDLE_NOTES)
+  if (cancelled(ctx)) return stopped(ctx)
+  if (consent === 'denied') return fail(id, 'automation_denied')
+  const args: string[] = []
+  for (const line of CREATE_NOTE_SCRIPT_LINES) args.push('-e', line)
+  args.push(ARGV_MARKER, req.args.title, noteHtml(req.args.title, req.args.body))
+  if (cancelled(ctx)) return stopped(ctx)
+  ctx.effectDispatched = true
+  const run = await ctx.deps.exec(MAC_OSASCRIPT, args, { timeoutMs: NOTES_SCRIPT_TIMEOUT_MS })
+  if (!run.ok) {
+    // Only the system's explicit "not authorized" error proves the note was not made. A timeout or any other
+    // failure may follow an effect, so it is unknown and is never retried.
+    if (!run.timedOut && run.stderr.includes(APPLE_EVENTS_DENIED)) return fail(id, 'automation_denied')
+    return unknownResult(id, 'AppleScript acknowledgment is uncertain.')
+  }
+  const noteId = run.stdout.trim()
+  if (NOTE_ID.test(noteId)) return verified(ctx, 'Notes returned the id of the new note', 'Created the note')
+  if (cancelled(ctx)) return stopped(ctx)
+  return okResult(id, 'Note creation requested')
+}
+
+const WINDOWS_NOTE_ATTEMPTS = 20
+
+async function createNoteWindows(
+  ctx: Context,
+  req: Extract<DesktopActionRequest, { id: 'desktop.create_note' }>
+): Promise<DesktopActionResult> {
+  const id = req.id
+  if (cancelled(ctx)) return stopped(ctx)
+  const documents = ctx.deps.documentsDir?.()
+  const fs = ctx.deps.notesFs
+  if (!documents || !fs) return fail(id, 'documents_unavailable')
+  const plan = planWindowsNote(documents, req.args.title)
+  if (!plan) return fail(id, 'documents_unavailable')
+  const contents = noteText(req.args.title, req.args.body)
+  if (cancelled(ctx)) return stopped(ctx)
+  ctx.effectDispatched = true
+  try {
+    await fs.mkdir(plan.directory)
+  } catch {
+    if (cancelled(ctx)) return stopped(ctx)
+    return fail(id, 'note_folder_unavailable')
+  }
+  if (cancelled(ctx)) return stopped(ctx)
+  let written: string | null = null
+  for (let attempt = 1; attempt <= WINDOWS_NOTE_ATTEMPTS && written === null; attempt++) {
+    if (cancelled(ctx)) return stopped(ctx)
+    const file = plan.pathFor(attempt)
     try {
-      const child = spawn(WINDOWS_NOTEPAD, [], {
-        detached: false,
-        shell: false,
-        stdio: 'ignore',
-        windowsHide: true
-      })
-      child.once('error', (error) => finish({ ok: false, detail: error.message || 'Notepad launch failed' }))
-      child.once('spawn', () => {
-        child.unref()
-        finish({ ok: true, detail: 'Notepad launch request accepted' })
-      })
+      ctx.effectDispatched = true
+      await fs.writeNewFile(file, contents)
+      written = file
     } catch (error) {
-      const detail = error instanceof Error ? error.message : 'Notepad launch failed'
-      finish({ ok: false, detail })
+      if (cancelled(ctx)) return stopped(ctx)
+      const code = ((): unknown => {
+        try {
+          return (error as { code?: unknown }).code
+        } catch {
+          return undefined
+        }
+      })()
+      // The name is taken: the next attempt picks the next free name. Anything else may have left a partial file.
+      if (code !== 'EEXIST') return unknownResult(id, 'The note file may not have been written.')
     }
-  })
+  }
+  if (written === null) return fail(id, 'note_name_unavailable')
+  if (cancelled(ctx)) return stopped(ctx)
+  let size = -1
+  try {
+    size = await fs.sizeOf(written)
+  } catch {
+    size = -1
+  }
+  if (size !== Buffer.byteLength(contents, 'utf8')) return unknownResult(id, 'The note file could not be read back.')
+  const saved = verified(ctx, `A ${size} byte note file was written`, 'Saved the note as a text file')
+  // The verified note exists whether or not Notepad opens it. Stop prevents the secondary GUI launch.
+  if (cancelled(ctx)) return saved
+  await ctx.deps.spawnGui(WINDOWS_NOTEPAD, [written])
+  return saved
 }
 
-function fixedDemoRequestError(req: DesktopActionRequest): string | null {
-  if (req.id === 'desktop.create_note' && req.args.title !== FIXED_DEMO_NOTE_TITLE) {
-    return 'Unsupported fixed-demo note title'
+async function executeMac(ctx: Context): Promise<DesktopActionResult> {
+  const req = ctx.req
+  switch (req.id) {
+    case 'desktop.open_notes':
+      return macOpenBundle(ctx, BUNDLE_NOTES, 'Notes')
+    case 'desktop.create_note':
+      return createNoteMac(ctx, req)
+    case 'desktop.open_arc': {
+      if (ctx.deps.macAppInstalled) {
+        const installed = await ctx.deps.macAppInstalled('Arc')
+        if (cancelled(ctx)) return stopped(ctx)
+        if (!installed) {
+          // No silent browser swap: a missing Arc is a visible failure.
+          return fail(req.id, 'preferred_missing', { preferredMissing: true })
+        }
+      }
+      if (cancelled(ctx)) return stopped(ctx)
+      return macOpenBundle(ctx, BUNDLE_ARC, 'Arc')
+    }
+    case 'desktop.google_search': {
+      const url = searchUrl(req)
+      return url
+        ? macOpenUrl(ctx, url, req.args.browser)
+        : fail(req.id, 'invalid_arguments', { outcome: 'unsupported' })
+    }
+    case 'desktop.open_x':
+      return macOpenUrl(ctx, X_URL, req.args.browser)
+    case 'desktop.photo_booth_capture': {
+      // Permission-gated by the OS, and local only: the photo goes nowhere. Check consent before opening anything.
+      if (cancelled(ctx)) return stopped(ctx)
+      if (ctx.deps.accessibilityTrusted?.() !== true) return fail(req.id, 'accessibility_required')
+      if (cancelled(ctx)) return stopped(ctx)
+      const consent = await ctx.deps.automationStatus?.(BUNDLE_SYSTEM_EVENTS)
+      if (cancelled(ctx)) return stopped(ctx)
+      if (consent === 'denied') return fail(req.id, 'automation_denied')
+      const open = await macOpenBundle(ctx, BUNDLE_PHOTO_BOOTH, 'Photo Booth')
+      if (!open.ok) return open
+      if (cancelled(ctx)) return stopped(ctx)
+      const args: string[] = []
+      for (const line of PHOTO_BOOTH_SHUTTER_SCRIPT_LINES) args.push('-e', line)
+      if (cancelled(ctx)) return stopped(ctx)
+      ctx.effectDispatched = true
+      const shutter = await ctx.deps.exec(MAC_OSASCRIPT, args)
+      // The shutter has no readback, so the honest outcome is unknown.
+      return shutter.ok
+        ? okResult(req.id, 'Photo Booth capture attempted (local only)')
+        : unknownResult(req.id, 'AppleScript acknowledgment is uncertain.')
+    }
   }
-  if (req.id === 'desktop.google_search' && req.args.q !== FIXED_DEMO_SEARCH_QUERY) {
-    return 'Unsupported fixed-demo search query'
+}
+
+async function executeWin(ctx: Context): Promise<DesktopActionResult> {
+  const req = ctx.req
+  const disc = WINDOWS_DESKTOP_EQUIVALENTS[req.id]
+  switch (req.id) {
+    case 'desktop.open_notes':
+      // A failed launch acknowledgment may follow an actual effect; never dispatch Notepad blindly.
+      return winOpenTarget(ctx, WINDOWS_STICKY_NOTES)
+    case 'desktop.create_note':
+      return createNoteWindows(ctx, req)
+    case 'desktop.open_arc':
+      return fail(
+        req.id,
+        'Arc launch is unavailable without a trusted installed-app path. No silent Edge/Chrome swap.',
+        {
+          outcome: 'unsupported',
+          preferredMissing: true
+        }
+      )
+    case 'desktop.google_search': {
+      if (req.args.browser === 'arc')
+        return fail(req.id, 'preferred_missing', { outcome: 'unsupported', preferredMissing: true })
+      const url = searchUrl(req)
+      return url ? winOpenUrl(ctx, url) : fail(req.id, 'invalid_arguments', { outcome: 'unsupported' })
+    }
+    case 'desktop.open_x':
+      if (req.args.browser === 'arc')
+        return fail(req.id, 'preferred_missing', { outcome: 'unsupported', preferredMissing: true })
+      return winOpenUrl(ctx, X_URL)
+    case 'desktop.photo_booth_capture': {
+      const r = await winOpenTarget(ctx, WINDOWS_CAMERA)
+      return r.ok ? okResult(req.id, `Camera opened (${disc.note})`) : r
+    }
   }
-  return null
 }
 
 export async function executeDesktopAction(
-  req: DesktopActionRequest,
-  platform: DesktopAdapterPlatform = detectDesktopAdapterPlatform()
+  request: DesktopActionRequest,
+  options: ExecuteDesktopOptions = {}
 ): Promise<DesktopActionResult> {
-  const requestError = fixedDemoRequestError(req)
-  if (requestError) return fail(req.id, requestError, { outcome: 'unsupported' })
-  if (platform === 'darwin') return executeMac(req)
-  if (platform === 'win32') return executeWin(req)
-  return fail(req.id, `Desktop adapters unsupported on ${platform}`, { outcome: 'unsupported' })
-}
-
-async function executeMac(req: DesktopActionRequest): Promise<DesktopActionResult> {
-  switch (req.id) {
-    case 'desktop.open_notes': {
-      const r = await macOpenApp('Notes')
-      return r.ok ? okResult(req.id, 'unknown', r.detail) : fail(req.id, r.detail, { preferredMissing: true })
-    }
-    case 'desktop.create_note': {
-      const open = await macOpenApp('Notes')
-      if (!open.ok) return fail(req.id, open.detail, { preferredMissing: true })
-      const r = await macOsascript(CREATE_HELLO_NOTE_SCRIPT)
-      return r.ok
-        ? okResult(req.id, 'unknown', `Note creation requested for ${FIXED_DEMO_NOTE_TITLE}`)
-        : fail(req.id, r.detail)
-    }
-    case 'desktop.open_arc': {
-      const r = await macOpenApp('Arc')
-      return r.ok
-        ? okResult(req.id, 'unknown', r.detail)
-        : fail(req.id, 'Arc is not available. No silent browser swap.', { preferredMissing: true })
-    }
-    case 'desktop.google_search': {
-      // Prefer Arc when present; if Arc missing, open via default handler but surface note.
-      const viaArc = await macOpenUrl(GOOGLE_NORBERT_WIENER_URL, 'Arc')
-      if (viaArc.ok) return okResult(req.id, 'unknown', viaArc.detail)
-      const viaDefault = await macOpenUrl(GOOGLE_NORBERT_WIENER_URL)
-      return viaDefault.ok
-        ? okResult(req.id, 'unknown', `${viaDefault.detail} (Arc missing; used default handler)`)
-        : fail(req.id, viaDefault.detail)
-    }
-    case 'desktop.open_x': {
-      const viaArc = await macOpenUrl(X_URL, 'Arc')
-      if (viaArc.ok) return okResult(req.id, 'unknown', viaArc.detail)
-      const viaDefault = await macOpenUrl(X_URL)
-      return viaDefault.ok
-        ? okResult(req.id, 'unknown', viaDefault.detail)
-        : fail(req.id, viaDefault.detail)
-    }
-    case 'desktop.photo_booth_capture': {
-      // Permission-gated by OS. Capture stays local — never sent to /v1/decide.
-      const open = await macOpenApp('Photo Booth')
-      if (!open.ok) return fail(req.id, open.detail, { preferredMissing: true })
-      // Best-effort shutter via UI scripting; outcome unknown without AX verify.
-      const r = await macOsascript(PHOTO_BOOTH_SHUTTER_SCRIPT)
-      return r.ok
-        ? okResult(req.id, 'unknown', 'Photo Booth capture attempted (local only)')
-        : fail(req.id, r.detail)
-    }
+  // The catalog's validation is the argument boundary. Nothing unvalidated reaches a process.
+  const req = validateDesktopRequest(request)
+  if (!req) return fail((request as { id: DesktopAdapterId }).id, 'invalid_arguments', { outcome: 'unsupported' })
+  const platform = options.platform ?? detectDesktopAdapterPlatform()
+  if (platform !== 'darwin' && platform !== 'win32') {
+    return fail(req.id, `Desktop adapters unsupported on ${platform}`, { outcome: 'unsupported' })
   }
-}
-
-async function executeWin(req: DesktopActionRequest): Promise<DesktopActionResult> {
-  const disc = WINDOWS_DESKTOP_EQUIVALENTS[req.id]
-  switch (req.id) {
-    case 'desktop.open_notes': {
-      // Prefer Sticky Notes AppX; fall back Notepad with disclosure in detail.
-      const sticky = await winOpenTarget(WINDOWS_STICKY_NOTES)
-      if (sticky.ok) return okResult(req.id, 'unknown', sticky.detail)
-      const notepad = await winOpenNotepad()
-      return notepad.ok
-        ? okResult(req.id, 'unknown', `${notepad.detail} (Sticky Notes missing; Notepad disclosed)`)
-        : fail(req.id, `${disc.note} ${notepad.detail}`, { preferredMissing: true })
-    }
-    case 'desktop.create_note': {
-      // Disclosed analogue: open Notepad; title file not auto-named without user path — unknown.
-      const r = await winOpenNotepad()
-      return r.ok
-        ? okResult(req.id, 'unknown', `Notepad opened for ${FIXED_DEMO_NOTE_TITLE} (${disc.note})`)
-        : fail(req.id, r.detail, { preferredMissing: true })
-    }
-    case 'desktop.open_arc': {
-      return fail(req.id, 'Arc launch is unavailable without a trusted installed-app path. No silent Edge/Chrome swap.', {
-        outcome: 'unsupported',
-        preferredMissing: true
-      })
-    }
-    case 'desktop.google_search': {
-      const r = await winOpenTarget(GOOGLE_NORBERT_WIENER_URL)
-      return r.ok ? okResult(req.id, 'unknown', r.detail) : fail(req.id, r.detail)
-    }
-    case 'desktop.open_x': {
-      const r = await winOpenTarget(X_URL)
-      return r.ok ? okResult(req.id, 'unknown', r.detail) : fail(req.id, r.detail)
-    }
-    case 'desktop.photo_booth_capture': {
-      const r = await winOpenTarget(WINDOWS_CAMERA)
-      return r.ok
-        ? okResult(req.id, 'unknown', `Camera opened (${disc.note})`)
-        : fail(req.id, r.detail, { preferredMissing: true })
-    }
+  const ctx: Context = {
+    req,
+    envelope: options.envelope,
+    deps: { exec: runDesktopExec, spawnGui: spawnDesktopGui, ...options.deps },
+    signal: options.signal,
+    effectDispatched: false
   }
+  if (cancelled(ctx)) return stopped(ctx)
+  return platform === 'darwin' ? executeMac(ctx) : executeWin(ctx)
 }

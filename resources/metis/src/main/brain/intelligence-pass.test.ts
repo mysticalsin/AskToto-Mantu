@@ -12,6 +12,8 @@ import { INTELLIGENCE_PASS_NO_PROVIDER } from './intelligence-pass-route'
 import { readIndex } from './store'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
+import { installSpeechReadPolicy } from './__fixtures__/speech-read-policy'
+import { ipcModuleSource } from '../../../scripts/lib/ipc-module-source'
 
 vi.mock('electron')
 
@@ -33,27 +35,36 @@ vi.mock('../llm', () => ({ createStream: createStreamMock }))
 describe('Update Intelligence pass — local first, API once', () => {
   let userData: string
   let meetingsFolder: string
+  let restoreSpeechReadPolicy = (): void => {}
 
   const waitForIdle = async (): Promise<void> => {
-    await vi.waitFor(() => {
-      expect(brainBackfillProgress().running).toBe(false)
-    }, { timeout: 10_000 })
+    await vi.waitFor(
+      () => {
+        expect(brainBackfillProgress().running).toBe(false)
+      },
+      { timeout: 10_000 }
+    )
     await settleBrainWritesForTests()
   }
 
-  const respondError = (message: string) => (opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
-    queueMicrotask(() => opts.handlers.onError(message))
-    return { abort: () => {} }
-  }
-  const respondJson = (json = '{}') => (opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
-    queueMicrotask(() => {
-      opts.handlers.onDelta(json)
-      opts.handlers.onDone({})
-    })
-    return { abort: () => {} }
-  }
+  const respondError =
+    (message: string) =>
+    (opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
+      queueMicrotask(() => opts.handlers.onError(message))
+      return { abort: () => {} }
+    }
+  const respondJson =
+    (json = '{}') =>
+    (opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
+      queueMicrotask(() => {
+        opts.handlers.onDelta(json)
+        opts.handlers.onDone({})
+      })
+      return { abort: () => {} }
+    }
 
   beforeEach(() => {
+    restoreSpeechReadPolicy = installSpeechReadPolicy()
     useStorageForTests()
     userData = mkdtempSync(join(tmpdir(), 'asktoto-intel-pass-'))
     meetingsFolder = mkdtempSync(join(tmpdir(), 'asktoto-intel-pass-meetings-'))
@@ -83,11 +94,18 @@ describe('Update Intelligence pass — local first, API once', () => {
   })
 
   afterEach(async () => {
-    await settleBrainWritesForTests()
-    rmSync(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
-    rmSync(meetingsFolder, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
-    vi.unstubAllEnvs()
-    vi.restoreAllMocks()
+    try {
+      await settleBrainWritesForTests()
+    } finally {
+      try {
+        rmSync(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+        rmSync(meetingsFolder, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+        vi.unstubAllEnvs()
+        vi.restoreAllMocks()
+      } finally {
+        restoreSpeechReadPolicy()
+      }
+    }
   })
 
   it('uses Local first when Local is ready, even if an API is configured', async () => {
@@ -99,6 +117,18 @@ describe('Update Intelligence pass — local first, API once', () => {
     await waitForIdle()
 
     expect(readIndex(getSettings()).ingested['local-first.md']?.ok).toBe(true)
+    expect(createStreamMock).toHaveBeenCalledTimes(1)
+    expect(createStreamMock.mock.calls[0][0].providerId).toBe('local')
+  })
+
+  it('Local ready, no API key, fallback off: the queued pass job is picked and extracted on Local', async () => {
+    writeFileSync(join(meetingsFolder, 'local-only.md'), '---\ndate: 2026-08-07\n---\nAcme local only.', 'utf8')
+    createStreamMock.mockImplementation(respondJson())
+
+    expect(await startIntelligencePass()).toEqual({ queued: 1 })
+    await waitForIdle()
+
+    expect(readIndex(getSettings()).ingested['local-only.md']?.ok).toBe(true)
     expect(createStreamMock).toHaveBeenCalledTimes(1)
     expect(createStreamMock.mock.calls[0][0].providerId).toBe('local')
   })
@@ -171,11 +201,14 @@ describe('Update Intelligence pass — never auto, never auto-send', () => {
     const ingest = readFileSync(join(__dirname, 'ingest.ts'), 'utf8')
     const consolidate = readFileSync(join(__dirname, 'consolidate.ts'), 'utf8')
     const index = readFileSync(join(__dirname, '../index.ts'), 'utf8')
+    const brainIpc = ipcModuleSource('brain-ipc')
     expect(ingest).not.toMatch(/startIntelligencePass/)
     expect(consolidate).not.toMatch(/startIntelligencePass|intelligence-pass/)
-    expect(index).toMatch(/IPC\.brainIntelligencePass/)
-    expect([...index.matchAll(/startIntelligencePass\(/g)]).toHaveLength(1)
-    expect(index).toMatch(/return startIntelligencePass\(\)/)
+    // The explicit-click channel lives in the brain IPC module; the entry point no longer starts a pass.
+    expect(index).not.toMatch(/startIntelligencePass/)
+    expect(brainIpc).toMatch(/IPC\.brainIntelligencePass/)
+    expect([...brainIpc.matchAll(/startIntelligencePass\(/g)]).toHaveLength(1)
+    expect(brainIpc).toMatch(/return startIntelligencePass\(\)/)
   })
 
   it('never auto-sends mail or MCP from this pass', () => {

@@ -203,6 +203,18 @@ per-identity access control, that is a heavier, deliberate design: put
 [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/policies/access/) in front of the
 Worker and decide it as its own project, not bolted on here.
 
+## Hardening (SEC-T M2)
+
+- **Model allowlist / token ceiling:** only the models in `PROXY_ALLOWED_MODELS` (mirrors
+  `PROVIDERS.cloudflare.models`, enforced by a test) are forwarded; `max_tokens` / `max_completion_tokens`
+  above 8192 are refused with 400, and 8192 is injected when the caller sets none.
+- **Global rate limit:** a Durable Object (`RATE_LIMITER` → `ProxyRateLimiter`, declared in
+  `wrangler.jsonc`). Without the binding the Worker answers 503 to authenticated calls and `/health`
+  reports `configured:false`. First deploy after this change creates the class via the migration.
+- **Per-device tokens:** if `METIS_DEVICE_TOKEN_SECRET` is set, `mdt1.<deviceId>.<exp>.<hmac>` tokens
+  (HMAC-SHA256 over `mdt1.<deviceId>.<exp>`, max 7 days) are accepted and rate-limited per device. The
+  Operator does not issue them yet; the embedded key remains valid until it does.
+
 ## Keeping the bill bounded
 
 The proxy key is the only thing between a scraped hostname and the operator's balance, so give it a

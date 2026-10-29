@@ -40,6 +40,151 @@ export interface Env {
    * its own caching / rate-limit / guardrail rules.
    */
   CF_AI_GATEWAY_ID?: string
+  /**
+   * Durable Object namespace for the GLOBAL rate limiter (binding `RATE_LIMITER`, class
+   * `ProxyRateLimiter`, declared in wrangler.jsonc). Required: authenticated traffic is refused (503)
+   * while it is missing or unreachable, because the per-isolate counters alone are not a real limit.
+   */
+  RATE_LIMITER?: RateLimiterNamespace
+  /**
+   * Optional secret shared with the Operator, which signs short-lived per-device tokens
+   * (`mdt1.<deviceId>.<expEpochSeconds>.<hmacSha256Hex>`). When set, such a token is accepted in place of
+   * the embedded key and is rate-limited per device. `wrangler secret put METIS_DEVICE_TOKEN_SECRET`.
+   */
+  METIS_DEVICE_TOKEN_SECRET?: string
+  /**
+   * Optional plain var: requests per minute allowed across ALL callers of the shared embedded key, on top of the
+   * per-caller-address window. Without it, rotating source addresses gives every request a fresh window and the
+   * spend is unbounded. A missing, non-numeric or non-positive value falls back to PROXY_RL_FLEET_MAX (never
+   * to "no ceiling"). Device tokens are per device and not part of this fleet bucket.
+   */
+  METIS_PROXY_FLEET_MAX?: string
+}
+
+/** Minimal Durable Object surface (no @cloudflare/workers-types dependency in this package). */
+export interface RateLimiterStub {
+  fetch(request: Request): Promise<Response>
+}
+export interface RateLimiterNamespace {
+  idFromName(name: string): unknown
+  get(id: unknown): RateLimiterStub
+}
+interface DurableStorageLike {
+  get(key: string): Promise<unknown>
+  put(key: string, value: unknown): Promise<void>
+}
+
+/**
+ * Global fixed-window counter. One Durable Object instance per limiter id, so every isolate in every
+ * colo counts against the same number. Durable Object requests are serialised per instance.
+ */
+export class ProxyRateLimiter {
+  constructor(private readonly state: { storage: DurableStorageLike }) {}
+
+  async fetch(request: Request): Promise<Response> {
+    const input = (await request.json().catch(() => null)) as { max?: unknown; windowMs?: unknown } | null
+    const max = input?.max
+    const windowMs = input?.windowMs
+    if (typeof max !== 'number' || typeof windowMs !== 'number' || max < 1 || windowMs < 1) {
+      return new Response('bad request', { status: 400 })
+    }
+    const now = Date.now()
+    const stored = (await this.state.storage.get('bucket')) as { start?: number; count?: number } | undefined
+    let bucket =
+      stored && typeof stored.start === 'number' && typeof stored.count === 'number' && now - stored.start < windowMs
+        ? { start: stored.start, count: stored.count }
+        : { start: now, count: 0 }
+    const allowed = bucket.count < max
+    if (allowed) bucket = { start: bucket.start, count: bucket.count + 1 }
+    await this.state.storage.put('bucket', bucket)
+    return new Response(JSON.stringify({ allowed }), { headers: { 'content-type': 'application/json' } })
+  }
+}
+
+/** Highest completion budget the app itself ever requests (src/main/llm/openai.ts outputTokenBudget: 8192). */
+export const PROXY_MAX_OUTPUT_TOKENS = 8192
+
+/**
+ * Models the app can send through this proxy: PROVIDERS.cloudflare.models in src/shared/providers.ts
+ * (default, fast, think and deep tiers are all members). index.test.ts asserts this list equals the app's
+ * config, so a model added there must be reviewed and added here deliberately.
+ */
+export const PROXY_ALLOWED_MODELS: readonly string[] = [
+  '@cf/meta/llama-4-scout-17b-16e-instruct',
+  '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+  '@cf/openai/gpt-oss-120b'
+]
+
+/** Longest a device token may stay valid from now, so a leaked one ages out. */
+export const DEVICE_TOKEN_MAX_TTL_SECONDS = 7 * 24 * 3600
+const DEVICE_TOKEN_RE = /^mdt1\.([A-Za-z0-9_-]{1,64})\.(\d{1,12})\.([0-9a-f]{64})$/
+
+/** The device id when `token` is a valid, unexpired Operator-signed device token; otherwise null. */
+async function verifyDeviceToken(token: string, secret: string, nowMs = Date.now()): Promise<string | null> {
+  const m = DEVICE_TOKEN_RE.exec(token)
+  if (!m) return null
+  const exp = Number(m[2])
+  const nowS = Math.floor(nowMs / 1000)
+  if (exp <= nowS || exp - nowS > DEVICE_TOKEN_MAX_TTL_SECONDS) return null
+  const key = await crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, [
+    'sign'
+  ])
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(`mdt1.${m[1]}.${m[2]}`)))
+  let hex = ''
+  for (const b of sig) hex += b.toString(16).padStart(2, '0')
+  return (await secretsMatch(m[3], hex)) ? m[1] : null
+}
+
+/** Consume one unit from the global limiter. 'unavailable' means fail closed. */
+async function consumeGlobal(env: Env, id: string, max: number): Promise<'ok' | 'limited' | 'unavailable'> {
+  const ns = env.RATE_LIMITER
+  if (!ns) return 'unavailable'
+  try {
+    const res = await ns.get(ns.idFromName(id)).fetch(
+      new Request('https://metis-proxy-rl.internal/consume', {
+        method: 'POST',
+        body: JSON.stringify({ max, windowMs: PROXY_RL_WINDOW_MS })
+      })
+    )
+    if (!res.ok) return 'unavailable'
+    const parsed = (await res.json()) as { allowed?: unknown }
+    if (typeof parsed.allowed !== 'boolean') return 'unavailable'
+    return parsed.allowed ? 'ok' : 'limited'
+  } catch {
+    return 'unavailable'
+  }
+}
+
+type BodyCheck = { ok: true; body: string } | { ok: false; message: string }
+
+/** Enforces the model allowlist and the output-token ceiling; injects the ceiling when none was sent. */
+function checkChatBody(raw: string): BodyCheck {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return { ok: false, message: 'Request body must be JSON.' }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, message: 'Request body must be a JSON object.' }
+  }
+  const obj = parsed as Record<string, unknown>
+  if (typeof obj.model !== 'string' || !PROXY_ALLOWED_MODELS.includes(obj.model)) {
+    return { ok: false, message: 'Model is not allowed through this proxy.' }
+  }
+  let changed = false
+  for (const field of ['max_tokens', 'max_completion_tokens'] as const) {
+    const v = obj[field]
+    if (v === undefined) continue
+    if (typeof v !== 'number' || !Number.isInteger(v) || v < 1 || v > PROXY_MAX_OUTPUT_TOKENS) {
+      return { ok: false, message: `${field} must be an integer between 1 and ${PROXY_MAX_OUTPUT_TOKENS}.` }
+    }
+  }
+  if (obj.max_tokens === undefined && obj.max_completion_tokens === undefined) {
+    obj.max_tokens = PROXY_MAX_OUTPUT_TOKENS
+    changed = true
+  }
+  return { ok: true, body: changed ? JSON.stringify(obj) : raw }
 }
 
 /** The one route Métis calls. OpenAI-shaped, so an openai-kind client works against it unchanged. */
@@ -204,7 +349,7 @@ async function matchesAnyKey(presented: string, keys: string[]): Promise<boolean
 
 function isConfigured(env: Env): boolean {
   const keys = configuredKeys(env)
-  return Boolean(env.CLOUDFLARE_API_TOKEN && env.CF_ACCOUNT_ID && keys && keys.length > 0)
+  return Boolean(env.CLOUDFLARE_API_TOKEN && env.CF_ACCOUNT_ID && keys && keys.length > 0 && env.RATE_LIMITER)
 }
 
 /** Best-effort durable window. Memory is the floor inside one isolate. `caches.default` (Cache API)
@@ -213,6 +358,13 @@ function isConfigured(env: Env): boolean {
 export const PROXY_RL_WINDOW_MS = 60_000
 export const PROXY_RL_AUTH_MAX = 60
 export const PROXY_RL_UNAUTH_MAX = 30
+/** Default fleet-wide per-minute ceiling for the shared embedded key: a spend bound, set high so normal fleet use (~50 req/s) never trips it; a leaked key can still exhaust it (outage), so tune METIS_PROXY_FLEET_MAX to real traffic. */
+export const PROXY_RL_FLEET_MAX = 3000
+
+function fleetMax(env: Env): number {
+  const n = Number(env.METIS_PROXY_FLEET_MAX)
+  return Number.isInteger(n) && n > 0 ? n : PROXY_RL_FLEET_MAX
+}
 
 type RateBucket = { start: number; count: number }
 const rateBuckets = new Map<string, RateBucket>()
@@ -280,9 +432,10 @@ async function consumeRateBucket(id: string, max: number, now = Date.now()): Pro
   const cached = cache ? await readCachedBucket(cache, id, now) : null
   const memory = rateBuckets.get(id)
   const memoryFresh = memory && now - memory.start < PROXY_RL_WINDOW_MS ? memory : null
-  const existing = cached && memoryFresh
-    ? { start: Math.min(cached.start, memoryFresh.start), count: Math.max(cached.count, memoryFresh.count) }
-    : cached || memoryFresh
+  const existing =
+    cached && memoryFresh
+      ? { start: Math.min(cached.start, memoryFresh.start), count: Math.max(cached.count, memoryFresh.count) }
+      : cached || memoryFresh
 
   if (!existing) {
     const next = { start: now, count: 1 }
@@ -306,7 +459,11 @@ async function consumeRateBucket(id: string, max: number, now = Date.now()): Pro
 }
 
 function callerIp(request: Request): string {
-  return request.headers.get('cf-connecting-ip') || request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown'
+  return (
+    request.headers.get('cf-connecting-ip') ||
+    request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+    'unknown'
+  )
 }
 
 async function rateLimitIdForKey(presented: string): Promise<string> {
@@ -389,15 +546,35 @@ export default {
     // operator's Cloudflare balance, and AI Gateway's rate limits would be the only thing standing
     // between a scraped hostname and the bill.
     const presented = presentedKey(request)
-    if (!presented || !(await matchesAnyKey(presented, keys))) {
+    const deviceId =
+      presented && env.METIS_DEVICE_TOKEN_SECRET
+        ? await verifyDeviceToken(presented, env.METIS_DEVICE_TOKEN_SECRET)
+        : null
+    if (!presented || (!deviceId && !(await matchesAnyKey(presented, keys)))) {
       if (!(await consumeRateBucket(`unauth:${callerIp(request)}`, PROXY_RL_UNAUTH_MAX))) {
         return rateLimitedResponse()
       }
       return errorResponse(401, 'Invalid proxy key.')
     }
 
-    if (!(await consumeRateBucket(await rateLimitIdForKey(presented), PROXY_RL_AUTH_MAX))) {
+    // The embedded key is shared by every install, so its window is per caller address too: one global bucket for the
+    // whole fleet would let any single caller (or ordinary load) lock every user out. A device token is per device.
+    const limiterId = deviceId ? `dev:${deviceId}` : `${await rateLimitIdForKey(presented)}:${callerIp(request)}`
+    if (!(await consumeRateBucket(limiterId, PROXY_RL_AUTH_MAX))) {
       return rateLimitedResponse()
+    }
+    // Global (cross-isolate) limit. Fails closed: no binding or an unreachable limiter refuses the call.
+    let global = await consumeGlobal(env, limiterId, PROXY_RL_AUTH_MAX)
+    // The embedded key is shared by every install: rotating caller addresses must not buy a fresh window each time,
+    // so the whole key also shares one coarse fleet-wide bucket (SEC-A3-N5).
+    if (global === 'ok' && !deviceId) {
+      global = await consumeGlobal(env, `fleet:${await rateLimitIdForKey(presented)}`, fleetMax(env))
+    }
+    if (global === 'limited') return rateLimitedResponse()
+    if (global === 'unavailable') {
+      return env.RATE_LIMITER
+        ? errorResponse(503, 'Rate limiter unavailable. Try again shortly.')
+        : configErrorResponse(503, 'The RATE_LIMITER Durable Object binding is missing. The operator must deploy it.')
     }
 
     const upstreamUrl = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(
@@ -418,13 +595,15 @@ export default {
 
     const body = await readCappedBody(request)
     if (body === null) return errorResponse(413, 'Request is too large.')
+    const checked = checkChatBody(body)
+    if (!checked.ok) return errorResponse(400, checked.message)
 
     let upstream: Response
     try {
       upstream = await fetch(upstreamUrl, {
         method: 'POST',
         headers: upstreamHeaders,
-        body
+        body: checked.body
       })
     } catch {
       // The thrown error is deliberately not read: a fetch failure can stringify the request it was

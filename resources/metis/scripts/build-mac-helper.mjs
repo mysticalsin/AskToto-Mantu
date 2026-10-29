@@ -10,13 +10,23 @@
 // hardenedRuntime pass signs every executable found inside the packed .app (same mechanism as the
 // llama-server and ffmpeg sidecars).
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assertMacHelperSpeechUsage } from './lib/mac-helper-privacy.mjs'
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
-const source = join(repoRoot, 'native', 'mac-helper', 'main.swift')
+const sourceDir = join(repoRoot, 'native', 'mac-helper')
+const source = join(sourceDir, 'main.swift')
+// main.swift is the entry point; every other top-level .swift file in the directory (ComputerControl.swift) is part of
+// the same module and has to be compiled with it, or swiftc fails with "cannot find '<symbol>' in scope".
+const sources = [
+  source,
+  ...readdirSync(sourceDir)
+    .filter((f) => f.endsWith('.swift') && f !== 'main.swift')
+    .sort()
+    .map((f) => join(sourceDir, f))
+]
 const privacyPlist = join(repoRoot, 'native', 'mac-helper', 'Info.plist')
 const outDir = join(repoRoot, 'resources', 'mac-helper')
 const outBinary = join(outDir, 'metis-mac-helper')
@@ -55,7 +65,10 @@ execFileSync('plutil', ['-lint', privacyPlist], { stdio: 'pipe' })
 const wanted = TARGETS.map((t) => t.arch)
 const existing = existsSync(outBinary) ? archesOf(outBinary) : []
 const hasAllSlices = wanted.every((a) => existing.includes(a))
-if (hasAllSlices && statSync(outBinary).mtimeMs >= Math.max(statSync(source).mtimeMs, statSync(privacyPlist).mtimeMs)) {
+if (
+  hasAllSlices &&
+  statSync(outBinary).mtimeMs >= Math.max(...sources.map((f) => statSync(f).mtimeMs), statSync(privacyPlist).mtimeMs)
+) {
   try {
     assertMacHelperSpeechUsage(outBinary, wanted)
     console.log(`[build-mac-helper] universal binary is up to date (${existing.join(', ')}) — skipped`)
@@ -77,13 +90,29 @@ try {
     // binary's minimum — built on a macOS 27 beta box, dyld on a macOS 26 user machine would refuse to
     // load the helper and silently degrade screen context. Vision text recognition + NSWorkspace need
     // nothing newer than macOS 13.
-    execFileSync('xcrun', [
-      'swiftc', '-O', '-target', target.triple,
-      '-Xlinker', '-sectcreate', '-Xlinker', '__TEXT', '-Xlinker', '__info_plist', '-Xlinker', privacyPlist,
-      '-o', slicePaths[i], source
-    ], {
-      stdio: 'inherit'
-    })
+    execFileSync(
+      'xcrun',
+      [
+        'swiftc',
+        '-O',
+        '-target',
+        target.triple,
+        '-Xlinker',
+        '-sectcreate',
+        '-Xlinker',
+        '__TEXT',
+        '-Xlinker',
+        '__info_plist',
+        '-Xlinker',
+        privacyPlist,
+        '-o',
+        slicePaths[i],
+        ...sources
+      ],
+      {
+        stdio: 'inherit'
+      }
+    )
   }
   // swiftc cannot emit a fat binary directly, so build each slice and merge. lipo is the same tool
   // electron-builder's universal target uses for the app itself.

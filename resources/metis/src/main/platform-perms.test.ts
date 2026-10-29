@@ -2,8 +2,10 @@ import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { desktopCapturer, systemPreferences } from 'electron'
 import {
   clearScreenProbe,
+  getNativeSpeechPermissions,
   getPlatformPermissions,
   noteScreenCaptureOutcome,
+  permissionAskTargets,
   probeScreenCapture,
   setScreenDiagnosisProvider,
   windowsScreenStatus
@@ -30,6 +32,78 @@ afterEach(() => {
   vi.mocked(systemPreferences.getMediaAccessStatus).mockReset()
   vi.mocked(desktopCapturer.getSources).mockReset()
   clearScreenProbe()
+  setScreenDiagnosisProvider(null)
+})
+
+describe('getNativeSpeechPermissions — current native authority without diagnosis or probe fallback', () => {
+  it('reads macOS microphone and screen revocation on every call', () => {
+    setPlatform('darwin')
+    let status: 'granted' | 'denied' = 'granted'
+    vi.mocked(systemPreferences.getMediaAccessStatus).mockImplementation(() => status)
+    expect(getNativeSpeechPermissions()).toEqual({ microphone: 'granted', screenRecording: 'granted' })
+    status = 'denied'
+    expect(getNativeSpeechPermissions()).toEqual({ microphone: 'denied', screenRecording: 'denied' })
+    expect(vi.mocked(systemPreferences.getMediaAccessStatus).mock.calls).toEqual([
+      ['microphone'],
+      ['screen'],
+      ['microphone'],
+      ['screen']
+    ])
+  })
+
+  it('reads Windows microphone revocation without querying unsupported screen status', () => {
+    setPlatform('win32')
+    vi.mocked(systemPreferences.getMediaAccessStatus).mockReturnValueOnce('granted').mockReturnValueOnce('denied')
+    expect(getNativeSpeechPermissions()).toEqual({ microphone: 'granted', screenRecording: 'unknown' })
+    expect(getNativeSpeechPermissions()).toEqual({ microphone: 'denied', screenRecording: 'unknown' })
+    expect(vi.mocked(systemPreferences.getMediaAccessStatus).mock.calls).toEqual([['microphone'], ['microphone']])
+  })
+
+  it('does not elevate unknown macOS native status from an earlier successful probe', async () => {
+    setPlatform('darwin')
+    vi.mocked(desktopCapturer.getSources).mockResolvedValue([{ id: 'screen:0' }] as never)
+    await probeScreenCapture()
+    vi.mocked(desktopCapturer.getSources).mockClear()
+    vi.mocked(systemPreferences.getMediaAccessStatus).mockReturnValue('not-determined')
+    expect(getNativeSpeechPermissions()).toEqual({ microphone: 'unknown', screenRecording: 'unknown' })
+    expect(desktopCapturer.getSources).not.toHaveBeenCalled()
+    // The existing readiness API retains its deliberate probe fallback.
+    expect(getPlatformPermissions().screenRecording).toBe('granted')
+  })
+
+  it('never consults the diagnosis provider or performs a capture probe', () => {
+    setPlatform('darwin')
+    const diagnosis = vi.fn(() => {
+      throw new Error('Unexpected settings-backed diagnosis read')
+    })
+    setScreenDiagnosisProvider(diagnosis)
+    vi.mocked(systemPreferences.getMediaAccessStatus).mockReturnValue('granted')
+    expect(getNativeSpeechPermissions()).toEqual({ microphone: 'granted', screenRecording: 'granted' })
+    expect(diagnosis).not.toHaveBeenCalled()
+    expect(desktopCapturer.getSources).not.toHaveBeenCalled()
+  })
+
+  it('treats a failed native query as unknown without leaking its error or skipping the other query', () => {
+    setPlatform('darwin')
+    vi.mocked(systemPreferences.getMediaAccessStatus).mockImplementation((kind) => {
+      if (kind === 'microphone') throw new Error('Private native permission detail')
+      return 'granted'
+    })
+    expect(getNativeSpeechPermissions()).toEqual({ microphone: 'unknown', screenRecording: 'granted' })
+    expect(vi.mocked(systemPreferences.getMediaAccessStatus).mock.calls).toEqual([['microphone'], ['screen']])
+  })
+
+  it('reports Linux not-required without invoking native permission APIs or diagnosis', () => {
+    setPlatform('linux')
+    const diagnosis = vi.fn(() => {
+      throw new Error('Unexpected settings-backed diagnosis read')
+    })
+    setScreenDiagnosisProvider(diagnosis)
+    expect(getNativeSpeechPermissions()).toEqual({ microphone: 'not-required', screenRecording: 'not-required' })
+    expect(systemPreferences.getMediaAccessStatus).not.toHaveBeenCalled()
+    expect(desktopCapturer.getSources).not.toHaveBeenCalled()
+    expect(diagnosis).not.toHaveBeenCalled()
+  })
 })
 
 describe('getPlatformPermissions — Windows microphone', () => {
@@ -48,7 +122,7 @@ describe('getPlatformPermissions — Windows microphone', () => {
     expect(getPlatformPermissions().microphone).toBe('denied')
   })
 
-  it('reports unknown for any other status (not-determined, restricted)', () => {
+  it('reports unknown while the OS has not decided (not-determined)', () => {
     setPlatform('win32')
     vi.mocked(systemPreferences.getMediaAccessStatus).mockReturnValue('not-determined')
     expect(getPlatformPermissions().microphone).toBe('unknown')
@@ -177,7 +251,12 @@ describe('screen diagnosis provider', () => {
     }
     const identity = { version: '1.9.7', cdhash: 'a'.repeat(40), teamId: '', adhoc: true }
     setScreenDiagnosisProvider(() => ({ screenDiagnosis, identity }))
-    expect(getPlatformPermissions()).toEqual({ microphone: 'denied', screenRecording: 'denied', screenDiagnosis, identity })
+    expect(getPlatformPermissions()).toEqual({
+      microphone: 'denied',
+      screenRecording: 'denied',
+      screenDiagnosis,
+      identity
+    })
   })
 
   it('windowsScreenStatus reads the probe verdict without consulting the provider', () => {
@@ -188,5 +267,46 @@ describe('screen diagnosis provider', () => {
     noteScreenCaptureOutcome(true)
     expect(windowsScreenStatus()).toBe('granted')
     expect(provider).not.toHaveBeenCalled()
+  })
+})
+
+describe('C26 (HIG) — one setup row raises only its own OS prompt', () => {
+  it('the microphone Continue asks only for the microphone, the screen Continue only for screen recording', () => {
+    expect(permissionAskTargets('microphone')).toEqual({ microphone: true, screenRecording: false })
+    expect(permissionAskTargets('screenRecording')).toEqual({ microphone: false, screenRecording: true })
+  })
+
+  it('a no-argument call asks for nothing (D1-12: one prompt per row, never both at once)', () => {
+    expect(permissionAskTargets(undefined)).toEqual({ microphone: false, screenRecording: false })
+    expect(permissionAskTargets()).toEqual({ microphone: false, screenRecording: false })
+  })
+
+  it('an unrecognised argument raises no prompt at all', () => {
+    for (const raw of ['camera', 'accessibility', '', 0, null, {}, ['microphone']]) {
+      expect(permissionAskTargets(raw)).toEqual({ microphone: false, screenRecording: false })
+    }
+  })
+})
+
+describe('D1-5 — a macOS-restricted permission reads as denied, not unknown', () => {
+  it('maps restricted microphone and screen to denied on every status path', () => {
+    setPlatform('darwin')
+    vi.mocked(systemPreferences.getMediaAccessStatus).mockReturnValue('restricted')
+    expect(getPlatformPermissions()).toMatchObject({ microphone: 'denied', screenRecording: 'denied' })
+    expect(getNativeSpeechPermissions()).toEqual({ microphone: 'denied', screenRecording: 'denied' })
+  })
+
+  it('not-determined still reads as unknown (the row may ask), and restricted never reads as granted', () => {
+    setPlatform('darwin')
+    vi.mocked(systemPreferences.getMediaAccessStatus).mockReturnValue('not-determined')
+    expect(getPlatformPermissions()).toMatchObject({ microphone: 'unknown', screenRecording: 'unknown' })
+    vi.mocked(systemPreferences.getMediaAccessStatus).mockReturnValue('restricted')
+    expect(getPlatformPermissions().microphone).not.toBe('granted')
+  })
+
+  it('Windows microphone shares the mapping', () => {
+    setPlatform('win32')
+    vi.mocked(systemPreferences.getMediaAccessStatus).mockReturnValue('restricted')
+    expect(getPlatformPermissions().microphone).toBe('denied')
   })
 })

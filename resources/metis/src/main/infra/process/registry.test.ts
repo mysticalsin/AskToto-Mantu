@@ -101,3 +101,27 @@ describe('recordSupervisedSpawned', () => {
     expect(() => readRecords(registry.path)).toThrow()
   })
 })
+
+describe('recordObserved and recordExited', () => {
+  it('appends a reapable spawned record for an observed descendant and an exited record that names no start time', () => {
+    const registry = createSidecarRegistry(tempUserData(), 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', {
+      getIdentity: async () => null,
+      findChildPid: async () => null
+    })
+    registry.recordObserved('custom-mcp-stdio-descendant', {
+      pid: 7,
+      osStartTime: '2026-01-01T00:00:00.000Z',
+      exeRealpath: 'C:\\Windows\\System32\\PING.EXE',
+      args: ['ping.exe', '-n', '3']
+    })
+    registry.recordExited('custom-mcp-stdio-descendant', 7)
+    const [observed, exited] = readRecords(registry.path)
+    expect(observed).toMatchObject({
+      kind: 'spawned',
+      pid: 7,
+      osStartTime: '2026-01-01T00:00:00.000Z',
+      argsFingerprint: argsFingerprint(['ping.exe', '-n', '3'])
+    })
+    expect(exited).toMatchObject({ kind: 'exited', pid: 7, name: 'custom-mcp-stdio-descendant' })
+  })
+})

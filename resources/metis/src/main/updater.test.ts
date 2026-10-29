@@ -17,6 +17,7 @@ import { app, net, Notification, type BrowserWindow } from 'electron'
 import { IPC } from '@shared/ipc'
 import { readTrustedAdminManaged } from './win-security'
 import {
+  resetUpdateLifecycleForTests,
   blockedUpdateChannel,
   configDisablesAutoUpdate,
   configUpdateFeedUrl,
@@ -34,7 +35,16 @@ class FakeAutoUpdater extends EventEmitter {
   logger: unknown = null
   autoDownload = false
   autoInstallOnAppQuit = false
-  checkForUpdates = vi.fn(async (): Promise<{ downloadPromise?: Promise<unknown> | null } | null> => null)
+  checkForUpdates = vi.fn(
+    async (): Promise<{ downloadPromise?: Promise<unknown> | null; isUpdateAvailable?: boolean } | null> => null
+  )
+  downloadUpdate = vi.fn(async (): Promise<unknown> => null)
+  quitAndInstall = vi.fn()
+}
+
+/** Let the async staged verification settle (setImmediate stays real in the suites that call this). */
+async function flushAsync(): Promise<void> {
+  for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r))
 }
 
 describe('configDisablesAutoUpdate — enterprise auto-update kill-switch', () => {
@@ -162,10 +172,7 @@ describe('parseLatestRelease — GitHub latest-release payload → UpdateCheckRe
       latestReleaseHasApprovedInstallers(
         {
           tag_name: 'v1.8.4',
-          assets: [
-            { name: 'Metis-1.8.4.dmg' },
-            { name: 'Metis-Setup-1.8.4.exe' }
-          ]
+          assets: [{ name: 'Metis-1.8.4.dmg' }, { name: 'Metis-Setup-1.8.4.exe' }]
         },
         '1.8.4',
         'linux'
@@ -196,13 +203,20 @@ describe('parseLatestRelease — GitHub latest-release payload → UpdateCheckRe
     { platform: 'win32', assets: ['Metis-Setup-1.8.4.exe'], ready: false },
     { platform: 'win32', assets: ['Metis-Setup-1.8.3.exe', 'latest.yml'], ready: false },
     { platform: 'win32', assets: ['Metis-1.8.4.dmg', 'Metis-1.8.4.zip', 'latest-mac.yml'], ready: false }
-  ] as const)('offers updates on $platform only when its versioned files are ready: $assets', ({ platform, assets, ready }) => {
+  ] as const)('offers updates on $platform only when its versioned files are ready: $assets', ({
+    platform,
+    assets,
+    ready
+  }) => {
     const restore = pinPlatform(platform)
     try {
-      const result = parseLatestRelease({
-        tag_name: 'v1.8.4',
-        assets: assets.map((name) => ({ name }))
-      }, '1.8.3')
+      const result = parseLatestRelease(
+        {
+          tag_name: 'v1.8.4',
+          assets: assets.map((name) => ({ name }))
+        },
+        '1.8.3'
+      )
       expect(result.ok).toBe(ready)
       if (ready) {
         expect(result.available).toBe(true)
@@ -293,6 +307,19 @@ describe('MQA-079 — blockedUpdateChannel guards the manual check, not just ini
     expect(r.error).toMatch(/managed by your organisation/i)
   })
 
+  it('admin feed: check does not hit the public API', async () => {
+    // D7-6: a device with an org `updateFeedUrl` installs from THAT feed, so the About row must neither
+    // query the public GitHub API (it would show a version the device never installs) nor render the
+    // public release link.
+    vi.mocked(readTrustedAdminManaged).mockReturnValue('{"updateFeedUrl":"https://updates.corp.example/metis/"}')
+    const r = await checkForUpdateNow()
+    expect(net.fetch).not.toHaveBeenCalled()
+    expect(r.ok).toBe(false)
+    expect(r.error).toBe("Updates come from your organisation's update server.")
+    expect(r.url).toBeUndefined()
+    expect(r.available).toBeUndefined()
+  })
+
   it.each(['darwin', 'win32', 'linux'] as const)('still checks the feed on an ordinary %s build', async (platform) => {
     const restore = pinPlatform(platform)
     try {
@@ -338,6 +365,7 @@ describe('startUpdateDownload — Settings "Update now" in-app download guard', 
   let restorePlatform: () => void
 
   beforeEach(() => {
+    resetUpdateLifecycleForTests()
     restorePlatform = pinPlatform('linux')
     vi.mocked(readTrustedAdminManaged).mockReturnValue(null)
     delete (process as unknown as { windowsStore?: boolean }).windowsStore
@@ -358,18 +386,19 @@ describe('startUpdateDownload — Settings "Update now" in-app download guard', 
         tag_name: 'v99.0.0',
         draft: false,
         prerelease: false,
-        assets: [
-          { name: 'Metis-99.0.0.dmg' },
-          { name: 'Metis-99.0.0.zip' },
-          { name: 'latest-mac.yml' }
-        ]
+        assets: [{ name: 'Metis-99.0.0.dmg' }, { name: 'Metis-99.0.0.zip' }, { name: 'latest-mac.yml' }]
       })
     } as unknown as Response)
     const fake = new FakeAutoUpdater()
     fake.checkForUpdates.mockResolvedValue({ downloadPromise: Promise.resolve() })
     const moduleId = require.resolve('electron-updater')
     const previous = require.cache[moduleId]
-    require.cache[moduleId] = { id: moduleId, filename: moduleId, loaded: true, exports: { autoUpdater: fake } } as never
+    require.cache[moduleId] = {
+      id: moduleId,
+      filename: moduleId,
+      loaded: true,
+      exports: { autoUpdater: fake }
+    } as never
     try {
       const r = await startUpdateDownload()
       expect(r).toEqual({ started: true })
@@ -377,6 +406,39 @@ describe('startUpdateDownload — Settings "Update now" in-app download guard', 
       expect(fake.checkForUpdates).toHaveBeenCalledTimes(1)
     } finally {
       restore()
+      if (previous) require.cache[moduleId] = previous
+      else delete require.cache[moduleId]
+      delete electronApp.isPackaged
+    }
+  })
+
+  it('admin feed: Update now does not gate on the public release', async () => {
+    // D7-6: with an org feed the public Latest gate is the wrong authority (it answered "No QA-approved
+    // update" or offered a version the org feed does not serve). The download goes straight to the org feed.
+    const electronApp = app as unknown as { isPackaged?: boolean }
+    electronApp.isPackaged = true
+    vi.mocked(readTrustedAdminManaged).mockReturnValue('{"updateFeedUrl":"https://updates.corp.example/metis/"}')
+    vi.mocked(net.fetch).mockClear()
+    const fake = new FakeAutoUpdater()
+    const setFeedURL = vi.fn()
+    ;(fake as unknown as { setFeedURL: unknown }).setFeedURL = setFeedURL
+    fake.checkForUpdates.mockResolvedValue({ downloadPromise: Promise.resolve() })
+    const moduleId = require.resolve('electron-updater')
+    const previous = require.cache[moduleId]
+    require.cache[moduleId] = {
+      id: moduleId,
+      filename: moduleId,
+      loaded: true,
+      exports: { autoUpdater: fake }
+    } as never
+    try {
+      const r = await startUpdateDownload()
+      expect(r).toEqual({ started: true })
+      expect(net.fetch).not.toHaveBeenCalled()
+      expect(setFeedURL).toHaveBeenCalledWith({ provider: 'generic', url: 'https://updates.corp.example/metis/' })
+      expect(setFeedURL.mock.invocationCallOrder[0]).toBeLessThan(fake.checkForUpdates.mock.invocationCallOrder[0])
+      expect(fake.checkForUpdates).toHaveBeenCalledTimes(1)
+    } finally {
       if (previous) require.cache[moduleId] = previous
       else delete require.cache[moduleId]
       delete electronApp.isPackaged
@@ -402,7 +464,11 @@ describe('startUpdateDownload — Settings "Update now" in-app download guard', 
     try {
       vi.mocked(net.fetch).mockResolvedValueOnce({
         ok: true,
-        json: async () => ({ tag_name: 'v99.0.0', draft: true, html_url: 'https://github.com/mysticalsin/Metis-Releases/releases/tag/v99.0.0' })
+        json: async () => ({
+          tag_name: 'v99.0.0',
+          draft: true,
+          html_url: 'https://github.com/mysticalsin/Metis-Releases/releases/tag/v99.0.0'
+        })
       } as unknown as Response)
       const draft = await startUpdateDownload()
       expect(draft.started).toBe(false)
@@ -410,7 +476,11 @@ describe('startUpdateDownload — Settings "Update now" in-app download guard', 
 
       vi.mocked(net.fetch).mockResolvedValueOnce({
         ok: true,
-        json: async () => ({ tag_name: 'v99.0.0', prerelease: true, html_url: 'https://github.com/mysticalsin/Metis-Releases/releases/tag/v99.0.0' })
+        json: async () => ({
+          tag_name: 'v99.0.0',
+          prerelease: true,
+          html_url: 'https://github.com/mysticalsin/Metis-Releases/releases/tag/v99.0.0'
+        })
       } as unknown as Response)
       const pre = await startUpdateDownload()
       expect(pre.started).toBe(false)
@@ -439,6 +509,7 @@ describe('MQA-164 — a failed update download reaches the renderer', () => {
     // Only the 6-hourly re-check interval is faked: setImmediate has to stay real for the
     // unhandled-rejection probe below (Node emits the event after the microtask queue drains).
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    resetUpdateLifecycleForTests()
     vi.mocked(readTrustedAdminManaged).mockReturnValue(null)
     Reflect.deleteProperty(proc, 'windowsStore')
     send.mockClear()
@@ -460,7 +531,12 @@ describe('MQA-164 — a failed update download reaches the renderer', () => {
     // CJS cache with a fake AppUpdater instead, so both entry points get the same event emitter we drive.
     fake = new FakeAutoUpdater()
     moduleId = require.resolve('electron-updater')
-    require.cache[moduleId] = { id: moduleId, filename: moduleId, loaded: true, exports: { autoUpdater: fake } } as never
+    require.cache[moduleId] = {
+      id: moduleId,
+      filename: moduleId,
+      loaded: true,
+      exports: { autoUpdater: fake }
+    } as never
     // Both entry points bail early on darwin (see pinPlatform above), which would make every
     // assertion below vacuous on a Mac.
     restorePlatform = pinPlatform('linux')
@@ -524,9 +600,16 @@ describe('MQA-164 — a failed update download reaches the renderer', () => {
 
   // Dropping checkForUpdatesAndNotify (it leaked the unhandled rejection above) must not cost the OS
   // notification it used to raise for a download the user never asked for.
-  it('MQA-164 — a background download still shows the OS "update ready" notification', () => {
-    initAutoUpdate(() => win)
-    fake.emit('update-downloaded', { version: '1.5.5', releaseNotes: 'Fixes the thing' })
+  it('MQA-164 — a background download still shows the OS "update ready" notification', async () => {
+    // G86: a download is staged and verified before it is announced, so it carries the feed's hash.
+    initAutoUpdate(() => win, { verify: { fileSize: async () => 10, sha512Base64: async () => 'h' } })
+    fake.emit('update-downloaded', {
+      version: '1.5.5',
+      releaseNotes: 'Fixes the thing',
+      downloadedFile: '/cache/Metis-1.5.5.zip',
+      files: [{ url: 'Metis-1.5.5.zip', sha512: 'h' }]
+    })
+    await flushAsync()
 
     expect(send).toHaveBeenCalledWith(IPC.updateDownloaded, { version: '1.5.5', notes: 'Fixes the thing' })
     expect(vi.mocked(Notification)).toHaveBeenCalledWith(

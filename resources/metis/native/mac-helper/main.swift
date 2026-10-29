@@ -67,7 +67,74 @@
 //   bundle-copies <bundle-id>  One-shot, read-only. Asks LaunchServices for every installed app with that
 //                     bundle id and prints ONE JSON object {copies:[{path, version}]}. Several copies with one
 //                     bundle id compete for one Screen Recording entry.
+//
+//   tcc-status <listen-event|automation> [bundle-id]  One-shot, read-only. Preflights one privacy permission
+//                     WITHOUT raising a system prompt and prints ONE JSON object {status} where status is
+//                     "granted", "denied" or "unknown". listen-event is Input Monitoring
+//                     (CGPreflightListenEventAccess; there is no request call here). automation asks whether
+//                     this app may send Apple Events to <bundle-id> (AEDeterminePermissionToAutomateTarget with
+//                     askUserIfNeeded=false): "unknown" when the user has not been asked yet or the target is
+//                     not running. Accessibility is probed in-process by Electron, so it is not here.
+//   automation-ask <bundle-id>  One-shot (V04). The ONLY call here that may raise a system prompt: it asks
+//                     whether this app may send Apple Events to <bundle-id> (AEDeterminePermissionToAutomateTarget
+//                     with askUserIfNeeded=true) and prints ONE JSON object {status} like tcc-status. Metis calls
+//                     it after the person pressed Return and before anything is dispatched, so a prompt still being
+//                     read can never turn into an uncertain effect. tcc-status stays read-only.
+//   activate-pid <pid>  One-shot (V04). Brings the running application with that pid to the front again, so a
+//                     confirmation card hands focus back to the app the person was in. Prints {activated}.
+//   ax-focus-snapshot  One-shot, read-only (G23). Looks at the frontmost application's focused element WITHOUT any
+//                     prompt (AXIsProcessTrusted) and prints ONE JSON object: status (ok|permission|no_focus), pid,
+//                     bundle id, process start, an opaque window id and element token, role/subrole, secure,
+//                     editable and terminal flags, and the value as a SHA-256 hash plus its UTF-16 length and the
+//                     selection range. The text of the field is never printed, and the value of a secure field
+//                     (AXSecureTextField, or secure keyboard input on) is never even read.
+//   ax-insert         One-shot (G23). Reads ONE JSON request on stdin (pid, window id, element token, value hash and
+//                     length, selection, text): it looks again, refuses secure fields always, refuses unless process,
+//                     window, element, value hash and selection all still match (compare-and-insert), then writes by
+//                     replacing the selected text through Accessibility, reads the value back and reports whether
+//                     it is exactly the expected one. Only when Accessibility refused the write does it fall back to
+//                     a paste: it writes the clipboard, keeps the change count as an ownership token, pastes, and
+//                     restores the previous clipboard only if the change count is still its token. Terminals take
+//                     the paste only, with control characters removed and no Return. Prints ONE JSON object.
+//   ax-control        Long-running (G38). The Métis-owned Accessibility helper for computer control: a JSON-lines
+//                     request/response loop on stdin/stdout (hello, snapshot, act, release) with opaque per-snapshot
+//                     element tokens, one confirmed action per call, readback and typed stale-token refusals. The
+//                     whole implementation is native/mac-helper/ComputerControl.swift; this file only dispatches.
+//   watch-modifiers [--interval-ms N]  Long-running, permission-free (V01, the voice hold chord). Polls two idle
+//                     state queries every N ms (default 40, clamped to 20-200): which modifier keys are down
+//                     (CGEventSource.flagsState, device-dependent bits kept so Right Command differs from Left)
+//                     and a wrapping counter of other key-down, mouse-down and scroll events
+//                     (CGEventSource.counterForEventType). It prints ONE line `m <mask> <seq>` only when either
+//                     changed, plus one on start, and exits when its parent dies. There is no event tap, no
+//                     global monitor and no Input Monitoring request, and the protocol has no field for a key
+//                     code: a key press only moves the counter. src/shared/voice/modifier-mask.ts owns the
+//                     line format and the bit values below.
+//
+//   speak --voice <id> [--rate <0.5-1.5>]  One-shot (G27). Reads text from stdin, speaks with an installed
+//                     AVSpeechSynthesizer voice, and emits started/ended/cancelled or a machine error line. SIGTERM
+//                     stops immediately; speech never outlives its parent. Text is never passed in argv.
+//
+//   speak-voices      One-shot, read-only. Prints installed voices as JSON {voices:[{id,name,language}]}; it never
+//                     downloads or requests a voice.
+//
+//   calendar-status   One-shot, read-only (G65). Prints {status}: notDetermined, denied, restricted, writeOnly or
+//                     fullAccess (EKEventStore.authorizationStatus). It never raises a system prompt.
+//   calendar-access-ask  One-shot (G65). The ONLY calendar call that may raise the Calendar prompt
+//                     (requestFullAccessToEvents). Prints {status} like calendar-status. Metis calls it only after the
+//                     person pressed Confirm.
+//   calendar-event-create  One-shot (G65). Reads {subject, body, startIso, endIso} from stdin (event text is never
+//                     in argv), re-checks full access, saves ONE event to the default calendar with no attendees
+//                     and no alarms. Prints {ok:true, id} or {ok:false, error} with error one of permission,
+//                     no_calendar, save_failed, bad_input.
+//   calendar-event-read <id>  One-shot, read-only (G65). Prints {ok:true, subject, startIso, endIso, cancelled} for
+//                     the event with that identifier, or {ok:false, error:"not_found"|"permission"}. Metis compares
+//                     it with what the person confirmed before reporting the event as created.
 import AppKit
+import EventKit
+import AVFoundation
+import ApplicationServices
+import Carbon.HIToolbox
+import CryptoKit
 import Darwin
 import Security
 import Speech
@@ -107,6 +174,98 @@ func watchFrontmost() -> Never {
     ) { note in
         emitFrontmost(note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
     }
+    RunLoop.main.run()
+    exit(0)
+}
+
+// MARK: - watch-modifiers
+
+// Bit values of the `m <mask> <seq>` protocol. Mirrored in src/shared/voice/modifier-mask.ts (MODIFIER_BITS) and
+// pinned by src/main/voice/chord-helper.contract.test.ts.
+let modLeftControl = 1
+let modRightControl = 2
+let modLeftOption = 4
+let modRightOption = 8
+let modLeftCommand = 16
+let modRightCommand = 32
+let modLeftShift = 64
+let modRightShift = 128
+let modFn = 256
+let modUnsided = 512
+
+// Device-dependent flag bits (IOKit NX_DEVICE*KEYMASK). They ride in the low bits of the flags word and say which
+// physical side is down. The device-independent CGEventFlags masks say that a family is down at all.
+let nxDeviceLeftControl: UInt64 = 0x1
+let nxDeviceLeftShift: UInt64 = 0x2
+let nxDeviceRightShift: UInt64 = 0x4
+let nxDeviceLeftCommand: UInt64 = 0x8
+let nxDeviceRightCommand: UInt64 = 0x10
+let nxDeviceLeftOption: UInt64 = 0x20
+let nxDeviceRightOption: UInt64 = 0x40
+let nxDeviceRightControl: UInt64 = 0x2000
+
+/// Reduces a raw CGEventFlags word to the protocol mask. A family reported as down with neither device bit gets
+/// `modUnsided`, which never matches a sided chord: if this macOS does not expose sides, the chord simply never
+/// fires (fail closed) and the owner spike catches it. Caps Lock and the numeric-pad flag are ignored.
+func modifierMask(rawFlags: UInt64) -> Int {
+    var mask = 0
+    var unsided = false
+    func family(_ independent: CGEventFlags, left: UInt64, right: UInt64, leftBit: Int, rightBit: Int) {
+        guard rawFlags & independent.rawValue != 0 else { return }
+        let leftDown = rawFlags & left != 0
+        let rightDown = rawFlags & right != 0
+        if leftDown { mask |= leftBit }
+        if rightDown { mask |= rightBit }
+        if !leftDown && !rightDown { unsided = true }
+    }
+    family(.maskControl, left: nxDeviceLeftControl, right: nxDeviceRightControl, leftBit: modLeftControl, rightBit: modRightControl)
+    family(.maskAlternate, left: nxDeviceLeftOption, right: nxDeviceRightOption, leftBit: modLeftOption, rightBit: modRightOption)
+    family(.maskCommand, left: nxDeviceLeftCommand, right: nxDeviceRightCommand, leftBit: modLeftCommand, rightBit: modRightCommand)
+    family(.maskShift, left: nxDeviceLeftShift, right: nxDeviceRightShift, leftBit: modLeftShift, rightBit: modRightShift)
+    if rawFlags & CGEventFlags.maskSecondaryFn.rawValue != 0 { mask |= modFn }
+    if unsided { mask |= modUnsided }
+    return mask
+}
+
+/// One wrapping sum of the "something else was pressed" counters. Only the fact that it moved is used.
+func otherInputCounter() -> UInt32 {
+    let state = CGEventSourceStateID.combinedSessionState
+    let types: [CGEventType] = [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
+    return types.reduce(UInt32(0)) { $0 &+ CGEventSource.counterForEventType(state, eventType: $1) }
+}
+
+func watchModifiers(_ options: [String]) -> Never {
+    var intervalMs = 40
+    var index = 0
+    while index < options.count {
+        guard options[index] == "--interval-ms", index + 1 < options.count, let value = Int(options[index + 1]) else {
+            fail("usage: metis-mac-helper watch-modifiers [--interval-ms N]")
+        }
+        intervalMs = min(200, max(20, value))
+        index += 2
+    }
+    // Exit the moment the launching process dies: this only prints on change, so a hard-killed main would
+    // otherwise leave it polling until its next write hits a closed pipe.
+    let parent = getppid()
+    let parentWatch = DispatchSource.makeProcessSource(identifier: parent, eventMask: .exit, queue: .main)
+    parentWatch.setEventHandler { exit(0) }
+    parentWatch.resume()
+    if getppid() != parent { exit(0) }
+    var last: (Int, UInt32)? = nil
+    func poll() {
+        let mask = modifierMask(rawFlags: CGEventSource.flagsState(.combinedSessionState).rawValue)
+        let seq = otherInputCounter()
+        if last == nil || last!.0 != mask || last!.1 != seq {
+            last = (mask, seq)
+            print("m \(mask) \(seq)")
+            fflush(stdout)
+        }
+    }
+    poll()
+    let timer = DispatchSource.makeTimerSource(queue: .main)
+    timer.schedule(deadline: .now() + .milliseconds(intervalMs), repeating: .milliseconds(intervalMs), leeway: .milliseconds(10))
+    timer.setEventHandler { poll() }
+    timer.resume()
     RunLoop.main.run()
     exit(0)
 }
@@ -747,15 +906,814 @@ func runBundleCopies(bundleId: String) -> Never {
     emitJson(BundleCopiesResult(copies: copies), command: "bundle-copies")
 }
 
+struct TccStatusResult: Encodable {
+    let status: String
+}
+
+func runTccStatus(_ options: [String]) -> Never {
+    guard let probe = options.first else {
+        fail("usage: metis-mac-helper tcc-status <listen-event|automation> [bundle-id]")
+    }
+    switch probe {
+    case "listen-event":
+        // Read-only: CGRequestListenEventAccess is the prompting call and is deliberately never used.
+        emitJson(TccStatusResult(status: CGPreflightListenEventAccess() ? "granted" : "denied"), command: "tcc-status")
+    case "automation":
+        guard options.count >= 2 else {
+            fail("usage: metis-mac-helper tcc-status automation <bundle-id>")
+        }
+        let target = NSAppleEventDescriptor(bundleIdentifier: options[1])
+        guard let desc = target.aeDesc else {
+            fail("tcc-status: cannot address \(options[1])")
+        }
+        let result = AEDeterminePermissionToAutomateTarget(desc, AEEventClass(typeWildCard), AEEventID(typeWildCard), false)
+        switch result {
+        case noErr:
+            emitJson(TccStatusResult(status: "granted"), command: "tcc-status")
+        case OSStatus(errAEEventNotPermitted):
+            emitJson(TccStatusResult(status: "denied"), command: "tcc-status")
+        default:
+            // errAEEventWouldRequireUserConsent (not asked yet), procNotFound (target not running), anything else.
+            emitJson(TccStatusResult(status: "unknown"), command: "tcc-status")
+        }
+    default:
+        fail("tcc-status: unknown probe \(probe)")
+    }
+}
+
+func runAutomationAsk(bundleId: String) -> Never {
+    let target = NSAppleEventDescriptor(bundleIdentifier: bundleId)
+    guard let desc = target.aeDesc else {
+        fail("automation-ask: cannot address \(bundleId)")
+    }
+    let result = AEDeterminePermissionToAutomateTarget(desc, AEEventClass(typeWildCard), AEEventID(typeWildCard), true)
+    switch result {
+    case noErr:
+        emitJson(TccStatusResult(status: "granted"), command: "automation-ask")
+    case OSStatus(errAEEventNotPermitted):
+        emitJson(TccStatusResult(status: "denied"), command: "automation-ask")
+    default:
+        // procNotFound (target not running) and anything else: the person was not asked, so the answer is unknown.
+        emitJson(TccStatusResult(status: "unknown"), command: "automation-ask")
+    }
+}
+
+struct CalendarStatusResult: Encodable {
+    let status: String
+}
+
+struct CalendarEventInput: Decodable {
+    let subject: String
+    let body: String?
+    let startIso: String
+    let endIso: String
+}
+
+struct CalendarEventResult: Encodable {
+    let ok: Bool
+    var id: String?
+    var error: String?
+    var subject: String?
+    var startIso: String?
+    var endIso: String?
+    var cancelled: Bool?
+}
+
+func calendarAuthStatusName() -> String {
+    let status = EKEventStore.authorizationStatus(for: .event)
+    if #available(macOS 14.0, *) {
+        switch status {
+        case .fullAccess: return "fullAccess"
+        case .writeOnly: return "writeOnly"
+        case .notDetermined: return "notDetermined"
+        case .restricted: return "restricted"
+        case .denied: return "denied"
+        default: return "denied"
+        }
+    }
+    switch status {
+    case .notDetermined: return "notDetermined"
+    case .restricted: return "restricted"
+    case .denied: return "denied"
+    default: return "fullAccess"
+    }
+}
+
+func runCalendarStatus() -> Never {
+    emitJson(CalendarStatusResult(status: calendarAuthStatusName()), command: "calendar-status")
+}
+
+func runCalendarAccessAsk() -> Never {
+    if calendarAuthStatusName() == "notDetermined" {
+        let store = EKEventStore()
+        let done = DispatchSemaphore(value: 0)
+        if #available(macOS 14.0, *) {
+            store.requestFullAccessToEvents { _, _ in done.signal() }
+        } else {
+            store.requestAccess(to: .event) { _, _ in done.signal() }
+        }
+        _ = done.wait(timeout: .now() + 110)
+    }
+    emitJson(CalendarStatusResult(status: calendarAuthStatusName()), command: "calendar-access-ask")
+}
+
+func parseCalendarDate(_ text: String) -> Date? {
+    let plain = ISO8601DateFormatter()
+    if let date = plain.date(from: text) { return date }
+    let fractional = ISO8601DateFormatter()
+    fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    return fractional.date(from: text)
+}
+
+func formatCalendarDate(_ date: Date) -> String {
+    let formatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withInternetDateTime]
+    return formatter.string(from: date)
+}
+
+func runCalendarEventCreate() -> Never {
+    let data = FileHandle.standardInput.readDataToEndOfFile()
+    guard let input = try? JSONDecoder().decode(CalendarEventInput.self, from: data),
+          let start = parseCalendarDate(input.startIso),
+          let end = parseCalendarDate(input.endIso),
+          end > start else {
+        emitJson(CalendarEventResult(ok: false, error: "bad_input"), command: "calendar-event-create")
+    }
+    // Only full access can read the event back, so write-only counts as missing.
+    guard calendarAuthStatusName() == "fullAccess" else {
+        emitJson(CalendarEventResult(ok: false, error: "permission"), command: "calendar-event-create")
+    }
+    let store = EKEventStore()
+    guard let calendar = store.defaultCalendarForNewEvents else {
+        emitJson(CalendarEventResult(ok: false, error: "no_calendar"), command: "calendar-event-create")
+    }
+    let event = EKEvent(eventStore: store)
+    event.calendar = calendar
+    event.title = input.subject
+    event.notes = input.body
+    event.startDate = start
+    event.endDate = end
+    do {
+        try store.save(event, span: .thisEvent, commit: true)
+    } catch {
+        emitJson(CalendarEventResult(ok: false, error: "save_failed"), command: "calendar-event-create")
+    }
+    guard let identifier = event.eventIdentifier else {
+        emitJson(CalendarEventResult(ok: false, error: "save_failed"), command: "calendar-event-create")
+    }
+    emitJson(CalendarEventResult(ok: true, id: identifier), command: "calendar-event-create")
+}
+
+func runCalendarEventRead(id: String) -> Never {
+    guard calendarAuthStatusName() == "fullAccess" else {
+        emitJson(CalendarEventResult(ok: false, error: "permission"), command: "calendar-event-read")
+    }
+    let store = EKEventStore()
+    guard let event = store.event(withIdentifier: id) else {
+        emitJson(CalendarEventResult(ok: false, error: "not_found"), command: "calendar-event-read")
+    }
+    emitJson(CalendarEventResult(
+        ok: true,
+        subject: event.title ?? "",
+        startIso: formatCalendarDate(event.startDate),
+        endIso: formatCalendarDate(event.endDate),
+        cancelled: event.status == .canceled
+    ), command: "calendar-event-read")
+}
+
+struct ActivatePidResult: Encodable {
+    let activated: Bool
+}
+
+func runActivatePid(pidText: String) -> Never {
+    guard let pid = pid_t(pidText), pid > 0, let app = NSRunningApplication(processIdentifier: pid) else {
+        fail("activate-pid: no running application for \(pidText)")
+    }
+    func waitUntilActive(_ seconds: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !app.isActive && Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        return app.isActive
+    }
+    _ = app.activate(options: [.activateAllWindows])
+    var activated = waitUntilActive(0.15)
+    if !activated, let url = app.bundleURL {
+        // macOS 14 and later only honours a direct activation from the frontmost app. Ask LaunchServices instead.
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        NSWorkspace.shared.openApplication(at: url, configuration: configuration) { _, _ in }
+        activated = waitUntilActive(1.2)
+    }
+    emitJson(ActivatePidResult(activated: activated), command: "activate-pid")
+}
+
+// MARK: - speak
+
+let maxSpeakChars = 8000
+
+func emitSpeakLine(_ line: String) {
+    print(line)
+    fflush(stdout)
+}
+
+final class SpeakDelegate: NSObject, AVSpeechSynthesizerDelegate {
+    var onStart: () -> Void = {}
+    var onFinish: () -> Void = {}
+    var onCancel: () -> Void = {}
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) { onStart() }
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { onFinish() }
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { onCancel() }
+}
+
+func runSpeak(_ options: [String]) -> Never {
+    let usage = "usage: metis-mac-helper speak --voice <id> [--rate <0.5-1.5>]"
+    var voiceId: String?
+    var rate: Float = 1.0
+    var index = 0
+    while index < options.count {
+        guard index + 1 < options.count else { fail(usage) }
+        switch options[index] {
+        case "--voice":
+            voiceId = options[index + 1]
+        case "--rate":
+            guard let value = Float(options[index + 1]), value.isFinite else { fail(usage) }
+            rate = min(1.5, max(0.5, value))
+        default:
+            fail(usage)
+        }
+        index += 2
+    }
+
+    let parent = getppid()
+    let parentWatch = DispatchSource.makeProcessSource(identifier: parent, eventMask: .exit, queue: .main)
+    parentWatch.setEventHandler { exit(0) }
+    parentWatch.resume()
+    if getppid() != parent { exit(0) }
+
+    let data = FileHandle.standardInput.readDataToEndOfFile()
+    let text = String(String(decoding: data, as: UTF8.self).prefix(maxSpeakChars))
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty else {
+        emitSpeakLine("ended")
+        exit(0)
+    }
+
+    let utterance = AVSpeechUtterance(string: text)
+    guard let id = voiceId, let voice = AVSpeechSynthesisVoice(identifier: id) else {
+        emitSpeakLine("error no_voice")
+        exit(2)
+    }
+    utterance.voice = voice
+    utterance.rate = min(
+        AVSpeechUtteranceMaximumSpeechRate,
+        max(AVSpeechUtteranceMinimumSpeechRate, AVSpeechUtteranceDefaultSpeechRate * rate)
+    )
+
+    let synthesizer = AVSpeechSynthesizer()
+    let delegate = SpeakDelegate()
+    delegate.onStart = { emitSpeakLine("started") }
+    delegate.onFinish = {
+        emitSpeakLine("ended")
+        exit(0)
+    }
+    delegate.onCancel = {
+        emitSpeakLine("cancelled")
+        exit(0)
+    }
+    synthesizer.delegate = delegate
+
+    signal(SIGTERM, SIG_IGN)
+    let terminate = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+    terminate.setEventHandler {
+        synthesizer.stopSpeaking(at: .immediate)
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(150)) {
+            emitSpeakLine("cancelled")
+            exit(0)
+        }
+    }
+    terminate.resume()
+
+    synthesizer.speak(utterance)
+    withExtendedLifetime(parentWatch) {
+        withExtendedLifetime(terminate) {
+            withExtendedLifetime(synthesizer) {
+                withExtendedLifetime(delegate) { RunLoop.main.run() }
+            }
+        }
+    }
+    exit(0)
+}
+
+struct SpeakVoice: Encodable {
+    let id: String
+    let name: String
+    let language: String
+}
+
+struct SpeakVoicesResult: Encodable {
+    let voices: [SpeakVoice]
+}
+
+func runSpeakVoices() -> Never {
+    let voices = AVSpeechSynthesisVoice.speechVoices().map {
+        SpeakVoice(id: $0.identifier, name: $0.name, language: $0.language)
+    }
+    emitJson(SpeakVoicesResult(voices: voices), command: "speak-voices")
+}
+
+// MARK: - ax-focus-snapshot / ax-insert (G23, dictation insertion)
+
+/// Applications that are terminals whatever their elements say. Anything else is classified from its element.
+let axTerminalBundleIds: Set<String> = [
+    "com.apple.Terminal", "com.googlecode.iterm2", "net.kovidgoyal.kitty", "com.github.wez.wezterm",
+    "io.alacritty", "org.alacritty", "dev.warp.Warp-Stable", "dev.warp.Warp", "com.mitchellh.ghostty",
+    "co.zeit.hyper", "org.tabby", "com.raphaelamorim.rio", "com.cmuxterm.app", "net.sourceforge.iTerm"
+]
+/// Label words that make a text field secure (S-13). Mirrors the Windows helper's list, plus the computer-control words.
+let axSecretLabelPattern = "pass(word|code|phrase)|\\bpin\\b|secret|\\bcvv\\b|security code|card number|senha|contrase\u{00F1}a|mot de passe|passwort"
+/// Applications positively known to host plain text fields (no shell, no embedded terminal). Terminal-safe is the
+/// DEFAULT: an application that is neither listed here nor showing a single-line field is sanitised and paste-only.
+/// Browsers and editors that embed terminals (VS Code, web consoles) are deliberately not listed.
+let axPlainTextBundleIds: Set<String> = [
+    "com.apple.TextEdit", "com.apple.Notes", "com.apple.mail", "com.apple.iChat", "com.apple.MobileSMS",
+    "com.apple.iWork.Pages", "com.apple.iWork.Keynote", "com.apple.reminders", "com.apple.stickies",
+    "com.microsoft.Word", "com.microsoft.Outlook", "notion.id", "md.obsidian", "com.tinyspeck.slackmacgap"
+]
+/// AX calls to a hung application block for the system default (about 6 s). One second per call, an internal clock:
+/// the clipboard is not touched once 3 s are used, and every wait after it is over by 5 s, well before the 8 s kill.
+let axMessagingTimeout: Float = 1.0
+let axClipboardGateSeconds: TimeInterval = 3.0
+let axPasteDeadlineSeconds: TimeInterval = 5.0
+/// Statuses that mean the attribute was NOT written. Anything else (a messaging timeout, an unknown error) may
+/// still be applied late by the application: that is "attempted", never "nothing written".
+let axDefiniteRefusals: Set<AXError> = [.attributeUnsupported, .notImplemented, .illegalArgument]
+let axMaxValueUnits = 4_000_000
+let axMaxInsertUnits = 32_768
+let axMaxClipboardBytes = 16 * 1_024 * 1_024
+
+func sha256Hex(_ data: Data) -> String {
+    SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+}
+
+func sha256Hex(_ text: String) -> String {
+    sha256Hex(Data(text.utf8))
+}
+
+struct AxSnapshot {
+    let element: AXUIElement
+    let pid: pid_t
+    let bundleId: String
+    let processStartMs: Int64
+    let windowId: String
+    let role: String
+    let subrole: String
+    let token: String
+    let secure: Bool
+    let editable: Bool
+    let terminal: Bool
+    /// Never set for a secure field: the value of one is not read.
+    let value: String?
+    let valueTooLarge: Bool
+    let selection: CFRange?
+}
+
+enum AxResolution {
+    case permission
+    case noFocus
+    case secure(AxSnapshot)
+    case found(AxSnapshot)
+}
+
+func axCopy(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
+    var value: CFTypeRef?
+    return AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success ? value : nil
+}
+
+func axText(_ element: AXUIElement, _ attribute: String) -> String {
+    (axCopy(element, attribute) as? String) ?? ""
+}
+
+func axRange(_ element: AXUIElement) -> CFRange? {
+    guard let raw = axCopy(element, kAXSelectedTextRangeAttribute as String),
+          CFGetTypeID(raw) == AXValueGetTypeID() else { return nil }
+    var range = CFRange()
+    guard AXValueGetValue(raw as! AXValue, .cfRange, &range), range.location >= 0, range.length >= 0 else { return nil }
+    return range
+}
+
+func axSettable(_ element: AXUIElement, _ attribute: String) -> Bool {
+    var settable: DarwinBoolean = false
+    return AXUIElementIsAttributeSettable(element, attribute as CFString, &settable) == .success && settable.boolValue
+}
+
+/// Looks at the frontmost application's focused element. Read-only; Accessibility trust is checked without a prompt.
+func resolveFocusedElement() -> AxResolution {
+    guard AXIsProcessTrusted() else { return .permission }
+    guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier > 0 else { return .noFocus }
+    let appElement = AXUIElementCreateApplication(app.processIdentifier)
+    _ = AXUIElementSetMessagingTimeout(appElement, axMessagingTimeout)
+    guard let raw = axCopy(appElement, kAXFocusedUIElementAttribute as String),
+          CFGetTypeID(raw) == AXUIElementGetTypeID() else { return .noFocus }
+    let element = raw as! AXUIElement
+    _ = AXUIElementSetMessagingTimeout(element, axMessagingTimeout)
+    var owner: pid_t = 0
+    guard AXUIElementGetPid(element, &owner) == .success, owner == app.processIdentifier else { return .noFocus }
+
+    let bundleId = app.bundleIdentifier ?? "pid-\(app.processIdentifier)"
+    let role = axText(element, kAXRoleAttribute as String)
+    let subrole = axText(element, kAXSubroleAttribute as String)
+    let roleDescription = axText(element, kAXRoleDescriptionAttribute as String).lowercased()
+    let description = axText(element, kAXDescriptionAttribute as String).lowercased()
+    // Secure: a secure text field, or the system says secure keyboard input is on (a password prompt anywhere).
+    // A text field that names itself a password (title, description, placeholder) is secure even when the application
+    // does not use the secure subrole (S-13), as on Windows (metis-win-ax.ps1) and in computer control.
+    let labelText = [kAXTitleAttribute, kAXPlaceholderValueAttribute].map { axText(element, $0 as String) }
+        .joined(separator: " ") + " " + description + " " + roleDescription
+    let namesSecret = (role == (kAXTextFieldRole as String) || role == (kAXTextAreaRole as String)
+        || role == (kAXComboBoxRole as String))
+        && labelText.count <= 400
+        && labelText.range(of: axSecretLabelPattern, options: [.regularExpression, .caseInsensitive]) != nil
+    let secure = subrole == (kAXSecureTextFieldSubrole as String)
+        || subrole.localizedCaseInsensitiveContains("secure")
+        || roleDescription.contains("secure")
+        || namesSecret
+        || IsSecureEventInputEnabled()
+    // Terminal-safe is the default. Only a positively known plain-text host skips the sink: a listed application,
+    // or a single-line field (a shell is never one). A terminal signal always wins over a positive one.
+    let terminalHost = axTerminalBundleIds.contains(bundleId)
+        || description.contains("terminal") || roleDescription.contains("terminal") || description == "shell"
+        || subrole.localizedCaseInsensitiveContains("terminal") || subrole.localizedCaseInsensitiveContains("console")
+    let singleLine = role == (kAXTextFieldRole as String) || role == (kAXComboBoxRole as String)
+    let plainHost = !terminalHost && (axPlainTextBundleIds.contains(bundleId) || singleLine)
+    let terminal = !plainHost
+
+    var windowHash = "none"
+    if let windowRaw = axCopy(element, kAXWindowAttribute as String), CFGetTypeID(windowRaw) == AXUIElementGetTypeID() {
+        windowHash = String(CFHash(windowRaw))
+    }
+    let windowId = "w" + String(sha256Hex("\(owner)|\(windowHash)").prefix(16))
+    let token = String(sha256Hex("\(owner)|\(windowHash)|\(role)|\(subrole)|\(CFHash(element))").prefix(32))
+    let textRole = role == (kAXTextFieldRole as String) || role == (kAXTextAreaRole as String)
+        || role == (kAXComboBoxRole as String)
+    let editable = textRole && axSettable(element, kAXValueAttribute as String) || terminalHost && textRole
+
+    var value: String?
+    var tooLarge = false
+    var selection: CFRange?
+    if !secure {
+        if let text = axCopy(element, kAXValueAttribute as String) as? String {
+            if text.utf16.count > axMaxValueUnits { tooLarge = true } else { value = text }
+        }
+        selection = axRange(element)
+    }
+    // A missing launch date is no process identity: never 0, which would let two unknown processes match.
+    guard let launchDate = app.launchDate else { return .noFocus }
+    let launch = Int64(launchDate.timeIntervalSince1970 * 1000)
+    guard launch > 0 else { return .noFocus }
+    let snapshot = AxSnapshot(
+        element: element, pid: owner, bundleId: bundleId, processStartMs: launch, windowId: windowId,
+        role: role, subrole: subrole, token: token, secure: secure, editable: editable, terminal: terminal,
+        value: value, valueTooLarge: tooLarge, selection: selection
+    )
+    return secure ? .secure(snapshot) : .found(snapshot)
+}
+
+struct AxSelectionOut: Encodable {
+    let location: Int
+    let length: Int
+}
+
+struct AxSnapshotResult: Encodable {
+    /// ok | permission | no_focus
+    let status: String
+    let pid: Int32?
+    let bundleId: String?
+    let processStartMs: Int64?
+    let windowId: String?
+    let role: String?
+    let subrole: String?
+    let token: String?
+    let secure: Bool
+    let editable: Bool
+    let terminal: Bool
+    let valueHash: String?
+    let valueLength: Int?
+    let valueTooLarge: Bool
+    let selection: AxSelectionOut?
+}
+
+func axSnapshotResult(_ resolution: AxResolution) -> AxSnapshotResult {
+    func empty(_ status: String) -> AxSnapshotResult {
+        AxSnapshotResult(status: status, pid: nil, bundleId: nil, processStartMs: nil, windowId: nil, role: nil,
+                         subrole: nil, token: nil, secure: false, editable: false, terminal: false, valueHash: nil,
+                         valueLength: nil, valueTooLarge: false, selection: nil)
+    }
+    switch resolution {
+    case .permission: return empty("permission")
+    case .noFocus: return empty("no_focus")
+    case .secure(let s), .found(let s):
+        return AxSnapshotResult(
+            status: "ok", pid: s.pid, bundleId: s.bundleId, processStartMs: s.processStartMs, windowId: s.windowId,
+            role: s.role, subrole: s.subrole, token: s.token, secure: s.secure, editable: s.editable,
+            terminal: s.terminal, valueHash: s.value.map { sha256Hex($0) }, valueLength: s.value?.utf16.count,
+            valueTooLarge: s.valueTooLarge,
+            selection: s.selection.map { AxSelectionOut(location: $0.location, length: $0.length) }
+        )
+    }
+}
+
+func runAxFocusSnapshot() -> Never {
+    emitJson(axSnapshotResult(resolveFocusedElement()), command: "ax-focus-snapshot")
+}
+
+/// The inert-text sink, applied to every target (S-12: a newline must not reach a form field through the paste
+/// fallback); only the trailing-blank trim is terminal-only. A dictation can never run a command.
+/// Control characters (newline, return, tab, escape, the
+/// C1 range, DEL), line and paragraph separators and bidi overrides become a space (line breaks) or are dropped,
+/// then trailing blanks are trimmed, so no Return can be sent.
+func terminalSafe(_ text: String, trimTrailing: Bool = true) -> String {
+    var out = String.UnicodeScalarView()
+    for scalar in text.unicodeScalars {
+        let v = scalar.value
+        switch v {
+        case 0x0A, 0x0D, 0x09, 0x0B, 0x0C, 0x85, 0x2028, 0x2029:
+            out.append(" ")
+        case 0x00...0x1F, 0x7F...0x9F, 0x200E, 0x200F, 0x202A...0x202E, 0x2066...0x2069:
+            continue
+        default:
+            out.append(scalar)
+        }
+    }
+    // Trimmed on Unicode scalars: String.last is a Character, and U+0600 followed by a space is a single one.
+    if trimTrailing { while let last = out.last, last == " " { out.removeLast() } }
+    return String(out)
+}
+
+struct AxInsertRequest: Decodable {
+    let pid: Int32
+    let processStartMs: Int64
+    let windowId: String
+    let token: String
+    let valueHash: String
+    let valueLength: Int
+    let selectionLocation: Int
+    let selectionLength: Int
+    let text: String
+    let allowPaste: Bool
+}
+
+struct AxInsertResult: Encodable {
+    /// verified | unverified | refused | unsupported
+    let outcome: String
+    /// secure_field | target_changed | permission | unsupported | invalid_request
+    let reason: String?
+    /// ax | paste | none
+    let method: String
+    let terminal: Bool
+    /// The text was changed by the terminal sink before it was written.
+    let sanitized: Bool
+    let textHash: String?
+    let textLength: Int
+    /// not_used | restored | kept_newer | left_unrestored
+    let clipboard: String
+    /// A write (an AX set or the paste key) may have reached the application, whatever the outcome says.
+    let attempted: Bool
+}
+
+func axInsertResult(
+    _ outcome: String, reason: String? = nil, method: String = "none", terminal: Bool = false,
+    sanitized: Bool = false, text: String = "", clipboard: String = "not_used", attempted: Bool = false
+) -> AxInsertResult {
+    AxInsertResult(
+        outcome: outcome, reason: reason, method: method, terminal: terminal, sanitized: sanitized,
+        textHash: text.isEmpty ? nil : sha256Hex(text), textLength: text.utf16.count, clipboard: clipboard,
+        attempted: attempted
+    )
+}
+
+/// The value after replacing the range [location, location+length) of `value` (UTF-16 units) with `text`.
+func axExpectedValue(_ value: String, location: Int, length: Int, text: String) -> String? {
+    let units = Array(value.utf16)
+    guard location >= 0, length >= 0, location + length <= units.count else { return nil }
+    let merged = Array(units[0..<location]) + Array(text.utf16) + Array(units[(location + length)...])
+    return String(utf16CodeUnits: merged, count: merged.count)
+}
+
+/// Polls the element's value until it hashes to `expected` or the time is up.
+func axWaitForValue(_ element: AXUIElement, expectedHash: String, seconds: TimeInterval) -> Bool {
+    let deadline = Date().addingTimeInterval(seconds)
+    repeat {
+        if let now = axCopy(element, kAXValueAttribute as String) as? String, sha256Hex(now) == expectedHash { return true }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.03))
+    } while Date() < deadline
+    return false
+}
+
+/// After the paste key: polls until the field shows the paste was handled (the value is the expected one, or the
+/// value or the selection moved) or the deadline passes. `verified` is only the exact expected value.
+func axPollPaste(
+    _ element: AXUIElement, originalHash: String, selection: CFRange?, expectedHash: String, deadline: Date
+) -> (verified: Bool, consumed: Bool) {
+    var consumed = false
+    repeat {
+        if let now = axCopy(element, kAXValueAttribute as String) as? String {
+            let hash = sha256Hex(now)
+            if hash == expectedHash { return (true, true) }
+            if hash != originalHash { consumed = true }
+        }
+        if let range = axRange(element), let before = selection,
+           range.location != before.location || range.length != before.length { consumed = true }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.03))
+    } while Date() < deadline
+    return (false, consumed)
+}
+
+struct SavedPasteboard {
+    /// The pasteboard's change count at the moment the contents were read: the owner of what was saved.
+    let changeCount: Int
+    let items: [[(NSPasteboard.PasteboardType, Data)]]
+}
+
+func savePasteboard(_ pasteboard: NSPasteboard) -> SavedPasteboard? {
+    let count = pasteboard.changeCount
+    var total = 0
+    var items: [[(NSPasteboard.PasteboardType, Data)]] = []
+    for item in pasteboard.pasteboardItems ?? [] {
+        var entries: [(NSPasteboard.PasteboardType, Data)] = []
+        for type in item.types {
+            guard let data = item.data(forType: type) else { continue }
+            total += data.count
+            if total > axMaxClipboardBytes { return nil }
+            entries.append((type, data))
+        }
+        items.append(entries)
+    }
+    // A copy that landed while the contents were being read makes the snapshot stale: never act on it.
+    guard pasteboard.changeCount == count else { return nil }
+    return SavedPasteboard(changeCount: count, items: items)
+}
+
+func restorePasteboard(_ pasteboard: NSPasteboard, _ saved: SavedPasteboard) {
+    pasteboard.clearContents()
+    let restored = saved.items.map { entries -> NSPasteboardItem in
+        let item = NSPasteboardItem()
+        for (type, data) in entries { item.setData(data, forType: type) }
+        return item
+    }
+    if !restored.isEmpty { pasteboard.writeObjects(restored) }
+}
+
+func axSameTarget(_ snapshot: AxSnapshot, _ request: AxInsertRequest) -> Bool {
+    snapshot.pid == request.pid && snapshot.processStartMs > 0 && snapshot.processStartMs == request.processStartMs
+        && snapshot.windowId == request.windowId && snapshot.token == request.token
+}
+
+/// The field is still exactly what the guard bound: identity, editability, value AND selection.
+func axStillBound(_ snapshot: AxSnapshot, _ request: AxInsertRequest) -> Bool {
+    guard axSameTarget(snapshot, request), snapshot.editable, let value = snapshot.value,
+          let selection = snapshot.selection else { return false }
+    return sha256Hex(value) == request.valueHash && value.utf16.count == request.valueLength
+        && selection.location == request.selectionLocation && selection.length == request.selectionLength
+}
+
+func runAxInsert() -> Never {
+    let axStarted = Date()
+    let input = FileHandle.standardInput.readDataToEndOfFile()
+    guard let request = try? JSONDecoder().decode(AxInsertRequest.self, from: input),
+          request.pid > 0, request.processStartMs > 0, request.selectionLocation >= 0, request.selectionLength >= 0, !request.text.isEmpty,
+          request.text.utf16.count <= axMaxInsertUnits else {
+        emitJson(axInsertResult("refused", reason: "invalid_request"), command: "ax-insert")
+    }
+    // 1. Look again, right now. Secure and permission win over everything else.
+    let snapshot: AxSnapshot
+    switch resolveFocusedElement() {
+    case .permission: emitJson(axInsertResult("refused", reason: "permission"), command: "ax-insert")
+    case .noFocus: emitJson(axInsertResult("refused", reason: "target_changed"), command: "ax-insert")
+    case .secure: emitJson(axInsertResult("refused", reason: "secure_field"), command: "ax-insert")
+    case .found(let found): snapshot = found
+    }
+    // 2. Compare: process, window, element and the exact value and selection the guard bound.
+    guard axSameTarget(snapshot, request), let before = snapshot.value, sha256Hex(before) == request.valueHash,
+          before.utf16.count == request.valueLength, let selection = snapshot.selection,
+          selection.location == request.selectionLocation, selection.length == request.selectionLength else {
+        emitJson(axInsertResult("refused", reason: "target_changed", terminal: snapshot.terminal), command: "ax-insert")
+    }
+    guard snapshot.editable else {
+        emitJson(axInsertResult("unsupported", reason: "unsupported", terminal: snapshot.terminal), command: "ax-insert")
+    }
+    let terminal = snapshot.terminal
+    let text = terminalSafe(request.text, trimTrailing: terminal)
+    let sanitized = text != request.text
+    guard !text.isEmpty else {
+        emitJson(axInsertResult("refused", reason: "invalid_request", terminal: terminal, sanitized: sanitized), command: "ax-insert")
+    }
+    guard let expected = axExpectedValue(before, location: selection.location, length: selection.length, text: text) else {
+        emitJson(axInsertResult("refused", reason: "target_changed", terminal: terminal), command: "ax-insert")
+    }
+    let expectedHash = sha256Hex(expected)
+
+    // 3. AX insertion by selected-text replacement. Terminals never take this path: their text area is the
+    //    scrollback, not the shell, so only a paste reaches the command line.
+    if !terminal, axSettable(snapshot.element, kAXSelectedTextAttribute as String) {
+        let status = AXUIElementSetAttributeValue(snapshot.element, kAXSelectedTextAttribute as CFString, text as CFString)
+        if status == .success || !axDefiniteRefusals.contains(status) {
+            // Only a definite refusal means nothing was written. A success, a messaging timeout or any other status
+            // may still be applied (late) by the application: never retried and never pasted over.
+            let verified = status == .success
+                && axWaitForValue(snapshot.element, expectedHash: expectedHash, seconds: 0.5)
+            emitJson(axInsertResult(verified ? "verified" : "unverified", method: "ax", sanitized: sanitized, text: text,
+                                    attempted: true), command: "ax-insert")
+        }
+        // A definite refusal: nothing was written, so the paste fallback may run.
+    }
+    guard request.allowPaste else {
+        emitJson(axInsertResult("unsupported", reason: "unsupported", terminal: terminal), command: "ax-insert")
+    }
+
+    // 4. Paste fallback with a clipboard ownership token.
+    let pasteboard = NSPasteboard.general
+    guard let saved = savePasteboard(pasteboard) else {
+        emitJson(axInsertResult("unsupported", reason: "unsupported", terminal: terminal), command: "ax-insert")
+    }
+    // The front application and the field must still be the same one at the moment of the paste.
+    switch resolveFocusedElement() {
+    case .found(let again) where axStillBound(again, request) && again.terminal == terminal:
+        break
+    case .permission:
+        emitJson(axInsertResult("refused", reason: "permission", terminal: terminal), command: "ax-insert")
+    case .secure:
+        emitJson(axInsertResult("refused", reason: "secure_field", terminal: terminal), command: "ax-insert")
+    default:
+        emitJson(axInsertResult("refused", reason: "target_changed", terminal: terminal), command: "ax-insert")
+    }
+    // Nothing of the user's may be overwritten that this helper did not save: a copy made during the look above wins.
+    guard pasteboard.changeCount == saved.changeCount else {
+        emitJson(axInsertResult("refused", reason: "target_changed", terminal: terminal), command: "ax-insert")
+    }
+    // A slow application: leave the clipboard alone once the internal clock says the rest could outlive the kill.
+    guard Date().timeIntervalSince(axStarted) < axClipboardGateSeconds else {
+        emitJson(axInsertResult("refused", reason: "target_changed", terminal: terminal), command: "ax-insert")
+    }
+    let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+    let transient = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
+    let token = pasteboard.declareTypes([.string, concealed, transient], owner: nil)
+    let wrote = pasteboard.setString(text, forType: .string)
+        && pasteboard.setData(Data(), forType: concealed) && pasteboard.setData(Data(), forType: transient)
+    guard wrote, pasteboard.changeCount == token else {
+        // Still ours (a partial write): give the user's contents back. A newer copy is never touched.
+        if pasteboard.changeCount == token { restorePasteboard(pasteboard, saved) }
+        emitJson(axInsertResult("refused", reason: "target_changed", terminal: terminal), command: "ax-insert")
+    }
+    // Every exit from here on restores the user's clipboard first, and only while it is still the helper's own.
+    func restoreOwned() -> String {
+        if pasteboard.changeCount == token {
+            restorePasteboard(pasteboard, saved)
+            return "restored"
+        }
+        return "kept_newer"
+    }
+    guard let source = CGEventSource(stateID: .hidSystemState),
+          let down = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: true),
+          let up = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: false) else {
+        let clipboard = restoreOwned()
+        emitJson(axInsertResult("unsupported", reason: "unsupported", terminal: terminal, clipboard: clipboard), command: "ax-insert")
+    }
+    // The last look before the key: focus can move to a password prompt within the same process.
+    guard !IsSecureEventInputEnabled() else {
+        let clipboard = restoreOwned()
+        emitJson(axInsertResult("refused", reason: "secure_field", terminal: terminal, clipboard: clipboard), command: "ax-insert")
+    }
+    down.flags = .maskCommand
+    up.flags = .maskCommand
+    down.postToPid(request.pid)
+    up.postToPid(request.pid)
+    // The clipboard goes back only once the field shows the paste was handled, so a slow application is not left to
+    // paste the user's earlier clipboard. If that is never seen, the result is unverified (never a second paste) and
+    // the clipboard is still restored. A terminal has no readback worth trusting: it waits longer and is never verified.
+    let window: TimeInterval = terminal ? 1.5 : 2.5
+    let deadline = min(Date().addingTimeInterval(window), axStarted.addingTimeInterval(axPasteDeadlineSeconds))
+    let polled = axPollPaste(snapshot.element, originalHash: request.valueHash, selection: snapshot.selection,
+                             expectedHash: expectedHash, deadline: deadline)
+    let verified = !terminal && polled.verified
+    let clipboard = restoreOwned()
+    emitJson(axInsertResult(verified ? "verified" : "unverified", method: "paste", terminal: terminal,
+                            sanitized: sanitized, text: text, clipboard: clipboard, attempted: true), command: "ax-insert")
+}
+
 // MARK: - entry point
 
 let arguments = CommandLine.arguments
 guard arguments.count >= 2 else {
-    fail("usage: metis-mac-helper <watch-frontmost|ocr|transcribe|screen-metrics|stat-flags|proc-info|supervise|stall-watch|code-identity|bundle-copies> [path|-]")
+    fail("usage: metis-mac-helper <watch-frontmost|ocr|transcribe|screen-metrics|stat-flags|proc-info|supervise|stall-watch|code-identity|bundle-copies|tcc-status|automation-ask|activate-pid|ax-focus-snapshot|ax-insert|ax-control|watch-modifiers|speak|speak-voices|calendar-status|calendar-access-ask|calendar-event-create|calendar-event-read> [path|-]")
 }
 switch arguments[1] {
 case "watch-frontmost":
     watchFrontmost()
+case "ax-control":
+    runAxControl(Array(arguments.dropFirst(2)))
+case "watch-modifiers":
+    watchModifiers(Array(arguments.dropFirst(2)))
 case "ocr":
     runOcr(inputPath: arguments.count >= 3 ? arguments[2] : "-")
 case "transcribe":
@@ -786,6 +1744,37 @@ case "bundle-copies":
         fail("usage: metis-mac-helper bundle-copies <bundle-id>")
     }
     runBundleCopies(bundleId: arguments[2])
+case "tcc-status":
+    runTccStatus(Array(arguments.dropFirst(2)))
+case "speak":
+    runSpeak(Array(arguments.dropFirst(2)))
+case "speak-voices":
+    runSpeakVoices()
+case "automation-ask":
+    guard arguments.count >= 3 else {
+        fail("usage: metis-mac-helper automation-ask <bundle-id>")
+    }
+    runAutomationAsk(bundleId: arguments[2])
+case "calendar-status":
+    runCalendarStatus()
+case "calendar-access-ask":
+    runCalendarAccessAsk()
+case "calendar-event-create":
+    runCalendarEventCreate()
+case "calendar-event-read":
+    guard arguments.count >= 3 else {
+        fail("usage: metis-mac-helper calendar-event-read <id>")
+    }
+    runCalendarEventRead(id: arguments[2])
+case "activate-pid":
+    guard arguments.count >= 3 else {
+        fail("usage: metis-mac-helper activate-pid <pid>")
+    }
+    runActivatePid(pidText: arguments[2])
+case "ax-focus-snapshot":
+    runAxFocusSnapshot()
+case "ax-insert":
+    runAxInsert()
 default:
     fail("unknown command: \(arguments[1])")
 }

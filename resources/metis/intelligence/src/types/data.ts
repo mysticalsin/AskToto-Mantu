@@ -5,6 +5,8 @@
 // This file never reads the vault or any filesystem at runtime — data.json is
 // produced by a separate build-step/extraction pipeline (out of scope here).
 
+import type { CallInsight } from '../lib/opportunity/types'
+
 export type Grounding = 'verified' | 'assumed' | 'unknown'
 export type Stance = 'objection' | 'positive-signal' | 'neutral-observation'
 export type Category =
@@ -275,6 +277,8 @@ export interface Person {
 /** One row of the meetings feed — every ingested meeting, newest first. */
 export interface MeetingFeedRow {
   slug: string
+  /** The meeting's file name, the key the call-type list and the change-call-type action use. */
+  file?: string
   title24: string
   date: string
   account: string | null
@@ -308,6 +312,8 @@ export interface DashboardData {
   }
   deals: Deal[]
   coaching_insights: CoachingInsight[]
+  /** Sales and delivery calls with their opportunity analysis and call metrics (absent in a standalone data.json). */
+  calls?: CallInsight[]
   account_graph: AccountGraph
   // Per-account and per-sector rollups for the graph view's win/loss + ROI intelligence panel.
   account_summaries: ScopeSummary[]

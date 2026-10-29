@@ -1,0 +1,96 @@
+import type { IpcRenderer } from 'electron'
+import { createCloudSpeechPreloadApi } from './cloud-speech'
+import { createCommandConfirmPreloadApi } from './command-confirm'
+import { createTranscriptRevisionPreloadApi } from './transcript-revision'
+import { createMetricsPreloadApi } from './metrics'
+import { createDictationMemoryPreloadApi } from './dictation-memory'
+import { createVoiceActionsPreloadApi } from './voice-actions'
+import { createSessionContextPreloadApi } from './session-context'
+import { createTaskCardsPreloadApi } from './task-cards'
+import { createContextGrantsPreloadApi } from './context-grants'
+import { createScreenMarksPreloadApi } from './screen-marks'
+import { createTaskBrowserPreloadApi } from './task-browser'
+import { createExportPreloadApi } from './export-reveal'
+import { createWalkthroughPreloadApi } from './walkthrough'
+import { createSpokenRepliesPreloadApi } from './spoken-replies'
+import { createArtifactsPreloadApi } from './artifacts'
+import { createLinksPreloadApi } from './links'
+import { createAssistantsPreloadApi } from './assistants'
+import { createOnboardingInterviewPreloadApi } from './onboarding-interview'
+import { createConversationsPreloadApi } from './conversations'
+import { createConversationWorkspacePreloadApi } from './conversation-workspace'
+import { createUserMemoryPreloadApi } from './user-memory'
+import { createMeetingRecordPreloadApi } from './meeting-record'
+import { createConnectorAccountsPreloadApi } from './connector-accounts'
+import { createAccountChoicePreloadApi } from './connector-account-choice'
+import { createAppleCalendarPreloadApi } from './apple-calendar'
+import { createQuietPreloadApi } from './quiet'
+import { createDictationStatusPreloadApi } from './dictation-status'
+import { createComponentOffloadPreloadApi } from './component-offload'
+import { createEntitlementPlanPreloadApi } from './entitlement-plan'
+import { createAttachmentsPreloadApi } from './attachments'
+import { createSuggestionsPreloadApi } from './suggestions'
+import { createLiveTranslationPreloadApi } from './live-translation'
+import { createRoutinesPreloadApi } from './routines'
+import { createUpdateLifecyclePreloadApi } from './update-lifecycle'
+import { createDataRightsPreloadApi } from './data-rights'
+import { createConversationPreloadApi } from './conversation'
+import { createHomeOpenPreloadApi } from './home-open'
+import { createCustomMcpPreloadApi } from './custom-mcp'
+import { createM365PreloadApi } from './m365'
+import { createSpeechRoutePreloadApi } from './speech-route'
+import { createMeetingParticipantPreloadApi } from './meeting-participant'
+import { createCallTypePreloadApi } from './call-type'
+import { createBrainGovernancePreloadApi } from './brain-governance'
+
+/** The preload bridges that are one self-contained feature each, composed here so index.ts stays under its size cap. */
+export function createFeaturePreloadApis(ipc: IpcRenderer) {
+  return {
+    ...createCloudSpeechPreloadApi(ipc),
+    ...createTranscriptRevisionPreloadApi(ipc),
+    ...createMetricsPreloadApi(ipc),
+    ...createVoiceActionsPreloadApi(ipc),
+    ...createDictationMemoryPreloadApi(ipc),
+    ...createSessionContextPreloadApi(ipc),
+    ...createCommandConfirmPreloadApi(ipc),
+    ...createTaskCardsPreloadApi(ipc),
+    ...createContextGrantsPreloadApi(ipc),
+    ...createScreenMarksPreloadApi(ipc),
+    ...createTaskBrowserPreloadApi(ipc),
+    ...createExportPreloadApi(ipc),
+    ...createWalkthroughPreloadApi(ipc),
+    ...createSpokenRepliesPreloadApi(ipc),
+    ...createArtifactsPreloadApi(ipc),
+    ...createLinksPreloadApi(ipc),
+    ...createAssistantsPreloadApi(ipc),
+    ...createOnboardingInterviewPreloadApi(ipc),
+    ...createConversationsPreloadApi(ipc),
+    ...createConversationWorkspacePreloadApi(ipc),
+    ...createUserMemoryPreloadApi(ipc),
+    ...createMeetingRecordPreloadApi(ipc),
+    ...createConnectorAccountsPreloadApi(ipc),
+    ...createAccountChoicePreloadApi(ipc),
+    ...createAppleCalendarPreloadApi(ipc),
+    ...createQuietPreloadApi(ipc),
+    ...createDictationStatusPreloadApi(ipc),
+    ...createAttachmentsPreloadApi(ipc),
+    ...createComponentOffloadPreloadApi(ipc),
+    ...createEntitlementPlanPreloadApi(ipc),
+    ...createSuggestionsPreloadApi(ipc),
+    ...createLiveTranslationPreloadApi(ipc),
+    ...createRoutinesPreloadApi(ipc),
+    ...createUpdateLifecyclePreloadApi(ipc),
+    ...createDataRightsPreloadApi(ipc),
+    ...createHomeOpenPreloadApi(ipc),
+    ...createConversationPreloadApi(
+      ipc,
+      (globalThis as typeof globalThis & { document?: Parameters<typeof createConversationPreloadApi>[1] }).document
+    ),
+    ...createCustomMcpPreloadApi(ipc),
+    ...createM365PreloadApi(ipc),
+    ...createSpeechRoutePreloadApi(ipc),
+    ...createMeetingParticipantPreloadApi(ipc),
+    ...createCallTypePreloadApi(ipc),
+    ...createBrainGovernancePreloadApi(ipc)
+  }
+}

@@ -18,6 +18,7 @@ import {
   trimQueue
 } from './listen'
 import type { CaptureDegraded } from './listen'
+import { micRecoveredState } from './listen-capture-state'
 import { transcriptToText } from './transcript'
 import type { TranscriptLine } from '@shared/ipc'
 
@@ -132,13 +133,13 @@ describe('themDeviceChangeAction — them-side silent-death recovery (MQA-011)',
   })
 
   it('is wired into the devicechange handler, the probation timer, and the them audio callback', () => {
-    // The handler used to bail on `!channels.current.you`, so a system-only session never even reached it.
-    expect(listenSrc).toMatch(/if \(channels\.current\.you\) void recoverMicRef\.current\?\.\(\)/)
-    expect(listenSrc).toMatch(/themDeviceChangeAction\(wantsSystemRef\.current, !!channels\.current\.them, null\)/)
-    expect(listenSrc).toMatch(/if \(action === 'watch'\) armThemProbation\(\)/)
-    // The recycle must close the channel first — recoverSystemAudio returns early while one is registered.
-    expect(listenSrc).toMatch(/if \(verdict !== 'recycle'\) return[\s\S]{0,200}closeChannel\('them'\)/)
-    expect(listenSrc).toMatch(/void recoverSystemAudioRef\.current\?\.\(\)\n {4}\}, THEM_WATCHDOG_MS\)/)
+    // The recovery helper's devicechange/probation effects are exercised through a fake media host in
+    // listen.loopback.contract.test.ts; retain the actual Listen callback wiring checks here.
+    expect(listenSrc).toMatch(
+      /retireMicForRecovery: async \(epoch\) => \{[\s\S]*?audioChannels\.close\('you', channel\)[\s\S]*?await channel\.micCapture\?\.release\?\.\(\)[\s\S]*?\},\s*recoverMicNow: \(\) => \{\s*if \(failBrokerAudioRecovery\('microphone'\)\) return\s*void recoverMicRef\.current\?\.\(\)\s*\}/
+    )
+    expect(listenSrc).toMatch(/scheduleThemProbation: \(callback, delay\) => \{\s*audioChannels\.clearThemWatchdog\(\)/)
+    expect(listenSrc).toMatch(/audioChannels\.close\('them'\)[\s\S]{0,400}recoverSystemAudioRef\.current/)
     // Proof-of-life is recorded per window; nothing heavier than a boolean store on the capture path.
     expect(listenSrc).toMatch(/themWindowSeenRef\.current = true/)
   })
@@ -172,7 +173,10 @@ describe('themTracksLookDead — positive death evidence for an already-healthy 
     expect(themTracksLookDead([{ readyState: 'live', muted: false }])).toBe(false)
     // A dead track alongside a live one is not yet fully dead (still delivering audio).
     expect(
-      themTracksLookDead([{ readyState: 'ended', muted: false }, { readyState: 'live', muted: false }])
+      themTracksLookDead([
+        { readyState: 'ended', muted: false },
+        { readyState: 'live', muted: false }
+      ])
     ).toBe(false)
   })
 
@@ -180,22 +184,15 @@ describe('themTracksLookDead — positive death evidence for an already-healthy 
     expect(themTracksLookDead([{ readyState: 'ended', muted: false }])).toBe(true)
     expect(themTracksLookDead([{ readyState: 'live', muted: true }])).toBe(true)
     expect(
-      themTracksLookDead([{ readyState: 'ended', muted: false }, { readyState: 'live', muted: true }])
+      themTracksLookDead([
+        { readyState: 'ended', muted: false },
+        { readyState: 'live', muted: true }
+      ])
     ).toBe(true)
   })
 
   it('treats an empty track list (channel already torn down) as dead so recovery still fires', () => {
     expect(themTracksLookDead([])).toBe(true)
-  })
-
-  it('the probation timer gates recycle on positive death evidence, not bare silence (MQA-109 wiring)', () => {
-    // themHeardRef (already-confirmed-healthy) OR a real track anomaly must gate the recycle.
-    expect(listenSrc).toMatch(
-      /const hasDeathEvidence = !themHeardRef\.current \|\| themTracksLookDead\(ch \? ch\.stream\.getAudioTracks\(\) : \[\]\)/
-    )
-    expect(listenSrc).toMatch(
-      /themDeviceChangeAction\(\s*wantsSystemRef\.current,\s*!!ch,\s*themWindowSeenRef\.current,\s*hasDeathEvidence\s*\)/
-    )
   })
 })
 
@@ -231,9 +228,7 @@ describe('shouldProbeLanguageWindow — auto-language probe cadence (MQA-012)', 
   })
 
   it('is the cadence pump() actually uses', () => {
-    expect(listenSrc).toMatch(
-      /shouldProbeLanguageWindow\(probeWindowCountRef\.current, probePinnedRef\.current\)/
-    )
+    expect(listenSrc).toMatch(/shouldProbeLanguageWindow\(probeWindowCountRef\.current, probePinnedRef\.current\)/)
   })
 })
 
@@ -277,9 +272,20 @@ describe('degradedAfterMicRecovery — a mic recovery must not erase a live them
 
   it('MQA-156 — is what recoverMic writes, and every them-degradation site remembers its cause', () => {
     // The clear site that used to lie.
+    // Q03: the clear moved into the pure micRecoveredState helper, which still delegates to
+    // degradedAfterMicRecovery with exactly the same four inputs.
     expect(listenSrc).toMatch(
-      /captureDegraded: degradedAfterMicRecovery\(\s*s\.captureDegraded,\s*themDegradedRef\.current,\s*wantsSystemRef\.current,\s*!!channels\.current\.them\s*\)/
+      /micRecoveredState\(\s*s,\s*\[MIC_LOST_MSG, MIC_RECOVERY_FAILED_MSG\],\s*themDegradedRef\.current,\s*wantsSystemRef\.current,\s*!!channels\.current\.them\s*\)/
     )
+    const LOST_NOTE = 'Microphone input stopped'
+    const slots = { error: LOST_NOTE, captureDegraded: MIC_DEGRADED }
+    expect(micRecoveredState(slots, [LOST_NOTE], THEM_PERMISSION_DEGRADED, true, false).captureDegraded).toEqual(
+      degradedAfterMicRecovery(MIC_DEGRADED, THEM_PERMISSION_DEGRADED, true, false)
+    )
+    expect(micRecoveredState(slots, [LOST_NOTE], null, true, true)).toEqual({
+      error: null,
+      captureDegraded: null
+    })
     // Remembered at the start-time mic-only fallback, at a mid-session 'them' death, and at the
     // probation recycle — and dropped again only once 'them' is genuinely capturing (or a new session).
     expect(listenSrc).toMatch(/themDegradedRef\.current = captureDegraded\?\.side === 'them' \? captureDegraded : null/)
@@ -373,20 +379,6 @@ describe('sysRetryDelayMs — the Windows loopback retry is paced, never abandon
     // The opening blip — the case the watcher was written for — is still caught in the first seconds.
     expect(fires[0]).toBe(3000)
   })
-
-  it('MQA-163 — is what the Windows branch of the watcher actually runs', () => {
-    // The pre-fix shape: an unconditional re-acquire on every tick.
-    expect(listenSrc).not.toMatch(
-      /if \(isWindows\) \{\n {8}void recoverSystemAudioRef\.current\?\.\(\)\n {8}return\n {6}\}/
-    )
-    expect(listenSrc).toMatch(/if \(now < sysRetryNextAtRef\.current\) return/)
-    expect(listenSrc).toMatch(
-      /sysRetryNextAtRef\.current = now \+ sysRetryDelayMs\(sysRetryAttemptsRef\.current\+\+\)/
-    )
-    // Reset in all three places recovery becomes plausible again: a new session, a successful re-acquire,
-    // and a real device change (which must get an immediate attempt, not wait out the backoff).
-    expect(listenSrc.match(/sysRetryAttemptsRef\.current = 0/g)).toHaveLength(3)
-  })
 })
 
 // MQA-163 (second half) — the failed-retry catch spread a fresh state object every time, so a watcher
@@ -405,10 +397,12 @@ describe('themRecoveryFailureIsNoop — a repeated failure must not re-render th
   })
 
   it('MQA-163 — is the guard the failed-retry catch bails out on', () => {
-    expect(listenSrc).toMatch(/themRecoveryFailureIsNoop\(s\.error, s\.captureDegraded\)\n\s*\? s\n\s*:/)
+    expect(listenSrc).toMatch(/themRecoveryFailureIsNoop\(state\.error, state\.captureDegraded\)\n\s*\? state\n\s*:/)
     // The write itself still only ever RAISES — an existing captureDegraded carries the more specific
     // start-time cause (the Screen-Recording copy) and must survive the retry.
-    expect(listenSrc).toMatch(/captureDegraded: s\.captureDegraded \?\? \{ side: 'them', note: THEM_LOST_MSG, permission: false \}/)
+    expect(listenSrc).toMatch(
+      /captureDegraded: state\.captureDegraded \?\? \{ side: 'them', note: THEM_LOST_MSG, permission: false \}/
+    )
   })
 })
 
@@ -451,7 +445,9 @@ describe('trimQueue — backpressure drop keeps the newest window per speaker (1
 
   it('is what pushAudio actually calls on backpressure, surfacing DROPPED_MSG', () => {
     expect(listenSrc).toMatch(/queue\.current = trimQueue\(queue\.current, MAX_QUEUE\)/)
-    expect(listenSrc).toMatch(/setState\(\(s\) => \(s\.error == null \? \{ \.\.\.s, error: DROPPED_MSG \} : s\)\)/)
+    // Q03/D2-7: while the model is still loading the note says so; once ready it is the original DROPPED_MSG.
+    expect(listenSrc).toMatch(/const note = readyRef\.current \? DROPPED_MSG : LOADING_DROPPED_MSG/)
+    expect(listenSrc).toMatch(/setState\(\(s\) => \(s\.error == null \? \{ \.\.\.s, error: note \} : s\)\)/)
   })
 })
 
@@ -584,7 +580,9 @@ describe('advanceLanguageProbe — live first-pin needs SWITCH_AFTER (MQA-235)',
 
   it('is what useListen feeds into pinLanguage (source contract)', () => {
     expect(listenSrc).toMatch(/advanceLanguageProbe\(\{/)
-    expect(listenSrc).toMatch(/workerRef\.current\?\.postMessage\(\{ type: 'pinLanguage', language: next\.pinnedLang \}\)/)
+    expect(listenSrc).toMatch(
+      /workerRef\.current\?\.postMessage\(\{ type: 'pinLanguage', language: next\.pinnedLang \}\)/
+    )
   })
 
   it('a mixed window confirms a mid-meeting switch immediately (does not keep the first pin forever)', () => {
@@ -624,7 +622,11 @@ describe('feedEmptyIsEcho — echo silence is not an ASR stall', () => {
 
   it('is what the Parakeet/Apple empty-run counters gate on (source contract)', () => {
     expect(listenSrc).toMatch(/if \(feedEmptyIsEcho\(res\)\) \{\s*\n\s*parakeetEmptyRunRef\.current = 0/g)
-    expect(listenSrc).toMatch(/if \(res\?\.echo\) \{\s*\n\s*const next = linesRef\.current\.filter/)
+    // The echo drop (the line leaves the transcript and main's ledger) goes through one helper at both sites.
+    expect(listenSrc).toMatch(/if \(res\?\.echo\) \{\s*\r?\n\s*dropCommittedLine\(committedAt\)/)
+    expect(listenSrc).toMatch(
+      /const dropCommittedLine = [\s\S]*?retractCommittedLine\([\s\S]*?linesRef\.current\.filter/
+    )
   })
 })
 
@@ -643,27 +645,36 @@ describe('speakerEmbedResultIsStale — late Whisper labels stay in their meetin
 
 describe('cloud them named WHO — attach upgrades + embed after final', () => {
   it('attachSpeakerName upgrades session/unknown placeholders via canUpgradeSpeakerLabel', () => {
-    expect(listenSrc).toMatch(
-      /l\.t === t && l\.speaker === 'them' && canUpgradeSpeakerLabel\(l\.name\)/
-    )
+    expect(listenSrc).toMatch(/l\.t === t && l\.speaker === 'them' && canUpgradeSpeakerLabel\(l\.name\)/)
     expect(listenSrc).toMatch(/import \{ canUpgradeSpeakerLabel \} from '@shared\/speaker-names'/)
   })
 
   it('cloud pump stashes lastThemEmbedRef for them windows', () => {
     expect(listenSrc).toMatch(/lastThemEmbedRef\.current = \{\s*audio: job\.audio\.slice\(\)/)
-    expect(listenSrc).toMatch(
-      /cloudSttPush\(job\.audio, job\.speaker === 'them' \? 'them' : 'you', cloudCaptureId\)/
-    )
+    expect(listenSrc).toMatch(/cloudSttPush\(job\.audio, job\.speaker === 'them' \? 'them' : 'you', cloudCaptureId\)/)
   })
 
   it('onCloudSttFinal voiceprints them session/unknown lines then attachSpeakerName', () => {
-    expect(listenSrc).toMatch(
-      /const committedAt = commitLine\(line\.text, line\.speaker, line\.name\)/
-    )
+    expect(listenSrc).toMatch(/const committedAt = commitLine\(line\.text, line\.speaker, line\.name\)/)
     expect(listenSrc).toMatch(/\.speakerEmbed\(emb\.audio, 'them', emb\.startedAt\)/)
     expect(listenSrc).toMatch(/if \(res\?\.name\) attachSpeakerName\(committedAt, res\.name\)/)
     expect(listenSrc).toMatch(
       /canUpgradeSpeakerLabel\(line\.name\)[\s\S]{0,800}?speakerEmbed\(emb\.audio, 'them', emb\.startedAt\)/
     )
+  })
+})
+
+describe('isQuestion — multilingual delegation (G72)', () => {
+  it('delegates to classifyTurn and is false for objections', async () => {
+    const { classifyTurn } = await import('@shared/turn-triggers')
+    expect(isQuestion('Pourquoi le projet Acme a pris du retard')).toBe(true)
+    expect(classifyTurn('This is too expensive for us')?.kind).toBe('objection')
+    expect(isQuestion('This is too expensive for us')).toBe(false)
+  })
+
+  it('listen-question re-exports classifyTurn', async () => {
+    const mod = await import('./listen-question')
+    const shared = await import('@shared/turn-triggers')
+    expect(mod.classifyTurn).toBe(shared.classifyTurn)
   })
 })

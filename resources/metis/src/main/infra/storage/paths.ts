@@ -9,6 +9,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 
 import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
 import type { Settings } from '@shared/ipc'
+import { isErasureFencedName } from '../../memory-partition/erasure-fence'
 
 // detectOneDrive() does a handful of sync fs calls (existsSync/readdirSync) and its answer can't change
 // mid-process (the OneDrive sync root doesn't move while Métis is running) — resolveMeetingsFolder
@@ -59,6 +60,9 @@ function detectOneDriveUncached(): string {
 // key the first time they're opened (see decryptEnvelopeV2's self-healing rewrap).
 const COPY_FORWARD_MARKER = '.copied-legacy-asktoto-meetings'
 
+/** The pre-rename meetings folder: a sibling of whichever folder is in force (G82 erases the owner's files there). */
+export const legacyMeetingsFolderOf = (folder: string): string => join(dirname(folder), 'AskToto Meetings')
+
 function copyForwardLegacyMeetingsOnce(folder: string): void {
   try {
     const userDataDir = app.getPath('userData')
@@ -67,14 +71,14 @@ function copyForwardLegacyMeetingsOnce(folder: string): void {
     if (existsSync(marker)) return // already ran (this launch or a previous one) — marker is the single source of truth
     // Sibling of the RESOLVED folder (not a fixed path): the legacy folder sat next to whichever
     // location — OneDrive root, Documents, or an explicit user folder — was in force at the time.
-    const legacy = join(dirname(folder), 'AskToto Meetings')
+    const legacy = legacyMeetingsFolderOf(folder)
     if (existsSync(legacy)) {
       if (!existsSync(folder)) mkdirSync(folder, { recursive: true })
       for (const dirent of readdirSync(legacy, { withFileTypes: true })) {
         // README.md/index.md are bookkeeping this folder regenerates itself (ensureMeetingsFolder) —
         // only real meeting/note files need copying forward. Never follow a symlink planted with a
         // meeting-shaped name (mirrors recoverOrphanDrafts' same guard).
-        if (!dirent.isFile() || !dirent.name.endsWith('.md')) continue
+        if (!dirent.isFile() || !dirent.name.endsWith('.md') || isErasureFencedName(dirent.name)) continue // G82
         if (dirent.name === 'README.md' || dirent.name === 'index.md') continue
         const dest = join(folder, dirent.name)
         if (!existsSync(dest)) copyFileSync(join(legacy, dirent.name), dest) // additive only — never overwrite

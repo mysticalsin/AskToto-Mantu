@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import {
+  ArrowUp,
   AudioLines,
   Brain,
   ChevronRight,
-  CornerDownLeft,
   FileSearch,
   Image,
   LoaderCircle,
@@ -11,14 +11,19 @@ import {
   Play,
   ScrollText,
   Settings,
-  Square,
-  X
+  Square
 } from 'lucide-react'
 import type { MetisCommandState } from '@shared/ipc'
 import { RIGHT_EDGE_DRAWER_WIDTH, RIGHT_EDGE_TAB_WIDTH } from '@shared/right-edge-geometry'
 import { RIGHT_EDGE_STRINGS, type RightEdgeStrings } from '../lib/right-edge/strings'
 import { ElapsedClock } from './Bar'
+import { AttachButton, AttachmentChips, composerDropProps, onComposerPaste } from './ComposerAttachments'
 import { MantuMark } from './MantuMark'
+import { TaskCardsHost } from './TaskCardsHost'
+import { WalkthroughCoachHost } from './WalkthroughCoachCard'
+
+/** Starter prompts in the empty dock: they fill the composer, never send on their own. */
+export const SIDECAR_SUGGESTIONS = ['What should I say next?', 'Summarize the last few minutes'] as const
 
 export interface SidecarChatProps {
   /** Controlled by App so the dock uses the existing conversation state and submission route. */
@@ -32,7 +37,7 @@ export interface SidecarChatProps {
   stoppable?: boolean
   /** Existing answer content, supplied by App rather than recreated in the dock. */
   body?: ReactNode
-  inputRef?: Ref<HTMLInputElement>
+  inputRef?: Ref<HTMLTextAreaElement>
   /** A keystroke or a pointerdown in the composer: the typing pin (lib/right-edge/pins.ts). */
   onComposerActivity?: () => void
   /** An IME composition started or ended in the composer: the ime pin. */
@@ -40,8 +45,9 @@ export interface SidecarChatProps {
 }
 
 /**
- * The edge composer is deliberately controlled. It never owns conversation state, invokes IPC, or
- * creates a second answer path; App supplies the same input, submit, stop, and answer body as the Bar.
+ * The edge composer is deliberately controlled. It never owns conversation state or creates a second answer path;
+ * App supplies the same input, submit, stop, and answer body as the Bar. Its attachment chips and paperclip talk to
+ * main only through the composer-attachments store (G54), which holds ids and names, never file contents.
  */
 export function SidecarChat({
   value = '',
@@ -61,59 +67,75 @@ export function SidecarChat({
   }
 
   return (
-    <form
-      aria-label="Ask Métis"
-      className="right-edge-sidecar__chat"
-      onSubmit={(event) => {
-        event.preventDefault()
-        submit()
-      }}
-    >
-      <input
-        ref={inputRef}
-        aria-label="Ask Métis anything"
-        className="right-edge-sidecar__chat-input no-drag"
-        disabled={!available || busy}
-        onChange={(event) => onChange?.(event.target.value)}
-        onPointerDown={onComposerActivity}
-        onCompositionStart={() => onComposingChange?.(true)}
-        onCompositionEnd={() => onComposingChange?.(false)}
-        onKeyDown={(event) => {
-          onComposerActivity?.()
-          // D10: IME uses Enter to commit a composition (isComposing, or keyCode 229 on the keydown it consumes).
-          // Sending then would discard the user's in-progress text.
-          if (
-            event.key === 'Enter' &&
-            !event.shiftKey &&
-            !event.nativeEvent.isComposing &&
-            event.nativeEvent.keyCode !== 229
-          ) {
-            event.preventDefault()
-            submit()
-          }
+    <>
+      <AttachmentChips />
+      <form
+        aria-label="Ask Métis"
+        className="right-edge-sidecar__chat"
+        data-busy={busy || undefined}
+        {...composerDropProps}
+        onSubmit={(event) => {
+          event.preventDefault()
+          submit()
         }}
-        placeholder="Ask Métis anything"
-        spellCheck={false}
-        value={value}
-      />
-      <button
-        type={busy && stoppable ? 'button' : 'submit'}
-        aria-label={busy && stoppable ? 'Stop answer' : 'Ask Métis'}
-        className="right-edge-sidecar__chat-submit no-drag focus-ring"
-        disabled={!available || (busy && !stoppable)}
-        onClick={busy && stoppable ? onStop : undefined}
       >
-        {busy ? (
-          stoppable ? (
-            <X size={16} strokeWidth={1.9} />
-          ) : (
-            <LoaderCircle size={16} strokeWidth={1.9} className="right-edge-sidecar__spin" />
-          )
-        ) : (
-          <CornerDownLeft size={16} strokeWidth={1.9} />
-        )}
-      </button>
-    </form>
+        {/* A real writing surface: a textarea that grows with the text (field-sizing), Shift+Enter for a new line. */}
+        <textarea
+          ref={inputRef}
+          rows={1}
+          aria-label="Ask Métis anything"
+          className="right-edge-sidecar__chat-input no-drag"
+          disabled={!available || busy}
+          onChange={(event) => onChange?.(event.target.value)}
+          onPaste={onComposerPaste}
+          onPointerDown={onComposerActivity}
+          onCompositionStart={() => onComposingChange?.(true)}
+          onCompositionEnd={() => onComposingChange?.(false)}
+          onKeyDown={(event) => {
+            onComposerActivity?.()
+            // D10: IME uses Enter to commit a composition (isComposing, or keyCode 229 on the keydown it consumes).
+            // Sending then would discard the user's in-progress text.
+            if (
+              event.key === 'Enter' &&
+              !event.shiftKey &&
+              !event.nativeEvent.isComposing &&
+              event.nativeEvent.keyCode !== 229
+            ) {
+              event.preventDefault()
+              submit()
+            }
+          }}
+          placeholder="Ask Métis anything"
+          spellCheck={false}
+          value={value}
+        />
+        <div className="right-edge-sidecar__chat-footer">
+          <AttachButton disabled={!available || busy} />
+          <span className="right-edge-sidecar__chat-hint" aria-hidden="true">
+            Enter to send · Shift+Enter for a new line
+          </span>
+          <button
+            type={busy && stoppable ? 'button' : 'submit'}
+            aria-label={busy && stoppable ? 'Stop answer' : 'Ask Métis'}
+            title={busy && stoppable ? 'Stop answer' : 'Send'}
+            className="right-edge-sidecar__chat-submit no-drag focus-ring"
+            data-ready={(!busy && value.trim().length > 0) || undefined}
+            disabled={!available || (busy && !stoppable)}
+            onClick={busy && stoppable ? onStop : undefined}
+          >
+            {busy ? (
+              stoppable ? (
+                <Square size={13} strokeWidth={2.4} fill="currentColor" />
+              ) : (
+                <LoaderCircle size={16} strokeWidth={1.9} className="right-edge-sidecar__spin" />
+              )
+            ) : (
+              <ArrowUp size={16} strokeWidth={2.2} />
+            )}
+          </button>
+        </div>
+      </form>
+    </>
   )
 }
 
@@ -123,6 +145,7 @@ function DockAction({
   onClick,
   disabled,
   active,
+  meetingStart,
   children
 }: {
   label: string
@@ -130,6 +153,7 @@ function DockAction({
   onClick: () => void
   disabled?: boolean
   active?: boolean
+  meetingStart?: boolean
   children: ReactNode
 }): JSX.Element {
   return (
@@ -137,6 +161,7 @@ function DockAction({
       type="button"
       aria-label={label}
       aria-pressed={active || undefined}
+      data-metis-meeting-start={meetingStart ? '' : undefined}
       className={[
         'right-edge-sidecar__action',
         'right-edge-sidecar__action--icon',
@@ -160,7 +185,10 @@ function DockAction({
 function compactLiveNotice(notice: string): string {
   const message = notice.trim()
   if (/^mic silent\b/i.test(message)) return 'Mic silent · check input'
+  if (/^microphone input stopped and could not reconnect/i.test(message)) return 'Mic lost · connect a microphone'
   if (/^microphone input stopped\b/i.test(message)) return 'Mic lost · reconnecting'
+  if (/another app is using it/i.test(message)) return 'Mic in use by another app'
+  if (/^no microphone was found/i.test(message)) return 'No microphone found'
   if (/^could(?: not|n['’]t) start the microphone\b/i.test(message)) return 'Mic unavailable · check access'
   if (/^microphone unavailable\. listening to system audio only\./i.test(message))
     return 'Mic unavailable · system audio only'
@@ -329,7 +357,7 @@ export function RightEdgeSidecar({
   const [intelligence, setIntelligence] = useState<{ status: 'idle' | 'opening' | 'error'; error?: string }>({
     status: 'idle'
   })
-  const composerRef = useRef<HTMLInputElement>(null)
+  const composerRef = useRef<HTMLTextAreaElement>(null)
   // D4: an explicit open (a summon bumps focusSignal; a click on the rail tab) focuses the composer in the
   // commit that opens the drawer, never a frame later. A hover reveal opens it without moving focus.
   const focusedSignalRef = useRef(focusSignal)
@@ -487,8 +515,36 @@ export function RightEdgeSidecar({
                 <span className="right-edge-sidecar__empty-mark">
                   <MantuMark size={22} round />
                 </span>
-                <p>Ready when you are</p>
-                <span>Ask Métis, capture your screen, or start a meeting.</span>
+                <p>{busy ? 'Working on it…' : 'Ready when you are'}</p>
+                <span>
+                  {busy ? 'The answer will appear here.' : 'Ask Métis, capture your screen, or start a meeting.'}
+                </span>
+                <div className="right-edge-sidecar__suggestions" role="group" aria-label="Suggestions" hidden={busy}>
+                  {onChange
+                    ? SIDECAR_SUGGESTIONS.map((prompt) => (
+                        <button
+                          key={prompt}
+                          type="button"
+                          className="right-edge-sidecar__suggestion no-drag focus-ring"
+                          onClick={() => {
+                            onChange(prompt)
+                            composerRef.current?.focus()
+                          }}
+                        >
+                          {prompt}
+                        </button>
+                      ))
+                    : null}
+                  {onCapture ? (
+                    <button
+                      type="button"
+                      className="right-edge-sidecar__suggestion no-drag focus-ring"
+                      onClick={onCapture}
+                    >
+                      Capture my screen
+                    </button>
+                  ) : null}
+                </div>
               </div>
             )}
           </section>
@@ -542,7 +598,7 @@ export function RightEdgeSidecar({
                 <span className="right-edge-sidecar__action-divider" aria-hidden="true" />
               ) : null}
               {!listening && onToggleListen ? (
-                <DockAction label="Start listening" onClick={onToggleListen}>
+                <DockAction label="Start listening" onClick={onToggleListen} meetingStart>
                   <AudioLines size={17} strokeWidth={1.9} />
                 </DockAction>
               ) : null}
@@ -575,7 +631,9 @@ export function RightEdgeSidecar({
               {intelligence.error}
             </p>
           ) : null}
-          {commandState.proposalId ? (
+          <WalkthroughCoachHost />
+          <TaskCardsHost />
+          {commandState.proposalId && !commandState.preview ? (
             <section
               className="right-edge-sidecar__pending"
               aria-label="Pending command without a verified preview"

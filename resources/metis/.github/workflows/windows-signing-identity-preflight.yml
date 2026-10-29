@@ -20,6 +20,7 @@ jobs:
   identity:
     if: github.event_name == 'workflow_dispatch' && github.repository == 'mysticalsin/AskToto-Mantu' && github.ref == 'refs/heads/main'
     runs-on: windows-2022
+    environment: release
     timeout-minutes: 5
     env:
       METIS_PREFLIGHT_EXPECTED_SHA: ${{ inputs.expected_sha }}

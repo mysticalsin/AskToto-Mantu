@@ -43,30 +43,55 @@ describe('buildSpawnArgs', () => {
     // list that varies by hardware is not a contract. MQA-270 (B5) added -t/-tb/--threads-http; (B1)
     // made the projector conditional — vision:false is the new text-only default, spawning --no-mmproj.
     const args = buildSpawnArgs(
-      { gguf: '/models/model.gguf', vision: false, mmproj: '/models/mmproj.gguf', ctxSize: 65536, parallel: 2, gpuLayers: 99 },
+      {
+        gguf: '/models/model.gguf',
+        vision: false,
+        mmproj: '/models/mmproj.gguf',
+        ctxSize: 65536,
+        parallel: 2,
+        gpuLayers: 99
+      },
       4
     )
     expect(args).toEqual([
-      '-m', '/models/model.gguf',
+      '-m',
+      '/models/model.gguf',
       '--no-mmproj',
-      '--host', '127.0.0.1',
-      '--port', '0',
-      '-c', '65536',
-      '--parallel', '2',
-      '--cache-ram', '128',
-      '-ngl', '99',
-      '-t', '4',
-      '-tb', '4',
-      '--threads-http', '2',
+      '--host',
+      '127.0.0.1',
+      '--port',
+      '0',
+      '-c',
+      '65536',
+      '--parallel',
+      '2',
+      '--cache-ram',
+      '128',
+      '-ngl',
+      '99',
+      '-t',
+      '4',
+      '-tb',
+      '4',
+      '--threads-http',
+      '2',
       '--no-ui',
       '--jinja',
-      '--reasoning', 'off'
+      '--reasoning',
+      'off'
     ])
   })
 
   it.each(['mac', 'win'] as const)('the vision spawn carries the projector path on %s', () => {
     const args = buildSpawnArgs(
-      { gguf: '/models/model.gguf', vision: true, mmproj: '/models/mmproj.gguf', ctxSize: 65536, parallel: 2, gpuLayers: 99 },
+      {
+        gguf: '/models/model.gguf',
+        vision: true,
+        mmproj: '/models/mmproj.gguf',
+        ctxSize: 65536,
+        parallel: 2,
+        gpuLayers: 99
+      },
       4
     )
     expect(args).toContain('--mmproj')
@@ -77,8 +102,12 @@ describe('buildSpawnArgs', () => {
   it('passes the per-model context window through rather than a hardcoded one', () => {
     // Context is per-model (local-models.ts LocalModelEntry.ctxSize) because the KV cache, not the
     // weights, is what decides whether a bigger model fits a small machine.
-    expect(buildSpawnArgs({ gguf: 'g', vision: false, mmproj: 'm', ctxSize: 16384, parallel: 2, gpuLayers: 99 })).toContain('16384')
-    expect(buildSpawnArgs({ gguf: 'g', vision: false, mmproj: 'm', ctxSize: 65536, parallel: 2, gpuLayers: 99 })).toContain('65536')
+    expect(
+      buildSpawnArgs({ gguf: 'g', vision: false, mmproj: 'm', ctxSize: 16384, parallel: 2, gpuLayers: 99 })
+    ).toContain('16384')
+    expect(
+      buildSpawnArgs({ gguf: 'g', vision: false, mmproj: 'm', ctxSize: 65536, parallel: 2, gpuLayers: 99 })
+    ).toContain('65536')
   })
 
   it('never includes --cache-reuse (disabled upstream for multimodal loads — PLAN.md §3)', () => {
@@ -93,10 +122,7 @@ describe('buildSpawnArgs', () => {
     const totalContext = Number(args[args.indexOf('-c') + 1])
     const slots = Number(args[args.indexOf('--parallel') + 1])
     expect(totalContext / slots).toBe(32768)
-    expect(args.slice(args.indexOf('--cache-ram'), args.indexOf('--cache-ram') + 2)).toEqual([
-      '--cache-ram',
-      '128'
-    ])
+    expect(args.slice(args.indexOf('--cache-ram'), args.indexOf('--cache-ram') + 2)).toEqual(['--cache-ram', '128'])
   })
 
   it('never puts the api key on argv — it travels via the LLAMA_API_KEY env var instead (ps-visibility fix)', () => {
@@ -138,7 +164,7 @@ describe('parseBoundPort', () => {
 
   it('finds the line inside a larger multi-line buffer (real stdout carries model-load logging first)', () => {
     const buffer = [
-      '0.00.050.937 I srv    load_model: loading model \'Qwen3.5-0.8B-UD-Q4_K_XL.gguf\'',
+      "0.00.050.937 I srv    load_model: loading model 'Qwen3.5-0.8B-UD-Q4_K_XL.gguf'",
       '0.00.776.143 I srv    load_model: initializing, n_slots = 2, n_ctx_slot = 32768',
       '0.00.787.103 I srv  llama_server: listening on http://127.0.0.1:60310'
     ].join('\n')
@@ -334,6 +360,7 @@ interface Harness {
   logger: typeof import('../logger')
   procs: FakeProc[]
   calls: Array<{ path: string; args: string[] }>
+  waitForSpawn(procIndex: number): Promise<void>
   registry: {
     recordSidecarIntent: ReturnType<typeof vi.fn>
     recordSidecarSpawned: ReturnType<typeof vi.fn>
@@ -341,13 +368,22 @@ interface Harness {
   }
 }
 
-async function loadIsolatedRuntime(options: {
-  spawnedRegistryWrite?: Promise<void>
-  supervisorMode?: 'real' | 'async-fallback' | 'supervised'
-} = {}): Promise<Harness> {
+async function loadIsolatedRuntime(
+  options: { spawnedRegistryWrite?: Promise<void>; supervisorMode?: 'real' | 'async-fallback' | 'supervised' } = {}
+): Promise<Harness> {
   vi.resetModules()
   const procs: FakeProc[] = []
   const calls: Array<{ path: string; args: string[] }> = []
+  const spawnWaiters = new Map<number, Array<() => void>>()
+  const waitForSpawn = (procIndex: number): Promise<void> => {
+    if (procs[procIndex]) return Promise.resolve()
+    // Observe the fake spawn directly: polling timers cannot advance under the port-line test's clock.
+    return new Promise((resolve) => {
+      const waiters = spawnWaiters.get(procIndex) ?? []
+      waiters.push(resolve)
+      spawnWaiters.set(procIndex, waiters)
+    })
+  }
   const registry = {
     recordSidecarIntent: vi.fn(),
     recordSidecarSpawned: vi.fn(() => options.spawnedRegistryWrite ?? Promise.resolve()),
@@ -368,6 +404,10 @@ async function loadIsolatedRuntime(options: {
       })
       procs.push(proc)
       calls.push({ path, args })
+      const procIndex = procs.length - 1
+      const waiters = spawnWaiters.get(procIndex) ?? []
+      spawnWaiters.delete(procIndex)
+      for (const resolve of waiters) resolve()
       return proc
     })
     return { spawn }
@@ -397,7 +437,9 @@ async function loadIsolatedRuntime(options: {
             audit: (event: string, fields: Record<string, unknown>) => void,
             _env?: NodeJS.ProcessEnv,
             _platform?: NodeJS.Platform,
-            hooks?: { onUnsupervisedFallbackSpawned?: (child: import('node:child_process').ChildProcess) => Promise<void> | void }
+            hooks?: {
+              onUnsupervisedFallbackSpawned?: (child: import('node:child_process').ChildProcess) => Promise<void> | void
+            }
           ) => {
             const child = childProcess.spawn(command, [...args], spawnOptions)
             const fallbackRecorded = Promise.resolve(hooks?.onUnsupervisedFallbackSpawned?.(child))
@@ -448,10 +490,11 @@ async function loadIsolatedRuntime(options: {
   // holds — the module-level vi.mock factories re-run on reset and hand out new vi.fn()s.
   const runtime = await import('./local-runtime')
   const logger = await import('../logger')
-  return { runtime, logger, procs, calls, registry }
+  return { runtime, logger, procs, calls, waitForSpawn, registry }
 }
 
-function emitListening(h: Harness, procIndex: number, port: number): void {
+async function emitListening(h: Harness, procIndex: number, port: number): Promise<void> {
+  await h.waitForSpawn(procIndex)
   h.procs[procIndex].stdout.emit(
     'data',
     Buffer.from(`0.00.787.103 I srv llama_server: listening on http://127.0.0.1:${port}\n`)
@@ -493,6 +536,7 @@ describe('port-line timeout — a sidecar that starts but never reports a listen
     // The child spawned fine — it just never prints "listening on http://127.0.0.1:<port>" (wrong build,
     // GPU driver stall, a llama.cpp log-format change). Nothing else settles this promise: the
     // HEALTH_BUDGET_MS deadline only starts counting once that line has been parsed.
+    await h.waitForSpawn(0)
     expect(h.calls).toHaveLength(1)
     h.procs[0].stdout.emit('data', Buffer.from('0.00.050.937 I srv load_model: loading model\n'))
 
@@ -532,10 +576,12 @@ describe('sidecar registry ordering', () => {
     vi.stubGlobal('fetch', async () => ({ status: 200 }))
 
     let resolved = false
-    const started = h.runtime.start({ gguf: '/m/a.gguf', vision: false, mmproj: '/m/a.mmproj', ...SPAWN_PROFILE }, 'mac').then(() => {
-      resolved = true
-    })
-    emitListening(h, 0, 55901)
+    const started = h.runtime
+      .start({ gguf: '/m/a.gguf', vision: false, mmproj: '/m/a.mmproj', ...SPAWN_PROFILE }, 'mac')
+      .then(() => {
+        resolved = true
+      })
+    await emitListening(h, 0, 55901)
     await waitUntil(() => h.registry.recordSidecarSpawned.mock.calls.length === 1)
     await Promise.resolve()
 
@@ -556,10 +602,12 @@ describe('sidecar registry ordering', () => {
     vi.stubGlobal('fetch', async () => ({ status: 200 }))
 
     let resolved = false
-    const started = h.runtime.start({ gguf: '/m/a.gguf', vision: false, mmproj: '/m/a.mmproj', ...SPAWN_PROFILE }, 'mac').then(() => {
-      resolved = true
-    })
-    emitListening(h, 0, 55902)
+    const started = h.runtime
+      .start({ gguf: '/m/a.gguf', vision: false, mmproj: '/m/a.mmproj', ...SPAWN_PROFILE }, 'mac')
+      .then(() => {
+        resolved = true
+      })
+    await emitListening(h, 0, 55902)
     await waitUntil(() => h.registry.recordSidecarSpawned.mock.calls.length === 1)
     await Promise.resolve()
 
@@ -592,10 +640,12 @@ describe('supervised launch registry coverage', () => {
     vi.stubGlobal('fetch', async () => ({ status: 200 }))
 
     let resolved = false
-    const started = h.runtime.start({ gguf: '/m/a.gguf', vision: false, mmproj: '/m/a.mmproj', ...SPAWN_PROFILE }, 'mac').then(() => {
-      resolved = true
-    })
-    emitListening(h, 0, 55903)
+    const started = h.runtime
+      .start({ gguf: '/m/a.gguf', vision: false, mmproj: '/m/a.mmproj', ...SPAWN_PROFILE }, 'mac')
+      .then(() => {
+        resolved = true
+      })
+    await emitListening(h, 0, 55903)
     await waitUntil(() => h.registry.recordSidecarSupervisedSpawned.mock.calls.length === 1)
     await Promise.resolve()
 
@@ -625,8 +675,9 @@ describe('sticky CPU fallback — a Vulkan sidecar that crashes AFTER reaching r
     const paths = { gguf: '/m/a.gguf', vision: false, mmproj: '/m/a.mmproj', ...SPAWN_PROFILE }
 
     const p = h.runtime.start(paths, 'win')
+    await h.waitForSpawn(0)
     expect(h.calls[0].path).toContain(join('win', 'vulkan', 'llama-server.exe'))
-    emitListening(h, 0, 55901)
+    await emitListening(h, 0, 55901)
     await p
     expect(h.runtime.isRunning()).toBe(true)
 
@@ -639,7 +690,7 @@ describe('sticky CPU fallback — a Vulkan sidecar that crashes AFTER reaching r
     // calls[1] was the same Vulkan build — which crashes again, exhausts the restart budget, and strands
     // the session 'unavailable' without ever trying the bundled CPU build.
     expect(h.calls[1].path).toContain(join('win', 'cpu', 'llama-server.exe'))
-    emitListening(h, 1, 55902)
+    await emitListening(h, 1, 55902)
     await waitUntil(() => h.runtime.isRunning())
     expect(h.runtime.baseURL()).toBe('http://127.0.0.1:55902/v1')
     expect(h.logger.mainLog.warn).toHaveBeenCalledWith(
@@ -655,13 +706,13 @@ describe('sticky CPU fallback — a Vulkan sidecar that crashes AFTER reaching r
     const paths = { gguf: '/m/a.gguf', vision: false, mmproj: '/m/a.mmproj', ...SPAWN_PROFILE }
 
     const p = h.runtime.start(paths, 'win')
-    emitListening(h, 0, 56001)
+    await emitListening(h, 0, 56001)
     await p
     // A model SWITCH is not a crash — the GPU build must still be preferred.
     const p2 = h.runtime.start({ gguf: '/m/b.gguf', vision: false, mmproj: '/m/b.mmproj', ...SPAWN_PROFILE }, 'win')
     await waitUntil(() => h.calls.length === 2)
     expect(h.calls[1].path).toContain(join('win', 'vulkan', 'llama-server.exe'))
-    emitListening(h, 1, 56002)
+    await emitListening(h, 1, 56002)
     await p2
     h.runtime.stop()
   })

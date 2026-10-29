@@ -1,8 +1,27 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { createSpeechPackBridge } from './speech-pack'
+import { createFeaturePreloadApis } from './feature-apis'
+import { PERMISSION_HELPER_IPC, type HelperKind } from '../shared/permission-helper'
 import type { CloudSttStartResult } from '../shared/cloud-stt-start'
+import { OWNER_SESSION_IPC, type OwnerSessionStatus } from '../shared/contracts/owner-session'
+import {
+  SETTINGS_OS_STATE_IPC,
+  type MeetingsFolderPickResult,
+  type RetentionPreviewResult,
+  type SettingsOsState,
+  type SystemSettingsPane,
+  type TeamFolderRefusal
+} from '../shared/contracts/settings-os-state'
 import {
   IPC,
+  type InputSessionStart,
+  type InputSessionContext,
+  type InputSessionStop,
+  type InputSessionResult,
+  type InputSessionStopResult,
+  type InputSessionRevoked,
+  type MeetingMicCaptureGrant,
+  type MeetingMicCaptureRevoked,
   type AskStart,
   type PublicSettings,
   type Settings,
@@ -10,12 +29,13 @@ import {
   type CaptureResult,
   type ScreenContextResult,
   type SaveMeeting,
+  type SaveDraftTranscriptResult,
+  type AppendMeetingJournalPayload,
+  type AppendMeetingJournalResult,
   type SaveNote,
   type RecapExport,
   type MeetingSummary,
-  type RecallHit,
   type AnswerFeedback,
-  type EvalMetrics,
   type StreamDelta,
   type StreamDone,
   type StreamError,
@@ -34,8 +54,11 @@ import {
   type SignInResult,
   type CalendarTodayResult,
   type RecallReadResult,
+  type RecallSetConfidentialResult,
+  type PushMarkerField,
   type RecallExportPlainResult,
   type DiagnosticsExportResult,
+  type RecapPdfResult,
   type UpdateCheckResult,
   type UpdateDownloadStart,
   type RecallBackfillSpeakersResult,
@@ -51,7 +74,7 @@ import {
   type OutlookDraftPayload,
   type OutlookEventPayload,
   type LicenseActivatePayload,
-  type LicenseActivateResult,
+  type LicenseActivateReply,
   type LicenseStatusResult,
   type LicenseGateVerdict,
   type IdentitySnapshot,
@@ -71,11 +94,14 @@ import {
   type RendererCrashReport,
   type AsrAssetsStatus,
   type ImportJobView,
+  type ImportJobsSnapshot,
   type LocalModelSummary,
   type ProfileRecoveryResult,
   type ScreenCaptureCheckResult,
   type MetisCommandState,
   type MetisCommandConfirmation,
+  type CommandSpeechResult,
+  type CommandMicAvailabilityResult,
   type PreservedBrainIndexListResult
 } from '@shared/ipc'
 import type { ScreenRepairResult } from '@shared/screen-permission'
@@ -83,6 +109,7 @@ import type { RightEdgeState, RightEdgeSurfaceState } from '@shared/right-edge-s
 import type { ProviderId } from '@shared/providers'
 import type { RecapStatus } from '@shared/recap-status'
 import type { RecallHydration } from '@shared/recall-hydration'
+import type { RecallSearchResult } from '@shared/recall-search'
 
 type Unsub = () => void
 function sub<T>(channel: string, cb: (payload: T) => void): Unsub {
@@ -91,17 +118,119 @@ function sub<T>(channel: string, cb: (payload: T) => void): Unsub {
   return () => ipcRenderer.removeListener(channel, listener)
 }
 
+// A private, trusted DOM gesture observation. The page receives only readiness booleans; the opaque
+// single-use meeting-start grant is created, retained, validated, and consumed in main.
+let observedMeetingStartActivation: Promise<boolean> | null = null
+let observedCommandMicActivation: Promise<boolean> | null = null
+type TrustedDomClick = { isTrusted: boolean; composedPath(): unknown[] }
+type PreloadDocument = {
+  addEventListener(type: 'click', listener: (event: TrustedDomClick) => void, capture: boolean): void
+  getElementById(id: string): unknown
+  querySelectorAll(selector: string): { readonly length: number }
+}
+const preloadDocument = (globalThis as typeof globalThis & { document?: PreloadDocument }).document
+if (preloadDocument) {
+  preloadDocument.addEventListener(
+    'click',
+    (event) => {
+      if (!event.isTrusted) return
+      const path = event.composedPath()
+      const markedStart = path.some(
+        (node) =>
+          node !== null &&
+          typeof node === 'object' &&
+          'hasAttribute' in node &&
+          typeof node.hasAttribute === 'function' &&
+          node.hasAttribute('data-metis-meeting-start')
+      )
+      const commandControl = preloadDocument.getElementById('metis-command-mic-start') as {
+        id?: unknown
+        tagName?: unknown
+        type?: unknown
+        disabled?: unknown
+        isConnected?: unknown
+        hasAttribute?: (name: string) => boolean
+        getClientRects?: () => { readonly length: number }
+      } | null
+      const markedCommandMic =
+        !!commandControl &&
+        preloadDocument.querySelectorAll('[data-metis-command-mic-start]').length === 1 &&
+        path.includes(commandControl) &&
+        commandControl.id === 'metis-command-mic-start' &&
+        commandControl.tagName === 'BUTTON' &&
+        commandControl.type === 'button' &&
+        commandControl.disabled === false &&
+        commandControl.isConnected === true &&
+        commandControl.hasAttribute?.('data-metis-command-mic-start') === true &&
+        (commandControl.getClientRects?.().length ?? 0) > 0
+      if (!markedStart) {
+        observedMeetingStartActivation = null
+        void ipcRenderer.invoke(IPC.meetingStartActivationCancel).catch(() => false)
+      } else {
+        observedMeetingStartActivation = ipcRenderer
+          .invoke(IPC.meetingStartActivationObserved)
+          .then((accepted) => accepted === true)
+          .catch(() => false)
+      }
+      if (!markedCommandMic) {
+        observedCommandMicActivation = null
+        void ipcRenderer.invoke(IPC.commandMicActivationCancel).catch(() => false)
+      } else {
+        observedCommandMicActivation = ipcRenderer
+          .invoke(IPC.commandMicActivationObserved)
+          .then((accepted) => accepted === true)
+          .catch(() => false)
+      }
+    },
+    true
+  )
+}
+
+async function meetingStartActivationReady(): Promise<boolean> {
+  const observed = observedMeetingStartActivation
+  observedMeetingStartActivation = null
+  if (observed && (await observed)) return true
+  try {
+    return (await ipcRenderer.invoke(IPC.meetingStartActivationReady)) === true
+  } catch {
+    return false
+  }
+}
+
+async function commandMicActivationReady(): Promise<boolean> {
+  const observed = observedCommandMicActivation
+  observedCommandMicActivation = null
+  if (!observed || !(await observed)) return false
+  try {
+    return (await ipcRenderer.invoke(IPC.commandMicActivationReady)) === true
+  } catch {
+    return false
+  }
+}
+
 const api = {
   ...createSpeechPackBridge({ invoke: (channel, payload) => ipcRenderer.invoke(channel, payload), subscribe: sub }),
+  ...createFeaturePreloadApis(ipcRenderer),
   getSettings: (): Promise<PublicSettings> => ipcRenderer.invoke(IPC.settingsGet),
   onSettingsChanged: (cb: () => void): Unsub => sub(IPC.settingsChanged, cb),
   /** Wave 2 — dismiss the one-shot last-failover chip after the user has seen it. */
   dismissFailoverNotice: (): Promise<{ ok: true }> => ipcRenderer.invoke(IPC.dismissFailoverNotice),
   getPermissions: (): Promise<PlatformPermissions> => ipcRenderer.invoke(IPC.permissionsGet),
   getShortcutFailures: (): Promise<ShortcutFailure[]> => ipcRenderer.invoke(IPC.shortcutFailures),
-  openPermissionSettings: (kind: 'microphone' | 'screenRecording'): Promise<void> =>
-    ipcRenderer.invoke(IPC.permissionsOpenSettings, kind),
-  requestPermissionsUpfront: (): Promise<PlatformPermissions> => ipcRenderer.invoke(IPC.permissionsRequestUpfront),
+  onShortcutFailures: (cb: (f: ShortcutFailure[]) => void): Unsub => sub(IPC.shortcutFailuresChanged, cb),
+  openPermissionSettings: (kind: HelperKind): Promise<void> => ipcRenderer.invoke(IPC.permissionsOpenSettings, kind),
+  /** C32/G10: open the exact pane plus the guided helper beside it (pane only where there is no helper). */
+  openPermissionHelper: (kind: HelperKind): Promise<boolean> => ipcRenderer.invoke(PERMISSION_HELPER_IPC.open, kind),
+  /** C26: pass the one permission a row's Continue asks for; no argument asks for nothing (D1-12). */
+  requestPermissionsUpfront: (kind?: 'microphone' | 'screenRecording'): Promise<PlatformPermissions> =>
+    ipcRenderer.invoke(IPC.permissionsRequestUpfront, kind),
+  /** HIG: Settings shows the OS login-item and notification state, and opens the pane when the OS refuses. */
+  settingsOsState: (): Promise<SettingsOsState> => ipcRenderer.invoke(SETTINGS_OS_STATE_IPC.osState),
+  openSystemSettings: (pane: SystemSettingsPane): Promise<void> =>
+    ipcRenderer.invoke(SETTINGS_OS_STATE_IPC.openSystemSettings, pane),
+  /** How many saved meetings a retention window would delete, so Settings can ask before shortening it. */
+  retentionPreview: (retentionDays: number): Promise<RetentionPreviewResult> =>
+    ipcRenderer.invoke(SETTINGS_OS_STATE_IPC.retentionPreview, retentionDays),
   /** M2-0429: reset only Métis's own Screen Recording entry, then relaunch (macOS). */
   repairScreenPermission: (): Promise<ScreenRepairResult> => ipcRenderer.invoke(IPC.permissionsRepairScreen),
   /** M2-0429: "It's already on" — record it and relaunch (macOS). */
@@ -249,11 +378,23 @@ const api = {
     ipcRenderer.on(IPC.cloudSttFinal, h)
     return () => ipcRenderer.removeListener(IPC.cloudSttFinal, h)
   },
-  onCloudSttError: (cb: (message: string) => void): (() => void) => {
-    const h = (_e: unknown, d: { message?: string } | string): void =>
-      cb(typeof d === 'string' ? d : d?.message || 'Cloud STT error')
+  onCloudSttError: (
+    cb: (message: string, info?: { channel: 'you' | 'them'; recovering: boolean }) => void
+  ): (() => void) => {
+    const h = (_e: unknown, d: { message?: string; channel?: unknown; recovering?: unknown } | string): void => {
+      if (typeof d === 'string') return cb(d)
+      const channel = d?.channel === 'you' || d?.channel === 'them' ? d.channel : null
+      cb(d?.message || 'Cloud STT error', channel ? { channel, recovering: d?.recovering === true } : undefined)
+    }
     ipcRenderer.on(IPC.cloudSttError, h)
     return () => ipcRenderer.removeListener(IPC.cloudSttError, h)
+  },
+  onCloudSttTrackRecovered: (cb: (channel: 'you' | 'them') => void): (() => void) => {
+    const h = (_e: unknown, d: { channel?: unknown }): void => {
+      if (d?.channel === 'you' || d?.channel === 'them') cb(d.channel)
+    }
+    ipcRenderer.on(IPC.cloudSttTrackRecovered, h)
+    return () => ipcRenderer.removeListener(IPC.cloudSttTrackRecovered, h)
   },
   onCloudSttInterim: (cb: (channel: 'you' | 'them', text: string) => void): (() => void) => {
     const h = (_e: unknown, d: { channel: 'you' | 'them'; text: string }): void => cb(d.channel, d.text)
@@ -275,7 +416,7 @@ const api = {
   // "New chat": resets main-owned conversation state (server-side Dust conversation + follow-up-memory
   // idle clock). Callers clear the renderer-side history refs themselves.
   resetAskContext: (): Promise<void> => ipcRenderer.invoke(IPC.askResetContext),
-  capture: (): Promise<CaptureResult> => ipcRenderer.invoke(IPC.captureScreen),
+  capture: (scope?: unknown): Promise<CaptureResult> => ipcRenderer.invoke(IPC.captureScreen, scope),
   prewarmCapture: (): Promise<void> => ipcRenderer.invoke(IPC.prewarmCapture),
   // Fast-path for a screen-ask: ask main whether it already has a fresh, on-device description of the
   // current screen. Non-null → skip the capture and let main inject that context into a mode:'answer' ask.
@@ -283,7 +424,24 @@ const api = {
   armAudio: (on: boolean): Promise<void> => ipcRenderer.invoke(IPC.armAudio, on),
   saveTranscript: (m: SaveMeeting): Promise<{ path: string }> => ipcRenderer.invoke(IPC.saveTranscript, m),
   // Periodic crash-recovery snapshot of an in-progress meeting — fire-and-forget, best-effort.
-  saveDraftTranscript: (m: SaveMeeting): Promise<void> => ipcRenderer.invoke(IPC.saveDraftTranscript, m),
+  saveDraftTranscript: (m: SaveMeeting): Promise<SaveDraftTranscriptResult> =>
+    ipcRenderer.invoke(IPC.saveDraftTranscript, m),
+  // Live meeting journal: one durable record per committed cloud final. Fire-and-forget; never gates capture.
+  appendMeetingJournal: (p: AppendMeetingJournalPayload): Promise<AppendMeetingJournalResult> =>
+    ipcRenderer.invoke(IPC.appendMeetingJournal, p),
+  preserveDraftTranscript: (startedAt: number): Promise<{ ok: boolean }> =>
+    ipcRenderer.invoke(IPC.preserveDraftTranscript, { startedAt }),
+  discardDraftTranscript: (startedAt: number): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke(IPC.discardDraftTranscript, { startedAt }),
+  discardSavedTranscript: (
+    startedAt: number,
+    title: string,
+    path?: string
+  ): Promise<{ ok: boolean; error?: string; deletedPaths?: string[] }> =>
+    ipcRenderer.invoke(IPC.discardSavedTranscript, { startedAt, title, ...(path ? { path } : {}) }),
+  recoveredDraftCount: (): Promise<{ count: number; revision: number }> => ipcRenderer.invoke(IPC.recoveredDraftCount),
+  onTranscriptsRecovered: (cb: (payload: { count: number; revision: number }) => void): Unsub =>
+    sub(IPC.transcriptsRecovered, cb),
   saveNote: (n: SaveNote): Promise<{ path: string }> => ipcRenderer.invoke(IPC.saveNote, n),
   // Import audio file: pick → hand off to the main-owned background job. The overlay never receives raw audio bytes.
   importAudioPick: (): Promise<ImportAudioPickResult> => ipcRenderer.invoke(IPC.importAudioPick),
@@ -302,17 +460,18 @@ const api = {
   importAudioStart: (token: string): Promise<ImportJobView> => ipcRenderer.invoke(IPC.importAudioStart, { token }),
   importAudioStartBatch: (tokens: string[]): Promise<ImportJobView[]> =>
     ipcRenderer.invoke(IPC.importAudioStartBatch, { tokens }),
-  importJobsList: (): Promise<ImportJobView[]> => ipcRenderer.invoke(IPC.importJobsList),
+  importJobsList: (): Promise<ImportJobsSnapshot> => ipcRenderer.invoke(IPC.importJobsList),
   importJobCancel: (jobId: string): Promise<void> => ipcRenderer.invoke(IPC.importJobCancel, { jobId }),
   importJobResume: (jobId: string): Promise<ImportJobView> => ipcRenderer.invoke(IPC.importJobResume, { jobId }),
   importJobRemove: (jobId: string): Promise<void> => ipcRenderer.invoke(IPC.importJobRemove, { jobId }),
   onImportAudioProgress: (cb: (d: ImportAudioProgress) => void): Unsub => sub(IPC.importAudioProgress, cb),
   onImportAssetsProgress: (cb: (d: ImportAssetsProgress) => void): Unsub => sub(IPC.importAssetsProgress, cb),
   answerFeedback: (f: AnswerFeedback): Promise<void> => ipcRenderer.invoke(IPC.answerFeedback, f),
-  readMetrics: (): Promise<EvalMetrics> => ipcRenderer.invoke(IPC.metricsRead),
   exportRecapJson: (markdown: string): Promise<RecapExport> => ipcRenderer.invoke(IPC.exportRecapJson, markdown),
-  pickFolder: (): Promise<PublicSettings> => ipcRenderer.invoke(IPC.pickFolder),
-  addTeamTranscriptFolder: (): Promise<PublicSettings> => ipcRenderer.invoke(IPC.addTeamTranscriptFolder),
+  /** Never saves a folder Métis cannot write to: the reason comes back for Settings to show inline. */
+  pickFolder: (): Promise<MeetingsFolderPickResult<PublicSettings>> => ipcRenderer.invoke(IPC.pickFolder),
+  addTeamTranscriptFolder: (): Promise<PublicSettings | TeamFolderRefusal> =>
+    ipcRenderer.invoke(IPC.addTeamTranscriptFolder),
   removeTeamTranscriptFolder: (folder: string): Promise<PublicSettings> =>
     ipcRenderer.invoke(IPC.removeTeamTranscriptFolder, folder),
   // shell.openPath resolves to '' on success or a non-empty OS error string on failure — callers need the
@@ -320,7 +479,7 @@ const api = {
   openMeetingsFolder: (): Promise<string> => ipcRenderer.invoke(IPC.openPath),
   openBrainForClaude: (): Promise<{ ok: boolean; path: string }> => ipcRenderer.invoke(IPC.openBrainForClaude),
   recallList: (trace?: HistoryTrace): Promise<MeetingSummary[]> => ipcRenderer.invoke(IPC.recallList, trace),
-  recallSearch: (q: string): Promise<RecallHit[]> => ipcRenderer.invoke(IPC.recallSearch, q),
+  recallSearch: (q: string): Promise<RecallSearchResult> => ipcRenderer.invoke(IPC.recallSearch, q),
   recallOpen: (file: string): Promise<string> => ipcRenderer.invoke(IPC.recallOpen, file),
   recallRead: (file: string): Promise<RecallReadResult> => ipcRenderer.invoke(IPC.recallRead, file),
   // An explicit recallRead/recallOpen downloading one cloud-only meeting: hydrating, then done or failed.
@@ -350,20 +509,28 @@ const api = {
     ipcRenderer.invoke(IPC.recallUpdateRecap, { file, recap, recapStatus }),
   // Task MI-5: flag/unflag a saved meeting as confidential — excludes it from every published wiki
   // surface (main/brain/publish.ts). Rewrites only the frontmatter block; never renames the file.
-  recallSetConfidential: (file: string, confidential: boolean): Promise<{ ok: boolean; error?: string }> =>
+  recallSetConfidential: (file: string, confidential: boolean): Promise<RecallSetConfidentialResult> =>
     ipcRenderer.invoke(IPC.recallSetConfidential, { file, confidential }),
   // MQA-092: record that this exact recap payload already reached the CRM, in the meeting's own
   // frontmatter, so a relaunch cannot re-arm "Push to CRM" and file a duplicate record.
   recallSetCrmPushed: (file: string, key: string): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke(IPC.recallSetCrmPushed, { file, key }),
+  // Q07: the same durable record for ClickUp and "Book next steps" pushes (an enum field, a base-36 key).
+  recallSetPushMarker: (file: string, field: PushMarkerField, key: string): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke(IPC.recallSetPushMarker, { file, field, key }),
   // Speaker Intelligence: manually (re)trigger the Teams-transcript speaker-name backfill for a past
   // meeting (see main/graph-transcript.ts). `named` is how many lines got a resolved name; 0 is a normal
   // non-error outcome (no Teams transcript existed/matched yet).
   recallBackfillSpeakers: (file: string): Promise<RecallBackfillSpeakersResult> =>
     ipcRenderer.invoke(IPC.recallBackfillSpeakers, { file }),
   // Delete every saved meeting + the knowledge graph. Main pops its own (extra-emphatic) confirm dialog.
-  recallDeleteAll: (): Promise<{ ok: boolean; deleted: number; failed?: string[]; error?: string }> =>
-    ipcRenderer.invoke(IPC.recallDeleteAll),
+  recallDeleteAll: (): Promise<{
+    ok: boolean
+    deleted: number
+    failed?: string[]
+    skipped?: string[]
+    error?: string
+  }> => ipcRenderer.invoke(IPC.recallDeleteAll),
   preservedBrainIndexesList: (): Promise<PreservedBrainIndexListResult> =>
     ipcRenderer.invoke(IPC.brainPreservedIndexesList),
   preservedBrainIndexRestore: (id: string): Promise<{ ok: boolean; error?: string }> =>
@@ -423,8 +590,37 @@ const api = {
     ipcRenderer.invoke(IPC.brainMeetingExtraction, { file }),
   // Task MI-3: aggregated needs-attention queue (lint contradictions, AMBIGUOUS fields, contradicted pins).
   brainAttention: (): Promise<import('@shared/ipc').BrainAttentionResult> => ipcRenderer.invoke(IPC.brainAttention),
-  setListeningState: (on: boolean, startedAt?: number): Promise<void> =>
-    ipcRenderer.invoke(IPC.listeningState, { on, startedAt }),
+  setListeningState: async (on: boolean, startedAt?: number): Promise<boolean> => {
+    if (on && !(await meetingStartActivationReady())) return false
+    return ipcRenderer.invoke(IPC.listeningState, { on, startedAt })
+  },
+  meetingMicAdmission: (startedAt: number): Promise<MeetingMicCaptureGrant | null> =>
+    ipcRenderer.invoke(IPC.meetingMicAdmission, { startedAt }),
+  confirmMeetingMicCapture: (captureId: string, startedAt: number): Promise<boolean> =>
+    ipcRenderer.invoke(IPC.meetingMicCaptureConfirm, { captureId, startedAt }),
+  releaseMeetingMicCapture: (captureId: string): Promise<boolean> =>
+    ipcRenderer.invoke(IPC.meetingMicCaptureRelease, { captureId }),
+  getInputSessionContext: (): Promise<InputSessionContext | null> => ipcRenderer.invoke(IPC.inputSessionContext),
+  getOwnerSessionStatus: (): Promise<OwnerSessionStatus> => ipcRenderer.invoke(OWNER_SESSION_IPC.status),
+  startInputSession: (request: InputSessionStart, context: InputSessionContext): Promise<InputSessionResult> =>
+    ipcRenderer.invoke(IPC.inputSessionStart, { input: request, context }),
+  confirmInputSession: (sessionId: string, context: InputSessionContext): Promise<boolean> =>
+    ipcRenderer.invoke(IPC.inputSessionConfirm, { sessionId, context }),
+  stopInputSession: (request: InputSessionStop, context: InputSessionContext): Promise<InputSessionStopResult> =>
+    ipcRenderer.invoke(IPC.inputSessionStop, { ...request, context }),
+  onInputSessionRevoked: (cb: (event: InputSessionRevoked) => void): Unsub => sub(IPC.inputSessionRevoked, cb),
+  onMeetingMicCaptureRevoked: (cb: (event: MeetingMicCaptureRevoked) => void): Unsub =>
+    sub(IPC.meetingMicCaptureRevoked, cb),
+  commandMicActivationReady,
+  commandMicAvailability: (): Promise<CommandMicAvailabilityResult> => ipcRenderer.invoke(IPC.commandMicAvailability),
+  commandSpeechStart: (sessionId: string): Promise<CommandSpeechResult> =>
+    ipcRenderer.invoke(IPC.commandSpeechStart, { sessionId }),
+  commandSpeechFrame: (sessionId: string, sequence: number, samples: Float32Array): Promise<CommandSpeechResult> =>
+    ipcRenderer.invoke(IPC.commandSpeechFrame, { sessionId, sequence, samples }),
+  commandSpeechFinish: (sessionId: string, frameCount: number): Promise<CommandSpeechResult> =>
+    ipcRenderer.invoke(IPC.commandSpeechFinish, { sessionId, frameCount }),
+  commandSpeechCancel: (sessionId: string): Promise<CommandSpeechResult> =>
+    ipcRenderer.invoke(IPC.commandSpeechCancel, { sessionId }),
   asrBundled: (): Promise<boolean> => ipcRenderer.invoke(IPC.asrBundled),
   asrAssetsStatus: (): Promise<AsrAssetsStatus> => ipcRenderer.invoke(IPC.asrAssetsStatus),
   asrAssetsEnsure: (): Promise<AsrAssetsStatus> => ipcRenderer.invoke(IPC.asrAssetsEnsure),
@@ -440,11 +636,9 @@ const api = {
     ipcRenderer.invoke(IPC.asrModelState),
   asrModelFetch: (): Promise<{ ok: boolean }> => ipcRenderer.invoke(IPC.asrModelFetch),
   asrModelRemove: (): Promise<{ ok: boolean }> => ipcRenderer.invoke(IPC.asrModelRemove),
-  // Fire-and-forget: keep the local sidecar's per-slot KV cache hot while a meeting is live (PLAN.md
-  // §4.4's pre-warm path). The renderer never learns the sidecar's port/key — this only ever sends
-  // transcript text; main resolves the runtime/model/session key on its own.
-  localPrewarm: (text: string, purpose?: 'summary'): Promise<void> =>
-    ipcRenderer.invoke(IPC.localPrewarm, purpose ? { text, purpose } : { text }),
+  // Fire-and-forget KV-cache warm (PLAN.md §4.4). With no text, main warms from its own live transcript ledger.
+  localPrewarm: (text?: string, purpose?: 'summary'): Promise<void> =>
+    ipcRenderer.invoke(IPC.localPrewarm, text === undefined ? { live: true } : purpose ? { text, purpose } : { text }),
   localAppleEngineStatus: (): Promise<AppleEngineStatus> => ipcRenderer.invoke(IPC.localAppleEngineStatus),
   // Content-free post-meeting latency span (M2-0430): a span name and a millisecond count, nothing else.
   reportWriteupSpan: (report: WriteupSpanPayload): Promise<void> => ipcRenderer.invoke(IPC.writeupSpan, report),
@@ -479,27 +673,28 @@ const api = {
   toggle: (): Promise<void> => ipcRenderer.invoke(IPC.windowToggle),
   quit: (): Promise<void> => ipcRenderer.invoke(IPC.windowQuit),
   relaunch: (): Promise<void> => ipcRenderer.invoke(IPC.windowRelaunch),
+  quitFlushDone: (): void => ipcRenderer.send(IPC.quitFlushDone),
 
   onDelta: (cb: (d: StreamDelta) => void): Unsub => sub(IPC.streamDelta, cb),
   onDone: (cb: (d: StreamDone) => void): Unsub => sub(IPC.streamDone, cb),
   onError: (cb: (d: StreamError) => void): Unsub => sub(IPC.streamError, cb),
   onMeta: (cb: (d: StreamMeta) => void): Unsub => sub(IPC.streamMeta, cb),
-  onHotkey: (cb: (a: HotkeyAction) => void): Unsub => sub(IPC.hotkey, cb),
+  onHotkey: (cb: (a: HotkeyAction | 'quit-flush') => void): Unsub => sub(IPC.hotkey, cb),
   // Command authority is main-owned. The renderer only observes sanitized state and returns its opaque pair.
   onMetisCommandState: (cb: (state: MetisCommandState) => void): Unsub => sub(IPC.metisCommandState, cb),
   confirmMetisCommand: (
     confirmation: MetisCommandConfirmation
   ): Promise<{ ok: boolean; reason?: string; outcome?: string }> =>
     ipcRenderer.invoke(IPC.metisCommandConfirm, confirmation),
-  cancelMetisCommand: (confirmation: MetisCommandConfirmation): Promise<{ ok: boolean; reason?: string }> =>
-    ipcRenderer.invoke(IPC.metisCommandCancel, confirmation),
+  cancelMetisCommand: (
+    cancellation: Omit<MetisCommandConfirmation, 'argsHash'>
+  ): Promise<{ ok: boolean; reason?: string }> => ipcRenderer.invoke(IPC.metisCommandCancel, cancellation),
 
   onUpdateReady: (cb: (d: { version?: string; notes?: string }) => void): Unsub => sub(IPC.updateDownloaded, cb),
   onUpdateProgress: (cb: (d: { percent?: number }) => void): Unsub => sub(IPC.updateProgress, cb),
   // A download that was already running died. Without this the Settings row keeps a progress bar that
   // will never move again and hides its own download-page fallback.
   onUpdateError: (cb: (d: { message?: string }) => void): Unsub => sub(IPC.updateError, cb),
-  installUpdate: (): Promise<void> => ipcRenderer.invoke(IPC.updateInstall),
   // Settings "Update now" → start the in-app download; progress/ready arrive via onUpdateProgress/onUpdateReady.
   downloadUpdate: (): Promise<UpdateDownloadStart> => ipcRenderer.invoke(IPC.updateDownload),
   // Manual releases-feed check for Settings → About → Updates (works on every build, incl. unsigned mac).
@@ -507,7 +702,7 @@ const api = {
 
   openMailDraft: (input: { subject: string; body: string }): Promise<{ truncated: boolean }> =>
     ipcRenderer.invoke(IPC.openMailDraft, input),
-  recapPdf: (input: { markdown: string; title?: string }): Promise<{ ok: boolean; path?: string }> =>
+  recapPdf: (input: { markdown: string; title?: string }): Promise<RecapPdfResult> =>
     ipcRenderer.invoke(IPC.recapPdf, input),
 
   mcpTestConnection: (payload: McpTestConnectionPayload): Promise<McpConnectResult> =>
@@ -568,7 +763,13 @@ const api = {
     integrations: Array<{ id: string; kind: string; label: string; hasCredential: boolean; last4: string }>
     mcpServers: Array<{ id: string; kind: string; label: string; tools: string[] }>
   }> => ipcRenderer.invoke(IPC.operatorStatus),
-  licenseActivate: (payload: LicenseActivatePayload): Promise<LicenseActivateResult> =>
+  // Organisation reporting state for Settings: never a credential, only status, origin and persisted state.
+  operatorReportingStatus: (): Promise<{
+    status: 'off-by-policy' | 'pending' | 'enrolled' | 'revoked'
+    origin: 'admin' | 'sso' | 'token' | null
+    state: 'unenrolled' | 'enrolled' | 'revoked'
+  }> => ipcRenderer.invoke(IPC.operatorReportingStatus),
+  licenseActivate: (payload: LicenseActivatePayload): Promise<LicenseActivateReply> =>
     ipcRenderer.invoke(IPC.licenseActivate, payload),
   licenseStatus: (): Promise<LicenseStatusResult> => ipcRenderer.invoke(IPC.licenseStatus),
   // Boot-gate verdict — see the license:gate handler in main/index.ts for why this is a separate,

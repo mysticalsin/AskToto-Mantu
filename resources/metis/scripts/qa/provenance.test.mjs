@@ -52,7 +52,7 @@ function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'provenance-fixture-'))
   writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'metis', version: VERSION }, null, 2))
   mkdirSync(join(root, 'node_modules', 'electron'), { recursive: true })
-  writeFileSync(join(root, 'node_modules', 'electron', 'package.json'), JSON.stringify({ version: '43.6.0' }))
+  writeFileSync(join(root, 'node_modules', 'electron', 'package.json'), JSON.stringify({ version: '43.8.3' }))
   mkdirSync(join(root, 'node_modules', 'electron-builder'), { recursive: true })
   writeFileSync(join(root, 'node_modules', 'electron-builder', 'package.json'), JSON.stringify({ version: '26.15.3' }))
   writeFileSync(join(root, 'electron-builder.yml'), 'base config for the fixture\n')
@@ -199,7 +199,7 @@ test('stage records the runner image, Node, Electron, electron-builder and per-f
       image_version: e.ImageVersion
     })
     assert.equal(record.node, NODE_VERSION)
-    assert.equal(record.electron, '43.6.0')
+    assert.equal(record.electron, '43.8.3')
     assert.equal(record.electron_builder, '26.15.3')
     assert.equal(record.platform, VARIANTS['mac-qa-identity'].platform)
     assert.deepEqual(record.run, { id: Number(e.GITHUB_RUN_ID), attempt: Number(e.GITHUB_RUN_ATTEMPT) })
@@ -1174,6 +1174,63 @@ test('the CLI stages, assembles, verifies and prepares a release end to end', as
 
     const usageResult = run(['bogus-command'])
     assert.equal(usageResult.status, 2)
+  } finally {
+    cleanup(root)
+  }
+})
+
+test('the default profile is full: a full build record carries no profile field and the universal asset names', async () => {
+  const { root, releaseDir } = fixture()
+  try {
+    const { records, env: e } = await stageAll(root, releaseDir)
+    const mac = records.find((record) => record.variant === 'mac')
+    assert.deepEqual(mac.assets.map((asset) => asset.name).sort(), [`Metis-${VERSION}.dmg`, `Metis-${VERSION}.zip`])
+    for (const record of records) assert.equal(Object.hasOwn(record, 'profile'), false)
+    assert.deepEqual(provenanceProblems(assembleProvenance(records, e), e), [])
+  } finally {
+    cleanup(root)
+  }
+})
+
+test('a lean candidate stages one DMG and zip per macOS architecture and records its profile', async () => {
+  const { root, releaseDir } = fixture()
+  try {
+    for (const name of VARIANTS.mac.assets(VERSION, 'lean'))
+      writeFileSync(join(releaseDir, name), `content of ${name}\n`)
+    const lean = { METIS_CANDIDATE_PROFILE: 'lean' }
+    const { records, env: e } = await stageAll(root, releaseDir, lean)
+    const mac = records.find((record) => record.variant === 'mac')
+    assert.equal(mac.profile, 'lean')
+    assert.deepEqual(mac.assets.map((asset) => asset.name).sort(), [
+      `Metis-${VERSION}-arm64.dmg`,
+      `Metis-${VERSION}-arm64.zip`,
+      `Metis-${VERSION}-x64.dmg`,
+      `Metis-${VERSION}-x64.zip`
+    ])
+    const provenance = assembleProvenance(records, e)
+    assert.deepEqual(provenanceProblems(provenance, e), [])
+  } finally {
+    cleanup(root)
+  }
+})
+
+test('a profile other than full or lean is refused, and builds of different profiles cannot be assembled together', async () => {
+  const { root, releaseDir } = fixture()
+  try {
+    await assert.rejects(
+      stageBuild({
+        variant: 'mac',
+        repoRoot: root,
+        releaseDir,
+        outDir: join(root, 'bad'),
+        env: env({ METIS_CANDIDATE_PROFILE: 'huge' }),
+        nodeVersion: NODE_VERSION
+      }),
+      /must be full or lean/
+    )
+    const { records, env: e } = await stageAll(root, releaseDir)
+    const mixed = records.map((record) => (record.variant === 'win' ? { ...record, profile: 'lean' } : record))
+    assert.throws(() => assembleProvenance(mixed, e), /disagree on package profile/)
   } finally {
     cleanup(root)
   }

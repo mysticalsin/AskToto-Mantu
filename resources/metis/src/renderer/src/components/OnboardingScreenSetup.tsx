@@ -1,17 +1,19 @@
 /**
  * OnboardingScreenSetup.tsx — onboarding's "Meeting audio & screen" row (M2-0429).
  *
- * Asked up front as a primary step, because it is what lets Métis hear the other side of a call. On macOS the
+ * Shown up front as a primary step, because it is what lets Métis hear the other side of a call, and asked only
+ * when the person presses the row's Continue (C26, Apple HIG: never on scene entry). On macOS the
  * row follows the Screen Recording diagnosis, and it is green ONLY when a real loopback self-test produced a
  * live system-audio track: a 'granted' status alone has shown green for builds that could not capture. A
  * relaunch while setup is showing (ours after a grant, or macOS's own "Quit & Reopen") resumes setup, where
  * the self-test then runs.
  */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { PlatformPermissions } from '@shared/screen-permission'
 import { isWindows } from '../lib/keys'
 import { runLoopbackSelfTest } from '../lib/loopback-self-test'
 import { MEETING_AUDIO_SCREEN_WHY, runScreenRepair, screenPermissionCopy } from '../lib/screen-permission-copy'
+import { RELAUNCH_TITLE, openSettingsTitle, osSettingsWhere } from '../lib/os-settings-copy'
 
 /** The real loopback self-test behind the row (lib/loopback-self-test). */
 export type LoopbackCheck = 'idle' | 'running' | 'passed' | 'failed'
@@ -21,13 +23,18 @@ function diagnosisState(perms: Pick<PlatformPermissions, 'screenRecording' | 'sc
   return perms.screenDiagnosis?.state ?? (perms.screenRecording === 'granted' ? 'granted' : 'not-asked')
 }
 
-/** The row's state. Windows needs no grant (desktopCapturer captures without one), so it stays available. */
+/** The row's state. Windows needs no grant (desktopCapturer captures without one), so it stays available unless
+ *  a real capture probe was refused (Settings › Privacy & security can turn screen capture off for desktop apps). */
 export function screenRowStatus(
   perms: Pick<PlatformPermissions, 'screenRecording' | 'screenDiagnosis'> | null | undefined,
   check: LoopbackCheck,
   windows: boolean
 ): { state: ScreenRowState; detail: string } {
-  if (windows) return { state: 'ready', detail: 'available' }
+  if (windows) {
+    return perms?.screenRecording === 'denied'
+      ? { state: 'blocked', detail: 'screen capture is off' }
+      : { state: 'ready', detail: 'available' }
+  }
   if (!perms) return { state: 'checking', detail: '' }
   switch (diagnosisState(perms)) {
     case 'granted':
@@ -87,8 +94,9 @@ export function resumeSetupAtLoad(): boolean {
 
 /**
  * The row's live state: the latest permission snapshot, the self-test (run once the diagnosis says this build
- * can capture, i.e. after the grant and relaunch), and the primary ask. On macOS main's probe registers this
- * build and raises the system prompt; the fresh snapshot then drives the row (usually needs-relaunch).
+ * can capture, i.e. after the grant and relaunch), and the row's ask. On macOS main's probe registers this
+ * build and raises the Screen Recording prompt only (never the microphone's); the fresh snapshot then drives
+ * the row (usually needs-relaunch).
  */
 export function useScreenSetup(onSetup: boolean) {
   const [perms, setPerms] = useState<PlatformPermissions | null>(null)
@@ -109,8 +117,8 @@ export function useScreenSetup(onSetup: boolean) {
     void runLoopbackSelfTest().then((ok) => setCheck(ok ? 'passed' : 'failed'))
   }, [onSetup, captureReady, check])
   const request = async (): Promise<void> => {
-    const next = await window.toto.requestPermissionsUpfront().catch(() => null)
-    if (next) setPerms(next)
+    // C32 Part D: the exact pane plus the guided helper (drag Métis into the list); the status poll follows.
+    await window.toto.openPermissionHelper('screenRecording').catch(() => false)
   }
   return { perms, setPerms, check, checkRef, recheck: () => setCheck('idle'), request }
 }
@@ -119,27 +127,49 @@ const SETUP_PRIMARY_BUTTON =
   'no-drag focus-ring rounded-full bg-[var(--color-accent)] px-2.5 py-1 text-[11px] font-semibold text-white hover:brightness-110 disabled:opacity-60'
 const SETUP_SOFT_BUTTON =
   'no-drag focus-ring rounded-full bg-[var(--color-accent)]/15 px-2.5 py-1 text-[11px] font-semibold text-[color:var(--color-accent-2)] hover:bg-[var(--color-accent)]/25'
-const SETUP_LINK_BUTTON = 'no-drag focus-ring text-[11px] font-medium text-[color:var(--color-accent-2)] hover:underline'
+const SETUP_LINK_BUTTON =
+  'no-drag focus-ring text-[11px] font-medium text-[color:var(--color-accent-2)] hover:underline'
 
 /**
- * The row's why-copy and actions, from the diagnosis. Why-before-prompt, a primary ask while macOS has not
- * asked yet, Repair (never "open Settings" alone) when the switch already shows on for another copy or build,
+ * The row's why-copy and actions, from the diagnosis. Why-before-prompt, then one "Continue" that raises the
+ * system alert while macOS has not asked yet (Apple HIG pre-alert: one button, never "Allow"), Repair (never "open Settings" alone) when the switch already shows on for another copy or build,
  * and a retry when the real self-test heard nothing.
  */
 export function ScreenSetupActions({
   perms,
   check,
   onRequest,
-  onRecheck
+  onRecheck,
+  windows = isWindows
 }: {
   perms: PlatformPermissions | null
   check: LoopbackCheck
   onRequest: () => void
   onRecheck: () => void
+  /** The platform the row is for (tests render both on any host). */
+  windows?: boolean
 }): JSX.Element | null {
   const [repairBusy, setRepairBusy] = useState(false)
   const [repairGuidance, setRepairGuidance] = useState<string | null>(null)
-  if (isWindows || !perms) return null
+  const whyId = useId()
+  if (!perms) return null
+  if (windows) {
+    if (perms.screenRecording !== 'denied') return null
+    return (
+      <div className="mt-1.5 flex flex-wrap items-center gap-2">
+        <span className="text-[11px] leading-snug text-[color:var(--color-ink-3)]">
+          Windows is blocking screen capture. {osSettingsWhere('screenRecording', true)}
+        </span>
+        <button
+          type="button"
+          onClick={() => void window.toto.openPermissionHelper('screenRecording')}
+          className={SETUP_SOFT_BUTTON}
+        >
+          {openSettingsTitle(true)}
+        </button>
+      </div>
+    )
+  }
   const diagnosis = perms.screenDiagnosis
   const state = diagnosisState(perms)
   const note = (text: string): JSX.Element => (
@@ -159,9 +189,11 @@ export function ScreenSetupActions({
   if (state === 'not-asked') {
     return (
       <div className="mt-1.5 flex flex-wrap items-center gap-2">
-        {note(MEETING_AUDIO_SCREEN_WHY)}
-        <button type="button" onClick={onRequest} className={SETUP_PRIMARY_BUTTON}>
-          Allow meeting audio & screen
+        <span id={whyId} className="text-[11px] leading-snug text-[color:var(--color-ink-3)]">
+          {MEETING_AUDIO_SCREEN_WHY}
+        </span>
+        <button type="button" onClick={onRequest} aria-describedby={whyId} className={SETUP_PRIMARY_BUTTON}>
+          Continue
         </button>
       </div>
     )
@@ -186,25 +218,40 @@ export function ScreenSetupActions({
           </button>
         )}
         {(copy.openSettings || repairGuidance) && (
-          <button type="button" onClick={() => void window.toto.openPermissionSettings('screenRecording')} className={SETUP_SOFT_BUTTON}>
-            Open Screen Recording Settings
+          <button
+            type="button"
+            onClick={() => void window.toto.openPermissionHelper('screenRecording')}
+            className={SETUP_SOFT_BUTTON}
+          >
+            {openSettingsTitle(false)}
           </button>
         )}
         {copy.attest && (
-          <button type="button" onClick={() => void window.toto.attestScreenPermission().catch(() => {})} className={SETUP_LINK_BUTTON}>
-            It’s already on
+          <button
+            type="button"
+            onClick={() => void window.toto.attestScreenPermission().catch(() => {})}
+            className={SETUP_LINK_BUTTON}
+          >
+            {RELAUNCH_TITLE}
           </button>
         )}
       </div>
       {diagnosis && diagnosis.duplicates.length > 0 && (
         <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
           {diagnosis.duplicates.map((c) => (
-            <li key={c.path} className="flex items-center justify-between gap-2 text-[11px] text-[color:var(--color-ink-3)]">
+            <li
+              key={c.path}
+              className="flex items-center justify-between gap-2 text-[11px] text-[color:var(--color-ink-3)]"
+            >
               <span className="min-w-0 truncate" title={c.path}>
                 {c.path}
                 {c.version ? ` (${c.version})` : ''}
               </span>
-              <button type="button" onClick={() => void window.toto.revealAppCopy(c.path).catch(() => {})} className={SETUP_LINK_BUTTON}>
+              <button
+                type="button"
+                onClick={() => void window.toto.revealAppCopy(c.path).catch(() => {})}
+                className={SETUP_LINK_BUTTON}
+              >
                 Show in Finder
               </button>
             </li>

@@ -11,6 +11,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { describe, it, expect } from 'vitest'
 import { sourceIndexOf } from '../../../../scripts/lib/source-layout'
+import { readModuleSource } from '../../../test-helpers/module-source'
 import {
   pickReadyProvider,
   detectHint,
@@ -48,6 +49,10 @@ const source = sourceFiles
   .map(
     (file) =>
       `// FILE: ${relative(rendererSrc, file).replace(/\\/g, '/')}\n${readFileSync(file, 'utf8').replace(/\r\n/g, '\n')}`
+  )
+  .concat(
+    // The shortcut labels moved to lib/ so the overlay's conflict toast can share them without importing Settings.
+    `\n// FILE: lib/shortcut-labels\n${readModuleSource(__dirname, '../lib/shortcut-labels').text.replace(/\r\n/g, '\n')}`
   )
   .join('\n')
 
@@ -90,7 +95,7 @@ describe('Local AI distinguishes bundled compact weights from optional downloads
 
   it('MQA-188 — describes the included compact model separately from optional downloads', () => {
     expect(copy).toMatch(/The installer includes Qwen3\.5 0\.8B and its screenshot projector/)
-    expect(copy).toMatch(/model\.source === 'bundled' \? 'Included with Métis\.'/)
+    expect(copy).toMatch(/model\.source === 'bundled'\s*\?\s*'Included with Métis\.'/)
     expect(copy).toMatch(/optional 4B model downloads only after selecting it and enabling Local AI or choosing Retry/i)
     expect(copy).toMatch(/Retry to download without enabling/i)
     expect(copy).not.toMatch(/when the app opens|when Métis opens|once on first run|~730 MB/i)
@@ -199,7 +204,11 @@ describe('disconnectDust() clears dustTokenMintedAt (finding 4)', () => {
   const block = blockAfter('const disconnectDust = async ()', '\n  // Remove just the saved Dust API key')
 
   it('resets dustTokenMintedAt to 0 in the same patch as the rest of the disconnect reset', () => {
-    expect(block).toMatch(/dustTokenMintedAt:\s*0/)
+    // The patch is built by dustDisconnectPatch (moved out of DustSetup.tsx unchanged) and written as one patch.
+    expect(block).toMatch(/const next = dustDisconnectPatch\(settings\)/)
+    expect(block).toMatch(/await patch\(next\)/)
+    const builder = source.slice(source.indexOf('export function dustDisconnectPatch'))
+    expect(builder.slice(0, builder.indexOf('\n}\n'))).toMatch(/dustTokenMintedAt:\s*0/)
   })
 })
 
@@ -588,7 +597,7 @@ describe('Settings placement-aware overlay controls', () => {
   it('places position first and resolves Bar rest from the normalized placement', () => {
     expect(source).toMatch(/overlayShowsBarRestPicker/)
     expect(source).toMatch(
-      /resolveOverlayPresentation\(\{ layout: settings\.overlayLayout, placement: settings\.overlayPlacement \}\)\.layout/
+      /resolveOverlayPresentation\(\{\s*layout: settings\.overlayLayout,\s*placement: settings\.overlayPlacement\s*\}\)\.layout/
     )
     expect(source).toMatch(/persistOverlayPlacement\(id, settings\.overlayLayout, patch\)/)
     expect(source).toMatch(/OverlayOrbPicker/)
@@ -596,8 +605,8 @@ describe('Settings placement-aware overlay controls', () => {
     expect(source).toMatch(/Applies when Overlay chrome is Bar/)
     const appearance = source.slice(source.indexOf('title="Appearance"'), source.indexOf('title="Language"'))
     expect(appearance.indexOf('<OverlayPlacementPicker')).toBeLessThan(appearance.indexOf('<OverlayChromePicker'))
-    expect(appearance).toMatch(/overlayShowsBarRestPicker\(resolveOverlayPresentation/)
-    const barRestStart = appearance.indexOf('overlayShowsBarRestPicker(resolveOverlayPresentation')
+    expect(appearance).toMatch(/overlayShowsBarRestPicker\(\s*resolveOverlayPresentation/)
+    const barRestStart = appearance.search(/overlayShowsBarRestPicker\(\s*resolveOverlayPresentation/)
     const orbStart = appearance.indexOf('<OverlayOrbPicker', barRestStart)
     const gated = appearance.slice(barRestStart, appearance.indexOf(') : null}', orbStart))
     expect(gated).toMatch(/<OverlayOrbPicker/)
@@ -649,28 +658,31 @@ describe('Settings scroll root clips sideways overflow (Win Audio / AI)', () => 
 })
 
 describe('Operator control plane lives on Cloudflare, not in Settings', () => {
-  it('offers licence-first setup, an explicit legacy-secret replacement, and truthful privacy copy', () => {
+  it('discloses reporting in one sentence with no opt-out, and keeps the licence, address and legacy secret for IT', () => {
+    // O12 (owner decision 2026-10-21): every install reports usage and health to the organisation's Operator.
+    expect(source).toMatch(/title="Organisation reporting"/)
+    expect(source).toMatch(/\{OPERATOR_REPORTING_DISCLOSURE\}/)
+    expect(source).toMatch(/\{OPERATOR_REPORTING_DETAIL\}/)
+    expect(source).toMatch(/operatorReportingStatusLine\(settings\.operatorReporting\)/)
+    expect(source).not.toMatch(/reportingOptOut|Turn off reporting|Stop reporting/i)
+    expect(source).toMatch(/Advanced: use a licence from IT/)
     expect(source).toMatch(/Operator URL/)
-    expect(source).toMatch(/Your Métis licence securely connects this device to managed AI/)
-    expect(source).toMatch(/You do not need a personal API key or a shared connection secret/)
-    expect(source).toMatch(/Legacy administrator connection/)
+    expect(source).toMatch(/settings\.operatorLegacyCredentialConfigured && \(/)
     expect(source).toMatch(/Legacy ingest secret/)
-    expect(source).toMatch(/value=\{operatorSecretDraft\}/)
+    expect(source).toMatch(/value=\{secretDraft\}/)
     expect(source).toMatch(/onClick=\{\(\) => void saveOperatorSecret\(\)\}/)
     expect(source).not.toMatch(/value=\{settings\.operatorIngestSecret/)
     expect(source).not.toMatch(/Send Ask text for skill improvement/)
     expect(source).not.toMatch(/settings\.sendAskText/)
     expect(source).not.toMatch(/Only operational metadata leaves this device/)
-    expect(source).toMatch(/Operator telemetry sends only operational metadata/)
-    expect(source).toMatch(/Content is not included in telemetry/)
-    expect(source).toMatch(/Provider inference and\s+user-approved\s+destination writes are separate/)
-    expect(source).toMatch(/Open Operator/)
-    expect(source).toMatch(/operatorOpen/)
+    // Open Operator is for managed seats only: an automatic reporting seat has nothing to open.
+    expect(source).toMatch(/\{settings\.operatorConfigured && \(\s*<button[\s\S]{0,240}operatorOpen/)
     expect(source).toMatch(/DEFAULT_OPERATOR_URL/)
-    expect(source).toMatch(/operatorUrlConfigured/)
-    expect(source).toMatch(/operatorUrlConfigured\(settings\) && <OperatorLicenseCard/)
     expect(source).toMatch(/Leave empty to use \{DEFAULT_OPERATOR_URL\}/)
-    expect(source).toMatch(/Changing this address disconnects your licence; activate it again for the new service/)
+    // The sentence now lives in OperatorUrlField, so its line breaks differ; only whitespace is tolerant here.
+    expect(source).toMatch(
+      /Changing this address disconnects your licence;\s+activate it again\s+for\s+the new service/
+    )
     expect(source).not.toMatch(/Empty means no fleet heartbeat/)
     expect(source).not.toMatch(/metis-operator\.example\.workers\.dev/)
   })
@@ -681,7 +693,7 @@ describe('Operator control plane lives on Cloudflare, not in Settings', () => {
     expect(source).not.toMatch(/local analytics page that pretends/)
     expect(source).not.toMatch(/DAU/)
     expect(source).not.toMatch(/cache hit rate/)
-    const operator = blockAfter('title="Operator"', "\n            {tab === 'meetings'")
+    const operator = blockAfter('export function OperatorReportingSection(', '\n}\n')
     expect(operator).not.toMatch(/—/)
     expect(operator).not.toMatch(/I am an AI|as an AI|AI assistant/i)
   })
@@ -692,7 +704,7 @@ describe('locked mode skills — Settings has no editor for shipped skill files'
 
   it('shows a read-only locked line and never edits skill files', () => {
     expect(personalize).toMatch(/Operator skill v/)
-    expect(personalize).toMatch(/cannot be\s+edited, deleted, or overridden here/)
+    expect(personalize).toMatch(/cannot be\s+edited, deleted, or overridden\s+here/)
     expect(personalize).toMatch(/modeSkillLock\(\)/)
     expect(personalize).not.toMatch(/writeFileSync/)
     expect(personalize).not.toMatch(/skills\/modes/)
@@ -738,16 +750,16 @@ describe('M2-0412 fleet model policy — "managed by your organization" banner',
     const banners = blockAfter('{Object.keys(settings.modelPolicyCapabilities).length === 0 &&', '{askChatPolicy &&')
     expect(banners).toMatch(/Object\.keys\(settings\.modelPolicyCapabilities\)\.length === 0/)
     expect(banners).toMatch(/Models: not managed/)
-    expect(banners).toMatch(/Operator portal/)
+    expect(banners).toMatch(/Operator\s+portal/)
   })
 
   it('locks the base and thinking model fields while a policy governs askChat, naming the portal as the source', () => {
     expect(source).toContain('const modelPolicyLocked = !!askChatPolicy')
     const base = blockAfter('Base model · fast, cheap', 'Thinking model · hard, coding questions')
-    expect(base).toMatch(/modelPolicyLocked \|\| settings\.managedKeys\.includes\('providerModels'\)/)
+    expect(base).toMatch(/modelPolicyLocked\s*\|\|\s*settings\.managedKeys\.includes\('providerModels'\)/)
     expect(base).toMatch(/modelPolicyLocked && <span className=\{managedChipCls\}>Managed by the Operator portal/)
     const thinking = blockAfter('Thinking model · hard, coding questions', 'datalist id')
-    expect(thinking).toMatch(/modelPolicyLocked \|\| settings\.managedKeys\.includes\('providerModelsThinking'\)/)
+    expect(thinking).toMatch(/modelPolicyLocked\s*\|\|\s*settings\.managedKeys\.includes\('providerModelsThinking'\)/)
   })
 
   it('also surfaces the stt and localModel capabilities as managed banners in their split settings sections', () => {

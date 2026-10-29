@@ -117,12 +117,7 @@ export function machoLinkedDylibs(buffer) {
     return dylibs
   }
 
-  if (
-    magicLE === MH_MAGIC_64 ||
-    magicLE === MH_MAGIC_32 ||
-    magicBE === MH_MAGIC_64 ||
-    magicBE === MH_MAGIC_32
-  ) {
+  if (magicLE === MH_MAGIC_64 || magicLE === MH_MAGIC_32 || magicBE === MH_MAGIC_64 || magicBE === MH_MAGIC_32) {
     readSlice(buffer, 0, dylibs)
     return dylibs
   }
