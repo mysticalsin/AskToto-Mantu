@@ -27,6 +27,7 @@ import { crashDetail } from './infra/observability/crash-taxonomy'
 import { createOverlayReconciler } from './features/overlay-state'
 import { overlayUsesHover } from '@shared/overlay-chrome'
 import { overlayDisplayKey } from '@shared/overlay-placement'
+import { PAYLOAD, parseIpcPayload } from './ipc/payload-schemas'
 import {
   anchorFraction,
   anchorY,
@@ -477,6 +478,8 @@ describe('M2-0202 RE-G10 — right-edge window bounds have one writer', () => {
       },
       IPC: { windowResize: 'window:resize' },
       assertMainWindow: () => {},
+      PAYLOAD,
+      parseIpcPayload,
       getSettings: () => settings,
       setSettings: (patch: Record<string, unknown>) => {
         settingsWrites.push(patch)

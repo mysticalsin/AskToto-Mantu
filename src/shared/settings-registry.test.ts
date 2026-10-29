@@ -30,7 +30,8 @@ describe('settings registry generated from BaseSettingsSchema', () => {
     expect(findSetting('showFullTranscriptInReview')).toMatchObject({ kind: 'boolean', default: false })
     expect(findSetting('providerFallbackOrder')).toMatchObject({ kind: 'array', default: [] })
     expect(findSetting('providerModelsThinking')).toMatchObject({ kind: 'record', default: {} })
-    expect(findSetting('cfAiGatewayId')).toMatchObject({ kind: 'string', max: 128, default: '' })
+    expect(findSetting('asrLanguage')).toMatchObject({ kind: 'string', max: 40, default: 'auto' })
+    expect(findSetting('cfAiGatewayId')).toBeUndefined() // N1: retired with the direct Cloudflare Nova-3 path
     expect(findSetting('operatorReportingExpiresAt')).toMatchObject({ kind: 'number', nullable: true })
   })
 
@@ -41,7 +42,8 @@ describe('settings registry generated from BaseSettingsSchema', () => {
 
   it('gives every key a readable label with acronyms kept upper case', () => {
     expect(findSetting('asrEngine')?.label).toBe('ASR engine')
-    expect(findSetting('cfAiGatewayId')?.label).toBe('CF AI gateway ID')
+    expect(findSetting('customBaseUrl')?.label).toBe('Custom base URL')
+    expect(findSetting('cloudflareAccountId')).toBeUndefined()
     for (const entry of SETTINGS_REGISTRY) expect(entry.label.trim().length, entry.key).toBeGreaterThan(0)
   })
 

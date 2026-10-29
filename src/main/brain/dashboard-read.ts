@@ -9,11 +9,16 @@ import {
   loadAccount,
   loadDeal,
   loadEntitySlugs,
+  loadEntitySlugsOrNull,
   loadMeetingExtraction,
   loadMeetingExtractionSlugs
 } from './store'
 import { resolveMeetingsFolder } from '../transcripts'
 import { mapWithConcurrency } from '../infra/concurrency'
+
+/** Plain-language reason the dashboard shows when the brain folders cannot be listed right now. */
+export const BRAIN_UNREADABLE_COPY =
+  "Mantu Intelligence couldn't read your brain just now. Nothing was changed. Try again in a moment."
 
 /** D8-6: at most this many entity or extraction files are read at once, whatever the size of the brain. */
 const READ_CONCURRENCY = 16
@@ -43,11 +48,14 @@ export async function readBrainDashboard(s: Settings) {
   const [index, graph, personSlugs, accountSlugs, dealSlugs, meetingSlugs] = await Promise.all([
     loadIndexForStatus(s),
     loadGraph(s),
-    loadEntitySlugs(s, 'person'),
-    loadEntitySlugs(s, 'account'),
-    loadEntitySlugs(s, 'deal'),
+    loadEntitySlugsOrNull(s, 'person'),
+    loadEntitySlugsOrNull(s, 'account'),
+    loadEntitySlugsOrNull(s, 'deal'),
     loadMeetingExtractionSlugs(s)
   ])
+  // A folder the storage gateway could not list is "cannot read", not "nothing there": fail the read so the screen
+  // says it could not read the brain and offers Try again, instead of showing "not enough data yet" (STRESS-D1).
+  if (!personSlugs || !accountSlugs || !dealSlugs || !meetingSlugs) throw new Error(BRAIN_UNREADABLE_COPY)
   const [people, accounts, deals, meetings] = await Promise.all([
     mapWithConcurrency(personSlugs, READ_CONCURRENCY, (slug) => loadPerson(s, slug)),
     mapWithConcurrency(accountSlugs, READ_CONCURRENCY, (slug) => loadAccount(s, slug)),

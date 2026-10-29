@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Compile the metis-mac-helper Swift sidecar (native/mac-helper/main.swift → resources/mac-helper/).
+// Compile the metis-mac-helper Swift sidecar (native/mac-helper/*.swift → resources/mac-helper/).
 // Runs in every mac packaging chain BEFORE electron-builder (see package.json predist/dist:local/
 // release:build:mac/release:mas); check-mac-helper.mjs then hard-fails the build if the binary is
 // missing. Non-darwin hosts skip cleanly — the helper is mac-only by definition and Windows packaging
@@ -10,23 +10,15 @@
 // hardenedRuntime pass signs every executable found inside the packed .app (same mechanism as the
 // llama-server and ffmpeg sidecars).
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, rmSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assertMacHelperSpeechUsage } from './lib/mac-helper-privacy.mjs'
+import { macHelperSwiftSources } from './lib/mac-helper-sources.mjs'
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
-const sourceDir = join(repoRoot, 'native', 'mac-helper')
-const source = join(sourceDir, 'main.swift')
-// main.swift is the entry point; every other top-level .swift file in the directory (ComputerControl.swift) is part of
-// the same module and has to be compiled with it, or swiftc fails with "cannot find '<symbol>' in scope".
-const sources = [
-  source,
-  ...readdirSync(sourceDir)
-    .filter((f) => f.endsWith('.swift') && f !== 'main.swift')
-    .sort()
-    .map((f) => join(sourceDir, f))
-]
+// Every top-level Swift file is part of the helper module (main.swift calls into ComputerControl.swift).
+const sources = existsSync(join(repoRoot, 'native', 'mac-helper')) ? macHelperSwiftSources(repoRoot) : []
 const privacyPlist = join(repoRoot, 'native', 'mac-helper', 'Info.plist')
 const outDir = join(repoRoot, 'resources', 'mac-helper')
 const outBinary = join(outDir, 'metis-mac-helper')
@@ -53,7 +45,7 @@ if (process.platform !== 'darwin') {
   process.exit(0)
 }
 
-if (!existsSync(source) || !existsSync(privacyPlist)) {
+if (!sources.some((s) => s.endsWith('main.swift')) || !existsSync(privacyPlist)) {
   console.error('[build-mac-helper] missing Swift source or privacy Info.plist')
   process.exit(1)
 }
@@ -65,10 +57,9 @@ execFileSync('plutil', ['-lint', privacyPlist], { stdio: 'pipe' })
 const wanted = TARGETS.map((t) => t.arch)
 const existing = existsSync(outBinary) ? archesOf(outBinary) : []
 const hasAllSlices = wanted.every((a) => existing.includes(a))
-if (
-  hasAllSlices &&
-  statSync(outBinary).mtimeMs >= Math.max(...sources.map((f) => statSync(f).mtimeMs), statSync(privacyPlist).mtimeMs)
-) {
+// A change to ANY helper source (not just main.swift) must trigger the rebuild.
+const newestInput = Math.max(...sources.map((s) => statSync(s).mtimeMs), statSync(privacyPlist).mtimeMs)
+if (hasAllSlices && statSync(outBinary).mtimeMs >= newestInput) {
   try {
     assertMacHelperSpeechUsage(outBinary, wanted)
     console.log(`[build-mac-helper] universal binary is up to date (${existing.join(', ')}) — skipped`)

@@ -12,10 +12,14 @@
          KEPT ON PURPOSE (SEC-T H3). Direct and owner-channel builds are ad-hoc or QA-certificate signed, so they have
          no shared Team ID: with library validation on, dyld refuses the app's own Electron Framework, the helper
          apps and the sherpa/onnxruntime/sharp addons. It is the inherited entitlement for every helper, so it cannot
-         be dropped for a subset either. What compensates: Electron fuses (NODE_OPTIONS and the inspect flags off, asar
-         integrity + only-load-from-asar on, checked by scripts/check-electron-fuses.mjs) stop a local process from
-         injecting its own code into the signed binary. Removing the entitlement needs a Developer ID build where
-         every library shares one Team ID, plus a real-Mac launch of that build (BLOCKED_EXTERNAL: owner). -->
+         be dropped for a subset either. What compensates is partial: Electron fuses (NODE_OPTIONS and the inspect
+         flags off, asar integrity + only-load-from-asar on, checked by scripts/check-electron-fuses.mjs) stop
+         environment and inspector injection into the Electron main binary and make app.asar tamper-evident. They
+         do NOT cover the helper programs that live outside app.asar (metis-mac-helper, ffmpeg, llama-server,
+         managed Node): those are checked only by codesign and team-id re-verification after an update
+         (src/main/update/helper-reverify.ts) and are not hash-pinned at spawn (SEC-212 W11, see
+         docs/runbooks/operations.md). Removing the entitlement needs a Developer ID build where every library
+         shares one Team ID, plus a real-Mac launch of that build (BLOCKED_EXTERNAL: owner). -->
     <key>com.apple.security.cs.disable-library-validation</key>
     <true/>
     <!-- Microphone — on-device Whisper transcription -->

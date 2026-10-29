@@ -23,8 +23,9 @@
  *      so the lease-verification CODE PATH has something real (a syntactically and cryptographically
  *      valid Ed25519 public key) to run against in dev, in CI, and in tests, without requiring a real
  *      license server to be deployed first. Its matching PRIVATE key is NOT committed anywhere in this
- *      app's shipped source — it lives only in test fixtures that need to sign a lease to exercise
- *      `verifyLease()` (see `license.test.ts` / `license-lease-verify.test.ts`).
+ *      app's shipped source — but it IS committed to this public repository inside test fixtures that sign a
+ *      lease to exercise `verifyLease()` (see `license.test.ts` / `license-lease-verify.test.ts`), so anyone
+ *      can mint a lease for it. A packaged build therefore never falls back to it (SEC-212 W6).
  *
  * THIS MUST NEVER BE TREATED AS PRODUCTION-TRUSTWORTHY: anyone who clones this repository can find
  * `DEV_LEASE_PUBLIC_KEY` and, if they also had (or generated their own) matching private key, mint a
@@ -71,8 +72,13 @@ function readProvisionedPubkey(): string | null {
  *  returns SOMETHING usable; there is no "licensing disabled" state for this function to represent —
  *  that's `licenseGateEnabled` (a setting) and `LICENSE_ENFORCEMENT` (a compile-time constant), not
  *  whether a key happens to be bundled. */
-export function getLicenseLeasePublicKeyRaw(): string {
-  return readProvisionedPubkey() ?? DEV_LEASE_PUBLIC_KEY
+export function getLicenseLeasePublicKeyRaw(): string | null {
+  const provisioned = readProvisionedPubkey()
+  if (provisioned) return provisioned
+  // SEC-212 W6: the dev key's private half is public (committed test fixtures), so a shipped build that was
+  // never provisioned must verify NO lease rather than trust it. `electron` without `defaultApp` is a packaged app.
+  if (process.versions.electron && !process.defaultApp) return null
+  return DEV_LEASE_PUBLIC_KEY
 }
 
 /** True only when a REAL, build-provisioned key is present (not the dev placeholder) — the signal a

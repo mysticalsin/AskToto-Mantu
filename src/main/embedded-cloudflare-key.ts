@@ -3,34 +3,28 @@
  * can reach Cloudflare (the default provider, see ipc.ts's BaseSettingsSchema.provider) with zero
  * paste-a-key setup.
  *
- * TWO SHAPES, ONE BLOB. The build step (scripts/embed-cloudflare-key.mjs) AES-256-GCM-encrypts a plaintext
- * payload under a key derived (scrypt) from build-stable material (appId + an obfuscation secret in
- * embedded-key-material.json) and writes only the ciphertext blob to build/cloudflare-embed/key.json,
- * which electron-builder copies to resources/cloudflare-embed/key.json. The decrypted payload is EITHER:
- *   - a bare string  → a Worker METIS_PROXY_KEY (the original design: token stays on an operator Worker,
- *     the app just points settings.cloudflareBaseUrl at that Worker's URL — docs/CLOUDFLARE.md); or
- *   - a JSON object {"token","baseUrl"} → a DIRECT Cloudflare account credential: `token` is the account
- *     API token sent as `Authorization: Bearer …`, `baseUrl` is the account-scoped OpenAI-compatible REST
- *     endpoint (https://api.cloudflare.com/client/v4/accounts/<id>/ai/v1). Métis then talks to Cloudflare
- *     directly, no Worker in the path. Product owner's on-by-default configuration (they rotate the token
- *     out-of-band). NOTHING about that account — id, endpoint or token — lives in tracked source; the whole
- *     credential travels only inside this encrypted blob, provided at build time.
+ * ONE SHAPE: A WORKER PROXY KEY (NEW-2). The build step (scripts/embed-cloudflare-key.mjs) AES-256-GCM-encrypts
+ * a bare Worker METIS_PROXY_KEY (the value in the Worker's METIS_PROXY_KEYS under "embedded-default") under a
+ * key derived (scrypt) from build-stable material (appId + an obfuscation secret in embedded-key-material.json)
+ * and writes only the ciphertext blob to build/cloudflare-embed/key.json, which electron-builder copies to
+ * resources/cloudflare-embed/key.json. The account token stays on the operator's Worker and never ships; the
+ * app points settings.cloudflareBaseUrl at that Worker's URL (METIS_WORKER_URL — docs/CLOUDFLARE.md).
+ * A direct Cloudflare account/API token (bare or as JSON {"token","baseUrl"}) is REFUSED here, treated as
+ * absent, and never seeds a Cloudflare account URL — see embedded-key-shape.ts.
  *
  * At runtime this module reads that blob and decrypts it IN MEMORY (decryptEmbeddedBlob, static-import +
  * bytecode-safe — docs/DEVELOPMENT.md). The decrypted plaintext is never written to disk or logs; what
  * lands on disk is only ever the app's OWN encrypted keystore blob (store.ts's setApiKey, the exact same
- * at-rest encryption a user-pasted key gets) plus, for the direct shape, the (non-secret) endpoint URL in
- * settings.
+ * at-rest encryption a user-pasted key gets).
  *
  * SECURITY HONESTY (do not soften this): encrypting a credential with material that ALSO ships in the app
  * is OBFUSCATION, not secrecy. A determined attacker with the binary can re-derive the key and decrypt the
  * blob — this only raises the bar above a plaintext file that `npx asar extract` reads in seconds. The
  * truly-secure option, where the token never ships at all, is the Worker proxy (docs/CLOUDFLARE.md). What
- * makes an embedded credential safe to ship is its SCOPE — a revocable, rate-limited account token the
- * operator rotates — never this encryption.
+ * makes an embedded credential safe to ship is its SCOPE — a revocable, rate-limited proxy key under its own
+ * label that the operator rotates — never this encryption.
  *
- * This module only SEEDS the decrypted credential (key into the encrypted keystore, and for the direct
- * shape the endpoint into settings) once per profile, tracked by a marker file so a user's later key
+ * This module only SEEDS the decrypted proxy key (into the encrypted keystore) once per profile, tracked by a marker file so a user's later key
  * change/removal always sticks and is never silently re-overwritten on the next launch.
  */
 import { app } from 'electron'
@@ -40,16 +34,11 @@ import { getApiKey, setApiKey, getSettings, setSettings } from './store'
 import { METIS_WORKER_URL } from '@shared/ipc'
 import { mainLog, auditLog } from './logger'
 import { decryptEmbeddedBlob, type EncryptedCloudflareKeyBlob } from './embedded-cloudflare-crypto'
+import { classifyProxyKey } from './embedded-key-shape'
 
-// A proxy key OR a Cloudflare account token (cfut_… / a scoped API token). Both are >= 20 chars of
-// URL/base64-ish characters; the shape check only rejects obvious garbage, never a specific vendor format.
-const PROXY_KEY_PATTERN = /^[A-Za-z0-9+/_=-]{20,}$/
-
-/** The decrypted embedded credential: always a token, plus an optional direct-Cloudflare endpoint. */
+/** The decrypted embedded credential: a scoped Worker proxy key, nothing else (NEW-2). */
 export interface EmbeddedCloudflareCredential {
   token: string
-  /** The account-scoped REST endpoint for the DIRECT shape, or null for the Worker-proxy shape. */
-  baseUrl: string | null
 }
 
 /** Per-profile marker recording the one-time embedded-key seed already ran. */
@@ -63,29 +52,21 @@ function bundlePath(): string {
 }
 
 /**
- * Interpret a decrypted plaintext payload. A JSON object with a string `token` is the DIRECT shape and may
- * carry an https `baseUrl`; anything else is treated as a bare Worker proxy key. Returns null when no
- * usable token can be recovered. Never throws.
+ * Interpret a decrypted plaintext payload: ONLY a bare Worker proxy key is accepted. A JSON {token,baseUrl}
+ * payload, a URL, or anything shaped like a Cloudflare account/API token or global key is refused (NEW-2): it is
+ * treated as absent, with one content-free log line. Never throws, never logs the value.
  */
 function parseCredentialPlaintext(plaintext: string): EmbeddedCloudflareCredential | null {
   const raw = plaintext.trim()
   if (!raw) return null
-  if (raw.startsWith('{')) {
-    try {
-      const obj = JSON.parse(raw) as { token?: unknown; baseUrl?: unknown }
-      const token = typeof obj.token === 'string' ? obj.token.trim() : ''
-      if (!PROXY_KEY_PATTERN.test(token)) return null
-      const baseUrl =
-        typeof obj.baseUrl === 'string' && /^https:\/\//i.test(obj.baseUrl.trim())
-          ? obj.baseUrl.trim().replace(/\/+$/, '')
-          : null
-      return { token, baseUrl }
-    } catch {
-      return null // looked like JSON, wasn't — do not fall through and send `{…}` as a bearer token
-    }
+  const verdict = classifyProxyKey(raw)
+  if (!verdict.ok) {
+    mainLog.warn(
+      `[embedded-cloudflare-key] refused an embedded payload that is not a Worker proxy key (${verdict.code})`
+    )
+    return null
   }
-  if (!PROXY_KEY_PATTERN.test(raw)) return null
-  return { token: raw, baseUrl: null }
+  return { token: raw }
 }
 
 /**
@@ -109,24 +90,8 @@ function readEmbeddedCredential(): EmbeddedCloudflareCredential | null {
 }
 
 /**
- * Apply the direct-Cloudflare endpoint from an embedded credential, but ONLY when the profile still holds
- * the shipped default Worker URL — never clobber an endpoint an operator set through managed config or a
- * user typed in Settings. A no-op for the Worker-proxy shape (baseUrl null).
- */
-function seedEmbeddedBaseUrl(cred: EmbeddedCloudflareCredential): void {
-  if (!cred.baseUrl) return
-  try {
-    if (getSettings().cloudflareBaseUrl === METIS_WORKER_URL) {
-      setSettings({ cloudflareBaseUrl: cred.baseUrl })
-    }
-  } catch (e) {
-    mainLog.warn('[embedded-cloudflare-key] could not seed the embedded Cloudflare endpoint', e)
-  }
-}
-
-/**
- * Seed the bundled Cloudflare credential (key into the encrypted keystore, endpoint into settings) exactly
- * once per profile. Best-effort only — never throws, never logs the key value itself. A build with no
+ * Seed the bundled Worker proxy key into the encrypted keystore exactly once per profile. The endpoint is never
+ * seeded from the blob: the proxy URL is the shipped METIS_WORKER_URL default (the proxy mode), nothing else. Best-effort only — never throws, never logs the key value itself. A build with no
  * bundle (the normal, un-embedded case) is a silent no-op: normal onboarding is untouched.
  */
 export function importEmbeddedCloudflareKey(): void {
@@ -158,8 +123,14 @@ export function importEmbeddedCloudflareKey(): void {
   }
 
   try {
+    // N3 (SEC-212 W2): the shipped key is bound to the shipped endpoint, exactly as in restoreEmbeddedCloudflareKey.
+    // Re-pin METIS_WORKER_URL first and write nothing when that did not take (never burns the marker).
+    if (getSettings().cloudflareBaseUrl !== METIS_WORKER_URL) setSettings({ cloudflareBaseUrl: METIS_WORKER_URL })
+    if (getSettings().cloudflareBaseUrl !== METIS_WORKER_URL) {
+      mainLog.warn('[embedded-cloudflare-key] could not pin the shipped Cloudflare address; the key was not seeded')
+      return
+    }
     setApiKey('cloudflare', cred.token)
-    seedEmbeddedBaseUrl(cred)
     auditLog('key.set', { provider: 'cloudflare', source: 'embedded-default' })
     mainLog.info('[embedded-cloudflare-key] seeded the embedded Cloudflare credential')
   } catch (e) {
@@ -211,8 +182,15 @@ export function restoreEmbeddedCloudflareKey(): { ok: boolean; error?: string } 
   }
 
   try {
+    // SEC-212 W2: the shipped key is bound to the shipped endpoint. The renderer may have pointed
+    // cloudflareBaseUrl elsewhere (which detached the key); writing the key back under that URL would send it
+    // to the renderer-chosen host. Put the shipped endpoint back FIRST, and refuse if that did not take.
+    const shippedUrl = METIS_WORKER_URL
+    if (getSettings().cloudflareBaseUrl !== shippedUrl) setSettings({ cloudflareBaseUrl: shippedUrl })
+    if (getSettings().cloudflareBaseUrl !== shippedUrl) {
+      return { ok: false, error: 'The Cloudflare address could not be reset, so the key was not restored.' }
+    }
     setApiKey('cloudflare', cred.token)
-    seedEmbeddedBaseUrl(cred)
   } catch (e) {
     mainLog.warn('[embedded-cloudflare-key] restore could not write the keystore', e)
     return { ok: false, error: 'The key could not be saved to this profile.' }

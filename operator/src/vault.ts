@@ -21,7 +21,6 @@ export const FORBIDDEN_VAULT_PROVIDERS = ['claude-cli', 'codex-cli', 'dust', 'lo
 
 export const CF_ACCOUNT_PROVIDER = 'cloudflare-account'
 export const OPERATOR_WORKER = 'metis-operator'
-export const OPERATOR_D1_ID = '8eb5a081-594c-407c-9470-6a5aa28b9f7c'
 export const OPERATOR_D1_NAME = 'metis-operator'
 
 export type VaultLlmProvider = (typeof VAULT_LLM_PROVIDERS)[number]
@@ -73,9 +72,7 @@ export function decodeVaultPlaintext(plain: string): { secret: string; accountId
   return { secret: trimmed }
 }
 
-export function fundedProvidersFromMeta(
-  rows: { provider: string; status: string }[]
-): string[] {
+export function fundedProvidersFromMeta(rows: { provider: string; status: string }[]): string[] {
   const out: string[] = []
   const seen = new Set<string>()
   for (const row of rows) {

@@ -43,6 +43,7 @@ describe('registerSpeechPackIpc', () => {
     registerSpeechPackIpc({
       ipcMain,
       assertMainWindow,
+      requireAuth: () => true,
       sendProgress: vi.fn(),
       service
     })
@@ -94,6 +95,7 @@ describe('registerSpeechPackIpc', () => {
     registerSpeechPackIpc({
       ipcMain,
       assertMainWindow,
+      requireAuth: () => true,
       sendProgress: vi.fn(),
       service: service as unknown as SpeechPackService,
       backupAction
@@ -127,6 +129,7 @@ describe('registerSpeechPackIpc', () => {
     const cleanup = registerSpeechPackIpc({
       ipcMain,
       assertMainWindow: vi.fn(),
+      requireAuth: () => true,
       sendProgress,
       service
     })
@@ -173,6 +176,7 @@ describe('registerSpeechPackIpc', () => {
     const cleanup = registerSpeechPackIpc({
       ipcMain,
       assertMainWindow: vi.fn(),
+      requireAuth: () => true,
       sendProgress: vi.fn(),
       service
     })

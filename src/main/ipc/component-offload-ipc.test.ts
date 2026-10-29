@@ -35,7 +35,7 @@ describe('registerComponentOffloadIpc (G87)', () => {
       if (event !== trusted) throw denied
     })
     const service = makeService()
-    registerComponentOffloadIpc({ ipcMain, assertMainWindow, service })
+    registerComponentOffloadIpc({ ipcMain, assertMainWindow, requireAuth: () => true, service })
 
     for (const channel of Object.values(COMPONENT_OFFLOAD_IPC)) {
       expect(() => handlers.get(channel)?.(eventFrom({}), { componentId: 'whisper' })).toThrow(denied)
@@ -62,7 +62,7 @@ describe('registerComponentOffloadIpc (G87)', () => {
       freeBytes: async () => null,
       receipts: { list: async () => [], append: async () => undefined }
     })
-    registerComponentOffloadIpc({ ipcMain, assertMainWindow: vi.fn(), service })
+    registerComponentOffloadIpc({ ipcMain, assertMainWindow: vi.fn(), requireAuth: () => true, service })
     const trusted = eventFrom({})
     await expect(handlers.get(COMPONENT_OFFLOAD_IPC.preview)?.(trusted, { componentId: '../..' })).resolves.toEqual({
       ok: false,
@@ -80,7 +80,12 @@ describe('registerComponentOffloadIpc (G87)', () => {
 
   it('removes stale handlers on registration and cleanup removes all of them once', () => {
     const { ipcMain, handlers, removeHandler } = makeIpc()
-    const cleanup = registerComponentOffloadIpc({ ipcMain, assertMainWindow: vi.fn(), service: makeService() })
+    const cleanup = registerComponentOffloadIpc({
+      ipcMain,
+      assertMainWindow: vi.fn(),
+      requireAuth: () => true,
+      service: makeService()
+    })
     const channels = Object.values(COMPONENT_OFFLOAD_IPC)
     expect(removeHandler.mock.calls.map(([channel]) => channel)).toEqual(channels)
     expect([...handlers.keys()].sort()).toEqual([...channels].sort())

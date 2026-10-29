@@ -14,6 +14,7 @@ import {
   reliabilityByOwner,
   stanceMix,
 } from '../lib/ledgerstats'
+import { winLossThemes } from '../lib/winloss'
 import { BarRow, Sparkline, StackedBar, StatTile, WeeklyBars } from '../components/charts'
 
 interface Props {
@@ -73,6 +74,8 @@ export function StatsView({ data }: Props) {
       .sort((a, b) => b[1] - a[1])
       .map(([category, count]) => ({ category, count, max }))
   }, [allClaims])
+
+  const winLoss = useMemo(() => winLossThemes(data), [data])
 
   const stanceByCategory = useMemo(() => stanceMix(allClaims), [allClaims])
 
@@ -216,6 +219,59 @@ export function StatsView({ data }: Props) {
               </div>
             </Card>
           </div>
+        )}
+      </Section>
+
+      {/* Win/loss themes: ONLY deals marked won or lost count (see lib/winloss.ts). */}
+      <Section title="Why deals are won or lost">
+        {winLoss.wonDeals + winLoss.lostDeals === 0 ? (
+          <Empty text="No deals marked won or lost yet. Mark outcomes in Métis to see why customers choose you or walk away." />
+        ) : (
+          <>
+            <p className="mb-3 text-xs text-white/45">
+              Only deals marked won or lost count ({winLoss.wonDeals} won, {winLoss.lostDeals} lost). Won deals show
+              their positive signals; lost deals show their objections. These are signals recorded on the deal, not proof
+              of cause.
+            </p>
+            <div className="grid gap-4 md:grid-cols-2">
+              {(
+                [
+                  { title: 'Why customers choose us', themes: winLoss.won, marked: winLoss.wonDeals, color: 'var(--color-band-positive)', none: 'No positive signals recorded on won deals yet.' },
+                  { title: 'Why they walk away', themes: winLoss.lost, marked: winLoss.lostDeals, color: 'var(--color-band-negative)', none: 'No objections recorded on lost deals yet.' },
+                ] as const
+              ).map((col) => {
+                const max = Math.max(1, ...col.themes.map((t) => t.deals))
+                return (
+                  <Card key={col.title}>
+                    <CardLabel>{col.title}</CardLabel>
+                    {col.themes.length === 0 ? (
+                      <Empty text={col.marked === 0 ? 'No deals marked yet.' : col.none} />
+                    ) : (
+                      <div className="space-y-4">
+                        {col.themes.map((t, i) => (
+                          <div key={t.category}>
+                            <BarRow
+                              label={categoryLabel[t.category]}
+                              value={t.deals}
+                              max={max}
+                              color={col.color}
+                              valueLabel={`${t.deals} deal${t.deals === 1 ? '' : 's'} · ${t.accounts} account${t.accounts === 1 ? '' : 's'}`}
+                              delay={i * 0.05}
+                            />
+                            <ul className="mt-1.5 space-y-0.5 pl-[9.5rem] text-[11px] italic text-white/45">
+                              {t.quotes.map((q) => (
+                                <li key={q}>“{q}”</li>
+                              ))}
+                            </ul>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </Card>
+                )
+              })}
+            </div>
+          </>
         )}
       </Section>
 

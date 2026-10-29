@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { AlertCircle, RotateCcw, Trash2 } from 'lucide-react'
 import type { PreservedBrainIndexCopy, PublicSettings } from '@shared/ipc'
+import { DELETE_ALL_MEETINGS_SETTINGS_DESC } from '@shared/delete-all-copy'
 import { Section } from '../../ui/Section'
 import { ctl } from '../../ui/ctl'
 import { useConfirm, type ConfirmFn } from '../../ui/confirm-context'
@@ -151,9 +152,9 @@ export function DangerZoneSection({
       </select>
       <div className="mt-4 flex items-start justify-between gap-3 rounded-lg border border-[var(--cl-destructive)]/30 bg-[var(--cl-destructive)]/5 px-3 py-2.5">
         <div className="min-w-0">
-          <div className="text-[13px] font-medium text-[color:var(--cl-foreground)]">Delete all my data</div>
+          <div className="text-[13px] font-medium text-[color:var(--cl-foreground)]">Delete all my meetings</div>
           <div className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-            Permanently removes every saved meeting, note, and the knowledge graph from this device. Cannot be undone.
+            {DELETE_ALL_MEETINGS_SETTINGS_DESC}
           </div>
         </div>
         <button

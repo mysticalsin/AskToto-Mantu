@@ -3,6 +3,7 @@ import { ConversationReplySchema } from './conversation/conversation-session'
 export { MetisCommandCancellationSchema, MetisCommandConfirmationSchema } from './metis-command-contract'
 export type { MetisCommandCancellation, MetisCommandConfirmation, MetisCommandState } from './metis-command-contract'
 import { AttachmentSendFieldsSchema } from './attachments'
+import { classifyProxyKey, isCloudflareControlPlaneUrl } from './proxy-key-shape'
 import { McpConnectionSchema } from './mcp-connections'
 import { TranscriptLineSchema, type TranscriptLine } from './transcript-line'
 import { CloudSpeechSettingsSchema, DEFAULT_CLOUD_SPEECH_SETTINGS } from './broker-speech-settings'
@@ -960,6 +961,10 @@ export const BaseSettingsSchema = z.object({
   cloudflareBaseUrl: z
     .string()
     .refine((v) => v === '' || /^https:\/\//i.test(v), 'Cloudflare Worker endpoint must be an https:// URL')
+    .refine(
+      (v) => !isCloudflareControlPlaneUrl(v),
+      'Cloudflare Worker endpoint must be your Worker URL, not a Cloudflare API host'
+    )
     .default(METIS_WORKER_URL),
   // Per-provider THINKING-tier model override (parallel to providerModels). For Dust this is the
   // thinking agent sId. Empty → fall back to the provider's built-in think model. See shared/routing.ts.
@@ -1137,17 +1142,7 @@ export const BaseSettingsSchema = z.object({
   asrEngine: z.enum(['whisper', 'parakeet', 'apple']).default('parakeet'),
   ...CloudSpeechSettingsSchema.shape,
   ...VOICE_SETTINGS_SHAPE,
-  /** Cloudflare AI Gateway id for Nova-3 live WS (verifyDefaultGatewayPrivacy uses `default`); blank falls through env then `default`. Not a secret. */
-  cfAiGatewayId: z.string().max(128).default(''),
-  /**
-   * Cloudflare account id (32 hex) when cloudflareBaseUrl is a Worker proxy without /accounts/<id>/.
-   * Same honesty as Operator / Portal Keys paste (token + accountId). Not a secret.
-   */
-  cloudflareAccountId: z
-    .string()
-    .max(64)
-    .default('')
-    .refine((v) => v === '' || /^[a-f0-9]{32}$/i.test(v.trim()), 'Cloudflare account id must be 32 hex characters'),
+  // N1: no Cloudflare account id / AI Gateway id settings on purpose (retired direct Nova-3 path); unknown keys strip.
   // Spoken-language hint for transcription: 'auto' (per-window detect) or a language display name from
   // Settings' LANGUAGE_OPTIONS ('Portuguese', …). Pins Whisper's decoder and Apple Speech's recognizer
   // locale; Parakeet always auto-detects. Exists because per-window auto-detect on the compact bundled
@@ -1674,8 +1669,6 @@ export const DEFAULT_SETTINGS: Settings = {
   asrEngine: 'parakeet',
   ...DEFAULT_CLOUD_SPEECH_SETTINGS,
   ...DEFAULT_VOICE_SETTINGS,
-  cfAiGatewayId: '',
-  cloudflareAccountId: '',
   asrLanguage: 'auto',
   asrLastFallbackAt: null,
   asrWebgpuFallbackAt: null,
@@ -1828,10 +1821,16 @@ export interface RecallHit extends MeetingSummary {
   score: number
 }
 
-export const SetApiKeyPayloadSchema = z.object({
-  provider: ProviderIdSchema,
-  key: z.string()
-})
+export const SetApiKeyPayloadSchema = z
+  .object({
+    provider: ProviderIdSchema,
+    key: z.string()
+  })
+  .refine((v) => v.provider !== 'cloudflare' || !v.key.trim() || classifyProxyKey(v.key).ok, {
+    // N1: the cloudflare slot holds a Worker proxy key only; never a Cloudflare account token, JSON or URL.
+    message: 'That is not a Métis proxy key. Cloudflare account tokens are not accepted here.',
+    path: ['key']
+  })
 
 export const ClearApiKeyPayloadSchema = z.object({
   provider: ProviderIdSchema

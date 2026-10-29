@@ -48,7 +48,7 @@ import { ExpandableSection, Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
 import { CustomEndpointField } from './CustomEndpointField'
 import { DustSetup } from './DustSetup'
-import { PROFILE_CREDENTIAL_STORE, apiKeyStorageNote, isProfileUnlockError } from './credential-store'
+import { profileCredentialStore, apiKeyStorageNote, isProfileUnlockError } from './credential-store'
 import { prettyModel, providerLimitLabel } from './ai-section-labels'
 import { pickReadyProvider } from './provider-readiness'
 
@@ -531,8 +531,9 @@ export function AiSection({
             <div className="flex items-start gap-1.5 text-[color:var(--cl-foreground)]">
               <ShieldCheck size={13} className="mt-0.5 shrink-0 text-[color:var(--cl-primary)]" />
               <span>
-                This install cannot unlock the existing encrypted profile. You can restore {PROFILE_CREDENTIAL_STORE}{' '}
-                access and try again, or create a fresh local profile while Métis preserves the old encrypted data.
+                This install cannot unlock the existing encrypted profile. You can restore{' '}
+                {profileCredentialStore(settings)} access and try again, or create a fresh local profile while Métis
+                preserves the old encrypted data.
               </span>
             </div>
             <button
@@ -857,47 +858,10 @@ export function AiSection({
             </div>
           ) : null}
           {restoreMsg && <div className="mt-2 text-[12px] text-[color:var(--cl-foreground)]">{restoreMsg}</div>}
-          <div className="mt-3 flex flex-col gap-2 border-t border-[var(--cl-input)] pt-3">
-            <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-              Nova live speech uses the same vault shape as Operator Keys: a Cloudflare account API token (seated above
-              or via Operator), an account id, and an optional AI Gateway id. Blank gateway uses default (same as
-              Operator verifyDefaultGatewayPrivacy).
-            </p>
-            <label className="flex flex-col gap-1 text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
-              Cloudflare account id
-              <ManagedChip keys={settings.managedKeys} k="cloudflareAccountId" />
-              <LazyInput
-                value={settings.cloudflareAccountId ?? ''}
-                disabled={settings.managedKeys.includes('cloudflareAccountId')}
-                onCommit={(v) => patch({ cloudflareAccountId: v.trim() })}
-                placeholder="32 hex characters"
-                aria-label="Cloudflare account id"
-                className={[
-                  'w-full',
-                  ctl,
-                  settings.managedKeys.includes('cloudflareAccountId') ? 'opacity-60' : ''
-                ].join(' ')}
-              />
-            </label>
-            <label className="flex flex-col gap-1 text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
-              CF AI Gateway id
-              <ManagedChip keys={settings.managedKeys} k="cfAiGatewayId" />
-              <LazyInput
-                value={settings.cfAiGatewayId ?? ''}
-                disabled={settings.managedKeys.includes('cfAiGatewayId')}
-                onCommit={(v) => patch({ cfAiGatewayId: v.trim() })}
-                placeholder="default"
-                aria-label="CF AI Gateway id"
-                className={['w-full', ctl, settings.managedKeys.includes('cfAiGatewayId') ? 'opacity-60' : ''].join(
-                  ' '
-                )}
-              />
-            </label>
-            <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-              Account-scoped base URL (.../accounts/&lt;id&gt;/ai/v1) also works; when the Worker proxy URL has no
-              account path, set the account id here.
-            </p>
-          </div>
+          <p className="mt-3 border-t border-[var(--cl-input)] pt-3 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+            This seat holds only the Métis proxy key. Cloudflare account tokens and account ids are not used here, and
+            live speech never uses this key.
+          </p>
         </Section>
       )}
 

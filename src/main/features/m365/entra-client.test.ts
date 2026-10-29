@@ -146,6 +146,125 @@ describe('production Entra client is bound to the session account [REVIEW-S1011-
   })
 })
 
+describe('resourceToken: a resource-scoped bearer for custom MCP, session account only [FEATURE-MATRIX G/R7]', () => {
+  const SCOPE = 'api://00000000-0000-4000-8000-000000000001/Mcp.Read'
+  type Binding = { tenantId: string; allowedDomain: string } | null
+  const make = (accounts: Acct[], email: string | null, binding: Binding) => {
+    const stub = stubPca(accounts)
+    const c = createMsalEntraClient({
+      sessionEmail: () => email,
+      binding: () => binding,
+      pca: async () => stub.pca
+    })
+    return { ...stub, client: c }
+  }
+  const GOOD = { tenantId: 'tenant-a', allowedDomain: 'contoso.test' }
+
+  it('returns the session account token for exactly the requested scope', async () => {
+    const t = make([acct('stranger@contoso.test'), acct('alice@contoso.test')], 'alice@contoso.test', GOOD)
+    expect(await t.client.resourceToken(SCOPE)).toEqual({ ok: true, token: 'AT-2' })
+    expect(t.silentFor).toEqual(['alice@contoso.test'])
+  })
+
+  it('refuses Microsoft-owned, .All, .default and bare scopes without contacting MSAL', async () => {
+    const t = make([acct('alice@contoso.test')], 'alice@contoso.test', GOOD)
+    for (const s of [
+      'https://graph.microsoft.com/Mail.Read',
+      'https://contoso.sharepoint.com/Sites.Read',
+      'https://management.azure.com/user_impersonation',
+      'api://00000000-0000-4000-8000-000000000001/.default',
+      'api://00000000-0000-4000-8000-000000000001/Files.Read.All',
+      'Mail.Read'
+    ]) {
+      expect((await t.client.resourceToken(s)).ok).toBe(false)
+    }
+    expect(t.silentFor).toEqual([])
+  })
+
+  it('fails closed with no session, no cached session account, no config or a domain outside the allowed one', async () => {
+    const cases: Array<[Acct[], string | null, Binding]> = [
+      [[acct('alice@contoso.test')], null, GOOD],
+      [[acct('stranger@contoso.test')], 'alice@contoso.test', GOOD],
+      [[acct('alice@contoso.test')], 'alice@contoso.test', null],
+      [[acct('alice@other.test')], 'alice@other.test', GOOD],
+      [[acct('alice@contoso.test.evil.test')], 'alice@contoso.test.evil.test', GOOD]
+    ]
+    for (const [accounts, email, binding] of cases) {
+      const t = make(accounts, email, binding)
+      const out = await t.client.resourceToken(SCOPE)
+      expect(out).toEqual({ ok: false, kind: 'interaction_required' })
+      expect(t.silentFor).toEqual([])
+    }
+  })
+
+  it('fails closed when the tenant differs (cached account or the token result)', async () => {
+    const wrongCached = make([acct('alice@contoso.test')], 'alice@contoso.test', { ...GOOD, tenantId: 'tenant-b' })
+    expect(await wrongCached.client.resourceToken(SCOPE)).toEqual({ ok: false, kind: 'interaction_required' })
+
+    const wrongResult = make([acct('alice@contoso.test')], 'alice@contoso.test', GOOD)
+    wrongResult.pca.acquireTokenSilent = async (req) => ({
+      scopes: [],
+      account: { ...(req.account as Acct), tenantId: 'tenant-b' },
+      idTokenClaims: { tid: 'tenant-b' },
+      accessToken: 'AT-LEAK'
+    })
+    const out = await wrongResult.client.resourceToken(SCOPE)
+    expect(out).toEqual({ ok: false, kind: 'interaction_required' })
+    expect(JSON.stringify(out)).not.toContain('AT-LEAK')
+  })
+
+  it('fails closed when the token result is for a different account than the session', async () => {
+    const t = make([acct('alice@contoso.test')], 'alice@contoso.test', GOOD)
+    t.pca.acquireTokenSilent = async () => ({
+      scopes: [],
+      account: acct('bob@contoso.test'),
+      idTokenClaims: { tid: 'tenant-a' },
+      accessToken: 'AT-LEAK'
+    })
+    expect(await t.client.resourceToken(SCOPE)).toEqual({ ok: false, kind: 'interaction_required' })
+  })
+
+  it.each([
+    ['AADSTS65001 consent', 'needs_admin_consent'],
+    ['invalid_grant', 'expired'],
+    ['socket hang up', 'transient']
+  ])('classifies a failure (%s) to %s and carries no text', async (msg, kind) => {
+    const t = make([acct('alice@contoso.test')], 'alice@contoso.test', GOOD)
+    t.pca.acquireTokenSilent = async () => {
+      throw new Error(`${msg} AT-LEAK`)
+    }
+    const out = await t.client.resourceToken(SCOPE)
+    expect(out).toEqual({ ok: false, kind })
+  })
+
+  it('an empty token is expired, never ok', async () => {
+    const t = make([acct('alice@contoso.test')], 'alice@contoso.test', GOOD)
+    t.pca.acquireTokenSilent = async (req) => ({
+      scopes: [],
+      account: req.account,
+      idTokenClaims: { tid: 'tenant-a' },
+      accessToken: ''
+    })
+    expect(await t.client.resourceToken(SCOPE)).toEqual({ ok: false, kind: 'expired' })
+  })
+
+  it('never forces a refresh or an interactive prompt (silent, per call)', async () => {
+    const t = make([acct('alice@contoso.test')], 'alice@contoso.test', GOOD)
+    const seen: Array<{ forceRefresh: boolean; scopes: string[] }> = []
+    const original = t.pca.acquireTokenSilent
+    t.pca.acquireTokenSilent = async (req) => {
+      seen.push({ forceRefresh: req.forceRefresh, scopes: req.scopes })
+      return original(req)
+    }
+    await t.client.resourceToken(SCOPE)
+    await t.client.resourceToken(SCOPE)
+    expect(seen).toEqual([
+      { forceRefresh: false, scopes: [SCOPE] },
+      { forceRefresh: false, scopes: [SCOPE] }
+    ])
+  })
+})
+
 describe('removeResearchAccounts keeps the shared sign-in [REVIEW-S1213-S12-3]', () => {
   it('removes stray accounts but never the session account', async () => {
     const t = client([acct('stranger@contoso.test'), acct('alice@contoso.test')], 'alice@contoso.test')

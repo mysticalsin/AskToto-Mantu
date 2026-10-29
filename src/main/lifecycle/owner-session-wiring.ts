@@ -54,7 +54,7 @@ import { createMainOwnerSessionAuthority, type OwnerSessionAuthority } from './o
 import { bootstrapConnectorAccounts } from '../features/connectors'
 import { bootstrapHome } from '../features/home'
 import { bootstrapCustomMcp } from '../features/custom-mcp'
-import { bootstrapM365 } from '../features/m365'
+import { bootstrapM365, createSessionEntraTokenSource } from '../features/m365'
 import { openConnectorConfirmWindow } from './connector-confirm-window-wiring'
 
 export interface OwnerSessionWiringDeps {
@@ -133,7 +133,9 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     assertMainWindow,
     requireAuth: () => requireAuth(),
     ownerSession,
-    userDataPath: () => app.getPath('userData')
+    userDataPath: () => app.getPath('userData'),
+    // Entra bearer for owner-registered remote servers: session account only, per call, fail closed (CAP-30 G).
+    entraTokens: createSessionEntraTokenSource()
   })
   // Microsoft 365 connect (Settings only; Ask does not use it yet): the admin policy decides (default deny, decision (a)).
   bootstrapM365({

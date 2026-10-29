@@ -112,6 +112,15 @@ describe('windows keystore — the forced local keystore is darwin-only', () => 
     expect(assignments[0]).toMatch(/process\.platform === 'darwin'/)
   })
 
+  it('SEC-212 W3: the planted-variable strip is imported before the darwin default is applied', () => {
+    // ES imports evaluate before index.ts's own body, so a side-effect import placed above it runs first.
+    const strip = source.indexOf("import './local-keystore-env-boot'")
+    const mac = source.indexOf("process.platform === 'darwin' && !process.env.ASKTOTO_LOCAL_KEYSTORE")
+    expect(strip).toBeGreaterThan(-1)
+    expect(mac).toBeGreaterThan(-1)
+    expect(strip).toBeLessThan(mac)
+  })
+
   it('still honours an explicit operator/QA override on both platforms (nullish-assign, not assign)', () => {
     expect(source).toMatch(/ASKTOTO_LOCAL_KEYSTORE \?\?= '1'/)
     expect(source).not.toMatch(/ASKTOTO_LOCAL_KEYSTORE = '1'/)

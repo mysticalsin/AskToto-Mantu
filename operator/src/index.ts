@@ -527,11 +527,15 @@ async function routeRequest(request: Request, env: Env, ctx: AccessCtx, opts: Ha
       return json({ ok: false, error: 'rate limited', retryAfterMs: RATE_WINDOW_MS }, 429)
     }
     const geo = opts.geo ?? geoFromRequest(request)
+    if ((url.pathname === '/v1/heartbeat' || url.pathname === '/v1/ingest') && !isJsonObjectBody(bodyText)) {
+      // A validly signed device can still send junk: refuse it as a client error, never a Worker 500 (STRESS-D4).
+      return json({ ok: false, error: 'invalid body' }, 400)
+    }
     if (url.pathname === '/v1/heartbeat') return heartbeat(store, hmac.deviceId, bodyText, now, geo, hmac.license)
     if (url.pathname === '/v1/skills/manifest') return manifest(store)
     if (url.pathname === '/v1/integrations') {
       if (request.method !== 'GET') return json({ ok: false, error: 'method not allowed' }, 405)
-      return handleIntegrationsSeat(store, env, hmac.deviceId, now)
+      return handleIntegrationsSeat(store, env, hmac.deviceId, now, fetch, !!hmac.license) // H2: no licence = no direct credentials
     }
     if (url.pathname === '/v1/model-policy') {
       if (request.method !== 'GET') return json({ ok: false, error: 'method not allowed' }, 405)
@@ -608,18 +612,30 @@ async function adminRoute(
 
 /** Legacy-HMAC heartbeats carry no verified licence, so a body-supplied licence id is only a claim: keep it
  * only when that issued licence is already bound to this very device (SEC-A3-N3). Anything else is dropped,
- * so a leaked jti can neither borrow another seat's tier nor lock the rightful device out. */
+ * so a leaked jti can neither borrow another seat's tier nor lock the rightful device out (heartbeat AND ingest, NEW-1). */
 async function dropUnprovenLicenseClaim(
   store: OperatorStore,
   deviceId: string,
-  body: Record<string, unknown>
+  body: Record<string, unknown>,
+  license?: VerifiedDeviceLicense
 ): Promise<void> {
+  if (license) return
   const claimed = parseLicenseId(body.licenseId)
   const issued = claimed ? await store.getIssuedLicense(claimed) : null
-  if (issued && issued.activated_device === deviceId) return
-  delete body.licenseId
-  delete body.license
-  delete body.licenseLast4
+  if (!(issued && issued.activated_device === deviceId)) {
+    for (const k of ['licenseId', 'license', 'licenseLast4']) delete body[k]
+  }
+}
+
+/** True when the body is empty or a JSON object (not null, an array or a scalar). Never throws. */
+function isJsonObjectBody(bodyText: string): boolean {
+  if (!bodyText) return true
+  try {
+    const parsed: unknown = JSON.parse(bodyText)
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+  } catch {
+    return false
+  }
 }
 
 async function heartbeat(
@@ -632,7 +648,7 @@ async function heartbeat(
 ): Promise<Response> {
   const rawBody = withVerifiedLicense(bodyText ? (JSON.parse(bodyText) as Record<string, unknown>) : {}, license)
   const body = projectHeartbeatBody(rawBody)
-  if (!license) await dropUnprovenLicenseClaim(store, deviceId, body)
+  await dropUnprovenLicenseClaim(store, deviceId, body, license)
   const seat = seatFromBody(deviceId, body, now, geo)
   await store.upsertSeat(seat)
   const stored = (await store.getSeat(deviceId)) ?? seat
@@ -748,6 +764,7 @@ async function ingest(
   if (safeModel) body.model = safeModel
   const pathTag = parseAskPathTag(rawBody.pathTag ?? rawBody.path_tag)
   if (pathTag) body.pathTag = pathTag
+  await dropUnprovenLicenseClaim(store, deviceId, body, license)
   const id = deviceSuppliedId(body.id)
   // Listening and recap events have their own device-scoped namespace, so their client id is
   // independent of an Ask id. Preserve the Ask ownership preflight for the other ingest branches.

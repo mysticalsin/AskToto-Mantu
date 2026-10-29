@@ -48,11 +48,12 @@ function fixture(overrides: Record<string, Partial<Entry>> = {}): Ledger {
 const exists = () => true
 
 describe('G92 requirement disposition ledger', () => {
-  it('REQUIRED_IDS covers CAP-01..CAP-40 and NB-01..NB-08 exactly (48 ids)', () => {
-    expect(REQUIRED_IDS).toHaveLength(48)
-    expect(new Set(REQUIRED_IDS).size).toBe(48)
+  it('REQUIRED_IDS covers CAP-01..CAP-41 and NB-01..NB-08 exactly (49 ids)', () => {
+    expect(REQUIRED_IDS).toHaveLength(49)
+    expect(new Set(REQUIRED_IDS).size).toBe(49)
     expect(REQUIRED_IDS[0]).toBe('CAP-01')
     expect(REQUIRED_IDS).toContain('CAP-40')
+    expect(REQUIRED_IDS).toContain('CAP-41')
     expect(REQUIRED_IDS).toContain('NB-08')
     expect(STATUSES).toEqual(['shipped', 'preview', 'deferred', 'owner-blocked', 'pending'])
     expect(AVAILABILITY.preview).toBe('Preview (off)')
@@ -76,8 +77,8 @@ describe('G92 requirement disposition ledger', () => {
 
   it('validateLedger rejects an unknown id', () => {
     const ledger = fixture()
-    ledger.entries.push({ id: 'CAP-41', title: 'x', status: 'pending' })
-    expect(validateLedger(ledger, { exists }).join('\n')).toMatch(/unknown.*CAP-41/i)
+    ledger.entries.push({ id: 'CAP-42', title: 'x', status: 'pending' })
+    expect(validateLedger(ledger, { exists }).join('\n')).toMatch(/unknown.*CAP-42/i)
   })
 
   it('validateLedger rejects an unknown status', () => {
@@ -252,6 +253,19 @@ describe('G92 requirement disposition ledger', () => {
       for (const id of notAvailable) {
         expect(ledger.entries.find((e) => e.id === id)?.status, id).not.toBe('shipped')
       }
+    })
+
+    it('CAP-41 meeting note-taker is honest: pending, fake-provider scope, no real adapters, no UI, no residency claim', () => {
+      const entry = ledger.entries.find((e) => e.id === 'CAP-41')
+      expect(entry?.status).toBe('pending')
+      const text = `${entry?.reason ?? ''} ${(entry?.notRun ?? []).join(' ')}`
+      expect(text).toMatch(/fake provider/i)
+      expect(text).toMatch(/no real Google Meet, Microsoft Teams or Zoom/i)
+      expect(text).toMatch(/not in the app yet|no screen/i)
+      expect(text).toMatch(/mail sender/i)
+      expect(text).not.toMatch(/EU[- ]resid|resid\w+ in the EU|stored in the EU|EU-hosted/i)
+      expect(entry?.notRun?.length ?? 0).toBeGreaterThanOrEqual(3)
+      expect(readFileSync(join(REPO, 'docs/RELEASE-NOTES-2.12.md'), 'utf8')).toContain('CAP-41 Meeting note-taker')
     })
 
     it('native computer control has no production caller, so it is not offered', () => {

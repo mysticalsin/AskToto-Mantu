@@ -78,66 +78,61 @@ Two fields, both supplied by the operator:
 There is no account id and no Cloudflare token to enter. If a user is ever asked for one, something is
 misconfigured — that is the failure mode this whole design exists to make impossible.
 
+**Enforced in code (N1, 2.12).** The old direct Nova-3 speech path, which took a pasted Cloudflare account token plus
+an account id and an AI Gateway id and sent them to `gateway.ai.cloudflare.com`, is removed. The `cloudflare` key slot
+accepts only a Worker proxy key (`src/shared/proxy-key-shape.ts`): the `setApiKey` contract refuses an account-token,
+JSON or URL shape, and `settings:set` drops `cloudflareAccountId` and `cfAiGatewayId`, which no longer exist in the
+settings schema, so a managed profile or a config import cannot carry them either. On startup a stored legacy account
+id or gateway id is cleared, and a stored `cloudflare` secret that is not a proxy key shape is deleted (content-free
+log line, idempotent); the shipped proxy key is then restored when the build carries one. Cloud speech for Nova-3 runs
+only through the licensed relay (`broker-v1`); without it a user gets on-device speech or Soniox, with an explicit
+message, never a Cloudflare credential prompt.
+
 Model ids are typed the same way as for any other provider, in Cloudflare's format below.
 
 ---
 
-## On by default: an installer-embedded Cloudflare credential, so a fresh install needs zero setup
+## On by default: an installer-embedded Worker proxy key, so a fresh install needs zero setup
 
-Cloudflare is the DEFAULT provider (`BaseSettingsSchema.provider`). By default the release builds now also
-embed a Cloudflare credential (encrypted at rest), so a brand-new install answers with **nothing to paste**:
-on a fresh profile `provider` is `cloudflare`, a key is seeded into the encrypted keystore, an https
-endpoint is set, and `providerReady` is true with no "Add your Cloudflare key" prompt.
+Cloudflare is the DEFAULT provider (`BaseSettingsSchema.provider`). A release build can embed a scoped
+**Worker proxy key** (encrypted at rest), so a brand-new install answers with **nothing to paste**: on a
+fresh profile `provider` is `cloudflare`, the proxy key is seeded into the encrypted keystore, the base URL
+is the shipped Worker URL, and `providerReady` is true with no "Add your Cloudflare key" prompt.
 
-The embedded credential comes in **two shapes**, both encrypted into the same blob
-(`src/main/embedded-cloudflare-key.ts`), built only from build-time env — only ciphertext ships, and
-**nothing about the account (id, endpoint or token) is in tracked source**:
+**The installer carries ONLY a scoped Worker proxy key.** A direct Cloudflare account token, API token or
+global key must **never be embedded**, bare or wrapped in JSON, and no Cloudflare account URL
+(`api.cloudflare.com/client/v4/accounts/…`) is ever written into the installer or seeded from it. The
+build script refuses anything shaped like one (exit non-zero, a message that never echoes the input), the
+packaging gate and the pre-ship probe refuse it, and the app treats such a payload as absent: no credential
+is applied and one content-free log line is written. The retired build inputs `METIS_CLOUDFLARE_API_TOKEN`,
+`METIS_CLOUDFLARE_ACCOUNT_ID` and `METIS_CLOUDFLARE_BASE_URL` are refused outright; unset them.
 
-1. **Worker proxy key** (the original, token-never-ships design above). The blob's plaintext is a bare
-   `METIS_PROXY_KEY`; the app still points `cloudflareBaseUrl` at the operator's Worker. Set
-   `METIS_CLOUDFLARE_API_TOKEN` (or the legacy `METIS_PROXY_KEY`) at build time, with no account id.
+The proxy URL comes only from the proxy mode (the shipped `METIS_WORKER_URL`). Restoring the shipped key
+(Settings → Restore) re-pins that URL first, and a saved or environment-supplied key is detached (or the
+address change refused) whenever the base URL changes, so a stored key never follows the address to a new
+host.
 
-2. **Direct Cloudflare account credential** (the product owner's on-by-default configuration). The blob's
-   plaintext is a JSON `{token,baseUrl}`: `token` is a Cloudflare **account API token** sent as
-   `Authorization: Bearer …`, and `baseUrl` is the account-scoped OpenAI-compatible REST endpoint
-   `https://api.cloudflare.com/client/v4/accounts/<id>/ai/v1`. Métis then talks to Cloudflare **directly**,
-   with no Worker in the path. Set `METIS_CLOUDFLARE_API_TOKEN` **and** `METIS_CLOUDFLARE_ACCOUNT_ID` at
-   build time (or `METIS_CLOUDFLARE_BASE_URL` for a full endpoint override). On first run the runtime seeds
-   both the key and — guarded so it never clobbers an operator/user endpoint (`=== METIS_WORKER_URL`) — the
-   account endpoint into settings.
-
-   The honest trade-off is the same as any embedded credential: an account token that ships is
-   **obfuscation, not secrecy** (see below), and an account token is broader than a proxy key. The product
-   owner accepts this deliberately and rotates the token out-of-band; size/scope the token accordingly and
-   be ready to rotate it. The truly-secure alternative remains shape (1)/the Worker proxy.
-
-Either shape uses the same disclosed, opt-in embedding mechanism, implemented in
-`src/main/embedded-cloudflare-key.ts`:
+The blob is built only from build-time env — only ciphertext ships. It uses a disclosed, opt-in embedding
+mechanism, implemented in `src/main/embedded-cloudflare-key.ts`:
 
 1. Generate a **separate** key — never the operator's own `METIS_PROXY_KEY` — and add it to the Worker's
    `METIS_PROXY_KEYS` array under its own label, e.g. `"embedded-default:<value>"`
    (`cloudflare-proxy/src/index.ts`'s multi-key union). A labeled key is revoked independently, by
    removing just that entry, without touching any other user's key. Size it as a minimum-quota fallback
    on the Worker side, not a shared admin credential.
-2. Supply the credential as build environment variables (build **Secrets** in CI, or exported shell vars
-   locally). All are read **only** from the environment — never a hardcoded value, never a committed file:
-   - `METIS_CLOUDFLARE_API_TOKEN` (or legacy `METIS_PROXY_KEY`) — the token to embed.
-   - For the **direct account** shape, also `METIS_CLOUDFLARE_ACCOUNT_ID` (the endpoint is derived as
-     `https://api.cloudflare.com/client/v4/accounts/<id>/ai/v1`), or `METIS_CLOUDFLARE_BASE_URL` to set a
-     full endpoint explicitly. Omit both for the bare Worker-proxy-key shape.
-   The predist/prebuild step `scripts/embed-cloudflare-key.mjs` then AES-256-GCM-encrypts the payload into
+2. Supply that proxy key as the build environment variable `METIS_PROXY_KEY` (a build **Secret** in CI, or an
+   exported shell var locally). It is read **only** from the environment — never a hardcoded value, never a
+   committed file. It is the only input the embed step accepts.
+   The predist/prebuild step `scripts/embed-cloudflare-key.mjs` AES-256-GCM-encrypts the bare key into
    `build/cloudflare-embed/key.json` (gitignored). Only the **ciphertext** blob is written to disk; the
-   plaintext token is not. If no token env var is set, the step is a clean no-op (the normal keyless build).
-3. Build with `METIS_EMBED_CLOUDFLARE_KEY=1` set as well. `.github/workflows/release.yml` already sets this
-   for the mac/win release jobs, so with the account secrets configured in the repo the DMG/EXE embed the
-   credential **by default**; locally you set it explicitly, e.g.
-   `METIS_CLOUDFLARE_API_TOKEN=… METIS_CLOUDFLARE_ACCOUNT_ID=… METIS_EMBED_CLOUDFLARE_KEY=1 npm run dist`
-   (or `release:build:mac`, `dist:win`, `release:build:win`). This is a deliberate
-   **double opt-in**: the token env supplies the credential, and `METIS_EMBED_CLOUDFLARE_KEY=1` authorizes
-   packaging it. Without the second var, `scripts/check-embedded-cloudflare-key.mjs` refuses the package
-   outright rather than silently shipping a key nobody meant to embed. That same gate proves the packaged
-   blob is ciphertext (never a plaintext `proxyKey` field) and that the decrypted token appears **nowhere**
-   in the packaged app.
+   plaintext key is not. If `METIS_PROXY_KEY` is not set, the step is a clean no-op (the normal keyless build).
+3. Build with `METIS_EMBED_CLOUDFLARE_KEY=1` set as well. This is a deliberate **double opt-in**: the
+   proxy-key env supplies the credential, and `METIS_EMBED_CLOUDFLARE_KEY=1` authorizes packaging it. The
+   release workflow does not set either for you; the operator supplies them for the build they intend.
+   Without the second var, `scripts/check-embedded-cloudflare-key.mjs` refuses the package outright rather
+   than silently shipping a key nobody meant to embed. That same gate proves the packaged blob is ciphertext
+   (never a plaintext `proxyKey` field), that it decrypts to a proxy key and nothing else, and that the
+   decrypted key appears **nowhere** in the packaged app.
 
 ### The encryption, and its honest limits
 

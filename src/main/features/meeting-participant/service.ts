@@ -296,10 +296,23 @@ export class MeetingParticipantService {
 
   /** Data rights, Article 15: the Operator-side record of this person (metadata only), or null when unavailable. */
   async exportServerData(): Promise<OperatorPersonalExport | null> {
+    const out = await this.exportServerOutcome()
+    return out.status === 'ok' ? out.data : null
+  }
+
+  /**
+   * Same read, but an unreachable Operator (`failed`) is told apart from "no managed connection" and "nothing held"
+   * (a seat with no verified identity), so the data export can name an omission instead of dropping it silently.
+   */
+  async exportServerOutcome(): Promise<
+    { status: 'ok'; data: OperatorPersonalExport } | { status: 'nothing' | 'not-configured' | 'failed' }
+  > {
     const client = this.deps.client()
-    if (!client) return null
+    if (!client) return { status: 'not-configured' }
     const out = await client.exportServerData()
-    return out.kind === 'ok' ? out.data : null
+    if (out.kind === 'ok') return { status: 'ok', data: out.data }
+    if (out.kind === 'refused' && out.reason === 'identity_unverified') return { status: 'nothing' }
+    return { status: 'failed' }
   }
 
   /** Opt-out or sign-out: withdraw whatever is tracked (best effort) and forget it. */

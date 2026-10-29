@@ -43,7 +43,7 @@
     "src/main/brain/store.ts": 1061,
     "src/main/cli.ts": 1688,
     "src/main/import-jobs.ts": 999,
-    "src/main/index.ts": 9687,
+    "src/main/index.ts": 9680,
     "src/main/store.ts": 1339,
     "src/main/transcripts.ts": 968,
     "src/renderer/src/App.tsx": 4571,
@@ -53,11 +53,11 @@
     "src/renderer/src/components/OnboardingExperience.tsx": 1630,
     "src/renderer/src/components/RecallView.tsx": 931,
     "src/renderer/src/components/Review.tsx": 1754,
-    "src/renderer/src/features/settings/AiSection.tsx": 2278,
+    "src/renderer/src/features/settings/AiSection.tsx": 2242,
     "src/renderer/src/features/settings/DustSetup.tsx": 928,
     "src/renderer/src/features/settings/SettingsRoot.tsx": 1020,
     "src/renderer/src/lib/listen.ts": 2936,
-    "src/shared/ipc.ts": 2160
+    "src/shared/ipc.ts": 2159
   },
   "FF-05a": {
     "src/main/apple-speech.ts": 2,
@@ -76,6 +76,7 @@
     "src/main/cli.ts": 4,
     "src/main/dust-cli-chat.ts": 3,
     "src/main/embedded-cloudflare-key.ts": 6,
+    "src/main/features/custom-mcp/custom-mcp-bootstrap.ts": 1,
     "src/main/features/export/export-destination.ts": 3,
     "src/main/ffmpeg-decoder.ts": 2,
     "src/main/graphify.ts": 17,
@@ -197,6 +198,7 @@
     "src/main/metis-command-boundary.contract.test.ts": 4,
     "src/main/model-policy-contract.test.ts": 12,
     "src/main/mqa-175-brain-index-poison.test.ts": 5,
+    "src/main/net/network-egress-doc.contract.test.ts": 1,
     "src/main/no-emotion-inference.contract.test.ts": 5,
     "src/main/no-show-steals-focus.contract.test.ts": 2,
     "src/main/onboarding-exit-fallback.test.ts": 2,

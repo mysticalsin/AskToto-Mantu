@@ -178,7 +178,7 @@ const groundingOf = (c: Conf): Grounding => (c === 'EXTRACTED' ? 'verified' : c 
 const confidenceOf = (c: Conf): number => (c === 'EXTRACTED' ? 0.9 : c === 'INFERRED' ? 0.6 : 0.3)
 
 /** Display-taxonomy bucketing only (keyword heuristic) — a UI grouping aid, not an extracted fact. */
-function categorize(text: string): Category {
+export function categorize(text: string): Category {
   const t = text.toLowerCase()
   if (/(price|pricing|cost|budget|expensive|rate|discount)/.test(t)) return 'pricing'
   if (/(competitor|competing|rival|other (bid|offer|vendor))/.test(t)) return 'competitor'

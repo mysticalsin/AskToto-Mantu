@@ -14,7 +14,7 @@ export const AVAILABILITY = {
 
 const pad = (n) => String(n).padStart(2, '0')
 export const REQUIRED_IDS = [
-  ...Array.from({ length: 40 }, (_, i) => `CAP-${pad(i + 1)}`),
+  ...Array.from({ length: 41 }, (_, i) => `CAP-${pad(i + 1)}`),
   ...Array.from({ length: 8 }, (_, i) => `NB-${pad(i + 1)}`)
 ]
 

@@ -6,3 +6,4 @@ export {
   type ClipboardPayload
 } from './service'
 export { pathsFromClipboardFormats } from './clipboard-paths'
+export { createProtectedRootCheck } from './protected-root'

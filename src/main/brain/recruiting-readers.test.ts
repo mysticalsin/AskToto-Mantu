@@ -14,6 +14,7 @@ vi.mock('./store', () => ({
   loadAccount: async () => null,
   loadDeal: async () => null,
   loadEntitySlugs: async () => [],
+  loadEntitySlugsOrNull: async () => [],
   loadMeetingExtraction: async (_s: unknown, slug: string) => m.files[slug] ?? null,
   loadMeetingExtractionSlugs: async () => m.slugs
 }))

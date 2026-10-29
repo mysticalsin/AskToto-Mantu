@@ -22,6 +22,11 @@ import {
   type RecallExportPlainResult,
   type Settings
 } from '@shared/ipc'
+import {
+  DELETE_ALL_MEETINGS_DETAIL,
+  DELETE_ALL_MEETINGS_EMPTY_MESSAGE,
+  DELETE_ALL_MEETINGS_TITLE
+} from '@shared/delete-all-copy'
 import { getSettings } from '../store'
 import { mainLog, auditLog } from '../logger'
 import { auditMeetingRef } from '../audit-meeting-ref'
@@ -51,7 +56,7 @@ import { purgeGraphArtifacts, scheduleRebuild } from '../graphify'
 import type { ExportService } from '../features/export/export-service'
 import { eraseDeleteAllResidue } from '../features/data-rights/erasers'
 import { brainDir } from '../brain/brain-root'
-import { memoryAccess } from '../memory-partition/memory-access'
+import { resolveMemoryAccess } from '../memory-partition/memory-access'
 
 export interface RecallIpcDependencies {
   ipcMain: Pick<IpcMain, 'handle'>
@@ -360,15 +365,14 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
     }
     const dialogOpts = {
       type: 'warning' as const,
-      title: 'Delete all Métis data',
+      title: DELETE_ALL_MEETINGS_TITLE,
       // Zero meetings is NOT an empty profile: the derived artifacts (.brain, the published wiki mirror,
       // the graph) outlive the transcripts they were built from, so a folder whose meetings were already
       // deleted one at a time still has plaintext to erase. This flow runs for it too.
       message: meetingCount
         ? `Delete all ${meetingCount} saved meeting${meetingCount === 1 ? '' : 's'}?`
-        : 'Delete all Métis data on this device?',
-      detail:
-        'This permanently removes every saved transcript, note, and the knowledge graph from this device. This cannot be undone.',
+        : DELETE_ALL_MEETINGS_EMPTY_MESSAGE,
+      detail: DELETE_ALL_MEETINGS_DETAIL,
       buttons: ['Delete everything', 'Cancel'],
       defaultId: 1,
       cancelId: 1
@@ -389,11 +393,14 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
     // time-saved log and the live-meeting journal live outside the folders above and used to survive this wipe.
     let residue: { ok: boolean; failed: string[] }
     try {
-      const access = memoryAccess()
+      // N4: wait for a pending activation (just signed in) instead of the synchronous snapshot, which can still
+      // be closed here and would make the partition-bound stores look absent.
+      const access = await resolveMemoryAccess()
       residue = await eraseDeleteAllResidue({
         userData: () => app.getPath('userData'),
         partitionId: () => (access.status === 'ok' ? access.partitionId : null),
-        brainRoot: () => brainDir(settings)
+        brainRoot: () => brainDir(settings),
+        meetingsFolder: () => folder
       })
     } catch {
       residue = { ok: false, failed: ['unknown'] }
@@ -427,7 +434,7 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
         ...result,
         ok: false,
         error:
-          'Deleted the transcripts, but some other Métis data (a knowledge-store backup, voice signatures, import jobs or activity logs) could not be removed. Close anything using the meetings folder, then try again.'
+          'Deleted the transcripts, but some other Métis data (a knowledge-store backup, conversations, remembered preferences, voice signatures, import jobs, crash reports or the time-saved log) could not be removed. Close anything using the meetings folder, then try again.'
       }
     }
     return result

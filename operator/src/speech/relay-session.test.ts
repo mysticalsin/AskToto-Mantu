@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { hmacHex } from '../hmac'
 import { createSpeechStreamBudget } from './limits'
+import { TEST_INGEST_SECRET, TEST_ROOT_SECRET, testPurposeKey } from '../test-fixtures'
 import { SpeechSessionDurableObject } from './relay-session'
 
 function state() {
@@ -78,9 +79,10 @@ function deferred<T>() {
 describe('speech session Durable Object internal boundary', () => {
   it('rejects unsigned and stale internal commands before any upstream call', async () => {
     const upstream = vi.fn(async () => new Response(null, { status: 101 }))
-    const secret = 'synthetic-internal-secret'
+    const secret = await testPurposeKey('speech-internal')
     const object = new SpeechSessionDurableObject(state(), {
-      OPERATOR_INGEST_SECRET: secret,
+      OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET,
+      OPERATOR_ROOT_SECRET: TEST_ROOT_SECRET,
       SPEECH_UPSTREAM_FETCH: upstream as typeof fetch
     } as never)
     const unsigned = await object.fetch(
@@ -108,9 +110,10 @@ describe('speech session Durable Object internal boundary', () => {
 
   it('rejects a correctly signed command with an unknown operation before using D1 or transport', async () => {
     const upstream = vi.fn(async () => new Response(null, { status: 101 }))
-    const secret = 'synthetic-internal-secret'
+    const secret = await testPurposeKey('speech-internal')
     const object = new SpeechSessionDurableObject(state(), {
-      OPERATOR_INGEST_SECRET: secret,
+      OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET,
+      OPERATOR_ROOT_SECRET: TEST_ROOT_SECRET,
       SPEECH_UPSTREAM_FETCH: upstream as typeof fetch
     } as never)
     const body = JSON.stringify({ operation: 'unknown' })
@@ -126,6 +129,30 @@ describe('speech session Durable Object internal boundary', () => {
       })
     )
     expect(response.status).toBe(404)
+    expect(upstream).not.toHaveBeenCalled()
+  })
+
+  it('NEW-8: refuses a command signed with the fleet secret (or with no root bound)', async () => {
+    const upstream = vi.fn(async () => new Response(null, { status: 101 }))
+    const body = JSON.stringify({ operation: 'unknown' })
+    const ts = String(Date.now())
+    const headers = {
+      'x-metis-speech-internal-ts': ts,
+      'x-metis-speech-internal-sig': await hmacHex(TEST_INGEST_SECRET, `${ts}\n${body}`)
+    }
+    for (const bound of [
+      { OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET, OPERATOR_ROOT_SECRET: TEST_ROOT_SECRET },
+      { OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET }
+    ]) {
+      const object = new SpeechSessionDurableObject(state(), {
+        ...bound,
+        SPEECH_UPSTREAM_FETCH: upstream as typeof fetch
+      } as never)
+      const response = await object.fetch(
+        new Request('https://speech-session.internal/other', { method: 'POST', body, headers })
+      )
+      expect(response.status).toBe(401)
+    }
     expect(upstream).not.toHaveBeenCalled()
   })
 

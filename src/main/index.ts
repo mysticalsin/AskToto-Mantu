@@ -602,6 +602,7 @@ import {
 } from './lifecycle/cloud-stt-window-owner'
 import { installAppQuitLifecycle } from './lifecycle/app-quit-lifecycle'
 import { registerQuitIpc } from './ipc/quit-ipc'
+import { PAYLOAD, parseIpcPayload } from './ipc/payload-schemas'
 import { QA_IDENTITY_BUILD, installQaFaultHook } from './qa-hooks'
 import { createCommandMicAvailability, createVoiceActionsRuntime } from './voice/voice-actions-runtime'
 import { createMainVoiceTurns } from './voice/voice-turns-main'
@@ -801,7 +802,7 @@ import {
   updateCloudSttLiveLanguage
 } from './cloud-stt/live-session'
 import { cloudSttRequestBelongsToOwner, replaceCloudSttSessionIfCurrent } from './cloud-stt/session-replacement'
-import { legacyDirectTokenGated, readLegacyCloudflareToken, resolveCloudSttGatewayId } from './cloud-stt/credentials'
+import { runCloudflareLegacyMigrationOnBoot } from './cloudflare-legacy-boot'
 import { resolveEnterpriseLiveProfile } from '../shared/enterprise-live-profile'
 import { cloudSttStartAcknowledgement, resolveCloudSttStartProvider } from '../shared/cloud-stt-start'
 import { shouldRecoverCompletedOnboardingExit } from './onboarding-exit-fallback'
@@ -897,6 +898,7 @@ import { registerUpdateIpc } from './ipc/update-ipc'
 import { createReconcileDeps, createUpdaterDeps } from './update/update-composition'
 import { runSelfTest, redirectSelfTestUserData } from './selftest'
 import { devEnv, devToolsEnabled } from './dev-env'
+import './local-keystore-env-boot' // SEC-212 W3: strips a planted keystore-downgrade variable before the darwin default below
 import { importDustCliSession, refreshDustCliSession } from './dustcli'
 import { ensureManagedDustCli } from './dust-cli-chat'
 import { credentialLifecycle, disconnectProvider } from './lifecycle/credential-lifecycle-wiring'
@@ -1039,8 +1041,7 @@ function makeRefreshDustAuth(current: {
 // the userData folder is no longer decryptable. TRADEOFF: the profile becomes bound to this Windows
 // user account — see the DPAPI note in secrets.ts and the recoverEncryptedProfile IPC.
 //
-// `??=` on BOTH platforms leaves an explicit QA/operator override (ASKTOTO_LOCAL_KEYSTORE already set
-// in the environment) untouched — including forcing the file keystore on Windows for isolated QA.
+// `??=` keeps an explicit QA-identity/dev override (forcing the file keystore on Windows for isolated QA); a packaged non-QA build already stripped a planted one.
 // ENT-029: Métis branding without non-ASCII Chromium headers; run before any display-name change or session.
 freezeAsciiUserAgent(app)
 if (process.platform === 'darwin' && !process.env.ASKTOTO_LOCAL_KEYSTORE) process.env.ASKTOTO_MAC_KEYCHAIN_KEY = '1'
@@ -6299,9 +6300,8 @@ function registerIpc(): void {
   // Read-only session probe for the Settings-open live check. CRITICALLY this does NOT call
   // refreshDustCliSession: that runs `dust status`, which rotates the single-use OAuth token, and firing
   // it on mount races the concurrent agent-list load onto a token the rotation just invalidated (a 401
-  // cascade). importDustCliSession only READS the keychain — no rotation, no persist — and returns
-  // booleans only (the token never crosses to the renderer). A present-but-expired token reports ok:true
-  // (it is refreshable on the ask/list path); only a genuinely absent session reports ok:false.
+  // cascade). importDustCliSession only READS the keychain (no rotation, no persist) and returns booleans only;
+  // expired-but-present reports ok:true (refreshable on ask/list). Signed out: no probe at all (SEC-212 W10).
   ipcMain.handle(IPC.dustInstallCli, async (e) => {
     assertMainWindow(e)
     if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
@@ -6325,7 +6325,7 @@ function registerIpc(): void {
 
   ipcMain.handle(IPC.dustProbeSession, async (e) => {
     assertMainWindow(e)
-    const s = await importDustCliSession()
+    const s = requireAuth() ? await importDustCliSession() : { ok: false, accessDenied: false, incomplete: false }
     return { ok: s.ok, accessDenied: s.accessDenied, incomplete: s.incomplete }
   })
 
@@ -7113,14 +7113,8 @@ function registerIpc(): void {
   ipcMain.handle(IPC.cloudSttStart, async (e, payload: unknown) => {
     assertMainWindow(e)
     if (!requireAuth()) return { ok: false, error: 'Not signed in', code: 'AUTH' }
-    const p = (payload ?? {}) as {
-      provider?: string
-      asrLanguage?: string
-      pinnedLang?: string | null
-      profileName?: string
-      meetingId?: string
-      captureId?: string
-    }
+    const p = parseIpcPayload(PAYLOAD.cloudSttStart, payload ?? {})
+    if (!p) return { ok: false, error: 'Invalid request', code: 'INVALID_REQUEST' }
     const settings = getSettings()
     const profile = resolveEnterpriseLiveProfile(settings.enterpriseLive ?? {})
     // Provider authority is settings/profile only: the renderer cannot redirect live audio via `payload.provider`.
@@ -7145,11 +7139,6 @@ function registerIpc(): void {
             profile: { name: settings.profile?.name, role: settings.profile?.role },
             meetingId: p.meetingId,
             captureId,
-            managedProfile: legacyDirectTokenGated(settings),
-            cloudflareToken: readLegacyCloudflareToken(legacyDirectTokenGated(settings), () => getApiKey('cloudflare')),
-            cloudflareBaseUrl: settings.cloudflareBaseUrl,
-            cloudflareAccountId: settings.cloudflareAccountId,
-            gatewayId: resolveCloudSttGatewayId(settings.cfAiGatewayId),
             sonioxApiKey: getSonioxApiKey() || null,
             egressAllowlist: getEgressAllowlist()
           },
@@ -7241,10 +7230,8 @@ function registerIpc(): void {
   ipcMain.handle(IPC.speakerEmbed, async (e, payload: unknown) => {
     assertMainWindow(e)
     if (!requireAuth()) return {}
-    const p = payload as { samples?: unknown; speaker?: unknown; startedAt?: unknown }
-    if (!(p?.samples instanceof Float32Array)) return {}
-    // Same defensive cap as parakeetFeed — see its own comment for why.
-    if (p.samples.length > 16_000 * 30) return {}
+    const p = parseIpcPayload(PAYLOAD.speakerEmbed, payload) // Float32Array, capped at 30 s like parakeetFeed
+    if (!p) return {}
     const speakerKey = captureLiveSpeakerKey(p.startedAt)
     if (p.speaker === 'them') {
       const label = await labelThemAudio(p.samples, speakerKey, 'live')
@@ -8420,9 +8407,11 @@ function registerIpc(): void {
     }
   })
 
-  ipcMain.handle(IPC.askCancel, (e, id: string) => {
+  ipcMain.handle(IPC.askCancel, (e, raw: unknown) => {
     assertMainWindow(e)
     if (!requireAuth()) return
+    const id = parseIpcPayload(PAYLOAD.askCancel, raw)
+    if (id === undefined) return
     askTiming.cancel(streams, id)
     askTurns.cancel(id)
   })
@@ -8439,10 +8428,11 @@ function registerIpc(): void {
   })
 
   // --- Audio capture arming ---
-  ipcMain.handle(IPC.armAudio, (e, on: boolean) => {
+  ipcMain.handle(IPC.armAudio, (e, raw: unknown) => {
     assertMainWindow(e)
     if (!requireAuth()) return
-    if (!takeHotPath('arm-audio')) return
+    const on = parseIpcPayload(PAYLOAD.armAudio, raw)
+    if (on === undefined || !takeHotPath('arm-audio')) return
     setAudioArmed(!!on)
   })
 
@@ -8649,12 +8639,11 @@ function registerIpc(): void {
   // answer text or question (those would be content). Seeds the H-section acceptance-rate eval later.
   ipcMain.handle(IPC.answerFeedback, (e, raw: unknown) => {
     assertMainWindow(e)
-    const r = raw as { rating?: unknown; kind?: unknown; askId?: unknown } | null
-    const rating = r?.rating === 'up' || r?.rating === 'down' ? r.rating : null
-    if (!rating) return
-    auditLog('answer.feedback', { rating, kind: typeof r?.kind === 'string' ? r.kind : undefined })
-    const askId = boundedAnswerAskId(r?.askId) // the answer actually rated, not the latest ask
-    void recordOperatorRating(getSettings(), rating, askId)
+    const r = parseIpcPayload(PAYLOAD.answerFeedback, raw)
+    if (!r) return
+    auditLog('answer.feedback', { rating: r.rating, kind: r.kind })
+    const askId = boundedAnswerAskId(r.askId) // the answer actually rated, not the latest ask
+    void recordOperatorRating(getSettings(), r.rating, askId)
   })
 
   // --- Import audio jobs (main-owned so navigation and overlay closure cannot interrupt them) ---
@@ -8740,10 +8729,11 @@ function registerIpc(): void {
   // Local, Dust-independent PDF export of a recap — works with zero external prerequisites (no Dust
   // tool config, no Graph scope). Renders a small self-contained HTML doc in a hidden throwaway window
   // and prints it via Electron's own printToPDF; no PDF npm dependency needed for this one job.
-  ipcMain.handle(IPC.recapPdf, async (e, input: { markdown?: string; title?: string }) => {
+  ipcMain.handle(IPC.recapPdf, async (e, raw: unknown) => {
     assertMainWindow(e)
     if (!requireAuth()) throw new Error('Not signed in.')
-    const md = typeof input?.markdown === 'string' ? input.markdown : ''
+    const input = parseIpcPayload(PAYLOAD.recapPdf, raw)
+    const md = input?.markdown ?? ''
     if (!md.trim()) throw new Error('No recap to export.')
     const safeName = (input?.title || 'Meeting recap').replace(/[\\/:*?"<>|]/g, '-')
     const html = recapMarkdownToHtml(md, input?.title)
@@ -8872,8 +8862,10 @@ function registerIpc(): void {
   )
 
   // --- Window management ---
-  ipcMain.handle(IPC.windowResize, (e, payload: { height: number; width?: number }) => {
+  ipcMain.handle(IPC.windowResize, (e, raw: unknown) => {
     assertMainWindow(e)
+    const payload = parseIpcPayload(PAYLOAD.windowResize, raw)
+    if (!payload) return
     const display = win ? screen.getDisplayMatching(win.getBounds()) : null
     if (display && resolvedOverlayPlacementForDisplay(display) === 'right-edge') return
     // Hide rest stays the 1–8px hairline. The 120px hug floor and BAR_MIN_HEIGHT (44) must not
@@ -8968,10 +8960,8 @@ function registerIpc(): void {
   ipcMain.handle(IPC.windowMoveBy, (e, d: unknown) => {
     assertMainWindow(e)
     if (onboardingExclusiveLive()) return
-    const { dx, dy } = (d ?? {}) as { dx?: number; dy?: number }
-    if (typeof dx === 'number' && typeof dy === 'number' && Number.isFinite(dx) && Number.isFinite(dy)) {
-      moveBy(dx, dy)
-    }
+    const m = parseIpcPayload(PAYLOAD.windowMoveBy, d)
+    if (m && Number.isFinite(m.dx) && Number.isFinite(m.dy)) moveBy(m.dx, m.dy)
   })
   ipcMain.handle(IPC.windowHide, (e) => {
     assertMainWindow(e)
@@ -9001,11 +8991,12 @@ function registerIpc(): void {
   // drafts with attachments are a later phase, gated on Microsoft Graph scope consent). Some mail
   // clients/OSes cap mailto: URL length, so long bodies are truncated with the full text left on the
   // clipboard instead of silently cutting content the user can't recover.
-  ipcMain.handle(IPC.openMailDraft, (e, input: { subject?: string; body?: string }) => {
+  ipcMain.handle(IPC.openMailDraft, (e, raw: unknown) => {
     assertMainWindow(e)
     if (!requireAuth()) throw new Error('Not signed in.')
-    const subject = typeof input?.subject === 'string' ? input.subject : ''
-    const rawBody = typeof input?.body === 'string' ? input.body : ''
+    const input = parseIpcPayload(PAYLOAD.openMailDraft, raw)
+    const subject = input?.subject ?? ''
+    const rawBody = input?.body ?? ''
     const MAX_BODY = 1500
     const truncated = rawBody.length > MAX_BODY
     const body = truncated
@@ -9039,6 +9030,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
     .whenReady()
     .then(async () => {
       await migrateSettingsFileOnBoot() // G09: bounded, never rejects; runs before any window or IPC handler can save settings
+      runCloudflareLegacyMigrationOnBoot() // N1: clear legacy Cloudflare account/gateway ids and any non-proxy-key secret
       const resourcesRoot = app.isPackaged ? process.resourcesPath : join(__dirname, '..', '..', 'resources')
       const { packageRuntimeContract, verifiedPackageContract } = await prepareSpeechPackRuntime(
         resourcesRoot,
@@ -9356,6 +9348,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
           captureIdentity: () => `capture:${speechPackCaptureRevision}`,
           ipcMain,
           assertMainWindow,
+          requireAuth,
           sendProgress: (progress) => {
             if (win && !win.isDestroyed()) win.webContents.send(IPC.speechPackProgress, progress)
           },

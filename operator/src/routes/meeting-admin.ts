@@ -7,7 +7,8 @@
  *   GET  /v1/admin/meeting-bot/settings.json   switches, quotas, effective kill switch, bot minutes used this month
  *   PUT  /v1/admin/meeting-bot/settings.json   owner: partial update (enabled, killSwitch, orgId, region, caps, retention)
  *   POST /v1/admin/meeting-bot/kill-switch     owner: {on} global emergency stop (active bots leave on next heartbeat)
- *   GET  /v1/admin/meeting-bot/audit.json      owner: ?meetingKey=&limit=  newest first, this deployment's org only
+ *   GET  /v1/admin/meeting-bot/counters.json   any admin: content-free counts and reasons (CAP41-O4), this org only
+ *   GET  /v1/admin/meeting-bot/audit.json     owner: ?meetingKey=&limit=  newest first, this deployment's org only
  */
 import { z } from 'zod'
 import { isMeetingKey } from '../../../src/shared/meeting-participant/meeting-key'
@@ -15,6 +16,7 @@ import { isAdminEmail, isOwnerEmail } from '../access'
 import { json } from '../http'
 import { publicMeetingKey } from '../meeting-claims-core'
 import { botMinutesUsedThisMonth } from '../meeting-claims-seat'
+import { readMeetingCounters } from '../meeting-counters'
 import { envKillSwitch, readMeetingBotSettings, sessionsInFlight, writeMeetingBotSettings } from '../meeting-policy'
 import { auditLog, safeAuditText, type AdminCtx } from './admin-ctx'
 import { defineRoute } from './registry'
@@ -105,6 +107,21 @@ export function registerMeetingAdminRoutes(): void {
       const { after } = await writeMeetingBotSettings(ctx.store, { killSwitch: parsed.data.on }, ctx.email, ctx.now)
       await auditLog(ctx, 'meeting-bot.kill-switch', null, `on ${parsed.data.on}`)
       return json({ ok: true, killSwitch: after.killSwitch })
+    }
+  })
+  defineRoute<AdminCtx>({
+    method: 'GET',
+    pattern: '/v1/admin/meeting-bot/counters.json',
+    auth: 'admin',
+    handler: async (_request, ctx) => {
+      // CAP41-O4: counts and closed-vocabulary reasons only; any admin may read (no names, no keys, no content).
+      if (!ctx.env.DB) return json({ ok: false, error: 'db unbound' }, 503)
+      try {
+        const org = (await readMeetingBotSettings(ctx.store)).orgId
+        return json({ ok: true, generatedAt: ctx.now, ...(await readMeetingCounters(ctx.env.DB, org)) })
+      } catch {
+        return json({ ok: false, error: 'not migrated' }, 503)
+      }
     }
   })
   defineRoute<AdminCtx>({

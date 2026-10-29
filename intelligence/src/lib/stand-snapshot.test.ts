@@ -45,8 +45,24 @@ describe('Cap3 stand snapshot', () => {
     expect(snap.evidencePayload.openDeals).toBeNull()
   })
 
-  it('empty deals array is a real zero, not missing', () => {
-    const snap = buildStandSnapshot(bare({ deals: [] }))
+  it('completely empty brain is insufficient, not on track (MI-4)', () => {
+    const snap = buildStandSnapshot(bare())
+    expect(snap.deterministicHint).toBe('insufficient')
+    const overall = snap.answers.find((a) => a.question === 'Where do we stand overall?')!
+    expect(overall.facts.some((f) => f.kind === 'count' && f.key === 'openDeals' && f.value === 0)).toBe(
+      false
+    )
+    expect(overall.facts.some((f) => f.kind === 'missing' && f.key === 'openDeals')).toBe(true)
+  })
+
+  it('empty deals array is a real zero, not missing (brain has data, zero deals)', () => {
+    const snap = buildStandSnapshot(
+      bare({
+        deals: [],
+        people: [{ slug: 'p', name: 'Test Person', role: null, account: null, stance_trail: [], commitments: [], meetings: [] }]
+      })
+    )
+    expect(snap.deterministicHint).toBe('on track')
     const overall = snap.answers.find((a) => a.question === 'Where do we stand overall?')!
     expect(overall.facts.some((f) => f.kind === 'count' && f.key === 'openDeals' && f.value === 0)).toBe(
       true

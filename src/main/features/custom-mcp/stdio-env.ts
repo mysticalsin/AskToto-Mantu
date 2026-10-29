@@ -1,3 +1,15 @@
+import { userInfo } from 'node:os'
+import { resolveWindowsSystemRootForHost } from '../../windows-system-root'
+
+/** The home directory from the OS account database (not the environment); undefined when it cannot be read. */
+function hostHomedir(): string | undefined {
+  try {
+    return userInfo().homedir
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * Environment for a stdio MCP server: an allowlist copied from the host environment, a minimal fixed
  * PATH, and the registration's own variables, which may never carry secrets or loader/runtime hooks.
@@ -53,7 +65,10 @@ export function buildStdioEnv(opts: StdioEnvOptions = {}): Record<string, string
     if (typeof v === 'string' && v !== '' && !v.includes('\0')) out[name] = v
   }
   if (win) {
-    const root = out.SystemRoot ?? 'C:\\Windows'
+    // W4: the child's PATH and SystemRoot come from the validated system root, never a raw planted variable.
+    const root = resolveWindowsSystemRootForHost(base, hostHomedir())
+    out.SystemRoot = root
+    if (out.WINDIR !== undefined) out.WINDIR = root
     out.PATH = `${root}\\System32;${root}`
   } else {
     out.PATH = '/usr/bin:/bin'

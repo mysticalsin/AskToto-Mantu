@@ -7,6 +7,17 @@ import type { SecurityRunner } from './infra/process/mac-keychain-key'
 
 vi.mock('electron')
 
+const deniedChildProcess = vi.hoisted(() => ({
+  execFileSyncCalls: vi.fn(() => {
+    throw new Error('test blocked an unmocked child process')
+  })
+}))
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:child_process')>()
+  return { ...actual, execFileSync: deniedChildProcess.execFileSyncCalls }
+})
+let expectedDeniedExecFileSyncCalls = 0
+
 /** An in-memory stand-in for /usr/bin/security. The real Keychain is never touched. */
 function fakeKeychain(
   opts: { failEverything?: boolean; failAdd?: boolean; corruptAdd?: boolean; failDelete?: boolean } = {}
@@ -57,12 +68,18 @@ function fakeKeychain(
 }
 
 /**
- * Install the fake into the CURRENT module registry. vi.resetModules() gives ./secrets a fresh copy of the
- * keychain module, so the seam must be set on that copy (after the reset, before ./secrets is imported).
+ * Install the fake into the current module registry before the Keychain marker is enabled.
  */
-async function setSecurityRunnerForTests(fake: SecurityRunner | null): Promise<void> {
+async function setSecurityRunnerForTests(fake: SecurityRunner | null, useMacKeychainMarker = true): Promise<void> {
+  delete process.env.ASKTOTO_MAC_KEYCHAIN_KEY
   const m = await import('./infra/process/mac-keychain-key')
   m.setSecurityRunnerForTests(fake)
+  if (useMacKeychainMarker) process.env.ASKTOTO_MAC_KEYCHAIN_KEY = '1'
+}
+
+function resetModulesWithoutKeychainMarker() {
+  delete process.env.ASKTOTO_MAC_KEYCHAIN_KEY
+  vi.resetModules()
 }
 
 const refuseRealKeychain: SecurityRunner = () => {
@@ -75,7 +92,7 @@ describe('secrets — macOS master key in the login Keychain', () => {
   let electron: typeof import('electron')
   const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!
 
-  /** vi.resetModules() also resets the electron mock, so userData and isPackaged are re-applied after each one. */
+  /** A module-registry reset also resets the electron mock, so userData and isPackaged are re-applied after each one. */
   async function configureElectron(): Promise<void> {
     electron = await import('electron')
     ;(electron.app as unknown as { isPackaged: boolean }).isPackaged = true
@@ -85,24 +102,29 @@ describe('secrets — macOS master key in the login Keychain', () => {
   }
 
   beforeEach(async () => {
-    vi.resetModules()
+    deniedChildProcess.execFileSyncCalls.mockClear()
+    expectedDeniedExecFileSyncCalls = 0
+    resetModulesWithoutKeychainMarker()
     userData = mkdtempSync(join(tmpdir(), 'asktoto-secrets-kc-test-'))
     keyFile = join(userData, 'secret-key.bin')
     Object.defineProperty(process, 'platform', { value: 'darwin' })
     // index.ts's darwin default: both variables.
     process.env.ASKTOTO_LOCAL_KEYSTORE = '1'
-    process.env.ASKTOTO_MAC_KEYCHAIN_KEY = '1'
     await setSecurityRunnerForTests(refuseRealKeychain)
     await configureElectron()
   })
 
   afterEach(() => {
-    Object.defineProperty(process, 'platform', realPlatform)
-    delete process.env.ASKTOTO_LOCAL_KEYSTORE
-    delete process.env.ASKTOTO_MAC_KEYCHAIN_KEY
-    ;(electron.app as unknown as { isPackaged?: boolean }).isPackaged = undefined
-    vi.restoreAllMocks()
-    rmSync(userData, { recursive: true, force: true })
+    try {
+      expect(deniedChildProcess.execFileSyncCalls).toHaveBeenCalledTimes(expectedDeniedExecFileSyncCalls)
+    } finally {
+      Object.defineProperty(process, 'platform', realPlatform)
+      delete process.env.ASKTOTO_LOCAL_KEYSTORE
+      delete process.env.ASKTOTO_MAC_KEYCHAIN_KEY
+      ;(electron.app as unknown as { isPackaged?: boolean }).isPackaged = undefined
+      vi.restoreAllMocks()
+      rmSync(userData, { recursive: true, force: true })
+    }
   })
 
   const only = (kc: ReturnType<typeof fakeKeychain>) => [...kc.items.values()][0]
@@ -135,7 +157,7 @@ describe('secrets — macOS master key in the login Keychain', () => {
       const { encryptSecret } = await import('./secrets')
       blob = encryptSecret('before')
     }
-    vi.resetModules()
+    resetModulesWithoutKeychainMarker()
     await setSecurityRunnerForTests(fakeKeychain().runner)
     await configureElectron()
     const { decryptSecret } = await import('./secrets')
@@ -174,7 +196,7 @@ describe('secrets — macOS master key in the login Keychain', () => {
     const { encryptSecret } = await import('./secrets')
     encryptSecret('seed') // migrates
     writeFileSync(keyFile, key) // a stale identical copy reappears (restored backup)
-    vi.resetModules()
+    resetModulesWithoutKeychainMarker()
     await setSecurityRunnerForTests(kc.runner)
     await configureElectron()
     const again = await import('./secrets')
@@ -231,7 +253,7 @@ describe('secrets — macOS master key in the login Keychain', () => {
   it('an explicit ASKTOTO_LOCAL_KEYSTORE (no darwin-default marker) never calls security', async () => {
     delete process.env.ASKTOTO_MAC_KEYCHAIN_KEY
     const kc = fakeKeychain()
-    await setSecurityRunnerForTests(kc.runner)
+    await setSecurityRunnerForTests(kc.runner, false)
     const { encryptSecret, decryptSecret, masterKeyLocation, fileKeyState } = await import('./secrets')
 
     expect(decryptSecret(encryptSecret('qa'))).toBe('qa')
@@ -239,6 +261,30 @@ describe('secrets — macOS master key in the login Keychain', () => {
     expect(fileKeyState()).toBe('available')
     expect(kc.calls).toHaveLength(0)
     expect(readFileSync(keyFile)).toHaveLength(32)
+  })
+
+  it('reinstalls the current fake after a module reset before importing secrets', async () => {
+    resetModulesWithoutKeychainMarker()
+    const kc = fakeKeychain({ failEverything: true })
+    await setSecurityRunnerForTests(kc.runner)
+    await configureElectron()
+    const { encryptSecret } = await import('./secrets')
+
+    encryptSecret('after reset')
+    expect(kc.calls.length).toBeGreaterThan(0)
+    expect(deniedChildProcess.execFileSyncCalls).not.toHaveBeenCalled()
+  })
+
+  it('refuses an unmocked Keychain subprocess without starting a child process', async () => {
+    expectedDeniedExecFileSyncCalls = 1
+    await setSecurityRunnerForTests(null)
+    const { encryptSecret, masterKeyLocation } = await import('./secrets')
+
+    encryptSecret('blocked subprocess fallback')
+
+    expect(masterKeyLocation()).toBe('file')
+    expect(readFileSync(keyFile)).toHaveLength(32)
+    expect(deniedChildProcess.execFileSyncCalls).toHaveBeenCalledTimes(expectedDeniedExecFileSyncCalls)
   })
 
   it('does nothing on Windows or Linux, or when unpackaged', async () => {
@@ -249,7 +295,7 @@ describe('secrets — macOS master key in the login Keychain', () => {
         ;(electron.app as unknown as { isPackaged: boolean }).isPackaged = false
       }
     ]) {
-      vi.resetModules()
+      resetModulesWithoutKeychainMarker()
       rmSync(userData, { recursive: true, force: true })
       mkdirSync(userData, { recursive: true })
       Object.defineProperty(process, 'platform', { value: 'darwin' })
@@ -315,7 +361,7 @@ describe('secrets — macOS master key in the login Keychain', () => {
     const { encryptSecret } = await import('./secrets')
     encryptSecret('seed')
     const stored = only(kc)
-    vi.resetModules()
+    resetModulesWithoutKeychainMarker()
     await setSecurityRunnerForTests(fakeKeychain({ failEverything: true }).runner)
     await configureElectron()
     const again = await import('./secrets')

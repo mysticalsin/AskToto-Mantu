@@ -93,6 +93,7 @@ const options = () => ({
   captureActive: () => false,
   ipcMain: { handle: vi.fn(), removeHandler: vi.fn() },
   assertMainWindow: vi.fn(),
+  requireAuth: () => true,
   sendProgress: vi.fn()
 })
 

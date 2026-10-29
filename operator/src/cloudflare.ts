@@ -1,4 +1,4 @@
-import { OPERATOR_D1_ID, OPERATOR_D1_NAME, OPERATOR_WORKER } from './vault'
+import { OPERATOR_D1_NAME, OPERATOR_WORKER } from './vault'
 
 export const CF_TOKEN_MISSING = 'Connect Cloudflare (login) on Keys.'
 export const CF_TOKEN_REJECTED = 'Cloudflare API rejected the token. Rotate it on Keys.'
@@ -31,7 +31,10 @@ export function missingCloudflareOverview(range = '24h'): CloudflareOverview {
   }
 }
 
-type CfFetch = (input: string, init: { method?: string; headers: Record<string, string>; body?: string }) => Promise<{
+type CfFetch = (
+  input: string,
+  init: { method?: string; headers: Record<string, string>; body?: string }
+) => Promise<{
   status: number
   json(): Promise<unknown>
 }>
@@ -50,7 +53,20 @@ function asList(result: unknown): { name?: string; uuid?: string; id?: string }[
 }
 
 function graphqlTotals(json: unknown): { requests: number; errors: number; cpuMs: number } | null {
-  const data = json && typeof json === 'object' ? (json as { data?: { viewer?: { accounts?: { workersInvocationsAdaptive?: { sum?: { requests?: number; errors?: number; cpuTimeMs?: number } }[] }[] } } }).data : null
+  const data =
+    json && typeof json === 'object'
+      ? (
+          json as {
+            data?: {
+              viewer?: {
+                accounts?: {
+                  workersInvocationsAdaptive?: { sum?: { requests?: number; errors?: number; cpuTimeMs?: number } }[]
+                }[]
+              }
+            }
+          }
+        ).data
+      : null
   const rows = data?.viewer?.accounts?.[0]?.workersInvocationsAdaptive
   if (!Array.isArray(rows) || !rows.length) return { requests: 0, errors: 0, cpuMs: 0 }
   let requests = 0
@@ -106,11 +122,10 @@ export async function pullCloudflareOverview(opts: {
   let d1Id: string | null = null
   if (d1Res.status >= 200 && d1Res.status < 300) {
     const d1s = asList(await d1Res.json())
-    const hit =
-      d1s.find((d) => d.uuid === OPERATOR_D1_ID || d.id === OPERATOR_D1_ID) ??
-      d1s.find((d) => d.name === OPERATOR_D1_NAME)
+    // Found by name: the database ID lives in deployment config (wrangler.jsonc), not in this source (SEC-212 W7).
+    const hit = d1s.find((d) => d.name === OPERATOR_D1_NAME)
     d1Name = hit?.name ?? OPERATOR_D1_NAME
-    d1Id = (hit?.uuid || hit?.id) ?? OPERATOR_D1_ID
+    d1Id = (hit?.uuid || hit?.id) ?? null
   }
 
   const gql = await fetchImpl('https://api.cloudflare.com/client/v4/graphql', {

@@ -59,6 +59,17 @@ describe('Entra scope host binding at policy parse [REVIEW-S1213-S13-1]', () => 
     expect(entraScopeBoundToServer('https://evil.co.uk/Mcp.Read', 'https://mcp.vendor.co.uk/mcp')).toBe(false)
     expect(entraScopeBoundToServer('https://vendor.example.evil.example/Mcp.Read', SERVER)).toBe(false)
   })
+  it('AUDIT3-X2: tenants of a shared hosting suffix are distinct domains', () => {
+    for (const suffix of ['workers.dev', 'pages.dev', 'github.io', 'vercel.app', 'netlify.app', 'herokuapp.com']) {
+      expect(entraScopeBoundToServer(`https://a.${suffix}/Mcp.Read`, `https://b.${suffix}/mcp`)).toBe(false)
+      expect(entraScopeBoundToServer(`https://x.a.${suffix}/Mcp.Read`, `https://y.b.${suffix}/mcp`)).toBe(false)
+      // the same tenant (same label under the suffix) still binds, as does an exact host match
+      expect(entraScopeBoundToServer(`https://auth.a.${suffix}/Mcp.Read`, `https://mcp.a.${suffix}/mcp`)).toBe(true)
+      expect(entraScopeBoundToServer(`https://a.${suffix}/Mcp.Read`, `https://a.${suffix}/mcp`)).toBe(true)
+    }
+    // a bare public suffix as the server host never binds a different host
+    expect(entraScopeBoundToServer('https://a.workers.dev/Mcp.Read', 'https://workers.dev/mcp')).toBe(false)
+  })
   it('accepts an api:// scope only as an explicit entry on a URL server', () => {
     const api = 'api://00000000-0000-4000-8000-000000000001/Mcp.Read'
     expect(parse([api]).allow).toBe(true)

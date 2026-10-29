@@ -141,13 +141,14 @@ export function readManagedNodeMarker(root: string): string | null {
 }
 
 /** Atomic promote of a downloaded extract into the userData Node root. */
-/** Silent VC++ install from extraResources / userData. No-op if the exe is absent or not Windows. */
+/**
+ * Silent VC++ install from the app's own extraResources only (hash-pinned at build time, scripts/lib/vcredist-pin.mjs).
+ * The user-writable userData folder is deliberately NOT searched: nothing verifies a file there, and it would run
+ * with /quiet. No-op if the exe is absent or not Windows.
+ */
 export function vcredistExePath(): string | null {
-  const candidates = [
-    join(process.resourcesPath || '', 'vcredist', 'vc_redist.x64.exe'),
-    join(app.getPath('userData'), 'vcredist', 'vc_redist.x64.exe')
-  ]
-  return candidates.find((p) => existsSync(p)) ?? null
+  const bundled = join(process.resourcesPath || '', 'vcredist', 'vc_redist.x64.exe')
+  return existsSync(bundled) ? bundled : null
 }
 
 export function vcredistQuietArgs(): string[] {

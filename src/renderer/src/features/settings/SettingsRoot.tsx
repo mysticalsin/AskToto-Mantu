@@ -88,7 +88,7 @@ import { PermissionsSection, screenRecordingJustGranted } from './PermissionsSec
 import { AudioTab } from './AudioTab'
 import { AUDIO_TAB_KEYWORDS } from './audio-tab-keywords'
 import { AiSection } from './AiSection'
-import { PROFILE_CREDENTIAL_STORE, isProfileUnlockError } from './credential-store'
+import { isProfileUnlockError } from './credential-store'
 import { pickReadyProvider } from './provider-readiness'
 import { haltAllOnboardingAudio, unlockOnboardingAudio } from '../../lib/onboarding-music'
 import { readLastSettingsPane, writeLastSettingsPane } from '../../lib/settings-last-pane'

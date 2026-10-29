@@ -1,4 +1,4 @@
-import { hmacHex, timingSafeEqualHex } from '../hmac'
+import { verifySpeechInternal } from './internal-auth'
 import { sha256Hex } from '../crypto'
 import type { D1DatabaseLike } from '../d1'
 import type { Env } from '../routes/admin-ctx'
@@ -378,20 +378,18 @@ export class SpeechSessionDurableObject {
   }
 
   private async verifyInternal(request: Request, body: string): Promise<boolean> {
-    const secret = this.env.OPERATOR_INGEST_SECRET?.trim() ?? ''
     const tsText = request.headers.get(INTERNAL_TS) ?? ''
     const signature = request.headers.get(INTERNAL_SIG) ?? ''
     const ts = Number(tsText)
     if (
-      !secret ||
       !/^\d{10,16}$/.test(tsText) ||
       !Number.isSafeInteger(ts) ||
       Math.abs(Date.now() - ts) > INTERNAL_MAX_AGE_MS ||
       !/^[a-f0-9]{64}$/.test(signature)
     )
       return false
-    const expected = await hmacHex(secret, `${tsText}\n${body}`)
-    return timingSafeEqualHex(expected, signature)
+    // NEW-8: verified under the purpose-derived `speech-internal` key (fail closed with no root bound).
+    return verifySpeechInternal(this.env, tsText, body, signature)
   }
 
   private async open(bodyText: string): Promise<Response> {

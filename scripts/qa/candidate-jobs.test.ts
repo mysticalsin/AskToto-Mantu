@@ -52,9 +52,29 @@ describe('candidate job gate', () => {
     ).toBe(true)
   })
 
-  it('rejects a missing owner diagnostic', () => {
-    const jobs = candidateJobs().jobs.slice(1)
-    const problems = candidateJobProblems({ total_count: jobs.length, jobs })
-    expect(problems.some((problem) => problem.includes('required owner diagnostic is missing'))).toBe(true)
+  it('accepts a current candidate that has no owner diagnostics at all (the jobs were removed, H6)', () => {
+    const jobs = [
+      { name: 'Build mac', conclusion: 'success' },
+      { name: 'Build win', conclusion: 'success' }
+    ]
+    expect(candidateJobProblems({ total_count: jobs.length, jobs })).toEqual([])
+  })
+
+  it('still refuses a failed or skipped build job on a candidate without owner diagnostics', () => {
+    for (const conclusion of ['failure', 'skipped', 'cancelled']) {
+      const jobs = [
+        { name: 'Build mac', conclusion: 'success' },
+        { name: 'Build win', conclusion }
+      ]
+      expect(candidateJobProblems({ total_count: jobs.length, jobs }).length, conclusion).toBeGreaterThan(0)
+    }
+  })
+
+  it('refuses a duplicated owner diagnostic name', () => {
+    const jobs = [
+      { name: DEFERRED_OWNER_DIAGNOSTICS[0], conclusion: 'success' },
+      { name: DEFERRED_OWNER_DIAGNOSTICS[0], conclusion: 'success' }
+    ]
+    expect(candidateJobProblems({ total_count: 2, jobs }).some((p) => p.includes('duplicated'))).toBe(true)
   })
 })

@@ -84,6 +84,7 @@ export function registerOptionalModelProvisioningIpc(options: {
   registerExplicitLocalModelEnsure({
     ipcMain: options.ipcMain,
     assertMainWindow: options.assertMainWindow,
+    requireAuth: options.requireAuth,
     runtimeAvailable: packageRuntimeAvailable,
     captureActive: options.captureActive,
     captureIdentity: options.captureIdentity,
@@ -135,6 +136,7 @@ export function startSpeechPackDesktopFromMain(options: {
   captureIdentity: () => string
   ipcMain: Parameters<typeof registerSpeechPackIpc>[0]['ipcMain']
   assertMainWindow: Parameters<typeof registerSpeechPackIpc>[0]['assertMainWindow']
+  requireAuth: () => boolean
   sendProgress: Parameters<typeof registerSpeechPackIpc>[0]['sendProgress']
   quitTrace?: QuitTrace
 }) {
@@ -274,6 +276,7 @@ export function startSpeechPackDesktop(options: {
   offload?: { receiptsPath: string }
   ipcMain: Parameters<typeof registerSpeechPackIpc>[0]['ipcMain']
   assertMainWindow: Parameters<typeof registerSpeechPackIpc>[0]['assertMainWindow']
+  requireAuth: () => boolean
   sendProgress: Parameters<typeof registerSpeechPackIpc>[0]['sendProgress']
   quitTrace?: QuitTrace
 }) {
@@ -337,7 +340,8 @@ export function startSpeechPackDesktop(options: {
         receiptsPath: options.offload.receiptsPath,
         captureActive: options.captureActive,
         ipcMain: options.ipcMain,
-        assertMainWindow: options.assertMainWindow
+        assertMainWindow: options.assertMainWindow,
+        requireAuth: options.requireAuth
       })
     : null
   const unregister = (): void => {

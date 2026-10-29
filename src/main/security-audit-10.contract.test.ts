@@ -714,7 +714,32 @@ describe('Q11 — account and credential hygiene in index.ts', () => {
 
   it('D9-2: the answer-feedback handler passes the renderer askId through a bounded validator', () => {
     const body = sliceBetween('ipcMain.handle(IPC.answerFeedback', 'registerImportAudioIpc(')
-    expect(body).toMatch(/boundedAnswerAskId\(r\?\.askId\)/)
-    expect(body).toMatch(/recordOperatorRating\(getSettings\(\), rating, askId\)/)
+    expect(body).toMatch(/boundedAnswerAskId\(r\.askId\)/)
+    expect(body).toMatch(/recordOperatorRating\(getSettings\(\), r\.rating, askId\)/)
+  })
+})
+
+describe('SEC-212 W9 — cast-and-typeof IPC handlers parse a strict schema', () => {
+  const handlerBody = (channel: string): string => {
+    const start = indexSrc.indexOf(`ipcMain.handle(IPC.${channel},`)
+    expect(start, channel).toBeGreaterThan(-1)
+    const next = indexSrc.indexOf('\n  ipcMain.', start + 10)
+    return indexSrc.slice(start, next === -1 ? start + 1500 : next)
+  }
+  it.each([
+    'cloudSttStart',
+    'speakerEmbed',
+    'askCancel',
+    'armAudio',
+    'answerFeedback',
+    'recapPdf',
+    'windowResize',
+    'windowMoveBy',
+    'openMailDraft'
+  ])('%s validates its payload with PAYLOAD.%s after the sender check', (channel) => {
+    const body = handlerBody(channel)
+    expect(body).toContain(`parseIpcPayload(PAYLOAD.${channel},`)
+    expect(body.indexOf('assertMainWindow(')).toBeLessThan(body.indexOf('parseIpcPayload('))
+    expect(body).not.toMatch(/payload as \{|raw as \{|\(d \?\? \{\}\) as|input: \{ /)
   })
 })

@@ -273,6 +273,8 @@ async function makeRuntime(
           },
           bindings: {
             OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET,
+            // NEW-8: the Worker<->Durable Object internal calls are signed under a key derived from this root.
+            OPERATOR_ROOT_SECRET: 'fixture-only-operator-root-secret',
             OPERATOR_PROMPT_KEY: 'fixture-only-prompt-key',
             OPERATOR_SKILL_PRIVATE_KEY: 'fixture-only-skill-key',
             SPEECH_TENANT_ID: TENANT,

@@ -50,6 +50,7 @@ describe('MQA-186 — optional weights require an explicit request', () => {
     registerExplicitLocalModelEnsure({
       ipcMain,
       assertMainWindow,
+      requireAuth: () => true,
       runtimeAvailable: async () => false,
       captureActive: () => false,
       captureIdentity: () => 'capture:0',
@@ -82,6 +83,16 @@ describe('MQA-186 — optional weights require an explicit request', () => {
   it('the readiness IPC carries the download state, so the renderer can tell the cases apart', () => {
     const handler = sliceBetween(src, 'ipcMain.handle(IPC.localModelsList', '})')
     expect(handler).toMatch(/listLocalModels\(localModelDownloadState\(\)\)/)
+  })
+})
+
+describe('SEC-212 W10 — the Dust CLI keychain probe needs sign-in', () => {
+  it('dustProbeSession checks requireAuth() before it reads the keychain session', () => {
+    const start = sourceIndexOf(src, 'ipcMain.handle(IPC.dustProbeSession')
+    expect(start).toBeGreaterThan(-1)
+    const body = src.slice(start, sourceIndexOf(src, 'ipcMain.handle(IPC.dustLoginBegin', start))
+    expect(body.indexOf('requireAuth()')).toBeGreaterThan(-1)
+    expect(body.indexOf('requireAuth()')).toBeLessThan(body.indexOf('importDustCliSession()'))
   })
 })
 

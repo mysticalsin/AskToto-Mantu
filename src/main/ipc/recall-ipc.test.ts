@@ -44,7 +44,10 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 })
 vi.mock('electron', () => ({ app: { getPath: () => dirs.userData } }))
 vi.mock('../brain/brain-root', () => ({ brainDir: () => dirs.brain }))
-vi.mock('../memory-partition/memory-access', () => ({ memoryAccess: () => ({ status: 'ok', partitionId: 'legacy' }) }))
+vi.mock('../memory-partition/memory-access', () => ({
+  memoryAccess: () => ({ status: 'ok', partitionId: 'legacy' }),
+  resolveMemoryAccess: async () => ({ status: 'ok', partitionId: 'legacy' })
+}))
 vi.mock('../store', () => ({ getSettings: () => settings }))
 vi.mock('../logger', () => ({ auditLog: mocks.auditLog, mainLog: { warn: vi.fn(), error: vi.fn() } }))
 vi.mock('../brain/ingest', () => ({
@@ -268,6 +271,20 @@ describe('recall IPC', () => {
     })
   })
 
+  it('NEW-7/R1: the delete-all dialog names what it really erases (conversations, memory, notes, crash reports) and never says it keeps them', async () => {
+    mocks.listMeetings.mockResolvedValueOnce([])
+    const { handler, showMessageBox } = setup()
+    await handler(IPC.recallDeleteAll)(event)
+    const opts = showMessageBox.mock.calls[0][0] as { title?: string; message?: string; detail?: string }
+    expect(opts.title).not.toMatch(/all (m[ée]tis )?data/i)
+    expect(opts.message).not.toMatch(/all m[ée]tis data/i)
+    // The flow erases these stores (see the M4 tests below), so the confirmation must say so, not deny it.
+    expect(opts.detail).not.toMatch(/does not remove/i)
+    for (const word of [/conversations/i, /memory/i, /notes/i, /crash reports/i]) {
+      expect(`${opts.title} ${opts.message} ${opts.detail}`).toMatch(word)
+    }
+  })
+
   describe('delete-all also removes the stores it used to leave behind (SEC M4)', () => {
     const put = (path: string): void => {
       mkdirSync(join(path, '..'), { recursive: true })
@@ -282,7 +299,10 @@ describe('recall IPC', () => {
         join(dirs.userData, 'voiceprints.bin'),
         join(dirs.userData, 'import-jobs', 'job.json'),
         join(dirs.userData, 'time-saved.jsonl'),
-        join(dirs.userData, 'meeting-journal', 'j.bin')
+        join(dirs.userData, 'meeting-journal', 'j.bin'),
+        // SEC-212 NEW-7: conversations and remembered preferences are part of "all Métis data" too
+        join(dirs.userData, 'conversations', 'legacy.bin'),
+        join(dirs.userData, 'user-memory', 'legacy.um1')
       ]
       put(backup)
       put(note)

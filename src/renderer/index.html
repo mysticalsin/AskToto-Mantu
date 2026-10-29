@@ -4,13 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <!--
-      Keep in sync with src/shared/providers.ts. Custom providers need a custom build (arbitrary HTTPS is
-      intentionally not allowed).
-
-      This list covers what the RENDERER may reach. Provider chat/completions traffic is not renderer
-      traffic: every ask is streamed from the main process (src/main/llm/*, Node's fetch), which no page
-      CSP applies to — which is why providers already shipping here (Grok's api.x.ai, Gemini's
-      generativelanguage.googleapis.com) have no entry and still work.
+      This list covers what the RENDERER may reach: its own origin and asr-model:// (packaged Whisper reads
+      weights and ORT WASM only from there). No remote host is named: the Hugging Face / jsDelivr hosts the
+      dev-only remote model fallback needs are added by the dev server alone (scripts/renderer-csp-dev.ts).
+      blob: stays because ORT imports its cross-origin loader through a blob URL.
+      Arbitrary HTTPS is intentionally not allowed.
+      Provider chat/completions traffic is not renderer traffic: every ask is streamed from the main process
+      (src/main/llm/*, Node's fetch), which no page CSP applies to. Provider and Dust API hosts are therefore
+      deliberately absent (SEC-212 W5): a compromised renderer must not be able to post data to them.
 
       Cloudflare is therefore deliberately absent too, and could not be pinned even if it were needed: its
       endpoint is the OPERATOR's own Worker URL, different per install (settings.cloudflareBaseUrl), so the
@@ -24,7 +25,7 @@
     -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'none'; frame-src 'none'; img-src 'self' data: blob:; media-src 'self' blob: data: https://d8j0ntlcm91z4.cloudfront.net; connect-src 'self' blob: asr-model: https://api.anthropic.com https://api.openai.com/v1 https://api.moonshot.ai/v1 https://integrate.api.nvidia.com/v1 https://api.deepseek.com/v1 https://dashscope-intl.aliyuncs.com/compatible-mode/v1 https://api.minimax.io/v1 https://openrouter.ai/api/v1 https://api.groq.com/openai/v1 https://api.together.xyz/v1 https://api.fireworks.ai/inference/v1 https://api.mistral.ai/v1 https://dust.tt https://*.dust.tt https://huggingface.co https://cdn.jsdelivr.net https://*.hf.co; script-src 'self' 'wasm-unsafe-eval' blob: asr-model:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; worker-src 'self' blob:;"
+      content="default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'none'; frame-src 'none'; img-src 'self' data: blob:; media-src 'self' blob: data: https://d8j0ntlcm91z4.cloudfront.net; connect-src 'self' blob: asr-model:; script-src 'self' 'wasm-unsafe-eval' blob: asr-model:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; worker-src 'self' blob:;"
     />
     <title>Métis</title>
     <script src="./onboarding-boot-gate.js"></script>

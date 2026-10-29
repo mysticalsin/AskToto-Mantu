@@ -13,6 +13,7 @@ import { readCustomMcpPolicy } from './policy'
 import { createCustomMcpRegistry, createMemoryCustomMcpStore } from './registry'
 import { ToolListTooLargeError, ToolsCapabilityMissingError } from './session'
 import { createStdioLauncher, type StdioLaunchDeps } from './stdio-launch'
+import { permissiveFs } from './__fixtures__/stdio-test-fs'
 
 const stdioPayload = (executable = '/usr/bin/true'): CustomMcpDraftPayload => ({
   label: 'Local',
@@ -95,7 +96,8 @@ function setup(opts: { tools?: unknown[]; policyJson?: string; stdio?: StdioLaun
     registry,
     confirm: broker,
     catalogRevision: () => catalogRev,
-    // The pinned paths are judged for the platform the launcher is built for, not the host running the test.
+    // Pins are canonicalised for the same platform the injected launcher uses, so a Windows CI host does not
+    // turn a darwin fixture pin into `\opt\srv\server` (PR #630 triage item C).
     policy: () => readCustomMcpPolicy(adminJson, null, false, opts.stdio?.platform ?? process.platform),
     secrets: {
       set: (id, v) => void secrets.set(id, v),
@@ -212,7 +214,7 @@ describe('custom MCP service', () => {
           allowStdio: true,
           stdioExecutables: [{ path: SERVER, sha256: HASH }],
           // Default deny: the admin lists the command and (for stdio) the tools it may run.
-          servers: [{ command: { path: SERVER, sha256: HASH }, tools: ['search_docs'] }],
+          servers: [{ command: { path: SERVER, sha256: HASH, args: [] }, tools: ['search_docs'] }],
           ...over
         }
       })
@@ -221,6 +223,7 @@ describe('custom MCP service', () => {
       realpath: (p) => p,
       hashFile: async () => HASH,
       baseEnv: {},
+      ...permissiveFs([SERVER, '/opt/srv/other']),
       ...over
     })
     const stdioDraft = (executable = SERVER) => stdioPayload(executable)
@@ -265,7 +268,7 @@ describe('custom MCP service', () => {
         customMcp: {
           allowStdio: true,
           stdioExecutables: [{ path: win, sha256: HASH }],
-          servers: [{ command: { path: win, sha256: HASH }, tools: ['search_docs'] }]
+          servers: [{ command: { path: win, sha256: HASH, args: [] }, tools: ['search_docs'] }]
         }
       })
       const { service } = setup({

@@ -67,13 +67,16 @@ describe('Cloudflare Overview fail-loud', () => {
 
     const cfFetch = async (input: string) => {
       if (input.includes('/workers/scripts') && !input.includes('graphql')) {
-        return { status: 200, json: async () => ({ result: [{ id: 'metis-operator' }, { id: 'metis-cloudflare-proxy' }] }) }
+        return {
+          status: 200,
+          json: async () => ({ result: [{ id: 'metis-operator' }, { id: 'metis-cloudflare-proxy' }] })
+        }
       }
       if (input.includes('/d1/database')) {
         return {
           status: 200,
           json: async () => ({
-            result: [{ name: 'metis-operator', uuid: '8eb5a081-594c-407c-9470-6a5aa28b9f7c' }]
+            result: [{ name: 'metis-operator', uuid: '11111111-1111-1111-1111-111111111111' }]
           })
         }
       }

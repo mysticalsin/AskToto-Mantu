@@ -168,6 +168,13 @@ describe('the fuses are wired into packaging', () => {
     }
   })
 
+  it('the Windows Store (appx) npm chain checks the fuses of its output after electron-builder (NEW-3)', () => {
+    const scripts = JSON.parse(read('package.json')).scripts as Record<string, string>
+    const chain = scripts['dist:win:appx']
+    expect(chain).toContain('node scripts/check-electron-fuses.mjs release-appx')
+    expect(chain.indexOf('check-electron-fuses.mjs')).toBeGreaterThan(chain.indexOf('electron-builder '))
+  })
+
   it('the lean release plan checks the fuses of the packaged app', () => {
     for (const options of [
       { target: 'mac', arch: 'arm64' },
@@ -189,6 +196,21 @@ describe('the fuses are wired into packaging', () => {
     const plist = read('build', 'entitlements.mac.plist')
     expect(plist).toMatch(/disable-library-validation[\s\S]*<true\/>/)
     expect(plist).toMatch(/ad-hoc[\s\S]*fuse/i)
+  })
+
+  // SEC-212 W11: the fuses protect the Electron binary and app.asar; they do not cover helper programs outside it.
+  it('does not claim the fuses protect the helper programs outside app.asar', () => {
+    const plist = read('build', 'entitlements.mac.plist')
+    expect(plist).not.toMatch(/stop a local process from\s+injecting its own code into the signed binary/i)
+    expect(plist).toMatch(/NOT cover[\s\S]*outside app\.asar/i)
+    expect(plist).toMatch(/metis-mac-helper[\s\S]*ffmpeg[\s\S]*llama/i)
+  })
+
+  it('documents the Windows per-user install folder risk in the operations runbook', () => {
+    const runbook = read('docs', 'runbooks', 'operations.md')
+    expect(runbook).toMatch(/per-user/i)
+    expect(runbook).toMatch(/%LOCALAPPDATA%/)
+    expect(runbook).toMatch(/helper/i)
   })
 })
 

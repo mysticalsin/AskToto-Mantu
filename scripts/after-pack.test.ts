@@ -261,50 +261,40 @@ describe('afterPack macOS signature', () => {
     expect(signCall![1][signIndex + 1]).toBe(identity)
   })
 
-  // Regression (hosted macOS package job, run 40537536154): electron-builder flips electronFuses after
-  // afterPack, so a signature applied before that flip is invalidated. The hook must flip first, then sign.
-  it('flips the configured fuses before it signs, never after', async () => {
+  // integrate-212 F-3 follow-up: electron-builder flips electronFuses AFTER afterPack, and with
+  // `-c.mac.identity=null` it never re-signs, so the fuse write broke the ad-hoc/QA seal on Electron Framework
+  // ("invalid signature (code or signature have been modified)" in check-packaged-runtime --post-sign). The hook
+  // must flip the configured fuses itself before it signs; electron-builder's later flip then writes identical bytes.
+  it('flips the configured Electron fuses before it signs, so the seal covers the final fuse wire', async () => {
     const appOutDir = macFixture()
     vi.stubEnv('ASKTOTO_ADHOC_SIGN', '1')
     vi.stubEnv('ASKTOTO_MAC_ARCHES', '')
-    const order: string[] = []
-    childProcess.execFileSync.mockImplementation((file: string, args: string[]) => {
-      if (file === 'codesign') order.push(`codesign ${args[0]}`)
-    })
-    const fuses = { runAsNode: false, onlyLoadAppFromAsar: true }
-    const packager = {
-      appInfo: { productFilename: 'Metis' },
-      config: { electronFuses: fuses },
-      generateFuseConfig: vi.fn(async (input: unknown) => {
-        order.push('generateFuseConfig')
-        return { generated: input }
-      }),
-      addElectronFuses: vi.fn(async () => {
-        order.push('addElectronFuses')
-      })
+    const electronFuses = { runAsNode: false, onlyLoadAppFromAsar: true }
+    const fuseConfig = { version: '1', marker: 'policy' }
+    const generateFuseConfig = vi.fn(async () => fuseConfig)
+    const addElectronFuses = vi.fn(async () => undefined)
+    const context = {
+      arch: 3,
+      electronPlatformName: 'darwin',
+      appOutDir,
+      packager: {
+        appInfo: { productFilename: 'Metis' },
+        config: { electronFuses },
+        generateFuseConfig,
+        addElectronFuses
+      }
     }
-    const context = { arch: 3, electronPlatformName: 'darwin', appOutDir, packager }
 
     await afterPack(context)
 
-    expect(packager.generateFuseConfig).toHaveBeenCalledWith(fuses)
-    expect(packager.addElectronFuses).toHaveBeenCalledWith(context, { generated: fuses })
-    expect(order).toEqual(['generateFuseConfig', 'addElectronFuses', 'codesign --force', 'codesign --verify'])
-  })
-
-  it('does not flip fuses on a universal sub-build, where signing is deferred to the merged bundle', async () => {
-    const appOutDir = macFixture()
-    vi.stubEnv('ASKTOTO_ADHOC_SIGN', '1')
-    vi.stubEnv('ASKTOTO_MAC_ARCHES', 'arm64,x64')
-    mkdirSync(join(appOutDir, 'Metis.app', 'Contents', 'Resources', 'ffmpeg', 'darwin-x64'), { recursive: true })
-    writeFileSync(join(appOutDir, 'Metis.app', 'Contents', 'Resources', 'ffmpeg', 'darwin-x64', 'ffmpeg'), 'test')
-    const packager = {
-      appInfo: { productFilename: 'Metis' },
-      config: { electronFuses: { runAsNode: false } },
-      generateFuseConfig: vi.fn(),
-      addElectronFuses: vi.fn()
-    }
-    await afterPack({ arch: 3, electronPlatformName: 'darwin', appOutDir, packager })
-    expect(packager.addElectronFuses).not.toHaveBeenCalled()
+    expect(generateFuseConfig).toHaveBeenCalledWith(electronFuses)
+    expect(addElectronFuses).toHaveBeenCalledWith(context, fuseConfig)
+    const signOrder = childProcess.execFileSync.mock.calls.findIndex(
+      (call: unknown[]) => call[0] === 'codesign' && (call[1] as string[]).includes('--sign')
+    )
+    expect(signOrder).toBeGreaterThan(-1)
+    expect(addElectronFuses.mock.invocationCallOrder[0]).toBeLessThan(
+      childProcess.execFileSync.mock.invocationCallOrder[signOrder]
+    )
   })
 })

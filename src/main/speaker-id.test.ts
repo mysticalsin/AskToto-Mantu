@@ -509,8 +509,10 @@ describe('speaker:embed — the Whisper-engine speaker-embedding tap (contract)'
     const start = sourceIndexOf(indexSrc, 'ipcMain.handle(IPC.speakerEmbed')
     expect(start).toBeGreaterThan(-1)
     const body = indexSrc.slice(start, start + 2500)
-    expect(body).toMatch(/if \(!\(p\?\.samples instanceof Float32Array\)\) return \{\}/)
-    expect(body).toMatch(/if \(p\.samples\.length > 16_000 \* 30\) return \{\}/)
+    // SEC-212 W9: the Float32Array + 30 s guards now live in the strict schema the handler parses first
+    // (behaviour covered by ipc/payload-schemas.test.ts); an invalid payload still returns {}.
+    expect(body).toMatch(/const p = parseIpcPayload\(PAYLOAD\.speakerEmbed, payload\)/)
+    expect(body).toMatch(/if \(!p\) return \{\}/)
     expect(body).toMatch(/const speakerKey = captureLiveSpeakerKey\(p\.startedAt\)/)
     expect(body).toMatch(/const label = await labelThemAudio\(p\.samples, speakerKey, 'live'\)/)
     // Echo must surface as echo:true so the renderer can drop the already-committed Whisper THEM line

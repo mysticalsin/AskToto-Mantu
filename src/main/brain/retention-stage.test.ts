@@ -185,7 +185,7 @@ describe('reclassifyMeeting', () => {
 describe('classifier feed: title, attendee domains and own domains', () => {
   const OWN = ['mantu.com']
   it('reads the title and the attendee domains from the meeting record', () => {
-    const md = fm({ title: '"Q3 renewal review"', attendees: '"Ana <ana@acme.com>, tony@mantu.com"' }, 'x')
+    const md = fm({ title: '"Q3 renewal review"', attendees: '"Ana <ana@acme.com>, user@mantu.com"' }, 'x')
     expect(classifyMeetingDeterministic(md, OWN)).toMatchObject({
       category: 'sales',
       subtype: 'renewal',
@@ -193,7 +193,7 @@ describe('classifier feed: title, attendee domains and own domains', () => {
     })
   })
   it('an internal-only invite is internal even with a customer keyword in the title', () => {
-    const md = fm({ title: '"Demo prep"', attendees: '"a@mantu.com, b@mantu.com"' }, 'x')
+    const md = fm({ title: '"Demo prep"', attendees: '"a@mantu.com, user@mantu.com"' }, 'x')
     expect(classifyMeetingDeterministic(md, OWN)).toMatchObject({ category: 'internal', source: 'calendar' })
     expect(classifyMeetingDeterministic(md, [])).not.toMatchObject({ category: 'internal' })
   })

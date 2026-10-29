@@ -52,7 +52,11 @@ describe('first partial seam in the live session', () => {
     const sendAt = liveSessionSrc.indexOf('track.ws.send(pcm)')
     expect(sendAt).toBeGreaterThan(-1)
     expect(liveSessionSrc.indexOf('this.firstPartial.audioSent()', sendAt)).toBeGreaterThan(sendAt)
-    expect(liveSessionSrc.match(/this\.firstPartial\.textSeen\(\)/g)).toHaveLength(2)
+    // One stop per provider message normaliser. Pinned to the normaliser count rather than a literal: N1 retired
+    // the direct Nova-3 branch, so Soniox is the only live-session provider left (was 2 = Nova-3 + Soniox).
+    const normalisers = liveSessionSrc.match(/=\s*normalize\w+Message\(/g) ?? []
+    expect(normalisers.length).toBeGreaterThan(0)
+    expect(liveSessionSrc.match(/this\.firstPartial\.textSeen\(\)/g)).toHaveLength(normalisers.length)
   })
 })
 

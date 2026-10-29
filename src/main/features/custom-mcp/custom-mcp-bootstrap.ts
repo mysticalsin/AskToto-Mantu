@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { app, safeStorage, type IpcMain, type IpcMainInvokeEvent } from 'electron'
@@ -15,15 +16,18 @@ import { registerCustomMcpIpc } from '../../ipc/custom-mcp-ipc'
 import { adminManagedContent, managedPolicyAuthority } from '../../store'
 import { isPathAdminOnlyWritableAsync } from '../../win-security'
 import { auditSink } from './audit'
+import { createEntraBearer, type EntraTokenSource } from './entra-auth'
+import { closedEntraTokenSource } from './entra-session-source'
 import { createCustomMcpService, type CustomMcpSecrets, type CustomMcpWire } from './custom-mcp-service'
-import { m365Refusal, readCustomMcpPolicy, type CustomMcpPolicy } from './policy'
-import { createCustomMcpRegistry, createFileCustomMcpStore, type CustomMcpStore } from './registry'
+import { listedHttpsServer, m365Refusal, readCustomMcpPolicy, researchToolNamed, type CustomMcpPolicy } from './policy'
+import { createCustomMcpRegistry, createFileCustomMcpStore, type CustomMcpStore, type Registration } from './registry'
 import { createResearchSource } from './research-source'
 import { createCustomMcpSecretStore } from './secret-store'
 import { createStdioLauncher, type StdioLauncher } from './stdio-launch'
 import { createRegisteredStdioSpawn } from './stdio-registered-spawn'
 import type { StdioChild } from './stdio-transport'
-import { killTree } from './win-spawn'
+import { createStdioSupervisor } from './stdio-live'
+import { killTree, killTreeNow } from './win-spawn'
 import { createWire } from './wire'
 
 /** Fail closed: a policy that cannot be read means Microsoft 365 is not allowed. */
@@ -45,6 +49,8 @@ export interface CustomMcpBootstrapDeps {
   policy?(): CustomMcpPolicy
   secrets?: CustomMcpSecrets
   wire?: CustomMcpWire
+  /** Production (owner-session wiring) passes the m365 session-account source; absent = closed (mints nothing). */
+  entraTokens?: EntraTokenSource
   stdio?: StdioLauncher
   store?: CustomMcpStore
   confirm?: { issue(request: ConnectorConfirmRequest): Promise<ConfirmOutcome> }
@@ -55,6 +61,14 @@ export interface CustomMcpBootstrapDeps {
 async function readUserManaged(userDataPath: () => string): Promise<string | null> {
   try {
     return await readFile(join(userDataPath(), 'managed-config.json'), 'utf8')
+  } catch {
+    return null
+  }
+}
+
+function readUserManagedSync(userDataPath: () => string): string | null {
+  try {
+    return readFileSync(join(userDataPath(), 'managed-config.json'), 'utf8')
   } catch {
     return null
   }
@@ -91,6 +105,15 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
       const content = adminManagedContent() // also records a present-but-unreadable/untrusted/invalid file
       return readCustomMcpPolicy(content, userManaged, !managedPolicyAuthority.adminUsable)
     })
+  // Every stdio server is tracked until its tree is killed; whatever is still alive at app quit is swept.
+  const supervisor = createStdioSupervisor({
+    // Spawned through the boot-reaper registration so a hard kill leaves no orphan (WIN-UNBLOCK).
+    spawn: (command, args, options) => registeredSpawn(command, args, options) as unknown as StdioChild,
+    killTree: (child) => killTree(child),
+    killNow: (child) => killTreeNow(child),
+    onWillQuit: (listener) => app.once('will-quit', listener)
+  })
+  const stdioLauncher = deps.stdio ?? createStdioLauncher({ aclTrusted: isPathAdminOnlyWritableAsync })
   const service = createCustomMcpService({
     registry,
     policy,
@@ -100,15 +123,14 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
           userManaged = await readUserManaged(deps.userDataPath)
         },
     secrets,
+    // Entra bearer for owner-registered remote servers: the session account only, per call, fail closed (CAP-30 G).
+    entra: createEntraBearer(deps.entraTokens ?? closedEntraTokenSource),
     wire:
       deps.wire ??
       createWire({
-        stdio: {
-          spawn: (command, args, options) => registeredSpawn(command, args, options) as unknown as StdioChild,
-          killTree: (child) => killTree(child)
-        }
+        stdio: { spawn: supervisor.spawn, killTree: supervisor.killTree }
       }),
-    stdio: deps.stdio ?? createStdioLauncher({ aclTrusted: isPathAdminOnlyWritableAsync }),
+    stdio: stdioLauncher,
     // The shared G64 broker: main mints the proposal, draws the card and takes the owner's decision. Never a renderer id.
     confirm: deps.confirm ?? connectorConfirmBroker(),
     catalogRevision: deps.catalogRevision ?? (() => connectorCatalog.current().revision),
@@ -128,12 +150,38 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
     void service.onRevoked({ ownerKey: ref.ownerKey, tenantKey: ref.tenantKey })
   })
   // CAP-30: the Ask research source. Only owner-opted, read-class, single-query tools are ever called (research-source).
-  // Microsoft 365 is not passed yet: it needs the owner opt-in store, so it stays out of Ask until then.
+  // Microsoft 365 Graph is deliberately NOT a research source: mail/calendar/file content never reaches the model
+  // prompt through this seam (no admin-named read-only Graph tool exists), so it stays out of Ask.
+  // F8: the gate itself checks the signed-in scope AND the organisation policy (allow, kill switch), not only the scope.
+  const researchEnabled = (): boolean => {
+    if (scope() === null) return false
+    const p = policy()
+    return p.allow && !p.killSwitch
+  }
+  // F6: only a tool the admin's entry names (an explicit tools list) may be used for Ask.
+  const researchNamed = (reg: Registration, tool: string): boolean => {
+    const p = policy()
+    if (reg.transport.kind === 'stdio') {
+      const listed = stdioLauncher.listed(reg.transport, p)
+      return listed.listed && researchToolNamed(listed.entry, tool)
+    }
+    const listed = listedHttpsServer(p, reg.transport.url)
+    return listed.listed && researchToolNamed(listed.entry, tool)
+  }
   const research = createResearchSource({
-    enabled: () => scope() !== null,
+    enabled: researchEnabled,
+    adminNamesTool: researchNamed,
     registry,
     service
   })
   // The real policy source for the Microsoft 365 Settings card: admin `customMcp.m365.enabled`, off under the kill switch.
-  return { registry, service, research, m365Allowed: (): boolean => m365PolicyAllows(policy) }
+  // AUDIT3-N6: the per-user layer is re-read from disk at call time (a few bytes, Settings-card cadence), so this
+  // answer never trails a user-file change until some custom-MCP call happens to refresh the cached copy.
+  const m365Policy: () => CustomMcpPolicy = deps.policy
+    ? policy
+    : () => {
+        userManaged = readUserManagedSync(deps.userDataPath)
+        return policy()
+      }
+  return { registry, service, research, m365Allowed: (): boolean => m365PolicyAllows(m365Policy) }
 }

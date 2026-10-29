@@ -6,6 +6,8 @@ import {
   shouldReloadForBrainStatus,
   type BrainStatusSnapshot
 } from './status-refresh'
+import { withTimeout } from './with-timeout'
+import { friendlyLoadError } from './load-error'
 import { INTELLIGENCE_STATUS_UNAVAILABLE_COPY } from './intelligence-update'
 
 interface State {
@@ -33,11 +35,15 @@ interface State {
 export function useDashboardData(): State & {
   status: BrainStatusSnapshot | null
   refreshStatus: () => Promise<BrainStatusSnapshot | null>
+  /** Retry the data read, showing the loading state again. */
+  reload: () => void
 } {
   const [state, setState] = useState<State>({ data: null, loading: true, error: null, stale: null })
   const [status, setStatus] = useState<BrainStatusSnapshot | null>(null)
   const refreshStatusRef = useRef<() => Promise<BrainStatusSnapshot | null>>(async () => null)
   const refreshStatus = useCallback(() => refreshStatusRef.current(), [])
+  const reloadRef = useRef<() => void>(() => {})
+  const reload = useCallback(() => reloadRef.current(), [])
 
   useEffect(() => {
     let cancelled = false
@@ -45,7 +51,13 @@ export function useDashboardData(): State & {
     let lastLoadAt = 0
     const fromBrain = async (): Promise<DashboardData> => {
       const { brainToDashboard } = await import('./brainAdapter')
-      return brainToDashboard(await window.intelligence!.getData())
+      // A hung host read must end in an error with a retry, never a spinner that runs forever.
+      const raw = await withTimeout(
+        window.intelligence!.getData(),
+        8000,
+        'intelligence.getData'
+      )
+      return brainToDashboard(raw)
     }
     const fromFile = async (): Promise<DashboardData> => {
       // Inside Electron (file:// bundle) the preload MUST be present — a missing window.intelligence
@@ -77,7 +89,10 @@ export function useDashboardData(): State & {
         .then((data) => {
           if (!cancelled && myId === requestId) setState({ data, loading: false, error: null, stale: null })
         })
-        .catch((err: Error) => {
+        .catch((raw: Error) => {
+          // The technical message (e.g. "intelligence.getData timed out after 8000ms") is for the log only.
+          console.warn('[intelligence] data load failed:', raw.message)
+          const err = friendlyLoadError(raw)
           if (!cancelled && myId === requestId)
             setState((prev) => ({
               data: prev.data,
@@ -90,6 +105,10 @@ export function useDashboardData(): State & {
         })
     }
     load()
+    reloadRef.current = () => {
+      setState((prev) => ({ ...prev, loading: prev.data ? false : true, error: null }))
+      load()
+    }
     // Live mode only: while a backfill is ingesting meetings in the host app, refresh so the dashboard
     // fills in as the brain grows instead of freezing at whatever existed when the window opened.
     // Cheap status poll gates the full re-read for the life of the mount (see STALE_REFRESH_MS below).
@@ -158,9 +177,10 @@ export function useDashboardData(): State & {
     return () => {
       cancelled = true
       refreshStatusRef.current = async () => null
+      reloadRef.current = () => {}
       statusPolling?.stop()
     }
   }, [])
 
-  return { ...state, status, refreshStatus }
+  return { ...state, status, refreshStatus, reload }
 }

@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import * as adapter from './adapter'
 import {
   allowLocalSttFallback,
-  buildNova3GatewayWsUrl,
   buildSonioxStartConfig,
+  resolveNova3LanguageQueryPinned,
   CLOUDFLARE_NOVA3_MODEL,
   normalizeCloudSttTokens,
   normalizeNova3ResultsMessage,
@@ -64,9 +65,7 @@ describe('planCloudSttSession', () => {
 
 describe('allowLocalSttFallback', () => {
   it('refuses local fallback when CLOUD_ONLY', () => {
-    const r = allowLocalSttFallback(
-      resolveEnterpriseLiveProfile({ managed: true, inferenceMode: 'cloud-only' })
-    )
+    const r = allowLocalSttFallback(resolveEnterpriseLiveProfile({ managed: true, inferenceMode: 'cloud-only' }))
     expect(r).toEqual({ allowed: false, error: CLOUD_ONLY_LOCAL_FALLBACK_BLOCKED })
   })
 
@@ -194,10 +193,7 @@ describe('normalizeNova3ResultsMessage', () => {
   })
 
   it('ignores non-Results control messages', () => {
-    const out = normalizeNova3ResultsMessage(
-      { type: 'SpeechStarted' },
-      { scope, messageSequence: 3 }
-    )
+    const out = normalizeNova3ResultsMessage({ type: 'SpeechStarted' }, { scope, messageSequence: 3 })
     expect(out).toEqual({ finals: [], interimText: '', finished: false })
   })
 
@@ -326,52 +322,17 @@ describe('resolveNova3LanguageQuery / resolveSonioxLanguageConfig', () => {
   })
 })
 
-describe('buildNova3GatewayWsUrl', () => {
-  it('returns null when account or gateway missing', () => {
-    expect(buildNova3GatewayWsUrl({})).toBeNull()
-    expect(buildNova3GatewayWsUrl({ accountId: 'a' })).toBeNull()
+describe('Nova-3 direct gateway URL builder (retired, N1)', () => {
+  it('is no longer exported by the adapter', () => {
+    expect('buildNova3GatewayWsUrl' in adapter).toBe(false)
+    expect(CLOUDFLARE_NOVA3_MODEL).toBe('@cf/deepgram/nova-3')
   })
 
-  it('builds AI Gateway workers-ai WS URL with Nova-3 model + auto multilingual (not en)', () => {
-    const url = buildNova3GatewayWsUrl({ accountId: 'acc', gatewayId: 'gw' })
-    expect(url).toContain('wss://gateway.ai.cloudflare.com/v1/acc/gw/workers-ai?')
-    expect(url).toContain(`model=${encodeURIComponent(CLOUDFLARE_NOVA3_MODEL)}`)
-    expect(url).toContain('encoding=linear16')
-    expect(url).toContain('sample_rate=16000')
-    expect(url).toContain('diarize=true')
-    expect(url).toContain('language=multi')
-    expect(url).toContain('detect_language=true')
-    expect(url).not.toMatch(/language=en(?!-)/)
-  })
-
-  it('pins French Settings / fr-CA on the WS query (FR Listen wiring)', () => {
-    const url = buildNova3GatewayWsUrl({
-      accountId: 'acc',
-      gatewayId: 'gw',
-      asrLanguage: 'French'
-    })
-    expect(url).toContain('language=fr-CA')
-    expect(url).toContain('detect_language=false')
-    expect(url).not.toContain('language=en')
-    expect(url).not.toContain('language=multi')
-  })
-
-  it('sticky pin on auto narrows Nova language (mid-meeting follow)', () => {
-    const url = buildNova3GatewayWsUrl({
-      accountId: 'acc',
-      gatewayId: 'gw',
-      asrLanguage: 'auto',
-      pinnedLang: 'Spanish'
-    })
-    expect(url).toContain('language=es')
-    expect(url).toContain('detect_language=false')
-    expect(url).toContain('diarize=true')
-  })
-
-  it('accepts raw fr-CA and FR fixture language tag', () => {
-    // scripts/qa/asr-fixtures fr clips use lang "fr" — bare fr normalizes to fr-CA.
-    const url = buildNova3GatewayWsUrl({ accountId: 'acc', gatewayId: 'gw', asrLanguage: 'fr' })
-    expect(url).toContain('language=fr-CA')
+  it('keeps the language-resolution rules (auto multilingual, French pin, sticky pin) used by the broker route', () => {
+    expect(resolveNova3LanguageQueryPinned('auto', null)).toMatchObject({ language: 'multi', detect_language: true })
+    expect(resolveNova3LanguageQueryPinned('French', null)).toMatchObject({ language: 'fr-CA', detect_language: false })
+    expect(resolveNova3LanguageQueryPinned('auto', 'Spanish')).toMatchObject({ language: 'es', detect_language: false })
+    expect(resolveNova3LanguageQueryPinned('fr', null).language).toBe('fr-CA')
   })
 })
 
@@ -389,9 +350,7 @@ describe('buildSonioxStartConfig', () => {
       enable_speaker_diarization: true,
       autoDetect: false
     })
-    expect(buildSonioxStartConfig({ asrLanguage: 'French', pinnedLang: 'Spanish' }).language_hints).toEqual([
-      'fr'
-    ])
+    expect(buildSonioxStartConfig({ asrLanguage: 'French', pinnedLang: 'Spanish' }).language_hints).toEqual(['fr'])
   })
 
   it('maps EN/ES/PT/IT explicit Settings', () => {

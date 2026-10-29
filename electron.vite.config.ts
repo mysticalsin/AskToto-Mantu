@@ -3,6 +3,7 @@ import { defineConfig } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { rendererInputs } from './scripts/design/renderer-inputs'
+import { devRemoteModelCsp } from './scripts/renderer-csp-dev'
 
 // MQA-207. A V8 code cache is per-ARCHITECTURE: V8 only accepts cached data produced by a matching
 // V8 build. electron-vite emits exactly ONE out/main/index.jsc, compiled by spawning the build host's
@@ -121,7 +122,7 @@ export default defineConfig({
         '@shared': resolve(__dirname, 'src/shared')
       }
     },
-    plugins: [react(), tailwindcss()],
+    plugins: [react(), tailwindcss(), devRemoteModelCsp()],
     // esbuild removes ordinary Rollup banner comments when minifying. Keep this profile banner as
     // an inline legal comment so the packaged artifact checker can verify the compiled build profile.
     esbuild: { legalComments: 'inline' },

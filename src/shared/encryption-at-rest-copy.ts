@@ -22,6 +22,12 @@ export function encryptionAtRestCopy(platform: CopyPlatform, keyInKeychain = fal
   return `Encrypts saved transcripts/notes so a copy of your meeting files is unreadable on its own. On by default. On this Mac the key is stored next to the data in Métis's app folder and can be read by any app or process running as you, so this protects against copies of your meeting files, not against other software on this Mac. ${tail}`
 }
 
+/** What to tell the user to restore when the encrypted profile cannot be unlocked: only say Keychain if the key is there. */
+export function profileCredentialStoreName(platform: CopyPlatform, keyInKeychain = false): string {
+  if (platform === 'windows') return 'Windows credential store'
+  return keyInKeychain ? 'Keychain' : 'the Métis profile key file'
+}
+
 export function apiKeyStorageCopy(platform: CopyPlatform, hasEncryption: boolean, keyInKeychain = false): string {
   if (!hasEncryption) return 'Stored locally (encryption unavailable).'
   if (platform === 'windows') return 'Stored encrypted on this device.'

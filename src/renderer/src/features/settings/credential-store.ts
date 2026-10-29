@@ -1,4 +1,4 @@
-import { apiKeyStorageCopy } from '@shared/encryption-at-rest-copy'
+import { apiKeyStorageCopy, profileCredentialStoreName } from '@shared/encryption-at-rest-copy'
 import { isWindows } from '../../lib/keys'
 
 // Name the OS credential facility the way the user's own OS names it — "Keychain" is macOS-only, and
@@ -8,7 +8,9 @@ import { isWindows } from '../../lib/keys'
 // is wrapped by DPAPI via safeStorage. On a Mac the profile key is in the login Keychain (or, when that is
 // unavailable, in secret-key.bin). The wording matches main's KeychainKeyRecoveryError.
 export const DUST_CREDENTIAL_STORE = isWindows ? 'Windows Credential Manager' : 'Keychain'
-export const PROFILE_CREDENTIAL_STORE = isWindows ? 'Windows credential store' : 'Keychain'
+export function profileCredentialStore(settings: { masterKeyInKeychain?: boolean }): string {
+  return profileCredentialStoreName(isWindows ? 'windows' : 'mac', settings.masterKeyInKeychain === true)
+}
 
 export function apiKeyStorageNote(hasEncryption: boolean, keyInKeychain = false): string {
   return apiKeyStorageCopy(isWindows ? 'windows' : 'mac', hasEncryption, keyInKeychain)

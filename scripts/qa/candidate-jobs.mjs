@@ -2,8 +2,9 @@ import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
 /**
- * Owner-Mac diagnostics that qa-candidate.yml holds with `if: false` until owner-account isolation
- * is proven. They appear on every candidate as skipped. A skip of any other job is still a refusal.
+ * Owner-Mac diagnostics that older qa-candidate.yml runs held with `if: false`. Those jobs were removed
+ * from the workflow (H6); candidates built earlier still show them as skipped, and that skip is tolerated
+ * only when disclosed. A skip of any other job is still a refusal.
  */
 export const DEFERRED_OWNER_DIAGNOSTICS = Object.freeze(['ST-1 control (no fixtures)', 'ST-1 fifo stall row (macOS)'])
 
@@ -41,9 +42,9 @@ export function candidateJobProblems(result, residuals = '', { requireDisclosure
     if (count !== 1) problems.push(`job name is duplicated: ${name}`)
   }
 
-  for (const name of DEFERRED_OWNER_DIAGNOSTICS) {
-    if (counts.get(name) !== 1) problems.push(`required owner diagnostic is missing or duplicated: ${name}`)
-  }
+  // qa-candidate.yml no longer has these jobs (security matrix H6), so a current candidate carries neither. A
+  // candidate built before their removal carries each once, skipped, and is still promotable with disclosure.
+  // (A duplicated name is already refused above.)
 
   const allowed = new Set(DEFERRED_OWNER_DIAGNOSTICS)
   for (const job of jobs) {

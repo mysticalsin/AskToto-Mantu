@@ -21,6 +21,37 @@ export interface ExportRecordSources {
   brainEntities(): Promise<ExportedEntity[]>
 }
 
+/**
+ * What the Operator holds about this person in the meeting tables (metadata only), as one export record. `omitted` is
+ * true when the Operator could not be read (unreachable, refused, malformed): the export lists that in its manifest.
+ * No managed connection, or nothing held for an unverified seat, is not an omission.
+ */
+export async function operatorMeetingExport(
+  service: { exportServerOutcome(): Promise<{ status: 'ok'; data: unknown } | { status: string }> },
+  now: () => number
+): Promise<{ records: ExtraRecord[]; omitted: boolean }> {
+  try {
+    const out = await service.exportServerOutcome()
+    if (out.status === 'failed') return { records: [], omitted: true }
+    if (out.status !== 'ok' || !('data' in out)) return { records: [], omitted: false }
+    return {
+      records: [
+        {
+          store: 'participant-notes',
+          name: 'operator-meeting-data',
+          sourceId: 'operator-meeting-data',
+          origin: 'derived',
+          modifiedAt: now(),
+          text: JSON.stringify(out.data, null, 2)
+        }
+      ],
+      omitted: false
+    }
+  } catch {
+    return { records: [], omitted: true }
+  }
+}
+
 async function settled<T>(read: () => Promise<T>): Promise<T | null> {
   try {
     return await read()
