@@ -834,7 +834,7 @@ async function main() {
         report.diagnosticAccessVerified[name] = true
       }
     } else {
-      const composer = appPage.locator('input[aria-label="Ask Métis anything"]:visible')
+      const composer = appPage.locator(':is(input, textarea)[aria-label="Ask Métis anything"]:visible')
       await composer.first().waitFor({ state: 'visible', timeout: START_TIMEOUT_MS })
       report.composerVisibleInDom = (await composer.count()) > 0
       if (!report.composerVisibleInDom) throw new Error('composer-not-found-in-dom')
@@ -978,7 +978,7 @@ async function verifyPlaywrightDiagnostics(page) {
 
   try {
     await page.reload({ waitUntil: 'domcontentloaded', timeout: COMMAND_TIMEOUT_MS })
-    await page.locator('input[aria-label="Ask Métis anything"]:visible').first().waitFor({
+    await page.locator(':is(input, textarea)[aria-label="Ask Métis anything"]:visible').first().waitFor({
       state: 'visible',
       timeout: START_TIMEOUT_MS
     })

@@ -822,20 +822,32 @@ export function createOnboardingFlows(ctx) {
     const replay = ctx.win.getByRole('button', { name: 'Replay onboarding', exact: true })
     await replay.waitFor({ state: 'visible', timeout: 5_000 })
     const retiringWindowId = await armReplayOpaqueCoverageTrace()
-    const confirmation = new Promise((resolveConfirmation, rejectConfirmation) => {
-      ctx.win.once('dialog', (dialog) => {
-        if (dialog.type() !== 'confirm') {
-          rejectConfirmation(new Error(`Unexpected dialog while replaying onboarding: ${dialog.type()}`))
-          return
-        }
-        void dialog.accept().then(resolveConfirmation, rejectConfirmation)
-      })
-    })
-    await withTimeout(
-      Promise.all([confirmation, replay.click({ timeout: 5_000 })]),
-      8_000,
-      'Replay onboarding confirmation did not complete.'
-    )
+    // The confirmation is the app's own sheet (settings-confirmations.ts REPLAY_ONBOARDING_CONFIRMATION through
+    // ConfirmSheet), not a native dialog: click Replay, then confirm in the sheet. A native confirm must not appear.
+    let nativeDialog = null
+    const onDialog = (dialog) => {
+      nativeDialog = dialog.type()
+      void dialog.dismiss().catch(() => undefined)
+    }
+    ctx.win.on('dialog', onDialog)
+    try {
+      await withTimeout(
+        (async () => {
+          await replay.click({ timeout: 5_000 })
+          const sheet = ctx.win
+            .locator('[role="alertdialog"], [role="dialog"]')
+            .filter({ hasText: 'Replay onboarding?' })
+          await sheet.waitFor({ state: 'visible', timeout: 5_000 })
+          await sheet.getByRole('button', { name: 'Replay', exact: true }).click({ timeout: 5_000 })
+        })(),
+        8_000,
+        'Replay onboarding confirmation did not complete.'
+      )
+    } finally {
+      ctx.win.off('dialog', onDialog)
+    }
+    if (nativeDialog)
+      throw new Error(`Replay onboarding opened a native ${nativeDialog} dialog instead of the in-app sheet.`)
     await assertReplayOpaqueCoverage(retiringWindowId)
     ctx.win = await latestMétisWindow({ onboardingDone: false })
     await ctx.win.locator('.onboard-stage').first().waitFor({ state: 'visible', timeout: 8_000 })
@@ -856,8 +868,10 @@ export function createOnboardingFlows(ctx) {
     ) {
       throw new Error('Top-center presentation rendered right-edge dock chrome.')
     }
+    let lastBarCandidate = null
     const geometry = await waitFor(async () => {
       const candidate = await overlayWindowGeometry()
+      lastBarCandidate = candidate
       if (!candidate) return null
       const expectedX = Math.round(candidate.workArea.x + (candidate.workArea.width - candidate.bounds.width) / 2)
       const expectedY = candidate.workArea.y + TOP_CENTER_MARGIN_PX
@@ -867,7 +881,9 @@ export function createOnboardingFlows(ctx) {
         Math.abs(candidate.bounds.y - expectedY) <= 2
         ? candidate
         : null
-    }, 'Top-center Bar did not occupy its native centered placement.')
+    }, 'Top-center Bar did not occupy its native centered placement.').catch((error) => {
+      throw new Error(`${error.message} Last observed: ${JSON.stringify(lastBarCandidate)}`)
+    })
     ok(`top-center native Bar is centered at ${geometry.bounds.x},${geometry.bounds.y}`)
     ok('top-center idle bar rendered')
 
