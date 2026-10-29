@@ -196,7 +196,9 @@ const hostedCi = process.env.CI === 'true' && process.env.GITHUB_ACTIONS === 'tr
 // G24 added four win32-only powershell.exe script cases (win-ax-helper.script.test.ts): +4 on darwin and linux.
 // CAP-30 added eleven win32-only custom-mcp spawn/transport cases (win-spawn, stdio-transport .win32 tests): +11 on
 // darwin and linux.
-const BASELINE = { win32: 51, darwin: hostedCi ? 49 : 24, linux: hostedCi ? 45 : 48 }
+// G56 (2.12.1) added the role-interview case to the declared opt-in OnboardingExperience browser check: +1 on every
+// platform.
+const BASELINE = { win32: 52, darwin: hostedCi ? 50 : 25, linux: hostedCi ? 46 : 49 }
 // windows/baseline.contract.test.ts skips its four pwsh-driven cases only off hosted CI on a host with no
 // `pwsh`; on hosted CI they must run, so the allowance never applies there.
 const PWSH_BASELINE_SKIPS = 4

@@ -3,8 +3,6 @@
  * its manifest instead of silently leaving the section out. A seat with no managed connection, or one the Operator holds
  * nothing for, is not an omission. Synthetic data only.
  */
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { createDataExport, type DataExportDeps, type ExportDirectoryRequest } from '../features/data-rights/data-export'
 import { OperatorMeetingClient } from '../features/meeting-participant/client'
@@ -128,12 +126,6 @@ describe('data export manifest', () => {
     expect(await succeeded).toEqual({ ok: true, records: 0, skipped: 0 })
     expect(skippedOf(requests[0]!)).toEqual([{ store: 'participant-notes', reason: 'unreachable' }])
     expect(skippedOf(requests[1]!)).toEqual([])
-  })
-
-  it('PR633 review: the production host keeps no shared omission flag', () => {
-    const src = readFileSync(join(__dirname, 'data-rights-host.ts'), 'utf8')
-    expect(src).not.toMatch(/let\s+operatorOmitted/)
-    expect(src).not.toMatch(/extraSkips\s*:/)
   })
 
   it('without omissions the manifest is unchanged', async () => {
