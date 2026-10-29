@@ -8,6 +8,17 @@ import { MeetingExtractionSchema, type MeetingExtraction, type MeetingRef } from
 const audit = vi.hoisted(() => vi.fn())
 vi.mock('./../logger', async (orig) => ({ ...(await orig<typeof import('../logger')>()), auditLog: audit }))
 vi.mock('electron')
+const wiki = vi.hoisted(() => ({ fail: false }))
+vi.mock('./publish', async (orig) => {
+  const real = await orig<typeof import('./publish')>()
+  return {
+    ...real,
+    removeFromWiki: (...args: Parameters<typeof real.removeFromWiki>) => {
+      if (wiki.fail) throw new Error('synthetic wiki failure')
+      return real.removeFromWiki(...args)
+    }
+  }
+})
 
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { mergeEntities, readCorrectionsJournal, rejectCommitment, replayCorrections } from './corrections'
@@ -238,6 +249,7 @@ function filesContaining(...needles: string[]): string[] {
 
 beforeEach(async () => {
   audit.mockClear()
+  wiki.fail = false
   useStorageForTests()
   folder = mkdtempSync(join(tmpdir(), 'synthetic-forget-'))
   s = { meetingsFolder: folder, encryptTranscripts: false, publishBrainPages: true } as Settings
@@ -255,6 +267,19 @@ describe('before the erasure (the residue is real)', () => {
 })
 
 describe('forgetPerson', () => {
+  it('QA-2121 reports incomplete and keeps the entity when the wiki removal fails, and a retry finishes the job', async () => {
+    wiki.fail = true
+    const first = await forgetPerson(s, 'quentin-vale')
+    expect(first.ok && first.found && first.complete).toBe(false)
+    expect(readPerson(s, 'quentin-vale')).not.toBeNull()
+    expect(audit).toHaveBeenLastCalledWith('brain.person_forgotten', expect.objectContaining({ complete: false }))
+    wiki.fail = false
+    const second = await forgetPerson(s, 'quentin-vale')
+    expect(second.ok && second.found && second.complete).toBe(true)
+    expect(readPerson(s, 'quentin-vale')).toBeNull()
+    expect(filesContaining('quentin', 'vale')).toEqual([])
+  })
+
   it('leaves no trace of the person in any store, while everyone else survives', async () => {
     const r = await forgetPerson(s, 'quentin-vale')
     expect(r.ok && r.found && r.complete).toBe(true)
