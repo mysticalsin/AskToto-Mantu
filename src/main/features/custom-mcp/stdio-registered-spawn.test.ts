@@ -42,6 +42,7 @@ describe('createRegisteredStdioSpawn', () => {
       adapters: {
         getIdentity: async (pid) => ({
           pid,
+          ppid: pid === 11 ? 10 : 1,
           osStartTime: '2026-01-01T00:00:00.000Z',
           exeRealpath: 'C:\\p.exe',
           args: []
