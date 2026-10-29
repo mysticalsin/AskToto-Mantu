@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "resources": [
+    {"type": "postgres", "name": "db", "version": "16", "databaseName": "licenses"},
+    {"type": "keyvault", "name": "vault"},
+    {"type": "containerapp", "name": "license", "path": "license-server", "port": 8420, "maxReplicas": 1, "dependsOn": ["db", "vault"]}
+  ]
+}

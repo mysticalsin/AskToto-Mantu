@@ -18,6 +18,7 @@ runs every command block marked `verify` or `verify-dry`. A block is marked by w
 | How the app is built | [`asktoto-architecture.md`](asktoto-architecture.md): the 2.0 modular-monolith shape first, then the core loop |
 | Where each platform's code lives and how a fix reaches users | [`PLATFORM-MAP.md`](PLATFORM-MAP.md) |
 | The product target (the north star) | [`design/METIS-PLATFORM-NORTH-STAR.md`](design/METIS-PLATFORM-NORTH-STAR.md) (draft) |
+| Publishing a web part on VibeApps (Azure DevOps) | [`vibeapps/README.md`](vibeapps/README.md) |
 | What the app may contact | [`NETWORK-EGRESS.md`](NETWORK-EGRESS.md), [`PROVIDER-ROUTING-POLICY.md`](PROVIDER-ROUTING-POLICY.md) |
 
 ## Runbooks
