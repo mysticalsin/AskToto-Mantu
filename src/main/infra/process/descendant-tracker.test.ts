@@ -6,9 +6,10 @@ vi.mock('../../logger', () => ({ mainLog: { info: vi.fn(), warn: vi.fn() }, audi
 import { createDescendantTracker, descendantsOf, parseLinks } from './descendant-tracker'
 import type { ProcessIdentity } from './registry'
 
-const ident = (pid: number): ProcessIdentity => ({
+const ident = (pid: number, ppid = 1, osStartTime = '2026-01-01T00:00:00.000Z'): ProcessIdentity => ({
   pid,
-  osStartTime: '2026-01-01T00:00:00.000Z',
+  ppid,
+  osStartTime,
   exeRealpath: `C:\\x\\p${pid}.exe`,
   args: ['a']
 })
@@ -48,7 +49,7 @@ describe('createDescendantTracker', () => {
     const observed: number[] = []
     const exited: number[] = []
     let links = [{ pid: 2, ppid: 1 }]
-    const getIdentity = vi.fn(async (pid: number) => ident(pid))
+    const getIdentity = vi.fn(async (pid: number) => ident(pid, pid === 3 ? 2 : 1))
     const tracker = createDescendantTracker({
       registry: {
         recordObserved: (_n, i) => void observed.push(i.pid),
@@ -63,7 +64,7 @@ describe('createDescendantTracker', () => {
     await tracker.poll(links)
     await tracker.poll(links)
     expect(observed).toEqual([2, 3])
-    expect(getIdentity).toHaveBeenCalledTimes(2)
+    expect(getIdentity).toHaveBeenCalledTimes(3) // the root once, then each new descendant once
     tracker.stop()
     expect(exited).toEqual([2, 3])
   })
@@ -88,6 +89,51 @@ describe('createDescendantTracker', () => {
         { pid: 4, ppid: 1 }
       ])
     ).resolves.toBeUndefined()
+    expect(observed).toEqual([])
+  })
+
+  it('QA-2121 rejects a pid reused by an unrelated process or one that started before the root', async () => {
+    const observed: number[] = []
+    const tracker = createDescendantTracker({
+      registry: { recordObserved: (_n, i) => void observed.push(i.pid), recordExited: () => undefined },
+      name: 'n',
+      rootPid: 1,
+      adapters: {
+        getIdentity: async (pid) => {
+          if (pid === 1) return ident(1, 0, '2026-01-01T00:00:10.000Z')
+          if (pid === 2) return ident(2, 777, '2026-01-01T00:00:11.000Z') // parent is not in the tree
+          if (pid === 3) return ident(3, 1, '2026-01-01T00:00:05.000Z') // older than the root
+          return ident(4, 1, '2026-01-01T00:00:11.000Z') // genuine child
+        }
+      }
+    })
+    await tracker.poll([
+      { pid: 2, ppid: 1 },
+      { pid: 3, ppid: 1 },
+      { pid: 4, ppid: 1 }
+    ])
+    expect(observed).toEqual([4])
+  })
+  it('QA-2121 records nothing for a poll that is still in flight when stop() is called', async () => {
+    const observed: number[] = []
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    const tracker = createDescendantTracker({
+      registry: { recordObserved: (_n, i) => void observed.push(i.pid), recordExited: () => undefined },
+      name: 'n',
+      rootPid: 1,
+      adapters: {
+        getIdentity: async (pid) => {
+          if (pid === 2) await gate
+          return ident(pid)
+        }
+      }
+    })
+    const polled = tracker.poll([{ pid: 2, ppid: 1 }])
+    await Promise.resolve()
+    tracker.stop()
+    release()
+    await polled
     expect(observed).toEqual([])
   })
 })

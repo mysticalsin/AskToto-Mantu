@@ -41,9 +41,11 @@ export interface TlsTrustApi {
 }
 
 let outcome: SystemCaOutcome | null = null
+let installGeneration = 0
 
 function record(next: SystemCaOutcome, message: string, warn: boolean): SystemCaOutcome {
   outcome = next
+  if (next.status === 'installed') installGeneration += 1
   if (warn) mainLog.warn(message, { status: next.status })
   else mainLog.info(message, { status: next.status, system: next.system, added: next.added })
   return next
@@ -88,7 +90,18 @@ export function installSystemCaTrust(api: TlsTrustApi = nodeTls as unknown as Tl
   }
 }
 
+/** True once installSystemCaTrust has decided (any status): the OS store is not read again. */
+export function isSystemCaTrustSettled(): boolean {
+  return outcome !== null
+}
+
+/** Counts OS-trust installs that changed the trust (0 or 1); lets a request tell the trust changed while it was in flight. */
+export function systemCaTrustGeneration(): number {
+  return installGeneration
+}
+
 /** Test seam: forget the recorded outcome. */
 export function resetSystemCaTrustForTests(): void {
   outcome = null
+  installGeneration = 0
 }

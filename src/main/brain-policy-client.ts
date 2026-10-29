@@ -32,6 +32,7 @@ import { auditLog, mainLog } from './logger'
 import { hashOperatorId, operatorHmacHeaders } from './operator-hmac-sign'
 import { operatorManagedCredential } from './operator-seat'
 import type { ModelPolicyClientSettings } from './model-policy-client'
+import { lateBoundFetch } from './net/late-fetch'
 
 const CACHE_FILE = 'brain-policy-cache.json'
 const MAX_RESPONSE_BYTES = 16 * 1024
@@ -52,12 +53,12 @@ type Held =
 let held: Held = { kind: 'unknown' }
 let heldScope: string | null = null
 let loadedFor: string | null = null
-let fetchImpl: typeof fetch = fetch
+let fetchImpl: typeof fetch = lateBoundFetch
 let changeListener: (() => void) | null = null
 let dirOverride: string | null = null
 
 export function setBrainPolicyFetchForTests(fn: typeof fetch | null): void {
-  fetchImpl = fn ?? fetch
+  fetchImpl = fn ?? lateBoundFetch
 }
 /** Called (not awaited) after a refresh changed the effective admin policy. Main installs one: brain-governance. */
 export function setBrainPolicyChangeListener(listener: (() => void) | null): void {

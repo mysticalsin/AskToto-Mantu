@@ -77,6 +77,11 @@ export interface ProcessIdentity {
 
 let configuredRegistry: SidecarRegistry | null = null
 
+/** The append-only registry file of one launch. */
+export function sidecarRegistryFile(runDir: string, sessionId: string): string {
+  return join(runDir, `sidecars-${sessionId}.json`)
+}
+
 export function argsFingerprint(args: readonly string[]): string {
   return createHash('sha256').update(JSON.stringify(args), 'utf8').digest('hex')
 }
@@ -113,7 +118,7 @@ export function createSidecarRegistry(
 ): SidecarRegistry {
   const runDir = join(userData, 'run')
   mkdirSync(runDir, { recursive: true, mode: 0o700 })
-  const path = join(runDir, `sidecars-${sessionId}.json`)
+  const path = sidecarRegistryFile(runDir, sessionId)
   async function recordIdentity(name: string, pid: number, executable: string, args: readonly string[]): Promise<void> {
     const identity = await adapters.getIdentity(pid, executable)
     const exeRealpath = safeRealpath(executable)

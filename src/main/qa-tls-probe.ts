@@ -14,6 +14,7 @@
  */
 import { ProxyAgent, fetch as undiciFetch } from 'undici'
 import { isTlsInspectionError } from './features/custom-mcp/session'
+import { installSystemCaTrust } from './net/system-ca'
 
 /** The global name the harness calls; also the packaged-bytes marker scripts/lib/qa-fault-hook.mjs looks for. */
 export const QA_TLS_PROBE_GLOBAL = 'METIS_QA_TLS_PROBE'
@@ -38,6 +39,7 @@ function errorCode(e: unknown): string {
 export async function qaTlsProbe(proxyPort: number, host: string): Promise<QaTlsProbeResult> {
   if (!Number.isInteger(proxyPort) || proxyPort <= 0 || proxyPort > 65535) throw new Error('bad proxy port')
   if (!/^[a-z0-9.-]+$/i.test(host)) throw new Error('bad host')
+  installSystemCaTrust() // idempotent; the OS trust is deferred at boot, so make it available before measuring
   const dispatcher = new ProxyAgent({ uri: `http://127.0.0.1:${proxyPort}` })
   try {
     const response = await undiciFetch(`https://${host}/`, { dispatcher, signal: AbortSignal.timeout(30_000) })

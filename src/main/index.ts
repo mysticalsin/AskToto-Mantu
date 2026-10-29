@@ -9079,7 +9079,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
           mainLog.warn('[boot] FITO-185-Z early exclusive window failed:', e)
         }
       }
-      await installProxyAwareFetch() // route provider fetch through the env/OS proxy so Dust etc. work behind a corporate proxy
+      await installProxyAwareFetch(bootWork) // route provider fetch through the env/OS proxy so Dust etc. work behind a corporate proxy
       // Managed egressAllowlist (docs/NETWORK-EGRESS.md): when IT names the hosts this seat may reach, refuse
       // every other host on both network stacks. Best-effort like the proxy install: a failure here must not
       // block boot, and an absent key changes nothing.

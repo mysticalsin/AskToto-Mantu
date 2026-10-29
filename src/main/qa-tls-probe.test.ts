@@ -9,9 +9,20 @@ vi.mock('undici', () => ({
   }
 }))
 
+const installTrust = vi.hoisted(() => vi.fn())
+vi.mock('./net/system-ca', () => ({ installSystemCaTrust: installTrust }))
+
 import { installQaTlsProbe, qaTlsProbe, QA_TLS_PROBE_GLOBAL } from './qa-tls-probe'
 
 describe('qaTlsProbe', () => {
+  it('makes the OS trust available before it measures', async () => {
+    fetchMock.mockResolvedValueOnce({ status: 200, body: { cancel: async () => {} } })
+    installTrust.mockClear()
+    await qaTlsProbe(8080, 'example.com')
+    expect(installTrust).toHaveBeenCalledTimes(1)
+    expect(installTrust.mock.invocationCallOrder[0]).toBeLessThan(fetchMock.mock.invocationCallOrder.at(-1) as number)
+  })
+
   it('reports success with the status only', async () => {
     fetchMock.mockResolvedValueOnce({ status: 200, body: { cancel: async () => {} } })
     await expect(qaTlsProbe(8080, 'example.com')).resolves.toEqual({
