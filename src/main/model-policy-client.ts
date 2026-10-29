@@ -44,6 +44,7 @@ import {
   type SpeechPolicyAuthorityStatus,
   type VerifiedSpeechPolicy
 } from './speech-policy-authority'
+import { lateBoundFetch } from './net/late-fetch'
 
 export type { VerifiedSpeechPolicy } from './speech-policy-authority'
 export type { SpeechPolicyProofEvent, SpeechPolicyProofListener } from './speech-policy-authority'
@@ -59,7 +60,7 @@ interface ModelPolicyCacheFile {
 }
 
 let currentPolicy: ModelPolicyDocument | null = null
-let fetchImpl: typeof fetch = fetch
+let fetchImpl: typeof fetch = lateBoundFetch
 let dirOverride: string | null = null
 let loadedFromDiskFor: string | null = null
 let currentPolicyScope: string | null = null
@@ -68,7 +69,7 @@ let speechPolicyClock: () => number = Date.now
 const speechPolicyAuthority = new SpeechPolicyAuthority()
 
 export function setModelPolicyFetchForTests(fn: typeof fetch | null): void {
-  fetchImpl = fn ?? fetch
+  fetchImpl = fn ?? lateBoundFetch
 }
 
 export function setModelPolicyDirForTests(dir: string | null): void {

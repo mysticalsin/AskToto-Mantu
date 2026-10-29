@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { reapBootSidecars, readRegistryRecords, testOnly, type ProcessIdentity, type ReaperAdapters } from './reaper'
@@ -448,5 +448,67 @@ describe('boot sidecar reaper', () => {
     const reusedLater = adapters({ records: [exited, spawned()], live: proc() })
     await run(reusedLater)
     expect(reusedLater.killed).toEqual([42])
+  })
+})
+
+describe('QA-2121 registry growth', () => {
+  it('withoutExited closes a spawn only by a later exit of the same session and pid, in linear time', () => {
+    const { withoutExited } = testOnly
+    const exited = (over: Partial<SidecarRecord>): SidecarRecord => ({ ...spawned(over), kind: 'exited' })
+    expect(
+      withoutExited([
+        exited({ pid: 1 }), // before the spawn: does not close it
+        spawned({ pid: 1 }),
+        spawned({ pid: 2 }),
+        exited({ pid: 2 }),
+        spawned({ pid: 3, sessionId: 's2' }),
+        exited({ pid: 3 }) // another session
+      ]).map((r) => [r.sessionId, r.pid])
+    ).toEqual([
+      ['s1', 1],
+      ['s2', 3]
+    ])
+    const many: SidecarRecord[] = []
+    for (let pid = 1; pid <= 40_000; pid++) many.push(spawned({ pid }), exited({ pid }))
+    const started = Date.now()
+    expect(withoutExited(many)).toEqual([])
+    expect(Date.now() - started).toBeLessThan(1500)
+  })
+
+  it('prunes registry files of previous sessions with no remaining live candidate, never the current one', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'metis-reaper-prune-'))
+    try {
+      const runDir = join(root, 'run')
+      mkdirSync(runDir)
+      const file = (id: string) => join(runDir, `sidecars-${id}.json`)
+      const line = (over: Partial<SidecarRecord>) => `${JSON.stringify(spawned(over))}\n`
+      writeFileSync(file('dead'), line({ sessionId: 'dead', pid: 42 })) // process gone
+      writeFileSync(file('cur'), line({ sessionId: 'cur', pid: 42 })) // current session
+      writeFileSync(file('stuck'), line({ sessionId: 'stuck', pid: 77 })) // live and cannot be killed
+      writeFileSync(file('torn'), `${line({ sessionId: 'torn', pid: 43 })}{not json\n`) // unreadable line
+      const base = adapters({ live: null })
+      const ad: ReaperAdapters = {
+        ...base,
+        readRegistryRecords,
+        removeRegistryFile: (dir, id) => rmSync(join(dir, `sidecars-${id}.json`)),
+        processInfo: vi.fn(async (pid: number) => (pid === 77 ? proc({ pid: 77 }) : null)),
+        kill: vi.fn((pid: number) => {
+          if (pid === 77) throw new Error('EPERM')
+        })
+      }
+      await reapBootSidecars({
+        userData: root,
+        currentMain: MAIN,
+        llamaServerRealpath: LLAMA,
+        currentSessionId: 'cur',
+        adapters: ad
+      })
+      expect(existsSync(file('dead'))).toBe(false)
+      expect(existsSync(file('cur'))).toBe(true)
+      expect(existsSync(file('stuck'))).toBe(true)
+      expect(existsSync(file('torn'))).toBe(true)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })

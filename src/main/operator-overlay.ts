@@ -7,6 +7,7 @@ import { hashOperatorId, operatorHmacHeaders } from './operator-hmac-sign'
 import { getDurableMachineId } from './license'
 import { verifyOperatorSkillPack } from './operator-skill-verify'
 import { mainLog } from './logger'
+import { lateBoundFetch } from './net/late-fetch'
 
 const POLL_MS = 6 * 60 * 60 * 1000
 
@@ -17,13 +18,13 @@ export interface OverlayRuntimeSettings {
 }
 
 let pollTimer: ReturnType<typeof setInterval> | null = null
-let fetchImpl: typeof fetch = fetch
+let fetchImpl: typeof fetch = lateBoundFetch
 let manifestGeneration = 0
 let manifestConnection = ''
 const pendingManifests = new Set<AbortController>()
 
 export function setOperatorOverlayFetchForTests(fn: typeof fetch | null): void {
-  fetchImpl = fn ?? fetch
+  fetchImpl = fn ?? lateBoundFetch
 }
 
 export function stopOperatorOverlayPoll(): void {

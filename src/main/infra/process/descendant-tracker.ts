@@ -86,16 +86,32 @@ export function createDescendantTracker(deps: {
   const recorded = new Set<number>()
   const attempted = new Set<number>()
   let polling = false
+  let stopped = false
+  let rootStart: number | null = null
   return {
     async poll(links) {
-      if (polling) return
+      if (polling || stopped) return
       polling = true
       try {
-        for (const pid of descendantsOf(deps.rootPid, links)) {
+        if (rootStart === null) {
+          const root = await adapters.getIdentity(deps.rootPid)
+          const parsed = root && root.pid === deps.rootPid ? Date.parse(root.osStartTime) : Number.NaN
+          if (Number.isNaN(parsed)) return
+          rootStart = parsed
+        }
+        const tree = descendantsOf(deps.rootPid, links)
+        const treePids = new Set<number>([deps.rootPid, ...tree])
+        for (const pid of tree) {
+          if (stopped) return
           if (attempted.has(pid)) continue
           attempted.add(pid)
           const identity = await adapters.getIdentity(pid)
-          if (!identity || identity.pid !== pid) continue
+          // The listing is a snapshot: by the time the identity is read, the pid may belong to an unrelated process.
+          // Record only a process whose own parent is in the tree and that started no earlier than the root.
+          if (stopped || !identity || identity.pid !== pid) continue
+          if (identity.ppid === undefined || !treePids.has(identity.ppid)) continue
+          const started = Date.parse(identity.osStartTime)
+          if (Number.isNaN(started) || started < rootStart) continue
           deps.registry.recordObserved(deps.name, identity)
           recorded.add(pid)
         }
@@ -106,6 +122,7 @@ export function createDescendantTracker(deps: {
       }
     },
     stop() {
+      stopped = true
       for (const pid of recorded) {
         try {
           deps.registry.recordExited(deps.name, pid)

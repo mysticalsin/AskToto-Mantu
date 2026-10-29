@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { app } from 'electron'
 import type { Settings } from '@shared/ipc'
+import { auditLog } from '../logger'
 import { forgetPerson } from '../brain/forget-person'
 import { appendPersonErasureReceipt, erasePerson, personErasureReceiptLogFile } from '../features/data-rights'
 
@@ -11,6 +12,8 @@ export function forgetPersonWithReceipt(s: Settings, id: string): ReturnType<typ
     {
       forget: (personId) => forgetPerson(s, personId),
       appendReceipt: (receipt) => appendPersonErasureReceipt(file, receipt),
+      // Content-free: the receipt outcome, a short id hash and counts. A failed receipt write is visible in the audit log.
+      audit: (detail) => auditLog('brain.person_forgotten', detail),
       now: () => Date.now(),
       newId: () => randomBytes(16).toString('hex')
     },

@@ -40,6 +40,7 @@ import { getActiveModelPolicy, refreshModelPolicyChecked } from './model-policy-
 import { refreshBrainPolicy } from './brain-policy-client'
 import { encodeFilterEvent, type BrainFilterEvent } from '@shared/brain-filter-event'
 import { startMeetingParticipantRuntime, stopMeetingParticipantRuntime } from './features/meeting-participant/runtime'
+import { lateBoundFetch } from './net/late-fetch'
 
 export const HEARTBEAT_MS = 60_000
 // Half the <=60s fleet-policy bound, so a change lands inside it despite timer drift and a slow fetch.
@@ -84,12 +85,12 @@ let policyRefreshNow: ((source: string) => void) | null = null
 let policySignalUnsubscribers: Array<() => void> = []
 let runtimeGeneration = 0
 let lastAskId: string | null = null
-let fetchImpl: typeof fetch = fetch
+let fetchImpl: typeof fetch = lateBoundFetch
 /** In-memory funded providers from the last heartbeat. Never a secret. Never persisted. */
 let lastFundedProviders: string[] = []
 
 export function setOperatorFetchForTests(fn: typeof fetch | null): void {
-  fetchImpl = fn ?? fetch
+  fetchImpl = fn ?? lateBoundFetch
 }
 
 export function stopOperatorRuntime(): void {
