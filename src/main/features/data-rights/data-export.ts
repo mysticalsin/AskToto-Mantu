@@ -39,12 +39,18 @@ export interface ExtraRecord {
   text: string
 }
 
+/** One export's extra records together with the stores it could not read, so overlapping exports never share omission state. */
+export interface ExtraCollection {
+  records: readonly ExtraRecord[]
+  skipped: readonly { store: DataStoreId; reason: SkipReason }[]
+}
+
 export interface DataExportDeps {
   listMeetingFiles(): Promise<readonly string[]>
   /** Reads one saved meeting without hydrating a cloud-only placeholder. */
   readMeeting(file: string): Promise<MeetingRead>
   /** Records from the other exportable stores (assistants, user memory, derived knowledge), already decrypted by main. */
-  extraRecords(): Promise<readonly ExtraRecord[]>
+  extraRecords(): Promise<readonly ExtraRecord[] | ExtraCollection>
   /** Stores `extraRecords` could not read this time (for example an unreachable Operator). Called after it; each one is listed in the manifest so an omission is never silent. */
   extraSkips?(): Promise<readonly { store: DataStoreId; reason: SkipReason }[]>
   exportDirectory(request: ExportDirectoryRequest): Promise<ExportOutcome>
@@ -113,7 +119,12 @@ export function createDataExport(deps: DataExportDeps): () => Promise<DataExport
       })
     }
     const counters = new Map<string, number>()
-    for (const extra of await deps.extraRecords()) {
+    const collected = await deps.extraRecords()
+    const extras = Array.isArray(collected)
+      ? (collected as readonly ExtraRecord[])
+      : (collected as ExtraCollection).records
+    const extraSkipped = Array.isArray(collected) ? [] : (collected as ExtraCollection).skipped
+    for (const extra of extras) {
       const n = (counters.get(extra.store) ?? 0) + 1
       counters.set(extra.store, n)
       add(extra.store, `${extra.store}-${String(n).padStart(4, '0')}.json`, extra.sourceId, extra.text, {
@@ -122,7 +133,8 @@ export function createDataExport(deps: DataExportDeps): () => Promise<DataExport
         ...(extra.derivedFrom ? { derivedFrom: extra.derivedFrom } : {})
       })
     }
-    for (const skip of (await deps.extraSkips?.()) ?? []) skipped.push({ store: skip.store, reason: skip.reason })
+    for (const skip of [...extraSkipped, ...((await deps.extraSkips?.()) ?? [])])
+      skipped.push({ store: skip.store, reason: skip.reason })
 
     const manifest = {
       v: 1,

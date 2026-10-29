@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { osReportedDrive, resolveWindowsSystemRoot, WINDOWS_SYSTEM_ROOT_FALLBACK } from './windows-system-root'
+import {
+  loaderReportedSystemRoot,
+  osReportedDrive,
+  resolveWindowsSystemRoot,
+  resolveWindowsSystemRootForHost,
+  WINDOWS_SYSTEM_ROOT_FALLBACK
+} from './windows-system-root'
 
 /** W4: the Windows system directory never comes from a planted SystemRoot/windir alone. */
 describe('resolveWindowsSystemRoot', () => {
@@ -60,5 +66,42 @@ describe('resolveWindowsSystemRoot', () => {
     expect(resolveWindowsSystemRoot({ SystemRoot: 'C:\\Windows', windir: 'C:\\evil' })).toBe(
       WINDOWS_SYSTEM_ROOT_FALLBACK
     )
+  })
+})
+
+describe('resolveWindowsSystemRootForHost (PR633 review: Windows on D: with the profile elsewhere)', () => {
+  const dEnv = {
+    SystemRoot: 'D:\\Windows',
+    windir: 'D:\\Windows',
+    SystemDrive: 'D:'
+  }
+
+  it('honours D:\\Windows when the OS loader loaded ntdll from D:\\Windows\\System32, even with the profile on C: or a share', () => {
+    const loaded = ['C:\\Program Files\\Metis\\Metis.exe', 'D:\\Windows\\SYSTEM32\\ntdll.dll']
+    expect(resolveWindowsSystemRootForHost(dEnv, 'C:\\Users\\someone', loaded)).toBe('D:\\Windows')
+    expect(resolveWindowsSystemRootForHost(dEnv, '\\\\server\\share\\home', loaded)).toBe('D:\\Windows')
+  })
+
+  it('the loader-reported root wins over a planted but self-consistent environment', () => {
+    const loaded = ['C:\\Windows\\System32\\ntdll.dll']
+    expect(resolveWindowsSystemRootForHost(dEnv, 'D:\\Users\\someone', loaded)).toBe('C:\\Windows')
+    expect(resolveWindowsSystemRootForHost({}, undefined, loaded)).toBe('C:\\Windows')
+  })
+
+  it('falls back to the environment + home-drive corroboration when the loader gives no usable answer', () => {
+    expect(resolveWindowsSystemRootForHost(dEnv, 'C:\\Users\\someone', [])).toBe(WINDOWS_SYSTEM_ROOT_FALLBACK)
+    expect(resolveWindowsSystemRootForHost(dEnv, 'D:\\Users\\someone', [])).toBe('D:\\Windows')
+  })
+
+  it('only trusts ntdll.dll directly inside <drive>:\\Windows\\System32', () => {
+    expect(loaderReportedSystemRoot(['C:\\evil\\System32\\ntdll.dll'])).toBeUndefined()
+    expect(loaderReportedSystemRoot(['\\\\server\\Windows\\System32\\ntdll.dll'])).toBeUndefined()
+    expect(loaderReportedSystemRoot(['D:\\Windows\\System32\\sub\\ntdll.dll'])).toBeUndefined()
+    expect(loaderReportedSystemRoot(['D:\\Windows\\System32\\kernel32.dll'])).toBeUndefined()
+    expect(loaderReportedSystemRoot(['e:\\windows\\system32\\NTDLL.DLL'])).toBe('E:\\windows')
+    // two different loader answers cannot both be true: refuse to pick
+    expect(
+      loaderReportedSystemRoot(['C:\\Windows\\System32\\ntdll.dll', 'D:\\Windows\\System32\\ntdll.dll'])
+    ).toBeUndefined()
   })
 })

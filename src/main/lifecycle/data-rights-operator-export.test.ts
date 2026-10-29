@@ -3,6 +3,8 @@
  * its manifest instead of silently leaving the section out. A seat with no managed connection, or one the Operator holds
  * nothing for, is not an omission. Synthetic data only.
  */
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { createDataExport, type DataExportDeps, type ExportDirectoryRequest } from '../features/data-rights/data-export'
 import { OperatorMeetingClient } from '../features/meeting-participant/client'
@@ -104,6 +106,34 @@ describe('data export manifest', () => {
     })
     expect(await createDataExport(deps)()).toEqual({ ok: true, records: 0, skipped: 1 })
     expect(skippedOf(requests[0]!)).toEqual([{ store: 'participant-notes', reason: 'unreachable' }])
+  })
+
+  it('PR633 review: each export carries its own omissions, so overlapping exports cannot swap them', async () => {
+    const gates: Array<(v: { records: []; skipped: { store: 'participant-notes'; reason: 'unreachable' }[] }) => void> =
+      []
+    const { deps, requests } = build({
+      extraRecords: () => new Promise((resolve) => gates.push(resolve))
+    })
+    const run = createDataExport(deps)
+    const failed = run()
+    const succeeded = run()
+    await vi.waitFor(() => expect(gates).toHaveLength(2))
+    // the failed export's Operator read finishes first, the successful one finishes last
+    gates[0]!({
+      records: [],
+      skipped: [{ store: 'participant-notes', reason: 'unreachable' }]
+    })
+    gates[1]!({ records: [], skipped: [] })
+    expect(await failed).toEqual({ ok: true, records: 0, skipped: 1 })
+    expect(await succeeded).toEqual({ ok: true, records: 0, skipped: 0 })
+    expect(skippedOf(requests[0]!)).toEqual([{ store: 'participant-notes', reason: 'unreachable' }])
+    expect(skippedOf(requests[1]!)).toEqual([])
+  })
+
+  it('PR633 review: the production host keeps no shared omission flag', () => {
+    const src = readFileSync(join(__dirname, 'data-rights-host.ts'), 'utf8')
+    expect(src).not.toMatch(/let\s+operatorOmitted/)
+    expect(src).not.toMatch(/extraSkips\s*:/)
   })
 
   it('without omissions the manifest is unchanged', async () => {

@@ -138,7 +138,6 @@ export function createProductionDataRights(parts: ProductionDataRightsParts): {
       return { failed: receipt.failed }
     }
   }
-  let operatorOmitted = false
   const exportDeps: Omit<DataExportDeps, 'now'> = {
     listMeetingFiles: ownedMeetings,
     async readMeeting(file) {
@@ -152,10 +151,11 @@ export function createProductionDataRights(parts: ProductionDataRightsParts): {
         return { status: error instanceof MeetingNotDownloadedError ? 'not-downloaded' : 'unreadable' }
       }
     },
+    // Each export keeps its own Operator outcome (PR633 review): an unreachable Operator is named in THIS export's
+    // manifest rather than silently left out, and an overlapping export can never overwrite it.
     extraRecords: async () => {
       const operator = await operatorMeetingExport(getMeetingParticipantService(), Date.now)
-      operatorOmitted = operator.omitted
-      return [
+      const records = [
         ...(await collectExtraRecords({
           async assistants() {
             const listed = await parts.assistants.list()
@@ -167,9 +167,9 @@ export function createProductionDataRights(parts: ProductionDataRightsParts): {
         })),
         ...operator.records
       ]
+      const skipped = operator.omitted ? [{ store: 'participant-notes' as const, reason: 'unreachable' as const }] : []
+      return { records, skipped }
     },
-    // An unreachable Operator is named in the manifest rather than silently left out of the export.
-    extraSkips: async () => (operatorOmitted ? [{ store: 'participant-notes', reason: 'unreachable' }] : []),
     exportDirectory: (request) => exportService.exportDirectory(request),
     appVersion: () => app.getVersion()
   }

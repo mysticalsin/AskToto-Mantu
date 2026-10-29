@@ -25,16 +25,59 @@ export function osReportedDrive(osPath: string | undefined): string | undefined 
   return m ? m[1].toUpperCase() : undefined
 }
 
+const LOADED_NTDLL = /^([A-Za-z]:\\[^\\/]+)[\\/]System32[\\/]ntdll\.dll$/i
+
 /**
- * AUDIT3-N8: for the live process. A non-`C:` system root is honoured only when the OS-reported home directory
- * (`os.userInfo()`, read from the account database, not from the environment) sits on that same drive; otherwise
- * the fixed `C:\Windows` wins. Fails closed (fallback) when the OS gives no usable drive.
+ * PR633 review: the Windows directory as the OS loader reports it. `ntdll.dll` is always mapped by the kernel from
+ * `<SystemRoot>\System32` before any user code runs (it is not subject to DLL search order or the environment), so
+ * the path of the loaded module is an OS-backed answer to "where is Windows installed". Returns undefined when no
+ * single, standard `<drive>:\Windows` answer is present.
+ */
+export function loaderReportedSystemRoot(loadedModules: readonly string[]): string | undefined {
+  const roots = new Set<string>()
+  let first: string | undefined
+  for (const path of loadedModules) {
+    const m = typeof path === 'string' ? LOADED_NTDLL.exec(path) : null
+    if (!m || !STANDARD_ROOT.test(m[1])) continue
+    roots.add(m[1].toLowerCase())
+    first ??= `${m[1].slice(0, 1).toUpperCase()}${m[1].slice(1)}`
+  }
+  return roots.size === 1 ? first : undefined
+}
+
+let cachedHostModules: readonly string[] | undefined
+
+/** Paths of the modules the OS loaded into this process (Node diagnostic report), cached; [] when unavailable. */
+export function hostLoadedModules(): readonly string[] {
+  if (cachedHostModules !== undefined) return cachedHostModules
+  let out: readonly string[] = []
+  try {
+    if (process.platform === 'win32') {
+      const report = process.report?.getReport() as { sharedObjects?: unknown } | undefined
+      const objs = report?.sharedObjects
+      if (Array.isArray(objs)) out = objs.filter((v): v is string => typeof v === 'string')
+    }
+  } catch {
+    out = []
+  }
+  cachedHostModules = out
+  return out
+}
+
+/**
+ * For the live process. The loader-reported Windows directory (see `loaderReportedSystemRoot`) is authoritative, so
+ * a genuine `D:\Windows` install is honoured whatever drive the profile is on. Only when the loader gives no usable
+ * answer does the AUDIT3-N8 rule apply: a non-`C:` environment root must sit on the drive of the OS-reported home
+ * directory (`os.userInfo()`), else the fixed `C:\Windows` wins.
  */
 export function resolveWindowsSystemRootForHost(
   env: Readonly<Record<string, string | undefined>>,
-  osHomedir: string | undefined
+  osHomedir: string | undefined,
+  loadedModules: readonly string[] = hostLoadedModules()
 ): string {
-  return resolveWindowsSystemRoot(env, osReportedDrive(osHomedir) ?? 'unknown')
+  return (
+    loaderReportedSystemRoot(loadedModules) ?? resolveWindowsSystemRoot(env, osReportedDrive(osHomedir) ?? 'unknown')
+  )
 }
 
 /**
