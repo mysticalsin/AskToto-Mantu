@@ -83,13 +83,13 @@ const POWERSHELL = path.win32.join(
   'powershell.exe'
 )
 
-const UNPROTECT_SCRIPT = [
+export const UNPROTECT_SCRIPT = [
   'Add-Type -AssemblyName System.Security;',
   'try {',
   '  $b = [Convert]::FromBase64String($env:ACC_BLOB);',
   '  $k = [System.Security.Cryptography.ProtectedData]::Unprotect($b, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser);',
   '  [Console]::Out.Write([Convert]::ToBase64String($k))',
-  '} catch { [Console]::Error.Write($_.Exception.GetType().Name); exit 3 }'
+  '} catch { $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }; [Console]::Error.Write($e.GetType().Name); exit 3 }'
 ].join(' ')
 
 const ROUNDTRIP_SCRIPT = [
@@ -99,13 +99,16 @@ const ROUNDTRIP_SCRIPT = [
   '  $p = [System.Security.Cryptography.ProtectedData]::Protect($d, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser);',
   '  $u = [System.Security.Cryptography.ProtectedData]::Unprotect($p, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser);',
   '  if ($u.Length -eq 8) { [Console]::Out.Write("ok") } else { exit 4 }',
-  '} catch { [Console]::Error.Write($_.Exception.GetType().Name); exit 3 }'
+  '} catch { $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }; [Console]::Error.Write($e.GetType().Name); exit 3 }'
 ].join(' ')
 
 function runPowerShell(script, env) {
   try {
     const stdout = execFileSync(POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command', script], {
-      env: { ...process.env, ...env },
+      // Windows PowerShell 5.1 must not inherit a pwsh 7 PSModulePath.
+      env: Object.fromEntries(
+        Object.entries({ ...process.env, ...env }).filter(([key]) => key.toLowerCase() !== 'psmodulepath')
+      ),
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe']
     })

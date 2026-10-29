@@ -112,6 +112,7 @@ import { QUIT_DRAIN_CAP_MS, drainWithCap, runQuitFlush } from './lib/quit-flush'
 import { fetchSpotlightWinsFrom } from './lib/spotlight-wins'
 import { tapProfileMismatch } from './lib/tap/tap-profile'
 import { useConversationMemory } from './lib/conversation-memory'
+import { savedRecapMode, useModesUsed } from './lib/modes-used'
 import { useAppSoundCues } from './lib/app-sound-cues'
 import { useAddKeyNudgeExpired } from './lib/add-key-nudge'
 import { resolveReviewRecap } from './lib/review-recap'
@@ -544,6 +545,7 @@ export function App(): JSX.Element {
   const pendingUserRef = useRef<{ id: string; q: string } | null>(null)
   useConversationBridge({ ask, setView, setCollapsed, historyRef, pendingUserRef })
   const meetingStartRef = useRef(0)
+  const modesUsedFor = useModesUsed(mode, meetingStartRef)
   const interventionGate = useInterventionGate({
     lines: listen.lines,
     listening: listen.listening,
@@ -1055,13 +1057,11 @@ export function App(): JSX.Element {
   // lives in Bar's ScreenFreshnessChip (own 500ms interval), not here.
   const showingScreenChip = view === 'copilot' ? !!suggest.answer?.usedScreen : !!ask.answer?.usedScreen
 
-  // MQA-180: main reported this answer is NOT grounded in the screen even though the ask asked for the
-  // screen fast path — its cached description expired, focus moved, or Private View went on between the
-  // ask and the send (routine on a Retry / "Go deeper" replay, which re-sends the intent flag minutes
-  // later). The "Viewed screen" badge and the freshness chip already cleared themselves off that verdict;
-  // this says WHY, exactly as the live capture path announces its own degrade instead of quietly
-  // answering without the screen. Clears only its OWN notice, so a capture/permission notice underneath
-  // survives, and goes as soon as an answer is grounded again.
+  // MQA-180: main reported this answer is NOT grounded in the screen even though the ask asked for the screen
+  // fast path (its cached description expired, focus moved, or Private View went on between the ask and the
+  // send, routine on a Retry / "Go deeper" replay). The badge and freshness chip already cleared themselves;
+  // this says WHY, as the live capture path announces its own degrade. Clears only its OWN notice, so a
+  // capture/permission notice underneath survives, and goes as soon as an answer is grounded again.
   useEffect(() => {
     if (ask.answer?.screenMissed) setCaptureError(SCREEN_CONTEXT_LOST_NOTICE)
     else setCaptureError((prev) => (prev === SCREEN_CONTEXT_LOST_NOTICE ? null : prev))
@@ -1088,6 +1088,7 @@ export function App(): JSX.Element {
         return window.toto.saveTranscript({
           title,
           mode,
+          modesUsed: modesUsedFor(startedAt),
           startedAt,
           lines,
           recap: action?.text ?? '',
@@ -1213,6 +1214,7 @@ export function App(): JSX.Element {
           return window.toto.saveTranscript({
             title,
             mode,
+            modesUsed: modesUsedFor(startedAt),
             startedAt,
             lines,
             recap: action.text,
@@ -1297,7 +1299,7 @@ export function App(): JSX.Element {
     lastTurnAt: lastTurnAtRef,
     pendingUser: pendingUserRef,
     cancelled: cancelledRef,
-    persist: { assistantId: `sys-${mode}`, input, setInput }
+    persist: { mode, input, setInput }
   })
 
   // Auto-refocus the ask input once an answer finishes (not on error/cancel) — so the very next keystroke
@@ -2315,9 +2317,8 @@ export function App(): JSX.Element {
     // savedPath, which turns the recap's terminal write in the auto-save effect into an update of this file.
     void saveLiveMeetingNowRef.current?.(listen.lines, meetingStartRef.current, '')?.then(markSaved)
     setRecapSkipped(false)
-    // Prefer mode:'summary' (base tier, local-eligible) when Métis Local should win — live stop used to
-    // always fire mode:'recap' (think tier, out of local scope), so Routing mode → Local / Local summaries
-    // never actually ran on-device for the post-meeting notes. Import already picks summary when local.
+    // Prefer mode:'summary' (base tier, local-eligible) when Métis Local should win; 'recap' is think tier, out of
+    // local scope. Import already picks summary when local.
     const preferLocalSummary =
       !!settings?.localSummaryReady || (!settings?.providerReady && !!settings?.localFallbackReady)
     // Cascade into Dust whenever it's configured — UNLESS local summary is the intended path
@@ -2421,16 +2422,14 @@ export function App(): JSX.Element {
       maxAttempts = MAX_SAVE_RETRIES,
       recapStatus?: RecapStatus
     ): Promise<string | null> => {
-      // Persist a meeting that's being LEFT (New meeting / reset / quit / logout) so a started meeting
-      // is never lost. Self-contained: retries with backoff until it lands, and deliberately does NOT
-      // write the live session's savedRef/savedPath — the meeting being saved is gone, and writing them
-      // here (async, after the next session has already started) would pollute the new session's state
-      // (wrong "Analyzing" highlight, wrong recap path). Idempotent against the recap auto-save — which
-      // DOES pin savedRef — via the read-only guard, and against ITSELF via claimedSavesRef, which closes
-      // the window between a save starting and savedRef being pinned. maxAttempts=0 on exit paths: a
-      // single best-effort try, so quitting is never blocked on the full retry loop. Resolves to the path
-      // it wrote (null when it skipped or gave up) so a caller that IS still on the live session can pin
-      // that state itself — see saveLiveMeetingNow below.
+      // Persist a meeting that's being LEFT (New meeting / reset / quit / logout) so a started meeting is never
+      // lost. Self-contained: retries with backoff until it lands, and deliberately does NOT write the live
+      // session's savedRef/savedPath — the meeting being saved is gone, and writing them here (async, after the
+      // next session has started) would pollute the new session's state. Idempotent against the recap auto-save
+      // (which DOES pin savedRef) via the read-only guard, and against ITSELF via claimedSavesRef, which closes
+      // the window between a save starting and savedRef being pinned. maxAttempts=0 on exit paths: a single
+      // best-effort try, so quitting is never blocked. Resolves to the path it wrote (null when it skipped or
+      // gave up) so a caller still on the live session can pin that state itself — see saveLiveMeetingNow.
       const id = String(started)
       if (discardPendingOwnerRef.current === id || discardedMeetingRef.current === id) return null
       if (meetingSaveIsRedundant(lines.length, id, savedRef.current, claimedSavesRef.current)) return null
@@ -2439,6 +2438,7 @@ export function App(): JSX.Element {
       const payload = {
         title,
         mode,
+        modesUsed: modesUsedFor(started),
         startedAt: started,
         lines,
         recap: recapText,
@@ -2462,7 +2462,7 @@ export function App(): JSX.Element {
         }
       }
     },
-    [mode]
+    [mode, modesUsedFor]
   )
 
   // Same durable save, but for a meeting that is still ON SCREEN in Review rather than being left behind,
@@ -2956,16 +2956,14 @@ export function App(): JSX.Element {
   // get blocked by it — they can legitimately overlap (different target files, no shared resource).
   const recapPersistingRef = useRef('')
 
-  // Generates + persists a recap for an already-SAVED meeting — either a just-finished import (silent,
-  // called from RecallView) or the retroactive "Generate recap" button on a past meeting with none yet.
-  // Reuses the exact useAsk() machinery live meetings use (recapGen), just targeting a file on disk
-  // instead of the live session's own autosave path.
+  // Generates + persists a recap for an already-SAVED meeting (the retroactive "Generate recap" button, or a
+  // Regenerate), with the meeting's own mode. Reuses the useAsk() machinery live meetings use (recapGen), just
+  // targeting a file on disk instead of the live session's own autosave path.
   const generateSavedRecap = useCallback(
-    (file: string, lines: TranscriptLine[], priorText = '') => {
+    (file: string, lines: TranscriptLine[], priorText = '', meetingMode?: string) => {
       const transcript = transcriptToText(lines)
       if (!transcript) return // nothing to summarize (e.g. a silent recording)
-      // Prefer local summary when ready (parity with live stop + Summarize). Always mode:'recap' used to
-      // force think-tier cloud and skip Métis Local entirely.
+      // Prefer local summary when ready (parity with live stop + Summarize); always 'recap' skipped Métis Local.
       const preferLocalSummary =
         !!settings?.localSummaryReady || (!settings?.providerReady && !!settings?.localFallbackReady)
       const dustReady = isDustReady(
@@ -2979,6 +2977,7 @@ export function App(): JSX.Element {
       const runId = recapGen.run({
         mode: preferLocalSummary ? 'summary' : 'recap',
         transcript,
+        recapMode: savedRecapMode(meetingMode), // the meeting's own layout, not whatever mode is selected now
         prompt: 'Summarize this meeting.',
         ...(dustReady && !preferLocalSummary ? { providerOverride: 'dust' as const } : {})
       })
@@ -3132,6 +3131,7 @@ export function App(): JSX.Element {
         durationMs: r.durationMs,
         confidential: !!r.confidential,
         recovered: r.recovered === true,
+        mode: r.mode,
         ...pastMeetingMarkers(r)
       })
       setView('review')
@@ -3184,9 +3184,8 @@ export function App(): JSX.Element {
     // no tenant is configured. Still blocked while ONBOARDING is the gate: there the widget genuinely
     // isn't usable yet, and that gate's own `view === 'settings'` escape already covers its fix-link.
     if (a !== 'hide' && (onboardingGate || (signInGate && a !== 'settings'))) return
-    // From the minimized control-pill the Bar is unmounted, so any action that needs the widget (ask /
-    // capture / factcheck / settings / toggle-listen) must expand first — otherwise capture/factcheck
-    // would fire an LLM request into nothing (invisible work + wasted spend). 'hide' stays as-is.
+    // From the minimized control-pill the Bar is unmounted, so any action that needs the widget (ask / capture /
+    // factcheck / settings / toggle-listen) must expand first, else an LLM request fires into nothing. 'hide' stays.
     if (a !== 'hide' && minimized) unminimize()
     if (a === 'ask') {
       guardReviewNav(() => {
@@ -3695,14 +3694,14 @@ export function App(): JSX.Element {
         onGenerateRecap={
           pm && pm.lines.length > 0 // nothing to summarize without transcript lines: no button, not a silent no-op
             ? () => {
-                if (requireProvider('summary')) generateSavedRecap(pm.file, pm.lines, pm.recap)
+                if (requireProvider('summary')) generateSavedRecap(pm.file, pm.lines, pm.recap, pm.mode)
               }
             : undefined
         }
         onRetryRecap={
           pm
             ? () => {
-                if (requireProvider('summary')) generateSavedRecap(pm.file, pm.lines, pm.recap)
+                if (requireProvider('summary')) generateSavedRecap(pm.file, pm.lines, pm.recap, pm.mode)
               }
             : retryLiveRecap
         }
@@ -3813,6 +3812,7 @@ export function App(): JSX.Element {
         label={ask.answer?.label}
         kind={ask.answer?.kind}
         usedScreen={ask.answer?.usedScreen}
+        modeId={ask.answer?.modeId}
         provider={ask.answer?.provider}
         // ask.fail() (the quick-action "unavailable" paths) always sets prompt:'' — there's nothing for
         // retryAnswer to replay, so the button must not render at all instead of looking clickable and

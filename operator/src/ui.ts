@@ -6,6 +6,7 @@ import { renderEvents } from './render/pages/events'
 import { renderGroups } from './render/pages/groups'
 import { renderKeys } from './render/pages/keys'
 import { renderLicenses } from './render/pages/licenses'
+import { renderBrain } from './render/pages/brain'
 import { renderModels } from './render/pages/models'
 import { renderNotifications } from './render/pages/notifications'
 import { renderOverview } from './render/pages/overview'
@@ -51,6 +52,7 @@ export function renderConsole(
     <section class="page wrap" data-page="keys" hidden>${renderKeys(data, ctx)}</section>
     <section class="page wrap" data-page="connectors" hidden>${renderConnectors(data, ctx)}</section>
     <section class="page wrap" data-page="models" hidden>${renderModels(data, ctx)}</section>
+    <section class="page wrap" data-page="brain" hidden>${renderBrain(data, ctx)}</section>
     <section class="page wrap" data-page="audit" hidden>${renderAudit(data, ctx)}</section>
     <section class="page wrap" data-page="settings" hidden>${renderSettings(data, ctx)}</section>
   `

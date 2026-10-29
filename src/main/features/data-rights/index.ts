@@ -8,3 +8,10 @@ export {
 export { runErasure, type ErasureDeps, type StoreEraser } from './erasure-orchestrator'
 export { createProductionErasers, eraseDeleteAllResidue, type ErasureHost } from './erasers'
 export { createDataExport, type DataExportDeps } from './data-export'
+export {
+  appendPersonErasureReceipt,
+  erasePerson,
+  personErasureExceptions,
+  personErasureReceiptLogFile,
+  type PersonErasureDeps
+} from './person-erasure'

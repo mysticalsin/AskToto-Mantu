@@ -11,13 +11,17 @@ import { WINDOWS_POWERSHELL } from '../../win-security'
 
 const require = createRequire(import.meta.url)
 
-function execFileAsync(command: string, args: readonly string[], options: ExecFileOptions & { encoding: 'utf8' }): Promise<{ stdout: string; stderr: string }> {
+export function execFileAsync(
+  command: string,
+  args: readonly string[],
+  options: ExecFileOptions & { encoding: 'utf8' }
+): Promise<{ stdout: string; stderr: string }> {
   const { execFile } = require('node:child_process') as typeof childProcess
   return promisify(execFile)(command, [...args], options) as Promise<{ stdout: string; stderr: string }>
 }
 
 export interface SidecarRecord {
-  readonly kind: 'intent' | 'spawned'
+  readonly kind: 'intent' | 'spawned' | 'exited'
   readonly sessionId: string
   readonly name: string
   readonly pid?: number
@@ -32,9 +36,18 @@ export interface SidecarRegistry {
   readonly sessionId: string
   readonly path: string
   readonly recordIntent: (name: string, args: readonly string[]) => void
-  readonly recordSpawned: (name: string, child: ChildProcess, executable: string, args: readonly string[]) => Promise<void>
+  readonly recordSpawned: (
+    name: string,
+    child: ChildProcess,
+    executable: string,
+    args: readonly string[]
+  ) => Promise<void>
   // A sidecar launched through the supervise wrapper: records the wrapper (`wrapper.executable`/`args`) and the
   // real sidecar it spawned as its only child, so the reaper can kill either if the other is gone.
+  /** A process the app did not spawn itself but observed under a registered tree (a stdio server's descendant). */
+  readonly recordObserved: (name: string, identity: ProcessIdentity) => void
+  /** The process ended in an orderly way: its earlier spawned record is no longer a reap candidate. */
+  readonly recordExited: (name: string, pid: number) => void
   readonly recordSupervisedSpawned: (
     name: string,
     wrapper: ChildProcess,
@@ -63,6 +76,11 @@ export interface ProcessIdentity {
 }
 
 let configuredRegistry: SidecarRegistry | null = null
+
+/** The append-only registry file of one launch. */
+export function sidecarRegistryFile(runDir: string, sessionId: string): string {
+  return join(runDir, `sidecars-${sessionId}.json`)
+}
 
 export function argsFingerprint(args: readonly string[]): string {
   return createHash('sha256').update(JSON.stringify(args), 'utf8').digest('hex')
@@ -100,7 +118,7 @@ export function createSidecarRegistry(
 ): SidecarRegistry {
   const runDir = join(userData, 'run')
   mkdirSync(runDir, { recursive: true, mode: 0o700 })
-  const path = join(runDir, `sidecars-${sessionId}.json`)
+  const path = sidecarRegistryFile(runDir, sessionId)
   async function recordIdentity(name: string, pid: number, executable: string, args: readonly string[]): Promise<void> {
     const identity = await adapters.getIdentity(pid, executable)
     const exeRealpath = safeRealpath(executable)
@@ -135,6 +153,22 @@ export function createSidecarRegistry(
       const pid = child.pid
       if (typeof pid !== 'number') return
       await recordIdentity(name, pid, executable, args)
+    },
+    recordObserved(name, identity) {
+      appendRecord(path, {
+        kind: 'spawned',
+        sessionId,
+        name,
+        pid: identity.pid,
+        pgid: identity.pgid ?? identity.pid,
+        osStartTime: identity.osStartTime,
+        exeRealpath: identity.exeRealpath,
+        argsFingerprint: argsFingerprint(identity.args),
+        recordedAt: new Date().toISOString()
+      })
+    },
+    recordExited(name, pid) {
+      appendRecord(path, { kind: 'exited', sessionId, name, pid, recordedAt: new Date().toISOString() })
     },
     async recordSupervisedSpawned(name, wrapper, wrapperLaunch, sidecarLaunch) {
       const wrapperPid = wrapper.pid
@@ -261,7 +295,12 @@ export function recordSidecarSupervisedSpawned(
   })
 }
 
-export function recordSidecarSpawned(name: string, child: ChildProcess, executable: string, args: readonly string[]): Promise<void> {
+export function recordSidecarSpawned(
+  name: string,
+  child: ChildProcess,
+  executable: string,
+  args: readonly string[]
+): Promise<void> {
   const registry = configuredRegistry
   if (!registry) return Promise.resolve()
   return registry.recordSpawned(name, child, executable, args).catch((error) => {

@@ -24,6 +24,8 @@ import {
   type BrainEntityByKind,
   type BrainEntityKind
 } from './store'
+import { excludeConfidentialFromEntity } from './context-retention'
+import { readConfidentialMeetings } from './publish'
 import { areBrainContextSourcesCurrent as validateBrainContextSourcesCurrent } from './inputs'
 import {
   getMatchKeyCache,
@@ -378,6 +380,7 @@ export async function buildBrainContextWithSources(s: Settings, text: string): P
   let sourceReferencesComplete = true
   const ingestionReceipts = readIndex(s).ingested
   const sourceOwners = new Map<string, MeetingRef[]>()
+  let confidentialSet: Set<string> | undefined
   const readStableRecord = async <K extends BrainContextRecordKind>(
     kind: K,
     slug: string
@@ -393,7 +396,9 @@ export async function buildBrainContextWithSources(s: Settings, text: string): P
     }
     recordFingerprints.push({ kind, slug, digest: snapshot.digest })
     totalRecordBytes += snapshot.size
-    return snapshot.value
+    // D3: derived data from confidential meetings never reaches ask context (read once, only when an entity matched).
+    confidentialSet ??= await readConfidentialMeetings(s)
+    return excludeConfidentialFromEntity(snapshot.value, confidentialSet)
   }
   const addSource = (kind: BrainContextSourceReference['kind'], source: string, date?: string): void => {
     const bounded = boundedSource(source)

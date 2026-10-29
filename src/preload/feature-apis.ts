@@ -40,6 +40,8 @@ import { createCustomMcpPreloadApi } from './custom-mcp'
 import { createM365PreloadApi } from './m365'
 import { createSpeechRoutePreloadApi } from './speech-route'
 import { createMeetingParticipantPreloadApi } from './meeting-participant'
+import { createCallTypePreloadApi } from './call-type'
+import { createBrainGovernancePreloadApi } from './brain-governance'
 
 /** The preload bridges that are one self-contained feature each, composed here so index.ts stays under its size cap. */
 export function createFeaturePreloadApis(ipc: IpcRenderer) {
@@ -87,6 +89,8 @@ export function createFeaturePreloadApis(ipc: IpcRenderer) {
     ...createCustomMcpPreloadApi(ipc),
     ...createM365PreloadApi(ipc),
     ...createSpeechRoutePreloadApi(ipc),
-    ...createMeetingParticipantPreloadApi(ipc)
+    ...createMeetingParticipantPreloadApi(ipc),
+    ...createCallTypePreloadApi(ipc),
+    ...createBrainGovernancePreloadApi(ipc)
   }
 }

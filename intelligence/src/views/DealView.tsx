@@ -16,6 +16,8 @@ import { slug } from '../lib/slug'
 import { EmptyState } from '../components/EmptyState'
 import { Timeline } from '../components/Timeline'
 import { AcceptSuggestion } from '../components/AcceptSuggestion'
+import { DealIntelligence } from '../components/opportunity/DealIntelligence'
+import { PortfolioPatterns } from '../components/opportunity/PortfolioPatterns'
 
 interface Props {
   data: DashboardData
@@ -189,6 +191,8 @@ export function DealView({ data }: Props) {
       <p className="mt-1 text-sm text-white/50">
         Per-deal psychology claims and call-grade timeline.
       </p>
+
+      <PortfolioPatterns deals={data.deals} calls={data.calls ?? []} accounts={data.accounts} />
 
       <div className="mt-6 flex flex-wrap gap-2">
         {rankedDeals.map(({ deal: d, risk }) => (
@@ -421,6 +425,9 @@ export function DealView({ data }: Props) {
           </div>
 
           <div className="lg:col-span-2">
+            <div className="mb-6">
+              <DealIntelligence deal={deal} calls={data.calls ?? []} now={Date.now()} />
+            </div>
             <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-white/60">
               Psychology claims ({deal.claims.length})
             </h3>

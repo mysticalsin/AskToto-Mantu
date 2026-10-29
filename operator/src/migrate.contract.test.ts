@@ -90,6 +90,8 @@ describe('migrate.mjs statement parsing and idempotency contract', () => {
       'operator_settings',
       'model_policy',
       'model_policy_history',
+      'brain_policy',
+      'brain_policy_history',
       'seat_usage_daily',
       'meeting_sessions',
       'meeting_claims',

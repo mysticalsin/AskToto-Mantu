@@ -30,6 +30,7 @@ import { matchRoute } from './routes/registry'
 import './routes'
 import { computeIntegrationsVersion, handleIntegrationsSeat } from './routes/integrations-seat'
 import { handleModelPolicyFetch } from './routes/model-policy'
+import { handleBrainPolicyFetch } from './routes/brain-policy'
 import { handleMeetingSeat, isMeetingSeatPath } from './routes/meeting-seat'
 import { handleMeetingBot, isMeetingBotPath } from './routes/meeting-bot'
 import {
@@ -80,6 +81,7 @@ const RATE_LIMITS: Record<string, number> = {
   manifest: 5,
   integrations: 10,
   modelPolicy: 10,
+  brainPolicy: 10,
   meetingIntent: 10,
   meetingStatus: 20,
   meetingAction: 10,
@@ -100,6 +102,7 @@ function rateBucketFor(pathname: string): { key: string; max: number } | null {
   if (pathname === '/v1/skills/manifest') return { key: 'manifest', max: RATE_LIMITS.manifest }
   if (pathname === '/v1/integrations') return { key: 'integrations', max: RATE_LIMITS.integrations }
   if (pathname === '/v1/model-policy') return { key: 'modelPolicy', max: RATE_LIMITS.modelPolicy }
+  if (pathname === '/v1/brain-policy') return { key: 'brainPolicy', max: RATE_LIMITS.brainPolicy }
   if (pathname === '/v1/meetings/intent') return { key: 'meetingIntent', max: RATE_LIMITS.meetingIntent }
   if (pathname === '/v1/meetings/status') return { key: 'meetingStatus', max: RATE_LIMITS.meetingStatus }
   if (pathname === '/v1/meetings/withdraw' || pathname === '/v1/meetings/objection')
@@ -396,6 +399,7 @@ async function routeRequest(request: Request, env: Env, ctx: AccessCtx, opts: Ha
     url.pathname === '/v1/ask' ||
     url.pathname === '/v1/integrations' ||
     url.pathname === '/v1/model-policy' ||
+    url.pathname === '/v1/brain-policy' ||
     isMeetingSeatPath(url.pathname) ||
     speechCapabilities ||
     speechCreate ||
@@ -536,6 +540,10 @@ async function routeRequest(request: Request, env: Env, ctx: AccessCtx, opts: Ha
     if (url.pathname === '/v1/model-policy') {
       if (request.method !== 'GET') return json({ ok: false, error: 'method not allowed' }, 405)
       return handleModelPolicyFetch(store, env, request, now)
+    }
+    if (url.pathname === '/v1/brain-policy') {
+      if (request.method !== 'GET') return json({ ok: false, error: 'method not allowed' }, 405)
+      return handleBrainPolicyFetch(env, request, now)
     }
     if (isMeetingSeatPath(url.pathname)) {
       return handleMeetingSeat({ request, url, bodyText, env, store, deviceId: hmac.deviceId, now })
@@ -761,7 +769,9 @@ async function ingest(
   // Listening and recap events have their own device-scoped namespace, so their client id is
   // independent of an Ask id. Preserve the Ask ownership preflight for the other ingest branches.
   const existing =
-    body.event === 'listen' || body.event === 'recap' || body.event === 'voice_action' ? null : await store.getAsk(id)
+    body.event === 'listen' || body.event === 'recap' || body.event === 'voice_action' || body.event === 'brain_filter'
+      ? null
+      : await store.getAsk(id)
   if (existing && existing.device_id !== deviceId) return json({ ok: false, error: 'forbidden' }, 403)
   if (body.event === 'rating') {
     if (existing) await store.updateAskRating(id, String(body.rating || ''))
@@ -808,6 +818,21 @@ async function ingest(
       device_id: deviceId,
       country: geo.country,
       detail: safeEventDetail(`${str(body.actionId) ?? 'unknown'}:${str(body.outcome) ?? 'unknown'}`)
+    })
+    await store.upsertSeat(seat)
+    return json({ ok: true, id })
+  }
+  if (body.event === 'brain_filter') {
+    // Counts and reason codes only (plan D8): the projection reduced the record to the closed brain-filter vocabulary.
+    const seat = seatFromBody(deviceId, body, now, geo)
+    await store.insertEvent({
+      id: `brain-${await sha256Hex(JSON.stringify([deviceId, id]))}`,
+      ts: now,
+      kind: 'brain_filter',
+      actor: seat.sso_email,
+      device_id: deviceId,
+      country: geo.country,
+      detail: typeof body.detail === 'string' ? body.detail.slice(0, 160) : null
     })
     await store.upsertSeat(seat)
     return json({ ok: true, id })

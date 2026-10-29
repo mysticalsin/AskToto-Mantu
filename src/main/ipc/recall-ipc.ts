@@ -33,6 +33,8 @@ import { auditMeetingRef } from '../audit-meeting-ref'
 import { acknowledgeMetadataEdit, enqueueIngest, exciseDeletedMeeting, requestSourceRefresh } from '../brain/ingest'
 import { publishAll, publishMeetingCard, removeWiki } from '../brain/publish'
 import { retractMeeting } from '../brain/retract-meeting'
+import { reingestAfterUnflag } from '../brain/call-type-wiring'
+import { liveCallTypePort } from '../brain/call-type-port'
 import { purgeBrain } from '../brain/store'
 import { safeMeetingBasename } from '../meeting-path'
 import { resolveMeetingsFolder, appendDebrief } from '../transcripts'
@@ -254,6 +256,11 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
       if (parsed.data.confidential) {
         await retractMeeting(s, parsed.data.file, { reason: 'confidential' }).catch((error) => {
           mainLog.warn(`[confidential] retraction failed: ${error instanceof Error ? error.message : String(error)}`)
+        })
+      } else {
+        // The mirror image: unflagging puts the meeting back in the brain, so it is extracted again (S3a).
+        await reingestAfterUnflag(s, parsed.data.file, liveCallTypePort).catch((error) => {
+          mainLog.warn(`[confidential] re-ingest failed: ${error instanceof Error ? error.message : String(error)}`)
         })
       }
       // MQA-075: the republish IS the enforcement — the wiki is static markdown, so until it regenerates

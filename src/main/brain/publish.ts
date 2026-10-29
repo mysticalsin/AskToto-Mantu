@@ -9,6 +9,7 @@ import {
 } from './publish-provenance'
 import { getMeetingSpeechReadLimitBytes, publicMeetingTextAsync } from '../features/meetings/meeting-speech'
 import { app } from 'electron'
+import { isSalesReadable } from '@shared/call-type-visibility'
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readSync, unlinkSync, rmSync } from 'node:fs'
 import { join, basename } from 'node:path'
 import type { Settings } from '@shared/ipc'
@@ -596,10 +597,9 @@ export async function publishMeetingCard(
   const date = fm.date || ''
 
   const extraction = readMeetingExtraction(s, meetingSlug(base))
-  // QA MQA-152: readAliasMap raw-reads and decrypts EVERY entity file plus the corrections journal
-  // (corrections.ts), so a batch caller must hand its already-built map down rather than let each card
-  // rebuild one — the same O(cards × corpus) main-process stall MQA-031 removed for the confidential
-  // scan. Only the extraction-gated links below consume it, so a card without an extraction pays nothing.
+  if (!isSalesReadable(extraction)) return removeMeetingCard(s, base) // recruiting calls never reach the wiki (D4)
+  // QA MQA-152: readAliasMap decrypts EVERY entity file plus the journal, so a batch caller hands its built map down
+  // (the O(cards x corpus) stall MQA-031 removed). Only the extraction-gated links below consume it.
   const aliasMap: AliasMap | undefined = extraction ? (knownAliases ?? readAliasMap(s)) : undefined
 
   const attendeeLinks: string[] = []
@@ -885,7 +885,7 @@ export async function publishForExtraction(
   ref: MeetingRef,
   aliasMap?: AliasMap
 ): Promise<void> {
-  if (!s.publishBrainPages) return
+  if (!s.publishBrainPages || x.call_type?.category === 'recruiting') return // recruiting never reaches the wiki
   // One scan for the whole merge: this runs on EVERY ingested meeting (live and backfill), so re-reading
   // the confidential flags per page would re-decrypt the entire meetings folder ~5-10x per meeting.
   const confidential = await readConfidentialMeetings(s)
@@ -914,16 +914,15 @@ export async function publishAll(s: Settings): Promise<void> {
   // One scan for the whole regeneration: a full-corpus rescan per page is O(pages × meetings) synchronous
   // read+decrypts on the main process, which is what froze the app for minutes on one Confidential toggle.
   const confidential = await readConfidentialMeetings(s)
-  // Same "once for the whole regeneration" rule for the alias map (QA MQA-152): it is the other
-  // full-corpus read+decrypt a card needs, and no page written below mutates an entity, so one map
-  // serves every card.
+  // Same "once for the whole regeneration" rule for the alias map (QA MQA-152): the other full-corpus
+  // read+decrypt a card needs; no page below mutates an entity, so one map serves every card.
   const aliases = readAliasMap(s)
   for (const kind of ['person', 'account', 'deal'] as const) {
     for (const id of listEntities(s, kind)) await publishEntity(s, kind, id, confidential)
   }
   for (const slug of listMeetingExtractions(s)) {
     const x = readMeetingExtraction(s, slug)
-    if (x?.source_file) await publishMeetingCard(s, x.source_file, confidential, aliases)
+    if (x?.source_file && isSalesReadable(x)) await publishMeetingCard(s, x.source_file, confidential, aliases)
   }
   await publishIndexes(s, confidential)
 }

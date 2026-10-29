@@ -32,6 +32,10 @@ import { installSpeechReadPolicy } from './__fixtures__/speech-read-policy'
  * in the FINAL window of a >24k transcript survives windowing all the way into the stored extraction.
  */
 
+// S3b: the focused opportunity pass adds its own model call for sales/delivery meetings; it has its own suites
+// (opportunity-pass.test.ts, ingest-opportunity.test.ts), so this suite's exact call counts exercise the main extraction only.
+vi.mock('./opportunity-pass', () => ({ runOpportunityPass: async (_port: unknown, extraction: unknown) => extraction }))
+
 vi.mock('electron')
 
 // Default: every completion resolves instantly with an empty-but-schema-valid extraction (every
@@ -40,7 +44,7 @@ vi.mock('electron')
 vi.mock('../llm', () => ({
   createStream: vi.fn((opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
     queueMicrotask(() => {
-      opts.handlers.onDelta('{}')
+      opts.handlers.onDelta('{"call_type":{"category":"sales","confidence":0.9}}')
       opts.handlers.onDone({})
     })
     return { abort: () => {} }
@@ -541,8 +545,10 @@ describe('windowed extraction end-to-end (Task MI-4, kills D2 — mocked createS
     vi.mocked(createStream).mockImplementation((opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
       const prompt = (opts.req as { prompt?: string })?.prompt ?? ''
       const hasCommitment = prompt.includes('security pack')
+      const sales = { category: 'sales', confidence: 0.9 }
       const payload = hasCommitment
         ? {
+            call_type: sales,
             commitments: [
               {
                 text: 'send the updated security pack',
@@ -552,7 +558,7 @@ describe('windowed extraction end-to-end (Task MI-4, kills D2 — mocked createS
               }
             ]
           }
-        : {}
+        : { call_type: sales }
       queueMicrotask(() => {
         opts.handlers.onDelta(JSON.stringify(payload))
         opts.handlers.onDone({})
@@ -582,7 +588,7 @@ describe('windowed extraction end-to-end (Task MI-4, kills D2 — mocked createS
     vi.mocked(createStream).mockImplementation((opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
       seenPrompts.push((opts.req as { prompt?: string })?.prompt ?? '')
       queueMicrotask(() => {
-        opts.handlers.onDelta('{}')
+        opts.handlers.onDelta('{"call_type":{"category":"sales","confidence":0.9}}')
         opts.handlers.onDone({})
       })
       return { abort: () => {} }

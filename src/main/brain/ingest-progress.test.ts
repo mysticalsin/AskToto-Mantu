@@ -21,6 +21,10 @@ import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
 import { installSpeechReadPolicy } from './__fixtures__/speech-read-policy'
 
+// S3b: the focused opportunity pass adds its own model call for sales/delivery meetings; it has its own suites
+// (opportunity-pass.test.ts, ingest-opportunity.test.ts), so this suite's exact call counts exercise the main extraction only.
+vi.mock('./opportunity-pass', () => ({ runOpportunityPass: async (_port: unknown, extraction: unknown) => extraction }))
+
 vi.mock('electron')
 
 // Every completion resolves instantly with an empty-but-schema-valid extraction (every
@@ -31,7 +35,7 @@ vi.mock('electron')
 vi.mock('../llm', () => ({
   createStream: vi.fn((opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
     queueMicrotask(() => {
-      opts.handlers.onDelta('{}')
+      opts.handlers.onDelta('{"call_type":{"category":"sales","confidence":0.9}}')
       opts.handlers.onDone({})
     })
     return { abort: () => {} }
@@ -152,7 +156,7 @@ describe('backfill progress bookkeeping across runs', () => {
     const { createStream } = await import('../llm')
     vi.mocked(createStream).mockImplementationOnce((opts) => {
       void gate.then(() => {
-        opts.handlers.onDelta('{}')
+        opts.handlers.onDelta('{"call_type":{"category":"sales","confidence":0.9}}')
         opts.handlers.onDone({})
       })
       return { abort: () => {} }
@@ -192,7 +196,7 @@ describe('backfill progress bookkeeping across runs', () => {
     vi.mocked(createStream).mockImplementationOnce((opts) => {
       liveExtractionStarted = true
       void gate.then(() => {
-        opts.handlers.onDelta('{}')
+        opts.handlers.onDelta('{"call_type":{"category":"sales","confidence":0.9}}')
         opts.handlers.onDone({})
       })
       return { abort: () => {} }
@@ -233,7 +237,7 @@ describe('backfill progress bookkeeping across runs', () => {
     const { createStream } = await import('../llm')
     vi.mocked(createStream).mockImplementationOnce((opts) => {
       void gate.then(() => {
-        opts.handlers.onDelta('{}')
+        opts.handlers.onDelta('{"call_type":{"category":"sales","confidence":0.9}}')
         opts.handlers.onDone({})
       })
       return { abort: () => {} }
@@ -270,6 +274,7 @@ describe('backfill progress bookkeeping across runs', () => {
       slugify(file),
       MeetingExtractionSchema.parse({
         title24: 'Acme follow-up',
+        call_type: { category: 'sales', source: 'model', confidence: 0.9 },
         account: { name: 'Acme', sector: 'technology', confidence: 'EXTRACTED' },
         sourceDigest,
         sourceRootId
@@ -346,6 +351,7 @@ describe('backfill progress bookkeeping across runs', () => {
       slugify(file),
       MeetingExtractionSchema.parse({
         title24: 'Acme follow-up',
+        call_type: { category: 'sales', source: 'model', confidence: 0.9 },
         account: { name: 'Acme', sector: 'technology', confidence: 'EXTRACTED' },
         ...(omitDigest ? {} : { sourceDigest: savedDigest }),
         ...(omitRoot ? {} : { sourceRootId: savedRootId })
@@ -445,7 +451,10 @@ describe('backfill progress bookkeeping across runs', () => {
     writeFileSync(path, original, 'utf8')
     await ingestExtraction(
       getSettings(),
-      MeetingExtractionSchema.parse({ account: { name: 'Acme', sector: 'technology', confidence: 'EXTRACTED' } }),
+      MeetingExtractionSchema.parse({
+        account: { name: 'Acme', sector: 'technology', confidence: 'EXTRACTED' },
+        call_type: { category: 'sales', confidence: 0.9 }
+      }),
       original,
       path,
       original
@@ -480,7 +489,10 @@ describe('backfill progress bookkeeping across runs', () => {
     writeFileSync(path, source, 'utf8')
     await ingestExtraction(
       getSettings(),
-      MeetingExtractionSchema.parse({ account: { name: 'Globex', sector: 'technology', confidence: 'EXTRACTED' } }),
+      MeetingExtractionSchema.parse({
+        account: { name: 'Globex', sector: 'technology', confidence: 'EXTRACTED' },
+        call_type: { category: 'sales', confidence: 0.9 }
+      }),
       source,
       path,
       source

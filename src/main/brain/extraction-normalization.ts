@@ -2,26 +2,32 @@ import { BRAIN_EXTRACTION_PROMPT, MeetingExtractionSchema, type MeetingExtractio
 import { INJECTION_GUARD } from '@shared/prompts'
 import { alignQuote, extractNumerals, numeralDerivable, verifyNumericFact } from '@shared/grounding'
 import { redactSecrets } from '@shared/redact'
+import { stripContactPii } from '@shared/brain-contact-pii'
 import { localSlotTokens } from '../llm/local'
 import { EXTRACTION_REMINDER, fitWindowChars } from './local-extraction-fit'
 import { commitmentKey, pushUnique, slugify } from './store'
+
+export { recruitingRulesFor } from './retention-stage'
 
 export const WINDOW_SIZE = 24_000
 const WINDOW_OVERLAP = 1000
 
 /** The largest window (chars) whose local extraction request fits a slot of `slotTokens`. */
-export function localExtractionWindowChars(slotTokens: number): number {
-  return fitWindowChars(slotTokens, buildExtractionSystem(EXTRACTION_REMINDER).length, WINDOW_SIZE)
+export function localExtractionWindowChars(slotTokens: number, reserveChars = 0): number {
+  return fitWindowChars(slotTokens, buildExtractionSystem(EXTRACTION_REMINDER).length + reserveChars, WINDOW_SIZE)
 }
 
 /** The local route sizes windows to its current model slot; cloud routes keep the established limit. */
-export function extractionWindowSize(first: { provider: string; model: string } | undefined): {
+export function extractionWindowSize(
+  first: { provider: string; model: string } | undefined,
+  reserveChars = 0
+): {
   size: number
   local: boolean
 } {
   if (first?.provider !== 'local') return { size: WINDOW_SIZE, local: false }
   try {
-    return { size: localExtractionWindowChars(localSlotTokens(first.model)), local: true }
+    return { size: localExtractionWindowChars(localSlotTokens(first.model), reserveChars), local: true }
   } catch {
     return { size: WINDOW_SIZE, local: false }
   }
@@ -30,7 +36,9 @@ export function extractionWindowSize(first: { provider: string; model: string } 
 /** Apply optional secret redaction, then split the exact transcript text used for grounding. */
 export function prepareMeetingWindows(redactSensitive: boolean, transcriptMd: string, size: number): string[] {
   const overlap = Math.min(WINDOW_OVERLAP, Math.floor(size / 8))
-  return splitIntoWindows(redactSensitive ? redactSecrets(transcriptMd) : transcriptMd, size, overlap)
+  // Contact PII (e-mail, phone, address, national ID, IBAN) is always stripped before the model sees the text (D2).
+  const text = stripContactPii(redactSensitive ? redactSecrets(transcriptMd) : transcriptMd).text
+  return splitIntoWindows(text, size, overlap)
 }
 
 /** Strip markdown fences / stray prose around the JSON object a model may still emit. */

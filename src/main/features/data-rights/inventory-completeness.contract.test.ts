@@ -46,6 +46,7 @@ const NOT_OWNER_DATA: ReadonlyMap<string, string> = new Map([
     'single-use metis:// handoff nonces and their expiry (G37): replay protection, no owner content'
   ],
   ['model-policy-cache.json', 'cached organisation model policy, not owner content'],
+  ['brain-policy-cache.json', 'cached organisation brain policy, not owner content'],
   [
     '.startup-probe',
     'empty throwaway file created and deleted at once by the startup probe (WIN-LONGPATH), no content'

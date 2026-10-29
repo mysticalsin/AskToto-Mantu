@@ -34,6 +34,10 @@ import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
 import { installSpeechReadPolicy } from './__fixtures__/speech-read-policy'
 
+// S3b: the focused opportunity pass adds its own model call for sales/delivery meetings; it has its own suites
+// (opportunity-pass.test.ts, ingest-opportunity.test.ts), so this suite's exact call counts exercise the main extraction only.
+vi.mock('./opportunity-pass', () => ({ runOpportunityPass: async (_port: unknown, extraction: unknown) => extraction }))
+
 vi.mock('electron')
 vi.mock('../llm', () => ({ createStream: vi.fn() }))
 vi.mock('./publish', async (original) => {
@@ -61,7 +65,7 @@ describe('backfill run completion observes real work', () => {
   let restoreSpeechReadPolicy: () => void = () => {}
   const success = (opts: StreamOptions & { handlers: StreamHandlers }) => {
     queueMicrotask(() => {
-      opts.handlers.onDelta('{}')
+      opts.handlers.onDelta('{"call_type":{"category":"sales","confidence":0.9}}')
       opts.handlers.onDone({})
     })
     return { abort: () => {} }

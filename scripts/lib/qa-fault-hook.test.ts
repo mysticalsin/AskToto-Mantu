@@ -7,6 +7,7 @@ import type { Writable } from 'node:stream'
 import { afterEach, describe, expect, it } from 'vitest'
 import { installQaFaultHook } from '../../src/main/qa-identity'
 import { QA_CAPTURE_ENV } from '../../src/main/qa-capture-source'
+import { QA_TLS_PROBE_GLOBAL } from '../../src/main/qa-tls-probe'
 import { QA_SCREEN_MARKS_ENV, QA_SCREEN_MARKS_IPC } from '../../src/shared/screen-marks-qa'
 import { QA_CHORD_FIFO_ENV, QA_DESKTOP_SINK_ENV } from '../../src/main/qa-voice-hooks'
 import {
@@ -17,7 +18,8 @@ import {
   QA_FAULT_MARKER,
   QA_IDENTITY_PACKAGE_NAME,
   QA_SCREEN_MARKS_BRIDGE_MARKER,
-  QA_SCREEN_MARKS_MARKER
+  QA_SCREEN_MARKS_MARKER,
+  QA_TLS_PROBE_MARKER
 } from './qa-fault-hook.mjs'
 
 /** Everything a QA-identity main bundle carries: the fault hook, the capture source, the chord FIFO and the desktop sink. */
@@ -26,7 +28,8 @@ const ALL_QA_MARKERS = [
   QA_CAPTURE_MARKER,
   QA_CHORD_MARKER,
   QA_DESKTOP_SINK_MARKER,
-  QA_SCREEN_MARKS_MARKER
+  QA_SCREEN_MARKS_MARKER,
+  QA_TLS_PROBE_MARKER
 ].join(' ')
 
 type AsarHeaderEntry = {
@@ -229,5 +232,9 @@ describe('assertQaFaultHookMatchesIdentity', () => {
   it('Q18 (G43): the gate looks for the names the screen marks QA code compiles in', () => {
     expect(QA_SCREEN_MARKS_MARKER).toBe(QA_SCREEN_MARKS_ENV)
     expect(QA_SCREEN_MARKS_BRIDGE_MARKER).toBe(QA_SCREEN_MARKS_IPC.place)
+  })
+
+  it('WIN-TLS: the gate looks for the global the QA TLS probe seam compiles in', () => {
+    expect(QA_TLS_PROBE_MARKER).toBe(QA_TLS_PROBE_GLOBAL)
   })
 })

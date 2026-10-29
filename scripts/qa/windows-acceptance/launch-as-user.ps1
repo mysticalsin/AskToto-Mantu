@@ -28,7 +28,12 @@ try {
   $psi.UseShellExecute = $false
   $psi.UserName = $UserName
   $psi.Domain = '.'
-  $psi.Password = ConvertTo-SecureString $env:ACC_PW -AsPlainText -Force
+  # Built by hand: ConvertTo-SecureString needs the Microsoft.PowerShell.Security module, which fails to load when the
+  # parent (a pwsh 7 runner step) leaked its PSModulePath into this Windows PowerShell 5.1 process.
+  $secure = New-Object System.Security.SecureString
+  foreach ($ch in $env:ACC_PW.ToCharArray()) { $secure.AppendChar($ch) }
+  $secure.MakeReadOnly()
+  $psi.Password = $secure
   $psi.LoadUserProfile = $true
   if ($WorkingDirectory -ne '') { $psi.WorkingDirectory = $WorkingDirectory }
   $psi.EnvironmentVariables.Clear()
@@ -48,5 +53,9 @@ try {
   while ($inner.InnerException) { $inner = $inner.InnerException }
   $code = 0
   if ($inner -is [System.ComponentModel.Win32Exception]) { $code = $inner.NativeErrorCode }
+  # The step log (never the report) gets the line and the message with the user name and password scrubbed.
+  $msg = [string]$_.Exception.Message
+  foreach ($secret in @($env:ACC_PW, $UserName)) { if ($secret) { $msg = $msg.Replace($secret, '<scrubbed>') } }
+  [Console]::Error.WriteLine("launch-as-user failed at line $($_.InvocationInfo.ScriptLineNumber): $($inner.GetType().FullName): $msg")
   [ordered]@{ ok = $false; stage = 'start'; type = $inner.GetType().Name; code = $code } | ConvertTo-Json -Compress
 }

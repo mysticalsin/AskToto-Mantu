@@ -158,6 +158,8 @@ export type SessionGate = ReturnType<typeof createSessionGate>
 
 const TLS_INSPECTION_CODES = new Set([
   'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+  // Measured on Windows behind mitmproxy: the proxy sends only its leaf, and Node reports the missing issuer this way.
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
   'SELF_SIGNED_CERT_IN_CHAIN',
   'CERT_UNTRUSTED'
 ])

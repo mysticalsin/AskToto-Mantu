@@ -25,6 +25,7 @@ import {
 import { connectMcp, type McpPushResult } from './mcp/mcpClient'
 import { mcpCallRuntime, pushTransport } from './features/connectors/mcp-call-runtime'
 import { mainLog } from './logger'
+import { lateBoundFetch } from './net/late-fetch'
 
 const REFRESH_INTERVAL_MS = 6 * 60 * 60 * 1000
 /** A brokered row's gateway token lives 1 h on the Worker; refetch well inside that so the MCP client
@@ -102,9 +103,9 @@ export function reconcileOperatorMcpRegistry(
   return next
 }
 
-let fetchImpl: typeof fetch = fetch
+let fetchImpl: typeof fetch = lateBoundFetch
 export function setOperatorIntegrationsFetchForTests(fn: typeof fetch | null): void {
-  fetchImpl = fn ?? fetch
+  fetchImpl = fn ?? lateBoundFetch
 }
 
 let integrationsCache: OperatorIntegrationsCache = emptyOperatorIntegrationsCache()

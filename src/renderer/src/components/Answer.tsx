@@ -21,6 +21,7 @@ import { ArtifactChips, saveNoteForTurn } from './ArtifactChips'
 import { LinkFailureNotice } from './LinkFailureNotice'
 import { copyText } from '../lib/copy-text'
 import { useFlash } from '../lib/useFlash'
+import { OtherModeNote } from './OtherModeNote'
 import { accelLabel } from '../lib/keys'
 import { isOnboardingDemoActive } from '../lib/onboarding-demo-guard'
 
@@ -83,6 +84,7 @@ export const Answer = memo(function Answer({
   label,
   kind,
   usedScreen,
+  modeId,
   provider,
   onRetry,
   onGoDeeper,
@@ -105,6 +107,8 @@ export const Answer = memo(function Answer({
   /** True when this answer was grounded in a screenshot — drives the "Viewed screen" trust chip
    *  independent of the displayed label/question (see state.ts AnswerState.usedScreen). */
   usedScreen?: boolean
+  /** The mode this answer was asked in (AnswerState.modeId); a note shows when the mode has changed since. */
+  modeId?: string
   /** Who is answering (from streamMeta) — names the brain in the waiting state instead of an anonymous
    *  spinner ("Asking your Dust agent…"). */
   provider?: ProviderId
@@ -165,7 +169,7 @@ export const Answer = memo(function Answer({
   // the header AND still carry this badge). When there's nothing else to show (a blank-Enter screen-ask),
   // the badge stands alone as its own header row; otherwise it's a small eyebrow above the real question.
   const screenContext = !!usedScreen && !display
-  const header = screenContext ? (
+  const headerBase = screenContext ? (
     <div className="flex w-fit items-center gap-1.5 rounded-full border border-[var(--color-accent)]/30 bg-[var(--color-accent-soft)] px-2.5 py-1 text-[11px] font-semibold text-[color:var(--color-ink-2)]">
       <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-accent-2)] shadow-[0_0_6px_var(--color-accent-2)]" />
       <Eye size={12} /> Viewed screen
@@ -192,6 +196,12 @@ export const Answer = memo(function Answer({
       {display}
     </div>
   ) : null
+  const header = (
+    <>
+      <OtherModeNote modeId={modeId} />
+      {headerBase}
+    </>
+  )
 
   // Capture-failure banner. It is amber because it reports a recoverable access/capture condition rather
   // than a model failure. Permission-denied visual asks intentionally stop here until the user retries.

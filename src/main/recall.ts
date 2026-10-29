@@ -76,7 +76,7 @@ async function readMeetingBytes(
   return { ok: true, bytes: read.bytes }
 }
 
-async function readMeetingText(
+export async function readMeetingText(
   folder: string,
   file: string
 ): Promise<{ ok: true; text: string; encrypted: boolean } | { ok: false; error: string }> {
@@ -286,7 +286,7 @@ export async function recallRead(
  * speaker backfill and a recap save, a flag and a rename) can no longer read the same bytes and drop each other's
  * edit. The wrapped writers never call one another, so the non-reentrant lock cannot deadlock.
  */
-function serialisedByMeeting<A extends unknown[], R extends { ok: boolean }>(
+export function serialisedByMeeting<A extends unknown[], R extends { ok: boolean }>(
   fileOf: (settings: Settings, ...args: A) => string,
   write: (settings: Settings, ...args: A) => Promise<R>
 ): (settings: Settings, ...args: A) => Promise<R> {

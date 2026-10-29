@@ -309,6 +309,28 @@ describe('publish.ts — Task MI-5 markdown mirror', () => {
       expect(existsSync(join(wikiDir(s), 'meetings', 'open-md.md'))).toBe(false)
     })
 
+    it('a recruiting call never gets a note card, and a stale one is removed (D4)', async () => {
+      writeMeetingFile(folder, 'sales.md', { date: '2026-01-01' })
+      writeMeetingFile(folder, 'interview.md', { date: '2026-01-02' })
+      const x = (file: string, category: 'sales' | 'recruiting') =>
+        MeetingExtractionSchema.parse({
+          source_file: file,
+          date: '2026-01-02',
+          people: [{ name: 'Candidate Person' }],
+          call_type: { category, source: 'user', confidence: 1 }
+        })
+      await writeMeetingExtraction(s, slugify('sales.md'), x('sales.md', 'sales'))
+      await writeMeetingExtraction(s, slugify('interview.md'), x('interview.md', 'sales'))
+      await publishMeetingCard(s, 'interview.md')
+      expect(existsSync(join(wikiDir(s), 'meetings', 'interview-md.md'))).toBe(true)
+      await writeMeetingExtraction(s, slugify('interview.md'), x('interview.md', 'recruiting'))
+      await publishMeetingCard(s, 'interview.md')
+      expect(existsSync(join(wikiDir(s), 'meetings', 'interview-md.md'))).toBe(false)
+      await publishAll(s)
+      expect(existsSync(join(wikiDir(s), 'meetings', 'interview-md.md'))).toBe(false)
+      expect(existsSync(join(wikiDir(s), 'meetings', 'sales-md.md'))).toBe(true)
+    })
+
     it('surface 2 — entity pages exclude timeline rows and fall back current-facts values sourced from a confidential meeting', async () => {
       writeMeetingFile(folder, 'a.md', { date: '2026-01-01' })
       writeMeetingFile(folder, 'b.md', { date: '2026-02-01', confidential: true })
@@ -694,6 +716,18 @@ describe('publish.ts — Task MI-5 markdown mirror', () => {
       const counts = meetingReadCounts()
       const total = [...counts.values()].reduce((a, b) => a + b, 0)
       expect(total).toBeLessThanOrEqual(MEETINGS.length + 1)
+    })
+
+    it('publishForExtraction writes no page or note card for a recruiting extraction', async () => {
+      await seedCorpus()
+      const x = MeetingExtractionSchema.parse({
+        people: [{ name: 'Candidate Example' }],
+        source_file: MEETINGS[0],
+        call_type: { category: 'recruiting', subtype: 'technical_interview', source: 'mode', confidence: 1 }
+      })
+      await publishForExtraction(s, x, { file: MEETINGS[0], date: '2026-01-01', title: 'Alpha' })
+      expect(existsSync(join(wikiDir(s), 'meetings', `${slugify(MEETINGS[0])}.md`))).toBe(false)
+      expect(existsSync(join(wikiDir(s), 'people', `${slugify('Candidate Example')}.md`))).toBe(false)
     })
   })
 

@@ -41,7 +41,7 @@ export const RIGHT_EDGE_READER_MAX_WIDTH = 720
 /** Legacy sidecar (S1 until the S5 flip): the open drawer and the Island rail tab. */
 export const RIGHT_EDGE_TAB_WIDTH = 52
 export const RIGHT_EDGE_TAB_HEIGHT = 52
-export const RIGHT_EDGE_DRAWER_WIDTH = 360
+export const RIGHT_EDGE_DRAWER_WIDTH = 384
 export const RIGHT_EDGE_DRAWER_MAX_HEIGHT = 560
 /** The legacy tab's centre sat this far below its top. */
 const LEGACY_TAB_CENTRE_OFFSET_PX = 26

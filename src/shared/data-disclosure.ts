@@ -427,12 +427,18 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     leavesDeviceDetail: `${OPERATOR_REPORTING_DISCLOSURE} ${OPERATOR_REPORTING_DETAIL}`,
     retention: NOT_YET_STATED,
     howToDelete: 'Your organisation controls this; see Organisation reporting in Settings › Privacy.',
-    userDataEntries: ['managed-config.json', 'operator-queue.json', 'model-policy-cache.json'],
+    userDataEntries: [
+      'managed-config.json',
+      'operator-queue.json',
+      'model-policy-cache.json',
+      'brain-policy-cache.json'
+    ],
     evidence: [
       'src/shared/operator',
       'src/main/operator-enrollment-runtime',
       'src/main/operator-queue',
-      'src/main/model-policy-client'
+      'src/main/model-policy-client',
+      'src/main/brain-policy-client'
     ]
   },
   {
@@ -492,6 +498,21 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     howToDelete: NOT_YET_STATED,
     userDataEntries: ['handoff-nonces.json'],
     evidence: ['src/main/features/handoff/handoff-wiring']
+  },
+  {
+    id: 'startup-probe',
+    kind: 'app-component',
+    title: 'Startup write check',
+    reads:
+      'Nothing: an empty file Métis writes and removes at once when a launch quits early, to tell whether its app data folder is writable.',
+    storedAt: ON_THIS_MAC,
+    privacyClass: 'P0',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'Removed straight after the check.',
+    howToDelete: 'Nothing to delete: Métis removes it itself.',
+    userDataEntries: ['.startup-probe'],
+    evidence: ['src/main/lifecycle/startup-reason']
   },
   {
     id: 'app-components',

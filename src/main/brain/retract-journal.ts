@@ -57,6 +57,11 @@ export interface JournalScope {
   removedKeys: ReadonlySet<string>
   /** keyFp() of every commitment a surviving meeting still states: its reject/mark stays. */
   survivingKeys: ReadonlySet<string>
+  /**
+   * Person erasure (BRAIN-S4): true for a journal item whose text names the forgotten person. Such an item becomes a
+   * content-free tombstone whatever its kind. Absent for a meeting retraction, which never uses it.
+   */
+  matches?: (json: string) => boolean
 }
 
 const gone = (scope: JournalScope, text: string): boolean => {
@@ -178,6 +183,11 @@ export function scrubJournalEntry(entry: CorrectionEntry, scope: JournalScope): 
  *  the retracted meeting cannot be edited safely, so it becomes a tombstone as well. */
 export function scrubRawItem(item: unknown, scope: JournalScope, parsed?: CorrectionEntry): ScrubResult {
   if (isRetractedTombstone(item)) return keep(item)
+  if (scope.matches?.(JSON.stringify(item ?? null))) {
+    const seq = (item as { seq?: unknown } | null)?.seq
+    const at = (item as { at?: unknown } | null)?.at
+    return tombstone({ seq: typeof seq === 'number' ? seq : 0, at: typeof at === 'string' ? at : '' })
+  }
   if (parsed) return scrubJournalEntry(parsed, scope)
   const seq = (item as { seq?: unknown } | null)?.seq
   const at = (item as { at?: unknown } | null)?.at

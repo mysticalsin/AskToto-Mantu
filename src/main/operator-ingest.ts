@@ -1,4 +1,5 @@
 import { app, net, powerMonitor } from 'electron'
+import { randomUUID } from 'node:crypto'
 import { hostname as osHostname } from 'node:os'
 import { filterFundedProviders } from '@shared/ask-routing'
 import { inspectBundleResponse } from '@shared/bundle-response'
@@ -36,7 +37,10 @@ import {
 import { maybeRefreshOperatorIntegrations, resetOperatorIntegrationsState } from './operator-integrations'
 import { parseOperatorHeartbeatEntitlements } from '@shared/operator-entitlements'
 import { getActiveModelPolicy, refreshModelPolicyChecked } from './model-policy-client'
+import { refreshBrainPolicy } from './brain-policy-client'
+import { encodeFilterEvent, type BrainFilterEvent } from '@shared/brain-filter-event'
 import { startMeetingParticipantRuntime, stopMeetingParticipantRuntime } from './features/meeting-participant/runtime'
+import { lateBoundFetch } from './net/late-fetch'
 
 export const HEARTBEAT_MS = 60_000
 // Half the <=60s fleet-policy bound, so a change lands inside it despite timer drift and a slow fetch.
@@ -81,12 +85,12 @@ let policyRefreshNow: ((source: string) => void) | null = null
 let policySignalUnsubscribers: Array<() => void> = []
 let runtimeGeneration = 0
 let lastAskId: string | null = null
-let fetchImpl: typeof fetch = fetch
+let fetchImpl: typeof fetch = lateBoundFetch
 /** In-memory funded providers from the last heartbeat. Never a secret. Never persisted. */
 let lastFundedProviders: string[] = []
 
 export function setOperatorFetchForTests(fn: typeof fetch | null): void {
-  fetchImpl = fn ?? fetch
+  fetchImpl = fn ?? lateBoundFetch
 }
 
 export function stopOperatorRuntime(): void {
@@ -539,6 +543,9 @@ export function startOperatorRuntime(getSettings: () => OperatorRuntimeSettings,
         else schedulePolicyRetry()
         if (changed) hooks?.onReadinessChanged?.()
       })
+      // The brain policy rides the same poll and the same retry; its own change is applied by brain-governance.
+      // Independent of the model policy's retry and in-flight accounting: a slow brain-policy fetch must never delay it.
+      void refreshBrainPolicy(getSettings()).catch((e) => mainLog.warn('[operator] brain policy refresh failed:', e))
     } catch {
       schedulePolicyRetry()
     }
@@ -739,4 +746,18 @@ export async function recordOperatorRating(
   const route = ingestRoute(settings)
   if (!askId) return
   await dispatchIngest(route, { event: 'rating', id: askId, rating, ...seatMeta(settings) })
+}
+
+/** One content-free retention-filter event (counts or a skip reason; plan D8) toward the Operator. Never throws. */
+export async function recordOperatorBrainFilter(
+  settings: OperatorRuntimeSettings,
+  event: BrainFilterEvent
+): Promise<void> {
+  await dispatchIngest(ingestRoute(settings), {
+    event: 'brain_filter',
+    id: randomUUID(),
+    ts: Date.now(),
+    detail: encodeFilterEvent(event),
+    ...seatMeta(settings)
+  })
 }

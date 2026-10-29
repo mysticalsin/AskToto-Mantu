@@ -135,6 +135,7 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
     skip('the manifest of an export written to the folder the owner picks')
   ],
   ['features/data-rights/receipt-log.ts::erasure-receipts.jsonl', store('data-rights')],
+  ['features/data-rights/person-erasure.ts::person-erasure-receipts.jsonl', store('data-rights')],
   ['features/dictation/dictation-dictionary.ts::${partition}.dd1', store('dictation-memory')],
   ['features/dictation/dictation-journal.ts::${id}.dj1', store('dictation-memory')],
   ['features/user-memory/user-memory-store.ts::${partition}.um1', store('user-memory')],
@@ -199,6 +200,7 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['mode-skills.ts::lock.json', skip(MANIFEST)],
   ['mode-skills.ts::package.json', skip(MANIFEST)],
   ['model-policy-client.ts::model-policy-cache.json', store('model-policy-cache.json')],
+  ['brain-policy-client.ts::brain-policy-cache.json', store('brain-policy-cache.json')],
   ['operator-enrollment-runtime.ts::managed-config.json', store('managed-config.json')],
   ['operator-queue.ts::operator-queue.json', store('operator-queue.json')],
   ['speaker-id.ts::package.json', skip(MANIFEST)],
@@ -210,6 +212,12 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['tasks/desktop-action-task-runtime.ts::desktop-action-tasks.bin', store('desktop-action-tasks.bin')],
   ['task-browser/task-browser-runtime.ts::task-browser-disclosure.txt', store('task-browser-disclosure.txt')],
   ['time-saved-log.ts::time-saved.jsonl', store('time-saved.jsonl')],
+  [
+    'lifecycle/startup-reason.ts::metis-startup-reason.json',
+    skip(
+      'content-free startup quit codes in the OS temp dir (outside userData, no personal data); overwritten per launch and cleared by the OS temp cleanup'
+    )
+  ],
   ['update/update-receipt.ts::update-receipt.json', store('update-receipt.json')],
   ['voice/safe-targets.ts::con.txt', skip('a reserved device name tested against, not a file written')],
   ['voice/safe-targets.ts::${stem}.txt', skip('a note the owner asked for, written to their Documents folder')],

@@ -45,4 +45,19 @@ describe('data store inventory (G82)', () => {
       if (e.dataClass === 'derived-knowledge' && e.location !== 'user-data')
         expect(e.onMeetingDelete, e.id).toBeDefined()
   })
+
+  it('names what forgetting one person does to every store that holds knowledge derived about people (BRAIN-S4)', () => {
+    const policy = (id: string) => DATA_STORES.find((e) => e.id === id)?.onPersonForget
+    expect(policy('brain')).toBe('retract')
+    expect(policy('brain-backup')).toBe('scrub-or-delete')
+    expect(policy('brain-preserved')).toBe('scrub-or-delete')
+    expect(policy('wiki')).toBe('regenerate')
+    expect(policy('graph')).toBe('regenerate')
+    expect(policy('memory-server')).toBe('external')
+    expect(policy('operator-records')).toBe('external')
+    // a new derived-knowledge store cannot be added without deciding what a person erasure does to it
+    for (const e of DATA_STORES)
+      if (e.dataClass === 'derived-knowledge' && e.location !== 'user-data' && e.onMeetingDelete)
+        expect(e.onPersonForget, e.id).toBeDefined()
+  })
 })

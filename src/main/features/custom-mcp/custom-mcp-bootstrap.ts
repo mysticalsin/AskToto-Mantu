@@ -4,7 +4,6 @@ import { join } from 'node:path'
 import { app, safeStorage, type IpcMain, type IpcMainInvokeEvent } from 'electron'
 import type { OwnerSessionAuthority } from '../../lifecycle/owner-session-authority'
 import { auditLog } from '../../logger'
-import { spawnStdio } from '../../infra/process/stdio-spawn'
 import { clearMcpApiKey, getMcpApiKey, setMcpApiKey } from '../../mcp/mcpSecrets'
 import {
   connectorCatalog,
@@ -25,6 +24,7 @@ import { createCustomMcpRegistry, createFileCustomMcpStore, type CustomMcpStore,
 import { createResearchSource } from './research-source'
 import { createCustomMcpSecretStore } from './secret-store'
 import { createStdioLauncher, type StdioLauncher } from './stdio-launch'
+import { createRegisteredStdioSpawn } from './stdio-registered-spawn'
 import type { StdioChild } from './stdio-transport'
 import { createStdioSupervisor } from './stdio-live'
 import { killTree, killTreeNow } from './win-spawn'
@@ -76,6 +76,7 @@ function readUserManagedSync(userDataPath: () => string): string | null {
 
 /** Main-only custom MCP: scoped registry, policy-gated service on the G60 executor, and the Settings IPC. */
 export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
+  const registeredSpawn = createRegisteredStdioSpawn()
   const scope = () => {
     const ownerKey = deps.ownerSession.currentOwnerKey()
     const tenantKey = deps.ownerSession.currentTenantKey()
@@ -106,7 +107,8 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
     })
   // Every stdio server is tracked until its tree is killed; whatever is still alive at app quit is swept.
   const supervisor = createStdioSupervisor({
-    spawn: (command, args, options) => spawnStdio(command, args, options) as unknown as StdioChild,
+    // Spawned through the boot-reaper registration so a hard kill leaves no orphan (WIN-UNBLOCK).
+    spawn: (command, args, options) => registeredSpawn(command, args, options) as unknown as StdioChild,
     killTree: (child) => killTree(child),
     killNow: (child) => killTreeNow(child),
     onWillQuit: (listener) => app.once('will-quit', listener)

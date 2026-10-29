@@ -17,6 +17,7 @@ import { composerAttachments } from './lib/composer-attachments'
 import { reportCardOutcomeAfterReceipt, reportDisplayReceiptWhenPainted } from './lib/display-receipt'
 import { lexicalDuplicateScore, SuggestionCardController } from './lib/duplicate-review'
 import { buildAskStart } from './lib/ask-start'
+import { getActiveMode } from './lib/active-mode'
 import type { AnswerState, AskRequest } from './lib/ask-types'
 export { useQuietRelease } from './lib/quiet-release'
 
@@ -432,7 +433,8 @@ export function useAsk(): {
         kind: req.kind,
         outputIntent: req.outputIntent ?? 'direct',
         usedScreen: req.mode === 'vision' || !!req.wantsScreenContext,
-        ephemeral: req.mode === 'suggest'
+        ephemeral: req.mode === 'suggest',
+        modeId: getActiveMode()
       }))
       void window.toto.ask({ ...buildAskStart(id, req), ...composerAttachments.takeForSend() }).catch(() => {
         // A rejected IPC start may have no stream event. Settle only its still-owned run, using local

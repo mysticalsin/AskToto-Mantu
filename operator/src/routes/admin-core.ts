@@ -68,6 +68,7 @@ export const EXPECTED_D1_TABLES = [
   'integration_grants',
   'operator_settings',
   'model_policy',
+  'brain_policy',
   'speech_sessions',
   'speech_grants',
   'speech_streams',

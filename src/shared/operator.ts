@@ -4,6 +4,7 @@
  */
 
 import { DESKTOP_ADAPTER_IDS } from './desktop-actions'
+import { encodeFilterEvent, parseFilterEventDetail } from './brain-filter-event'
 
 export type CacheBadge = 'hit' | 'write' | 'n/a' | 'not-reported'
 export type CacheTtl = '1h' | '5m' | '30m'
@@ -163,7 +164,7 @@ export function shouldSendAskText(
   return false
 }
 
-const OPERATOR_EVENT_TYPES = new Set(['ask', 'rating', 'listen', 'recap', 'crm', 'voice_action'])
+const OPERATOR_EVENT_TYPES = new Set(['ask', 'rating', 'listen', 'recap', 'crm', 'voice_action', 'brain_filter'])
 /**
  * Voice action telemetry (V08, design section 9) is metadata only. Every field is a closed set, so no transcript,
  * title, query or app name has a serialization path: the action is its catalog id (`apps.open` carries no app name).
@@ -282,6 +283,11 @@ export function projectOperatorIngestMetadata(raw: unknown): Record<string, unkn
     putDefined(projected, 'class', closed(source.class, VOICE_ACTION_CLASSES))
     putDefined(projected, 'outcome', closed(source.outcome, VOICE_ACTION_OUTCOMES))
     putDefined(projected, 'latencyBucket', closed(source.latencyBucket, VOICE_ACTION_LATENCY))
+  } else if (event === 'brain_filter') {
+    // Content-free retention-filter counts (plan D8): the closed wire vocabulary of brain-filter-event.ts or nothing.
+    const parsed = typeof source.detail === 'string' ? parseFilterEventDetail(source.detail) : null
+    if (!parsed) return null
+    projected.detail = encodeFilterEvent(parsed)
   } else if (event === 'crm') {
     if (typeof source.status !== 'string' || !CRM_STATUSES.has(source.status)) return null
     projected.status = source.status

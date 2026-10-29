@@ -522,7 +522,8 @@ export const SaveMeetingSchema = z
     durationMs: z.number().finite().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
     lines: z.array(TranscriptLineSchema),
     recap: z.string().default(''),
-    recapStatus: z.enum(RECAP_STATUSES).optional()
+    recapStatus: z.enum(RECAP_STATUSES).optional(),
+    modesUsed: z.array(z.string().min(1).max(64)).max(16).optional()
   })
   .superRefine(validateRecapStatus)
 export type SaveMeeting = z.infer<typeof SaveMeetingSchema>
@@ -817,23 +818,23 @@ const AskStartBaseSchema = z.object({
   visionEvidence: LocalVisionEvidenceSchema.optional(),
   /** Saved-meeting transcript for summary and recap only. Live context is main-derived: see `context`. */
   transcript: z.string().optional(),
+  recapMode: z.enum(CONVERSATION_MODES).optional(), // saved-meeting recap layout: a built-in id only
   /** Which conversation context main derives from its own ledger for this ask (suggest, screen, follow-up). */
   context: AskContextRequestSchema.optional(),
   /** 'deeper' = the user tapped "Go deeper" → re-ask for a fuller answer (injected per-turn, never cached) */
   depth: z.enum(['deeper']).optional(),
   /** 'factcheck' = a verification ask → the router sends it to the strongest model (verifier path). */
   kind: z.enum(['answer', 'factcheck']).optional(),
-  /** When true, main redacts high-confidence secrets (cards, API keys, SSNs, private keys, as redactSecrets()
-   *  does for the transcript) out of THIS request's `prompt` before it reaches a cloud model. For prompts built
-   *  from captured content only, never the user's typed text: "typed questions are never changed" depends on
-   *  it staying unset there. Optional (not defaulted) like the other per-turn flags. */
+  /** When true, main redacts high-confidence secrets (as redactSecrets() does for the transcript) out of THIS
+   *  request's `prompt` before it reaches a cloud model. Captured content only, never the user's typed text:
+   *  "typed questions are never changed" depends on it staying unset there. Optional like the other flags. */
   redactPrompt: z.boolean().optional(),
   /** Pins a specific Dust agent sId regardless of tier routing (e.g. Spotlight Ref). Dust-only; ignored by other providers. */
   agentOverride: z.string().optional(),
   /** Forces this one request to a provider regardless of the active `provider` (e.g. cascading a recap into Dust). */
   providerOverride: ProviderIdSchema.optional(),
-  /** Receipt Mode: past-meeting knowledge assembled in main (main overwrites it after parse), injected per-turn into the
-   *  user text so it never invalidates the cached system prompt. `researchContext` (CAP-30): research-tool results. */
+  /** Receipt Mode: past-meeting knowledge from main (overwritten after parse), injected per-turn into the user text
+   *  so it never invalidates the cached system prompt. `researchContext` (CAP-30): research-tool results. */
   brainContext: z.string().max(8000).optional(),
   researchContext: z.string().max(8000).optional(),
   /** Renderer INTENT flag for a screen-ask fast-path: "answer this using the pre-analyzed screen context you
@@ -845,8 +846,7 @@ const AskStartBaseSchema = z.object({
    *  conversation tail when a meeting is live). Main-assembled ONLY — cleared after parse and set from the
    *  local cache — so a hostile renderer can't smuggle screen text into the prompt. Capped like brainContext. */
   screenContext: z.string().max(8000).optional(),
-  // Bounded (defense-in-depth, mirrors brainContext's cap above) — an unbounded array let a hostile/buggy
-  // renderer hand main an ever-growing history to serialize/forward per ask.
+  // Bounded like brainContext above: an unbounded array let a hostile renderer make main forward an ever-growing history.
   history: z.array(ChatTurnSchema).max(50).default([]),
   // Composer attachments (G54): ids main issued and the conversation shown. Never contents; main refuses a mismatch.
   ...AttachmentSendFieldsSchema

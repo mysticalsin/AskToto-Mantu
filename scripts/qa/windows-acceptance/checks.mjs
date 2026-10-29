@@ -60,10 +60,13 @@ import {
   parseLongPathsValue,
   tlsEvidence,
   tlsInspectionCodePresent,
+  tlsAppProbeExpression,
   tlsParts,
   tlsProbeExpression,
   writableFolderParts
 } from './probes.mjs'
+import { runOneDriveSimulation } from './onedrive-sim.mjs'
+import { runStdioCancel } from './stdio-cancel.mjs'
 import {
   HOSTILE_USER,
   OTHER_USER,
@@ -73,6 +76,7 @@ import {
   grantModify,
   isHostileName,
   isLocalAdministrator,
+  osProductFacts,
   powershellPath,
   primeProfile,
   processRunsAs,
@@ -347,10 +351,21 @@ async function hostileProfile() {
     hostileInstall: installDir,
     encryptedFiles: encrypted
   })
+  const sim = await runOneDriveSimulation({
+    lifecycle: runLifecycle,
+    evaluateInMain,
+    executable: exe,
+    installRoot: installDir,
+    userName: HOSTILE_USER,
+    profile,
+    envDir: WORK,
+    userData: path.win32.join(profile, 'AppData', 'Local', 'MetisAcc', 'userdata-onedrive')
+  })
+  parts.push(sim.part)
   return {
     summary: 'standard user with a space and "&" in its name installed and ran the app from its own profile',
     parts,
-    evidence: { lifecycle: run.evidence, encryptedFilesWritten: encrypted }
+    evidence: { lifecycle: run.evidence, encryptedFilesWritten: encrypted, onedriveSimulated: sim.evidence }
   }
 }
 
@@ -710,12 +725,9 @@ async function orphanProcesses() {
             summary: `HK-W failed: ${hkSummary.failures.join('; ')}`
           }
   )
-  parts.push({
-    id: 'stdio-mcp-cancel',
-    status: STATUS.BLOCKED,
-    summary:
-      'no stdio custom-MCP workload is cancelled mid-call here: stdio admission exists (CAP-30) but needs an admin-pinned executable in the app policy, which this workflow does not configure; the sidecar and hard-kill census above stand in'
-  })
+  // The production stdio path against the harness's own test server: cancel mid-call, then a hard-killed host.
+  const stdio = await runStdioCancel({ repo: REPO, work: WORK })
+  parts.push(...stdio.parts)
   return {
     summary: 'quit and hard-kill censuses for orphaned node.exe, cmd.exe and Metis processes',
     parts,
@@ -728,7 +740,8 @@ async function orphanProcesses() {
         cyclesWithSurvivors: hkSummary.cyclesWithSurvivors,
         survivorRoles: hkSummary.survivorRoles,
         observedRoles: hkSummary.observedRoles
-      }
+      },
+      stdio: stdio.evidence
     }
   }
 }
@@ -810,7 +823,8 @@ function certIssuerIsMitm(port) {
 }
 
 async function tlsInspection() {
-  const app = requireEnv('ACC_APP')
+  // The shipped build has no QA seam; the harness drives the QA-identity unpacked build when the workflow made one.
+  const app = process.env.ACC_QA_APP || requireEnv('ACC_APP')
   const confdir = path.join(WORK, 'mitm')
   mkdirSync(confdir, { recursive: true })
   const log = path.join(WORK, 'mitm.log')
@@ -870,12 +884,47 @@ async function tlsInspection() {
       }
     })
   }
+  // Untrusted case: take the CA back out of the machine store (verified), relaunch so the app re-reads the OS store,
+  // and read what the app itself reports for a request through the same interception proxy.
+  let caRemoved = false
+  let probeWithoutCa = null
+  let runWithoutCa = null
+  if (probe && thumbprint) {
+    try {
+      execFileSync('certutil', ['-delstore', 'Root', thumbprint], { stdio: 'ignore' })
+    } catch {
+      /* verified below */
+    }
+    try {
+      execFileSync('certutil', ['-store', 'Root', thumbprint], { stdio: 'ignore' })
+      caRemoved = false
+    } catch {
+      caRemoved = true
+    }
+    if (caRemoved) {
+      runWithoutCa = await runLifecycle({
+        executable: app,
+        installRoot: installRootOf(app),
+        userData: path.join(TEMP, 'tls-userdata-no-ca'),
+        afterReady: async ({ inspectPort }) => {
+          probeWithoutCa = await evaluateInMain(
+            inspectPort,
+            tlsAppProbeExpression({ proxyPort: MITM_PORT, host: TLS_HOST }),
+            90_000
+          )
+          return { probeReturned: true }
+        }
+      })
+    }
+  }
   const sources = walkSources(path.join(REPO, 'src')).map((file) => readFileSync(file, 'utf8'))
   const parts = tlsParts({
     caInstalled,
     interceptionActive,
     probe,
-    classificationCodePresent: tlsInspectionCodePresent(sources)
+    classificationCodePresent: tlsInspectionCodePresent(sources),
+    caRemoved,
+    probeWithoutCa
   })
   if (run)
     parts.push(
@@ -890,8 +939,9 @@ async function tlsInspection() {
     parts,
     evidence: {
       proxy: 'mitmproxy 11.1.3 on loopback',
-      probe: tlsEvidence(probe),
-      lifecycle: run?.evidence ?? null
+      probe: tlsEvidence(probe, probeWithoutCa),
+      lifecycle: run?.evidence ?? null,
+      lifecycleWithoutCa: runWithoutCa?.evidence ?? null
     }
   }
 }
@@ -935,7 +985,8 @@ function assemble() {
     osRelease: os.release(),
     osVersion: typeof os.version === 'function' ? os.version() : null,
     osArch: os.arch(),
-    nodeVersion: process.version
+    nodeVersion: process.version,
+    ...osProductFacts()
   })
   const report = assembleReport({
     records,

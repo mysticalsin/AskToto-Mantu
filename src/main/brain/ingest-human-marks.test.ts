@@ -36,7 +36,10 @@ const extraction = (dealName = 'Acme Core Banking'): MeetingExtraction =>
   MeetingExtractionSchema.parse({
     account: { name: 'Acme', sector: 'banking', confidence: 'EXTRACTED' },
     deal: { name: dealName, stage: 'proposal' },
-    commitments: [{ text: PROMISE, by: 'you', quote: '', confidence: 'EXTRACTED' }]
+    commitments: [
+      { text: PROMISE, by: 'you', quote: 'We will send the revised pricing by Friday.', confidence: 'EXTRACTED' }
+    ],
+    call_type: { category: 'sales', confidence: 0.9 }
   })
 
 describe('human marks survive a rebuild (Q04 / D8-2)', () => {

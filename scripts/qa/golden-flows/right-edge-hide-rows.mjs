@@ -29,7 +29,7 @@ export const RIGHT_EDGE_HIDE_SCENARIOS = Object.freeze([
 const RIGHT_EDGE = Object.freeze({
   margin: 12,
   tab: 52,
-  drawerWidth: 360,
+  drawerWidth: 384,
   drawerHeight: 560,
   band: 4,
   bandCorner: 48,
@@ -302,7 +302,8 @@ export function rightEdgePageSurfaceState({ surface, drawerAriaHidden }) {
 async function rightEdgePageState(page) {
   const raw = await page.evaluate(() => {
     const root = document.querySelector('[data-re-surface]')
-    const input = root?.querySelector('input[aria-label="Ask Métis anything"]') ?? null
+    const input =
+      root?.querySelector('textarea[aria-label="Ask Métis anything"], input[aria-label="Ask Métis anything"]') ?? null
     const drawerElement = root?.querySelector('[role="complementary"]') ?? null
     return {
       surface: root?.getAttribute('data-re-surface') ?? null,
@@ -310,7 +311,7 @@ async function rightEdgePageState(page) {
       hideControl: document.querySelector('button[aria-label="Hide Métis"]') !== null,
       meetingLive: document.querySelector('[aria-label="Meeting controls"]') !== null,
       composerFocused: input !== null && document.activeElement === input,
-      draft: input instanceof HTMLInputElement ? input.value : null
+      draft: input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement ? input.value : null
     }
   })
   const { surface, drawerAriaHidden, ...rest } = raw

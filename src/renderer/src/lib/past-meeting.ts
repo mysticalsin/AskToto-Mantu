@@ -14,6 +14,8 @@ export type PastMeeting = {
   startedAt: number
   durationMs?: number
   confidential: boolean
+  /** The mode the meeting was saved under: its recap layout when the recap is generated later. */
+  mode?: string
   recovered?: boolean
   /** MQA-092 — the meeting's saved `crm_pushed` fingerprint, so Review knows a recap that already
    *  reached the CRM in an earlier session and does not re-arm the push. */

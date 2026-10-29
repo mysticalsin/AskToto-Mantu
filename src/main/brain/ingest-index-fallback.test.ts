@@ -12,6 +12,10 @@ import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
 import { installSpeechReadPolicy } from './__fixtures__/speech-read-policy'
 
+// S3b: the focused opportunity pass adds its own model call for sales/delivery meetings; it has its own suites
+// (opportunity-pass.test.ts, ingest-opportunity.test.ts), so this suite's exact call counts exercise the main extraction only.
+vi.mock('./opportunity-pass', () => ({ runOpportunityPass: async (_port: unknown, extraction: unknown) => extraction }))
+
 vi.mock('electron')
 
 // Faithful-but-disk-free stand-in for the real localBaseReady (main/llm/local-routing.ts): mirrors its
@@ -41,6 +45,9 @@ vi.mock('../llm', () => ({ createStream: createStreamMock }))
  * never got indexed. This suite covers the new `localLlm.fallback` last-resort candidate appended
  * to the END of pickProviderCandidates()'s cloud waterfall.
  */
+// Retention (S2): a generic-mode meeting needs a confident model call_type, or nothing is stored.
+const SALES_JSON = '{"call_type":{"category":"sales","confidence":0.9}}'
+
 describe('brain ingest — local last-resort index fallback', () => {
   let userData: string
   let meetingsFolder: string
@@ -63,7 +70,7 @@ describe('brain ingest — local last-resort index fallback', () => {
       return { abort: () => {} }
     }
   const respondJson =
-    (json = '{}') =>
+    (json = SALES_JSON) =>
     (opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
       queueMicrotask(() => {
         opts.handlers.onDelta(json)

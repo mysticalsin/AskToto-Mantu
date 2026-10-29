@@ -67,7 +67,7 @@ import {
  * The full LLM rebuild stays available and optional: correctness no longer depends on it.
  */
 
-export type RetractReason = 'delete' | 'confidential' | 'import-cancel'
+export type RetractReason = 'delete' | 'confidential' | 'import-cancel' | 'reclassify' | 'policy'
 
 export interface RetractionCounts {
   items: number
@@ -164,7 +164,8 @@ export async function resumePendingRetractions(
 ): Promise<number> {
   const pending = pendingRetractions(s)
   for (const { file, reason } of pending) {
-    if (reason === 'confidential') await retractMeeting(s, file, { reason })
+    if (reason === 'confidential' || reason === 'reclassify' || reason === 'policy')
+      await retractMeeting(s, file, { reason })
     else await excise(s, file)
   }
   return pending.length

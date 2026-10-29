@@ -82,7 +82,7 @@ describe('custom MCP never spawns through a shell', () => {
 
 describe('managed egress allowlist is armed at boot, after the proxy, and never blocks boot', () => {
   it('installEgressGuard(getEgressAllowlist()) runs inside app.whenReady after installProxyAwareFetch, in a try/catch', () => {
-    const region = sliceBetween('await installProxyAwareFetch()', 'prewarmCli()')
+    const region = sliceBetween('await installProxyAwareFetch(bootWork)', 'prewarmCli()')
     expect(region).toMatch(/try \{\s*installEgressGuard\(getEgressAllowlist\(\)\)\s*\} catch/)
   })
 })

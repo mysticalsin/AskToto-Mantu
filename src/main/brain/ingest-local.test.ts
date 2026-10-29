@@ -23,7 +23,7 @@ vi.mock('../llm/local-routing', () => ({
 const createStreamMock = vi.hoisted(() =>
   vi.fn((opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
     queueMicrotask(() => {
-      opts.handlers.onDelta('{}')
+      opts.handlers.onDelta('{"call_type":{"category":"sales","confidence":0.9}}')
       opts.handlers.onDone({})
     })
     return { abort: () => {} }
@@ -122,9 +122,10 @@ describe('automatic brain ingest with Métis Local', () => {
         opts.handlers.onDelta(
           JSON.stringify({
             title24: 'Offline follow-up',
+            call_type: { category: 'sales', confidence: 0.9 },
             numeric_facts: [
               { kind: 'date', value: null, unit: null, quote: 'next Tuesday' },
-              { kind: 'headcount', value: 1, unit: null, quote: 'one follow-up' }
+              { kind: 'headcount', value: 1, unit: null, quote: 'an offline follow-up' }
             ]
           })
         )

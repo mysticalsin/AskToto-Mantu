@@ -47,6 +47,9 @@ import {
 // throws there (see llm/dust.ts's own note). dustcli.ts imports nothing from brain/, so no cycle.
 import { refreshDustCliSession } from '../dustcli'
 import { auditLog, mainLog } from '../logger'
+import { okLedgerRecord, recordRetentionSkip, retainExtraction, retentionGate } from './retention-stage'
+import { runGatedOpportunityPass } from './opportunity-gate'
+import { redactPathsInError } from './ingest-error-redact'
 import { appendTimeSavedEvent } from '../time-saved-log'
 import { estimateSecondBrainMinutes } from '@shared/time-saved-events'
 import {
@@ -100,6 +103,7 @@ import {
   localExtractionWindowChars,
   parseExtractionPayload,
   prepareMeetingWindows,
+  recruitingRulesFor,
   verifyExtraction
 } from './extraction-normalization'
 
@@ -150,7 +154,7 @@ function hasUsableProviderForRoute(s: Settings, route: IngestRoute = 'default'):
  *  keep on-device. Otherwise, when localLlm.fallback is on and local is ready, local is appended as
  *  the LAST candidate after the whole cloud waterfall — so a meeting still gets indexed when every cloud
  *  provider is down or none is configured, instead of never being indexed at all. */
-function pickProviderCandidates(s: Settings, route: IngestRoute = 'default'): IntelligencePassCandidate[] {
+export function pickProviderCandidates(s: Settings, route: IngestRoute = 'default'): IntelligencePassCandidate[] {
   // Update Intelligence button only: Local first when ready, configured API once as failover.
   // Must not reuse the default cloud-first waterfall, or a ready Local would be skipped.
   if (route === 'intelligence-pass') return pickIntelligencePassCandidates(s)
@@ -358,7 +362,7 @@ async function runCompletionYielding(
  *  attempt to that ONE already-eligible candidate — used to pin the JSON-reminder retry (see
  *  extractMeeting) to the SAME provider that produced the malformed output, rather than restarting the
  *  waterfall. Returns the provider that actually served the completion. */
-async function runCompletion(
+export async function runCompletion(
   s: Settings,
   system: string,
   userText: string,
@@ -383,8 +387,7 @@ async function runCompletion(
       )
     }
   }
-  // Unreachable — the loop above always either returns or throws — but keeps the function's return type
-  // honest for TypeScript's control-flow analysis.
+  // Unreachable (the loop above returns or throws); keeps the return type honest for control-flow analysis.
   throw new Error('No configured AI provider for brain ingest.')
 }
 
@@ -394,10 +397,10 @@ async function extractMeeting(
   sourceFile: string,
   route: IngestRoute = 'default'
 ): Promise<{ extraction: MeetingExtraction; preparedText: string }> {
-  // Same redaction discipline as the live ask path (index.ts's askStart handler): the locally-saved
-  // transcript file keeps the verbatim original on disk — only the copy sent to the cloud model for
-  // extraction is stripped of high-confidence secrets, and only when the user has redaction enabled.
-  const fit = resolveExtractionWindowSize(pickProviderCandidates(s, route)[0])
+  // Same redaction discipline as the live ask path (askStart): the saved transcript keeps the verbatim original on
+  // disk; only the copy sent for extraction is stripped of high-confidence secrets, when redaction is enabled.
+  const rules = recruitingRulesFor(transcriptMd) // extra instructions for a recruiting call only
+  const fit = resolveExtractionWindowSize(pickProviderCandidates(s, route)[0], rules.length)
   if (fit.local && fit.size < MIN_LOCAL_WINDOW_CHARS) throw new ExtractionDoesNotFitError()
   const windows = prepareMeetingWindows(s.redactSensitive, transcriptMd, fit.size)
   if (fit.local) assertLocalWindowsFit(fit.size, windows)
@@ -413,7 +416,7 @@ async function extractMeeting(
     const attempt = async (extra: string, pin?: ProviderId): Promise<MeetingExtraction> => {
       const { text, provider } = await runCompletion(
         s,
-        buildExtractionSystem(extra),
+        buildExtractionSystem(extra + rules),
         user,
         `brain-${Date.now()}`,
         pin,
@@ -455,7 +458,10 @@ async function extractMeeting(
   // returns that element verbatim, no separator inserted) — the exact text the (sole) completion call
   // saw, preserving byte-identical single-window verification behavior.
   const preparedText = windows.join('\n')
-  return { extraction: verifyExtraction(combined, preparedText), preparedText }
+  const complete = (sys: string, user: string, id: string) => runCompletion(s, sys, user, id, undefined, route)
+  const verified = verifyExtraction(combined, preparedText)
+  const extraction = await runGatedOpportunityPass(s, { local: fit.local, complete }, verified, transcriptMd, windows)
+  return { extraction, preparedText }
 }
 
 /** The exact redacted/windowed transcript representation used for extraction-grounding checks. */
@@ -885,18 +891,6 @@ export function ingestFailureCounts(
   }
 }
 
-/** Raw exception messages can embed full absolute paths (fs errors like ENOENT quote the whole path,
- *  Windows username included). The ledger key next to the message already identifies the file, so the
- *  path inside the error text is pure disclosure with no diagnostic value once it reaches the renderer —
- *  a tooltip screenshot pasted into a support channel would leak the local directory layout. Collapse
- *  any drive-rooted or home-rooted path down to its basename before the string leaves the main process. */
-function redactPathsInError(error: string): string {
-  return error.replace(/(?:[A-Za-z]:[\\/]|\/(?:Users|home)\/)[^\s'"`)\]}]+/g, (p) => {
-    const base = p.split(/[\\/]/).filter(Boolean).pop() ?? ''
-    return base ? `…${base}` : '…'
-  })
-}
-
 /** Per-file failure detail for up to `limit` currently-failing sources — the file-and-reason counterpart
  *  to ingestFailureCounts' aggregate numbers above. Most-recently-failed first (record.at descending) so
  *  the newest, most actionable failures surface when the ledger holds more than `limit`. Deliberately
@@ -979,18 +973,16 @@ export async function ingestExtraction(
   sourceDigest?: string,
   sourceRootId?: string
 ): Promise<void> {
-  // A persisted checkpoint can predate verification plumbing. Re-run deterministic verification before
-  // its merge so every recovered amount, date, commitment, and band uses the same grounding rules.
-  x = preparedText === undefined ? x : verifyExtraction(x, preparedText)
+  // A persisted checkpoint can predate verification and retention plumbing: re-verify, then apply the filter.
+  x = preparedText === undefined ? x : retainExtraction(s, verifyExtraction(x, preparedText), preparedText, md)
   const key = indexKey ?? basename(file)
+  if (x.retention_skipped) {
+    const v = sourceVersion ?? (await meetingSourceVersion(file))
+    return recordRetentionSkip(x, key, v, [sourceDigest, sourceRootId], (m) => updateIndex(s, m))
+  }
   const sourceMode = readMeetingSourceMode(md)
-  // Frontmatter dates aren't always bare tokens: hand-authored or vault-exported files commonly quote
-  // the value (`date: "2024-01-15T10:00:00.000Z"`), and a naive \S+ match would keep the quote marks,
-  // producing a value that fails Date.parse() downstream and later renders as an obviously broken
-  // 'NaN days'. Strip optional wrapping quotes and validate before trusting either field; `start:`
-  // (the meeting's actual start time) is tried when `date:` is missing or unparseable, then the file's
-  // own mtime as a last resort, so a blank/garbage date never silently sorts as the oldest thing on
-  // the Commitment Ledger.
+  // Frontmatter dates may be quoted (hand-authored or vault-exported files), so validate before trusting
+  // them: `date:`, then `start:`, then the file's mtime, so a blank or garbage date never sorts as oldest.
   const readFrontmatterDate = (field: 'date' | 'start'): string | null => {
     const raw = readMeetingFields(md)[field]
     return raw && !Number.isNaN(Date.parse(raw)) ? raw : null
@@ -1023,9 +1015,7 @@ export async function ingestExtraction(
   // These are trusted provenance stamps, never model-authored extraction fields.
   x.source_mode = sourceMode
   x.source_use = classifyMeetingSourceUse(sourceMode)
-  // Team attribution: the shared folder's owner label for a transcript ingested from a team folder, '' for
-  // the user's own meetings. source_mode/source_use still come from the transcript's OWN frontmatter, so a
-  // teammate's meeting keeps its real mode — source_team only records WHOSE folder it arrived from.
+  // Team attribution: the shared folder's owner label ('' for own meetings); mode/use stay the transcript's own.
   x.source_team = sourceTeam ?? ''
   // Correction-engine wiring: BOTH display rewrite (applyCorrections) and file routing
   // (mergeExtraction) share the SAME union alias map (readAliasMap — entity-file aliases ∪
@@ -1060,21 +1050,15 @@ export async function ingestExtraction(
   const aliasMap = readAliasMap(s)
   applyCorrections(x, aliasMap)
   await writeMeetingExtraction(s, extractionSlug(key), x)
-  await mergeExtraction(s, x, ref, aliasMap, preparedText)
-  // Task MI-5: regenerate the touched entity pages + this meeting's note card right after every merge —
-  // live AND backfill alike (index regeneration is throttled separately; see finishJob/maybeFinishDrain
-  // below, which mirrors exactly how lintBrain itself batches). No-ops entirely when publishBrainPages
-  // is off, so this costs nothing when the mirror isn't in use.
-  await trackedPublication(() => publishForExtraction(s, x, ref, aliasMap))
+  // Recruiting and delivery calls are tagged and stored, never merged into the sales entities or the wiki mirror.
+  const sales = x.call_type?.category !== 'recruiting' && x.call_type?.category !== 'delivery'
+  if (sales) await mergeExtraction(s, x, ref, aliasMap, preparedText)
+  // Task MI-5: regenerate the touched entity pages + note card after every merge (live and backfill; the
+  // index regeneration is throttled separately). No-ops when publishBrainPages is off.
+  if (sales) await trackedPublication(() => publishForExtraction(s, x, ref, aliasMap))
   const version = sourceVersion ?? (await meetingSourceVersion(file))
   await updateIndex(s, (idx) => {
-    idx.ingested[key] = {
-      at: Date.now(),
-      ok: true,
-      ...(version ? { sourceVersion: version } : {}),
-      ...(validReceipt ? { sourceDigest, sourceRootId } : {}),
-      attempts: 0
-    }
+    idx.ingested[key] = okLedgerRecord(x, version, validReceipt ? [sourceDigest, sourceRootId] : undefined)
     idx.revision += 1
   })
 }
@@ -1139,6 +1123,8 @@ async function runExtractionStage(job: Job): Promise<JobResult> {
       return { job, s, ok: false, error: new Error('Meeting source receipt is unavailable.'), unreadable: true }
     }
     const md = source.text
+    const skip = retentionGate(s, md)
+    if (skip) return { job, s, ok: true, x: skip, md, sourceDigest, sourceRootId }
     // A read failure says nothing about the transcript, so it must not spend an attempt.
     if (job.strategy === 'reconcile') {
       // Extraction persistence happens before entity/graph merge so a crash can leave a valid meeting

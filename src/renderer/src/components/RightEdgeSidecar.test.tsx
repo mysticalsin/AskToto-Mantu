@@ -56,7 +56,7 @@ describe('right-edge dock', () => {
     expect(markup).toContain('aria-label="Ask Métis anything"')
     expect(markup).toContain('Draft a concise update')
 
-    const input = findElement(chat, 'input')
+    const input = findElement(chat, 'textarea')
     const form = findElement(chat, 'form')
     expect(input).not.toBeNull()
     expect(form).not.toBeNull()
@@ -430,7 +430,7 @@ describe('right-edge dock', () => {
   it('keeps a narrow accessible rail and a single fixed-composer body scroller without mounting Bar', () => {
     // D8a (M2-0202): the rail and drawer widths are the main process's, from the shared geometry authority.
     expect(RIGHT_EDGE_TAB_WIDTH).toBe(52)
-    expect(RIGHT_EDGE_DRAWER_WIDTH).toBe(360)
+    expect(RIGHT_EDGE_DRAWER_WIDTH).toBe(384)
     const rendered = renderToStaticMarkup(<RightEdgeSidecar open onOpen={() => undefined} onClose={() => undefined} />)
     expect(rendered).toContain(`width:${RIGHT_EDGE_TAB_WIDTH}px`)
     expect(rendered).toContain(`max-width:${RIGHT_EDGE_DRAWER_WIDTH}px`)
@@ -667,7 +667,7 @@ import ${k01Module('../styles/right-edge-sidecar.css')}
 const log = { submits: 0, barSubmits: 0, closes: 0, activity: 0, composing: [] }
 let state = { open: false, focusSignal: 0 }
 const dock = createRoot(document.getElementById('dock'))
-const composer = () => document.querySelector('#dock input')
+const composer = () => document.querySelector('#dock textarea')
 const renderDock = () => flushSync(() => dock.render(createElement(RightEdgeSidecar, {
   open: state.open,
   focusSignal: state.focusSignal,
@@ -812,12 +812,12 @@ describe('RE-K01: right-edge keyboard and IME in Chromium (D4, D10, D11)', () =>
 
   it('D10: Enter submits only outside a composition, in the dock and in the Bar', async () => {
     await setDock({ open: true })
-    for (const selector of ['#dock input', '#bar input']) {
+    for (const selector of ['#dock textarea', '#bar input']) {
       await imeKey(selector, 'Enter', 'composing')
       await imeKey(selector, 'Enter', '229')
     }
     expect(await log()).toMatchObject({ submits: 0, barSubmits: 0 })
-    await page.locator('#dock input').focus()
+    await page.locator('#dock textarea').focus()
     await page.keyboard.press('Enter')
     await page.locator('#bar input').focus()
     await page.keyboard.press('Enter')
@@ -826,10 +826,10 @@ describe('RE-K01: right-edge keyboard and IME in Chromium (D4, D10, D11)', () =>
 
   it('D11: Escape during a composition stays with the IME; Escape outside one hides the dock', async () => {
     await setDock({ open: true })
-    await imeKey('#dock input', 'Escape', 'composing')
-    await imeKey('#dock input', 'Escape', '229')
+    await imeKey('#dock textarea', 'Escape', 'composing')
+    await imeKey('#dock textarea', 'Escape', '229')
     expect((await log()).closes).toBe(0)
-    await page.locator('#dock input').focus()
+    await page.locator('#dock textarea').focus()
     await page.keyboard.press('Escape')
     expect((await log()).closes).toBe(1)
   })
@@ -837,7 +837,7 @@ describe('RE-K01: right-edge keyboard and IME in Chromium (D4, D10, D11)', () =>
   it('the composer reports the typing and ime pin sources: a pointerdown, a keystroke and a composition', async () => {
     await setDock({ open: true })
     const before = (await log()).activity
-    await page.locator('#dock input').click()
+    await page.locator('#dock textarea').click()
     const afterClick = (await log()).activity
     expect(afterClick).toBe(before + 1)
     await page.keyboard.press('a')

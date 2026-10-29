@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import {
+  ArrowUp,
   AudioLines,
   Brain,
   ChevronRight,
-  CornerDownLeft,
   FileSearch,
   Image,
   LoaderCircle,
@@ -11,8 +11,7 @@ import {
   Play,
   ScrollText,
   Settings,
-  Square,
-  X
+  Square
 } from 'lucide-react'
 import type { MetisCommandState } from '@shared/ipc'
 import { RIGHT_EDGE_DRAWER_WIDTH, RIGHT_EDGE_TAB_WIDTH } from '@shared/right-edge-geometry'
@@ -22,6 +21,9 @@ import { AttachButton, AttachmentChips, composerDropProps, onComposerPaste } fro
 import { MantuMark } from './MantuMark'
 import { TaskCardsHost } from './TaskCardsHost'
 import { WalkthroughCoachHost } from './WalkthroughCoachCard'
+
+/** Starter prompts in the empty dock: they fill the composer, never send on their own. */
+export const SIDECAR_SUGGESTIONS = ['What should I say next?', 'Summarize the last few minutes'] as const
 
 export interface SidecarChatProps {
   /** Controlled by App so the dock uses the existing conversation state and submission route. */
@@ -35,7 +37,7 @@ export interface SidecarChatProps {
   stoppable?: boolean
   /** Existing answer content, supplied by App rather than recreated in the dock. */
   body?: ReactNode
-  inputRef?: Ref<HTMLInputElement>
+  inputRef?: Ref<HTMLTextAreaElement>
   /** A keystroke or a pointerdown in the composer: the typing pin (lib/right-edge/pins.ts). */
   onComposerActivity?: () => void
   /** An IME composition started or ended in the composer: the ime pin. */
@@ -70,15 +72,17 @@ export function SidecarChat({
       <form
         aria-label="Ask Métis"
         className="right-edge-sidecar__chat"
+        data-busy={busy || undefined}
         {...composerDropProps}
         onSubmit={(event) => {
           event.preventDefault()
           submit()
         }}
       >
-        <AttachButton disabled={!available || busy} />
-        <input
+        {/* A real writing surface: a textarea that grows with the text (field-sizing), Shift+Enter for a new line. */}
+        <textarea
           ref={inputRef}
+          rows={1}
           aria-label="Ask Métis anything"
           className="right-edge-sidecar__chat-input no-drag"
           disabled={!available || busy}
@@ -105,23 +109,31 @@ export function SidecarChat({
           spellCheck={false}
           value={value}
         />
-        <button
-          type={busy && stoppable ? 'button' : 'submit'}
-          aria-label={busy && stoppable ? 'Stop answer' : 'Ask Métis'}
-          className="right-edge-sidecar__chat-submit no-drag focus-ring"
-          disabled={!available || (busy && !stoppable)}
-          onClick={busy && stoppable ? onStop : undefined}
-        >
-          {busy ? (
-            stoppable ? (
-              <X size={16} strokeWidth={1.9} />
+        <div className="right-edge-sidecar__chat-footer">
+          <AttachButton disabled={!available || busy} />
+          <span className="right-edge-sidecar__chat-hint" aria-hidden="true">
+            Enter to send · Shift+Enter for a new line
+          </span>
+          <button
+            type={busy && stoppable ? 'button' : 'submit'}
+            aria-label={busy && stoppable ? 'Stop answer' : 'Ask Métis'}
+            title={busy && stoppable ? 'Stop answer' : 'Send'}
+            className="right-edge-sidecar__chat-submit no-drag focus-ring"
+            data-ready={(!busy && value.trim().length > 0) || undefined}
+            disabled={!available || (busy && !stoppable)}
+            onClick={busy && stoppable ? onStop : undefined}
+          >
+            {busy ? (
+              stoppable ? (
+                <Square size={13} strokeWidth={2.4} fill="currentColor" />
+              ) : (
+                <LoaderCircle size={16} strokeWidth={1.9} className="right-edge-sidecar__spin" />
+              )
             ) : (
-              <LoaderCircle size={16} strokeWidth={1.9} className="right-edge-sidecar__spin" />
-            )
-          ) : (
-            <CornerDownLeft size={16} strokeWidth={1.9} />
-          )}
-        </button>
+              <ArrowUp size={16} strokeWidth={2.2} />
+            )}
+          </button>
+        </div>
       </form>
     </>
   )
@@ -345,7 +357,7 @@ export function RightEdgeSidecar({
   const [intelligence, setIntelligence] = useState<{ status: 'idle' | 'opening' | 'error'; error?: string }>({
     status: 'idle'
   })
-  const composerRef = useRef<HTMLInputElement>(null)
+  const composerRef = useRef<HTMLTextAreaElement>(null)
   // D4: an explicit open (a summon bumps focusSignal; a click on the rail tab) focuses the composer in the
   // commit that opens the drawer, never a frame later. A hover reveal opens it without moving focus.
   const focusedSignalRef = useRef(focusSignal)
@@ -503,8 +515,36 @@ export function RightEdgeSidecar({
                 <span className="right-edge-sidecar__empty-mark">
                   <MantuMark size={22} round />
                 </span>
-                <p>Ready when you are</p>
-                <span>Ask Métis, capture your screen, or start a meeting.</span>
+                <p>{busy ? 'Working on it…' : 'Ready when you are'}</p>
+                <span>
+                  {busy ? 'The answer will appear here.' : 'Ask Métis, capture your screen, or start a meeting.'}
+                </span>
+                <div className="right-edge-sidecar__suggestions" role="group" aria-label="Suggestions" hidden={busy}>
+                  {onChange
+                    ? SIDECAR_SUGGESTIONS.map((prompt) => (
+                        <button
+                          key={prompt}
+                          type="button"
+                          className="right-edge-sidecar__suggestion no-drag focus-ring"
+                          onClick={() => {
+                            onChange(prompt)
+                            composerRef.current?.focus()
+                          }}
+                        >
+                          {prompt}
+                        </button>
+                      ))
+                    : null}
+                  {onCapture ? (
+                    <button
+                      type="button"
+                      className="right-edge-sidecar__suggestion no-drag focus-ring"
+                      onClick={onCapture}
+                    >
+                      Capture my screen
+                    </button>
+                  ) : null}
+                </div>
               </div>
             )}
           </section>

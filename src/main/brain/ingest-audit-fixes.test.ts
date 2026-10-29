@@ -25,6 +25,10 @@ import { readDeal, readIndex, setDealOutcome, withEntityLock, writeDeal } from '
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
 import { installSpeechReadPolicy } from './__fixtures__/speech-read-policy'
 
+// S3b: the focused opportunity pass adds its own model call for sales/delivery meetings; it has its own suites
+// (opportunity-pass.test.ts, ingest-opportunity.test.ts), so this suite's exact call counts exercise the main extraction only.
+vi.mock('./opportunity-pass', () => ({ runOpportunityPass: async (_port: unknown, extraction: unknown) => extraction }))
+
 vi.mock('electron')
 
 // Same disk-free stand-in the other ingest suites use: mirrors the real localBaseReady's two
@@ -82,6 +86,9 @@ vi.mock('./store', async (importOriginal) => {
  * (MQA-049), an expired Dust token that never self-heals during indexing (MQA-055), a connected Codex CLI
  * dropped from the waterfall (MQA-057), and an unserialized promise settlement (MQA-085).
  */
+// Retention (S2): a generic-mode meeting needs a confident model call_type, or nothing is stored.
+const SALES_JSON = '{"call_type":{"category":"sales","confidence":0.9}}'
+
 describe('brain ingest — audited fixes', () => {
   let userData: string
   let meetingsFolder: string
@@ -98,7 +105,7 @@ describe('brain ingest — audited fixes', () => {
   }
 
   const respondJson =
-    (json = '{}') =>
+    (json = SALES_JSON) =>
     (opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
       queueMicrotask(() => {
         opts.handlers.onDelta(json)
@@ -114,7 +121,7 @@ describe('brain ingest — audited fixes', () => {
     held.push(opts.handlers)
     return { abort: () => {} }
   }
-  const releaseHeld = (json = '{}'): void => {
+  const releaseHeld = (json = SALES_JSON): void => {
     for (const handlers of held.splice(0, held.length)) {
       handlers.onDelta(json)
       handlers.onDone({} as never)

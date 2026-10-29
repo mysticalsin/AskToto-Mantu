@@ -108,6 +108,12 @@ export interface DataStoreEntry {
   readonly erase: DataErasePolicy
   /** What deleting a single meeting does here; absent when the store holds nothing derived from one meeting. */
   readonly onMeetingDelete?: MeetingDeletePolicy
+  /**
+   * What forgetting ONE person (a data-subject request, BRAIN-S4) does here; absent when the store holds nothing
+   * derived about people. Same vocabulary as `onMeetingDelete`: the person is retracted in place, scrubbed out of a
+   * copy (or the copy deleted), the mirror regenerated, or the store is outside Métis's reach.
+   */
+  readonly onPersonForget?: MeetingDeletePolicy
   /** Required for `retain` and `external`: the closed code the receipt carries. */
   readonly reason?: string
   readonly exportable: boolean
@@ -221,6 +227,7 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
   row({
     id: 'brain',
     onMeetingDelete: 'retract',
+    onPersonForget: 'retract',
     label: 'Knowledge store (brain) of this account',
     dataClass: 'derived-knowledge',
     location: 'partition',
@@ -238,6 +245,7 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
   row({
     id: 'brain-backup',
     onMeetingDelete: 'scrub-or-delete',
+    onPersonForget: 'scrub-or-delete',
     label: 'Knowledge store backup',
     dataClass: 'derived-knowledge',
     location: 'partition',
@@ -249,6 +257,7 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
   row({
     id: 'brain-preserved',
     onMeetingDelete: 'scrub-or-delete',
+    onPersonForget: 'scrub-or-delete',
     label: 'Preserved unreadable knowledge store and rebuild escrow',
     dataClass: 'derived-knowledge',
     location: 'partition',
@@ -260,6 +269,7 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
   row({
     id: 'wiki',
     onMeetingDelete: 'regenerate',
+    onPersonForget: 'regenerate',
     label: 'Published wiki pages',
     dataClass: 'derived-knowledge',
     location: 'meetings-folder',
@@ -271,6 +281,7 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
   row({
     id: 'graph',
     onMeetingDelete: 'regenerate',
+    onPersonForget: 'regenerate',
     label: 'Knowledge graph files',
     dataClass: 'derived-knowledge',
     location: 'user-data',
@@ -706,6 +717,7 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
   row({
     id: 'memory-server',
     onMeetingDelete: 'external',
+    onPersonForget: 'external',
     label: 'Memory server residue',
     dataClass: 'remote',
     location: 'remote',
@@ -717,6 +729,7 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
   row({
     id: 'operator-records',
     onMeetingDelete: 'external',
+    onPersonForget: 'external',
     label: 'Organisation (Operator) records',
     dataClass: 'remote',
     location: 'remote',
