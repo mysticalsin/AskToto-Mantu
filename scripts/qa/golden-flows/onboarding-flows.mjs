@@ -875,8 +875,22 @@ export function createOnboardingFlows(ctx) {
       if (!candidate) return null
       const expectedX = Math.round(candidate.workArea.x + (candidate.workArea.width - candidate.bounds.width) / 2)
       const expectedY = candidate.workArea.y + TOP_CENTER_MARGIN_PX
+      // The window hugs the renderer's measured content (useAutoResize: ceil((content + 2) / 24) * 24 on first
+      // grow, exact content + 2 after a shrink settle). BAR_IDLE_HEIGHT_PX (84) is only the restore seed: the
+      // real idle bar is the widget (ask row + toolbar row) plus the optional "connect a provider" CTA row
+      // when the isolated profile has no key. So assert a hug of the measured content, never a fixed number.
+      const content = await ctx.win.evaluate(() => {
+        const root = document.getElementById('root')?.firstElementChild
+        return root instanceof HTMLElement
+          ? Math.max(...Array.from(root.children, (c) => c.getBoundingClientRect().bottom), 0) + 6
+          : 0
+      })
+      const hugSlackPx = candidate.bounds.height - content
       return candidate.bounds.width === TOP_CENTER_BAR_WIDTH &&
-        candidate.bounds.height === TOP_CENTER_BAR_HEIGHT &&
+        candidate.bounds.height >= TOP_CENTER_BAR_HEIGHT &&
+        content > 0 &&
+        hugSlackPx >= 0 &&
+        hugSlackPx <= 24 + 8 &&
         Math.abs(candidate.bounds.x - expectedX) <= 2 &&
         Math.abs(candidate.bounds.y - expectedY) <= 2
         ? candidate
