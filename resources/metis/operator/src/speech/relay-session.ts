@@ -28,6 +28,8 @@ import { parseSpeechTrackDescriptor, type SpeechTrackDescriptor } from './contra
 interface DOStorage {
   get<T>(key: string): Promise<T | undefined>
   put(key: string, value: unknown): Promise<void>
+  delete?(key: string): Promise<boolean>
+  list?<T>(options: { prefix: string }): Promise<Map<string, T>>
   setAlarm?(time: number): Promise<void>
   getAlarm?(): Promise<number | null>
 }
@@ -122,7 +124,8 @@ const INTERNAL_TS = 'x-metis-speech-internal-ts'
 const INTERNAL_SIG = 'x-metis-speech-internal-sig'
 const INTERNAL_PAYLOAD = 'x-metis-speech-internal-payload'
 const INTERNAL_MAX_AGE_MS = 10_000
-const PENDING_CLOSES_KEY = 'speech-pending-closes'
+// One key per stream: a retry pass never rewrites entries queued while it awaited D1.
+const PENDING_CLOSE_PREFIX = 'speech-pending-close:'
 const PENDING_CLOSE_RETRY_MS = 30_000
 // An hour of retries outlasts a D1 outage; past it the refusal is not transient (the row is gone or never dialled).
 const PENDING_CLOSE_MAX_ATTEMPTS = 120
@@ -562,7 +565,7 @@ export class SpeechSessionDurableObject {
     // From here the pre-dial release no longer applies: every refusal where no provider connection can still be
     // live must confirm the close, or the stream holds a tenant concurrency slot forever.
     if (Date.now() >= provisionalDeadline) {
-      await this.persistClose(consumed.streamId, Date.now(), 'revoked', NO_TRAFFIC)
+      await this.persistClose(consumed.streamId, Date.now(), 'lease-expired', NO_TRAFFIC)
       return safeFailure(403)
     }
     const opened = await openSpeechUpstream(
@@ -596,7 +599,8 @@ export class SpeechSessionDurableObject {
         .bind(now, row.session_id)
         .run()
         .catch(() => undefined)
-      await this.persistClose(consumed.streamId, now, 'unknown', NO_TRAFFIC)
+      // An unaccepted socket may not honour close(): the provider connection can still be live, so this stream
+      // stays charged and holds concurrency until reviewed reconciliation, like an ambiguous dial.
       return safeFailure(502)
     }
     if (
@@ -1053,10 +1057,12 @@ export class SpeechSessionDurableObject {
   ): Promise<boolean> {
     if (await confirmSpeechStreamClosed(this.env.DB, streamId, closedAt, reason, counters)) return true
     try {
-      const pending = (await this.state.storage.get<Record<string, PendingClose>>(PENDING_CLOSES_KEY)) ?? {}
+      const key = PENDING_CLOSE_PREFIX + streamId
+      const previous = await this.state.storage.get<PendingClose>(key)
       const nextAttemptAt = Date.now() + PENDING_CLOSE_RETRY_MS
-      pending[streamId] = { closedAt, reason, counters, attempts: 1, nextAttemptAt }
-      await this.state.storage.put(PENDING_CLOSES_KEY, pending)
+      // A repeat refusal for the same stream keeps its attempt count, so the retry budget is never reset.
+      const attempts = (previous?.attempts ?? 0) + 1
+      await this.state.storage.put(key, { closedAt, reason, counters, attempts, nextAttemptAt })
       await this.alarmBy(nextAttemptAt)
     } catch {
       /* Storage is unavailable too; nothing more can be recorded from here. */
@@ -1066,33 +1072,48 @@ export class SpeechSessionDurableObject {
 
   /** Retries due pending close confirmations; returns when the next one is due (Infinity when none remain). */
   private async retryPendingCloses(): Promise<number> {
-    let pending: Record<string, PendingClose> | undefined
+    let pending: Map<string, PendingClose> | undefined
     try {
-      pending = await this.state.storage.get<Record<string, PendingClose>>(PENDING_CLOSES_KEY)
+      pending = await this.state.storage.list?.<PendingClose>({ prefix: PENDING_CLOSE_PREFIX })
     } catch {
       return Date.now() + PENDING_CLOSE_RETRY_MS
     }
-    if (!pending || Object.keys(pending).length === 0) return Number.POSITIVE_INFINITY
+    if (!pending || pending.size === 0) return Number.POSITIVE_INFINITY
     const now = Date.now()
-    const remaining: Record<string, PendingClose> = {}
     let nextAt = Number.POSITIVE_INFINITY
-    for (const [streamId, entry] of Object.entries(pending)) {
+    for (const [key, entry] of pending) {
+      const streamId = key.slice(PENDING_CLOSE_PREFIX.length)
       if (entry.nextAttemptAt > now) {
-        remaining[streamId] = entry
-      } else if (
-        !(await confirmSpeechStreamClosed(this.env.DB, streamId, entry.closedAt, entry.reason, entry.counters)) &&
-        entry.attempts + 1 < PENDING_CLOSE_MAX_ATTEMPTS
-      ) {
-        remaining[streamId] = { ...entry, attempts: entry.attempts + 1, nextAttemptAt: now + PENDING_CLOSE_RETRY_MS }
-      } else {
+        nextAt = Math.min(nextAt, entry.nextAttemptAt)
         continue
       }
-      nextAt = Math.min(nextAt, remaining[streamId].nextAttemptAt)
-    }
-    try {
-      await this.state.storage.put(PENDING_CLOSES_KEY, remaining)
-    } catch {
-      return Date.now() + PENDING_CLOSE_RETRY_MS
+      const confirmed = await confirmSpeechStreamClosed(
+        this.env.DB,
+        streamId,
+        entry.closedAt,
+        entry.reason,
+        entry.counters
+      )
+      try {
+        // D1 was awaited: re-read so an entry persistClose replaced meanwhile is never dropped or overwritten.
+        const current = await this.state.storage.get<PendingClose>(key)
+        if (!current) continue
+        if (JSON.stringify(current) !== JSON.stringify(entry)) {
+          nextAt = Math.min(nextAt, current.nextAttemptAt)
+        } else if (confirmed) {
+          await this.state.storage.delete?.(key)
+        } else if (entry.attempts + 1 >= PENDING_CLOSE_MAX_ATTEMPTS) {
+          await this.state.storage.delete?.(key)
+          const attempts = entry.attempts + 1
+          console.warn(JSON.stringify({ t: 'speech-close-confirm', ok: false, streamId, attempts, gaveUp: true }))
+        } else {
+          const retry = { ...entry, attempts: entry.attempts + 1, nextAttemptAt: now + PENDING_CLOSE_RETRY_MS }
+          await this.state.storage.put(key, retry)
+          nextAt = Math.min(nextAt, retry.nextAttemptAt)
+        }
+      } catch {
+        nextAt = Math.min(nextAt, Date.now() + PENDING_CLOSE_RETRY_MS)
+      }
     }
     return nextAt
   }
