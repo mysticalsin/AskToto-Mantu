@@ -695,4 +695,114 @@ describe('speech session Durable Object internal boundary', () => {
       parse.mockRestore()
     }
   })
+
+  it('queues a close confirmation D1 refused and lands it from the alarm instead of leaking the stream', async () => {
+    const now = Date.now()
+    const common = {
+      streamId: 'stream-close-retry',
+      sessionId: 'session-close-retry',
+      routeEvidenceId: 'evidence-1',
+      captureGeneration: 1,
+      streamEpoch: 1,
+      track: 'microphone' as const,
+      deadlineAt: now + 30_000,
+      authorizedUntil: now + 10_000,
+      budget: createSpeechStreamBudget(now, now + 30_000),
+      finishQueued: false,
+      finishRequested: false,
+      finishRequestedAt: null,
+      audioDrained: false,
+      providerCompleteAt: null,
+      upstreamErrorObserved: false,
+      stopRequested: false,
+      stopReason: null,
+      stopDeadlineAt: null,
+      closeControlSent: false,
+      upstreamCloseRequested: false,
+      closeConfirmed: false,
+      lastSequence: 0,
+      segmentStartMs: -1,
+      segmentIndex: 0,
+      segmentRevision: 0,
+      segmentStates: new Map()
+    }
+    const client = fakeSocket()
+    const upstream = fakeSocket()
+    const succeeded = [
+      { success: true, meta: { changes: 1 } },
+      { success: true, meta: { changes: 1 } },
+      { success: true, meta: { changes: 1 } }
+    ]
+    const batch = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('D1 unavailable'))
+      .mockRejectedValueOnce(new Error('D1 still unavailable'))
+      .mockResolvedValue(succeeded)
+    const db = {
+      prepare: () => ({
+        bind() {
+          return this
+        },
+        async run() {
+          return { success: true, meta: { changes: 1 } }
+        }
+      }),
+      batch
+    }
+    const stored = new Map<string, unknown>()
+    let alarmAt: number | null = null
+    const objectState = {
+      storage: {
+        async get<T>(key: string) {
+          return stored.get(key) as T | undefined
+        },
+        async put(key: string, value: unknown) {
+          stored.set(key, structuredClone(value))
+        },
+        async setAlarm(time: number) {
+          alarmAt = time
+        },
+        async getAlarm() {
+          return alarmAt
+        }
+      }
+    }
+    const object = new SpeechSessionDurableObject(objectState as never, { DB: db } as never)
+    bindTestStream(object, common, client, upstream)
+
+    await object.webSocketClose(upstream, 1000, '', true)
+    expect(batch).toHaveBeenCalledTimes(1)
+    const pending = stored.get('speech-pending-closes') as Record<string, { attempts: number; nextAttemptAt: number }>
+    expect(Object.keys(pending)).toEqual(['stream-close-retry'])
+    expect(alarmAt).toBe(pending['stream-close-retry'].nextAttemptAt)
+    expect(client.close).toHaveBeenCalledWith(1011, 'speech session ended')
+    expect(client.send).not.toHaveBeenCalled()
+
+    const clock = vi.spyOn(Date, 'now')
+    try {
+      // Not due yet: the alarm keeps the entry and re-arms for its due time without calling D1.
+      clock.mockReturnValue(pending['stream-close-retry'].nextAttemptAt - 1)
+      await object.alarm()
+      expect(batch).toHaveBeenCalledTimes(1)
+      expect(alarmAt).toBe(pending['stream-close-retry'].nextAttemptAt)
+
+      // Due, D1 still refuses: the entry stays with a later retry.
+      clock.mockReturnValue(pending['stream-close-retry'].nextAttemptAt)
+      await object.alarm()
+      expect(batch).toHaveBeenCalledTimes(2)
+      const retried = stored.get('speech-pending-closes') as Record<string, { attempts: number; nextAttemptAt: number }>
+      expect(retried['stream-close-retry'].attempts).toBe(2)
+      expect(alarmAt).toBe(retried['stream-close-retry'].nextAttemptAt)
+
+      // Due again, D1 accepts: the queue empties and no further alarm is needed for it.
+      clock.mockReturnValue(retried['stream-close-retry'].nextAttemptAt)
+      const armedBefore = alarmAt
+      await object.alarm()
+      expect(batch).toHaveBeenCalledTimes(3)
+      expect(stored.get('speech-pending-closes')).toEqual({})
+      expect(alarmAt).toBe(armedBefore)
+    } finally {
+      clock.mockRestore()
+    }
+  })
 })
