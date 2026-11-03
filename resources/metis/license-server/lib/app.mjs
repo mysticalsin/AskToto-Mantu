@@ -105,12 +105,10 @@ function hashClientIp(ip) {
 
 const HSTS = 'max-age=31536000; includeSubDomains'
 
+// req.secure reads X-Forwarded-Proto only when 'trust proxy' is on (TRUST_PROXY), so a client talking
+// to a directly-exposed server cannot forge "this was HTTPS" with a header of its own.
 function requestIsHttps(req) {
-  const proto = String(req.get('x-forwarded-proto') || '')
-    .split(',')[0]
-    .trim()
-    .toLowerCase()
-  return Boolean(req.secure || proto === 'https')
+  return Boolean(req.secure)
 }
 
 /** HSTS / nosniff / frame-deny on the HTTP surfaces. Not a Helmet kitchen-sink. */
@@ -130,7 +128,7 @@ function badRequest(res, parseResult) {
   })
 }
 
-// Fixed-window rate limiter for the unauthenticated public endpoints (/activate, /heartbeat, /deactivate).
+// Fixed-window rate limiter for the unauthenticated public endpoints (/activate, /heartbeat, /v1/*).
 // Without it, anyone who learns a licenseKey can spam /activate with fresh random machineIds and burn
 // every seat, locking out the real machines. Keyed on client IP + licenseKey so one noisy caller can't
 // starve a different company's license. In-process (no dependency, no Redis) — correct for the single
@@ -235,11 +233,14 @@ const DEFAULT_LEASE_TTL_MS = 14 * 24 * 60 * 60 * 1000
 //   loadLeaseSigningKey(); undefined/null means LICENSE_LEASE_PRIVATE_KEY isn't set, so no lease is
 //   ever issued and /license/pubkey 404s — every existing activate/heartbeat client is unaffected.
 // options.leaseTtlMs — how long a freshly-issued lease is valid for; defaults to DEFAULT_LEASE_TTL_MS.
+// options.requireHttps — refuse every plain-HTTP request except GET /health. server.mjs turns this on
+//   for every real deployment (lib/config-guard.mjs); it stays off here for tests and embedded use.
 export function createApp(store, auditLog, options = {}) {
   const webhooks = options.webhooks || NOOP_WEBHOOKS
   const backups = options.backups || null
   const leaseSigningKey = options.leaseSigningKey || null
   const leaseTtlMs = options.leaseTtlMs || DEFAULT_LEASE_TTL_MS
+  const requireHttps = options.requireHttps === true
   const app = express()
   const startedAt = Date.now()
   // Client-IP trust is deliberately OPT-IN via TRUST_PROXY, because the rate limiter and the admin
@@ -253,6 +254,15 @@ export function createApp(store, auditLog, options = {}) {
   const trustProxy = process.env.TRUST_PROXY
   app.set('trust proxy', trustProxy === '1' || trustProxy === 'true' ? 1 : false)
   app.use(securityHeaders)
+  // The server never terminates TLS itself, so with requireHttps on, only traffic a trusted proxy
+  // marks as HTTPS gets through. License keys and the admin token never cross the wire in clear.
+  // GET /health stays reachable so platform health checks (Fly, Docker) can probe the container port.
+  if (requireHttps) {
+    app.use((req, res, next) => {
+      if (requestIsHttps(req) || (req.method === 'GET' && req.path === '/health')) return next()
+      return res.status(403).json({ ok: false, error: 'https_required' })
+    })
+  }
   app.use(express.json())
   const rateLimit = makeRateLimit()
   const adminLockout = makeAdminLockout()
@@ -346,7 +356,10 @@ export function createApp(store, auditLog, options = {}) {
     return res.json({ ...successPayload(license), lease: issueLease(license, machineId) })
   })
 
-  app.post('/deactivate', rateLimit, (req, res) => {
+  // Admin-only. Knowing a licenseKey and another machine's machineId must not be enough to free that
+  // machine's seat. The desktop app never calls this route; the dashboard's "free seat" button does,
+  // with its session cookie (CLI callers use the bearer token).
+  app.post('/deactivate', requireAdmin, (req, res) => {
     const parsed = deactivateSchema.safeParse(req.body)
     if (!parsed.success) return badRequest(res, parsed)
     const { licenseKey, machineId } = parsed.data
@@ -363,14 +376,7 @@ export function createApp(store, auditLog, options = {}) {
 
     license.activations.splice(idx, 1)
     store.persist()
-    // /deactivate itself needs no auth (the app frees its own seat), but the
-    // dashboard's "free seat" button calls this same route with the admin
-    // bearer token attached — distinguish the two in the audit trail.
-    auditLog.record({
-      action: isValidAdminToken(req) ? 'deactivate_admin' : 'deactivate',
-      licenseKey,
-      details: { machineId }
-    })
+    auditLog.record({ action: 'deactivate_admin', licenseKey, details: { machineId } })
     return res.json({ ok: true })
   })
 
@@ -411,7 +417,7 @@ export function createApp(store, auditLog, options = {}) {
 
   function sessionCookieLine(id, req, maxAgeSec) {
     const parts = [`${SESSION_COOKIE}=${id}`, 'HttpOnly', 'SameSite=Strict', 'Path=/', `Max-Age=${maxAgeSec}`]
-    if (req.secure || req.get('x-forwarded-proto') === 'https') parts.push('Secure')
+    if (requestIsHttps(req)) parts.push('Secure')
     return parts.join('; ')
   }
 

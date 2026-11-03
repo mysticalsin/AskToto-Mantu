@@ -6,8 +6,8 @@
 #   1. Checks that docker and the docker compose plugin are installed.
 #   2. Checks that deploy/.env exists (creates it from .env.example and
 #      stops if it doesn't, so you can fill in your real values first).
-#   3. Warns (but does not block) if LICENSE_ADMIN_TOKEN still looks like
-#      the placeholder from .env.example.
+#   3. Stops if LICENSE_ADMIN_TOKEN is empty, a "change-me" placeholder, or
+#      shorter than 32 characters (the server refuses those too).
 #   4. Builds and starts both containers in the background.
 #   5. Prints the dashboard URL and a couple of reminders.
 #
@@ -63,12 +63,13 @@ if [ ! -f ".env" ]; then
   exit 1
 fi
 
-# --- Step 4: warn if the admin token still looks like the placeholder ------
-if grep -q '^LICENSE_ADMIN_TOKEN=change-me-to-a-long-random-secret' .env; then
-  echo "WARNING: LICENSE_ADMIN_TOKEN in deploy/.env still looks like the placeholder value."
-  echo "         Anyone who finds it could mint or revoke licenses on your server."
-  echo "         Edit deploy/.env and set a real secret (e.g. openssl rand -hex 24)."
-  echo
+# --- Step 4: refuse a missing, placeholder, or short admin token ------------
+ADMIN_TOKEN="$(grep '^LICENSE_ADMIN_TOKEN=' .env | tail -n 1 | cut -d '=' -f2- || true)"
+if [ -z "$ADMIN_TOKEN" ] || [[ "$ADMIN_TOKEN" == change-me* ]] || [ "${#ADMIN_TOKEN}" -lt 32 ]; then
+  echo "STOPPED: LICENSE_ADMIN_TOKEN in deploy/.env is empty, a placeholder, or shorter than 32 characters."
+  echo "         Anyone who guesses it could mint or revoke licenses on your server."
+  echo "         Set a real secret (e.g. openssl rand -hex 24), then run ./run.sh again."
+  exit 1
 fi
 
 # --- Step 5: build and start ------------------------------------------------

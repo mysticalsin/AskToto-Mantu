@@ -1,11 +1,16 @@
 # One-command deployment on any Docker host - a Raspberry Pi, a spare PC, a VPS:
 #
-#   LICENSE_ADMIN_TOKEN=$(openssl rand -hex 24) docker compose up -d --build
+#   LICENSE_ADMIN_TOKEN=$(openssl rand -hex 24) TRUST_PROXY=1 docker compose up -d --build
 #
-# (or put LICENSE_ADMIN_TOKEN in a .env file next to this - .env is gitignored.)
+# (or put the variables in a .env file next to this - .env is gitignored.)
 # The node:22-alpine base is multi-arch, so the same build works on arm64 (Pi 4/5),
 # armv7, and x86 without changes. License data lives on the named volume below and
-# survives rebuilds and updates; the dashboard is at http://<host>:8420/admin/ui.
+# survives rebuilds and updates.
+#
+# The server requires HTTPS and does not terminate TLS itself: put a TLS proxy in front
+# (nginx, Caddy, Cloudflare Tunnel) and set TRUST_PROXY=1 - or use deploy/run.sh, which
+# does all of this for you. For local development only, ALLOW_INSECURE_HTTP=1 accepts
+# plain HTTP at http://<host>:8420/admin/ui (keys and the admin token travel unencrypted).
 services:
   license-server:
     build: .
@@ -16,6 +21,8 @@ services:
     environment:
       PORT: '8420'
       LICENSE_ADMIN_TOKEN: ${LICENSE_ADMIN_TOKEN:?set LICENSE_ADMIN_TOKEN (e.g. openssl rand -hex 24)}
+      TRUST_PROXY: ${TRUST_PROXY:-}
+      ALLOW_INSECURE_HTTP: ${ALLOW_INSECURE_HTTP:-}
       # Optional integrations (empty = off / defaults; see README env table).
       LICENSE_WEBHOOK_URL: ${LICENSE_WEBHOOK_URL:-}
       LICENSE_WEBHOOK_SECRET: ${LICENSE_WEBHOOK_SECRET:-}
