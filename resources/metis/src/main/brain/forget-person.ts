@@ -19,6 +19,7 @@ import { readAliasMap, resolveEntitySlug } from './corrections'
 import { slugify } from './entity-values'
 import { addSuppressedForms } from './forget-suppress'
 import { makeMatcher, scrubDeep, tallyTotal, type Matcher, type ScrubTally } from './forget-scrub'
+import { readDealDecisionsFile, writeDealDecisionsFile } from './deal-decisions'
 import { readHumanMarks, writeMarks } from './human-marks'
 import { invalidateMatchKeyDir } from './match-key-cache'
 import {
@@ -31,7 +32,14 @@ import {
 } from './publish'
 import { scrubCopies } from './retract-copies'
 import { commitmentKey } from './entity-values'
-import { deadFp, keyFp, scrubHumanMarks, scrubLiveJournal, type JournalScope } from './retract-journal'
+import {
+  deadFp,
+  keyFp,
+  scrubDealDecisions,
+  scrubHumanMarks,
+  scrubLiveJournal,
+  type JournalScope
+} from './retract-journal'
 import { pruneGraph } from './retract-graph'
 import {
   brainDir,
@@ -172,7 +180,8 @@ export async function forgetPerson(s: Settings, rawId: string): Promise<ForgetRe
 }
 
 async function forgetLocked(s: Settings, requested: string): Promise<ForgetResult> {
-  const slug = resolveEntitySlug(readAliasMap(s), 'person', requested)
+  const aliasMap = readAliasMap(s)
+  const slug = resolveEntitySlug(aliasMap, 'person', requested)
   const person = readPerson(s, slug) ?? readPerson(s, slugify(requested))
   if (!person) {
     // A previous run may have deleted the entity and then failed to refresh the wiki indexes; finish that here.
@@ -241,7 +250,8 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
     dead,
     removedKeys,
     survivingKeys: new Set(),
-    matches: (json) => m(json)
+    matches: (json) => m(json),
+    resolveDeal: (key) => resolveEntitySlug(aliasMap, 'deal', key)
   }
   const journal = await scrubLiveJournal(s, scope)
   let complete = journal.ok
@@ -252,6 +262,13 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
     counts.marks = marks.removed
   } catch (error) {
     mainLog.warn(`[brain] human marks could not be scrubbed after an erasure: ${String(error)}`)
+    complete = false
+  }
+  try {
+    const decisions = scrubDealDecisions(await readDealDecisionsFile(s), scope)
+    if (decisions.removed + decisions.redacted > 0) await writeDealDecisionsFile(s, decisions.decisions)
+  } catch (error) {
+    mainLog.warn(`[brain] deal decisions could not be scrubbed after an erasure: ${String(error)}`)
     complete = false
   }
   const needles = forms.map((f) => f.toLowerCase()).filter((f) => f.length >= 4)

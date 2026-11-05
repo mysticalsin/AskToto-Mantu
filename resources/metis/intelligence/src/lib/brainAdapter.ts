@@ -16,7 +16,9 @@ import type {
   FieldState,
   MeetingFeedRow,
   IngestError,
-  StatusCounts
+  StatusCounts,
+  DealDecisionView,
+  DecisionResult
 } from '../types/data'
 import { buildGoingCold } from './goingCold.ts'
 import { slug } from './slug.ts'
@@ -53,7 +55,18 @@ interface BrainProvenance { state?: string }
 // need the full { value, quote, state } shape, not just BrainProvenance's bare .state.
 interface BrainAmountField { value: { value: number; currency: string }; quote?: string; state?: string }
 interface BrainCloseDateField { value: string; quote?: string; state?: string }
+/** Mirrors DealDecision (src/shared/brain-decision.ts), the `.brain/deal-decisions.json` record. */
+interface BrainDecision {
+  result: DecisionResult
+  decided_on: string
+  opened_on?: string
+  reason_category: string
+  reason: string
+  evidence?: string[]
+}
 interface BrainDeal {
+  /** The entity's stable id (the file slug, and the key of BrainRead.decisions). Absent on older reads. */
+  id?: string
   name: string
   account: string
   stage: string
@@ -153,6 +166,10 @@ export interface BrainRead {
   accounts: BrainAccount[]
   deals: BrainDeal[]
   meetings?: BrainMeeting[]
+  /** Deal decisions keyed by deal slug. Absent on an older host. */
+  decisions?: Record<string, BrainDecision>
+  /** The decisions sidecar could not be read on this device (decisions is then empty). */
+  decisionsUnavailable?: boolean
 }
 
 declare global {
@@ -214,7 +231,35 @@ function toCommitment(c: BrainCommitment): Commitment {
   }
 }
 
-function toDeal(d: BrainDeal, accountBySlug: Map<string, BrainAccount>, meetingsByFile: Map<string, BrainMeeting>): Deal {
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/
+const DAY_MS = 86_400_000
+
+/** Whole days from one YYYY-MM-DD to another (UTC arithmetic, so DST never shifts it). */
+const daysBetween = (from: string, to: string): number => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS)
+
+/** Resolve one sidecar record against its deal: opened date (override, else earliest meeting, else unknown) and
+ *  whole days to decision. An inverted pair gives null days: bad data is reported as unknown, never clamped. */
+function toDecision(r: BrainDecision, meetingDays: string[]): DealDecisionView {
+  const openedOn = r.opened_on ?? meetingDays[0] ?? null
+  const days = openedOn ? daysBetween(openedOn, r.decided_on) : null
+  return {
+    result: r.result,
+    decidedOn: r.decided_on,
+    openedOn,
+    openedFrom: r.opened_on ? 'override' : openedOn ? 'first-meeting' : 'unknown',
+    daysToDecision: days !== null && days >= 0 ? days : null,
+    reasonCategory: r.reason_category,
+    reason: r.reason,
+    evidence: r.evidence ?? []
+  }
+}
+
+function toDeal(
+  d: BrainDeal,
+  accountBySlug: Map<string, BrainAccount>,
+  meetingsByFile: Map<string, BrainMeeting>,
+  decisions: Record<string, BrainDecision>
+): Deal {
   // raised_by and was_deciding_factor are deliberately absent: the signal extraction schema has no
   // "who raised this" or "was this the deciding factor" field to ground either in, and the previous
   // code faked them ('meeting participant', false) — an honest adapter omits what it doesn't know.
@@ -244,6 +289,18 @@ function toDeal(d: BrainDeal, accountBySlug: Map<string, BrainAccount>, meetings
     .filter((g): g is NonNullable<typeof g> => g !== null)
     .sort((a, b) => a.date.localeCompare(b.date))
 
+  const meetingDays = d.meetings
+    .map((ref) => (ref.date || '').slice(0, 10))
+    .filter((day) => ISO_DAY.test(day))
+    .sort()
+  // The sidecar is keyed by the entity's stable id (the file slug); an older read without ids falls back to
+  // the slug of the display name, the same key brain:setDealDecision resolves a name to.
+  // A decision only counts while it agrees with the deal's outcome: the plain open/won/lost control can still
+  // reopen or flip a deal without touching the sidecar, and the outcome is the newer human word then.
+  const candidate = (d.id ? decisions[d.id] : undefined) ?? decisions[slug(d.name)]
+  const record =
+    candidate && (candidate.result === 'won' ? 'won' : 'lost') === d.outcome ? candidate : undefined
+
   const { amount, pending: amountPending } = amountFrom(d.amount)
   const { close_date, pending: closeDatePending } = closeDateFrom(d.close_date)
 
@@ -265,6 +322,8 @@ function toDeal(d: BrainDeal, accountBySlug: Map<string, BrainAccount>, meetings
     call_grades,
     commitments: (d.commitments ?? []).filter((c) => c.status !== 'rejected').map(toCommitment),
     meetings: d.meetings,
+    meetingDays,
+    ...(record ? { decision: toDecision(record, meetingDays) } : {}),
     field_state: fieldState([
       ['stage', d.stage_provenance],
       ['win_likelihood_band', d.win_likelihood_band_provenance],
@@ -481,7 +540,7 @@ export function brainToDashboard(b: BrainRead): DashboardData {
   // checkpoint, not visible Intelligence until index.json says the source completed successfully.
   const indexedMeetings = (b.meetings ?? []).filter((m) => b.index.ingested[m.source_file]?.ok)
   const meetingsByFile = new Map(indexedMeetings.map((m) => [m.source_file, m]))
-  const deals = b.deals.map((d) => toDeal(d, accountBySlug, meetingsByFile))
+  const deals = b.deals.map((d) => toDeal(d, accountBySlug, meetingsByFile, b.decisions ?? {}))
   const insights = toInsights(b.deals)
   const dealByFile = new Map(b.deals.flatMap((d) => d.meetings.map((m) => [m.file, slug(d.name)] as const)))
 
@@ -676,6 +735,7 @@ export function brainToDashboard(b: BrainRead): DashboardData {
     meetings_feed: meetingsFeed,
     warnings: b.index.warnings,
     ingest_errors: ingestErrors,
-    status
+    status,
+    decisionsUnavailable: b.decisionsUnavailable === true
   }
 }

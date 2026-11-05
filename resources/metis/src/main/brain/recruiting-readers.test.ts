@@ -17,6 +17,11 @@ vi.mock('./store', () => ({
   loadMeetingExtraction: async (_s: unknown, slug: string) => m.files[slug] ?? null,
   loadMeetingExtractionSlugs: async () => m.slugs
 }))
+vi.mock('./deal-decisions', () => ({ readDealDecisionsReadOnly: async () => ({ v: 1, decisions: {} }) }))
+vi.mock('./corrections', () => ({
+  readAliasMap: () => new Map(),
+  resolveEntitySlug: (_m: unknown, _k: string, n: string) => n
+}))
 vi.mock('../transcripts', () => ({ resolveMeetingsFolder: () => '/m' }))
 
 import { readBrainDashboard } from './dashboard-read'

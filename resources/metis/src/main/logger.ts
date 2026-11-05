@@ -241,6 +241,7 @@ export type AuditEvent =
   | 'speaker.auto_enrolled'
   | 'brain.commitment.settled'
   | 'brain.deal.outcome'
+  | 'brain.deal.decision'
   | 'brain.entity.renamed'
   | 'brain.entity.field_decision'
   | 'brain.entity.merged'
