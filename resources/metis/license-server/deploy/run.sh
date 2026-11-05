@@ -64,7 +64,12 @@ if [ ! -f ".env" ]; then
 fi
 
 # --- Step 4: refuse a missing, placeholder, or short admin token ------------
-ADMIN_TOKEN="$(grep '^LICENSE_ADMIN_TOKEN=' .env | tail -n 1 | cut -d '=' -f2- || true)"
+ADMIN_TOKEN="$(grep '^LICENSE_ADMIN_TOKEN=' .env | tail -n 1 | cut -d '=' -f2- | tr -d '\r' || true)"
+# docker compose strips one pair of surrounding quotes from .env values, so check what it will see.
+case "$ADMIN_TOKEN" in
+  \"*\") ADMIN_TOKEN="${ADMIN_TOKEN#\"}"; ADMIN_TOKEN="${ADMIN_TOKEN%\"}" ;;
+  \'*\') ADMIN_TOKEN="${ADMIN_TOKEN#\'}"; ADMIN_TOKEN="${ADMIN_TOKEN%\'}" ;;
+esac
 if [ -z "$ADMIN_TOKEN" ] || [[ "$ADMIN_TOKEN" == change-me* ]] || [ "${#ADMIN_TOKEN}" -lt 32 ]; then
   echo "STOPPED: LICENSE_ADMIN_TOKEN in deploy/.env is empty, a placeholder, or shorter than 32 characters."
   echo "         Anyone who guesses it could mint or revoke licenses on your server."
