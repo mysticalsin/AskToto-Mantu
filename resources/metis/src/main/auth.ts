@@ -56,8 +56,8 @@ const SIGN_IN_SCOPES = ['User.Read', 'Calendars.Read', 'openid', 'profile', 'ema
  *   ASKTOTO_ALLOWED_DOMAIN — e.g. "mantu.com" (rejects accounts outside the domain)
  *
  * Until those are set, a packaged build fails closed: requireAuth() stays false and the SignInWall stays
- * up (see noSsoAccessAllowed). Unpackaged dev builds, or an explicit ASKTOTO_ALLOW_NO_SSO=1, keep the
- * single-user pass-through where signIn() reports configured:false. Validated identity is encrypted to survive restarts.
+ * up (see noSsoAccessAllowed). Unpackaged dev builds, machine-wide managed-config `allowNoSso: true`, or
+ * ASKTOTO_ALLOW_NO_SSO=1 keep the single-user pass-through where signIn() reports configured:false. Validated identity is encrypted to survive restarts.
  */
 
 type Session = AuthSession
@@ -672,11 +672,20 @@ function authEnforced(): boolean {
 /**
  * F-01: may this install run with NO SSO configuration at all? A packaged build fails closed — an install
  * that never received its Entra config must not quietly become an unauthenticated, unattributed seat.
- * Unpackaged dev builds keep the single-user pass-through, and ASKTOTO_ALLOW_NO_SSO=1 is the explicit,
- * operator-set opt-out for a deliberate single-user install. Env only: nothing the renderer can write.
+ * Unpackaged dev builds keep the single-user pass-through. A deliberate single-user install opts out with
+ * machine-wide managed-config `{ "allowNoSso": true }` (an app opened from Finder or the Start menu never
+ * sees shell env vars), or ASKTOTO_ALLOW_NO_SSO=1 for scripted launches. Only the admin-trusted file
+ * counts: the per-user managed-config is writable by the user it is meant to wall, and the renderer can
+ * write neither.
  */
 function noSsoAccessAllowed(): boolean {
   if (/^(1|true|yes)$/i.test(process.env.ASKTOTO_ALLOW_NO_SSO || '')) return true
+  try {
+    const admin = readTrustedAdminManaged()
+    if (admin && JSON.parse(admin)?.allowNoSso === true) return true
+  } catch {
+    /* malformed admin content */
+  }
   return !app.isPackaged
 }
 
@@ -958,8 +967,9 @@ export function resetSelfServeSso(): boolean {
  *    unauthenticated renderer point SSO at a different tenant — that is the attack `isStickyConfigured`
  *    exists to stop, and this must not reopen it.
  *
- * F-01 adds the packaged no-SSO wall (noSsoAccessAllowed false) to "enforcement actually on": that wall is
- * the same dead end, and the self-serve IDs are its only in-app way forward.
+ * The F-01 packaged no-SSO wall is deliberately NOT a bootstrap case: if it were, any local user could lift
+ * that wall by pointing SSO at a tenant they control. It is unlocked by machine-wide managed-config instead
+ * (Entra IDs, or `allowNoSso`), which only an administrator can write.
  *
  * Why widening it is still safe. Writing these fields cannot lift enforcement: `authEnforced()` reads
  * env and managed-config only, and never these. It cannot override an org deployment either: `readConfig`
@@ -971,9 +981,7 @@ export function resetSelfServeSso(): boolean {
 export function ssoBootstrapAllowed(): boolean {
   loadSession()
   if (session) return false
-  // A self-serve wall already has the MQA-107 reset escape hatch; with neither an org lock nor the
-  // packaged no-SSO wall, there is no wall to escape.
-  if (!authEnforced() && noSsoAccessAllowed()) return false
+  if (!authEnforced()) return false // a self-serve wall already has the MQA-107 reset escape hatch
   return !isStickyConfigured()
 }
 

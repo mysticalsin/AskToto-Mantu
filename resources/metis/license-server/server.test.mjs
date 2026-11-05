@@ -1180,6 +1180,23 @@ describe('license-server (HTTPS required)', () => {
     assert.equal(res.status, 200);
   });
 
+  it('lets an internal scraper reach GET /metrics over plain HTTP, still behind its own token', async () => {
+    const prevMetrics = process.env.METRICS_TOKEN;
+    process.env.METRICS_TOKEN = 'm'.repeat(40);
+    try {
+      await startWithTrustProxy(false);
+      const scraped = await fetch(`${baseUrl}/metrics`, { headers: { authorization: `Bearer ${'m'.repeat(40)}` } });
+      assert.equal(scraped.status, 200);
+      const anonymous = await fetch(`${baseUrl}/metrics`);
+      assert.equal(anonymous.status, 401);
+      const admin = await get('/admin/licenses', adminHeaders());
+      assert.equal(admin.status, 403);
+    } finally {
+      if (prevMetrics === undefined) delete process.env.METRICS_TOKEN;
+      else process.env.METRICS_TOKEN = prevMetrics;
+    }
+  });
+
   it('ignores a forged X-Forwarded-Proto when no proxy is trusted', async () => {
     await startWithTrustProxy(false);
     seedLicense({ seatCap: 1 });

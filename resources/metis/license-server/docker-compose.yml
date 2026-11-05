@@ -1,23 +1,26 @@
-# One-command deployment on any Docker host - a Raspberry Pi, a spare PC, a VPS:
+# LOCAL TESTING ONLY (this machine). For production use deploy/ (./run.sh): it puts Caddy in front for TLS and
+# never publishes the app port.
 #
-#   LICENSE_ADMIN_TOKEN=$(openssl rand -hex 24) TRUST_PROXY=1 docker compose up -d --build
+#   LICENSE_ADMIN_TOKEN=$(openssl rand -hex 24) ALLOW_INSECURE_HTTP=1 docker compose up -d --build
 #
-# (or put the variables in a .env file next to this - .env is gitignored.)
-# The node:22-alpine base is multi-arch, so the same build works on arm64 (Pi 4/5),
-# armv7, and x86 without changes. License data lives on the named volume below and
-# survives rebuilds and updates.
+# then open http://127.0.0.1:8420/admin/ui on this machine. (Or put the variables in a .env file next
+# to this - .env is gitignored.) ALLOW_INSECURE_HTTP=1 accepts plain HTTP, so keys and the admin token
+# travel unencrypted; that is why the port below is bound to loopback only.
 #
-# The server requires HTTPS and does not terminate TLS itself: put a TLS proxy in front
-# (nginx, Caddy, Cloudflare Tunnel) and set TRUST_PROXY=1 - or use deploy/run.sh, which
-# does all of this for you. For local development only, ALLOW_INSECURE_HTTP=1 accepts
-# plain HTTP at http://<host>:8420/admin/ui (keys and the admin token travel unencrypted).
+# Do NOT set TRUST_PROXY=1 unless a TLS proxy on this same host is the only thing that can reach the
+# port. With TRUST_PROXY=1 the server believes X-Forwarded-Proto and X-Forwarded-For, so any client that
+# reaches :8420 directly can claim HTTPS (bypassing the HTTPS requirement) and rotate its apparent IP to
+# dodge the admin lockout and rate limiter. Never widen the binding below while TRUST_PROXY is set.
+#
+# The node:22-alpine base is multi-arch, so the same build works on arm64 (Pi 4/5), armv7, and x86
+# without changes. License data lives on the named volume below and survives rebuilds and updates.
 services:
   license-server:
     build: .
     container_name: asktoto-license
     restart: unless-stopped
     ports:
-      - '8420:8420'
+      - '127.0.0.1:8420:8420'
     environment:
       PORT: '8420'
       LICENSE_ADMIN_TOKEN: ${LICENSE_ADMIN_TOKEN:?set LICENSE_ADMIN_TOKEN (e.g. openssl rand -hex 24)}

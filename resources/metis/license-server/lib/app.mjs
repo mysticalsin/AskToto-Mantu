@@ -256,10 +256,13 @@ export function createApp(store, auditLog, options = {}) {
   app.use(securityHeaders)
   // The server never terminates TLS itself, so with requireHttps on, only traffic a trusted proxy
   // marks as HTTPS gets through. License keys and the admin token never cross the wire in clear.
-  // GET /health stays reachable so platform health checks (Fly, Docker) can probe the container port.
+  // GET /health stays reachable so platform health checks (Fly, Docker) can probe the container port, and
+  // GET /metrics so a scraper on the compose/internal network keeps working: it carries only aggregate
+  // counts and is gated by its own METRICS_TOKEN (404 when unset), never by keys or the admin token.
   if (requireHttps) {
     app.use((req, res, next) => {
-      if (requestIsHttps(req) || (req.method === 'GET' && req.path === '/health')) return next()
+      if (requestIsHttps(req) || (req.method === 'GET' && (req.path === '/health' || req.path === '/metrics')))
+        return next()
       return res.status(403).json({ ok: false, error: 'https_required' })
     })
   }

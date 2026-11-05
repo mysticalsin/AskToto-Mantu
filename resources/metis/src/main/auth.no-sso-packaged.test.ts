@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
@@ -14,16 +14,18 @@ vi.mock('./win-security', async (importOriginal) => {
 })
 
 // F-01 — with no SSO configuration at all, a PACKAGED build must fail closed instead of letting every
-// privileged IPC through. Dev builds and the explicit ASKTOTO_ALLOW_NO_SSO=1 opt-out keep the old
-// single-user pass-through. Each test gets its own module instance (vi.resetModules() + dynamic import)
+// privileged IPC through. Dev builds, the machine-wide managed-config `allowNoSso: true` opt-out, and
+// ASKTOTO_ALLOW_NO_SSO=1 keep the old single-user pass-through. Each test gets its own module instance (vi.resetModules() + dynamic import)
 // because auth.ts keeps `loaded`/`session` at module level.
 describe('packaged build without SSO configuration fails closed (F-01)', () => {
   const ENV = ['AZURE_CLIENT_ID', 'AZURE_TENANT_ID', 'ASKTOTO_ALLOWED_DOMAIN', 'ASKTOTO_REQUIRE_AUTH', 'ASKTOTO_ALLOW_NO_SSO']
   let ud: string
   let saved: Record<string, string | undefined>
 
-  async function loadAuth(isPackaged: boolean): Promise<typeof import('./auth')> {
+  async function loadAuth(isPackaged: boolean, adminManaged: string | null = null): Promise<typeof import('./auth')> {
     const electron = await import('electron')
+    const winSecurity = await import('./win-security')
+    ;(winSecurity.readTrustedAdminManaged as ReturnType<typeof vi.fn>).mockReturnValue(adminManaged)
     ;(electron.app.getPath as ReturnType<typeof vi.fn>).mockImplementation((n: string) =>
       n === 'userData' ? ud : join(ud, n)
     )
@@ -68,9 +70,34 @@ describe('packaged build without SSO configuration fails closed (F-01)', () => {
     expect(auth.requireAuth()).toBe(false)
   })
 
-  it('lets the walled, never-signed-in device enter its self-serve SSO IDs', async () => {
+  it('does not let the walled renderer write its own SSO IDs (a local user could pick their own tenant)', async () => {
     const auth = await loadAuth(true)
-    expect(auth.ssoBootstrapAllowed()).toBe(true)
+    expect(auth.ssoBootstrapAllowed()).toBe(false)
+  })
+
+  it('keeps the pass-through when machine-wide managed-config sets allowNoSso (Finder/Start-menu launches)', async () => {
+    const auth = await loadAuth(true, JSON.stringify({ allowNoSso: true }))
+    expect(auth.authStatus().enforced).toBe(false)
+    expect(auth.requireAuth()).toBe(true)
+    expect(await auth.signIn()).toEqual({ ok: true, configured: false })
+  })
+
+  it('ignores allowNoSso in the per-user managed-config, which the walled user can write', async () => {
+    writeFileSync(join(ud, 'managed-config.json'), JSON.stringify({ allowNoSso: true }))
+    const auth = await loadAuth(true)
+    expect(auth.authStatus().enforced).toBe(true)
+    expect(auth.requireAuth()).toBe(false)
+  })
+
+  it('only honours allowNoSso === true and survives malformed admin content', async () => {
+    expect((await loadAuth(true, JSON.stringify({ allowNoSso: 'true' }))).requireAuth()).toBe(false)
+    vi.resetModules()
+    expect((await loadAuth(true, '{not json')).requireAuth()).toBe(false)
+  })
+
+  it('an admin requireAuth lock still wins over admin allowNoSso', async () => {
+    const auth = await loadAuth(true, JSON.stringify({ allowNoSso: true, requireAuth: true }))
+    expect(auth.requireAuth()).toBe(false)
   })
 
   it('keeps the single-user pass-through when the operator sets ASKTOTO_ALLOW_NO_SSO=1', async () => {
