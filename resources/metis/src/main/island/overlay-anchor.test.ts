@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isOrbFullyVisible, resizeTopY, topClamp, type DisplayMetrics, type Rect } from './geometry'
+import { isOrbFullyVisible, recenterXForWidth, resizeTopY, topClamp, type DisplayMetrics, type Rect } from './geometry'
 import { circleRestWindowPx, overlayRestReportedHeight } from '@shared/overlay-orb'
 
 const DISPLAY: DisplayMetrics = {
@@ -92,5 +92,32 @@ describe('the circle can never be dragged partly off-screen', () => {
 
   it('a position over the gap above a shorter display is rejected', () => {
     expect(isOrbFullyVisible(1800 - 25, 0, size, size, SIDE, pad)).toBe(false)
+  })
+})
+
+describe('expand/collapse never walks the orb sideways (+1px per cycle)', () => {
+  const circle = circleRestWindowPx()
+  const BAR = 880
+  const cycle = (circleX: number): { circleX: number; barX: number } => {
+    const barX = recenterXForWidth(circleX, circle, BAR, DISPLAY.workArea, EDGE)
+    return { barX, circleX: recenterXForWidth(barX, BAR, circle, DISPLAY.workArea, EDGE) }
+  }
+
+  it('20 expand/collapse cycles from x=875 leave the circle at 875 and the bar centred over it', () => {
+    let x = 875
+    for (let i = 0; i < 20; i++) {
+      const next = cycle(x)
+      expect(Math.abs(next.barX + BAR / 2 - (x + circle / 2))).toBeLessThanOrEqual(1)
+      x = next.circleX
+    }
+    expect(x).toBe(875)
+  })
+
+  it('collapse(expand(x)) === x and expand(collapse(x)) === x for odd and even x', () => {
+    for (const x of [500, 501, 874, 875, 876, 900]) {
+      expect(cycle(x).circleX).toBe(x)
+      const collapsed = recenterXForWidth(x, BAR, circle, DISPLAY.workArea, EDGE)
+      expect(recenterXForWidth(collapsed, circle, BAR, DISPLAY.workArea, EDGE)).toBe(x)
+    }
   })
 })

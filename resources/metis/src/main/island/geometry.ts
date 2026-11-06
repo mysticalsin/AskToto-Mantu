@@ -484,7 +484,11 @@ export function recenterXForWidth(
   workArea: Rect,
   margin: number
 ): number {
-  const x = currentWidth === newWidth ? currentX : Math.round(currentX + (currentWidth - newWidth) / 2)
+  // An odd width difference lands on a half pixel. Math.round took it up in BOTH directions, so every
+  // expand/collapse cycle walked the window +1px sideways. Widening floors and narrowing ceils, which makes
+  // the two moves exact inverses (collapse(expand(x)) === x) while the midpoint stays within 1px.
+  const moved = currentX + (currentWidth - newWidth) / 2
+  const x = newWidth > currentWidth ? Math.floor(moved) : Math.ceil(moved)
   return clampWithMargin(x, newWidth, workArea.x, workArea.width, margin)
 }
 
