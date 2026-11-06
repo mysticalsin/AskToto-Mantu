@@ -9,7 +9,6 @@ import {
   BAR_PILL_BACKING_PX,
   BAR_PILL_SIZE_PX,
   BAR_PILL_VISIBLE_PX,
-  runOrbPillActivate,
   resolveBarOrbState,
   shouldShowOrbRecDot,
   type OrbMood
@@ -43,16 +42,12 @@ export function JarvisOrbButton({
   animate?: boolean
 }): JSX.Element {
   const hostRef = useRef<HTMLSpanElement>(null)
-  const dragMovedRef = useRef(false)
   const orbState = resolveBarOrbState({ mood: orbMood, listening })
   const showRec = shouldShowOrbRecDot(listening)
 
-  const drag = useWindowDrag(
-    () => {
-      dragMovedRef.current = true
-    },
-    { armOnControls: true, deadZonePx: 14 }
-  )
+  // The drag hook owns the one click-versus-drag decision: it swallows the click that ends a real drag, so a
+  // click that reaches onClick is always a click.
+  const drag = useWindowDrag(undefined, { armOnControls: true, deadZonePx: 14 })
 
   useLayoutEffect(() => {
     const canvas = hostRef.current?.querySelector('canvas')
@@ -113,13 +108,7 @@ export function JarvisOrbButton({
       data-orb-listening={listening || undefined}
       title={title}
       aria-label={ariaLabel}
-      onPointerDown={(e) => {
-        dragMovedRef.current = false
-        if (enableDrag) drag.onPointerDown(e)
-      }}
-      onClick={() => {
-        runOrbPillActivate({ enableDrag, dragMoved: dragMovedRef.current, onActivate })
-      }}
+      onClick={onActivate}
       className="aw-orb no-drag focus-ring"
     >
       {orb}

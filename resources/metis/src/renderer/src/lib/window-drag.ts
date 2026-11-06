@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { createWindowDragController, type WindowDragController } from './window-drag-controller'
 
 /**
  * Drag the whole overlay window from its empty surface. macOS -webkit-app-region drag only catches the
@@ -15,6 +16,9 @@ import { useEffect, useRef } from 'react'
  * undraggable. There the drag arms everywhere (text fields still excluded) and `deadZonePx` is raised so
  * a drifting click on a button still lands as a click — only a deliberate pull moves the window.
  *
+ * The click-versus-drag decision lives in window-drag-controller.ts (pure, unit-tested): pointer capture once
+ * the drag starts, no jump at the dead zone, frame-coalesced moves with a trailing flush, and cancel handling.
+ *
  * Shared by the main widget (Bar) and the collapsed control pill (ControlPill). Pass onDragStart to
  * react to the first move (e.g. blur the text input so the caret drops while dragging).
  *
@@ -22,6 +26,27 @@ import { useEffect, useRef } from 'react'
  * (hoisted over the whole app, including scrollable panels) so a touchscreen drag-to-scroll gesture on
  * Windows keeps scrolling instead of moving the window. Mouse and pen are unaffected.
  */
+/** Next-frame scheduler for the drag flush: rAF, with a short timer as the race partner because a blurred,
+ *  always-on-top overlay can have its requestAnimationFrame throttled while timers still fire. */
+const FLUSH_FALLBACK_MS = 24
+function scheduleDragFlush(run: () => void): () => void {
+  let done = false
+  const fire = (): void => {
+    if (done) return
+    done = true
+    cancelAnimationFrame(raf)
+    clearTimeout(timer)
+    run()
+  }
+  const raf = requestAnimationFrame(fire)
+  const timer = setTimeout(fire, FLUSH_FALLBACK_MS)
+  return () => {
+    done = true
+    cancelAnimationFrame(raf)
+    clearTimeout(timer)
+  }
+}
+
 export function useWindowDrag(
   onDragStart?: () => void,
   opts?: { armOnControls?: boolean; deadZonePx?: number; noTouch?: boolean }
@@ -32,75 +57,63 @@ export function useWindowDrag(
   const armOnControls = opts?.armOnControls ?? false
   const deadZonePx = opts?.deadZonePx ?? 8
   const noTouch = opts?.noTouch ?? false
-  const dragRef = useRef<{ x: number; y: number } | null>(null)
-  const movedRef = useRef(false)
-  // Coalesce pointermove -> windowMoveBy IPC: accumulate the summed delta and flush at most every ~12ms
-  // instead of one IPC round-trip per pointermove (which can fire well above 60Hz on a trackpad/high-poll
-  // mouse) — the window still tracks the pointer continuously, just via fewer, larger moveBy calls.
-  const pendingDxRef = useRef(0)
-  const pendingDyRef = useRef(0)
-  const lastSendRef = useRef(0)
   // Mirror the latest onDragStart into a ref so the effect below never needs it in its dep array. Callers
   // that pass a fresh inline callback every render (easy to do by accident) would otherwise tear down and
-  // re-add the window pointermove/pointerup listeners on every one of those renders; reading through a ref
-  // keeps the listeners mounted once for the component's lifetime while still always invoking the latest
-  // callback.
+  // re-add the window listeners on every one of those renders; reading through a ref keeps them mounted once
+  // for the component's lifetime while still always invoking the latest callback.
   const onDragStartRef = useRef(onDragStart)
   onDragStartRef.current = onDragStart
-  // Same ref treatment for the dead-zone: the effect's listeners mount once, so they read the current
-  // value through a ref rather than closing over a possibly-stale prop.
+  // Same ref treatment for the dead-zone: the listeners mount once, so they read the current value through a ref.
   const deadZoneRef = useRef(deadZonePx)
   deadZoneRef.current = deadZonePx
+  // The element the press landed on: it takes pointer capture once the drag starts (never earlier, so a plain
+  // click keeps its normal target).
+  const captureRef = useRef<Element | null>(null)
+  const controllerRef = useRef<WindowDragController | null>(null)
+  if (!controllerRef.current) {
+    controllerRef.current = createWindowDragController({
+      deadZonePx: () => deadZoneRef.current,
+      send: (dx, dy) => void window.toto.windowMoveBy(dx, dy),
+      schedule: scheduleDragFlush,
+      onStart: () => onDragStartRef.current?.(),
+      capture: (pointerId) => {
+        try {
+          captureRef.current?.setPointerCapture(pointerId)
+        } catch {
+          /* the pointer is already gone */
+        }
+      }
+    })
+  }
+  const controller = controllerRef.current
 
   useEffect(() => {
-    const flush = (): void => {
-      if (pendingDxRef.current === 0 && pendingDyRef.current === 0) return
-      const dx = pendingDxRef.current
-      const dy = pendingDyRef.current
-      pendingDxRef.current = 0
-      pendingDyRef.current = 0
-      lastSendRef.current = performance.now()
-      void window.toto.windowMoveBy(dx, dy)
-    }
     const onMove = (e: PointerEvent): void => {
-      if (!dragRef.current) return
-      const dx = e.screenX - dragRef.current.x
-      const dy = e.screenY - dragRef.current.y
-      if (!movedRef.current && Math.abs(dx) + Math.abs(dy) < deadZoneRef.current) return
-      e.preventDefault()
-      if (!movedRef.current) onDragStartRef.current?.()
-      movedRef.current = true
-      dragRef.current = { x: e.screenX, y: e.screenY }
-      pendingDxRef.current += dx
-      pendingDyRef.current += dy
-      if (performance.now() - lastSendRef.current >= 12) flush()
+      if (controller.move({ x: e.screenX, y: e.screenY, buttons: e.buttons, pointerId: e.pointerId })) {
+        e.preventDefault()
+      }
     }
-    const onUp = (): void => {
-      dragRef.current = null
-      flush() // land any still-buffered delta so the last few px of a drag are never dropped
-      // movedRef is intentionally NOT reset here. The trailing `click` still needs to see it (onClickCapture
-      // swallows the click that ends a drag). It is cleared deterministically at the start of the next press
-      // (onPointerDown) and by onClickCapture itself — never via rAF. An always-on-top overlay is usually
-      // unfocused, and a blurred window's requestAnimationFrame is throttled/paused, so an rAF reset could
-      // leave movedRef stuck true and silently swallow the NEXT real click.
-    }
+    const onUp = (): void => controller.release()
+    const onCancel = (): void => controller.cancel()
     window.addEventListener('pointermove', onMove, { passive: false })
     window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onCancel)
+    window.addEventListener('lostpointercapture', onCancel)
+    window.addEventListener('blur', onCancel)
     return () => {
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onCancel)
+      window.removeEventListener('lostpointercapture', onCancel)
+      window.removeEventListener('blur', onCancel)
+      controller.dispose()
     }
-    // Deliberately no deps: onDragStart is read through onDragStartRef (see above) so the window listeners
-    // are attached exactly once per mounted instance, never torn down/re-added on caller re-renders.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [controller])
 
   return {
     onPointerDown: (e) => {
-      // Start of a new gesture: clear any stale drag flag here (deterministic), never via rAF on pointerup.
-      movedRef.current = false
-      pendingDxRef.current = 0
-      pendingDyRef.current = 0
+      // Start of a new gesture: press() clears any stale drag flag; arming below is conditional.
+      controller.reset()
       // Touch pointers never arm a drag here when noTouch is set — a touchscreen's scroll gesture must
       // stay a scroll, not get hijacked into moving the window.
       if (noTouch && e.pointerType === 'touch') return
@@ -127,14 +140,15 @@ export function useWindowDrag(
         return
       }
       if (e.button === 0) {
-        dragRef.current = { x: e.screenX, y: e.screenY }
+        captureRef.current = e.currentTarget as Element
+        controller.press({ x: e.screenX, y: e.screenY, pointerId: e.pointerId })
       }
     },
     onClickCapture: (e) => {
-      if (movedRef.current) {
+      // The click that ends a real drag is swallowed. A keyboard activation (detail 0) is never a drag's click.
+      if (e.detail !== 0 && controller.consumeClick()) {
         e.preventDefault()
         e.stopPropagation()
-        movedRef.current = false
       }
     }
   }

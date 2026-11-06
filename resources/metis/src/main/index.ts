@@ -209,6 +209,7 @@ import {
   clampAxis,
   clampAxisMargin,
   clampHeight as islandClampHeight,
+  isOrbFullyVisible,
   isReachable as islandIsReachable,
   recenterXForWidth,
   refitToDisplay as islandRefitToDisplay,
@@ -233,6 +234,7 @@ import {
   settingsOpenRect,
   shouldIgnoreResizeWhilePeekResting,
   shouldParkHoverRestAfterLeavingSurface,
+  resizeTopY,
   topClamp
 } from './island/geometry'
 import { observeExclusiveBounds, sameRect } from './island/exclusive-bounds-repair'
@@ -286,7 +288,13 @@ import {
   rememberBarContentHeight,
   type OverlayLayout
 } from '@shared/overlay-chrome'
-import { minimizedCircleRestBounds, overlayOrbRestIsCircle, parseOverlayOrbStyle } from '@shared/overlay-orb'
+import {
+  CIRCLE_REST_SHADOW_PAD_PX,
+  minimizedCircleRestBounds,
+  overlayOrbRestIsCircle,
+  overlayRestReportedHeight,
+  parseOverlayOrbStyle
+} from '@shared/overlay-orb'
 import { parseOverlayPlacement, type OverlayPlacement } from '@shared/overlay-placement'
 import { resolveOverlayPresentation } from '@shared/overlay-presentation'
 
@@ -3508,11 +3516,15 @@ function resizeTo(height: number): void {
   const { workArea } = display
   // OverlayPeek can still report 2–20px after restoreBarWidth. clampHeight would floor that
   // to BAR_MIN_HEIGHT 44 (880×44 Show Métis). Revealed Hide/Island stays the Ask bar.
+  // The Circle rest is a fixed square: the minimized renderer's 41 + padding report must not re-grow it.
+  const circleRest = isMinimized
+    ? minimizedCircleRestBounds({ layout, style: parseOverlayOrbStyle(getSettings().overlayOrbStyle) })
+    : null
   const lifted = overlayRevealedContentHeight({
     islandResting,
     minimized: isMinimized,
     settingsOpen: settingsSurfaceOpen,
-    reportedHeight: height,
+    reportedHeight: overlayRestReportedHeight(height, circleRest),
     minBarHeight: ASK_REVEAL_MIN_HEIGHT_PX,
     usesHover: overlayUsesHover(layout)
   })
@@ -3526,9 +3538,17 @@ function resizeTo(height: number): void {
   }
   if (!isMinimized && !islandResting) lastBarHeight = rememberBarContentHeight(h, lastBarHeight)
   // Resting hide/island stay at hoverRestTop (island hit). Revealed chrome sits at islandSafeTop
-  // (below the notch). Do not fight macOS by writing y=0 on the full bar every tick.
+  // (below the notch). Do not fight macOS by writing y=0 on the full bar every tick. A dragged Bar keeps userAnchorY.
   const metrics = getDisplayMetrics(display)
-  const y = islandResting ? hoverRestTop(metrics) : topClamp(layout, metrics, ISLAND_TOP_MARGIN)
+  const y = resizeTopY({
+    layout,
+    islandResting,
+    anchorY: userAnchorY,
+    height: h,
+    metrics,
+    topMargin: ISLAND_TOP_MARGIN,
+    edgeMargin: RESIZE_EDGE_MARGIN
+  })
   // When the width changes (collapse to / expand from the mini-pill), recenter around the old midpoint
   // so the overlay stays put; otherwise keep the left edge. Clamp x into the work area either way.
   const x = recenterXForWidth(b.x, b.width, currentWidth, workArea, RESIZE_EDGE_MARGIN)
@@ -4890,7 +4910,15 @@ function moveBy(dx: number, dy: number): void {
   // window started on. Clamping against only the "current" display here (the old behavior) is what used
   // to stick a drag pinned to that display's edge, since the matched display never changed until the
   // window had already fully crossed onto it — which the clamp itself was preventing.
-  if (isReachable(x, y, b.width, b.height)) {
+  // The Circle rest keeps its whole orb on a display: the 40px margin let the 51px window hang 11px off an edge.
+  const circle =
+    isMinimized && overlayOrbRestIsCircle(liveOverlayLayout(), parseOverlayOrbStyle(getSettings().overlayOrbStyle))
+  const orbPad = CIRCLE_REST_SHADOW_PAD_PX / 2
+  const margin = circle ? b.width - orbPad : DRAG_VISIBLE_MARGIN
+  const reachable = circle
+    ? isOrbFullyVisible(x, y, b.width, b.height, screen.getAllDisplays().map((d) => d.workArea), orbPad)
+    : isReachable(x, y, b.width, b.height)
+  if (reachable) {
     const next = refitToDisplay({ ...b, x, y }, fromDisplayId)
     userAnchorY = next.y // a deliberate move re-arms the anchor resizeTo slides against
     w.setBounds(next)
@@ -4899,8 +4927,8 @@ function moveBy(dx: number, dy: number): void {
   // Unreachable (flung past every display): pull back onto the display nearest the ATTEMPTED position,
   // not the window's old bounds, so a fast drag lands on whichever monitor it was actually headed toward.
   const { workArea } = screen.getDisplayMatching({ x, y, width: b.width, height: b.height })
-  const cx = clampAxisMargin(x, b.width, workArea.x, workArea.width, DRAG_VISIBLE_MARGIN)
-  const cy = clampAxisMargin(y, b.height, workArea.y, workArea.height, DRAG_VISIBLE_MARGIN)
+  const cx = clampAxisMargin(x, b.width, workArea.x, workArea.width, margin)
+  const cy = clampAxisMargin(y, b.height, workArea.y, workArea.height, margin)
   const pulled = refitToDisplay({ ...b, x: cx, y: cy }, fromDisplayId)
   userAnchorY = pulled.y
   w.setBounds(pulled)

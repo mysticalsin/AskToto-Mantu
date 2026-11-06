@@ -74,6 +74,14 @@ export function minimizedCircleRestBounds(input: {
   return { width: px, height: px }
 }
 
+/**
+ * Height `resizeTo` uses. The Circle rest is a fixed square: the minimized renderer reports 41 + 12 padding
+ * + 2, which resized the 51 window to ~55 right after collapse (a second setBounds and an orb off-center).
+ */
+export function overlayRestReportedHeight(reported: number, circleRest: { height: number } | null): number {
+  return circleRest ? circleRest.height : reported
+}
+
 /** Totos-Mac live fail: 220×192 with jarvis-particles. Pass only a 41–60 square. */
 export function isCircleRestWrongSlab(win: { width: number; height: number }): boolean {
   const inBand = (n: number): boolean => n >= CIRCLE_REST_HOST_PX && n <= CIRCLE_REST_VIEWPORT_MAX_PX

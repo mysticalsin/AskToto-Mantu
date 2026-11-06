@@ -1,0 +1,31 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+
+const index = readFileSync(join(__dirname, 'index.ts'), 'utf8')
+const slice = (from: string, to: string): string => {
+  const a = index.indexOf(from)
+  expect(a, from).toBeGreaterThan(-1)
+  const b = index.indexOf(to, a + 1)
+  expect(b, to).toBeGreaterThan(a)
+  return index.slice(a, b)
+}
+
+describe('resizeTo and moveBy keep a dragged orb where the user put it', () => {
+  const resize = slice('function resizeTo(height: number): void {', 'function setMinimizedWidth(')
+  const move = slice('function moveBy(dx: number, dy: number): void {', 'function registerScreenListeners')
+
+  it('resizeTo derives y from the user anchor, not a bare topClamp', () => {
+    expect(resize).toMatch(/resizeTopY\(/)
+    expect(resize).toMatch(/anchorY: userAnchorY/)
+    expect(resize).not.toMatch(/: topClamp\(layout, metrics, ISLAND_TOP_MARGIN\)/)
+  })
+
+  it('the circle rest ignores the renderer height report', () => {
+    expect(resize).toMatch(/overlayRestReportedHeight\(/)
+  })
+
+  it('the circle keeps the whole orb on a display while dragged', () => {
+    expect(move).toMatch(/isOrbFullyVisible\(/)
+  })
+})

@@ -12,9 +12,11 @@ import {
   clampHeight as islandClampHeight,
   hoverRestTop,
   hoverWatchRestRect,
+  isOrbFullyVisible,
   overlayRestSize,
   recenterXForWidth,
   rightEdgeSidecarBounds,
+  resizeTopY,
   shouldIgnoreResizeWhilePeekResting,
   topClamp,
   type DisplayMetrics,
@@ -27,6 +29,13 @@ import {
   overlayUsesHover,
   rememberBarContentHeight
 } from '@shared/overlay-chrome'
+import {
+  CIRCLE_REST_SHADOW_PAD_PX,
+  minimizedCircleRestBounds,
+  overlayOrbRestIsCircle,
+  overlayRestReportedHeight,
+  parseOverlayOrbStyle
+} from '@shared/overlay-orb'
 import { createRightEdgeAnchors } from './island/right-edge-anchor'
 import { createRightEdgeSession } from './island/right-edge-session'
 import { RIGHT_EDGE_PINS, type RightEdgePin } from '@shared/right-edge-state'
@@ -49,10 +58,15 @@ const DISPLAY: DisplayMetrics = {
  * The default fixture is the established top-edge Hide; `rightEdge` runs the same handler for a
  * right-edge Hide parked as its reveal band (or revealed as its drawer). */
 function nativeHover(
-  options: { rightEdge?: { resting: boolean; latched?: boolean; unhoveredRevealAt?: number | null } } = {}
+  options: {
+    rightEdge?: { resting: boolean; latched?: boolean; unhoveredRevealAt?: number | null }
+    /** A top-center Bar the user dragged to `y` (the bar, or its Circle rest when `minimized`). */
+    bar?: { y: number; minimized: boolean }
+  } = {}
 ) {
   const display = DISPLAY
   const rightEdge = options.rightEdge
+  const bar = options.bar
   const placement = rightEdge ? 'right-edge' : 'top-center'
   const band = hoverWatchRestRect('hide', display, 'right-edge')
   const parked = rightEdge ? band : { x: 896, y: 0, width: 8, height: 2 }
@@ -60,6 +74,8 @@ function nativeHover(
     ? rightEdgeSidecarBounds(display, { open: true })
     : { x: 460, y: 39, width: 880, height: 120 }
   let bounds: Rect = rightEdge && !rightEdge.resting ? revealed : parked
+  if (bar)
+    bounds = bar.minimized ? { x: 874, y: bar.y, width: 51, height: 51 } : { x: 460, y: bar.y, width: 880, height: 120 }
   let cursor = { x: 900, y: 600 }
   let now = 0
   let parkPending = false
@@ -98,7 +114,7 @@ function nativeHover(
     stopOverlayCursorWatch: () => {},
     healHideGhostSlab: () => false,
     getDisplayMetrics: () => display,
-    liveOverlayLayout: () => 'hide',
+    liveOverlayLayout: () => (bar ? 'bar' : 'hide'),
     resolvedOverlayPlacementForDisplay: () => placement,
     // The lifted native handler delegates the rest rectangle to index.ts so it can honor the selected
     // physical placement.
@@ -145,6 +161,14 @@ function nativeHover(
     rememberBarContentHeight,
     hoverRestTop,
     topClamp,
+    resizeTopY,
+    isOrbFullyVisible,
+    CIRCLE_REST_SHADOW_PAD_PX,
+    minimizedCircleRestBounds,
+    overlayOrbRestIsCircle,
+    overlayRestReportedHeight,
+    parseOverlayOrbStyle,
+    getSettings: () => ({ overlayOrbStyle: 'jakub' }),
     recenterXForWidth,
     ISLAND_TOP_MARGIN: 8,
     RESIZE_EDGE_MARGIN: 8,
@@ -217,17 +241,17 @@ function nativeHover(
   const build = new Function(
     ...Object.keys(deps),
     `
-    let islandResting = ${rightEdge ? rightEdge.resting : true};
+    let islandResting = ${bar ? false : rightEdge ? rightEdge.resting : true};
     let settingsSurfaceOpen = false;
-    let isMinimized = false;
+    let isMinimized = ${bar?.minimized ?? false};
     let overlayCursorWatchHovering = false;
     let overlayCursorWatchHeldCursor = null;
     let overlayCursorWatchEnteredAt = null;
     let overlayParkLatched = ${rightEdge?.latched === true};
     let rightEdgeUnhoveredRevealAt = ${rightEdge?.unhoveredRevealAt ?? null};
-    let currentWidth = 0;
+    let currentWidth = ${bar ? bounds.width : 0};
     let lastBarHeight = 120;
-    let userAnchorY = 0;
+    let userAnchorY = ${bar ? bar.y : 0};
     let overlayCursorWatchTimer = 1;
     function restoreBarWidth() {
       overlayParkLatched = false;
@@ -246,9 +270,11 @@ function nativeHover(
     // The reveal controller's restoreInteractiveLayout (a hotkey, tray or relaunch reveal) for this placement.
     function summon() { restoreBarWidth(); revealTopCenterHoverInPage(); }
     function reveal(reason) { noteReveal(reason); summon(); }
-    return { tick: tickOverlayCursorWatch, park: parkOverlayAfterHideSpring, layoutChangePark: parkOverlayForLayoutChange, moveBy, resizeTo, summon, toggle: toggleOverlayVisibility, blur: parkRightEdgeReaderOnBlur };
+    function setMinimizedForTest(minimized, width) { isMinimized = minimized; currentWidth = width; }
+    return { setMinimizedForTest, tick: tickOverlayCursorWatch, park: parkOverlayAfterHideSpring, layoutChangePark: parkOverlayForLayoutChange, moveBy, resizeTo, summon, toggle: toggleOverlayVisibility, blur: parkRightEdgeReaderOnBlur };
   `
   ) as (...args: unknown[]) => {
+    setMinimizedForTest: (minimized: boolean, width: number) => void
     tick: () => void
     park: (force?: boolean) => boolean
     layoutChangePark: () => void
@@ -258,7 +284,9 @@ function nativeHover(
     toggle: (reason: 'hotkey' | 'tray') => void
     blur: () => void
   }
-  const { tick, park, layoutChangePark, moveBy, resizeTo, summon, toggle, blur } = build(...Object.values(deps))
+  const { setMinimizedForTest, tick, park, layoutChangePark, moveBy, resizeTo, summon, toggle, blur } = build(
+    ...Object.values(deps)
+  )
   return {
     tick(at: number, y: number): void {
       now = at
@@ -318,6 +346,8 @@ function nativeHover(
       cursor = point
       summon()
     },
+    /** What setMinimizedWidth sets before it calls resizeTo (the Circle rest or the full bar). */
+    setMinimized: setMinimizedForTest,
     /** The renderer's content-height report (windowResize). */
     resizeTo(height: number): void {
       resizeTo(height)
@@ -336,6 +366,25 @@ function nativeHover(
     })
   }
 }
+
+describe('a dragged Bar and its Circle rest keep the y the user chose', () => {
+  it('setMinimizedWidth(true/false) at y=600: collapse, the minimized height report and expand never move y', () => {
+    const hover = nativeHover({ bar: { y: 600, minimized: false } })
+    // collapse to the 51 circle (setMinimizedWidth: isMinimized, currentWidth = circle width, resizeTo(circle height))
+    hover.setMinimized(true, 51)
+    hover.resizeTo(51)
+    // the minimized renderer then reports 41 + 12 padding + 2: the Circle stays a 51 square, no second setBounds
+    hover.resizeTo(55)
+    expect(hover.state().bounds).toMatchObject({ y: 600, width: 51, height: 51 })
+    expect(hover.state().setBoundsCalls).toHaveLength(1)
+    // expand back to the bar (setMinimizedWidth(false) then renderer settles)
+    hover.setMinimized(false, 880)
+    hover.resizeTo(120)
+    hover.resizeTo(144)
+    expect(hover.state().bounds).toMatchObject({ y: 600, width: 880, height: 144 })
+    expect(hover.state().setBoundsCalls.every((b) => b.y === 600)).toBe(true)
+  })
+})
 
 describe('MQA-298 native overlay hover stability', () => {
   it('a brief menu-bar crossing never reveals or notifies the renderer', () => {

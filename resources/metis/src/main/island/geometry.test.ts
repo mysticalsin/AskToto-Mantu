@@ -702,7 +702,8 @@ describe('island reveal/collapse wiring (index.ts)', () => {
     )
     expect(index).toMatch(/function resizeTo/)
     expect(index).toMatch(/never setBounds on a stay tick/)
-    expect(index).toMatch(/islandResting \? hoverRestTop/)
+    // resizeTo's y (rest hoverRestTop, anchored Bar, else topClamp) is resizeTopY; see overlay-anchor.test.ts.
+    expect(index).toMatch(/resizeTopY\(\{/)
     expect(index).toMatch(/overlayParkAfterHide/)
     expect(index).toMatch(/parkOverlayAfterHideSpring/)
     expect(index).toMatch(/shouldParkHoverRestAfterLeavingSurface/)

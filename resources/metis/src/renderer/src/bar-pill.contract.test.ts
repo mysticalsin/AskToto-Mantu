@@ -80,7 +80,7 @@ describe('BAR-PILL contract', () => {
     expect(pill).toMatch(/orbStyle = 'jakub'/)
     expect(jarvisCircle).toMatch(/data-bar-pill-orb/)
     expect(jarvisCircle).toMatch(/jarvis-particles/)
-    expect(jarvisCircle).toMatch(/runOrbPillActivate/)
+    expect(jarvisCircle).toMatch(/onClick=\{onActivate\}/)
     expect(pill).toMatch(/orbMood/)
     expect(css).toMatch(/\.aw-orb/)
     expect(css).not.toMatch(/bar-pill-spring-in/)
@@ -123,10 +123,12 @@ describe('BAR-PILL contract', () => {
   })
 
   it('click expands and drag does not', () => {
-    expect(orbBtn).toMatch(/onClick=\{\(\) => \{/)
-    expect(orbBtn).toMatch(/runOrbPillActivate\(\{ enableDrag, dragMoved: dragMovedRef\.current, onActivate \}\)/)
+    // One decision: useWindowDrag swallows the click that ends a drag; a click that reaches onClick expands.
+    expect(orbBtn).toMatch(/onClick=\{onActivate\}/)
     expect(orbBtn).toMatch(/useWindowDrag/)
-    expect(jarvisCircle).toMatch(/runOrbPillActivate\(\{ enableDrag, dragMoved: dragMovedRef\.current, onActivate \}\)/)
+    expect(orbBtn).not.toMatch(/dragMovedRef/)
+    expect(jarvisCircle).toMatch(/onClick=\{onActivate\}/)
+    expect(jarvisCircle).not.toMatch(/dragMovedRef/)
     expect(pill).toMatch(/onActivate=\{onExpand\}/)
     expect(app).toMatch(/onExpand=\{unminimize\}/)
     expect(app).toMatch(/decideCircleRestMinimize/)

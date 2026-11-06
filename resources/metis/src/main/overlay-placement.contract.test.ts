@@ -9,6 +9,7 @@ import {
   clampHeight as islandClampHeight,
   hideParkWindowOpacity,
   hoverWatchRestRect,
+  isOrbFullyVisible,
   isReachable as islandIsReachable,
   overlayPlacementPosition,
   parkAfterExclusiveOnboarding,
@@ -26,6 +27,7 @@ import { createRightEdgeAnchors } from './island/right-edge-anchor'
 import { crashDetail } from './infra/observability/crash-taxonomy'
 import { createOverlayReconciler } from './features/overlay-state'
 import { overlayUsesHover } from '@shared/overlay-chrome'
+import { CIRCLE_REST_SHADOW_PAD_PX, overlayOrbRestIsCircle, parseOverlayOrbStyle } from '@shared/overlay-orb'
 import { overlayDisplayKey } from '@shared/overlay-placement'
 import {
   anchorFraction,
@@ -219,7 +221,8 @@ describe('MQA-197 — the overlay height is re-clamped whenever it changes displ
    *  and a fake screen. */
   async function overlay(
     bounds: Rect,
-    screen: ReturnType<typeof fakeScreen>
+    screen: ReturnType<typeof fakeScreen>,
+    minimized = false
   ): Promise<{ bounds: () => Rect; moveBy: (dx: number, dy: number) => void }> {
     // Starts at the clampHeight wrapper (clampAxis/clampAxisMargin are now direct imports from
     // island/geometry.ts, not local functions — nothing left to lift for them).
@@ -227,7 +230,7 @@ describe('MQA-197 — the overlay height is re-clamped whenever it changes displ
       sliceBetween('function clampHeight(height: number, areaHeight: number): number {', 'function toggleVisible(')
     )
     const preamble = [
-      'const { screen, start, BAR_MIN_HEIGHT, DRAG_VISIBLE_MARGIN, islandClampHeight, islandIsReachable, islandRefitToDisplay, clampAxis, clampAxisMargin, overlayUsesHover, createOverlayReconciler } = stubs',
+      'const { screen, start, BAR_MIN_HEIGHT, DRAG_VISIBLE_MARGIN, islandClampHeight, islandIsReachable, islandRefitToDisplay, clampAxis, clampAxisMargin, overlayUsesHover, createOverlayReconciler, isMinimized, isOrbFullyVisible, overlayOrbRestIsCircle, parseOverlayOrbStyle, CIRCLE_REST_SHADOW_PAD_PX } = stubs',
       'let current = { ...start }',
       'let userAnchorY = null',
       'const win = { getBounds: () => ({ ...current }), setBounds: (b) => { current = { ...current, ...b } }, isDestroyed: () => false, isVisible: () => true, isAlwaysOnTop: () => true, showInactive: () => {}, setContentProtection: () => {}, setIgnoreMouseEvents: () => {}, on: () => {}, removeListener: () => {} }',
@@ -248,6 +251,7 @@ describe('MQA-197 — the overlay height is re-clamped whenever it changes displ
       'const parkedHoverReanchor = () => null',
       'const getDisplayMetrics = () => ({})',
       'const ISLAND_TOP_MARGIN = 8',
+      'const getSettings = () => ({ overlayOrbStyle: "jakub" })',
       'let overlayCursorWatchHovering = false',
       'function parkOverlayAfterHideSpring() {}',
       ''
@@ -273,7 +277,12 @@ describe('MQA-197 — the overlay height is re-clamped whenever it changes displ
       clampAxis,
       clampAxisMargin,
       overlayUsesHover,
-      createOverlayReconciler
+      createOverlayReconciler,
+      isMinimized: minimized,
+      isOrbFullyVisible,
+      overlayOrbRestIsCircle,
+      parseOverlayOrbStyle,
+      CIRCLE_REST_SHADOW_PAD_PX
     })
   }
 
@@ -309,6 +318,17 @@ describe('MQA-197 — the overlay height is re-clamped whenever it changes displ
     const win = await overlay({ x: 1000, y: 120, width: 880, height: 1400 }, screen)
     win.moveBy(60, -40)
     expect(win.bounds()).toMatchObject({ x: 1060, y: 80, height: 1400 })
+  })
+
+  it('the Circle rest can never be dragged partly off-screen (orb square stays on a display)', async () => {
+    const screen = fakeScreen([LAPTOP_ALONE])
+    const win = await overlay({ x: 300, y: 200, width: 51, height: 51 }, screen, true)
+    win.moveBy(-400, 0) // flung past the left edge
+    const pad = CIRCLE_REST_SHADOW_PAD_PX / 2
+    expect(win.bounds().x).toBe(LAPTOP_ALONE.workArea.x - pad)
+    win.moveBy(-3, 0) // 40px of overlap used to be enough: 11px of the window hung off
+    expect(win.bounds().x).toBeGreaterThanOrEqual(LAPTOP_ALONE.workArea.x - pad)
+    expect(isOrbFullyVisible(win.bounds().x, win.bounds().y, 51, 51, [LAPTOP_ALONE.workArea], pad)).toBe(true)
   })
 
   it('MQA-197 — a window stranded off every display is still pulled back in', async () => {

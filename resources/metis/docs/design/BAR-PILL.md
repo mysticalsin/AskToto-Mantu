@@ -202,6 +202,7 @@ No `unpkg` / CDN. Bundle the package.
 ## Behavior (Bar + minimized only)
 
 - **Drag** anywhere on the display uses the existing bar move (`useWindowDrag` + main `moveBy`). The window stays where the user left it (same in-session persistence as the full bar). Do not invent a new settings key. Dragging does not squash the orb.
+- **Drag keeps its place.** Collapse, expand and content resizes keep the y the user dragged to (`userAnchorY`, slid inside the work area only when a taller bar would not fit). They never snap back to the top. The rest circle is a fixed 51×51 square (41 host + shadow pad): the minimized renderer's height report is ignored. The whole 41 orb stays on a display while dragged. The drag starts after the dead zone without a jump, moves in one flush per frame (plus a trailing flush), takes pointer capture, and ends on pointerup, a move with no button held, pointercancel, lost capture or window blur. One decision (`window-drag-controller.ts`) says click or drag; the hook swallows the click that ends a drag.
 - **Click** (not drag) expands to the full bar. Existing minimize → circle and expand → bar stay the API; this slice restyles the rest.
 - `useWindowDrag` already swallows the trailing click of a real drag. Keep that. A click that never crossed the dead-zone expands. A drag does not.
 - **Interior motion (package):**

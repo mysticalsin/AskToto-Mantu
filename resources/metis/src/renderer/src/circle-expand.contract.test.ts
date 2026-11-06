@@ -10,7 +10,6 @@ import {
   minimizedCircleRestBounds
 } from '@shared/overlay-orb'
 import { overlayHugNextWidth, overlayHugWidthFloor } from '@shared/overlay-chrome'
-import { pillClickShouldExpand, runOrbPillActivate } from './lib/bar-pill-orb'
 
 const root = join(__dirname)
 const app = readFileSync(join(root, 'App.tsx'), 'utf8')
@@ -47,30 +46,12 @@ describe('circle-expand: click Expand Métis must not snap back', () => {
     expect(app).not.toMatch(/overlayOrbRestIsCircle\(overlayLayout, overlayOrbStyle\)[\s\S]*!minimized/)
   })
 
-  it('Expand Métis click on Jarvis/ObsidianOrb activates when dragMoved is false', () => {
-    let n = 0
-    expect(pillClickShouldExpand(false)).toBe(true)
-    expect(
-      runOrbPillActivate({
-        enableDrag: true,
-        dragMoved: false,
-        onActivate: () => {
-          n++
-        }
-      })
-    ).toBe(true)
-    expect(n).toBe(1)
-    expect(
-      runOrbPillActivate({
-        enableDrag: true,
-        dragMoved: true,
-        onActivate: () => {
-          n++
-        }
-      })
-    ).toBe(false)
-    expect(n).toBe(1)
-    expect(orb).toMatch(/runOrbPillActivate\(\{ enableDrag, dragMoved: dragMovedRef\.current, onActivate \}\)/)
+  it('Expand Métis click activates; the drag hook owns the one click-versus-drag decision', () => {
+    // A click that never crossed the dead zone reaches onClick; the click that ends a drag is swallowed in the
+    // hook's onClickCapture (window-drag-controller.test.ts). No second component-level flag.
+    expect(orb).toMatch(/onClick=\{onActivate\}/)
+    expect(orb).toMatch(/useWindowDrag\(undefined, \{ armOnControls: true, deadZonePx: 14 \}\)/)
+    expect(orb).not.toMatch(/dragMovedRef|runOrbPillActivate/)
     expect(pill).toMatch(/onActivate=\{onExpand\}/)
     expect(pill).toMatch(/ariaLabel="Expand Métis"/)
     expect(app).toMatch(/onExpand=\{unminimize\}/)

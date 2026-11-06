@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { useWindowDrag } from '../lib/window-drag'
-import { BAR_PILL_VISIBLE_PX, runOrbPillActivate, type OrbMood } from '../lib/bar-pill-orb'
+import { BAR_PILL_VISIBLE_PX, type OrbMood } from '../lib/bar-pill-orb'
 import { resolveJarvisOrbState } from '../lib/jarvis-orb-state'
 import type { JarvisOrbHandle } from '../lib/jarvis-orb'
 
@@ -36,16 +36,12 @@ export function ObsidianOrb({
 }): JSX.Element {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const handleRef = useRef<JarvisOrbHandle | null>(null)
-  const dragMovedRef = useRef(false)
   const orbState = resolveJarvisOrbState({ mood: orbMood, listening })
   const latestStateRef = useRef(orbState)
   latestStateRef.current = orbState
-  const drag = useWindowDrag(
-    () => {
-      dragMovedRef.current = true
-    },
-    { armOnControls: true, deadZonePx: 14 }
-  )
+  // The drag hook owns the one click-versus-drag decision: it swallows the click that ends a real drag, so a
+  // click that reaches onClick is always a click.
+  const drag = useWindowDrag(undefined, { armOnControls: true, deadZonePx: 14 })
 
   useLayoutEffect(() => {
     const canvas = canvasRef.current
@@ -118,13 +114,7 @@ export function ObsidianOrb({
       data-orb-visible={BAR_PILL_VISIBLE_PX}
       title={title}
       aria-label={ariaLabel}
-      onPointerDown={(e) => {
-        dragMovedRef.current = false
-        if (enableDrag) drag.onPointerDown(e)
-      }}
-      onClick={() => {
-        runOrbPillActivate({ enableDrag, dragMoved: dragMovedRef.current, onActivate })
-      }}
+      onClick={onActivate}
       className="aw-orb aw-orb--obsidian no-drag focus-ring"
     >
       {orb}

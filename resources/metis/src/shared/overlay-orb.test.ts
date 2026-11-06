@@ -181,7 +181,7 @@ describe('orb selection persist + Bar-only law', () => {
     )
     expect(settings).toMatch(/onClick=\{onClose\}/)
     expect(settings).toMatch(/>\s*Done\s*</)
-    expect(orb).toMatch(/runOrbPillActivate/)
+    expect(orb).toMatch(/onClick=\{onActivate\}/)
     expect(orb).toMatch(/onActivate/)
     expect(pill).toMatch(/onActivate=\{onExpand\}/)
     expect(pill).toMatch(/ariaLabel="Expand Métis"/)

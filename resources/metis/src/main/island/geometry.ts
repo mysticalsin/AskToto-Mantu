@@ -496,6 +496,55 @@ export function slideWithinMargin(anchorY: number, height: number, workArea: Rec
 }
 
 /**
+ * The y `resizeTo` writes. Resting Hide/Island sit at the physical top (the hover hit). A Bar the user dragged
+ * keeps its own anchor (slid inside the work area by the edge margin, so a growing bar returns when it
+ * shrinks): every collapse, expand and content resize used to teleport it back to the top clamp. Hide/Island
+ * cannot be dragged, so they never use the anchor; revealed chrome sits at the top clamp (islandSafeTop).
+ */
+export function resizeTopY(input: {
+  layout: OverlayLayout
+  islandResting: boolean
+  anchorY: number | null
+  height: number
+  metrics: DisplayMetrics
+  topMargin: number
+  edgeMargin: number
+}): number {
+  if (input.islandResting) return hoverRestTop(input.metrics)
+  if (input.anchorY !== null && !overlayUsesHover(input.layout)) {
+    return slideWithinMargin(input.anchorY, input.height, input.metrics.workArea, input.edgeMargin)
+  }
+  return topClamp(input.layout, input.metrics, input.topMargin)
+}
+
+/**
+ * True when the orb square (the window inset by its shadow `pad` on every side) lies entirely on the union of
+ * the work areas. `isReachable` keeps only a margin (40px) of a window on screen, which let the 51px circle
+ * rest hang 11px off an edge and clip the orb. Union coverage keeps a drag across the seam of two adjacent
+ * displays legal. Work areas never overlap, so summing their intersections is exact.
+ */
+export function isOrbFullyVisible(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  workAreas: Rect[],
+  pad: number
+): boolean {
+  const ox = x + pad
+  const oy = y + pad
+  const ow = Math.max(0, width - pad * 2)
+  const oh = Math.max(0, height - pad * 2)
+  let covered = 0
+  for (const wa of workAreas) {
+    const w = Math.min(ox + ow, wa.x + wa.width) - Math.max(ox, wa.x)
+    const h = Math.min(oy + oh, wa.y + wa.height) - Math.max(oy, wa.y)
+    if (w > 0 && h > 0) covered += w * h
+  }
+  return covered >= ow * oh
+}
+
+/**
  * Exclusive onboarding stage: cover the display. Width/height are never smaller than the work
  * area (Tony live fail: 880×816 card at Y=39). `bounds.y = 0` is correct HERE — the stage owns
  * the display. After `onboardingDone`, hide/island also rest at `bounds.y` (the notch strip)

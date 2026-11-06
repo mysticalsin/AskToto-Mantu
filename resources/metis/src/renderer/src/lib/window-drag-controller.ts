@@ -1,0 +1,125 @@
+/**
+ * The pure state machine behind useWindowDrag: idle -> armed (pressed, inside the dead zone) -> dragging.
+ * It owns the one click-versus-drag decision (`dragged`): a press that crossed the dead zone is a drag, so its
+ * trailing click is swallowed and never expands or activates anything; a press that did not is a click.
+ *
+ * - The drag starts only after the dead zone and its baseline is the crossing point, so the window never jumps
+ *   by the dead-zone travel on the first move.
+ * - Moves are summed and flushed once per scheduled frame, plus a trailing flush, so a pointer that pauses
+ *   still lands its last delta; pointerup flushes at once.
+ * - A move with the primary button up (a missed pointerup) ends the drag; cancel (pointercancel, lost
+ *   capture, window blur) ends it and clears the swallow flag because no click follows a cancel.
+ */
+export type WindowDragState = 'idle' | 'armed' | 'dragging'
+
+export interface WindowDragDeps {
+  deadZonePx: () => number
+  send: (dx: number, dy: number) => void
+  /** Run `run` on the next frame; returns a canceller. */
+  schedule: (run: () => void) => () => void
+  onStart?: () => void
+  /** Called once when the drag starts, so pointer events keep arriving if the pointer leaves the window. */
+  capture?: (pointerId: number) => void
+}
+
+export interface WindowDragController {
+  press: (p: { x: number; y: number; pointerId: number }) => void
+  /** Returns true when the move belongs to a drag (the caller prevents its default). */
+  move: (p: { x: number; y: number; buttons: number; pointerId: number }) => boolean
+  release: () => void
+  cancel: () => void
+  /** Start of any pointerdown, armed or not: ends a stuck gesture and clears a stale drag flag. */
+  reset: () => void
+  /** True once for the click that ends a drag. */
+  consumeClick: () => boolean
+  dragged: () => boolean
+  state: () => WindowDragState
+  dispose: () => void
+}
+
+export function createWindowDragController(deps: WindowDragDeps): WindowDragController {
+  let state: WindowDragState = 'idle'
+  let origin = { x: 0, y: 0 }
+  let last = { x: 0, y: 0 }
+  let pendingDx = 0
+  let pendingDy = 0
+  let didDrag = false
+  let cancelScheduled: (() => void) | null = null
+
+  const flush = (): void => {
+    cancelScheduled?.()
+    cancelScheduled = null
+    if (pendingDx === 0 && pendingDy === 0) return
+    const dx = pendingDx
+    const dy = pendingDy
+    pendingDx = 0
+    pendingDy = 0
+    deps.send(dx, dy)
+  }
+  const end = (): void => {
+    flush() // land any still-buffered delta so the last few px of a drag are never dropped
+    state = 'idle'
+  }
+
+  return {
+    press: (p) => {
+      // A new gesture clears any stale flag here, deterministically (never via rAF: a blurred overlay throttles it).
+      didDrag = false
+      pendingDx = 0
+      pendingDy = 0
+      cancelScheduled?.()
+      cancelScheduled = null
+      origin = { x: p.x, y: p.y }
+      state = 'armed'
+    },
+    move: (p) => {
+      if (state === 'idle') return false
+      if ((p.buttons & 1) === 0) {
+        end()
+        return false
+      }
+      if (state === 'armed') {
+        if (Math.abs(p.x - origin.x) + Math.abs(p.y - origin.y) < deps.deadZonePx()) return false
+        state = 'dragging'
+        didDrag = true
+        last = { x: p.x, y: p.y }
+        deps.onStart?.()
+        deps.capture?.(p.pointerId)
+        return true
+      }
+      pendingDx += p.x - last.x
+      pendingDy += p.y - last.y
+      last = { x: p.x, y: p.y }
+      if (!cancelScheduled) {
+        cancelScheduled = deps.schedule(() => {
+          cancelScheduled = null
+          flush()
+        })
+      }
+      return true
+    },
+    release: () => {
+      if (state !== 'idle') end()
+    },
+    cancel: () => {
+      if (state === 'idle') return // lostpointercapture after a normal pointerup must keep the click swallow
+      end()
+      didDrag = false
+    },
+    reset: () => {
+      if (state !== 'idle') end()
+      didDrag = false
+    },
+    consumeClick: () => {
+      const was = didDrag
+      didDrag = false
+      return was
+    },
+    dragged: () => didDrag,
+    state: () => state,
+    dispose: () => {
+      cancelScheduled?.()
+      cancelScheduled = null
+    }
+  }
+}
