@@ -30,7 +30,6 @@ import {
   isSettingsTallHeight,
   rememberBarContentHeight,
   isBarIdleGhostPanel,
-  isSettingsBlackBox,
   overlayShowsSettingsSheet,
   overlayActivateOpensSettings,
   askRevealHeight,
@@ -333,6 +332,12 @@ describe('overlay chrome modes', () => {
     expect(overlaySurfaceSettingsChanged(topHide, { ...topHide })).toBe(false)
   })
 })
+
+/** Tony live FAIL: Settings open with a near-black rectangle behind the rounded sheet. The overlay window must
+ *  stay transparent (alpha 00); the sheet frame paints SETTINGS_SURFACE_BACKGROUND. */
+function isSettingsBlackBox(input: { settingsSurfaceOpen: boolean; background: string }): boolean {
+  return input.settingsSurfaceOpen && !/^#[0-9a-f]{6}00$/i.test(input.background.trim())
+}
 
 describe('Settings black box (opaque window fill behind the rounded sheet)', () => {
   it('Settings open needs a transparent window fill; the sheet paints the surface', () => {

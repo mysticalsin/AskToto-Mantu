@@ -3,7 +3,7 @@ import { createWindowDragController } from './window-drag-controller'
 
 const FRAME = 16
 
-function setup(deadZonePx = 3) {
+function setup(deadZonePx = 8) {
   const sent: Array<[number, number]> = []
   const events: string[] = []
   const c = createWindowDragController({
@@ -39,9 +39,9 @@ describe('window drag controller', () => {
   })
 
   it('crossing the threshold applies the full accumulated delta, so the window stays under the grab point', () => {
-    const { c, sent, events } = setup(3)
+    const { c, sent, events } = setup()
     down(c)
-    move(c, 102, 101) // a 2+1 = 3 wobble is already a drag at 3; 2px alone below is a click (next test)
+    move(c, 106, 102) // 6+2 = 8 reaches the dead zone: the drag starts here
     expect(events).toEqual(['start', 'capture:1'])
     move(c, 120, 100)
     c.release()
@@ -50,9 +50,9 @@ describe('window drag controller', () => {
   })
 
   it('a 20px move sums to exactly 20px of window movement', () => {
-    const { c, sent } = setup(3)
+    const { c, sent } = setup()
     down(c)
-    move(c, 105, 100)
+    move(c, 108, 100)
     vi.advanceTimersByTime(FRAME)
     move(c, 120, 100)
     vi.advanceTimersByTime(FRAME)
@@ -60,7 +60,7 @@ describe('window drag controller', () => {
   })
 
   it('a 2px wobble is still a click', () => {
-    const { c, sent, events } = setup(3)
+    const { c, sent, events } = setup()
     down(c)
     move(c, 101, 101)
     move(c, 102, 100)
@@ -108,7 +108,6 @@ describe('window drag controller', () => {
     move(c, 125, 100)
     move(c, 140, 100, 0)
     expect(sent).toEqual([[25, 0]])
-    expect(c.state()).toBe('idle')
     move(c, 160, 100)
     vi.advanceTimersByTime(100)
     expect(sent).toEqual([[25, 0]])
@@ -121,7 +120,6 @@ describe('window drag controller', () => {
     move(c, 126, 100)
     c.cancel()
     expect(sent).toEqual([[26, 0]])
-    expect(c.state()).toBe('idle')
     expect(c.consumeClick()).toBe(false)
     move(c, 200, 100)
     vi.advanceTimersByTime(100)
@@ -161,13 +159,5 @@ describe('window drag controller', () => {
     c.release()
     c.reset()
     expect(c.consumeClick()).toBe(false)
-  })
-
-  it('dragged() is the single read for both the swallow and the activate decision', () => {
-    const { c } = setup()
-    down(c)
-    expect(c.dragged()).toBe(false)
-    move(c, 130, 100)
-    expect(c.dragged()).toBe(true)
   })
 })

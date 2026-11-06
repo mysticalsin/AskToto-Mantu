@@ -13,11 +13,12 @@ import { createWindowDragController, type WindowDragController } from './window-
  *
  * `armOnControls` inverts that for surfaces that are nearly ALL controls: the collapsed control pill is
  * a row of buttons with only slivers of padding between them, so excluding buttons left it effectively
- * undraggable. There the drag arms everywhere (text fields still excluded) and `deadZonePx` is raised so
+ * undraggable. There the drag arms everywhere (text fields still excluded) with the same 8px dead zone, so
  * a drifting click on a button still lands as a click — only a deliberate pull moves the window.
  *
  * The click-versus-drag decision lives in window-drag-controller.ts (pure, unit-tested): pointer capture once
- * the drag starts, no jump at the dead zone, frame-coalesced moves with a trailing flush, and cancel handling.
+ * the drag starts, the crossing move carries the full delta so the grab point stays under the pointer,
+ * frame-coalesced moves with a trailing flush, and cancel handling.
  *
  * Shared by the main widget (Bar) and the collapsed control pill (ControlPill). Pass onDragStart to
  * react to the first move (e.g. blur the text input so the caret drops while dragging).

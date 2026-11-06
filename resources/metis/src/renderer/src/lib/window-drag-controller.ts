@@ -10,7 +10,7 @@
  * - A move with the primary button up (a missed pointerup) ends the drag; cancel (pointercancel, lost
  *   capture, window blur) ends it and clears the swallow flag because no click follows a cancel.
  */
-export type WindowDragState = 'idle' | 'armed' | 'dragging'
+type WindowDragState = 'idle' | 'armed' | 'dragging'
 
 export interface WindowDragDeps {
   deadZonePx: () => number
@@ -32,8 +32,6 @@ export interface WindowDragController {
   reset: () => void
   /** True once for the click that ends a drag. */
   consumeClick: () => boolean
-  dragged: () => boolean
-  state: () => WindowDragState
   dispose: () => void
 }
 
@@ -120,8 +118,6 @@ export function createWindowDragController(deps: WindowDragDeps): WindowDragCont
       didDrag = false
       return was
     },
-    dragged: () => didDrag,
-    state: () => state,
     dispose: () => {
       cancelScheduled?.()
       cancelScheduled = null

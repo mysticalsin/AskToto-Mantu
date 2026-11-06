@@ -241,12 +241,6 @@ export function isBarIdleGhostPanel(input: {
   return isSettingsTallHeight(input.height)
 }
 
-/** Tony live FAIL: Settings open, a near-black rectangle behind the rounded sheet. The overlay window must stay
- *  transparent (alpha 00); the sheet frame paints SETTINGS_SURFACE_BACKGROUND. */
-export function isSettingsBlackBox(input: { settingsSurfaceOpen: boolean; background: string }): boolean {
-  return input.settingsSurfaceOpen && !/^#[0-9a-f]{6}00$/i.test(input.background.trim())
-}
-
 /** Ultron 2026-09-06: top-edge hover opened this stub instead of the 880 Ask bar. */
 export function isShowMetisHugStub(win: { width: number; height: number }): boolean {
   return win.width === 120 && win.height === 44
