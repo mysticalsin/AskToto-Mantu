@@ -1,25 +1,54 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { CircleCheck, FileText, MoreHorizontal, Plus, RotateCcw, Sparkles, Trash, Upload, Wand2 } from 'lucide-react'
-import type { ConversationMode, CustomMode, PublicSettings } from '@shared/ipc'
+import {
+  CircleCheck,
+  FileText,
+  Handshake,
+  Headphones,
+  MessageSquare,
+  MoreHorizontal,
+  PenLine,
+  PhoneCall,
+  Plus,
+  Presentation,
+  RotateCcw,
+  Sparkles,
+  Trash,
+  TrendingUp,
+  Upload,
+  Users,
+  Video,
+  type LucideIcon
+} from 'lucide-react'
+import type { BuiltinMode, ConversationMode, CustomMode, PublicSettings } from '@shared/ipc'
 import { BUILTIN_MODE_LABELS, MODE_GROUPS, modeLabel } from '@shared/ipc'
 import { DEFAULT_MODE_PROMPTS } from '@shared/prompts'
-import { modeSkillLock } from '@shared/mode-skills'
 import { LazyInput, LazyTextarea } from '../../ui/LazyText'
 import { ManagedChip } from '../../ui/ManagedChip'
 import { Section } from '../../ui/Section'
 import { ctl } from '../../ui/ctl'
 
+/** One icon per default mode, so the list tells modes apart at a glance. Custom modes share the pen. */
+export const MODE_ICONS: Record<BuiltinMode, LucideIcon> = {
+  general: Sparkles,
+  interview: MessageSquare,
+  recruiting: Users,
+  sales: TrendingUp,
+  negotiation: Handshake,
+  presentation: Presentation,
+  support: Headphones,
+  'cold-call': PhoneCall,
+  meeting: Video
+}
+
 /** Editable, pre-filled system prompt for the selected default mode. Plug-and-play with reset. */
 function ModePromptEditor({
   settings,
   patch,
-  mode,
-  modeDisplayLabel
+  mode
 }: {
   settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => void
   mode: ConversationMode
-  modeDisplayLabel?: string
 }): JSX.Element {
   const isBuiltin = mode in BUILTIN_MODE_LABELS
   const override = settings.modePrompts[mode]
@@ -34,9 +63,7 @@ function ModePromptEditor({
   }
   return (
     <div className="flex flex-col gap-1.5">
-      <label className="text-[12px] font-medium text-[color:var(--cl-muted-foreground)]">
-        {modeDisplayLabel ? `${modeDisplayLabel} prompt` : 'Mode prompt'}
-      </label>
+      <label className="text-[12px] font-medium text-[color:var(--cl-muted-foreground)]">Prompt</label>
       <LazyTextarea
         value={value}
         disabled={locked}
@@ -45,30 +72,18 @@ function ModePromptEditor({
         className={[ctl, 'h-44 w-full resize-none text-[12px] leading-relaxed', locked ? 'opacity-60' : ''].join(' ')}
       />
       <div className="flex items-center gap-3">
-        {isBuiltin &&
-          (isModified ? (
-            <button
-              type="button"
-              onClick={reset}
-              disabled={locked}
-              className="no-drag cl-focus inline-flex items-center gap-1 text-[12px] text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)]"
-            >
-              <RotateCcw size={12} /> Reset to default
-            </button>
-          ) : (
-            <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">Using the built-in default.</span>
-          ))}
+        {isBuiltin && isModified && (
+          <button
+            type="button"
+            onClick={reset}
+            disabled={locked}
+            className="no-drag cl-focus inline-flex items-center gap-1 text-[12px] text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)]"
+          >
+            <RotateCcw size={12} /> Reset to default
+          </button>
+        )}
         <ManagedChip keys={settings.managedKeys} k="modePrompts" />
       </div>
-      {isBuiltin && (
-        <p className="m-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-          Operator skill v{modeSkillLock().skills[mode]?.version ?? 'unknown'} is locked to this Métis build. Your
-          prompt above still applies. The skill runs in the background and cannot be edited, deleted, or overridden
-          here. Ask answers also run locked caveman v{modeSkillLock().skills.caveman?.version ?? 'unknown'} (default
-          full). Say stop caveman or normal mode to drop it. /caveman lite|full|ultra switches intensity. That skill
-          cannot be edited here.
-        </p>
-      )}
     </div>
   )
 }
@@ -79,13 +94,11 @@ const TEXT_FILE_RE = /\.(txt|md|markdown|csv|tsv|json|log|ya?ml|xml|html?|css|ts
 function ContextDocs({
   settings,
   patch,
-  mode,
-  modeDisplayLabel
+  mode
 }: {
   settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => void
   mode: ConversationMode
-  modeDisplayLabel?: string
 }): JSX.Element {
   const docs = settings.contextDocs[mode] || []
   const [drag, setDrag] = useState(false)
@@ -128,12 +141,8 @@ function ContextDocs({
 
   const remove = (i: number): void => writeDocs(docs.filter((_, idx) => idx !== i))
 
-  const contextTitle = modeDisplayLabel ? `Context documents · ${modeDisplayLabel}` : 'Context documents'
   return (
-    <Section
-      title={contextTitle}
-      desc="Import what this mode should know: résumé, deck, brief, specs. Kept per-mode, read on-device."
-    >
+    <Section title="Context documents" desc="Kept per mode and read on this device.">
       <label
         htmlFor={inputId}
         onDragOver={(e) => {
@@ -367,7 +376,7 @@ export function PersonalizeModes({
 
   const renderModeButton = (m: string, label: string): JSX.Element => {
     const isSel = m === safeSelected
-    const isActive = m === active
+    const Icon = MODE_ICONS[m as BuiltinMode] ?? PenLine
     return (
       <button
         key={m}
@@ -384,16 +393,10 @@ export function PersonalizeModes({
             : 'border-transparent hover:bg-white/[0.04]'
         ].join(' ')}
       >
-        <span
-          className={[
-            'grid size-5 shrink-0 place-items-center rounded-[6px] text-[10px] font-semibold',
-            isActive ? 'bg-[var(--cl-primary)] text-white' : 'bg-white/[0.06] text-[color:var(--cl-muted-foreground)]'
-          ].join(' ')}
-        >
-          {label[0]?.toUpperCase() ?? '?'}
+        <span className="grid size-5 shrink-0 place-items-center rounded-[6px] bg-white/[0.06] text-[color:var(--cl-muted-foreground)]">
+          <Icon size={12} aria-hidden="true" />
         </span>
         <span className="min-w-0 flex-1 truncate text-[12px] text-[color:var(--cl-foreground)]">{label}</span>
-        {isActive && <CircleCheck size={13} className="shrink-0 text-[color:var(--cl-primary)]" />}
       </button>
     )
   }
@@ -445,9 +448,11 @@ export function PersonalizeModes({
         {/* Built-in groups */}
         {MODE_GROUPS.map((group) => (
           <div key={group.label} className="flex flex-col gap-0.5">
-            <div className="cl-eyebrow mb-0.5 px-1 text-[10px] font-semibold uppercase tracking-wider text-[color:var(--cl-muted-foreground)]">
-              {group.label}
-            </div>
+            {!(group.modes.length === 1 && BUILTIN_MODE_LABELS[group.modes[0]] === group.label) && (
+              <div className="cl-eyebrow mb-0.5 px-1 text-[10px] font-semibold uppercase tracking-wider text-[color:var(--cl-muted-foreground)]">
+                {group.label}
+              </div>
+            )}
             {group.modes.map((m) => renderModeButton(m, BUILTIN_MODE_LABELS[m]))}
           </div>
         ))}
@@ -490,9 +495,6 @@ export function PersonalizeModes({
                 {selectedLabel}
               </div>
             )}
-            <div className="text-[12px] text-[color:var(--cl-muted-foreground)]">
-              {active === safeSelected ? 'This is your active mode.' : 'Previewing. Set active below.'}
-            </div>
           </div>
 
           {/* Overflow menu */}
@@ -600,8 +602,8 @@ export function PersonalizeModes({
         </div>
 
         {/* Prompt editor + context docs */}
-        <ModePromptEditor settings={settings} patch={patch} mode={safeSelected} modeDisplayLabel={selectedLabel} />
-        <ContextDocs settings={settings} patch={patch} mode={safeSelected} modeDisplayLabel={selectedLabel} />
+        <ModePromptEditor settings={settings} patch={patch} mode={safeSelected} />
+        <ContextDocs settings={settings} patch={patch} mode={safeSelected} />
 
         {/* Sticky footer: Set active */}
         {active !== safeSelected && (

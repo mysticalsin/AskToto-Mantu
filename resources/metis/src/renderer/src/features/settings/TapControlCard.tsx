@@ -14,7 +14,6 @@ import type { HotkeyAction, PublicSettings, SettingsPatch } from '@shared/ipc'
 import { ctl } from '../../ui/ctl'
 import { Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
-import { isWindows } from '../../lib/keys'
 import { makeCalibration, CALIB_N, type CalibrationSession, type CalibFeedback } from '../../lib/tap/calibrate'
 import {
   startTapCapture,
@@ -189,16 +188,9 @@ export function TapControlCard({
   const zoneNames = tc.profile?.zones.map((z) => z.name) ?? []
 
   return (
-    <Section
-      title="Desk Tap Control"
-      // The feature is enabled on Windows too, so the device noun has to follow the host — this card
-      // read "near your Mac" on a Windows PC.
-      desc={`Tap the desk near your ${isWindows ? 'PC' : 'Mac'} to trigger an action. Recognized on-device from the tap's sound. Pick two spots that sound different to the mic (one close, one at arm's length works best).`}
-      icon={Fingerprint}
-    >
+    <Section title="Desk Tap Control" chip={tc.profile ? 'Ready' : 'Needs calibration'} icon={Fingerprint}>
       <ToggleRow
         label="Enable tap control"
-        desc={tc.profile ? 'Calibrated and ready.' : 'Needs a one-time calibration for your desk + mic.'}
         on={tc.enabled}
         onChange={(v) => patchTap({ enabled: v })}
         disabled={locked}
@@ -208,7 +200,7 @@ export function TapControlCard({
         <>
           <ToggleRow
             label="Only while listening"
-            desc="On: taps work only during a live meeting session. Off: Métis keeps the mic open whenever the app runs, so a tap can also START a session. The macOS mic indicator stays on."
+            desc="Off: the mic stays open whenever Métis runs, so a tap can start a session, and the mic indicator stays on."
             on={tc.armOnlyWhileListening}
             onChange={(v) => patchTap({ armOnlyWhileListening: v })}
             disabled={locked}

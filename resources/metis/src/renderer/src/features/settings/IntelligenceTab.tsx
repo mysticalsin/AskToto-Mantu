@@ -92,11 +92,7 @@ export function TimeSavedSettings({
     </label>
   )
   return (
-    <Section
-      title="Time saved"
-      desc="An honest estimate of work Métis finished: notes, second-brain captures, email recaps, and pushes you confirmed. Adjust the meeting-note assumption below. The number is yours."
-      icon={Timer}
-    >
+    <Section title="Time saved" icon={Timer}>
       <TimeSavedView meetingWriteupMinutes={saved.savedMinutes} meetingCount={saved.meetings} />
       <div className="cl-card px-3.5 py-3">
         <div className="mb-2 text-[11px] font-medium uppercase tracking-wide text-[color:var(--cl-muted-foreground)]">
@@ -183,10 +179,7 @@ export function IntelligenceTab({
 
   return (
     <div className="flex flex-col gap-6">
-      <Section
-        title="Mantu Intelligence"
-        desc="Your meeting brain: dashboards and graphs built from every meeting Métis has captured, covering pipeline, people, deals going cold, and the week's Mars draft."
-      >
+      <Section title="Mantu Intelligence">
         <div className="cl-card flex items-center gap-3 px-3 py-3">
           <MantuMark size={34} />
           <div className="min-w-0 flex-1">
@@ -211,11 +204,7 @@ export function IntelligenceTab({
 
       <AutomationSections settings={settings} patch={patch} />
 
-      <Section
-        title="Meetings & follow-up"
-        desc="Recent meeting history. Open one to review its recap, transcript, and generate a follow-up."
-        icon={FolderOpen}
-      >
+      <Section title="Meetings & follow-up" icon={FolderOpen}>
         <div className="flex flex-col gap-1.5">
           {meetings === null ? (
             <div className="cl-card px-3 py-2.5">
@@ -271,11 +260,11 @@ export function IntelligenceTab({
 
       <GraphSection settings={settings} patch={patch} />
 
-      <Section
-        title="Brain consolidation"
-        desc="The Intelligence index runs at 06:00, 12:00, and 18:00 America/Toronto. If Métis was closed at a slot, the next launch catches up. This toggle only batches extra extracts between those named slots. Manual Update Intelligence still runs immediately."
-        icon={Cpu}
-      >
+      <Section title="Brain consolidation" icon={Cpu}>
+        <div className="flex items-center justify-between gap-3 px-1 py-1 text-[12px]">
+          <span className="text-[color:var(--cl-muted-foreground)]">Index runs</span>
+          <span className="text-[color:var(--cl-foreground)]">06:00 · 12:00 · 18:00 America/Toronto</span>
+        </div>
         <ToggleRow
           disabled={settings.managedKeys.includes('brainConsolidation')}
           label="Batch index (1–2× / day)"
@@ -313,7 +302,6 @@ export function IntelligenceTab({
             <ToggleRow
               disabled={settings.managedKeys.includes('brainConsolidation')}
               label="Prefer on-device model for consolidation"
-              desc="When Métis Local is ready, use it for batch extracts before burning cloud tokens."
               on={settings.brainConsolidation.preferLocal}
               onChange={(v) => patch({ brainConsolidation: { ...settings.brainConsolidation, preferLocal: v } })}
             />
@@ -323,7 +311,7 @@ export function IntelligenceTab({
 
       <Section
         title="Published wiki (Dust-readable)"
-        desc="Mirrors your CRM-corrected brain (account/people/deal pages and meeting note cards) as plain markdown under a wiki/ folder next to your meetings, so Dust and other agents can read it."
+        desc="Mirrors your brain pages as markdown in a wiki/ folder next to your meetings, readable by Dust and other agents."
         icon={FileText}
       >
         <ToggleRow
@@ -361,34 +349,24 @@ export function IntelligenceTab({
         )}
       </Section>
 
-      <Section
-        title="Polo Pre-Sales"
-        desc="Push meeting recaps to your pre-sales CRM. Manual and review-first: nothing sends automatically."
-        icon={MessageSquare}
-      >
+      <Section title="Polo Pre-Sales" icon={MessageSquare}>
         <McpConnectionCard
           settings={settings}
           patch={patch}
           kind="bidstack"
           defaultLabel="Polo Pre-Sales"
           title="Polo Pre-Sales · your CRM"
-          desc="Push meeting recaps to Polo Pre-Sales over its MCP server. Manual and review-first: nothing sends automatically."
+          desc="Nothing sends itself."
           endpointPlaceholder="http://localhost:4001/mcp"
           apiKeyHint="Bearer token from Polo Pre-Sales → Developer access → API keys (mcp + write scope)"
         />
       </Section>
 
-      <Section
-        title="Plane"
-        desc="Push meeting action items to Plane as work items. See Review → Book next steps. Manual and review-first: nothing sends automatically."
-      >
+      <Section title="Plane">
         <PlaneCard settings={settings} patch={patch} />
       </Section>
 
-      <Section
-        title="ClickUp"
-        desc="Push meeting action items to ClickUp as tasks. See Review → Book next steps. Manual and review-first: nothing sends automatically."
-      >
+      <Section title="ClickUp">
         <ClickupCard settings={settings} patch={patch} />
       </Section>
 
@@ -482,15 +460,10 @@ export function GraphSection({
   }
 
   return (
-    <Section
-      title="Knowledge graph"
-      desc="See how your meetings, people, and topics connect. Uses your existing Claude or Claude Code sign-in, so there is no extra key to add."
-      icon={Network}
-    >
+    <Section title="Knowledge graph" chip="No extra key" icon={Network}>
       <ToggleRow
         disabled={settings.managedKeys.includes('graphifyEnabled')}
         label="Build a knowledge graph of my notes"
-        desc="Links the people, deals, and topics across your saved meetings. Connections show up in Meeting history (the network icon on each note)."
         on={settings.graphifyEnabled}
         onChange={(v) => patch({ graphifyEnabled: v })}
       />
@@ -530,7 +503,6 @@ export function GraphSection({
           <ToggleRow
             disabled={settings.managedKeys.includes('graphifyAutoRebuild')}
             label="Auto-rebuild after each note"
-            desc="Refresh the graph automatically (incremental) when a meeting or note is saved."
             on={settings.graphifyAutoRebuild}
             onChange={(v) => patch({ graphifyAutoRebuild: v })}
           />

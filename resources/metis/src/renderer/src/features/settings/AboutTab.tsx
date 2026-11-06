@@ -20,7 +20,7 @@ export function AboutTab(): JSX.Element {
                     every build (including ones that can't auto-install) can still discover a release. */}
       <UpdatesSection />
       <DiagnosticsSection />
-      <Section title="Why “Métis”" desc="The name is the mission." icon={Sparkles}>
+      <Section title="Why “Métis”" icon={Sparkles}>
         <div className="flex flex-col items-center gap-2 pb-1 text-center">
           <MetisMark size={76} />
           <p className="text-[12px] leading-relaxed text-[color:var(--cl-muted-foreground)]">
@@ -32,7 +32,7 @@ export function AboutTab(): JSX.Element {
           </p>
         </div>
       </Section>
-      <Section title="Thanks" desc="Métis got better because people believed in it early." icon={CircleCheck}>
+      <Section title="Thanks" icon={CircleCheck}>
         <p className="text-[12px] leading-relaxed text-[color:var(--cl-muted-foreground)]">
           To{' '}
           <a

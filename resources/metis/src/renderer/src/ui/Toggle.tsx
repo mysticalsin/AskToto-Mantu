@@ -62,7 +62,7 @@ export function ToggleRow({
   managedChip = disabled
 }: {
   label: string
-  desc: string
+  desc?: string
   on: boolean
   onChange: (v: boolean) => void
   children?: ReactNode

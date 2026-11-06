@@ -28,8 +28,10 @@ import {
   FolderOpen,
   IdCard,
   Info,
+  LogOut,
   MessageSquare,
   Mic,
+  Power,
   RotateCcw,
   Settings2,
   ShieldCheck,
@@ -144,7 +146,7 @@ type TabId = 'ai' | 'personalize' | 'audio' | 'privacy' | 'meetings' | 'intellig
 
 // Icons are Lucide components except Mantu Intelligence, which carries the official Mantu "M" mark —
 // both render through the same `<t.icon size={14} />` call, so the type is the shared size-taking shape.
-// `desc` is the short section intro shown under the tab bar; `keywords` seed the search field below —
+// `keywords` seed the search field below —
 // each list is the REAL card titles living under that tab (see the `<Section title=...>` calls), so a
 // search never promises a match that isn't actually there.
 //
@@ -157,7 +159,6 @@ const TABS: {
   id: TabId
   label: string
   icon: LucideIcon | ComponentType<{ size?: number }>
-  desc: string
   keywords: string[]
 }[] = [
   // Tab id stays 'personalize' (nothing keys off the label) — labeled to cover BOTH children rendered
@@ -167,24 +168,12 @@ const TABS: {
     id: 'personalize',
     label: 'Modes & Display',
     icon: Wand2,
-    desc: 'How Métis looks, and what each mode says.',
-    keywords: [
-      'appearance',
-      'transparency',
-      'opacity',
-      'glass',
-      'modes',
-      'language',
-      'custom instructions',
-      'prompt',
-      'operator skill'
-    ]
+    keywords: ['appearance', 'transparency', 'opacity', 'glass', 'modes', 'language', 'custom instructions', 'prompt']
   },
   {
     id: 'ai',
     label: 'AI',
     icon: Cpu,
-    desc: 'Provider, API keys, local model, and thinking mode.',
     keywords: [
       'provider',
       'api key',
@@ -229,21 +218,18 @@ const TABS: {
     id: 'audio',
     label: 'Speech',
     icon: Mic,
-    desc: 'What Métis listens to, and how it hears you.',
     keywords: AUDIO_TAB_KEYWORDS
   },
   {
     id: 'calendar',
     label: 'Calendar',
     icon: Calendar,
-    desc: "Connect Outlook and see today's agenda.",
     keywords: ['notifications', 'microsoft', 'outlook', 'microsoft / outlook', "today's agenda", 'calendar', 'sign in']
   },
   {
     id: 'meetings',
     label: 'Meetings',
     icon: FolderOpen,
-    desc: 'Where meetings are saved, and how long they stay.',
     keywords: ['meetings & transcripts', 'folder', 'retention', 'danger zone', 'your data', 'delete', 'ingest']
   },
   {
@@ -252,7 +238,6 @@ const TABS: {
     id: 'intelligence',
     label: 'Brain',
     icon: MantuMark,
-    desc: 'Your second brain: meetings, wiki, CRM push, knowledge graph.',
     keywords: [
       'mantu intelligence',
       'intelligence',
@@ -287,7 +272,6 @@ const TABS: {
     id: 'privacy',
     label: 'Privacy',
     icon: ShieldCheck,
-    desc: 'What Métis can see, record, and send.',
     keywords: [
       'screen capture',
       'screen access',
@@ -314,7 +298,6 @@ const TABS: {
     id: 'profile',
     label: 'Identity',
     icon: IdCard,
-    desc: 'Your member pass, who you are, and your keybinds.',
     keywords: [
       'identity',
       'member pass',
@@ -332,7 +315,6 @@ const TABS: {
     id: 'about',
     label: 'About',
     icon: Info,
-    desc: 'The story, the thanks, and the version.',
     keywords: ['why métis', 'thanks', 'version', 'credits', 'updates']
   }
 ]
@@ -577,13 +559,8 @@ export function Settings({
         })}
       </nav>
 
-      {/* Active tab's short intro — one line, so a dense nine-tab bar still reads as a guided flow rather
-          than a wall of pill buttons. Swaps for the search results list while a query is live. */}
-      {query.trim() === '' ? (
-        <p className="m-0 shrink-0 border-b border-[var(--cl-border)] px-3.5 py-2 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-          {TABS.find((t) => t.id === tab)?.desc}
-        </p>
-      ) : (
+      {/* Search results replace nothing: with no query the tab bar is followed directly by the panel. */}
+      {query.trim() !== '' && (
         <div className="flex shrink-0 flex-col gap-0.5 border-b border-[var(--cl-border)] px-2 py-1.5">
           {searchMatches.length === 0 ? (
             <p className="m-0 px-1.5 py-1 text-[11px] text-[color:var(--cl-muted-foreground)]">No matching settings.</p>
@@ -630,18 +607,10 @@ export function Settings({
 
             {tab === 'personalize' && (
               <div className="flex flex-col gap-6">
-                <Section
-                  title="Modes"
-                  desc="Edit each mode's prompt and the files it can see, then set the one you want active."
-                  icon={Wand2}
-                >
+                <Section title="Modes" icon={Wand2}>
                   <PersonalizeModes settings={settings} patch={reportedPatch} />
                 </Section>
-                <Section
-                  title="Appearance"
-                  desc="How see-through the overlay's background is. Default matches what you see today."
-                  icon={Sparkles}
-                >
+                <Section title="Appearance" icon={Sparkles}>
                   <label className="flex items-center justify-between gap-3 px-1 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
                     <span className="flex items-center gap-2">
                       {opacityStatus}
@@ -676,9 +645,6 @@ export function Settings({
                     <p className="mt-3 mb-0 text-[12px] font-medium text-[color:var(--cl-foreground)]">
                       Overlay position <ManagedChip keys={settings.managedKeys} k="overlayPlacement" />
                     </p>
-                    <p className="mt-0.5 mb-2 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                      Keep Métis at the top center, or use a right-edge sidecar and drag it vertically to place it.
-                    </p>
                     <OverlayPlacementPicker
                       value={settings.overlayPlacement}
                       locked={settings.managedKeys.includes('overlayPlacement') || overlayPlacementSave.busy}
@@ -696,9 +662,6 @@ export function Settings({
                     ) : null}
                     <p className="mt-3 mb-0 text-[12px] font-medium text-[color:var(--cl-foreground)]">
                       Overlay chrome
-                    </p>
-                    <p className="mt-0.5 mb-2 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                      How Métis sits on the desktop. Changes apply now, no reinstall.
                     </p>
                     <OverlayChromePicker
                       value={settings.overlayLayout}
@@ -720,9 +683,6 @@ export function Settings({
                     ) ? (
                       <>
                         <p className="mt-3 mb-0 text-[12px] font-medium text-[color:var(--cl-foreground)]">Bar rest</p>
-                        <p className="mt-0.5 mb-2 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                          Applies when Overlay chrome is Bar.
-                        </p>
                         <OverlayOrbPicker
                           value={settings.overlayOrbStyle}
                           locked={settings.managedKeys.includes('overlayOrbStyle')}
@@ -732,13 +692,9 @@ export function Settings({
                     ) : null}
                   </div>
                 </Section>
-                <Section
-                  title="Language"
-                  desc="Pick the language for live answers, and a separate one for the saved summary (useful when the meeting is in one language but you want notes in another)."
-                  icon={MessageSquare}
-                >
+                <Section title="Language" icon={MessageSquare}>
                   <label className="mb-1 block text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
-                    Answers & live assist
+                    Live answers
                   </label>
                   <select
                     value={settings.outputLanguage}
@@ -755,7 +711,7 @@ export function Settings({
                     ))}
                   </select>
                   <label className="mb-1 mt-3 block text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
-                    Summary &amp; recap
+                    Saved summary
                   </label>
                   <select
                     value={settings.summaryLanguage}
@@ -772,18 +728,14 @@ export function Settings({
                     ))}
                   </select>
                 </Section>
-                <Section
-                  title="Custom instructions"
-                  desc="Added to every mode's prompt. Leave blank to use the defaults."
-                  icon={AlignLeft}
-                >
+                <Section title="Custom instructions" icon={AlignLeft}>
                   <LazyTextarea
                     value={settings.systemPrompt}
                     onCommit={(v) => reportedPatch({ systemPrompt: v })}
                     disabled={settings.managedKeys.includes('systemPrompt')}
                     rows={3}
                     spellCheck={false}
-                    placeholder="e.g. Always answer in British English. Keep answers concise."
+                    placeholder="Blank uses the defaults"
                     className={'w-full resize-y ' + ctl}
                   />
                 </Section>
@@ -802,14 +754,10 @@ export function Settings({
 
             {tab === 'privacy' && (
               <div className="flex flex-col gap-6">
-                <Section
-                  title="Screen capture"
-                  desc="Two separate switches: what others can see of Métis, and what Métis can see of your screen."
-                  icon={Camera}
-                >
+                <Section title="Screen capture" icon={Camera}>
                   <ToggleRow
                     label="Hide from screen capture"
-                    desc="Hide the Métis window from screen capture & sharing, so people you share with never see it. Doesn't affect screen questions."
+                    desc="Hides the Métis window from screen capture and sharing so people you share with never see it. Screen questions still work."
                     on={settings.contentProtection}
                     onChange={(v) => reportedPatch({ contentProtection: v })}
                     disabled={settings.managedKeys.includes('contentProtection')}
@@ -820,20 +768,16 @@ export function Settings({
                     // MQA-036: the bar's eye button toggles contentProtection (whether OTHERS can see the
                     // overlay), not this setting (whether MÉTIS can see your screen). Claiming they are
                     // the same switch is what made the eye button read as a privacy control.
-                    desc="Métis won't look at or capture your screen while this is on. Screen questions answer from context only. Separate from the bar's eye button, which controls whether the Métis overlay is visible in a screen share."
+                    desc="Métis won't look at or capture your screen while this is on. Screen questions answer from context only."
                     on={settings.privateView}
                     onChange={(v) => reportedPatch({ privateView: v })}
                     disabled={settings.managedKeys.includes('privateView')}
                   />
                 </Section>
-                <Section
-                  title="Screen access"
-                  desc="Whether Métis can see your own screen to answer what's in front of you."
-                  icon={Eye}
-                >
+                <Section title="Screen access" icon={Eye}>
                   <ToggleRow
                     label="Let Métis see your screen on request"
-                    desc="Governs the explicit screen asks: the Capture button, its shortcut, quick actions, and pressing Enter with an empty box. Typed questions never capture your screen."
+                    desc="Covers the Capture button, its shortcut, quick actions and Enter on an empty box. Typed questions never capture your screen."
                     on={settings.screenAsk}
                     onChange={(v) => reportedPatch({ screenAsk: v })}
                     disabled={settings.managedKeys.includes('screenAsk')}
@@ -841,14 +785,10 @@ export function Settings({
                   />
                 </Section>
                 <PrivacyObservationSections />
-                <Section
-                  title="Conversation memory"
-                  desc="Whether a new question you type remembers the previous questions and answers."
-                  icon={MessageSquare}
-                >
+                <Section title="Conversation memory" icon={MessageSquare}>
                   <ToggleRow
                     label="Carry context into follow-up questions"
-                    desc="When on, the next question can refer back to the last few answers (expires after 10 idle minutes). When off (default), every question outside a meeting starts completely fresh. Nothing from the previous question leaks into the next answer. During a live meeting, Copilot always keeps the meeting's context either way."
+                    desc="Follow-ups can refer back to recent answers. Expires after 10 idle minutes."
                     on={settings.askFollowUpMemory}
                     onChange={(v) => reportedPatch({ askFollowUpMemory: v })}
                     disabled={settings.managedKeys.includes('askFollowUpMemory')}
@@ -857,37 +797,36 @@ export function Settings({
                 </Section>
                 <Section
                   title="Recording consent"
-                  desc="This reminder is shown to YOU, the operator. It does not notify or ask the other participants. Métis has no way to show anything to the other people on the call; getting their consent is on you, by whatever means your company policy or local law requires (verbal notice, a calendar invite disclosure, etc.)."
+                  desc="This reminder is for you. It does not notify other participants, and getting their consent is on you."
                   icon={ShieldCheck}
                 >
                   <ToggleRow
                     label="I will inform participants before recording"
-                    desc="Your acknowledgement that you follow your company's policy and the law when recording. Revocable here."
+                    desc="Your acknowledgement that you follow company policy and the law when recording."
                     on={settings.recordingConsent}
                     onChange={(v) => reportedPatch({ recordingConsent: v })}
                     disabled={settings.managedKeys.includes('recordingConsent')}
                   />
                   <ToggleRow
                     label="Require consent reminder"
-                    desc='Show the "other participants are being recorded" reminder every time Listen starts, instead of a one-time-per-day toast. On by default.'
+                    desc='Show the "other participants are being recorded" reminder every time Listen starts, not once a day.'
                     on={settings.requireConsentIndicator}
                     onChange={(v) => reportedPatch({ requireConsentIndicator: v })}
                     disabled={settings.managedKeys.includes('requireConsentIndicator')}
                   >
                     <div className="mt-1.5 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                      Useful for regulated environments or when local law requires explicit notice. Note: this also does
-                      not distinguish or flag sensitive topics (health, legal, financial) that come up in a recorded
-                      call; everything spoken is transcribed and treated the same way.
+                      Sensitive topics (health, legal, financial) are not flagged. Everything spoken is transcribed the
+                      same way.
                     </div>
                   </ToggleRow>
                 </Section>
                 <SensitiveDataSection settings={settings} patch={reportedPatch} />
-                <Section title="Permissions" desc="Status of the OS permissions Métis needs." icon={ShieldCheck}>
+                <Section title="Permissions" icon={ShieldCheck}>
                   <PermissionsSection />
                 </Section>
                 <Section
                   title="Usage"
-                  desc="On-device performance and quality from your local audit log. Never leaves this device."
+                  desc="On-device performance and quality. Never leaves this device."
                   icon={FileSearch}
                 >
                   <SupportBundleSection />
@@ -925,11 +864,7 @@ export function Settings({
               <div className="flex flex-col gap-6">
                 <OperatorLicenseCard refreshSettings={refreshSettings} showIdentity />
                 <OperatorSourceLine />
-                <Section
-                  title="About you"
-                  desc="Used for interview and sales modes. The more detail, the better the answers."
-                  icon={User}
-                >
+                <Section title="About you" icon={User}>
                   <ProfileEditor
                     profile={settings.profile}
                     onChange={(p) => reportedPatch({ profile: p })}
@@ -940,16 +875,12 @@ export function Settings({
                     OFF for phase 1 (LICENSE_UI_ENABLED); the section + LicenseSection component stay in
                     source and reappear here the moment the flag flips. */}
                 {LICENSE_UI_ENABLED && (
-                  <Section
-                    title="License"
-                    desc="Activate Métis against your organization's license server."
-                    icon={ShieldCheck}
-                  >
+                  <Section title="License" icon={ShieldCheck}>
                     <LicenseSection settings={settings} patch={reportedPatch} />
                   </Section>
                 )}
                 {/* Keybinds live with Profile: both are "how Métis is set up for you". */}
-                <Section title="Keyboard shortcuts" desc="Click any keybind below to edit it." icon={Settings2}>
+                <Section title="Keyboard shortcuts" icon={Settings2}>
                   <Shortcuts settings={settings} patch={reportedPatch} />
                 </Section>
               </div>
@@ -997,7 +928,7 @@ export function Settings({
           }}
           className="no-drag cl-focus flex items-center gap-1.5 rounded-[10px] border border-[var(--cl-border)] bg-white/[0.03] px-3 py-2 text-[12px] text-[color:var(--cl-foreground)] transition-colors hover:border-[var(--cl-input)] hover:bg-white/[0.08]"
         >
-          <X size={13} className="shrink-0 text-[color:var(--cl-muted-foreground)]" />
+          <LogOut size={13} className="shrink-0 text-[color:var(--cl-muted-foreground)]" />
           Log out
         </button>
         <button
@@ -1005,7 +936,7 @@ export function Settings({
           onClick={() => (onQuit ? onQuit() : void window.toto.quit())}
           className="no-drag cl-focus flex items-center gap-1.5 rounded-[10px] border border-[var(--cl-destructive)]/30 bg-[var(--cl-destructive)]/5 px-3 py-2 text-[12px] text-[color:var(--cl-destructive)] transition-colors hover:bg-[var(--cl-destructive)]/15"
         >
-          <X size={13} className="shrink-0" />
+          <Power size={13} className="shrink-0" />
           Quit
         </button>
         <button

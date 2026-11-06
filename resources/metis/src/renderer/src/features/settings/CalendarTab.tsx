@@ -193,7 +193,6 @@ export function CalendarTab({
       <Section title="Notifications" icon={Bell}>
         <ToggleRow
           label="Meeting alerts"
-          desc="Notify 1 minute before a scheduled meeting starts."
           on={alerts.on}
           onChange={(v) => void patch({ meetingNotifications: v })}
           disabled={settings.managedKeys.includes('meetingNotifications')}
@@ -204,11 +203,7 @@ export function CalendarTab({
       </Section>
 
       {/* Microsoft / Outlook */}
-      <Section
-        title="Microsoft / Outlook"
-        desc="Connect your work Microsoft account to see Outlook calendar events."
-        icon={Calendar}
-      >
+      <Section title="Microsoft / Outlook" icon={Calendar}>
         <div className="flex flex-col gap-2">
           {authStatus === null && <InlineOrb kind="connecting" />}
 
@@ -338,7 +333,7 @@ export function CalendarTab({
 
       {/* Agenda preview — shown once the Outlook calendar is connected */}
       {isOutlookConnected && (
-        <Section title="Today's agenda" desc="Preview from your Outlook calendar." icon={Calendar}>
+        <Section title="Today's agenda" icon={Calendar}>
           <AgendaView />
         </Section>
       )}

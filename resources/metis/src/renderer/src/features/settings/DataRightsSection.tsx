@@ -63,15 +63,10 @@ export function DataRightsSection(): JSX.Element {
 
   const summary = receipt ? receiptSummary(receipt) : null
   return (
-    <Section
-      title="Your data"
-      desc="Take a copy of what Métis holds for this account, or erase it from this device."
-      icon={ShieldAlert}
-    >
+    <Section title="Your data" icon={ShieldAlert}>
       <div className="flex items-start justify-between gap-3 px-1">
         <div className="min-w-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
           <div className="text-[13px] font-medium text-[color:var(--cl-foreground)]">Export my data</div>
-          Your meetings and assistants as plain files, with a list that says where each came from.
         </div>
         <button
           type="button"

@@ -408,7 +408,7 @@ export function AiSection({
     !CLI_PROVIDERS.has(provider) && provider !== 'cloudflare' && PROVIDERS[provider].kind !== 'local' ? (
       <Section
         title={`${def.label} key`}
-        desc="Stored encrypted on this device. Never sent anywhere except the provider."
+        desc="Stored encrypted on this device. Sent only to the provider."
         icon={Lock}
       >
         <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -791,7 +791,7 @@ export function AiSection({
 
       {/* Featured API providers — same prominence as the CLI cards above, so picking GPT/Grok/Kimi/
           Gemini doesn't require digging into a collapsed section. */}
-      <Section title="Other providers" desc="Bring your own key from another provider." icon={Network}>
+      <Section title="Other providers" icon={Network}>
         <div className="grid min-w-0 grid-cols-2 gap-2">
           {featured.map((id) => (
             <ProviderTile
@@ -813,11 +813,7 @@ export function AiSection({
       </Section>
 
       {provider === 'cloudflare' && (
-        <Section
-          title="Cloudflare · AI Gateway"
-          desc="Log in to Cloudflare. Operator adds the AI Gateway key. Paste is not the happy path."
-          icon={ExternalLink}
-        >
+        <Section title="Cloudflare · AI Gateway" icon={ExternalLink}>
           <button
             type="button"
             data-cf-aig-connect
@@ -903,15 +899,8 @@ export function AiSection({
 
       {isFeatured && keyEntrySection}
 
-      <ExpandableSection
-        title="Experience: more models"
-        desc="More providers, including a raw OpenAI-compatible endpoint. Closed by default; most people find what they need above."
-      >
-        <Section
-          title="Model provider"
-          desc="Prefer a raw model? Pick one, paste a key, and Métis detects the provider."
-          icon={Cpu}
-        >
+      <ExpandableSection title="Experience: more models">
+        <Section title="Model provider" icon={Cpu}>
           {orgAllowed && (
             <div className="mb-2 flex items-center gap-1.5 rounded-lg bg-[var(--cl-primary-soft)] px-2.5 py-1.5 text-[11px] text-[color:var(--cl-muted-foreground)]">
               <ShieldCheck size={12} className="shrink-0 text-[color:var(--cl-primary)]" />
@@ -968,11 +957,7 @@ export function AiSection({
       </ExpandableSection>
 
       {/* Thinking mode — applies to whatever's active (raw model tiers, or your two Dust agents) */}
-      <Section
-        title="Thinking mode"
-        desc="When to use a fast model vs. a deeper one for harder questions."
-        icon={Lightbulb}
-      >
+      <Section title="Thinking mode" icon={Lightbulb}>
         <div className="flex min-w-0 flex-wrap gap-1.5">
           {(
             [
@@ -1039,7 +1024,7 @@ function ResilienceSection({
   return (
     <Section
       title="Backups & limits"
-      desc="When a provider runs out of tokens or credit, Métis automatically falls back, first to a free provider, then to the on-device model, so you are never stuck."
+      desc="When a provider runs out of tokens or credit, Métis falls back to a free provider, then to the on-device model."
       icon={ShieldCheck}
     >
       <div className="flex flex-col gap-3">
@@ -1111,7 +1096,6 @@ function ResilienceSection({
         <ToggleRow
           disabled={settings.managedKeys.includes('resilience')}
           label="Prefer a free backup when a paid provider runs out"
-          desc="Route to a provider with a free tier (or the on-device model) before another paid one, once the paid primary is spent."
           on={settings.resilience.preferFreeOnExhaustion}
           onChange={(v) => patch({ resilience: { ...settings.resilience, preferFreeOnExhaustion: v } })}
         />
@@ -1119,7 +1103,6 @@ function ResilienceSection({
         <ToggleRow
           disabled={settings.managedKeys.includes('resilience')}
           label="Switch before hitting a limit"
-          desc="Read each provider's remaining allowance and move to a backup just before it would be rate-limited, instead of after."
           on={settings.resilience.budgetPreempt}
           onChange={(v) => patch({ resilience: { ...settings.resilience, budgetPreempt: v } })}
         />
@@ -1127,7 +1110,7 @@ function ResilienceSection({
         <ToggleRow
           disabled={settings.managedKeys.includes('resilience')}
           label="Race a backup provider on a slow answer"
-          desc="For a quick question, start a second provider if the first hasn't answered within 3 seconds. Whichever answers first wins, the other is cancelled. Can occasionally use both."
+          desc="Starts a second provider after 3 seconds. May occasionally use both."
           on={settings.resilience.hedge}
           onChange={(v) => patch({ resilience: { ...settings.resilience, hedge: v } })}
         />
@@ -1271,7 +1254,6 @@ export function WhisperQualityRow({
     return (
       <ToggleRow
         label="Prefer large live Whisper (development)"
-        desc="Development preference: try GPU-accelerated Whisper large-v3-turbo when available; otherwise use Whisper base. This does not change import models."
         on={settings.asrQuality === 'best'}
         onChange={(v) => patch({ asrQuality: v ? 'best' : 'fast' })}
         disabled={settings.managedKeys.includes('asrQuality')}
@@ -1467,16 +1449,11 @@ export function LocalAiSection({
     'The included local model is missing or damaged. Repair or reinstall Métis from the latest official installer.'
 
   return (
-    <Section
-      title="Local AI"
-      desc="Optional on-device AI. Off by default. The installer includes Qwen3.5 0.8B and its screenshot projector. The optional 4B model downloads only after selecting it and enabling Local AI or choosing Retry. Cloudflare and any API keys you add stay primary."
-      icon={Cpu}
-    >
+    <Section title="Local AI" icon={Cpu}>
       <div className="flex flex-col gap-3">
         <ToggleRow
           disabled={settings.managedKeys.includes('localLlm')}
           label="Enable Métis Local"
-          desc="Use the on-device model for suggestions, summaries, and screenshot reads. The included compact model needs no separate download. An optional model that is not included downloads after you enable it or select Retry. Cloudflare and your other API providers stay available."
           on={settings.localLlm.enabled}
           onChange={(v) =>
             patch({
@@ -1616,7 +1593,6 @@ export function LocalAiSection({
           <ToggleRow
             disabled={settings.managedKeys.includes('localLlm')}
             label="Live suggestions"
-            desc="What-to-say-next suggestions during a meeting."
             on={settings.localLlm.useFor.suggest}
             onChange={(v) =>
               patch({ localLlm: { ...settings.localLlm, useFor: { ...settings.localLlm.useFor, suggest: v } } })
@@ -1625,7 +1601,6 @@ export function LocalAiSection({
           <ToggleRow
             disabled={settings.managedKeys.includes('localLlm')}
             label="Summaries"
-            desc="Mid-meeting summaries and Mantu Intelligence extraction."
             on={settings.localLlm.useFor.summary}
             onChange={(v) =>
               patch({ localLlm: { ...settings.localLlm, useFor: { ...settings.localLlm.useFor, summary: v } } })
@@ -1634,7 +1609,6 @@ export function LocalAiSection({
           <ToggleRow
             disabled={settings.managedKeys.includes('localLlm')}
             label="Screenshots"
-            desc="Reading what's on your screen."
             on={settings.localLlm.useFor.vision}
             onChange={(v) =>
               patch({ localLlm: { ...settings.localLlm, useFor: { ...settings.localLlm.useFor, vision: v } } })
@@ -1647,7 +1621,7 @@ export function LocalAiSection({
           <ToggleRow
             disabled={settings.managedKeys.includes('localLlm')}
             label="Use as a fallback when cloud AI is unavailable"
-            desc="If every configured cloud provider is unreachable or none is set up, run meeting indexing, live suggestions, summaries and screenshot analysis on-device as a last resort instead of failing. Cloud providers are always preferred when they work."
+            desc="If every cloud provider is unreachable, Métis runs on-device as a last resort."
             on={settings.localLlm.fallback}
             onChange={(v) => patch({ localLlm: { ...settings.localLlm, fallback: v } })}
           />
@@ -2207,11 +2181,7 @@ function CliIntegration({
   }
 
   return (
-    <Section
-      title="CLI Integration"
-      desc="Claude Code and Codex route through your own local install of that tool. It has to be on this device. Set up automatically installs a managed copy if the CLI is missing, or reuses a Claude or Codex login already on this machine. Connected only after a live session check."
-      icon={Link2}
-    >
+    <Section title="CLI Integration" chip="Local install" icon={Link2}>
       <div className="flex flex-col gap-3">
         {/* One-time notice */}
         {showNotice && (

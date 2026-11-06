@@ -15,6 +15,7 @@ import {
   MessageSquare,
   MessageSquareQuote,
   Mic,
+  Pencil,
   RotateCcw,
   Settings2,
   type LucideIcon
@@ -253,12 +254,12 @@ function KeyRecorder({
       ref={triggerRef}
       type="button"
       onClick={() => setRecording(true)}
-      title="Click then press your desired key combination"
       aria-label={`${label} shortcut`}
       aria-describedby={chipsId}
-      className="no-drag cl-focus cl-input min-w-0 flex-1 cursor-pointer px-2 py-1 text-left transition-colors hover:bg-white/[0.04]"
+      className="no-drag cl-focus cl-input flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 px-2 py-1 text-left transition-colors hover:bg-white/[0.04]"
     >
       <KeyChips accelerator={value} id={chipsId} />
+      <Pencil size={12} aria-hidden="true" className="shrink-0 text-[color:var(--cl-muted-foreground)]" />
     </button>
   )
 }
@@ -405,9 +406,6 @@ export function Shortcuts({
             <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">Change it in Settings › Speech.</span>
           </div>
         </div>
-      </div>
-      <div className="text-[11px] leading-relaxed text-[color:var(--cl-muted-foreground)]">
-        Click a shortcut field and press your desired key combination. Changes apply immediately.
       </div>
     </div>
   )

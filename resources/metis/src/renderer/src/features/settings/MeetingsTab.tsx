@@ -233,7 +233,6 @@ export function MeetingsTab({
           {/* Shows what the OS will do at login, not only the saved wish (HIG); re-read after every change. */}
           <ToggleRow
             label="Launch at login"
-            desc="Open Métis automatically when you sign in."
             on={loginItem.on}
             // The refresh runs whether or not the write went through; a rejection is the reporting patch's to
             // announce, and is swallowed here so this derived promise does not surface it a second time.

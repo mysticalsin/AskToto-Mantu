@@ -609,7 +609,7 @@ export function ClickupCard({ settings, patch }: { settings: PublicSettings; pat
       patch={patch}
       kind="clickup"
       title="ClickUp"
-      desc="Tasks from a recap. Nothing sends itself."
+      desc="Nothing sends itself."
       waitingLabel="Waiting for ClickUp…"
       mark={<ClickUpMark size={28} />}
       connect={() => window.toto.mcpClickupConnect()}
@@ -641,7 +641,7 @@ export function PlaneCard({ settings, patch }: { settings: PublicSettings; patch
       patch={patch}
       kind="plane"
       title="Plane"
-      desc="Work items from a recap. Nothing sends itself."
+      desc="Nothing sends itself."
       waitingLabel="Waiting for Plane…"
       mark={<PlaneMark size={28} />}
       connect={() => window.toto.mcpPlaneConnect()}

@@ -95,9 +95,9 @@ describe('Local AI distinguishes bundled compact weights from optional downloads
   })
 
   it('MQA-188 — describes the included compact model separately from optional downloads', () => {
-    expect(copy).toMatch(/The installer includes Qwen3\.5 0\.8B and its screenshot projector/)
+    expect(copy).not.toMatch(/The installer includes Qwen3\.5/)
     expect(copy).toMatch(/model\.source === 'bundled'\s*\?\s*'Included with Métis\.'/)
-    expect(copy).toMatch(/optional 4B model downloads only after selecting it and enabling Local AI or choosing Retry/i)
+    expect(copy).toMatch(/Optional download after enabling Local AI or selecting Retry/)
     expect(copy).toMatch(/Retry to download without enabling/i)
     expect(copy).not.toMatch(/when the app opens|when Métis opens|once on first run|~730 MB/i)
   })
@@ -397,8 +397,11 @@ describe('CLI Integration copy — managed install, not npm i -g', () => {
   it('does not advertise npm i -g as the happy path', () => {
     const block = blockAfter('title="CLI Integration"', 'icon={Link2}')
     expect(block).not.toMatch(/npm i -g/)
-    expect(block).toMatch(/managed copy/)
-    expect(block).toMatch(/live session check/)
+    // The install requirement is a chip on the card now; the managed-install behaviour lives in the setup flow.
+    expect(block).toMatch(/chip="Local install"/)
+    expect(blockAfter('function CliIntegration(', '\n// FILE: features/settings/CalendarTab.tsx')).toMatch(
+      /cliVerifySessions\(\)/
+    )
   })
 })
 
@@ -603,7 +606,7 @@ describe('Settings placement-aware overlay controls', () => {
     expect(source).toMatch(/persistOverlayPlacement\(id, settings\.overlayLayout, patch\)/)
     expect(source).toMatch(/OverlayOrbPicker/)
     expect(source).toMatch(/overlayOrbStyle: id/)
-    expect(source).toMatch(/Applies when Overlay chrome is Bar/)
+    expect(source).not.toMatch(/Applies when Overlay chrome is Bar/)
     const appearance = source.slice(source.indexOf('title="Appearance"'), source.indexOf('title="Language"'))
     expect(appearance.indexOf('<OverlayPlacementPicker')).toBeLessThan(appearance.indexOf('<OverlayChromePicker'))
     expect(appearance).toMatch(/overlayShowsBarRestPicker\(\s*resolveOverlayPresentation/)
@@ -704,10 +707,9 @@ describe('Operator control plane lives on Cloudflare, not in Settings', () => {
 describe('locked mode skills — Settings has no editor for shipped skill files', () => {
   const personalize = blockAfter('function ModePromptEditor(', '\nconst TEXT_FILE_RE')
 
-  it('shows a read-only locked line and never edits skill files', () => {
-    expect(personalize).toMatch(/Operator skill v/)
-    expect(personalize).toMatch(/cannot be\s+edited, deleted, or overridden\s+here/)
-    expect(personalize).toMatch(/modeSkillLock\(\)/)
+  it('shows no skill wording and never edits skill files', () => {
+    // Internal skill and version wording is not shown to users; nothing here can edit a skill either.
+    expect(personalize).not.toMatch(/Operator skill v|caveman|modeSkillLock/)
     expect(personalize).not.toMatch(/writeFileSync/)
     expect(personalize).not.toMatch(/skills\/modes/)
     expect(personalize).not.toMatch(/SKILL\.md/)

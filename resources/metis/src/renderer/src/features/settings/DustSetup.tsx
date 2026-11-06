@@ -420,11 +420,7 @@ export function DustSetup({
     ].join(' ')
 
   return (
-    <Section
-      title={active ? 'Dust CLI · Your agents (active)' : 'Dust CLI · Your agents'}
-      desc="Your Dust agents (Second Brain retrieval + tools) power Métis. Connect with the Dust CLI, then pick a thinking agent for hard questions."
-      icon={Link2}
-    >
+    <Section title={active ? 'Dust CLI · Your agents (active)' : 'Dust CLI · Your agents'} icon={Link2}>
       <div className="flex flex-col gap-4">
         {/* PRIMARY — install the managed Dust CLI, then native OAuth (main/dust-oauth.ts). One
             click installs @dust-tt/dust-cli into userData and opens the browser for consent. */}

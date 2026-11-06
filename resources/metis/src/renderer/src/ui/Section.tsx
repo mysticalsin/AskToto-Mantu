@@ -9,11 +9,14 @@ export const TabIconContext = createContext<LucideIcon | ComponentType<{ size?: 
 export function Section({
   title,
   desc,
+  chip,
   icon,
   children
 }: {
   title: string
   desc?: string
+  /** One short status word beside the title (e.g. "Runs while open"). */
+  chip?: string
   icon?: LucideIcon | ComponentType<{ size?: number }>
   children: ReactNode
 }): JSX.Element {
@@ -28,7 +31,14 @@ export function Section({
           </span>
         )}
         <div className="min-w-0 flex-1">
-          <div className="text-[13px] font-semibold leading-snug text-[color:var(--cl-foreground)]">{title}</div>
+          <div className="flex items-center gap-2 text-[13px] font-semibold leading-snug text-[color:var(--cl-foreground)]">
+            <span>{title}</span>
+            {chip && (
+              <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[10px] font-medium text-[color:var(--cl-muted-foreground)]">
+                {chip}
+              </span>
+            )}
+          </div>
           {desc && (
             <div className="mt-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{desc}</div>
           )}

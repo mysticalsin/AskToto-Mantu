@@ -33,7 +33,9 @@ const hasRetryButton = (html: string): boolean => [...html.matchAll(/<button\b[^
 describe('MQA-319: Local AI shows installed availability and the right recovery action', () => {
   it('describes the included compact model and projector without opting the user in', () => {
     const html = renderModel(bundled)
-    expect(html.includes('The installer includes Qwen3.5 0.8B and its screenshot projector')).toBe(true)
+    // The model card carries the bundled/optional distinction; the section no longer repeats it as prose.
+    expect(html).toContain('Qwen3.5 0.8B')
+    expect(html).not.toContain('The installer includes')
     expect(html).toContain('Included with Métis')
     expect(html).toContain('Available on this device. Local AI is off. Enable it to use this model.')
     expect(html).toContain('aria-label="Enable Métis Local"')
@@ -52,7 +54,7 @@ describe('MQA-319: Local AI shows installed availability and the right recovery 
 
   it('still offers a requested 4B download without claiming its files are included', () => {
     const html = renderModel({ ...bundled, id: 'qwen3.5-4b', label: 'Qwen3.5 4B', source: 'download', ready: false, unavailableReason: 'not-downloaded' })
-    expect(html.includes('The optional 4B model downloads only after selecting it and enabling Local AI or choosing Retry')).toBe(true)
+    expect(html).toContain('Optional download after enabling Local AI or selecting Retry.')
     expect(html).toContain('Not downloaded yet. Enable Local AI to start, or select Retry to download without enabling it.')
     expect(hasRetryButton(html)).toBe(true)
     expect(html).not.toContain('Included with Métis.')

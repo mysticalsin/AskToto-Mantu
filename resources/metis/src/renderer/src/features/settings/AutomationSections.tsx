@@ -13,10 +13,10 @@ export function AutomationSections({
 }): JSX.Element {
   return (
     <>
-      <Section title="Routines" desc="Runs while Métis is open, on this Mac.">
+      <Section title="Routines" chip="Runs while open">
         <RoutinesSection />
       </Section>
-      <Section title="Suggestions" desc="Read-only checks of your calendar and memory. Nothing is sent or changed.">
+      <Section title="Suggestions" desc="Read-only. Nothing is sent or changed.">
         <SuggestionsSection settings={settings} patch={patch} />
       </Section>
     </>

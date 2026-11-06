@@ -46,7 +46,7 @@ function DisclosureRow({ row }: { row: DataDisclosure }): JSX.Element {
 
 export function DataDisclosureSection(): JSX.Element {
   return (
-    <Section title="Your data" desc="What Métis keeps, where it lives, and how to remove it." icon={Database}>
+    <Section title="Your data" icon={Database}>
       <div className="flex flex-col gap-3">
         {DISCLOSURE_KINDS.map((kind) => {
           const rows = DATA_DISCLOSURES.filter((row) => row.kind === kind)

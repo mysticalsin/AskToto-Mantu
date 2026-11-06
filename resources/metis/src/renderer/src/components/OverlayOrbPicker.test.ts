@@ -42,7 +42,8 @@ describe('Settings Bar rest orb cards', () => {
     expect(orb).toMatch(/createJarvisOrb/)
     expect(settings).toMatch(/<OverlayOrbPicker/)
     expect(settings).toMatch(/overlayOrbStyle: id/)
-    expect(settings).toMatch(/Applies when Overlay chrome is Bar/)
+    // The Bar rest picker is gated by overlayShowsBarRestPicker below; it carries no explanatory line.
+    expect(settings).not.toMatch(/Applies when Overlay chrome is Bar/)
     expect(settings).toMatch(
       /overlayShowsBarRestPicker\(\s*resolveOverlayPresentation\(\{\s*layout: settings\.overlayLayout,\s*placement: settings\.overlayPlacement\s*\}\)\.layout\s*\)/
     )
