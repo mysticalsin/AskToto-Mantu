@@ -63,7 +63,7 @@ export function DataRightsSection(): JSX.Element {
 
   const summary = receipt ? receiptSummary(receipt) : null
   return (
-    <Section title="Your data" icon={ShieldAlert}>
+    <Section title="Export or erase" icon={ShieldAlert}>
       <div className="flex items-start justify-between gap-3 px-1">
         <div className="min-w-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
           <div className="text-[13px] font-medium text-[color:var(--cl-foreground)]">Export my data</div>

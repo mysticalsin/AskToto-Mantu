@@ -87,11 +87,9 @@ export function OverlayChromePicker({
         )
       })}
       </div>
-      {placement === 'right-edge' && (
-        <p aria-live="polite" className="mt-2 mb-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-          Bar is available only at Top center.
-        </p>
-      )}
+      <p aria-live="polite" className="mb-0 mt-2 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)] empty:hidden">
+        {placement === 'right-edge' ? 'Bar is available only at Top center.' : null}
+      </p>
     </div>
   )
 }

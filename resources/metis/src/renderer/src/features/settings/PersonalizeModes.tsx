@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import {
   CircleCheck,
+  Compass,
   FileText,
   Handshake,
   Headphones,
@@ -11,7 +12,6 @@ import {
   Plus,
   Presentation,
   RotateCcw,
-  Sparkles,
   Trash,
   TrendingUp,
   Upload,
@@ -29,7 +29,7 @@ import { ctl } from '../../ui/ctl'
 
 /** One icon per default mode, so the list tells modes apart at a glance. Custom modes share the pen. */
 export const MODE_ICONS: Record<BuiltinMode, LucideIcon> = {
-  general: Sparkles,
+  general: Compass,
   interview: MessageSquare,
   recruiting: Users,
   sales: TrendingUp,
@@ -223,7 +223,7 @@ function ContextDocs({
 }
 
 /**
- * Modes pane (two-column, Cluely-style): left = the mode list with the live “Active” marker; right = the
+ * Modes pane (two-column, Cluely-style): left = the mode list with the live active marker (a check on the active row); right = the
  * selected mode's editable system prompt + per-mode context files + a “Set active” control. Selecting a
  * mode on the left only changes what you're VIEWING/EDITING; “Set active” is the sticky footer action.
  */
@@ -376,7 +376,8 @@ export function PersonalizeModes({
 
   const renderModeButton = (m: string, label: string): JSX.Element => {
     const isSel = m === safeSelected
-    const Icon = MODE_ICONS[m as BuiltinMode] ?? PenLine
+    const isActive = m === active
+    const Icon = Object.hasOwn(MODE_ICONS, m) ? MODE_ICONS[m as BuiltinMode] : PenLine
     return (
       <button
         key={m}
@@ -386,6 +387,7 @@ export function PersonalizeModes({
           setOverflowOpen(false)
         }}
         aria-pressed={isSel}
+        aria-current={isActive ? 'true' : undefined}
         className={[
           'no-drag cl-focus flex items-center gap-2 rounded-[10px] border px-2.5 py-1.5 text-left transition-colors',
           isSel
@@ -397,6 +399,12 @@ export function PersonalizeModes({
           <Icon size={12} aria-hidden="true" />
         </span>
         <span className="min-w-0 flex-1 truncate text-[12px] text-[color:var(--cl-foreground)]">{label}</span>
+        {isActive && (
+          <>
+            <CircleCheck size={13} aria-hidden="true" className="shrink-0 text-[color:var(--cl-primary)]" />
+            <span className="sr-only">(active)</span>
+          </>
+        )}
       </button>
     )
   }
@@ -446,8 +454,8 @@ export function PersonalizeModes({
         {modeErr && <div className="mb-1.5 px-1 text-[11px] text-[color:var(--color-danger)]">{modeErr}</div>}
 
         {/* Built-in groups */}
-        {MODE_GROUPS.map((group) => (
-          <div key={group.label} className="flex flex-col gap-0.5">
+        {MODE_GROUPS.map((group, index) => (
+          <div key={group.label} className={['flex flex-col gap-0.5', index > 0 ? 'mt-2' : ''].join(' ')}>
             {!(group.modes.length === 1 && BUILTIN_MODE_LABELS[group.modes[0]] === group.label) && (
               <div className="cl-eyebrow mb-0.5 px-1 text-[10px] font-semibold uppercase tracking-wider text-[color:var(--cl-muted-foreground)]">
                 {group.label}
@@ -499,11 +507,6 @@ export function PersonalizeModes({
 
           {/* Overflow menu */}
           <div ref={overflowRef} className="relative flex items-center gap-2">
-            {active === safeSelected && (
-              <span className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--cl-primary-soft)] px-2.5 py-1 text-[11px] font-medium text-[color:var(--cl-primary)]">
-                <CircleCheck size={12} /> Active
-              </span>
-            )}
             <button
               type="button"
               onClick={() => setOverflowOpen((o) => !o)}

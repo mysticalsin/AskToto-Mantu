@@ -825,8 +825,7 @@ export function AiSection({
             Log in to Cloudflare
           </button>
           <p className="mt-2 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-            Finish in your default browser. Then this seat uses Operator platform keys. No Worker URL or METIS_PROXY_KEY
-            paste.
+            Finish in your default browser. Métis then uses your organization&apos;s keys. Nothing to paste.
           </p>
           {/* MQA-261 lives on this card now. The generic key box is `provider !== 'cloudflare'`, so a
               `provider === 'cloudflare'` compare there is TS2367 (no overlap) and the restore never
@@ -855,9 +854,8 @@ export function AiSection({
           {restoreMsg && <div className="mt-2 text-[12px] text-[color:var(--cl-foreground)]">{restoreMsg}</div>}
           <div className="mt-3 flex flex-col gap-2 border-t border-[var(--cl-input)] pt-3">
             <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-              Nova live speech uses the same vault shape as Operator Keys: a Cloudflare account API token (seated above
-              or via Operator), an account id, and an optional AI Gateway id. Blank gateway uses default (same as
-              Operator verifyDefaultGatewayPrivacy).
+              Live speech needs a Cloudflare account API token, an account id and an optional AI Gateway id. A blank
+              gateway id uses the default.
             </p>
             <label className="flex flex-col gap-1 text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
               Cloudflare account id
@@ -1466,7 +1464,11 @@ export function LocalAiSection({
               }
             })
           }
-        />
+        >
+          <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+            Cloudflare and your API keys stay primary.
+          </div>
+        </ToggleRow>
 
         <div className="flex items-center gap-2 rounded-[8px] border border-[var(--cl-border)] bg-white/[0.02] px-3 py-2 text-[11px] text-[color:var(--cl-muted-foreground)]">
           <Cpu size={13} className="shrink-0" />
@@ -2114,6 +2116,11 @@ function CliIntegration({
               <Link2 size={12} />
               {isConnected ? 'Reconnect' : 'Set up automatically'}
             </button>
+            {!isConnected && (
+              <span className="self-center text-[11px] text-[color:var(--cl-muted-foreground)]">
+                Installs a managed copy if missing
+              </span>
+            )}
             {isConnected && (
               <button
                 type="button"

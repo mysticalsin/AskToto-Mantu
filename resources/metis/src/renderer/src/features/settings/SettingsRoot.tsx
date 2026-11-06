@@ -230,7 +230,17 @@ const TABS: {
     id: 'meetings',
     label: 'Meetings',
     icon: FolderOpen,
-    keywords: ['meetings & transcripts', 'folder', 'retention', 'danger zone', 'your data', 'delete', 'ingest']
+    keywords: [
+      'meetings & transcripts',
+      'folder',
+      'retention',
+      'danger zone',
+      'export or erase',
+      'export',
+      'erase',
+      'delete',
+      'ingest'
+    ]
   },
   {
     // Wave 5: label "Brain" — CRM/MCP push lives here as Integrations content under the same tab
@@ -260,6 +270,7 @@ const TABS: {
       'batch index',
       'brain consolidation',
       'batch index (1–2× / day)',
+      'extra batch extracts between slots',
       'prefer on-device model for consolidation',
       '06:00',
       '12:00',
@@ -281,6 +292,7 @@ const TABS: {
       'recording consent',
       'sensitive data',
       'redact',
+      'your data',
       'permissions',
       'usage',
       'organisation reporting',
@@ -772,7 +784,11 @@ export function Settings({
                     on={settings.privateView}
                     onChange={(v) => reportedPatch({ privateView: v })}
                     disabled={settings.managedKeys.includes('privateView')}
-                  />
+                  >
+                    <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                      Separate from the eye button on the bar, which only hides Métis in a screen share.
+                    </div>
+                  </ToggleRow>
                 </Section>
                 <Section title="Screen access" icon={Eye}>
                   <ToggleRow
@@ -788,11 +804,15 @@ export function Settings({
                 <Section title="Conversation memory" icon={MessageSquare}>
                   <ToggleRow
                     label="Carry context into follow-up questions"
-                    desc="Follow-ups can refer back to recent answers. Expires after 10 idle minutes."
                     on={settings.askFollowUpMemory}
                     onChange={(v) => reportedPatch({ askFollowUpMemory: v })}
                     disabled={settings.managedKeys.includes('askFollowUpMemory')}
-                  />
+                  >
+                    <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                      Off by default. Follow-ups can refer back to recent answers and expire after 10 idle minutes.
+                      During a live meeting, the meeting context is always kept.
+                    </div>
+                  </ToggleRow>
                   <UserMemorySection />
                 </Section>
                 <Section

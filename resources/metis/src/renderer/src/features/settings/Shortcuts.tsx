@@ -254,7 +254,7 @@ function KeyRecorder({
       ref={triggerRef}
       type="button"
       onClick={() => setRecording(true)}
-      aria-label={`${label} shortcut`}
+      aria-label={`Edit ${label} shortcut`}
       aria-describedby={chipsId}
       className="no-drag cl-focus cl-input flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 px-2 py-1 text-left transition-colors hover:bg-white/[0.04]"
     >

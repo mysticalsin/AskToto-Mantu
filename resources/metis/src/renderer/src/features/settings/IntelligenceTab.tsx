@@ -267,7 +267,7 @@ export function IntelligenceTab({
         </div>
         <ToggleRow
           disabled={settings.managedKeys.includes('brainConsolidation')}
-          label="Batch index (1–2× / day)"
+          label="Extra batch extracts between slots"
           desc={
             settings.brainConsolidation.enabled
               ? `Named slots stay 06:00, 12:00, and 18:00 America/Toronto. Up to ${settings.brainConsolidation.maxPassesPerDay} extra consolidation pass${settings.brainConsolidation.maxPassesPerDay === 1 ? '' : 'es'} may run between slots. New meetings still save immediately; extracts can wait for the next named pass.`
@@ -356,7 +356,7 @@ export function IntelligenceTab({
           kind="bidstack"
           defaultLabel="Polo Pre-Sales"
           title="Polo Pre-Sales · your CRM"
-          desc="Nothing sends itself."
+          desc="Sends: meeting recaps. Nothing sends itself."
           endpointPlaceholder="http://localhost:4001/mcp"
           apiKeyHint="Bearer token from Polo Pre-Sales → Developer access → API keys (mcp + write scope)"
         />
@@ -432,6 +432,12 @@ export function OperatorMcpServersSection(): JSX.Element | null {
   )
 }
 
+const GRAPH_ENGINE_TARGET: Record<'auto' | 'claude' | 'openai', string> = {
+  auto: 'Claude Code, then your Claude or OpenAI key',
+  claude: 'Claude, with your Anthropic key',
+  openai: 'OpenAI, with your OpenAI key'
+}
+
 export function GraphSection({
   settings,
   patch
@@ -460,7 +466,7 @@ export function GraphSection({
   }
 
   return (
-    <Section title="Knowledge graph" chip="No extra key" icon={Network}>
+    <Section title="Knowledge graph" icon={Network}>
       <ToggleRow
         disabled={settings.managedKeys.includes('graphifyEnabled')}
         label="Build a knowledge graph of my notes"
@@ -506,6 +512,12 @@ export function GraphSection({
             on={settings.graphifyAutoRebuild}
             onChange={(v) => patch({ graphifyAutoRebuild: v })}
           />
+          <div className="flex items-center justify-between gap-3 px-1 text-[12px]">
+            <span className="text-[color:var(--cl-muted-foreground)]">Sends notes to</span>
+            <span className="text-right text-[color:var(--cl-foreground)]">
+              {GRAPH_ENGINE_TARGET[settings.graphifyBackend]}. Each rebuild is a model call.
+            </span>
+          </div>
           <div className="flex items-center gap-2">
             <span className="shrink-0 text-[12px] text-[color:var(--cl-muted-foreground)]">Engine</span>
             <select

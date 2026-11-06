@@ -10,6 +10,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, PublicSettingsSchema, type PublicSettings } from '@shared/ipc'
 import { BUILTIN_MODE_LABELS } from '@shared/ipc'
+import { PROVIDERS } from '@shared/providers'
+import { OverlayChromePicker } from './OverlayChromePicker'
 import { Settings } from './Settings'
 
 vi.mock('react', async (importOriginal) => {
@@ -103,11 +105,27 @@ describe('Modes', () => {
     .filter((b) => b.includes('aria-pressed'))
     .map((b) => b.slice(0, b.indexOf('</button>')))
 
-  it('shows one active marker', () => {
+  it('shows one active marker, on the active row in the list', () => {
     expect(html).not.toContain('This is your active mode')
     expect(html).not.toContain('Previewing')
-    expect(html.match(/Active<\/span>/g)?.length ?? 0).toBe(1)
-    expect(buttons.some((b) => /lucide-circle-check/.test(b))).toBe(false)
+    // no header pill: the marker must not depend on which mode is selected
+    expect(html).not.toMatch(/Active<\/span>/)
+    const marked = buttons.filter((b) => /lucide-circle-check/.test(b))
+    expect(marked.length).toBe(1)
+    expect(marked[0]).toContain('General')
+    expect(marked[0]).toContain('(active)')
+    expect(buttons.filter((b) => b.includes('(active)')).length).toBe(1)
+    const sales = render('personalize', { mode: 'sales' })
+    const row = sales.split('<button').filter((b) => b.includes('aria-pressed'))
+    expect(row.find((b) => b.includes('(active)'))).toContain('Sales')
+  })
+
+  it('keeps normal spacing above the next group when the General label is hidden', () => {
+    expect(html).toMatch(/mt-2[^>]*><div class="cl-eyebrow[^>]*>Live assist/)
+  })
+
+  it('uses an icon for General that differs from the Appearance section icon', () => {
+    expect(buttons[0]).not.toMatch(/lucide-sparkles/)
   })
 
   it('gives every default mode its own badge icon, never a shared letter', () => {
@@ -243,5 +261,85 @@ describe('safety, consent and privacy copy is kept', () => {
     'Nothing sends itself'
   ])('privacy tab keeps "%s"', (s) => {
     expect(privacy + render('intelligence')).toContain(s)
+  })
+})
+
+describe('restored disclosures (review fixes)', () => {
+  let privacy = ''
+  let brain = ''
+  let ai = ''
+  let meetings = ''
+  beforeEach(() => {
+    privacy = render('privacy')
+    brain = render('intelligence', { graphifyEnabled: true })
+    ai = render('ai')
+    meetings = render('meetings')
+  })
+
+  it('Private View says it is separate from the bar eye button', () => {
+    expect(privacy).toContain('Separate from the eye button on the bar, which only hides Métis in a screen share.')
+  })
+
+  it('Conversation memory says Off is the default and meeting context is always kept', () => {
+    expect(privacy).toContain('Off by default.')
+    expect(privacy).toContain('During a live meeting, the meeting context is always kept.')
+  })
+
+  it('each push card says what it sends', () => {
+    expect(brain).toContain('Sends: meeting recaps.')
+    expect(brain).toContain('Sends: action items as work items.')
+    expect(brain).toContain('Sends: action items as tasks.')
+    expect(brain.match(/Nothing sends itself\./g)?.length).toBe(3)
+  })
+
+  it('Knowledge graph names where notes go and that a rebuild is a model call', () => {
+    expect(brain).not.toContain('No extra key')
+    expect(brain).toContain('Sends notes to')
+    expect(brain).toContain('Each rebuild is a model call.')
+  })
+
+  it('CLI Integration says a managed copy is installed when missing', () => {
+    expect(ai).toContain('Installs a managed copy if missing')
+  })
+
+  it('Batch toggle says it only batches extra extracts between the fixed slots', () => {
+    expect(brain).toContain('Extra batch extracts between slots')
+    expect(brain).not.toContain('Batch index (1')
+  })
+
+  it('the Meetings data card is not also called Your data', () => {
+    expect(meetings).toContain('Export or erase')
+    expect(meetings).not.toContain('>Your data<')
+    expect(privacy).toContain('>Your data<')
+  })
+
+  it('Cloudflare copy is plain words, with no em dash in the AI tab or provider blurbs', () => {
+    for (const j of ['Operator platform keys', 'METIS_PROXY_KEY', 'verifyDefaultGatewayPrivacy', 'Operator Keys']) {
+      expect(ai.includes(j)).toBe(false)
+    }
+    expect(ai.includes('\u2014')).toBe(false)
+    for (const p of Object.values(PROVIDERS)) expect(p.blurb.includes('\u2014')).toBe(false)
+  })
+
+  it('Local AI keeps saying Cloudflare and API keys stay primary', () => {
+    expect(ai).toContain('Cloudflare and your API keys stay primary.')
+  })
+
+  it('the chrome picker note region is always mounted', () => {
+    const html = renderToStaticMarkup(
+      <OverlayChromePicker value="hide" placement="top-center" locked={false} onChange={() => {}} />
+    )
+    expect(html).toContain('aria-live="polite"')
+  })
+
+  it('shortcut buttons are named as actions', () => {
+    const html = render('profile')
+    expect(html).toMatch(/aria-label="Edit [^"]+ shortcut"/)
+    expect(html).not.toMatch(/aria-label="[^E][^"]* shortcut"/)
+  })
+
+  it('mode icon lookup is own-property safe', () => {
+    const src = readFileSync(join(__dirname, '..', 'features', 'settings', 'PersonalizeModes.tsx'), 'utf8')
+    expect(src).toMatch(/Object\.hasOwn\(MODE_ICONS/)
   })
 })
