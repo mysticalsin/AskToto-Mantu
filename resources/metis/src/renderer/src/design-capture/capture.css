@@ -82,22 +82,22 @@ body {
 
 .dc-error {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
   border-color: var(--dc-danger);
-}
-.dc-error strong {
   color: var(--dc-danger);
 }
 .dc-error button {
-  align-self: flex-start;
-  padding: 8px 16px;
+  padding: 2px 6px;
   border: 0;
-  border-radius: 10px;
-  background: var(--dc-accent);
-  color: var(--dc-bg);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dc-ink);
   font: inherit;
   font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .dc-error button:focus {
   outline: 2px solid var(--dc-ink);

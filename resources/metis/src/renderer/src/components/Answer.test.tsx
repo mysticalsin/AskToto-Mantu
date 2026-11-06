@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
+import { spotlightRefUnavailableMessage } from '@shared/quick-actions'
 import { Answer } from './Answer'
 
 describe('Answer capture recovery', () => {
@@ -89,5 +90,101 @@ describe('Answer error hints', () => {
     )
 
     expect(html).toContain('Your API key may be invalid or expired.')
+  })
+})
+
+describe('Answer error card (P5)', () => {
+  const noop = (): void => {}
+  /** The error card is the one element tagged data-answer-error: its opening tag and everything inside. */
+  function card(html: string): { open: string; inner: string } {
+    const m = html.match(/(<div role="(?:alert|status)" data-answer-error[^>]*>)([\s\S]*?)<\/div>/)
+    expect(m, html).not.toBeNull()
+    return { open: m![1], inner: m![2] }
+  }
+  const actions = (inner: string): string[] =>
+    [...inner.matchAll(/<(?:button|a)\b[^>]*>([\s\S]*?)<\/(?:button|a)>/g)].map((x) =>
+      x[1].replace(/<[^>]+>/g, '').trim()
+    )
+
+  it('is one plain sentence with no Copy action anywhere', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="" streaming={false} error="The provider refused the request." onRetry={noop} />
+    )
+    const { inner } = card(html)
+    expect(inner).not.toMatch(/Copy|Copied/)
+    expect(html).not.toMatch(/Copy|Copied/)
+    expect(inner).toContain('The provider refused the request.')
+  })
+
+  it('offers at most one action: Retry for a transient failure', () => {
+    const html = renderToStaticMarkup(
+      <Answer
+        text=""
+        streaming={false}
+        error="fetch failed: ENOTFOUND api.example.test"
+        onRetry={noop}
+        onOpenSettings={noop}
+      />
+    )
+    expect(actions(card(html).inner)).toEqual(['Retry'])
+    expect(card(html).inner).toContain('Looks like a network problem.')
+  })
+
+  it('offers Open Settings, and only that, when the fix lives in Settings', () => {
+    const html = renderToStaticMarkup(
+      <Answer
+        text=""
+        streaming={false}
+        error="Anthropic rejected your API key (401 unauthorized)."
+        onRetry={noop}
+        onOpenSettings={noop}
+      />
+    )
+    expect(actions(card(html).inner)).toEqual(['Open Settings'])
+    expect(card(html).inner).toContain('Your API key may be invalid or expired.')
+  })
+
+  it('keeps the raw provider message behind a Details disclosure, not on the card', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="" streaming={false} error="Anthropic rejected your API key (401 unauthorized)." onRetry={noop} />
+    )
+    expect(card(html).inner).not.toContain('401 unauthorized')
+    expect(html).toMatch(/<details[^>]*>\s*<summary[^>]*>Details<\/summary>[\s\S]*401 unauthorized/)
+  })
+
+  it('shows no action when nothing can fix it from here', () => {
+    const html = renderToStaticMarkup(<Answer text="" streaming={false} error="Nothing to answer from." />)
+    expect(actions(card(html).inner)).toEqual([])
+  })
+
+  it('a setup prompt (Spotlight Ref not set up) is neutral, not red, with one Open Settings action', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="" streaming={false} error={spotlightRefUnavailableMessage()} onRetry={noop} onOpenSettings={noop} />
+    )
+    const { open, inner } = card(html)
+    expect(open).not.toMatch(/danger/)
+    expect(open).toContain('role="status"')
+    expect(inner).toContain('Set up Dust in Settings')
+    expect(actions(inner)).toEqual(['Open Settings'])
+  })
+
+  it('a real error keeps the red treatment and role=alert', () => {
+    const html = renderToStaticMarkup(<Answer text="" streaming={false} error="The provider refused the request." />)
+    const { open } = card(html)
+    expect(open).toContain('role="alert"')
+    expect(open).toMatch(/danger/)
+  })
+
+  it('a partial answer keeps its own Copy above the card, never inside it', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="Part of an answer." streaming={false} error="The provider refused the request." onRetry={noop} />
+    )
+    const { inner } = card(html)
+    expect(inner).not.toMatch(/Copy|Copied/)
+    expect(actions(inner)).toEqual(['Retry'])
+    expect(html.indexOf('Copy')).toBeGreaterThan(-1)
+    expect(html.indexOf('Copy')).toBeLessThan(html.indexOf('data-answer-error'))
+    // The footer under the partial answer does not repeat the card's one action.
+    expect(html.slice(0, html.indexOf('data-answer-error'))).not.toContain('Retry')
   })
 })

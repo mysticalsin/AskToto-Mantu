@@ -5,6 +5,7 @@ import {
   buildWhatNextPrompt,
   chooseQuickActionRoute,
   dustAgentUnavailableMessage,
+  isSetupPrompt,
   quickActionUnavailableMessage,
   spotlightRefUnavailableMessage,
   transcriptHasContent
@@ -115,5 +116,12 @@ describe('quick action request planning', () => {
     expect(msg.toLowerCase()).toContain('not in this workspace')
     expect(msg.toLowerCase()).not.toContain('reconnect')
     expect(msg.toLowerCase()).not.toContain('pick one')
+  })
+
+  it('recognises setup prompts so the card can show them without the red error treatment (P5)', () => {
+    expect(isSetupPrompt(spotlightRefUnavailableMessage())).toBe(true)
+    expect(isSetupPrompt(dustAgentUnavailableMessage(true))).toBe(true)
+    expect(isSetupPrompt(quickActionUnavailableMessage('summarize'))).toBe(true)
+    expect(isSetupPrompt('The provider refused the request.')).toBe(false)
   })
 })

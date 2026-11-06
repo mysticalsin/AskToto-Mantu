@@ -337,7 +337,7 @@ describe('MQA-053 / MQA-059 — the user is told when the ACTIVE provider stoppe
 describe('MQA-216 — a missing endpoint URL is never reported as an org policy block', () => {
   for (const [name, block] of [
     ['the quick-action gate', blockBetween('const blockedByOrg =', 'return false')],
-    ['the under-bar CTA', blockBetween('const activeDef = PROVIDERS[settings.provider]', 'return (')]
+    ['the under-bar CTA', blockBetween('const activeDef = PROVIDERS[settings.provider]', 'return <ApiKeyPrompt')]
   ] as const) {
     it(`${name} decides "blocked" from allowedProviders, not from having a key`, () => {
       const body = code(block)

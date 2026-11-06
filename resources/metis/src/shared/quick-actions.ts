@@ -156,3 +156,17 @@ export function chooseQuickActionRoute(input: QuickActionRouteInput): QuickActio
 
   return { target: 'answer', transport: 'local-error' }
 }
+
+/** True for the messages that ask the user to finish setting something up (a provider, an agent) rather than
+ *  report a failure. The Answer card shows these without the red error treatment. */
+export function isSetupPrompt(message: string): boolean {
+  return [
+    spotlightRefUnavailableMessage(),
+    dustAgentUnavailableMessage(),
+    dustAgentUnavailableMessage(true),
+    quickActionUnavailableMessage('summarize'),
+    quickActionUnavailableMessage('factcheck'),
+    quickActionUnavailableMessage('whatnext'),
+    quickActionUnavailableMessage('explain')
+  ].includes(message)
+}

@@ -39,6 +39,8 @@ Settings shows these as **cards with a tiny desktop diagram**, not three text ra
 
 **Internal wording.** No build or gate codes, ticket ids, tracker status labels, platform triplets, function or environment-variable names, or developer phrasing reach the screen. Technical detail the user opens on purpose (the About diagnostics) sits behind a Details disclosure and is written in plain words: a platform reads "macOS (ARM)", a target status reads "draft". Pinned by `internal-wording.contract.test.ts`.
 
+**Errors and setup states.** An error is one plain sentence and at most one action (Retry, or Open Settings when the fix lives there), never a Copy button; the raw provider message sits behind a Details disclosure. Red is for real errors only: a setup prompt (Spotlight Ref not set up, no provider yet) reads as a quiet status. A missing API key is an inline action under the bar (key icon, no fill, not full width), never a saturated strip; it still opens the AI place in Settings. Pinned by `components/Answer.test.tsx` and `components/ApiKeyPrompt.test.tsx`.
+
 ## Island Y
 
 Hide and island **rest at** `display.bounds.y` so the top-edge watch rect can hit. The watch rect is the full top-edge approach strip.

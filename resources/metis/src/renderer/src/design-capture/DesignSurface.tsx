@@ -45,8 +45,7 @@ function Review(): JSX.Element {
 function ErrorBanner(): JSX.Element {
   return (
     <div className="dc-card dc-error" role="alert">
-      <strong>Something went wrong</strong>
-      <span>The sample request could not finish. Your notes are safe.</span>
+      <span>The request did not finish, and your notes are safe.</span>
       <button type="button">Try again</button>
     </div>
   )

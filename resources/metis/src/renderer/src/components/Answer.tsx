@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import { PROVIDERS, type ProviderId } from '@shared/providers'
 import { isScreenCapturePermissionError, needsAppRelaunchForScreenCapture } from '@shared/screen-capture'
+import { isSetupPrompt } from '@shared/quick-actions'
 import { Markdown } from './Markdown'
 import { TextButton } from './ui'
 import { AgentStatus } from './AgentStatus'
@@ -50,28 +51,46 @@ function parseVerdict(text: string): { key: string; rest: string } | null {
   return { key: m[1].toUpperCase(), rest: text.slice((m.index ?? 0) + m[0].length).replace(/^[\s:.-]*/, '') }
 }
 
-/** Turn a raw provider error into one actionable line of recovery coaching (section B failure states). */
-function errorHint(error: string): string | null {
+/** What fixes an error: a visit to Settings, or simply trying again. */
+type ErrorFix = 'settings' | 'retry'
+
+/** Turn a raw provider error into one plain sentence and the one thing that fixes it (section B failure
+ *  states). The raw message is kept so it can sit behind a Details disclosure. */
+function errorHint(error: string): { sentence: string; fix: ErrorFix } | null {
   const e = error.toLowerCase()
   // No hint for main's Dust reconnect message (index.ts: "Open Settings and reconnect Dust once"): the
   // remedy is already complete, and the key hint below would send the user to re-enter an OAuth token the
-  // Dust CLI minted — one they never typed and cannot re-paste.
+  // Dust CLI minted, one they never typed and cannot re-paste.
   if (/dust session expired/.test(e)) return null
   if (/rate.?limit|\b429\b|too many request/.test(e))
-    return 'The provider is rate-limiting you. Wait a moment, or switch providers in Settings.'
+    return { sentence: 'The provider is rate-limiting requests. Wait a moment, then retry.', fix: 'retry' }
   // `expired` must carry key/api/token context: on its own it also matches a session/OAuth expiry, whose
   // fix is a reconnect, not a key edit.
   if (/invalid.*(key|api)|incorrect api key|unauthor|\b401\b|(api|key|token).*expired|expired.*(api|key|token)/.test(e))
-    return 'Your API key may be invalid or expired. Update it in Settings → AI.'
+    return { sentence: 'Your API key may be invalid or expired.', fix: 'settings' }
   if (/timed out|timeout|no response/.test(e))
-    return 'The model took too long. Retry, or pick a faster tier in Settings → Thinking mode.'
+    return { sentence: 'The model took too long to answer. Try again.', fix: 'retry' }
   if (/network|fetch failed|enotfound|econnrefused|getaddrinfo|offline|dns/.test(e))
-    return 'Looks like a network problem. Check your connection, then retry.'
+    return { sentence: 'Looks like a network problem. Check your connection, then retry.', fix: 'retry' }
   if (/quota|insufficient|billing|credit|payment/.test(e))
-    return 'The provider reports a quota or billing issue. Check your account, or switch providers in Settings.'
+    return { sentence: 'The provider reports a quota or billing issue.', fix: 'settings' }
   // No hint for the vision/screenshot case: the raw error ("… can't read screenshots. Switch to Claude
-  // or GPT in Settings, or ask without a screen capture.") is already complete — a hint duplicates it.
+  // or GPT in Settings, or ask without a screen capture.") is already complete, a hint duplicates it.
   return null
+}
+
+/** The error card's content: one sentence, at most one fix, and the raw message when a plainer sentence
+ *  replaced it. A setup prompt is not a failure, so it is flagged to render without the red treatment. */
+function describeError(error: string): { sentence: string; detail: string | null; fix: ErrorFix; setup: boolean } {
+  if (isSetupPrompt(error)) return { sentence: error, detail: null, fix: 'settings', setup: true }
+  const hint = errorHint(error)
+  if (hint) return { sentence: hint.sentence, detail: error, fix: hint.fix, setup: false }
+  return {
+    sentence: error,
+    detail: null,
+    fix: /settings|api key|sign in|set up|connect/i.test(error) ? 'settings' : 'retry',
+    setup: false
+  }
 }
 
 export const Answer = memo(function Answer({
@@ -87,6 +106,7 @@ export const Answer = memo(function Answer({
   modeId,
   provider,
   onRetry,
+  onOpenSettings,
   onGoDeeper,
   captureAccel,
   askId,
@@ -113,6 +133,8 @@ export const Answer = memo(function Answer({
    *  spinner ("Asking your Dust agent…"). */
   provider?: ProviderId
   onRetry?: () => void
+  /** Opens Settings where an error or setup prompt can be fixed. The card shows its action only when given. */
+  onOpenSettings?: () => void
   onGoDeeper?: () => void
   /** The LIVE, resolved screen-capture accelerator (settings.shortcuts.capture, or the shipped default),
    *  passed down from App so this empty-state hint never shows a stale/hardcoded binding once the user
@@ -280,7 +302,8 @@ export const Answer = memo(function Answer({
     })
   }
 
-  const footer =
+  // `showRetry` is false on an error card: its own single action is the retry, so the footer never repeats it.
+  const buildFooter = (showRetry: boolean): JSX.Element | null =>
     !streaming && (text || error) ? (
       <div className="answer__footer mt-1 flex flex-col gap-1.5">
         <div className="answer__footer-row flex items-center gap-1.5">
@@ -294,7 +317,7 @@ export const Answer = memo(function Answer({
               {saved ? 'Saved' : 'Save note'}
             </TextButton>
           )}
-          {onRetry && (
+          {showRetry && onRetry && (
             <TextButton icon={RefreshCw} onClick={onRetry}>
               Retry
             </TextButton>
@@ -355,33 +378,56 @@ export const Answer = memo(function Answer({
         )}
       </div>
     ) : null
+  const footer = buildFooter(true)
 
   if (error) {
-    const hint = errorHint(error)
+    const { sentence, detail, fix, setup } = describeError(error)
+    const run = fix === 'settings' ? onOpenSettings : onRetry
+    const actionLabel = fix === 'settings' ? 'Open Settings' : 'Retry'
     return (
       <div className={containerClass}>
         {header}
         {notice}
-        {/* state.ts preserves any partial answer captured before the error — show it (same markdown
-            rendering as the normal path) so the user isn't left staring at a red box that hides real,
-            already-streamed content the footer's Copy button can still copy. */}
+        {/* state.ts preserves any partial answer captured before the error. Show it (same markdown
+            rendering as the normal path) with its own footer, above the card, so the user isn't left
+            staring at a red box that hides real, already-streamed content they can still copy. */}
         {text && (
-          <div aria-live="polite" aria-atomic="false">
-            <Markdown>{text}</Markdown>
-          </div>
-        )}
-        <div
-          role="alert"
-          className="rounded-lg border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-3 py-2.5 text-[13px] text-[var(--color-danger)] break-words [overflow-wrap:anywhere]"
-        >
-          {error}
-          {hint && (
-            <div className="mt-1.5 text-[12px] leading-snug text-[color:var(--color-ink-2)] break-words [overflow-wrap:anywhere]">
-              {hint}
+          <>
+            <div aria-live="polite" aria-atomic="false">
+              <Markdown>{text}</Markdown>
             </div>
+            {buildFooter(false)}
+          </>
+        )}
+        {/* One plain sentence and at most one action; never a Copy. Red only for a real error: a setup
+            prompt reads as a quiet status. */}
+        <div
+          role={setup ? 'status' : 'alert'}
+          data-answer-error
+          className={[
+            'flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border px-3 py-2.5 text-[13px] break-words [overflow-wrap:anywhere]',
+            setup
+              ? 'border-[var(--color-hair-soft)] bg-white/[0.03] text-[color:var(--color-ink-2)]'
+              : 'border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 text-[var(--color-danger)]'
+          ].join(' ')}
+        >
+          <span>{sentence}</span>
+          {run && (
+            <button
+              type="button"
+              onClick={run}
+              className="no-drag focus-ring rounded-md px-1.5 py-0.5 text-[12px] font-semibold text-[color:var(--color-ink)] underline-offset-2 hover:underline"
+            >
+              {actionLabel}
+            </button>
           )}
         </div>
-        {footer}
+        {detail && (
+          <details className="text-[11px] text-[color:var(--color-ink-3)]">
+            <summary className="no-drag focus-ring w-fit cursor-pointer rounded-md">Details</summary>
+            <div className="mt-1 break-words [overflow-wrap:anywhere]">{detail}</div>
+          </details>
+        )}
       </div>
     )
   }

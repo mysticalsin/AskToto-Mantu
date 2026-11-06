@@ -19,6 +19,7 @@ import type { RightEdgeReaderKind, RightEdgeReaderScrollMemory } from './compone
 import { rightEdgeStrings } from './lib/right-edge/strings'
 import { Panel } from './components/Panel'
 import { FailoverChip } from './components/FailoverChip'
+import { ApiKeyPrompt } from './components/ApiKeyPrompt'
 import { startDraftAutosave } from './lib/draft-autosave'
 import { isOnboardingBoot, provisionalOnboardingSettings } from './lib/onboarding-boot'
 import { installOnboardingAudioLockHooks, lockOnboardingAudio } from './lib/onboarding-music'
@@ -3819,6 +3820,7 @@ export function App(): JSX.Element {
         // silently doing nothing (retryAnswer's own `if (!p) return` already knew this; the button just
         // never checked).
         onRetry={capturing || !ask.answer?.prompt ? undefined : retryAnswer}
+        onOpenSettings={() => openSettings('ai')}
         onGoDeeper={capturing ? undefined : goDeeper}
         captureAccel={captureAccel}
         askId={capturing ? undefined : ask.answer?.id}
@@ -4532,15 +4534,7 @@ export function App(): JSX.Element {
                     : needsEndpoint
                       ? `No endpoint URL set for ${activeDef.label}. Open Settings → Advanced and add it.`
                       : 'Add an API key or connect a provider here to ask questions.'
-                  return (
-                    <button
-                      type="button"
-                      onClick={() => openSettings('ai', notice)}
-                      className="no-drag focus-ring fade-up flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--color-accent)]/30 bg-[var(--color-accent)] px-3 py-1.5 text-[11px] font-medium text-white hover:brightness-110"
-                    >
-                      {cta}
-                    </button>
-                  )
+                  return <ApiKeyPrompt label={cta} onOpen={() => openSettings('ai', notice)} />
                 })()}
               {isPanelBody &&
                 panelOpen &&
