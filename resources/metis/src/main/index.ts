@@ -211,6 +211,7 @@ import {
   clampHeight as islandClampHeight,
   isOrbFullyVisible,
   isReachable as islandIsReachable,
+  settleOrbPosition,
   recenterXForWidth,
   refitToDisplay as islandRefitToDisplay,
   exclusiveOnboardingBounds,
@@ -247,11 +248,7 @@ import {
   skipUnchangedChrome
 } from './island/overlay-surface'
 import { createOverlayRevealLog, type OverlayTransitionCause } from './island/overlay-reveal-log'
-import {
-  OVERLAY_REST_BACKGROUND,
-  SETTINGS_WINDOW_MIN,
-  settingsContentHeight
-} from '@shared/settings-bounds'
+import { OVERLAY_REST_BACKGROUND, SETTINGS_WINDOW_MIN, settingsContentHeight } from '@shared/settings-bounds'
 import { ONBOARDING_AUDIO_LOCK_EVENT } from '@shared/onboarding-audio'
 import { createRightEdgeAnchors } from './island/right-edge-anchor'
 import { createRightEdgeSession } from './island/right-edge-session'
@@ -1327,6 +1324,13 @@ let lastBarHeight = BAR_HEIGHT // remember the bar's content height to restore o
 // bar parked near the bottom all the way to the top of the screen, 24px at a time, and it stayed there.
 // Keeping the anchor separate lets the slide be temporary — up to fit, back down when the content shrinks.
 let userAnchorY: number | null = null
+/** The display the anchor was set on: a reconciler move to another display makes the anchor stale (ignored). */
+let userAnchorDisplayId: number | null = null
+function setUserAnchorY(y: number | null, displayId?: number): void {
+  userAnchorY = y
+  userAnchorDisplayId =
+    y === null || !win || win.isDestroyed() ? null : (displayId ?? screen.getDisplayMatching(win.getBounds()).id)
+}
 let currentWidth = BAR_WIDTH // window width; narrows to PILL_WIDTH while collapsed to the control mini-pill
 // True while collapsed to the control mini-pill. Guards lastBarHeight below: the pill's own (much shorter)
 // content height must never overwrite the remembered full-bar height, or expanding back out would apply
@@ -2662,6 +2666,7 @@ function replaceTransparentOverlayWithExclusiveOnboarding(): void {
     islandResting,
     settingsSurfaceOpen,
     userAnchorY,
+    userAnchorDisplayId,
     postOnboardingDestination
   }
   win = null
@@ -2688,6 +2693,7 @@ function replaceTransparentOverlayWithExclusiveOnboarding(): void {
     islandResting = previousWindowState.islandResting
     settingsSurfaceOpen = previousWindowState.settingsSurfaceOpen
     userAnchorY = previousWindowState.userAnchorY
+    userAnchorDisplayId = previousWindowState.userAnchorDisplayId
     postOnboardingDestination = previousWindowState.postOnboardingDestination
     stopExclusiveBoundsWatch()
     try {
@@ -2945,7 +2951,6 @@ function exitExclusiveOnboardingStage(): void {
         )
   currentWidth = park.width
   islandResting = overlayUsesHover(layout)
-  userAnchorY = park.y
   commitParkedOverlayBounds(park)
   startOverlayCursorWatch()
   applyHideClickThrough()
@@ -3517,9 +3522,11 @@ function resizeTo(height: number): void {
   // OverlayPeek can still report 2–20px after restoreBarWidth. clampHeight would floor that
   // to BAR_MIN_HEIGHT 44 (880×44 Show Métis). Revealed Hide/Island stays the Ask bar.
   // The Circle rest is a fixed square: the minimized renderer's 41 + padding report must not re-grow it.
-  const circleRest = isMinimized
+  // Pinned only at the circle width: a hugged toast or prompt (wider) keeps its own height report.
+  const circleSize = isMinimized
     ? minimizedCircleRestBounds({ layout, style: parseOverlayOrbStyle(getSettings().overlayOrbStyle) })
     : null
+  const circleRest = circleSize && currentWidth === circleSize.width ? circleSize : null
   const lifted = overlayRevealedContentHeight({
     islandResting,
     minimized: isMinimized,
@@ -3543,7 +3550,7 @@ function resizeTo(height: number): void {
   const y = resizeTopY({
     layout,
     islandResting,
-    anchorY: userAnchorY,
+    anchorY: userAnchorDisplayId === display.id ? userAnchorY : null,
     height: h,
     metrics,
     topMargin: ISLAND_TOP_MARGIN,
@@ -3553,6 +3560,7 @@ function resizeTo(height: number): void {
   // so the overlay stays put; otherwise keep the left edge. Clamp x into the work area either way.
   const x = recenterXForWidth(b.x, b.width, currentWidth, workArea, RESIZE_EDGE_MARGIN)
   win.setBounds({ x, y, width: currentWidth, height: h }, false)
+  if (circleRest) settleOrbOnDisplay()
 }
 
 /** Collapse to / expand from the control mini-pill by switching the window width; the renderer's
@@ -3716,7 +3724,7 @@ function applyRightEdgeBounds(
 ): Electron.Rectangle {
   const rect = rightEdgeBounds(surface, display, layout)
   currentWidth = rect.width
-  userAnchorY = rect.y
+  setUserAnchorY(null) // the sidecar's y is not a top-center anchor
   if (!win || win.isDestroyed()) return rect
   if (surface === 'open') {
     const b = win.getBounds()
@@ -3958,7 +3966,6 @@ function parkOverlayAfterHideSpring(force = false): boolean {
   const park = parkedOverlayBounds(layout, display)
   currentWidth = park.width
   islandResting = true
-  userAnchorY = park.y
   try {
     win.setMinimumSize(1, 1)
   } catch {
@@ -4021,7 +4028,6 @@ function parkOverlayForLayoutChange(): void {
   overlayParkLatched = false
   currentWidth = park.width
   islandResting = true
-  userAnchorY = park.y
   commitParkedOverlayBounds(park)
   notifyOverlayCursorHover(false, false, resolvedOverlayPlacementForDisplay(display) === 'right-edge')
 }
@@ -4048,7 +4054,7 @@ function anchorTopCenter(): void {
   }
   const b = win.getBounds()
   const { x, y } = overlayPositionForDisplay(b.width, b.height, liveOverlayLayout(), display, ISLAND_TOP_MARGIN)
-  userAnchorY = y // resizeTo slides against this, so a growing bar returns to the top edge when it shrinks
+  setUserAnchorY(y) // resizeTo slides against this, so a growing bar returns to the top edge when it shrinks
   win.setBounds({ x, y, width: b.width, height: b.height }, false)
 }
 
@@ -4087,7 +4093,15 @@ function restoreBarWidth(): void {
       revealedHeight = overlayUsesHover(layout) ? ASK_REVEAL_MIN_HEIGHT_PX : BAR_IDLE_HEIGHT_PX
     const wasBarWidth = currentWidth === BAR_WIDTH
     currentWidth = BAR_WIDTH
-    const y = topClamp(liveOverlayLayout(), getDisplayMetrics(display), ISLAND_TOP_MARGIN)
+    const y = resizeTopY({
+      layout: liveOverlayLayout(),
+      islandResting: false,
+      anchorY: userAnchorDisplayId === display.id ? userAnchorY : null,
+      height: revealedHeight,
+      metrics: getDisplayMetrics(display),
+      topMargin: ISLAND_TOP_MARGIN,
+      edgeMargin: RESIZE_EDGE_MARGIN
+    })
     const x = wasBarWidth ? b.x : recenterXForWidth(b.x, b.width, BAR_WIDTH, display.workArea, 0)
     next = { x, y, width: BAR_WIDTH, height: revealedHeight }
   }
@@ -4171,7 +4185,6 @@ function setWindowMode(): void {
     const display = screen.getDisplayMatching(win.getBounds())
     const park = parkedOverlayBounds(liveOverlayLayout(), display)
     currentWidth = park.width
-    userAnchorY = park.y
     commitParkedOverlayBounds(park)
     applyHideClickThrough()
     applyOverlaySurfaceChrome()
@@ -4201,7 +4214,19 @@ function setWindowMode(): void {
     return
   }
   const nextHeight = clampHeight(height, workArea.height)
-  const position = { x: recenterXForWidth(b.x, b.width, currentWidth, workArea, 16), y: b.y }
+  // y has one source of truth (resizeTopY): the Settings top (b.y) is not where the Bar goes back to.
+  const position = {
+    x: recenterXForWidth(b.x, b.width, currentWidth, workArea, 16),
+    y: resizeTopY({
+      layout: liveOverlayLayout(),
+      islandResting,
+      anchorY: userAnchorDisplayId === display.id ? userAnchorY : null,
+      height: nextHeight,
+      metrics: getDisplayMetrics(display),
+      topMargin: ISLAND_TOP_MARGIN,
+      edgeMargin: RESIZE_EDGE_MARGIN
+    })
+  }
   win.setBounds({ ...position, width: currentWidth, height: nextHeight }, false)
 }
 
@@ -4884,6 +4909,30 @@ function refitToDisplay(next: Electron.Rectangle, fromDisplayId: number): Electr
   return islandRefitToDisplay(next, id, workArea, fromDisplayId, BAR_MIN_HEIGHT, DRAG_VISIBLE_MARGIN)
 }
 
+/** No pointerup reaches main, so a drag has ended once the moves stop. Settling then (and on every circle
+ *  resize) snaps the orb fully onto one display's work area. ASSUMED proxy for pointerup. */
+const ORB_SETTLE_MS = 300
+let orbSettleTimer: ReturnType<typeof setTimeout> | null = null
+function scheduleOrbSettle(): void {
+  if (orbSettleTimer) clearTimeout(orbSettleTimer)
+  orbSettleTimer = setTimeout(settleOrbOnDisplay, ORB_SETTLE_MS)
+  orbSettleTimer.unref?.()
+}
+function settleOrbOnDisplay(): void {
+  if (orbSettleTimer) clearTimeout(orbSettleTimer)
+  orbSettleTimer = null
+  if (!win || win.isDestroyed() || !isMinimized) return
+  const b = win.getBounds()
+  const next = settleOrbPosition(
+    b,
+    CIRCLE_REST_SHADOW_PAD_PX / 2,
+    screen.getAllDisplays().map((d) => d.workArea)
+  )
+  if (next.x === b.x && next.y === b.y) return
+  win.setBounds({ ...b, ...next })
+  setUserAnchorY(next.y, screen.getDisplayMatching({ ...b, ...next }).id)
+}
+
 function moveBy(dx: number, dy: number): void {
   // Exclusive onboarding owns the display. Click-hold / scroll-nudge must not drag it off-screen.
   if (onboardingExclusiveLive()) return
@@ -4915,23 +4964,30 @@ function moveBy(dx: number, dy: number): void {
     isMinimized && overlayOrbRestIsCircle(liveOverlayLayout(), parseOverlayOrbStyle(getSettings().overlayOrbStyle))
   const orbPad = CIRCLE_REST_SHADOW_PAD_PX / 2
   const margin = circle ? b.width - orbPad : DRAG_VISIBLE_MARGIN
+  // During the drag the orb may cross onto any display, including the menu-bar strip of a stacked one (the
+  // union of BOUNDS); a work-area union pushed it back each frame. It is clamped fully onto one work area when
+  // the drag settles (settleOrbOnDisplay) or the window resizes.
+  const displayBounds = screen.getAllDisplays().map((d) => d.bounds)
   const reachable = circle
-    ? isOrbFullyVisible(x, y, b.width, b.height, screen.getAllDisplays().map((d) => d.workArea), orbPad)
+    ? isOrbFullyVisible(x, y, b.width, b.height, displayBounds, orbPad)
     : isReachable(x, y, b.width, b.height)
   if (reachable) {
     const next = refitToDisplay({ ...b, x, y }, fromDisplayId)
-    userAnchorY = next.y // a deliberate move re-arms the anchor resizeTo slides against
+    setUserAnchorY(next.y, screen.getDisplayMatching(next).id) // a deliberate move re-arms the anchor resizeTo slides against
     w.setBounds(next)
+    if (circle) scheduleOrbSettle()
     return
   }
   // Unreachable (flung past every display): pull back onto the display nearest the ATTEMPTED position,
   // not the window's old bounds, so a fast drag lands on whichever monitor it was actually headed toward.
-  const { workArea } = screen.getDisplayMatching({ x, y, width: b.width, height: b.height })
-  const cx = clampAxisMargin(x, b.width, workArea.x, workArea.width, margin)
-  const cy = clampAxisMargin(y, b.height, workArea.y, workArea.height, margin)
+  const target = screen.getDisplayMatching({ x, y, width: b.width, height: b.height })
+  const area = circle ? target.bounds : target.workArea
+  const cx = clampAxisMargin(x, b.width, area.x, area.width, margin)
+  const cy = clampAxisMargin(y, b.height, area.y, area.height, margin)
   const pulled = refitToDisplay({ ...b, x: cx, y: cy }, fromDisplayId)
-  userAnchorY = pulled.y
+  setUserAnchorY(pulled.y, screen.getDisplayMatching(pulled).id)
   w.setBounds(pulled)
+  if (circle) scheduleOrbSettle()
 }
 
 /**
@@ -5897,7 +5953,6 @@ function registerIpc(): void {
           if (islandResting) {
             const park = parkedOverlayBounds(layout, display)
             currentWidth = park.width
-            userAnchorY = park.y
             overlayCursorWatchHovering = false
             overlayParkLatched = false // the band moved: an earlier Hide's latch no longer applies
             applyOverlaySurfaceChrome()
@@ -5908,7 +5963,7 @@ function registerIpc(): void {
           } else {
             const b = win.getBounds()
             const position = overlayPositionForDisplay(b.width, b.height, layout, display, ISLAND_TOP_MARGIN)
-            userAnchorY = position.y
+            setUserAnchorY(position.y)
             win.setBounds({ ...b, ...position }, false)
           }
         }

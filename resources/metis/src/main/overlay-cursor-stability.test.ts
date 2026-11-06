@@ -16,7 +16,9 @@ import {
   overlayRestSize,
   recenterXForWidth,
   rightEdgeSidecarBounds,
+  hideParkWindowOpacity,
   resizeTopY,
+  settleOrbPosition,
   shouldIgnoreResizeWhilePeekResting,
   topClamp,
   type DisplayMetrics,
@@ -27,8 +29,10 @@ import {
   isIncompleteAskReveal,
   overlayRevealedContentHeight,
   overlayUsesHover,
-  rememberBarContentHeight
+  rememberBarContentHeight,
+  BAR_IDLE_HEIGHT_PX
 } from '@shared/overlay-chrome'
+import { OVERLAY_REST_BACKGROUND } from '@shared/settings-bounds'
 import {
   CIRCLE_REST_SHADOW_PAD_PX,
   minimizedCircleRestBounds,
@@ -61,7 +65,7 @@ function nativeHover(
   options: {
     rightEdge?: { resting: boolean; latched?: boolean; unhoveredRevealAt?: number | null }
     /** A top-center Bar the user dragged to `y` (the bar, or its Circle rest when `minimized`). */
-    bar?: { y: number; minimized: boolean }
+    bar?: { y: number; minimized: boolean; anchorY?: number; anchorDisplayId?: number }
   } = {}
 ) {
   const display = DISPLAY
@@ -76,6 +80,7 @@ function nativeHover(
   let bounds: Rect = rightEdge && !rightEdge.resting ? revealed : parked
   if (bar)
     bounds = bar.minimized ? { x: 874, y: bar.y, width: 51, height: 51 } : { x: 460, y: bar.y, width: 880, height: 120 }
+  let displayId = 1
   let cursor = { x: 900, y: 600 }
   let now = 0
   let parkPending = false
@@ -108,7 +113,7 @@ function nativeHover(
   const deps = {
     ...cursorWatch,
     win,
-    screen: { getDisplayMatching: () => display, getCursorScreenPoint: () => cursor },
+    screen: { getDisplayMatching: () => ({ ...display, id: displayId }), getCursorScreenPoint: () => cursor },
     performance: { now: () => now },
     overlayCursorWatchWanted: () => true,
     stopOverlayCursorWatch: () => {},
@@ -162,6 +167,10 @@ function nativeHover(
     hoverRestTop,
     topClamp,
     resizeTopY,
+    settleOrbPosition: (b: Rect, pad: number, areas: Rect[]) => settleOrbPosition(b, pad, areas),
+    BAR_IDLE_HEIGHT_PX,
+    OVERLAY_REST_BACKGROUND,
+    hideParkWindowOpacity,
     isOrbFullyVisible,
     CIRCLE_REST_SHADOW_PAD_PX,
     minimizedCircleRestBounds,
@@ -169,6 +178,7 @@ function nativeHover(
     overlayRestReportedHeight,
     parseOverlayOrbStyle,
     getSettings: () => ({ overlayOrbStyle: 'jakub' }),
+    getAllDisplaysForTest: () => [] as unknown[],
     recenterXForWidth,
     ISLAND_TOP_MARGIN: 8,
     RESIZE_EDGE_MARGIN: 8,
@@ -225,6 +235,11 @@ function nativeHover(
     '/** Collapse to / expand',
     'function resizeTo(height) {'
   )
+  const windowModeHandler = lift(
+    'function setWindowMode(): void {',
+    'const reveals = createRevealTrace',
+    'function setWindowMode() {'
+  )
   const pageRevealHandler = lift('function revealTopCenterHoverInPage(): void {', 'const revealController')
   // M2-0202 S3: the right-edge open rect (the Reader or the drawer), the show/hide toggle and the blur park.
   const boundsHandler = lift(
@@ -251,7 +266,9 @@ function nativeHover(
     let rightEdgeUnhoveredRevealAt = ${rightEdge?.unhoveredRevealAt ?? null};
     let currentWidth = ${bar ? bounds.width : 0};
     let lastBarHeight = 120;
-    let userAnchorY = ${bar ? bar.y : 0};
+    let userAnchorY = ${bar ? (bar.anchorY ?? bar.y) : 0};
+    let userAnchorDisplayId = ${bar?.anchorDisplayId ?? 1};
+    function setUserAnchorY(y, id) { userAnchorY = y; userAnchorDisplayId = y === null ? null : (id ?? screen.getDisplayMatching(win.getBounds()).id); }
     let overlayCursorWatchTimer = 1;
     function restoreBarWidth() {
       overlayParkLatched = false;
@@ -263,6 +280,9 @@ function nativeHover(
     ${layoutChangeHandler}
     ${moveHandler}
     ${resizeHandler}
+    ${windowModeHandler}
+    function settleOrbOnDisplay() {}
+    function scheduleOrbSettle() {}
     ${pageRevealHandler}
     ${boundsHandler}
     ${toggleHandler}
@@ -271,9 +291,10 @@ function nativeHover(
     function summon() { restoreBarWidth(); revealTopCenterHoverInPage(); }
     function reveal(reason) { noteReveal(reason); summon(); }
     function setMinimizedForTest(minimized, width) { isMinimized = minimized; currentWidth = width; }
-    return { setMinimizedForTest, tick: tickOverlayCursorWatch, park: parkOverlayAfterHideSpring, layoutChangePark: parkOverlayForLayoutChange, moveBy, resizeTo, summon, toggle: toggleOverlayVisibility, blur: parkRightEdgeReaderOnBlur };
+    return { setWindowMode, setMinimizedForTest, tick: tickOverlayCursorWatch, park: parkOverlayAfterHideSpring, layoutChangePark: parkOverlayForLayoutChange, moveBy, resizeTo, summon, toggle: toggleOverlayVisibility, blur: parkRightEdgeReaderOnBlur };
   `
   ) as (...args: unknown[]) => {
+    setWindowMode: () => void
     setMinimizedForTest: (minimized: boolean, width: number) => void
     tick: () => void
     park: (force?: boolean) => boolean
@@ -284,9 +305,8 @@ function nativeHover(
     toggle: (reason: 'hotkey' | 'tray') => void
     blur: () => void
   }
-  const { setMinimizedForTest, tick, park, layoutChangePark, moveBy, resizeTo, summon, toggle, blur } = build(
-    ...Object.values(deps)
-  )
+  const { setWindowMode, setMinimizedForTest, tick, park, layoutChangePark, moveBy, resizeTo, summon, toggle, blur } =
+    build(...Object.values(deps))
   return {
     tick(at: number, y: number): void {
       now = at
@@ -346,6 +366,14 @@ function nativeHover(
       cursor = point
       summon()
     },
+    /** The Settings surface closes onto the Bar (setWindowMode), from the window as `place`d. */
+    setWindowMode,
+    place(rect: Rect): void {
+      bounds = rect
+    },
+    setDisplay(id: number): void {
+      displayId = id
+    },
     /** What setMinimizedWidth sets before it calls resizeTo (the Circle rest or the full bar). */
     setMinimized: setMinimizedForTest,
     /** The renderer's content-height report (windowResize). */
@@ -383,6 +411,39 @@ describe('a dragged Bar and its Circle rest keep the y the user chose', () => {
     hover.resizeTo(144)
     expect(hover.state().bounds).toMatchObject({ y: 600, width: 880, height: 144 })
     expect(hover.state().setBoundsCalls.every((b) => b.y === 600)).toBe(true)
+  })
+})
+
+describe('toasts and prompts in the Circle rest keep their own height; the circle stays pinned otherwise', () => {
+  it('a hugged 400x120 toast is 400x120, and the window is back to 51x51 when it closes', () => {
+    const hover = nativeHover({ bar: { y: 600, minimized: true } })
+    hover.setMinimized(true, 410) // IPC.windowResize: the toast's width report widens the minimized window
+    hover.resizeTo(120)
+    expect(hover.state().bounds).toMatchObject({ y: 600, width: 410, height: 120 })
+    hover.setMinimized(true, 51) // the toast closed: the pill reports the circle width again
+    hover.resizeTo(55)
+    expect(hover.state().bounds).toMatchObject({ y: 600, width: 51, height: 51 })
+  })
+})
+
+describe('the y anchor has one source of truth', () => {
+  it('Settings close from a Bar dragged to y=600 writes y=600 in its first setBounds', () => {
+    const hover = nativeHover({ bar: { y: 600, minimized: false } })
+    hover.place({ x: 460, y: 47, width: 880, height: 800 }) // the Settings sheet sits at the top
+    hover.setMinimized(false, 880)
+    hover.setWindowMode()
+    expect(hover.state().setBoundsCalls[0]).toMatchObject({ y: 600 })
+  })
+
+  it('an anchor set on another display is ignored once the window is on a different one', () => {
+    // anchor 1300 on a tall external (display 2); the reconciler moved the window to the laptop (display 1)
+    const hover = nativeHover({ bar: { y: 300, minimized: false, anchorY: 1300, anchorDisplayId: 2 } })
+    hover.resizeTo(144)
+    expect(hover.state().bounds.y).not.toBe(1300)
+    expect(hover.state().bounds.y).toBeLessThan(700)
+    hover.setDisplay(2)
+    hover.resizeTo(150)
+    expect(hover.state().bounds.y).toBeGreaterThan(900) // on the display the anchor belongs to, it applies
   })
 })
 

@@ -17,7 +17,7 @@ describe('resizeTo and moveBy keep a dragged orb where the user put it', () => {
 
   it('resizeTo derives y from the user anchor, not a bare topClamp', () => {
     expect(resize).toMatch(/resizeTopY\(/)
-    expect(resize).toMatch(/anchorY: userAnchorY/)
+    expect(resize).toMatch(/userAnchorDisplayId === display\.id \? userAnchorY : null/)
     expect(resize).not.toMatch(/: topClamp\(layout, metrics, ISLAND_TOP_MARGIN\)/)
   })
 
@@ -27,5 +27,12 @@ describe('resizeTo and moveBy keep a dragged orb where the user put it', () => {
 
   it('the circle keeps the whole orb on a display while dragged', () => {
     expect(move).toMatch(/isOrbFullyVisible\(/)
+    expect(move).toMatch(/d\.bounds/) // the drag crosses on the union of bounds; settle uses work areas
+  })
+
+  it('Hide/Island parking never overwrites the Bar anchor, and setWindowMode/restoreBarWidth use resizeTopY', () => {
+    expect(index).not.toMatch(/userAnchorY = park\.y/)
+    expect(slice('function setWindowMode(): void {', 'const reveals = createRevealTrace')).toMatch(/resizeTopY\(/)
+    expect(slice('function restoreBarWidth(): void {', 'function repairOverlayBoundsForReveal')).toMatch(/resizeTopY\(/)
   })
 })

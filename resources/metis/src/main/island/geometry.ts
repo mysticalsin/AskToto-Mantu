@@ -549,6 +549,29 @@ export function isOrbFullyVisible(
 }
 
 /**
+ * Where a settled Circle rest lands: fully on ONE display's work area (the one it overlaps most), never on a
+ * menu-bar strip, the Dock, or a seam. Positions already fully inside that work area are returned unchanged.
+ */
+export function settleOrbPosition(win: Rect, pad: number, workAreas: Rect[]): { x: number; y: number } {
+  let best = workAreas[0]
+  let bestArea = -1
+  for (const wa of workAreas) {
+    const w = Math.min(win.x + win.width, wa.x + wa.width) - Math.max(win.x, wa.x)
+    const h = Math.min(win.y + win.height, wa.y + wa.height) - Math.max(win.y, wa.y)
+    const area = w > 0 && h > 0 ? w * h : 0
+    if (area > bestArea) {
+      bestArea = area
+      best = wa
+    }
+  }
+  if (!best) return { x: win.x, y: win.y }
+  return {
+    x: clampAxisMargin(win.x, win.width, best.x, best.width, win.width - pad),
+    y: clampAxisMargin(win.y, win.height, best.y, best.height, win.height - pad)
+  }
+}
+
+/**
  * Exclusive onboarding stage: cover the display. Width/height are never smaller than the work
  * area (Tony live fail: 880×816 card at Y=39). `bounds.y = 0` is correct HERE — the stage owns
  * the display. After `onboardingDone`, hide/island also rest at `bounds.y` (the notch strip)
