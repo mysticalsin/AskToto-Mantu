@@ -115,6 +115,7 @@ describe('MQA-196 — a renderer crash restores the overlay geometry, not just t
       // after the WebContents is gone (MQA-340).
       'const selfWebContents = self.webContents',
       'const selfOwner = { window: self, webContents: selfWebContents, webContentsId: selfWebContents.id }',
+      'const orbDrag = { end: () => {} }',
       'const onboardingExclusiveLive = () => false',
       'const overlayRendererUrl = () => "file:///fixture/renderer/index.html"',
       ''
@@ -222,7 +223,8 @@ describe('MQA-197 — the overlay height is re-clamped whenever it changes displ
   async function overlay(
     bounds: Rect,
     screen: ReturnType<typeof fakeScreen>,
-    minimized = false
+    minimized = false,
+    orbStyle = 'jakub'
   ): Promise<{ bounds: () => Rect; moveBy: (dx: number, dy: number) => void; endDrag: () => void }> {
     // Starts at the clampHeight wrapper (clampAxis/clampAxisMargin are now direct imports from
     // island/geometry.ts, not local functions — nothing left to lift for them).
@@ -252,7 +254,7 @@ describe('MQA-197 — the overlay height is re-clamped whenever it changes displ
       'const parkedHoverReanchor = () => null',
       'const getDisplayMetrics = () => ({})',
       'const ISLAND_TOP_MARGIN = 8',
-      'const getSettings = () => ({ overlayOrbStyle: "jakub" })',
+      'const getSettings = () => ({ overlayOrbStyle: stubs.orbStyle ?? "jakub" })',
       'let overlayCursorWatchHovering = false',
       'function parkOverlayAfterHideSpring() {}',
       ''
@@ -281,6 +283,7 @@ describe('MQA-197 — the overlay height is re-clamped whenever it changes displ
       overlayUsesHover,
       createOverlayReconciler,
       createOrbDrag,
+      orbStyle,
       isMinimized: minimized,
       isOrbFullyVisible,
       overlayOrbRestIsCircle,
@@ -354,6 +357,20 @@ describe('MQA-197 — the overlay height is re-clamped whenever it changes displ
     const b = win.bounds()
     expect(isOrbFullyVisible(b.x, b.y, 51, 51, [LAPTOP.workArea], CIRCLE_REST_SHADOW_PAD_PX / 2)).toBe(true)
     vi.useRealTimers()
+  })
+
+  it('a non-circle minimized style keeps its edge behaviour: no drag-end settle', async () => {
+    const LAPTOP: Display = {
+      id: 1,
+      bounds: { x: 0, y: 0, width: 1440, height: 900 },
+      workArea: { x: 0, y: 25, width: 1440, height: 875 }
+    }
+    const win = await overlay({ x: 600, y: 10, width: 51, height: 51 }, fakeScreen([LAPTOP]), true, 'bar')
+    win.endDrag()
+    expect(win.bounds().y).toBe(10)
+    const circle = await overlay({ x: 600, y: 10, width: 51, height: 51 }, fakeScreen([LAPTOP]), true, 'jakub')
+    circle.endDrag()
+    expect(circle.bounds().y).toBeGreaterThanOrEqual(20)
   })
 
   it('the orb drags across two side-by-side displays with a Dock on the shared edge', async () => {

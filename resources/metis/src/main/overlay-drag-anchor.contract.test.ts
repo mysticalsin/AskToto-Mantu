@@ -44,4 +44,11 @@ describe('resizeTo and moveBy keep a dragged orb where the user put it', () => {
     const hook = readFileSync(join(__dirname, '../renderer/src/lib/window-drag.ts'), 'utf8')
     expect(hook).toMatch(/onEnd: \(\) => void window\.toto\.windowMoveBy\(0, 0, true\)/)
   })
+
+  it('a renderer that dies or wedges mid-drag ends the drag; no timer runs during a live drag', () => {
+    expect(index).toMatch(/orbDrag\.end\(\) \/\/ a wedged renderer/)
+    expect(index).toMatch(/app\.on\('render-process-gone'[\s\S]*?orbDrag\.end\(\)/)
+    expect(slice('function setMinimizedWidth(', 'const leavingPill')).toMatch(/orbDrag\.end\(\)/)
+    expect(index).toMatch(/enabled: \(\) =>[\s\S]*?overlayOrbRestIsCircle/)
+  })
 })

@@ -8,7 +8,7 @@ const WORK: Rect[] = [
   { x: 560, y: 1465, width: 1440, height: 875 }
 ]
 
-function setup(start: Rect) {
+function setup(start: Rect, enabled = true) {
   let bounds = { ...start }
   const settled: Rect[] = []
   const writes: Rect[] = []
@@ -21,11 +21,10 @@ function setup(start: Rect) {
         writes.push({ ...b })
       }
     }),
-    isMinimized: () => true,
+    enabled: () => enabled,
     workAreas: () => WORK,
     pad: 5,
-    onSettled: (b) => settled.push(b),
-    fallbackMs: 2000
+    onSettled: (b) => settled.push(b)
   })
   return {
     drag,
@@ -75,21 +74,37 @@ describe('orb drag settle follows the drag-end signal, not a timer', () => {
     expect(t.get().y).toBeGreaterThanOrEqual(1460)
   })
 
-  it('the fallback settles after a renderer that went silent mid-drag', () => {
+  it('a 5s hold mid-drag does not settle (no timer during a live drag)', () => {
     const t = setup(STRIP)
     t.drag.moved()
-    vi.advanceTimersByTime(1900)
+    vi.advanceTimersByTime(5000)
     expect(t.writes).toEqual([])
-    vi.advanceTimersByTime(200)
+    expect(t.get().y).toBe(1450)
+  })
+
+  it('a renderer-health event (render-process-gone / unresponsive) ends the drag and settles', () => {
+    const t = setup(STRIP)
+    t.drag.moved()
+    t.drag.end() // main wires end() to both events
+    expect(t.get().y).toBeGreaterThanOrEqual(1460)
+    t.drag.resized() // dragActive is cleared: the next resize settles normally
+  })
+
+  it('after a lost drag end, the next non-drag change clears the stuck active flag', () => {
+    const t = setup(STRIP)
+    t.drag.moved()
+    t.drag.end()
+    t.set({ ...STRIP })
+    t.drag.resized()
     expect(t.get().y).toBeGreaterThanOrEqual(1460)
   })
 
-  it('every move re-arms the fallback, so a live drag never hits it', () => {
-    const t = setup(STRIP)
-    for (let i = 0; i < 5; i++) {
-      t.drag.moved()
-      vi.advanceTimersByTime(1500)
-    }
+  it('a non-circle style (disabled) never moves the window, on end or resize', () => {
+    const t = setup(STRIP, false)
+    t.drag.moved()
+    t.drag.end()
+    t.drag.resized()
     expect(t.writes).toEqual([])
+    expect(t.get().y).toBe(1450)
   })
 })

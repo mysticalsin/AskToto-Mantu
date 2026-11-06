@@ -81,6 +81,7 @@ function nativeHover(
   if (bar)
     bounds = bar.minimized ? { x: 874, y: bar.y, width: 51, height: 51 } : { x: 460, y: bar.y, width: 880, height: 120 }
   let displayId = 1
+  let orbStyle = 'jakub'
   let orbWork: Rect = DISPLAY.workArea
   const orbDragCalls: string[] = []
   let cursor = { x: 900, y: 600 }
@@ -185,7 +186,7 @@ function nativeHover(
     overlayOrbRestIsCircle,
     overlayRestReportedHeight,
     parseOverlayOrbStyle,
-    getSettings: () => ({ overlayOrbStyle: 'jakub' }),
+    getSettings: () => ({ overlayOrbStyle: orbStyle }),
     getAllDisplaysForTest: () => [] as unknown[],
     recenterXForWidth,
     ISLAND_TOP_MARGIN: 8,
@@ -289,7 +290,7 @@ function nativeHover(
     ${moveHandler}
     ${resizeHandler}
     ${windowModeHandler}
-    const orbDrag = createOrbDrag({ window: () => win, isMinimized: () => isMinimized, workAreas: () => [orbWorkArea()], pad: 5, onSettled: () => {} });
+    const orbDrag = createOrbDrag({ window: () => win, enabled: () => isMinimized && overlayOrbRestIsCircle(liveOverlayLayout(), parseOverlayOrbStyle(getSettings().overlayOrbStyle)), workAreas: () => [orbWorkArea()], pad: 5, onSettled: () => {} });
     for (const name of ['moved', 'resized', 'end']) { const real = orbDrag[name]; orbDrag[name] = () => { orbDragCalls.push(name); real() } }
     ${pageRevealHandler}
     ${boundsHandler}
@@ -394,6 +395,9 @@ function nativeHover(
       orbWork = rect
     },
     orbDragCalls,
+    setOrbStyle(style: string): void {
+      orbStyle = style
+    },
     place(rect: Rect): void {
       bounds = rect
     },
@@ -475,6 +479,24 @@ describe('the Circle rest settles from the real orbDrag, on drag end or a resize
     hover.endDrag()
     expect(hover.state().bounds.y).toBeGreaterThanOrEqual(695)
   })
+})
+
+describe('the drag-end settle is gated on the Circle style', () => {
+  const BELOW = { x: 0, y: 700, width: 1800, height: 400 }
+  for (const [style, settles] of [
+    ['jakub', true],
+    ['obsidian', true],
+    ['bar', false]
+  ] as const) {
+    it(`style ${style}: the drag end ${settles ? 'settles' : 'leaves the window alone'}`, () => {
+      const hover = nativeHover({ bar: { y: 600, minimized: true } })
+      hover.setOrbStyle(style)
+      hover.setOrbWorkArea(BELOW)
+      hover.endDrag()
+      if (settles) expect(hover.state().bounds.y).toBeGreaterThanOrEqual(695)
+      else expect(hover.state().bounds.y).toBe(600)
+    })
+  }
 })
 
 describe('the y anchor has one source of truth', () => {

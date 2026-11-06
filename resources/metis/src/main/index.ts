@@ -3272,6 +3272,7 @@ function createWindow(targetDisplay?: Electron.Display): void {
   win.on('unresponsive', () => {
     if (win !== self) return
     responsiveness.markUnresponsive()
+    orbDrag.end() // a wedged renderer cannot send its drag end
     mainLog.warn('[renderer-unresponsive] overlay renderer stopped responding')
     auditLog('app.unresponsive', { kind: 'overlay' })
   })
@@ -3566,6 +3567,7 @@ function resizeTo(height: number): void {
 /** Collapse to / expand from the control mini-pill by switching the window width; the renderer's
  *  auto-resize then settles the height to whichever surface is shown. */
 function setMinimizedWidth(narrow: boolean): void {
+  orbDrag.end() // a collapse/expand is a non-drag window change: it clears a lost drag end
   if (onboardingExclusiveLive()) return
   // Hide/Island: ignore collapse. Do not grow a pill and do not jump layout to Bar.
   if (narrow && !overlayAllowsMinimize(liveOverlayLayout())) return
@@ -4911,7 +4913,8 @@ function refitToDisplay(next: Electron.Rectangle, fromDisplayId: number): Electr
 
 const orbDrag = createOrbDrag({
   window: () => win,
-  isMinimized: () => isMinimized,
+  enabled: () =>
+    isMinimized && overlayOrbRestIsCircle(liveOverlayLayout(), parseOverlayOrbStyle(getSettings().overlayOrbStyle)),
   workAreas: () => screen.getAllDisplays().map((d) => d.workArea),
   pad: CIRCLE_REST_SHADOW_PAD_PX / 2,
   onSettled: (b) => setUserAnchorY(b.y, screen.getDisplayMatching(b).id)
@@ -9040,6 +9043,10 @@ function registerIpc(): void {
       if (end === true) orbDrag.end()
       else moveBy(dx, dy)
     }
+  })
+  // A dead renderer cannot send its drag end (a wedged one is handled in the 'unresponsive' handler).
+  app.on('render-process-gone', (_e, wc) => {
+    if (win && wc === win.webContents) orbDrag.end()
   })
   ipcMain.handle(IPC.windowHide, (e) => {
     assertMainWindow(e)
