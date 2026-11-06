@@ -3,8 +3,8 @@
  * It owns the one click-versus-drag decision (`dragged`): a press that crossed the dead zone is a drag, so its
  * trailing click is swallowed and never expands or activates anything; a press that did not is a click.
  *
- * - The drag starts only after the dead zone and its baseline is the crossing point, so the window never jumps
- *   by the dead-zone travel on the first move.
+ * - The drag starts only after the dead zone, and the crossing move carries the full accumulated delta from the
+ *   press point, so the grab point stays exactly under the pointer for the whole drag (no trailing offset).
  * - Moves are summed and flushed once per scheduled frame, plus a trailing flush, so a pointer that pauses
  *   still lands its last delta; pointerup flushes at once.
  * - A move with the primary button up (a missed pointerup) ends the drag; cancel (pointercancel, lost
@@ -56,6 +56,13 @@ export function createWindowDragController(deps: WindowDragDeps): WindowDragCont
     pendingDy = 0
     deps.send(dx, dy)
   }
+  const scheduleFlush = (): void => {
+    if (cancelScheduled) return
+    cancelScheduled = deps.schedule(() => {
+      cancelScheduled = null
+      flush()
+    })
+  }
   const end = (): void => {
     flush() // land any still-buffered delta so the last few px of a drag are never dropped
     state = 'idle'
@@ -82,20 +89,18 @@ export function createWindowDragController(deps: WindowDragDeps): WindowDragCont
         if (Math.abs(p.x - origin.x) + Math.abs(p.y - origin.y) < deps.deadZonePx()) return false
         state = 'dragging'
         didDrag = true
-        last = { x: p.x, y: p.y }
         deps.onStart?.()
         deps.capture?.(p.pointerId)
+        pendingDx = p.x - origin.x
+        pendingDy = p.y - origin.y
+        last = { x: p.x, y: p.y }
+        scheduleFlush()
         return true
       }
       pendingDx += p.x - last.x
       pendingDy += p.y - last.y
       last = { x: p.x, y: p.y }
-      if (!cancelScheduled) {
-        cancelScheduled = deps.schedule(() => {
-          cancelScheduled = null
-          flush()
-        })
-      }
+      scheduleFlush()
       return true
     },
     release: () => {

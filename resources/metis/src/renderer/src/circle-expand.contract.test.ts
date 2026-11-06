@@ -50,7 +50,7 @@ describe('circle-expand: click Expand Métis must not snap back', () => {
     // A click that never crossed the dead zone reaches onClick; the click that ends a drag is swallowed in the
     // hook's onClickCapture (window-drag-controller.test.ts). No second component-level flag.
     expect(orb).toMatch(/onClick=\{onActivate\}/)
-    expect(orb).toMatch(/useWindowDrag\(undefined, \{ armOnControls: true, deadZonePx: 14 \}\)/)
+    expect(orb).toMatch(/useWindowDrag\(undefined, \{ armOnControls: true, deadZonePx: 3 \}\)/)
     expect(orb).not.toMatch(/dragMovedRef|runOrbPillActivate/)
     expect(pill).toMatch(/onActivate=\{onExpand\}/)
     expect(pill).toMatch(/ariaLabel="Expand Métis"/)

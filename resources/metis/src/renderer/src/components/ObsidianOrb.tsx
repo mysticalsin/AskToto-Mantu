@@ -41,7 +41,7 @@ export function ObsidianOrb({
   latestStateRef.current = orbState
   // The drag hook owns the one click-versus-drag decision: it swallows the click that ends a real drag, so a
   // click that reaches onClick is always a click.
-  const drag = useWindowDrag(undefined, { armOnControls: true, deadZonePx: 14 })
+  const drag = useWindowDrag(undefined, { armOnControls: true, deadZonePx: 3 })
 
   useLayoutEffect(() => {
     const canvas = canvasRef.current
