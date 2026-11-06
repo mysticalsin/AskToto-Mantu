@@ -119,7 +119,7 @@ Contracts: `docs/design/BAR-PILL.md`, `docs/design/ORB-SELECTION.md`, `docs/desi
 
 ### 3.3 Settings is a surface, not a leftover
 
-Opening Settings from tray, dock, hotkey, or IPC applies `applySettingsSurface` first: **880×800** minimum at `islandSafeTop`, background `#120022`. Never Hide 8×2. Never Island peek. Never a crushed Modes & Display strip (MQA-286). Custom instructions must scroll to the last row.
+Opening Settings from tray, dock, hotkey, or IPC applies `applySettingsSurface` first: **880×800** minimum at `islandSafeTop`, sheet surface `#120022` (painted by the sheet; the window stays transparent). Never Hide 8×2. Never Island peek. Never a crushed Modes & Display strip (MQA-286). Custom instructions must scroll to the last row.
 
 Closing Settings `leaveSettingsSurface` then parks. Hide/Island force-park on became-idle (`shouldForceParkOnBecameIdle`). Forbidden flash colors: `#fff`, `#ffffff`, `#000`, `#000000` (MQA-288). Rest stays `#00000000`.
 

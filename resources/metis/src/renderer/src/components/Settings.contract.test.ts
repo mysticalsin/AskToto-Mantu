@@ -10,6 +10,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { describe, it, expect } from 'vitest'
+import { SETTINGS_SHEET_FRAME_CLASS } from '../ui/PanelLoading'
 import { sourceIndexOf } from '../../../../scripts/lib/source-layout'
 import { readModuleSource } from '../../../test-helpers/module-source'
 import {
@@ -623,7 +624,8 @@ describe('Settings placement-aware overlay controls', () => {
 
 describe('Settings from M scrolls the full surface', () => {
   it('fills the 880×800 window and scrolls cl-content end to end', () => {
-    expect(source).toMatch(/cl-root flex h-full min-h-0/)
+    expect(source).toMatch(/className=\{SETTINGS_SHEET_FRAME_CLASS\}/)
+    expect(SETTINGS_SHEET_FRAME_CLASS).toMatch(/cl-root settings-sheet flex h-full min-h-0/)
     expect(source).toMatch(/className=\{SETTINGS_CONTENT_SCROLL_CLASS\}/)
     expect(source).toMatch(/cl-content scroll-thin min-h-0 flex-1 overflow-y-auto overflow-x-hidden/)
     expect(source).not.toMatch(/max-h-\[480px\]/)

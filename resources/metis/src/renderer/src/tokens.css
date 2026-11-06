@@ -85,6 +85,8 @@
     inset 0 0.5px 0 var(--color-rim-light);
   --shadow-panel: 0 16px 48px rgba(0, 0, 0, 0.5), 0 4px 28px rgba(127, 0, 218, 0.12),
     inset 0 1px 0 var(--color-rim-light);
+  /* Settings sheet: the overlay window gutter is 6px (p-1.5), so the sheet shadow stays inside it (offset + blur <= 6). */
+  --shadow-sheet: 0 1px 4px rgba(0, 0, 0, 0.45), inset 0 1px 0 var(--color-rim-light);
   --shadow-float: 0 4px 16px rgba(0, 0, 0, 0.35);
 
   /* Screen marks (G45, DESIGN.md "Transient pointers"): an accent stroke inside a dark halo reads on any app. */
@@ -114,6 +116,7 @@
   /* ── Settings window theme: Cluely's two-pane layout, recolored to Mantu purple ──────────────
      Mantu palette: Bright Purple #7F00DA, Primary Purple #6600AE, Dark #1A0033, white text. No yellow.
      Used only by the Settings window (.cl-* surfaces). The overlay bar/panel use the glass system. */
+  --settings-sheet-bg: #120022; /* the Settings sheet surface; the overlay window behind it stays transparent */
   --cl-bg: #14012a; /* app shell — solid Mantu purple-black */
   --cl-background: #1a0033; /* content pane — Mantu Dark */
   --cl-foreground: #ffffff;

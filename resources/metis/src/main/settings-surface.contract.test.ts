@@ -170,7 +170,9 @@ describe('DESIGN.md Settings surface matches the north star', () => {
 
 describe('MQA-288 — no-flash contract on Settings open/close and overlay rest', () => {
   it('Settings uses dark glass; rest and Hide park stay transparent; never white or #000', () => {
-    expect(index).toMatch(/setBackgroundColor\(SETTINGS_SURFACE_BACKGROUND\)/)
+    // Settings keeps the window transparent; the sheet paints #120022 (no black box behind the rounded sheet).
+    expect(index).not.toMatch(/setBackgroundColor\(SETTINGS_SURFACE_BACKGROUND\)/)
+    expect(index).toMatch(/applySettingsSurfaceChrome\(chrome\)/)
     expect(index).toMatch(/setBackgroundColor\(OVERLAY_REST_BACKGROUND\)/)
     expect(index).toMatch(/rememberBarContentHeight/)
     // Exclusive first paint uses overlayWindowChrome, not an inline onboarding ternary.

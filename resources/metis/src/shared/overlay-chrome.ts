@@ -225,7 +225,8 @@ export function isSettingsSlabInsteadOfAsk(input: {
 
 /**
  * Tony live FAIL: Overlay=Bar, Settings closed, gray Settings-like slab under the bar
- * (window still settings-tall and/or SETTINGS_SURFACE_BACKGROUND leftover).
+ * (window still settings-tall and/or SETTINGS_SURFACE_BACKGROUND leftover; the window itself is never filled
+ * with it any more, so a window fill of that colour is always a leftover).
  */
 export function isBarIdleGhostPanel(input: {
   layout: string
@@ -238,6 +239,12 @@ export function isBarIdleGhostPanel(input: {
   if (input.layout !== 'bar' || input.settingsSurfaceOpen) return false
   if (input.background === SETTINGS_SURFACE_BACKGROUND) return true
   return isSettingsTallHeight(input.height)
+}
+
+/** Tony live FAIL: Settings open, a near-black rectangle behind the rounded sheet. The overlay window must stay
+ *  transparent (alpha 00); the sheet frame paints SETTINGS_SURFACE_BACKGROUND. */
+export function isSettingsBlackBox(input: { settingsSurfaceOpen: boolean; background: string }): boolean {
+  return input.settingsSurfaceOpen && !/^#[0-9a-f]{6}00$/i.test(input.background.trim())
 }
 
 /** Ultron 2026-09-06: top-edge hover opened this stub instead of the 880 Ask bar. */

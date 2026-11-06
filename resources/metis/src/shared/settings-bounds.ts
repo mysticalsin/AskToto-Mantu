@@ -8,7 +8,8 @@ export const SETTINGS_WINDOW_MIN = { width: 880, height: 800 } as const
 /** Totos-Mac live 1.8.3 Cmd+, / Bar Settings while Hide/Island (x=460 y=39 w=880 h=325). */
 export const TONY_LIVE_SETTINGS_CRUSH = { x: 460, y: 39, width: 880, height: 325 } as const
 
-/** Dark glass, not white and not solid black. Used while the Settings surface is up. */
+/** Dark glass, not white and not solid black. Painted by the Settings sheet itself (`--settings-sheet-bg`); the
+ *  frameless overlay window stays transparent while Settings is up, or the gutter and corners go black. */
 export const SETTINGS_SURFACE_BACKGROUND = '#120022'
 
 /** Transparent overlay rest. Hide park and Island peek stay see-through. */

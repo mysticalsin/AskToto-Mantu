@@ -1,3 +1,4 @@
+import { OVERLAY_REST_BACKGROUND } from '@shared/settings-bounds'
 import { clampHeight, type Rect } from './geometry'
 
 /** The native calls the overlay surface makes; an Electron BrowserWindow satisfies it. */
@@ -49,6 +50,13 @@ export function applyRestChrome(chrome: OverlayChromeSetter, background: string,
   chrome.setBackgroundColor(background)
 }
 
+/** Settings chrome: the window stays transparent at opacity 1 and the sheet paints its own #120022 surface. An
+ *  opaque window fill painted the gutter, the rounded corner wedges and the shadow area as a black rectangle. */
+export function applySettingsSurfaceChrome(chrome: OverlayChromeSetter): void {
+  chrome.setBackgroundColor(OVERLAY_REST_BACKGROUND)
+  chrome.setOpacity(1)
+}
+
 /** Reveal order: bounds, then visibility, then chrome. The window keeps its parked opacity (0 for Hide) and
  *  stays hidden until it has its revealed bounds, so the parked frame is never shown and then resized as a
  *  second hard cut. Bounds the window already has (below the notch, or the open drawer) are not re-applied,
@@ -73,8 +81,7 @@ export function fitSettingsSurface(open: Rect, workAreaHeight: number, minHeight
   return { ...open, height: clampHeight(contentHeight, workAreaHeight, minHeight) }
 }
 
-/** Settings resizes before its opaque chrome: applied first, the Settings background painted the old bar or
- *  park bounds as a dark slab for a frame. */
+/** Settings resizes before its chrome (opacity 1): applied first, the old bar or park bounds showed for a frame. */
 export function openOverlaySettingsSurface(w: OverlaySurfaceWindow, rect: Rect, applyChrome: () => void): void {
   w.setBounds(rect, false)
   applyChrome()

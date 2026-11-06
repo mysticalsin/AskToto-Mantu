@@ -92,6 +92,7 @@ import { PROFILE_CREDENTIAL_STORE, isProfileUnlockError } from './credential-sto
 import { pickReadyProvider } from './provider-readiness'
 import { haltAllOnboardingAudio, unlockOnboardingAudio } from '../../lib/onboarding-music'
 import { readLastSettingsPane, writeLastSettingsPane } from '../../lib/settings-last-pane'
+import { SETTINGS_SHEET_FRAME_CLASS } from '../../ui/PanelLoading'
 
 // Kept importable from here: its focused tests and callers predate the move to features/settings.
 export { pickReadyProvider, screenRecordingJustGranted }
@@ -483,7 +484,7 @@ export function Settings({
   }, [tab])
 
   return (
-    <div className="cl-root flex h-full min-h-0 w-full flex-col overflow-hidden rounded-2xl shadow-[var(--shadow-panel)] text-[color:var(--cl-foreground)]">
+    <div className={SETTINGS_SHEET_FRAME_CLASS}>
       {/* Draggable header — sits directly under the always-visible Métis bar */}
       <header className="cl-header drag flex h-11 shrink-0 items-center gap-2 rounded-t-2xl px-3.5">
         <MetisMark size={18} />

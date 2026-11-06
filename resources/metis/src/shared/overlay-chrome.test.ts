@@ -30,6 +30,7 @@ import {
   isSettingsTallHeight,
   rememberBarContentHeight,
   isBarIdleGhostPanel,
+  isSettingsBlackBox,
   overlayShowsSettingsSheet,
   overlayActivateOpensSettings,
   askRevealHeight,
@@ -38,7 +39,7 @@ import {
   isFullAskReveal,
   parseOverlayLayout
 } from './overlay-chrome'
-import { SETTINGS_SURFACE_BACKGROUND } from './settings-bounds'
+import { OVERLAY_REST_BACKGROUND, SETTINGS_SURFACE_BACKGROUND } from './settings-bounds'
 
 describe('overlay chrome modes', () => {
   it('keeps the persisted layout vocabulary placement-independent', () => {
@@ -330,5 +331,14 @@ describe('overlay chrome modes', () => {
     expect(overlaySurfaceSettingsChanged(topHide, { ...topHide, overlayPlacement: 'right-edge' })).toBe(true)
     expect(overlaySurfaceSettingsChanged(topHide, { ...topHide, overlayLayout: 'island' })).toBe(true)
     expect(overlaySurfaceSettingsChanged(topHide, { ...topHide })).toBe(false)
+  })
+})
+
+describe('Settings black box (opaque window fill behind the rounded sheet)', () => {
+  it('Settings open needs a transparent window fill; the sheet paints the surface', () => {
+    expect(isSettingsBlackBox({ settingsSurfaceOpen: true, background: SETTINGS_SURFACE_BACKGROUND })).toBe(true)
+    expect(isSettingsBlackBox({ settingsSurfaceOpen: true, background: '#000000' })).toBe(true)
+    expect(isSettingsBlackBox({ settingsSurfaceOpen: true, background: OVERLAY_REST_BACKGROUND })).toBe(false)
+    expect(isSettingsBlackBox({ settingsSurfaceOpen: false, background: SETTINGS_SURFACE_BACKGROUND })).toBe(false)
   })
 })

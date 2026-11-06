@@ -81,7 +81,9 @@ CLI install, CLI session). R17 (vault last4) is Operator. Do not implement `#key
    Scrollable. Two modes: ANSWER (streamed markdown via streamdown) · LISTEN
    (live transcript left/right speaker + AI Suggestions cards).
 3. **Settings** — a real surface, never a leftover bar. Minimum **880×800** at `islandSafeTop`,
-   background `#120022`. Tray, dock, hotkey, and IPC all call `applySettingsSurface` first. Never
+   sheet surface `#120022`. The window stays transparent (`#00000000`) while Settings is open: the
+   rounded sheet frame paints `#120022` itself (`.settings-sheet`) with a shadow that fits the 6px
+   gutter, so no opaque rectangle shows behind it. Tray, dock, hotkey, and IPC all call `applySettingsSurface` first. Never
    Hide 8×2. Never Island peek. Never the live 880×325 Cmd+, crush. Closing Settings
    `leaveSettingsSurface` then parks. Identity pass lives here ([`IDENTITY-CARD.md`](IDENTITY-CARD.md)).
 4. **Review / recap** — drops below the bar in the same Panel shell as History / Agenda / Brain.

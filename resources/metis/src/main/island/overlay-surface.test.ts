@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { hideParkWindowOpacity, rightEdgeSidecarBounds, settingsOpenRect, type DisplayMetrics, type Rect } from './geometry'
 import {
   applyRestChrome,
+  applySettingsSurfaceChrome,
   fitSettingsSurface,
   openOverlaySettingsSurface,
   revealOverlaySurface,
@@ -73,8 +74,7 @@ function chromeFor(w: OverlaySurfaceWindow, surface: { settingsOpen: boolean; pa
   return () => {
     const chrome = skipUnchangedChrome(w)
     if (surface.settingsOpen) {
-      chrome.setBackgroundColor(SETTINGS_SURFACE_BACKGROUND)
-      chrome.setOpacity(1)
+      applySettingsSurfaceChrome(chrome)
       return
     }
     chrome.setBackgroundColor(OVERLAY_REST_BACKGROUND)
@@ -149,20 +149,42 @@ describe('M2-0431 applyOverlaySurfaceChrome skips unchanged values', () => {
 })
 
 describe('M2-0431 Settings never shows an opaque slab before its resize', () => {
-  it('opening Settings from a parked Hide resizes before the opaque background and opacity 1', () => {
+  it('opening Settings from a parked Hide resizes before opacity 1', () => {
     const rect = settingsOpenRect(DISPLAY, 8)
     const { w, calls, state } = mockWindow()
     openOverlaySettingsSurface(w, rect, chromeFor(w, SETTINGS))
-    before(calls, 'setBounds', `setBackgroundColor:${SETTINGS_SURFACE_BACKGROUND}`)
     before(calls, 'setBounds', 'setOpacity:1')
     expect(state.bounds).toEqual(rect)
   })
 
-  it('opening Settings from a revealed bar resizes before the opaque background', () => {
+  it('opening Settings from a revealed bar resizes and keeps the window transparent', () => {
     const { w, calls } = mockWindow({ bounds: REVEALED_BAR, opacity: 1 })
     openOverlaySettingsSurface(w, settingsOpenRect(DISPLAY, 8), chromeFor(w, SETTINGS))
-    before(calls, 'setBounds', `setBackgroundColor:${SETTINGS_SURFACE_BACKGROUND}`)
-    expect(calls).not.toContain('setOpacity:1')
+    expect(calls).toEqual(['setBounds'])
+  })
+})
+
+describe('Settings paints on the sheet, never as a window fill (black box behind the rounded sheet)', () => {
+  // The window is frameless and transparent: an opaque window fill paints the gutter, the sheet's corner
+  // wedges and its shadow area as a near-black rectangle. The sheet frame carries #120022 instead.
+  const opaqueCalls = (calls: string[]): string[] =>
+    calls.filter((c) => c.startsWith('setBackgroundColor:') && c !== `setBackgroundColor:${OVERLAY_REST_BACKGROUND}`)
+
+  it.each([
+    ['a parked Hide', mockWindow()],
+    ['a revealed bar', mockWindow({ bounds: REVEALED_BAR, opacity: 1 })],
+    ['a window still carrying a leftover opaque fill', mockWindow({ opacity: 1, background: SETTINGS_SURFACE_BACKGROUND })]
+  ])('opening Settings from %s never sets an opaque window background', (_name, { w, calls, state }) => {
+    openOverlaySettingsSurface(w, settingsOpenRect(DISPLAY, 8), chromeFor(w, SETTINGS))
+    expect(opaqueCalls(calls)).toEqual([])
+    expect(state.background).toBe(OVERLAY_REST_BACKGROUND)
+    expect(state.opacity).toBe(1)
+  })
+
+  it('the Settings chrome setter itself is transparent at opacity 1', () => {
+    const { w, state } = mockWindow({ opacity: 0, background: SETTINGS_SURFACE_BACKGROUND })
+    applySettingsSurfaceChrome(skipUnchangedChrome(w))
+    expect(state).toMatchObject({ background: OVERLAY_REST_BACKGROUND, opacity: 1 })
   })
 })
 

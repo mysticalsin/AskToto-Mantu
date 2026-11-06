@@ -3,6 +3,9 @@
   background: var(--cl-bg);
   color: var(--cl-foreground);
 }
+.settings-sheet {
+  background: var(--settings-sheet-bg);
+}
 .cl-header {
   border-bottom: 1px solid rgba(255, 255, 255, 0.07);
   background: rgba(255, 255, 255, 0.035);

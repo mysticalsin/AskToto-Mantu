@@ -238,6 +238,7 @@ import {
 import { observeExclusiveBounds, sameRect } from './island/exclusive-bounds-repair'
 import {
   applyRestChrome,
+  applySettingsSurfaceChrome,
   fitSettingsSurface,
   openOverlaySettingsSurface,
   revealOverlaySurface,
@@ -246,7 +247,6 @@ import {
 import { createOverlayRevealLog, type OverlayTransitionCause } from './island/overlay-reveal-log'
 import {
   OVERLAY_REST_BACKGROUND,
-  SETTINGS_SURFACE_BACKGROUND,
   SETTINGS_WINDOW_MIN,
   settingsContentHeight
 } from '@shared/settings-bounds'
@@ -2730,8 +2730,7 @@ function applyOverlaySurfaceChrome(): void {
   }
   if (settingsSurfaceOpen) {
     try {
-      chrome.setBackgroundColor(SETTINGS_SURFACE_BACKGROUND)
-      chrome.setOpacity(1)
+      applySettingsSurfaceChrome(chrome)
     } catch {
       /* headless */
     }
