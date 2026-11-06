@@ -35,6 +35,8 @@ Ambient copilot / auto-answer (suggest + speculative showSpec) stays on the over
 
 Settings shows these as **cards with a tiny desktop diagram**, not three text radios. Hide: empty top-middle, faint hover hint, caption "Hidden until you move to the top." Island: small capsule at the top-middle, caption "A small island stays visible. Hover opens it." Bar: full bar at the top **plus a circle**, caption "The bar stays on screen." Selected card is obvious. Changes apply immediately. Closing Settings after picking Island or Hide must park the live overlay (`shouldForceParkOnBecameIdle` + `collapse-now` + `parkAfterHide`) so the user sees the notch rest, not a leftover full bar. No reinstall. Original Métis copy. No em dash. No Vibe Island trademark strings. Onboarding asks the same three before Ready (see **Onboarding appearance** below and `docs/design/ONBOARDING-APPEARANCE.md`).
 
+**Settings copy.** A label or a value, not a sentence about the control. No tab subtitle under the tab bar, no section line that restates its title; status is a chip beside the title, a schedule is a value row, a keybind carries a pencil. Safety, consent, privacy, data-loss and error statements stay, in one short sentence. Modes show one Active pill (no list check, no sentence), one icon badge per mode (never a shared letter), and a Reset to default control only when the prompt differs from the default. No skill, version or CLI-switch wording appears in Settings. Log out and Quit use a log-out and a power icon; the close X is only for closing. Done is the one primary action. Pinned by `components/Settings.polish.test.tsx`.
+
 ## Island Y
 
 Hide and island **rest at** `display.bounds.y` so the top-edge watch rect can hit. The watch rect is the full top-edge approach strip.
