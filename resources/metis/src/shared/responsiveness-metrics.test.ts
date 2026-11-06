@@ -257,9 +257,9 @@ describe('buildResponsivenessReport', () => {
     )
     const partial = describeMetricEntry(entryOf(report, 'first_partial_ms'))
     expect(partial.value).toBe('p50 640 ms, p95 640 ms, n=25')
-    expect(partial.budget).toBe('Target p95 1000 ms (PROPOSED): within')
+    expect(partial.budget).toBe('Target p95 1000 ms (draft): within')
     expect(describeMetricEntry(entryOf(report, 'asks_cancelled')).value).toBe('3')
-    expect(describeMetricEntry(entryOf(report, 'intervention_displayed')).note).toBe('Not wired yet (G70)')
+    expect(describeMetricEntry(entryOf(report, 'intervention_displayed')).note).toBe('Not available yet')
   })
 
   it('carries only ids, numbers and fixed labels: no free text a caller could smuggle content through', () => {

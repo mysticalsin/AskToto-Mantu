@@ -357,7 +357,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     // Verified live; the previous `anthropic/claude-sonnet-4-5` was wrong twice over — not a valid id at
     // this endpoint, and a third-party route that needs Unified Billing credit.
     deepModel: '@cf/openai/gpt-oss-120b',
-    keyHint: 'METIS_PROXY_KEY from your operator',
+    keyHint: 'Key from your operator',
     keyPattern: '', // operator-chosen shared secret — no fixed prefix to auto-detect
     // MQA-259: TRUE since 2026-08-25. MQA-227 recorded this as false because Cloudflare's
     // OpenAI-compatible route rejected every `image_url` shape with code 6004 — a TRANSPORT limit, never a

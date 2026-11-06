@@ -60,6 +60,13 @@ export type MoneyFieldMode =
   | { kind: 'unverified'; text: string }
   | { kind: 'absent'; text: string }
 
+/** Plain names for the deal velocity signal, the same words the Brain deal row shows. */
+const VELOCITY_LABELS = {
+  'hard-calendar-gate': 'Dated next step',
+  'soft-organizational-gate': 'Soft intent',
+  'no-hard-date-found': 'No date'
+} as const
+
 /** The deal money card's render-mode invariant: an amount/close_date is only ever shown as a real figure
  *  once a human has verified/pinned/edited it — an 'extracted' (LLM-only) value NEVER renders as a bare
  *  number, no matter how confident the extraction. Absent — no field at all — has its own quiet state,
@@ -657,7 +664,7 @@ export function BrainRecordPage({
             label="Velocity"
             field={deal.velocity_provenance}
             defaultValue={deal.velocity}
-            formatValue={(v) => `${v.signal.replace(/-/g, ' ')}${v.evidence ? ` (${v.evidence})` : ''}`}
+            formatValue={(v) => `${VELOCITY_LABELS[v.signal]}${v.evidence ? ` (${v.evidence})` : ''}`}
             onOpenMeeting={onOpenMeeting}
             onSave={(v) => saveField('velocity', v)}
             renderEditor={(v, onChange) => (
@@ -668,9 +675,11 @@ export function BrainRecordPage({
                   onChange={(e) => onChange({ ...v, signal: e.target.value as typeof v.signal })}
                   className="no-drag rounded-lg border border-[var(--color-hair-soft)] bg-white/[0.03] px-2 py-1 text-[13px] text-[color:var(--color-ink)]"
                 >
-                  <option value="hard-calendar-gate">hard calendar gate</option>
-                  <option value="soft-organizational-gate">soft organizational gate</option>
-                  <option value="no-hard-date-found">no hard date found</option>
+                  {(Object.keys(VELOCITY_LABELS) as Array<keyof typeof VELOCITY_LABELS>).map((signal) => (
+                    <option key={signal} value={signal}>
+                      {VELOCITY_LABELS[signal]}
+                    </option>
+                  ))}
                 </select>
                 <input
                   value={v.evidence}

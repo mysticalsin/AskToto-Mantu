@@ -1456,7 +1456,7 @@ export const Review = memo(function Review({
                   the follow-up draft above. Deliberately thin: title/date/summary only, no transcript. */}
               <div className="rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] p-3 text-[12px]">
                 <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
-                  Payload preview
+                  Preview of what will be sent
                 </div>
                 <div className="flex flex-col gap-1 text-[color:var(--color-ink-2)]">
                   <div>

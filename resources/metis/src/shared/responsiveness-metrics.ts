@@ -381,12 +381,15 @@ export interface MetricRowText {
 
 const ms = (value: number | null): string => `${Math.round(value ?? 0)} ms`
 
+/** How a target's status reads on screen; the stored labels are internal. */
+const TARGET_STATUS_WORDS: Record<BudgetEntry['label'], string> = { PROPOSED: 'draft', UNSET: 'not set' }
+
 /** One row of Settings, as text. The only place a metric becomes words, so "not measured" has one spelling. */
 export function describeMetricEntry(
   entry: ResponsivenessEntry,
   minSamples = RESPONSIVENESS_BUDGETS.minSamples
 ): MetricRowText {
-  const note = entry.wiring === 'slot' && entry.owner ? `Not wired yet (${entry.owner})` : null
+  const note = entry.wiring === 'slot' && entry.owner ? 'Not available yet' : null
   if (entry.status === 'not_measured') return { label: entry.label, value: 'not measured', budget: null, note }
   if (entry.metricKind !== 'latency') {
     return { label: entry.label, value: String(entry.value ?? 0), budget: null, note }
@@ -405,7 +408,7 @@ export function describeMetricEntry(
   return {
     label: entry.label,
     value,
-    budget: `Target p95 ${target.p95Ms} ms (${target.label}): ${judged[entry.verdict]}`,
+    budget: `Target p95 ${target.p95Ms} ms (${TARGET_STATUS_WORDS[target.label]}): ${judged[entry.verdict]}`,
     note
   }
 }

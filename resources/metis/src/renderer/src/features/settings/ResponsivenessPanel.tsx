@@ -5,14 +5,27 @@ import { AgentStatus } from '../../components/AgentStatus'
 // Last report fetched this session, so a tab revisit shows the previous numbers while the effect refreshes.
 let lastReport: ResponsivenessReport | null = null
 
-/** One metric per row. Everything a number needs to be read honestly sits beside it. */
+const PLATFORM_WORDS: Record<string, string> = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' }
+const ARCH_WORDS: Record<string, string> = { arm64: 'ARM', x64: 'x64', ia32: '32-bit' }
+
+/** The host in words a person reads. Unknown values pass through rather than being guessed at. */
+function hostWords(host: ResponsivenessReport['host']): string {
+  const platform = PLATFORM_WORDS[host.platform] ?? host.platform
+  const arch = ARCH_WORDS[host.arch] ?? host.arch
+  return `${platform} (${arch})`
+}
+
+/** One metric per row, behind a Details disclosure the user opens on purpose. Everything a number needs to be
+ *  read honestly sits beside it. */
 export function ResponsivenessRows({ report }: { report: ResponsivenessReport }): JSX.Element {
   return (
-    <div className="flex flex-col gap-2 text-left">
-      <div className="text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">Responsiveness</div>
-      <p className="text-[10px] leading-snug text-[color:var(--cl-muted-foreground)]">
-        Measured on {report.host.platform} {report.host.arch}, Métis {report.host.appVersion}. Targets are{' '}
-        {report.budgetStatus} until the packaged measurements are in. Counts and timings only, kept on this device.
+    <details className="flex flex-col gap-2 text-left">
+      <summary className="no-drag focus-ring w-fit cursor-pointer rounded-md text-[11px] font-medium text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)]">
+        Responsiveness details
+      </summary>
+      <p className="mt-2 text-[10px] leading-snug text-[color:var(--cl-muted-foreground)]">
+        Measured on {hostWords(report.host)}, Métis {report.host.appVersion}. Targets are drafts until the packaged
+        measurements are in. Counts and timings only, kept on this device.
       </p>
       <ul className="flex flex-col gap-1.5">
         {report.entries.map((entry) => {
@@ -38,7 +51,7 @@ export function ResponsivenessRows({ report }: { report: ResponsivenessReport })
           )
         })}
       </ul>
-    </div>
+    </details>
   )
 }
 

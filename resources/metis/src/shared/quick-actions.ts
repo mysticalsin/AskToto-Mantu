@@ -91,7 +91,7 @@ export function buildSpotlightRefPrompt(transcript: string, typed: string): stri
 }
 
 export function spotlightRefUnavailableMessage(): string {
-  return 'Set up Dust in Settings → AI to install the Dust CLI and sign in. Spotlight Ref calls that CLI — it is not a workspace-mismatch dead-end.'
+  return 'Set up Dust in Settings to use Spotlight Ref.'
 }
 
 // Shown when a Dust ask fails because the mentioned agent sId no longer resolves in the connected

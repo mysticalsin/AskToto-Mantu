@@ -26,19 +26,27 @@ describe('ResponsivenessRows', () => {
   it('shows a measured latency with its sample count and its PROPOSED target', () => {
     const out = html({ ...emptySnapshot(), latencies: { first_partial_ms: Array.from({ length: 25 }, () => 640) } })
     expect(out).toContain('p50 640 ms, p95 640 ms, n=25')
-    expect(out).toContain('Target p95 1000 ms (PROPOSED): within')
+    expect(out).toContain('Target p95 1000 ms (draft): within')
   })
 
   it('names the host and the budget status so a figure is never read without its conditions', () => {
     const out = html(emptySnapshot())
-    expect(out).toContain('darwin arm64')
-    expect(out).toContain('PROPOSED')
+    expect(out).toContain('macOS (ARM)')
+    expect(out).toContain('Targets are drafts')
+    expect(out).not.toMatch(/darwin|arm64|PROPOSED/)
   })
 
-  it('marks typed slots with the ticket that will wire them', () => {
+  it('marks metrics that are not collected yet in plain words, with no tracker code', () => {
     const out = html(emptySnapshot())
-    expect(out).toContain('Not wired yet (G70)')
-    expect(out).toContain('Not wired yet (G14)')
+    expect(out).toContain('Not available yet')
+    expect(out).not.toMatch(/\bG\d{2}\b/)
+  })
+
+  it('sits behind a Details disclosure the user opens on purpose', () => {
+    const out = html(emptySnapshot())
+    expect(out).toMatch(/^<details/)
+    expect(out).toContain('<summary')
+    expect(out).toContain('Responsiveness details')
   })
 
   it('escapes nothing it should not render: no raw JSON of the snapshot reaches the page', () => {

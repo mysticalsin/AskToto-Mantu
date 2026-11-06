@@ -439,9 +439,9 @@ describe('Set up automatically shows an honest status chip', () => {
 describe('MQA-164 — a failed update download leaves the Settings row with a way out', () => {
   const block = (): string => blockAfter('function UpdatesSection(', '\n// FILE: features/settings/TapControlCard.tsx')
 
-  it('tells the user only a QA-approved Latest is offered', () => {
-    expect(block()).toMatch(/QA-approved Latest from Metis-Releases/)
-    expect(block()).toMatch(/Draft and prerelease builds are never offered/)
+  it('tells the user only tested releases are offered, without release-channel jargon (P4)', () => {
+    expect(block()).toMatch(/Métis only offers tested releases/)
+    expect(block()).not.toMatch(/QA-approved|Metis-Releases\. Draft|prerelease/)
   })
 
   it('subscribes to the download-failure channel alongside progress and ready', () => {

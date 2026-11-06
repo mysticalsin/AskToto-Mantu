@@ -15,7 +15,7 @@ import { CLOUD_STT_UNCONFIGURED } from './adapter'
 export const DEFAULT_CLOUD_STT_GATEWAY_ID = 'default'
 
 export const CLOUD_STT_CREDENTIALS_MISSING =
-  'Cloud STT credentials are missing. For Nova-3, seat a Cloudflare account API token in Settings (Keys / AI), set an account id or an account-scoped base URL (.../accounts/<id>/ai/v1), and optionally a CF AI Gateway id (blank uses default). Env CF_AI_GATEWAY_ID / METIS_CF_AI_GATEWAY_ID also work. For Soniox, seat a key in Settings → Speech or set SONIOX_API_KEY (optional). Managed CLOUD_ONLY does not fall back to on-device speech.'
+  'Cloud speech is not set up. For Nova-3, add a Cloudflare account API token in Settings → AI, along with your account id or an account-scoped base URL (a gateway id is optional). Soniox is optional: add a key in Settings → Speech. Managed profiles do not fall back to on-device speech.'
 
 /**
  * A managed profile gets Nova-3 from the licensed broker, never from a Cloudflare token seated on this device.

@@ -80,13 +80,12 @@ function SonioxKeySeat({
   return (
     <div className="mt-1 flex flex-col gap-2 rounded-[10px] border border-[var(--cl-input)] bg-white/[0.02] p-2.5">
       <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-        Soniox runs only when selected here and a key is seated (or SONIOX_API_KEY is set). Nova stays the default
-        transcript source.
+        Soniox is used only when selected here and a key is saved. Nova stays the default transcript source.
         {envLocked
-          ? ' SONIOX_API_KEY env is active for this seat.'
+          ? ' A key set outside Métis is in use.'
           : hasKey
-            ? ' A Soniox key is seated.'
-            : ' No Soniox key seated yet.'}
+            ? ' A Soniox key is saved.'
+            : ' No Soniox key is saved yet.'}
       </p>
       <input
         type="password"

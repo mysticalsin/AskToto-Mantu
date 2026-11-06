@@ -153,6 +153,10 @@ describe('resolveCloudSttCredentials', () => {
     expect(CLOUD_STT_CREDENTIALS_MISSING).toMatch(/optional/i)
     expect(CLOUD_STT_CREDENTIALS_MISSING).not.toMatch(/—/)
   })
+
+  it('CREDENTIALS copy names no environment variable, mode flag or URL template (P4)', () => {
+    expect(CLOUD_STT_CREDENTIALS_MISSING).not.toMatch(/[A-Z][A-Z0-9]+_[A-Z0-9_]+|\.\.\.\/accounts|<id>/)
+  })
 })
 
 describe('legacy direct-token gate on managed profiles', () => {

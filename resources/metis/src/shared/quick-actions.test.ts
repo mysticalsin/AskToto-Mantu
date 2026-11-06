@@ -89,11 +89,12 @@ describe('quick action request planning', () => {
     expect(fromTranscript).toContain('THEM: we need SOC2')
   })
 
-  it('spotlight ref unavailable message asks to Set up Dust / install the CLI, not reconnect', () => {
+  it('spotlight ref unavailable message asks to Set up Dust in plain words, not reconnect (P4)', () => {
     const msg = spotlightRefUnavailableMessage()
     expect(msg).toContain('Set up Dust')
     expect(msg).toContain('Settings')
-    expect(msg.toLowerCase()).toContain('cli')
+    expect(msg).toContain('Spotlight Ref')
+    expect(msg).not.toMatch(/\bCLI\b|workspace-mismatch|dead-end/)
     expect(msg.toLowerCase()).not.toContain('reconnect')
     expect(msg.toLowerCase()).not.toContain('pick')
   })

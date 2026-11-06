@@ -37,6 +37,8 @@ Settings shows these as **cards with a tiny desktop diagram**, not three text ra
 
 **Settings copy.** A label or a value, not a sentence about the control. No tab subtitle under the tab bar, no section line that restates its title; status is a chip beside the title, a schedule is a value row, a keybind carries a pencil. Safety, consent, privacy, data-loss and error statements stay, in one short sentence. Modes show one Active pill (no list check, no sentence), one icon badge per mode (never a shared letter), and a Reset to default control only when the prompt differs from the default. No skill, version or CLI-switch wording appears in Settings. Log out and Quit use a log-out and a power icon; the close X is only for closing. Done is the one primary action. Pinned by `components/Settings.polish.test.tsx`.
 
+**Internal wording.** No build or gate codes, ticket ids, tracker status labels, platform triplets, function or environment-variable names, or developer phrasing reach the screen. Technical detail the user opens on purpose (the About diagnostics) sits behind a Details disclosure and is written in plain words: a platform reads "macOS (ARM)", a target status reads "draft". Pinned by `internal-wording.contract.test.ts`.
+
 ## Island Y
 
 Hide and island **rest at** `display.bounds.y` so the top-edge watch rect can hit. The watch rect is the full top-edge approach strip.
