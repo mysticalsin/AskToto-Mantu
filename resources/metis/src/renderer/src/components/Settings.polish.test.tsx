@@ -292,10 +292,14 @@ describe('restored disclosures (review fixes)', () => {
     expect(brain.match(/Nothing sends itself\./g)?.length).toBe(3)
   })
 
-  it('Knowledge graph names where notes go and that a rebuild is a model call', () => {
-    expect(brain).not.toContain('No extra key')
-    expect(brain).toContain('Sends notes to')
-    expect(brain).toContain('Each rebuild is a model call.')
+  it('Knowledge graph discloses the model call and destination kind before opt-in', () => {
+    const off = render('intelligence', { graphifyEnabled: false })
+    expect(off).not.toContain('No extra key')
+    expect(off).not.toContain('Sends notes to')
+    expect(off).toContain('Each rebuild is a model call')
+    expect(off).toContain('Claude Code on this device')
+    expect(off).toContain('a cloud model with your Claude or OpenAI key')
+    expect(brain.match(/Each rebuild is a model call/g)?.length).toBe(1)
   })
 
   it('CLI Integration says a managed copy is installed when missing', () => {

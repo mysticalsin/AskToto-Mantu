@@ -432,12 +432,6 @@ export function OperatorMcpServersSection(): JSX.Element | null {
   )
 }
 
-const GRAPH_ENGINE_TARGET: Record<'auto' | 'claude' | 'openai', string> = {
-  auto: 'Claude Code, then your Claude or OpenAI key',
-  claude: 'Claude, with your Anthropic key',
-  openai: 'OpenAI, with your OpenAI key'
-}
-
 export function GraphSection({
   settings,
   patch
@@ -472,7 +466,11 @@ export function GraphSection({
         label="Build a knowledge graph of my notes"
         on={settings.graphifyEnabled}
         onChange={(v) => patch({ graphifyEnabled: v })}
-      />
+      >
+        <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+          Each rebuild is a model call: Claude Code on this device, or a cloud model with your Claude or OpenAI key.
+        </div>
+      </ToggleRow>
       {settings.graphifyEnabled && (
         <div className="mt-2 flex flex-col gap-2">
           <div className="cl-card flex items-center gap-2 px-3 py-2.5 text-[12px]">
@@ -512,12 +510,6 @@ export function GraphSection({
             on={settings.graphifyAutoRebuild}
             onChange={(v) => patch({ graphifyAutoRebuild: v })}
           />
-          <div className="flex items-center justify-between gap-3 px-1 text-[12px]">
-            <span className="text-[color:var(--cl-muted-foreground)]">Sends notes to</span>
-            <span className="text-right text-[color:var(--cl-foreground)]">
-              {GRAPH_ENGINE_TARGET[settings.graphifyBackend]}. Each rebuild is a model call.
-            </span>
-          </div>
           <div className="flex items-center gap-2">
             <span className="shrink-0 text-[12px] text-[color:var(--cl-muted-foreground)]">Engine</span>
             <select
