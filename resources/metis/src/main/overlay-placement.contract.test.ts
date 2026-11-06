@@ -11,7 +11,6 @@ import {
   hoverWatchRestRect,
   isOrbFullyVisible,
   isReachable as islandIsReachable,
-  settleOrbPosition,
   overlayPlacementPosition,
   parkAfterExclusiveOnboarding,
   parkedHoverReanchor,
@@ -24,6 +23,7 @@ import {
   type DisplayMetrics
 } from './island/geometry'
 import { pointInRect } from './island/cursor-watch'
+import { createOrbDrag } from './island/orb-drag'
 import { revealOverlaySurface } from './island/overlay-surface'
 import { createRightEdgeAnchors } from './island/right-edge-anchor'
 import { crashDetail } from './infra/observability/crash-taxonomy'
@@ -223,14 +223,14 @@ describe('MQA-197 — the overlay height is re-clamped whenever it changes displ
     bounds: Rect,
     screen: ReturnType<typeof fakeScreen>,
     minimized = false
-  ): Promise<{ bounds: () => Rect; moveBy: (dx: number, dy: number) => void }> {
+  ): Promise<{ bounds: () => Rect; moveBy: (dx: number, dy: number) => void; endDrag: () => void }> {
     // Starts at the clampHeight wrapper (clampAxis/clampAxisMargin are now direct imports from
     // island/geometry.ts, not local functions — nothing left to lift for them).
     const region = await toJs(
       sliceBetween('function clampHeight(height: number, areaHeight: number): number {', 'function toggleVisible(')
     )
     const preamble = [
-      'const { screen, start, BAR_MIN_HEIGHT, DRAG_VISIBLE_MARGIN, islandClampHeight, islandIsReachable, islandRefitToDisplay, clampAxis, clampAxisMargin, overlayUsesHover, createOverlayReconciler, settleOrbPosition, isMinimized, isOrbFullyVisible, overlayOrbRestIsCircle, parseOverlayOrbStyle, CIRCLE_REST_SHADOW_PAD_PX } = stubs',
+      'const { screen, start, BAR_MIN_HEIGHT, DRAG_VISIBLE_MARGIN, islandClampHeight, islandIsReachable, islandRefitToDisplay, clampAxis, clampAxisMargin, overlayUsesHover, createOverlayReconciler, createOrbDrag, isMinimized, isOrbFullyVisible, overlayOrbRestIsCircle, parseOverlayOrbStyle, CIRCLE_REST_SHADOW_PAD_PX } = stubs',
       'let current = { ...start }',
       'let userAnchorY = null',
       'function setUserAnchorY(y) { userAnchorY = y }',
@@ -261,11 +261,12 @@ describe('MQA-197 — the overlay height is re-clamped whenever it changes displ
       '',
       'overlayReconciler.bindWindow(win)',
       'registerScreenListeners()',
-      'return { bounds: () => current, moveBy }'
+      'return { bounds: () => current, moveBy, endDrag: () => orbDrag.end() }'
     ].join('\n')
     const run = new Function('stubs', preamble + region + driver) as (stubs: unknown) => {
       bounds: () => Rect
       moveBy: (dx: number, dy: number) => void
+      endDrag: () => void
     }
     return run({
       screen,
@@ -279,7 +280,7 @@ describe('MQA-197 — the overlay height is re-clamped whenever it changes displ
       clampAxisMargin,
       overlayUsesHover,
       createOverlayReconciler,
-      settleOrbPosition,
+      createOrbDrag,
       isMinimized: minimized,
       isOrbFullyVisible,
       overlayOrbRestIsCircle,
@@ -343,9 +344,13 @@ describe('MQA-197 — the overlay height is re-clamped whenever it changes displ
     }
     const screen = fakeScreen([EXTERNAL, LAPTOP])
     const win = await overlay({ x: 1000, y: 1380, width: 51, height: 51 }, screen, true)
-    for (let i = 0; i < 40; i++) win.moveBy(0, 4) // through the menu-bar strip, never pushed back
+    for (let i = 0; i < 18; i++) win.moveBy(0, 4) // the orb now sits in the menu-bar strip
+    expect(win.bounds().y).toBe(1380 + 72)
+    vi.advanceTimersByTime(500) // a pause over the strip: no clamp while the drag is still held
+    expect(win.bounds().y).toBe(1380 + 72)
+    for (let i = 0; i < 22; i++) win.moveBy(0, 4) // window delta still equals the pointer delta afterwards
     expect(win.bounds().y).toBe(1380 + 160)
-    vi.advanceTimersByTime(400) // the drag has ended: the orb lands fully on the laptop work area
+    win.endDrag() // the drag end settles at once, no timer wait: fully on the laptop work area
     const b = win.bounds()
     expect(isOrbFullyVisible(b.x, b.y, 51, 51, [LAPTOP.workArea], CIRCLE_REST_SHADOW_PAD_PX / 2)).toBe(true)
     vi.useRealTimers()
@@ -363,7 +368,7 @@ describe('MQA-197 — the overlay height is re-clamped whenever it changes displ
     const win = await overlay({ x: 1700, y: 400, width: 51, height: 51 }, screen, true)
     for (let i = 0; i < 100; i++) win.moveBy(4, 0)
     expect(win.bounds().x).toBe(1700 + 400)
-    vi.advanceTimersByTime(400)
+    win.endDrag()
     const b = win.bounds()
     expect(isOrbFullyVisible(b.x, b.y, 51, 51, [RIGHT.workArea], CIRCLE_REST_SHADOW_PAD_PX / 2)).toBe(true)
     vi.useRealTimers()

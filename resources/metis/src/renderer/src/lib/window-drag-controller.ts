@@ -18,6 +18,8 @@ export interface WindowDragDeps {
   /** Run `run` on the next frame; returns a canceller. */
   schedule: (run: () => void) => () => void
   onStart?: () => void
+  /** Once, after the final flush, and only if a drag actually moved (a click sends nothing). */
+  onEnd?: () => void
   /** Called once when the drag starts, so pointer events keep arriving if the pointer leaves the window. */
   capture?: (pointerId: number) => void
 }
@@ -63,7 +65,9 @@ export function createWindowDragController(deps: WindowDragDeps): WindowDragCont
   }
   const end = (): void => {
     flush() // land any still-buffered delta so the last few px of a drag are never dropped
+    const wasDragging = state === 'dragging'
     state = 'idle'
+    if (wasDragging) deps.onEnd?.() // follows the last move: same pipe, same order
   }
 
   return {

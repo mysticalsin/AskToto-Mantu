@@ -18,7 +18,6 @@ import {
   rightEdgeSidecarBounds,
   hideParkWindowOpacity,
   resizeTopY,
-  settleOrbPosition,
   shouldIgnoreResizeWhilePeekResting,
   topClamp,
   type DisplayMetrics,
@@ -33,6 +32,7 @@ import {
   BAR_IDLE_HEIGHT_PX
 } from '@shared/overlay-chrome'
 import { OVERLAY_REST_BACKGROUND } from '@shared/settings-bounds'
+import { createOrbDrag } from './island/orb-drag'
 import {
   CIRCLE_REST_SHADOW_PAD_PX,
   minimizedCircleRestBounds,
@@ -81,6 +81,8 @@ function nativeHover(
   if (bar)
     bounds = bar.minimized ? { x: 874, y: bar.y, width: 51, height: 51 } : { x: 460, y: bar.y, width: 880, height: 120 }
   let displayId = 1
+  let orbWork: Rect = DISPLAY.workArea
+  const orbDragCalls: string[] = []
   let cursor = { x: 900, y: 600 }
   let now = 0
   let parkPending = false
@@ -113,7 +115,11 @@ function nativeHover(
   const deps = {
     ...cursorWatch,
     win,
-    screen: { getDisplayMatching: () => ({ ...display, id: displayId }), getCursorScreenPoint: () => cursor },
+    screen: {
+      getDisplayMatching: () => ({ ...display, id: displayId }),
+      getAllDisplays: () => [{ ...display, id: displayId }],
+      getCursorScreenPoint: () => cursor
+    },
     performance: { now: () => now },
     overlayCursorWatchWanted: () => true,
     stopOverlayCursorWatch: () => {},
@@ -167,7 +173,9 @@ function nativeHover(
     hoverRestTop,
     topClamp,
     resizeTopY,
-    settleOrbPosition: (b: Rect, pad: number, areas: Rect[]) => settleOrbPosition(b, pad, areas),
+    createOrbDrag,
+    orbWorkArea: () => orbWork,
+    orbDragCalls,
     BAR_IDLE_HEIGHT_PX,
     OVERLAY_REST_BACKGROUND,
     hideParkWindowOpacity,
@@ -281,8 +289,8 @@ function nativeHover(
     ${moveHandler}
     ${resizeHandler}
     ${windowModeHandler}
-    function settleOrbOnDisplay() {}
-    function scheduleOrbSettle() {}
+    const orbDrag = createOrbDrag({ window: () => win, isMinimized: () => isMinimized, workAreas: () => [orbWorkArea()], pad: 5, onSettled: () => {} });
+    for (const name of ['moved', 'resized', 'end']) { const real = orbDrag[name]; orbDrag[name] = () => { orbDragCalls.push(name); real() } }
     ${pageRevealHandler}
     ${boundsHandler}
     ${toggleHandler}
@@ -291,9 +299,10 @@ function nativeHover(
     function summon() { restoreBarWidth(); revealTopCenterHoverInPage(); }
     function reveal(reason) { noteReveal(reason); summon(); }
     function setMinimizedForTest(minimized, width) { isMinimized = minimized; currentWidth = width; }
-    return { setWindowMode, setMinimizedForTest, tick: tickOverlayCursorWatch, park: parkOverlayAfterHideSpring, layoutChangePark: parkOverlayForLayoutChange, moveBy, resizeTo, summon, toggle: toggleOverlayVisibility, blur: parkRightEdgeReaderOnBlur };
+    return { endDrag: () => orbDrag.end(), setWindowMode, setMinimizedForTest, tick: tickOverlayCursorWatch, park: parkOverlayAfterHideSpring, layoutChangePark: parkOverlayForLayoutChange, moveBy, resizeTo, summon, toggle: toggleOverlayVisibility, blur: parkRightEdgeReaderOnBlur };
   `
   ) as (...args: unknown[]) => {
+    endDrag: () => void
     setWindowMode: () => void
     setMinimizedForTest: (minimized: boolean, width: number) => void
     tick: () => void
@@ -305,8 +314,19 @@ function nativeHover(
     toggle: (reason: 'hotkey' | 'tray') => void
     blur: () => void
   }
-  const { setWindowMode, setMinimizedForTest, tick, park, layoutChangePark, moveBy, resizeTo, summon, toggle, blur } =
-    build(...Object.values(deps))
+  const {
+    endDrag,
+    setWindowMode,
+    setMinimizedForTest,
+    tick,
+    park,
+    layoutChangePark,
+    moveBy,
+    resizeTo,
+    summon,
+    toggle,
+    blur
+  } = build(...Object.values(deps))
   return {
     tick(at: number, y: number): void {
       now = at
@@ -368,6 +388,12 @@ function nativeHover(
     },
     /** The Settings surface closes onto the Bar (setWindowMode), from the window as `place`d. */
     setWindowMode,
+    endDrag,
+    /** Shrinks the work area the orb settles onto (a menu-bar strip or Dock reserve). */
+    setOrbWorkArea(rect: Rect): void {
+      orbWork = rect
+    },
+    orbDragCalls,
     place(rect: Rect): void {
       bounds = rect
     },
@@ -423,6 +449,31 @@ describe('toasts and prompts in the Circle rest keep their own height; the circl
     hover.setMinimized(true, 51) // the toast closed: the pill reports the circle width again
     hover.resizeTo(55)
     expect(hover.state().bounds).toMatchObject({ y: 600, width: 51, height: 51 })
+  })
+})
+
+describe('the Circle rest settles from the real orbDrag, on drag end or a resize outside a drag', () => {
+  // The work area starts at y=700, so an orb at y=600 is outside it and settling would move it.
+  const BELOW = { x: 0, y: 700, width: 1800, height: 400 }
+
+  it('a resize with no drag runs the real settle (resizeTo -> orbDrag.resized)', () => {
+    const hover = nativeHover({ bar: { y: 600, minimized: true } })
+    hover.setOrbWorkArea(BELOW)
+    hover.place({ x: 874, y: 600, width: 51, height: 60 })
+    hover.resizeTo(55)
+    expect(hover.orbDragCalls).toContain('resized')
+    expect(hover.state().bounds.y).toBeGreaterThanOrEqual(695)
+  })
+
+  it('a resize during an active drag does not settle; the drag end does', () => {
+    const hover = nativeHover({ bar: { y: 600, minimized: true } })
+    hover.setOrbWorkArea(BELOW)
+    hover.moveBy(1, 0) // an active drag
+    hover.place({ x: 875, y: 600, width: 51, height: 60 })
+    hover.resizeTo(55)
+    expect(hover.state().bounds.y).toBe(600)
+    hover.endDrag()
+    expect(hover.state().bounds.y).toBeGreaterThanOrEqual(695)
   })
 })
 

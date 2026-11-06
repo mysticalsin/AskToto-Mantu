@@ -6,9 +6,14 @@ const FRAME = 16
 function setup(deadZonePx = 8) {
   const sent: Array<[number, number]> = []
   const events: string[] = []
+  const order: string[] = []
   const c = createWindowDragController({
     deadZonePx: () => deadZonePx,
-    send: (dx, dy) => sent.push([dx, dy]),
+    send: (dx, dy) => {
+      sent.push([dx, dy])
+      order.push(`move:${dx},${dy}`)
+    },
+    onEnd: () => order.push('end'),
     schedule: (run) => {
       const id = setTimeout(run, FRAME)
       return () => clearTimeout(id)
@@ -16,7 +21,7 @@ function setup(deadZonePx = 8) {
     onStart: () => events.push('start'),
     capture: (id) => events.push(`capture:${id}`)
   })
-  return { c, sent, events }
+  return { c, sent, events, order }
 }
 
 const down = (c: ReturnType<typeof setup>['c'], x = 100, y = 100): void => c.press({ x, y, pointerId: 1 })
@@ -159,5 +164,42 @@ describe('window drag controller', () => {
     c.release()
     c.reset()
     expect(c.consumeClick()).toBe(false)
+  })
+
+  it('a drag end follows the final flush on the same pipe, exactly once, whichever path ends it', () => {
+    const paths: Array<[string, (c: ReturnType<typeof setup>['c']) => void]> = [
+      ['pointerup', (c) => c.release()],
+      ['pointercancel/blur', (c) => c.cancel()],
+      ['buttons-up move', (c) => move(c, 140, 100, 0)]
+    ]
+    for (const [name, endIt] of paths) {
+      const { c, order } = setup()
+      down(c)
+      move(c, 120, 100)
+      move(c, 125, 100) // buffered, not yet flushed
+      endIt(c)
+      c.release() // a trailing lostpointercapture/pointerup must not end it twice
+      c.cancel()
+      expect(order, name).toEqual(['move:25,0', 'end'])
+    }
+  })
+
+  it('a click (never crossed the dead zone) sends no drag end', () => {
+    const { c, order } = setup()
+    down(c)
+    move(c, 102, 101)
+    c.release()
+    vi.advanceTimersByTime(100)
+    expect(order).toEqual([])
+  })
+
+  it('a move after the end sends nothing', () => {
+    const { c, order } = setup()
+    down(c)
+    move(c, 130, 100)
+    c.release()
+    move(c, 200, 100)
+    vi.advanceTimersByTime(100)
+    expect(order).toEqual(['move:30,0', 'end'])
   })
 })

@@ -75,6 +75,7 @@ export function useWindowDrag(
     controllerRef.current = createWindowDragController({
       deadZonePx: () => deadZoneRef.current,
       send: (dx, dy) => void window.toto.windowMoveBy(dx, dy),
+      onEnd: () => void window.toto.windowMoveBy(0, 0, true),
       schedule: scheduleDragFlush,
       onStart: () => onDragStartRef.current?.(),
       capture: (pointerId) => {

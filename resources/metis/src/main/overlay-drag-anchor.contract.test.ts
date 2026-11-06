@@ -35,4 +35,13 @@ describe('resizeTo and moveBy keep a dragged orb where the user put it', () => {
     expect(slice('function setWindowMode(): void {', 'const reveals = createRevealTrace')).toMatch(/resizeTopY\(/)
     expect(slice('function restoreBarWidth(): void {', 'function repairOverlayBoundsForReveal')).toMatch(/resizeTopY\(/)
   })
+
+  it('the drag end rides the move channel (same pipe, same sender gate) and settles only then', () => {
+    const handler = slice('ipcMain.handle(IPC.windowMoveBy,', 'ipcMain.handle(IPC.windowHide')
+    expect(handler).toMatch(/assertMainWindow\(e\)/)
+    expect(handler).toMatch(/end === true\) orbDrag\.end\(\)/)
+    expect(index).not.toMatch(/scheduleOrbSettle|ORB_SETTLE_MS/)
+    const hook = readFileSync(join(__dirname, '../renderer/src/lib/window-drag.ts'), 'utf8')
+    expect(hook).toMatch(/onEnd: \(\) => void window\.toto\.windowMoveBy\(0, 0, true\)/)
+  })
 })

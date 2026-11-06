@@ -211,7 +211,6 @@ import {
   clampHeight as islandClampHeight,
   isOrbFullyVisible,
   isReachable as islandIsReachable,
-  settleOrbPosition,
   recenterXForWidth,
   refitToDisplay as islandRefitToDisplay,
   exclusiveOnboardingBounds,
@@ -238,6 +237,7 @@ import {
   resizeTopY,
   topClamp
 } from './island/geometry'
+import { createOrbDrag } from './island/orb-drag'
 import { observeExclusiveBounds, sameRect } from './island/exclusive-bounds-repair'
 import {
   applyRestChrome,
@@ -3560,7 +3560,7 @@ function resizeTo(height: number): void {
   // so the overlay stays put; otherwise keep the left edge. Clamp x into the work area either way.
   const x = recenterXForWidth(b.x, b.width, currentWidth, workArea, RESIZE_EDGE_MARGIN)
   win.setBounds({ x, y, width: currentWidth, height: h }, false)
-  if (circleRest) settleOrbOnDisplay()
+  if (circleRest) orbDrag.resized()
 }
 
 /** Collapse to / expand from the control mini-pill by switching the window width; the renderer's
@@ -4909,29 +4909,13 @@ function refitToDisplay(next: Electron.Rectangle, fromDisplayId: number): Electr
   return islandRefitToDisplay(next, id, workArea, fromDisplayId, BAR_MIN_HEIGHT, DRAG_VISIBLE_MARGIN)
 }
 
-/** No pointerup reaches main, so a drag has ended once the moves stop. Settling then (and on every circle
- *  resize) snaps the orb fully onto one display's work area. ASSUMED proxy for pointerup. */
-const ORB_SETTLE_MS = 300
-let orbSettleTimer: ReturnType<typeof setTimeout> | null = null
-function scheduleOrbSettle(): void {
-  if (orbSettleTimer) clearTimeout(orbSettleTimer)
-  orbSettleTimer = setTimeout(settleOrbOnDisplay, ORB_SETTLE_MS)
-  orbSettleTimer.unref?.()
-}
-function settleOrbOnDisplay(): void {
-  if (orbSettleTimer) clearTimeout(orbSettleTimer)
-  orbSettleTimer = null
-  if (!win || win.isDestroyed() || !isMinimized) return
-  const b = win.getBounds()
-  const next = settleOrbPosition(
-    b,
-    CIRCLE_REST_SHADOW_PAD_PX / 2,
-    screen.getAllDisplays().map((d) => d.workArea)
-  )
-  if (next.x === b.x && next.y === b.y) return
-  win.setBounds({ ...b, ...next })
-  setUserAnchorY(next.y, screen.getDisplayMatching({ ...b, ...next }).id)
-}
+const orbDrag = createOrbDrag({
+  window: () => win,
+  isMinimized: () => isMinimized,
+  workAreas: () => screen.getAllDisplays().map((d) => d.workArea),
+  pad: CIRCLE_REST_SHADOW_PAD_PX / 2,
+  onSettled: (b) => setUserAnchorY(b.y, screen.getDisplayMatching(b).id)
+})
 
 function moveBy(dx: number, dy: number): void {
   // Exclusive onboarding owns the display. Click-hold / scroll-nudge must not drag it off-screen.
@@ -4966,7 +4950,7 @@ function moveBy(dx: number, dy: number): void {
   const margin = circle ? b.width - orbPad : DRAG_VISIBLE_MARGIN
   // During the drag the orb may cross onto any display, including the menu-bar strip of a stacked one (the
   // union of BOUNDS); a work-area union pushed it back each frame. It is clamped fully onto one work area when
-  // the drag settles (settleOrbOnDisplay) or the window resizes.
+  // the drag ends (orbDrag.end) or the window resizes.
   const displayBounds = screen.getAllDisplays().map((d) => d.bounds)
   const reachable = circle
     ? isOrbFullyVisible(x, y, b.width, b.height, displayBounds, orbPad)
@@ -4975,7 +4959,7 @@ function moveBy(dx: number, dy: number): void {
     const next = refitToDisplay({ ...b, x, y }, fromDisplayId)
     setUserAnchorY(next.y, screen.getDisplayMatching(next).id) // a deliberate move re-arms the anchor resizeTo slides against
     w.setBounds(next)
-    if (circle) scheduleOrbSettle()
+    if (circle) orbDrag.moved()
     return
   }
   // Unreachable (flung past every display): pull back onto the display nearest the ATTEMPTED position,
@@ -4987,7 +4971,7 @@ function moveBy(dx: number, dy: number): void {
   const pulled = refitToDisplay({ ...b, x: cx, y: cy }, fromDisplayId)
   setUserAnchorY(pulled.y, screen.getDisplayMatching(pulled).id)
   w.setBounds(pulled)
-  if (circle) scheduleOrbSettle()
+  if (circle) orbDrag.moved()
 }
 
 /**
@@ -9050,9 +9034,11 @@ function registerIpc(): void {
   ipcMain.handle(IPC.windowMoveBy, (e, d: unknown) => {
     assertMainWindow(e)
     if (onboardingExclusiveLive()) return
-    const { dx, dy } = (d ?? {}) as { dx?: number; dy?: number }
+    const { dx, dy, end } = (d ?? {}) as { dx?: number; dy?: number; end?: boolean }
     if (typeof dx === 'number' && typeof dy === 'number' && Number.isFinite(dx) && Number.isFinite(dy)) {
-      moveBy(dx, dy)
+      // end: the renderer's drag ended, settle the orb onto one work area
+      if (end === true) orbDrag.end()
+      else moveBy(dx, dy)
     }
   })
   ipcMain.handle(IPC.windowHide, (e) => {
