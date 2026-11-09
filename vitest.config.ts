@@ -1,6 +1,39 @@
 import { defineConfig, mergeConfig } from 'vitest/config'
-import { resolve } from 'path'
+import { mkdtempSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { join, resolve } from 'path'
 import electronViteConfig from './electron.vite.config'
+
+// MQA-348 — every test worker gets a fresh, empty home directory. Production code derives real user
+// locations from the home directory (detectOneDrive → ~/Library/CloudStorage/OneDrive-*, then the
+// one-time "AskToto Meetings" copy-forward into "Métis Meetings"), so a test that never pins a
+// meetings folder was reading and WRITING the developer's real OneDrive meeting store. Under the
+// sandbox the write failed silently; unsandboxed, copyFileSync blocked on a cloud-only placeholder and
+// hung the worker forever (a synchronous block starves testTimeout, so the run never ended). CI has no
+// OneDrive, which is why it never showed there. A throwaway home per run makes every test resolve the
+// same no-OneDrive path CI sees, and nothing a test does can reach a real profile.
+//
+// Playwright resolves its browser cache from the home directory too, so pin it to the real cache
+// (unless the caller already chose one) or the browser-backed tests would lose their Chromium.
+function playwrightBrowsersPath(realHome: string): string {
+  if (process.env.PLAYWRIGHT_BROWSERS_PATH) return process.env.PLAYWRIGHT_BROWSERS_PATH
+  if (process.platform === 'darwin') return join(realHome, 'Library', 'Caches', 'ms-playwright')
+  if (process.platform === 'win32') {
+    return join(process.env.LOCALAPPDATA || join(realHome, 'AppData', 'Local'), 'ms-playwright')
+  }
+  return join(process.env.XDG_CACHE_HOME || join(realHome, '.cache'), 'ms-playwright')
+}
+const testHome = mkdtempSync(join(tmpdir(), 'metis-test-home-'))
+const hermeticHomeEnv = {
+  HOME: testHome,
+  USERPROFILE: testHome,
+  // Windows detectOneDrive() trusts these before the home directory; empty means "no OneDrive".
+  OneDrive: '',
+  OneDriveCommercial: '',
+  OneDriveConsumer: '',
+  PLAYWRIGHT_BROWSERS_PATH: playwrightBrowsersPath(homedir()),
+  METIS_TEST_HOME: testHome
+}
 
 // A `#!/usr/bin/env node` shebang is valid in a file Node's own loader reads directly, but esbuild's
 // transform (which Vitest runs on served modules) PRESERVES it, and Vitest then evaluates the
@@ -26,6 +59,7 @@ const vitestConfig = defineConfig({
   test: {
     globals: true,
     environment: 'node',
+    env: hermeticHomeEnv,
     // Also covers intelligence/ (the standalone dashboard sub-project) — its lib/ files are pure TS
     // with no DOM dependency at module-load time, so the shared node environment above is fine for them.
     include: [

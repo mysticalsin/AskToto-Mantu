@@ -83,6 +83,7 @@ silently wrong · `medium` = degraded or confusing in a real scenario · `low` =
 | MQA-345 | A crash between Operator Ask pulse and session write undercounts a session | Crash after pulse insert but before `touchSession`, then retry the same Ask | high | FIXED | `operator/src/pulse-session-integrity.test.ts` | Pulse, session update/open and retention now share one D1 batch transaction; fail-once/retry and concurrent-first-pulse regressions pass. Historical orphan pulses are not backfilled. |
 | MQA-346 | A late failed Operator attempt can overwrite a successful failover's provider and outcome | Worker fails, desktop answers through another provider, then metering arrives in either order | high | FIXED | `operator/src/ask-ingest-integrity.test.ts` | Failed streams use separate metering identity; memory and D1 owned-Ask merges keep the delivered attempt intact in both arrival orders. Production deployment/readback is separate. |
 | MQA-347 | Standalone macOS Speech helper crashes because its binary lacks its own privacy usage description | Select Apple Speech capture or request Speech authorization from the packaged helper | high | OPEN | `scripts/mac-helper-privacy.test.ts`, `scripts/check-packaged-runtime.mjs` | Source universal helper now embeds the usage description in both slices; the exact prior QA package fails the new gate. Fresh package and permission-flow acceptance remain. |
+| MQA-348 | Unit tests wrote into the developer's real OneDrive "Métis Meetings" folder and hung the run on a cloud-only file | Run `npm test` unsandboxed on a Mac signed in to OneDrive | critical | FIXED | `src/main/test-hermetic-home.test.ts` | Brain-ingest and update-persistence tests call `resolveMeetingsFolder()` with no folder, so `detectOneDrive()` found the real OneDrive and the one-time AskToto copy-forward ran against it. vitest.config now gives every worker a fresh temporary home. |
 | MQA-001 | DeepSeek shipped retired model ids (`deepseek-chat`/`deepseek-reasoner`) as its defaults | pick a provider · every ask | high | FIXED | `src/shared/providers.test.ts`, `src/main/store.test.ts` | Registry moved to V4; persisted overrides heal on read |
 | MQA-002 | Windows never probed screen capture and never ran the upfront permission pass — setup readiness was macOS-only | first run · setup checklist | high | FIXED | `src/main/platform-perms.test.ts` | Probe-backed status + boot probe on win32 |
 | MQA-003 | No circuit breaker: a provider with a dead key is retried first on every single ask | live answers · every ask after a key dies | high | FIXED | `src/main/llm/provider-health.test.ts`, `src/main/provider-health-ux.contract.test.ts` | Session-scoped cooldown; demotes, never blocks |
@@ -4685,3 +4686,23 @@ Tony live `/Applications/Metis.app` 1.8.3 then shows the red Settings / Intellig
 **Crash receipt.** `metis-mac-helper-2026-09-22-232936.ips` records a TCC `SIGABRT` when the standalone helper requests Speech Recognition authorization without `NSSpeechRecognitionUsageDescription` in its own Info.plist. The containing Métis app has the key, but the helper Mach-O in the exact prior QA package did not embed it. This is a confirmed helper crash, not evidence that it caused a later screenshot-tool timeout.
 
 **Status.** OPEN pending a fresh packaged-app gate and physical Speech permission-flow check. The source build now embeds an on-device Speech usage description in both arm64 and x86_64 helper slices. The source binary passes the new privacy test and helper gate; the exact old QA package fails the new packaged-runtime gate as intended. No user profile was changed to validate the permission prompt.
+
+### MQA-348 — unit tests reached the real OneDrive meeting store
+
+**Repro.** On a Mac with `~/Library/CloudStorage/OneDrive-*` present and an old `AskToto Meetings` folder beside
+`Métis Meetings`, run the root suite without the sandbox. `ingest-degradation`, `ingest-local-lockout`,
+`ingest-operator-funded`, `ingest-team` and `update-persistence` reach `resolveMeetingsFolder({ meetingsFolder: '' })`.
+`detectOneDrive()` (`src/main/transcripts.ts`) derives the real OneDrive root from the home directory, and
+`copyForwardLegacyMeetingsOnce` copies absent legacy `.md` files into the real `Métis Meetings`. On 2026-09-24 a
+cloud-only `.autosave-draft-*.md` source blocked `copyFileSync`; the synchronous block starved `testTimeout`, so the
+run never finished and left a 0-byte copy in the real folder. Sandboxed runs failed the write silently, and CI has
+no OneDrive, so neither saw it.
+
+**Intended.** Tests use temporary profiles (the electron mock already points `userData`/`documents` at `/tmp`), and
+`ASKTOTO_USERDATA`'s comment in `resolveMeetingsFolder` states an isolated run must never touch the operator's real
+meetings.
+
+**Fix.** `vitest.config.ts` gives every worker a fresh `metis-test-home-*` directory as `HOME`/`USERPROFILE`, blanks
+the Windows OneDrive variables, and pins `PLAYWRIGHT_BROWSERS_PATH` to the real browser cache. Application behavior
+is unchanged. `src/main/test-hermetic-home.test.ts` fails on the previous config (no test home; a fake OneDrive
+under `HOME` is detected) and passes on the new one.
