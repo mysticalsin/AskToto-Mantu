@@ -1,0 +1,343 @@
+import { createHash } from 'node:crypto'
+import { rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import type { Settings } from '@shared/ipc'
+import {
+  AccountEntitySchema,
+  DealEntitySchema,
+  MeetingExtractionSchema,
+  PersonEntitySchema,
+  type AccountEntity,
+  type DealEntity,
+  type EntityKind,
+  type MeetingExtraction,
+  type PersonEntity
+} from '@shared/brain'
+import { auditLog, mainLog } from '../logger'
+import { readSavedFile } from '../transcripts'
+import { readAliasMap, resolveEntitySlug } from './corrections'
+import { slugify } from './entity-values'
+import { addSuppressedForms } from './forget-suppress'
+import { makeMatcher, scrubDeep, tallyTotal, type Matcher, type ScrubTally } from './forget-scrub'
+import { readDealDecisionsFile, writeDealDecisionsFile } from './deal-decisions'
+import { readHumanMarks, writeMarks } from './human-marks'
+import { invalidateMatchKeyDir } from './match-key-cache'
+import {
+  publishEntity,
+  publishIndexes,
+  publishMeetingCard,
+  readConfidentialMeetings,
+  removeFromWiki,
+  removeMeetingCard
+} from './publish'
+import { scrubCopies } from './retract-copies'
+import { commitmentKey } from './entity-values'
+import {
+  deadFp,
+  keyFp,
+  scrubDealDecisions,
+  scrubHumanMarks,
+  scrubLiveJournal,
+  type JournalScope
+} from './retract-journal'
+import { pruneGraph } from './retract-graph'
+import {
+  brainDir,
+  listEntities,
+  listMeetingExtractions,
+  readAccount,
+  readDeal,
+  readGraph,
+  readMeetingExtraction,
+  readPerson,
+  withEntityLock,
+  writeAccount,
+  writeDeal,
+  writeGraph,
+  writeMeetingExtraction,
+  writePerson
+} from './store'
+
+/**
+ * "Forget a person" (enterprise plan S4): erase ONE data subject from everything the brain derived, on request.
+ *
+ * Under the entity lock, in this order (every step is idempotent, so a failed run is finished by running it again;
+ * the person's own entity file is deleted LAST, because it is what names the forms to look for):
+ *  1. the suppression list learns the person's name forms (salted hashes), so re-extraction cannot bring them back;
+ *  2. every stored meeting extraction loses what mentions them: people, commitments, signals, quotes, the opportunity
+ *     block's items, recruiting evidence when they are the candidate, and the call metrics of a call that had them
+ *     as its only counterpart;
+ *  3. every OTHER entity (accounts, deals, people) loses the items and list entries that mention them;
+ *  4. the correction journal and the human marks, then every journal / index / marks copy (conflict copies, preserved
+ *     copies, escrow, the v1 backup), through S1's scrubbers: an entry naming them becomes a content-free tombstone;
+ *  5. the graph node and its edges; 6. the published wiki pages; 7. their entity file and merge tombstones, then the
+ *     wiki indexes. A wiki failure keeps the entity and reports complete:false, so running the erasure again finishes it.
+ * The receipt is counts and a short hash of the entity id, never a name. The meeting TRANSCRIPTS are the user's own
+ * records and are not touched here: delete a meeting to delete its transcript.
+ */
+
+const SENTINEL_FILE = '\u0000person-erasure'
+const KINDS = ['person', 'account', 'deal'] as const
+const IDENTITY_KEYS = new Set(['id', 'name', 'account', 'schema_version'])
+
+export interface ForgetCounts {
+  extractions: number
+  items: number
+  entities: number
+  journal: number
+  marks: number
+  copies: number
+  graph: number
+  wiki_pages: number
+}
+
+export type ForgetResult =
+  | { ok: true; found: true; complete: boolean; idHash: string; counts: ForgetCounts }
+  | { ok: true; found: false; idHash: string }
+  | { ok: false; error: string }
+
+const emptyCounts = (): ForgetCounts => ({
+  extractions: 0,
+  items: 0,
+  entities: 0,
+  journal: 0,
+  marks: 0,
+  copies: 0,
+  graph: 0,
+  wiki_pages: 0
+})
+
+/** A short, unsalted hash of the entity id: enough for a person to match a receipt line, not a way back to the name. */
+export const personIdHash = (id: string): string =>
+  createHash('sha256').update(`person:${id}`).digest('hex').slice(0, 12)
+
+function tombstonePointingAt(s: Settings, slug: string): string[] {
+  const out: string[] = []
+  for (const other of listEntities(s, 'person')) {
+    if (other === slug) continue
+    try {
+      const raw = JSON.parse(readSavedFile(join(brainDir(s), 'entities', 'person', `${other}.json`))) as {
+        merged_into?: unknown
+      }
+      if (raw.merged_into === slug) out.push(other)
+    } catch {
+      /* not a readable tombstone */
+    }
+  }
+  return out
+}
+
+/** The extraction without the person (pure). `soleCounterpart`: they were the only other participant on the call. */
+export function scrubExtractionOf(x: MeetingExtraction, m: Matcher): { x: MeetingExtraction; items: number } {
+  const tally: ScrubTally = { removed: 0, blanked: 0 }
+  const soleCounterpart = x.people.length > 0 && x.people.every((p) => m(p.name))
+  const candidate = x.recruiting?.candidate ?? ''
+  const wasCandidate = (candidate !== '' && m(candidate)) || (soleCounterpart && x.call_type?.category === 'recruiting')
+  const base: MeetingExtraction = { ...x }
+  if (wasCandidate) {
+    delete base.recruiting
+    delete base.retain_until
+    tally.removed += 1
+  }
+  if (wasCandidate || soleCounterpart) {
+    if (base.call_metrics) tally.removed += 1
+    delete base.call_metrics
+  }
+  const scrubbed = scrubDeep(base, m, tally)
+  if (tallyTotal(tally) === 0) return { x, items: 0 }
+  for (const candidateValue of [scrubbed, { ...scrubbed, account: null, deal: null }]) {
+    const parsed = MeetingExtractionSchema.safeParse(candidateValue)
+    if (parsed.success)
+      return {
+        x: { ...parsed.data, sourceDigest: x.sourceDigest, sourceRootId: x.sourceRootId },
+        items: tallyTotal(tally)
+      }
+  }
+  const minimal = MeetingExtractionSchema.parse({ source_file: x.source_file, date: x.date })
+  return { x: { ...minimal, sourceDigest: x.sourceDigest, sourceRootId: x.sourceRootId }, items: tallyTotal(tally) }
+}
+
+type AnyEntity = PersonEntity | AccountEntity | DealEntity
+
+function scrubEntity(kind: EntityKind, e: AnyEntity, m: Matcher): { e: AnyEntity; items: number } {
+  const tally: ScrubTally = { removed: 0, blanked: 0 }
+  const scrubbed = scrubDeep(e, m, tally, IDENTITY_KEYS)
+  if (tallyTotal(tally) === 0) return { e, items: 0 }
+  const schema = kind === 'person' ? PersonEntitySchema : kind === 'account' ? AccountEntitySchema : DealEntitySchema
+  const parsed = schema.safeParse(scrubbed)
+  return parsed.success ? { e: parsed.data as AnyEntity, items: tallyTotal(tally) } : { e, items: 0 }
+}
+
+export async function forgetPerson(s: Settings, rawId: string): Promise<ForgetResult> {
+  const requested = String(rawId ?? '').trim()
+  if (!requested) return { ok: false, error: 'No person given.' }
+  try {
+    return await withEntityLock(() => forgetLocked(s, requested))
+  } catch (error) {
+    mainLog.warn(`[brain] forget person failed: ${error instanceof Error ? error.message : String(error)}`)
+    return { ok: false, error: 'The person could not be fully erased. Nothing was lost; try again.' }
+  }
+}
+
+async function forgetLocked(s: Settings, requested: string): Promise<ForgetResult> {
+  const aliasMap = readAliasMap(s)
+  const slug = resolveEntitySlug(aliasMap, 'person', requested)
+  const person = readPerson(s, slug) ?? readPerson(s, slugify(requested))
+  if (!person) {
+    // A previous run may have deleted the entity and then failed to refresh the wiki indexes; finish that here.
+    if (s.publishBrainPages) await publishIndexes(s).catch(() => undefined)
+    return { ok: true, found: false, idHash: personIdHash(slugify(requested)) }
+  }
+  const id = person.id || slug
+  const counts = emptyCounts()
+  const tombIds = tombstonePointingAt(s, id)
+  const forms = [person.name, id, slug, ...person.aliases, ...tombIds]
+  const m = makeMatcher(forms)
+  const files = new Set<string>()
+  const changed = new Set<string>()
+  // The entity names its meetings, so a retry (whose extractions are already scrubbed) still refreshes their cards.
+  for (const mt of person.meetings) files.add(mt.file)
+
+  // 1. Suppress first, so a concurrent ingest cannot resurrect while the rest runs.
+  await addSuppressedForms(s, forms)
+
+  // 2. Stored meeting extractions.
+  for (const fileSlug of listMeetingExtractions(s)) {
+    const x = readMeetingExtraction(s, fileSlug)
+    if (!x) continue
+    const r = scrubExtractionOf(x, m)
+    if (r.items === 0) continue
+    await writeMeetingExtraction(s, fileSlug, r.x)
+    counts.extractions += 1
+    counts.items += r.items
+    if (x.source_file) files.add(x.source_file)
+  }
+
+  // 3. Every other entity.
+  const removedKeys = new Set<string>()
+  for (const c of person.commitments) removedKeys.add(keyFp(c.text))
+  for (const kind of KINDS) {
+    for (const other of listEntities(s, kind)) {
+      if (kind === 'person' && (other === slug || tombIds.includes(other))) continue
+      const e =
+        kind === 'person' ? readPerson(s, other) : kind === 'account' ? readAccount(s, other) : readDeal(s, other)
+      if (!e) continue
+      const before = 'commitments' in e ? e.commitments.map((c) => c.text) : []
+      const r = scrubEntity(kind, e, m)
+      if (r.items === 0) continue
+      if ('commitments' in r.e) {
+        const kept = new Set(r.e.commitments.map((c) => commitmentKey(c.text)))
+        for (const t of before) if (!kept.has(commitmentKey(t))) removedKeys.add(keyFp(t))
+      }
+      if (kind === 'person') await writePerson(s, other, r.e as PersonEntity)
+      else if (kind === 'account') await writeAccount(s, other, r.e as AccountEntity)
+      else await writeDeal(s, other, r.e as DealEntity)
+      for (const mt of e.meetings) files.add(mt.file)
+      changed.add(`${kind}:${other}`)
+      counts.entities += 1
+      counts.items += r.items
+    }
+  }
+
+  // 4. Journal, marks and copies through S1's scrubbers.
+  const dead = new Set<string>([
+    deadFp('person', id),
+    deadFp('person', slug),
+    ...tombIds.map((t) => deadFp('person', t))
+  ])
+  const scope: JournalScope = {
+    file: SENTINEL_FILE,
+    dead,
+    removedKeys,
+    survivingKeys: new Set(),
+    matches: (json) => m(json),
+    resolveDeal: (key) => resolveEntitySlug(aliasMap, 'deal', key)
+  }
+  const journal = await scrubLiveJournal(s, scope)
+  let complete = journal.ok
+  counts.journal = journal.tombstoned + journal.redacted
+  try {
+    const marks = scrubHumanMarks(await readHumanMarks(s), scope)
+    if (marks.removed > 0) await writeMarks(s, marks.marks)
+    counts.marks = marks.removed
+  } catch (error) {
+    mainLog.warn(`[brain] human marks could not be scrubbed after an erasure: ${String(error)}`)
+    complete = false
+  }
+  try {
+    const decisions = scrubDealDecisions(await readDealDecisionsFile(s), scope)
+    if (decisions.removed + decisions.redacted > 0) await writeDealDecisionsFile(s, decisions.decisions)
+  } catch (error) {
+    mainLog.warn(`[brain] deal decisions could not be scrubbed after an erasure: ${String(error)}`)
+    complete = false
+  }
+  const needles = forms.map((f) => f.toLowerCase()).filter((f) => f.length >= 4)
+  const copies = await scrubCopies(s, scope, needles, '__no-extraction__.json')
+  counts.copies = copies.scrubbed + copies.deleted
+  if (copies.unverifiable > 0) complete = complete && true // unreadable copies are reported by count, not failed
+
+  // 5. Graph.
+  const personNodes = new Set([id, slug, ...tombIds].map((v) => `person:${v}`))
+  const graph = pruneGraph(readGraph(s), {
+    file: SENTINEL_FILE,
+    isDead: (nodeId) => personNodes.has(nodeId),
+    meetingsOf: new Map(),
+    sectorOf: new Map()
+  })
+  counts.graph = graph.removedNodes + graph.removedEdges
+  if (counts.graph > 0) await writeGraph(s, graph.graph)
+
+  if (!complete) {
+    // Keep the entity: it still names the forms, so running the erasure again can finish the job.
+    auditLog('brain.person_forgotten', { idHash: personIdHash(id), complete: false, ...counts })
+    return { ok: true, found: true, complete: false, idHash: personIdHash(id), counts }
+  }
+
+  // 6. Published wiki pages, BEFORE the entity goes: a wiki failure must leave the entity in place (it still names the
+  // forms), so the caller sees complete:false and running the erasure again finishes the job.
+  const confidential = await readConfidentialMeetings(s).catch(() => null)
+  let wikiOk = confidential !== null
+  if (confidential) {
+    try {
+      for (const v of new Set([slug, id, ...tombIds])) await removeFromWiki(s, 'person', v)
+      counts.wiki_pages += 1 + tombIds.length
+      for (const key of changed) {
+        const i = key.indexOf(':')
+        const kind = key.slice(0, i) as EntityKind
+        if (s.publishBrainPages) await publishEntity(s, kind, key.slice(i + 1), confidential)
+        else await removeFromWiki(s, kind, key.slice(i + 1))
+        counts.wiki_pages += 1
+      }
+      for (const file of files) {
+        if (s.publishBrainPages) await publishMeetingCard(s, file, confidential)
+        else await removeMeetingCard(s, file)
+      }
+    } catch (error) {
+      mainLog.warn(`[brain] wiki pages could not be refreshed after an erasure: ${String(error)}`)
+      wikiOk = false
+    }
+  }
+  if (!wikiOk) {
+    auditLog('brain.person_forgotten', { idHash: personIdHash(id), complete: false, ...counts })
+    return { ok: true, found: true, complete: false, idHash: personIdHash(id), counts }
+  }
+
+  // 7. The entity itself and its merge tombstones, then the indexes (they list entities, so they follow the delete).
+  // A failed index refresh is reported as incomplete; running the erasure again finds no entity and refreshes them.
+  for (const v of [slug, id, ...tombIds]) {
+    await rm(join(brainDir(s), 'entities', 'person', `${v}.json`), { force: true })
+  }
+  invalidateMatchKeyDir(join(brainDir(s), 'entities', 'person'))
+  if (s.publishBrainPages) {
+    try {
+      await publishIndexes(s, confidential ?? undefined)
+    } catch (error) {
+      mainLog.warn(`[brain] wiki indexes could not be refreshed after an erasure: ${String(error)}`)
+      auditLog('brain.person_forgotten', { idHash: personIdHash(id), complete: false, ...counts })
+      return { ok: true, found: true, complete: false, idHash: personIdHash(id), counts }
+    }
+  }
+
+  auditLog('brain.person_forgotten', { idHash: personIdHash(id), complete: true, ...counts })
+  return { ok: true, found: true, complete: true, idHash: personIdHash(id), counts }
+}

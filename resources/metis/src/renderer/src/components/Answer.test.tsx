@@ -1,0 +1,190 @@
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it } from 'vitest'
+import { spotlightRefUnavailableMessage } from '@shared/quick-actions'
+import { Answer } from './Answer'
+
+describe('Answer capture recovery', () => {
+  it('keeps the capture failure visible when the text fallback also errors', () => {
+    const html = renderToStaticMarkup(
+      <Answer
+        text=""
+        streaming={false}
+        error="No API key for Claude."
+        captureNotice="Screen recording permission is off."
+      />
+    )
+
+    expect(html).toContain('Screen recording permission is off.')
+    expect(html).toContain('No API key for Claude.')
+  })
+})
+
+describe('Answer provider attribution', () => {
+  // MQA-053: a successful failover must not be silent. state.ts keeps the previous answer on screen while
+  // the next request streams, so from the second ask of a session the "thinking" branch never renders —
+  // the answering provider has to be named on the answer itself.
+  it('names the provider on a finished answer (MQA-053)', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="Here is the answer." streaming={false} error={null} provider="nvidia" />
+    )
+
+    expect(html).toContain('Answered by NVIDIA')
+  })
+
+  it('stays NEUTRAL while streaming — the provider is named only after the fact (MQA-269, revises MQA-053)', () => {
+    // This test used to assert the opposite ("Asking your Dust agent…"). MQA-269 retired the streaming
+    // byline deliberately: the row re-renders on every failover attempt, so naming the provider narrated
+    // each hop — the user watched the brand change mid-wait for a failover that had worked. The orb
+    // is the liveness signal; `Answered by X` remains the one attribution surface, after the answer,
+    // when it is stable and true.
+    const html = renderToStaticMarkup(
+      <Answer text="The previous answer, still on screen." streaming={true} error={null} provider="dust" />
+    )
+
+    expect(html).toContain('Thinking')
+    expect(html).toContain('data-orb-state="working"')
+    expect(html).not.toContain('Asking')
+  })
+
+  it('uses Thinking + solving on the first-token wait, not a pulse or skeleton', () => {
+    const html = renderToStaticMarkup(<Answer text="" streaming={true} error={null} />)
+    expect(html).toContain('Thinking')
+    expect(html).toContain('data-agent-status="thinking"')
+    expect(html).toContain('data-orb-state="solving"')
+    expect(html).toContain('data-orb-size="64"')
+    expect(html).not.toContain('Still working')
+    expect(html).not.toContain('shimmer')
+    expect(html).not.toContain('animate-pulse')
+  })
+
+  it('stays anonymous until streamMeta names a provider (MQA-053)', () => {
+    const html = renderToStaticMarkup(<Answer text="Here is the answer." streaming={false} error={null} />)
+
+    expect(html).not.toContain('Answered by')
+  })
+})
+
+describe('Answer error hints', () => {
+  // MQA-089: main crafts the Dust reconnect message on purpose — the credential is an OAuth token minted by
+  // the Dust CLI, so appending "update your API key" sends the user to re-enter something they never typed.
+  it('does not append the API-key hint to a Dust session expiry (MQA-089)', () => {
+    const html = renderToStaticMarkup(
+      <Answer
+        text=""
+        streaming={false}
+        error="Your Dust session expired and could not refresh automatically. Open Settings and reconnect Dust once."
+      />
+    )
+
+    expect(html).toContain('Open Settings and reconnect Dust once.')
+    expect(html).not.toContain('Your API key may be invalid or expired.')
+  })
+
+  it('still hints at the key when the credential itself expired (MQA-089)', () => {
+    const html = renderToStaticMarkup(
+      <Answer
+        text=""
+        streaming={false}
+        error="DeepSeek rejected your API key (it may have been revoked, expired, or run out of credit). Open Settings → AI to re-enter it."
+      />
+    )
+
+    expect(html).toContain('Your API key may be invalid or expired.')
+  })
+})
+
+describe('Answer error card (P5)', () => {
+  const noop = (): void => {}
+  /** The error card is the one element tagged data-answer-error: its opening tag and everything inside. */
+  function card(html: string): { open: string; inner: string } {
+    const m = html.match(/(<div role="(?:alert|status)" data-answer-error[^>]*>)([\s\S]*?)<\/div>/)
+    expect(m, html).not.toBeNull()
+    return { open: m![1], inner: m![2] }
+  }
+  const actions = (inner: string): string[] =>
+    [...inner.matchAll(/<(?:button|a)\b[^>]*>([\s\S]*?)<\/(?:button|a)>/g)].map((x) =>
+      x[1].replace(/<[^>]+>/g, '').trim()
+    )
+
+  it('is one plain sentence with no Copy action anywhere', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="" streaming={false} error="The provider refused the request." onRetry={noop} />
+    )
+    const { inner } = card(html)
+    expect(inner).not.toMatch(/Copy|Copied/)
+    expect(html).not.toMatch(/Copy|Copied/)
+    expect(inner).toContain('The provider refused the request.')
+  })
+
+  it('offers at most one action: Retry for a transient failure', () => {
+    const html = renderToStaticMarkup(
+      <Answer
+        text=""
+        streaming={false}
+        error="fetch failed: ENOTFOUND api.example.test"
+        onRetry={noop}
+        onOpenSettings={noop}
+      />
+    )
+    expect(actions(card(html).inner)).toEqual(['Retry'])
+    expect(card(html).inner).toContain('Looks like a network problem.')
+  })
+
+  it('offers Open Settings, and only that, when the fix lives in Settings', () => {
+    const html = renderToStaticMarkup(
+      <Answer
+        text=""
+        streaming={false}
+        error="Anthropic rejected your API key (401 unauthorized)."
+        onRetry={noop}
+        onOpenSettings={noop}
+      />
+    )
+    expect(actions(card(html).inner)).toEqual(['Open Settings'])
+    expect(card(html).inner).toContain('Your API key may be invalid or expired.')
+  })
+
+  it('keeps the raw provider message behind a Details disclosure, not on the card', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="" streaming={false} error="Anthropic rejected your API key (401 unauthorized)." onRetry={noop} />
+    )
+    expect(card(html).inner).not.toContain('401 unauthorized')
+    expect(html).toMatch(/<details[^>]*>\s*<summary[^>]*>Details<\/summary>[\s\S]*401 unauthorized/)
+  })
+
+  it('shows no action when nothing can fix it from here', () => {
+    const html = renderToStaticMarkup(<Answer text="" streaming={false} error="Nothing to answer from." />)
+    expect(actions(card(html).inner)).toEqual([])
+  })
+
+  it('a setup prompt (Spotlight Ref not set up) is neutral, not red, with one Open Settings action', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="" streaming={false} error={spotlightRefUnavailableMessage()} onRetry={noop} onOpenSettings={noop} />
+    )
+    const { open, inner } = card(html)
+    expect(open).not.toMatch(/danger/)
+    expect(open).toContain('role="status"')
+    expect(inner).toContain('Set up Dust in Settings')
+    expect(actions(inner)).toEqual(['Open Settings'])
+  })
+
+  it('a real error keeps the red treatment and role=alert', () => {
+    const html = renderToStaticMarkup(<Answer text="" streaming={false} error="The provider refused the request." />)
+    const { open } = card(html)
+    expect(open).toContain('role="alert"')
+    expect(open).toMatch(/danger/)
+  })
+
+  it('a partial answer keeps its own Copy above the card, never inside it', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="Part of an answer." streaming={false} error="The provider refused the request." onRetry={noop} />
+    )
+    const { inner } = card(html)
+    expect(inner).not.toMatch(/Copy|Copied/)
+    expect(actions(inner)).toEqual(['Retry'])
+    expect(html.indexOf('Copy')).toBeGreaterThan(-1)
+    expect(html.indexOf('Copy')).toBeLessThan(html.indexOf('data-answer-error'))
+    // The footer under the partial answer does not repeat the card's one action.
+    expect(html.slice(0, html.indexOf('data-answer-error'))).not.toContain('Retry')
+  })
+})

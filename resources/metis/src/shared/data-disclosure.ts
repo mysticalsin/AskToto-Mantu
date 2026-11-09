@@ -1,0 +1,555 @@
+/**
+ * Settings › Privacy "Your data" (G83): one row per kind of data Métis keeps, saying what it reads, where it is stored,
+ * whether it leaves this Mac, how long it is kept and how to remove it. Copy only: nothing here reads a file, and the
+ * renderer shows no path. `userDataEntries`, `routerCapabilities` and `speechEngines` exist for the inventory test,
+ * which fails when main writes a userData entry, or ships a capability or engine, that no row discloses.
+ * Every row cites the modules its claims come from; a field the evidence does not support says "Not yet stated".
+ */
+import { z } from 'zod'
+import { ROUTER_CAPABILITIES } from './capability-router'
+import { SpeechEngineIdSchema } from './contracts/capability'
+import { PrivacyClassSchema } from './contracts/privacy-class'
+import { OPERATOR_REPORTING_DETAIL, OPERATOR_REPORTING_DISCLOSURE } from './operator'
+
+export const LEAVES_DEVICE = ['never', 'on-your-action', 'when-you-turn-it-on', 'synced-by-your-cloud-folder'] as const
+export type LeavesDevice = (typeof LEAVES_DEVICE)[number]
+
+export const DISCLOSURE_KINDS = ['personal', 'secret', 'app-component'] as const
+export type DisclosureKind = (typeof DISCLOSURE_KINDS)[number]
+
+/** Badge words for the collapsed row; always shown as text, never as colour alone. */
+export const LEAVES_DEVICE_LABEL: Readonly<Record<LeavesDevice, string>> = Object.freeze({
+  never: 'On this Mac only',
+  'on-your-action': 'When you ask',
+  'when-you-turn-it-on': 'When you turn it on',
+  'synced-by-your-cloud-folder': 'Synced by your cloud folder'
+})
+
+export const DISCLOSURE_KIND_LABEL: Readonly<Record<DisclosureKind, string>> = Object.freeze({
+  personal: 'Your content',
+  secret: 'Sign-in and keys',
+  'app-component': 'App components'
+})
+
+export const DataDisclosureSchema = z
+  .object({
+    id: z.string().regex(/^[a-z][a-z0-9-]{1,40}$/),
+    kind: z.enum(DISCLOSURE_KINDS),
+    title: z.string().min(1).max(40),
+    reads: z.string().min(1).max(160),
+    storedAt: z.string().min(1).max(120),
+    privacyClass: PrivacyClassSchema,
+    leavesDevice: z.enum(LEAVES_DEVICE),
+    leavesDeviceDetail: z.string().max(320),
+    retention: z.string().min(1).max(160),
+    howToDelete: z.string().min(1).max(160),
+    userDataEntries: z.array(z.string().min(1)).default([]),
+    meetingsFolder: z.boolean().default(false),
+    routerCapabilities: z.array(z.enum(ROUTER_CAPABILITIES)).default([]),
+    speechEngines: z.array(SpeechEngineIdSchema).default([]),
+    // Module specifiers from the repository root, without extension, e.g. 'src/main/speaker-id'.
+    evidence: z.array(z.string().regex(/^src\/[A-Za-z0-9/_.-]+$/)).min(1)
+  })
+  .strict()
+  .superRefine((row, ctx) => {
+    if ((row.leavesDevice === 'never') !== (row.leavesDeviceDetail === '')) {
+      ctx.addIssue({ code: 'custom', message: 'leavesDeviceDetail is empty exactly when leavesDevice is never' })
+    }
+    if (row.kind === 'secret' && row.privacyClass !== 'P4') {
+      ctx.addIssue({ code: 'custom', message: 'secret rows are P4' })
+    }
+    if (row.meetingsFolder && row.leavesDevice !== 'synced-by-your-cloud-folder') {
+      ctx.addIssue({ code: 'custom', message: 'the meetings folder row is synced by the owner cloud folder' })
+    }
+  })
+
+export type DataDisclosure = z.infer<typeof DataDisclosureSchema>
+
+/** Mirrors LIVE_MEETING_JOURNAL_RETENTION (main/features/meetings/journal-recovery); a test pins the two together. */
+export const LIVE_MEETING_JOURNAL_RETENTION_COPY = 'Unsaved live-meeting journals: up to 14 days, at most 10.'
+
+const NOT_YET_STATED = 'Not yet stated.'
+const ON_THIS_MAC = 'Métis app data on this Mac.'
+
+const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
+  {
+    id: 'meeting-transcripts',
+    kind: 'personal',
+    title: 'Meeting transcripts',
+    reads: 'What is said in meetings you record, as text, with the title and notes you add.',
+    storedAt: 'Your Métis Meetings folder (in OneDrive when Métis finds it, otherwise Documents).',
+    privacyClass: 'P2',
+    leavesDevice: 'synced-by-your-cloud-folder',
+    leavesDeviceDetail:
+      'Métis writes the files to your meetings folder. If that folder is in OneDrive, your OneDrive app syncs it; Métis does not upload it.',
+    retention: `Saved meetings follow the retention window in Settings › Meetings. ${LIVE_MEETING_JOURNAL_RETENTION_COPY}`,
+    howToDelete:
+      'Shorten the retention window in Settings › Meetings (it asks first), delete the files, or Erase in Settings › Meetings › Your data.',
+    meetingsFolder: true,
+    userDataEntries: ['transcript-receipts', 'export-receipts.jsonl', 'import-jobs', 'meeting-journal'],
+    evidence: [
+      'src/main/infra/storage/paths',
+      'src/main/features/meetings/journal-recovery',
+      'src/main/features/meetings/main-save-receipts',
+      'src/main/import-job-store',
+      'src/shared/contracts/settings-os-state'
+    ]
+  },
+  {
+    id: 'participant-notes',
+    kind: 'personal',
+    title: 'Meeting participant notes',
+    reads:
+      'Notes another Métis took in a meeting you joined and enrolled in: summary, your action items, transcript, metrics.',
+    storedAt: 'The Inbox folder inside your Métis Meetings folder, one note per meeting.',
+    privacyClass: 'P2',
+    leavesDevice: 'synced-by-your-cloud-folder',
+    leavesDeviceDetail:
+      'Only when you turn on the meeting participant. Notes arrive from your organisation Operator, where the delivery waits sealed until your Métis files it and confirms. If your meetings folder is in OneDrive, your OneDrive app syncs it.',
+    retention:
+      'Kept until you delete them. The Operator copy is removed when your Métis confirms the note is filed, or at its retention limit.',
+    howToDelete: 'Delete the files in the Inbox folder, or erase your data in Settings › Privacy.',
+    evidence: ['src/main/features/meeting-participant/inbox', 'src/main/features/data-rights/erasers']
+  },
+  {
+    id: 'speech-audio',
+    kind: 'personal',
+    title: 'Meeting audio',
+    reads: 'Your microphone and system audio while you record, turned into text.',
+    storedAt: 'The text is saved with the meeting. Raw audio storage: not yet stated.',
+    privacyClass: 'P2',
+    leavesDevice: 'on-your-action',
+    leavesDeviceDetail:
+      "Parakeet and Whisper run on this Mac. A cloud engine (Deepgram, Cloudflare, Soniox, or the Operator speech relay to a nova-3 engine) gets audio only after you accept its prompt. Apple speech uses macOS speech. When cloud speech isn't available and the on-device backup is ready, the meeting continues on this computer.",
+    retention:
+      'Operator relay: the Operator stores session metadata, not audio or text. Any cloud engine: kept by that provider under its own terms.',
+    howToDelete:
+      'Choose an on-device engine in Settings › Audio to stop sending audio out. Delete the meeting to remove its text.',
+    speechEngines: [...SpeechEngineIdSchema.options],
+    evidence: [
+      'src/renderer/src/lib/cloud-speech-consent',
+      'src/shared/contracts/stt-provider',
+      'src/shared/contracts/capability/index',
+      'src/main/cloud-stt/broker-client',
+      'src/main/fresh-lean-speech-defaults'
+    ]
+  },
+  {
+    id: 'ai-answers',
+    kind: 'personal',
+    title: 'Questions and AI answers',
+    reads: 'The question you ask and the meeting or screen context it needs.',
+    storedAt: 'With the meeting it belongs to, when you save that meeting.',
+    privacyClass: 'P2',
+    leavesDevice: 'on-your-action',
+    leavesDeviceDetail:
+      'When you ask, the question and its context go to the AI model you set up in Settings › AI. A local model keeps them on this Mac. Screen questions are blocked while Private View is on.',
+    retention: 'At a cloud model: kept by that provider under its own terms.',
+    howToDelete: 'Delete the meeting. Remove a provider with Settings › AI › Disconnect.',
+    routerCapabilities: [...ROUTER_CAPABILITIES],
+    evidence: ['src/shared/capability-router', 'src/main/credential-clearers', 'src/shared/contracts/privacy-class']
+  },
+  {
+    id: 'screen-captures',
+    kind: 'personal',
+    title: 'Screen captures',
+    reads: 'Your screen, only when you ask: the Capture button, its shortcut, or Enter with an empty box.',
+    storedAt: ON_THIS_MAC,
+    privacyClass: 'P2',
+    leavesDevice: 'on-your-action',
+    leavesDeviceDetail:
+      'A screen question sends the capture to the AI model you chose. Nothing is captured while Private View is on.',
+    retention: NOT_YET_STATED,
+    howToDelete:
+      'Turn off "Let Métis see your screen on request" in Settings › Privacy. Erase in Settings › Meetings › Your data deletes saved snapshots.',
+    userDataEntries: ['context-snapshots'],
+    evidence: ['src/main/features/context-grants/compose']
+  },
+  {
+    id: 'voiceprints',
+    kind: 'personal',
+    title: 'Speaker voices',
+    reads: 'Voice samples of speakers you name, kept as voice signatures to recognise them later.',
+    storedAt: ON_THIS_MAC,
+    privacyClass: 'P2',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: NOT_YET_STATED,
+    howToDelete: 'Erase in Settings › Meetings › Your data deletes the voice signatures with the rest of your data.',
+    userDataEntries: ['voiceprints.bin', 'voiceprints.json'],
+    evidence: ['src/main/speaker-id']
+  },
+  {
+    id: 'meeting-graph',
+    kind: 'personal',
+    title: 'Meeting graph',
+    reads: 'People, topics and links Métis draws from your saved meetings.',
+    storedAt: ON_THIS_MAC,
+    privacyClass: 'P2',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: NOT_YET_STATED,
+    howToDelete: 'Erase in Settings › Meetings › Your data deletes the graph files with the rest of your data.',
+    userDataEntries: ['graph'],
+    evidence: ['src/main/graphify']
+  },
+  {
+    id: 'user-memory',
+    kind: 'personal',
+    title: 'Memory and dictation',
+    reads: 'Facts you ask Métis to remember, and your dictation history and personal dictionary.',
+    storedAt: 'Métis app data on this Mac, sealed separately for each signed-in owner.',
+    privacyClass: 'P2',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'Remembered items stay until you delete them. Dictation history: not yet stated.',
+    howToDelete:
+      'Delete a remembered item in Settings › Privacy. Erase in Settings › Meetings › Your data removes dictation history and your dictionary.',
+    userDataEntries: ['user-memory', 'dictation-memory'],
+    evidence: ['src/main/lifecycle/user-memory-wiring', 'src/main/features/dictation/dictation-memory']
+  },
+  {
+    id: 'assistants',
+    kind: 'personal',
+    title: 'Assistants',
+    reads: 'Assistants you create and their instructions.',
+    storedAt: 'Métis app data on this Mac, one file for each signed-in owner.',
+    privacyClass: 'P2',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'Archived assistants are kept. Removal: not yet stated.',
+    howToDelete:
+      'Archive the assistant to stop using it. Erase in Settings › Meetings › Your data removes the assistants file.',
+    userDataEntries: ['assistants'],
+    evidence: ['src/main/lifecycle/assistants-wiring']
+  },
+  {
+    id: 'onboarding-interview',
+    kind: 'personal',
+    title: 'Onboarding interview',
+    reads: 'Your answers to the setup interview and your setup progress.',
+    storedAt: 'Métis app data on this Mac, sealed, one file for each signed-in owner.',
+    privacyClass: 'P2',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: NOT_YET_STATED,
+    howToDelete: 'Erase in Settings › Meetings › Your data removes it together with the rest of your data.',
+    userDataEntries: ['onboarding'],
+    evidence: ['src/main/lifecycle/onboarding-interview-wiring']
+  },
+  {
+    id: 'routines',
+    kind: 'personal',
+    title: 'Routines',
+    reads: 'Routines you create, their schedules and what happened when they ran.',
+    storedAt: 'Métis app data on this Mac, sealed, one file for each signed-in owner.',
+    privacyClass: 'P2',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'Routines stay until you remove them. Run history: not yet stated.',
+    howToDelete:
+      'Remove a routine in its controls. Erase in Settings › Meetings › Your data removes all routines with the rest of your data.',
+    userDataEntries: ['routines'],
+    evidence: ['src/main/lifecycle/routines-wiring']
+  },
+  {
+    id: 'conversations',
+    kind: 'personal',
+    title: 'Conversations',
+    reads: 'Your questions and Métis answers in each conversation, and unsent drafts.',
+    storedAt: 'Métis app data on this Mac, sealed, one file for each signed-in owner.',
+    privacyClass: 'P2',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'Drafts expire after 7 days. Conversations: not yet stated.',
+    howToDelete: 'Erase in Settings › Meetings › Your data removes it together with the rest of your data.',
+    userDataEntries: ['conversations'],
+    evidence: ['src/main/lifecycle/conversations-wiring']
+  },
+  {
+    id: 'conversation-workspace',
+    kind: 'personal',
+    title: 'Conversation list state',
+    reads: 'Which conversation is open, what you have read, pins and archive.',
+    storedAt: 'Métis app data on this Mac, sealed, one file for each signed-in owner.',
+    privacyClass: 'P2',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: NOT_YET_STATED,
+    howToDelete: 'Erase in Settings › Meetings › Your data removes it together with the rest of your data.',
+    userDataEntries: ['conversation-workspace'],
+    evidence: ['src/main/lifecycle/conversations-wiring']
+  },
+  {
+    id: 'data-rights-receipts',
+    kind: 'personal',
+    title: 'Data export and erase records',
+    reads: 'A record of each export or erase you ran: when, which stores and the counts, never their contents.',
+    storedAt:
+      'Métis app data on this Mac: one plain-text file shared by every owner here, readable only by your account.',
+    privacyClass: 'P2',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'Kept after an erase on purpose, as the proof that it ran.',
+    howToDelete: 'Erase keeps these records on purpose, as proof it ran. Métis has no control to remove them.',
+    userDataEntries: ['data-rights'],
+    evidence: ['src/main/features/data-rights/receipt-log']
+  },
+  {
+    id: 'computer-control-receipts',
+    kind: 'app-component',
+    title: 'Computer control step record',
+    reads:
+      'Nothing from other apps: only the kind of step Métis took there (press, focus, type, select), whether it worked, and when.',
+    storedAt: 'Métis app data on this Mac, one small file for each signed-in owner.',
+    privacyClass: 'P1',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'The latest 200 steps are kept.',
+    howToDelete: 'Erase in Settings › Meetings › Your data removes it together with the rest of your data.',
+    userDataEntries: ['computer-control-receipts'],
+    evidence: ['src/main/computer-control/receipt-log']
+  },
+  {
+    id: 'suggestions',
+    kind: 'personal',
+    title: 'Suggestions',
+    reads: 'Suggestions Métis prepares from sources you already allowed, and which ones you acted on.',
+    storedAt: 'Métis app data on this Mac, sealed, one file for each signed-in owner.',
+    privacyClass: 'P2',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: NOT_YET_STATED,
+    howToDelete: 'Erase in Settings › Meetings › Your data removes it together with the rest of your data.',
+    userDataEntries: ['suggestions'],
+    evidence: ['src/main/lifecycle/suggestions-wiring']
+  },
+  {
+    id: 'connected-tools',
+    kind: 'personal',
+    title: 'Connected tools',
+    reads: 'Your connected tool accounts, and actions you send to them, such as next steps for a CRM.',
+    storedAt: ON_THIS_MAC,
+    privacyClass: 'P2',
+    leavesDevice: 'on-your-action',
+    leavesDeviceDetail:
+      'An action goes to the tool when you send it; a failed send is retried later. Actions from confidential meetings are never sent.',
+    retention: 'Queued actions stay until they are sent or given up.',
+    howToDelete: 'Erase in Settings › Meetings › Your data removes connected accounts and queued actions.',
+    userDataEntries: ['connector-accounts', 'mcp-push-queue.json'],
+    evidence: ['src/main/features/connectors/account-store', 'src/main/mcp/pushQueue']
+  },
+  {
+    id: 'custom-mcp',
+    kind: 'personal',
+    title: 'Custom MCP servers',
+    reads:
+      'Servers you register and their checked tools; keys kept apart. Your typed Ask question (secrets removed) goes to Use for Ask tools, never meeting content.',
+    storedAt: ON_THIS_MAC,
+    privacyClass: 'P2',
+    leavesDevice: 'on-your-action',
+    leavesDeviceDetail:
+      'Métis contacts a server when you add, refresh or use it; a typed Ask outside a live meeting sends your question (secrets removed) to tools you turned on with Use for Ask, never meeting content. Changes wait for your confirmation. A stdio server is a local process the network guard does not see.',
+    retention: 'Kept until you remove the server or erase your data; sign out turns it off.',
+    howToDelete: 'Remove the server, or Erase in Settings › Meetings › Your data, which deletes the saved server list.',
+    userDataEntries: ['custom-mcp'],
+    evidence: ['src/main/features/custom-mcp/registry']
+  },
+  {
+    id: 'm365-research',
+    kind: 'personal',
+    title: 'Microsoft 365 research source',
+    reads: 'Whether Microsoft 365 is connected and which read permissions were granted. No messages, files or tokens.',
+    storedAt: ON_THIS_MAC,
+    privacyClass: 'P2',
+    leavesDevice: 'on-your-action',
+    leavesDeviceDetail:
+      'Ask does not use Microsoft 365 in this version, so your questions and Microsoft 365 content are not sent to graph.microsoft.com. Connecting signs you in with Microsoft and saves which read permissions (Mail.Read, Calendars.Read, Files.Read) were granted. Nothing is written.',
+    retention: 'Kept until you disconnect, sign out or erase your data.',
+    howToDelete:
+      'Choose Disconnect for Microsoft 365 in Settings, sign out, or Erase in Settings › Meetings › Your data.',
+    userDataEntries: ['m365-research.json'],
+    evidence: ['src/main/features/m365/m365-state-store']
+  },
+  {
+    id: 'desktop-tasks',
+    kind: 'personal',
+    title: 'Desktop tasks',
+    reads: 'Desktop commands you confirm, and what happened when they ran.',
+    storedAt: 'Métis app data on this Mac; task history is encrypted.',
+    privacyClass: 'P2',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: NOT_YET_STATED,
+    howToDelete: 'Erase in Settings › Meetings › Your data deletes task history and acknowledgements.',
+    userDataEntries: ['desktop-action-tasks.bin', 'desktop-action-acks.json', 'task-browser-disclosure.txt'],
+    evidence: ['src/main/tasks/desktop-action-task-runtime', 'src/main/task-browser/task-browser-runtime']
+  },
+  {
+    id: 'usage-and-logs',
+    kind: 'personal',
+    title: 'Logs and diagnostics',
+    reads:
+      'How the app is running: errors, timings, crash dumps (they can contain what was in memory), time-saved counts and version records.',
+    storedAt: ON_THIS_MAC,
+    privacyClass: 'P1',
+    leavesDevice: 'on-your-action',
+    leavesDeviceDetail: 'Sent only when you create and share a support bundle from Settings.',
+    retention: NOT_YET_STATED,
+    howToDelete:
+      'Erase in Settings › Meetings › Your data removes logs, crash dumps, stall reports and time-saved counts. The security log is kept.',
+    userDataEntries: [
+      'logs',
+      'time-saved.jsonl',
+      'update-receipt.json',
+      'upgrade-receipts.jsonl',
+      'diagnostics',
+      'Crashpad',
+      'smoke-park-state.json',
+      'boot-incomplete.json'
+    ],
+    evidence: [
+      'src/main/logger',
+      'src/main/time-saved-log',
+      'src/main/infra/observability/stall-bundle',
+      'src/main/features/export/diagnostics-bundle'
+    ]
+  },
+  {
+    id: 'org-reporting',
+    kind: 'personal',
+    title: 'Organisation reporting',
+    reads: 'Usage and health of the app, never meeting content.',
+    storedAt: 'Your organisation settings are kept in Métis app data on this Mac.',
+    privacyClass: 'P1',
+    leavesDevice: 'when-you-turn-it-on',
+    leavesDeviceDetail: `${OPERATOR_REPORTING_DISCLOSURE} ${OPERATOR_REPORTING_DETAIL}`,
+    retention: NOT_YET_STATED,
+    howToDelete: 'Your organisation controls this; see Organisation reporting in Settings › Privacy.',
+    userDataEntries: [
+      'managed-config.json',
+      'operator-queue.json',
+      'model-policy-cache.json',
+      'brain-policy-cache.json'
+    ],
+    evidence: [
+      'src/shared/operator',
+      'src/main/operator-enrollment-runtime',
+      'src/main/operator-queue',
+      'src/main/model-policy-client',
+      'src/main/brain-policy-client'
+    ]
+  },
+  {
+    id: 'app-settings',
+    kind: 'personal',
+    title: 'Your settings',
+    reads: 'Your Métis preferences, such as engines, shortcuts and privacy choices.',
+    storedAt: ON_THIS_MAC,
+    privacyClass: 'P1',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'Until you reset Métis or delete Métis app data.',
+    howToDelete: 'Kept when you erase your data; a reset is a separate profile recovery step.',
+    userDataEntries: ['settings.json'],
+    evidence: ['src/main/store']
+  },
+  {
+    id: 'sign-in-and-keys',
+    kind: 'secret',
+    title: 'Sign-in and keys',
+    reads: 'Your sign-in session, license and the keys Métis uses to reach services.',
+    storedAt: 'Métis app data on this Mac; the sign-in session is encrypted.',
+    privacyClass: 'P4',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'Until you sign out or disconnect.',
+    howToDelete: 'Sign out in Settings, or remove a provider key with Settings › AI › Disconnect.',
+    userDataEntries: [
+      'auth-session.bin',
+      'msal-cache.bin',
+      'auth-lkg-config.json',
+      'auth-configured.flag',
+      'license-cache.bin',
+      '.cloudflare-key-seeded',
+      'machine-id.txt',
+      'identity',
+      'identity.json'
+    ],
+    evidence: [
+      'src/main/auth',
+      'src/main/license/secret-store',
+      'src/main/license/install',
+      'src/main/credential-clearers',
+      'src/main/lifecycle/owner-session-authority'
+    ]
+  },
+  {
+    id: 'handoff-replay-guard',
+    kind: 'app-component',
+    title: 'Link handoff replay guard',
+    reads: 'Nothing personal: the one-time codes of metis:// links Métis already accepted, and when each expires.',
+    storedAt: ON_THIS_MAC,
+    privacyClass: 'P0',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'Each code is kept until it expires.',
+    howToDelete: NOT_YET_STATED,
+    userDataEntries: ['handoff-nonces.json'],
+    evidence: ['src/main/features/handoff/handoff-wiring']
+  },
+  {
+    id: 'startup-probe',
+    kind: 'app-component',
+    title: 'Startup write check',
+    reads:
+      'Nothing: an empty file Métis writes and removes at once when a launch quits early, to tell whether its app data folder is writable.',
+    storedAt: ON_THIS_MAC,
+    privacyClass: 'P0',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'Removed straight after the check.',
+    howToDelete: 'Nothing to delete: Métis removes it itself.',
+    userDataEntries: ['.startup-probe'],
+    evidence: ['src/main/lifecycle/startup-reason']
+  },
+  {
+    id: 'app-components',
+    kind: 'app-component',
+    title: 'Speech and AI models',
+    reads:
+      'Nothing personal: models, packs and tools, plus the on-device speech backup, downloaded automatically from huggingface.co (a file request only).',
+    storedAt: `${ON_THIS_MAC} Backup off: Settings › Audio "Turn off", admin policy or egress allowlist.`,
+    privacyClass: 'P0',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'Until you delete Métis app data.',
+    howToDelete: 'Dragging Métis to the Trash does not remove them; delete Métis app data.',
+    userDataEntries: [
+      'asr-models',
+      'local-llm',
+      'speech-packs',
+      'managed-node',
+      'managed-cli',
+      'vcredist',
+      'skills-overrides',
+      'run',
+      'component-offload-receipts.json',
+      'speech-backup-state.json'
+    ],
+    evidence: [
+      'src/main/speech-pack-bootstrap',
+      'src/main/features/components/speech-pack/auto-backup',
+      'src/main/features/components/speech-pack/speech-backup-state',
+      'src/main/asr-model-download',
+      'src/main/llm/local-models',
+      'src/main/managed-node',
+      'src/main/cli-installer',
+      'src/main/infra/process/registry'
+    ]
+  }
+]
+
+export const DATA_DISCLOSURES: readonly DataDisclosure[] = Object.freeze(
+  ROWS.map((row) => Object.freeze(DataDisclosureSchema.parse(row)))
+)

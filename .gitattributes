@@ -1,0 +1,4 @@
+# Repository-level files only. The application's rules live in resources/metis/.gitattributes and are not
+# overridden here: a global rule would renormalize files the desktop build pins on purpose.
+/*.md text eol=lf
+/.claude/** text eol=lf

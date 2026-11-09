@@ -1,0 +1,550 @@
+import { access, readdir, rm } from 'node:fs/promises'
+import { basename, join } from 'node:path'
+import type { Settings } from '@shared/ipc'
+import type { AccountEntity, DealEntity, EntityKind, PersonEntity } from '@shared/brain'
+import { auditLog, mainLog } from '../logger'
+import { auditMeetingRef } from '../audit-meeting-ref'
+import { readSavedFile } from '../transcripts'
+import { slugify } from './entity-values'
+import { readDealDecisionsFile, writeDealDecisionsFile } from './deal-decisions'
+import { readHumanMarks, writeMarks } from './human-marks'
+import { invalidateMatchKeyDir } from './match-key-cache'
+import {
+  publishEntity,
+  publishIndexes,
+  publishMeetingCard,
+  readConfidentialMeetings,
+  removeFromWiki,
+  removeMeetingCard,
+  wikiDir
+} from './publish'
+import { pruneGraph } from './retract-graph'
+import { scrubCopies } from './retract-copies'
+import { readAliasMap, resolveEntitySlug } from './corrections'
+import {
+  newTally,
+  reduceAccountToHuman,
+  reduceDealToHuman,
+  reducePersonToHuman,
+  retractAccount,
+  retractDeal,
+  retractPerson,
+  type RetractedEntity
+} from './retract-entity'
+import {
+  deadFp,
+  keyFp,
+  scrubDealDecisions,
+  scrubHumanMarks,
+  scrubLiveJournal,
+  type JournalScope
+} from './retract-journal'
+import {
+  brainDir,
+  listEntities,
+  listMeetingExtractions,
+  readAccount,
+  readDeal,
+  readGraph,
+  readJson,
+  readMeetingExtraction,
+  readPerson,
+  withEntityLock,
+  writeAccount,
+  writeDeal,
+  writeGraph,
+  writeJson,
+  writePerson
+} from './store'
+
+/**
+ * Per-meeting retraction (BRAIN-S1): remove everything derived from ONE meeting, immediately and deterministically,
+ * with no LLM and no provider. Deleting a meeting used to remove only its extraction file and then ask for a full LLM
+ * rebuild, which is refused while no provider is usable, so the entity files, the correction journal, the human
+ * marks, the graph, the backups and the published wiki pages kept the meeting's quotes, commitments and signals.
+ *
+ * What it does, in one pass under the entity lock (every step is idempotent, so a crash is finished by running it
+ * again; a pending record in `.brain/retract-pending.json` keeps the meeting key and fingerprints, never content):
+ *  1. entities (person, account, deal): items citing only this meeting go, superseded values from another meeting
+ *     are restored, an entity no surviving meeting supports is deleted (a human-pinned one keeps its human fields);
+ *  2. merge tombstones whose target is gone are deleted; account people/deal lists lose the deleted entities;
+ *  3. the correction journal and human marks lose what came from the meeting (retract-journal.ts);
+ *  4. the brain graph is pruned (retract-graph.ts);
+ *  5. backup, preserved, quarantine and escrow copies are scrubbed or deleted (retract-copies.ts);
+ *  6. the published wiki pages of every affected entity and the meeting card are regenerated or removed.
+ * The index ledger row and the extraction file stay with exciseDeletedMeeting (ingest.ts), which calls this first.
+ * The full LLM rebuild stays available and optional: correctness no longer depends on it.
+ */
+
+export type RetractReason = 'delete' | 'confidential' | 'import-cancel' | 'reclassify' | 'policy'
+
+export interface RetractionCounts {
+  items: number
+  fields: number
+  refs: number
+  history: number
+  entities_deleted: number
+  entities_reduced: number
+  entities_updated: number
+  tombstones_removed: number
+  journal_tombstoned: number
+  journal_redacted: number
+  marks_removed: number
+  graph_nodes: number
+  graph_edges: number
+  copies_scrubbed: number
+  copies_deleted: number
+  copies_unverifiable: number
+  wiki_pages: number
+  extractions: number
+}
+
+export interface RetractionReceipt {
+  /** false when a step could not run (journal corrupt or unreadable here): the pending record is kept for a retry. */
+  complete: boolean
+  counts: RetractionCounts
+  /** Lower-cased names of deleted entities plus the file key, to prune index lint warnings that mention them. */
+  warningNeedles: string[]
+}
+
+interface PendingItem {
+  at: string
+  reason: RetractReason
+  dead: string[]
+  removed: string[]
+  /** Lower-cased names of deleted entities, kept only until the retraction completes (lint warning pruning). */
+  names?: string[]
+}
+interface Pending {
+  v: 1
+  items: Record<string, PendingItem>
+}
+
+const PENDING_REL = 'retract-pending.json'
+const KINDS = ['person', 'account', 'deal'] as const
+type Entity = PersonEntity | AccountEntity | DealEntity
+type Store = Record<EntityKind, Map<string, Entity>>
+
+const emptyCounts = (): RetractionCounts => ({
+  items: 0,
+  fields: 0,
+  refs: 0,
+  history: 0,
+  entities_deleted: 0,
+  entities_reduced: 0,
+  entities_updated: 0,
+  tombstones_removed: 0,
+  journal_tombstoned: 0,
+  journal_redacted: 0,
+  marks_removed: 0,
+  graph_nodes: 0,
+  graph_edges: 0,
+  copies_scrubbed: 0,
+  copies_deleted: 0,
+  copies_unverifiable: 0,
+  wiki_pages: 0,
+  extractions: 0
+})
+
+function readPending(s: Settings): Pending {
+  return (
+    readJson<Pending>(s, PENDING_REL, (v) => {
+      const p = v as Partial<Pending>
+      if (p?.v !== 1 || !p.items || typeof p.items !== 'object') throw new Error('invalid pending record')
+      return p as Pending
+    }) ?? { v: 1, items: {} }
+  )
+}
+
+async function writePending(s: Settings, pending: Pending): Promise<void> {
+  if (Object.keys(pending.items).length > 0) return writeJson(s, PENDING_REL, pending)
+  await rm(join(brainDir(s), PENDING_REL), { force: true })
+}
+
+/** Meeting keys whose retraction was started and not finished (a crash, a locked journal), with their reason. */
+export function pendingRetractions(s: Settings): Array<{ file: string; reason: RetractReason }> {
+  return Object.entries(readPending(s).items).map(([file, item]) => ({ file, reason: item.reason }))
+}
+
+/** Finish retractions an earlier run left half done. `excise` is exciseDeletedMeeting (extraction + ledger row). */
+export async function resumePendingRetractions(
+  s: Settings,
+  excise: (s: Settings, file: string) => Promise<unknown>
+): Promise<number> {
+  const pending = pendingRetractions(s)
+  for (const { file, reason } of pending) {
+    if (reason === 'confidential' || reason === 'reclassify' || reason === 'policy')
+      await retractMeeting(s, file, { reason })
+    else await excise(s, file)
+  }
+  return pending.length
+}
+
+function loadStore(s: Settings): Store {
+  const out: Store = { person: new Map(), account: new Map(), deal: new Map() }
+  for (const slug of listEntities(s, 'person')) {
+    const e = readPerson(s, slug)
+    if (e) out.person.set(slug, e)
+  }
+  for (const slug of listEntities(s, 'account')) {
+    const e = readAccount(s, slug)
+    if (e) out.account.set(slug, e)
+  }
+  for (const slug of listEntities(s, 'deal')) {
+    const e = readDeal(s, slug)
+    if (e) out.deal.set(slug, e)
+  }
+  return out
+}
+
+const exists = (path: string): Promise<boolean> =>
+  access(path).then(
+    () => true,
+    () => false
+  )
+
+const entityPath = (s: Settings, kind: EntityKind, slug: string): string =>
+  join(brainDir(s), 'entities', kind, `${slug}.json`)
+
+const meetingFiles = (e: Entity): Set<string> => new Set(e.meetings.map((m) => m.file))
+
+/** Entity files that do not parse as an entity: tombstones are returned, a damaged file naming the meeting is deleted. */
+async function sweepUnparsed(
+  s: Settings,
+  kind: EntityKind,
+  live: Map<string, Entity>,
+  file: string,
+  c: RetractionCounts
+) {
+  const tombstones: Array<{ slug: string; target: string }> = []
+  for (const slug of listEntities(s, kind)) {
+    if (live.has(slug)) continue
+    let text = ''
+    try {
+      text = readSavedFile(entityPath(s, kind, slug))
+    } catch {
+      continue
+    }
+    if (!text) continue
+    try {
+      const raw = JSON.parse(text) as { merged_into?: unknown }
+      if (typeof raw.merged_into === 'string') {
+        tombstones.push({ slug, target: raw.merged_into })
+        continue
+      }
+    } catch {
+      /* damaged JSON: handled below */
+    }
+    if (text.includes(file)) {
+      await rm(entityPath(s, kind, slug), { force: true })
+      c.entities_deleted += 1
+    }
+  }
+  return tombstones
+}
+
+/** The wiki entity pages whose entity no longer exists. */
+async function sweepOrphanWikiPages(s: Settings, store: Store): Promise<Array<[EntityKind, string]>> {
+  const dirs: Record<EntityKind, string> = { person: 'people', account: 'accounts', deal: 'deals' }
+  const orphans: Array<[EntityKind, string]> = []
+  for (const kind of KINDS) {
+    const dir = join(wikiDir(s), dirs[kind])
+    for (const name of await readdir(dir).catch(() => [] as string[])) {
+      if (!name.endsWith('.md')) continue
+      const id = name.slice(0, -3)
+      if (!store[kind].has(id)) orphans.push([kind, id])
+    }
+  }
+  return orphans
+}
+
+function commitmentKeysOf(e: Entity): string[] {
+  return 'commitments' in e ? e.commitments.map((c) => c.text) : []
+}
+
+function pruneAccountLists(
+  store: Store,
+  touched: Set<string>,
+  deadNames: Record<EntityKind, Set<string>>
+): Set<string> {
+  const changed = new Set<string>()
+  const people = new Map<string, PersonEntity>()
+  for (const p of (store.person as Map<string, PersonEntity>).values())
+    for (const n of [p.name, p.id, ...p.aliases]) people.set(slugify(n), p)
+  const deals = new Map<string, DealEntity>()
+  for (const d of (store.deal as Map<string, DealEntity>).values())
+    for (const n of [d.name, d.id, ...d.aliases]) deals.set(slugify(n), d)
+  const shared = (a: Set<string>, b: Set<string>): boolean => [...a].some((m) => b.has(m))
+  for (const [slug, entity] of store.account) {
+    const acc = entity as AccountEntity
+    const strict = touched.has(`account:${slug}`)
+    const mine = meetingFiles(acc)
+    const keep = (name: string, kind: 'person' | 'deal', index: Map<string, PersonEntity | DealEntity>): boolean => {
+      const key = slugify(name)
+      if (deadNames[kind].has(key)) return false
+      if (!strict) return true
+      const hit = index.get(key)
+      return !!hit && shared(meetingFiles(hit), mine)
+    }
+    const nextPeople = acc.people.filter((n) => keep(n, 'person', people))
+    const nextDeals = acc.deals.filter((n) => keep(n, 'deal', deals))
+    if (nextPeople.length !== acc.people.length || nextDeals.length !== acc.deals.length) {
+      store.account.set(slug, { ...acc, people: nextPeople, deals: nextDeals })
+      changed.add(`account:${slug}`)
+    }
+  }
+  return changed
+}
+
+async function retractLocked(
+  s: Settings,
+  file: string,
+  reason: RetractReason,
+  counts: RetractionCounts
+): Promise<{
+  complete: boolean
+  store: Store
+  changed: Set<string>
+  deleted: Array<[EntityKind, string]>
+  needles: string[]
+}> {
+  const pending = readPending(s)
+  const prior = pending.items[file]
+  const item: PendingItem = prior ?? { at: new Date().toISOString(), reason, dead: [], removed: [] }
+  await writePending(s, { v: 1, items: { ...pending.items, [file]: item } })
+
+  const store = loadStore(s)
+  const aliasMap = readAliasMap(s) // before any merge entry is tombstoned: decisions kept under a merged-away key
+  const tally = newTally()
+  const dead = new Set(item.dead)
+  const touched = new Set<string>()
+  const changed = new Set<string>()
+  const deleted: Array<[EntityKind, string]> = []
+  const deadNames: Record<EntityKind, Set<string>> = { person: new Set(), account: new Set(), deal: new Set() }
+  const needles = [file.toLowerCase(), ...(item.names ?? [])]
+
+  const retract = (kind: EntityKind, entity: Entity): RetractedEntity<Entity> =>
+    kind === 'person'
+      ? retractPerson(entity as PersonEntity, file, tally)
+      : kind === 'account'
+        ? retractAccount(entity as AccountEntity, file, tally)
+        : retractDeal(entity as DealEntity, file, tally)
+  const reduce = (kind: EntityKind, entity: Entity): Entity =>
+    kind === 'person'
+      ? reducePersonToHuman(entity as PersonEntity)
+      : kind === 'account'
+        ? reduceAccountToHuman(entity as AccountEntity)
+        : reduceDealToHuman(entity as DealEntity)
+
+  for (const kind of KINDS) {
+    for (const [slug, entity] of [...store[kind]]) {
+      const r = retract(kind, entity)
+      if (!r.touched) continue
+      touched.add(`${kind}:${slug}`)
+      if (r.supported) {
+        store[kind].set(slug, r.entity)
+        changed.add(`${kind}:${slug}`)
+      } else if (r.humanKept) {
+        store[kind].set(slug, reduce(kind, r.entity))
+        changed.add(`${kind}:${slug}`)
+        counts.entities_reduced += 1
+      } else {
+        store[kind].delete(slug)
+        deleted.push([kind, slug])
+        dead.add(deadFp(kind, slug))
+        dead.add(deadFp(kind, entity.id || slug))
+        deadNames[kind].add(slugify(entity.name))
+        needles.push(entity.name.toLowerCase())
+        counts.entities_deleted += 1
+      }
+    }
+  }
+  for (const c of pruneAccountLists(store, touched, deadNames)) changed.add(c)
+
+  // The meeting's own stored extraction names the promises it made, even where an entity never held them.
+  const removed = new Set(item.removed)
+  const surviving = new Set<string>()
+  let extractionSeen = false
+  for (const slug of listMeetingExtractions(s)) {
+    const x = readMeetingExtraction(s, slug)
+    if (!x) continue
+    const own = x.source_file === file
+    extractionSeen ||= own
+    for (const c of x.commitments) (own ? removed : surviving).add(keyFp(c.text))
+  }
+  counts.extractions = extractionSeen ? 1 : 0
+  for (const k of tally.commitmentKeys) removed.add(keyFp(k))
+  for (const kind of KINDS)
+    for (const e of store[kind].values()) for (const t of commitmentKeysOf(e)) surviving.add(keyFp(t))
+  item.dead = [...dead]
+  item.names = needles.slice(1)
+  item.removed = [...removed]
+  await writePending(s, { v: 1, items: { ...readPending(s).items, [file]: item } })
+
+  const scope: JournalScope = {
+    file,
+    dead,
+    removedKeys: removed,
+    survivingKeys: surviving,
+    resolveDeal: (key) => resolveEntitySlug(aliasMap, 'deal', key)
+  }
+  let complete = true
+  const journal = await scrubLiveJournal(s, scope)
+  if (journal.ok) {
+    counts.journal_tombstoned = journal.tombstoned
+    counts.journal_redacted = journal.redacted
+    for (const gone of journal.deadForms) {
+      // The merged-away entity existed only because of this meeting: its tombstone file and graph node go too.
+      dead.add(deadFp(gone.kind, gone.fromId))
+      await rm(entityPath(s, gone.kind, gone.fromId), { force: true })
+      counts.tombstones_removed += 1
+      const forms = new Set(gone.forms.map((f) => slugify(f)))
+      const entity = store[gone.kind].get(gone.intoId)
+      if (!entity) continue
+      const aliases = entity.aliases.filter((a) => !forms.has(slugify(a)))
+      if (aliases.length === entity.aliases.length) continue
+      store[gone.kind].set(gone.intoId, { ...entity, aliases } as Entity)
+      changed.add(`${gone.kind}:${gone.intoId}`)
+    }
+  } else complete = false
+  try {
+    const marks = scrubHumanMarks(await readHumanMarks(s), scope)
+    if (marks.removed > 0) await writeMarks(s, marks.marks)
+    counts.marks_removed = marks.removed
+  } catch (error) {
+    mainLog.warn(`[brain] human marks could not be scrubbed after a retraction: ${String(error)}`)
+    complete = false
+  }
+  try {
+    const decisions = scrubDealDecisions(await readDealDecisionsFile(s), scope)
+    if (decisions.removed + decisions.redacted > 0) await writeDealDecisionsFile(s, decisions.decisions)
+  } catch (error) {
+    mainLog.warn(`[brain] deal decisions could not be scrubbed after a retraction: ${String(error)}`)
+    complete = false
+  }
+
+  for (const key of changed) {
+    const [kind, slug] = [key.slice(0, key.indexOf(':')) as EntityKind, key.slice(key.indexOf(':') + 1)]
+    const entity = store[kind].get(slug)
+    if (!entity) continue
+    if (kind === 'person') await writePerson(s, slug, entity as PersonEntity)
+    else if (kind === 'account') await writeAccount(s, slug, entity as AccountEntity)
+    else await writeDeal(s, slug, entity as DealEntity)
+    counts.entities_updated += 1
+  }
+  for (const [kind, slug] of deleted) {
+    await rm(entityPath(s, kind, slug), { force: true })
+    invalidateMatchKeyDir(join(brainDir(s), 'entities', kind))
+  }
+  // Merge tombstones whose target is gone, and damaged entity files that name the meeting.
+  for (const kind of KINDS) {
+    const tombs = await sweepUnparsed(s, kind, store[kind], file, counts)
+    const next = new Map(tombs.map((t) => [t.slug, t.target]))
+    for (const t of tombs) {
+      let end = t.target
+      for (let hops = 0; next.has(end) && hops < 16; hops += 1) end = next.get(end) as string
+      if (store[kind].has(end) || (!next.has(end) && (await exists(entityPath(s, kind, end))))) continue
+      await rm(entityPath(s, kind, t.slug), { force: true })
+      counts.tombstones_removed += 1
+    }
+    invalidateMatchKeyDir(join(brainDir(s), 'entities', kind))
+  }
+
+  const meetingsOf = new Map<string, Set<string>>()
+  const sectorOf = new Map<string, string>()
+  for (const kind of KINDS) for (const [slug, e] of store[kind]) meetingsOf.set(`${kind}:${slug}`, meetingFiles(e))
+  for (const [slug, a] of store.account)
+    if (touched.has(`account:${slug}`)) sectorOf.set(`account:${slug}`, (a as AccountEntity).sector)
+  const isDead = (nodeId: string): boolean => {
+    const i = nodeId.indexOf(':')
+    const kind = nodeId.slice(0, i)
+    return (kind === 'person' || kind === 'account' || kind === 'deal') && dead.has(deadFp(kind, nodeId.slice(i + 1)))
+  }
+  const pruned = pruneGraph(readGraph(s), { file, isDead, meetingsOf, sectorOf })
+  counts.graph_nodes = pruned.removedNodes
+  counts.graph_edges = pruned.removedEdges
+  if (pruned.removedNodes + pruned.removedEdges + deleted.length > 0) await writeGraph(s, pruned.graph)
+
+  const damaged = [file, ...tally.commitmentKeys, ...needles].map((n) => n.toLowerCase()).filter((n) => n.length >= 4)
+  const copies = await scrubCopies(s, scope, damaged, `${slugify(file)}.json`)
+  counts.copies_scrubbed = copies.scrubbed
+  counts.copies_deleted = copies.deleted
+  counts.copies_unverifiable = copies.unverifiable
+
+  counts.items = tally.items
+  counts.fields = tally.fields
+  counts.refs = tally.refs
+  counts.history = tally.history
+  if (complete) {
+    const left = readPending(s)
+    delete left.items[file]
+    await writePending(s, left)
+  }
+  return { complete, store, changed, deleted, needles }
+}
+
+/** Republish what the retraction touched: regenerate the affected entity pages and indexes, remove the rest. */
+async function refreshWiki(
+  s: Settings,
+  file: string,
+  run: { store: Store; changed: Set<string>; deleted: Array<[EntityKind, string]> },
+  counts: RetractionCounts
+): Promise<void> {
+  for (const [kind, id] of run.deleted) await removeFromWiki(s, kind, id)
+  for (const [kind, id] of await sweepOrphanWikiPages(s, run.store)) {
+    await removeFromWiki(s, kind, id)
+    counts.wiki_pages += 1
+  }
+  counts.wiki_pages += run.deleted.length
+  if (!s.publishBrainPages) {
+    for (const key of run.changed) {
+      const i = key.indexOf(':')
+      await removeFromWiki(s, key.slice(0, i) as EntityKind, key.slice(i + 1))
+    }
+    await removeMeetingCard(s, file)
+    return
+  }
+  const confidential = await readConfidentialMeetings(s)
+  for (const key of run.changed) {
+    const i = key.indexOf(':')
+    await publishEntity(s, key.slice(0, i) as EntityKind, key.slice(i + 1), confidential)
+    counts.wiki_pages += 1
+  }
+  // A deleted or confidential-flagged meeting gets no card: publishMeetingCard unlinks it in both cases.
+  await publishMeetingCard(s, file, confidential)
+  await publishIndexes(s, confidential)
+}
+
+/** Drop lint warnings that name the retracted meeting or a deleted entity (they are recomputed by the next lint). */
+export function pruneWarnings(warnings: string[], needles: readonly string[]): string[] {
+  const usable = needles.filter((n) => n.length >= 3)
+  return warnings.filter((w) => !usable.some((n) => w.toLowerCase().includes(n)))
+}
+
+export async function retractMeeting(
+  s: Settings,
+  rawFile: string,
+  opts: { reason?: RetractReason } = {}
+): Promise<RetractionReceipt> {
+  const file = basename(rawFile)
+  const reason = opts.reason ?? 'delete'
+  const counts = emptyCounts()
+  let complete = false
+  let needles = [file.toLowerCase()]
+  try {
+    // A profile with no brain store has nothing derived: do not create one just to find that out.
+    if (await exists(brainDir(s))) {
+      const run = await withEntityLock(() => retractLocked(s, file, reason, counts))
+      complete = run.complete
+      needles = run.needles
+      await refreshWiki(s, file, run, counts)
+    } else complete = true
+  } catch (error) {
+    mainLog.warn(
+      `[brain] retraction of a meeting did not finish: ${error instanceof Error ? error.message : String(error)}`
+    )
+  }
+  // Content-free receipt: an opaque date stamp for the meeting and a count per store, never a name or a quote.
+  auditLog('brain.meeting_retracted', { meetingRef: auditMeetingRef(file), reason, complete, ...counts })
+  return { complete, counts, warningNeedles: needles }
+}

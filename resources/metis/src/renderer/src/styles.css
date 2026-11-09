@@ -1,0 +1,41 @@
+@import 'tailwindcss';
+/* Cascade order is import order: tokens first, then the feature stylesheets in the order their rules
+   originally appeared. Every file stays under 800 lines; tokens.css is the only file that defines
+   colour, spacing and radius custom properties (see scripts/check-color-literals.mjs). */
+@import './tokens.css';
+@import './styles/base.css';
+@import './styles/onboarding-stage.css';
+@import './styles/onboarding-scenes.css';
+@import './styles/effects.css';
+@import './styles/ask-widget.css';
+@import './styles/right-edge-sidecar.css';
+@import './styles/overlay-chrome.css';
+@import './styles/onboarding-appearance.css';
+@import './styles/overlay-motion.css';
+@import './styles/identity-pass.css';
+@import './styles/orb.css';
+@import './styles/panel-loading.css';
+@import './styles/voice-actions.css';
+@import './styles/task-cards.css';
+@import './styles/coach-card.css';
+
+/* streamdown styles itself with Tailwind utilities — Tailwind v4 must scan its dist to emit them */
+@source "../../../node_modules/streamdown/dist";
+/* AskToto is always dark; streamdown's shiki colors live under the `dark:` variant.
+   Make `dark:` class-based (not prefers-color-scheme) so the dark code theme always applies. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@font-face {
+  font-family: 'Geist';
+  src: url('./assets/fonts/geist-sans.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'InterVar';
+  src: url('./assets/fonts/inter.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}

@@ -1,0 +1,13 @@
+# Repository-level ignores. The application's own rules live in resources/metis/.gitignore.
+
+# IDE / editor
+.vs/
+.vscode/
+.idea/
+
+# OS
+Thumbs.db
+.DS_Store
+
+# Local agent settings (the shared skill under .claude/skills/ is tracked)
+.claude/settings.local.json

@@ -1,0 +1,11 @@
+# QA-identity variant of Métis for Windows, an UNPACKED app directory only (WIN-TLS). It exists so the hosted-VM
+# acceptance (.github/workflows/windows-acceptance.yml, check `tls-inspection`) can read what the main process reports
+# for a real request through a TLS-intercepting proxy: the seam in src/main/qa-tls-probe.ts is compiled in only under
+# METIS_QA_IDENTITY=1 and never reaches an installer. Built by scripts/qa/windows-acceptance/build-qa-app.mjs, never
+# published, no update feed, own runtime name so its userData never touches the shipped install's.
+# electron-builder resolves `extends` against the project directory, not against this file.
+extends: ./electron-builder.win.yml
+appId: com.mantu.asktoto.qa
+extraMetadata:
+  name: asktoto-qa
+publish: null

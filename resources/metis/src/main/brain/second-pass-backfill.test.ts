@@ -1,0 +1,317 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import type { Settings } from '@shared/ipc'
+import { MeetingExtractionSchema, type MeetingExtraction } from '@shared/brain'
+import { brainPolicyOverride, DEFAULT_BRAIN_POLICY_BODY, type BrainPolicyBody } from '@shared/brain-policy'
+
+const audit = vi.hoisted(() => vi.fn())
+vi.mock('../logger', async (orig) => ({ ...(await orig<typeof import('../logger')>()), auditLog: audit }))
+vi.mock('electron')
+
+import { useStorageForTests } from '../infra/storage/meetings-storage'
+import { setAdminBrainPolicyProvider } from './retention-stage'
+import {
+  SECOND_PASS_GAP_MS,
+  SECOND_PASS_MAX_ATTEMPTS,
+  needsSecondPass,
+  pendingSecondPass,
+  resetSecondPassForTests,
+  secondPassStatus,
+  startSecondPassBackfill,
+  whenSecondPassSettles,
+  type SecondPassDeps
+} from './second-pass-backfill'
+import { readIndex, readMeetingExtraction, slugify, writeIndex, writeMeetingExtraction } from './store'
+
+const you = (t: string, c: string) => `**[${t}] You:** ${c}`
+const them = (t: string, c: string) => `**[${t}] Them (Dana):** ${c}`
+const BODY = [
+  you('10:00:00', 'What does your approval process look like?'),
+  them('10:00:20', 'The price is too high and the CFO has the final say.'),
+  you('10:00:40', 'We have forty features and an audit trail and many dashboards.'),
+  them('10:01:10', 'Send the proposal by Friday please.'),
+  you('10:01:20', 'I will send the proposal by Friday.')
+].join('\n\n')
+
+const REPLY = JSON.stringify({
+  objections: [{ objection: 'Price', category: 'price', quote: 'The price is too high', resolved: 'open' }],
+  next_steps: [
+    { step: 'Send proposal', owner: 'you', date: 'Friday', agreed: true, quote: 'I will send the proposal by Friday' }
+  ],
+  do_differently: [
+    {
+      theme: 'objection_handling',
+      moment: 'Feature dump',
+      what_happened: 'Listed features',
+      better_alternative: 'Ask what they compare against',
+      why: 'Price is about value',
+      quote: 'We have forty features and an audit trail and many dashboards'
+    }
+  ]
+})
+
+let folder: string
+let s: Settings
+let calls: number
+let deps: SecondPassDeps
+let paces: number[]
+let complete: ReturnType<typeof vi.fn>
+
+const files = (n: number) => Array.from({ length: n }, (_, i) => `2026-0${(i % 9) + 1}-01_100000-call-${i}.md`)
+
+async function legacy(file: string, extra: Record<string, unknown> = {}): Promise<void> {
+  writeFileSync(
+    join(folder, file),
+    `---\ntype: meeting-transcript\nmode: "sales"\ndate: ${file.slice(0, 10)}\n---\n\n${BODY}`
+  )
+  const x = MeetingExtractionSchema.parse({
+    account: { name: `Acme ${file.slice(8, 20)}`, sector: 'other', confidence: 'EXTRACTED' },
+    call_type: { category: 'sales', source: 'mode', confidence: 1 },
+    commitments: [
+      {
+        text: 'Send the proposal',
+        by: 'you',
+        due_hint: 'Friday',
+        quote: 'I will send the proposal by Friday',
+        confidence: 'EXTRACTED'
+      }
+    ],
+    ...extra
+  })
+  x.source_file = file
+  x.date = file.slice(0, 10)
+  await writeMeetingExtraction(s, slugify(file), x)
+  const idx = readIndex(s)
+  idx.ingested[file] = { at: 1, ok: true }
+  await writeIndex(s, idx)
+}
+
+const policy = (over: Partial<BrainPolicyBody> = {}) =>
+  setAdminBrainPolicyProvider(() => brainPolicyOverride({ ...DEFAULT_BRAIN_POLICY_BODY, ...over }))
+
+beforeEach(() => {
+  audit.mockClear()
+  useStorageForTests()
+  resetSecondPassForTests()
+  folder = mkdtempSync(join(tmpdir(), 'synthetic-second-pass-'))
+  s = { meetingsFolder: folder, encryptTranscripts: false, publishBrainPages: false } as Settings
+  calls = 0
+  paces = []
+  complete = vi.fn(async () => {
+    calls += 1
+    return { text: REPLY, provider: 'test' }
+  })
+  deps = {
+    complete: complete as unknown as SecondPassDeps['complete'],
+    fit: () => ({ local: false, size: 100_000 }),
+    windows: (_s, md) => [md],
+    updateIndex: async (settings, mutate) => {
+      const idx = readIndex(settings)
+      mutate(idx)
+      await writeIndex(settings, idx)
+    },
+    pace: async (ms) => void paces.push(ms),
+    maintenance: (work) => work()
+  }
+  policy()
+})
+afterEach(async () => {
+  await whenSecondPassSettles()
+  setAdminBrainPolicyProvider(null)
+  rmSync(folder, { recursive: true, force: true })
+})
+
+const run = async (opts?: { automatic?: boolean }) => {
+  const r = startSecondPassBackfill(s, deps, opts)
+  await whenSecondPassSettles()
+  return r
+}
+
+describe('which meetings are eligible', () => {
+  it('only sales / delivery extractions without a usable opportunity block', () => {
+    const base = MeetingExtractionSchema.parse({ source_file: 'a.md' })
+    expect(needsSecondPass(base, 0, false)).toBe(true) // legacy, no call type yet
+    expect(
+      needsSecondPass({ ...base, call_type: { category: 'sales', source: 'mode', confidence: 1 } }, 0, false)
+    ).toBe(true)
+    expect(
+      needsSecondPass({ ...base, call_type: { category: 'recruiting', source: 'mode', confidence: 1 } }, 0, false)
+    ).toBe(false)
+    expect(
+      needsSecondPass({ ...base, call_type: { category: 'internal', source: 'mode', confidence: 1 } }, 0, false)
+    ).toBe(false)
+    expect(needsSecondPass({ ...base, retention_skipped: 'personal' }, 0, false)).toBe(false)
+    expect(needsSecondPass(base, SECOND_PASS_MAX_ATTEMPTS, false)).toBe(false)
+    expect(needsSecondPass(base, 0, true)).toBe(false)
+    const withBlock = (status: string) =>
+      ({
+        ...base,
+        opportunity: {
+          run: { status, tier: 'full', windows_run: 1, windows_total: 1, omitted: [] },
+          objections: [],
+          competitors: [],
+          signals: [],
+          decision_process: null,
+          next_steps: [],
+          do_differently: [],
+          delivery_health: []
+        }
+      }) as unknown as MeetingExtraction
+    expect(needsSecondPass(withBlock('complete'), 0, false)).toBe(false)
+    expect(needsSecondPass(withBlock('lean'), 0, false)).toBe(false)
+    expect(needsSecondPass(withBlock('skipped_no_provider'), 0, false)).toBe(true)
+    expect(needsSecondPass(withBlock('failed'), 0, false)).toBe(true)
+  })
+})
+
+describe('the backfill', () => {
+  it('runs only the opportunity pass, writes the filtered block and call metrics, and leaves the rest untouched', async () => {
+    const [f] = files(1)
+    await legacy(f)
+    const before = readMeetingExtraction(s, slugify(f))!
+    expect(before.opportunity).toBeUndefined()
+    expect(secondPassStatus(s)).toMatchObject({ pending: 1, analysed: 0, allowed: true })
+    const r = await run()
+    expect(r).toEqual({ started: true, total: 1 })
+    const after = readMeetingExtraction(s, slugify(f))!
+    expect(after.opportunity?.run.status).toBe('complete')
+    expect(after.opportunity?.objections.map((o) => o.objection)).toEqual(['Price'])
+    expect(after.opportunity?.do_differently).toHaveLength(1)
+    expect(after.call_metrics?.words_you).toBeGreaterThan(0)
+    expect(after.account).toEqual(before.account)
+    expect(after.commitments).toEqual(before.commitments)
+    expect(calls).toBe(1)
+    expect(secondPassStatus(s)).toMatchObject({ pending: 0, analysed: 1, running: false, done: 1 })
+  })
+
+  it('drops an objection the transcript does not support (evidence required) and reports content-free counts', async () => {
+    const [f] = files(1)
+    await legacy(f)
+    complete.mockResolvedValueOnce({
+      text: JSON.stringify({
+        objections: [
+          { objection: 'Price', category: 'price', quote: 'The price is too high', resolved: 'open' },
+          { objection: 'Invented', quote: 'This was never said on the call', resolved: 'open' }
+        ]
+      }),
+      provider: 'test'
+    })
+    await run()
+    expect(readMeetingExtraction(s, slugify(f))!.opportunity?.objections.map((o) => o.objection)).toEqual(['Price'])
+  })
+
+  it('is throttled: one call at a time with the pause between meetings, never before the first', async () => {
+    const list = files(3)
+    for (const f of list) await legacy(f)
+    await run()
+    expect(calls).toBe(3)
+    expect(paces).toEqual([SECOND_PASS_GAP_MS, SECOND_PASS_GAP_MS])
+  })
+
+  it('honours the policy toggle: refuses to start when off, and stops at the next meeting when switched off mid-run', async () => {
+    const list = files(3)
+    for (const f of list) await legacy(f)
+    policy({ opportunityPass: false })
+    expect(startSecondPassBackfill(s, deps)).toEqual({ started: false, reason: 'policy-off' })
+    expect(calls).toBe(0)
+    policy()
+    deps.complete = (async () => {
+      calls += 1
+      policy({ opportunityPass: false }) // the admin switches it off during the first meeting
+      return { text: REPLY, provider: 'test' }
+    }) as SecondPassDeps['complete']
+    await run()
+    expect(calls).toBe(1)
+    expect(secondPassStatus(s)).toMatchObject({ stoppedBecause: 'policy-off', done: 1, pending: 2, allowed: false })
+  })
+
+  it('coaching off keeps do-differently moments and call metrics out', async () => {
+    const [f] = files(1)
+    await legacy(f)
+    policy({ coaching: false })
+    await run()
+    const after = readMeetingExtraction(s, slugify(f))!
+    expect(after.opportunity?.do_differently).toEqual([])
+    expect(after.opportunity?.objections.length).toBe(1)
+    expect(after.call_metrics).toBeUndefined()
+  })
+
+  it('is resumable: a run stopped for want of a provider continues exactly where it stopped', async () => {
+    const list = files(3)
+    for (const f of list) await legacy(f)
+    let usable = true
+    deps.fit = () => (usable ? { local: false, size: 100_000 } : null)
+    deps.complete = (async () => {
+      calls += 1
+      usable = false // the provider goes away after the first meeting
+      return { text: REPLY, provider: 'test' }
+    }) as SecondPassDeps['complete']
+    await run()
+    expect(secondPassStatus(s)).toMatchObject({ done: 1, stoppedBecause: 'no-provider', pending: 2 })
+    expect(startSecondPassBackfill(s, deps)).toEqual({ started: false, reason: 'no-provider' })
+    // a new session: the work list is derived from disk, so only the two missing meetings are left
+    resetSecondPassForTests()
+    usable = true
+    deps.complete = complete as unknown as SecondPassDeps['complete']
+    calls = 0
+    const r = await run()
+    expect(r).toEqual({ started: true, total: 2 })
+    expect(complete).toHaveBeenCalledTimes(2)
+    expect(secondPassStatus(s).pending).toBe(0)
+  })
+
+  it('a meeting that keeps failing is attempted a bounded number of times, across restarts', async () => {
+    const [f] = files(1)
+    await legacy(f)
+    complete.mockRejectedValue(new Error('provider exploded'))
+    for (let i = 0; i < SECOND_PASS_MAX_ATTEMPTS + 2; i += 1) {
+      resetSecondPassForTests()
+      await run()
+    }
+    expect(pendingSecondPass(s)).toEqual([])
+    expect(complete.mock.calls.length).toBeLessThanOrEqual(SECOND_PASS_MAX_ATTEMPTS * 3) // windows retry inside one run
+    expect(
+      readMeetingExtraction(s, slugify(f))!.opportunity?.run.status === 'failed' ||
+        readMeetingExtraction(s, slugify(f))!.opportunity === undefined
+    ).toBe(true)
+  })
+
+  it('refuses a second concurrent run, has nothing to do when all is analysed, and audits one content-free receipt', async () => {
+    const [f] = files(1)
+    await legacy(f)
+    const first = startSecondPassBackfill(s, deps)
+    expect(startSecondPassBackfill(s, deps)).toEqual({ started: false, reason: 'running' })
+    expect(first.started).toBe(true)
+    await whenSecondPassSettles()
+    expect(startSecondPassBackfill(s, deps)).toEqual({ started: false, reason: 'nothing-to-do' })
+    const receipts = audit.mock.calls.filter((c) => c[0] === 'brain.analyse_past')
+    expect(receipts).toHaveLength(1)
+    expect(receipts[0]?.[1]).toMatchObject({ total: 1, done: 1, failed: 0, stopped: 'completed' })
+    expect(JSON.stringify(receipts)).not.toContain('call-0')
+  })
+
+  it('an automatic run takes the maintenance slot; a user run does not wait for it', async () => {
+    const [f] = files(1)
+    await legacy(f)
+    const maintenance = vi.fn(<T>(work: () => Promise<T>) => work())
+    deps.maintenance = maintenance as SecondPassDeps['maintenance']
+    await run()
+    expect(maintenance).not.toHaveBeenCalled()
+    const [g] = files(2).slice(1)
+    await legacy(g)
+    await run({ automatic: true })
+    expect(maintenance).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not run for a recruiting call or an unreadable transcript, and remembers a not-applicable one', async () => {
+    const [f, g] = files(2)
+    await legacy(f)
+    await legacy(g, { call_type: { category: 'recruiting', source: 'mode', confidence: 1 } })
+    await run()
+    expect(calls).toBe(1)
+    expect(readMeetingExtraction(s, slugify(g))!.opportunity).toBeUndefined()
+    expect(pendingSecondPass(s)).toEqual([])
+  })
+})
