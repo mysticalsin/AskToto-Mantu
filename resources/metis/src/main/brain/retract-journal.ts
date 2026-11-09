@@ -62,6 +62,11 @@ export interface JournalScope {
    * content-free tombstone whatever its kind. Absent for a meeting retraction, which never uses it.
    */
   matches?: (json: string) => boolean
+  /**
+   * Maps a deal key stored in the decisions sidecar to the deal it belongs to now (through the alias map of a merge),
+   * so an entry kept under a merged-away key follows its surviving deal. Absent: the stored key is used as is.
+   */
+  resolveDeal?: (key: string) => string
 }
 
 const gone = (scope: JournalScope, text: string): boolean => {
@@ -221,6 +226,46 @@ export function scrubHumanMarks(marks: HumanMarks, scope: JournalScope): MarksSc
     else next.commitmentStatus[key] = mark
   }
   return { marks: next, removed }
+}
+
+/** The deal decisions sidecar as stored (deal-decisions.ts): entries stay unparsed so an entry this build cannot
+ *  read is carried through verbatim. */
+export interface DealDecisionsScrubInput {
+  v: 1
+  decisions: Record<string, unknown>
+}
+
+export interface DecisionsScrub {
+  decisions: DealDecisionsScrubInput
+  /** Entries dropped: the deal is deleted, or (person erasure) the entry names the person. */
+  removed: number
+  /** Entries kept but edited: the retracted meeting is no longer cited as evidence. */
+  redacted: number
+}
+
+/**
+ * Scrub the deal decisions: drop the entry of a deleted deal, and for a person erasure the whole entry whose text
+ * names the person (its reason is free text the human wrote about the call); otherwise remove the retracted
+ * meeting from the entry's cited evidence. An entry that cannot be read here is only dropped when its deal is dead
+ * or it names the person.
+ */
+export function scrubDealDecisions(file: DealDecisionsScrubInput, scope: JournalScope): DecisionsScrub {
+  const next: DealDecisionsScrubInput = { v: 1, decisions: {} }
+  let removed = 0
+  let redacted = 0
+  for (const [slug, entry] of Object.entries(file.decisions)) {
+    const live = scope.resolveDeal?.(slug) ?? slug
+    if (isDead(scope, 'deal', slug) || isDead(scope, 'deal', live) || scope.matches?.(JSON.stringify(entry ?? null))) {
+      removed += 1
+      continue
+    }
+    const evidence = (entry as { evidence?: unknown } | null)?.evidence
+    if (Array.isArray(evidence) && evidence.includes(scope.file)) {
+      redacted += 1
+      next.decisions[slug] = { ...(entry as object), evidence: evidence.filter((e) => e !== scope.file) }
+    } else next.decisions[slug] = entry
+  }
+  return { decisions: next, removed, redacted }
 }
 
 export interface JournalOutcome {

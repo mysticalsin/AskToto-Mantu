@@ -4,6 +4,7 @@ import { CallTypeSchema, RetentionSkipReasonSchema } from './call-type'
 import { BRAIN_RETENTION_RULES } from './brain-retention-prompt'
 import { lenientRecruiting } from './brain-recruiting'
 import { CallMetricsSchema, OpportunityBlockSchema } from './brain-opportunity'
+import type { DealDecision } from './brain-decision'
 
 /**
  * Mantu Intelligence "Brain" — the LLM-maintained knowledge store built from meeting transcripts.
@@ -631,6 +632,10 @@ export interface BrainRead {
   /** Per-meeting extractions (title/sentiment/topics + ingest-stamped source_file/date) — feeds
    *  call-grade timelines and meeting feeds without the dashboard re-deriving them from entity refs. */
   meetings: MeetingExtraction[]
+  /** Human deal decisions keyed by deal entity id (readBrainDashboard). Absent on an older host. */
+  decisions?: Record<string, DealDecision>
+  /** The decisions sidecar could not be read on this device (decisions is then empty). */
+  decisionsUnavailable?: boolean
 }
 
 /** Renderer/dashboard-facing status summary. */

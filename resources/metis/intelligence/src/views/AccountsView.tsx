@@ -8,6 +8,9 @@ import { Timeline } from '../components/Timeline'
 import { AcceptSuggestion } from '../components/AcceptSuggestion'
 import { EmptyState } from '../components/EmptyState'
 import { DeliveryHealthPanel } from '../components/opportunity/DeliveryHealthPanel'
+import { localDay } from '../../../src/shared/brain-decision-labels'
+import { DecisionsSection } from '../components/opportunity/DecisionsSection'
+import { summarizeAccountDecisions } from '../lib/opportunity/decisions'
 
 interface Props {
   data: DashboardData
@@ -73,6 +76,8 @@ export function AccountsView({ data }: Props) {
   // (same join convention brainAdapter.ts's accountSummaries already uses).
   const dealsHere = data.deals.filter((d) => slug(d.account) === account.slug)
   const peopleHere = data.people.filter((p) => p.account && slug(p.account) === account.slug)
+  const decisions = summarizeAccountDecisions(dealsHere)
+  const today = localDay()
 
   return (
     <div className="mx-auto max-w-7xl px-6 py-8">
@@ -202,13 +207,14 @@ export function AccountsView({ data }: Props) {
 
           <div className="lg:col-span-2 space-y-6">
             <DeliveryHealthPanel accountSlug={account.slug} calls={data.calls ?? []} />
+            <DecisionsSection summary={decisions} unavailable={data.decisionsUnavailable === true} today={today} />
             <div>
               <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-white/60">
-                Why you win ({account.win_reasons.length})
+                Positive signals heard ({account.win_reasons.length})
               </h3>
               {account.win_reasons.length === 0 ? (
                 <div className="rounded-lg border border-dashed border-white/15 p-6 text-center text-xs text-white/30">
-                  No cited win reasons for this account yet.
+                  No positive signals heard on calls for this account yet.
                 </div>
               ) : (
                 <div className="space-y-3">
@@ -221,11 +227,11 @@ export function AccountsView({ data }: Props) {
 
             <div>
               <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-white/60">
-                Why you lose ({account.loss_reasons.length})
+                Objections heard ({account.loss_reasons.length})
               </h3>
               {account.loss_reasons.length === 0 ? (
                 <div className="rounded-lg border border-dashed border-white/15 p-6 text-center text-xs text-white/30">
-                  No cited loss reasons for this account yet.
+                  No objections heard on calls for this account yet.
                 </div>
               ) : (
                 <div className="space-y-3">
@@ -294,7 +300,7 @@ function ReasonCard({
             tone === 'win' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'
           }`}
         >
-          {tone === 'win' ? 'Won on' : 'Lost on'}
+          {tone === 'win' ? 'Signal' : 'Objection'}
         </span>
       </div>
       <p className="mt-2 break-words text-sm text-white/85 [overflow-wrap:anywhere]">{statement}</p>

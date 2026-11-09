@@ -2,6 +2,9 @@ import type { Settings } from '@shared/ipc'
 import { isSalesReadable } from '@shared/call-type-visibility'
 import { withoutCoaching } from '@shared/brain-coaching-gate'
 import { readBrainRetentionPolicy } from './retention-stage'
+import { readDealDecisionsReadOnly } from './deal-decisions'
+import { readAliasMap, resolveEntitySlug } from './corrections'
+import type { DealDecision } from '@shared/brain-decision'
 import {
   loadIndexForStatus,
   loadGraph,
@@ -39,14 +42,46 @@ export async function brainStatusCounts(s: Settings, revision: number): Promise<
   return counts
 }
 
+/** The human decisions by deal slug. An unreadable sidecar (cloud-only, another device's key) must not take the
+ *  whole dashboard down: it reads as none, flagged so the UI can say they are unavailable rather than absent.
+ *  Read-only: the dashboard never sets a file aside, only the locked write path does. */
+async function readDecisionsForDashboard(
+  s: Settings
+): Promise<{ decisions: Record<string, DealDecision>; decisionsUnavailable: boolean }> {
+  try {
+    return { decisions: (await readDealDecisionsReadOnly(s)).decisions, decisionsUnavailable: false }
+  } catch {
+    return { decisions: {}, decisionsUnavailable: true }
+  }
+}
+
+/** Decisions keyed by LIVE deal slug: a key recorded under a merged-away slug follows the merge, a key with no
+ *  live deal is dropped, and when two keys land on one deal the later decision wins. */
+function decisionsForLiveDeals(
+  decisions: Record<string, DealDecision>,
+  liveSlugs: readonly string[],
+  aliasMap: ReturnType<typeof readAliasMap>
+): Record<string, DealDecision> {
+  const live = new Set(liveSlugs)
+  const out: Record<string, DealDecision> = {}
+  for (const [key, decision] of Object.entries(decisions)) {
+    const slug = resolveEntitySlug(aliasMap, 'deal', key)
+    if (!live.has(slug)) continue
+    const kept = out[slug]
+    if (!kept || decision.at > kept.at) out[slug] = decision
+  }
+  return out
+}
+
 export async function readBrainDashboard(s: Settings) {
-  const [index, graph, personSlugs, accountSlugs, dealSlugs, meetingSlugs] = await Promise.all([
+  const [index, graph, personSlugs, accountSlugs, dealSlugs, meetingSlugs, decisionsRead] = await Promise.all([
     loadIndexForStatus(s),
     loadGraph(s),
     loadEntitySlugs(s, 'person'),
     loadEntitySlugs(s, 'account'),
     loadEntitySlugs(s, 'deal'),
-    loadMeetingExtractionSlugs(s)
+    loadMeetingExtractionSlugs(s),
+    readDecisionsForDashboard(s)
   ])
   const [people, accounts, deals, meetings] = await Promise.all([
     mapWithConcurrency(personSlugs, READ_CONCURRENCY, (slug) => loadPerson(s, slug)),
@@ -89,6 +124,8 @@ export async function readBrainDashboard(s: Settings) {
     people: people.filter((person): person is NonNullable<typeof person> => !!person).map(stripEntityReceipts),
     accounts: accounts.filter((account): account is NonNullable<typeof account> => !!account).map(stripEntityReceipts),
     deals: deals.filter((deal): deal is NonNullable<typeof deal> => !!deal).map(stripEntityReceipts),
-    meetings: publicMeetings
+    meetings: publicMeetings,
+    decisions: decisionsForLiveDeals(decisionsRead.decisions, dealSlugs, readAliasMap(s)),
+    decisionsUnavailable: decisionsRead.decisionsUnavailable
   }
 }

@@ -32,6 +32,9 @@ import {
 import { buildMarsWeek, renderMarsMarkdown } from '@shared/mars'
 import { MantuMark } from './MantuMark'
 import { TextButton } from './ui'
+import { DealDecisionForm } from './DealDecisionForm'
+import { currentDecisionFor, formFromDecision, resultLabel } from '../lib/deal-decision-form'
+import { DECISION_CATEGORY_LABELS, type DealDecision, type DealDecisionInput } from '@shared/brain-decision'
 import { AgentStatus, InlineOrb } from './AgentStatus'
 import { WorkProgressMeter } from './WorkProgressMeter'
 import { SectorBars, WeeklyBars } from './BrainBars'
@@ -190,12 +193,17 @@ function Chip({
 
 function DealRow({
   deal,
+  decision,
   onSetOutcome,
+  onSaveDecision,
   onOpenRecord,
   accountIdByName
 }: {
   deal: DealEntity
+  /** The recorded decision, already filtered to those that agree with deal.outcome. */
+  decision: DealDecision | undefined
   onSetOutcome: (deal: DealEntity, outcome: 'open' | 'won' | 'lost') => void
+  onSaveDecision: (deal: DealEntity, input: DealDecisionInput | null) => Promise<string | null>
   onOpenRecord: (kind: EntityKind, id: string) => void
   accountIdByName: Map<string, string>
 }): JSX.Element {
@@ -203,6 +211,17 @@ function DealRow({
   const vel = VELOCITY_META[deal.velocity.signal]
   const last = deal.meetings[deal.meetings.length - 1]
   const closed = deal.outcome !== 'open'
+  const [formOpen, setFormOpen] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const submitDecision = async (input: DealDecisionInput | null): Promise<void> => {
+    setSaving(true)
+    setSaveError(null)
+    const err = await onSaveDecision(deal, input)
+    setSaving(false)
+    if (err) setSaveError(err)
+    else setFormOpen(false)
+  }
   // Won/Lost unmounts those buttons in favor of a Chip + "Reopen" — hand keyboard focus to Reopen
   // on that transition so it doesn't fall through to <body>. Guarded so it only fires on the actual
   // open→closed transition, not on initial mount of an already-closed deal.
@@ -242,7 +261,7 @@ function DealRow({
         {closed ? (
           <>
             <Chip
-              label={deal.outcome === 'won' ? 'Won' : 'Lost'}
+              label={decision ? resultLabel(decision.result) : deal.outcome === 'won' ? 'Won' : 'Lost'}
               color={deal.outcome === 'won' ? 'var(--color-success)' : 'var(--color-danger)'}
               Icon={deal.outcome === 'won' ? TrendingUp : AlertTriangle}
             />
@@ -291,6 +310,32 @@ function DealRow({
           {last?.date ? ` · last ${new Date(last.date).toLocaleDateString()}` : ''}
         </span>
       </div>
+      {decision && (
+        <div className="text-[11px] text-[color:var(--color-ink-3)]">
+          {resultLabel(decision.result)} on {decision.decided_on} · {DECISION_CATEGORY_LABELS[decision.reason_category]}
+          : {decision.reason}
+        </div>
+      )}
+      {formOpen ? (
+        <DealDecisionForm
+          dealName={deal.name}
+          meetings={deal.meetings}
+          initial={formFromDecision(decision)}
+          hasDecision={!!decision}
+          saving={saving}
+          error={saveError}
+          onSave={(input) => void submitDecision(input)}
+          onClear={() => void submitDecision(null)}
+          onCancel={() => {
+            setFormOpen(false)
+            setSaveError(null)
+          }}
+        />
+      ) : (
+        <div>
+          <TextButton onClick={() => setFormOpen(true)}>{decision ? 'Edit decision' : 'Record decision'}</TextButton>
+        </div>
+      )}
       {!closed && deal.band_evidence && (
         <div className="truncate text-[11px] italic text-[color:var(--color-ink-3)]" title={deal.band_evidence}>
           “{deal.band_evidence}”
@@ -471,6 +516,22 @@ export function BrainView({
       }
     },
     []
+  )
+
+  // Record or clear the full decision (result, dates, reason). Returns the error text, or null on success
+  // after a full re-read: main also moves deal.outcome, and the decision map comes only from brain:read.
+  const handleSaveDecision = useCallback(
+    async (deal: DealEntity, input: DealDecisionInput | null): Promise<string | null> => {
+      try {
+        const r = await window.toto.brainSetDealDecision(deal.name, input)
+        if (!r.ok) return r.error ?? 'Could not save the decision.'
+        await refresh()
+        return null
+      } catch (e) {
+        return e instanceof Error ? e.message : String(e)
+      }
+    },
+    [refresh]
   )
 
   // Keep compact status polling alive even while idle. A new live ingest can begin after this view mounts;
@@ -1221,7 +1282,9 @@ export function BrainView({
                   <DealRow
                     key={d.name + d.account}
                     deal={d}
+                    decision={currentDecisionFor(d, data?.decisions)}
                     onSetOutcome={handleSetDealOutcome}
+                    onSaveDecision={handleSaveDecision}
                     onOpenRecord={openRecord}
                     accountIdByName={accountIdByName}
                   />

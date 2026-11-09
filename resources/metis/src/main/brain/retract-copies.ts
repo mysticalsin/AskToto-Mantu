@@ -5,7 +5,13 @@ import { CorrectionEntrySchema } from '@shared/brain'
 import { decodeSavedResult, resolveMeetingsFolder, writeSaved } from '../transcripts'
 import { brainDir, brainPreservedRelDir } from './brain-root'
 import type { HumanMarks } from './human-marks'
-import { scrubHumanMarks, scrubRawItem, type JournalScope } from './retract-journal'
+import {
+  scrubDealDecisions,
+  scrubHumanMarks,
+  scrubRawItem,
+  type DealDecisionsScrubInput,
+  type JournalScope
+} from './retract-journal'
 
 /**
  * Scrub or remove the OTHER copies of a retracted meeting's derived data (BRAIN-S1): quarantined and merged
@@ -39,8 +45,8 @@ const mentions = (text: string, needles: string[]): boolean => {
   return needles.some((n) => lower.includes(n))
 }
 
-const COPY_NAME = /^(?:\d+-)?(corrections|index|human-marks)[.\-( ].*\.json$/
-const LIVE_NAMES = new Set(['corrections.json', 'index.json', 'human-marks.json'])
+const COPY_NAME = /^(?:\d+-)?(corrections|index|human-marks|deal-decisions)[.\-( ].*\.json$/
+const LIVE_NAMES = new Set(['corrections.json', 'index.json', 'human-marks.json', 'deal-decisions.json'])
 
 const exists = (path: string): Promise<boolean> =>
   access(path).then(
@@ -62,25 +68,23 @@ async function listCopies(s: Settings): Promise<string[]> {
   }
   await addDir(root, false)
   await addDir(join(resolveMeetingsFolder(s), brainPreservedRelDir()), true)
-  // Rebuild escrow files sit beside the root: `<root>.corrections-preserve.json`, `<root>.human-marks-preserve.json`.
+  // Rebuild escrow files sit beside the root: `<root>.corrections-preserve.json`, `<root>.human-marks-preserve.json`, `<root>.deal-decisions-preserve.json`.
   for (const name of await namesIn(dirname(root))) {
     if (name.startsWith(`${basename(root)}.`) && name.endsWith('-preserve.json')) out.push(join(dirname(root), name))
   }
   return out
 }
 
-const kindOf = (path: string): 'corrections' | 'index' | 'human-marks' | null => {
-  const m = /^(?:\d+-)?(corrections|index|human-marks)[.\-( ]/.exec(basename(path))
-  if (m) return m[1] as 'corrections' | 'index' | 'human-marks'
-  const escrow = /\.(corrections|human-marks)-preserve\.json$/.exec(basename(path))
-  return escrow ? (escrow[1] as 'corrections' | 'human-marks') : null
+type CopyKind = 'corrections' | 'index' | 'human-marks' | 'deal-decisions'
+
+const kindOf = (path: string): CopyKind | null => {
+  const m = /^(?:\d+-)?(corrections|index|human-marks|deal-decisions)[.\-( ]/.exec(basename(path))
+  if (m) return m[1] as CopyKind
+  const escrow = /\.(corrections|human-marks|deal-decisions)-preserve\.json$/.exec(basename(path))
+  return escrow ? (escrow[1] as CopyKind) : null
 }
 
-function scrubParsed(
-  kind: 'corrections' | 'index' | 'human-marks',
-  raw: unknown,
-  scope: JournalScope
-): { value: unknown; changed: boolean } | null {
+function scrubParsed(kind: CopyKind, raw: unknown, scope: JournalScope): { value: unknown; changed: boolean } | null {
   if (kind === 'corrections') {
     if (!Array.isArray(raw)) return null
     let changed = false
@@ -99,6 +103,12 @@ function scrubParsed(
       return { value: raw, changed: false }
     const { [scope.file]: _removed, ...rest } = idx.ingested
     return { value: { ...idx, ingested: rest }, changed: true }
+  }
+  if (kind === 'deal-decisions') {
+    const file = raw as { v?: unknown; decisions?: unknown }
+    if (file.v !== 1 || !file.decisions || typeof file.decisions !== 'object') return null
+    const r = scrubDealDecisions(file as DealDecisionsScrubInput, scope)
+    return { value: r.decisions, changed: r.removed + r.redacted > 0 }
   }
   const marks = raw as Partial<HumanMarks>
   if (marks.v !== 1 || !marks.dealOutcomes || !marks.commitmentStatus) return null

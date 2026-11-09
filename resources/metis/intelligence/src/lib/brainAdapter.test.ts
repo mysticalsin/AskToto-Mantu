@@ -613,3 +613,90 @@ describe('MQA-224 — a call with no extracted account is unattributed, not "int
     expect(attributed.some((g) => g.is_client_facing === true)).toBe(true)
   })
 })
+
+describe('brainToDashboard: deal decisions', () => {
+  const decision = {
+    result: 'killed' as const,
+    decided_on: '2026-03-01',
+    reason_category: 'timing',
+    reason: 'Client froze the budget',
+    evidence: ['m3.md'],
+    at: '2026-03-01T10:00:00.000Z'
+  }
+  // brain:setDealDecision always moves deal.outcome with the decision (killed reads as lost), so the
+  // fixture's Acme deal carries the outcome a recorded decision leaves behind.
+  const decidedFixture = {
+    ...FIXTURE,
+    deals: FIXTURE.deals.map((d) => (d.name === 'Acme Expansion' ? { ...d, outcome: 'lost' as const } : d))
+  }
+  const withDecisions = (decisions: NonNullable<BrainRead['decisions']>, extra: Partial<BrainRead> = {}) =>
+    brainToDashboard({ ...decidedFixture, decisions, ...extra })
+  const byName = (d: ReturnType<typeof brainToDashboard>, name: string) => d.deals.find((x) => x.display_name === name)!
+
+  it('ignores a decision the deal outcome no longer agrees with (reopened through the plain outcome control)', () => {
+    const d = brainToDashboard({ ...FIXTURE, decisions: { 'acme-expansion': decision } })
+    expect(byName(d, 'Acme Expansion').outcome).toBe('open')
+    expect(byName(d, 'Acme Expansion').decision).toBeUndefined()
+  })
+
+  it('has no decision and an available flag when the brain sends none', () => {
+    expect(dashboard.decisionsUnavailable).toBe(false)
+    for (const d of dashboard.deals) expect(d.decision).toBeUndefined()
+  })
+
+  it('exposes meeting days sorted ascending', () => {
+    expect(byName(dashboard, 'Acme Platform Deal').meetingDays).toEqual(['2026-01-10', '2026-02-01'])
+  })
+
+  it('maps a decision by the deal entity id, using the first meeting as opened when no override is set', () => {
+    const d = withDecisions(
+      { 'acme-expansion-id': decision },
+      { deals: decidedFixture.deals.map((x) => (x.name === 'Acme Expansion' ? { ...x, id: 'acme-expansion-id' } : x)) }
+    )
+    expect(byName(d, 'Acme Expansion').decision).toEqual({
+      result: 'killed',
+      decidedOn: '2026-03-01',
+      openedOn: '2026-01-20',
+      openedFrom: 'first-meeting',
+      daysToDecision: 40,
+      reasonCategory: 'timing',
+      reason: 'Client froze the budget',
+      evidence: ['m3.md']
+    })
+    expect(byName(d, 'Globex Renewal').decision).toBeUndefined()
+  })
+
+  it('falls back to the slug of the deal name when the entity carries no id', () => {
+    const d = withDecisions({ 'acme-expansion': decision })
+    expect(byName(d, 'Acme Expansion').decision?.result).toBe('killed')
+  })
+
+  it('prefers the opened_on override', () => {
+    const d = withDecisions({ 'acme-expansion': { ...decision, opened_on: '2026-02-15' } })
+    expect(byName(d, 'Acme Expansion').decision).toMatchObject({
+      openedOn: '2026-02-15',
+      openedFrom: 'override',
+      daysToDecision: 14
+    })
+  })
+
+  it('is unknown with null days when there is no override and no meeting', () => {
+    const d = withDecisions(
+      { 'acme-expansion': decision },
+      { deals: decidedFixture.deals.map((x) => (x.name === 'Acme Expansion' ? { ...x, meetings: [] } : x)) }
+    )
+    expect(byName(d, 'Acme Expansion')).toMatchObject({
+      meetingDays: [],
+      decision: { openedOn: null, openedFrom: 'unknown', daysToDecision: null }
+    })
+  })
+
+  it('gives null days, never a clamped zero, when the decision is dated before it opened', () => {
+    const d = withDecisions({ 'acme-expansion': { ...decision, decided_on: '2026-01-10' } })
+    expect(byName(d, 'Acme Expansion').decision).toMatchObject({ openedOn: '2026-01-20', daysToDecision: null })
+  })
+
+  it('passes the unavailable flag through', () => {
+    expect(withDecisions({}, { decisionsUnavailable: true }).decisionsUnavailable).toBe(true)
+  })
+})

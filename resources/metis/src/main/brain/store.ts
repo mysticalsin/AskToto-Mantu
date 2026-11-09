@@ -43,7 +43,9 @@ import { fileKeyState, isKeychainAvailable } from '../secrets'
 import { cloneEntity } from './entity-values'
 import { indexUnavailableMessage } from './index-messages'
 import { migrateAccount, migrateDeal, migratePerson } from './entity-migrate'
-import { HUMAN_MARKS_FILE, recordDealOutcomeMark } from './human-marks'
+import { HUMAN_MARKS_FILE, readHumanMarks, recordDealOutcomeMark } from './human-marks'
+import { DEAL_DECISIONS_FILE, readDealDecisionsFile, recordDealDecision, type DealKeyResolver } from './deal-decisions'
+import { legacyOutcomeFor, type DealDecision } from '@shared/brain-decision'
 import { brainDir, brainPreservedRelDir, brainRelDir } from './brain-root'
 import { assertMemoryOpen } from '../memory-partition/memory-access'
 export {
@@ -708,12 +710,55 @@ export async function loadEntityDisplayNames(s: Settings): Promise<{ names: stri
 export async function setDealOutcome(
   s: Settings,
   dealSlug: string,
-  outcome: DealEntity['outcome']
+  outcome: DealEntity['outcome'],
+  resolveDeal?: DealKeyResolver
 ): Promise<DealEntity | null> {
   return withEntityLock(async () => {
     const read = readDeal(s, dealSlug)
     if (!read) return null
+    // The human marks come first: unavailable ones must stop the save before any decision is deleted.
+    await readHumanMarks(s)
+    // The plain control carries no reason or date, so any outcome change invalidates a recorded decision. A
+    // decisions file this device cannot read is left alone: the dashboard hides a decision that disagrees with
+    // the outcome, so the click still goes through.
+    if (outcome !== read.outcome) {
+      const readable = await readDealDecisionsFile(s).then(
+        () => true,
+        () => false
+      )
+      if (readable) await recordDealDecision(s, dealSlug, null, resolveDeal)
+      else mainLog.warn('[brain] deal decisions were not readable here; the outcome changed without clearing them')
+    }
     await recordDealOutcomeMark(s, dealSlug, outcome) // D8-2: the human mark is durable first
+    const deal = cloneEntity(read)
+    deal.outcome = outcome
+    await writeDeal(s, dealSlug, deal)
+    return deal
+  })
+}
+
+/**
+ * Record (or, for null, clear) a deal's decision: result, dates and reason. The sidecar is written FIRST
+ * (the human record is durable before the entity changes), then the legacy human mark, then deal.outcome
+ * follows the result (killed and no_bid read as 'lost' there; see legacyOutcomeFor). Same lock and null
+ * contract as setDealOutcome, which stays as the plain open/won/lost path. Its only caller is the
+ * brain:setDealDecision IPC handler.
+ */
+export async function setDealDecision(
+  s: Settings,
+  dealSlug: string,
+  decision: DealDecision | null,
+  resolveDeal?: DealKeyResolver
+): Promise<DealEntity | null> {
+  return withEntityLock(async () => {
+    const read = readDeal(s, dealSlug)
+    if (!read) return null
+    const outcome = decision ? legacyOutcomeFor(decision.result) : 'open'
+    // Read both human stores before writing either, so an unavailable one cannot leave a half-finished save.
+    await readHumanMarks(s)
+    await readDealDecisionsFile(s)
+    await recordDealDecision(s, dealSlug, decision, resolveDeal)
+    await recordDealOutcomeMark(s, dealSlug, outcome)
     const deal = cloneEntity(read)
     deal.outcome = outcome
     await writeDeal(s, dealSlug, deal)
@@ -985,7 +1030,7 @@ function preserveUnreadableIndexBeforeRebuild(settings: Settings): void {
 
 // Human-authored root files a rebuild keeps. Each is escrowed to a sibling `<root>.<stem>-preserve.json`
 // across the wipe and restored after it. The journal's escrow name is unchanged.
-const REBUILD_KEPT_ROOT_FILES = ['corrections.json', HUMAN_MARKS_FILE] as const
+const REBUILD_KEPT_ROOT_FILES = ['corrections.json', HUMAN_MARKS_FILE, DEAL_DECISIONS_FILE] as const
 
 /**
  * Erase the entire `.brain/` store — every meeting extraction, entity file, the graph, and the index.

@@ -20,6 +20,31 @@ export type Category =
 
 export type DealOutcome = 'won' | 'lost' | 'open'
 
+/** The human decision result (the host's DealDecisionResult, src/shared/brain-decision.ts). 'killed' and
+ *  'no_bid' read as 'lost' on Deal.outcome. */
+export type DecisionResult = 'won' | 'lost' | 'killed' | 'no_bid'
+
+/** Where a decision's opened date came from: the human override, the earliest deal meeting, or nowhere. */
+export type OpenedFrom = 'override' | 'first-meeting' | 'unknown'
+
+/** A recorded deal decision, with the opened date and time to decision resolved. */
+export interface DealDecisionView {
+  result: DecisionResult
+  /** YYYY-MM-DD */
+  decidedOn: string
+  /** YYYY-MM-DD, or null when there is no override and no dated meeting. */
+  openedOn: string | null
+  openedFrom: OpenedFrom
+  /** Whole days from opened to decided. null when openedOn is null or the dates are inverted (bad data is
+   *  never clamped to 0). */
+  daysToDecision: number | null
+  /** One of the host's objection categories (price, timing, technical, ...). */
+  reasonCategory: string
+  reason: string
+  /** Meeting file refs the reason cites. */
+  evidence: string[]
+}
+
 /** Mirrors the host's ProvenanceState (src/shared/brain.ts) for exactly the provenance-bearing fields
  *  Deal/Account/Person carry — keyed by the SAME field name brain:field-decision/brain:entityUpdateField
  *  use ('stage'/'win_likelihood_band'/'velocity' for Deal, 'sector' for Account, 'role'/'org' for
@@ -153,6 +178,10 @@ export interface Deal {
   // Every meeting ref this deal was tagged in, including ones extraction hasn't landed for yet — a
   // superset of call_grades (which only shows refs already joined to a landed extraction).
   meetings: MeetingRef[]
+  /** The deal's meeting dates as YYYY-MM-DD, ascending (one entry per meeting ref with a valid date). */
+  meetingDays: string[]
+  /** The recorded human decision; absent when none was recorded (or the sidecar is unavailable). */
+  decision?: DealDecisionView
   // See FieldState's doc comment above. Absent entirely for the standalone data.json build.
   field_state?: FieldState
 }
@@ -329,4 +358,7 @@ export interface DashboardData {
   warnings: string[]
   ingest_errors: IngestError[]
   status: StatusCounts
+  /** True when the decisions sidecar could not be read on this device, so no deal carries a decision
+   *  (different from "none recorded"). Absent in a standalone data.json. */
+  decisionsUnavailable?: boolean
 }

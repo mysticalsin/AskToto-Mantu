@@ -10,6 +10,7 @@ import type { ProviderId } from './providers'
 import { LocalVisionEvidenceSchema } from './local-ai'
 import { AskContextRequestSchema } from './session-context-request'
 import { EntityKindSchema } from './brain'
+import { DealDecisionInputSchema } from './brain-decision'
 import { OPERATOR_LICENSE_MAX } from './operator-license'
 import { OPERATOR_TIERS } from './operator-entitlements'
 import { OPERATOR_REPORTING_SETTINGS_DEFAULTS, OperatorReportingSettingsShape } from './operator-reporting-settings'
@@ -228,6 +229,7 @@ export const IPC = {
   debriefSave: 'debrief:save',
   brainCommitmentSettle: 'brain:commitmentSettle',
   brainSetDealOutcome: 'brain:setDealOutcome',
+  brainSetDealDecision: 'brain:setDealDecision',
   // Correction engine (Task MI-2): human fixes for misheard/merged entities and never-made commitments.
   brainEntityRename: 'brain:entityRename',
   brainEntityMerge: 'brain:entityMerge',
@@ -637,6 +639,14 @@ export const ImportDecoderFailedSchema = z.object({
 export const SetDealOutcomePayloadSchema = z.object({
   dealSlug: z.string().min(1),
   outcome: z.enum(['open', 'won', 'lost'])
+})
+
+/** Payload for brain:setDealDecision: the human records how a deal ended (result, decided date, reason),
+ *  or clears it with `decision: null`. dealSlug follows the same display-NAME convention as
+ *  SetDealOutcomePayloadSchema above. The record carries no `at`: main stamps it. */
+export const SetDealDecisionPayloadSchema = z.object({
+  dealSlug: z.string().min(1),
+  decision: DealDecisionInputSchema.nullable()
 })
 
 /** Every entity id/slug the correction payloads below carry is a canonical slug (store.ts's slugify()

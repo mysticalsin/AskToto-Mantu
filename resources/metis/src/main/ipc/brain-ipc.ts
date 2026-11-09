@@ -12,6 +12,7 @@ import type { BrowserWindow, IpcMain, IpcMainInvokeEvent, MessageBoxOptions } fr
 import {
   IPC,
   SetDealOutcomePayloadSchema,
+  SetDealDecisionPayloadSchema,
   EntityRenamePayloadSchema,
   EntityMergePayloadSchema,
   EntityUnmergePayloadSchema,
@@ -23,6 +24,7 @@ import {
 } from '@shared/ipc'
 import { getSettings, setSettings } from '../store'
 import { mainLog, auditLog } from '../logger'
+import { FUTURE_DATE_ERROR, latestDecisionDay } from '@shared/brain-decision'
 import {
   markBrainChanged,
   requestBackfill,
@@ -67,6 +69,7 @@ import {
   restorePreservedBrainIndex,
   deletePreservedBrainIndex,
   setDealOutcome,
+  setDealDecision,
   slugify as brainSlugify
 } from '../brain/store'
 import { brainStatusCounts, readBrainDashboard } from '../brain/dashboard-read'
@@ -96,7 +99,13 @@ export interface BrainIpcDependencies {
   showMessageBox: (options: MessageBoxOptions) => Promise<{ response: number }>
   /** Height cap for the avoid-rectangle handed to the dashboard window (the idle bar, never the live one). */
   barCollapsedMaxHeight: number
+  /** The clock; tests inject one. Defaults to the system time. */
+  now?: () => Date
 }
+
+/** Fixed text for an unexpected store failure: a raw filesystem message can carry an absolute path. */
+const OUTCOME_SAVE_ERROR = 'Could not save the outcome. Try again.'
+const DECISION_SAVE_ERROR = 'Could not save the decision. Try again.'
 
 export function registerBrainIpc(deps: BrainIpcDependencies): void {
   const { ipcMain, assertMainWindow, assertBrainReader, requireAuth, showMessageBox } = deps
@@ -359,16 +368,64 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
     const parsed = SetDealOutcomePayloadSchema.safeParse(raw)
     if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid input.' }
-    const s = getSettings()
-    const updated = await setDealOutcome(
-      s,
-      resolveEntitySlug(readAliasMap(s), 'deal', parsed.data.dealSlug),
-      parsed.data.outcome
-    )
-    if (!updated) return { ok: false, error: 'Deal not found.' }
-    await markBrainChanged(getSettings())
-    auditLog('brain.deal.outcome', { outcome: parsed.data.outcome })
-    return { ok: true }
+    try {
+      const s = getSettings()
+      const aliasMap = readAliasMap(s)
+      const updated = await setDealOutcome(
+        s,
+        resolveEntitySlug(aliasMap, 'deal', parsed.data.dealSlug),
+        parsed.data.outcome,
+        (key) => resolveEntitySlug(aliasMap, 'deal', key)
+      )
+      if (!updated) return { ok: false, error: 'Deal not found.' }
+      await markBrainChanged(getSettings())
+      auditLog('brain.deal.outcome', { outcome: parsed.data.outcome })
+      return { ok: true }
+    } catch (error) {
+      // The error class only: a filesystem message can carry an absolute path.
+      mainLog.warn(`[brain] deal outcome not saved: ${error instanceof Error ? error.name : typeof error}`)
+      return { ok: false, error: OUTCOME_SAVE_ERROR }
+    }
+  })
+
+  // Deal decision: the human records how a deal ended (result, decided date, reason) or clears it. Same
+  // gates and slug resolution as brainSetDealOutcome. Main stamps `at`, refuses a decided date after tomorrow
+  // (local) and keeps only the deal's own meetings as evidence. The audit line carries the result and category
+  // only: the reason text and cited meetings are client content and never reach the log. A store failure (an
+  // unreadable sidecar, a disk error) comes back as an error result, never as a rejected invoke.
+  ipcMain.handle(IPC.brainSetDealDecision, async (e, raw) => {
+    assertMainWindow(e)
+    if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
+    const parsed = SetDealDecisionPayloadSchema.safeParse(raw)
+    if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid input.' }
+    const now = deps.now?.() ?? new Date()
+    const { decision } = parsed.data
+    if (decision && decision.decided_on > latestDecisionDay(now)) return { ok: false, error: FUTURE_DATE_ERROR }
+    try {
+      const s = getSettings()
+      const aliasMap = readAliasMap(s)
+      const slug = resolveEntitySlug(aliasMap, 'deal', parsed.data.dealSlug)
+      const deal = readBrainDeal(s, slug)
+      if (!deal) return { ok: false, error: 'Deal not found.' }
+      const own = new Set(deal.meetings.map((m) => m.file))
+      const updated = await setDealDecision(
+        s,
+        slug,
+        decision ? { ...decision, evidence: decision.evidence.filter((f) => own.has(f)), at: now.toISOString() } : null,
+        (key) => resolveEntitySlug(aliasMap, 'deal', key)
+      )
+      if (!updated) return { ok: false, error: 'Deal not found.' }
+      await markBrainChanged(getSettings())
+      auditLog(
+        'brain.deal.decision',
+        decision ? { result: decision.result, category: decision.reason_category } : { cleared: true }
+      )
+      return { ok: true }
+    } catch (error) {
+      // The error class only: a filesystem message can carry an absolute path.
+      mainLog.warn(`[brain] deal decision not saved: ${error instanceof Error ? error.name : typeof error}`)
+      return { ok: false, error: DECISION_SAVE_ERROR }
+    }
   })
 
   // Correction engine (Task MI-2): five human-correction channels, each cloned from

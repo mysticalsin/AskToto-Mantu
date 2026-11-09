@@ -43,6 +43,7 @@ const MODULES = [
   './components/WorkProgressMeter',
   './components/BrainView',
   './components/BrainBars',
+  './components/DealDecisionForm',
   './components/ImportQueue',
   './components/OverlayPeek',
   '../../../intelligence/src/App'

@@ -23,6 +23,8 @@ vi.mock('./publish', async (orig) => {
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { mergeEntities, readCorrectionsJournal, rejectCommitment, replayCorrections } from './corrections'
 import { recordCommitmentMark, readHumanMarks } from './human-marks'
+import { readDealDecisions, recordDealDecision } from './deal-decisions'
+import type { DealDecision } from '@shared/brain-decision'
 import { mergeExtraction } from './merge-extraction'
 import { publishAll } from './publish'
 import {
@@ -352,6 +354,26 @@ describe('forgetPerson', () => {
     expect(Object.keys(marks.commitmentStatus)).toEqual([`acme-core::${commitmentKey('Schedule the review')}`])
     expect(existsSync(`${brainDir(s)}.backup-v1`)).toBe(false)
     expect(filesContaining('quentin')).toEqual([])
+  })
+
+  it('drops a deal decision whose reason names the person and keeps the others, copies included', async () => {
+    const base: DealDecision = {
+      result: 'lost',
+      decided_on: '2026-06-10',
+      reason_category: 'authority',
+      reason: 'Quentin Vale left the company.',
+      evidence: [A],
+      at: '2026-06-10T10:00:00.000Z'
+    }
+    const other: DealDecision = { ...base, reason: 'Budget was frozen.' }
+    await recordDealDecision(s, 'acme-core', base)
+    await recordDealDecision(s, 'other-deal', other)
+    const copy = join(brainDir(s), 'deal-decisions.corrupt-9.json')
+    writeFileSync(copy, JSON.stringify({ v: 1, decisions: { 'acme-core': base, 'other-deal': other } }))
+    await forgetPerson(s, 'quentin-vale')
+    expect(Object.keys((await readDealDecisions(s)).decisions)).toEqual(['other-deal'])
+    expect(Object.keys(JSON.parse(readFileSync(copy, 'utf8')).decisions)).toEqual(['other-deal'])
+    expect(filesContaining('quentin', 'vale')).toEqual([])
   })
 
   it('keeps the receipt content-free: counts and a short id hash, never the name', async () => {
