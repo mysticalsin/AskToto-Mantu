@@ -174,6 +174,17 @@ Deploy the filled file as `managed-config.json` to:
 
 Machine-wide policy wins over per-user config.
 
+A packaged build with no SSO configuration at all (no Azure IDs from env, managed-config, or Settings) keeps the
+sign-in wall up and blocks privileged features. Existing installs that ran without SSO are walled after upgrade
+until one of these is deployed machine-wide:
+
+- the Azure IDs above, or
+- `"allowNoSso": true`, for a deliberate single-user install with no Microsoft sign-in.
+
+`allowNoSso` is read only from the machine-wide file above; the per-user `managed-config.json` is ignored for this
+key because the walled user can write it. `requireAuth: true` still wins over `allowNoSso`. `ASKTOTO_ALLOW_NO_SSO=1`
+does the same for scripted launches, but an app opened from Finder or the Start menu does not see shell variables.
+
 ## What Remains Owner-Side
 
 - Fix GitHub Actions billing so CI/release runners execute at all (current hard blocker, see top of this doc).

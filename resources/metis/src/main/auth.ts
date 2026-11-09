@@ -55,7 +55,9 @@ const SIGN_IN_SCOPES = ['User.Read', 'Calendars.Read', 'openid', 'profile', 'ema
  *   AZURE_TENANT_ID        — Mantu tenant ID (locks sign-in to the org)
  *   ASKTOTO_ALLOWED_DOMAIN — e.g. "mantu.com" (rejects accounts outside the domain)
  *
- * Until those are set, signIn() reports configured:false and the app proceeds (dev/single-user); validated identity is encrypted to survive restarts.
+ * Until those are set, a packaged build fails closed: requireAuth() stays false and the SignInWall stays
+ * up (see noSsoAccessAllowed). Unpackaged dev builds, machine-wide managed-config `allowNoSso: true`, or
+ * ASKTOTO_ALLOW_NO_SSO=1 keep the single-user pass-through where signIn() reports configured:false. Validated identity is encrypted to survive restarts.
  */
 
 type Session = AuthSession
@@ -641,9 +643,10 @@ export function authStatus(): AuthStatus {
     name: session?.name,
     domain: cfg?.allowedDomain,
     // Lets the renderer gate the SignInWall even when `configured` is false (e.g. sticky-configured
-    // survives a cleared Settings azure block) — mirrors requireAuth()'s own enforcement check exactly,
-    // so the wall and the IPC gate can never disagree about whether sign-in is required.
-    enforced: authEnforced() || isStickyConfigured()
+    // survives a cleared Settings azure block, or a packaged build has no SSO at all) — mirrors
+    // requireAuth()'s own enforcement check exactly, so the wall and the IPC gate can never disagree
+    // about whether sign-in is required.
+    enforced: authEnforced() || isStickyConfigured() || (!cfg && !noSsoAccessAllowed())
   }
 }
 
@@ -666,12 +669,33 @@ function authEnforced(): boolean {
   }
 }
 
+/**
+ * F-01: may this install run with NO SSO configuration at all? A packaged build fails closed — an install
+ * that never received its Entra config must not quietly become an unauthenticated, unattributed seat.
+ * Unpackaged dev builds keep the single-user pass-through. A deliberate single-user install opts out with
+ * machine-wide managed-config `{ "allowNoSso": true }` (an app opened from Finder or the Start menu never
+ * sees shell env vars), or ASKTOTO_ALLOW_NO_SSO=1 for scripted launches. Only the admin-trusted file
+ * counts: the per-user managed-config is writable by the user it is meant to wall, and the renderer can
+ * write neither.
+ */
+function noSsoAccessAllowed(): boolean {
+  if (/^(1|true|yes)$/i.test(process.env.ASKTOTO_ALLOW_NO_SSO || '')) return true
+  try {
+    const admin = readTrustedAdminManaged()
+    if (admin && JSON.parse(admin)?.allowNoSso === true) return true
+  } catch {
+    /* malformed admin content */
+  }
+  return !app.isPackaged
+}
+
 /** Main-process trust gate; sticky configuration survives Settings edits and clears only on sign-out. */
 export function requireAuth(): boolean {
   const s = authStatus()
   if (authEnforced()) return s.signedIn
   if (isStickyConfigured()) return s.signedIn
-  return !s.configured || s.signedIn
+  if (!s.configured) return noSsoAccessAllowed() || s.signedIn
+  return s.signedIn
 }
 /** Main-owned auth identity generation. It advances whenever the authenticated session is saved or cleared. */
 export const authSessionGeneration = (): number => speechAuthSessionEpoch
@@ -714,7 +738,16 @@ export function isSpeechAuthLeaseCurrent(lease: SpeechAuthLease | null): boolean
 
 export async function signIn(): Promise<SignInResult> {
   const cfg = readConfig()
-  if (!cfg) return { ok: true, configured: false } // not configured — let the user proceed
+  if (!cfg) {
+    // Dev / explicit single-user opt-out: nothing to sign in to, let the user proceed. A packaged build
+    // with no SSO config fails closed instead (noSsoAccessAllowed), and says what is missing.
+    if (noSsoAccessAllowed()) return { ok: true, configured: false }
+    return {
+      ok: false,
+      configured: false,
+      error: 'Microsoft sign-in is not configured on this device. Ask IT to deploy the Métis SSO configuration.'
+    }
+  }
 
   // Reject a second interactive flow while one is already running (see signInInFlight). Returning
   // ok:false surfaces a clear message on the wall/Settings rather than silently opening a 2nd browser.
@@ -933,6 +966,10 @@ export function resetSelfServeSso(): boolean {
  *  - NOT sticky-configured. A device where a genuine interactive sign-in has succeeded must never let an
  *    unauthenticated renderer point SSO at a different tenant — that is the attack `isStickyConfigured`
  *    exists to stop, and this must not reopen it.
+ *
+ * The F-01 packaged no-SSO wall is deliberately NOT a bootstrap case: if it were, any local user could lift
+ * that wall by pointing SSO at a tenant they control. It is unlocked by machine-wide managed-config instead
+ * (Entra IDs, or `allowNoSso`), which only an administrator can write.
  *
  * Why widening it is still safe. Writing these fields cannot lift enforcement: `authEnforced()` reads
  * env and managed-config only, and never these. It cannot override an org deployment either: `readConfig`

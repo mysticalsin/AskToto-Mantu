@@ -7,6 +7,7 @@ import { createAuditLog } from './lib/audit.mjs';
 import { createBackupManager } from './lib/backups.mjs';
 import { createWebhooks } from './lib/webhooks.mjs';
 import { loadLeaseSigningKey } from './lib/lease.mjs';
+import { insecureHttpAllowed, startupConfigErrors } from './lib/config-guard.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -23,6 +24,15 @@ function numberEnv(name, fallback) {
 }
 
 async function main() {
+  // Fail closed before touching any data: a placeholder/short secret or a cleartext-HTTP deployment
+  // never serves a single request (lib/config-guard.mjs).
+  const configErrors = startupConfigErrors(process.env);
+  if (configErrors.length > 0) {
+    for (const message of configErrors) console.error(`[license-server] refusing to start: ${message}`);
+    process.exit(1);
+  }
+  const requireHttps = !insecureHttpAllowed(process.env);
+
   const store = createStore(DB_PATH);
   await store.load();
   const auditLog = createAuditLog(DB_PATH);
@@ -50,7 +60,7 @@ async function main() {
   const leaseSigningKey = loadLeaseSigningKey();
   const leaseTtlMs = numberEnv('LICENSE_LEASE_TTL_DAYS', 14) * 24 * 60 * 60 * 1000;
 
-  const app = createApp(store, auditLog, { webhooks, backups, leaseSigningKey, leaseTtlMs });
+  const app = createApp(store, auditLog, { webhooks, backups, leaseSigningKey, leaseTtlMs, requireHttps });
 
   const httpServer = app.listen(PORT, () => {
     console.log(`[license-server] listening on port ${PORT}`);
@@ -58,6 +68,11 @@ async function main() {
     if (!process.env.LICENSE_ADMIN_TOKEN) {
       console.warn(
         '[license-server] LICENSE_ADMIN_TOKEN is not set — /admin/* routes will return 503 until it is configured.'
+      );
+    }
+    if (!requireHttps) {
+      console.warn(
+        '[license-server] ALLOW_INSECURE_HTTP is set — plain HTTP is accepted, so license keys and the admin token travel unencrypted. Local development only.'
       );
     }
     if (!leaseSigningKey) {

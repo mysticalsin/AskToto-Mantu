@@ -323,7 +323,7 @@ describe('ops layer', () => {
     assert.equal(calls[1].embeds, undefined);
   });
 
-  it('licenseEventView truncates the key unless LICENSE_WEBHOOK_FULL_KEYS is set', () => {
+  it('licenseEventView always truncates the key, even with the retired LICENSE_WEBHOOK_FULL_KEYS set', () => {
     const license = {
       licenseKey: 'ATK-HY2JVMZ3P3JF8CGAQWPR',
       companyName: 'Mantu',
@@ -336,8 +336,11 @@ describe('ops layer', () => {
     delete process.env.LICENSE_WEBHOOK_FULL_KEYS;
     try {
       assert.equal(licenseEventView(license).licenseKey, 'ATK-HY2J…QWPR');
-      process.env.LICENSE_WEBHOOK_FULL_KEYS = '1';
-      assert.equal(licenseEventView(license).licenseKey, 'ATK-HY2JVMZ3P3JF8CGAQWPR');
+      // F-05: the old opt-in must not bring the full activation credential back into webhook bodies.
+      for (const value of ['1', 'true']) {
+        process.env.LICENSE_WEBHOOK_FULL_KEYS = value;
+        assert.equal(licenseEventView(license).licenseKey, 'ATK-HY2J…QWPR');
+      }
     } finally {
       if (prev === undefined) delete process.env.LICENSE_WEBHOOK_FULL_KEYS;
       else process.env.LICENSE_WEBHOOK_FULL_KEYS = prev;

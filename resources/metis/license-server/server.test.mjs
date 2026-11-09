@@ -27,6 +27,7 @@ async function startServer(options = {}) {
   const app = createApp(store, auditLog, {
     leaseSigningKey: options.leaseSigningKey,
     leaseTtlMs: options.leaseTtlMs,
+    requireHttps: options.requireHttps,
   });
   server = app.listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
@@ -274,29 +275,70 @@ describe('license-server', () => {
     assert.equal(entry.details.companyName, 'Acme Corp');
   });
 
-  it('deactivate frees a seat for a new activation', async () => {
+  it('admin deactivate frees a seat for a new activation and is audited as an admin action', async () => {
     seedLicense({ seatCap: 1 });
     await post('/activate', { licenseKey: 'ATK-0000000000000000TEST', machineId: 'machine-1' });
 
     const full = await post('/activate', { licenseKey: 'ATK-0000000000000000TEST', machineId: 'machine-2' });
     assert.deepEqual(full.json, { ok: false, error: 'seat_limit_reached' });
 
-    const deactivate = await post('/deactivate', { licenseKey: 'ATK-0000000000000000TEST', machineId: 'machine-1' });
+    const deactivate = await post(
+      '/deactivate',
+      { licenseKey: 'ATK-0000000000000000TEST', machineId: 'machine-1' },
+      adminHeaders()
+    );
     assert.deepEqual(deactivate.json, { ok: true });
 
     const retry = await post('/activate', { licenseKey: 'ATK-0000000000000000TEST', machineId: 'machine-2' });
     assert.equal(retry.json.ok, true);
     assert.equal(retry.json.seatsUsed, 1);
+
+    await auditLog.idle();
+    const audit = await get('/admin/audit', adminHeaders());
+    const entry = audit.json.find((e) => e.action === 'deactivate_admin');
+    assert.ok(entry, 'admin deactivation is audited');
+    assert.equal(entry.details.machineId, 'machine-1');
   });
 
-  it('rate-limits a burst of /deactivate calls (429 after the window cap)', async () => {
-    seedLicense({ seatCap: 1000 });
-    let sawLimited = false;
-    for (let i = 0; i < 30; i++) {
-      const r = await post('/deactivate', { licenseKey: 'ATK-0000000000000000TEST', machineId: 'm-' + i });
-      if (r.status === 429) { sawLimited = true; break; }
-    }
-    assert.equal(sawLimited, true, 'a burst well over the per-minute cap must be rate-limited');
+  it('deactivate refuses a caller who only knows the license key and machine id (F-04)', async () => {
+    seedLicense({ seatCap: 1 });
+    await post('/activate', { licenseKey: 'ATK-0000000000000000TEST', machineId: 'victim-machine' });
+
+    const anonymous = await post('/deactivate', { licenseKey: 'ATK-0000000000000000TEST', machineId: 'victim-machine' });
+    assert.equal(anonymous.status, 401);
+    assert.equal(anonymous.json.error, 'unauthorized');
+
+    const wrongToken = await post(
+      '/deactivate',
+      { licenseKey: 'ATK-0000000000000000TEST', machineId: 'victim-machine' },
+      adminHeaders('not-the-right-token')
+    );
+    assert.equal(wrongToken.status, 401);
+
+    // The victim's seat is untouched: its heartbeat still validates.
+    const beat = await post('/heartbeat', { licenseKey: 'ATK-0000000000000000TEST', machineId: 'victim-machine' });
+    assert.equal(beat.json.ok, true);
+  });
+
+  it('the dashboard session cookie can free a seat through /deactivate', async () => {
+    seedLicense({ seatCap: 1 });
+    await post('/activate', { licenseKey: 'ATK-0000000000000000TEST', machineId: 'machine-1' });
+
+    const login = await fetch(`${baseUrl}/admin/session`, {
+      method: 'POST',
+      headers: { ...adminHeaders(), 'content-type': 'application/json' },
+      body: '{}',
+    });
+    const line = login.headers.getSetCookie().find((c) => c.startsWith('metis_admin_session='));
+    const id = /metis_admin_session=([a-f0-9]{64})/.exec(line)?.[1];
+    assert.ok(id);
+
+    const freed = await post(
+      '/deactivate',
+      { licenseKey: 'ATK-0000000000000000TEST', machineId: 'machine-1' },
+      { cookie: `metis_admin_session=${id}` }
+    );
+    assert.deepEqual(freed.json, { ok: true });
   });
 
   it('rejects an unknown license key', async () => {
@@ -1065,5 +1107,105 @@ describe('license-server (trust proxy OFF, anti-spoof)', () => {
     // A brand-new spoofed XFF must still be locked out, because the real socket IP is what counts.
     const spoofed = await get('/admin/licenses', { ...bad, 'x-forwarded-for': '198.51.100.77' });
     assert.equal(spoofed.status, 429, 'a spoofed XFF must not bypass the lockout with trust proxy off');
+  });
+
+  it('a forged X-Forwarded-Proto earns neither HSTS nor a Secure cookie when trust proxy is off', async () => {
+    const res = await fetch(`${baseUrl}/health`, { headers: { 'x-forwarded-proto': 'https' } });
+    assert.equal(res.headers.get('strict-transport-security'), null);
+
+    const login = await fetch(`${baseUrl}/admin/session`, {
+      method: 'POST',
+      headers: { ...adminHeaders(), 'content-type': 'application/json', 'x-forwarded-proto': 'https' },
+      body: '{}',
+    });
+    const line = login.headers.getSetCookie().find((c) => c.startsWith('metis_admin_session='));
+    assert.doesNotMatch(line, /Secure/i);
+  });
+});
+
+// F-03: server.mjs runs every real deployment with requireHttps on (lib/config-guard.mjs). The server
+// never terminates TLS, so "HTTPS" means a trusted proxy said so via X-Forwarded-Proto.
+describe('license-server (HTTPS required)', () => {
+  let prevTok;
+  let prevTp;
+
+  async function startWithTrustProxy(trustProxy) {
+    prevTok = process.env.LICENSE_ADMIN_TOKEN;
+    prevTp = process.env.TRUST_PROXY;
+    process.env.LICENSE_ADMIN_TOKEN = ADMIN_TOKEN;
+    if (trustProxy) process.env.TRUST_PROXY = '1';
+    else delete process.env.TRUST_PROXY;
+    await startServer({ requireHttps: true });
+  }
+
+  afterEach(async () => {
+    if (prevTok === undefined) delete process.env.LICENSE_ADMIN_TOKEN;
+    else process.env.LICENSE_ADMIN_TOKEN = prevTok;
+    if (prevTp === undefined) delete process.env.TRUST_PROXY;
+    else process.env.TRUST_PROXY = prevTp;
+    await stopServer();
+  });
+
+  it('refuses plain-HTTP license and admin traffic before it is processed', async () => {
+    await startWithTrustProxy(true);
+    seedLicense({ seatCap: 1 });
+
+    const activate = await post('/activate', { licenseKey: 'ATK-0000000000000000TEST', machineId: 'machine-1' });
+    assert.equal(activate.status, 403);
+    assert.deepEqual(activate.json, { ok: false, error: 'https_required' });
+    assert.equal(store.findByKey('ATK-0000000000000000TEST').activations.length, 0);
+
+    const session = await post('/admin/session', {}, adminHeaders());
+    assert.equal(session.status, 403);
+    const list = await get('/admin/licenses', adminHeaders());
+    assert.equal(list.status, 403);
+  });
+
+  it('serves requests a trusted proxy marks as HTTPS', async () => {
+    await startWithTrustProxy(true);
+    seedLicense({ seatCap: 1 });
+    const https = { 'x-forwarded-proto': 'https' };
+
+    const activate = await post('/activate', { licenseKey: 'ATK-0000000000000000TEST', machineId: 'machine-1' }, https);
+    assert.equal(activate.status, 200);
+    assert.equal(activate.json.ok, true);
+
+    const list = await get('/admin/licenses', { ...adminHeaders(), ...https });
+    assert.equal(list.status, 200);
+  });
+
+  it('keeps GET /health reachable over plain HTTP for platform health checks', async () => {
+    await startWithTrustProxy(true);
+    const res = await fetch(`${baseUrl}/health`);
+    assert.equal(res.status, 200);
+  });
+
+  it('lets an internal scraper reach GET /metrics over plain HTTP, still behind its own token', async () => {
+    const prevMetrics = process.env.METRICS_TOKEN;
+    process.env.METRICS_TOKEN = 'm'.repeat(40);
+    try {
+      await startWithTrustProxy(false);
+      const scraped = await fetch(`${baseUrl}/metrics`, { headers: { authorization: `Bearer ${'m'.repeat(40)}` } });
+      assert.equal(scraped.status, 200);
+      const anonymous = await fetch(`${baseUrl}/metrics`);
+      assert.equal(anonymous.status, 401);
+      const admin = await get('/admin/licenses', adminHeaders());
+      assert.equal(admin.status, 403);
+    } finally {
+      if (prevMetrics === undefined) delete process.env.METRICS_TOKEN;
+      else process.env.METRICS_TOKEN = prevMetrics;
+    }
+  });
+
+  it('ignores a forged X-Forwarded-Proto when no proxy is trusted', async () => {
+    await startWithTrustProxy(false);
+    seedLicense({ seatCap: 1 });
+    const forged = await post(
+      '/activate',
+      { licenseKey: 'ATK-0000000000000000TEST', machineId: 'machine-1' },
+      { 'x-forwarded-proto': 'https' }
+    );
+    assert.equal(forged.status, 403);
+    assert.equal(forged.json.error, 'https_required');
   });
 });

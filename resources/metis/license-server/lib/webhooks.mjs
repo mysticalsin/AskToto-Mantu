@@ -85,13 +85,11 @@ export function formatDiscordPayload(event, at, payload) {
 }
 
 export function licenseEventView(license) {
-  // Generic webhooks (Slack/n8n/Zapier) are as leaky as Discord. Default is the same truncation
-  // Discord already uses. An operator-owned receiver that truly needs the raw key sets
-  // LICENSE_WEBHOOK_FULL_KEYS=1 — never the default.
-  const full =
-    process.env.LICENSE_WEBHOOK_FULL_KEYS === '1' || process.env.LICENSE_WEBHOOK_FULL_KEYS === 'true';
+  // Generic webhooks (Slack/n8n/Zapier) are as leaky as Discord, so they get the same truncation.
+  // There is deliberately no opt-in for the full key: it is the activation credential, and a
+  // receiver that needs to act on a license can look it up in the dashboard from this prefix.
   return {
-    licenseKey: full ? license.licenseKey : truncateKey(license.licenseKey),
+    licenseKey: truncateKey(license.licenseKey),
     companyName: license.companyName,
     seatCap: license.seatCap,
     seatsUsed: license.activations.length,
