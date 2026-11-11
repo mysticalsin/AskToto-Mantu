@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { hmacHex } from '../hmac'
 import { createSpeechStreamBudget } from './limits'
-import { SpeechSessionDurableObject } from './relay-session'
+import { holdSocketEvents, SpeechSessionDurableObject } from './relay-session'
 
 function state() {
   return {
@@ -139,7 +139,9 @@ function eventSocket() {
       registered.add(listener)
       listeners.set(type, registered)
     }),
-    removeEventListener: vi.fn()
+    removeEventListener: vi.fn((type: string, listener: (event: Record<string, unknown>) => void) => {
+      listeners.get(type)?.delete(listener)
+    })
   }
   return {
     socket: socket as unknown as WebSocket & { send: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> },
@@ -886,5 +888,46 @@ describe('speech session Durable Object internal boundary', () => {
       clock.mockRestore()
       warn.mockRestore()
     }
+  })
+
+  it('holds socket events in arrival order until released, then stops recording', () => {
+    const upstream = eventSocket()
+    const held = holdSocketEvents(upstream.socket)
+    upstream.dispatch('message', { data: 'first' })
+    upstream.dispatch('error', {})
+    upstream.dispatch('close', { code: 1006, reason: 'gone', wasClean: false })
+    const events = held.release()
+    upstream.dispatch('message', { data: 'after release' })
+    expect(events).toEqual([
+      { type: 'message', data: 'first' },
+      { type: 'error' },
+      { type: 'close', code: 1006, reason: 'gone', wasClean: false }
+    ])
+  })
+
+  it('confirms the close when the provider closes between accept and bind', async () => {
+    const now = Date.now()
+    const client = eventSocket()
+    const upstream = eventSocket()
+    const batch = vi.fn().mockResolvedValue(CLOSE_BATCH_OK)
+    const { storage, stored } = fakeAlarmStorage()
+    const object = new SpeechSessionDurableObject({ storage } as never, { DB: closeRetryDb(batch) } as never)
+    const internals = object as unknown as {
+      liveStreams: Map<string, Record<string, unknown>>
+      bindSocket(socket: WebSocket, streamId: string, role: 'client' | 'upstream', held?: unknown[]): void
+    }
+
+    // open() accepts the provider socket, then awaits the final authority check before binding it.
+    const held = holdSocketEvents(upstream.socket)
+    upstream.dispatch('close', { code: 1006, reason: '', wasClean: false })
+
+    const stream = closeRetryStream('stream-early-close', now)
+    internals.liveStreams.set('stream-early-close', stream)
+    internals.bindSocket(client.socket, 'stream-early-close', 'client')
+    internals.bindSocket(upstream.socket, 'stream-early-close', 'upstream', held.release())
+
+    await vi.waitFor(() => expect(batch).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => expect(stream.closeConfirmed).toBe(true))
+    expect(stored.size).toBe(0)
   })
 })
