@@ -9,6 +9,8 @@ import { recapPersistAction } from './lib/transcript'
 import { startDraftAutosave } from './lib/draft-autosave'
 import { errorWithSavedNote, saveRevokedMeeting } from './lib/revoked-meeting-save'
 import { retiringMeeting } from './lib/retiring-meeting'
+import * as meetingSession from './lib/meeting-session'
+import { IDLE_SESSION, meetingSessionNext } from './lib/meeting-session'
 import { QUIT_DRAIN_CAP_MS, drainWithCap } from './lib/quit-flush'
 import {
   OwnedOperationGate,
@@ -337,7 +339,6 @@ function lifecycleHost(save: (payload: SaveMeeting) => Promise<{ path: string }>
     discardedMeetingRef: ref<string | null>(null),
     deletedTranscriptForDiscardRef: ref<{ ownerId: string; paths: string[] } | null>(null),
     saveRetryTimerRef: ref<ReturnType<typeof setTimeout> | null>(null),
-    cancelledRef: ref(false),
     claimedSavesRef: ref(new Set<string>()),
     liveRecapWritesRef: ref(new Set<string>()),
     meetingSaveGateRef: ref(new OwnedOperationGate()),
@@ -1856,10 +1857,12 @@ describe('meeting exit while the stop drain is in flight', () => {
         h.events.push('clear')
       })
     }
-    const stoppingRef = ref(true)
+    // Stop was clicked and armed the recap; the drain is what is still running.
+    const meetingSessionRef = ref(meetingSessionNext(IDLE_SESSION, 'stop'))
     Object.assign(h.context, {
       listen,
-      stoppingRef,
+      ...meetingSession,
+      meetingSessionRef,
       retiringMeeting,
       drainWithCap,
       QUIT_DRAIN_CAP_MS,
@@ -1871,7 +1874,6 @@ describe('meeting exit while the stop drain is in flight', () => {
       retireSpeculativeMeeting: vi.fn(),
       freshMeetingPauseClock: () => ({}),
       meetingPauseRef: ref({}),
-      pendingRecapRef: ref(true),
       historyRef: ref([]),
       memory: { newThread: () => undefined },
       copilotHistoryRef: ref([]),
@@ -1891,7 +1893,7 @@ describe('meeting exit while the stop drain is in flight', () => {
       live,
       listen,
       stops,
-      stoppingRef,
+      meetingSessionRef,
       reset: callback<() => void>('reset', h.context),
       newMeeting: callback<() => void>('newMeeting', h.context),
       flushLiveMeeting: callback<() => Promise<void>>('flushLiveMeeting', h.context)
@@ -2023,5 +2025,355 @@ describe('meeting exit while the stop drain is in flight', () => {
     await Promise.all(h.exitPromises)
     expect(h.startListen).toHaveBeenCalledTimes(1)
     expect(h.saveTranscript).toHaveBeenCalledTimes(1)
+  })
+})
+
+// Stop -> leave Review during the drain, the cancel latch, and screen asks that outlive a Stop. These run App's
+// real callbacks (reset, endReview, maybeFireRecap, the Escape handler, hotkey router, submit, askScreen, assist);
+// only React state, IPC and the drain's own timing are supplied by the host.
+function assignedExpression(source: ts.SourceFile, target: string): string {
+  const node = uniqueNode(
+    source,
+    (n) =>
+      ts.isBinaryExpression(n) &&
+      n.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      n.left.getText(source) === target
+  ) as ts.BinaryExpression
+  return node.right.getText(source)
+}
+
+/** The effect that watches the view and tells the meeting session when Review is left. */
+function effectRunning(context: vm.Context, needle: string): () => void {
+  const found: ts.CallExpression[] = []
+  const visit = (n: ts.Node): void => {
+    if (
+      ts.isCallExpression(n) &&
+      n.expression.getText(app) === 'useEffect' &&
+      n.arguments[0]?.getText(app).includes(needle)
+    )
+      found.push(n)
+    ts.forEachChild(n, visit)
+  }
+  visit(app)
+  if (found.length !== 1) throw new Error(`Expected one view effect, found ${found.length}`)
+  return evaluate<() => void>(found[0]!.arguments[0]!.getText(app), context)
+}
+
+async function settle(): Promise<void> {
+  for (let i = 0; i < 12; i++) await Promise.resolve()
+}
+
+function stopHost(settings: Record<string, unknown> = { providerReady: true }) {
+  const h = lifecycleHost(async () => ({ path: '/synthetic/meetings/a.md' }))
+  const live: TranscriptLine[] = [...lines]
+  const stops: Array<(outcome: 'drained' | 'aborted' | 'revoked') => void> = []
+  const askRun = vi.fn((_request: { mode: string }) => 'run-recap')
+  const suggestRun = vi.fn((_request: { mode: string }) => 'run-suggest')
+  const text = () => live.map((line) => `${line.speaker.toUpperCase()}: ${line.text}`).join('\n')
+  const listen = {
+    listening: true,
+    lines: [...lines],
+    getLines: () => live,
+    text,
+    stop: vi.fn((onDrained?: (outcome: 'drained' | 'aborted' | 'revoked') => void) => {
+      if (onDrained) stops.push(onDrained)
+    }),
+    clear: vi.fn()
+  }
+  const ctx = h.context as Record<string, any>
+  ctx.liveRecapTargetRef.current = null
+  Object.assign(ctx, {
+    listen,
+    ask: { answer: null, cancel: vi.fn(() => null), clear: vi.fn(), run: askRun, fail: vi.fn() },
+    suggest: { answer: null, cancel: vi.fn(), clear: vi.fn(), run: suggestRun },
+    followup: { clear: vi.fn() },
+    settings,
+    view: 'review',
+    collapsed: false,
+    minimized: false,
+    rightEdgeReaderShown: false,
+    rightEdgePresentation: false,
+    pastMeeting: null,
+    document: { activeElement: null },
+    ...meetingSession,
+    meetingSessionRef: ref(IDLE_SESSION),
+    retiringMeeting,
+    drainWithCap,
+    QUIT_DRAIN_CAP_MS,
+    persistLiveMeetingOnExitRef: ref(ctx.persistAndRetireLiveMeeting),
+    saveLiveMeetingNowRef: ref(ctx.saveLiveMeetingNow),
+    writeupSpansRef: ref({ stop: vi.fn(), mark: vi.fn(), reset: vi.fn() }),
+    nextMeetingStart: (previous: number) => previous + 1,
+    retireSpeculativeMeeting: vi.fn(),
+    freshMeetingPauseClock: () => ({}),
+    meetingPauseRef: ref({}),
+    historyRef: ref([]),
+    copilotHistoryRef: ref([]),
+    pendingUserRef: ref(null),
+    memory: { newThread: () => undefined },
+    newMeetingWaitRef: ref(false),
+    isDustReady: () => false,
+    generateColdCallCoaching: vi.fn(),
+    setRecapSkipped: vi.fn(),
+    setRecapSaveError: vi.fn(),
+    setInput: vi.fn(),
+    setCaptureError: vi.fn(),
+    setPastMeeting: vi.fn(),
+    setCollapsed: vi.fn(),
+    setFocusSignal: vi.fn(),
+    setScreenCapturedAt: vi.fn(),
+    setCapturing: vi.fn(),
+    setView: vi.fn((next: string) => {
+      ctx.view = next
+    }),
+    onStop: vi.fn(),
+    hideRightEdgeReader: vi.fn(),
+    unminimize: vi.fn(),
+    closeRightEdgeDock: vi.fn(),
+    confirmReviewNavigation: async () => true,
+    guardReviewNav: (proceed: () => void) => proceed(),
+    startTransition: (fn: () => void) => fn(),
+    requireProvider: () => true,
+    capturingRef: ref(false),
+    hasDisplayMismatch: () => false,
+    screenRunContext: () => '',
+    promptContext: () => '',
+    withContext: (q: string) => q,
+    assistPrompt: () => 'assist',
+    isScreenCapturePermissionError: () => false,
+    applyCaveman: (typed: string) => ({ changed: false, visiblePrompt: typed, next: false }),
+    patch: vi.fn(),
+    input: 'What did they just say?',
+    DEMO: null,
+    DEFAULT_ASK_CAVEMAN: false,
+    auth: { status: { signedIn: true, configured: false, enforced: false } },
+    ASK_MEMORY_IDLE_MS: 60_000,
+    lastTurnAtRef: ref(0),
+    reduceRightEdgeDismissalLock: (current: unknown) => current,
+    rightEdgeDismissalLockRef: ref(null),
+    window: {
+      ...ctx.window,
+      toto: {
+        ...ctx.window.toto,
+        localPrewarm: vi.fn(async () => undefined),
+        hide: vi.fn(),
+        resetAskContext: vi.fn(async () => undefined),
+        capture: vi.fn(),
+        screenContext: vi.fn(async () => null)
+      }
+    }
+  })
+  ctx.maybeFireRecap = callback('maybeFireRecap', ctx)
+  const endReview = callback<() => void>('endReview', ctx)
+  const escape = evaluate<() => Promise<void>>(assignedExpression(app, 'escapeRef.current'), ctx)
+  const handlers = evaluate<(action: string) => void>(assignedExpression(app, 'handlersRef.current'), ctx)
+  const submit = callback<() => void>('submit', ctx)
+  const viewEffect = effectRunning(ctx, "'leave'")
+  return {
+    h,
+    ctx,
+    live,
+    listen,
+    stops,
+    askRun,
+    suggestRun,
+    endReview,
+    escape,
+    handlers,
+    submit,
+    askScreen: callback<(prompt: string, opts?: object) => Promise<string | null>>('askScreen', ctx),
+    assist: callback<() => Promise<void>>('assist', ctx),
+    reset: callback<() => void>('reset', ctx),
+    maybeFireRecap: ctx.maybeFireRecap as () => void,
+    /** React commits a view change: run the effect that watches it. */
+    commitView: () => viewEffect(),
+    /** The drain commits one more window, then listening turns false and the recap effect runs. */
+    finishDrain(tail?: TranscriptLine) {
+      if (tail) live.push(tail)
+      listen.lines = [...live]
+      listen.listening = false
+      for (const onDrained of stops.splice(0)) onDrained('drained')
+      ctx.maybeFireRecap()
+    }
+  }
+}
+
+const drainTail: TranscriptLine = { speaker: 'them', text: 'Synthetic tail committed during the drain.', t: 9 }
+const recapRuns = (run: { mock: { calls: Array<[{ mode: string }]> } }) =>
+  run.mock.calls.map(([request]) => request.mode).filter((mode) => mode === 'recap' || mode === 'summary')
+
+describe('leaving Review while Stop drains', () => {
+  it('Escape during the drain: the saved meeting holds the drained tail and no recap is requested', async () => {
+    const s = stopHost()
+    s.endReview()
+    await s.escape()
+    s.commitView()
+    await settle()
+    s.finishDrain(drainTail)
+    await settle()
+    await Promise.all(s.h.exitPromises)
+    await settle()
+    expect(s.h.saveTranscript).toHaveBeenCalledTimes(1)
+    expect((s.h.saveTranscript.mock.calls[0]![0] as SaveMeeting).lines).toEqual([...lines, drainTail])
+    expect(recapRuns(s.askRun)).toEqual([])
+  })
+
+  it('the Ask hotkey during the drain: no recap is requested into a view that is not Review', async () => {
+    const s = stopHost()
+    s.endReview()
+    s.handlers('ask')
+    s.ctx.setView('answer') // what the hotkey's guarded proceed does
+    s.commitView()
+    s.finishDrain(drainTail)
+    await settle()
+    await Promise.all(s.h.exitPromises)
+    await settle()
+    expect(recapRuns(s.askRun)).toEqual([])
+    expect(s.h.saveTranscript).toHaveBeenCalledTimes(1)
+    expect((s.h.saveTranscript.mock.calls[0]![0] as SaveMeeting).lines).toEqual([...lines, drainTail])
+  })
+
+  it('submitting a question during the drain: no recap is requested into the copilot view', async () => {
+    const s = stopHost()
+    s.endReview()
+    s.submit() // listening is still true, so it routes to the copilot suggestion
+    expect(s.ctx.view).toBe('copilot')
+    s.commitView()
+    s.finishDrain(drainTail)
+    await settle()
+    await Promise.all(s.h.exitPromises)
+    await settle()
+    expect(recapRuns(s.askRun)).toEqual([])
+    expect((s.h.saveTranscript.mock.calls.at(-1)![0] as SaveMeeting).lines).toEqual([...lines, drainTail])
+  })
+
+  it('staying in Review through the drain still saves the transcript and fires the recap once', async () => {
+    const s = stopHost()
+    s.endReview()
+    s.commitView()
+    s.finishDrain(drainTail)
+    await settle()
+    expect(recapRuns(s.askRun)).toEqual(['recap'])
+    expect(s.h.saveTranscript).toHaveBeenCalledTimes(1)
+    expect((s.h.saveTranscript.mock.calls[0]![0] as SaveMeeting).lines).toEqual([...lines, drainTail])
+  })
+})
+
+describe('screen asks that outlive a Stop', () => {
+  it('askScreen: a capture resolving after the recap started does not replace the recap', async () => {
+    const s = stopHost()
+    const capture = deferred<{ image: string; capturedAt: number }>()
+    s.ctx.window.toto.capture = vi.fn(() => capture.promise)
+    const asked = s.askScreen('Help me with what is on my screen.', {})
+    s.endReview()
+    s.finishDrain()
+    await settle()
+    expect(recapRuns(s.askRun)).toEqual(['recap'])
+    capture.resolve({ image: 'synthetic-image', capturedAt: 5 })
+    await asked
+    expect(s.askRun.mock.calls.map(([request]) => request.mode)).toEqual(['recap'])
+  })
+
+  it('assist: a capture resolving after Stop does not start a screen suggestion', async () => {
+    const s = stopHost({ providerReady: true, screenAsk: true, visionAvailable: true })
+    const capture = deferred<{ image: string; capturedAt: number }>()
+    s.ctx.window.toto.capture = vi.fn(() => capture.promise)
+    const assisted = s.assist()
+    s.endReview()
+    s.finishDrain()
+    capture.resolve({ image: 'synthetic-image', capturedAt: 5 })
+    await assisted
+    expect(s.suggestRun).not.toHaveBeenCalled()
+  })
+})
+
+describe('the cancel latch after reset', () => {
+  it('the next ask after a reset with nothing streaming is remembered and chimes', async () => {
+    vi.resetModules()
+    type Effect = { fn: () => void }
+    const store: {
+      refs: Array<{ current: unknown }>
+      deps: Array<unknown[] | undefined>
+      pending: Effect[]
+      cursor: number
+    } = {
+      refs: [],
+      deps: [],
+      pending: [],
+      cursor: 0
+    }
+    const useEffect = (fn: () => void, deps?: unknown[]) => {
+      const slot = store.cursor++
+      const prev = store.deps[slot]
+      const same = deps && prev && deps.length === prev.length && deps.every((d, i) => Object.is(d, prev[i]))
+      store.deps[slot] = deps
+      if (!same) store.pending.push({ fn })
+    }
+    const useRef = (initial: unknown) => {
+      const slot = store.cursor++
+      return (store.refs[slot] ??= { current: initial })
+    }
+    const playCue = vi.fn()
+    vi.doMock('react', () => ({ useEffect, useLayoutEffect: useEffect, useRef }))
+    vi.doMock('./lib/sound', () => ({ playCue, playClick: vi.fn(), setSoundsEnabled: vi.fn() }))
+    vi.doMock('./lib/conversation-persistence', () => ({
+      assistantIdForMode: (mode: string) => `assistant-${mode}`,
+      useConversationPersistence: () => ({ record: vi.fn(), activeConversationId: null, newThread: vi.fn() })
+    }))
+    vi.doMock('./lib/active-mode', () => ({ setActiveMode: vi.fn() }))
+    const g = globalThis as Record<string, unknown>
+    const priorWindow = g.window
+    try {
+      const { useAppSoundCues } = await import('./lib/app-sound-cues')
+      const { useConversationMemory } = await import('./lib/conversation-memory')
+      const history = ref<Array<{ role: string; content: string }>>([])
+      const pendingUser = ref<{ id: string; q: string } | null>(null)
+      g.window = {
+        toto: { onSessionOutputsStale: () => () => undefined },
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn()
+      }
+      const render = (answer: AnswerState | null) => {
+        store.cursor = 0
+        store.pending = []
+        // App's own order: follow-up memory first, then the sound cues.
+        useConversationMemory(answer, { answer: null, clear: vi.fn() }, true, {
+          history: history as never,
+          copilotHistory: ref([]) as never,
+          lastTurnAt: ref(0),
+          pendingUser: pendingUser as never,
+          persist: { mode: 'answer', input: '', setInput: vi.fn() }
+        } as never)
+        useAppSoundCues(answer, true, true)
+        for (const effect of store.pending) effect.fn()
+      }
+      const answer = (streaming: boolean): AnswerState => ({
+        id: 'ask-1',
+        prompt: 'q',
+        text: streaming ? 'par' : 'A full synthetic answer.',
+        streaming,
+        error: null,
+        completion: streaming ? 'pending' : 'complete'
+      })
+      render(null)
+      // The real reset callback, with no answer on screen: ask.clear changes nothing for the hooks.
+      const s = stopHost()
+      s.ctx.listen.listening = false
+      s.ctx.view = 'answer'
+      s.reset()
+      render(null)
+      pendingUser.current = { id: 'ask-1', q: 'What changed?' }
+      render(answer(true))
+      render(answer(false))
+      expect(history.current.map((turn) => turn.content)).toEqual(['What changed?', 'A full synthetic answer.'])
+      expect(playCue).toHaveBeenCalledWith('ready')
+    } finally {
+      g.window = priorWindow
+      vi.doUnmock('react')
+      vi.doUnmock('./lib/sound')
+      vi.doUnmock('./lib/conversation-persistence')
+      vi.doUnmock('./lib/active-mode')
+      vi.resetModules()
+    }
   })
 })

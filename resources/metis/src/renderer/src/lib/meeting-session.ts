@@ -1,0 +1,82 @@
+/**
+ * The phase of the meeting on screen, from the first Start to the moment the user leaves its Review.
+ *
+ * Stop does not end a meeting at once: the audio drains for up to a few seconds before listening turns false. In
+ * that window the user can leave Review (Escape, a hotkey, a typed question), reset, or start a new meeting. What
+ * must happen when the drain ends depends on which of those happened, so it is one explicit state here instead of
+ * several refs in the component.
+ *
+ * `recap` says who owns the drain's end:
+ * - `armed`: the user is still in Review. Save the transcript, then request the recap.
+ * - `cancelled`: the user left Review. Save the transcript (with the drained tail) and request no recap.
+ * - `handed-off`: reset, New meeting or quit saves the retiring meeting from its own stop callback.
+ *
+ * `epoch` counts Stops. A screen ask records it before awaiting the capture and drops its result when it moved,
+ * so it can never land in the recap that Stop started.
+ */
+export type RecapIntent = 'armed' | 'cancelled' | 'handed-off'
+
+export type MeetingSession = { epoch: number } & (
+  | { phase: 'idle' }
+  | { phase: 'live' }
+  | { phase: 'stopping'; recap: RecapIntent }
+  | { phase: 'review' }
+  | { phase: 'retired' }
+)
+
+export type MeetingSessionEvent =
+  | 'start' // a fresh session begins
+  | 'stop' // the Stop click
+  | 'leave' // the view moved off Review
+  | 'hand-off' // reset, New meeting or quit takes over the save
+  | 'drained' // listening turned false
+
+export const IDLE_SESSION: MeetingSession = { phase: 'idle', epoch: 0 }
+
+/** What the end of the drain must do for the transcript. */
+export type DrainAction = 'recap' | 'save' | 'none'
+
+export function meetingSessionNext(session: MeetingSession, event: MeetingSessionEvent): MeetingSession {
+  const { epoch } = session
+  switch (event) {
+    case 'start':
+      return { phase: 'live', epoch }
+    case 'stop':
+      return session.phase === 'idle' || session.phase === 'live'
+        ? { phase: 'stopping', recap: 'armed', epoch: epoch + 1 }
+        : session
+    case 'leave':
+      if (session.phase === 'stopping' && session.recap === 'armed') {
+        return { phase: 'stopping', recap: 'cancelled', epoch }
+      }
+      return session.phase === 'review' ? { phase: 'retired', epoch } : session
+    case 'hand-off':
+      if (session.phase === 'stopping') return { phase: 'stopping', recap: 'handed-off', epoch }
+      if (session.phase === 'review') return { phase: 'retired', epoch }
+      return session.phase === 'live' ? { phase: 'stopping', recap: 'handed-off', epoch: epoch + 1 } : session
+    case 'drained':
+      if (session.phase !== 'stopping') return session
+      return session.recap === 'armed' ? { phase: 'review', epoch } : { phase: 'retired', epoch }
+  }
+}
+
+export function drainAction(session: MeetingSession): DrainAction {
+  if (session.phase !== 'stopping') return 'none'
+  return session.recap === 'armed' ? 'recap' : session.recap === 'cancelled' ? 'save' : 'none'
+}
+
+/** Steps a ref holding the session and returns the new session. */
+export function advanceMeetingSession(ref: { current: MeetingSession }, event: MeetingSessionEvent): MeetingSession {
+  ref.current = meetingSessionNext(ref.current, event)
+  return ref.current
+}
+
+/** A Stop is draining: Start must wait, a second Stop is ignored. */
+export function stopInProgress(session: MeetingSession): boolean {
+  return session.phase === 'stopping'
+}
+
+/** Whether a Stop may begin now (never twice for the same meeting). */
+export function canStop(session: MeetingSession): boolean {
+  return session.phase === 'idle' || session.phase === 'live'
+}
