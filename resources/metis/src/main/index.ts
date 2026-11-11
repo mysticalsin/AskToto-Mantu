@@ -7288,10 +7288,10 @@ function registerIpc(): void {
     logProvisioningFailure: (error) => mainLog.warn('[localModels:ensure] provisioning failed:', error),
     auditAsrTransfer: () => auditLog('asr.model.fetch_requested', { bytes: asrModelBytes() })
   })
-  ipcMain.handle(IPC.asrModelRemove, (e) => {
+  ipcMain.handle(IPC.asrModelRemove, async (e) => {
     assertMainWindow(e)
     if (!requireAuth()) return { ok: false }
-    removeHighTierAsrModel()
+    await removeHighTierAsrModel()
     auditLog('asr.model.removed', {})
     return { ok: true }
   })

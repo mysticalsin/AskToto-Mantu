@@ -62,7 +62,27 @@ export interface AsrModelDownloadState {
 
 const IDLE: AsrModelDownloadState = { status: 'idle', progress: 0 }
 let state: AsrModelDownloadState = IDLE
-let inFlight: Promise<boolean> | null = null
+
+/**
+ * Lifecycle. Every transfer and every removal is a job on one serial queue, so a removal can never overlap a
+ * transfer that is still writing into the directory it deletes. `runs` holds the transfers that have not
+ * finished (running, or queued behind another job); each carries the AbortController that cuts it short.
+ */
+interface Run {
+  spec: AsrModelSpec
+  abort: AbortController
+  done: Promise<boolean>
+}
+const runs = new Set<Run>()
+let queueTail: Promise<unknown> = Promise.resolve()
+
+function enqueue<T>(job: () => Promise<T>): Promise<T> {
+  const result = queueTail.then(job)
+  queueTail = result.catch(() => {})
+  return result
+}
+
+const sameSpec = (a: AsrModelSpec, b: AsrModelSpec): boolean => a.id === b.id && a.revision === b.revision
 
 export function asrModelDownloadState(): AsrModelDownloadState {
   return state
@@ -139,13 +159,17 @@ async function downloadOne(
   spec: AsrModelSpec,
   file: AsrModelFile,
   dest: string,
-  onChunk: (n: number) => void
+  onChunk: (n: number) => void,
+  cancel: AbortSignal
 ): Promise<void> {
+  cancel.throwIfAborted()
   mkdirSync(dirname(dest), { recursive: true })
   const partial = `${dest}.partial`
   rmSync(partial, { force: true })
 
   const ctrl = new AbortController()
+  const onCancel = (): void => ctrl.abort(cancel.reason)
+  cancel.addEventListener('abort', onCancel, { once: true })
   let timer: ReturnType<typeof setTimeout> | undefined
   const arm = (ms: number, why: string): void => {
     clearTimeout(timer)
@@ -229,20 +253,30 @@ async function downloadOne(
     throw err
   } finally {
     clearTimeout(timer)
+    cancel.removeEventListener('abort', onCancel)
   }
 }
 
 /**
  * Fetch the model if it is not already valid on disk. Resolves true when it is ready to load.
  * Never throws — a failure leaves the floor model in charge, exactly as before the fetch was offered.
- * Concurrent callers share one transfer rather than racing for the same files.
+ * Concurrent callers for the SAME model share one transfer rather than racing for the same files; a
+ * different model waits its turn behind it instead of silently receiving the other model's result.
  */
 export function ensureHighTierAsrModel(spec: AsrModelSpec = HIGH_TIER_ASR_MODEL): Promise<boolean> {
-  if (inFlight) return inFlight
-  inFlight = run(spec).finally(() => {
-    inFlight = null
-  })
-  return inFlight
+  for (const existing of runs) {
+    if (sameSpec(existing.spec, spec) && !existing.abort.signal.aborted) return existing.done
+  }
+  const abort = new AbortController()
+  const entry: Run = {
+    spec,
+    abort,
+    done: enqueue(async () => (abort.signal.aborted ? false : run(spec, abort.signal))).finally(() => {
+      runs.delete(entry)
+    })
+  }
+  runs.add(entry)
+  return entry.done
 }
 
 /** High-tier transfer admission; policy is read at explicit intent and immediately before networking. */
@@ -258,7 +292,7 @@ export async function ensureHighTierAsrModelExplicit(options: {
   return ensureHighTierAsrModel()
 }
 
-async function run(spec: AsrModelSpec): Promise<boolean> {
+async function run(spec: AsrModelSpec, signal: AbortSignal): Promise<boolean> {
   if (await isHighTierAsrModelReady(spec)) {
     state = { status: 'ready', progress: 1 }
     return true
@@ -285,17 +319,28 @@ async function run(spec: AsrModelSpec): Promise<boolean> {
   state = { status: 'downloading', progress: total ? done / total : 0 }
 
   for (const file of spec.files) {
+    if (signal.aborted) return false
     const dest = join(dir, ...file.path.split('/'))
     if (await fileIsValid(dest, file)) continue
     try {
       let sinceFile = 0
-      await downloadOne(spec, file, dest, (n) => {
-        sinceFile += n
-        state = { status: 'downloading', progress: total ? Math.min(1, (done + sinceFile) / total) : 0 }
-      })
+      await downloadOne(
+        spec,
+        file,
+        dest,
+        (n) => {
+          sinceFile += n
+          if (!signal.aborted) {
+            state = { status: 'downloading', progress: total ? Math.min(1, (done + sinceFile) / total) : 0 }
+          }
+        },
+        signal
+      )
       done += file.bytes
       state = { status: 'downloading', progress: total ? Math.min(1, done / total) : 0 }
     } catch (e) {
+      // A removal cut this transfer short on purpose; it sets the state, so this is not an error.
+      if (signal.aborted) return false
       const error = e instanceof Error ? e.message : String(e)
       state = { status: 'error', progress: state.progress, error }
       mainLog.warn(`[asr-model] ${file.path} failed:`, error)
@@ -303,6 +348,7 @@ async function run(spec: AsrModelSpec): Promise<boolean> {
     }
   }
 
+  if (signal.aborted) return false
   // Belt and braces: prove the whole set before declaring it usable, rather than trusting the loop above.
   if (!(await isHighTierAsrModelReady(spec))) {
     state = { status: 'error', progress: state.progress, error: 'The downloaded model did not verify.' }
@@ -313,9 +359,17 @@ async function run(spec: AsrModelSpec): Promise<boolean> {
   return true
 }
 
-/** Remove the fetched model. Frees 1.61 GB and returns imports to the bundled floor. */
-export function removeHighTierAsrModel(spec: AsrModelSpec = HIGH_TIER_ASR_MODEL): void {
-  const dir = asrModelDir(spec)
-  if (existsSync(dir)) rmSync(dir, { recursive: true, force: true })
-  state = IDLE
+/**
+ * Remove the fetched model. Frees 1.61 GB and returns imports to the bundled floor. A transfer for this
+ * model is aborted and awaited first, so it cannot re-create the directory or flip the state afterwards.
+ */
+export async function removeHighTierAsrModel(spec: AsrModelSpec = HIGH_TIER_ASR_MODEL): Promise<void> {
+  for (const pending of runs) {
+    if (sameSpec(pending.spec, spec)) pending.abort.abort(new Error('model removed'))
+  }
+  await enqueue(async () => {
+    const dir = asrModelDir(spec)
+    if (existsSync(dir)) rmSync(dir, { recursive: true, force: true })
+    state = IDLE
+  })
 }

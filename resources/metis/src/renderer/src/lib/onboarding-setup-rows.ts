@@ -4,7 +4,7 @@ import {
   isRetryableBundleMessage
 } from '@shared/bundle-response'
 import { Cloud, Cpu, FolderLock, Mic, MonitorUp, Sparkles } from 'lucide-react'
-import type { AsrAssetsStatus, PermissionStatus, PublicSettings } from '@shared/ipc'
+import type { AsrAssetsStatus, ImportAssetsProgress, PermissionStatus, PublicSettings } from '@shared/ipc'
 import { MEETING_AUDIO_SCREEN_LABEL } from './screen-permission-copy'
 import { speechPackSetupRowVisible, type LocalSpeechPackSetting } from './local-speech-pack-policy'
 
@@ -144,6 +144,19 @@ export function setupContinueLabel(needsPermissions: boolean): string {
 
 export function asrStatusIsReady(status: AsrAssetsStatus | null | undefined): boolean {
   return Boolean(status?.ready || status?.status === 'ready')
+}
+
+/** Poll result folded into the current status: never leave ready, never replace error with a non-terminal poll. */
+export function nextAsrStatusFromPoll(prev: AsrAssetsStatus, s: AsrAssetsStatus): AsrAssetsStatus {
+  if (prev.status === 'error' && s.status !== 'ready' && !s.ready) return prev
+  if (asrStatusIsReady(prev)) return asrStatusIsReady(s) ? s : prev
+  return s
+}
+
+/** Main-process progress push folded into the current status; a late non-ready push never leaves ready. */
+export function nextAsrStatusFromPush(prev: AsrAssetsStatus, d: ImportAssetsProgress): AsrAssetsStatus {
+  const next: AsrAssetsStatus = { ...d, ready: d.status === 'ready' }
+  return asrStatusIsReady(prev) && !next.ready ? prev : next
 }
 
 export interface SetupScanSummary {

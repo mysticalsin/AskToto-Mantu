@@ -122,6 +122,8 @@ import {
   asrStatusWhileStillDownloading,
   firstRunCanFinish,
   micRowStatus,
+  nextAsrStatusFromPoll,
+  nextAsrStatusFromPush,
   setupContinueLabel,
   setupRowLoadingPercent,
   setupRowsForSpeechPackPolicy,
@@ -873,15 +875,11 @@ export function OnboardingExperience({
       const s = await window.toto.asrAssetsStatus().catch(() => null)
       if (!s) return
       // Never re-lock Continue: ignore non-terminal status once fail-open latched or already error.
-      setAsrStatus((prev) => {
-        if (prev.status === 'error' && s.status !== 'ready' && !s.ready) return prev
-        if (prev.ready || prev.status === 'ready') return s.ready || s.status === 'ready' ? s : prev
-        return s
-      })
+      setAsrStatus((prev) => nextAsrStatusFromPoll(prev, s))
     }
     const interval = setInterval(() => void poll(), PERMISSIONS_POLL_MS)
     const unsub = window.toto.onImportAssetsProgress?.((d) => {
-      apply({ ...d, ready: d.status === 'ready' })
+      if (live) setAsrStatus((prev) => nextAsrStatusFromPush(prev, d))
     })
     return () => {
       live = false
