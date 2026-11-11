@@ -1,7 +1,11 @@
 import { useEffect, useState } from 'react'
 import {
   activityPillView,
+  dismissTerminal,
+  isPillDismissed,
+  reconcileDismissal,
   type ActivityAction,
+  type PillDismissal,
   type ActivityPillView,
   type ConversationStatusInput,
   type DictationStatusInput,
@@ -55,17 +59,22 @@ export function ActivityPill({
   const spokenReply = useBridgeState(bridges.spokenReply)
   const now = useTicker(Boolean(conversation?.active))
   const view = activityPillView({ dictation, conversation, spokenReply, now })
-  const [hidden, setHidden] = useState<string | null>(null)
+  const [hidden, setHidden] = useState<PillDismissal>(null)
 
   // A terminal state leaves on its own hold, even if main is slow to move on.
   useEffect(() => {
     if (!view || view.holdMs === null) return
-    const key = view.key
-    const t = window.setTimeout(() => setHidden(key), view.holdMs)
+    const t = window.setTimeout(() => setHidden(dismissTerminal(view)), view.holdMs)
     return () => window.clearTimeout(t)
-  }, [view?.key, view?.holdMs])
+  }, [view?.occurrence, view?.holdMs])
 
-  if (!view || hidden === view.key) return null
+  // The dismissal belongs to one occurrence: leaving the terminal state forgets it, so the next one shows.
+  const kept = reconcileDismissal(hidden, view)
+  useEffect(() => {
+    if (kept !== hidden) setHidden(kept)
+  }, [kept, hidden])
+
+  if (!view || isPillDismissed(kept, view)) return null
   const act = (kind: ActivityAction): void => {
     const target = kind === 'stop-conversation' ? bridges.conversation : bridges.spokenReply
     void target?.stop().catch(() => {})
