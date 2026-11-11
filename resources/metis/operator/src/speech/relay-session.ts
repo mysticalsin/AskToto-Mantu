@@ -160,6 +160,34 @@ function closeSocket(socket: WebSocket | undefined, code = 1000): void {
   }
 }
 
+export type HeldSocketEvent =
+  | { type: 'message'; data: unknown }
+  | { type: 'close'; code: number; reason: string; wasClean: boolean }
+  | { type: 'error' }
+
+/**
+ * Records a socket's events until `release()`, which stops recording and returns them in arrival order. An
+ * accepted WebSocket drops events that fire with no listener, so this bridges an await before the real bind.
+ */
+export function holdSocketEvents(socket: WebSocket): { release(): HeldSocketEvent[] } {
+  const held: HeldSocketEvent[] = []
+  const onMessage = (event: MessageEvent) => held.push({ type: 'message', data: event.data })
+  const onClose = (event: CloseEvent) =>
+    held.push({ type: 'close', code: event.code, reason: event.reason, wasClean: event.wasClean })
+  const onError = () => held.push({ type: 'error' })
+  socket.addEventListener('message', onMessage)
+  socket.addEventListener('close', onClose)
+  socket.addEventListener('error', onError)
+  return {
+    release() {
+      socket.removeEventListener('message', onMessage)
+      socket.removeEventListener('close', onClose)
+      socket.removeEventListener('error', onError)
+      return held
+    }
+  }
+}
+
 function pair(): { client: WebSocket; server: SocketPairEndpoint } {
   const value = new WebSocketPair()
   return { client: value[0], server: value[1] }
@@ -603,11 +631,16 @@ export class SpeechSessionDurableObject {
       // stays charged and holds concurrency until reviewed reconciliation, like an ambiguous dial.
       return safeFailure(502)
     }
+    // An accepted socket dispatches at once and drops events nobody listens to. Hold them across the awaited
+    // authority check, or a provider close in that window never confirms the close and the slot leaks.
+    opened.socket.binaryType = 'arraybuffer'
+    const heldUpstream = holdSocketEvents(opened.socket)
     if (
       Date.now() >= provisionalDeadline ||
       !(await this.currentAuthority(provisional)) ||
       Date.now() >= provisionalDeadline
     ) {
+      heldUpstream.release()
       closeSocket(opened.socket, 1000)
       await this.persistClose(consumed.streamId, Date.now(), 'revoked', NO_TRAFFIC)
       return safeFailure(403)
@@ -643,10 +676,9 @@ export class SpeechSessionDurableObject {
       segmentStates: new Map<number, { index: number; revision: number; final: boolean }>()
     }
     this.liveStreams.set(consumed.streamId, common)
-    opened.socket.binaryType = 'arraybuffer'
     server.binaryType = 'arraybuffer'
     this.bindSocket(server, consumed.streamId, 'client')
-    this.bindSocket(opened.socket, consumed.streamId, 'upstream')
+    this.bindSocket(opened.socket, consumed.streamId, 'upstream', heldUpstream.release())
     const liveAttachment = this.attachment(server)
     if (!liveAttachment) {
       closeSocket(client, 1011)
@@ -743,7 +775,13 @@ export class SpeechSessionDurableObject {
     if (shared && shared !== source) Object.assign(shared, source)
   }
 
-  private bindSocket(socket: WebSocket, streamId: string, role: Attachment['role']): void {
+  /** Binds a socket to its stream; `held` replays, in order, events received before the listeners existed. */
+  private bindSocket(
+    socket: WebSocket,
+    streamId: string,
+    role: Attachment['role'],
+    held: HeldSocketEvent[] = []
+  ): void {
     this.socketBindings.set(socket, { streamId, role })
     let sockets = this.runtimeSockets.get(streamId)
     if (!sockets) {
@@ -751,20 +789,36 @@ export class SpeechSessionDurableObject {
       this.runtimeSockets.set(streamId, sockets)
     }
     sockets.add(socket)
-    socket.addEventListener('message', (event) => {
+    socket.addEventListener('message', (event) =>
+      this.dispatchSocketEvent(socket, { type: 'message', data: event.data })
+    )
+    socket.addEventListener('close', (event) =>
+      this.dispatchSocketEvent(socket, {
+        type: 'close',
+        code: event.code,
+        reason: event.reason,
+        wasClean: event.wasClean
+      })
+    )
+    socket.addEventListener('error', () => this.dispatchSocketEvent(socket, { type: 'error' }))
+    for (const event of held) this.dispatchSocketEvent(socket, event)
+  }
+
+  private dispatchSocketEvent(socket: WebSocket, event: HeldSocketEvent): void {
+    if (event.type === 'message') {
       const data = event.data
       if (typeof data === 'string' || data instanceof ArrayBuffer) {
         void this.webSocketMessage(socket, data).catch(() => this.webSocketError(socket))
       } else {
         void this.webSocketError(socket)
       }
-    })
-    socket.addEventListener('close', (event) => {
+    } else if (event.type === 'close') {
       void this.webSocketClose(socket, event.code, event.reason, event.wasClean).catch(() =>
         this.webSocketError(socket)
       )
-    })
-    socket.addEventListener('error', () => void this.webSocketError(socket))
+    } else {
+      void this.webSocketError(socket)
+    }
   }
 
   private removeSocket(socket: WebSocket, streamId: string): void {
