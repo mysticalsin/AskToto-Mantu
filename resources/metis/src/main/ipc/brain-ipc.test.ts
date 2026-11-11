@@ -82,9 +82,9 @@ vi.mock('../brain/store', () => ({
   restorePreservedBrainIndex: vi.fn(),
   deletePreservedBrainIndex: mocks.deletePreservedBrainIndex,
   setDealOutcome: mocks.setDealOutcome,
-  setDealDecision: mocks.setDealDecision,
   slugify: (value: string) => value
 }))
+vi.mock('../brain/deal-decision-store', () => ({ setDealDecision: mocks.setDealDecision }))
 vi.mock('../brain/dashboard-read', () => ({
   brainStatusCounts: vi.fn(),
   readBrainDashboard: mocks.readBrainDashboard

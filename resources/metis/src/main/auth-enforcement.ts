@@ -1,0 +1,41 @@
+import { app } from 'electron'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { readTrustedAdminManaged } from './win-security'
+
+/** True when the admin-trusted machine-wide managed-config (the held-fd win32 read) sets `key: true`. */
+function adminFlag(key: 'requireAuth' | 'allowNoSso'): boolean {
+  try {
+    const admin = readTrustedAdminManaged()
+    return !!admin && JSON.parse(admin)?.[key] === true
+  } catch {
+    return false // malformed admin content
+  }
+}
+
+/** Org override: when set, privileged IPC is blocked until the user signs in, even if SSO is unconfigured. */
+export function authEnforced(): boolean {
+  if (/^(1|true|yes)$/i.test(process.env.ASKTOTO_REQUIRE_AUTH || '')) return true
+  // Machine-wide managed-config can also force it: { "requireAuth": true }. The per-user file is read by
+  // path since it carries no win32 trust boundary.
+  if (adminFlag('requireAuth')) return true
+  try {
+    return JSON.parse(readFileSync(join(app.getPath('userData'), 'managed-config.json'), 'utf8'))?.requireAuth === true
+  } catch {
+    return false // not present
+  }
+}
+
+/**
+ * F-01: may this install run with NO SSO configuration at all? A packaged build fails closed — an install
+ * that never received its Entra config must not quietly become an unauthenticated, unattributed seat.
+ * Unpackaged dev builds keep the single-user pass-through. A deliberate single-user install opts out with
+ * machine-wide managed-config `{ "allowNoSso": true }` (an app opened from Finder or the Start menu never
+ * sees shell env vars), or ASKTOTO_ALLOW_NO_SSO=1 for scripted launches. Only the admin-trusted file
+ * counts: the per-user managed-config is writable by the user it is meant to wall, and the renderer can
+ * write neither.
+ */
+export function noSsoAccessAllowed(): boolean {
+  if (/^(1|true|yes)$/i.test(process.env.ASKTOTO_ALLOW_NO_SSO || '')) return true
+  return adminFlag('allowNoSso') || !app.isPackaged
+}

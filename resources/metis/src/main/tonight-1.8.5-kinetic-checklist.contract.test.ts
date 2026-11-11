@@ -44,7 +44,9 @@ describe('KineticGrid release checklist', () => {
     expect(kinetic).toMatch(/shouldMountKineticGrid/)
     expect(kinetic).toMatch(/'problem'/)
     expect(experience).toMatch(/shouldMountKineticGrid\(scene\) && <KineticGrid/)
-    expect(experience).toMatch(/\(scene === 'hero' \|\| scene === 'problem' \|\| scene === 'reveal'\) && \(\s*<OnboardingHeroVideo/)
+    expect(experience).toMatch(
+      /\(scene === 'hero' \|\| scene === 'problem' \|\| scene === 'reveal'\) && \(\s*<OnboardingHeroVideo/
+    )
     expect(experience).not.toMatch(/Skip the tour/)
     // ASR recovery is available from Settings, so a Ready screen with consent must not freeze onboarding.
     expect(flow).toMatch(/input\.scene === 'ready' && input\.consent/)
@@ -120,7 +122,7 @@ describe('KineticGrid release checklist', () => {
     expect(settings).toMatch(/window\.toto\.cloudflareConnect/)
     expect(settings).toMatch(/data-cf-aig-connect/)
     expect(settings).toMatch(/Log in to Cloudflare/)
-    expect(settings).toMatch(/Paste is not the happy path/)
+    expect(settings).toMatch(/Nothing to paste/)
     expect(settings).not.toMatch(/value=\{settings\.cloudflareBaseUrl\}/)
     expect(settings).not.toMatch(/Paste the Worker/)
     expect(settings).not.toMatch(/Connect with browser/)

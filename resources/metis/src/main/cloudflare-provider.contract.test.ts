@@ -351,7 +351,8 @@ describe('Settings offers Cloudflare connect, not a paste happy path', () => {
   it('does not offer Worker URL + METIS_PROXY_KEY paste as the happy path', () => {
     expect(settingsSource).not.toMatch(/value=\{settings\.cloudflareBaseUrl\}/)
     expect(settingsSource).not.toMatch(/Paste the Worker/)
-    expect(settingsSource).toMatch(/Paste is not the happy path/)
+    // The connect button is the one primary action; the card says there is nothing to paste.
+    expect(settingsSource).toMatch(/Nothing to paste/)
   })
 })
 

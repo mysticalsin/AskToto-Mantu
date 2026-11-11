@@ -86,7 +86,7 @@
     "check:mode-skills": "node scripts/lock-mode-skills.mjs --check",
     "check:bugs": "node scripts/check-bug-ledger.mjs",
     "check:workflow-pins": "node scripts/ci/check-workflow-pins.mjs",
-    "check:layering": "depcruise src --config .dependency-cruiser.cjs",
+    "check:layering": "depcruise src intelligence/src --config .dependency-cruiser.cjs",
     "check:architecture": "node scripts/check-architecture.mjs",
     "check:refactor:classification": "node scripts/refactor/check-pr-classification.mjs",
     "check:refactor:kind": "node scripts/refactor/check-pr-kind.mjs",

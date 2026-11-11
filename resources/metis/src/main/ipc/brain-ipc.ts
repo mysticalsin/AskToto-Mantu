@@ -12,7 +12,6 @@ import type { BrowserWindow, IpcMain, IpcMainInvokeEvent, MessageBoxOptions } fr
 import {
   IPC,
   SetDealOutcomePayloadSchema,
-  SetDealDecisionPayloadSchema,
   EntityRenamePayloadSchema,
   EntityMergePayloadSchema,
   EntityUnmergePayloadSchema,
@@ -69,9 +68,10 @@ import {
   restorePreservedBrainIndex,
   deletePreservedBrainIndex,
   setDealOutcome,
-  setDealDecision,
   slugify as brainSlugify
 } from '../brain/store'
+import { setDealDecision } from '../brain/deal-decision-store'
+import { SetDealDecisionPayloadSchema } from '@shared/brain-decision'
 import { brainStatusCounts, readBrainDashboard } from '../brain/dashboard-read'
 import { registerCallTypeIpc } from './call-type-ipc'
 import { startBrainGovernance } from '../brain/brain-governance'

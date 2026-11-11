@@ -69,3 +69,11 @@ export type DealDecisionInput = z.infer<typeof DealDecisionInputSchema>
 
 /** The legacy deal.outcome a decision result maps to: killed and no_bid both read as lost. */
 export const legacyOutcomeFor = (result: DealDecisionResult): 'won' | 'lost' => (result === 'won' ? 'won' : 'lost')
+
+/** Payload for brain:setDealDecision: the human records how a deal ended (result, decided date, reason),
+ *  or clears it with `decision: null`. dealSlug follows the same display-NAME convention as
+ *  SetDealOutcomePayloadSchema in ipc.ts. The record carries no `at`: main stamps it. */
+export const SetDealDecisionPayloadSchema = z.object({
+  dealSlug: z.string().min(1),
+  decision: DealDecisionInputSchema.nullable()
+})

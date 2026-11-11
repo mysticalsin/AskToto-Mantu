@@ -9,19 +9,25 @@ import {
   clampHeight as islandClampHeight,
   hideParkWindowOpacity,
   hoverWatchRestRect,
-  isOrbFullyVisible,
   isReachable as islandIsReachable,
   overlayPlacementPosition,
   parkAfterExclusiveOnboarding,
   parkedHoverReanchor,
   recenterXForWidth,
   refitToDisplay as islandRefitToDisplay,
-  resizeTopY,
   resolveOverlayPlacement,
   rightAnchoredParkPosition,
   rightEdgeParkLayout,
   type DisplayMetrics
 } from './island/geometry'
+import {
+  circleRestActive,
+  circleRestAt,
+  createUserAnchor,
+  isOrbFullyVisible,
+  resizeTopY,
+  resolveDragBounds
+} from './island/orb-placement'
 import { pointInRect } from './island/cursor-watch'
 import { createOrbDrag } from './island/orb-drag'
 import { revealOverlaySurface } from './island/overlay-surface'
@@ -75,6 +81,10 @@ async function toJs(ts: string): Promise<string> {
   const { code } = await transformWithEsbuild(ts, 'lifted.ts', { loader: 'ts' })
   return code
 }
+
+/** The shipped resizeTopFor, lifted, for the harnesses whose lifted callers (resizeTo, setWindowMode) use it. */
+const resizeTopForJs = (): Promise<string> =>
+  toJs(sliceBetween('function resizeTopFor(', 'function resizeTo(height: number): void {'))
 
 const constant = (name: string): number => {
   const m = new RegExp(`^const ${name} = (\\d+)`, 'm').exec(indexSrc)
@@ -232,10 +242,9 @@ describe('MQA-197 — the overlay height is re-clamped whenever it changes displ
       sliceBetween('function clampHeight(height: number, areaHeight: number): number {', 'function toggleVisible(')
     )
     const preamble = [
-      'const { screen, start, BAR_MIN_HEIGHT, DRAG_VISIBLE_MARGIN, islandClampHeight, islandIsReachable, islandRefitToDisplay, clampAxis, clampAxisMargin, overlayUsesHover, createOverlayReconciler, createOrbDrag, isMinimized, isOrbFullyVisible, overlayOrbRestIsCircle, parseOverlayOrbStyle, CIRCLE_REST_SHADOW_PAD_PX } = stubs',
+      'const { screen, start, BAR_MIN_HEIGHT, DRAG_VISIBLE_MARGIN, islandClampHeight, islandIsReachable, islandRefitToDisplay, clampAxis, clampAxisMargin, overlayUsesHover, createOverlayReconciler, createOrbDrag, createUserAnchor, resolveDragBounds, circleRestActive, isMinimized, isOrbFullyVisible, overlayOrbRestIsCircle, parseOverlayOrbStyle, CIRCLE_REST_SHADOW_PAD_PX } = stubs',
       'let current = { ...start }',
-      'let userAnchorY = null',
-      'function setUserAnchorY(y) { userAnchorY = y }',
+      'const userAnchor = createUserAnchor(() => win, screen)',
       'const win = { getBounds: () => ({ ...current }), setBounds: (b) => { current = { ...current, ...b } }, isDestroyed: () => false, isVisible: () => true, isAlwaysOnTop: () => true, showInactive: () => {}, setContentProtection: () => {}, setIgnoreMouseEvents: () => {}, on: () => {}, removeListener: () => {} }',
       'const powerMonitor = { on: () => {}, removeListener: () => {} }',
       'const mainLog = { warn: () => {} }',
@@ -283,6 +292,9 @@ describe('MQA-197 — the overlay height is re-clamped whenever it changes displ
       overlayUsesHover,
       createOverlayReconciler,
       createOrbDrag,
+      createUserAnchor,
+      resolveDragBounds,
+      circleRestActive,
       orbStyle,
       isMinimized: minimized,
       isOrbFullyVisible,
@@ -404,9 +416,11 @@ describe('MQA-197 — the overlay height is re-clamped whenever it changes displ
   it('MQA-197 — restoring the bar cannot re-apply a height measured on a taller display', async () => {
     // setWindowMode writes lastBarHeight straight back; the renderer fires windowMode('bar') on every
     // mount (including the reload after a renderer crash), which can land after the overlay has moved.
-    const region = await toJs(sliceBetween('function setWindowMode(): void {', '/** Self-heal a null `win`'))
+    const region =
+      (await resizeTopForJs()) +
+      (await toJs(sliceBetween('function setWindowMode(): void {', '/** Self-heal a null `win`')))
     const preamble = [
-      'const { screen, clampHeight, recenterXForWidth, resizeTopY, rememberBarContentHeight } = stubs',
+      'const { screen, clampHeight, recenterXForWidth, resizeTopY, createUserAnchor, rememberBarContentHeight } = stubs',
       'let current = { x: 0, y: 0, width: 880, height: 400 }',
       'const win = { getBounds: () => ({ ...current }), setBounds: (b) => { current = { ...current, ...b } }, setBackgroundColor: () => {} }',
       'const currentWidth = 880',
@@ -419,8 +433,7 @@ describe('MQA-197 — the overlay height is re-clamped whenever it changes displ
       'const auditLog = () => {}',
       'const liveOverlayLayout = () => "bar"',
       'const resolvedOverlayPlacementForDisplay = () => "top-center"',
-      'const userAnchorY = null',
-      'const userAnchorDisplayId = null',
+      'const userAnchor = createUserAnchor(() => win, { getDisplayMatching: () => ({ id: 1 }) })',
       'const getDisplayMetrics = (d) => ({ bounds: d.workArea, workArea: d.workArea, hasNotch: false, notchWidth: 0, menuBarHeight: 0, source: "heuristic" })',
       'const ISLAND_TOP_MARGIN = 8',
       'const RESIZE_EDGE_MARGIN = 8',
@@ -434,6 +447,7 @@ describe('MQA-197 — the overlay height is re-clamped whenever it changes displ
       clampHeight: (h: number, areaHeight: number) => Math.min(h, areaHeight - 48),
       recenterXForWidth,
       resizeTopY,
+      createUserAnchor,
       rememberBarContentHeight: (h: number) => h
     }).height
     expect(height).toBeLessThanOrEqual(LAPTOP_ALONE.workArea.height - 48)
@@ -490,6 +504,7 @@ describe('M2-0202 RE-G10 — right-edge window bounds have one writer', () => {
         sliceBetween('function anchorTopCenter(): void {', 'function applySettingsSurface('),
         sliceBetween('function setWindowMode(): void {', 'const reveals = createRevealTrace'),
         sliceBetween('function moveBy(dx: number, dy: number): void {', 'function toggleVisible('),
+        sliceBetween('function resizeTopFor(', 'function resizeTo(height: number): void {'),
         sliceBetween('function resizeTo(height: number): void {', '/** Collapse to / expand'),
         sliceBetween('ipcMain.handle(IPC.windowResize,', 'ipcMain.handle(IPC.windowMode')
       ].join('\n')
@@ -599,6 +614,10 @@ describe('M2-0202 RE-G10 — right-edge window bounds have one writer', () => {
       applyOverlaySurfaceChrome: () => {},
       parkOverlayAfterHideSpring: () => {},
       rememberBarContentHeight: (h: number) => h,
+      createUserAnchor,
+      resizeTopY,
+      resolveDragBounds,
+      circleRestAt,
       ISLAND_TOP_MARGIN: 8,
       BAR_MIN_HEIGHT: 44,
       BAR_IDLE_HEIGHT_PX: 84,
@@ -617,8 +636,8 @@ describe('M2-0202 RE-G10 — right-edge window bounds have one writer', () => {
       'let settingsSurfaceOpen = false',
       'let isMinimized = false',
       'let currentWidth = 0',
-      'let userAnchorY = null',
-      'function setUserAnchorY(y) { userAnchorY = y }',
+      'const userAnchor = createUserAnchor(() => win, screen)',
+      'const orbDrag = { enabled: () => false, moved: () => {}, resized: () => {} }',
       'let lastBarHeight = 120',
       'let overlayCursorWatchHovering = false',
       'let overlayParkLatched = false',

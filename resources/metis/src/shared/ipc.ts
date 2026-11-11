@@ -10,7 +10,6 @@ import type { ProviderId } from './providers'
 import { LocalVisionEvidenceSchema } from './local-ai'
 import { AskContextRequestSchema } from './session-context-request'
 import { EntityKindSchema } from './brain'
-import { DealDecisionInputSchema } from './brain-decision'
 import { OPERATOR_LICENSE_MAX } from './operator-license'
 import { OPERATOR_TIERS } from './operator-entitlements'
 import { OPERATOR_REPORTING_SETTINGS_DEFAULTS, OperatorReportingSettingsShape } from './operator-reporting-settings'
@@ -631,22 +630,13 @@ export const ImportDecoderFailedSchema = z.object({
 })
 
 /** Payload for brain:setDealOutcome — the human marks a deal open/won/lost (see DealEntitySchema.outcome
- *  in shared/brain.ts; the LLM never sets it). dealSlug carries the deal's display NAME, the same
- *  convention brain:commitmentSettle's `deal` field uses. Main resolves it through the correction
- *  journal's alias map (resolveEntitySlug), NOT by slugifying the name: after a rename the display name
- *  no longer slugifies to the entity's stable id, and plain slugify made both channels fail with
- *  "Deal not found." on every renamed deal (MQA-013). */
+ *  in shared/brain.ts; the LLM never sets it). dealSlug carries the deal's display NAME, the same convention
+ *  brain:commitmentSettle's `deal` field uses. Main resolves it through the correction journal's alias map
+ *  (resolveEntitySlug), NOT by slugifying the name: after a rename the display name no longer slugifies to the
+ *  entity's stable id, and plain slugify made both channels fail with "Deal not found." (MQA-013). */
 export const SetDealOutcomePayloadSchema = z.object({
   dealSlug: z.string().min(1),
   outcome: z.enum(['open', 'won', 'lost'])
-})
-
-/** Payload for brain:setDealDecision: the human records how a deal ended (result, decided date, reason),
- *  or clears it with `decision: null`. dealSlug follows the same display-NAME convention as
- *  SetDealOutcomePayloadSchema above. The record carries no `at`: main stamps it. */
-export const SetDealDecisionPayloadSchema = z.object({
-  dealSlug: z.string().min(1),
-  decision: DealDecisionInputSchema.nullable()
 })
 
 /** Every entity id/slug the correction payloads below carry is a canonical slug (store.ts's slugify()

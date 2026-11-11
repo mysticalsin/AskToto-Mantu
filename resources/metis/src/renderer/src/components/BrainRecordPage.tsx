@@ -10,12 +10,13 @@ import type {
   ProvenantField,
   ProvenanceState
 } from '@shared/brain'
-import { BandSchema, SectorSchema } from '@shared/brain'
+import { BandSchema, SectorSchema, VELOCITY_LABELS } from '@shared/brain'
 import type { AttentionItem } from '@shared/ipc'
 import { Chip, TextButton } from './ui'
 import { InlineOrb } from './AgentStatus'
 import { MeetingTimeline } from './history/MeetingTimeline'
 import { MergeBanner } from './MergeBanner'
+import { VelocityOptions } from './VelocityOptions'
 import { ForgetPerson } from './ForgetPerson'
 
 /** Which entity the record page is currently showing — BrainView owns this as in-component navigation
@@ -59,13 +60,6 @@ export type MoneyFieldMode =
   | { kind: 'verified'; text: string }
   | { kind: 'unverified'; text: string }
   | { kind: 'absent'; text: string }
-
-/** Plain names for the deal velocity signal, the same words the Brain deal row shows. */
-const VELOCITY_LABELS = {
-  'hard-calendar-gate': 'Dated next step',
-  'soft-organizational-gate': 'Soft intent',
-  'no-hard-date-found': 'No date'
-} as const
 
 /** The deal money card's render-mode invariant: an amount/close_date is only ever shown as a real figure
  *  once a human has verified/pinned/edited it — an 'extracted' (LLM-only) value NEVER renders as a bare
@@ -675,11 +669,7 @@ export function BrainRecordPage({
                   onChange={(e) => onChange({ ...v, signal: e.target.value as typeof v.signal })}
                   className="no-drag rounded-lg border border-[var(--color-hair-soft)] bg-white/[0.03] px-2 py-1 text-[13px] text-[color:var(--color-ink)]"
                 >
-                  {(Object.keys(VELOCITY_LABELS) as Array<keyof typeof VELOCITY_LABELS>).map((signal) => (
-                    <option key={signal} value={signal}>
-                      {VELOCITY_LABELS[signal]}
-                    </option>
-                  ))}
+                  <VelocityOptions />
                 </select>
                 <input
                   value={v.evidence}

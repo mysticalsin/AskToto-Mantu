@@ -189,16 +189,21 @@ describe('MQA-013 — settle/outcome resolve a renamed deal by its stable id', (
     expect(resolveEntitySlug(readAliasMap(s), 'deal', 'Never Seen Before')).toBe('never-seen-before')
   })
 
-  it('both brain IPC handlers route the wire name through the alias map, not brainSlugify', () => {
+  it('the brain IPC handlers route the wire name through the alias map, not brainSlugify', () => {
     const settle = blockAfter(brainIpcSrc, 'ipcMain.handle(IPC.brainCommitmentSettle')
     expect(settle).toMatch(/settleCommitment\(\s*s,\s*resolveEntitySlug\(readAliasMap\(s\),\s*'deal',\s*deal\)/)
     expect(settle).not.toMatch(/brainSlugify/)
 
+    // Outcome and decision hold the map in one variable: the same map also resolves merged-deal sidecar keys.
     const outcome = blockAfter(brainIpcSrc, 'ipcMain.handle(IPC.brainSetDealOutcome')
-    expect(outcome).toMatch(
-      /setDealOutcome\(\s*s,\s*resolveEntitySlug\(readAliasMap\(s\),\s*'deal',\s*parsed\.data\.dealSlug\)/
-    )
+    expect(outcome).toMatch(/const aliasMap = readAliasMap\(s\)/)
+    expect(outcome).toMatch(/setDealOutcome\(\s*s,\s*resolveEntitySlug\(aliasMap,\s*'deal',\s*parsed\.data\.dealSlug\)/)
     expect(outcome).not.toMatch(/brainSlugify/)
+
+    const decision = blockAfter(brainIpcSrc, 'ipcMain.handle(IPC.brainSetDealDecision')
+    expect(decision).toMatch(/const aliasMap = readAliasMap\(s\)/)
+    expect(decision).toMatch(/const slug = resolveEntitySlug\(aliasMap,\s*'deal',\s*parsed\.data\.dealSlug\)/)
+    expect(decision).not.toMatch(/brainSlugify/)
   })
 })
 

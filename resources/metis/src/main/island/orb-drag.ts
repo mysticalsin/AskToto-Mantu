@@ -1,4 +1,10 @@
-import { settleOrbPosition, type Rect } from './geometry'
+import type { Rect } from './geometry'
+import { ORB_PAD_PX, settleOrbPosition } from './orb-placement'
+
+/** The webContents events that mean a renderer can no longer send its own drag end. */
+export interface RendererEvents {
+  on(event: 'render-process-gone' | 'unresponsive', listener: () => void): unknown
+}
 
 export interface OrbDragWindow {
   isDestroyed(): boolean
@@ -18,16 +24,22 @@ export function createOrbDrag(deps: {
   window: () => OrbDragWindow | null
   enabled: () => boolean
   workAreas: () => Rect[]
-  pad: number
+  pad?: number
   onSettled: (bounds: Rect) => void
-}): { moved: () => void; end: () => void; resized: () => void } {
+}): {
+  moved: () => void
+  end: () => void
+  resized: () => void
+  enabled: () => boolean
+  endOnRendererLoss: (wc: RendererEvents, live?: () => boolean) => void
+} {
   let active = false
   const settle = (): void => {
     active = false
     const w = deps.window()
     if (!w || w.isDestroyed() || !deps.enabled()) return
     const b = w.getBounds()
-    const next = { ...b, ...settleOrbPosition(b, deps.pad, deps.workAreas()) }
+    const next = { ...b, ...settleOrbPosition(b, deps.pad ?? ORB_PAD_PX, deps.workAreas()) }
     if (next.x === b.x && next.y === b.y) return
     w.setBounds(next)
     deps.onSettled(next)
@@ -39,6 +51,16 @@ export function createOrbDrag(deps: {
     end: settle,
     resized: () => {
       if (!active) settle()
+    },
+    enabled: deps.enabled,
+    // `live` says whether the window that owns `wc` is still the current one: a retired window's late
+    // event must not settle the new window's orb.
+    endOnRendererLoss: (wc, live = () => true) => {
+      const onLoss = (): void => {
+        if (live()) settle()
+      }
+      wc.on('render-process-gone', onLoss)
+      wc.on('unresponsive', onLoss)
     }
   }
 }

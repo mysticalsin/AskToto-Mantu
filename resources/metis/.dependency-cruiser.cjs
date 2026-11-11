@@ -71,6 +71,24 @@ module.exports = {
       to: { pathNot: ['^src/shared/contracts/', '(^|/)node_modules/zod/'] },
     },
     {
+      name: 'ff01-decision-labels-import-nothing',
+      comment:
+        'The Intelligence bundle imports the decision labels and localDay, so the module that holds them imports ' +
+        'nothing: it must add no dependency (brain-decision.ts re-exports it and pulls zod).',
+      severity: 'error',
+      from: { path: '^src/shared/brain-decision-labels\\.ts$' },
+      to: { pathNot: '^$' },
+    },
+    {
+      name: 'ff01-intelligence-imports-zod-decision-module',
+      comment:
+        'intelligence/package.json lists no zod, and src/shared/brain-decision.ts pulls it. Take the decision labels ' +
+        'and localDay from brain-decision-labels.ts instead.',
+      severity: 'error',
+      from: { path: '^intelligence/src/' },
+      to: { path: '^src/shared/brain-decision\\.ts$' },
+    },
+    {
       name: 'ff02-import-cycle',
       comment: 'Each cycle is reported once, attributed to one representative module in it.',
       severity: 'warn',

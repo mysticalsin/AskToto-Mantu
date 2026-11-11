@@ -49,9 +49,18 @@ describe('MQA-188/191 — the in-app copy may not out-run what the installer act
     return settingsUi.slice(start, end).replace(/^\s*\/\/.*$/gm, '')
   }
 
-  it('identifies the included compact model and projector instead of claiming every model is included', () => {
-    expect(localAi()).toMatch(/installer includes Qwen3\.5 0\.8B and its screenshot projector/i)
-    expect(localAi()).toMatch(/model\.source === 'bundled'\s*\?\s*'Included with Métis\.'/)
+  it('names the model on its card and says, per model, whether it is included or an optional download', () => {
+    const ui = localAi()
+    // The card title is the registry label, and each registry label names the model and its size, so the
+    // user always sees WHICH model the included/optional line is about.
+    expect(ui).toMatch(/\{model\.label\}<\/span>/)
+    const labels = [...manifest.matchAll(/^\s{4}label:\s*'([^']+)'/gm)].map((m) => m[1])
+    expect(labels).toEqual(expect.arrayContaining(['Qwen3.5 0.8B', 'Qwen3.5 4B']))
+    // One ternary on the model's own source: only a bundled model is called included.
+    expect(ui).toMatch(
+      /model\.source === 'bundled'\s*\?\s*'Included with Métis\.'\s*:\s*'Optional download after enabling Local AI or selecting Retry\.'/
+    )
+    expect(ui).not.toMatch(/every model is included|all models are included/i)
   })
 
   it('offers repair for invalid bundled files, not an optional-download Retry', () => {
@@ -63,9 +72,15 @@ describe('MQA-188/191 — the in-app copy may not out-run what the installer act
     expect(retry).not.toContain('invalid-bundle')
   })
 
-  it('discloses that the optional 4B download requires selection and opt-in or Retry', () => {
-    expect(localAi()).toMatch(/optional 4B model downloads only after selecting it and enabling Local AI or choosing Retry/i)
-    expect(localAi()).toMatch(/Retry to download without enabling/i)
+  it('discloses that an optional model downloads only on opt-in (enabling Local AI) or an explicit Retry', () => {
+    const ui = localAi()
+    expect(ui).toMatch(
+      /Not downloaded yet\. Enable Local AI to start, or select Retry to download without enabling it\./
+    )
+    // The card shows the selected model (settings.localLlm.modelId), so the optional 4B is only ever offered
+    // for download once the user has picked it; nothing downloads it on its own.
+    expect(ui).toMatch(/models\?\.find\(\(m\) => m\.id === settings\.localLlm\.modelId\)/)
+    expect(ui).not.toMatch(/downloads? automatically|chosen by host RAM/i)
   })
 })
 
@@ -96,7 +111,9 @@ describe('MQA-243/319 — live documents distinguish the bundled default and opt
 
     it(`${rel} states that the compact default is bundled and does not claim an automatic upgrade`, () => {
       expect(doc).toMatch(/Qwen3\.5 0\.8B default is bundled/i)
-      expect(doc).not.toMatch(/chosen by host RAM|whichever the host.s RAM supports|selects the largest registered model|picks the largest registered model|4B that any machine with 8 GB/i)
+      expect(doc).not.toMatch(
+        /chosen by host RAM|whichever the host.s RAM supports|selects the largest registered model|picks the largest registered model|4B that any machine with 8 GB/i
+      )
     })
 
     it(`${rel} discloses optional 4B download, immutable pins, and offline default availability`, () => {

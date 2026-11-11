@@ -120,7 +120,7 @@ describe('orb selection persist + Bar-only law', () => {
     const index = readFileSync(join(__dirname, '../main/index.ts'), 'utf8')
     expect(index).toMatch(/minimizedCircleRestBounds/)
     expect(index).toMatch(/overlayHugNextWidth/)
-    expect(index).toMatch(/overlayOrbRestIsCircle/)
+    expect(index).toMatch(/circleRestActive/) // overlayOrbRestIsCircle, behind orb-placement
     const setMin = index.slice(
       index.indexOf('function setMinimizedWidth'),
       index.indexOf('function applySettingsSurface')
