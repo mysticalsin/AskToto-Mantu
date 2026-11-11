@@ -43,7 +43,12 @@ export function ForgetPerson({
             : 'Part of the erasure could not finish. Nothing else was lost; try again.'
       )
       setStage('done')
-      await onDone()
+      // The erasure is irreversible and already finished: a failing refresh must never offer it again.
+      try {
+        await onDone()
+      } catch {
+        onError('Forgotten, but this page could not refresh. Reopen it.')
+      }
     } catch {
       onError('Could not forget this person.')
       setStage('confirm')

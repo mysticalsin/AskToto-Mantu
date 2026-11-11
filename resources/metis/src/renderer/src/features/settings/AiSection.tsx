@@ -38,7 +38,7 @@ import {
   type ProviderId
 } from '@shared/providers'
 import { shouldUseBundledAsr } from '../../lib/asr-offline'
-import { canShowConnected, cliSetupChip, nextCliSetupStep } from '@shared/cli-setup-status'
+import { cliSetupChip } from '@shared/cli-setup-status'
 import { AgentStatus, InlineOrb } from '../../components/AgentStatus'
 import { TextButton } from '../../components/ui'
 import { ctl } from '../../ui/ctl'
@@ -46,6 +46,7 @@ import { LazyInput } from '../../ui/LazyText'
 import { ManagedChip, managedChipCls } from '../../ui/ManagedChip'
 import { ExpandableSection, Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
+import { createCliCardFlow, type CliCardFlow, type CliCardState } from './cli-card-flow'
 import { CustomEndpointField } from './CustomEndpointField'
 import { DustSetup } from './DustSetup'
 import { PROFILE_CREDENTIAL_STORE, apiKeyStorageNote, isProfileUnlockError } from './credential-store'
@@ -1656,23 +1657,6 @@ export function LocalAiSection({
 // CLI Integration section
 // ---------------------------------------------------------------------------
 
-type CliCardState = {
-  phase:
-    | 'idle'
-    | 'confirming'
-    | 'installing'
-    | 'waiting-for-login'
-    | 'setup-opened'
-    | 'connecting'
-    | 'done'
-    | 'error'
-    | 'install-error'
-  msg: string | null
-  version: string | null
-  binaryPresent?: boolean
-  testOk?: boolean
-}
-
 function CliIntegration({
   settings,
   patch
@@ -1695,15 +1679,20 @@ function CliIntegration({
   const orgAllowed = settings.allowedProviders
   const isAllowed = (id: ProviderId): boolean => !orgAllowed || orgAllowed.includes(id)
 
-  // Guards every setState below against firing after this component unmounts (e.g. the user closes
-  // Settings while runInstall's cliInstall/cliTest awaits are still in flight — those IPC calls keep
+  // The connect/install flows live in cli-card-flow.ts. dispose() drops results that land after this card
+  // unmounts (e.g. the user closes Settings while cliInstall/cliTest are still in flight — those IPC calls keep
   // running to completion in the main process regardless of whether this card is still on screen).
-  const mountedRef = useRef(true)
-  useEffect(() => {
-    return () => {
-      mountedRef.current = false
-    }
-  }, [])
+  const patchRef = useRef(patch)
+  patchRef.current = patch
+  const flowRef = useRef<CliCardFlow | null>(null)
+  flowRef.current ??= createCliCardFlow({
+    api: () => window.toto,
+    write: (id, s) => (id === 'claude-cli' ? setClaudeState(s) : setCodexState(s)),
+    getProvider: () => providerRef.current,
+    onConnected: (id) => patchRef.current({ provider: id, lastClickedCli: id })
+  })
+  const flow = flowRef.current
+  useEffect(() => flow.mount(), [flow])
 
   // MQA-062: live session check on open, the same rule dust-live-check.ts states for this credential
   // class — "Persisted state can lie: the user may have run `dust logout` … so opening Settings must
@@ -1737,230 +1726,7 @@ function CliIntegration({
   }
 
   const getState = (id: 'claude-cli' | 'codex-cli'): CliCardState => (id === 'claude-cli' ? claudeState : codexState)
-  // Single choke point for all card-state writes — guarding here covers every setState call in
-  // runInstall/connect/cancel/disconnectCli without needing a check at each await site.
-  const setState = (id: 'claude-cli' | 'codex-cli', s: CliCardState): void => {
-    if (!mountedRef.current) return
-    id === 'claude-cli' ? setClaudeState(s) : setCodexState(s)
-  }
-
-  // Step 1: show inline confirm prompt
-  const startSetup = (id: 'claude-cli' | 'codex-cli'): void => {
-    setState(id, { phase: 'confirming', msg: null, version: null })
-  }
-
-  // Step 2: user clicks Continue → install if missing, open login, honest chip.
-  const runInstall = async (id: 'claude-cli' | 'codex-cli'): Promise<void> => {
-    const startProvider = providerRef.current
-    let binaryPresent = false
-    let installAttempted = false
-    let installOk: boolean | null = null
-    let loginAttempted = false
-    let testOk = false
-
-    const markConnected = (version: string | null, msg: string | null): void => {
-      if (!canShowConnected({ binaryPresent, testOk })) return
-      if (mountedRef.current && providerRef.current === startProvider) {
-        patch({ provider: id, lastClickedCli: id })
-      }
-      setState(id, { phase: 'done', msg, version, binaryPresent, testOk: true })
-    }
-
-    setState(id, { phase: 'installing', msg: 'Installing', version: null, binaryPresent: false, testOk: false })
-
-    const detected = await window.toto.cliDetect(id)
-    binaryPresent = !!detected.ok
-
-    let decision = nextCliSetupStep({
-      binaryPresent,
-      testOk,
-      installAttempted,
-      installOk,
-      loginAttempted
-    })
-
-    if (decision.action === 'install') {
-      installAttempted = true
-      const installResult = await window.toto.cliInstall(id, (line) => {
-        setState(id, { phase: 'installing', msg: line || 'Installing', version: null, binaryPresent, testOk: false })
-      })
-      if (installResult.needsTerminal) {
-        window.toto.cliSetup(id)
-        loginAttempted = true
-        setState(id, {
-          phase: 'waiting-for-login',
-          msg: 'Waiting for login',
-          version: null,
-          binaryPresent,
-          testOk: false
-        })
-        return
-      }
-      installOk = !!installResult.ok
-      if (!installResult.ok) {
-        setState(id, {
-          phase: 'install-error',
-          msg: installResult.error || 'Installation failed.',
-          version: null,
-          binaryPresent: false,
-          testOk: false
-        })
-        return
-      }
-      const again = await window.toto.cliDetect(id)
-      binaryPresent = !!again.ok
-      decision = nextCliSetupStep({
-        binaryPresent,
-        testOk,
-        installAttempted,
-        installOk,
-        loginAttempted
-      })
-      if (decision.action === 'fail') {
-        setState(id, {
-          phase: 'install-error',
-          msg: installResult.error || 'Installation finished but the CLI binary is still missing.',
-          version: null,
-          binaryPresent: false,
-          testOk: false
-        })
-        return
-      }
-    }
-
-    if (!binaryPresent) {
-      setState(id, {
-        phase: 'install-error',
-        msg: 'CLI binary is not installed.',
-        version: null,
-        binaryPresent: false,
-        testOk: false
-      })
-      return
-    }
-
-    setState(id, { phase: 'connecting', msg: 'Connecting…', version: null, binaryPresent, testOk: false })
-    const testResult = await window.toto.cliTest(id)
-    testOk = !!testResult.ok && !!binaryPresent
-    if (testOk) {
-      markConnected(
-        testResult.version ?? null,
-        testResult.session === 'weekly-limit'
-          ? testResult.error || 'Signed in. Weekly usage limit reached, not disconnected.'
-          : 'Connected'
-      )
-      return
-    }
-
-    loginAttempted = true
-    window.toto.cliLogin(id)
-    setState(id, {
-      phase: 'waiting-for-login',
-      msg: 'Waiting for login',
-      version: null,
-      binaryPresent,
-      testOk: false
-    })
-    const deadline = Date.now() + 5 * 60 * 1000
-    while (mountedRef.current && Date.now() < deadline) {
-      await new Promise<void>((resolve) => {
-        setTimeout(resolve, 2000)
-      })
-      if (!mountedRef.current) return
-      const again = await window.toto.cliTest(id)
-      testOk = !!again.ok && binaryPresent
-      if (canShowConnected({ binaryPresent, testOk })) {
-        markConnected(
-          again.version ?? null,
-          again.session === 'weekly-limit'
-            ? again.error || 'Signed in. Weekly usage limit reached, not disconnected.'
-            : 'Connected'
-        )
-        return
-      }
-    }
-    if (mountedRef.current) {
-      setState(id, {
-        phase: 'error',
-        msg: 'Still waiting for login. Finish signing in, then press Connect.',
-        version: null,
-        binaryPresent,
-        testOk: false
-      })
-    }
-  }
-
-  // Connect: install in-flow if the CLI is missing, then prove a live session. Never mark Connected
-  // from this handler — main writes cliConnected only after connectCliSession returns ok.
-  const connect = async (id: 'claude-cli' | 'codex-cli'): Promise<void> => {
-    // Capture which provider was active when this connect attempt started — see the patch() call below.
-    const startProvider = providerRef.current
-    setState(id, { phase: 'connecting', msg: 'Connecting…', version: null })
-    let r = await window.toto.cliTest(id)
-    if (!r.ok && r.session === 'missing') {
-      setState(id, { phase: 'installing', msg: 'Installing…', version: null })
-      const installResult = await window.toto.cliInstall(id, (line) => {
-        setState(id, { phase: 'installing', msg: line, version: null })
-      })
-      if (installResult.needsTerminal) {
-        window.toto.cliSetup(id)
-        setState(id, {
-          phase: 'setup-opened',
-          msg: 'Finish the login in the window that opened, then come back and press Connect.',
-          version: null
-        })
-        return
-      }
-      if (!installResult.ok) {
-        setState(id, {
-          phase: 'install-error',
-          msg: installResult.error || 'Installation failed.',
-          version: null
-        })
-        return
-      }
-      setState(id, { phase: 'connecting', msg: 'Connecting…', version: null })
-      r = await window.toto.cliTest(id)
-    }
-    const binaryPresent = r.ok || r.session !== 'missing'
-    const testOk = !!r.ok && r.session !== 'missing'
-    if (canShowConnected({ binaryPresent, testOk })) {
-      // Same stale-resolution + provider-switch guard as runInstall above.
-      // Weekly-limit is signed-in: Connect succeeds and we say so, instead of looking disconnected.
-      if (mountedRef.current && providerRef.current === startProvider) {
-        patch({ provider: id, lastClickedCli: id })
-      }
-      setState(id, {
-        phase: 'done',
-        msg:
-          r.session === 'weekly-limit'
-            ? r.error || 'Signed in. Weekly usage limit reached, not disconnected.'
-            : 'Connected',
-        version: r.version ?? null,
-        binaryPresent: true,
-        testOk: true
-      })
-    } else if (r.session === 'signed-out') {
-      window.toto.cliLogin(id)
-      setState(id, {
-        phase: 'setup-opened',
-        msg: 'Installed. Sign in through the window that opened, then come back and press Connect.',
-        version: null
-      })
-    } else {
-      setState(id, {
-        phase: 'error',
-        msg: r.error || 'Could not connect. Finish signing in, then try again.',
-        version: null,
-        binaryPresent: r.session !== 'missing',
-        testOk: false
-      })
-    }
-  }
-
-  const cancel = (id: 'claude-cli' | 'codex-cli'): void => {
-    setState(id, { phase: 'idle', msg: null, version: null })
-  }
+  const { startSetup, runInstall, connect, cancel } = flow
 
   // Disconnect Métis from a CLI provider. Clears the connected flag (the global CLI itself is left
   // installed — it's the user's own tool) and, if it was the active provider, switches to a ready one.
@@ -1981,7 +1747,7 @@ function CliIntegration({
         settings.allowedProviders
       )
     patch(next)
-    setState(id, { phase: 'idle', msg: null, version: null })
+    cancel(id)
   }
 
   const primaryBtn =

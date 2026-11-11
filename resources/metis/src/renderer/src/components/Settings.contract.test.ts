@@ -182,7 +182,8 @@ describe('runtime status line reads the true tri-state, not a boolean (finding 2
 })
 
 describe('connectCli() branches on accessDenied instead of misdirecting into a generic "no session" message (finding 3)', () => {
-  const block = blockAfter('const connectCli = async ()', '\n  // Save a Dust API key')
+  // The failure messages moved to dust-setup-calls.ts (dustImportFailureState), unchanged.
+  const block = blockAfter('export function dustImportFailureState', '\n// FILE: ')
 
   it('checks r.accessDenied before falling through to the generic no-session message', () => {
     const deniedIdx = block.indexOf('r.accessDenied')
@@ -379,13 +380,13 @@ describe('MQA-062 — CLI Integration verifies the real session when the panel o
 
 describe('CLI Connect treats a weekly cap as signed-in, not disconnected', () => {
   it('the Connect handler keeps weekly-limit on the done path', () => {
-    const body = blockAfter("const connect = async (id: 'claude-cli' | 'codex-cli')", 'const cancel =')
+    const body = blockAfter('const connect = async (id: CliId)', 'const cancel =')
     expect(body).toMatch(/r\.session === 'weekly-limit'/)
     expect(body).toMatch(/phase: 'done'/)
   })
 
   it('installs in-flow when the session probe says missing, then proves again', () => {
-    const body = blockAfter("const connect = async (id: 'claude-cli' | 'codex-cli')", 'const cancel =')
+    const body = blockAfter('const connect = async (id: CliId)', 'const cancel =')
     expect(body).toMatch(/r\.session === 'missing'/)
     expect(body).toMatch(/cliInstall/)
     expect(body).toMatch(/r\.session === 'signed-out'/)
@@ -406,9 +407,11 @@ describe('CLI Integration copy — managed install, not npm i -g', () => {
 })
 
 describe('Set up automatically shows an honest status chip', () => {
-  const cli = (): string => blockAfter('function CliIntegration(', '\n// FILE: features/settings/CalendarTab.tsx')
-  const install = (): string =>
-    blockAfter("const runInstall = async (id: 'claude-cli' | 'codex-cli')", 'const connect = async')
+  // The install/connect flows moved to features/settings/cli-card-flow.ts (createCliCardFlow), same steps.
+  const flow = (): string => blockAfter('export function createCliCardFlow', '\n// FILE: ')
+  const cli = (): string =>
+    blockAfter('function CliIntegration(', '\n// FILE: features/settings/CalendarTab.tsx') + flow()
+  const install = (): string => blockAfter('const runInstall = async (id: CliId)', 'const connect = async')
 
   it('keeps Set up automatically and walks install → login → Connected', () => {
     const body = cli()
@@ -417,9 +420,9 @@ describe('Set up automatically shows an honest status chip', () => {
     expect(body).toMatch(/Waiting for login/)
     expect(body).toMatch(/canShowConnected/)
     expect(body).toMatch(/nextCliSetupStep/)
-    expect(install()).toMatch(/window\.toto\.cliInstall\(id/)
-    expect(install()).toMatch(/window\.toto\.cliTest\(id\)/)
-    expect(install()).toMatch(/window\.toto\.cliLogin\(id\)/)
+    expect(install()).toMatch(/api\.cliInstall\(id/)
+    expect(install()).toMatch(/api\.cliTest\(id\)/)
+    expect(install()).toMatch(/api\.cliLogin\(id\)/)
     expect(body).toMatch(/lastClickedCli/)
     expect(body).toMatch(/CLI Integration/)
   })
@@ -464,7 +467,8 @@ describe('MQA-164 — a failed update download leaves the Settings row with a wa
 
 describe('Set up Dust installs the managed CLI, then signs in', () => {
   it('startDustOAuth calls dustInstallCli before dustLoginBegin', () => {
-    const body = blockAfter('const startDustOAuth = async', 'useEffect(() => {')
+    // The sign-in start moved to dust-setup-calls.ts (beginDustSignIn); startDustOAuth awaits it.
+    const body = blockAfter('export async function beginDustSignIn', '\n// FILE: ')
     expect(body).toMatch(/window\.toto\.dustInstallCli\(\)/)
     expect(body).toMatch(/window\.toto\.dustLoginBegin\(\)/)
     expect(body.indexOf('dustInstallCli()')).toBeLessThan(body.indexOf('dustLoginBegin()'))
@@ -567,7 +571,8 @@ describe('Dust instant validate proves a live connection', () => {
   })
 
   it('loadAgents treats an empty list as a failure, not a loaded picker', () => {
-    const load = blockAfter('const loadAgents = async', '\n  // When Dust was already connected')
+    // The list-to-card mapping moved to dust-setup-calls.ts (dustAgentsOutcome), unchanged.
+    const load = blockAfter('export function dustAgentsOutcome', '\n// FILE: ')
     expect(load).toMatch(/r\.agents\.length > 0/)
     expect(load).toMatch(/DUST_EMPTY_AGENTS_ERROR/)
   })
@@ -582,7 +587,7 @@ describe('Dust instant validate proves a live connection', () => {
   })
 
   it('Reconnect installs the CLI first and surfaces a human install error, not Connected', () => {
-    const start = blockAfter('const startDustOAuth = async', '\n  // Poll at the server-given cadence')
+    const start = blockAfter('export async function beginDustSignIn', '\n// FILE: ')
     expect(start).toMatch(/dustInstallCli/)
     expect(start.indexOf('dustInstallCli')).toBeLessThan(start.indexOf('dustLoginBegin'))
     expect(start).toMatch(/if \(!installed\.ok\)/)

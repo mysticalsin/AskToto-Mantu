@@ -92,13 +92,16 @@ export function useDustLiveSessionCheck({
   hasWs,
   settings,
   setCli,
-  setErr
+  setErr,
+  connectEpoch
 }: {
   keySaved: boolean
   hasWs: boolean
   settings: Pick<PublicSettings, 'dustTokenMintedAt' | 'dustSessionOrigin'>
   setCli: (cli: { busy: boolean; msg: string | null; ok: boolean }) => void
   setErr: (err: string | null) => void
+  /** Bumped by the card whenever the user starts a connect or disconnects; a probe that started earlier is dropped. */
+  connectEpoch: { current: number }
 }): void {
   const liveCheckedRef = useRef(false)
   useEffect(() => {
@@ -111,8 +114,12 @@ export function useDustLiveSessionCheck({
     )
       return
     liveCheckedRef.current = true
+    const epoch = connectEpoch.current
     void (async () => {
-      const decision = decideDustLiveCheck(await window.toto.dustProbeSession())
+      const probe = await window.toto.dustProbeSession()
+      // A slow probe must not overwrite what a Connect or Disconnect the user ran meanwhile just reported.
+      if (epoch !== connectEpoch.current) return
+      const decision = decideDustLiveCheck(probe)
       if (decision === 'connected') return
       if (decision === 'needs-access') {
         const msg = `Allow Métis to read your Dust CLI session in ${DUST_CREDENTIAL_STORE}, then Reconnect.`

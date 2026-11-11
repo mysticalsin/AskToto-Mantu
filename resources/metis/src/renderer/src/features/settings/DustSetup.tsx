@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import {
   AlertCircle,
   ChevronDown,
@@ -34,7 +34,8 @@ import {
   useDustOAuthPolling
 } from './dust-setup-effects'
 import { AgentPicker } from './AgentPicker'
-import { DUST_CREDENTIAL_STORE, PROFILE_CREDENTIAL_STORE, isProfileUnlockError } from './credential-store'
+import { PROFILE_CREDENTIAL_STORE, isProfileUnlockError } from './credential-store'
+import { beginDustSignIn, dustAgentsOutcome, dustImportFailureState, listDustAgentsSafe } from './dust-setup-calls'
 import { DUST_DISCONNECT_CONFIRMATION, DUST_REMOVE_KEY_CONFIRMATION } from './settings-confirmations'
 import { dustDisconnectPatch } from './dust-disconnect'
 import { pickReadyProvider } from './provider-readiness'
@@ -70,6 +71,10 @@ export function DustSetup({
   })
   // Native OAuth sign-in after the managed Dust CLI is installed (phases: see DustOAuthState).
   const [oauth, setOauth] = useState<DustOAuthState>(DUST_OAUTH_IDLE)
+  // Bumped when a connect or disconnect starts: a session probe or agent list that began earlier is then dropped.
+  const connectEpoch = useRef(0)
+  const loadSeq = useRef(0)
+  const shownWs = useRef<string | null>(null)
   const askToConfirm = useConfirm()
   const linkId = useId()
   const wsId = useId()
@@ -110,6 +115,15 @@ export function DustSetup({
   const selectedAgentRunsSonnet =
     !!selectedAgent && selectedAgent.modelProviderId === 'anthropic' && /sonnet/i.test(selectedAgent.modelId || '')
 
+  // Drops the loaded agent list and retires any load still in flight, so a late answer cannot bring it back.
+  const resetAgents = (): void => {
+    loadSeq.current += 1
+    shownWs.current = null
+    setLoading(false)
+    setAgents(null)
+    setErr(null)
+  }
+
   const applyDustValidate = (verdict: DustInstantValidateResult): void => {
     if (verdict.ok) {
       setCli({ busy: false, ok: true, msg: verdict.message })
@@ -130,7 +144,7 @@ export function DustSetup({
       workspaceId,
       selectedAgentId,
       testApiKey: () => window.toto.testApiKey('dust', ''),
-      listAgents: () => loadAgents()
+      listAgents: () => loadAgents(workspaceId)
     })
     applyDustValidate(verdict)
     return verdict
@@ -140,36 +154,18 @@ export function DustSetup({
   // migration path for a user who already has the CLI installed. The primary path is startDustOAuth below,
   // which installs the managed Dust CLI then signs in (native OAuth). No system Node.js.
   const connectCli = async (): Promise<void> => {
+    connectEpoch.current += 1
     setCli({ busy: true, msg: null, ok: false })
+    try {
+      await importCliSession()
+    } catch {
+      setCli({ busy: false, ok: false, msg: 'Could not import the Dust CLI session. Try again.' })
+    }
+  }
+  const importCliSession = async (): Promise<void> => {
     const r = await window.toto.dustImportCli()
     if (!r.ok) {
-      // Blocked Keychain read, not a missing session — ask to allow access, same as the mount-time live
-      // check below (decideDustLiveCheck), instead of misdirecting into a needless re-login.
-      if (r.accessDenied) {
-        setCli({
-          busy: false,
-          ok: false,
-          msg: r.error || `Allow Métis to access your Dust CLI session in ${DUST_CREDENTIAL_STORE}, then try again.`
-        })
-        return
-      }
-      if (r.incomplete) {
-        // `dust login`'s browser OAuth step finished but its separate interactive terminal
-        // workspace-picker step never did — point back at that terminal instead of retrying blind.
-        setCli({
-          busy: false,
-          ok: false,
-          msg: 'Almost there. Finish picking your workspace in the terminal from `dust login` (arrow keys, then Enter). Then click Import again.'
-        })
-        return
-      }
-      setCli({
-        busy: false,
-        ok: false,
-        msg:
-          r.error ||
-          'No Dust CLI session found. Run `dust login` in a terminal first, or use the automatic sign-in above.'
-      })
+      setCli(dustImportFailureState(r))
       return
     }
     // Import set key/workspace/region in main; make Dust active + refresh. If the CLI session belongs
@@ -195,32 +191,13 @@ export function DustSetup({
 
   // Step 1: mint a device code, open the browser consent page. Step 2 (polling) is the effect below.
   const startDustOAuth = async (): Promise<void> => {
+    connectEpoch.current += 1
     setOauth({ ...oauthIdle, phase: 'starting' })
-    const installed = await window.toto.dustInstallCli()
-    if (!installed.ok) {
-      setOauth({
-        ...oauthIdle,
-        phase: 'error',
-        error: installed.error || 'Could not install the Dust CLI.'
-      })
-      return
+    try {
+      setOauth(await beginDustSignIn())
+    } catch {
+      setOauth({ ...oauthIdle, phase: 'error', error: 'Could not start Dust sign-in. Try again.' })
     }
-    const r = await window.toto.dustLoginBegin()
-    // The device code deliberately never reaches the renderer — main keeps it and polls with its own
-    // copy (see the dustLoginBegin handler). The user code is what this screen actually needs.
-    if (!r.ok || !r.userCode) {
-      setOauth({ ...oauthIdle, phase: 'error', error: r.error || 'Could not start Dust sign-in.' })
-      return
-    }
-    setOauth({
-      phase: 'waiting',
-      userCode: r.userCode ?? null,
-      verificationUri: r.verificationUri ?? null,
-      intervalSec: r.intervalSec || 5,
-      expiresAt: Date.now() + (r.expiresInSec || 300) * 1000,
-      workspaces: null,
-      error: null
-    })
   }
 
   // Poll at the server-given cadence while waiting for the user to finish the browser step (RFC 8628).
@@ -228,7 +205,15 @@ export function DustSetup({
 
   // Step 3: the user picked a workspace — finish the login and load its agents.
   const pickDustWorkspace = async (sId: string): Promise<void> => {
+    connectEpoch.current += 1
     setOauth((o) => ({ ...o, phase: 'finishing' }))
+    try {
+      await finishDustWorkspace(sId)
+    } catch {
+      setOauth((o) => ({ ...o, phase: 'error', error: 'Could not finish sign-in. Try again.' }))
+    }
+  }
+  const finishDustWorkspace = async (sId: string): Promise<void> => {
     const r = await window.toto.dustLoginPickWorkspace(sId)
     if (!r.ok) {
       setOauth((o) => ({ ...o, phase: 'error', error: r.error || 'Could not finish sign-in.' }))
@@ -311,6 +296,7 @@ export function DustSetup({
   // Both removals are uncommon and not undoable from here (reconnecting is a full sign-in): ask first (HIG A2).
   const disconnectDust = async (): Promise<void> => {
     if (!(await askToConfirm(DUST_DISCONNECT_CONFIRMATION))) return
+    connectEpoch.current += 1
     const next = dustDisconnectPatch(settings)
     // Settings first, key last: if the write fails the key is still saved and the connection is untouched, instead
     // of a saved workspace with no key (a half-disconnected card).
@@ -326,8 +312,7 @@ export function DustSetup({
       setErr("Métis disconnected Dust but couldn't remove the saved key. Try again.")
       return
     }
-    setAgents(null)
-    setErr(null)
+    resetAgents()
     setCli({ busy: false, msg: null, ok: false })
   }
   // Remove just the saved Dust API key (Step 3's "Remove") — mirrors AiSection.onRemove. Leaves the
@@ -347,8 +332,7 @@ export function DustSetup({
         )
       })
     // Mirror disconnectDust's reset: a cleared key means any previously loaded agent list/error is stale.
-    setAgents(null)
-    setErr(null)
+    resetAgents()
   }
   const useDust = (): void => void patch({ provider: 'dust' })
 
@@ -364,21 +348,33 @@ export function DustSetup({
     if (Object.keys(next).length) patch(next)
   }
 
-  const loadAgents = async (): Promise<{ ok: boolean; agents?: DustAgent[]; error?: string }> => {
+  // `ws` is the workspace the list is for (a connect passes the one it just saved, before settings catch up).
+  const loadAgents = async (
+    ws = settings.dustWorkspaceId
+  ): Promise<{ ok: boolean; agents?: DustAgent[]; error?: string }> => {
+    // Only the newest load may write: an older one (another workspace, an overlapping load) is discarded.
+    const seq = ++loadSeq.current
+    shownWs.current = ws
     setLoading(true)
     setErr(null)
-    const r = await window.toto.dustListAgents()
-    setLoading(false)
-    if (r.ok && r.agents && r.agents.length > 0) {
-      setAgents(r.agents)
-      return r
+    const r = await listDustAgentsSafe()
+    const o = dustAgentsOutcome(r)
+    if (seq === loadSeq.current) {
+      setLoading(false)
+      setAgents(o.agents)
+      setErr(o.error)
     }
-    const error =
-      r.error || (r.ok ? DUST_EMPTY_AGENTS_ERROR : 'Could not load your agents. Check the key + workspace, then retry.')
-    setAgents(r.ok && r.agents ? r.agents : null)
-    setErr(error)
-    return { ok: false, error, agents: r.agents }
+    return o.error === null ? r : { ok: false, error: o.error, agents: r.agents }
   }
+
+  // Editing the workspace ID string doesn't flip keySaved/hasWs (both stay true switching workspace A → B),
+  // so the load effect below never re-fires — without this, the Thinking-agent dropdown keeps showing workspace
+  // A's stale agents. Invalidate when the id leaves the workspace the card shows or loads (retiring that load);
+  // settings catching up to the workspace a connect is loading keeps it. Declared first so a mount load follows it.
+  useEffect(() => {
+    if (shownWs.current !== settings.dustWorkspaceId) resetAgents()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings.dustWorkspaceId])
 
   // When Dust was already connected in a prior session (key + workspace saved), load the agent list on
   // mount — otherwise reopening Settings shows raw agent sIds instead of names and the Thinking-agent
@@ -390,16 +386,7 @@ export function DustSetup({
   }, [keySaved, hasWs])
 
   // Live session probe on open, for CLI-origin connections only (see useDustLiveSessionCheck).
-  useDustLiveSessionCheck({ keySaved, hasWs, settings, setCli, setErr })
-
-  // Editing the workspace ID string doesn't flip keySaved/hasWs (both stay true switching workspace A → B),
-  // so the effect above never re-fires — without this, the Thinking-agent dropdown keeps showing workspace
-  // A's stale agents. Invalidate on every edit; the button above ("Load my agents"/"Refresh") reloads.
-  useEffect(() => {
-    setAgents(null)
-    setErr(null)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settings.dustWorkspaceId])
+  useDustLiveSessionCheck({ keySaved, hasWs, settings, setCli, setErr, connectEpoch })
 
   const setThinkAgent = (sId: string): void =>
     patch({ providerModelsThinking: { ...settings.providerModelsThinking, dust: sId.trim() } })
