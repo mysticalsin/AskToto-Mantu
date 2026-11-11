@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { isOrbFullyVisible, recenterXForWidth, resizeTopY, topClamp, type DisplayMetrics, type Rect } from './geometry'
+import { recenterXForWidth, topClamp, type DisplayMetrics, type Rect } from './geometry'
+import { isOrbFullyVisible, resizeTopY } from './orb-placement'
 import { circleRestWindowPx, overlayRestReportedHeight } from '@shared/overlay-orb'
 
 const DISPLAY: DisplayMetrics = {

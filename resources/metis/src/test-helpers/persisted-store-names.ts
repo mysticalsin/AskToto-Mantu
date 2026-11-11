@@ -93,6 +93,7 @@ const RESOURCE = 'a public key or resource shipped with the app, read only'
 
 /** `<module>::<name>` → what it is. A new persisted name in any module fails the tests until it is added here. */
 export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<string, NameReview>([
+  ['auth-enforcement.ts::managed-config.json', store('managed-config.json')],
   ['auth-speech-boundary.ts::auth-configured.flag', store('auth-configured.flag')],
   ['auth-speech-boundary.ts::auth-lkg-config.json', store('auth-lkg-config.json')],
   ['auth-speech-boundary.ts::managed-config.json', store('managed-config.json')],

@@ -9,6 +9,7 @@ import { setSettings } from './store'
 import { auditLog, mainLog, setAuditActor } from './logger'
 import { useFileBackend, encryptSecret, decryptSecret } from './secrets'
 import { adminManagedConfigPath, readTrustedAdminManaged } from './win-security'
+import { authEnforced, noSsoAccessAllowed } from './auth-enforcement'
 import {
   azureFromManagedContent,
   leaseEnforced,
@@ -648,45 +649,6 @@ export function authStatus(): AuthStatus {
     // about whether sign-in is required.
     enforced: authEnforced() || isStickyConfigured() || (!cfg && !noSsoAccessAllowed())
   }
-}
-
-/** Org override: when set, privileged IPC is blocked until the user signs in, even if SSO is unconfigured. */
-function authEnforced(): boolean {
-  if (/^(1|true|yes)$/i.test(process.env.ASKTOTO_REQUIRE_AUTH || '')) return true
-  // Machine-wide managed-config can also force it: { "requireAuth": true }. Admin content comes from
-  // readTrustedAdminManaged() (same held-fd read as the trust check — see win-security.ts); the
-  // per-user file is read by path since it carries no win32 trust boundary.
-  try {
-    const admin = readTrustedAdminManaged()
-    if (admin && JSON.parse(admin)?.requireAuth === true) return true
-  } catch {
-    /* malformed admin content */
-  }
-  try {
-    return JSON.parse(readFileSync(join(app.getPath('userData'), 'managed-config.json'), 'utf8'))?.requireAuth === true
-  } catch {
-    return false // not present
-  }
-}
-
-/**
- * F-01: may this install run with NO SSO configuration at all? A packaged build fails closed — an install
- * that never received its Entra config must not quietly become an unauthenticated, unattributed seat.
- * Unpackaged dev builds keep the single-user pass-through. A deliberate single-user install opts out with
- * machine-wide managed-config `{ "allowNoSso": true }` (an app opened from Finder or the Start menu never
- * sees shell env vars), or ASKTOTO_ALLOW_NO_SSO=1 for scripted launches. Only the admin-trusted file
- * counts: the per-user managed-config is writable by the user it is meant to wall, and the renderer can
- * write neither.
- */
-function noSsoAccessAllowed(): boolean {
-  if (/^(1|true|yes)$/i.test(process.env.ASKTOTO_ALLOW_NO_SSO || '')) return true
-  try {
-    const admin = readTrustedAdminManaged()
-    if (admin && JSON.parse(admin)?.allowNoSso === true) return true
-  } catch {
-    /* malformed admin content */
-  }
-  return !app.isPackaged
 }
 
 /** Main-process trust gate; sticky configuration survives Settings edits and clears only on sign-out. */

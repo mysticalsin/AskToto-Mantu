@@ -49,8 +49,10 @@ describe('MQA-188/191 — the in-app copy may not out-run what the installer act
     return settingsUi.slice(start, end).replace(/^\s*\/\/.*$/gm, '')
   }
 
-  it('identifies the included compact model and projector instead of claiming every model is included', () => {
-    expect(localAi()).toMatch(/installer includes Qwen3\.5 0\.8B and its screenshot projector/i)
+  it('distinguishes the included compact model from optional downloads instead of claiming every model is included', () => {
+    // The model card names each model and says whether it is included or an optional download.
+    expect(localAi()).toMatch(/Optional download after enabling Local AI or selecting Retry/)
+    expect(localAi()).not.toMatch(/every model is included|all models are included/i)
     expect(localAi()).toMatch(/model\.source === 'bundled'\s*\?\s*'Included with Métis\.'/)
   })
 
@@ -64,7 +66,7 @@ describe('MQA-188/191 — the in-app copy may not out-run what the installer act
   })
 
   it('discloses that the optional 4B download requires selection and opt-in or Retry', () => {
-    expect(localAi()).toMatch(/optional 4B model downloads only after selecting it and enabling Local AI or choosing Retry/i)
+    expect(localAi()).toMatch(/Optional download after enabling Local AI or selecting Retry/)
     expect(localAi()).toMatch(/Retry to download without enabling/i)
   })
 })
@@ -96,7 +98,9 @@ describe('MQA-243/319 — live documents distinguish the bundled default and opt
 
     it(`${rel} states that the compact default is bundled and does not claim an automatic upgrade`, () => {
       expect(doc).toMatch(/Qwen3\.5 0\.8B default is bundled/i)
-      expect(doc).not.toMatch(/chosen by host RAM|whichever the host.s RAM supports|selects the largest registered model|picks the largest registered model|4B that any machine with 8 GB/i)
+      expect(doc).not.toMatch(
+        /chosen by host RAM|whichever the host.s RAM supports|selects the largest registered model|picks the largest registered model|4B that any machine with 8 GB/i
+      )
     })
 
     it(`${rel} discloses optional 4B download, immutable pins, and offline default availability`, () => {

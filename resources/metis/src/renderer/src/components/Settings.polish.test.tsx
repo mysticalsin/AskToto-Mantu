@@ -1,17 +1,23 @@
 /**
  * P3 Settings copy polish: the sheet states what a control is, not what it does. These tests pin the
  * state after the cuts: no tab subtitle, one active-mode marker, a distinct badge per mode, plain footer
- * icons, no internal skill wording, and none of the cut explanatory strings anywhere in the Settings
- * sources. Safety, consent and privacy copy is asserted present so a later cut cannot remove it silently.
+ * icons, no internal skill wording, and none of the cut explanatory strings anywhere in the rendered Settings
+ * tabs. Safety, consent and privacy copy is asserted present so a later cut cannot remove it silently.
  */
-import { readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, PublicSettingsSchema, type PublicSettings } from '@shared/ipc'
 import { BUILTIN_MODE_LABELS } from '@shared/ipc'
 import { PROVIDERS } from '@shared/providers'
 import { OverlayChromePicker } from './OverlayChromePicker'
+import * as dataRightsCopy from '../features/settings/data-rights-copy'
+import * as m365Copy from '../features/settings/m365-copy'
+import * as speechBackupCopy from '../features/settings/speech-backup-copy'
+import * as settingsConfirmations from '../features/settings/settings-confirmations'
+import * as aiSectionLabels from '../features/settings/ai-section-labels'
+import * as suggestionCopy from '../features/suggestions/suggestion-copy'
+import { SuggestionCarouselView } from '../features/suggestions/SuggestionCarousel'
+import { carouselReducer, initialCarousel } from '../features/suggestions/carousel-model'
 import { Settings } from './Settings'
 
 vi.mock('react', async (importOriginal) => {
@@ -156,7 +162,7 @@ describe('Language and custom instructions', () => {
   })
 })
 
-/** Strings that were cut or replaced by layout. None may reappear in any Settings source file. */
+/** Strings that were cut or replaced by layout. None may reappear in any rendered Settings tab. */
 const CUT = [
   // Modes & Display
   'Edit each mode',
@@ -227,24 +233,114 @@ const CUT = [
   'Your Dust agents (Second Brain retrieval'
 ]
 
-function sources(dir: string): string[] {
-  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
-    const full = join(dir, e.name)
-    if (e.isDirectory()) return sources(full)
-    return /\.tsx?$/.test(e.name) && !/\.test\./.test(e.name) ? [full] : []
-  })
-}
+/** Every tab, in the states that mount the most copy: defaults, keys present, local features and pushes on. */
+const COPY_STATES: Array<Partial<PublicSettings>> = [
+  {},
+  { hasApiKey: true, providerReady: true, hasKeys: { openai: true, anthropic: true } },
+  { graphifyEnabled: true, mode: 'sales', modePrompts: { general: 'my own prompt' } },
+  { customModes: [{ id: 'mine', label: 'Mine' }], privateView: true, meetingNotifications: true },
+  // The states that mount error, warning and in-progress copy rather than the idle card.
+  { provider: 'anthropic', hasEncryption: false, hasApiKey: true, providerReady: false },
+  { provider: 'cloudflare', localLlm: { enabled: true } as never, hasKeys: { openai: true } },
+  { provider: 'anthropic', hasApiKey: true, providerReady: true, visionReady: true }
+]
 
 describe('cut copy stays cut', () => {
-  const text = [
-    ...sources(join(__dirname, '..', 'features', 'settings')),
-    ...sources(join(__dirname, '..', 'features', 'suggestions'))
+  // Markup (not source): comments and class names cannot trip it, and text that only exists behind a
+  // conditional is reached through the states above. Entities are decoded so an apostrophe matches either form.
+  let text = ''
+  beforeAll(() => {
+    vi.stubGlobal('window', { navigator: { platform: 'MacIntel' }, toto: stub() })
+    try {
+      text = COPY_STATES.flatMap((patch) => TABS.map((tab) => render(tab, patch)))
+        .join('\n')
+        .replace(/&#x27;/g, "'")
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+  // Exported copy: every string a copy module exports, or returns for a handful of representative inputs.
+  const strings = (value: unknown, out: string[] = [], depth = 0): string[] => {
+    if (typeof value === 'string') out.push(value)
+    else if (depth < 4 && value && typeof value === 'object')
+      Object.values(value).forEach((v) => strings(v, out, depth + 1))
+    return out
+  }
+  const exported = (mod: Record<string, unknown>): string[] =>
+    Object.values(mod).flatMap((v) => {
+      if (typeof v !== 'function') return strings(v)
+      const results: unknown[] = []
+      for (const args of [
+        [],
+        ['x'],
+        ['x', 'y'],
+        [{}],
+        [1, 'x'],
+        [{ ok: true }],
+        [{ ok: false, reason: 'x' }],
+        [{}, () => 'now']
+      ]) {
+        try {
+          results.push((v as (...a: unknown[]) => unknown)(...args))
+        } catch {
+          /* needs an input shape this probe does not have */
+        }
+      }
+      return results.flatMap((r) => strings(r))
+    })
+  const cardsHtml = (stale: boolean): string => {
+    const NOW = Date.UTC(2026, 9, 24, 12, 0)
+    const cards = [1, 2].map((n) => ({
+      id: String(n).padStart(24, '0'),
+      revision: 1,
+      nonce: 'f'.repeat(32),
+      title: `Card ${n}`,
+      evidence: [{ sourceKind: 'calendar' as const, label: 'Budget review', eventAt: NOW, retrievedAt: NOW }],
+      createdAt: NOW,
+      expiresAt: stale ? NOW - 1 : NOW + 3_600_000
+    }))
+    const state = carouselReducer(initialCarousel(NOW), { type: 'loaded', cards, lastShownId: null })
+    const noop = (): void => {}
+    return renderToStaticMarkup(
+      <SuggestionCarouselView
+        state={state}
+        mode="settings"
+        announcement="Updated"
+        editing={null}
+        reducedMotion={false}
+        onPrev={noop}
+        onNext={noop}
+        onAccept={noop}
+        onDismiss={noop}
+        onEdit={noop}
+        onEditChange={noop}
+        onEditSave={noop}
+        onEditCancel={noop}
+      />
+    )
+  }
+  const extra = [
+    ...[dataRightsCopy, m365Copy, speechBackupCopy, settingsConfirmations, aiSectionLabels, suggestionCopy].flatMap(
+      (m) => exported(m as Record<string, unknown>)
+    ),
+    cardsHtml(false),
+    cardsHtml(true)
   ]
-    .map((f) => readFileSync(f, 'utf8'))
-    .join('\n')
-    // comments may quote the old wording to explain a change
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/^\s*\/\/.*$/gm, '')
+  it('also covers exported copy and populated suggestion cards', () => {
+    expect(extra.length).toBeGreaterThan(40)
+    expect(extra.join('\n')).toContain('Card 1')
+  })
+  it.each(CUT)('exported copy and suggestion cards have no "%s"', (s) => {
+    expect(
+      extra
+        .join('\n')
+        .replace(/&#x27;/g, "'")
+        .includes(s)
+    ).toBe(false)
+  })
+  it('renders every tab in every state', () => {
+    expect(text.length).toBeGreaterThan(50_000)
+  })
   it.each(CUT)('no "%s"', (s) => {
     expect(text.includes(s)).toBe(false)
   })
@@ -342,8 +438,10 @@ describe('restored disclosures (review fixes)', () => {
     expect(html).not.toMatch(/aria-label="[^E][^"]* shortcut"/)
   })
 
-  it('mode icon lookup is own-property safe', () => {
-    const src = readFileSync(join(__dirname, '..', 'features', 'settings', 'PersonalizeModes.tsx'), 'utf8')
-    expect(src).toMatch(/Object\.hasOwn\(MODE_ICONS/)
+  it('a custom mode named like an Object.prototype member renders with the generic pen icon', () => {
+    const html = render('personalize', { customModes: [{ id: 'constructor', label: 'Odd one' }] })
+    const row = html.split('<button').find((b) => b.includes('Odd one'))
+    expect(row).toBeDefined()
+    expect(row).toMatch(/lucide-pen-line/)
   })
 })

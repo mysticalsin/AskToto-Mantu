@@ -1,13 +1,56 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_SETTINGS, PublicSettingsSchema } from '@shared/ipc'
 import { SETTINGS_SURFACE_BACKGROUND } from '@shared/settings-bounds'
+import { Settings } from '../components/Settings'
 import { SETTINGS_SHEET_FRAME_CLASS } from './PanelLoading'
+
+vi.mock('react', async (importOriginal) => {
+  const react = await importOriginal<typeof import('react')>()
+  return { ...react, useLayoutEffect: react.useEffect }
+})
 
 const read = (rel: string): string => readFileSync(join(__dirname, '..', rel), 'utf8')
 const tokens = read('tokens.css')
 const base = read('styles/base.css')
-const settingsRoot = read('features/settings/SettingsRoot.tsx')
+
+// window.toto is only touched in effects (not run by static markup) or read lazily; a deep stub covers the rest.
+const stub = (): unknown =>
+  new Proxy(() => undefined, {
+    get: (_t, k) => (k === 'then' ? undefined : stub()),
+    apply: () => new Promise(() => {})
+  })
+beforeEach(() => vi.stubGlobal('window', { navigator: { platform: 'MacIntel' }, toto: stub() }))
+afterEach(() => vi.unstubAllGlobals())
+
+/** The Settings sheet as the user gets it, rendered. */
+function renderSettings(): string {
+  const settings = PublicSettingsSchema.parse({
+    ...DEFAULT_SETTINGS,
+    hasApiKey: false,
+    providerReady: false,
+    visionReady: false,
+    hasKeys: {},
+    hasEncryption: true,
+    resolvedMeetingsFolder: ''
+  })
+  return renderToStaticMarkup(
+    createElement(Settings, {
+      settings,
+      initialTab: 'personalize',
+      refreshSettings: async () => {},
+      patch: () => {},
+      saveKey: async () => {},
+      recoverEncryptedProfile: async () => ({ ok: false }),
+      clearKey: async () => {},
+      testKey: async () => ({ ok: true }),
+      navigationGuard: {} as never
+    })
+  )
+}
 
 /** The overlay window is transparent while Settings is open, so the sheet frame itself paints the surface. */
 describe('Settings sheet frame paints #120022 (the window does not)', () => {
@@ -25,7 +68,9 @@ describe('Settings sheet frame paints #120022 (the window does not)', () => {
   })
 
   it('SettingsRoot and the lazy placeholder share one frame, so the sheet never flashes a different fill', () => {
-    expect(settingsRoot).toMatch(/className=\{SETTINGS_SHEET_FRAME_CLASS\}/)
+    // The placeholder draws SETTINGS_SHEET_FRAME_CLASS; the rendered sheet root must carry exactly that class.
+    const root = /^<div class="([^"]*)"/.exec(renderSettings())
+    expect(root?.[1]).toBe(SETTINGS_SHEET_FRAME_CLASS)
   })
 
   it('the sheet shadow fits the 6px (p-1.5) overlay gutter, so it is never hard-clipped', () => {

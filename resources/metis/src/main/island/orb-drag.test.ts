@@ -82,12 +82,31 @@ describe('orb drag settle follows the drag-end signal, not a timer', () => {
     expect(t.get().y).toBe(1450)
   })
 
-  it('a renderer-health event (render-process-gone / unresponsive) ends the drag and settles', () => {
+  it.each([
+    'render-process-gone',
+    'unresponsive'
+  ])('a renderer-health event (%s) ends the drag and settles', (event) => {
     const t = setup(STRIP)
+    const listeners = new Map<string, () => void>()
+    t.drag.endOnRendererLoss({ on: (name, fn) => void listeners.set(name, fn) })
     t.drag.moved()
-    t.drag.end() // main wires end() to both events
+    listeners.get(event)?.()
     expect(t.get().y).toBeGreaterThanOrEqual(1460)
     t.drag.resized() // dragActive is cleared: the next resize settles normally
+  })
+
+  it('an event from a retired window does not settle the current orb; one from the live window does', () => {
+    const t = setup(STRIP)
+    const listeners = new Map<string, () => void>()
+    let live = false
+    t.drag.endOnRendererLoss({ on: (name, fn) => void listeners.set(name, fn) }, () => live)
+    t.drag.moved()
+    listeners.get('render-process-gone')?.()
+    listeners.get('unresponsive')?.()
+    expect(t.writes).toEqual([])
+    live = true
+    listeners.get('unresponsive')?.()
+    expect(t.get().y).toBeGreaterThanOrEqual(1460)
   })
 
   it('after a lost drag end, the next non-drag change clears the stuck active flag', () => {

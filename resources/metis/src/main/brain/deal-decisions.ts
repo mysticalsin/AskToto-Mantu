@@ -7,6 +7,7 @@ import { classifyAll, storageAt } from '../infra/storage/meetings-storage'
 import { mainLog } from '../logger'
 import { assertMemoryOpen } from '../memory-partition/memory-access'
 import { brainDir, brainRelDir } from './brain-root'
+import { readHumanMarks } from './human-marks'
 import { decodeSavedResult, resolveMeetingsFolder, writeSaved } from '../transcripts'
 
 /**
@@ -143,4 +144,26 @@ export async function recordDealDecision(
     changed = true
   }
   if (changed) await writeDealDecisionsFile(s, file)
+}
+
+/**
+ * The plain open/won/lost control carries no reason or date, so a changed outcome invalidates a recorded decision.
+ * The human marks are read first, always: unavailable ones must stop the save before any decision is deleted. A
+ * decisions file this device cannot read is left alone (the dashboard hides a decision that disagrees with the
+ * outcome), so the click still goes through. The caller holds withEntityLock.
+ */
+export async function clearDealDecisionOnOutcomeChange(
+  s: Settings,
+  dealSlug: string,
+  outcomeChanged: boolean,
+  resolve?: DealKeyResolver
+): Promise<void> {
+  await readHumanMarks(s)
+  if (!outcomeChanged) return
+  const readable = await readDealDecisionsFile(s).then(
+    () => true,
+    () => false
+  )
+  if (readable) await recordDealDecision(s, dealSlug, null, resolve)
+  else mainLog.warn('[brain] deal decisions were not readable here; the outcome changed without clearing them')
 }

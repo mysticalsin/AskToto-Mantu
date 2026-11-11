@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { transformWithEsbuild } from 'vite'
 import { describe, expect, it } from 'vitest'
 import { sourceIndexOf } from '../../scripts/lib/source-layout'
 import * as cursorWatch from './island/cursor-watch'
@@ -12,17 +13,23 @@ import {
   clampHeight as islandClampHeight,
   hoverRestTop,
   hoverWatchRestRect,
-  isOrbFullyVisible,
   overlayRestSize,
   recenterXForWidth,
   rightEdgeSidecarBounds,
   hideParkWindowOpacity,
-  resizeTopY,
   shouldIgnoreResizeWhilePeekResting,
   topClamp,
   type DisplayMetrics,
   type Rect
 } from './island/geometry'
+import {
+  circleRestActive,
+  circleRestAt,
+  createUserAnchor,
+  isOrbFullyVisible,
+  resizeTopY,
+  resolveDragBounds
+} from './island/orb-placement'
 import {
   ASK_REVEAL_MIN_HEIGHT_PX,
   isIncompleteAskReveal,
@@ -174,6 +181,11 @@ function nativeHover(
     hoverRestTop,
     topClamp,
     resizeTopY,
+    circleRestActive,
+    circleRestAt,
+    createUserAnchor,
+    resolveDragBounds,
+    DRAG_VISIBLE_MARGIN: 40,
     createOrbDrag,
     orbWorkArea: () => orbWork,
     orbDragCalls,
@@ -239,6 +251,11 @@ function nativeHover(
     '/**\n * Keep the overlay reachable',
     'function moveBy(dx, dy) {'
   )
+  const resizeTopForHandler = lift(
+    'function resizeTopFor(display: Electron.Display, layout: OverlayLayout, resting: boolean, height: number): number {',
+    'function resizeTo(height: number): void {',
+    'function resizeTopFor(display, layout, resting, height) {'
+  )
   const resizeHandler = lift(
     'function resizeTo(height: number): void {',
     '/** Collapse to / expand',
@@ -275,9 +292,9 @@ function nativeHover(
     let rightEdgeUnhoveredRevealAt = ${rightEdge?.unhoveredRevealAt ?? null};
     let currentWidth = ${bar ? bounds.width : 0};
     let lastBarHeight = 120;
-    let userAnchorY = ${bar ? (bar.anchorY ?? bar.y) : 0};
-    let userAnchorDisplayId = ${bar?.anchorDisplayId ?? 1};
-    function setUserAnchorY(y, id) { userAnchorY = y; userAnchorDisplayId = y === null ? null : (id ?? screen.getDisplayMatching(win.getBounds()).id); }
+    const userAnchor = createUserAnchor(() => win, screen);
+    userAnchor.restore({ y: ${bar ? (bar.anchorY ?? bar.y) : 0}, displayId: ${bar?.anchorDisplayId ?? 1} });
+    ${resizeTopForHandler}
     let overlayCursorWatchTimer = 1;
     function restoreBarWidth() {
       overlayParkLatched = false;
@@ -937,5 +954,76 @@ describe('right-edge Reader (M2-0202 S3, RE-P01 Reader rows)', () => {
     expect(hover.readerPending()).toBe(false)
     hover.tickAt(at + 24, away)
     expect(hover.state().parkPending).toBe(true)
+  })
+})
+
+describe('the drag end rides the windowMoveBy channel and settles the orb only then', () => {
+  /** The shipped handler, lifted and run: only the sender gate, the exclusive-onboarding check, the move and the settle are stubs. */
+  async function windowMoveBy(onboardingLive = false) {
+    const begin = sourceIndexOf(source, 'ipcMain.handle(IPC.windowMoveBy,')
+    const stop = sourceIndexOf(source, 'ipcMain.handle(IPC.windowHide', begin + 1)
+    expect(begin).toBeGreaterThan(-1)
+    expect(stop).toBeGreaterThan(begin)
+    const { code } = await transformWithEsbuild(source.slice(begin, stop), 'lifted', { loader: 'ts' })
+    const calls: string[] = []
+    let handler: ((e: unknown, d: unknown) => void) | undefined
+    new Function('ipcMain', 'IPC', 'assertMainWindow', 'onboardingExclusiveLive', 'moveBy', 'orbDrag', code)(
+      { handle: (_channel: string, fn: typeof handler) => (handler = fn) },
+      { windowMoveBy: 'window:moveBy' },
+      (e: unknown) => calls.push(`gate:${String(e)}`),
+      () => onboardingLive,
+      (dx: number, dy: number) => calls.push(`move:${dx},${dy}`),
+      { end: () => calls.push('end') }
+    )
+    return { send: (d: unknown) => handler?.('sender', d), calls }
+  }
+
+  it('a delta moves the window; the end flag settles instead of moving; both pass the sender gate first', async () => {
+    const h = await windowMoveBy()
+    h.send({ dx: 3, dy: -4 })
+    h.send({ dx: 0, dy: 0, end: true })
+    expect(h.calls).toEqual(['gate:sender', 'move:3,-4', 'gate:sender', 'end'])
+  })
+
+  it('a malformed payload does nothing, and nothing runs while the exclusive onboarding stage owns the display', async () => {
+    const h = await windowMoveBy()
+    h.send(undefined)
+    h.send({ dx: 'x', dy: 1 })
+    h.send({ dx: Infinity, dy: 1, end: true })
+    expect(h.calls.filter((c) => !c.startsWith('gate'))).toEqual([])
+    const locked = await windowMoveBy(true)
+    locked.send({ dx: 1, dy: 1 })
+    locked.send({ dx: 0, dy: 0, end: true })
+    expect(locked.calls.filter((c) => !c.startsWith('gate'))).toEqual([])
+  })
+})
+
+describe('the orb drag is wired into index.ts (the lifted callers above stub orbDrag)', () => {
+  const between = (from: string, to: string): string => {
+    const begin = sourceIndexOf(source, from)
+    expect(begin, from).toBeGreaterThan(-1)
+    const stop = sourceIndexOf(source, to, begin + 1)
+    expect(stop, to).toBeGreaterThan(begin)
+    return source.slice(begin, stop)
+  }
+
+  it('createWindow settles the orb when its own renderer dies or wedges, and only while that window is current', () => {
+    const create = between('function createWindow(', '\nfunction resizeTopFor(')
+    expect(create).toContain('orbDrag.endOnRendererLoss(win.webContents, () => win === self)')
+  })
+
+  it('setMinimizedWidth clears a lost drag end before it collapses or expands', () => {
+    expect(between('function setMinimizedWidth(', '\n}\n')).toContain('orbDrag.end()')
+  })
+
+  it('the drag is enabled only on the Circle rest', () => {
+    expect(between('const orbDrag = createOrbDrag({', '\nfunction moveBy(')).toContain(
+      'enabled: () => circleRestActive(isMinimized, liveOverlayLayout(), getSettings().overlayOrbStyle)'
+    )
+  })
+
+  it('no timer settles the orb: only the drag end, a resize, or renderer loss do', () => {
+    expect(between('const orbDrag = createOrbDrag({', '\nfunction moveBy(')).not.toMatch(/setTimeout|setInterval/)
+    expect(source).not.toMatch(/scheduleOrbSettle|ORB_SETTLE_MS/)
   })
 })

@@ -43,9 +43,8 @@ import { fileKeyState, isKeychainAvailable } from '../secrets'
 import { cloneEntity } from './entity-values'
 import { indexUnavailableMessage } from './index-messages'
 import { migrateAccount, migrateDeal, migratePerson } from './entity-migrate'
-import { HUMAN_MARKS_FILE, readHumanMarks, recordDealOutcomeMark } from './human-marks'
-import { DEAL_DECISIONS_FILE, readDealDecisionsFile, recordDealDecision, type DealKeyResolver } from './deal-decisions'
-import { legacyOutcomeFor, type DealDecision } from '@shared/brain-decision'
+import { HUMAN_MARKS_FILE, recordDealOutcomeMark } from './human-marks'
+import { DEAL_DECISIONS_FILE, clearDealDecisionOnOutcomeChange, type DealKeyResolver } from './deal-decisions'
 import { brainDir, brainPreservedRelDir, brainRelDir } from './brain-root'
 import { assertMemoryOpen } from '../memory-partition/memory-access'
 export {
@@ -696,16 +695,13 @@ export async function loadEntityDisplayNames(s: Settings): Promise<{ names: stri
 }
 
 /**
- * Set a deal's outcome (open/won/lost) — the human closes the loop the LLM never may (see the
- * DealEntitySchema.outcome doc comment in shared/brain.ts). Returns the updated entity, or null when
- * the slug doesn't match any deal on disk (deleted, mistyped, or never ingested).
+ * Set a deal's outcome (open/won/lost): the human closes the loop the LLM never may (see DealEntitySchema.outcome
+ * in shared/brain.ts). Returns the updated entity, or null when no deal has that slug. A changed outcome also
+ * clears a recorded decision (see clearDealDecisionOnOutcomeChange).
  *
- * MQA-085: takes `withEntityLock` for the same reason settleCommitment does — this is a
- * read-deal → mutate → write-deal round trip over the very file an in-flight ingest merge reads at the
- * top of mergeExtraction and writes back at the bottom, awaiting writeAccount in between. Unlocked, a
- * "mark won" landing in that window is overwritten by the job's older snapshot and the deal silently
- * reverts to 'open'. Its only caller is the brain:setDealOutcome IPC handler, never the lane itself, so
- * there is no re-entrancy risk.
+ * MQA-085: takes `withEntityLock` like settleCommitment: the read-deal, mutate, write-deal round trip races an
+ * in-flight ingest merge over the same file, and an unlocked "mark won" would be overwritten by the job's older
+ * snapshot. Its only caller is the brain:setDealOutcome IPC handler, never the lane, so there is no re-entrancy.
  */
 export async function setDealOutcome(
   s: Settings,
@@ -716,49 +712,8 @@ export async function setDealOutcome(
   return withEntityLock(async () => {
     const read = readDeal(s, dealSlug)
     if (!read) return null
-    // The human marks come first: unavailable ones must stop the save before any decision is deleted.
-    await readHumanMarks(s)
-    // The plain control carries no reason or date, so any outcome change invalidates a recorded decision. A
-    // decisions file this device cannot read is left alone: the dashboard hides a decision that disagrees with
-    // the outcome, so the click still goes through.
-    if (outcome !== read.outcome) {
-      const readable = await readDealDecisionsFile(s).then(
-        () => true,
-        () => false
-      )
-      if (readable) await recordDealDecision(s, dealSlug, null, resolveDeal)
-      else mainLog.warn('[brain] deal decisions were not readable here; the outcome changed without clearing them')
-    }
+    await clearDealDecisionOnOutcomeChange(s, dealSlug, outcome !== read.outcome, resolveDeal)
     await recordDealOutcomeMark(s, dealSlug, outcome) // D8-2: the human mark is durable first
-    const deal = cloneEntity(read)
-    deal.outcome = outcome
-    await writeDeal(s, dealSlug, deal)
-    return deal
-  })
-}
-
-/**
- * Record (or, for null, clear) a deal's decision: result, dates and reason. The sidecar is written FIRST
- * (the human record is durable before the entity changes), then the legacy human mark, then deal.outcome
- * follows the result (killed and no_bid read as 'lost' there; see legacyOutcomeFor). Same lock and null
- * contract as setDealOutcome, which stays as the plain open/won/lost path. Its only caller is the
- * brain:setDealDecision IPC handler.
- */
-export async function setDealDecision(
-  s: Settings,
-  dealSlug: string,
-  decision: DealDecision | null,
-  resolveDeal?: DealKeyResolver
-): Promise<DealEntity | null> {
-  return withEntityLock(async () => {
-    const read = readDeal(s, dealSlug)
-    if (!read) return null
-    const outcome = decision ? legacyOutcomeFor(decision.result) : 'open'
-    // Read both human stores before writing either, so an unavailable one cannot leave a half-finished save.
-    await readHumanMarks(s)
-    await readDealDecisionsFile(s)
-    await recordDealDecision(s, dealSlug, decision, resolveDeal)
-    await recordDealOutcomeMark(s, dealSlug, outcome)
     const deal = cloneEntity(read)
     deal.outcome = outcome
     await writeDeal(s, dealSlug, deal)

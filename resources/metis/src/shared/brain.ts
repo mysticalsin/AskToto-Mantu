@@ -41,6 +41,13 @@ export const VelocitySchema = z.object({
   evidence: z.string().default('')
 })
 
+/** Plain names for the velocity signal, the same words the Brain deal row shows. */
+export const VELOCITY_LABELS: Record<z.infer<typeof VelocitySchema>['signal'], string> = {
+  'hard-calendar-gate': 'Dated next step',
+  'soft-organizational-gate': 'Soft intent',
+  'no-hard-date-found': 'No date'
+}
+
 const SECTORS = [
   'retail',
   'banking',
