@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, CalendarCheck, CalendarClock, CalendarX, HelpCircle, Minus, TrendingUp } from 'lucide-react'
-import type { Band, DealEntity, EntityKind } from '@shared/brain'
+import { type Band, type DealEntity, type EntityKind, VELOCITY_LABELS } from '@shared/brain'
 import { DECISION_CATEGORY_LABELS, type DealDecision, type DealDecisionInput } from '@shared/brain-decision'
 import { TextButton } from './ui'
 import { DealDecisionForm } from './DealDecisionForm'
@@ -21,10 +21,11 @@ const BAND_META: Record<Band, { label: string; color: string; Icon: typeof Trend
   concerning: { label: 'At risk', color: 'var(--color-danger)', Icon: AlertTriangle }
 }
 
-const VELOCITY_META = {
-  'hard-calendar-gate': { label: 'Dated next step', color: 'var(--color-success)', Icon: CalendarCheck },
-  'soft-organizational-gate': { label: 'Soft intent', color: MIXED_COLOR, Icon: CalendarClock },
-  'no-hard-date-found': { label: 'No date', color: 'var(--color-ink-3)', Icon: CalendarX }
+// Colour and icon only: the label is VELOCITY_LABELS, the same words the record page's velocity select uses.
+const VELOCITY_STYLE = {
+  'hard-calendar-gate': { color: 'var(--color-success)', Icon: CalendarCheck },
+  'soft-organizational-gate': { color: MIXED_COLOR, Icon: CalendarClock },
+  'no-hard-date-found': { color: 'var(--color-ink-3)', Icon: CalendarX }
 } as const
 
 function Chip({
@@ -67,7 +68,7 @@ export function DealRow({
   accountIdByName: Map<string, string>
 }): JSX.Element {
   const band = deal.win_likelihood_band ? BAND_META[deal.win_likelihood_band] : null
-  const vel = VELOCITY_META[deal.velocity.signal]
+  const vel = { label: VELOCITY_LABELS[deal.velocity.signal], ...VELOCITY_STYLE[deal.velocity.signal] }
   const last = deal.meetings[deal.meetings.length - 1]
   const closed = deal.outcome !== 'open'
   const [formOpen, setFormOpen] = useState(false)
