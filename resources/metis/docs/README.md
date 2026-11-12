@@ -25,4 +25,3 @@ Each reference describes its own source version, not current hosted state or rel
 - [docs/compliance/legitimate-interest-assessment.md](compliance/legitimate-interest-assessment.md)
 - [docs/compliance/recording-policy.md](compliance/recording-policy.md)
 - [docs/compliance/tenant-checklist.md](compliance/tenant-checklist.md)
-- [docs/plans/2026-07-11-meeting-intelligence-100x-plan.md](plans/2026-07-11-meeting-intelligence-100x-plan.md)
