@@ -58,7 +58,7 @@ hand. Where docs and code disagreed, the spec follows the code and lists the gap
 | Feature | Folder | Status |
 |---|---|---|
 | Dismiss a field suggestion (Intelligence dashboard) | [`001-dismiss-field-suggestion/`](001-dismiss-field-suggestion/spec.md) | Built 2026-11-12 (spec, plan, tasks); folded into `brain/` |
-| Deliver to Mantu Windows PCs through Intune | [`002-windows-intune-delivery/`](002-windows-intune-delivery/spec.md) | Spec clarified 2026-11-12; next `/speckit-plan` |
+| Deliver to Mantu Windows PCs through Intune | [`002-windows-intune-delivery/`](002-windows-intune-delivery/spec.md) | Spec, plan and tasks 2026-11-12; next: implement Phase 1 |
 
 ## Branches
 
