@@ -92,12 +92,14 @@ used for MCP connections.
 
 ### Corporate TLS inspection
 
-Métis does not read the operating-system certificate store for MCP or Graph connections and sets no
-`NODE_EXTRA_CA_CERTS`. A proxy that re-signs HTTPS traffic with a company root CA can therefore make Graph
-research and https custom MCP servers fail with a certificate error. There is no classified message for this yet:
-the call reports a generic connection failure. Either exempt `graph.microsoft.com`, `login.microsoftonline.com` and
-the allowlisted MCP hosts from inspection, or ask Mantu about a supported CA bundle. This has not been tested
-behind a real inspecting proxy.
+Métis adds the operating-system certificate store (Windows LocalMachine Root, macOS System keychain) to the
+roots trusted by all main-process networking, MCP and Graph included (`src/main/net/system-ca.ts`). The bundled
+roots are kept; nothing is removed. The store is read shortly after the first window shows; a request that hits a
+certificate error before then loads it and retries once. So a proxy that re-signs HTTPS traffic with a company root
+CA works when that root CA is installed in the OS store. If it is not, Graph research and https custom MCP servers
+fail with a certificate error (custom MCP reports it as TLS inspection; other calls report a generic connection
+failure): install the root CA, or exempt `graph.microsoft.com`, `login.microsoftonline.com` and the allowlisted MCP
+hosts from inspection. This has not been tested behind a real inspecting proxy.
 
 ## Enforcing it: `egressAllowlist`
 

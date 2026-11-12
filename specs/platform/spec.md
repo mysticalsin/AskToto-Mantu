@@ -119,9 +119,6 @@ live and how they are protected, what IT can enforce, and which network hosts th
 
 ## Open questions
 
-- `docs/NETWORK-EGRESS.md` says the app does not read the OS certificate store for MCP or Graph connections; the code
-  now adds OS roots to all main-process Node networking (`net/system-ca.ts`). Spec follows code; the doc needs
-  updating. `[NEEDS CLARIFICATION]`
 - `requireAuth` is honoured from the per-user managed-config, while `allowNoSso` is honoured only from the machine
   file. Intended (the user file can only tighten), or should both be machine-only? `[NEEDS CLARIFICATION]`
 - Windows 10 1809 is an assumed floor (`platform-support.ts`), not checked on older Windows 10 builds.
@@ -135,3 +132,4 @@ live and how they are protected, what IT can enforce, and which network hosts th
 | Date | Change | Feature folder |
 |---|---|---|
 | 2026-11-12 | First version (baseline from code) | — |
+| 2026-11-12 | Docs aligned with code; resolved doc gaps removed from open questions | — |

@@ -126,13 +126,6 @@ grounded markdown answer from the provider they chose, with honest failover when
 
 ## Open questions
 
-- `docs/PROVIDER-ROUTING-POLICY.md` says a CLI is primary only when `providerPriority === 'cli'`; code
-  (`ask-routing.ts`, `pickWorkingCliPrimary` in the ask handler) makes a connected CLI primary for every question.
-  Spec follows code. [NEEDS CLARIFICATION]
-- `docs/CLOUDFLARE.md` says `PROVIDERS.cloudflare.vision` is false and screen-asks never go to Cloudflare; code sets
-  `vision: true` (MQA-259). Spec follows code; the doc needs updating. [NEEDS CLARIFICATION]
-- `README.md` calls Dust "the primary brain"; code treats Dust as retrieval only (never general chat unless pinned).
-  [NEEDS CLARIFICATION]
 - Attachment and conversation bounds are marked PROPOSED in code; confirm they are final.
 
 ## Changes
@@ -140,3 +133,4 @@ grounded markdown answer from the provider they chose, with honest failover when
 | Date | Change | Feature folder |
 |---|---|---|
 | 2026-11-12 | First version (baseline from code) | — |
+| 2026-11-12 | Docs aligned with code; resolved doc gaps removed from open questions | — |

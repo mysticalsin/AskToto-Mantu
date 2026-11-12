@@ -72,9 +72,10 @@ Consent line (the existing record-consent copy) sits HERE, as the last gate befo
 - Scene 4 / Act 3 wires: `platform-perms` IPC for mic/screen status+request, `asrAssetsStatus` /
   `asrAssetsEnsure` for on-device transcription (progress, never skip, never “models missing in
   this build”), brain-init status. Every row must reflect reality — the honesty rule. Continue
-  on this act is disabled until Parakeet + Whisper-floor files are present (bundled or fetched
-  into `userData`). Skip’s Get started and Ready’s Get started use the same gate — first-run
-  cannot write `onboardingDone` while those files are missing. `asrBundled` remains a
+  on this act never waits on the Parakeet + Whisper-floor files: while they are missing it shows
+  "still finishing in the background" and stays live; they finish in Settings. Ready’s Get started
+  needs only recording consent (`canMarkOnboardingDone` ignores `asrReady`), and Skip setup only
+  consent too; while files are missing Ready shows the ASR hint and Retry instead of blocking. `asrBundled` remains a
   resources-manifest probe for Listen, not a setup skip.
 - Sign-in (Microsoft/local) stays BEFORE the experience (it gates data), but restyle to match.
 - All copy through the i18n path like the rest of the renderer.

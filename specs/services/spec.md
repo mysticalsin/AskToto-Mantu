@@ -137,10 +137,6 @@ local profile for the server intelligence plane.
 
 ## Open questions
 
-- `operator/README.md` says Ask text is stored as ciphertext and an audited Reveal returns it; the code stores only
-  metadata and refuses reveal. Spec follows code; the README needs updating. `[NEEDS CLARIFICATION]`
-- `docs/license-v1.openapi.yaml` says the v1 routes answer 200 with a typed error; the server answers 503
-  `activation_unavailable`. Which is the contract? `[NEEDS CLARIFICATION]`
 - The README describes one shared fleet ingest secret (per-device secrets "future work"), while meeting and speech
   routes already require the per-device licence. Which routes still accept the fleet secret, and when does it retire?
   `[NEEDS CLARIFICATION]`
@@ -152,3 +148,4 @@ local profile for the server intelligence plane.
 | Date | Change | Feature folder |
 |---|---|---|
 | 2026-11-12 | First version (baseline from code) | — |
+| 2026-11-12 | Docs aligned with code; resolved doc gaps removed from open questions | — |

@@ -18,7 +18,7 @@ request.
   `/v1/admin/*` is 401 JSON.
 - Never enable **Protect this Worker**. That would lock every Mac and Windows seat out, along with
   every automated smoke check.
-- Prompt text is ciphertext only in D1; Reveal is audited. IP addresses are never stored. Vault
+- Ask text is never stored in D1, only Ask metadata; there is no Reveal. IP addresses are never stored. Vault
   secrets show last 4 characters only, never the full value, in any JSON or HTML response.
 - No fake data anywhere. An empty state names why it is empty; a real zero is shown as a zero, a
   missing value is shown as "not reported," never silently substituted with either.
@@ -33,7 +33,7 @@ request.
 Métis desktop seat                    metis-operator Worker                    D1 (SQLite)
 ------------------              --------------------------              -----------------
 heartbeat every ~60s   --HMAC-->  verify sig, rate limit,     --write-->  seats, pulses,
-Ask (typed/screen)     --HMAC-->  decrypt/encrypt Ask text,   --write-->  asks, events,
+Ask (typed/screen)     --HMAC-->  keep Ask metadata only,     --write-->  asks, events,
 Listen / Recap         --HMAC-->  upsert seat, insert event,  --write-->  sessions, crm_sends,
 CRM push               --HMAC-->  materialize session,        --write-->  vault_keys, audit,
 skill manifest poll    --HMAC-->  serve signed skill packs    <--read---  issued_licenses,
@@ -64,8 +64,8 @@ the owner's browser         --Access-> resolve identity (JWT or    --read/--   i
   carries a CSP (`script-src 'self'`, plus a per-request nonce for the one inline script that still
   ships until the client bundle fully replaces it). Every admin `POST` is checked against
   `Sec-Fetch-Site`/`Origin` and refused with `403 {code:'csrf'}` on a cross-site attempt.
-- **D1.** SQLite at the edge. Prompt bodies are AES-GCM ciphertext only; there is no plaintext Ask
-  column. Geo is country ISO plus optional city and lat/lon from Cloudflare's own `request.cf`,
+- **D1.** SQLite at the edge. Ask text is not stored: `prompt_cipher`/`prompt_iv` are always null and
+  there is no plaintext Ask column. Geo is country ISO plus optional city and lat/lon from Cloudflare's own `request.cf`,
   never the seat's raw IP.
 - **Access.** Cloudflare Zero Trust gates the console and `/v1/admin/*` for a browser. The Worker
   also accepts a self-minted session cookie (HMAC-signed, HKDF-derived from `OPERATOR_PROMPT_KEY`
@@ -113,14 +113,14 @@ credential is never sent to a device at all.
 
 ## Data model (D1)
 
-One row per concept, ciphertext where the plan calls for it, no plaintext Ask text anywhere. Full
+One row per concept, no Ask text anywhere (plaintext or ciphertext). Full
 column list: `schema.sql` (fresh install) plus `schema-alter.sql` (columns and tables added since,
 applied idempotently by the migration runner, see below).
 
 | Table | What it holds |
 | --- | --- |
 | `seats` | One row per device: hostname, SSO email, OS, app version, license state, approval, last-seen geo. `approval` is never overwritten by an ingest upsert once set. |
-| `asks` | One row per Ask: ciphertext prompt (`prompt_cipher`/`prompt_iv`), provider/model, token and cache counts, latency, outcome, rating. No plaintext question column exists. |
+| `asks` | One row per Ask: metadata only (`prompt_cipher`/`prompt_iv` are always null), redacted preview, provider/model, token and cache counts, latency, outcome, rating. No plaintext question column exists. |
 | `pulses` | Lightweight per-device activity ticks (heartbeat, ask, recap) that session materialization and the realtime bar charts read from. |
 | `events` | The Events page's source of truth: one row per heartbeat, ask, recap, listen, rating, crm, vault, license, or seat action, with a redacted `detail` string only (never a secret-shaped one). 30-day retention. |
 | `sessions` | One seat's pulses grouped into a session (gap under 2 minutes closes it), maintained by the ingest path and a daily cron. |
@@ -130,7 +130,7 @@ applied idempotently by the migration runner, see below).
 | `rate_limits` | Per-device sliding-window counters for the HMAC routes. |
 | `proposals` | Draft skill-pack diffs: evidence, rationale, status (pending, approved, rejected, pushed). |
 | `packs` | Signed, pushed skill packs (ed25519 signature over `{skillId, version, sha256, body}`). |
-| `audit` | Every admin mutation and every Reveal, with actor, action, and (once P0.3 lands the full traceability set) `request_id` and `route`. 365-day retention. |
+| `audit` | Every admin mutation, with actor, action, and (once P0.3 lands the full traceability set) `request_id` and `route`. 365-day retention. |
 | `issued_licenses` | Operator-minted license tokens: `jti`, hashed key, expiry, revoked flag, and (Groups, section 9c) which group/tier/member it was issued to and which device activated it. |
 | `groups` / `group_members` | Named groups of seats (by email or device id) with a tier, for license issuance and entitlement resolution. |
 | `tiers` | Entitlement sets per tier (`metis`, `metis-light`, ...), editable from Settings; a heartbeat response carries the resolved `tier` and `entitlements` for the requesting seat. |
@@ -152,7 +152,7 @@ Every `POST` is method-checked, JSON-only, CSRF-checked, and returns `{ ok, ... 
 | `GET /v1/admin/export.csv?table=...` | CSV export for traceability tables. |
 | `GET/POST /v1/admin/keys`, `.../rotate`, `.../revoke` | Vault key CRUD. Add never uses a raw prompt; last4 only in the response. |
 | `GET /v1/admin/summary` | Small scalar KPI set. |
-| `GET /v1/admin/asks`, `GET /v1/admin/asks/:id` | Redacted list; single-row Reveal is audited and returns plaintext only for that one call. |
+| `GET /v1/admin/asks`, `GET /v1/admin/asks/:id` | Metadata list. The single-row route refuses with `410` (Ask content is unavailable): there is nothing to reveal. |
 | `POST /v1/admin/skills/draft`, `.../:id/(approve\|reject\|push)` | Skill-pack review flow. Approve without Push does nothing to a seat. |
 | `POST /v1/admin/crm/:id/retry` | Flips a failed/expired CRM send back to pending. Never auto-sends. |
 | `POST /v1/admin/licenses/generate` | Mints an Operator license; the token string is shown once. |
@@ -279,7 +279,7 @@ Never put these in git, logs, PR bodies, or `wrangler.jsonc`.
 | Secret | What it is |
 | --- | --- |
 | `OPERATOR_INGEST_SECRET` | HMAC-SHA256 shared with each Métis seat (Settings, Privacy, Ingest secret, or `METIS_OPERATOR_INGEST_SECRET`). |
-| `OPERATOR_PROMPT_KEY` | 32-byte AES-GCM key, base64. Encrypts Ask text before D1. Also the fallback source for the session-signing secret. |
+| `OPERATOR_PROMPT_KEY` | 32-byte AES-GCM key, base64. No longer encrypts Ask text (none is stored). The fallback source for the session-signing secret. |
 | `OPERATOR_SESSION_SECRET` | Optional. When set, signs the console session cookie instead of deriving from `OPERATOR_PROMPT_KEY`, so the two can rotate on independent schedules. |
 | `OPERATOR_SKILL_PRIVATE_KEY` | Ed25519 PKCS8 PEM (or base64 of that PEM). Signs skill packs. The public half is committed in `src/main/operator-skill-key.ts`. |
 | `OPERATOR_VAULT_KEY` | 32-byte AES-GCM key, base64. Encrypts LLM API keys and the Cloudflare account token in D1. Separate from `OPERATOR_PROMPT_KEY`. |

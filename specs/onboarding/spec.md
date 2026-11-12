@@ -111,12 +111,7 @@ that coaches the owner through a task in another app.
 
 ## Open questions
 
-- `docs/ONBOARDING-EXPERIENCE.md` and `ONBOARDING-FLOW.md` say Continue and Get started are blocked until
-  transcription files are present; code never blocks on them (`canMarkOnboardingDone` ignores `asrReady`). Update
-  the docs? `[NEEDS CLARIFICATION]`
 - DESIGN.md has the Goldberg Aria start on stage mount; code waits for window focus. Which is intended?
-- DESIGN.md says onboarding asks the same three layouts; code now asks placement (top-center / right-edge) first.
-  Add placement to DESIGN.md's onboarding section? `[NEEDS CLARIFICATION]`
 - The walkthrough is a preview (switch on in QA, off in release) with no observer or planner bound yet; should it
   stay in this area or move to its own?
 
@@ -125,3 +120,4 @@ that coaches the owner through a task in another app.
 | Date | Change | Feature folder |
 |---|---|---|
 | 2026-11-12 | First version (baseline from code) | — |
+| 2026-11-12 | Docs aligned with code; resolved doc gaps removed from open questions | — |

@@ -140,8 +140,6 @@ for the owner's confirmation unless a narrow grant covers it.
 
 - Microsoft 365 research tools exist in code (`research-source.ts`) but are not wired into Ask
   (`custom-mcp-bootstrap.ts`: needs the owner opt-in store). When does Ask start using them? [NEEDS CLARIFICATION]
-- Outlook connector ops need `Mail.ReadWrite` / `Calendars.ReadWrite`, while the runbook says Métis refuses any
-  `ReadWrite` scope; that rule covers the M365 research source only. Confirm and say so in the runbook. [NEEDS CLARIFICATION]
 - No trusted recipient source exists yet, so every send and recipient-bearing write fails closed; which source comes first?
 - The runbook notes stdio on an installed Windows build and Microsoft 365 against a real tenant are not yet verified.
 
@@ -150,3 +148,4 @@ for the owner's confirmation unless a narrow grant covers it.
 | Date | Change | Feature folder |
 |---|---|---|
 | 2026-11-12 | First version (baseline from code) | — |
+| 2026-11-12 | Docs aligned with code; resolved doc gaps removed from open questions | — |

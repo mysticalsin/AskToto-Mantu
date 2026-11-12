@@ -1,7 +1,7 @@
 # Runbook: custom MCP and Microsoft 365 research (administrator)
 
-How an administrator enables the two research sources Ask can use: the built-in read-only **Microsoft 365** source
-and **custom MCP servers**. Both are **off by default**. Nothing is admitted until the machine-wide managed config
+How an administrator enables the two research sources for Ask: the built-in read-only **Microsoft 365** source (not
+wired into Ask yet, see section 5) and **custom MCP servers**. Both are **off by default**. Nothing is admitted until the machine-wide managed config
 says so. Status of what is proven: [`docs/RELEASE-NOTES-2.12.md`](../RELEASE-NOTES-2.12.md) (CAP-30 is pending
 qualification). Hosts contacted: [`docs/NETWORK-EGRESS.md`](../NETWORK-EGRESS.md).
 
@@ -26,8 +26,13 @@ multi-tenant app and no publisher verification are needed.
 | `Mail.Read` | Mail search |
 | `Files.Read` | Search of the signed-in user's own OneDrive |
 
-Métis refuses to request or accept any other scope: no `Sites.Read.All`, no `Files.Read.All`, no `*.All`, no
-`ReadWrite` and no `.default`. SharePoint site search is not offered in 2.12.
+For this research source (and custom MCP OAuth scopes), Métis refuses to request or accept any other scope: no
+`Sites.Read.All`, no `Files.Read.All`, no `*.All`, no `ReadWrite` and no `.default`. SharePoint site search is not
+offered in 2.12.
+
+The separate Outlook actions do use write scopes, requested only when the owner uses them: `Mail.ReadWrite` to create a
+draft (never sent) and `Calendars.ReadWrite` to create an event with no attendees. Grant them only if you allow those
+actions.
 
 ## 2. Admin consent
 
@@ -99,8 +104,9 @@ Microsoft 365 in Settings, and remove a server or turn off Use for Ask for a too
 - Ask sends the question the owner **typed** (secrets removed) to each tool turned on with Use for Ask (at most three in
   parallel), only for a plain typed Ask. Meeting content is never sent: asks built from the live transcript, including a
   typed question asked during a live meeting, do not use research tools. Results reach the model under their own
-  "connected research tools" header, cited by source, not as past meetings. Microsoft Graph is not called for an Ask in
-  this version. The model never chooses or triggers tool calls.
+  "connected research tools" header, cited by source, not as past meetings. The Microsoft 365 research tools are not
+  wired into Ask yet (they wait for the owner opt-in store), so Microsoft Graph is not called for an Ask in this
+  version. The model never chooses or triggers tool calls.
 - Tool output and server descriptions are treated as untrusted data and shown to the model as quoted data.
 - Tools that change something wait for the owner's confirmation card; they are never research tools.
 - Behind a TLS-inspecting proxy, exempt the hosts or expect connection errors

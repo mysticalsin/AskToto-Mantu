@@ -109,10 +109,6 @@ how it is moved, summoned by hotkey or tray, and kept out of screen captures, on
 
 ## Open questions
 
-- DESIGN.md says the Hide/Island hover zone is the full top edge (left, camera and right reveal); code and tests
-  (OD-23) reveal only from a 300 px zone around the top center. Update DESIGN.md? `[NEEDS CLARIFICATION]`
-- DESIGN.md says the Bar rest picker is "Full bar (default) or Circle"; code offers Circle (thinking-orb, default)
-  and Jarvis (particle orb). Which is intended? `[NEEDS CLARIFICATION]`
 - README's hotkey table lists macOS keys only and omits Windows' `Alt+Shift+Arrows` move keys and the Home shortcut.
 - `RecordingIndicator.tsx` (floating "Recording m:ss" pill) is not mounted anywhere; delete it or use it?
   `[NEEDS CLARIFICATION]`
@@ -122,3 +118,4 @@ how it is moved, summoned by hotkey or tray, and kept out of screen captures, on
 | Date | Change | Feature folder |
 |---|---|---|
 | 2026-11-12 | First version (baseline from code) | — |
+| 2026-11-12 | Docs aligned with code; resolved doc gaps removed from open questions | — |

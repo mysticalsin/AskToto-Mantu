@@ -5,7 +5,7 @@ info:
   description: |
     Reserved contract for offline-first Ed25519 JWS licenses.
     Extends the existing phone-home license-server (`/activate`, `/heartbeat`).
-    This change does not deploy a live server. Client and server stubs return
+    This change does not deploy a live server. The server answers 503
     `activation_unavailable` while `LICENSE_ACTIVATION_OPEN=false`.
 servers:
   - url: https://license.example.com
@@ -21,11 +21,17 @@ paths:
               $ref: '#/components/schemas/ActivateRequest'
       responses:
         '200':
-          description: Signed license or a typed error
+          description: Signed license or a typed error (reserved; not served while activation is closed)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ActivateResponse'
+        '503':
+          description: Activation closed (`LICENSE_ACTIVATION_OPEN=false` or no minting key)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActivationUnavailable'
   /v1/installs/register:
     post:
       summary: Assign a sequential Métis member number
@@ -37,11 +43,17 @@ paths:
               $ref: '#/components/schemas/RegisterRequest'
       responses:
         '200':
-          description: Assigned number or unavailable
+          description: Assigned number (reserved; not served while activation is closed)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/RegisterResponse'
+        '503':
+          description: Activation closed (`LICENSE_ACTIVATION_OPEN=false` or no minting key)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActivationUnavailable'
 components:
   schemas:
     ActivateRequest:
@@ -103,6 +115,12 @@ components:
             error:
               type: string
               enum: [activation_unavailable, network]
+    ActivationUnavailable:
+      type: object
+      required: [ok, error]
+      properties:
+        ok: { type: boolean, enum: [false] }
+        error: { type: string, enum: [activation_unavailable] }
     LicenseClaims:
       type: object
       required: [iss, sub, edition, seats, exp, kid]

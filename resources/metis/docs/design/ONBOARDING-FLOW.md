@@ -34,7 +34,7 @@ blocked / restart / skipped = those labels
 - `localModelRowStatus`: `downloading` and `not-downloaded` → `loading`. `download-failed` / `insufficient-disk` stay `action`. RAM-gated stays `blocked`.
 - UI: `checking` and `loading` render `InlineOrb` / `AgentStatus` `kind="loading"` (`data-agent-status=loading`). Never the **needed** span.
 - Real progress in `(0, 1)` → AgentStatus `percent` (1–99). Empty / 0 / unknown → orb only. No fake 0%.
-- Continue still blocked until the ASR row is `ready`.
+- Continue never waits on the ASR row: while it is not `ready`, a "still finishing in the background" note shows and Continue stays live (files finish in Settings). Get started does not wait either (`canMarkOnboardingDone` ignores `asrReady`).
 - No CSS spinner.
 
 ## 2. Last one / How should Métis show up (HARD)

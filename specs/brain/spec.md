@@ -129,9 +129,6 @@ request.
 
 ## Open questions
 
-- Architecture doc C.5 says one extraction per meeting on save and a store at `<meetings>/.brain/`; code batches
-  extraction (click, 3 daily slots, launch consolidation) and partitions the store per owner. Update the doc?
-  `[NEEDS CLARIFICATION]`
 - The dashboard is described as "read-only brain:*", but it can also set a call type, start passes and accept a field
   suggestion. Is that the intended boundary? `[NEEDS CLARIFICATION]`
 - Index slots are fixed to America/Toronto for every user. Intended for users in other time zones? `[NEEDS CLARIFICATION]`
@@ -142,3 +139,4 @@ request.
 | Date | Change | Feature folder |
 |---|---|---|
 | 2026-11-12 | First version (baseline from code) | — |
+| 2026-11-12 | Docs aligned with code; resolved doc gaps removed from open questions | — |

@@ -379,7 +379,7 @@ See [THINKING-ORB.md](./THINKING-ORB.md). Caption then sphere. Word first.
 ## Bar sphere
 See [BAR-PILL.md](./BAR-PILL.md). The Bar control is a Jakub thinking-orb (`thinking-orbs`, theme `dark`): canvas 64, 2x backing, visible 41×41. Idle `solving` with no caption, listen `listening`, think `working`, fact-check `searching`, connecting `connecting`. Same circle when minimized. Left Settings M stays a circle (no-squash M). Not stuffed into overlay Hide/Island. Not a Fit Studio magenta core.
 
-Bar rest look (power choice): [ORB-SELECTION.md](./ORB-SELECTION.md). Full bar (default, Jarvis circle docked) or Circle (Jarvis particle rest). Hide/Island ignore it. Never Obsidian.
+Bar rest look (power choice): [ORB-SELECTION.md](./ORB-SELECTION.md). Circle (`jakub`, thinking-orb, default) or Jarvis (`obsidian`, particle orb). No Full bar card. Hide/Island ignore it. Never Obsidian.
 
 **2.0 reconciliation.** This file's Bar/orb pixel contract (together with [BAR-PILL.md](BAR-PILL.md) and [ORB-SELECTION.md](ORB-SELECTION.md)), [METIS-2.0-JARVIS-COMMAND.md](METIS-2.0-JARVIS-COMMAND.md)'s pill/sidecar placement, and [METIS-2.0-CAP2-WAKE-ADAPTERS.md](METIS-2.0-CAP2-WAKE-ADAPTERS.md)'s shipped wake path are three overlapping designs that do not fully agree. M2-0093 (TASK-030) owns reconciling all three into one committed design; until it lands, this file remains the operative shipped visual contract for Bar/orb pixels.
 
