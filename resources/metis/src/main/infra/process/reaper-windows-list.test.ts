@@ -1,0 +1,36 @@
+import { execFileSync } from 'node:child_process'
+import { describe, expect, it } from 'vitest'
+import { WINDOWS_PROCESS_LIST_SCRIPT } from './reaper'
+
+// Found on a Mantu Windows PC (2026-11-12, 362 processes): the listing ran one Win32_Process CIM query PER process
+// (57.6 s) under a 10 s timeout, so it always failed. The boot reaper and the sidecar registry then could not identify
+// processes, and the on-device model never started ("Could not start the answer."). One query takes ~0.2 s.
+describe('Windows process listing script', () => {
+  it('queries Win32_Process once, before the loop, never per process', () => {
+    const script = WINDOWS_PROCESS_LIST_SCRIPT
+    expect(script.match(/Get-CimInstance Win32_Process/g)).toHaveLength(1)
+    expect(script).not.toMatch(/-Filter "ProcessId=/)
+    expect(script.indexOf('Get-CimInstance Win32_Process')).toBeLessThan(script.indexOf('foreach ($p in Get-Process)'))
+  })
+
+  it.runIf(process.platform === 'win32')(
+    'lists this machine within the 10 s budget the reaper gives it',
+    () => {
+      const started = Date.now()
+      const stdout = execFileSync(
+        `${process.env.SystemRoot ?? 'C:\\Windows'}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`,
+        ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_PROCESS_LIST_SCRIPT],
+        { encoding: 'utf8', timeout: 30_000, windowsHide: true, maxBuffer: 64 * 1024 * 1024 }
+      )
+      const elapsed = Date.now() - started
+      const items = JSON.parse(stdout.trim()) as Array<{ pid: number; ppid: number; osStartTime: string; exeRealpath: string }>
+      expect(Array.isArray(items)).toBe(true)
+      expect(items.length).toBeGreaterThan(0)
+      const self = items.find((item) => item.pid === process.pid)
+      expect(self?.exeRealpath.toLowerCase()).toContain('node')
+      expect(self?.ppid).toBeGreaterThan(0)
+      expect(elapsed).toBeLessThan(10_000)
+    },
+    40_000
+  )
+})

@@ -33,6 +33,9 @@ export interface LocalModelEntry {
    * 64K would allocate far more for cache than for weights, so it takes a smaller window instead.
    */
   ctxSize: number
+  /** Total context on a machine without RAM to spare (no GPU offload); default 8192, measured on the 4B at 2811 MB.
+   *  The 0.8B's KV cache is a fraction of that, so it keeps 8192 tokens per slot: an answer prompt is ~4.3K tokens. */
+  lowRamCtxSize?: number
   gguf: LocalModelFile
   mmproj: LocalModelFile
 }
@@ -59,6 +62,7 @@ export const LOCAL_MODELS: readonly LocalModelEntry[] = [
     minTotalRamGB: 8,
     // The original window: tiny model, so 65536 (32768 per slot) still costs little.
     ctxSize: 65536,
+    lowRamCtxSize: 16384,
     gguf: {
       bytes: 558772480,
       sha256: '3177ebd67afe4438374da19e690bc1b98756f7e0fea9240e1be404336156a7b5',
@@ -184,7 +188,7 @@ export function spawnProfileFor(
   // Small machine (or a big one that is currently squeezed): no offload, and a context halved from the
   // model's own ceiling so the committed KV cache stays small too. Measured at ~2.8 GB for the 4B,
   // which leaves an 8 GB machine ~5 GB.
-  return { ctxSize: Math.min(entry.ctxSize, 8192), parallel: 2, gpuLayers: 0 }
+  return { ctxSize: Math.min(entry.ctxSize, entry.lowRamCtxSize ?? 8192), parallel: 2, gpuLayers: 0 }
 }
 
 export class InsufficientRamError extends Error {

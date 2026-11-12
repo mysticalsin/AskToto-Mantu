@@ -41,6 +41,18 @@ describe('spawnProfileFor — the sidecar must fit the machine it is on', () => 
     }
   })
 
+  it('gives the bundled 0.8B a slot big enough for an answer prompt on a squeezed 16 GB laptop', () => {
+    // Found on a Mantu laptop (2026-11-12): 15.7 GB total, 3.1 GB free -> small profile -> 8192 / 2 slots = 4096
+    // per slot, and every on-device answer failed with "request (4268 tokens) exceeds the available context size
+    // (4096 tokens)". The 0.8B's KV cache is a fraction of the 4B's, so it keeps 8192 tokens per slot there.
+    const small = getModel('qwen3.5-0.8b')
+    const p = spawnProfileFor(small, 15.7, 3.1)
+    expect(p.gpuLayers).toBe(0)
+    expect(p.ctxSize / p.parallel).toBeGreaterThanOrEqual(8192)
+    // The 4B keeps the measured 2811 MB shape.
+    expect(spawnProfileFor(FOUR_B, 15.7, 3.1).ctxSize).toBe(8192)
+  })
+
   it('the profile actually reaches the sidecar argv', () => {
     // A profile that is computed but not passed through would be a silent no-op — the whole point is the
     // flags llama-server receives.
