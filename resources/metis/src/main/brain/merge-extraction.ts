@@ -5,6 +5,10 @@ import {
   type MeetingRef,
   type Confidence,
   type ProvenanceState,
+  isDismissedSuggestion,
+  isDismissedValue,
+  mirrorProvenant,
+  EMPTY_VELOCITY,
   type ProvenantField,
   type EntityKind
 } from '@shared/brain'
@@ -84,6 +88,9 @@ function mergeProvenant<T>(
   incoming: ProvenantIncoming<T>,
   valuesEqual: (a: T, b: T) => boolean
 ): ProvenantField<T> {
+  // Feature 001: a value the reviewer dismissed for this field is never suggested again. Ignored outright: no
+  // metadata refresh and no superseded entry, so re-sightings of it leave the field exactly as it is.
+  if (current && isDismissedValue(current.dismissed, incoming.value)) return current
   if (!current) {
     return {
       value: incoming.value,
@@ -139,7 +146,8 @@ function mergeProvenant<T>(
         { value: current.value, date: current.date, source_file: current.source_file, confidence: current.confidence },
         incoming.value,
         valuesEqual
-      )
+      ),
+      ...(current.dismissed ? { dismissed: current.dismissed } : {})
     }
   }
   return {
@@ -220,7 +228,7 @@ export async function mergeExtraction(
       { value: x.account.sector, source_file: ref.file, date: ref.date, confidence: x.account.sector_confidence },
       eqStrict
     )
-    acc.sector = acc.sector_provenance.value
+    acc.sector = mirrorProvenant(acc.sector_provenance, 'other')
     acc.sector_confidence = acc.sector_provenance.confidence
     pushUnique(acc.meetings, ref, (m) => m.file)
     for (const sig of x.signals) {
@@ -270,7 +278,7 @@ export async function mergeExtraction(
         { value: org, source_file: ref.file, date: ref.date, confidence: p.confidence },
         eqStrict
       )
-      person.account = person.org_provenance.value
+      person.account = mirrorProvenant<string | null>(person.org_provenance, null)
     }
     if (p.role) {
       person.role_provenance = mergeProvenant(
@@ -278,7 +286,7 @@ export async function mergeExtraction(
         { value: p.role, source_file: ref.file, date: ref.date, confidence: p.confidence },
         eqStrict
       )
-      person.role = person.role_provenance.value
+      person.role = mirrorProvenant<string | null>(person.role_provenance, null)
     }
     pushUnique(person.meetings, ref, (m) => m.file)
     for (const sig of x.signals) {
@@ -342,7 +350,7 @@ export async function mergeExtraction(
         { value: x.deal.stage, source_file: ref.file, date: ref.date, confidence: 'EXTRACTED' },
         eqStrict
       )
-      deal.stage = deal.stage_provenance.value
+      deal.stage = mirrorProvenant(deal.stage_provenance, '')
     }
     if (x.deal.win_likelihood_band) {
       // MI-4: band_evidence is only ever real evidence when it verbatim aligns to the transcript the
@@ -366,8 +374,9 @@ export async function mergeExtraction(
         },
         eqStrict
       )
-      deal.win_likelihood_band = deal.win_likelihood_band_provenance.value
-      deal.band_evidence = deal.win_likelihood_band_provenance.quote ?? ''
+      const bandDismissed = isDismissedSuggestion(deal.win_likelihood_band_provenance)
+      deal.win_likelihood_band = bandDismissed ? null : deal.win_likelihood_band_provenance.value
+      deal.band_evidence = bandDismissed ? '' : (deal.win_likelihood_band_provenance.quote ?? '')
     }
     // 'no-hard-date-found' is the ABSENCE of information, not a competing fact: it never enters the
     // provenance merge at all. Merging it would let a bland report clobber a real calendar signal
@@ -381,7 +390,7 @@ export async function mergeExtraction(
         { value: x.deal.velocity, source_file: ref.file, date: ref.date, confidence: 'EXTRACTED' },
         eqVelocity
       )
-      deal.velocity = deal.velocity_provenance.value
+      deal.velocity = mirrorProvenant(deal.velocity_provenance, { ...EMPTY_VELOCITY })
     }
     // MI-4 — the verified numbers lane. Only ever merged when the raw extraction actually carries an
     // amount/close_date (the model is instructed to omit rather than guess); verified against

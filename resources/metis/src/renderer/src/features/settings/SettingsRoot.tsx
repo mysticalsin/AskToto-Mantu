@@ -275,7 +275,7 @@ const TABS: {
       '06:00',
       '12:00',
       '18:00',
-      'America/Toronto',
+      'local time',
       'intelligence index'
     ]
   },

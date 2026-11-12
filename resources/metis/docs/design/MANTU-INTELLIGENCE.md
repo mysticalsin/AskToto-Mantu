@@ -24,7 +24,7 @@ Mantu Intelligence into an evidence-first workspace") owns the fuller workspace 
 ## What already exists (reuse, do not rewrite)
 
 - `BrainView.tsx` already brands **Mantu Intelligence** and hosts Update Intelligence.
-- Index cadence + click contract: `docs/design/INTELLIGENCE-UPDATE.md` (06:00 / 12:00 / 18:00 America/Toronto, catch-up, fail-loud).
+- Index cadence + click contract: `docs/design/INTELLIGENCE-UPDATE.md` (06:00 / 12:00 / 18:00 local time, catch-up, fail-loud).
 - Wiki / graphify routing already prefers the plaintext `wiki/` mirror when `publishBrainPages` is on (`graphifySourceDir`).
 - Onboarding demo already titles recap **Mantu Intelligence**.
 - Intelligence Vite app under `intelligence/` is the full dashboard shell — must be filled with live data from the connected brain, never demo fixtures in production.

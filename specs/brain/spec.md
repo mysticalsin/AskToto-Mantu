@@ -18,7 +18,7 @@ request.
 | Role | Can |
 |---|---|
 | Signed-in user | Search saved meetings, open/delete them, run Update Intelligence, browse and correct the Brain view, forget a person, list/correct/delete user memory, preview/erase/export their data |
-| Dashboard viewer | Open Mantu Intelligence in its own window; read the brain, request an index pass, set a call type, accept a pending field suggestion |
+| Dashboard viewer | Open Mantu Intelligence in its own window; read the brain, request an index pass, set a call type, accept or dismiss a pending field suggestion |
 | Organisation admin | Set the signed brain policy (recruiting on/off, retention months) |
 
 ## Requirements
@@ -31,7 +31,7 @@ request.
 - **BRAIN-FR-2**: The system MUST NOT extract a meeting that is marked confidential, explicitly personal, or a recruiting
   call when the admin policy excludes recruiting; a skipped meeting is recorded with its reason only.
 - **BRAIN-FR-3**: Extraction with a cloud model MUST start only from an explicit "Update Intelligence" click or the
-  scheduled index slots (06:00, 12:00, 18:00 America/Toronto, with one catch-up when a slot was missed); it MUST NOT
+  scheduled index slots (06:00, 12:00, 18:00 in the user's local time zone, with one catch-up when a slot was missed); it MUST NOT
   push results to CRM, Outlook or MCP on its own.
 - **BRAIN-FR-4**: With no usable provider, an index request MUST say so instead of reporting "up to date"; a failed
   extraction MUST stay visible as failed (with a bounded per-file reason) until it succeeds, and never blocks a meeting.
@@ -95,6 +95,11 @@ request.
   before the erasure MUST never be written back.
 - **BRAIN-FR-24**: Data export MUST write a bundle through a save dialog with a SHA-256 manifest, skip cloud-only
   meetings, and write nothing when the dialog is cancelled.
+- **BRAIN-FR-25**: A dashboard reviewer MUST be able to dismiss a pending field suggestion. The dismissal MUST be
+  journaled and replayed on rebuild (including through a later merge); the field MUST then be neither pending nor
+  shown (its plain value falls back to the schema default), and the same value MUST never be suggested again for that
+  field, while a different value still can. Refused when the field is not pending or changed since it was seen. The
+  audit carries no value. (Feature `specs/001-dismiss-field-suggestion/`.)
 
 ## Acceptance criteria
 
@@ -102,7 +107,7 @@ request.
 |---|---|---|---|---|
 | BRAIN-AC-1 | A meeting marked confidential | Ingest runs | It is skipped, nothing is extracted | test `resources/metis/src/main/brain/retention-stage.test.ts` |
 | BRAIN-AC-2 | Admin excludes recruiting | An interview is ingested | It is skipped | test `resources/metis/src/main/brain/retention-stage.test.ts` |
-| BRAIN-AC-3 | Index schedule armed | Time passes | Next run is the next 06/12/18 America/Toronto slot, not a 60-minute poll | test `resources/metis/src/main/brain/intelligence-index.test.ts` |
+| BRAIN-AC-3 | Index schedule armed | Time passes | Next run is the next 06/12/18 slot in the machine's local time zone, not a 60-minute poll | test `resources/metis/src/main/brain/intelligence-index.test.ts` |
 | BRAIN-AC-4 | No usable provider | User clicks Update Intelligence | No-provider copy shown, never "up to date" | test `resources/metis/src/main/brain/intelligence-index.test.ts` |
 | BRAIN-AC-5 | Brain with data | User picks Rebuild then Cancel | Nothing is purged | test `resources/metis/src/main/ipc/brain-ipc.test.ts` |
 | BRAIN-AC-6 | A non-main window | It calls a privileged brain write | Refused before sign-in check or any brain access | test `resources/metis/src/main/ipc/brain-ipc.test.ts` |
@@ -120,6 +125,9 @@ request.
 | BRAIN-AC-18 | Erase preview issued | Confirm sent after 120 s, or during a recording | Refused, nothing erased | test `resources/metis/src/main/features/data-rights/service.test.ts` |
 | BRAIN-AC-19 | Owner erased data | Same account signs in again | Assistants, user memory and brain partition are empty | test `resources/metis/src/main/features/data-rights/no-resurrection.test.ts` |
 | BRAIN-AC-20 | Dashboard open | Latest refresh fails | Last good data stays with a "latest refresh failed" banner | by hand |
+| BRAIN-AC-21 | A pending stage suggestion | The reviewer dismisses it | It is blanked, journaled and no longer pending | test `resources/metis/src/main/brain/field-dismiss.test.ts` |
+| BRAIN-AC-22 | A value was dismissed | Later meetings repeat it | The field stays dismissed; a different value becomes pending | test `resources/metis/src/main/brain/field-dismiss.test.ts` |
+| BRAIN-AC-23 | A dismissal in the journal | The brain is rebuilt, or its entity merged | The dismissal still holds; replay converges | test `resources/metis/src/main/brain/field-dismiss.test.ts` |
 
 ## Out of scope
 
@@ -129,9 +137,9 @@ request.
 
 ## Open questions
 
-- **Decided 2026-11-12**: the dashboard is read-mostly by design: it may set a call type, start a pass and accept a field suggestion, nothing else.
-- **Decided 2026-11-12**: index slots follow each user's local time (06/12/18 local). Code change pending; BRAIN-FR-4 and BRAIN-AC-3 describe today's Toronto behaviour until it lands.
-- **Decided 2026-11-12**: dismissing a field suggestion will be implemented (small feature, not built yet).
+- **Decided 2026-11-12**: the dashboard is read-mostly by design: it may set a call type, start a pass and accept or dismiss a field suggestion, nothing else.
+- **Decided 2026-11-12**: index slots follow each user's local time (06/12/18 local); built, see BRAIN-FR-4 and BRAIN-AC-3.
+- **Decided 2026-11-12**: dismissing a field suggestion; built, see BRAIN-FR-25 (feature `specs/001-dismiss-field-suggestion/`).
 
 ## Changes
 
@@ -140,3 +148,5 @@ request.
 | 2026-11-12 | First version (baseline from code) | — |
 | 2026-11-12 | Docs aligned with code; resolved doc gaps removed from open questions | — |
 | 2026-11-12 | Owner decisions recorded; comment/doc gaps fixed | — |
+| 2026-11-12 | Index slots follow local time (BRAIN-FR-4, BRAIN-AC-3) | — |
+| 2026-11-12 | Dismiss a field suggestion (BRAIN-FR-25, BRAIN-AC-21..23) | `001-dismiss-field-suggestion` |

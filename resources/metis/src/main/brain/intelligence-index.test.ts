@@ -1,14 +1,14 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { app } from 'electron'
 import { DEFAULT_SETTINGS } from '@shared/ipc'
 import * as brainStore from './store'
 import { resetMaintenanceGateForTests, settlePriorExit, startMaintenanceGate } from '../infra/scheduler/maintenance'
 import {
   INTELLIGENCE_INDEX_HOURS,
-  INTELLIGENCE_INDEX_TZ,
+  intelligenceIndexTimeZone,
   NO_PROVIDER_INDEX_COPY,
   SIGN_IN_INDEX_COPY,
   catchUpIntelligenceIndexIfNeeded,
@@ -73,14 +73,27 @@ afterEach(async () => {
   rmSync(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 })
 
+const TORONTO = 'America/Toronto'
+
+// The slots follow the machine's own time zone (owner decision 2026-11-12, BRAIN-FR-4). These fixtures
+// are written in Toronto time, so the file pins the process zone to Toronto and restores it after.
+const originalTz = process.env.TZ
+beforeAll(() => {
+  process.env.TZ = TORONTO
+})
+afterAll(() => {
+  if (originalTz === undefined) delete process.env.TZ
+  else process.env.TZ = originalTz
+})
+
 function torontoMs(year: number, month: number, day: number, hour: number, minute = 0): number {
-  return zonedDateTimeToUtc(year, month, day, hour, minute, INTELLIGENCE_INDEX_TZ)
+  return zonedDateTimeToUtc(year, month, day, hour, minute, TORONTO)
 }
 
-describe('America/Toronto named slots', () => {
-  it('pins 06:00, 12:00, 18:00', () => {
+describe('named slots in the machine time zone (fixtures in America/Toronto)', () => {
+  it('pins 06:00, 12:00, 18:00 in the local zone', () => {
     expect([...INTELLIGENCE_INDEX_HOURS]).toEqual([6, 12, 18])
-    expect(INTELLIGENCE_INDEX_TZ).toBe('America/Toronto')
+    expect(intelligenceIndexTimeZone()).toBe(TORONTO)
   })
 
   it('computes the next slot after each named hour, including the wrap to tomorrow 06:00', () => {
@@ -140,6 +153,38 @@ describe('America/Toronto named slots', () => {
     expect(shouldCatchUp(torontoMs(2026, 8, 31, 12, 0), now)).toBe(false)
     expect(shouldCatchUp(0, now)).toBe(true)
     expect(shouldCatchUp(null, now)).toBe(true)
+  })
+})
+
+describe('slots follow the local time zone of the user, not a fixed one', () => {
+  function withTz<T>(tz: string, fn: () => T): T {
+    const before = process.env.TZ
+    process.env.TZ = tz
+    try {
+      return fn()
+    } finally {
+      process.env.TZ = before
+    }
+  }
+
+  it('arms 06/12/18 in Asia/Tokyo when the machine is in Tokyo', () => {
+    const tokyo = (h: number) => zonedDateTimeToUtc(2026, 8, 31, h, 0, 'Asia/Tokyo')
+    withTz('Asia/Tokyo', () => {
+      expect(intelligenceIndexTimeZone()).toBe('Asia/Tokyo')
+      expect(nextSlotAt(tokyo(7))).toBe(tokyo(12))
+      expect(nextSlotAt(tokyo(19))).toBe(zonedDateTimeToUtc(2026, 9, 1, 6, 0, 'Asia/Tokyo'))
+      expect(mostRecentlyElapsedSlot(tokyo(13))).toBe(tokyo(12))
+      expect(shouldCatchUp(tokyo(6), tokyo(13))).toBe(true)
+    })
+  })
+
+  it('uses Paris slots, not those of another zone, for a user in Paris', () => {
+    // Toronto is exactly 6 h behind Paris, so its 06/12/18 slots coincide; Los Angeles (9 h) does not.
+    const now = zonedDateTimeToUtc(2026, 8, 31, 13, 0, 'Europe/Paris')
+    withTz('Europe/Paris', () => {
+      expect(nextSlotAt(now)).toBe(zonedDateTimeToUtc(2026, 8, 31, 18, 0, 'Europe/Paris'))
+      expect(nextSlotAt(now)).not.toBe(nextSlotAt(now, 'America/Los_Angeles'))
+    })
   })
 })
 
@@ -506,7 +551,7 @@ describe('Intelligence completion, not dispatch, owns success', () => {
 })
 
 describe('scheduleIntelligenceIndex', () => {
-  it('arms a timeout to the next 06/12/18 America/Toronto slot, not a 60-minute poll', () => {
+  it('arms a timeout to the next 06/12/18 local slot, not a 60-minute poll', () => {
     const now = torontoMs(2026, 8, 31, 13, 0)
     const expected = Math.max(250, nextSlotAt(now) - now)
     const delays: number[] = []

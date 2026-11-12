@@ -263,15 +263,15 @@ export function IntelligenceTab({
       <Section title="Brain consolidation" icon={Cpu}>
         <div className="flex items-center justify-between gap-3 px-1 py-1 text-[12px]">
           <span className="text-[color:var(--cl-muted-foreground)]">Index runs</span>
-          <span className="text-[color:var(--cl-foreground)]">06:00 · 12:00 · 18:00 America/Toronto</span>
+          <span className="text-[color:var(--cl-foreground)]">06:00 · 12:00 · 18:00 your local time</span>
         </div>
         <ToggleRow
           disabled={settings.managedKeys.includes('brainConsolidation')}
           label="Extra batch extracts between slots"
           desc={
             settings.brainConsolidation.enabled
-              ? `Named slots stay 06:00, 12:00, and 18:00 America/Toronto. Up to ${settings.brainConsolidation.maxPassesPerDay} extra consolidation pass${settings.brainConsolidation.maxPassesPerDay === 1 ? '' : 'es'} may run between slots. New meetings still save immediately; extracts can wait for the next named pass.`
-              : 'Off: each saved meeting is indexed with an LLM extract as soon as it lands (higher token use). The named 06:00 / 12:00 / 18:00 America/Toronto index still runs.'
+              ? `Named slots stay 06:00, 12:00, and 18:00 in your local time. Up to ${settings.brainConsolidation.maxPassesPerDay} extra consolidation pass${settings.brainConsolidation.maxPassesPerDay === 1 ? '' : 'es'} may run between slots. New meetings still save immediately; extracts can wait for the next named pass.`
+              : 'Off: each saved meeting is indexed with an LLM extract as soon as it lands (higher token use). The named 06:00 / 12:00 / 18:00 local-time index still runs.'
           }
           on={settings.brainConsolidation.enabled}
           onChange={(v) => patch({ brainConsolidation: { ...settings.brainConsolidation, enabled: v } })}

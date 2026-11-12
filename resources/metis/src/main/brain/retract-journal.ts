@@ -160,6 +160,10 @@ export function scrubJournalEntry(entry: CorrectionEntry, scope: JournalScope): 
       if (!scrubbed.changed) return keep(entry)
       return { item: { ...entry, snapshot: { oldField: scrubbed.value } }, tombstoned: false, redacted: true }
     }
+    case 'field_dismiss':
+      // Feature 001: a dismissal is a human mark like a pin. It goes with its entity; otherwise it stays, so a value
+      // the reviewer rejected is not suggested again after the rebuild a retraction triggers.
+      return isDead(scope, entry.payload.kind, entry.payload.id) ? tombstone(entry) : keep(entry)
     case 'entity_merge': {
       const { kind, fromId, intoId } = entry.payload
       if (isDead(scope, kind, fromId) && isDead(scope, kind, intoId)) return tombstone(entry)

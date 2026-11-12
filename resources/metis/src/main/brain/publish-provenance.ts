@@ -1,5 +1,5 @@
 import { basename } from 'node:path'
-import { RENDERABLE_PROVENANCE_STATES, type ProvenanceState, type Confidence, type ProvenantField } from '@shared/brain'
+import { RENDERABLE_PROVENANCE_STATES, isDismissedSuggestion, type ProvenanceState, type Confidence, type ProvenantField } from '@shared/brain'
 import { slugify } from './store'
 
 function passesSoftGate(state: ProvenanceState, confidence: Confidence): boolean {
@@ -23,6 +23,8 @@ export const NOT_CONFIDENTIAL = (sf: string, confidential: Set<string>): boolean
  *  store.ts), so it is always treated as machine-extracted tier, gated by its own recorded confidence. */
 export function renderNonNumeric<T>(field: ProvenantField<T> | undefined, confidential: Set<string>): RenderInfo<T> {
   if (!field) return { renders: false }
+  // Feature 001: a dismissed suggestion is never published, and never replaced by an older sighting either.
+  if (isDismissedSuggestion(field)) return { renders: false }
   if (NOT_CONFIDENTIAL(field.source_file, confidential)) {
     return {
       renders: passesSoftGate(field.state, field.confidence),

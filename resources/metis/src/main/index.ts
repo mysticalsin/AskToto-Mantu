@@ -9593,7 +9593,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
                 void reconcileMeetingsInBackground().catch((e) => mainLog.warn('[brain] reconcile tick failed:', e))
               }, BRAIN_RECONCILE_MS)
             )
-            // Product cadence is three named slots (06:00, 12:00, 18:00 America/Toronto), not an hourly
+            // Product cadence is three named slots (06:00, 12:00, 18:00 in the user's local time), not an hourly
             // consolidation poll. Catch up if Métis was closed across a slot; then arm the next timeout.
             try {
               wireIntelligenceIndexWork()

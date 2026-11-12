@@ -1,6 +1,6 @@
 /**
  * Solid Intelligence index: the same work as Update Intelligence, three named slots per day.
- * Timezone is America/Toronto. 06:00, 12:00, 18:00. Catch up once the maintenance window opens if no
+ * 06:00, 12:00, 18:00 in the user's own local time zone (owner decision 2026-11-12; was America/Toronto). Catch up once the maintenance window opens if no
  * pass finished after the last slot.
  * Never a 60-minute poll. Never auto-send to CRM / Outlook / MCP.
  */
@@ -14,7 +14,15 @@ import { auditLog, mainLog } from '../logger'
 import { reportDeferred, whenMaintenanceWindowOpens } from '../infra/scheduler/maintenance'
 import type { WorkTrigger } from '../infra/scheduler/policy'
 
-export const INTELLIGENCE_INDEX_TZ = 'America/Toronto'
+/** The machine's current IANA time zone, read on every call so a zone change (travel, DST rules) applies at the
+ *  next slot. Falls back to UTC when the runtime cannot name one. */
+export function intelligenceIndexTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+  } catch {
+    return 'UTC'
+  }
+}
 export const INTELLIGENCE_INDEX_HOURS = [6, 12, 18] as const
 export const INTELLIGENCE_INDEX_STATE_FILE = 'intelligence-index.json'
 
@@ -126,7 +134,7 @@ export function zonedPartFormatterCacheSizeForTests(): number {
 }
 
 /** Wall-clock parts of `ms` in `timeZone`. hour 24 from Intl is normalized to 0. */
-export function zonedParts(ms: number, timeZone = INTELLIGENCE_INDEX_TZ): ZonedParts {
+export function zonedParts(ms: number, timeZone: string = intelligenceIndexTimeZone()): ZonedParts {
   const bag: Record<string, string> = {}
   for (const part of zonedPartFormatter(timeZone).formatToParts(new Date(ms))) {
     if (part.type !== 'literal') bag[part.type] = part.value
@@ -144,7 +152,7 @@ export function zonedParts(ms: number, timeZone = INTELLIGENCE_INDEX_TZ): ZonedP
 }
 
 /** UTC offset of `timeZone` at instant `ms` (ms = zoned_as_UTC - actual_UTC). */
-export function timeZoneOffsetMs(ms: number, timeZone = INTELLIGENCE_INDEX_TZ): number {
+export function timeZoneOffsetMs(ms: number, timeZone: string = intelligenceIndexTimeZone()): number {
   const z = zonedParts(ms, timeZone)
   const asUtc = Date.UTC(z.year, z.month - 1, z.day, z.hour, z.minute, z.second)
   return asUtc - ms
@@ -160,7 +168,7 @@ export function zonedDateTimeToUtc(
   day: number,
   hour: number,
   minute = 0,
-  timeZone = INTELLIGENCE_INDEX_TZ
+  timeZone: string = intelligenceIndexTimeZone()
 ): number {
   const guess = Date.UTC(year, month - 1, day, hour, minute, 0)
   const first = guess - timeZoneOffsetMs(guess, timeZone)
@@ -177,13 +185,13 @@ function slotUtcOnDay(
   month: number,
   day: number,
   hour: number,
-  timeZone = INTELLIGENCE_INDEX_TZ
+  timeZone: string = intelligenceIndexTimeZone()
 ): number {
   return zonedDateTimeToUtc(year, month, day, hour, 0, timeZone)
 }
 
-/** Most recently elapsed 06:00 / 12:00 / 18:00 in America/Toronto at or before `now`. */
-export function mostRecentlyElapsedSlot(now: number, timeZone = INTELLIGENCE_INDEX_TZ): number {
+/** Most recently elapsed 06:00 / 12:00 / 18:00 in the local time zone at or before `now`. */
+export function mostRecentlyElapsedSlot(now: number, timeZone: string = intelligenceIndexTimeZone()): number {
   const z = zonedParts(now, timeZone)
   for (let i = INTELLIGENCE_INDEX_HOURS.length - 1; i >= 0; i--) {
     const hour = INTELLIGENCE_INDEX_HOURS[i]
@@ -194,8 +202,8 @@ export function mostRecentlyElapsedSlot(now: number, timeZone = INTELLIGENCE_IND
   return slotUtcOnDay(prev.year, prev.month, prev.day, INTELLIGENCE_INDEX_HOURS[INTELLIGENCE_INDEX_HOURS.length - 1], timeZone)
 }
 
-/** Next 06:00 / 12:00 / 18:00 in America/Toronto strictly after `now`. */
-export function nextSlotAt(now: number, timeZone = INTELLIGENCE_INDEX_TZ): number {
+/** Next 06:00 / 12:00 / 18:00 in the local time zone strictly after `now`. */
+export function nextSlotAt(now: number, timeZone: string = intelligenceIndexTimeZone()): number {
   const z = zonedParts(now, timeZone)
   for (const hour of INTELLIGENCE_INDEX_HOURS) {
     const at = slotUtcOnDay(z.year, z.month, z.day, hour, timeZone)
@@ -206,7 +214,7 @@ export function nextSlotAt(now: number, timeZone = INTELLIGENCE_INDEX_TZ): numbe
 }
 
 /** Catch up when no pass finished after the last slot. */
-export function shouldCatchUp(lastPassAt: number | null | undefined, now: number, timeZone = INTELLIGENCE_INDEX_TZ): boolean {
+export function shouldCatchUp(lastPassAt: number | null | undefined, now: number, timeZone: string = intelligenceIndexTimeZone()): boolean {
   const last = lastPassAt && lastPassAt > 0 ? lastPassAt : 0
   return last < mostRecentlyElapsedSlot(now, timeZone)
 }

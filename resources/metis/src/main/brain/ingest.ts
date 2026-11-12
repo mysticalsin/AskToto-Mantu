@@ -2615,7 +2615,7 @@ async function requestBackfillAsync(options: BackfillStartOptions = {}): Promise
   }
   backfillPreparing = true
   pendingBackfillTrigger = options.trigger ?? 'automatic'
-  // Named 06:00 / 12:00 / 18:00 America/Toronto slots and an explicit Update Intelligence click
+  // Named 06:00 / 12:00 / 18:00 local-time slots and an explicit Update Intelligence click
   // bypass the old 3-per-day reconcile budget. queued:0 + upToDate is illegal when meetings
   // exist but have not been extracted.
   if (!options.force && !(await consumeDailyBackfillRun(s))) {

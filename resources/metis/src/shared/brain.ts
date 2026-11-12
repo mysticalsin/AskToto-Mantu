@@ -342,6 +342,52 @@ export type ProvenanceState = z.infer<typeof ProvenanceStateSchema>
  *  confident the extraction — only a human-verified/-pinned/-edited value may. */
 export const RENDERABLE_PROVENANCE_STATES: ReadonlySet<ProvenanceState> = new Set(['verified', 'pinned', 'edited'])
 
+/** Most dismissed values one field remembers; the oldest is dropped first. */
+export const DISMISSED_VALUES_MAX = 10
+
+/** One identity rule for provenant values, matching main's eqStrict / eqVelocity / eqAmount: an amount is
+ *  {value, currency}, a velocity is {signal, evidence}, anything else compares as itself. Pure, so the renderer and
+ *  the Intelligence dashboard can use it too. */
+export function provenantValueKey(value: unknown): string {
+  if (value && typeof value === 'object') {
+    const v = value as Record<string, unknown>
+    if ('currency' in v) return JSON.stringify(['amount', v.value, v.currency])
+    if ('signal' in v) return JSON.stringify(['velocity', v.signal, v.evidence])
+  }
+  return JSON.stringify(['plain', value ?? null])
+}
+
+/** True when `value` is one the reviewer dismissed for this field. */
+export function isDismissedValue(dismissed: readonly unknown[] | undefined, value: unknown): boolean {
+  if (!dismissed || dismissed.length === 0) return false
+  const key = provenantValueKey(value)
+  return dismissed.some((d) => provenantValueKey(d) === key)
+}
+
+/** A machine suggestion the reviewer dismissed: still `extracted`, and its own value is in its `dismissed` list.
+ *  Neither pending review nor shown. A human pin, edit or verification always wins (state is no longer extracted). */
+export function isDismissedSuggestion(
+  field: { state?: string; value: unknown; dismissed?: readonly unknown[] } | undefined
+): boolean {
+  return !!field && (field.state ?? 'extracted') === 'extracted' && isDismissedValue(field.dismissed, field.value)
+}
+
+/** The plain field mirrored from a provenance sidecar. A dismissed suggestion shows the field's schema default
+ *  (`empty`) instead, so a value the reviewer rejected never reaches any reader of the plain field. */
+export function mirrorProvenant<T>(field: { state?: string; value: T; dismissed?: readonly unknown[] }, empty: T): T {
+  return isDismissedSuggestion(field) ? empty : field.value
+}
+
+/** `deal.velocity`'s schema default: the absence of a hard date, not a competing fact. */
+export const EMPTY_VELOCITY = { signal: 'no-hard-date-found', evidence: '' } as const
+
+/** Union of two dismissed lists (newest last), capped at DISMISSED_VALUES_MAX; undefined when both are empty. */
+export function unionDismissed<T>(a: readonly T[] | undefined, b: readonly T[] | undefined): T[] | undefined {
+  const out: T[] = []
+  for (const v of [...(a ?? []), ...(b ?? [])]) if (!isDismissedValue(out, v)) out.push(v)
+  return out.length ? out.slice(-DISMISSED_VALUES_MAX) : undefined
+}
+
 export function provenantFieldSchema<V extends z.ZodTypeAny>(valueSchema: V) {
   return z.object({
     value: valueSchema,
@@ -363,7 +409,11 @@ export function provenantFieldSchema<V extends z.ZodTypeAny>(valueSchema: V) {
         })
       )
       .max(10)
-      .default([])
+      .default([]),
+    // Feature 001 (dismiss a field suggestion): values a reviewer dismissed for THIS field. An `extracted` value
+    // listed here is neither pending nor shown, and a later extraction of it is ignored. Optional with no default
+    // so files written before it existed stay byte-identical, and an older app version just strips the key.
+    dismissed: z.array(valueSchema).max(DISMISSED_VALUES_MAX).optional()
   })
 }
 /** Hand-written mirror of `z.infer<ReturnType<typeof provenantFieldSchema<...>>>` — kept as a plain
@@ -377,6 +427,8 @@ export interface ProvenantField<T> {
   confidence: Confidence
   state: ProvenanceState
   superseded: Array<{ value: T; date: string; source_file: string; confidence?: Confidence }>
+  /** Values a reviewer dismissed for this field (feature 001); see provenantFieldSchema. */
+  dismissed?: T[]
 }
 
 /**
@@ -399,6 +451,14 @@ const CorrectionFieldUpdatePayloadSchema = z.object({
   id: z.string(),
   field: z.string(),
   // zod 4 no longer infers a missing `z.unknown()` key as optional; the payload type keeps `value` optional.
+  value: z.unknown().optional()
+})
+// Feature 001: the reviewer dismissed `value` as the suggestion for this field. The value is kept so replay can
+// re-apply the same dismissal; like field_update it never reaches audit or logs.
+const CorrectionFieldDismissPayloadSchema = z.object({
+  kind: EntityKindSchema,
+  id: z.string(),
+  field: z.string(),
   value: z.unknown().optional()
 })
 const CorrectionCommitmentRejectPayloadSchema = z.object({
@@ -437,6 +497,13 @@ export const CorrectionEntrySchema = z.discriminatedUnion('kind', [
     kind: z.literal('field_update'),
     payload: CorrectionFieldUpdatePayloadSchema,
     snapshot: z.object({ oldField: z.unknown() }).optional()
+  }),
+  z.object({
+    seq: z.number().int().nonnegative(),
+    at: z.string(),
+    kind: z.literal('field_dismiss'),
+    payload: CorrectionFieldDismissPayloadSchema,
+    snapshot: z.undefined().optional()
   }),
   z.object({
     seq: z.number().int().nonnegative(),
@@ -697,7 +764,7 @@ export interface BrainStatus {
    *  index flag) — lets a per-meeting indicator distinguish "queued, not yet attempted" (pending) from a
    *  source with no ingest activity at all. */
   backfillRequested?: boolean
-  /** Last successful solid Intelligence index (06:00 / 12:00 / 18:00 America/Toronto or a catch-up). */
+  /** Last successful solid Intelligence index (06:00 / 12:00 / 18:00 local time or a catch-up). */
   lastIndexedAt?: number
   /** Full scheduled/import/manual index pass, including recap writes and final publication. */
   intelligenceIndex?: { running: boolean; lastError?: string }

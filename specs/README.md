@@ -53,10 +53,11 @@ hand. Where docs and code disagreed, the spec follows the code and lists the gap
 
 ## Features (Spec Kit folders)
 
-`NNN-short-name/` from `/speckit-specify`. None yet.
+`NNN-short-name/` from `/speckit-specify`.
 
 | Feature | Folder | Status |
 |---|---|---|
+| Dismiss a field suggestion (Intelligence dashboard) | [`001-dismiss-field-suggestion/`](001-dismiss-field-suggestion/spec.md) | Built 2026-11-12 (spec, plan, tasks); folded into `brain/` |
 
 ## Branches
 

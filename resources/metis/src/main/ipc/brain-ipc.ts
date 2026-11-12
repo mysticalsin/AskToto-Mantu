@@ -42,6 +42,7 @@ import {
   mergeEntities,
   unmergeEntities,
   updateEntityField,
+  dismissEntityField,
   readFieldProvenance,
   rejectCommitment,
   isJournalCorruptionBlockedAsync,
@@ -72,6 +73,7 @@ import {
 } from '../brain/store'
 import { setDealDecision } from '../brain/deal-decision-store'
 import { SetDealDecisionPayloadSchema } from '@shared/brain-decision'
+import { isDismissedSuggestion } from '@shared/brain'
 import { brainStatusCounts, readBrainDashboard } from '../brain/dashboard-read'
 import { registerCallTypeIpc } from './call-type-ipc'
 import { startBrainGovernance } from '../brain/brain-governance'
@@ -551,16 +553,25 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid request.' }
     const { entityKind, entityId, field, decision } = parsed.data
     if (decision === 'dismiss') {
-      // No legal expression exists yet: updateEntityField only ever pins a NEW human value (always ->
-      // state 'pinned') — there is no field_update variant that clears/reverts one, and some fields
-      // (account.sector's enum, deal.amount's {value, currency}) have no null/empty value to revert to
-      // even if there were. Refused honestly rather than silently no-opping.
-      return { ok: false, error: 'Dismissing a suggestion is not supported yet.' }
+      // Feature 001: the reviewer rejects the suggested value. Journal-first through dismissEntityField, which
+      // refuses unless the field is still pending with the value the reviewer saw. The audit carries no value.
+      const s = getSettings()
+      const current = readFieldProvenance(s, { kind: entityKind, id: entityId, field })
+      if (!current) return { ok: false, error: `"${field}" has no pending suggestion to dismiss.` }
+      const expected = parsed.data.expectedValue === undefined ? current.value : parsed.data.expectedValue
+      const d = await dismissEntityField(s, { kind: entityKind, id: entityId, field }, expected)
+      if (d.ok) {
+        await markBrainChanged(s)
+        auditLog('brain.entity.field_decision', { kind: entityKind, field, decision })
+        await publishEntity(s, entityKind, entityId)
+      }
+      return d
     }
     const s = getSettings()
     const provenance = readFieldProvenance(s, { kind: entityKind, id: entityId, field })
     if (!provenance) return { ok: false, error: `"${field}" has no pending suggestion to accept.` }
-    if (provenance.state !== 'extracted') return { ok: false, error: 'This field is not pending review.' }
+    if (provenance.state !== 'extracted' || isDismissedSuggestion(provenance))
+      return { ok: false, error: 'This field is not pending review.' }
     // "Accept" = the human confirms the extracted value is correct, so it's re-pinned UNCHANGED. This
     // moves it from 'extracted' (never renders as fact — see RENDERABLE_PROVENANCE_STATES) to 'pinned'
     // (does), the same outcome an in-place edit-then-save-with-no-changes would produce today — there is
