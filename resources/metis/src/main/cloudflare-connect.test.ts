@@ -3,10 +3,11 @@ import { DEFAULT_OPERATOR_URL } from '@shared/operator'
 import { cloudflareConnectTarget } from './cloudflare-connect'
 
 describe('cloudflareConnectTarget', () => {
-  it('defaults to the live Operator /cloudflare/connect', () => {
+  it('is unavailable when no Operator is configured (none ships, feature 002)', () => {
+    expect(DEFAULT_OPERATOR_URL).toBe('')
     expect(cloudflareConnectTarget({}, {})).toEqual({
-      ok: true,
-      href: `${DEFAULT_OPERATOR_URL}/cloudflare/connect`
+      ok: false,
+      error: 'No Operator is configured, so Cloudflare login is unavailable.'
     })
   })
 

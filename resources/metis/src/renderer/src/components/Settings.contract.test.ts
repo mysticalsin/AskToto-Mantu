@@ -682,11 +682,12 @@ describe('Operator control plane lives on Cloudflare, not in Settings', () => {
     expect(source).not.toMatch(/Only operational metadata leaves this device/)
     // Open Operator is for managed seats only: an automatic reporting seat has nothing to open.
     expect(source).toMatch(/\{settings\.operatorConfigured && \(\s*<button[\s\S]{0,240}operatorOpen/)
-    expect(source).toMatch(/DEFAULT_OPERATOR_URL/)
-    expect(source).toMatch(/Leave empty to use \{DEFAULT_OPERATOR_URL\}/)
+    // Feature 002: no Operator ships, so the field never advertises a built-in address.
+    expect(source).not.toMatch(/DEFAULT_OPERATOR_URL/)
+    expect(source).toMatch(/Leave empty for no Operator\./)
     // The sentence now lives in OperatorUrlField, so its line breaks differ; only whitespace is tolerant here.
     expect(source).toMatch(
-      /Changing this address disconnects your licence;\s+activate it again\s+for\s+the new service/
+      /Changing this address disconnects your licence;\s+activate it again\s+for\s+the\s+new\s+service/
     )
     expect(source).not.toMatch(/Empty means no fleet heartbeat/)
     expect(source).not.toMatch(/metis-operator\.example\.workers\.dev/)

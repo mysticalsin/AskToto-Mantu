@@ -7,7 +7,6 @@
  * the field (or pressing Return) checks it, and a valid address saves at once.
  */
 import { useEffect, useId, useState } from 'react'
-import { DEFAULT_OPERATOR_URL } from '@shared/operator'
 import type { PublicSettings } from '@shared/ipc'
 import { patchSettingsChecked } from '../../lib/settings-patch-result'
 import { ctl } from '../../ui/ctl'
@@ -65,7 +64,7 @@ export function OperatorUrlField({
         value={draft}
         spellCheck={false}
         autoComplete="off"
-        placeholder={DEFAULT_OPERATOR_URL}
+        placeholder="https://"
         disabled={disabled}
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? errorId : undefined}
@@ -85,8 +84,8 @@ export function OperatorUrlField({
         </p>
       )}
       <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-        Leave empty to use {DEFAULT_OPERATOR_URL}. Changing this address disconnects your licence; activate it again for
-        the new service. Only change it when instructed by your administrator.
+        Leave empty for no Operator. Changing this address disconnects your licence; activate it again for the new
+        service. Only change it when instructed by your administrator.
       </span>
     </div>
   )

@@ -27,6 +27,7 @@ describe('Organisation reporting copy (O12)', () => {
     expect(operatorReportingStatusLine('pending')).toBe('Connects automatically when online')
     expect(operatorReportingStatusLine(undefined)).toBe('Connects automatically when online')
     expect(operatorReportingStatusLine('off-by-policy')).toBe('Turned off by your IT administrator')
+    expect(operatorReportingStatusLine('not-configured')).toBe('No Operator connected')
     expect(operatorReportingStatusLine('revoked')).toBe('This device was removed by your administrator')
   })
 

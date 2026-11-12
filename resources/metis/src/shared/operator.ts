@@ -20,7 +20,9 @@ export interface StreamCacheUsage {
   cacheTtl?: CacheTtl
 }
 
-export const DEFAULT_OPERATOR_URL = 'https://metis-operator.tony-walteur.workers.dev'
+/** No Operator ships with Métis (feature 002, Mantu-owned endpoints only). An install reports to an Operator only
+ *  when Settings, `METIS_OPERATOR_URL` or managed policy names one; with none, every Operator call is skipped. */
+export const DEFAULT_OPERATOR_URL = ''
 
 export const CF_CONNECT_PATH = '/cloudflare/connect'
 
@@ -67,7 +69,7 @@ export type OperatorLicenseOrigin = 'admin' | 'sso' | 'token'
 export type OperatorEnrollState = 'unenrolled' | 'enrolled' | 'revoked'
 
 /** What the UI shows about organisation reporting. */
-export type OperatorReportingStatus = 'off-by-policy' | 'pending' | 'enrolled' | 'revoked'
+export type OperatorReportingStatus = 'off-by-policy' | 'not-configured' | 'pending' | 'enrolled' | 'revoked'
 
 export interface OperatorTransportSettings {
   operatorUrl?: string
@@ -124,9 +126,8 @@ export function cloudflareConnectHref(
 
 /**
  * HTTPS Operator base for heartbeat / ingest / skills / Open Operator.
- * Settings → METIS_OPERATOR_URL → DEFAULT_OPERATOR_URL. Whitespace-only values are empty.
- * Empty Settings resolves to the shipped Worker, which every install reports to once it has enrolled.
- * Non-https overrides stay empty.
+ * Settings → METIS_OPERATOR_URL → DEFAULT_OPERATOR_URL (empty: no Operator ships). Whitespace-only values are empty.
+ * Empty everywhere resolves to '' and every Operator feature stays off. Non-https overrides stay empty.
  */
 export function resolveOperatorBaseUrl(
   settings: { operatorUrl?: string } | null | undefined = {},

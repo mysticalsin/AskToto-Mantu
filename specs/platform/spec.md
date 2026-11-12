@@ -58,8 +58,8 @@ live and how they are protected, what IT can enforce, and which network hosts th
   The tenant id MUST be a single-tenant GUID.
 - **PLATFORM-FR-13**: Device licensing MUST stay compiled off: no license gate, no activation form and no heartbeat,
   whatever `licenseGateEnabled` a setting or managed-config holds.
-- **PLATFORM-FR-14**: The installed app (Windows NSIS, macOS dmg/zip) MUST check for updates at launch and every
-  6 hours and offer only a non-draft, non-prerelease release newer than the running version. Download and install
+- **PLATFORM-FR-14**: When the build or the admin policy names an update feed, the installed app (Windows NSIS, macOS
+  dmg/zip) MUST check for updates at launch and every 6 hours and offer only a non-draft, non-prerelease release newer than the running version. Download and install
   are separate steps; a downloaded update is verified (size and hash) before it is offered.
 - **PLATFORM-FR-15**: An update install MUST wait while a meeting, dictation, conversation, task or import is running,
   say why, and be re-offered quietly when the app is idle; the app never relaunches into an update by itself.
@@ -84,6 +84,10 @@ live and how they are protected, what IT can enforce, and which network hosts th
 - **PLATFORM-FR-23**: Dictated text MUST be inserted only into the exact target that was focused when dictation began
   (same process instance, window, element, selection and document revision), never into a secure or non-editable
   field, at most once per prepared insertion; a refused or superseded draft is kept for the user.
+- **PLATFORM-FR-24**: The app MUST ship no third-party endpoint: no default Operator, no default Cloudflare AI
+  proxy, no update feed of its own. With none configured, Operator features (enrolment, heartbeat, usage reporting,
+  cloud speech relay, Cloudflare login) and the update check MUST make no request and say so; the reporting
+  disclosure is not shown. (Feature `specs/002-windows-intune-delivery/`, FR-004/FR-011.)
 
 ## Acceptance criteria
 
@@ -109,6 +113,9 @@ live and how they are protected, what IT can enforce, and which network hosts th
 | PLATFORM-AC-18 | A verified update is ready and a meeting is running | The user chooses Install and relaunch | Nothing relaunches and no install receipt is written | test `src/main/updater.lifecycle.test.ts` |
 | PLATFORM-AC-19 | An `egressAllowlist` is set | A request goes to an unlisted host, directly or via redirect | It fails like a dead network before that host is contacted | test `src/main/net/egress-guard.test.ts` |
 | PLATFORM-AC-20 | Dictation is running | Focus moves to another app before insertion | Insertion is refused and the draft is kept | test `src/main/features/desktop-contract/dictation-target-guard.test.ts` |
+| PLATFORM-AC-21 | No Operator configured | Heartbeat, usage reporting or enrolment runs | No request is made and nothing is queued; Settings shows "No Operator connected" | test `resources/metis/src/main/operator-default-url.contract.test.ts` |
+| PLATFORM-AC-22 | Default settings | Cloudflare is considered as a provider | No endpoint ships, so it is not ready and gets no request | test `resources/metis/src/shared/ipc.test.ts` |
+| PLATFORM-AC-23 | The build's feed is the shipped placeholder | The user opens About | No network call; it says no update feed is configured | test `resources/metis/src/main/updater.test.ts` |
 
 ## Out of scope
 
@@ -131,3 +138,4 @@ live and how they are protected, what IT can enforce, and which network hosts th
 | 2026-11-12 | First version (baseline from code) | — |
 | 2026-11-12 | Docs aligned with code; resolved doc gaps removed from open questions | — |
 | 2026-11-12 | Owner decisions recorded; comment/doc gaps fixed | — |
+| 2026-11-12 | No shipped Operator, AI proxy or update feed (PLATFORM-FR-14, FR-24, AC-21..23) | `002-windows-intune-delivery` |

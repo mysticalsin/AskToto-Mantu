@@ -10,8 +10,13 @@ const SCRIPT = join(__dirname, 'check-release.mjs')
 const XATTR_LINE = 'xattr -dr com.apple.quarantine "/Applications/Metis.app"\n'
 
 let dir: string
+let config: string
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'check-release-'))
+  // A configured feed, so these cases exercise the install-script gate rather than the update-channel preflight
+  // (the shipped electron-builder.yml carries the REPLACE-WITH placeholder since feature 002).
+  config = join(dir, 'electron-builder.fixture.yml')
+  writeFileSync(config, 'publish:\n  provider: generic\n  url: https://updates.example.test/metis/\n')
 })
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true })
@@ -19,10 +24,21 @@ afterEach(() => {
 
 function run() {
   return spawnSync(process.execPath, [SCRIPT], {
-    env: { ...process.env, ASKTOTO_ARTIFACTS_DIR: dir },
+    env: { ...process.env, ASKTOTO_ARTIFACTS_DIR: dir, ASKTOTO_BUILDER_CONFIG: config },
     encoding: 'utf8'
   })
 }
+
+describe('check-release update-channel preflight', () => {
+  it('refuses the shipped placeholder feed (feature 002: no feed of its own until Mantu hosts one)', () => {
+    const result = spawnSync(process.execPath, [SCRIPT], {
+      env: { ...process.env, ASKTOTO_ARTIFACTS_DIR: '', ASKTOTO_BUILDER_CONFIG: '' },
+      encoding: 'utf8'
+    })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('update channel is not configured')
+  })
+})
 
 describe('check-release install-script gate', () => {
   it('passes a directory holding only installers and feed metadata', () => {

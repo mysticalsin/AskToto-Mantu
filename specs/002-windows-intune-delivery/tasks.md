@@ -5,18 +5,18 @@ not code.
 
 ## Phase 1: Mantu-owned endpoints only (US4, P1)
 
-- [ ] T001 Test: with no Operator URL in settings/env, `resolveOperatorBaseUrl` is empty and enrolment, heartbeat,
+- [x] T001 Test: with no Operator URL in settings/env, `resolveOperatorBaseUrl` is empty and enrolment, heartbeat,
       ingest, model policy, integrations, speech policy and meeting participant make no request
-- [ ] T002 `src/shared/operator.ts`: `DEFAULT_OPERATOR_URL = ''`; verify `operator-overlay.ts`, `operator-ingest.ts`,
+- [x] T002 `src/shared/operator.ts`: `DEFAULT_OPERATOR_URL = ''`; verify `operator-overlay.ts`, `operator-ingest.ts`,
       `meeting-participant/runtime.ts` no-op on empty; update existing tests that pin the old default
-- [ ] T003 [P] `OperatorUrlField.tsx`: copy without a built-in address ("Not connected to an Operator")
-- [ ] T004 [P] Test + code: no built-in Cloudflare proxy URL (`ipc.ts`, `embedded-cloudflare-key.ts`)
-- [ ] T005 Test: with admin `disableAutoUpdate: true`, `checkForUpdateNow` returns a managed-by-IT message and makes
-      no network call
-- [ ] T006 `updater.ts` / `update-lifecycle.ts`: managed short-circuit; GitHub constants only used when that feed is
+- [x] T003 [P] `OperatorUrlField.tsx`: copy without a built-in address ("Not connected to an Operator")
+- [x] T004 [P] Test + code: no built-in Cloudflare proxy URL (`ipc.ts`, `embedded-cloudflare-key.ts`)
+- [x] T005 Test: with admin `disableAutoUpdate: true`, `checkForUpdateNow` returns a managed-by-IT message and makes
+      no network call (already true and tested in `updater.test.ts`; added the no-feed case)
+- [x] T006 `updater.ts` / `update-lifecycle.ts`: managed short-circuit; GitHub constants only used when that feed is
       configured
-- [ ] T007 `electron-builder.yml`: `publish` off the developer's repo (generic, Mantu placeholder)
-- [ ] T008 Typecheck + affected tests; update `docs/NETWORK-EGRESS.md`, `docs/PLATFORM-MAP.md`
+- [x] T007 `electron-builder.yml`: `publish` off the developer's repo (generic, Mantu placeholder)
+- [x] T008 Typecheck + affected tests; update `docs/NETWORK-EGRESS.md`, `docs/PLATFORM-MAP.md`
 
 ## Phase 2: Intune package (US1, US3, P1)
 

@@ -911,15 +911,11 @@ const BundledLocalModelIdSchema = z.preprocess(
 )
 
 /**
- * The operator-deployed Worker Métis talks to by default. A URL, never a credential: the Cloudflare
- * account token lives as a Wrangler secret ON this Worker and never ships, which is the whole reason
- * the Worker exists. Shipping the endpoint means a user pastes one string (their METIS_PROXY_KEY)
- * instead of two, and an org can still override it per install through managed config.
- *
- * Verified live before being pinned here: GET /health returns configured:true, an unauthenticated POST
- * returns 401, and an authenticated one streams SSE frames back.
+ * The Cloudflare Worker endpoint Métis uses by default: none (feature 002, Mantu-owned endpoints only). An
+ * organisation that deploys its own Worker (cloudflare-proxy/) sets `cloudflareBaseUrl` through managed config or
+ * Settings; until then the Cloudflare provider is not ready and never gets a request.
  */
-export const METIS_WORKER_URL = 'https://metis-cloudflare-proxy.tony-walteur.workers.dev/v1'
+export const METIS_WORKER_URL = ''
 
 export const BaseSettingsSchema = z.object({
   // Default provider: Cloudflare (Tony, 2026-08-21), replacing NVIDIA NIM (2026-08-14). One endpoint the
@@ -1471,7 +1467,7 @@ export const PublicSettingsSchema = BaseSettingsSchema.extend({
   /** Non-secret transport readiness. Raw Operator credentials never reach the renderer. */
   operatorConfigured: z.boolean().optional(),
   operatorLegacyCredentialConfigured: z.boolean().optional(),
-  operatorReporting: z.enum(['off-by-policy', 'pending', 'enrolled', 'revoked']).optional(),
+  operatorReporting: z.enum(['off-by-policy', 'not-configured', 'pending', 'enrolled', 'revoked']).optional(),
   /** Active provider is actually usable (key present AND any provider-specific setup done) — drives the
    *  "add your key" CTA so it only shows when the app genuinely can't answer yet. */
   /** MQA-261: this build shipped a Cloudflare key, so a user who removed theirs can get it back.

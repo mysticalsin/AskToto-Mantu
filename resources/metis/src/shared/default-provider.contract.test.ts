@@ -50,11 +50,12 @@ describe('MQA-219 — the default provider is one decision, in one state, and is
     expect(url.replace(/\/+$/, '')).toMatch(/\/v1$/)
   })
 
-  it('Cloudflare is the always-on default; Local AI routing is opt-in (weights still download on open)', () => {
-    // Cloudflare ships with a Worker URL (+ optional embedded key). Local routing stays off until the
-    // user turns it on; the weight download is independent and starts whenever the app opens.
+  it('Cloudflare is the registry default but ships no endpoint; Local AI routing is opt-in', () => {
+    // Feature 002: no AI proxy ships, so Cloudflare answers only once IT or the user sets an endpoint; Mantu PCs get
+    // `provider: dust` from the Intune policy. Local routing stays off until the user turns it on; the weight
+    // download is independent and starts whenever the app opens.
     expect(DEFAULT_SETTINGS.provider).toBe('cloudflare')
-    expect(DEFAULT_SETTINGS.cloudflareBaseUrl).toMatch(/^https:\/\//)
+    expect(DEFAULT_SETTINGS.cloudflareBaseUrl).toBe('')
     expect(DEFAULT_SETTINGS.localLlm.enabled).toBe(false)
     expect(DEFAULT_SETTINGS.localLlm.fallback).toBe(false)
   })

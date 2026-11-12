@@ -6,7 +6,7 @@
  *
  * Reads the token ONLY from the environment, never from a file or from source:
  *   - METIS_OPERATOR_ENROLL_TOKEN        `METIS-ENR-1.<kid>.<secret>`
- *   - METIS_OPERATOR_ENROLL_URL          optional; defaults to DEFAULT_OPERATOR_URL (src/shared/operator.ts)
+ *   - METIS_OPERATOR_ENROLL_URL          required with a token (no Operator ships; DEFAULT_OPERATOR_URL is empty)
  *   - with `--qa`, METIS_OPERATOR_ENROLL_TOKEN_QA and METIS_OPERATOR_ENROLL_URL_QA instead (the QA lane's
  *     staging-channel token, bound to the staging URL).
  *
@@ -62,6 +62,9 @@ export function embedOperatorEnrollToken(options = {}) {
     )
   }
   const operatorUrl = normalizeOperatorUrl(env[urlVar]) || defaultOperatorUrl()
+  if (!operatorUrl) {
+    throw new Error(`[embed:operator-enroll] ${urlVar} is required: no Operator ships with Métis, so a token needs its URL`)
+  }
   if (!/^https:\/\//i.test(operatorUrl)) {
     throw new Error(`[embed:operator-enroll] ${urlVar} must be an https:// URL`)
   }

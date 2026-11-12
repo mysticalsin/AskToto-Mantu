@@ -18,7 +18,7 @@ local profile for the server intelligence plane.
 | Role | Can |
 |---|---|
 | Owner / admin (browser) | Sign in to the Operator console; approve and revoke seats; mint licences and enrolment tokens; pause enrolment; review sessions, events and audit; export tables; set meeting-bot switches |
-| Métis desktop seat | Enrol, heartbeat, report usage metadata, fetch skill packs and integrations, register meetings for the note-taker, stream cloud speech; call the AI proxy |
+| Métis desktop seat | Only when an Operator / proxy URL is configured (none ships, feature 002): enrol, heartbeat, report usage metadata, fetch skill packs and integrations, register meetings for the note-taker, stream cloud speech; call the AI proxy |
 | Operator of the proxy / license server | Set secrets, rotate or revoke keys, administer licences |
 | Meeting participant | See the bot's announcement and stop it from the meeting chat |
 
@@ -148,3 +148,4 @@ local profile for the server intelligence plane.
 | 2026-11-12 | First version (baseline from code) | — |
 | 2026-11-12 | Docs aligned with code; resolved doc gaps removed from open questions | — |
 | 2026-11-12 | Owner decisions recorded; comment/doc gaps fixed | — |
+| 2026-11-12 | Desktop reaches these services only when configured; none ships (feature 002) | `002-windows-intune-delivery` |

@@ -105,8 +105,9 @@ describe('estimateCacheCost', () => {
 })
 
 describe('cloudflareConnectHref', () => {
-  it('defaults to the live Operator connect path', () => {
-    expect(cloudflareConnectHref({}, {})).toBe(`${DEFAULT_OPERATOR_URL}/cloudflare/connect`)
+  it('has no connect path when no Operator is configured (none ships, feature 002)', () => {
+    expect(DEFAULT_OPERATOR_URL).toBe('')
+    expect(cloudflareConnectHref({}, {})).toBeNull()
   })
 
   it('uses Settings operatorUrl when https', () => {
@@ -121,11 +122,11 @@ describe('cloudflareConnectHref', () => {
 })
 
 describe('resolveOperatorBaseUrl', () => {
-  it('falls back to DEFAULT when Settings and env are empty or whitespace', () => {
-    expect(resolveOperatorBaseUrl({}, {})).toBe(DEFAULT_OPERATOR_URL)
-    expect(resolveOperatorBaseUrl({ operatorUrl: '' }, {})).toBe(DEFAULT_OPERATOR_URL)
-    expect(resolveOperatorBaseUrl({ operatorUrl: '   ' }, {})).toBe(DEFAULT_OPERATOR_URL)
-    expect(resolveOperatorBaseUrl({}, { METIS_OPERATOR_URL: '   ' })).toBe(DEFAULT_OPERATOR_URL)
+  it('resolves to no Operator when Settings and env are empty or whitespace (none ships)', () => {
+    expect(resolveOperatorBaseUrl({}, {})).toBe('')
+    expect(resolveOperatorBaseUrl({ operatorUrl: '' }, {})).toBe('')
+    expect(resolveOperatorBaseUrl({ operatorUrl: '   ' }, {})).toBe('')
+    expect(resolveOperatorBaseUrl({}, { METIS_OPERATOR_URL: '   ' })).toBe('')
   })
 
   it('prefers Settings, then METIS_OPERATOR_URL, and strips a trailing slash', () => {
@@ -144,15 +145,14 @@ describe('resolveOperatorBaseUrl', () => {
 })
 
 describe('operatorUrlConfigured', () => {
-  it('falls back to DEFAULT_OPERATOR_URL so seats can heartbeat without Settings', () => {
-    expect(resolveOperatorBaseUrl({}, {})).toBe(DEFAULT_OPERATOR_URL)
-    expect(operatorUrlConfigured({})).toBe(true)
-    expect(operatorUrlConfigured({ operatorUrl: '' })).toBe(true)
-    expect(operatorUrlConfigured({ operatorUrl: '   ' })).toBe(true)
+  it('is configured only when Settings or env names an https Operator (none ships)', () => {
+    expect(operatorUrlConfigured({}, {})).toBe(false)
+    expect(operatorUrlConfigured({ operatorUrl: '' }, {})).toBe(false)
+    expect(operatorUrlConfigured({ operatorUrl: '   ' }, {})).toBe(false)
     expect(operatorUrlConfigured({ operatorUrl: 'http://localhost' })).toBe(false)
     expect(operatorUrlConfigured({ operatorUrl: 'https://metis-operator.example.workers.dev' })).toBe(true)
     expect(operatorUrlConfigured({}, { METIS_OPERATOR_URL: 'https://op.example.workers.dev' })).toBe(true)
-    expect(operatorUrlConfigured({}, { METIS_OPERATOR_URL: '   ' })).toBe(true)
+    expect(operatorUrlConfigured({}, { METIS_OPERATOR_URL: '   ' })).toBe(false)
   })
 
   it('never sends Ask text, including persisted legacy opt-ins and managed explicit URLs', () => {
