@@ -857,6 +857,7 @@ import { EncryptedImportJobStore } from './import-job-store'
 import { createImportMeetingWriteAdapters } from './import-meeting-write-adapters'
 import { allowsSpeculativeLocalWork } from './import-memory-pressure'
 import { bundledFfmpegPath, startFfmpegDecode, type FfmpegDecoder } from './ffmpeg-decoder'
+import { sameFileDocument } from './file-url'
 import {
   saveMeeting,
   meetingDurationMin,
@@ -1697,7 +1698,7 @@ function assertDecoderSender(event: Electron.IpcMainInvokeEvent | Electron.IpcMa
 function isDecoderSender(event: Electron.IpcMainEvent): boolean {
   if (!decoderWin || decoderWin.isDestroyed() || event.sender !== decoderWin.webContents) return false
   const frame = event.senderFrame
-  if (!frame || frame.parent !== null || !decoderExpectedUrl || frame.url !== decoderExpectedUrl) return false
+  if (!frame || frame.parent !== null || !decoderExpectedUrl || !sameFileDocument(frame.url, decoderExpectedUrl)) return false
   return true
 }
 
