@@ -36,7 +36,7 @@
   },
   "FF-04": {
     "src/main/auth.ts": 973,
-    "src/main/brain/corrections.ts": 1633,
+    "src/main/brain/corrections.ts": 1646,
     "src/main/brain/ingest.ts": 2717,
     "src/main/brain/publish.ts": 953,
     "src/main/brain/store.ts": 1061,
@@ -47,7 +47,7 @@
     "src/main/transcripts.ts": 968,
     "src/renderer/src/App.tsx": 4565,
     "src/renderer/src/components/Bar.tsx": 942,
-    "src/renderer/src/components/BrainRecordPage.tsx": 810,
+    "src/renderer/src/components/BrainRecordPage.tsx": 811,
     "src/renderer/src/components/BrainView.tsx": 1229,
     "src/renderer/src/components/OnboardingExperience.tsx": 1630,
     "src/renderer/src/components/RecallView.tsx": 931,
@@ -56,7 +56,7 @@
     "src/renderer/src/features/settings/DustSetup.tsx": 924,
     "src/renderer/src/features/settings/SettingsRoot.tsx": 972,
     "src/renderer/src/lib/listen.ts": 2936,
-    "src/shared/ipc.ts": 2160
+    "src/shared/ipc.ts": 2156
   },
   "FF-05a": {
     "src/main/apple-speech.ts": 2,
