@@ -1,0 +1,157 @@
+# Listen
+
+**Area id**: `LISTEN` · **Status**: Draft · **Last updated**: 2026-11-12
+**Code** (under `resources/metis/`): `src/renderer/src/lib/listen*.ts`, `src/renderer/src/lib/cloud-speech-consent.ts`,
+`src/main/listening-state-ipc.ts`, `src/main/meeting-start-*.ts`, `src/main/capture-permissions/`, `src/main/cloud-stt/`,
+`src/main/parakeet*.ts`, `src/main/whisper-asr-host.ts`, `src/main/apple-speech.ts`, `src/main/speaker-*.ts`,
+`src/main/voice/`, `src/shared/voice/`, `src/main/features/{dictation,translation,spoken-replies,suggestions,session-context}/`,
+renderer `CloudSpeechConsent*.tsx`, `CommandListeningPill.tsx`, `CommandSpeechPanel.tsx`; `docs/asr/QUALITY.md`
+· **UI rules**: `resources/metis/DESIGN.md` (Chrome, Island Y, Copy)
+
+## Purpose
+
+Turn a live meeting (your microphone and the other side's system audio) into a live transcript on the device or through a
+cloud speech service the user consented to, and act on it during the meeting: auto-answers, translation, voice commands,
+dictation into other apps and spoken replies.
+
+## Who uses it
+
+| Role | Can |
+|---|---|
+| Meeting attendee (signed in) | Start, pause, resume and stop Listen; pick audio source, engine and language; read the live transcript; get auto-answers and translations |
+| Any signed-in user outside a meeting | Dictate into the focused field of another app; speak a voice command; hear spoken replies to Ask |
+| Organisation admin (managed profile) | Force cloud-only speech, lock settings (managed keys), set the translation/model policy |
+
+## Requirements
+
+**Start, stop, pause**
+
+- **LISTEN-FR-1**: The system MUST start Listen only for a signed-in user, from a real user activation in the main window
+  (single-use start grant); a refused start MUST leave nothing listening and record a content-free `meeting.start` audit
+  reason.
+- **LISTEN-FR-2**: The system MUST show that recording is active (tray recording state) and block system sleep while
+  listening, and clear both on Stop.
+- **LISTEN-FR-3**: A Start clicked while a Stop is still draining MUST tell the user to wait, not re-enter Stop; a Start
+  that leaves nothing listening and nothing visible MUST show a "try again" notice within a few seconds.
+- **LISTEN-FR-4**: Pause MUST stop audio reaching transcription without releasing the capture tracks; Resume MUST
+  continue the same meeting. A cloud session MUST finish its in-flight audio before Pause completes, or Listen stops with
+  a message.
+- **LISTEN-FR-5**: Stop MUST flush the remaining audio into the transcript before reporting drained, and MUST release the
+  on-device speech and speaker helpers.
+- **LISTEN-FR-6**: Listening MUST stop when the screen locks, the computer sleeps or sign-in ends, with a message naming
+  the cause; the transcript MUST be saved unless sign-in ended.
+
+**Audio capture**
+
+- **LISTEN-FR-7**: The user MUST be able to capture microphone only, system audio only, or both (default both). Each side
+  MUST be captured independently, so a system-audio failure never stops a working microphone.
+- **LISTEN-FR-8** (macOS): System audio MUST be captured through a screen-capture stream and needs Screen Recording
+  permission; when it is denied, held by another build or needs a relaunch, the app MUST say so instead of retrying.
+- **LISTEN-FR-9** (Windows): System audio MUST be captured as loopback of the default output device; failure copy MUST
+  point to the default output device, not to Screen Recording.
+- **LISTEN-FR-10**: A start where no side came up MUST show a message classified by cause (microphone busy, no
+  microphone, permission, per platform). A lost track mid-meeting (device change, sleep) MUST show a "reconnecting" note
+  and recover automatically; a silent other side for 20 s MUST show a per-platform hint.
+
+**Speech recognition**
+
+- **LISTEN-FR-11**: On-device engines MUST be Parakeet (sherpa-onnx), Whisper, and Apple Speech (macOS only, opt-in). A
+  fresh profile MUST default to Parakeet at 8 GiB RAM or less (or unknown RAM) and Whisper above; an existing choice is
+  kept.
+- **LISTEN-FR-12**: The packaged live Whisper model MUST be named accurately (Whisper base); the larger Whisper model
+  applies to imports only and MUST never be presented as the live model.
+- **LISTEN-FR-13**: Language MUST be auto-detected unless pinned; a first pin and a later switch each need the same
+  number of confirming probes. Live captions MUST show provisional partials that are replaced when the turn ends.
+- **LISTEN-FR-14**: When transcription falls behind, oldest audio MUST be dropped first (protecting each speaker's newest
+  window) and the user MUST be told the transcript may have gaps. Loopback echo of the user's own speech MUST be dropped.
+
+**Cloud speech**
+
+- **LISTEN-FR-15**: Before any cloud speech capture the system MUST show a consent dialog naming the service and the
+  tracks (microphone / system audio) and asking the user to confirm they may share other participants' speech; the
+  consent covers that capture only and is refused if engine or source changed since.
+- **LISTEN-FR-16**: When cloud speech is unavailable (offline, not enrolled, route not ready) and the on-device backup is
+  ready, the meeting MUST start on-device with no cloud consent asked and a visible note; under a managed cloud-only
+  profile it MUST never fall back to a local engine and MUST show an honest error.
+- **LISTEN-FR-17**: Cloud provider credentials MUST stay in the main process; a dropped cloud track MUST show
+  "reconnecting" per side and, once its retry budget is spent, that the side stopped. A language change during a cloud
+  session applies at the next start, and the app MUST say so.
+- **LISTEN-FR-18**: Each committed cloud-final line MUST be written to an encrypted local journal so a crash loses at
+  most the line in flight.
+
+**Speakers and session context**
+
+- **LISTEN-FR-19**: The other side's turns MUST get stable session labels ("Speaker 1", "Speaker 2", …) on the device,
+  unless speaker identification is turned off. Voiceprints MUST NOT persist beyond the meeting unless the user turned on
+  Save voiceprints (default off).
+- **LISTEN-FR-20**: A corrected or retracted transcript line MUST mark outputs that used it (answers, translations) as
+  outdated.
+
+**During the meeting**
+
+- **LISTEN-FR-21**: With Auto-answer on (default) and a provider ready, a complete question or objection from the other
+  side (EN, FR, PT-BR, ES) MUST draft an answer, at most once per cooldown (`suggestEverySec`, 5–120 s).
+- **LISTEN-FR-22**: Live translation MUST be off by default (targets EN, FR, PT-BR, ES); each final line is translated
+  once, a correction withdraws and retranslates, and the original transcript is never changed. Routing follows the
+  organisation's signed model policy; a local-only organisation is never sent to the cloud.
+- **LISTEN-FR-23**: Suggestions (G67) MUST only read sources the owner already granted (today's calendar, remembered
+  preferences) and MUST never write through a connector.
+
+**Outside the meeting**
+
+- **LISTEN-FR-24**: Dictation (hold or double-tap the chord) MUST insert recognized text only into the field focused at
+  start, only if it is still the same, editable, non-secure field; otherwise nothing is inserted and the draft is kept
+  in an encrypted journal and offered once after a crash. Dictation MUST be refused while a meeting is recording and
+  capped at 15 s per turn. (macOS: Accessibility; Windows: UI Automation, never the clipboard.)
+- **LISTEN-FR-25**: Voice commands and the command speech panel MUST always recognize with the bundled Parakeet,
+  whatever engine meetings use; actions run, ask for confirmation or are refused by reversibility.
+- **LISTEN-FR-26**: Spoken replies MUST be off by default, read only the assistant's answer with an approved installed
+  voice (macOS system voices; Windows SAPI), never speak while a meeting records, and stop at once on any new user input.
+
+## Acceptance criteria
+
+| Id | Given | When | Then | Checked by |
+|---|---|---|---|---|
+| LISTEN-AC-1 | User is signed out | A Start request reaches main | Nothing changes state and a `not-authenticated` start audit is recorded | test `src/main/listening-state-ipc.test.ts` |
+| LISTEN-AC-2 | A Stop is draining | User clicks Start | The app says to wait; no new start and no second Stop | test `src/renderer/src/lib/listen-toggle.test.ts` |
+| LISTEN-AC-3 | Fresh profile, 8 GiB RAM or unknown RAM | Settings are created | Engine is Parakeet; above 8 GiB it is Whisper | test `src/shared/asr-hardware-preference.test.ts` |
+| LISTEN-AC-4 | Source "both", system audio fails | Listen starts | Listening continues on the microphone with a note naming the missing side | by hand |
+| LISTEN-AC-5 | macOS, Screen Recording denied, source "system" | Listen starts | Message says to grant Screen Recording; on Windows it names the default output device instead | test `src/renderer/src/lib/listen-notes.test.ts` |
+| LISTEN-AC-6 | Broker cloud speech healthy, online | User starts Listen | Consent dialog shows service and tracks; nothing captured until "Allow and start" | test `src/renderer/src/lib/cloud-speech-consent.test.ts` |
+| LISTEN-AC-7 | Offline, on-device backup ready | User starts Listen | Meeting starts on-device, no consent dialog | test `src/renderer/src/lib/cloud-speech-consent.test.ts` |
+| LISTEN-AC-8 | Managed cloud-only profile, cloud unavailable | User starts Listen | No local engine starts; an honest error is shown | test `src/renderer/src/lib/cloud-speech-consent.test.ts` |
+| LISTEN-AC-9 | Listening | Screen locks | Listening stops with "stopped when your Mac/PC locked" and the transcript is saved | test `src/renderer/src/lib/listen-notes.test.ts` (copy); save by hand |
+| LISTEN-AC-10 | Fresh install, speaker ID on | A meeting with a remote voice ends | Lines are labelled "Speaker 1"; no voiceprint file is written | test `src/main/speaker-id-off-switch.test.ts` |
+| LISTEN-AC-11 | Translation target "off" | A final line arrives | No translation call is made | test `src/main/features/translation/translation-channel.test.ts` |
+| LISTEN-AC-12 | Translation delivered for a line | The line is corrected | The old translation is withdrawn and the new revision translated | test `src/main/features/translation/translation-channel.test.ts` |
+| LISTEN-AC-13 | A meeting is recording | User holds the dictation chord | Dictation fails with reason `meeting_recording`; no microphone opens | test `src/main/features/dictation/dictation-session.test.ts` |
+| LISTEN-AC-14 | Focus moved to another field before insertion | Dictation finishes | Nothing is inserted; the draft is kept | test `src/main/features/dictation/dictation-session.test.ts` |
+| LISTEN-AC-15 | Windows | Dictation inserts text | Insertion never pastes or touches the clipboard | test `src/main/features/dictation/dictation-insert-win.test.ts` |
+| LISTEN-AC-16 | Spoken replies on, a meeting recording | An Ask answer completes | Nothing is spoken; state says muted for `meeting` | test `src/main/features/spoken-replies/spoken-replies-service.test.ts` |
+| LISTEN-AC-17 | Auto-answer on, provider ready, listening | The other side asks a complete question | An answer card is drafted once within the cooldown | by hand |
+| LISTEN-AC-18 | Listening, Pause pressed for over 20 s | User resumes | No false "not hearing the other side" note appears during the pause | by hand |
+
+## Out of scope
+
+- Saving, recap, history, import and export of the meeting record (MEETINGS).
+- Speech model download, offload and the speech pack (components / onboarding).
+- Screen capture and screen OCR other than the screen stream that carries macOS system audio.
+- The Ask pipeline itself and provider routing (only how Listen feeds it).
+
+## Open questions
+
+- `dictation-session.ts` header still says the insertion port is "unsupported in production until G23", but
+  `dictation-runtime.ts` wires the macOS and Windows ports. Spec follows code; the comment should be corrected.
+  [NEEDS CLARIFICATION]
+- Settings schema default `asrEngine` is `parakeet`, while fresh profiles pick by RAM (QUALITY.md). Confirm the schema
+  default is meant only as the legacy fallback. [NEEDS CLARIFICATION]
+- `asrQuality` still defaults to `best` though packaged live Whisper is always base; decide whether to retire the key.
+  [NEEDS CLARIFICATION]
+- No automated check covers live bilingual capture or loopback quality on real hardware (QUALITY.md says import tests
+  do not prove it).
+
+## Changes
+
+| Date | Change | Feature folder |
+|---|---|---|
+| 2026-11-12 | First version (baseline from code) | — |

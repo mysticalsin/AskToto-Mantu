@@ -1,0 +1,137 @@
+# Settings and platform
+
+**Area id**: `PLATFORM` · **Status**: Draft · **Last updated**: 2026-11-12
+**Code** (under `resources/metis/`): `src/main/store.ts`, `src/main/secrets.ts`, `src/main/settings/`, `src/main/auth.ts`,
+`src/main/auth-enforcement.ts`, `src/main/win-security.ts`, `src/main/license/`, `src/main/license.ts`,
+`src/main/updater.ts`, `src/main/update/`, `src/main/lifecycle/` (startup gate, quit, login item), `src/main/net/`,
+`src/main/features/desktop-contract/`, `src/shared/platform-support.ts`, renderer `features/settings/**`,
+`components/Settings.tsx`, `components/LicenseGate.tsx`; `electron-builder.yml`, `electron-builder.win.yml`;
+`docs/PLATFORM-MAP.md`, `docs/WINDOWS.md`, `docs/NETWORK-EGRESS.md`, `docs/ENTERPRISE-DEPLOY-WINDOWS.md`, `README.md`
+(Security & privacy) · **UI rules**: `resources/metis/DESIGN.md` (Chrome, Copy)
+
+## Purpose
+
+The ground the overlay stands on: how the app starts, stops and updates on macOS and Windows, where settings and keys
+live and how they are protected, what IT can enforce, and which network hosts the app may reach.
+
+## Who uses it
+
+| Role | Can |
+|---|---|
+| User | Change settings, sign in, check for and install updates, recover an unreadable encrypted profile |
+| IT administrator | Deploy a managed-config (per-user or machine-wide), lock keys, force sign-in, freeze or redirect updates, restrict network hosts |
+| Release owner | Ship installers per OS; publish the update feed |
+
+## Requirements
+
+- **PLATFORM-FR-1**: On launch the system MUST refuse to start below macOS 14.4 or Windows 10 version 1809, showing
+  one sentence naming the minimum version and quitting before taking the single-instance lock or touching user data.
+  An unreadable OS version MUST NOT block startup.
+- **PLATFORM-FR-2**: Only one instance MUST run per profile. A second launch MUST quit without booting anything; the
+  running instance reveals its window and receives only the second launch's arguments (deep-link handoff).
+- **PLATFORM-FR-3**: Closing every window MUST NOT quit the app (it stays in the tray). On quit during a live meeting the
+  system MUST ask the overlay to flush the meeting and quit on its acknowledgement or after at most 12 seconds.
+- **PLATFORM-FR-4**: Launch at login MUST follow the OS as the authority: the app never re-enables a login item the
+  user turned off in system settings, and switches the OS item off when the setting is off.
+- **PLATFORM-FR-5**: User settings MUST be stored per user as overrides only, encrypted at rest with AES-256-GCM;
+  legacy plaintext settings are read and re-written encrypted.
+- **PLATFORM-FR-6**: When the settings file exists but cannot be read, the system MUST keep a copy of its bytes,
+  serve conservative defaults and refuse further settings writes rather than overwrite the only copy.
+- **PLATFORM-FR-7**: The master key MUST never be silently regenerated over existing encrypted data. (Windows) In the
+  packaged app it is wrapped with DPAPI and bound to the signed-in Windows account; from another account the app fails
+  closed and names the credential store. (macOS) In the packaged app it is kept in the login Keychain, falling back to
+  a key file in the profile when the Keychain does not answer. A recovery action archives the unreadable files and
+  starts a fresh profile without deleting anything.
+- **PLATFORM-FR-8**: Provider keys MUST NOT reach the overlay; it only sees whether a key is set.
+- **PLATFORM-FR-9**: A settings change coming from the overlay MUST NOT set the meetings folder (folder picker only) or
+  the license server address, nor license, Operator entitlement or MCP connection state; changing a provider's base
+  URL (custom, Cloudflare, Dust) MUST disconnect that provider's stored credential.
+- **PLATFORM-FR-10**: Managed-config MUST be read from the per-user profile and from a machine-wide file
+  (macOS `/Library/Application Support/Métis/`, Windows `%ProgramData%\Métis\`); machine values win. Keys listed as
+  locked MUST be dropped from every user write, and each Settings switch for a locked key is disabled with "Managed by
+  your organization".
+- **PLATFORM-FR-11** (Windows): The machine-wide managed-config MUST be honoured only when it is owned by an
+  administrator or SYSTEM principal and grants write to no other principal; otherwise it is ignored.
+- **PLATFORM-FR-12**: Privileged actions MUST require a signed-in Microsoft (Entra) session when SSO is configured or
+  when sign-in is forced (`requireAuth` in managed-config or the environment). A packaged build with no SSO
+  configuration MUST wall the app unless the machine-wide policy sets `allowNoSso` (the per-user file cannot).
+  The tenant id MUST be a single-tenant GUID.
+- **PLATFORM-FR-13**: Device licensing MUST stay compiled off: no license gate, no activation form and no heartbeat,
+  whatever `licenseGateEnabled` a setting or managed-config holds.
+- **PLATFORM-FR-14**: The installed app (Windows NSIS, macOS dmg/zip) MUST check for updates at launch and every
+  6 hours and offer only a non-draft, non-prerelease release newer than the running version. Download and install
+  are separate steps; a downloaded update is verified (size and hash) before it is offered.
+- **PLATFORM-FR-15**: An update install MUST wait while a meeting, dictation, conversation, task or import is running,
+  say why, and be re-offered quietly when the app is idle; the app never relaunches into an update by itself.
+- **PLATFORM-FR-16**: The portable exe, the Microsoft Store (APPX) package, a Mac App Store build and an unpackaged run
+  MUST NOT self-update; Settings › About says where updates come from. A machine-wide `disableAutoUpdate: true` freezes
+  updates and `updateFeedUrl` (https only) points the updater at the organisation's feed.
+- **PLATFORM-FR-17**: On the first launch after an update the system MUST re-verify its native helpers; on failure it
+  quarantines them and tells the user how to reinstall the previous version.
+- **PLATFORM-FR-18**: With an `egressAllowlist` set, the system MUST refuse every host not listed (exact or `*.`
+  wildcard; loopback always allowed; `[]` = loopback only) on both the main-process fetch and the browser session,
+  including redirect hops, failing like a dead network and auditing each refused host once per session by hostname.
+  With no key, nothing is restricted. Child processes and raw library sockets are not covered.
+- **PLATFORM-FR-19**: Main-process traffic MUST follow the system or environment proxy (PAC included) without
+  blocking startup on a slow resolver; SOCKS proxies are not used. It MUST trust the OS certificate store in addition
+  to the bundled roots.
+- **PLATFORM-FR-20**: Crash reports MUST stay on the device (no upload, no analytics SDK).
+- **PLATFORM-FR-21**: Every visible window MUST be hidden from screen capture by default in packaged builds; an
+  environment override cannot turn this off in a packaged build, only the user's setting can.
+- **PLATFORM-FR-22**: Installers per OS MUST be: (Windows) a per-user NSIS installer that lets the user choose the
+  folder and adds a desktop shortcut, a portable exe and an APPX package; (macOS) one universal dmg and zip with no
+  Dock icon.
+- **PLATFORM-FR-23**: Dictated text MUST be inserted only into the exact target that was focused when dictation began
+  (same process instance, window, element, selection and document revision), never into a secure or non-editable
+  field, at most once per prepared insertion; a refused or superseded draft is kept for the user.
+
+## Acceptance criteria
+
+| Id | Given | When | Then | Checked by |
+|---|---|---|---|---|
+| PLATFORM-AC-1 | Windows older than 10 version 1809 | The app launches | The Windows minimum-version sentence shows once and the app quits without taking the lock | test `src/main/lifecycle/startup-gate.test.ts` |
+| PLATFORM-AC-2 | Métis is running | It is launched a second time | The second launch quits without booting; the first reveals itself and gets only the argv | test `src/main/lifecycle/startup-gate.test.ts` |
+| PLATFORM-AC-3 | Settings says launch at login on, the OS item is off | The app boots | The OS item stays off | test `src/main/lifecycle/login-item-reconcile.test.ts` |
+| PLATFORM-AC-4 | A meeting is live | The user quits and the overlay never acknowledges | The overlay is asked to flush and the app quits at the 12 s ceiling | test `src/main/lifecycle/app-quit-lifecycle.test.ts` |
+| PLATFORM-AC-5 | Context documents and profile are saved | The settings file is read from disk | Neither appears as plaintext | test `src/main/store.test.ts` |
+| PLATFORM-AC-6 | The settings file exists but cannot be read | A settings write is attempted | The write fails closed and saved overrides are not erased | test `src/main/settings-persistence.mqa.test.ts` |
+| PLATFORM-AC-7 (Windows) | A DPAPI-wrapped profile opened from a different Windows account | A settings write is attempted | It is refused; key and ciphertext stay byte-intact | test `src/main/windows-keystore-dpapi.test.ts` |
+| PLATFORM-AC-8 | A custom, Cloudflare or Dust key is stored | The overlay sends a different base URL | That provider's credential is disconnected | test `src/main/settings/settings-set-guards.test.ts` |
+| PLATFORM-AC-9 | Any state | The overlay sends `meetingsFolder` or `licenseServerUrl` | Those keys are dropped; other keys in the patch apply | test `src/main/settings/settings-set-guards.test.ts` |
+| PLATFORM-AC-10 | Managed-config locks a key | The user changes that key | The change is dropped | test `src/main/store.test.ts` |
+| PLATFORM-AC-11 (Windows) | A standard user planted the machine managed-config | The app reads policy | The file is not trusted | test `src/main/win-security.test.ts` |
+| PLATFORM-AC-12 | Packaged build, no SSO config, `allowNoSso` only in the per-user file | A privileged action is requested | It is blocked and the sign-in wall shows | test `src/main/auth.no-sso-packaged.test.ts` |
+| PLATFORM-AC-13 | Managed-config sets `requireAuth: true`, SSO unconfigured | The user is signed out | Privileged actions are refused | test `src/main/auth.test.ts` |
+| PLATFORM-AC-14 | License enforcement is compiled off | The build is checked | Both switches are off together and the enterprise example policy sets no `licenseGateEnabled` | test `src/renderer/src/license-enforcement-drift.contract.test.ts` |
+| PLATFORM-AC-15 | A Store (APPX) package or an admin-frozen fleet | The user checks for updates | The release feed is never contacted | test `src/main/updater.test.ts` |
+| PLATFORM-AC-16 | The feed's Latest is a draft or prerelease | The user checks or chooses Update now | No update is offered or downloaded | test `src/main/updater.test.ts` |
+| PLATFORM-AC-17 | An update is offered during a meeting | The meeting ends | It downloads only once the app is idle | test `src/main/updater.lifecycle.test.ts` |
+| PLATFORM-AC-18 | A verified update is ready and a meeting is running | The user chooses Install and relaunch | Nothing relaunches and no install receipt is written | test `src/main/updater.lifecycle.test.ts` |
+| PLATFORM-AC-19 | An `egressAllowlist` is set | A request goes to an unlisted host, directly or via redirect | It fails like a dead network before that host is contacted | test `src/main/net/egress-guard.test.ts` |
+| PLATFORM-AC-20 | Dictation is running | Focus moves to another app before insertion | Insertion is refused and the draft is kept | test `src/main/features/desktop-contract/dictation-target-guard.test.ts` |
+
+## Out of scope
+
+- Provider routing, keys per provider and model choice (Ask area); speech engines and cloud speech consent (Listen area).
+- The Operator, Cloudflare proxy and license server themselves (Services area).
+- Build, signing and release mechanics (scripts, CI): this spec only states what each installer does for the user.
+- The legacy native SwiftUI sources under `native-app/` (not a delivery target).
+
+## Open questions
+
+- `docs/NETWORK-EGRESS.md` says the app does not read the OS certificate store for MCP or Graph connections; the code
+  now adds OS roots to all main-process Node networking (`net/system-ca.ts`). Spec follows code; the doc needs
+  updating. `[NEEDS CLARIFICATION]`
+- `requireAuth` is honoured from the per-user managed-config, while `allowNoSso` is honoured only from the machine
+  file. Intended (the user file can only tighten), or should both be machine-only? `[NEEDS CLARIFICATION]`
+- Windows 10 1809 is an assumed floor (`platform-support.ts`), not checked on older Windows 10 builds.
+- `startUpdateDownload`'s comment says auto-download is on; the code turns it off and downloads on idle or on request.
+  Spec follows code.
+- `docs/ENTERPRISE-DEPLOY-WINDOWS.md` asks to verify installer lifecycle, rollback and profile preservation on real
+  hardware; no automated check covers the installed NSIS/APPX/dmg behaviour (PLATFORM-FR-22).
+
+## Changes
+
+| Date | Change | Feature folder |
+|---|---|---|
+| 2026-11-12 | First version (baseline from code) | — |
