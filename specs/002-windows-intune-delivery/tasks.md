@@ -47,6 +47,10 @@ not code.
 
 ## Phase 5: Pilot qualification (SC-001..005)
 
+Local pre-pilot run on a Mantu laptop: [local-build-test-2026-11-12.md](local-build-test-2026-11-12.md) (unsigned, no FFmpeg,
+per-user installer, no Entra/Dust sign-in).
+
+
 - [ ] T022 Install on a pilot PC via Intune: no prompts, Start menu for a standard user, policy file ACL correct
 - [ ] T023 Sign in: Mantu account accepted, external account refused; Dust sign-in and an Ask work
 - [ ] T024 First-run network capture: every host on the allowlist, none on the developer's accounts
