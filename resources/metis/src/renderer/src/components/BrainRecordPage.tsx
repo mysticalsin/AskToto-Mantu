@@ -10,12 +10,8 @@ import type {
   ProvenantField,
   ProvenanceState
 } from '@shared/brain'
-import { BandSchema, SectorSchema, VELOCITY_LABELS, isDismissedSuggestion } from '@shared/brain'
-
-/** A suggestion the reviewer dismissed (feature 001) reads as never extracted on the record page. */
-function visibleField<F extends { state?: string; value: unknown; dismissed?: readonly unknown[] }>(f: F | undefined): F | undefined {
-  return isDismissedSuggestion(f) ? undefined : f
-}
+import { BandSchema, SectorSchema, VELOCITY_LABELS } from '@shared/brain'
+import { visibleProvenantField as visibleField } from '@shared/provenance-dismiss'
 import type { AttentionItem } from '@shared/ipc'
 import { Chip, TextButton } from './ui'
 import { InlineOrb } from './AgentStatus'

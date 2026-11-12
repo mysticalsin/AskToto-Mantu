@@ -42,7 +42,6 @@ import {
   mergeEntities,
   unmergeEntities,
   updateEntityField,
-  dismissEntityField,
   readFieldProvenance,
   rejectCommitment,
   isJournalCorruptionBlockedAsync,
@@ -73,7 +72,8 @@ import {
 } from '../brain/store'
 import { setDealDecision } from '../brain/deal-decision-store'
 import { SetDealDecisionPayloadSchema } from '@shared/brain-decision'
-import { isDismissedSuggestion } from '@shared/brain'
+import { isDismissedSuggestion } from '@shared/provenance-dismiss'
+import { dismissEntityField } from '../brain/field-dismiss'
 import { brainStatusCounts, readBrainDashboard } from '../brain/dashboard-read'
 import { registerCallTypeIpc } from './call-type-ipc'
 import { startBrainGovernance } from '../brain/brain-governance'

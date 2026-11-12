@@ -5,13 +5,10 @@ import {
   type MeetingRef,
   type Confidence,
   type ProvenanceState,
-  isDismissedSuggestion,
-  isDismissedValue,
-  mirrorProvenant,
-  EMPTY_VELOCITY,
   type ProvenantField,
   type EntityKind
 } from '@shared/brain'
+import { EMPTY_VELOCITY, isDismissedSuggestion, isDismissedValue, mirrorProvenant } from '@shared/provenance-dismiss'
 import {
   slugify,
   commitmentKey,

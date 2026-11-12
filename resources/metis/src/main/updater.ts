@@ -637,15 +637,10 @@ export function initAutoUpdate(getWin: () => BrowserWindow | null, deps?: Partia
   }
   if (!app.isPackaged) return
   if ((process as NodeJS.Process & { mas?: boolean }).mas) return
-  // Skip if no real update host is configured (placeholder) — avoids failing checks every launch.
-  try {
-    const yml = readFileSync(join(process.resourcesPath, 'app-update.yml'), 'utf8')
-    if (yml.includes('REPLACE-WITH')) {
-      log.info('[updater] no update host configured — skipping auto-update')
-      return
-    }
-  } catch {
-    return // no app-update.yml → updates not set up
+  // Skip if no real update host is configured (missing or placeholder) — avoids failing checks every launch.
+  if (!builtInFeedConfigured()) {
+    log.info('[updater] no update host configured — skipping auto-update')
+    return
   }
   try {
     // Lazy-required: electron-updater's require tree costs real time at every process boot even though

@@ -4,19 +4,15 @@ import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { Settings } from '@shared/ipc'
-import {
-  MeetingExtractionSchema,
-  isDismissedSuggestion,
-  provenantFieldSchema,
-  type MeetingExtraction
-} from '@shared/brain'
+import { MeetingExtractionSchema, provenantFieldSchema, type MeetingExtraction } from '@shared/brain'
+import { isDismissedSuggestion } from '@shared/provenance-dismiss'
 import { z } from 'zod'
 import { ingestExtraction } from './ingest'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
 import { brainDir, slugify, readDeal, readPerson, listEntities, purgeBrain } from './store'
+import { dismissEntityField } from './field-dismiss'
 import {
-  dismissEntityField,
   mergeEntities,
   readCorrectionsJournal,
   readFieldProvenance,

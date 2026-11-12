@@ -671,7 +671,8 @@ describe('MQA-292 Metis-Releases feed rules — QA Latest only', () => {
     expect(yml).not.toMatch(/owner:\s*mysticalsin/)
     // Both entry points skip a placeholder feed before any network call.
     expect(src).toMatch(/if \(!builtInFeedConfigured\(\)\) return \{ ok: false, current, error: NO_FEED_MESSAGE \}/)
-    expect(src).toMatch(/yml\.includes\('REPLACE-WITH'\)/)
+    expect(src).toMatch(/\.includes\('REPLACE-WITH'\)/)
+    expect(src.match(/builtInFeedConfigured\(\)/g)?.length).toBeGreaterThanOrEqual(2)
     expect(src).toMatch(/allowPrerelease = false/)
     expect(src).toMatch(/allowDowngrade = false/)
   })

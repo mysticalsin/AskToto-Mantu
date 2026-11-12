@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { Settings } from '@shared/ipc'
-import { isDismissedSuggestion, type EntityKind, type ProvenantField } from '@shared/brain'
+import type { EntityKind, ProvenantField } from '@shared/brain'
+import { isDismissedSuggestion } from '@shared/provenance-dismiss'
 import { readAccount, readDeal, readPerson, slugify } from './store'
 
 export const VALUE_CHANGED_ERROR = 'This value changed. Review it again.'

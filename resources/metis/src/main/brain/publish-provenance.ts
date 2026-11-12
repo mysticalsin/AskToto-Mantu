@@ -1,5 +1,6 @@
 import { basename } from 'node:path'
-import { RENDERABLE_PROVENANCE_STATES, isDismissedSuggestion, type ProvenanceState, type Confidence, type ProvenantField } from '@shared/brain'
+import { RENDERABLE_PROVENANCE_STATES, type ProvenanceState, type Confidence, type ProvenantField } from '@shared/brain'
+import { isDismissedSuggestion } from '@shared/provenance-dismiss'
 import { slugify } from './store'
 
 function passesSoftGate(state: ProvenanceState, confidence: Confidence): boolean {
