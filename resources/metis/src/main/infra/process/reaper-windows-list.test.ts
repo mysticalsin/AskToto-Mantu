@@ -34,3 +34,10 @@ describe('Windows process listing script', () => {
     40_000
   )
 })
+
+describe('Windows process query budget', () => {
+  it('leaves headroom over the ~2.5 s a PowerShell identity call takes on a busy laptop', async () => {
+    const { WINDOWS_PROCESS_QUERY_TIMEOUT_MS } = await import('./registry')
+    expect(WINDOWS_PROCESS_QUERY_TIMEOUT_MS).toBeGreaterThanOrEqual(15_000)
+  })
+})

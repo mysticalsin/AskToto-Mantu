@@ -14,7 +14,8 @@ import {
   argsFingerprint,
   getProcessIdentity,
   sidecarRegistryFile,
-  type SidecarRecord
+  type SidecarRecord,
+  WINDOWS_PROCESS_QUERY_TIMEOUT_MS
 } from './registry'
 
 const require = createRequire(import.meta.url)
@@ -490,7 +491,7 @@ async function listWindowsProcesses(): Promise<ProcessIdentity[]> {
   const script = WINDOWS_PROCESS_LIST_SCRIPT
   const { stdout } = await execFileAsync(WINDOWS_POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command', script], {
     encoding: 'utf8',
-    timeout: 10_000,
+    timeout: WINDOWS_PROCESS_QUERY_TIMEOUT_MS,
     windowsHide: true
   })
   const body = stdout.trim()
