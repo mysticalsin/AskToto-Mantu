@@ -140,13 +140,7 @@ dictation into other apps and spoken replies.
 
 ## Open questions
 
-- `dictation-session.ts` header still says the insertion port is "unsupported in production until G23", but
-  `dictation-runtime.ts` wires the macOS and Windows ports. Spec follows code; the comment should be corrected.
-  [NEEDS CLARIFICATION]
-- Settings schema default `asrEngine` is `parakeet`, while fresh profiles pick by RAM (QUALITY.md). Confirm the schema
-  default is meant only as the legacy fallback. [NEEDS CLARIFICATION]
-- `asrQuality` still defaults to `best` though packaged live Whisper is always base; decide whether to retire the key.
-  [NEEDS CLARIFICATION]
+- **Decided 2026-11-12**: keep `asrEngine` and `asrQuality` as they are; fresh profiles pick the engine by RAM and packaged live Whisper is base.
 - No automated check covers live bilingual capture or loopback quality on real hardware (QUALITY.md says import tests
   do not prove it).
 
@@ -155,3 +149,4 @@ dictation into other apps and spoken replies.
 | Date | Change | Feature folder |
 |---|---|---|
 | 2026-11-12 | First version (baseline from code) | — |
+| 2026-11-12 | Owner decisions recorded; comment/doc gaps fixed | — |

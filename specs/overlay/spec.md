@@ -109,9 +109,6 @@ how it is moved, summoned by hotkey or tray, and kept out of screen captures, on
 
 ## Open questions
 
-- README's hotkey table lists macOS keys only and omits Windows' `Alt+Shift+Arrows` move keys and the Home shortcut.
-- `RecordingIndicator.tsx` (floating "Recording m:ss" pill) is not mounted anywhere; delete it or use it?
-  `[NEEDS CLARIFICATION]`
 
 ## Changes
 
@@ -119,3 +116,4 @@ how it is moved, summoned by hotkey or tray, and kept out of screen captures, on
 |---|---|---|
 | 2026-11-12 | First version (baseline from code) | — |
 | 2026-11-12 | Docs aligned with code; resolved doc gaps removed from open questions | — |
+| 2026-11-12 | Owner decisions recorded; comment/doc gaps fixed | — |

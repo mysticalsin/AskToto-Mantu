@@ -119,11 +119,8 @@ live and how they are protected, what IT can enforce, and which network hosts th
 
 ## Open questions
 
-- `requireAuth` is honoured from the per-user managed-config, while `allowNoSso` is honoured only from the machine
-  file. Intended (the user file can only tighten), or should both be machine-only? `[NEEDS CLARIFICATION]`
+- **Decided 2026-11-12**: intended: the per-user managed-config can only tighten sign-in (`requireAuth`); loosening (`allowNoSso`) is machine-wide only.
 - Windows 10 1809 is an assumed floor (`platform-support.ts`), not checked on older Windows 10 builds.
-- `startUpdateDownload`'s comment says auto-download is on; the code turns it off and downloads on idle or on request.
-  Spec follows code.
 - `docs/ENTERPRISE-DEPLOY-WINDOWS.md` asks to verify installer lifecycle, rollback and profile preservation on real
   hardware; no automated check covers the installed NSIS/APPX/dmg behaviour (PLATFORM-FR-22).
 
@@ -133,3 +130,4 @@ live and how they are protected, what IT can enforce, and which network hosts th
 |---|---|---|
 | 2026-11-12 | First version (baseline from code) | — |
 | 2026-11-12 | Docs aligned with code; resolved doc gaps removed from open questions | — |
+| 2026-11-12 | Owner decisions recorded; comment/doc gaps fixed | — |

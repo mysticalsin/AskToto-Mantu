@@ -129,10 +129,9 @@ request.
 
 ## Open questions
 
-- The dashboard is described as "read-only brain:*", but it can also set a call type, start passes and accept a field
-  suggestion. Is that the intended boundary? `[NEEDS CLARIFICATION]`
-- Index slots are fixed to America/Toronto for every user. Intended for users in other time zones? `[NEEDS CLARIFICATION]`
-- Dismissing a field suggestion answers "not supported yet". Keep the dismiss button? `[NEEDS CLARIFICATION]`
+- **Decided 2026-11-12**: the dashboard is read-mostly by design: it may set a call type, start a pass and accept a field suggestion, nothing else.
+- **Decided 2026-11-12**: index slots follow each user's local time (06/12/18 local). Code change pending; BRAIN-FR-4 and BRAIN-AC-3 describe today's Toronto behaviour until it lands.
+- **Decided 2026-11-12**: dismissing a field suggestion will be implemented (small feature, not built yet).
 
 ## Changes
 
@@ -140,3 +139,4 @@ request.
 |---|---|---|
 | 2026-11-12 | First version (baseline from code) | — |
 | 2026-11-12 | Docs aligned with code; resolved doc gaps removed from open questions | — |
+| 2026-11-12 | Owner decisions recorded; comment/doc gaps fixed | — |

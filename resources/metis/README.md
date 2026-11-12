@@ -232,14 +232,19 @@ native-binary provisioning (sherpa-onnx, ffmpeg), and the roadmap: **[`docs/askt
 
 ## Hotkeys (global)
 
-| Shortcut | Action |
-|---|---|
-| `⌘\` | Show / hide the overlay |
-| `⌘⇧Return` | Ask (global) |
-| `⌘⇧S` | Capture screen, then ask |
-| `⌘⇧F` | Fact-check (input text, or the screen if empty) |
-| `⌘⇧L` | Toggle Listen |
-| `⌘⌥ + arrows` | Move the overlay |
+| macOS | Windows | Action |
+|---|---|---|
+| `⌘\` | `Ctrl+\` | Show / hide the overlay |
+| `⌘⇧Return` | `Ctrl+Shift+Enter` | Ask (global) |
+| `⌘⇧S` | `Ctrl+Shift+S` | Capture screen, then ask |
+| `⌘⇧F` | `Ctrl+Shift+F` | Fact-check (input text, or the screen if empty) |
+| `⌘⇧L` | `Ctrl+Shift+L` | Toggle Listen |
+| `⌘⇧M` | `Ctrl+Shift+M` | Métis command |
+| `⌘⇧R` | `Ctrl+Shift+R` | Reset |
+| `⌃⌘A` | `Alt+Shift+H` | Home |
+| `⌘⌥ + arrows` | `Alt+Shift + arrows` | Move the overlay (Windows avoids the Intel display-rotate keys) |
+
+Defaults from `DEFAULT_SHORTCUTS` in `src/shared/ipc.ts`; every one can be rebound in Settings.
 
 ## Security & privacy
 

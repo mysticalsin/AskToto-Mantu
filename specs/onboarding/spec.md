@@ -111,9 +111,7 @@ that coaches the owner through a task in another app.
 
 ## Open questions
 
-- DESIGN.md has the Goldberg Aria start on stage mount; code waits for window focus. Which is intended?
-- The walkthrough is a preview (switch on in QA, off in release) with no observer or planner bound yet; should it
-  stay in this area or move to its own?
+- **Decided 2026-11-12**: the walkthrough stays in this area as a preview until it ships.
 
 ## Changes
 
@@ -121,3 +119,4 @@ that coaches the owner through a task in another app.
 |---|---|---|
 | 2026-11-12 | First version (baseline from code) | — |
 | 2026-11-12 | Docs aligned with code; resolved doc gaps removed from open questions | — |
+| 2026-11-12 | Owner decisions recorded; comment/doc gaps fixed | — |

@@ -9,13 +9,13 @@ import { z } from 'zod'
  * any other target is refused out loud instead of going to the wrong place.
  */
 
-/** PROPOSED (G54, awaiting owner confirmation): at most this many files per turn. */
+/** Owner-confirmed 2026-11-12 (G54): at most this many files per turn. */
 export const ATTACHMENT_MAX_FILES = 10
-/** PROPOSED: the largest single file main will read. */
+/** the largest single file main will read. */
 export const ATTACHMENT_MAX_FILE_BYTES = 25 * 1024 * 1024
-/** PROPOSED: the largest total a single turn may carry. */
+/** the largest total a single turn may carry. */
 export const ATTACHMENT_MAX_TURN_BYTES = 50 * 1024 * 1024
-/** PROPOSED: a turn carries one image at most (the ask has one image slot). */
+/** a turn carries one image at most (the ask has one image slot). */
 export const ATTACHMENT_MAX_IMAGES = 1
 
 /** Readable as text and quoted into the turn as a `document` record (data, never an instruction). */

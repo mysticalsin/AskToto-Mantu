@@ -461,7 +461,7 @@ export interface UpdateDownloadStart {
 
 /**
  * Trigger the in-app download+install (Settings "Update now" button). electron-updater's autoDownload is
- * on and initAutoUpdate (same guards, on boot) already registered the download-progress / update-downloaded
+ * off (the update downloads on idle or on this request) and initAutoUpdate (same guards, on boot) already registered the download-progress / update-downloaded
  * listeners that stream to the renderer — this just kicks a fresh find-and-download, so the Settings row can
  * show "Downloading… X%" and then "Restart & install" (quitAndInstall via IPC.updateInstall). Only the
  * installed, non-blocked build can self-install; every other case returns a reason so the UI shows the

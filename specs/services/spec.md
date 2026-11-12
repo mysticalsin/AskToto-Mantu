@@ -137,9 +137,7 @@ local profile for the server intelligence plane.
 
 ## Open questions
 
-- The README describes one shared fleet ingest secret (per-device secrets "future work"), while meeting and speech
-  routes already require the per-device licence. Which routes still accept the fleet secret, and when does it retire?
-  `[NEEDS CLARIFICATION]`
+- Fleet secret: device requests authenticated by `verifyDeviceRequest` (`operator/src/device-auth.ts`) without a licence header still pass with the legacy fleet HMAC until `LEGACY_FLEET_HMAC_SUNSET_MS` (2027-06-30), then need a per-device licence. Update `operator/README.md` when it retires.
 - The meeting bot has no production join adapter or deployment in this repository; how and where it runs is
   undecided.
 
@@ -149,3 +147,4 @@ local profile for the server intelligence plane.
 |---|---|---|
 | 2026-11-12 | First version (baseline from code) | — |
 | 2026-11-12 | Docs aligned with code; resolved doc gaps removed from open questions | — |
+| 2026-11-12 | Owner decisions recorded; comment/doc gaps fixed | — |

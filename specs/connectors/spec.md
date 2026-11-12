@@ -140,7 +140,7 @@ for the owner's confirmation unless a narrow grant covers it.
 
 - Microsoft 365 research tools exist in code (`research-source.ts`) but are not wired into Ask
   (`custom-mcp-bootstrap.ts`: needs the owner opt-in store). When does Ask start using them? [NEEDS CLARIFICATION]
-- No trusted recipient source exists yet, so every send and recipient-bearing write fails closed; which source comes first?
+- No trusted recipient source exists yet, so every send and recipient-bearing write fails closed. Owner decision 2026-11-12: leave closed for now.
 - The runbook notes stdio on an installed Windows build and Microsoft 365 against a real tenant are not yet verified.
 
 ## Changes
@@ -149,3 +149,4 @@ for the owner's confirmation unless a narrow grant covers it.
 |---|---|---|
 | 2026-11-12 | First version (baseline from code) | — |
 | 2026-11-12 | Docs aligned with code; resolved doc gaps removed from open questions | — |
+| 2026-11-12 | Owner decisions recorded; comment/doc gaps fixed | — |

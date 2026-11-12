@@ -20,7 +20,6 @@
     "src/renderer/src/components/ControlBar.tsx": 1,
     "src/renderer/src/components/Logo.tsx": 1,
     "src/renderer/src/components/OnboardingStarfield.tsx": 1,
-    "src/renderer/src/components/RecordingIndicator.tsx": 1,
     "src/renderer/src/lib/bar-toolbar-layout.ts": 1,
     "src/renderer/src/lib/onboarding-starfield-engine.ts": 1,
     "src/renderer/src/lib/onboarding-starfield-spec.ts": 1,

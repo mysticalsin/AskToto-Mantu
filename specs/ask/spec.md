@@ -126,7 +126,7 @@ grounded markdown answer from the provider they chose, with honest failover when
 
 ## Open questions
 
-- Attachment and conversation bounds are marked PROPOSED in code; confirm they are final.
+- **Decided 2026-11-12**: attachment and conversation bounds are final; the PROPOSED tags in code go.
 
 ## Changes
 
@@ -134,3 +134,4 @@ grounded markdown answer from the provider they chose, with honest failover when
 |---|---|---|
 | 2026-11-12 | First version (baseline from code) | — |
 | 2026-11-12 | Docs aligned with code; resolved doc gaps removed from open questions | — |
+| 2026-11-12 | Owner decisions recorded; comment/doc gaps fixed | — |

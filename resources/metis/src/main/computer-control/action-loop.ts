@@ -45,9 +45,9 @@ export interface ActionLoopPort {
 }
 
 export interface ActionLoopLimits {
-  /** Steps in a plan. PROPOSED: 12, matching the walkthrough budget's order of magnitude. */
+  /** Steps in a plan: 12 (owner-confirmed 2026-11-12), matching the walkthrough budget's order of magnitude. */
   maxSteps: number
-  /** Wall clock for the whole plan. PROPOSED: one minute. */
+  /** Wall clock for the whole plan: one minute (owner-confirmed 2026-11-12). */
   deadlineMs: number
 }
 

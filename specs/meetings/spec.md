@@ -122,16 +122,11 @@ record of decisions and actions, imported recordings, exports, and the calendar 
 
 ## Open questions
 
-- D-18 says 2.12 ships "no bot", yet the CAP-41 meeting-participant service registers intents with the Operator for a
-  server-side note-taker (opt-in, settings file only, no UI). Confirm it is in scope for 2.12 and consistent with D-18.
-  [NEEDS CLARIFICATION]
-- `transcripts.test.ts` calls plaintext the "unchanged default", but the schema default is `encryptTranscripts: true`.
-  Spec follows code; the test wording should be fixed.
-- `retentionDays` is read by the retention sweep and preview IPC but its settings key/default was not located in
-  `src/shared/ipc.ts`; confirm where it is defined and its default. [NEEDS CLARIFICATION]
+- **Decided 2026-11-12**: the meeting-participant note-taker is out of scope for 2.12 and stays dormant (off, no UI) until a decision replaces D-18.
 
 ## Changes
 
 | Date | Change | Feature folder |
 |---|---|---|
 | 2026-11-12 | First version (baseline from code) | — |
+| 2026-11-12 | Owner decisions recorded; comment/doc gaps fixed | — |

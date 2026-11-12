@@ -127,14 +127,14 @@ voice/typed commands, desktop tasks, a sandboxed task browser, routines, assista
 
 ## Open questions
 
-- `confirmAndRunComputerPlan` and the task browser's window-opening path have no production caller found; is computer
-  control / the task browser shipped or still dormant? `[NEEDS CLARIFICATION]`
+- **Decided 2026-11-12**: computer-plan execution and task-browser windows are **not shipped** (dormant, no production caller); their requirements describe the built-but-unwired behaviour.
 - Screen marks are placed only through the QA-only IPC today (walkthrough and voice placement not wired). Ship date?
   `[NEEDS CLARIFICATION]`
-- Action-loop caps (12 steps, 60 s) and routine bounds are marked "PROPOSED" in code; confirm them. `[NEEDS CLARIFICATION]`
+- **Decided 2026-11-12**: the 12-step / 60 s action cap and the routine bounds are final; the PROPOSED tags in code go.
 
 ## Changes
 
 | Date | Change | Feature folder |
 |---|---|---|
 | 2026-11-12 | First version (baseline from code) | — |
+| 2026-11-12 | Owner decisions recorded; comment/doc gaps fixed | — |
