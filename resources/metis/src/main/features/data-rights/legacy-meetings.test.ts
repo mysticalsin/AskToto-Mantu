@@ -66,4 +66,21 @@ describe('legacy "AskToto Meetings" folder erasure (G82)', () => {
     expect(result).toEqual({ deleted: 0, failed: 1 })
     expect(readdirSync(legacy)).toEqual(['2026-01-01_100000-a.md'])
   })
+
+  it('stops once the owner it was confirmed for is gone and counts the rest as failed', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'synthetic-legacy-')))
+    roots.push(root)
+    const legacy = join(root, 'AskToto Meetings')
+    mkdirSync(legacy)
+    for (const name of ['2026-01-01_100000-a.md', '2026-01-02_100000-b.md', 'README.md'])
+      writeFileSync(join(legacy, name), 'synthetic')
+    let checks = 0
+    const result = await eraseLegacyOwnedMeetings({
+      folder: legacy,
+      isOwned: async () => true,
+      ownerCurrent: () => checks++ === 0
+    })
+    expect(result).toEqual({ deleted: 1, failed: 1 })
+    expect(readdirSync(legacy).sort()).toEqual(['2026-01-02_100000-b.md', 'README.md'])
+  })
 })

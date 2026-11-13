@@ -40,6 +40,7 @@ import type { RecallHydration } from '@shared/recall-hydration'
 import { useStorageForTests } from './infra/storage/meetings-storage'
 import type { ContentPresence } from './infra/storage/dataless'
 import { HYDRATE_DEADLINE_MS } from './infra/storage/gateway'
+import { propagateMeetingMemoryDeletion } from './memory-server/delete-propagation'
 
 /**
  * The lines a successful read must have.
@@ -64,6 +65,12 @@ vi.mock('electron')
 // for them regardless of source order.
 let testSettings: Settings
 vi.mock('./store', () => ({ getSettings: () => testSettings }))
+
+// The memory tombstone is observed, not sent: no memory server is configured in tests and only the call matters here.
+vi.mock('./memory-server/delete-propagation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./memory-server/delete-propagation')>()),
+  propagateMeetingMemoryDeletion: vi.fn(async () => undefined)
+}))
 
 // MQA-033: the field trigger is an unhydrated OneDrive Files-On-Demand placeholder (or an AV/EDR
 // share-lock) where stat() still succeeds and readFile() throws — not something Node can be made to
@@ -393,11 +400,57 @@ describe('recall — deleteAllMeetings', () => {
     const f2 = await saveMeeting(testSettings, { ...base, title: 'Two', startedAt: 1_700_000_100_000 })
 
     let checks = 0
-    const r = await deleteAllMeetings(() => checks++ === 0)
+    // True for the first file's two reads (before it is touched and before its tombstone), false from the second file on.
+    const r = await deleteAllMeetings(() => checks++ < 2)
     expect(r.deleted).toBe(1)
     expect(r.failed).toHaveLength(1)
     expect(r.ok).toBe(false)
     expect([f1, f2].filter((f) => existsSync(f))).toHaveLength(1)
+  })
+
+  it("withholds a meeting's memory tombstone when the owner leaves between the file's removal and the tombstone", async () => {
+    vi.mocked(propagateMeetingMemoryDeletion).mockClear()
+    const base: SaveMeeting = {
+      title: 'M',
+      mode: 'meeting',
+      startedAt: 1_700_000_000_000,
+      lines: [],
+      recap: 'r'
+    }
+    const f1 = await saveMeeting(testSettings, { ...base, title: 'One', startedAt: 1_700_000_000_000 })
+    const f2 = await saveMeeting(testSettings, { ...base, title: 'Two', startedAt: 1_700_000_100_000 })
+
+    let checks = 0
+    const r = await deleteAllMeetings(() => checks++ === 0)
+    expect(propagateMeetingMemoryDeletion).not.toHaveBeenCalled()
+    expect(r.deleted).toBe(0)
+    expect(r.failed).toHaveLength(2)
+    expect(r.ok).toBe(false)
+    expect(existsSync(f1)).toBe(false)
+    expect(existsSync(f2)).toBe(true)
+  })
+
+  it('sends one memory tombstone per removed meeting while the owner stays', async () => {
+    vi.mocked(propagateMeetingMemoryDeletion).mockClear()
+    const base: SaveMeeting = {
+      title: 'M',
+      mode: 'meeting',
+      startedAt: 1_700_000_000_000,
+      lines: [],
+      recap: 'r'
+    }
+    const f1 = await saveMeeting(testSettings, { ...base, title: 'One', startedAt: 1_700_000_000_000 })
+    const f2 = await saveMeeting(testSettings, { ...base, title: 'Two', startedAt: 1_700_000_100_000 })
+
+    const r = await deleteAllMeetings(() => true)
+    expect(r.deleted).toBe(2)
+    expect(propagateMeetingMemoryDeletion).toHaveBeenCalledTimes(2)
+    expect(
+      vi
+        .mocked(propagateMeetingMemoryDeletion)
+        .mock.calls.map(([file]) => basename(file))
+        .sort()
+    ).toEqual([basename(f1), basename(f2)].sort())
   })
 })
 

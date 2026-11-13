@@ -7,13 +7,16 @@ export interface LegacyMeetingsDeps {
   folder: string
   /** True for a Métis-written meeting; anything else (a person's own note) is not ours to delete. */
   isOwned(folder: string, file: string): Promise<boolean | string | symbol>
+  /** False once the owner this erasure was confirmed for is gone; the rest is then counted as failed and left. */
+  ownerCurrent?(): boolean
 }
 
 /**
  * Erases the owner's meeting files from the legacy folder (G82). The copy-forward only ever copied them, so a leftover
  * original there would be copied again on a fresh install. Never touches README.md / index.md (the folder's own
  * bookkeeping), a file that is not Métis content, or a symlink. An ownership check that cannot read a file counts as
- * failed and leaves it. Only counts leave this function: no file name, no error text.
+ * failed and leaves it. Once `ownerCurrent` reports the owner gone, every file left is counted as failed and stays.
+ * Only counts leave this function: no file name, no error text.
  */
 export async function eraseLegacyOwnedMeetings(deps: LegacyMeetingsDeps): Promise<{ deleted: number; failed: number }> {
   let entries: Dirent[]
@@ -27,6 +30,11 @@ export async function eraseLegacyOwnedMeetings(deps: LegacyMeetingsDeps): Promis
   for (const entry of entries) {
     if (!entry.isFile() || !entry.name.endsWith('.md') || entry.name === 'README.md' || entry.name === 'index.md')
       continue
+    // Read before the file is touched: once the owner this erasure was confirmed for is gone, the rest stays, counted.
+    if (deps.ownerCurrent?.() === false) {
+      failed += 1
+      continue
+    }
     try {
       const owned = await deps.isOwned(deps.folder, entry.name)
       if (owned === false) continue

@@ -740,7 +740,8 @@ export const setMeetingConfidential = serialisedByMeeting(
  * Only Métis's own files are touched (isOwnedMeetingFile); anything else the user keeps in that folder
  * is returned in `skipped` instead of being unlinked, so what the confirmation counted and what the
  * wipe removes can never diverge.
- * `ownerCurrent` (the data-rights erasure passes it) is read before each file: once it is false the rest is reported in `failed`.
+ * `ownerCurrent` (the data-rights erasure passes it) is read before each file and again before its memory
+ * tombstone: once it is false the file lands in `failed`.
  */
 export async function deleteAllMeetings(ownerCurrent: () => boolean = () => true): Promise<{
   ok: boolean
@@ -754,28 +755,27 @@ export async function deleteAllMeetings(ownerCurrent: () => boolean = () => true
   const failed: string[] = []
   const skipped: string[] = []
   for (const file of files) {
-    if (!ownerCurrent()) {
-      // The owner this erasure was confirmed for is gone: what is left stays for that owner's next run.
-      failed.push(file)
-      continue
-    }
-    const owned = await isOwnedMeetingFile(folder, file)
-    if (owned === UNREADABLE) {
-      // Could not read the file to decide ownership (a transient lock or an unhydrated OneDrive
-      // placeholder). Count it as FAILED, not `skipped`: a real meeting — especially a hand-renamed one
-      // whose filename no longer identifies it — could be left un-erased, and an erasure request must
-      // never report success while a transcript it was asked to delete is still on disk (MQA-103). This
-      // flips `ok` false so the renderer's error path fires and the user can retry, instead of the wipe
-      // silently folding it into the same bucket as their own unrelated markdown.
-      failed.push(file)
-      continue
-    }
-    if (!owned) {
-      skipped.push(file)
-      continue
-    }
     try {
+      // Read before the file is touched and again before its tombstone goes out (its scope is fixed in the same tick):
+      // once the owner this erasure was confirmed for is gone, the file lands in `failed` for that owner's next run.
+      if (!ownerCurrent()) throw new Error('owner changed')
+      const owned = await isOwnedMeetingFile(folder, file)
+      if (owned === UNREADABLE) {
+        // Could not read the file to decide ownership (a transient lock or an unhydrated OneDrive
+        // placeholder). Count it as FAILED, not `skipped`: a real meeting — especially a hand-renamed one
+        // whose filename no longer identifies it — could be left un-erased, and an erasure request must
+        // never report success while a transcript it was asked to delete is still on disk (MQA-103). This
+        // flips `ok` false so the renderer's error path fires and the user can retry, instead of the wipe
+        // silently folding it into the same bucket as their own unrelated markdown.
+        failed.push(file)
+        continue
+      }
+      if (!owned) {
+        skipped.push(file)
+        continue
+      }
       await removeMeetingFile(folder, file)
+      if (!ownerCurrent()) throw new Error('owner changed')
       deleted++
       await propagateMeetingMemoryDeletion(file)
       await removeMeetingRecordEdits(defaultRecordEditsDeps, folder, file)
