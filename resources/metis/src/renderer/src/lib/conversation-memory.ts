@@ -25,8 +25,8 @@ export interface ConversationMemoryRefs {
     mode: string
     input: string
     setInput: (text: string) => void
-    /** The owner key (`recoveredDraftOwnerKey`) the thread belongs to. */
-    owner: string
+    /** The owner key (`recoveredDraftOwnerKey`) the thread belongs to; null while the owner is still unknown at boot. */
+    owner: string | null
   }
 }
 

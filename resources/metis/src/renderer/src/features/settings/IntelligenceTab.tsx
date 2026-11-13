@@ -27,10 +27,6 @@ import { AutomationSections } from './AutomationSections'
 import { CustomMcpSection } from './CustomMcpSection'
 import { M365ConnectSection } from './M365ConnectSection'
 
-// Last recent-meetings list fetched this session — reused on remount so revisiting this tab shows the
-// prior list instantly instead of flashing "Loading…" again, while the effect below still refreshes it.
-let lastMeetings: MeetingSummary[] | null = null
-
 /**
  * Mantu Intelligence tab — everything "what my meetings know" in one place: the Intelligence dashboard
  * (graphs), the knowledge-graph builder, and the recent meetings history with follow-up entry points.
@@ -157,14 +153,11 @@ export function IntelligenceTab({
   onOpenHistory?: () => void
   onOpenMeeting?: (file: string) => void
 }): JSX.Element {
-  const [meetings, setMeetings] = useState<MeetingSummary[] | null>(lastMeetings)
+  const [meetings, setMeetings] = useState<MeetingSummary[] | null>(null)
   useEffect(() => {
     let alive = true
     void window.toto.recallList().then((list) => {
-      if (alive) {
-        setMeetings(list)
-        lastMeetings = list
-      }
+      if (alive) setMeetings(list)
     })
     return () => {
       alive = false

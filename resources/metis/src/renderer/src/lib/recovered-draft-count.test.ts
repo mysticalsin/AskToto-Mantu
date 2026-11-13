@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { RecoveredDraftCountGate, recoveredDraftOwnerKey } from './recovered-draft-count'
+import { RecoveredDraftCountGate, recoveredDraftOwnerKey, rendererOwnerKey } from './recovered-draft-count'
 
 describe('renderer recovered draft count gate', () => {
+  it('the renderer owner is unknown until both auth status and settings have loaded', () => {
+    expect(rendererOwnerKey(null, { profile: { name: 'Work' } })).toBeNull()
+    expect(rendererOwnerKey({ signedIn: true, email: 'a@x.com' }, null)).toBeNull()
+    expect(rendererOwnerKey({ signedIn: true, email: 'a@x.com' }, { profile: { name: 'Work' } })).toBe(
+      recoveredDraftOwnerKey(true, 'Work', 'a@x.com')
+    )
+    expect(rendererOwnerKey({ signedIn: false }, { profile: { name: 'Work' } })).toBe(
+      recoveredDraftOwnerKey(false, 'Work')
+    )
+  })
+
   it('derives a distinct owner for each sign-in state and profile', () => {
     const keys = new Set([
       recoveredDraftOwnerKey(true, 'Work'),

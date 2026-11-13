@@ -163,7 +163,7 @@ import {
 import { micSpeakerLabel } from '@shared/speaker-names'
 import { useRevokedMeetingSave } from './lib/revoked-meeting-save'
 import { initialSettingsTabFromLaunch, initialViewFromLaunch, type OpenTab } from './lib/app-launch'
-import { recoveredDraftOwnerKey, useRecoveredDraftCount } from './lib/recovered-draft-count'
+import { rendererOwnerKey, useRecoveredDraftCount } from './lib/recovered-draft-count'
 import { DEMO, DEMO_ANSWER, DEMO_LINES, DEMO_SUG } from './lib/app-demo'
 import {
   CAPTURE_DISPLAY_MISMATCH_NOTICE,
@@ -603,7 +603,7 @@ export function App(): JSX.Element {
   const [updateReady, setUpdateReady] = useState<UpdateReadyState>({ open: false })
   const [newMeetingToast, setNewMeetingToast] = useState(false)
   // One owner key for every per-owner store this renderer holds.
-  const ownerKey = recoveredDraftOwnerKey(auth.status?.signedIn, settings?.profile?.name, auth.status?.email)
+  const ownerKey = rendererOwnerKey(auth.status, settings)
   const [recoveredDraftCount, setRecoveredDraftCount] = useRecoveredDraftCount(ownerKey)
   const [visibilityToast, setVisibilityToast] = useState<VisibilityToastState>(null)
 

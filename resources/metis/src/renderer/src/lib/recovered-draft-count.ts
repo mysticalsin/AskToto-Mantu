@@ -23,6 +23,18 @@ export function recoveredDraftOwnerKey(
   return `${signedIn === true ? 'signed-in' : 'signed-out'}:${profileName ?? ''}:${email ?? ''}`
 }
 
+/**
+ * The owner key App binds every per-owner store to, or null while auth status or settings are still loading at
+ * boot: no store binds to a placeholder owner and rebinds as each half lands.
+ */
+export function rendererOwnerKey(
+  status: { signedIn: boolean; email?: string } | null,
+  settings: { profile?: { name?: string } | null } | null
+): string | null {
+  if (status === null || settings === null) return null
+  return recoveredDraftOwnerKey(status?.signedIn, settings?.profile?.name, status?.email)
+}
+
 export class RecoveredDraftCountGate {
   #owner: string | null = null
   #revision = -1
@@ -45,13 +57,17 @@ export class RecoveredDraftCountGate {
   }
 }
 
-/** Subscribes to pushed counts and queries the authenticated snapshot once per owner binding. */
-export function useRecoveredDraftCount(owner: string): [number, Dispatch<SetStateAction<number>>] {
+/**
+ * Subscribes to pushed counts and queries the authenticated snapshot once per owner binding; nothing is bound while
+ * the owner is unknown.
+ */
+export function useRecoveredDraftCount(owner: string | null): [number, Dispatch<SetStateAction<number>>] {
   const [count, setCount] = useState(0)
   const gateRef = useRef<RecoveredDraftCountGate | null>(null)
   if (gateRef.current === null) gateRef.current = new RecoveredDraftCountGate()
 
   useEffect(() => {
+    if (owner === null) return
     let active = true
     const gate = gateRef.current as RecoveredDraftCountGate
     if (gate.bindOwner(owner)) setCount(0)

@@ -34,7 +34,7 @@ export interface ConversationPersistence {
   /**
    * Opens the thread for an assistant, restores the follow-up memory and the composer draft. A different owner
    * (sign-out, another account, another profile) drops everything of the previous one first, as a signed-out reply
-   * does; a mode change only switches thread.
+   * does, and clears the composer; a mode change only switches thread.
    */
   start(assistantId: string, owner: string): Promise<void>
   /** The composer text changed: saves the draft in main after a short pause. */
@@ -118,7 +118,12 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
   return {
     async start(assistantId, owner) {
       // Before `remembered` is reset below: the drop clears the composer only while it still holds the restored draft.
-      if (boundOwner !== null && boundOwner !== owner) dropVisible()
+      if (boundOwner !== null && boundOwner !== owner) {
+        dropVisible()
+        // The previous owner's composer never carries over, text typed inside the save debounce included: `dropVisible`
+        // clears only what main holds, which is right for a signed-out reply racing a person mid-typing, not here.
+        deps.setInput('')
+      }
       boundOwner = owner
       cancelSave()
       epoch += 1
@@ -165,10 +170,14 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
         ]
       })
       if (refused(result) || !result.ok) return
-      // Main may have continued the conversation in a linked successor thread: follow it.
+      // Main may have continued the conversation in a linked successor thread: follow it, but only while the thread the
+      // request was sent under is still on file: an owner change cleared `threads`, so a reply for the previous owner
+      // is forgotten.
       if (assistantId === activeAssistant && mine === epoch) {
         if (result.conversationId !== activeId) setActive(result.conversationId)
-      } else if (result.conversationId !== id) threads.set(assistantId, result.conversationId)
+      } else if (threads.get(assistantId) === id && result.conversationId !== id) {
+        threads.set(assistantId, result.conversationId)
+      }
     },
 
     async newThread(assistantId) {
@@ -208,8 +217,8 @@ export function useConversationPersistence(options: {
   history: MutableRefObject<ChatTurn[]>
   lastTurnAt: MutableRefObject<number>
   memoryEnabled: boolean
-  /** The owner key (`recoveredDraftOwnerKey`) the thread belongs to. */
-  owner: string
+  /** The owner key (`recoveredDraftOwnerKey`) the thread belongs to; null while the owner is still unknown at boot. */
+  owner: string | null
 }): ConversationPersistenceHook {
   const { assistantId, input, memoryEnabled, owner } = options
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null)
@@ -246,6 +255,7 @@ export function useConversationPersistence(options: {
   const persistence = controller.current
 
   useEffect(() => {
+    if (owner === null) return
     void persistence.start(assistantId, owner)
     return () => persistence.dispose()
   }, [assistantId, memoryEnabled, owner, persistence])

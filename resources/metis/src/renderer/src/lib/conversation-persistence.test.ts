@@ -4,6 +4,7 @@ import { createConversationPersistence, type ConversationBridge } from './conver
 
 const CID = `c_${'a'.repeat(32)}`
 const CID2 = `c_${'b'.repeat(32)}`
+const OWNER = 'signed-in:Work:a@x'
 const view = (id: string) => ({
   id,
   assistantId: 'sys-general',
@@ -69,17 +70,17 @@ afterEach(() => vi.useRealTimers())
 describe('conversation persistence for the Ask surface (G49)', () => {
   it('restores the draft into an empty input, but never over what the person already typed', async () => {
     const a = rig()
-    await a.controller.start('sys-general')
+    await a.controller.start('sys-general', OWNER)
     expect(a.state.input).toBe('half-typed')
     const b = rig()
     b.state.input = 'already typing'
-    await b.controller.start('sys-general')
+    await b.controller.start('sys-general', OWNER)
     expect(b.state.input).toBe('already typing')
   })
 
   it('seeds an empty follow-up memory from the last page, and keeps a memory the session already has', async () => {
     const a = rig()
-    await a.controller.start('sys-general')
+    await a.controller.start('sys-general', OWNER)
     expect(a.state.history.current).toEqual([
       { role: 'user', content: 'q1' },
       { role: 'assistant', content: 'a1' }
@@ -88,13 +89,13 @@ describe('conversation persistence for the Ask surface (G49)', () => {
     expect(a.bridge.history).toHaveBeenCalledWith(CID, { limit: 12 })
     const b = rig()
     b.state.history.current = [{ role: 'user', content: 'this session' }]
-    await b.controller.start('sys-general')
+    await b.controller.start('sys-general', OWNER)
     expect(b.state.history.current).toEqual([{ role: 'user', content: 'this session' }])
   })
 
   it('reads and records no turns while follow-up memory is off, but still restores the draft', async () => {
     const r = rig({}, false)
-    await r.controller.start('sys-general')
+    await r.controller.start('sys-general', OWNER)
     expect(r.bridge.history).not.toHaveBeenCalled()
     expect(r.state.input).toBe('half-typed')
     await r.controller.record('sys-general', 'run1', 'q', 'a')
@@ -103,7 +104,7 @@ describe('conversation persistence for the Ask surface (G49)', () => {
 
   it('debounces the draft save and sends only the last text', async () => {
     const r = rig()
-    await r.controller.start('sys-general')
+    await r.controller.start('sys-general', OWNER)
     r.controller.inputChanged('h')
     r.controller.inputChanged('he')
     r.controller.inputChanged('hello')
@@ -124,7 +125,7 @@ describe('conversation persistence for the Ask surface (G49)', () => {
         lastSeq: 2
       }))
     })
-    await r.controller.start('sys-general')
+    await r.controller.start('sys-general', OWNER)
     await r.controller.record('sys-general', 'run-9', 'question', 'answer')
     expect(r.bridge.append).toHaveBeenCalledWith({
       conversationId: CID,
@@ -140,7 +141,7 @@ describe('conversation persistence for the Ask surface (G49)', () => {
 
   it('clears the visible memory and the restored draft when main answers signed-out, and sends nothing more', async () => {
     const r = rig()
-    await r.controller.start('sys-general')
+    await r.controller.start('sys-general', OWNER)
     expect(r.state.input).toBe('half-typed')
     ;(r.bridge.append as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ok: false, reason: 'signed-out' })
     await r.controller.record('sys-general', 'run-1', 'q', 'a')
@@ -161,8 +162,8 @@ describe('conversation persistence for the Ask surface (G49)', () => {
         .mockReturnValueOnce(slow)
         .mockResolvedValue({ ok: true, conversation: view(CID2), created: false })
     })
-    const first = r.controller.start('sys-sales')
-    await r.controller.start('sys-general')
+    const first = r.controller.start('sys-sales', OWNER)
+    await r.controller.start('sys-general', OWNER)
     release({ ok: true, conversation: view(CID), created: false })
     await first
     expect(r.state.ids.at(-1)).toBe(CID2)
@@ -227,5 +228,19 @@ describe('conversation persistence for the Ask surface (G49)', () => {
     await r.controller.record('sys-general', 'run-1', 'q', 'a')
     expect(r.bridge.append).not.toHaveBeenCalled()
     expect(r.state.ids.at(-1)).toBeNull()
+  })
+
+  it('an owner change clears the composer whole, text typed inside the save debounce included', async () => {
+    const r = rig()
+    await r.controller.start('sys-general', OWNER)
+    expect(r.state.input).toBe('half-typed')
+    // Typed after the restore and before the save timer fired: main holds only 'half-typed'.
+    r.state.input = 'half-typed plus'
+    r.controller.inputChanged('half-typed plus')
+    ;(r.bridge.open as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ok: false, reason: 'unavailable' })
+    await r.controller.start('sys-general', 'signed-out:Work:')
+    expect(r.state.input).toBe('')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(r.bridge.draftSet).not.toHaveBeenCalled()
   })
 })
