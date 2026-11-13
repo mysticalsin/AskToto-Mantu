@@ -451,8 +451,12 @@ describe('MQA-164 — a failed update download leaves the Settings row with a wa
   it('moves out of the fake progress bar into the state that renders the download-page link', () => {
     const body = block()
     const handler = body.slice(body.indexOf('window.toto.onUpdateError('))
-    expect(handler).toMatch(/setPhase\('blocked'\)/)
+    // The row no longer keeps a phase of its own: the failure message is kept, and the way out (the download-page
+    // link) comes from the main lifecycle through updateRowView (proved in update-row-view.test.ts).
     expect(handler).toMatch(/setDownloadError\(/)
+    expect(body).not.toMatch(/setPhase\(/)
+    expect(body).toMatch(/updateRowView\(lifecycle, result, refused\)/)
+    expect(body).toMatch(/view\.link === 'fallback'/)
   })
 
   // The renderer can only see the event if preload bridges it — the whole path is main → preload → row.

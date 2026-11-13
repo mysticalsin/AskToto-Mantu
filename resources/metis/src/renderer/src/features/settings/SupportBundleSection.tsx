@@ -4,6 +4,7 @@ import type { DiagnosticsPreviewResult } from '@shared/export-types'
 import type { DiagnosticsExportResult, UpdateCheckResult } from '@shared/ipc'
 import { UPDATE_DEFERRED_COPY, UPDATE_QUARANTINE_COPY, type UpdateLifecycleState } from '@shared/update-lifecycle'
 import { ExportReceiptNotice } from '../export/ExportReceiptNotice'
+import { followLifecycle, updateRowView } from './update-row-view'
 import { TextButton } from '../../components/ui'
 import { Section } from '../../ui/Section'
 import { AgentStatus } from '../../components/AgentStatus'
@@ -81,18 +82,17 @@ export function SupportBundleSection(): JSX.Element {
 export function UpdatesSection(): JSX.Element {
   const [checking, setChecking] = useState(false)
   const [result, setResult] = useState<UpdateCheckResult | null>(null)
-  // The in-app download lifecycle, driven by the electron-updater events (onUpdateProgress/onUpdateReady):
-  // 'idle' → 'downloading' (percent) → 'ready' (Restart & install). 'blocked' means this build can't
-  // self-install (portable / Store / policy / dev) — the download-page link is offered instead.
-  const [phase, setPhase] = useState<'idle' | 'downloading' | 'ready' | 'blocked'>('idle')
+  // Main owns the update lifecycle (idle → downloading → verifying → ready, deferrals, failures); the row below
+  // is a pure view of it (updateRowView), so a remount or a download that finished while Settings was closed
+  // shows the same thing. What stays local is only what main does not carry: the progress percentage, the
+  // message of the last failure, and whether main said this build cannot self-install (portable / Store /
+  // policy / dev), which offers the download-page link instead.
   const [percent, setPercent] = useState(0)
   const [downloadError, setDownloadError] = useState<string | null>(null)
-  // G86: the main-owned lifecycle says when an install is waiting on a meeting or task, or helpers failed their check.
+  const [refused, setRefused] = useState(false)
+  const [starting, setStarting] = useState(false)
   const [lifecycle, setLifecycle] = useState<UpdateLifecycleState>({ phase: 'idle' })
-  useEffect(() => {
-    void window.toto.getUpdateState().then(setLifecycle)
-    return window.toto.onUpdateState(setLifecycle)
-  }, [])
+  useEffect(() => followLifecycle(window.toto, setLifecycle), [])
 
   const check = useCallback((): void => {
     setChecking(true)
@@ -106,47 +106,43 @@ export function UpdatesSection(): JSX.Element {
     check()
   }, [check])
 
-  // Stream download progress + the ready signal from electron-updater the whole time this section is open,
-  // so a download already running in the background (auto-update) shows here too, not only when we started it.
+  // Stream the progress percentage and the failure message the whole time this section is open, so a download
+  // already running in the background (auto-update) shows its bar here too. Neither event changes the phase.
   useEffect(() => {
     const offProgress = window.toto.onUpdateProgress((d) => {
       setPercent(Math.max(0, Math.min(100, Math.round(d?.percent ?? 0))))
-      setPhase((p) => (p === 'ready' ? p : 'downloading'))
     })
-    const offReady = window.toto.onUpdateReady(() => {
-      setPercent(100)
-      setPhase('ready')
-    })
-    // A download that was running just died (proxy, sleep, checksum, signature). 'blocked' is the state
-    // that renders the download-page link, so the fallback below stops being unreachable mid-download.
     const offError = window.toto.onUpdateError((d) => {
-      setPhase('blocked')
       setDownloadError(d?.message ?? 'The update download failed. Open the download page to install manually.')
     })
     return () => {
       offProgress()
-      offReady()
       offError()
     }
   }, [])
 
   const startDownload = useCallback((): void => {
     setDownloadError(null)
+    setRefused(false)
     setPercent(0)
-    setPhase('downloading')
+    setStarting(true)
     void window.toto
       .downloadUpdate()
       .then((r) => {
         if (!r.started) {
-          setPhase('blocked')
+          setRefused(true)
           if (r.reason) setDownloadError(r.reason)
         }
       })
       .catch((e) => {
-        setPhase('blocked')
+        setRefused(true)
         setDownloadError(e instanceof Error ? e.message : String(e))
       })
+      .finally(() => setStarting(false))
   }, [])
+
+  const view = updateRowView(lifecycle, result, refused)
+  const showError = view.primary === 'download' || view.primary === 'none'
 
   return (
     <Section title="Updates" desc="Métis only offers tested releases." icon={RefreshCw}>
@@ -157,16 +153,17 @@ export function UpdatesSection(): JSX.Element {
           </span>
         ) : null}
 
-        {result?.ok && result.available && phase === 'idle' && (
+        {view.primary === 'download' && (
           <button
             onClick={startDownload}
-            className="no-drag focus-ring rounded-full bg-[color:var(--cl-primary)] px-3 py-1.5 text-[12px] font-medium text-[color:var(--cl-primary-foreground)] transition-colors hover:opacity-90"
+            disabled={starting}
+            className="no-drag focus-ring rounded-full bg-[color:var(--cl-primary)] px-3 py-1.5 text-[12px] font-medium text-[color:var(--cl-primary-foreground)] transition-colors hover:opacity-90 disabled:opacity-60"
           >
-            Download &amp; install version {result.latest}
+            {starting ? 'Starting download…' : <>Download &amp; install version {view.version}</>}
           </button>
         )}
 
-        {phase === 'downloading' && (
+        {view.primary === 'progress' && (
           <div className="flex w-full max-w-[220px] flex-col items-center gap-1.5">
             <div className="h-1.5 w-full overflow-hidden rounded-full bg-[color:var(--cl-border)]">
               <div
@@ -178,7 +175,11 @@ export function UpdatesSection(): JSX.Element {
           </div>
         )}
 
-        {phase === 'ready' && (
+        {view.primary === 'verifying' && (
+          <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">Verifying update…</span>
+        )}
+
+        {view.primary === 'install' && (
           <button
             onClick={() => void window.toto.installUpdate()}
             className="no-drag focus-ring rounded-full bg-[color:var(--cl-primary)] px-3 py-1.5 text-[12px] font-medium text-[color:var(--cl-primary-foreground)] transition-colors hover:opacity-90"
@@ -202,19 +203,19 @@ export function UpdatesSection(): JSX.Element {
 
         {/* Download-page fallback: a build that cannot self-install (portable / Store / managed / unsigned mac),
             or any download-start failure. Always reachable so the user is never stranded. */}
-        {result?.ok && result.available && (phase === 'blocked' || phase === 'idle') && (
+        {result?.ok && view.link !== 'none' && (
           <a
             href={result.url}
             target="_blank"
             rel="noopener noreferrer"
             className="text-[11px] text-[color:var(--cl-muted-foreground)] underline transition-colors hover:text-[color:var(--cl-foreground)]"
           >
-            {phase === 'blocked' ? 'Open the download page instead' : 'Or open the download page'}
+            {view.link === 'fallback' ? 'Open the download page instead' : 'Or open the download page'}
           </a>
         )}
-        {downloadError && <span className="text-[11px] text-[var(--color-danger)]">{downloadError}</span>}
+        {showError && downloadError && <span className="text-[11px] text-[var(--color-danger)]">{downloadError}</span>}
 
-        {result?.ok && !result.available && phase === 'idle' && (
+        {view.upToDate && (
           <span className="text-[12px] text-[color:var(--cl-muted-foreground)]">
             You&apos;re on the latest version.
           </span>
