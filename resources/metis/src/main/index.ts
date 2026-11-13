@@ -667,7 +667,7 @@ import {
 import { classifyQuestionType } from '@shared/question-type'
 import { BoundedSet } from './bounded-set'
 import { installEgressGuard } from './net/egress-guard'
-import { buildCrmIngestEvent, meetingFileHash, shouldIngestCrm } from './operator-crm'
+import { buildCrmIngestEvent, meetingFileHash, operatorRetryEvent, shouldIngestCrm } from './operator-crm'
 import { startOperatorOverlayPoll } from './operator-overlay'
 import { activateOperatorLicenseFromIpc } from './operator-license-service'
 import { enrollmentAfterHeartbeat, enrollmentTick } from './operator-enrollment'
@@ -6546,24 +6546,17 @@ function registerIpc(): void {
         attempt: 1
       })
       const batch = await pushQueue.processIds([id], retryOutboundAction)
-      const one = batch.results[0]
-      if (!one || one.skippedConfidential) continue
-      await recordOperatorCrmSend(
-        settings,
-        buildCrmIngestEvent({
-          id,
-          ok: one.ok,
-          deadLetter: one.deadLetter,
-          title,
-          connector: action.kind,
-          meetingFile: action.meetingFile,
-          action: action.action,
-          attempt: one.attempts || 1,
-          latencyMs: Date.now() - started,
-          result: one.result,
-          error: one.error
-        })
-      )
+      const done = operatorRetryEvent({
+        id,
+        title,
+        connector: action.kind,
+        meetingFile: action.meetingFile,
+        action: action.action,
+        latencyMs: Date.now() - started,
+        busy: batch.busy,
+        one: batch.results[0]
+      })
+      if (done) await recordOperatorCrmSend(settings, done)
     }
   }
 
@@ -6744,23 +6737,22 @@ function registerIpc(): void {
     const started = Date.now()
     // G64: classified, confirmed on the owner's card and ActionGuard-approved before anything leaves. The ClickUp /
     // Plane 401 refresh-and-retry lives inside the transport and reuses that one approval.
-    let r: McpPushResult = await mcpCallRuntime().write({
-      target: mcpTargetFor(conn),
-      toolName,
-      args,
-      ownerWebContentsId: e.sender.id,
-      transport: createMcpPushTransport(conn)
-    })
+    const meetingBase = meetingFile ? meetingFile.split(/[/\\]/).pop() || meetingFile : undefined
+    const crmId = outboundActionId({ kind: conn.kind, toolName, meetingFile: meetingBase, payload: args })
+    // The queue's per-action sending mark: the retry tick cannot send this action while the live attempt does.
+    let r: McpPushResult | null = await pushQueue.withSend(crmId, () =>
+      mcpCallRuntime().write({
+        target: mcpTargetFor(conn),
+        toolName,
+        args,
+        ownerWebContentsId: e.sender.id,
+        transport: createMcpPushTransport(conn)
+      })
+    )
+    if (!r) return { ok: false, error: 'This push is already being sent.' }
     auditLog('mcp.push', { connectionId, tool: toolName, ok: r.ok })
     const crmTitle = typeof args.title === 'string' ? args.title : undefined
-    const meetingBase = meetingFile ? meetingFile.split(/[/\\]/).pop() || meetingFile : undefined
     const actionKind = inferPushActionKind(toolName)
-    const crmId = outboundActionId({
-      kind: conn.kind,
-      toolName,
-      meetingFile: meetingBase,
-      payload: args
-    })
     if (shouldIngestCrm(false)) {
       void recordOperatorCrmSend(
         getSettings(),

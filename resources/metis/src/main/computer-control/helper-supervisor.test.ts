@@ -420,3 +420,139 @@ describe('helper supervisor: reconcile before any replay (G39)', () => {
     expect(await t.control.reconcile(request.envelope.idempotencyKey)).toMatchObject({ verdict: 'applied' })
   })
 })
+
+describe('helper supervisor: a release is final for calls that were already in flight', () => {
+  const uncertain = () => result({ outcome: 'uncertain', evidence: 'none', attempted: true })
+
+  it('an act still awaiting the port when release() runs leaves no pending record behind', async () => {
+    const t = setup()
+    const snap = await t.look()
+    let finish: (r: ComputerActResult) => void = () => {}
+    vi.mocked(t.inner.act).mockImplementationOnce(() => new Promise<ComputerActResult>((resolve) => (finish = resolve)))
+    const request = { token: FIELD, action: 'set-value' as const, value: 'new' }
+    const envelope = computerActEnvelope(PROPOSAL, snap, request)
+    const inFlight = t.control.act({ ...request, envelope })
+    await vi.waitFor(() => expect(t.inner.act).toHaveBeenCalledTimes(1))
+
+    t.control.release('stop')
+    finish(uncertain())
+    await inFlight
+    t.advance(1_000)
+
+    const key = envelope.idempotencyKey
+    expect(await t.control.reconcile(key)).toMatchObject({ verdict: 'unknown', basis: 'unknown_act' })
+    expect(await t.control.replay(key, { proposalId: PROPOSAL, value: 'new' })).toMatchObject({
+      replayed: false,
+      basis: 'unknown_act'
+    })
+  })
+
+  it('a snapshot still awaiting the port when release() runs does not re-arm the element cache', async () => {
+    const t = setup()
+    let finish: (r: ComputerSnapshotResult) => void = () => {}
+    vi.mocked(t.inner.snapshot).mockImplementationOnce(
+      () => new Promise<ComputerSnapshotResult>((resolve) => (finish = resolve))
+    )
+    const pendingSnap = t.control.snapshot(GRANT)
+    await vi.waitFor(() => expect(t.inner.snapshot).toHaveBeenCalledTimes(1))
+
+    t.control.release('stop')
+    const stale = snapshotOf(1, [element(FIELD)])
+    finish({ status: 'ok', snapshot: stale })
+    await pendingSnap
+
+    // With the cache re-armed, this uncertain act would record a pending entry on the released grant.
+    t.world.onAct = uncertain
+    const request = { token: FIELD, action: 'set-value' as const, value: 'new' }
+    const envelope = computerActEnvelope(PROPOSAL, stale, request)
+    await t.control.act({ ...request, envelope })
+    t.advance(1_000)
+
+    expect(await t.control.reconcile(envelope.idempotencyKey)).toMatchObject({
+      verdict: 'unknown',
+      basis: 'unknown_act'
+    })
+  })
+
+  it('an act held at receipts.begin when release() runs never reaches the port, and its receipt is dropped', async () => {
+    const t = setup()
+    const snap = await t.look()
+    let open: () => void = () => {}
+    const gate = new Promise<void>((resolve) => (open = resolve))
+    vi.spyOn(t.receipts, 'begin').mockImplementationOnce(async () => {
+      await gate
+      return 'ok'
+    })
+    const drop = vi.spyOn(t.receipts, 'drop')
+    const request = { token: FIELD, action: 'focus' as const }
+    const envelope = computerActEnvelope(PROPOSAL, snap, request)
+    const inFlight = t.control.act({ ...request, envelope })
+    await vi.waitFor(() => expect(t.receipts.begin).toHaveBeenCalledTimes(1))
+
+    t.control.release('stop')
+    open()
+    const out = await inFlight
+
+    expect(t.inner.act).not.toHaveBeenCalled()
+    expect(out.attempted).toBe(false)
+    expect(drop).toHaveBeenCalledWith(envelope.idempotencyKey)
+  })
+
+  it('an older act resolving uncertain after release spends no restart, sets no backoff and keeps a newer snapshot', async () => {
+    const t = setup()
+    const snap = await t.look()
+    let finish: (r: ComputerActResult) => void = () => {}
+    vi.mocked(t.inner.act).mockImplementationOnce(() => new Promise<ComputerActResult>((resolve) => (finish = resolve)))
+    const request = { token: FIELD, action: 'set-value' as const, value: 'new' }
+    const envelope = computerActEnvelope(PROPOSAL, snap, request)
+    const inFlight = t.control.act({ ...request, envelope })
+    await vi.waitFor(() => expect(t.inner.act).toHaveBeenCalledTimes(1))
+
+    t.control.release('stop')
+    const newer = await t.look() // a new owner's snapshot, taken after the release
+    finish(uncertain())
+    await inFlight
+
+    expect(t.control.health()).toEqual({ state: 'healthy', restartsInWindow: 0, retryAt: null })
+    // The newer snapshot's cache survived: an uncertain act on it is still reconcilable.
+    t.world.onAct = uncertain
+    const second = { token: FIELD, action: 'set-value' as const, value: 'newer' }
+    const env2 = computerActEnvelope('b'.repeat(32), newer, second)
+    await t.control.act({ ...second, envelope: env2 })
+    t.advance(1_000)
+    expect(await t.control.reconcile(env2.idempotencyKey)).not.toMatchObject({ basis: 'unknown_act' })
+  })
+
+  it('a snapshot resolving ok after release does not clear a newer backoff', async () => {
+    const t = setup()
+    let finish: (r: ComputerSnapshotResult) => void = () => {}
+    vi.mocked(t.inner.snapshot).mockImplementationOnce(
+      () => new Promise<ComputerSnapshotResult>((resolve) => (finish = resolve))
+    )
+    const older = t.control.snapshot(GRANT)
+    await vi.waitFor(() => expect(t.inner.snapshot).toHaveBeenCalledTimes(1))
+
+    t.control.release('stop')
+    t.world.helperDown = true
+    await t.control.snapshot(GRANT) // the new owner's call loses the helper: backoff
+    expect(t.control.health().state).toBe('backoff')
+    finish({ status: 'ok', snapshot: snapshotOf(1, [element(FIELD)]) })
+    await older
+
+    expect(t.control.health().state).toBe('backoff')
+  })
+
+  it('a status answer arriving after release spends no restart', async () => {
+    const t = setup()
+    let finish: (r: Awaited<ReturnType<ComputerControlPort['status']>>) => void = () => {}
+    vi.mocked(t.inner.status).mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)))
+    const pendingStatus = t.control.status()
+    await vi.waitFor(() => expect(t.inner.status).toHaveBeenCalledTimes(1))
+
+    t.control.release('stop')
+    finish({ available: false, reason: 'helper_unavailable' })
+    await pendingStatus
+
+    expect(t.control.health()).toEqual({ state: 'healthy', restartsInWindow: 0, retryAt: null })
+  })
+})

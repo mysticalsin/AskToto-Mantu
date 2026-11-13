@@ -597,16 +597,20 @@ export function runCliStream(opts: RunCliStreamOpts): { abort: () => void } {
   const label = PROVIDERS[opts.providerId]?.label ?? opts.providerId
 
   const controller = new AbortController()
-  let settled = false
+  // One gate for everything the caller sees: delta, done and error all need `running`, which drops on the
+  // first terminal (done, error or caller abort), so buffered lines, a late close or the watchdog cannot emit after.
+  let running = true
   let tmpCwd: string | undefined
 
   let wd: { ping: () => void; clear: () => void }
-  const fail = (msg: string): void => {
-    if (settled || controller.signal.aborted) return
-    settled = true
+  const settle = (emit: () => void): void => {
+    if (!running) return
+    running = false
     wd?.clear()
-    opts.handlers.onError(msg)
+    emit()
   }
+  const fail = (msg: string): void => settle(() => opts.handlers.onError(msg))
+  const done = (): void => settle(() => opts.handlers.onDone({ cacheStatus: 'n/a' }))
   // Per-tier idle budget from the caller (a live suggest gives up in seconds so failover can fire;
   // recaps get full headroom) — a hung CLI must not block the real-time path for the full 120s.
   const idleMs = opts.idleMs ?? STREAM_IDLE_MS
@@ -737,10 +741,10 @@ export function runCliStream(opts: RunCliStreamOpts): { abort: () => void } {
       // unpingable for the whole `codex exec` run — a live suggest (15s) or a base ask (45s) was
       // killed while the model was still reasoning, discarding an answer already in flight (MQA-040).
       // Free-text chatter deliberately does NOT ping, so a genuinely hung CLI still times out.
-      if (!settled && isProtocolLine(line)) wd.ping()
+      if (running && isProtocolLine(line)) wd.ping()
       try {
         const text = cfg.parseLine(line)
-        if (text !== null) {
+        if (text !== null && running) {
           opts.handlers.onDelta(text)
         }
       } catch {
@@ -750,7 +754,7 @@ export function runCliStream(opts: RunCliStreamOpts): { abort: () => void } {
       // own global hooks can keep the child alive well after this line ships, which would otherwise
       // trip the idle watchdog into a false 'stream timed out' error. Abort reuses the existing
       // signal-linked kill plumbing (incl. killWindowsProcessTree) to tear the child down now.
-      if (!settled && !controller.signal.aborted) {
+      if (running) {
         // A terminal line can just as well report a FAILED run. It carries no text deltas, so settling
         // it as success would paint the idle "Ask a question…" placeholder over a dead provider and
         // stop the waterfall dead — the caller only fails over to the next provider from onError.
@@ -759,27 +763,22 @@ export function runCliStream(opts: RunCliStreamOpts): { abort: () => void } {
           fail(`${label}: ${cliError}`)
           controller.abort()
         } else if (cfg.isResultLine?.(line)) {
-          settled = true
-          wd.clear()
-          opts.handlers.onDone({ cacheStatus: 'n/a' })
+          done()
           controller.abort()
         }
       }
     })
 
     child.on('error', (err) => {
-      if (controller.signal.aborted) return
       fail(`${label}: spawn error — ${err.message}`)
     })
 
     child.on('close', (code) => {
       rl.close()
       void cleanup()
-      if (settled || controller.signal.aborted) return
+      if (!running) return
       if (code === 0) {
-        settled = true
-        wd.clear()
-        opts.handlers.onDone({ cacheStatus: 'n/a' })
+        done()
       } else {
         const stderr = Buffer.concat(stderrChunks).toString('utf8').trim()
         fail(stderr.slice(-500) || `${label}: exited with code ${code}`)
@@ -800,6 +799,7 @@ export function runCliStream(opts: RunCliStreamOpts): { abort: () => void } {
 
   return {
     abort: () => {
+      running = false
       wd.clear()
       controller.abort()
     }

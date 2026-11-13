@@ -13,6 +13,7 @@ export const HEDGE_DELAY_MS = 3000
 export const HEDGE_DELAY_SUGGEST_MS = 1200
 
 export type HedgeLeg = 'primary' | 'hedge'
+export type HedgeRacePhase = 'racing' | 'won' | 'cancelled' | 'failed'
 
 /**
  * Single-writer race gate for one hedged ask (main/index.ts's attempt()/failover()). Exactly two legs
@@ -45,32 +46,47 @@ export class HedgeRace {
   // setHandle/abort alone can't reach a pending setTimeout.
   private cleanups: Array<() => void> = []
 
+  /** Where the race stands. `cancelled` (the user stopped the ask) and `failed` (a terminal error was surfaced)
+   *  are final: every later event from either leg is a no-op and no leg or stream may start. */
+  private raceState: HedgeRacePhase = 'racing'
+
+  get phase(): HedgeRacePhase {
+    return this.raceState
+  }
+
+  private get ended(): boolean {
+    return this.raceState === 'cancelled' || this.raceState === 'failed'
+  }
+
   /** Register a leg's live stream handle. If the OTHER leg already won (this leg finished creating its
-   *  stream just after losing), abort it right away instead of ever letting it emit. */
+   *  stream just after losing), or the race has ended, abort it right away instead of ever letting it emit. */
   setHandle(leg: HedgeLeg, handle: StreamHandle): void {
     this.handles[leg] = handle
-    if (this.winner && this.winner !== leg) handle.abort()
+    if (this.ended || (this.winner && this.winner !== leg)) handle.abort()
   }
 
-  /** False while undecided (both legs still race normally) and for the winning leg itself — true only
-   *  for the leg that lost. The one check every handler (onDelta/onDone/onError) makes before doing
-   *  anything renderer-visible or side-effecting. */
+  /** False while racing (both legs still race normally) and for the winning leg itself — true for the leg
+   *  that lost, and for BOTH legs once the race is cancelled or failed. The one check every handler
+   *  (onDelta/onDone/onError) makes before doing anything renderer-visible or side-effecting. */
   isLoser(leg: HedgeLeg): boolean {
-    return this.winner !== null && this.winner !== leg
+    return this.ended || (this.winner !== null && this.winner !== leg)
   }
 
-  /** Call on a leg's first real token. Idempotent — only the first caller across both legs actually wins.
+  /** Call on a leg's first real token. Idempotent — only the first caller across both legs actually wins,
+   *  and never after the race has ended.
    *  Aborts the other leg's handle immediately (or, via setHandle above, the moment it registers one). */
   declareWinner(leg: HedgeLeg): void {
-    if (this.winner) return
+    if (this.winner || this.ended) return
     this.winner = leg
+    this.raceState = 'won'
     const loser: HedgeLeg = leg === 'primary' ? 'hedge' : 'primary'
     this.handles[loser]?.abort()
   }
 
-  /** True once a winner exists — gates whether the hedge timer should still bother starting the backup. */
+  /** True once a winner exists or the race has ended — gates whether the hedge timer should still bother
+   *  starting the backup. */
   isDecided(): boolean {
-    return this.winner !== null
+    return this.winner !== null || this.ended
   }
 
   /** The hedge timer found no eligible backup provider — from here on the primary is racing alone, so
@@ -103,7 +119,7 @@ export class HedgeRace {
    * until the timer. No-op once the hedge has started, the race is decided, or no backup is available.
    */
   private startHedgeEarly(): void {
-    if (this.hedgeStarted || this.winner || !this.hedgeMayStart || !this.hedgeStarter) return
+    if (this.hedgeStarted || this.winner || this.ended || !this.hedgeMayStart || !this.hedgeStarter) return
     this.hedgeStarted = true
     this.hedgeStarter()
   }
@@ -115,6 +131,7 @@ export class HedgeRace {
    *  forward rather than left waiting on the timer. */
   markDead(leg: HedgeLeg): 'surface' | 'suppress' {
     this.deadLegs.add(leg)
+    if (this.ended) return 'suppress' // cancelled or already failed: nothing more may be reported
     // Try the backup FIRST, then judge viability — order is load-bearing. startHedgeEarly() calls
     // pickFailover, and when there is no eligible backup it flips hedgeMayStart to false. Judging first
     // would read the stale `true`, return 'suppress' on the strength of a leg that was just proven
@@ -128,22 +145,31 @@ export class HedgeRace {
     // no streamDone and no streamError, a spinner that never stops and the combined streams entry unreleased.
     // A LOSER reaching here (its own retry backoff fired after it lost) must still stay silent, or its error
     // would land on top of the winner's live answer.
-    if (this.winner !== null) return this.winner === leg ? 'surface' : 'suppress'
+    if (this.winner !== null) {
+      if (this.winner !== leg) return 'suppress'
+      this.raceState = 'failed'
+      return 'surface'
+    }
     const otherLeg: HedgeLeg = leg === 'primary' ? 'hedge' : 'primary'
-    const otherStillViable = otherLeg === 'hedge' ? this.hedgeMayStart && !this.deadLegs.has('hedge') : !this.deadLegs.has('primary')
-    return otherStillViable ? 'suppress' : 'surface'
+    const otherStillViable =
+      otherLeg === 'hedge' ? this.hedgeMayStart && !this.deadLegs.has('hedge') : !this.deadLegs.has('primary')
+    if (otherStillViable) return 'suppress'
+    this.raceState = 'failed'
+    return 'surface'
   }
 
   /** Register an extra teardown a cancel must also run (a pending same-provider retry backoff timer is
    *  not a StreamHandle, so setHandle alone can't cover it). */
   addCleanup(fn: () => void): void {
+    if (this.ended) return fn() // the race is over: a timer registered now must not outlive it
     this.cleanups.push(fn)
   }
 
-  /** User cancelled the whole ask: abort whichever handle(s) exist and run any pending timer cleanups.
-   *  Each provider strategy's own abort-suppression (see the class doc comment) silences both legs from
-   *  here — no winner needs declaring, there is no race left to referee. */
+  /** User cancelled the whole ask: the race becomes `cancelled` (so a provider that still calls back after
+   *  abort() cannot restart a leg or stream), then whichever handle(s) exist are aborted and any pending
+   *  timer cleanups run. A race that already failed stays failed. */
   abortAll(): void {
+    if (this.raceState !== 'failed') this.raceState = 'cancelled'
     this.handles.primary?.abort()
     this.handles.hedge?.abort()
     for (const fn of this.cleanups.splice(0)) fn()
