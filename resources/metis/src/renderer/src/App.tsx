@@ -96,7 +96,7 @@ import type { CloudSpeechConsentAcknowledgement } from './lib/cloud-speech-liste
 import { useCloudSpeechConsent } from './lib/cloud-speech-consent'
 import { freshMeetingPauseClock, setMeetingPaused } from './lib/meeting-clock'
 import { listenOperatorGateNotice, resolveListenEngine } from './lib/listen-startup-policy'
-import { runListenToggle, useStartWatchdog } from './lib/listen-toggle'
+import { STOP_STILL_FINISHING_MSG, runListenToggle, useStartWatchdog } from './lib/listen-toggle'
 import { transcriptToText, recapPersistAction, type RecapPersistTarget } from './lib/transcript'
 import { WriteupSpans } from './lib/writeup-spans'
 import {
@@ -462,7 +462,10 @@ export function App(): JSX.Element {
   // The documented fix: mark view switches as transitions — the old view stays up for the few ms the
   // chunk needs, then the new one mounts. setView keeps a stable identity and records History transitions.
   const [view, setViewNow, setViewRaw] = useTransitionView(initialViewFromLaunch)
-  const [setView, afterSurfaceExit] = useSurfaceExitView(view, setViewNow)
+  // Leaving Review is recorded when requested: the exit animation and the transition delay the commit.
+  const [setView, afterSurfaceExit] = useSurfaceExitView(view, setViewNow, undefined, (from, to) => {
+    if (from === 'review' && to !== 'review') advanceMeetingSession(meetingSessionRef, 'leave')
+  })
   // See crash-context.ts for why this runs in render rather than an effect.
   noteCrashContext({ view, listening: listen.listening })
 
@@ -991,10 +994,6 @@ export function App(): JSX.Element {
   // memoized with near-empty deps for React.memo(Bar) (see "Stabilized Bar callbacks" below).
   const viewRef = useRef(view)
   viewRef.current = view
-  // Leaving Review while Stop drains cancels the armed recap: it would land outside Review, never persisted.
-  useEffect(() => {
-    if (view !== 'review') advanceMeetingSession(meetingSessionRef, 'leave')
-  }, [view])
 
   // Shared guard for every view-switch path that could silently discard an unsaved recap edit on Review
   // (see reviewDirtyRef). Only asks when Review is open AND dirty.
@@ -1468,6 +1467,8 @@ export function App(): JSX.Element {
       // + a billed vision request — and on the first screen-ask of a session the lazy <Answer> mount
       // suspends the transition, so that stale window is the whole chunk-resolution time, not a frame.
       if (capturingRef.current) return null
+      const epoch = meetingSessionRef.current.epoch // before setView: a boundary during the capture drops it
+      const stale = (): boolean => meetingSessionRef.current.epoch !== epoch
       // Mount the Answer view + the "capturing" busy state as ONE transition. `capturing` (not just
       // `view`) drives the first mount of the lazy <Answer> chunk in the render branch below, and React
       // ALWAYS suspends a lazy component's very first render — so a bare synchronous setCapturing(true)
@@ -1485,8 +1486,6 @@ export function App(): JSX.Element {
       // Armed here rather than above the early returns: the `finally` that clears it only covers the try
       // block, so latching it before a bare `return null` would wedge every later screen-ask.
       capturingRef.current = true
-      const epoch = meetingSessionRef.current.epoch // a Stop during the capture starts the recap; never replace it
-      const stale = (): boolean => meetingSessionRef.current.epoch !== epoch
       try {
         // Fast-path (M13): if background preprocessing already has a fresh, on-device description of the
         // current window, answer from it WITHOUT capturing or uploading an image — main injects the cached
@@ -1588,6 +1587,7 @@ export function App(): JSX.Element {
 
   const assist = useCallback(async (): Promise<void> => {
     if (!requireProvider()) return
+    const epoch = meetingSessionRef.current.epoch // before setView: a boundary during the capture ends this assist
     setView('copilot')
     setCollapsed(false)
     setCaptureError(null)
@@ -1600,7 +1600,6 @@ export function App(): JSX.Element {
     // vision-incapable setup (no provider anywhere supports images) still attempted a screen capture + vision
     // ask that main can never route, hard-erroring instead of falling through to the text-only suggestion.
     const canUseScreen = Boolean((settings?.screenAsk ?? true) && settings?.visionAvailable)
-    const epoch = meetingSessionRef.current.epoch // a Stop while the capture is pending ends this assist
     if (canUseScreen) {
       try {
         const shot = await window.toto.capture()
@@ -2170,7 +2169,6 @@ export function App(): JSX.Element {
       }
       const source = settings?.audioSource ?? 'both'
       if (!cloudConsentFlow.authorizeSettingsStart(settings, rescueExisting, acceptedCloudConsent)) return
-      // A fresh session can be stopped again, and a recap still armed on the old drain must not fire into it.
       advanceMeetingSession(meetingSessionRef, 'start')
       writeupSpansRef.current.reset() // spans belong to the Stop of the session being left, never the next one
       setRecapSkipped(false)
@@ -2380,7 +2378,6 @@ export function App(): JSX.Element {
   }, [maybeFireRecap])
 
   const endReview = useCallback(() => {
-    // Idempotence: listening stays true during the drain, so a second Stop would restart a fired recap.
     if (!canStop(meetingSessionRef.current)) return
     advanceMeetingSession(meetingSessionRef, 'stop')
     // MQA-285: recap/write must not block the Stop click. Warm the on-device sidecar in the background
@@ -3109,6 +3106,7 @@ export function App(): JSX.Element {
       // to another view, must not pull them back (the same ordering guard Review keeps for savedPath).
       const token = pastOpenGate.begin()
       const startView = viewRef.current
+      advanceMeetingSession(meetingSessionRef, 'leave') // before the slow read: the drain can end during it
       const r = await window.toto.recallRead(file)
       const wanted = openedMeetingStillWanted(pastOpenGate, token, startView, viewRef.current)
       if (!r.ok) {
@@ -3144,6 +3142,8 @@ export function App(): JSX.Element {
   // prior recap so follow-ups keep continuity. (The live transcript hook owns its own lines, so earlier
   // lines aren't replayed visually — the recap carries the context instead.)
   const resumePastMeeting = useCallback(() => {
+    if (listen.listening && stopInProgress(meetingSessionRef.current))
+      return setOperatorGateNotice(STOP_STILL_FINISHING_MSG) // a start would drop the drain and its tail
     const pm = pastMeeting
     setPastMeeting(null)
     startListen()
@@ -3154,7 +3154,7 @@ export function App(): JSX.Element {
         { role: 'assistant', content: 'Understood. Continuing from there.' }
       ]
     }
-  }, [pastMeeting, startListen])
+  }, [pastMeeting, startListen, listen.listening])
 
   const handlersRef = useRef<(a: HotkeyAction | 'quit-flush') => void>(() => {})
   handlersRef.current = (a: HotkeyAction | 'quit-flush'): void => {

@@ -11,8 +11,8 @@
  * - `cancelled`: the user left Review. Save the transcript (with the drained tail) and request no recap.
  * - `handed-off`: reset, New meeting or quit saves the retiring meeting from its own stop callback.
  *
- * `epoch` counts Stops. A screen ask records it before awaiting the capture and drops its result when it moved,
- * so it can never land in the recap that Stop started.
+ * `epoch` is a generation: it moves on every meeting boundary (start, Stop, hand-off). A screen ask records it
+ * before awaiting the capture and drops its result when it moved, so it never lands in a recap or another meeting.
  */
 export type RecapIntent = 'armed' | 'cancelled' | 'handed-off'
 
@@ -40,7 +40,7 @@ export function meetingSessionNext(session: MeetingSession, event: MeetingSessio
   const { epoch } = session
   switch (event) {
     case 'start':
-      return { phase: 'live', epoch }
+      return { phase: 'live', epoch: epoch + 1 }
     case 'stop':
       return session.phase === 'idle' || session.phase === 'live'
         ? { phase: 'stopping', recap: 'armed', epoch: epoch + 1 }
@@ -51,9 +51,11 @@ export function meetingSessionNext(session: MeetingSession, event: MeetingSessio
       }
       return session.phase === 'review' ? { phase: 'retired', epoch } : session
     case 'hand-off':
-      if (session.phase === 'stopping') return { phase: 'stopping', recap: 'handed-off', epoch }
-      if (session.phase === 'review') return { phase: 'retired', epoch }
-      return session.phase === 'live' ? { phase: 'stopping', recap: 'handed-off', epoch: epoch + 1 } : session
+      if (session.phase === 'stopping') return { phase: 'stopping', recap: 'handed-off', epoch: epoch + 1 }
+      if (session.phase === 'review') return { phase: 'retired', epoch: epoch + 1 }
+      return session.phase === 'live'
+        ? { phase: 'stopping', recap: 'handed-off', epoch: epoch + 1 }
+        : { ...session, epoch: epoch + 1 } // idle or retired: nothing to hand off, but a boundary all the same
     case 'drained':
       if (session.phase !== 'stopping') return session
       return session.recap === 'armed' ? { phase: 'review', epoch } : { phase: 'retired', epoch }
