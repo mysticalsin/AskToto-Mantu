@@ -5,12 +5,10 @@ import type { Settings } from '@shared/ipc'
 import {
   AccountEntitySchema,
   DealEntitySchema,
-  MeetingExtractionSchema,
   PersonEntitySchema,
   type AccountEntity,
   type DealEntity,
   type EntityKind,
-  type MeetingExtraction,
   type PersonEntity
 } from '@shared/brain'
 import { auditLog, mainLog } from '../logger'
@@ -18,7 +16,7 @@ import { readSavedFile } from '../transcripts'
 import { readAliasMap, resolveEntitySlug } from './corrections'
 import { slugify } from './entity-values'
 import { addSuppressedForms } from './forget-suppress'
-import { makeMatcher, scrubDeep, tallyTotal, type Matcher, type ScrubTally } from './forget-scrub'
+import { makeMatcher, scrubDeep, scrubExtractionOf, tallyTotal, type Matcher, type ScrubTally } from './forget-scrub'
 import { readDealDecisionsFile, writeDealDecisionsFile } from './deal-decisions'
 import { readHumanMarks, writeMarks } from './human-marks'
 import { invalidateMatchKeyDir } from './match-key-cache'
@@ -58,6 +56,9 @@ import {
   writePerson
 } from './store'
 
+// The rule Forget applies to a stored extraction lives with the other pure helpers; re-exported here as Forget's own.
+export { scrubExtractionOf } from './forget-scrub'
+
 /**
  * "Forget a person" (enterprise plan S4): erase ONE data subject from everything the brain derived, on request.
  *
@@ -66,7 +67,8 @@ import {
  *  1. the suppression list learns the person's name forms (salted hashes), so re-extraction cannot bring them back;
  *  2. every stored meeting extraction loses what mentions them: people, commitments, signals, quotes, the opportunity
  *     block's items, recruiting evidence when they are the candidate, and the call metrics of a call that had them
- *     as its only counterpart;
+ *     as its only counterpart (the rule is `scrubExtractionOf` in forget-scrub.ts, the same one the suppression gate
+ *     applies on every later write);
  *  3. every OTHER entity (accounts, deals, people) loses the items and list entries that mention them;
  *  4. the correction journal and the human marks, then every journal / index / marks copy (conflict copies, preserved
  *     copies, escrow, the v1 backup), through S1's scrubbers: an entry naming them becomes a content-free tombstone;
@@ -125,36 +127,6 @@ function tombstonePointingAt(s: Settings, slug: string): string[] {
     }
   }
   return out
-}
-
-/** The extraction without the person (pure). `soleCounterpart`: they were the only other participant on the call. */
-export function scrubExtractionOf(x: MeetingExtraction, m: Matcher): { x: MeetingExtraction; items: number } {
-  const tally: ScrubTally = { removed: 0, blanked: 0 }
-  const soleCounterpart = x.people.length > 0 && x.people.every((p) => m(p.name))
-  const candidate = x.recruiting?.candidate ?? ''
-  const wasCandidate = (candidate !== '' && m(candidate)) || (soleCounterpart && x.call_type?.category === 'recruiting')
-  const base: MeetingExtraction = { ...x }
-  if (wasCandidate) {
-    delete base.recruiting
-    delete base.retain_until
-    tally.removed += 1
-  }
-  if (wasCandidate || soleCounterpart) {
-    if (base.call_metrics) tally.removed += 1
-    delete base.call_metrics
-  }
-  const scrubbed = scrubDeep(base, m, tally)
-  if (tallyTotal(tally) === 0) return { x, items: 0 }
-  for (const candidateValue of [scrubbed, { ...scrubbed, account: null, deal: null }]) {
-    const parsed = MeetingExtractionSchema.safeParse(candidateValue)
-    if (parsed.success)
-      return {
-        x: { ...parsed.data, sourceDigest: x.sourceDigest, sourceRootId: x.sourceRootId },
-        items: tallyTotal(tally)
-      }
-  }
-  const minimal = MeetingExtractionSchema.parse({ source_file: x.source_file, date: x.date })
-  return { x: { ...minimal, sourceDigest: x.sourceDigest, sourceRootId: x.sourceRootId }, items: tallyTotal(tally) }
 }
 
 type AnyEntity = PersonEntity | AccountEntity | DealEntity

@@ -17,8 +17,9 @@
  *    (ingest-job-hooks.ts). It is pinned to that partition, and before every write it checks that it is still admitted:
  *    not cancelled, same owner, not behind the owner's erasure fence. A sign-out, an owner switch or an erasure stops it
  *    at the next check with `cancelled`.
- *  - Erased people stay erased: the block is written through `suppressForgotten`, the same gate ingest applies, read
- *    inside the entity lock so a Forget that lands during the model call is honoured.
+ *  - Erased people stay erased: the block is written through `suppressForgotten`, the same gate ingest applies (metrics
+ *    included), read inside the entity lock so a Forget that lands during the model call is honoured; a store that
+ *    went away under the call is never recreated.
  * The model call goes through the extraction's own provider routing (injected as `deps.complete`); the stored extraction
  * is rewritten under the entity lock and only if nothing else has produced an opportunity block in the meantime.
  */
@@ -160,6 +161,8 @@ async function analyseOne(
   const windows = deps.windows(s, md, fit.size)
   const ran = await runOpportunityPass({ local: fit.local, complete: deps.complete, enabled: true }, x, md, windows)
   if (!admitted()) return 'stop-owner'
+  // The store went under the call (History delete all, a rebuild): nothing to store, nothing to remember.
+  if (!readMeetingExtraction(s, slug)) return 'gone'
   if (!ran.opportunity) return 'not-applicable'
   if (ran.opportunity.run.status === 'skipped_no_provider') return 'stop-no-provider'
 
@@ -182,11 +185,12 @@ async function analyseOne(
     const callMetrics =
       current.call_metrics ??
       (policy.coaching ? computeCallMetrics(md, nextStepFrom(opportunity, current.commitments)) : null)
-    // The same gate as ingest (retention-stage.ts): a person erased with Forget person stays out of what is stored.
-    // Forget writes the list under this lock before it scrubs, so reading it here covers a Forget before the click
-    // and a Forget during the model call; `current` is re-read for the same reason.
+    // The same gate as ingest (retention-stage.ts): a person erased with Forget person stays out of what is stored, and a
+    // call whose only counterpart they were keeps no metrics. Forget writes the list under this lock before it scrubs, so
+    // reading it here covers a Forget before the click and one during the model call; the transcript says who the
+    // counterparts were once Forget has emptied the stored people list.
     const candidate = { ...current, opportunity, ...(callMetrics ? { call_metrics: callMetrics } : {}) }
-    await writeMeetingExtraction(s, slug, suppressForgotten(s, candidate).extraction)
+    await writeMeetingExtraction(s, slug, suppressForgotten(s, candidate, md).extraction)
     return true
   })
   if (written && admitted()) {

@@ -14,6 +14,8 @@ import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { configureErasureFence } from '../memory-partition/erasure-fence'
 import { configureMemoryPartitions, resetMemoryAccessForTests } from '../memory-partition/memory-access'
 import type { MemoryAccess, MemoryPartitions } from '../memory-partition/memory-partitions'
+import { scrubExtractionOf } from './forget-person'
+import { makeMatcher } from './forget-scrub'
 import { addSuppressedForms } from './forget-suppress'
 import { setAdminBrainPolicyProvider } from './retention-stage'
 import {
@@ -39,6 +41,31 @@ const BODY = [
   them('10:01:10', 'Send the proposal by Friday please.'),
   you('10:01:20', 'I will send the proposal by Friday.')
 ].join('\n\n')
+
+/** The same call with the erased person as its only counterpart; every quote REPLY cites is still said. */
+const SOLO_BODY = [
+  you('10:00:00', 'What does your approval process look like?'),
+  `**[10:00:20] Them (Quentin Vale):** The price is too high and the CFO has the final say.`,
+  you('10:00:40', 'We have forty features and an audit trail and many dashboards.'),
+  `**[10:01:10] Them (Quentin Vale):** Send the proposal by Friday please.`,
+  you('10:01:20', 'I will send the proposal by Friday.')
+].join('\n\n')
+
+const METRICS = {
+  talk_ratio_you: 0.5,
+  words_you: 40,
+  words_others: 60,
+  unattributed_share: 0,
+  questions_you: 3,
+  open_questions_you: 1,
+  longest_monologue_you_words: 20,
+  longest_monologue_you_seconds: 20,
+  interruptions_by_you: null,
+  interruptions_of_you: null,
+  next_step_agreed: true,
+  next_step_dated: true,
+  next_step_source: 'none'
+}
 
 const REPLY = JSON.stringify({
   objections: [{ objection: 'Price', category: 'price', quote: 'The price is too high', resolved: 'open' }],
@@ -66,10 +93,10 @@ let complete: ReturnType<typeof vi.fn>
 
 const files = (n: number) => Array.from({ length: n }, (_, i) => `2026-0${(i % 9) + 1}-01_100000-call-${i}.md`)
 
-async function legacy(file: string, extra: Record<string, unknown> = {}): Promise<void> {
+async function legacy(file: string, extra: Record<string, unknown> = {}, body = BODY): Promise<void> {
   writeFileSync(
     join(folder, file),
-    `---\ntype: meeting-transcript\nmode: "sales"\ndate: ${file.slice(0, 10)}\n---\n\n${BODY}`
+    `---\ntype: meeting-transcript\nmode: "sales"\ndate: ${file.slice(0, 10)}\n---\n\n${body}`
   )
   const x = MeetingExtractionSchema.parse({
     account: { name: `Acme ${file.slice(8, 20)}`, sector: 'other', confidence: 'EXTRACTED' },
@@ -450,5 +477,72 @@ describe('the erased stay erased', () => {
   it('refuses to start while no owner is in force', () => {
     configureMemoryPartitions(partitionsStub({ status: 'signed-out' }).partitions)
     expect(startSecondPassBackfill(s, deps)).toEqual({ started: false, reason: 'signed-out' })
+  })
+
+  it('a call whose only counterpart was erased keeps no call metrics; a call with someone else keeps them', async () => {
+    const [f, g] = files(2)
+    await legacy(f, {}, SOLO_BODY)
+    await legacy(g)
+    await addSuppressedForms(s, ['Quentin Vale'])
+    await run()
+    const solo = readMeetingExtraction(s, slugify(f))!
+    expect(solo.opportunity?.run.status).toBe('complete')
+    expect(solo.opportunity?.objections.map((o) => o.objection)).toEqual(['Price'])
+    expect(solo.call_metrics).toBeUndefined()
+    expect(readMeetingExtraction(s, slugify(g))!.call_metrics?.words_you).toBeGreaterThan(0)
+  })
+
+  it('a Forget of the only counterpart that lands during the model call does not get the metrics back', async () => {
+    const [f] = files(1)
+    await legacy(f, { people: [{ name: 'Quentin Vale', role: null, org: null }], call_metrics: METRICS }, SOLO_BODY)
+    let answer: (v: { text: string; provider: string }) => void = () => {}
+    complete.mockImplementationOnce(() => new Promise((r) => (answer = r)))
+    startSecondPassBackfill(s, deps)
+    await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(1))
+    // What Forget person does under the entity lock: the list first, then the scrubbed extraction.
+    await addSuppressedForms(s, ['Quentin Vale'])
+    const scrubbed = scrubExtractionOf(readMeetingExtraction(s, slugify(f))!, makeMatcher(['Quentin Vale']))
+    expect(scrubbed.x.call_metrics).toBeUndefined()
+    await writeMeetingExtraction(s, slugify(f), scrubbed.x)
+    answer({ text: REPLY, provider: 'test' })
+    await whenSecondPassSettles()
+    const after = readMeetingExtraction(s, slugify(f))!
+    expect(after.opportunity?.run.status).toBe('complete')
+    expect(after.people).toEqual([])
+    expect(after.call_metrics).toBeUndefined()
+  })
+
+  it('History delete all during the model call leaves nothing behind, even when the reply fails', async () => {
+    const [f] = files(1)
+    await legacy(f)
+    let fail: (e: Error) => void = () => {}
+    complete.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)))
+    complete.mockRejectedValue(new Error('provider exploded'))
+    startSecondPassBackfill(s, deps)
+    await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(1))
+    rmSync(join(folder, f))
+    // recall-ipc delete all: the transcripts go, the brain is purged, no fence is written and nothing is cancelled
+    expect(purgeBrain(s, { mode: 'erase' }).ok).toBe(true)
+    expect(existsSync(join(folder, '.brain'))).toBe(false)
+    fail(new Error('provider exploded'))
+    await whenSecondPassSettles()
+    expect(existsSync(join(folder, '.brain'))).toBe(false)
+    expect(secondPassStatus(s)).toMatchObject({ running: false, failed: 0 })
+  })
+
+  it('History delete all between two meetings ends the run with nothing remembered', async () => {
+    const list = files(3)
+    for (const f of list) await legacy(f)
+    const g = gatedPace()
+    deps.pace = g.pace
+    startSecondPassBackfill(s, deps)
+    await g.parked
+    for (const f of list) rmSync(join(folder, f))
+    expect(purgeBrain(s, { mode: 'erase' }).ok).toBe(true)
+    g.release()
+    await whenSecondPassSettles()
+    expect(existsSync(join(folder, '.brain'))).toBe(false)
+    expect(secondPassStatus(s)).toMatchObject({ running: false, done: 1, failed: 0, stoppedBecause: null })
+    expect(complete).toHaveBeenCalledTimes(1)
   })
 })
