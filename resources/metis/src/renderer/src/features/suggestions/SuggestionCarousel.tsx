@@ -347,9 +347,9 @@ export function SuggestionCarousel({
           session.current = null
           setEditing(null)
         }
-        // A failed refresh after a good commit is not a failed save.
+        // A failed refresh after a good commit is not a failed save, and it is reported only while the edit is open.
         await refetch().catch(() => {
-          if (saved.ok) setAnnouncement('Saved, but the list could not refresh.')
+          if (saved.ok && current()) setAnnouncement('Saved, but the list could not refresh.')
         })
       } catch {
         await pending.cancel().catch(() => null)

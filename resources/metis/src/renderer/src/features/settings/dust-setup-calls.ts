@@ -24,13 +24,16 @@ export const listDustAgentsSafe = (): Promise<DustAgentsResponse> =>
 /**
  * Step 1 of the native sign-in: install the managed Dust CLI, mint a device code, and return the state to show
  * ('waiting' with the code, or 'error'). The device code deliberately never reaches the renderer — main keeps it
- * and polls with its own copy (see the dustLoginBegin handler); the user code is what the screen needs.
+ * and polls with its own copy (see the dustLoginBegin handler); the user code is what the screen needs. `live`
+ * says whether the card still wants this sign-in once the install is done; a dropped start returns idle without
+ * asking main to open the consent page.
  */
-export async function beginDustSignIn(): Promise<DustOAuthState> {
+export async function beginDustSignIn(live: () => boolean): Promise<DustOAuthState> {
   const failed = (error: string): DustOAuthState => ({ ...DUST_OAUTH_IDLE, phase: 'error', error })
   try {
     const installed = await window.toto.dustInstallCli()
     if (!installed.ok) return failed(installed.error || 'Could not install the Dust CLI.')
+    if (!live()) return DUST_OAUTH_IDLE
     const r = await window.toto.dustLoginBegin()
     if (!r.ok || !r.userCode) return failed(r.error || 'Could not start Dust sign-in.')
     return {

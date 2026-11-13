@@ -60,7 +60,10 @@ afterEach(() => {
 
 function mountCard(
   settings: PublicSettings,
-  over: { saveKey?: () => Promise<void>; recoverEncryptedProfile?: () => Promise<{ ok: boolean }> } = {}
+  over: {
+    saveKey?: () => Promise<void>
+    recoverEncryptedProfile?: () => Promise<{ ok: boolean; canceled?: boolean }>
+  } = {}
 ) {
   const patch = vi.fn(async (_p?: unknown) => {})
   const clearKey = vi.fn(async (_p?: unknown) => {})
@@ -663,5 +666,189 @@ describe('DustSetup two Saves in a row', () => {
     await m.settle()
     expect(patch).toHaveBeenCalledTimes(1)
     expect(patch).toHaveBeenCalledWith({ provider: 'dust' })
+  })
+})
+
+describe('DustSetup sign-in start after a newer run took over', () => {
+  // Reconnect with its install held; Refresh takes over; the install lands. HEAD fails at not.toHaveBeenCalled():
+  // the dropped start still asks main to mint a device code and open the consent page.
+  it('a sign-in start that Refresh took over during the install does not begin the login', async () => {
+    const install = deferred<{ ok: boolean }>()
+    toto.dustInstallCli.mockReturnValueOnce(install.promise)
+    const { m } = mountCard(makeSettings(connected('wsA')))
+    await m.settle()
+    button(m, /Reconnect/).props.onClick()
+    await m.settle()
+    button(m, /Refresh|Load my agents/).props.onClick()
+    await m.settle()
+
+    install.resolve({ ok: true })
+    await m.settle()
+
+    expect(toto.dustLoginBegin).not.toHaveBeenCalled()
+    expect(m.text()).not.toContain('Waiting for you to finish in your browser')
+    expect(button(m, /Reconnect/).props.disabled).toBe(false)
+  })
+})
+
+describe('DustSetup Refresh after the workspace changed', () => {
+  // Refresh for wsA with its list and ping held; the workspace id becomes wsB; both land. HEAD fails at
+  // not.toContain('Workspace wsA.'): the list is dropped by the workspace effect, but the verdict is still written.
+  it('a Refresh for workspace A writes no status once the card shows workspace B', async () => {
+    const list = deferred<{ ok: boolean; agents: DustAgent[] }>()
+    const test = deferred<{ ok: boolean }>()
+    const { m } = mountCard(makeSettings(connected('wsA')))
+    await m.settle()
+    toto.dustListAgents.mockReturnValueOnce(list.promise)
+    toto.testApiKey.mockReturnValueOnce(test.promise)
+    button(m, /Refresh|Load my agents/).props.onClick()
+    await m.settle()
+
+    m.update({ settings: makeSettings(connected('wsB')) } as never)
+    await m.settle()
+    list.resolve({ ok: true, agents: AGENTS_A })
+    test.resolve({ ok: true })
+    await m.settle()
+
+    expect(m.text()).not.toContain('Workspace wsA.')
+    expect(m.text()).not.toContain('Connected.')
+    expect(basePicker(m).props.agents).toBeNull()
+  })
+})
+
+describe('DustSetup workspace picker', () => {
+  // Connected card; Reconnect reaches the picker. HEAD fails at toHaveLength(1): the picker has no Cancel.
+  it('has a Cancel that leaves the sign-in and gives Reconnect and Disconnect back', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    toto.dustLoginPoll.mockResolvedValueOnce({ status: 'ok', workspaces: [{ sId: 'w1', name: 'Workspace One' }] })
+    const { m } = mountCard(makeSettings(connected('wsA')))
+    await m.settle()
+    button(m, /Reconnect/).props.onClick()
+    await m.settle()
+    await vi.advanceTimersByTimeAsync(5000)
+    await m.settle()
+    expect(m.text()).toContain('Pick your workspace')
+
+    expect(m.byType('button').filter((e) => /^\s*Cancel\s*$/.test(textOf(e.props.children)))).toHaveLength(1)
+    button(m, /^\s*Cancel\s*$/).props.onClick()
+    await m.settle()
+
+    expect(m.text()).not.toContain('Pick your workspace')
+    expect(toto.dustLoginPickWorkspace).not.toHaveBeenCalled()
+    expect(button(m, /Reconnect/).props.disabled).toBe(false)
+    expect(button(m, /Disconnect/).props.disabled).toBe(false)
+  })
+})
+
+describe('DustSetup profile recovery and the runs around it', () => {
+  const unlockError = (): ReturnType<typeof vi.fn> =>
+    vi.fn(async () => {}).mockRejectedValueOnce(new Error('The encrypted profile is locked'))
+
+  // Save fails (recovery offered); an Import is running; the recovery is clicked and then canceled in main's
+  // confirmation; the import lands. HEAD fails at the first disabled expect: the click took over and ended the
+  // import's busy state before main asked anything.
+  it('clicking the recovery leaves a running Import alone until main confirms', async () => {
+    const saveKey = unlockError()
+    const recovery = deferred<{ ok: boolean; canceled?: boolean }>()
+    const { m, patch } = mountCard(makeSettings({ dustWorkspaceId: 'wsA' }), {
+      saveKey,
+      recoverEncryptedProfile: () => recovery.promise
+    })
+    await typeKey(m)
+    button(m, /^\s*Save\s*$/).props.onClick()
+    await m.settle()
+    expect(m.text()).toContain('Create new local profile')
+    const imported = deferred<{ ok: boolean; workspaceId: string }>()
+    toto.dustImportCli.mockReturnValueOnce(imported.promise)
+    button(m, /Import that session/).props.onClick()
+    await m.settle()
+    expect(button(m, /Import that session/).props.disabled).toBe(true)
+
+    button(m, /Create new local profile/).props.onClick()
+    await m.settle()
+    expect(button(m, /Import that session/).props.disabled).toBe(true)
+
+    recovery.resolve({ ok: false, canceled: true })
+    await m.settle()
+    imported.resolve({ ok: true, workspaceId: 'wsA' })
+    await m.settle()
+
+    expect(patch).toHaveBeenCalledWith({ provider: 'dust' })
+    expect(m.text()).toContain('Connected.')
+    expect(m.text()).toContain('Recovery canceled')
+    expect(saveKey).toHaveBeenCalledTimes(1)
+  })
+
+  // Save fails; the recovery is held; a failing Import takes over (the card stays keyless); the recovery succeeds
+  // in main. HEAD fails at not.toContain: the stale return runs before the offer is cleared, so the card still
+  // offers to recreate a profile main already recreated.
+  it('a recovery that succeeded after an Import took over withdraws its offer and does not retry', async () => {
+    const saveKey = unlockError()
+    const recovery = deferred<{ ok: boolean }>()
+    const { m } = mountCard(makeSettings({ dustWorkspaceId: 'wsA' }), {
+      saveKey,
+      recoverEncryptedProfile: () => recovery.promise
+    })
+    await typeKey(m)
+    button(m, /^\s*Save\s*$/).props.onClick()
+    await m.settle()
+    button(m, /Create new local profile/).props.onClick()
+    await m.settle()
+    toto.dustImportCli.mockResolvedValueOnce({ ok: false, error: 'No Dust CLI session found.' })
+    button(m, /Import that session/).props.onClick()
+    await m.settle()
+
+    recovery.resolve({ ok: true })
+    await m.settle()
+
+    expect(m.text()).not.toContain('Create new local profile')
+    expect(saveKey).toHaveBeenCalledTimes(1)
+    expect(m.text()).toContain('No Dust CLI session found.')
+  })
+
+  // Guard (passes at HEAD): pins the recovery's catch guard. Fails when `if (stale(run)) return` is removed from
+  // the catch of recoverProfileAndRetryDustKey.
+  it('a recovery that rejects after an Import took over shows no message', async () => {
+    const saveKey = unlockError()
+    const recovery = deferred<{ ok: boolean }>()
+    const { m } = mountCard(makeSettings({ dustWorkspaceId: 'wsA' }), {
+      saveKey,
+      recoverEncryptedProfile: () => recovery.promise
+    })
+    await typeKey(m)
+    button(m, /^\s*Save\s*$/).props.onClick()
+    await m.settle()
+    button(m, /Create new local profile/).props.onClick()
+    await m.settle()
+    toto.dustImportCli.mockResolvedValueOnce({ ok: false, error: 'No Dust CLI session found.' })
+    button(m, /Import that session/).props.onClick()
+    await m.settle()
+
+    recovery.reject(new Error('archive failed'))
+    await m.settle()
+
+    expect(m.text()).not.toContain('archive failed')
+    expect(button(m, /Create new local profile/).props.disabled).toBe(false)
+  })
+})
+
+describe('DustSetup key save after a newer run took over', () => {
+  // Guard (passes at HEAD): pins takeOver ending the key save. Fails when `setKeySaving(false)` is removed from
+  // takeOver: the Save keeps its spinner because its finally no longer clears it once another run owns the card.
+  it('Set up taking over during a Save gives the Save button back', async () => {
+    const test = deferred<{ ok: boolean }>()
+    toto.testApiKey.mockReturnValueOnce(test.promise)
+    const install = deferred<{ ok: boolean }>()
+    toto.dustInstallCli.mockReturnValueOnce(install.promise)
+    const { m } = mountCard(makeSettings({ dustWorkspaceId: 'wsA' }))
+    await typeKey(m)
+    button(m, /^\s*Save\s*$/).props.onClick()
+    await m.settle()
+    expect(button(m, /^\s*Save\s*$/).props.disabled).toBe(true)
+
+    button(m, /Set up Dust automatically/).props.onClick()
+    await m.settle()
+
+    expect(button(m, /^\s*Save\s*$/).props.disabled).toBe(false)
   })
 })

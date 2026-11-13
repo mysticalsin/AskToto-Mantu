@@ -300,6 +300,19 @@ describe('suggestion save result reporting', () => {
     expect(view().announcement).toMatch(/^Saved/)
     expect(view().announcement).not.toContain('Could not save')
   })
+
+  // Cancel while the commit is in flight, then the list refresh fails. HEAD fails at toBe('Saved.'): the refresh
+  // problem is announced for an edit the owner already closed.
+  it('does not report a failed refresh for an edit that was closed while its commit was in flight', async () => {
+    const { m, view, refetch, commit } = await startSaveWithCommitPending()
+    view().onEditCancel()
+    await m.settle()
+    refetch.mockRejectedValueOnce(new Error('list failed'))
+    commit.resolve({ ok: true, revision: 2 })
+    await m.settle()
+
+    expect(view().announcement).toBe('Saved.')
+  })
 })
 
 describe('suggestion accept', () => {

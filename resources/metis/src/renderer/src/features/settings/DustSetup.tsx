@@ -77,9 +77,10 @@ export function DustSetup({
   })
   // Native OAuth sign-in after the managed Dust CLI is installed (phases: see DustOAuthState).
   const [oauth, setOauth] = useState<DustOAuthState>(DUST_OAUTH_IDLE)
-  // The run that owns the card. A connect, save, refresh, remove, disconnect or profile recovery takes over: earlier
-  // runs stop painting, and an import's busy state, a key save, or a sign-in that is starting or finishing ends. After
-  // each await a run writes only while not stale; a disconnect's settings write and a removed key take over again.
+  // The run that owns the card. A connect, save, refresh, remove or disconnect takes over: earlier runs stop painting,
+  // and an import's busy state, a key save, or a sign-in that is starting or finishing ends. After each await a run
+  // writes only while not stale. Disconnect and Remove take over again at their commit point; a profile recovery is
+  // confirmed in main first, so it only watches the epoch from its click and takes over through its retry.
   const connectEpoch = useRef(0)
   const takeOver = (): number => {
     setCli((c) => (c.busy ? { ...c, busy: false } : c))
@@ -189,12 +190,14 @@ export function DustSetup({
   }
 
   const oauthIdle = DUST_OAUTH_IDLE
+  // The way out of a sign-in step the user owns (browser step, workspace picker): back to idle, nothing is dropped.
+  const cancelCls = 'no-drag cl-focus self-center text-[11px] text-[color:var(--cl-muted-foreground)] underline'
 
   // Step 1: mint a device code, open the browser consent page. Step 2 (polling) is the effect below.
   const startDustOAuth = async (): Promise<void> => {
     const run = takeOver()
     setOauth({ ...oauthIdle, phase: 'starting' })
-    const next = await beginDustSignIn()
+    const next = await beginDustSignIn(() => !stale(run))
     if (!stale(run)) setOauth(next)
   }
 
@@ -268,11 +271,12 @@ export function DustSetup({
   }
 
   const recoverProfileAndRetryDustKey = async (): Promise<void> => {
-    const run = takeOver()
+    const run = connectEpoch.current
     setRecoveryBusy(true)
     setRecoveryMessage(null)
     try {
       const result = await recoverEncryptedProfile()
+      if (result.ok) setRecoveryAvailable(false)
       if (stale(run)) return
       if (!result.ok) {
         setRecoveryMessage(
@@ -282,7 +286,6 @@ export function DustSetup({
         )
         return
       }
-      setRecoveryAvailable(false)
       setErr(null)
       await saveDustKey()
     } catch (e) {
@@ -410,8 +413,7 @@ export function DustSetup({
             click installs @dust-tt/dust-cli into userData and opens the browser for consent. */}
         <div className="flex flex-col gap-2 rounded-[12px] border border-[var(--cl-primary)]/40 bg-[var(--cl-primary-soft)]/50 p-3.5">
           {oauth.phase === 'waiting' ? (
-            // Waiting on the browser consent step — show the code in case the browser needs it re-typed,
-            // and a way out in case the user closed the tab or the browser never opened.
+            // Browser consent step: the code in case the browser needs it re-typed, and a way out if the tab was closed.
             <div className="flex flex-col items-center gap-2 text-center">
               <AgentStatus kind="connecting" size="hero" />
               <span className="text-[13px] font-medium text-[color:var(--cl-foreground)]">
@@ -432,17 +434,12 @@ export function DustSetup({
                   Browser didn&apos;t open? Click here
                 </a>
               )}
-              <button
-                type="button"
-                onClick={() => setOauth(oauthIdle)}
-                className="no-drag cl-focus text-[11px] text-[color:var(--cl-muted-foreground)] underline"
-              >
+              <button type="button" onClick={() => setOauth(oauthIdle)} className={cancelCls}>
                 Cancel
               </button>
             </div>
           ) : oauth.phase === 'picking' ? (
-            // Workspace list from the just-finished sign-in — Métis's own picker replaces dust-cli's
-            // arrow-key terminal UI.
+            // Workspace list from the just-finished sign-in: Métis's own picker, not the CLI's terminal one.
             <div className="flex flex-col gap-2">
               <span className="text-center text-[12px] font-medium text-[color:var(--cl-foreground)]">
                 Pick your workspace
@@ -458,6 +455,9 @@ export function DustSetup({
                   {w.role && <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">{w.role}</span>}
                 </button>
               ))}
+              <button type="button" onClick={() => setOauth(oauthIdle)} className={cancelCls}>
+                Cancel
+              </button>
             </div>
           ) : oauth.phase === 'finishing' ? (
             <div className="flex items-center justify-center gap-2 py-2 text-[13px] text-[color:var(--cl-muted-foreground)]">
@@ -742,7 +742,7 @@ export function DustSetup({
                   const list = await loadAgents()
                   // A rejected ping reads as a failed one: the card never paints Connected from the list alone.
                   const test = await window.toto.testApiKey('dust', '').catch(() => ({ ok: false }))
-                  if (stale(run)) return
+                  if (stale(run) || shownWs.current !== settings.dustWorkspaceId) return
                   applyDustValidate(
                     decideDustInstantValidate({ workspaceId: settings.dustWorkspaceId, test, list }, agent)
                   )
