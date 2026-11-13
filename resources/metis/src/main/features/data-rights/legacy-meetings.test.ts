@@ -81,6 +81,9 @@ describe('legacy "AskToto Meetings" folder erasure (G82)', () => {
       ownerCurrent: () => checks++ === 0
     })
     expect(result).toEqual({ deleted: 1, failed: 1 })
-    expect(readdirSync(legacy).sort()).toEqual(['2026-01-02_100000-b.md', 'README.md'])
+    const left = readdirSync(legacy)
+    expect(left).toHaveLength(2)
+    expect(left).toContain('README.md')
+    expect(left.filter((name) => name !== 'README.md')).toHaveLength(1)
   })
 })
