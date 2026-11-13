@@ -163,7 +163,7 @@ import {
 import { micSpeakerLabel } from '@shared/speaker-names'
 import { useRevokedMeetingSave } from './lib/revoked-meeting-save'
 import { initialSettingsTabFromLaunch, initialViewFromLaunch, type OpenTab } from './lib/app-launch'
-import { useRecoveredDraftCount } from './lib/recovered-draft-count'
+import { recoveredDraftOwnerKey, useRecoveredDraftCount } from './lib/recovered-draft-count'
 import { DEMO, DEMO_ANSWER, DEMO_LINES, DEMO_SUG } from './lib/app-demo'
 import {
   CAPTURE_DISPLAY_MISMATCH_NOTICE,
@@ -602,10 +602,9 @@ export function App(): JSX.Element {
   const MAX_SAVE_RETRIES = 5
   const [updateReady, setUpdateReady] = useState<UpdateReadyState>({ open: false })
   const [newMeetingToast, setNewMeetingToast] = useState(false)
-  const [recoveredDraftCount, setRecoveredDraftCount] = useRecoveredDraftCount(
-    auth.status?.signedIn,
-    settings?.profile?.name
-  )
+  // One owner key for every per-owner store this renderer holds.
+  const ownerKey = recoveredDraftOwnerKey(auth.status?.signedIn, settings?.profile?.name, auth.status?.email)
+  const [recoveredDraftCount, setRecoveredDraftCount] = useRecoveredDraftCount(ownerKey)
   const [visibilityToast, setVisibilityToast] = useState<VisibilityToastState>(null)
 
   // ── Vibe-Island-style auto-hide overlay (MQA-274) ──────────────────────────────────────────────
@@ -1300,7 +1299,7 @@ export function App(): JSX.Element {
     lastTurnAt: lastTurnAtRef,
     pendingUser: pendingUserRef,
     cancelled: cancelledRef,
-    persist: { mode, input, setInput }
+    persist: { mode, input, setInput, owner: ownerKey }
   })
 
   // Auto-refocus the ask input once an answer finishes (not on error/cancel) — so the very next keystroke

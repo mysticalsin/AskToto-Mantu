@@ -31,6 +31,8 @@ export interface HomeWindowHandle {
   setContentProtection(on: boolean): void
   showAndFocus(): void
   send(channel: string): void
+  /** Reloads Home's own page: nothing the renderer held survives. */
+  reload(): void
   isDestroyed(): boolean
   onBoundsChanged(listener: () => void): void
   onClosed(listener: () => void): void
@@ -94,6 +96,9 @@ export function createHomeWindow(opts: HomeWindowOptions): HomeWindowHandle {
     },
     send(channel) {
       if (!win.isDestroyed() && !contents.isDestroyed()) contents.send(channel)
+    },
+    reload() {
+      if (!win.isDestroyed() && !contents.isDestroyed()) contents.reload()
     },
     isDestroyed: () => win.isDestroyed(),
     // macOS and Windows emit `moved` and `resized` once, when the person lets go: no debounce timer is needed.

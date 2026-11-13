@@ -176,4 +176,56 @@ describe('conversation persistence for the Ask surface (G49)', () => {
     expect(r.state.history.current).toEqual([])
     expect(r.state.ids.at(-1)).toBe(CID2)
   })
+
+  it("an owner change drops the previous owner's memory, draft and thread, then seeds the next owner's own", async () => {
+    const r = rig()
+    await r.controller.start('sys-general', 'signed-in:Work:a@x')
+    expect(r.state.history.current).toEqual([
+      { role: 'user', content: 'q1' },
+      { role: 'assistant', content: 'a1' }
+    ])
+    expect(r.state.input).toBe('half-typed')
+    expect(r.state.ids.at(-1)).toBe(CID)
+    // Signed out, main answers unavailable, not signed-out: only the owner change can drop what A left behind.
+    ;(r.bridge.open as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ok: false, reason: 'unavailable' })
+    await r.controller.start('sys-general', 'signed-out:Work:')
+    expect(r.state.history.current).toEqual([])
+    expect(r.state.lastTurnAt.current).toBe(0)
+    expect(r.state.input).toBe('')
+    expect(r.state.ids.at(-1)).toBeNull()
+    r.controller.inputChanged('typed while out')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(r.bridge.draftSet).not.toHaveBeenCalled()
+    // B signs in: B's own thread, seeded with B's own turns.
+    ;(r.bridge.open as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      ok: true,
+      conversation: view(CID2),
+      created: false
+    })
+    ;(r.bridge.history as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      ok: true,
+      turns: [turn(1, 'user', 'b-q'), turn(2, 'assistant', 'b-a')],
+      nextBefore: null,
+      latestSeq: 2,
+      anchor: null,
+      status: 'live',
+      deadReason: null
+    })
+    await r.controller.start('sys-general', 'signed-in:Work:b@x')
+    expect(r.state.history.current).toEqual([
+      { role: 'user', content: 'b-q' },
+      { role: 'assistant', content: 'b-a' }
+    ])
+    expect(r.state.ids.at(-1)).toBe(CID2)
+  })
+
+  it('a turn completing after the owner changed is recorded nowhere', async () => {
+    const r = rig()
+    await r.controller.start('sys-general', 'signed-in:Work:a@x')
+    ;(r.bridge.open as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ok: false, reason: 'unavailable' })
+    await r.controller.start('sys-general', 'signed-out:Work:')
+    await r.controller.record('sys-general', 'run-1', 'q', 'a')
+    expect(r.bridge.append).not.toHaveBeenCalled()
+    expect(r.state.ids.at(-1)).toBeNull()
+  })
 })

@@ -1,7 +1,8 @@
 /**
  * The Home window's lifecycle (G51, CAP-27), free of Electron so every rule is testable: one window at most, opened or
  * focused from every entry point, placed per display and kept reachable when displays change, following the screen
- * capture setting, and the only judge of whether an IPC sender is Home's own top frame.
+ * capture setting, and the only judge of whether an IPC sender is Home's own top frame. When the owner's memory
+ * partition ends (G19), the open window reloads its page, so nothing it showed for that owner survives.
  */
 import { HOME_IPC, type HomeOpenReason } from '@shared/home'
 import {
@@ -13,6 +14,7 @@ import {
   type HomeDisplay,
   type HomeRect
 } from '@shared/home-geometry'
+import type { MemoryPartitionChange } from '../../memory-partition/memory-partitions'
 import type { HomeWindowHandle } from '../../windows/home-window'
 
 export type HomeOpenOutcome = 'opened' | 'focused' | 'refused'
@@ -31,6 +33,8 @@ export interface HomeRuntimeDeps {
   /** False until onboarding is done: the onboarding stage owns the screen until then. */
   canOpen(): boolean
   now(): number
+  /** G19: the owner's memory partition. Called with each change of the partition in force. */
+  onPartitionChange(listener: (change: MemoryPartitionChange) => void): () => void
   /** Content-free: an outcome and the entry point, never anything Home shows. */
   audit?(event: 'opened' | 'focused' | 'refused' | 'rehomed', detail: { reason?: string }): void
   warn?(message: string): void
@@ -66,6 +70,13 @@ export function createHomeRuntime(deps: HomeRuntimeDeps): HomeRuntime {
     }
   }
   const live = (): HomeWindowHandle | null => (handle && !handle.isDestroyed() ? handle : null)
+  // G19: the partition in force ended (sign-out, expiry, another account, another profile). Home's page goes with it,
+  // so nothing shown for that owner survives, the way the Intelligence window closes. A partition starting from none
+  // needs nothing: the page reads a fresh snapshot on its tick, focus or push. The disposer is discarded on purpose:
+  // like the workspace subscription in features/home/index.ts, this lives for the app lifetime.
+  deps.onPartitionChange(({ from }) => {
+    if (from !== null) live()?.reload()
+  })
 
   const remember = (): void => {
     const w = live()

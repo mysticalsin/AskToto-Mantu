@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { HOME_IPC } from '@shared/home'
 import { defaultHomeBounds, type HomeDisplay, type HomeRect } from '@shared/home-geometry'
+import type { MemoryPartitionChange } from '../../memory-partition/memory-partitions'
 import type { HomeWindowHandle } from '../../windows/home-window'
 import { createHomeRuntime, type HomeRuntimeDeps } from './home-runtime'
 
@@ -12,6 +13,7 @@ interface FakeWindow extends HomeWindowHandle {
   protection: boolean[]
   focused: number
   sent: string[]
+  reloaded: number
   destroyed: boolean
   fireBoundsChanged(): void
   close(): void
@@ -28,6 +30,7 @@ function fakeWindow(bounds: HomeRect, contentProtection: boolean): FakeWindow {
     protection: [contentProtection],
     focused: 0,
     sent: [],
+    reloaded: 0,
     destroyed: false,
     sender,
     isOwnTopFrame: (s, frame) =>
@@ -39,6 +42,7 @@ function fakeWindow(bounds: HomeRect, contentProtection: boolean): FakeWindow {
     setContentProtection: (on) => void w.protection.push(on),
     showAndFocus: () => void (w.focused += 1),
     send: (channel) => void w.sent.push(channel),
+    reload: () => void (w.reloaded += 1),
     isDestroyed: () => w.destroyed,
     onBoundsChanged: (l) => void boundsListeners.push(l),
     onClosed: (l) => void closedListeners.push(l),
@@ -60,6 +64,7 @@ function setup(over: Partial<HomeRuntimeDeps> = {}) {
   let cursor: HomeDisplay = BUILT_IN
   let protect = true
   const audit = vi.fn()
+  const changes: Array<(change: MemoryPartitionChange) => void> = []
   const deps: HomeRuntimeDeps = {
     createWindow: (bounds, cp) => {
       const w = fakeWindow(bounds, cp)
@@ -75,6 +80,10 @@ function setup(over: Partial<HomeRuntimeDeps> = {}) {
     contentProtection: () => protect,
     canOpen: () => true,
     now: () => 1000,
+    onPartitionChange: (l) => {
+      changes.push(l)
+      return () => {}
+    },
     audit,
     ...over
   }
@@ -92,7 +101,8 @@ function setup(over: Partial<HomeRuntimeDeps> = {}) {
     },
     setProtect: (on: boolean) => {
       protect = on
-    }
+    },
+    fireChange: (c: MemoryPartitionChange) => changes.forEach((l) => l(c))
   }
 }
 
@@ -208,5 +218,22 @@ describe('Home runtime (G51)', () => {
     t.runtime.open('shortcut')
     expect(() => t.windows[0].fireBoundsChanged()).not.toThrow()
     expect(warn).toHaveBeenCalled()
+  })
+
+  it("the owner's partition ending reloads the open Home window; a partition starting from none leaves it alone", () => {
+    const t = setup()
+    t.runtime.open('shortcut')
+    const w = t.windows[0]
+    t.fireChange({ from: null, to: 'p1' })
+    expect(w.reloaded).toBe(0)
+    t.fireChange({ from: 'p1', to: null })
+    expect(w.reloaded).toBe(1)
+    t.fireChange({ from: 'p1', to: 'p2' })
+    expect(w.reloaded).toBe(2)
+    w.close()
+    expect(() => t.fireChange({ from: 'p2', to: null })).not.toThrow()
+    expect(w.reloaded).toBe(2)
+    const none = setup()
+    expect(() => none.fireChange({ from: 'p1', to: null })).not.toThrow()
   })
 })

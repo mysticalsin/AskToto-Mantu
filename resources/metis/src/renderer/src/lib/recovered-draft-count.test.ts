@@ -13,6 +13,12 @@ describe('renderer recovered draft count gate', () => {
     expect(recoveredDraftOwnerKey(undefined, 'Work')).toBe(recoveredDraftOwnerKey(false, 'Work'))
   })
 
+  it('the account is part of the owner', () => {
+    expect(recoveredDraftOwnerKey(true, 'Work', 'a@x.com')).not.toBe(recoveredDraftOwnerKey(true, 'Work', 'b@x.com'))
+    expect(recoveredDraftOwnerKey(true, 'Work', 'a@x.com')).toBe(recoveredDraftOwnerKey(true, 'Work', 'a@x.com'))
+    expect(recoveredDraftOwnerKey(true, 'Work')).toBe(recoveredDraftOwnerKey(true, 'Work', undefined))
+  })
+
   it('applies snapshots in revision order and ignores older ones', () => {
     const gate = new RecoveredDraftCountGate()
     gate.bindOwner(recoveredDraftOwnerKey(true, 'Work'))

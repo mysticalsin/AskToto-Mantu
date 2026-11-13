@@ -3,10 +3,11 @@ import { type Dispatch, type SetStateAction, useEffect, useRef, useState } from 
 /**
  * The renderer half of the recovered-draft count (main half: src/main/recovered-draft-count.ts).
  *
- * The visible count belongs to one owner: the signed-in state plus the active profile. When either changes,
- * the count is cleared and the revision floor is reset, so a snapshot published for the previous owner can
- * never reappear. Within one owner, a snapshot is applied only when its revision is at least the last one
- * applied, so a slow snapshot query cannot overwrite a newer push.
+ * `recoveredDraftOwnerKey` is the renderer's one owner identity (the signed-in state, the active profile and the
+ * account): every per-owner store this renderer holds is bound to it, this count and the Ask conversation memory
+ * alike. When the owner changes, the count is cleared and the revision floor is reset, so a snapshot published for
+ * the previous owner can never reappear. Within one owner, a snapshot is applied only when its revision is at least
+ * the last one applied, so a slow snapshot query cannot overwrite a newer push.
  */
 
 export interface RecoveredDraftSnapshot {
@@ -14,8 +15,12 @@ export interface RecoveredDraftSnapshot {
   revision: number
 }
 
-export function recoveredDraftOwnerKey(signedIn: boolean | undefined, profileName: string | undefined): string {
-  return `${signedIn === true ? 'signed-in' : 'signed-out'}:${profileName ?? ''}`
+export function recoveredDraftOwnerKey(
+  signedIn: boolean | undefined,
+  profileName: string | undefined,
+  email?: string
+): string {
+  return `${signedIn === true ? 'signed-in' : 'signed-out'}:${profileName ?? ''}:${email ?? ''}`
 }
 
 export class RecoveredDraftCountGate {
@@ -41,10 +46,7 @@ export class RecoveredDraftCountGate {
 }
 
 /** Subscribes to pushed counts and queries the authenticated snapshot once per owner binding. */
-export function useRecoveredDraftCount(
-  signedIn: boolean | undefined,
-  profileName: string | undefined
-): [number, Dispatch<SetStateAction<number>>] {
+export function useRecoveredDraftCount(owner: string): [number, Dispatch<SetStateAction<number>>] {
   const [count, setCount] = useState(0)
   const gateRef = useRef<RecoveredDraftCountGate | null>(null)
   if (gateRef.current === null) gateRef.current = new RecoveredDraftCountGate()
@@ -52,7 +54,7 @@ export function useRecoveredDraftCount(
   useEffect(() => {
     let active = true
     const gate = gateRef.current as RecoveredDraftCountGate
-    if (gate.bindOwner(recoveredDraftOwnerKey(signedIn, profileName))) setCount(0)
+    if (gate.bindOwner(owner)) setCount(0)
     const acceptCount = (snapshot: RecoveredDraftSnapshot): void => {
       if (active && gate.accept(snapshot)) setCount(snapshot.count)
     }
@@ -65,7 +67,7 @@ export function useRecoveredDraftCount(
       active = false
       unsubscribe()
     }
-  }, [signedIn, profileName])
+  }, [owner])
 
   return [count, setCount]
 }
