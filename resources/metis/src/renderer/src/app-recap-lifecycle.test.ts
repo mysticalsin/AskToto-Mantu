@@ -2478,6 +2478,68 @@ describe('Review during the drain is not abandoned by another meeting', () => {
     expect(s.listen.start).toHaveBeenCalledTimes(1)
     expect(s.listen.stop).toHaveBeenCalledTimes(2)
   })
+
+  it('New meeting after a reset in the same drain joins it, saves the reset meeting once and starts once', async () => {
+    const s = stopHost()
+    s.endReview()
+    s.reset()
+    expect(s.listen.stop).toHaveBeenCalledTimes(2) // the Stop, then reset joining its drain
+    expect(s.h.saveTranscript).not.toHaveBeenCalled()
+    s.newMeeting()
+    expect(s.listen.start).not.toHaveBeenCalled()
+    expect(s.listen.stop).toHaveBeenCalledTimes(3)
+    s.live.push(drainTail)
+    for (const onDrained of s.stops.splice(0)) onDrained('drained')
+    expect(s.listen.start).toHaveBeenCalledTimes(1)
+    s.listen.listening = false
+    s.ctx.maybeFireRecap()
+    await settle()
+    await Promise.all(s.h.exitPromises)
+    await settle()
+    expect(s.h.saveTranscript).toHaveBeenCalledTimes(1) // the reset meeting, never again under the next owner
+    expect((s.h.saveTranscript.mock.calls[0]![0] as SaveMeeting).startedAt).toBe(100)
+    expect((s.h.saveTranscript.mock.calls[0]![0] as SaveMeeting).lines).toEqual([...lines, drainTail])
+    expect(recapRuns(s.askRun)).toEqual([])
+  })
+
+  it('Resume while a start already waits for the drain keeps the past meeting open and starts nothing of its own', () => {
+    const s = stopHost()
+    s.endReview()
+    s.newMeeting() // the first start of this drain is queued on it
+    s.ctx.pastMeeting = { recap: 'Earlier synthetic recap.' }
+    s.resumePastMeeting()
+    expect(s.ctx.setPastMeeting).not.toHaveBeenCalled()
+    expect(s.listen.stop).toHaveBeenCalledTimes(2)
+    s.live.push(drainTail)
+    for (const onDrained of s.stops.splice(0)) onDrained('drained')
+    expect(s.listen.start).toHaveBeenCalledTimes(1)
+    expect(s.ctx.copilotHistoryRef.current).toEqual([]) // the queued New meeting start carries no seed
+  })
+
+  it('Resume whose start opens the cloud consent prompt keeps its recap seed for the accepted start', () => {
+    const s = stopHost()
+    s.listen.listening = false // nothing draining: the only wait is the consent prompt
+    s.listen.lines = []
+    const prompts: unknown[][] = []
+    s.ctx.cloudConsentFlow = {
+      authorizeSettingsStart: vi.fn((...args: unknown[]) => {
+        if (args[2]) return true // a consent came back from the prompt
+        prompts.push(args)
+        return false
+      })
+    }
+    s.ctx.pastMeeting = { recap: 'Earlier synthetic recap.' }
+    s.resumePastMeeting()
+    expect(s.listen.start).not.toHaveBeenCalled()
+    expect(prompts).toHaveLength(1)
+    // The prompt accepts: it starts with the consent and whatever continuation the request carried.
+    const [rescue, , , afterStart] = prompts[0]! as [boolean, unknown, unknown, (() => void) | undefined]
+    const consent = { requestedTracks: ['microphone'], disclosureVersion: 1 }
+    ;(s.ctx.startListen as (...args: unknown[]) => void)(rescue, consent, afterStart)
+    expect(s.listen.start).toHaveBeenCalledTimes(1)
+    expect(s.ctx.copilotHistoryRef.current).toHaveLength(2)
+    expect(s.ctx.copilotHistoryRef.current[0].content).toContain('Earlier synthetic recap.')
+  })
 })
 
 describe('a screen ask deferred across a reset', () => {

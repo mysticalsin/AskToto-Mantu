@@ -2168,12 +2168,13 @@ export function App(): JSX.Element {
         return
       }
       const source = settings?.audioSource ?? 'both'
-      if (!cloudConsentFlow.authorizeSettingsStart(settings, rescueExisting, acceptedCloudConsent)) return
+      if (!cloudConsentFlow.authorizeSettingsStart(settings, rescueExisting, acceptedCloudConsent, afterStart)) return
       if (listen.listening && stopInProgress(meetingSessionRef.current)) {
-        // Starting now would abort the drain and drop its tail. One rule for every caller: hand the save to
-        // the drain callback, save the meeting being left with its drained lines, then start once.
+        // Starting now would abort the drain and drop its tail. One rule for every caller: join the drain, save the
+        // meeting being left with its drained lines (unless a reset or quit hand-off already saves it), start once.
         if (newMeetingWaitRef.current) return
         newMeetingWaitRef.current = true
+        const saves = drainAction(meetingSessionRef.current) !== 'none' // a reset or quit hand-off saves from its own callback
         advanceMeetingSession(meetingSessionRef, 'hand-off')
         const owner = meetingStartRef.current
         const retiring = retiringMeeting(owner, liveRecapTargetRef.current, listen.lines, listen.getLines)
@@ -2181,7 +2182,7 @@ export function App(): JSX.Element {
         listen.stop(() => {
           newMeetingWaitRef.current = false
           advanceMeetingSession(meetingSessionRef, 'drained') // settled: the start below must not wait again
-          void persistLiveMeetingOnExitRef.current?.(snapshot, undefined, retiring)
+          if (saves) void persistLiveMeetingOnExitRef.current?.(snapshot, undefined, retiring)
           if (owner === meetingStartRef.current) startListen(false, acceptedCloudConsent, afterStart)
         })
         return
@@ -2601,10 +2602,9 @@ export function App(): JSX.Element {
     () => persistAndRetireLiveMeeting(ask.cancel(), 0)
   )
 
-  // "New meeting" from the bar: save the meeting being left, then start a fresh one. The timer snapping to 0:00
-  // is the only visible change, easy to miss on a misclick mid-call, so a brief toast confirms what happened.
+  // "New meeting" from the bar: save the meeting being left (startListen does that from the drain callback while a
+  // stop drains), then start fresh; the timer snapping to 0:00 is easy to miss on a misclick, so a toast confirms it.
   const newMeeting = useCallback(() => {
-    // While a stop drains, startListen itself saves the meeting being left from the drain callback, then starts.
     if (!(listen.listening && stopInProgress(meetingSessionRef.current))) {
       beginOwnedMeetingExit(ask.cancel, (snapshot) => {
         void persistAndRetireLiveMeeting(snapshot)
@@ -3136,9 +3136,9 @@ export function App(): JSX.Element {
     [followup.clear, pastOpenGate]
   )
 
-  // Resume session: re-enter the meeting live; the prior recap seeds the copilot memory, earlier lines are not
-  // replayed. The seed follows the start, also when the start waits for a drain.
+  // Resume session: re-enter the meeting live; the prior recap seeds the copilot memory once the start lands, also after a drain.
   const resumePastMeeting = useCallback(() => {
+    if (newMeetingWaitRef.current) return // a start already waits for this drain and wins; the Review stays until it lands
     const pm = pastMeeting
     setPastMeeting(null)
     startListen(true, undefined, () => {
