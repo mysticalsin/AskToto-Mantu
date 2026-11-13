@@ -14,15 +14,17 @@
  *  - Filtered like ingest: the new block goes through the same retention filter with evidence required, and the filter
  *    counts are reported content-free.
  *  - Owned: the run carries the partition it started under and its start stamp, like a queued ingest job
- *    (ingest-job-hooks.ts). It is pinned to that partition, and before every write it checks that it is still admitted:
- *    not cancelled, same owner, not behind the owner's erasure fence. A sign-out, an owner switch or an erasure stops it
- *    at the next check with `cancelled`.
+ *    (ingest-job-hooks.ts). It is pinned to that partition and to the store generation it started under
+ *    (memory-access.ts), so every write it makes, in whatever lane it waits, is refused once the owner changed or the
+ *    store was purged (History Delete all, Erase my data, a rebuild); the run itself stops at its next check with
+ *    `cancelled`, and the erasure fence stops it before the next model call.
  *  - Erased people stay erased: the block is written through `suppressForgotten`, the same gate ingest applies (metrics
  *    included), read inside the entity lock so a Forget that lands during the model call is honoured; a store that
- *    went away under the call or under the lock wait is never recreated and never counted.
+ *    went away under the call or under a lane wait is never recreated and never counted.
  * The model call goes through the extraction's own provider routing (injected as `deps.complete`); the stored extraction
  * is rewritten under the entity lock and only if nothing else has produced an opportunity block in the meantime.
  */
+import { AsyncResource } from 'node:async_hooks'
 import { join } from 'node:path'
 import type { Settings } from '@shared/ipc'
 import type { MeetingExtraction } from '@shared/brain'
@@ -32,7 +34,12 @@ import { applyRetentionFilter } from '@shared/brain-retention-filter'
 import { resolveCallType, routeFor } from '@shared/call-type'
 import { auditLog, mainLog } from '../logger'
 import { isErasureFenced } from '../memory-partition/erasure-fence'
-import { currentPartitionId, runInPartition } from '../memory-partition/memory-access'
+import {
+  currentPartitionId,
+  MemoryClosedError,
+  pinnedMemoryOpen,
+  runInPartition
+} from '../memory-partition/memory-access'
 import { readSavedFile, resolveMeetingsFolder } from '../transcripts'
 import { emitBrainFilterEvent } from './brain-filter-sink'
 import { suppressForgotten } from './forget-suppress'
@@ -220,9 +227,9 @@ async function runAll(
   automatic: boolean,
   run: { partitionId: string; startedAt: number }
 ): Promise<void> {
-  // The one admission question (G19, G82): still ours, and not behind the owner's erasure.
-  const admitted = (): boolean =>
-    !cancelled && currentPartitionId() === run.partitionId && !isErasureFenced(run.startedAt, run.partitionId)
+  // The one admission question (G19, G82): the pin still holds (same owner, same store, no purge since) and not
+  // behind the owner's erasure.
+  const admitted = (): boolean => !cancelled && pinnedMemoryOpen() && !isErasureFenced(run.startedAt, run.partitionId)
   const list = pendingSecondPass(s)
   progress = { running: true, total: list.length, done: 0, failed: 0, stoppedBecause: null }
   let first = true
@@ -234,8 +241,12 @@ async function runAll(
       }
       if (!first) await deps.pace(SECOND_PASS_GAP_MS)
       first = false
-      const step = (): Promise<One> => analyseOne(s, deps, file, slug, admitted)
+      // The maintenance slot runs unattended work from the scheduler's own flow; bound to this run so its pin is
+      // still in force inside the step, whatever lane it waits on.
+      const step = AsyncResource.bind((): Promise<One> => analyseOne(s, deps, file, slug, admitted))
       const result = await (automatic ? deps.maintenance(step) : step()).catch((error): One => {
+        // a refused write: the owner or the store went, not the meeting
+        if (error instanceof MemoryClosedError) return 'stop-owner'
         mainLog.warn(
           `[brain] second pass failed for one meeting: ${error instanceof Error ? error.message : String(error)}`
         )

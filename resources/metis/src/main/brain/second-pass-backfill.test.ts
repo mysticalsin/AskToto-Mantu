@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AsyncResource } from 'node:async_hooks'
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -15,6 +16,7 @@ import { configureErasureFence } from '../memory-partition/erasure-fence'
 import { configureMemoryPartitions, resetMemoryAccessForTests } from '../memory-partition/memory-access'
 import type { MemoryAccess, MemoryPartitions } from '../memory-partition/memory-partitions'
 import { scrubExtractionOf } from './forget-person'
+import { updateIndex as ingestUpdateIndex } from './ingest'
 import { makeMatcher } from './forget-scrub'
 import { addSuppressedForms } from './forget-suppress'
 import { setAdminBrainPolicyProvider } from './retention-stage'
@@ -203,6 +205,25 @@ function holdEntityLane(): { whenQueued: () => Promise<void>; release: () => voi
     whenQueued: () => vi.waitFor(() => expect(storeLane.entityMutationLock).not.toBe(lane)),
     release,
     done
+  }
+}
+
+/** Parks the run's index write (what the index lane does while an ingest record is queued ahead) until released. */
+function gatedIndex(): { updateIndex: SecondPassDeps['updateIndex']; parked: Promise<void>; release: () => void } {
+  let release = (): void => {}
+  let parked = (): void => {}
+  const gate = new Promise<void>((r) => (release = r))
+  const reached = new Promise<void>((r) => (parked = r))
+  return {
+    updateIndex: async (settings, mutate) => {
+      parked()
+      await gate
+      const idx = readIndex(settings)
+      mutate(idx)
+      await writeIndex(settings, idx)
+    },
+    parked: reached,
+    release
   }
 }
 
@@ -569,7 +590,8 @@ describe('the erased stay erased', () => {
     g.release()
     await whenSecondPassSettles()
     expect(existsSync(join(folder, '.brain'))).toBe(false)
-    expect(secondPassStatus(s)).toMatchObject({ running: false, done: 1, failed: 0, stoppedBecause: null })
+    // the purge ends the run
+    expect(secondPassStatus(s)).toMatchObject({ running: false, done: 1, failed: 0, stoppedBecause: 'cancelled' })
     expect(complete).toHaveBeenCalledTimes(1)
   })
 
@@ -612,6 +634,63 @@ describe('the erased stay erased', () => {
     await hold.done
     await whenSecondPassSettles()
     expect(existsSync(join(folder, '.brain'))).toBe(false)
-    expect(secondPassStatus(s)).toMatchObject({ running: false, done: 0, failed: 0, stoppedBecause: null })
+    // the purge ends the run
+    expect(secondPassStatus(s)).toMatchObject({ running: false, done: 0, failed: 0, stoppedBecause: 'cancelled' })
+  })
+
+  it('History delete all that lands while the run waits for the index lane leaves nothing behind, even when the reply fails', async () => {
+    const [f] = files(1)
+    await legacy(f)
+    complete.mockRejectedValue(new Error('provider exploded'))
+    const g = gatedIndex()
+    deps.updateIndex = g.updateIndex
+    startSecondPassBackfill(s, deps)
+    await g.parked
+    rmSync(join(folder, f))
+    // recall-ipc delete all: the transcripts go, the brain is purged, no lane is taken, nothing is cancelled
+    expect(purgeBrain(s, { mode: 'erase' }).ok).toBe(true)
+    expect(existsSync(join(folder, '.brain'))).toBe(false)
+    g.release()
+    await whenSecondPassSettles()
+    expect(existsSync(join(folder, '.brain'))).toBe(false)
+    expect(secondPassStatus(s)).toMatchObject({ running: false, done: 0, failed: 0, stoppedBecause: 'cancelled' })
+  })
+
+  it('History delete all that lands inside the index lane, after the read and before the write, leaves nothing behind', async () => {
+    const [f] = files(1)
+    await legacy(f)
+    complete.mockRejectedValue(new Error('provider exploded'))
+    let purged = false
+    // ingest's own index lane (indexLock): the purge lands inside it, once the ledger is read and before it is written.
+    deps.updateIndex = (settings, mutate) =>
+      ingestUpdateIndex(settings, (idx) => {
+        mutate(idx)
+        rmSync(join(folder, f))
+        purged = purgeBrain(settings, { mode: 'erase' }).ok
+      })
+    await run()
+    expect(purged).toBe(true)
+    expect(existsSync(join(folder, '.brain'))).toBe(false)
+    expect(secondPassStatus(s)).toMatchObject({ running: false, done: 0, failed: 0, stoppedBecause: 'cancelled' })
+  })
+
+  it('an unattended run keeps its pin inside the maintenance slot: a delete all during the index wait leaves nothing behind', async () => {
+    const [f] = files(1)
+    await legacy(f)
+    complete.mockRejectedValue(new Error('provider exploded'))
+    const g = gatedIndex()
+    deps.updateIndex = g.updateIndex
+    // The scheduler runs unattended work from its own flow, outside the run's async context; this slot models that hop.
+    const slot = new AsyncResource('maintenance-slot')
+    deps.maintenance = (work) => slot.runInAsyncScope(work)
+    startSecondPassBackfill(s, deps, { automatic: true })
+    await vi.waitFor(() => expect(complete).toHaveBeenCalled())
+    await g.parked
+    rmSync(join(folder, f))
+    expect(purgeBrain(s, { mode: 'erase' }).ok).toBe(true)
+    g.release()
+    await whenSecondPassSettles()
+    expect(existsSync(join(folder, '.brain'))).toBe(false)
+    expect(secondPassStatus(s)).toMatchObject({ running: false, done: 0, failed: 0, stoppedBecause: 'cancelled' })
   })
 })

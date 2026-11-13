@@ -46,7 +46,7 @@ import { migrateAccount, migrateDeal, migratePerson } from './entity-migrate'
 import { HUMAN_MARKS_FILE, recordDealOutcomeMark } from './human-marks'
 import { DEAL_DECISIONS_FILE, clearDealDecisionOnOutcomeChange, type DealKeyResolver } from './deal-decisions'
 import { brainDir, brainPreservedRelDir, brainRelDir, FORGOTTEN_FILE } from './brain-root'
-import { assertMemoryOpen } from '../memory-partition/memory-access'
+import { assertMemoryOpen, noteStorePurge } from '../memory-partition/memory-access'
 export {
   MAX_BRAIN_ENTITY_SNAPSHOT_BYTES,
   readBrainEntityFingerprint,
@@ -1003,8 +1003,7 @@ const REBUILD_KEPT_ROOT_FILES = ['corrections.json', HUMAN_MARKS_FILE, DEAL_DECI
  * nothing and resurrect every misheard/merged-away entity the journal had already fixed — exactly the
  * divergence the correction engine exists to prevent. recallDeleteAll's full-erasure call site leaves
  * this false on purpose: that flow's explicit promise is "every transcript, note, and the knowledge
- * graph" gone, corrections included. Copies the journal's raw on-disk bytes (respects encryption,
- * mirroring ensureV1Backup's cpSync convention above) rather than decrypting/re-encrypting it.
+ * graph" gone, corrections included. The journal's raw bytes are copied as they sit on disk, never re-encrypted.
  */
 export function purgeBrain(
   settings: Settings,
@@ -1031,6 +1030,7 @@ export function purgeBrain(
       }
     }
     const preservedDir = preservedIndexDir(settings)
+    noteStorePurge() // work pinned before this wipe may not write into whatever replaces the store
     if (existsSync(root)) rmSync(root, { recursive: true, force: true })
     if (opts.mode === 'erase') rmSync(preservedDir, { recursive: true, force: true })
     resetMatchKeyCacheForTests() // Receipt Mode must not match against a wiped corpus
