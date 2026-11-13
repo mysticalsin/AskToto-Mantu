@@ -36,6 +36,7 @@ function setup() {
   const meet = dir()
   let current: string | null = A
   let deleteMeetingsCalls = 0
+  let meetingsCheck: (() => boolean) | null = null
   let release: (value: Deleted) => void = () => undefined
   const deferred = new Promise<Deleted>((resolve) => {
     release = resolve
@@ -46,8 +47,9 @@ function setup() {
     partitionId: () => current,
     meetingsFolder: () => meet,
     brainRoot: () => join(meet, root()),
-    deleteMeetings: () => {
+    deleteMeetings: (ownerCurrent?: () => boolean) => {
       deleteMeetingsCalls += 1
+      meetingsCheck = ownerCurrent ?? null
       return deferred
     },
     meetingCount: async () => 0,
@@ -101,6 +103,7 @@ function setup() {
     meet,
     service,
     calls: () => deleteMeetingsCalls,
+    meetingsCheck: () => meetingsCheck?.() ?? null,
     switchTo: (pid: string | null) => {
       current = pid
     },
@@ -114,10 +117,12 @@ async function confirmThenSwitch(next: string | null) {
   if (!p.ok) throw new Error('preview refused')
   const run = s.service.confirm({ proposalId: p.proposalId, previewHash: p.previewHash })
   await vi.waitFor(() => expect(s.calls()).toBe(1))
+  const checkBefore = s.meetingsCheck()
   s.switchTo(next)
+  const checkAfter = s.meetingsCheck()
   s.release({ ok: true, deleted: 0, failed: 0 })
   const r: ConfirmResult = await run
-  return { ...s, r }
+  return { ...s, r, checkBefore, checkAfter }
 }
 
 const outcomeOf = (receipt: ErasureReceipt, store: string) => receipt.stores.find((s) => s.store === store)?.outcome
@@ -151,5 +156,26 @@ describe('data-rights wiring: the erasure stays pinned to the owner who confirme
     }
     expect(existsSync(join(user, 'assistants', `${A}.bin`))).toBe(true)
     expect(fenceNames(user, A)).toBe(true)
+  })
+
+  it('an erasure with no owner change erases every store of the confirming owner and reports nothing failed', async () => {
+    const { user, meet, r } = await confirmThenSwitch(A)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(existsSync(join(user, 'assistants', `${A}.bin`))).toBe(false)
+    expect(existsSync(join(user, 'user-memory', `${A}.um1`))).toBe(false)
+    expect(existsSync(join(meet, `.brain-p-${A}`))).toBe(false)
+    expect(existsSync(join(user, 'assistants', `${B}.bin`))).toBe(true)
+    expect(existsSync(join(user, 'user-memory', `${B}.um1`))).toBe(true)
+    expect(existsSync(join(meet, `.brain-p-${B}`))).toBe(true)
+    expect(r.receipt.failed).toBe(0)
+    expect(r.receipt.exceptions.map((e) => e.code)).not.toContain('owner-changed')
+    expect(fenceNames(user, A)).toBe(true)
+  })
+
+  it('the meetings sweep is told the moment the owner changes', async () => {
+    const { checkBefore, checkAfter } = await confirmThenSwitch(B)
+    expect(checkBefore).toBe(true)
+    expect(checkAfter).toBe(false)
   })
 })

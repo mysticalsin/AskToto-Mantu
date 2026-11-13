@@ -740,8 +740,9 @@ export const setMeetingConfidential = serialisedByMeeting(
  * Only Métis's own files are touched (isOwnedMeetingFile); anything else the user keeps in that folder
  * is returned in `skipped` instead of being unlinked, so what the confirmation counted and what the
  * wipe removes can never diverge.
+ * `ownerCurrent` (the data-rights erasure passes it) is read before each file: once it is false the rest is reported in `failed`.
  */
-export async function deleteAllMeetings(): Promise<{
+export async function deleteAllMeetings(ownerCurrent: () => boolean = () => true): Promise<{
   ok: boolean
   deleted: number
   failed: string[]
@@ -753,6 +754,11 @@ export async function deleteAllMeetings(): Promise<{
   const failed: string[] = []
   const skipped: string[] = []
   for (const file of files) {
+    if (!ownerCurrent()) {
+      // The owner this erasure was confirmed for is gone: what is left stays for that owner's next run.
+      failed.push(file)
+      continue
+    }
     const owned = await isOwnedMeetingFile(folder, file)
     if (owned === UNREADABLE) {
       // Could not read the file to decide ownership (a transient lock or an unhydrated OneDrive

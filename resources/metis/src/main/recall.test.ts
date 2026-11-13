@@ -380,6 +380,25 @@ describe('recall — deleteAllMeetings', () => {
     expect(r.ok).toBe(true)
     expect(r.deleted).toBe(0)
   })
+
+  it('stops once the owner it was confirmed for is gone and reports the rest as not deleted', async () => {
+    const base: SaveMeeting = {
+      title: 'M',
+      mode: 'meeting',
+      startedAt: 1_700_000_000_000,
+      lines: [],
+      recap: 'r'
+    }
+    const f1 = await saveMeeting(testSettings, { ...base, title: 'One', startedAt: 1_700_000_000_000 })
+    const f2 = await saveMeeting(testSettings, { ...base, title: 'Two', startedAt: 1_700_000_100_000 })
+
+    let checks = 0
+    const r = await deleteAllMeetings(() => checks++ === 0)
+    expect(r.deleted).toBe(1)
+    expect(r.failed).toHaveLength(1)
+    expect(r.ok).toBe(false)
+    expect([f1, f2].filter((f) => existsSync(f))).toHaveLength(1)
+  })
 })
 
 describe('recall — sweepExpiredMeetings (retention)', () => {
