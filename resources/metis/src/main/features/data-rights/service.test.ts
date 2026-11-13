@@ -150,4 +150,18 @@ describe('data rights service (G82)', () => {
     release()
     expect(await first).toMatchObject({ ok: true })
   })
+
+  it('confirm hands the erasure the partition it confirmed', async () => {
+    const seen: Array<string | undefined> = []
+    const { service } = harness({
+      erase: async (pid?: string) => {
+        seen.push(pid)
+        return RECEIPT
+      }
+    })
+    const p = await service.preview()
+    if (!p.ok) throw new Error('preview refused')
+    await service.confirm({ proposalId: p.proposalId, previewHash: p.previewHash })
+    expect(seen).toEqual(['a1'.repeat(12)])
+  })
 })
