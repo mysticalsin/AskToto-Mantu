@@ -31,7 +31,8 @@ const mocks = vi.hoisted(() => ({
   purgeGraphArtifacts: vi.fn(() => true),
   scheduleRebuild: vi.fn(async () => {}),
   setMeetingPushMarker: vi.fn(async (): Promise<{ ok: boolean; error?: string }> => ({ ok: true })),
-  reingestAfterUnflag: vi.fn(async (..._a: unknown[]) => true)
+  reingestAfterUnflag: vi.fn(async (..._a: unknown[]) => true),
+  onMemoryPartitionChange: vi.fn((_listener: (change: { from: string | null; to: string | null }) => void) => () => {})
 }))
 
 const dirs = vi.hoisted(() => ({ userData: '', brain: '', failRm: false }))
@@ -45,7 +46,10 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 })
 vi.mock('electron', () => ({ app: { getPath: () => dirs.userData } }))
 vi.mock('../brain/brain-root', () => ({ brainDir: () => dirs.brain }))
-vi.mock('../memory-partition/memory-access', () => ({ memoryAccess: () => ({ status: 'ok', partitionId: 'legacy' }) }))
+vi.mock('../memory-partition/memory-access', () => ({
+  memoryAccess: () => ({ status: 'ok', partitionId: 'legacy' }),
+  onMemoryPartitionChange: mocks.onMemoryPartitionChange
+}))
 vi.mock('../store', () => ({ getSettings: () => settings }))
 vi.mock('../logger', () => ({ auditLog: mocks.auditLog, mainLog: { warn: vi.fn(), error: vi.fn() } }))
 vi.mock('../brain/ingest', () => ({
@@ -140,6 +144,12 @@ function setup(overrides: { requireAuth?: () => boolean; response?: number } = {
 }
 
 const event = { sender: { send: vi.fn() } } as unknown as IpcMainInvokeEvent
+/** The listener the delete-all run registered for owner changes; each test asserts the subscription first. */
+const partitionChange = () => {
+  const listener = mocks.onMemoryPartitionChange.mock.calls[0]?.[0]
+  if (!listener) throw new Error('the delete-all run did not subscribe to partition changes')
+  return listener
+}
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -297,6 +307,68 @@ describe('recall IPC', () => {
     expect(mocks.deleteAllMeetings).not.toHaveBeenCalled()
   })
 
+  it('settles a run that threw before the sheet as a failed outcome, so the next run is not refused', async () => {
+    mocks.listMeetings.mockRejectedValueOnce(new Error('EIO'))
+    const { handler, showMessageBox } = setup()
+    await expect(handler(IPC.recallDeleteAll)(event)).resolves.toEqual({
+      ok: false,
+      deleted: 0,
+      failed: [],
+      error: 'Could not delete everything. Try again.'
+    })
+    expect(await handler(RECALL_DELETE_ALL_IPC.status)(event)).toEqual({
+      phase: 'done',
+      result: { ok: false, deleted: 0, skipped: 0, error: 'Could not delete everything. Try again.' }
+    })
+    await handler(IPC.recallDeleteAll)(event)
+    expect(showMessageBox).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps and pushes counts and the sentence only, never the names of the files the wipe touched', async () => {
+    mocks.deleteAllMeetings.mockResolvedValueOnce({
+      ok: false,
+      deleted: 1,
+      failed: ['2026-10-25_143005-q3-budget-review.md'],
+      skipped: ['notes.md']
+    } as never)
+    const { handler } = setup()
+    await handler(IPC.recallDeleteAll)(event)
+    expect(await handler(RECALL_DELETE_ALL_IPC.status)(event)).toEqual({
+      phase: 'done',
+      result: { ok: false, deleted: 1, skipped: 1 }
+    })
+    expect(JSON.stringify(vi.mocked(event.sender.send).mock.calls)).not.toContain('budget')
+  })
+
+  it('forgets a finished run when the memory partition in force ends, so the next owner reads nothing', async () => {
+    const { handler } = setup()
+    expect(mocks.onMemoryPartitionChange).toHaveBeenCalledTimes(1)
+    await handler(IPC.recallDeleteAll)(event)
+    partitionChange()({ from: 'legacy', to: null })
+    expect(await handler(RECALL_DELETE_ALL_IPC.status)(event)).toEqual({ phase: 'idle' })
+    expect(event.sender.send).toHaveBeenLastCalledWith(RECALL_DELETE_ALL_IPC.changed, { phase: 'idle' })
+  })
+
+  it('a run in flight at an owner change finishes, answers its window, and leaves no outcome behind', async () => {
+    type Wipe = { ok: boolean; deleted: number; failed: string[] }
+    let release: (result: Wipe) => void = () => {}
+    const wiping = new Promise<Wipe>((resolve) => {
+      release = resolve
+    })
+    const { handler, showMessageBox } = setup()
+    expect(mocks.onMemoryPartitionChange).toHaveBeenCalledTimes(1)
+    mocks.deleteAllMeetings.mockImplementationOnce(() => wiping)
+    const first = handler(IPC.recallDeleteAll)(event)
+    await vi.waitFor(() => expect(mocks.deleteAllMeetings).toHaveBeenCalled())
+    partitionChange()({ from: 'legacy', to: null })
+    expect(await handler(RECALL_DELETE_ALL_IPC.status)(event)).toEqual({ phase: 'running' })
+    release({ ok: true, deleted: 2, failed: [] })
+    expect(await first).toEqual({ ok: true, deleted: 2, failed: [] })
+    expect(await handler(RECALL_DELETE_ALL_IPC.status)(event)).toEqual({ phase: 'idle' })
+    expect(event.sender.send).toHaveBeenLastCalledWith(RECALL_DELETE_ALL_IPC.changed, { phase: 'idle' })
+    expect(showMessageBox).toHaveBeenCalledTimes(1)
+  })
+
   describe('delete-all also removes the stores it used to leave behind (SEC M4)', () => {
     const put = (path: string): void => {
       mkdirSync(join(path, '..'), { recursive: true })
@@ -353,12 +425,34 @@ describe('recall IPC', () => {
       try {
         const result = await handler(IPC.recallDeleteAll)(event)
         expect(event.sender.send).toHaveBeenNthCalledWith(1, RECALL_DELETE_ALL_IPC.changed, { phase: 'running' })
-        expect(event.sender.send).toHaveBeenNthCalledWith(2, RECALL_DELETE_ALL_IPC.changed, { phase: 'done', result })
-        expect(await handler(RECALL_DELETE_ALL_IPC.status)(event)).toEqual({ phase: 'done', result })
+        const outcome = { ok: false, deleted: 2, skipped: 0, error: expect.stringContaining('could not be removed') }
+        expect(event.sender.send).toHaveBeenNthCalledWith(2, RECALL_DELETE_ALL_IPC.changed, {
+          phase: 'done',
+          result: outcome
+        })
+        expect(await handler(RECALL_DELETE_ALL_IPC.status)(event)).toEqual({ phase: 'done', result: outcome })
         expect(result).toMatchObject({ ok: false, error: expect.stringContaining('could not be removed') })
       } finally {
         dirs.failRm = false
       }
+    })
+
+    it('Cancel keeps the outcome of the last run instead of discarding what could not be removed', async () => {
+      seed()
+      const { handler, showMessageBox } = setup()
+      dirs.failRm = true
+      try {
+        await handler(IPC.recallDeleteAll)(event)
+      } finally {
+        dirs.failRm = false
+      }
+      const kept = await handler(RECALL_DELETE_ALL_IPC.status)(event)
+      showMessageBox.mockResolvedValueOnce({ response: 1 })
+      expect(await handler(IPC.recallDeleteAll)(event)).toEqual({ ok: false, error: 'cancelled' })
+      expect(event.sender.send).toHaveBeenNthCalledWith(4, RECALL_DELETE_ALL_IPC.changed, kept)
+      expect(await handler(RECALL_DELETE_ALL_IPC.status)(event)).toEqual(kept)
+      expect(kept).toMatchObject({ phase: 'done' })
+      expect(mocks.deleteAllMeetings).toHaveBeenCalledTimes(1)
     })
   })
 

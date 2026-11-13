@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { AlertCircle, RotateCcw, Trash2 } from 'lucide-react'
 import type { PreservedBrainIndexCopy, PublicSettings } from '@shared/ipc'
-import type { RecallDeleteAllRun } from '@shared/contracts/recall-delete-all'
+import type { RecallDeleteAllOutcome, RecallDeleteAllRun } from '@shared/contracts/recall-delete-all'
 import { Section } from '../../ui/Section'
 import { ManagedChip } from '../../ui/ManagedChip'
 import { ctl } from '../../ui/ctl'
@@ -18,7 +18,7 @@ const RETENTION_OPTIONS: { days: number; label: string }[] = [
 
 /** The label for a window: one of the five by name, any other value main can enforce by its day count. */
 export function retentionLabel(days: number): string {
-  return RETENTION_OPTIONS.find((o) => o.days === days)?.label ?? `${days} days`
+  return RETENTION_OPTIONS.find((o) => o.days === days)?.label ?? `${days} day${days === 1 ? '' : 's'}`
 }
 
 /** The five options, plus the current window when it is none of them (a managed or hand-set value), in order. */
@@ -71,9 +71,7 @@ export function DangerZoneSection({
   patch: (p: Partial<PublicSettings>) => Promise<PublicSettings> | void
 }): JSX.Element {
   const [busy, setBusy] = useState(false)
-  const [result, setResult] = useState<{ ok: boolean; deleted: number; error?: string; skipped?: string[] } | null>(
-    null
-  )
+  const [result, setResult] = useState<RecallDeleteAllOutcome | null>(null)
   const [dangerErr, setDangerErr] = useState<string | null>(null)
   const [preservedBusy, setPreservedBusy] = useState<string | null>(null)
   const [preservedMsg, setPreservedMsg] = useState<string | null>(null)
@@ -110,16 +108,14 @@ export function DangerZoneSection({
     return window.toto.onRecallDeleteAllChanged(reflect)
   }, [])
 
+  // Busy and the outcome are the run's (status read and pushes); the reply paints only a Cancel, not a run move.
   const deleteAll = async (): Promise<void> => {
-    setBusy(true)
-    setResult(null)
     setDangerErr(null)
     try {
-      setResult(await window.toto.recallDeleteAll())
+      const reply = await window.toto.recallDeleteAll()
+      if (reply.error === 'cancelled') setResult({ ok: false, deleted: 0, skipped: 0, error: 'cancelled' })
     } catch {
       setDangerErr("Couldn't delete. Try again.")
-    } finally {
-      setBusy(false)
     }
   }
 
@@ -261,9 +257,7 @@ export function DangerZoneSection({
               : result.error
                 ? result.error
                 : `Deleted ${result.deleted}, but some files could not be removed.`}
-          {result.error !== 'cancelled' && result.skipped && result.skipped.length > 0
-            ? ` ${skippedFilesNote(result.skipped.length)}`
-            : null}
+          {result.error !== 'cancelled' && result.skipped > 0 ? ` ${skippedFilesNote(result.skipped)}` : null}
         </div>
       )}
     </Section>

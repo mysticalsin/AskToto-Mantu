@@ -24,6 +24,7 @@ import {
 } from '@shared/ipc'
 import {
   RECALL_DELETE_ALL_IPC,
+  deleteAllOutcome,
   type RecallDeleteAllResult,
   type RecallDeleteAllRun,
   type RecallDeleteAllStatusReply
@@ -57,7 +58,7 @@ import { purgeGraphArtifacts, scheduleRebuild } from '../graphify'
 import type { ExportService } from '../features/export/export-service'
 import { eraseDeleteAllResidue } from '../features/data-rights/erasers'
 import { brainDir } from '../brain/brain-root'
-import { memoryAccess } from '../memory-partition/memory-access'
+import { memoryAccess, onMemoryPartitionChange } from '../memory-partition/memory-access'
 
 export interface RecallIpcDependencies {
   ipcMain: Pick<IpcMain, 'handle'>
@@ -349,15 +350,27 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
     return result
   })
 
-  // The delete-everything run is main's: one at a time, its outcome kept for a Settings pane that opens later.
+  // The delete-everything run is main's: one at a time, its outcome kept for a Settings pane that opens later,
+  // and forgotten when the memory partition it ran under ends, so the next owner never reads it.
   let deleteAllRun: RecallDeleteAllRun = { phase: 'idle' }
-  const moveDeleteAll = (e: IpcMainInvokeEvent, next: RecallDeleteAllRun): void => {
+  let deleteAllWindow: IpcMainInvokeEvent['sender'] | null = null
+  let deleteAllOrphaned = false
+  const moveDeleteAll = (next: RecallDeleteAllRun): void => {
     deleteAllRun = next
     try {
-      e.sender.send(RECALL_DELETE_ALL_IPC.changed, next)
+      deleteAllWindow?.send(RECALL_DELETE_ALL_IPC.changed, next)
     } catch {
       // the window is gone; the next status read serves the outcome
     }
+  }
+  onMemoryPartitionChange(() => {
+    if (deleteAllRun.phase === 'running') deleteAllOrphaned = true
+    else if (deleteAllRun.phase === 'done') moveDeleteAll({ phase: 'idle' })
+  })
+  /** The run settles to what it earned, unless its owner left meanwhile. */
+  const settleDeleteAll = (next: RecallDeleteAllRun): void => {
+    moveDeleteAll(deleteAllOrphaned ? { phase: 'idle' } : next)
+    deleteAllOrphaned = false
   }
   ipcMain.handle(RECALL_DELETE_ALL_IPC.status, (e): RecallDeleteAllStatusReply => {
     assertMainWindow(e)
@@ -375,7 +388,10 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
     if (deleteAllRun.phase === 'running') {
       return { ok: false, deleted: 0, error: 'Already deleting. Wait for it to finish.' }
     }
-    moveDeleteAll(e, { phase: 'running' })
+    const before = deleteAllRun
+    deleteAllWindow = e.sender
+    deleteAllOrphaned = false
+    moveDeleteAll({ phase: 'running' })
     try {
       // Count what the wipe will actually remove: deleteAllMeetings leaves files that are not Métis meetings
       // in place, so the number the person confirms must not include them. A file that cannot be read yet is
@@ -402,7 +418,7 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
       }
       const { response } = await showMessageBox(dialogOpts)
       if (response !== 0) {
-        moveDeleteAll(e, { phase: 'idle' })
+        settleDeleteAll(before)
         return { ok: false, error: 'cancelled' }
       }
       const wipeEverything = async (): Promise<RecallDeleteAllResult> => {
@@ -464,7 +480,7 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
         return result
       }
       const outcome = await wipeEverything()
-      moveDeleteAll(e, { phase: 'done', result: outcome })
+      settleDeleteAll({ phase: 'done', result: deleteAllOutcome(outcome) })
       return outcome
     } catch (error) {
       mainLog.error(`[delete-all] could not finish: ${error instanceof Error ? error.message : String(error)}`)
@@ -474,7 +490,7 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
         failed: [],
         error: 'Could not delete everything. Try again.'
       }
-      moveDeleteAll(e, { phase: 'done', result })
+      settleDeleteAll({ phase: 'done', result: deleteAllOutcome(result) })
       return result
     }
   })

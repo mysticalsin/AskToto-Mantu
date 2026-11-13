@@ -45,6 +45,7 @@ const base = {
   repairScreenPermission: { ok: false, reason: 'tccutil-failed', exitCode: 1, guidance: 'Remove Métis, then add it again.' },
   preservedBrainIndexesList: { copies: [] },
   recallDeleteAllStatus: config.deleteAllStatus ?? { phase: 'idle' },
+  recallDeleteAll: () => new Promise((resolve) => { window.__resolveDeleteAll = resolve }),
   calendarToday: { ok: true, events: [] },
   getShortcutFailures: [],
   openMeetingsFolder: ''
@@ -167,6 +168,7 @@ declare global {
     __hig: { inspect(): Inspect; acceptWrites(): void }
     __unhandled?: string[]
     __deleteAllChanged?: (run: unknown) => void
+    __resolveDeleteAll?: (reply: unknown) => void
   }
 }
 
@@ -291,7 +293,7 @@ describe('Settings HIG behaviour (C25)', () => {
         result: {
           ok: false,
           deleted: 3,
-          failed: [],
+          skipped: 0,
           error:
             'Deleted the transcripts, but the published wiki pages could not be removed. Close anything using the meetings folder, then try again.'
         }
@@ -311,6 +313,37 @@ describe('Settings HIG behaviour (C25)', () => {
     await expect.poll(() => page.locator('section').textContent()).toContain('Deleted 4 meetings.')
     await expect.poll(() => button.isDisabled()).toBe(false)
     expect((await inspect()).calls).not.toContain('recallDeleteAll')
+  })
+
+  it('a click refused because a run is already in flight leaves the button busy until the pushed outcome', async () => {
+    await mount({ section: 'danger', settings: SETTINGS })
+    const button = page.getByRole('button', { name: /Delet/ })
+    await button.click()
+    await page.waitForFunction(() => (window.__hig.inspect().calls as string[]).includes('recallDeleteAll'))
+    // Main latched and pushed the run before it answered this click with the refusal.
+    await page.evaluate(() => window.__deleteAllChanged?.({ phase: 'running' }))
+    await page.evaluate(() =>
+      window.__resolveDeleteAll?.({ ok: false, deleted: 0, error: 'Already deleting. Wait for it to finish.' })
+    )
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+    expect(await button.isDisabled()).toBe(true)
+    expect(await button.textContent()).toContain('Deleting…')
+    expect(await page.locator('section').textContent()).not.toContain('Already deleting')
+    await page.evaluate(() =>
+      window.__deleteAllChanged?.({ phase: 'done', result: { ok: true, deleted: 4, skipped: 0 } })
+    )
+    await expect.poll(() => page.locator('section').textContent()).toContain('Deleted 4 meetings.')
+    await expect.poll(() => button.isDisabled()).toBe(false)
+  })
+
+  it('Cancel in the sheet says so and the run it restores is what the pane shows', async () => {
+    await mount({ section: 'danger', settings: SETTINGS })
+    const button = page.getByRole('button', { name: /Delet/ })
+    await button.click()
+    await page.waitForFunction(() => (window.__hig.inspect().calls as string[]).includes('recallDeleteAll'))
+    await page.evaluate(() => window.__resolveDeleteAll?.({ ok: false, error: 'cancelled' }))
+    await expect.poll(() => page.locator('section').textContent()).toContain('Cancelled. Nothing was deleted.')
+    expect(await button.isDisabled()).toBe(false)
   })
 
   it('an unwritable meetings folder is refused inline and the folder stays', async () => {
