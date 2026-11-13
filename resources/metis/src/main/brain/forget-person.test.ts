@@ -35,6 +35,7 @@ import {
   readGraph,
   readIndex,
   readMeetingExtraction,
+  purgeBrain,
   readPerson,
   slugify,
   writeIndex,
@@ -436,5 +437,24 @@ describe('no resurrection after the erasure', () => {
     expect(listEntities(s, 'person')).not.toContain('quentin-vale')
     expect(listEntities(s, 'person')).not.toContain('q-vale')
     expect(filesContaining('quentin', 'vale')).toEqual([])
+  })
+
+  it('a rebuild of the brain keeps the person suppressed', async () => {
+    await forgetPerson(s, 'quentin-vale')
+    expect(isSuppressed(s, NAME)).toBe(true)
+    expect(purgeBrain(s, { mode: 'rebuild', preserveCorrections: true }).ok).toBe(true)
+    expect(isSuppressed(s, NAME)).toBe(true)
+    const again = MeetingExtractionSchema.parse({
+      people: [
+        { name: NAME, role: 'COO', org: 'Acme' },
+        { name: 'Dana Roe', role: 'CFO', org: 'Acme' }
+      ],
+      commitments: [{ text: 'Quentin Vale will call back', by: NAME, quote: '', confidence: 'EXTRACTED' }],
+      signals: [{ kind: 'positive', statement: 'good', quote: 'Quentin Vale agreed', confidence: 'EXTRACTED' }]
+    })
+    const { extraction, changed } = suppressForgotten(s, again)
+    expect(changed).toBeGreaterThan(0)
+    await mergeExtraction(s, extraction, ref(B, '2026-06-02'))
+    expect(listEntities(s, 'person')).not.toContain('quentin-vale')
   })
 })

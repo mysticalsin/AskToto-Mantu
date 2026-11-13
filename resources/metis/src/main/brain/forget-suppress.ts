@@ -5,16 +5,18 @@
  * rebuild would bring them straight back. After an erasure the brain therefore keeps SALTED HASHES of the person's
  * name forms (never the names) in `.brain/forgotten.json`, encrypted like the rest of the store. Every extraction goes
  * through `suppressForgotten` before it can reach the entity merge, and drops whatever mentions a listed form.
- * Adding an entry is idempotent; the file only ever grows through an explicit erasure and goes with the whole brain
- * on a full erasure (it lives inside `.brain/`).
+ * Adding an entry is idempotent; the file only ever grows through an explicit erasure, survives a rebuild (store.ts
+ * keeps it with the other human-authored root files) and goes with the whole brain on a full erasure (it lives inside
+ * `.brain/`).
  */
 import { randomBytes } from 'node:crypto'
 import type { Settings } from '@shared/ipc'
 import { MeetingExtractionSchema, type MeetingExtraction } from '@shared/brain'
 import { formHash, makeHashMatcher, scrubDeep, tallyTotal, type ScrubTally } from './forget-scrub'
+import { FORGOTTEN_FILE } from './brain-root'
 import { readJson, writeJson } from './store'
 
-const REL = 'forgotten.json'
+const REL = FORGOTTEN_FILE
 const MAX_HASHES = 5000
 
 interface SuppressFile {

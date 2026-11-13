@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { Settings } from '@shared/ipc'
@@ -11,6 +11,10 @@ vi.mock('../logger', async (orig) => ({ ...(await orig<typeof import('../logger'
 vi.mock('electron')
 
 import { useStorageForTests } from '../infra/storage/meetings-storage'
+import { configureErasureFence } from '../memory-partition/erasure-fence'
+import { configureMemoryPartitions, resetMemoryAccessForTests } from '../memory-partition/memory-access'
+import type { MemoryAccess, MemoryPartitions } from '../memory-partition/memory-partitions'
+import { addSuppressedForms } from './forget-suppress'
 import { setAdminBrainPolicyProvider } from './retention-stage'
 import {
   SECOND_PASS_GAP_MS,
@@ -23,13 +27,14 @@ import {
   whenSecondPassSettles,
   type SecondPassDeps
 } from './second-pass-backfill'
-import { readIndex, readMeetingExtraction, slugify, writeIndex, writeMeetingExtraction } from './store'
+import { purgeBrain, readIndex, readMeetingExtraction, slugify, writeIndex, writeMeetingExtraction } from './store'
 
 const you = (t: string, c: string) => `**[${t}] You:** ${c}`
 const them = (t: string, c: string) => `**[${t}] Them (Dana):** ${c}`
 const BODY = [
   you('10:00:00', 'What does your approval process look like?'),
   them('10:00:20', 'The price is too high and the CFO has the final say.'),
+  `**[10:00:30] Them (Quentin Vale):** Quentin Vale here, the delivery date slipped.`,
   you('10:00:40', 'We have forty features and an audit trail and many dashboards.'),
   them('10:01:10', 'Send the proposal by Friday please.'),
   you('10:01:20', 'I will send the proposal by Friday.')
@@ -119,6 +124,8 @@ beforeEach(() => {
 })
 afterEach(async () => {
   await whenSecondPassSettles()
+  configureErasureFence(null)
+  resetMemoryAccessForTests()
   setAdminBrainPolicyProvider(null)
   rmSync(folder, { recursive: true, force: true })
 })
@@ -127,6 +134,38 @@ const run = async (opts?: { automatic?: boolean }) => {
   const r = startSecondPassBackfill(s, deps, opts)
   await whenSecondPassSettles()
   return r
+}
+
+/** A pause that parks the run until the test releases it; the first pause (before meeting 2) is the gate. */
+function gatedPace(): { pace: SecondPassDeps['pace']; parked: Promise<void>; release: () => void } {
+  let release = (): void => {}
+  let parked = (): void => {}
+  const gate = new Promise<void>((r) => (release = r))
+  const reached = new Promise<void>((r) => (parked = r))
+  return {
+    pace: async () => {
+      parked()
+      await gate
+    },
+    parked: reached,
+    release
+  }
+}
+
+/** A memory partitions stub whose answer the test flips between steps. */
+function partitionsStub(initial: MemoryAccess): { partitions: MemoryPartitions; set: (next: MemoryAccess) => void } {
+  let current = initial
+  return {
+    partitions: {
+      access: () => current,
+      verifiedScope: () => null,
+      activate: async () => current,
+      onChange: () => () => undefined
+    },
+    set: (next) => {
+      current = next
+    }
+  }
 }
 
 describe('which meetings are eligible', () => {
@@ -313,5 +352,103 @@ describe('the backfill', () => {
     expect(calls).toBe(1)
     expect(readMeetingExtraction(s, slugify(g))!.opportunity).toBeUndefined()
     expect(pendingSecondPass(s)).toEqual([])
+  })
+})
+
+describe('the erased stay erased', () => {
+  const ERASED_REPLY = JSON.stringify({
+    objections: [
+      { objection: 'Price', category: 'price', quote: 'The price is too high', resolved: 'open' },
+      {
+        objection: 'Delivery',
+        category: 'price',
+        quote: 'Quentin Vale here, the delivery date slipped',
+        resolved: 'open'
+      }
+    ]
+  })
+
+  const expectErased = (f: string): void => {
+    const after = readMeetingExtraction(s, slugify(f))!
+    expect(after.opportunity?.run.status).toBe('complete')
+    expect(after.opportunity?.objections.map((o) => o.objection)).toEqual(['Price'])
+    expect(JSON.stringify(after.opportunity)).not.toMatch(/quentin|vale/i)
+  }
+
+  it('a person erased with Forget person stays out of the block the second pass writes', async () => {
+    const [f] = files(1)
+    await legacy(f)
+    complete.mockResolvedValueOnce({ text: ERASED_REPLY, provider: 'test' })
+    await addSuppressedForms(s, ['Quentin Vale'])
+    await run()
+    expectErased(f)
+  })
+
+  it('a Forget that lands while the model call is pending is honoured by the write', async () => {
+    const [f] = files(1)
+    await legacy(f)
+    let answer: (v: { text: string; provider: string }) => void = () => {}
+    complete.mockImplementationOnce(() => new Promise((r) => (answer = r)))
+    startSecondPassBackfill(s, deps)
+    await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(1))
+    await addSuppressedForms(s, ['Quentin Vale'])
+    answer({ text: ERASED_REPLY, provider: 'test' })
+    await whenSecondPassSettles()
+    expectErased(f)
+  })
+
+  it('stops at the next meeting once the owner erased their data, and never recreates the erased store', async () => {
+    const list = files(3)
+    for (const f of list) await legacy(f)
+    const g = gatedPace()
+    deps.pace = g.pace
+    startSecondPassBackfill(s, deps)
+    await g.parked
+    const erasedAt = Date.now() + 1
+    configureErasureFence({ ready: Promise.resolve(), record: async () => true, erasedAt: () => erasedAt })
+    for (const f of list) rmSync(join(folder, f))
+    expect(purgeBrain(s, { mode: 'erase' }).ok).toBe(true)
+    expect(existsSync(join(folder, '.brain'))).toBe(false)
+    g.release()
+    await whenSecondPassSettles()
+    expect(existsSync(join(folder, '.brain'))).toBe(false)
+    expect(secondPassStatus(s)).toMatchObject({ running: false, stoppedBecause: 'cancelled' })
+    expect(complete).toHaveBeenCalledTimes(1)
+  })
+
+  it('a sign-out ends the run quietly, with a reason', async () => {
+    const stub = partitionsStub({ status: 'ok', partitionId: 'legacy', relRoot: '.brain', legacy: true })
+    configureMemoryPartitions(stub.partitions)
+    for (const f of files(3)) await legacy(f)
+    const g = gatedPace()
+    deps.pace = g.pace
+    startSecondPassBackfill(s, deps)
+    await g.parked
+    stub.set({ status: 'signed-out' })
+    g.release()
+    await expect(whenSecondPassSettles()).resolves.toBeUndefined()
+    resetMemoryAccessForTests()
+    expect(secondPassStatus(s)).toMatchObject({ running: false, stoppedBecause: 'cancelled', done: 1 })
+    expect(existsSync(join(folder, '.brain-closed'))).toBe(false)
+  })
+
+  it("another owner's partition never receives the previous owner's run", async () => {
+    const stub = partitionsStub({ status: 'ok', partitionId: 'a', relRoot: '.brain', legacy: true })
+    configureMemoryPartitions(stub.partitions)
+    for (const f of files(3)) await legacy(f)
+    const g = gatedPace()
+    deps.pace = g.pace
+    startSecondPassBackfill(s, deps)
+    await g.parked
+    stub.set({ status: 'ok', partitionId: 'b', relRoot: '.brain-p-b', legacy: false })
+    g.release()
+    await whenSecondPassSettles()
+    expect(existsSync(join(folder, '.brain-p-b'))).toBe(false)
+    expect(secondPassStatus(s).stoppedBecause).toBe('cancelled')
+  })
+
+  it('refuses to start while no owner is in force', () => {
+    configureMemoryPartitions(partitionsStub({ status: 'signed-out' }).partitions)
+    expect(startSecondPassBackfill(s, deps)).toEqual({ started: false, reason: 'signed-out' })
   })
 })

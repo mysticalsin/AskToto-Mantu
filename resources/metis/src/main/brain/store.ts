@@ -45,7 +45,7 @@ import { indexUnavailableMessage } from './index-messages'
 import { migrateAccount, migrateDeal, migratePerson } from './entity-migrate'
 import { HUMAN_MARKS_FILE, recordDealOutcomeMark } from './human-marks'
 import { DEAL_DECISIONS_FILE, clearDealDecisionOnOutcomeChange, type DealKeyResolver } from './deal-decisions'
-import { brainDir, brainPreservedRelDir, brainRelDir } from './brain-root'
+import { brainDir, brainPreservedRelDir, brainRelDir, FORGOTTEN_FILE } from './brain-root'
 import { assertMemoryOpen } from '../memory-partition/memory-access'
 export {
   MAX_BRAIN_ENTITY_SNAPSHOT_BYTES,
@@ -983,9 +983,9 @@ function preserveUnreadableIndexBeforeRebuild(settings: Settings): void {
   }
 }
 
-// Human-authored root files a rebuild keeps. Each is escrowed to a sibling `<root>.<stem>-preserve.json`
-// across the wipe and restored after it. The journal's escrow name is unchanged.
-const REBUILD_KEPT_ROOT_FILES = ['corrections.json', HUMAN_MARKS_FILE, DEAL_DECISIONS_FILE] as const
+// Human-authored root files a rebuild keeps (the correction journal, the human marks, the deal decisions and the erasure
+// suppression list). Each is escrowed to a sibling `<root>.<stem>-preserve.json` across the wipe and restored after it.
+const REBUILD_KEPT_ROOT_FILES = ['corrections.json', HUMAN_MARKS_FILE, DEAL_DECISIONS_FILE, FORGOTTEN_FILE] as const
 
 /**
  * Erase the entire `.brain/` store — every meeting extraction, entity file, the graph, and the index.
