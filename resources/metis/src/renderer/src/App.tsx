@@ -96,7 +96,7 @@ import type { CloudSpeechConsentAcknowledgement } from './lib/cloud-speech-liste
 import { useCloudSpeechConsent } from './lib/cloud-speech-consent'
 import { freshMeetingPauseClock, setMeetingPaused } from './lib/meeting-clock'
 import { listenOperatorGateNotice, resolveListenEngine } from './lib/listen-startup-policy'
-import { STOP_STILL_FINISHING_MSG, runListenToggle, useStartWatchdog } from './lib/listen-toggle'
+import { runListenToggle, useStartWatchdog } from './lib/listen-toggle'
 import { transcriptToText, recapPersistAction, type RecapPersistTarget } from './lib/transcript'
 import { WriteupSpans } from './lib/writeup-spans'
 import {
@@ -2159,7 +2159,7 @@ export function App(): JSX.Element {
   }, [listen.listening, listen.setLanguage, settings?.asrLanguage])
 
   const startListen = useCallback(
-    (rescueExisting = true, acceptedCloudConsent?: CloudSpeechConsentAcknowledgement) => {
+    (rescueExisting = true, acceptedCloudConsent?: CloudSpeechConsentAcknowledgement, afterStart?: () => void) => {
       // PLAN.md P2.2b #2: Listen is Operator-gated, checked synchronously against the synced `settings` (no IPC
       // round trip, MQA-285): a refused seat never touches the mic; an unconfigured Operator is not gated.
       const refusal = listenOperatorGateNotice(settings ?? {})
@@ -2169,6 +2169,23 @@ export function App(): JSX.Element {
       }
       const source = settings?.audioSource ?? 'both'
       if (!cloudConsentFlow.authorizeSettingsStart(settings, rescueExisting, acceptedCloudConsent)) return
+      if (listen.listening && stopInProgress(meetingSessionRef.current)) {
+        // Starting now would abort the drain and drop its tail. One rule for every caller: hand the save to
+        // the drain callback, save the meeting being left with its drained lines, then start once.
+        if (newMeetingWaitRef.current) return
+        newMeetingWaitRef.current = true
+        advanceMeetingSession(meetingSessionRef, 'hand-off')
+        const owner = meetingStartRef.current
+        const retiring = retiringMeeting(owner, liveRecapTargetRef.current, listen.lines, listen.getLines)
+        const snapshot = ask.cancel()
+        listen.stop(() => {
+          newMeetingWaitRef.current = false
+          advanceMeetingSession(meetingSessionRef, 'drained') // settled: the start below must not wait again
+          void persistLiveMeetingOnExitRef.current?.(snapshot, undefined, retiring)
+          if (owner === meetingStartRef.current) startListen(false, acceptedCloudConsent, afterStart)
+        })
+        return
+      }
       advanceMeetingSession(meetingSessionRef, 'start')
       writeupSpansRef.current.reset() // spans belong to the Stop of the session being left, never the next one
       setRecapSkipped(false)
@@ -2224,6 +2241,7 @@ export function App(): JSX.Element {
           meetingStartRef.current,
           acceptedCloudConsent
         )
+        afterStart?.()
       }
     },
     [
@@ -2231,6 +2249,8 @@ export function App(): JSX.Element {
       listen.lines,
       listen.clear,
       listen.start,
+      listen.getLines,
+      listen.stop,
       ask.cancel,
       refreshEntityNames,
       suggest.clear,
@@ -2581,40 +2601,18 @@ export function App(): JSX.Element {
     () => persistAndRetireLiveMeeting(ask.cancel(), 0)
   )
 
-  // "New meeting" from the bar — save the meeting we're leaving, then start a fresh session right away.
-  // A single click ends the live meeting and snaps the timer to 0:00 with no other visible change — easy
-  // to miss on a misclick mid-call — so surface a brief toast confirming what just happened.
+  // "New meeting" from the bar: save the meeting being left, then start a fresh one. The timer snapping to 0:00
+  // is the only visible change, easy to miss on a misclick mid-call, so a brief toast confirms what happened.
   const newMeeting = useCallback(() => {
-    if (listen.listening && stopInProgress(meetingSessionRef.current)) {
-      // Starting now would abort the drain and drop its tail: save from the drain callback, then start.
-      if (newMeetingWaitRef.current) return
-      newMeetingWaitRef.current = true
-      advanceMeetingSession(meetingSessionRef, 'hand-off')
-      const owner = meetingStartRef.current
-      const retiring = retiringMeeting(owner, liveRecapTargetRef.current, listen.lines, listen.getLines)
-      const snapshot = ask.cancel()
-      listen.stop(() => {
-        newMeetingWaitRef.current = false
-        void persistLiveMeetingOnExitRef.current?.(snapshot, undefined, retiring)
-        if (meetingStartRef.current === owner) startListen(false)
+    // While a stop drains, startListen itself saves the meeting being left from the drain callback, then starts.
+    if (!(listen.listening && stopInProgress(meetingSessionRef.current))) {
+      beginOwnedMeetingExit(ask.cancel, (snapshot) => {
+        void persistAndRetireLiveMeeting(snapshot)
       })
-      setNewMeetingToast(true)
-      return
     }
-    beginOwnedMeetingExit(ask.cancel, (snapshot) => {
-      void persistAndRetireLiveMeeting(snapshot)
-    })
     startListen(false)
     setNewMeetingToast(true)
-  }, [
-    ask.cancel,
-    persistAndRetireLiveMeeting,
-    startListen,
-    listen.listening,
-    listen.lines,
-    listen.getLines,
-    listen.stop
-  ])
+  }, [ask.cancel, persistAndRetireLiveMeeting, startListen, listen.listening])
 
   // Quit / Log out / quit-flush: stop a running capture, wait for its drain (capped), then one best-effort
   // save (maxAttempts=0) so teardown never blocks on the retry loop. (Reset / New meeting use the durable path.)
@@ -3138,23 +3136,21 @@ export function App(): JSX.Element {
     [followup.clear, pastOpenGate]
   )
 
-  // Cluely "Resume session": re-enter the meeting live, seeding the copilot's multi-turn memory with the
-  // prior recap so follow-ups keep continuity. (The live transcript hook owns its own lines, so earlier
-  // lines aren't replayed visually — the recap carries the context instead.)
+  // Resume session: re-enter the meeting live; the prior recap seeds the copilot memory, earlier lines are not
+  // replayed. The seed follows the start, also when the start waits for a drain.
   const resumePastMeeting = useCallback(() => {
-    if (listen.listening && stopInProgress(meetingSessionRef.current))
-      return setOperatorGateNotice(STOP_STILL_FINISHING_MSG) // a start would drop the drain and its tail
     const pm = pastMeeting
     setPastMeeting(null)
-    startListen()
-    copilotHistoryRef.current = [] // drop the prior session's memory before (maybe) seeding the recap
-    if (pm?.recap?.trim()) {
-      copilotHistoryRef.current = [
-        { role: 'user', content: 'Context from the earlier part of this meeting:\n' + pm.recap.slice(0, 4000) },
-        { role: 'assistant', content: 'Understood. Continuing from there.' }
-      ]
-    }
-  }, [pastMeeting, startListen, listen.listening])
+    startListen(true, undefined, () => {
+      copilotHistoryRef.current = [] // drop the prior session's memory before (maybe) seeding the recap
+      if (pm?.recap?.trim()) {
+        copilotHistoryRef.current = [
+          { role: 'user', content: 'Context from the earlier part of this meeting:\n' + pm.recap.slice(0, 4000) },
+          { role: 'assistant', content: 'Understood. Continuing from there.' }
+        ]
+      }
+    })
+  }, [pastMeeting, startListen])
 
   const handlersRef = useRef<(a: HotkeyAction | 'quit-flush') => void>(() => {})
   handlersRef.current = (a: HotkeyAction | 'quit-flush'): void => {

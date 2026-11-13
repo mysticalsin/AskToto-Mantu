@@ -1955,31 +1955,6 @@ describe('meeting exit while the stop drain is in flight', () => {
     expect(listen.clear).toHaveBeenCalledTimes(1)
   })
 
-  it('New meeting during the stop drain saves the drained tail first, then starts the new meeting', async () => {
-    const { h, live, stops, newMeeting } = drainHost()
-    newMeeting()
-    expect(h.startListen).not.toHaveBeenCalled()
-    expect(h.saveTranscript).not.toHaveBeenCalled()
-    expect(h.ui.setNewMeetingToast).toHaveBeenCalledWith(true)
-    const tail: TranscriptLine = { speaker: 'you', text: 'Synthetic late tail from the drain.', t: 9 }
-    live.push(tail)
-    stops[0]!('drained')
-    await Promise.all(h.exitPromises)
-    expect(h.saveTranscript).toHaveBeenCalledTimes(1)
-    expect((h.saveTranscript.mock.calls[0]![0] as SaveMeeting).lines).toEqual([...lines, tail])
-    expect(h.events.indexOf('start:false')).toBeGreaterThan(h.events.indexOf('persist:100'))
-    expect(h.startListen).toHaveBeenCalledTimes(1)
-  })
-
-  it('a second New meeting click during the same drain does not start two meetings', async () => {
-    const { h, stops, newMeeting } = drainHost()
-    newMeeting()
-    newMeeting()
-    for (const settle of stops) settle('drained')
-    await Promise.all(h.exitPromises)
-    expect(h.startListen).toHaveBeenCalledTimes(1)
-  })
-
   it('quit flush waits for the stop drain and saves the drained tail lines', async () => {
     const { h, live, listen, stops, flushLiveMeeting } = drainHost()
     const flushed = flushLiveMeeting()
@@ -2068,7 +2043,7 @@ function stopHost(settings: Record<string, unknown> = { providerReady: true, onb
     lines: [...lines],
     getLines: () => live,
     text,
-    start: vi.fn(async () => undefined),
+    start: vi.fn(async (..._args: unknown[]) => undefined),
     stop: vi.fn((onDrained?: (outcome: 'drained' | 'aborted' | 'revoked') => void) => {
       if (onDrained) stops.push(onDrained)
     }),
@@ -2399,14 +2374,36 @@ describe('screen asks that outlive a Stop', () => {
 })
 
 describe('Review during the drain is not abandoned by another meeting', () => {
-  it('Resume from a past meeting opened on the draining Review is refused, not a start that drops the drain', async () => {
+  it('Resume session on the draining Review waits for the drain, saves the drained tail once, then starts once with the recap seed', async () => {
     const s = stopHost()
+    s.listen.start.mockImplementation(async () => {
+      s.h.events.push('listen.start')
+    })
     s.endReview()
     s.ctx.pastMeeting = { recap: 'Earlier synthetic recap.' }
     s.resumePastMeeting()
     expect(s.listen.start).not.toHaveBeenCalled()
-    expect(s.ctx.setOperatorGateNotice).toHaveBeenCalledWith(STOP_STILL_FINISHING_MSG)
-    expect(s.listen.stop).toHaveBeenCalledTimes(1) // only the Stop click; nothing restarted over it
+    expect(s.listen.stop).toHaveBeenCalledTimes(2) // the Stop, then the join of its drain
+    expect(s.ctx.setPastMeeting).toHaveBeenCalledWith(null)
+    expect(s.listen.clear).not.toHaveBeenCalled()
+    expect(s.h.saveTranscript).not.toHaveBeenCalled()
+    expect(s.ctx.meetingSessionRef.current).toMatchObject({ phase: 'stopping', recap: 'handed-off' })
+    // The drain settles while listening is still true, as completeStop does before React re-renders.
+    s.live.push(drainTail)
+    for (const onDrained of s.stops.splice(0)) onDrained('drained')
+    expect(s.listen.start).toHaveBeenCalledTimes(1)
+    expect(s.listen.stop).toHaveBeenCalledTimes(2) // the deferred start did not wait again
+    expect(s.ctx.meetingSessionRef.current.phase).toBe('live')
+    expect(s.ctx.copilotHistoryRef.current[0].content).toContain('Earlier synthetic recap.')
+    s.listen.listening = false
+    s.ctx.maybeFireRecap()
+    await settle()
+    await Promise.all(s.h.exitPromises)
+    await settle()
+    expect(recapRuns(s.askRun)).toEqual([])
+    expect(s.h.saveTranscript).toHaveBeenCalledTimes(1)
+    expect((s.h.saveTranscript.mock.calls[0]![0] as SaveMeeting).lines).toEqual([...lines, drainTail])
+    expect(s.h.events.indexOf('listen.start')).toBeGreaterThan(s.h.events.indexOf('persist:100'))
   })
 
   it('opening a past meeting on the draining Review leaves it: tail saved, no recap into the other meeting', async () => {
@@ -2427,6 +2424,59 @@ describe('Review during the drain is not abandoned by another meeting', () => {
     expect(recapRuns(s.askRun)).toEqual([])
     expect(s.h.saveTranscript).toHaveBeenCalledTimes(1)
     expect((s.h.saveTranscript.mock.calls[0]![0] as SaveMeeting).lines).toEqual([...lines, drainTail])
+  })
+
+  it('a consent-accepted start during the drain is deferred by startListen itself and keeps its consent', async () => {
+    const s = stopHost()
+    s.endReview()
+    const consent = { engine: 'nova', requestedTracks: ['microphone'], disclosureVersion: 1 }
+    ;(s.ctx.startListen as (rescue: boolean, consent: unknown) => void)(false, consent)
+    expect(s.listen.start).not.toHaveBeenCalled()
+    expect(s.listen.stop).toHaveBeenCalledTimes(2)
+    s.live.push(drainTail)
+    for (const onDrained of s.stops.splice(0)) onDrained('drained')
+    expect(s.listen.start).toHaveBeenCalledTimes(1)
+    expect(s.listen.start.mock.calls[0]![5]).toBe(consent)
+    expect(s.listen.stop).toHaveBeenCalledTimes(2)
+    s.listen.listening = false
+    s.ctx.maybeFireRecap()
+    await settle()
+    await Promise.all(s.h.exitPromises)
+    await settle()
+    expect(recapRuns(s.askRun)).toEqual([])
+    expect(s.h.saveTranscript).toHaveBeenCalledTimes(1)
+    expect((s.h.saveTranscript.mock.calls[0]![0] as SaveMeeting).lines).toEqual([...lines, drainTail])
+  })
+
+  it('New meeting during the stop drain saves the drained tail first, then starts the new meeting', async () => {
+    const s = stopHost()
+    s.listen.start.mockImplementation(async () => {
+      s.h.events.push('listen.start')
+    })
+    s.endReview()
+    s.newMeeting()
+    expect(s.listen.start).not.toHaveBeenCalled()
+    expect(s.h.saveTranscript).not.toHaveBeenCalled()
+    expect(s.h.ui.setNewMeetingToast).toHaveBeenCalledWith(true)
+    const tail: TranscriptLine = { speaker: 'you', text: 'Synthetic late tail from the drain.', t: 9 }
+    s.live.push(tail)
+    for (const onDrained of s.stops.splice(0)) onDrained('drained')
+    await Promise.all(s.h.exitPromises)
+    expect(s.h.saveTranscript).toHaveBeenCalledTimes(1)
+    expect((s.h.saveTranscript.mock.calls[0]![0] as SaveMeeting).lines).toEqual([...lines, tail])
+    expect(s.h.events.indexOf('listen.start')).toBeGreaterThan(s.h.events.indexOf('persist:100'))
+    expect(s.listen.start).toHaveBeenCalledTimes(1)
+  })
+
+  it('a second New meeting click during the same drain does not start two meetings', async () => {
+    const s = stopHost()
+    s.endReview()
+    s.newMeeting()
+    s.newMeeting()
+    for (const onDrained of s.stops.splice(0)) onDrained('drained')
+    await Promise.all(s.h.exitPromises)
+    expect(s.listen.start).toHaveBeenCalledTimes(1)
+    expect(s.listen.stop).toHaveBeenCalledTimes(2)
   })
 })
 
