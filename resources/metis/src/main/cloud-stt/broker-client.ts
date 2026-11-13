@@ -407,18 +407,19 @@ export class SpeechBrokerClient {
       return { ok: false, code: 'SCHEMA' }
     const response = await this.postJson('/v1/speech/sessions', request.data, false, 12_000, operation)
     if (!response.ok) return response
+    // After a 2xx only UNKNOWN_ALLOCATION is honest when the body cannot be trusted.
     const parsed = CreatedSessionSchema.safeParse(response.value)
-    if (!parsed.success) return { ok: false, code: 'SCHEMA' }
+    if (!parsed.success) return { ok: false, code: 'UNKNOWN_ALLOCATION' }
     if (
       parsed.data.captureGeneration !== request.data.captureGeneration ||
       parsed.data.grants.length !== request.data.tracks.length ||
       request.data.tracks.some((track, index) => parsed.data.grants[index]?.track !== track)
     )
-      return { ok: false, code: 'SCHEMA' }
+      return { ok: false, code: 'UNKNOWN_ALLOCATION' }
     const lateFailure = response.lateFailure ?? this.operationFailure(operation)
     if (lateFailure) {
-      await this.cancel(parsed.data.sessionId, 1_000)
-      return { ok: false, code: lateFailure }
+      const cancelled = await this.cancel(parsed.data.sessionId, 1_000)
+      return { ok: false, code: cancelled.ok && cancelled.value.cancelled ? lateFailure : 'UNKNOWN_ALLOCATION' }
     }
     return { ok: true, value: parsed.data }
   }

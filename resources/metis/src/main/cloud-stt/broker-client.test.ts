@@ -202,6 +202,60 @@ describe('speech broker client', () => {
     expect(cancel).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000101', 1_000)
   })
 
+  it('reports an unknown allocation when a successful create cannot be read or cancelled', async () => {
+    const unreadable = new SpeechBrokerClient({
+      ...settings,
+      fetchImpl: vi.fn(
+        async () =>
+          new Response('{"ok":true}', {
+            status: 200,
+            headers: { 'content-type': 'application/json' }
+          })
+      ) as typeof fetch,
+      now: () => 1_893_456_000_000
+    })
+    await expect(unreadable.createSession(fixture.create.request)).resolves.toEqual({
+      ok: false,
+      code: 'UNKNOWN_ALLOCATION'
+    })
+
+    const response = {
+      ...fixture.create.responseTemplate,
+      grants: [
+        { track: 'microphone', streamEpoch: 11, token: 'A'.repeat(43) },
+        { track: 'system', streamEpoch: 11, token: 'B'.repeat(43) }
+      ]
+    }
+    const controller = new AbortController()
+    let resolveFetch!: (response: Response) => void
+    const fetchImpl = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveFetch = resolve
+        })
+    )
+    const client = new SpeechBrokerClient({
+      ...settings,
+      fetchImpl: fetchImpl as typeof fetch,
+      now: () => 1_893_456_000_000,
+      monotonicNow: () => 1_000
+    })
+    const cancel = vi.spyOn(client, 'cancel').mockResolvedValue({ ok: false, code: 'TRANSPORT' })
+    const pending = client.createSession(fixture.create.request, {
+      signal: controller.signal,
+      deadlineAt: 2_000
+    })
+    controller.abort()
+    resolveFetch(
+      new Response(JSON.stringify(response), {
+        status: 200,
+        headers: { 'content-type': 'application/json' }
+      })
+    )
+    await expect(pending).resolves.toEqual({ ok: false, code: 'UNKNOWN_ALLOCATION' })
+    expect(cancel).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000101', 1_000)
+  })
+
   it('aborts and terminates a pending WebSocket open at the owner deadline', async () => {
     const response = {
       ...fixture.create.responseTemplate,
