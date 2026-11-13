@@ -190,7 +190,7 @@ describe('Q09 — onboarding correctness structure', () => {
   it('the 2 second fail-open timers never latch asrStatus to error (D1-11)', () => {
     const timer = experienceSrc.slice(
       experienceSrc.indexOf('const asrSetupTimeout'),
-      experienceSrc.indexOf('const poll = async')
+      experienceSrc.indexOf('const poll =')
     )
     expect(timer).toContain('setSetupAccessFailOpen(true)')
     expect(timer).not.toMatch(/status: 'error'/)
@@ -199,7 +199,8 @@ describe('Q09 — onboarding correctness structure', () => {
     expect(experienceSrc).not.toMatch(
       /status: 'error',\s*progress: 0,\s*label: 'Transcription files are still downloading/
     )
-    expect(experienceSrc).toContain('asrStatusWhileStillDownloading(')
+    // The 2 s placeholder now lives in raceAsrSnapshot (lib), exercised by onboarding-asr-status.test.ts.
+    expect(experienceSrc).toContain('raceAsrSnapshot(')
   })
 
   it('locks and explains the managed screen-ask toggle, and catches a rejected patch (D1-4)', () => {

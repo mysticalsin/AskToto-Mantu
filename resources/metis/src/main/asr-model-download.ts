@@ -241,6 +241,8 @@ async function downloadOne(
         `${file.path}: sha256 ${digest.slice(0, 12)}… does not match the pinned ${file.sha256.slice(0, 12)}…`
       )
     }
+    // A Remove that landed while the digest was running must not see this file committed behind it.
+    cancel.throwIfAborted()
     // Only now may it exist under its real name.
     renameSync(partial, dest)
   } catch (err) {
@@ -293,7 +295,10 @@ export async function ensureHighTierAsrModelExplicit(options: {
 }
 
 async function run(spec: AsrModelSpec, signal: AbortSignal): Promise<boolean> {
-  if (await isHighTierAsrModelReady(spec)) {
+  // Every await below can outlast a Remove, so each is followed by an abort check before it writes state.
+  const alreadyReady = await isHighTierAsrModelReady(spec)
+  if (signal.aborted) return false
+  if (alreadyReady) {
     state = { status: 'ready', progress: 1 }
     return true
   }
@@ -316,6 +321,7 @@ async function run(spec: AsrModelSpec, signal: AbortSignal): Promise<boolean> {
   for (const file of spec.files) {
     if (await fileIsValid(join(dir, ...file.path.split('/')), file)) done += file.bytes
   }
+  if (signal.aborted) return false
   state = { status: 'downloading', progress: total ? done / total : 0 }
 
   for (const file of spec.files) {
@@ -336,6 +342,7 @@ async function run(spec: AsrModelSpec, signal: AbortSignal): Promise<boolean> {
         },
         signal
       )
+      if (signal.aborted) return false
       done += file.bytes
       state = { status: 'downloading', progress: total ? Math.min(1, done / total) : 0 }
     } catch (e) {
@@ -350,7 +357,9 @@ async function run(spec: AsrModelSpec, signal: AbortSignal): Promise<boolean> {
 
   if (signal.aborted) return false
   // Belt and braces: prove the whole set before declaring it usable, rather than trusting the loop above.
-  if (!(await isHighTierAsrModelReady(spec))) {
+  const verified = await isHighTierAsrModelReady(spec)
+  if (signal.aborted) return false
+  if (!verified) {
     state = { status: 'error', progress: state.progress, error: 'The downloaded model did not verify.' }
     return false
   }
@@ -368,8 +377,12 @@ export async function removeHighTierAsrModel(spec: AsrModelSpec = HIGH_TIER_ASR_
     if (sameSpec(pending.spec, spec)) pending.abort.abort(new Error('model removed'))
   }
   await enqueue(async () => {
-    const dir = asrModelDir(spec)
-    if (existsSync(dir)) rmSync(dir, { recursive: true, force: true })
-    state = IDLE
+    try {
+      const dir = asrModelDir(spec)
+      if (existsSync(dir)) rmSync(dir, { recursive: true, force: true })
+    } finally {
+      // Even when the delete fails the aborted transfer is over; never leave Settings on "downloading".
+      state = IDLE
+    }
   })
 }

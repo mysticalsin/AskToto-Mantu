@@ -159,6 +159,111 @@ export function nextAsrStatusFromPush(prev: AsrAssetsStatus, d: ImportAssetsProg
   return asrStatusIsReady(prev) && !next.ready ? prev : next
 }
 
+/**
+ * The one place onboarding's ASR status is written. Every source (ensure result, status snapshot, poll,
+ * progress push, the setup row's push) goes through it, so a stale arrival cannot undo a newer ready.
+ * A user's Try again is an attempt: it is stamped, only the newest attempt's result lands, and starting
+ * one lifts the ready lock so a genuine later failure or download can show.
+ */
+export interface AsrStatusTracker {
+  readonly current: AsrAssetsStatus
+  /** True from `beginAttempt` until that attempt's result is committed. */
+  readonly retrying: boolean
+  push(d: ImportAssetsProgress): AsrAssetsStatus
+  poll(s: AsrAssetsStatus): AsrAssetsStatus
+  ensure(s: AsrAssetsStatus): AsrAssetsStatus
+  snapshot(s: AsrAssetsStatus): AsrAssetsStatus
+  beginAttempt(): number
+  retry(s: AsrAssetsStatus, attempt: number): AsrAssetsStatus
+  rowPush(d: ImportAssetsProgress): AsrAssetsStatus
+}
+
+export function createAsrStatusTracker(
+  initial: AsrAssetsStatus,
+  onChange: (s: AsrAssetsStatus) => void
+): AsrStatusTracker {
+  let cur = initial
+  let attempt = 0
+  let running = false
+  let locked = asrStatusIsReady(initial)
+  const set = (s: AsrAssetsStatus): AsrAssetsStatus => {
+    cur = s
+    locked = asrStatusIsReady(s)
+    onChange(s)
+    return s
+  }
+  // Ready is a lock, not a state: a new attempt lifts it, and the next ready puts it back.
+  const base = (): AsrAssetsStatus => (locked || !asrStatusIsReady(cur) ? cur : IDLE_ASR_STATUS)
+  return {
+    get current() {
+      return cur
+    },
+    get retrying() {
+      return running
+    },
+    push: (d) => set(nextAsrStatusFromPush(base(), d)),
+    poll: (s) => set(nextAsrStatusFromPoll(base(), s)),
+    ensure: (s) => set(nextAsrStatusFromPoll(base(), s)),
+    snapshot: (s) => set(nextAsrStatusFromPoll(base(), s)),
+    beginAttempt: () => {
+      running = true
+      locked = false
+      return ++attempt
+    },
+    retry: (s, stamp) => {
+      if (stamp !== attempt) return cur
+      running = false
+      // The user's own result replaces an error; only a ready that arrived meanwhile outranks it.
+      return asrStatusIsReady(base()) && !asrStatusIsReady(s) ? cur : set(s)
+    },
+    rowPush: (d) => set(nextAsrStatusFromPush(base(), d))
+  }
+}
+
+/** One status poll folded into the tracker; a poll that resolves after its effect was disposed is dropped. */
+export async function pollAsrStatus(
+  tracker: AsrStatusTracker,
+  fetchStatus: () => Promise<AsrAssetsStatus>,
+  live: () => boolean
+): Promise<void> {
+  const s = await fetchStatus().catch(() => null)
+  if (!s || !live()) return
+  tracker.poll(s)
+}
+
+/**
+ * The setup scan's first status read: the real status, or after `timeoutMs` a "still downloading" placeholder.
+ * Returns the status the setup row should show.
+ */
+export async function raceAsrSnapshot(
+  tracker: AsrStatusTracker,
+  status: Promise<AsrAssetsStatus>,
+  live: () => boolean,
+  timeoutMs = ASR_SETUP_FAIL_OPEN_MS
+): Promise<AsrAssetsStatus> {
+  const real = status
+    .catch((err) => asrEnsureFailureStatus(err))
+    .then((s) => ({ s: s || asrEnsureFailureStatus(), placeholder: false }))
+  const slow = new Promise<{ s: AsrAssetsStatus; placeholder: boolean }>((r) =>
+    setTimeout(() => r({ s: asrStatusWhileStillDownloading(), placeholder: true }), timeoutMs)
+  )
+  const { s, placeholder } = await Promise.race([real, slow])
+  // Gone, or the placeholder arriving after anything real did: it must never overwrite newer progress.
+  if (!live() || (placeholder && tracker.current.status !== 'idle')) return tracker.current
+  return tracker.snapshot(s)
+}
+
+/** The user's Try again: one ensure, committed as a stamped attempt. */
+export async function retryAsrEnsure(
+  tracker: AsrStatusTracker,
+  ensure: () => Promise<AsrAssetsStatus>
+): Promise<AsrAssetsStatus> {
+  if (tracker.retrying) return tracker.current
+  const attempt = tracker.beginAttempt()
+  const s = await ensure().catch((err) => asrEnsureFailureStatus(err))
+  return tracker.retry(s, attempt)
+}
+
 export interface SetupScanSummary {
   scanDone: boolean
   allReady: boolean
