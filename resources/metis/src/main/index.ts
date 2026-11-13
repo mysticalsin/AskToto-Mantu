@@ -1143,8 +1143,7 @@ function privateViewOn(): boolean {
 
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
-let audioArmed = false // loopback capture only granted during an explicit user-initiated Listen
-const speechCaptureGrants = new SpeechCaptureGrantRegistry()
+const speechCaptureGrants = new SpeechCaptureGrantRegistry(onAudioArmedChanged)
 let speechNavigationEpoch = 1
 const commandConfirm = createCommandConfirmRuntime({
   isAuthenticated: requireAuth,
@@ -1285,11 +1284,12 @@ function setListeningActive(on: boolean): void {
 
 function setAudioArmed(on: boolean): void {
   speechCaptureGrants.setArmed(on)
-  if (audioArmed === on) return
-  audioArmed = on
+}
+
+function onAudioArmedChanged(): void {
   speechPackCaptureRevision += 1
-  speechPackDesktop?.refresh()
-  rebuildTrayMenu()
+  queueMicrotask(() => speechPackDesktop?.refresh()) // both read settings; a writer may be inside a settings callback
+  queueMicrotask(() => rebuildTrayMenu())
 }
 
 function presenterState(): PresenterState {
@@ -1301,7 +1301,7 @@ function presenterState(): PresenterState {
 function captureActiveForWindowRestart(): boolean {
   return captureActiveForWindowRestartState({
     listeningActive,
-    audioArmed,
+    audioArmed: speechCaptureGrants.isArmed(),
     legacyListeningActive,
     cloudSttActive: cloudSttIpcOwner !== null
   })
@@ -2964,7 +2964,7 @@ function armCompletedOnboardingExitFallback(overlay: BrowserWindow): void {
         onboardingLive: onboardingExclusiveLive(),
         overlayTransparent: overlayWindowTransparent,
         listeningActive,
-        audioArmed,
+        audioArmed: speechCaptureGrants.isArmed(),
         cloudSttActive: cloudSttIpcOwner !== null
       })
     )
@@ -9299,7 +9299,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         registerListenDisplayMedia({
           session: session.defaultSession,
           getWindow: () => win,
-          isAudioArmed: () => audioArmed,
+          isAudioArmed: () => speechCaptureGrants.isArmed(),
           acquireScreenSource: screenPerm.acquireListenScreenSource,
           denyDisplayMedia: screenPerm.DENY_DISPLAY_MEDIA,
           warn: (message) => mainLog.warn(message),

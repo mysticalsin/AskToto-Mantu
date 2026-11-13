@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import vm from 'node:vm'
 import ts from 'typescript'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { SpeechCaptureGrantRegistry } from './capture-permissions/speech-capture-grant'
 import { shouldRecoverCompletedOnboardingExit } from './onboarding-exit-fallback'
 
 const eligible = {
@@ -28,7 +29,7 @@ function actualFallbackFunctions(globals: Record<string, unknown>): {
   const names = ['clearCompletedOnboardingExitFallback', 'armCompletedOnboardingExitFallback']
   const declarations = names.map((name) => {
     const declaration = indexSource.statements.find(
-      node => ts.isFunctionDeclaration(node) && node.name?.text === name
+      (node) => ts.isFunctionDeclaration(node) && node.name?.text === name
     )
     expect(declaration, `Actual ${name} function was not found`).toBeDefined()
     return declaration?.getText(indexSource) ?? ''
@@ -74,6 +75,7 @@ describe('completed onboarding exit fallback', () => {
       overlayWindowTransparent: false,
       listeningActive: false,
       audioArmed: false,
+      speechCaptureGrants: new SpeechCaptureGrantRegistry(),
       cloudSttIpcOwner: null,
       onboardingExclusiveLive: () => false,
       postOnboardingDestination: 'settings',
@@ -100,6 +102,7 @@ describe('completed onboarding exit fallback', () => {
       overlayWindowTransparent: false,
       listeningActive: false,
       audioArmed: false,
+      speechCaptureGrants: new SpeechCaptureGrantRegistry(),
       cloudSttIpcOwner: null,
       onboardingExclusiveLive: () => false,
       postOnboardingDestination: 'settings',
@@ -112,5 +115,30 @@ describe('completed onboarding exit fallback', () => {
     fallback.clearCompletedOnboardingExitFallback(overlay)
     await vi.advanceTimersByTimeAsync(5_000)
     expect(exitExclusiveOnboardingStage).not.toHaveBeenCalled()
+  })
+
+  it('the recovery reads the live grant registry, not a cached flag (T11-e)', async () => {
+    const exitExclusiveOnboardingStage = vi.fn()
+    const overlay = { isDestroyed: () => false }
+    const fallback = actualFallbackFunctions({
+      ONBOARDING_EXIT_FALLBACK_MS: 5_000,
+      completedOnboardingExitFallback: null,
+      shouldRecoverCompletedOnboardingExit,
+      win: overlay,
+      overlayWindowTransparent: false,
+      listeningActive: false,
+      audioArmed: true, // a stale cached flag that sign-out never cleared
+      speechCaptureGrants: new SpeechCaptureGrantRegistry(), // disarmed, as after invalidateAll
+      cloudSttIpcOwner: null,
+      onboardingExclusiveLive: () => false,
+      postOnboardingDestination: 'settings',
+      mainLog: { warn: vi.fn() },
+      auditLog: vi.fn(),
+      exitExclusiveOnboardingStage
+    })
+
+    fallback.armCompletedOnboardingExitFallback(overlay)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(exitExclusiveOnboardingStage).toHaveBeenCalledOnce()
   })
 })
