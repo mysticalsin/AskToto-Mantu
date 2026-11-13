@@ -801,7 +801,8 @@ import { cloudSttRequestBelongsToOwner, replaceCloudSttSessionIfCurrent } from '
 import { legacyDirectTokenGated, readLegacyCloudflareToken, resolveCloudSttGatewayId } from './cloud-stt/credentials'
 import { resolveEnterpriseLiveProfile } from '../shared/enterprise-live-profile'
 import { cloudSttStartAcknowledgement, resolveCloudSttStartProvider } from '../shared/cloud-stt-start'
-import { shouldRecoverCompletedOnboardingExit } from './onboarding-exit-fallback'
+import { scheduleOnboardingExitWakeup } from './infra/scheduler/onboarding-exit-wakeup'
+import { createCompletedOnboardingExitFallback } from './onboarding-exit-fallback'
 
 import {
   resetLanguageFollow as resetImportLanguageFollow,
@@ -2558,7 +2559,6 @@ let bootWorkGate: BootWork | null = null
 /** Consumed by the next transparent window created when Act 6 finishes. Never persisted. */
 let postOnboardingDestination: 'answer' | 'settings' = 'answer'
 const ONBOARDING_EXIT_FALLBACK_MS = 5_000
-let completedOnboardingExitFallback: { overlay: BrowserWindow; timer: ReturnType<typeof setTimeout> } | null = null
 
 function leaveExclusiveOsFullscreen(w: BrowserWindow): void {
   try {
@@ -2940,46 +2940,32 @@ function exitExclusiveOnboardingStage(): void {
   applyOverlaySurfaceChrome()
 }
 
-/** Cancel only the fallback owned by this exact onboarding window. */
-function clearCompletedOnboardingExitFallback(overlay?: BrowserWindow): void {
-  const fallback = completedOnboardingExitFallback
-  if (!fallback || (overlay && fallback.overlay !== overlay)) return
-  clearTimeout(fallback.timer)
-  completedOnboardingExitFallback = null
-}
-
 /**
  * `settings:set` replies before the renderer can send onboarding:exit. If that renderer wedges after
  * its durable save, finish the already-authorized opaque-to-transparent handoff from main instead of
  * leaving a completed setup screen frozen forever. Never run this recovery around live audio or STT.
  */
-function armCompletedOnboardingExitFallback(overlay: BrowserWindow): void {
-  clearCompletedOnboardingExitFallback()
-  let fallback!: { overlay: BrowserWindow; timer: ReturnType<typeof setTimeout> }
-  const timer = setTimeout(() => {
-    if (completedOnboardingExitFallback !== fallback) return
-    completedOnboardingExitFallback = null
-    if (
-      !shouldRecoverCompletedOnboardingExit({
-        sameOverlay: win === overlay,
-        overlayDestroyed: overlay.isDestroyed(),
-        onboardingLive: onboardingExclusiveLive(),
-        overlayTransparent: overlayWindowTransparent,
-        listeningActive,
-        audioArmed,
-        cloudSttActive: cloudSttIpcOwner !== null
-      })
-    )
-      return
-    postOnboardingDestination = 'answer'
-    mainLog.warn('[onboarding] renderer missed completion handoff; recovering completed setup')
-    auditLog('app.recovery', { kind: 'onboarding-completion-handoff' })
-    exitExclusiveOnboardingStage()
-  }, ONBOARDING_EXIT_FALLBACK_MS)
-  fallback = { overlay, timer }
-  completedOnboardingExitFallback = fallback
-  timer.unref?.()
-}
+const { arm: armCompletedOnboardingExitFallback, clear: clearCompletedOnboardingExitFallback } =
+  createCompletedOnboardingExitFallback<BrowserWindow, ReturnType<typeof setTimeout>>({
+    schedule: scheduleOnboardingExitWakeup,
+    cancel: clearTimeout,
+    delayMs: ONBOARDING_EXIT_FALLBACK_MS,
+    readState: (overlay) => ({
+      sameOverlay: win === overlay,
+      overlayDestroyed: overlay.isDestroyed(),
+      onboardingLive: onboardingExclusiveLive(),
+      overlayTransparent: overlayWindowTransparent,
+      listeningActive,
+      audioArmed,
+      cloudSttActive: cloudSttIpcOwner !== null
+    }),
+    recover: () => {
+      postOnboardingDestination = 'answer'
+      mainLog.warn('[onboarding] renderer missed completion handoff; recovering completed setup')
+      auditLog('app.recovery', { kind: 'onboarding-completion-handoff' })
+      exitExclusiveOnboardingStage()
+    }
+  })
 
 function applyOverlayAlwaysOnTop(w: BrowserWindow): void {
   try {
