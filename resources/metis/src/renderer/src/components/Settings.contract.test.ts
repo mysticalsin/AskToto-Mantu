@@ -468,7 +468,7 @@ describe('MQA-164 — a failed update download leaves the Settings row with a wa
 describe('Set up Dust installs the managed CLI, then signs in', () => {
   it('startDustOAuth calls dustInstallCli before dustLoginBegin', () => {
     // The sign-in start moved to dust-setup-calls.ts (beginDustSignIn); startDustOAuth awaits it.
-    const body = blockAfter('export async function beginDustSignIn', '\n// FILE: ')
+    const body = blockAfter('export async function beginDustSignIn', '\n/** What a list answer means')
     expect(body).toMatch(/window\.toto\.dustInstallCli\(\)/)
     expect(body).toMatch(/window\.toto\.dustLoginBegin\(\)/)
     expect(body.indexOf('dustInstallCli()')).toBeLessThan(body.indexOf('dustLoginBegin()'))
@@ -587,7 +587,7 @@ describe('Dust instant validate proves a live connection', () => {
   })
 
   it('Reconnect installs the CLI first and surfaces a human install error, not Connected', () => {
-    const start = blockAfter('export async function beginDustSignIn', '\n// FILE: ')
+    const start = blockAfter('export async function beginDustSignIn', '\n/** What a list answer means')
     expect(start).toMatch(/dustInstallCli/)
     expect(start.indexOf('dustInstallCli')).toBeLessThan(start.indexOf('dustLoginBegin'))
     expect(start).toMatch(/if \(!installed\.ok\)/)

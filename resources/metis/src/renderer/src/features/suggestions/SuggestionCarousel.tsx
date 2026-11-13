@@ -236,7 +236,6 @@ export function SuggestionCarousel({
   // Bumped whenever the edit is closed or replaced; a Save answer for an older run is discarded.
   const editRun = useRef(0)
   const savingRun = useRef(-1)
-  const committing = useRef(false)
   const accepting = useRef(new Set<string>())
   const tracker = useRef(createShownTracker())
   const latch = useRef(createOfferLatch(() => void window.toto.quietOutputOffer('proactiveSuggestion').catch(() => {})))
@@ -254,12 +253,12 @@ export function SuggestionCarousel({
   const hasCards = state.cards.length > 0
   useEffect(() => latch.current.update(gate, hasCards), [gate, hasCards])
 
-  // Leaving mid-edit: retire the edit so a draft still being made is discarded instead of committed. A commit that
-  // is already in flight is left alone.
+  // Leaving mid-edit: retire the edit so a draft still being made is discarded instead of committed (a session
+  // whose commit is already in flight ignores the cancel).
   useEffect(
     () => () => {
       editRun.current += 1
-      if (!committing.current) void session.current?.cancel()
+      void session.current?.cancel()
     },
     []
   )
@@ -336,20 +335,22 @@ export function SuggestionCarousel({
           await pending.cancel()
           return
         }
-        committing.current = drafted.ok
         const saved = drafted.ok ? await pending.save() : drafted
-        if (!saved.ok) {
-          await pending.cancel()
-          if (current()) {
-            setAnnouncement(ackRefusalCopy(saved.reason))
-            if (saved.reason === 'stale') dispatch({ type: 'markStale', id: draft.id })
-          }
-        } else if (current()) setAnnouncement('Saved.')
+        if (!saved.ok) await pending.cancel()
+        // A commit's outcome is always reported, even if the editor was closed meanwhile; a refused draft only
+        // while the editor is still open.
+        if (current() || drafted.ok) {
+          setAnnouncement(saved.ok ? 'Saved.' : ackRefusalCopy(saved.reason))
+          if (!saved.ok && saved.reason === 'stale') dispatch({ type: 'markStale', id: draft.id })
+        }
         if (current()) {
           session.current = null
           setEditing(null)
         }
-        await refetch()
+        // A failed refresh after a good commit is not a failed save.
+        await refetch().catch(() => {
+          if (saved.ok) setAnnouncement('Saved, but the list could not refresh.')
+        })
       } catch {
         await pending.cancel().catch(() => null)
         if (current()) {
@@ -358,7 +359,6 @@ export function SuggestionCarousel({
           setEditing(null)
         }
       } finally {
-        committing.current = false
         if (savingRun.current === run) savingRun.current = -1
       }
     })()

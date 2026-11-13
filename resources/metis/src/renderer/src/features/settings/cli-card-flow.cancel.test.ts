@@ -74,16 +74,32 @@ describe('CLI card login wait', () => {
     expect(h.last()?.phase).toBe('setup-opened')
   })
 
-  it('pressing Continue twice leaves one poll loop running', async () => {
+  it('pressing Continue again while the login wait is running opens one login and keeps one poll loop', async () => {
     const h = harness()
     void h.flow.runInstall(ID)
+    await tick(0)
+    expect(h.last()?.phase).toBe('waiting-for-login')
+    expect(h.api.cliLogin).toHaveBeenCalledTimes(1)
+    // The wait is armed (the login window is open); a second Continue must not open another one.
     void h.flow.runInstall(ID)
     await tick(0)
+    expect(h.api.cliLogin).toHaveBeenCalledTimes(1)
     const before = h.api.cliTest.mock.calls.length
 
     await tick(2000)
 
     expect(h.api.cliTest.mock.calls.length - before).toBe(1)
+  })
+
+  it('accepts Continue again once the login wait ended with its timeout error', async () => {
+    const h = harness()
+    void h.flow.runInstall(ID)
+    await tick(6 * 60 * 1000)
+    expect(h.last()?.phase).toBe('error')
+    void h.flow.runInstall(ID)
+    await tick(0)
+
+    expect(h.api.cliLogin).toHaveBeenCalledTimes(2)
   })
 })
 
@@ -128,6 +144,66 @@ describe('CLI card re-mounted (StrictMode runs the effect cleanup, then the effe
 
     expect(h.onConnected).toHaveBeenCalledWith(ID)
     expect(h.last()?.phase).toBe('done')
+  })
+})
+
+describe('CLI card when an IPC call rejects', () => {
+  const boom = (): Promise<never> => Promise.reject(new Error('ipc closed'))
+
+  it('detect rejecting leaves Installing for an install error', async () => {
+    const h = harness()
+    h.api.cliDetect.mockImplementation(boom)
+    await h.flow.runInstall(ID).catch(() => {})
+
+    expect(h.last()?.phase).toBe('install-error')
+  })
+
+  it('install rejecting leaves Installing for an install error', async () => {
+    const h = harness()
+    h.api.cliDetect.mockResolvedValue({ ok: false })
+    h.api.cliInstall.mockImplementation(boom)
+    await h.flow.runInstall(ID).catch(() => {})
+
+    expect(h.last()?.phase).toBe('install-error')
+  })
+
+  it('the connection test rejecting leaves Connecting for an error', async () => {
+    const h = harness()
+    h.api.cliTest.mockImplementation(boom)
+    await h.flow.runInstall(ID).catch(() => {})
+
+    expect(h.last()?.phase).toBe('error')
+  })
+
+  it('Connect rejecting leaves Connecting for an error', async () => {
+    const h = harness()
+    h.api.cliTest.mockImplementation(boom)
+    await h.flow.connect(ID).catch(() => {})
+
+    expect(h.last()?.phase).toBe('error')
+  })
+
+  it('a rejection that lands after Cancel writes nothing', async () => {
+    const h = harness()
+    const test = deferred<unknown>()
+    h.api.cliTest.mockReturnValueOnce(test.promise as Promise<never>)
+    const run = h.flow.connect(ID).catch(() => {})
+    await tick(0)
+    h.flow.cancel(ID)
+    test.reject(new Error('ipc closed'))
+    await run
+
+    expect(h.last()?.phase).toBe('idle')
+  })
+
+  it('Continue works again after a rejected run', async () => {
+    const h = harness()
+    h.api.cliDetect.mockImplementationOnce(boom)
+    await h.flow.runInstall(ID).catch(() => {})
+    void h.flow.runInstall(ID)
+    await tick(0)
+
+    expect(h.api.cliDetect).toHaveBeenCalledTimes(2)
   })
 })
 

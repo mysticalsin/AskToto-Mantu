@@ -37,7 +37,9 @@ beforeEach(() => {
   gates = {}
   adjust = vi.fn((req: AdjustCall) => {
     adjustCalls.push({ action: req.action, id: req.id })
-    return gates[req.action]?.promise ?? Promise.resolve({ ok: true, revision: 2 })
+    return (
+      (gates[`${req.action}:${req.id}`] ?? gates[req.action])?.promise ?? Promise.resolve({ ok: true, revision: 2 })
+    )
   })
   accept = vi.fn(async () => ({ ok: true, sources: [] }))
   mounted = []
@@ -193,6 +195,110 @@ describe('suggestion edit when the carousel unmounts', () => {
     await m.settle()
 
     expect(countOf('cancel')).toBe(0)
+  })
+})
+
+describe('suggestion edit closed or replaced while its commit is in flight', () => {
+  async function saveUntilCommitting() {
+    const commit = deferred<unknown>()
+    gates.commit = commit
+    const carousel = await openCarousel()
+    carousel.view().onEdit(A, anchor)
+    await carousel.m.settle()
+    carousel.view().onEditChange('A better title')
+    await carousel.m.settle()
+    carousel.view().onEditSave()
+    await carousel.m.settle()
+    expect(countOf('commit')).toBe(1)
+    return { ...carousel, commit }
+  }
+
+  it('Cancel does not send a cancel that races the commit', async () => {
+    const { m, view, commit } = await saveUntilCommitting()
+    view().onEditCancel()
+    await m.settle()
+    commit.resolve({ ok: true, revision: 2 })
+    await m.settle()
+
+    expect(countOf('cancel')).toBe(0)
+  })
+
+  it('editing another card does not send a cancel that races the commit', async () => {
+    const { m, view, commit } = await saveUntilCommitting()
+    view().onEdit(B, anchor)
+    await m.settle()
+    commit.resolve({ ok: true, revision: 2 })
+    await m.settle()
+
+    expect(countOf('cancel')).toBe(0)
+    expect(view().editing?.id).toBe(B.id)
+  })
+})
+
+describe('suggestion commits of two edits overlapping', () => {
+  it("A finishing its commit does not clear the in-flight mark of B's commit", async () => {
+    const commitA = deferred<unknown>()
+    const commitB = deferred<unknown>()
+    gates[`commit:${A.id}`] = commitA
+    gates[`commit:${B.id}`] = commitB
+    const { m, view } = await openCarousel()
+    view().onEdit(A, anchor)
+    await m.settle()
+    view().onEditChange('A better title')
+    await m.settle()
+    view().onEditSave()
+    await m.settle()
+    view().onEdit(B, anchor)
+    await m.settle()
+    view().onEditChange('B better title')
+    await m.settle()
+    view().onEditSave()
+    await m.settle()
+    expect(countOf('commit', B.id)).toBe(1)
+
+    commitA.resolve({ ok: true, revision: 2 })
+    await m.settle()
+    view().onEditCancel()
+    await m.settle()
+    commitB.resolve({ ok: true, revision: 2 })
+    await m.settle()
+
+    expect(countOf('cancel')).toBe(0)
+  })
+})
+
+describe('suggestion save result reporting', () => {
+  async function startSaveWithCommitPending() {
+    const commit = deferred<unknown>()
+    gates.commit = commit
+    const carousel = await openCarousel()
+    carousel.view().onEdit(A, anchor)
+    await carousel.m.settle()
+    carousel.view().onEditChange('A better title')
+    await carousel.m.settle()
+    carousel.view().onEditSave()
+    await carousel.m.settle()
+    return { ...carousel, commit }
+  }
+
+  it('still announces Saved when Cancel was pressed while the commit was in flight', async () => {
+    const { m, view, commit } = await startSaveWithCommitPending()
+    view().onEditCancel()
+    await m.settle()
+    commit.resolve({ ok: true, revision: 2 })
+    await m.settle()
+
+    expect(view().announcement).toBe('Saved.')
+  })
+
+  it('reports a failed list refresh after a good commit as a refresh problem, not a failed save', async () => {
+    const { m, view, refetch, commit } = await startSaveWithCommitPending()
+    refetch.mockRejectedValueOnce(new Error('list failed'))
+    commit.resolve({ ok: true, revision: 2 })
+    await m.settle()
+
+    expect(view().announcement).toMatch(/^Saved/)
+    expect(view().announcement).not.toContain('Could not save')
   })
 })
 

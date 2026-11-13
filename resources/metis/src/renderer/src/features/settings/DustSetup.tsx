@@ -35,10 +35,16 @@ import {
 } from './dust-setup-effects'
 import { AgentPicker } from './AgentPicker'
 import { PROFILE_CREDENTIAL_STORE, isProfileUnlockError } from './credential-store'
-import { beginDustSignIn, dustAgentsOutcome, dustImportFailureState, listDustAgentsSafe } from './dust-setup-calls'
+import {
+  beginDustSignIn,
+  dustAgentsOutcome,
+  dustImportFailureState,
+  dustImportPatch,
+  dustRemoveFallbackProvider,
+  listDustAgentsSafe
+} from './dust-setup-calls'
 import { DUST_DISCONNECT_CONFIRMATION, DUST_REMOVE_KEY_CONFIRMATION } from './settings-confirmations'
 import { dustDisconnectPatch } from './dust-disconnect'
-import { pickReadyProvider } from './provider-readiness'
 
 export function DustSetup({
   settings,
@@ -71,8 +77,17 @@ export function DustSetup({
   })
   // Native OAuth sign-in after the managed Dust CLI is installed (phases: see DustOAuthState).
   const [oauth, setOauth] = useState<DustOAuthState>(DUST_OAUTH_IDLE)
-  // Bumped when a connect or disconnect starts: a session probe or agent list that began earlier is then dropped.
+  // The run that owns the card. A connect, save, refresh, remove, disconnect or profile recovery takes over: earlier
+  // runs stop painting, and an import's busy state, a key save, or a sign-in that is starting or finishing ends. After
+  // each await a run writes only while not stale; a disconnect's settings write and a removed key take over again.
   const connectEpoch = useRef(0)
+  const takeOver = (): number => {
+    setCli((c) => (c.busy ? { ...c, busy: false } : c))
+    setOauth((o) => (o.phase === 'starting' || o.phase === 'finishing' ? DUST_OAUTH_IDLE : o))
+    setKeySaving(false)
+    return ++connectEpoch.current
+  }
+  const stale = (run: number): boolean => connectEpoch.current !== run
   const loadSeq = useRef(0)
   const shownWs = useRef<string | null>(null)
   const askToConfirm = useConfirm()
@@ -125,19 +140,15 @@ export function DustSetup({
   }
 
   const applyDustValidate = (verdict: DustInstantValidateResult): void => {
-    if (verdict.ok) {
-      setCli({ busy: false, ok: true, msg: verdict.message })
-      setErr(null)
-      return
-    }
-    setCli({ busy: false, ok: false, msg: verdict.message })
-    setErr(verdict.message)
+    setCli({ busy: false, ok: verdict.ok, msg: verdict.message })
+    setErr(verdict.ok ? null : verdict.message)
   }
 
   // Live-ping after OAuth finish / CLI import (key already persisted in main). testApiKey + listDustAgents
   // (view:'list'); empty/restricted/401/dead session is not Connected. Never auto-sends a chat.
   const proveAfterConnect = async (
     workspaceId: string,
+    run: number,
     selectedAgentId = agent
   ): Promise<DustInstantValidateResult> => {
     const verdict = await proveDustConnection({
@@ -146,7 +157,7 @@ export function DustSetup({
       testApiKey: () => window.toto.testApiKey('dust', ''),
       listAgents: () => loadAgents(workspaceId)
     })
-    applyDustValidate(verdict)
+    if (!stale(run)) applyDustValidate(verdict)
     return verdict
   }
 
@@ -154,50 +165,37 @@ export function DustSetup({
   // migration path for a user who already has the CLI installed. The primary path is startDustOAuth below,
   // which installs the managed Dust CLI then signs in (native OAuth). No system Node.js.
   const connectCli = async (): Promise<void> => {
-    connectEpoch.current += 1
+    const run = takeOver()
     setCli({ busy: true, msg: null, ok: false })
     try {
-      await importCliSession()
+      await importCliSession(run)
     } catch {
-      setCli({ busy: false, ok: false, msg: 'Could not import the Dust CLI session. Try again.' })
+      if (!stale(run)) setCli({ busy: false, ok: false, msg: 'Could not import the Dust CLI session. Try again.' })
     }
   }
-  const importCliSession = async (): Promise<void> => {
+  const importCliSession = async (run: number): Promise<void> => {
     const r = await window.toto.dustImportCli()
+    if (stale(run)) return
     if (!r.ok) {
       setCli(dustImportFailureState(r))
       return
     }
-    // Import set key/workspace/region in main; make Dust active + refresh. If the CLI session belongs
-    // to a DIFFERENT workspace than before, a previously-picked base/thinking agent sId is meaningless
-    // there — reset both to the defaults instead of carrying a foreign workspace's agent across.
-    const wsChanged = !!settings.dustWorkspaceId && !!r.workspaceId && settings.dustWorkspaceId !== r.workspaceId
-    if (wsChanged) {
-      const nextThinking = { ...settings.providerModelsThinking }
-      delete nextThinking.dust
-      await patch({
-        provider: 'dust',
-        providerModels: { ...settings.providerModels, dust: DUST_BASE_AGENT_ID },
-        providerModelsThinking: nextThinking
-      })
-    } else {
-      await patch({ provider: 'dust' })
-    }
-    setCli({ busy: false, ok: false, msg: 'Checking Dust connection…' })
-    await proveAfterConnect(r.workspaceId || settings.dustWorkspaceId, wsChanged ? DUST_BASE_AGENT_ID : agent)
+    // Import set key/workspace/region in main; make Dust active + refresh.
+    const { wsChanged, patch: next } = dustImportPatch(settings, r.workspaceId)
+    await patch(next)
+    if (stale(run)) return
+    setCli({ busy: true, ok: false, msg: 'Checking Dust connection…' })
+    await proveAfterConnect(r.workspaceId || settings.dustWorkspaceId, run, wsChanged ? DUST_BASE_AGENT_ID : agent)
   }
 
   const oauthIdle = DUST_OAUTH_IDLE
 
   // Step 1: mint a device code, open the browser consent page. Step 2 (polling) is the effect below.
   const startDustOAuth = async (): Promise<void> => {
-    connectEpoch.current += 1
+    const run = takeOver()
     setOauth({ ...oauthIdle, phase: 'starting' })
-    try {
-      setOauth(await beginDustSignIn())
-    } catch {
-      setOauth({ ...oauthIdle, phase: 'error', error: 'Could not start Dust sign-in. Try again.' })
-    }
+    const next = await beginDustSignIn()
+    if (!stale(run)) setOauth(next)
   }
 
   // Poll at the server-given cadence while waiting for the user to finish the browser step (RFC 8628).
@@ -205,26 +203,27 @@ export function DustSetup({
 
   // Step 3: the user picked a workspace — finish the login and load its agents.
   const pickDustWorkspace = async (sId: string): Promise<void> => {
-    connectEpoch.current += 1
+    const run = takeOver()
     setOauth((o) => ({ ...o, phase: 'finishing' }))
     try {
-      await finishDustWorkspace(sId)
+      await finishDustWorkspace(sId, run)
     } catch {
-      setOauth((o) => ({ ...o, phase: 'error', error: 'Could not finish sign-in. Try again.' }))
+      if (!stale(run)) setOauth((o) => ({ ...o, phase: 'error', error: 'Could not finish sign-in. Try again.' }))
     }
   }
-  const finishDustWorkspace = async (sId: string): Promise<void> => {
+  const finishDustWorkspace = async (sId: string, run: number): Promise<void> => {
     const r = await window.toto.dustLoginPickWorkspace(sId)
+    if (stale(run)) return
     if (!r.ok) {
       setOauth((o) => ({ ...o, phase: 'error', error: r.error || 'Could not finish sign-in.' }))
       return
     }
     setOauth(oauthIdle)
     await patch({ provider: 'dust' })
-    const verdict = await proveAfterConnect(sId)
-    if (!verdict.ok) {
-      setOauth({ ...oauthIdle, phase: 'error', error: verdict.message })
-    }
+    if (stale(run)) return
+    const verdict = await proveAfterConnect(sId, run)
+    if (stale(run)) return
+    if (!verdict.ok) setOauth({ ...oauthIdle, phase: 'error', error: verdict.message })
   }
 
   // Save a Dust API key (manual alternative to the CLI). Dust keeps its own key, independent of the
@@ -233,44 +232,48 @@ export function DustSetup({
     const k = dustKey.trim()
     if (!k) return
     const workspaceId = settings.dustWorkspaceId.trim()
+    const run = takeOver()
     setKeySaving(true)
     setErr(null)
     setRecoveryMessage(null)
     try {
       if (!workspaceId) {
-        applyDustValidate({
-          ok: false,
-          reason: 'workspace-missing',
-          message: DUST_WORKSPACE_MISSING_SETUP_ERROR
-        })
+        applyDustValidate({ ok: false, reason: 'workspace-missing', message: DUST_WORKSPACE_MISSING_SETUP_ERROR })
         return
       }
       // Prove the pasted key before persisting it — a bad key must fail in this card, not look Saved.
       const test = await window.toto.testApiKey('dust', k)
+      if (stale(run)) return
       if (!test.ok) {
         applyDustValidate(decideDustInstantValidate({ workspaceId, test, list: test }, agent))
         return
       }
       await saveKey('dust', k)
+      if (stale(run)) return
       await patch({ provider: 'dust' }) // activate Dust so this key is used + the add-key CTA hides
+      if (stale(run)) return
       setDustKey('')
       setRecoveryAvailable(false)
       const list = await loadAgents()
+      if (stale(run)) return
       applyDustValidate(decideDustInstantValidate({ workspaceId, test, list }, agent))
     } catch (e) {
+      if (stale(run)) return
       const message = e instanceof Error ? e.message : 'Could not save the Dust API key.'
       setErr(message)
       setRecoveryAvailable(isProfileUnlockError(message))
     } finally {
-      setKeySaving(false)
+      if (!stale(run)) setKeySaving(false)
     }
   }
 
   const recoverProfileAndRetryDustKey = async (): Promise<void> => {
+    const run = takeOver()
     setRecoveryBusy(true)
     setRecoveryMessage(null)
     try {
       const result = await recoverEncryptedProfile()
+      if (stale(run)) return
       if (!result.ok) {
         setRecoveryMessage(
           result.canceled
@@ -283,6 +286,7 @@ export function DustSetup({
       setErr(null)
       await saveDustKey()
     } catch (e) {
+      if (stale(run)) return
       setRecoveryMessage(e instanceof Error ? e.message : 'Could not create a new local profile.')
     } finally {
       setRecoveryBusy(false)
@@ -296,43 +300,36 @@ export function DustSetup({
   // Both removals are uncommon and not undoable from here (reconnecting is a full sign-in): ask first (HIG A2).
   const disconnectDust = async (): Promise<void> => {
     if (!(await askToConfirm(DUST_DISCONNECT_CONFIRMATION))) return
-    connectEpoch.current += 1
+    let run = takeOver()
     const next = dustDisconnectPatch(settings)
     // Settings first, key last: if the write fails the key is still saved and the connection is untouched, instead
     // of a saved workspace with no key (a half-disconnected card).
     try {
       await patch(next)
     } catch {
-      setErr("Métis couldn't disconnect Dust. Your connection is unchanged. Try again.")
+      if (!stale(run)) setErr("Métis couldn't disconnect Dust. Your connection is unchanged. Try again.")
       return
     }
+    // The old connection is gone: whatever started on it during the write stops painting, and the card resets.
+    run = takeOver()
+    resetAgents()
+    setCli({ busy: false, msg: null, ok: false })
     try {
       await clearKey('dust')
     } catch {
-      setErr("Métis disconnected Dust but couldn't remove the saved key. Try again.")
-      return
+      if (!stale(run)) setErr("Métis disconnected Dust but couldn't remove the saved key. Try again.")
     }
-    resetAgents()
-    setCli({ busy: false, msg: null, ok: false })
   }
   // Remove just the saved Dust API key (Step 3's "Remove") — mirrors AiSection.onRemove. Leaves the
   // workspace, region, and thinking-agent choice untouched, unlike the full disconnectDust reset above.
   const removeDustKey = async (): Promise<void> => {
     if (!(await askToConfirm(DUST_REMOVE_KEY_CONFIRMATION))) return
+    takeOver()
     await clearKey('dust')
-    if (settings.provider === 'dust')
-      await patch({
-        provider: pickReadyProvider(
-          'dust',
-          settings.hasKeys,
-          settings.cliConnected ?? {},
-          settings.dustWorkspaceId,
-          settings.providerModels,
-          settings.allowedProviders
-        )
-      })
-    // Mirror disconnectDust's reset: a cleared key means any previously loaded agent list/error is stale.
+    // The key is gone: a check that started meanwhile stops painting, and the card drops the list and error.
+    takeOver()
     resetAgents()
+    if (settings.provider === 'dust') await patch({ provider: dustRemoveFallbackProvider(settings) })
   }
   const useDust = (): void => void patch({ provider: 'dust' })
 
@@ -412,71 +409,7 @@ export function DustSetup({
         {/* PRIMARY — install the managed Dust CLI, then native OAuth (main/dust-oauth.ts). One
             click installs @dust-tt/dust-cli into userData and opens the browser for consent. */}
         <div className="flex flex-col gap-2 rounded-[12px] border border-[var(--cl-primary)]/40 bg-[var(--cl-primary-soft)]/50 p-3.5">
-          {keySaved && hasWs ? (
-            // Credentials exist → Reconnect / Disconnect. Green Connected only after a live agent list.
-            <div className="flex items-center justify-between gap-2">
-              <span
-                className={[
-                  'flex items-center gap-1.5 text-[12px] font-medium',
-                  err || (agents && agents.length === 0)
-                    ? 'text-[color:var(--cl-destructive)]'
-                    : listProved
-                      ? 'text-[color:var(--cl-success)]'
-                      : 'text-[color:var(--cl-muted-foreground)]'
-                ].join(' ')}
-              >
-                {err || (agents && agents.length === 0) ? (
-                  <>
-                    <AlertCircle size={14} />
-                    {err || DUST_EMPTY_AGENTS_ERROR}
-                  </>
-                ) : listProved && agents ? (
-                  <>
-                    <CircleCheck size={14} />
-                    {formatDustConnectedMessage({
-                      agentCount: agents.length,
-                      selectedName: selectedAgentName,
-                      selectedId: agent,
-                      workspaceId: settings.dustWorkspaceId
-                    })}
-                  </>
-                ) : loading ? (
-                  <>
-                    <InlineOrb kind="connecting" />
-                    Checking Dust connection…
-                  </>
-                ) : (
-                  <>
-                    <Info size={14} />
-                    Workspace saved. Load agents to verify the connection.
-                  </>
-                )}
-              </span>
-              <div className="flex items-center gap-2">
-                {locked && <span className={managedChipCls}>Managed by your organization</span>}
-                <button
-                  type="button"
-                  onClick={() => void startDustOAuth()}
-                  disabled={oauth.phase !== 'idle' || locked}
-                  title="Sign in again to Dust"
-                  className="no-drag cl-focus flex items-center gap-1.5 rounded-[8px] bg-[var(--cl-primary)] px-3 py-1.5 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-50"
-                >
-                  {oauth.phase !== 'idle' ? <InlineOrb kind="connecting" /> : <RefreshCw size={13} />}
-                  Reconnect
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void disconnectDust()}
-                  disabled={oauth.phase !== 'idle' || (locked && active)}
-                  title="Disconnect Dust from Métis"
-                  className="no-drag cl-focus flex items-center gap-1.5 rounded-[8px] border border-[var(--cl-destructive)]/30 bg-[var(--cl-destructive)]/10 px-3 py-1.5 text-[12px] font-medium text-[color:var(--cl-destructive)] hover:bg-[var(--cl-destructive)]/20 disabled:opacity-50"
-                >
-                  <X size={13} />
-                  Disconnect
-                </button>
-              </div>
-            </div>
-          ) : oauth.phase === 'waiting' ? (
+          {oauth.phase === 'waiting' ? (
             // Waiting on the browser consent step — show the code in case the browser needs it re-typed,
             // and a way out in case the user closed the tab or the browser never opened.
             <div className="flex flex-col items-center gap-2 text-center">
@@ -530,12 +463,76 @@ export function DustSetup({
             <div className="flex items-center justify-center gap-2 py-2 text-[13px] text-[color:var(--cl-muted-foreground)]">
               <AgentStatus kind="connecting" size="inline" caption />
             </div>
+          ) : keySaved && hasWs ? (
+            // Credentials, no sign-in step open → Reconnect / Disconnect. Green Connected only after a live agent list.
+            <div className="flex items-center justify-between gap-2">
+              <span
+                className={[
+                  'flex items-center gap-1.5 text-[12px] font-medium',
+                  err || (agents && agents.length === 0)
+                    ? 'text-[color:var(--cl-destructive)]'
+                    : listProved
+                      ? 'text-[color:var(--cl-success)]'
+                      : 'text-[color:var(--cl-muted-foreground)]'
+                ].join(' ')}
+              >
+                {err || (agents && agents.length === 0) ? (
+                  <>
+                    <AlertCircle size={14} />
+                    {err || DUST_EMPTY_AGENTS_ERROR}
+                  </>
+                ) : listProved && agents ? (
+                  <>
+                    <CircleCheck size={14} />
+                    {formatDustConnectedMessage({
+                      agentCount: agents.length,
+                      selectedName: selectedAgentName,
+                      selectedId: agent,
+                      workspaceId: settings.dustWorkspaceId
+                    })}
+                  </>
+                ) : loading ? (
+                  <>
+                    <InlineOrb kind="connecting" />
+                    Checking Dust connection…
+                  </>
+                ) : (
+                  <>
+                    <Info size={14} />
+                    Workspace saved. Load agents to verify the connection.
+                  </>
+                )}
+              </span>
+              <div className="flex items-center gap-2">
+                {locked && <span className={managedChipCls}>Managed by your organization</span>}
+                <button
+                  type="button"
+                  onClick={() => void startDustOAuth()}
+                  disabled={oauth.phase === 'starting' || locked}
+                  title="Sign in again to Dust"
+                  className="no-drag cl-focus flex items-center gap-1.5 rounded-[8px] bg-[var(--cl-primary)] px-3 py-1.5 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-50"
+                >
+                  {oauth.phase === 'starting' ? <InlineOrb kind="connecting" /> : <RefreshCw size={13} />}
+                  Reconnect
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void disconnectDust()}
+                  disabled={oauth.phase === 'starting' || (locked && active)}
+                  title="Disconnect Dust from Métis"
+                  className="no-drag cl-focus flex items-center gap-1.5 rounded-[8px] border border-[var(--cl-destructive)]/30 bg-[var(--cl-destructive)]/10 px-3 py-1.5 text-[12px] font-medium text-[color:var(--cl-destructive)] hover:bg-[var(--cl-destructive)]/20 disabled:opacity-50"
+                >
+                  <X size={13} />
+                  Disconnect
+                </button>
+              </div>
+            </div>
           ) : (
             <>
               <button
                 type="button"
                 onClick={() => void startDustOAuth()}
-                disabled={oauth.phase === 'starting' || locked}
+                disabled={oauth.phase === 'starting' || cli.busy || locked}
                 className="no-drag cl-focus flex w-full items-center justify-center gap-2 rounded-[10px] bg-[var(--cl-primary)] px-4 py-3 text-[14px] font-semibold text-white hover:opacity-90 disabled:opacity-50"
               >
                 {oauth.phase === 'starting' ? <InlineOrb kind="connecting" /> : <Wand2 size={16} />}
@@ -548,7 +545,7 @@ export function DustSetup({
               <button
                 type="button"
                 onClick={() => void connectCli()}
-                disabled={cli.busy || locked}
+                disabled={cli.busy || oauth.phase === 'starting' || locked}
                 className="no-drag cl-focus mx-auto flex items-center gap-1.5 text-[11px] text-[color:var(--cl-muted-foreground)] underline disabled:opacity-50"
               >
                 {cli.busy && <InlineOrb kind="connecting" />}
@@ -571,7 +568,7 @@ export function DustSetup({
           )}
         </div>
 
-        {recoveryAvailable && (
+        {recoveryAvailable && !keySaved && (
           <div className="flex flex-col gap-2 rounded-[10px] border border-[var(--cl-primary)]/35 bg-[var(--cl-primary-soft)]/40 p-3 text-[12px]">
             <div className="flex items-start gap-1.5 text-[color:var(--cl-foreground)]">
               <ShieldCheck size={13} className="mt-0.5 shrink-0 text-[color:var(--cl-primary)]" />
@@ -741,8 +738,11 @@ export function DustSetup({
               type="button"
               onClick={() =>
                 void (async () => {
+                  const run = takeOver()
                   const list = await loadAgents()
-                  const test = await window.toto.testApiKey('dust', '')
+                  // A rejected ping reads as a failed one: the card never paints Connected from the list alone.
+                  const test = await window.toto.testApiKey('dust', '').catch(() => ({ ok: false }))
+                  if (stale(run)) return
                   applyDustValidate(
                     decideDustInstantValidate({ workspaceId: settings.dustWorkspaceId, test, list }, agent)
                   )

@@ -54,7 +54,8 @@ export function createCliCardFlow(deps: CliCardFlowDeps): CliCardFlow {
   // connect, the five-minute login poll) stops acting: its writes, its terminal/login calls and its "connected"
   // report are all dropped once it is no longer the current run.
   const runs: Record<CliId, number> = { 'claude-cli': 0, 'codex-cli': 0 }
-  const begin = (id: CliId): { live: () => boolean; set: (to: CliId, s: CliCardState) => void } => {
+  type RunCtx = { live: () => boolean; set: (to: CliId, s: CliCardState) => void }
+  const begin = (id: CliId): RunCtx => {
     const run = ++runs[id]
     const live = (): boolean => alive && runs[id] === run
     // Single choke point for all card-state writes of this run.
@@ -72,23 +73,30 @@ export function createCliCardFlow(deps: CliCardFlowDeps): CliCardFlow {
   }
 
   // Step 2: user clicks Continue → install if missing, open login, honest chip.
-  // The run number whose install step (detect, install, first connect test) is in flight, per card. A second
-  // Continue during that step is ignored: an install already sent to main cannot be taken back.
-  const installing: Record<CliId, number | null> = { 'claude-cli': null, 'codex-cli': null }
+  // The run number of the Continue run in progress per card (install, then the login wait). A second Continue
+  // while it is still the current run is ignored: an install or login window already opened cannot be taken back.
+  // Cancel, Disconnect or a new Connect retire it (the run number moves on), so Continue works again at once.
+  const continuing: Record<CliId, number | null> = { 'claude-cli': null, 'codex-cli': null }
   const runInstall = async (id: CliId): Promise<void> => {
-    if (installing[id] !== null && installing[id] === runs[id]) return
+    if (continuing[id] !== null && continuing[id] === runs[id]) return
     const run = runs[id] + 1
-    installing[id] = run
+    continuing[id] = run
+    const ctx = begin(id)
+    const progress = { connecting: false }
     try {
-      await installSteps(id, () => {
-        if (installing[id] === run) installing[id] = null
+      await installSteps(id, ctx, progress)
+    } catch {
+      // A rejected IPC lands in an error state (if this run is still the current one) instead of a spinner.
+      ctx.set(id, {
+        phase: progress.connecting ? 'error' : 'install-error',
+        msg: progress.connecting ? 'Could not connect. Try again.' : 'Setup could not finish. Try again.',
+        version: null
       })
     } finally {
-      if (installing[id] === run) installing[id] = null
+      if (continuing[id] === run) continuing[id] = null
     }
   }
-  const installSteps = async (id: CliId, leaveInstall: () => void): Promise<void> => {
-    const { live, set } = begin(id)
+  const installSteps = async (id: CliId, { live, set }: RunCtx, progress: { connecting: boolean }): Promise<void> => {
     const api = deps.api()
     const startProvider = deps.getProvider()
     let binaryPresent = false
@@ -181,6 +189,7 @@ export function createCliCardFlow(deps: CliCardFlowDeps): CliCardFlow {
       return
     }
 
+    progress.connecting = true
     set(id, { phase: 'connecting', msg: 'Connecting…', version: null, binaryPresent, testOk: false })
     const testResult = await api.cliTest(id)
     if (!live()) return
@@ -195,7 +204,6 @@ export function createCliCardFlow(deps: CliCardFlowDeps): CliCardFlow {
       return
     }
 
-    leaveInstall()
     loginAttempted = true
     api.cliLogin(id)
     set(id, {
@@ -238,7 +246,14 @@ export function createCliCardFlow(deps: CliCardFlowDeps): CliCardFlow {
   // Connect: install in-flow if the CLI is missing, then prove a live session. Never mark Connected
   // from this handler — main writes cliConnected only after connectCliSession returns ok.
   const connect = async (id: CliId): Promise<void> => {
-    const { live, set } = begin(id)
+    const ctx = begin(id)
+    try {
+      await connectSteps(id, ctx)
+    } catch {
+      ctx.set(id, { phase: 'error', msg: 'Could not connect. Try again.', version: null })
+    }
+  }
+  const connectSteps = async (id: CliId, { live, set }: RunCtx): Promise<void> => {
     const api = deps.api()
     // Capture which provider was active when this connect attempt started — see the onConnected call below.
     const startProvider = deps.getProvider()

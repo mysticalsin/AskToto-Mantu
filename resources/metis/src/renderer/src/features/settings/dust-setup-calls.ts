@@ -2,8 +2,16 @@
  * dust-setup-calls.ts — small pure pieces of the Dust setup card's IPC handling, kept out of DustSetup.tsx: a list
  * call that never rejects, and the card message for each way importing the local Dust CLI session can fail.
  */
-import type { DustAgent, DustAgentsResponse, DustCliImport } from '@shared/ipc'
+import {
+  DUST_BASE_AGENT_ID,
+  type DustAgent,
+  type DustAgentsResponse,
+  type DustCliImport,
+  type PublicSettings
+} from '@shared/ipc'
 import { DUST_EMPTY_AGENTS_ERROR } from '@shared/dust-validate'
+import type { ProviderId } from '@shared/providers'
+import { pickReadyProvider } from './provider-readiness'
 import { DUST_CREDENTIAL_STORE } from './credential-store'
 import { DUST_OAUTH_IDLE, type DustOAuthState } from './dust-setup-effects'
 
@@ -20,18 +28,23 @@ export const listDustAgentsSafe = (): Promise<DustAgentsResponse> =>
  */
 export async function beginDustSignIn(): Promise<DustOAuthState> {
   const failed = (error: string): DustOAuthState => ({ ...DUST_OAUTH_IDLE, phase: 'error', error })
-  const installed = await window.toto.dustInstallCli()
-  if (!installed.ok) return failed(installed.error || 'Could not install the Dust CLI.')
-  const r = await window.toto.dustLoginBegin()
-  if (!r.ok || !r.userCode) return failed(r.error || 'Could not start Dust sign-in.')
-  return {
-    phase: 'waiting',
-    userCode: r.userCode,
-    verificationUri: r.verificationUri ?? null,
-    intervalSec: r.intervalSec || 5,
-    expiresAt: Date.now() + (r.expiresInSec || 300) * 1000,
-    workspaces: null,
-    error: null
+  try {
+    const installed = await window.toto.dustInstallCli()
+    if (!installed.ok) return failed(installed.error || 'Could not install the Dust CLI.')
+    const r = await window.toto.dustLoginBegin()
+    if (!r.ok || !r.userCode) return failed(r.error || 'Could not start Dust sign-in.')
+    return {
+      phase: 'waiting',
+      userCode: r.userCode,
+      verificationUri: r.verificationUri ?? null,
+      intervalSec: r.intervalSec || 5,
+      expiresAt: Date.now() + (r.expiresInSec || 300) * 1000,
+      workspaces: null,
+      error: null
+    }
+  } catch {
+    // A rejected IPC lands in the error state instead of leaving the card on "starting".
+    return failed('Could not start Dust sign-in. Try again.')
   }
 }
 
@@ -42,6 +55,35 @@ export function dustAgentsOutcome(r: DustAgentsResponse): { agents: DustAgent[] 
     agents: r.ok && r.agents ? r.agents : null,
     error: r.error || (r.ok ? DUST_EMPTY_AGENTS_ERROR : DUST_LOAD_AGENTS_ERROR)
   }
+}
+
+/**
+ * The settings patch after a CLI session import made Dust active. If the session belongs to a DIFFERENT workspace
+ * than before, a previously-picked base/thinking agent sId is meaningless there, so both go back to the defaults
+ * instead of carrying a foreign workspace's agent across.
+ */
+export function dustImportPatch(
+  settings: PublicSettings,
+  workspaceId: string | undefined
+): { wsChanged: boolean; patch: Partial<PublicSettings> } {
+  const wsChanged = !!settings.dustWorkspaceId && !!workspaceId && settings.dustWorkspaceId !== workspaceId
+  if (!wsChanged) return { wsChanged, patch: { provider: 'dust' } }
+  const providerModelsThinking = { ...settings.providerModelsThinking }
+  delete providerModelsThinking.dust
+  const providerModels = { ...settings.providerModels, dust: DUST_BASE_AGENT_ID }
+  return { wsChanged, patch: { provider: 'dust', providerModels, providerModelsThinking } }
+}
+
+/** The provider to switch to when Dust's key is removed while Dust is the active provider. */
+export function dustRemoveFallbackProvider(settings: PublicSettings): ProviderId {
+  return pickReadyProvider(
+    'dust',
+    settings.hasKeys,
+    settings.cliConnected ?? {},
+    settings.dustWorkspaceId,
+    settings.providerModels,
+    settings.allowedProviders
+  )
 }
 
 /** The card state for a failed CLI session import. */
