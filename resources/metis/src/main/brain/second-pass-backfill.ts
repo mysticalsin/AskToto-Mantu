@@ -19,7 +19,7 @@
  *    at the next check with `cancelled`.
  *  - Erased people stay erased: the block is written through `suppressForgotten`, the same gate ingest applies (metrics
  *    included), read inside the entity lock so a Forget that lands during the model call is honoured; a store that
- *    went away under the call is never recreated.
+ *    went away under the call or under the lock wait is never recreated and never counted.
  * The model call goes through the extraction's own provider routing (injected as `deps.complete`); the stored extraction
  * is rewritten under the entity lock and only if nothing else has produced an opportunity block in the meantime.
  */
@@ -161,7 +161,7 @@ async function analyseOne(
   const windows = deps.windows(s, md, fit.size)
   const ran = await runOpportunityPass({ local: fit.local, complete: deps.complete, enabled: true }, x, md, windows)
   if (!admitted()) return 'stop-owner'
-  // The store went under the call (History delete all, a rebuild): nothing to store, nothing to remember.
+  // The store went under the call (History delete all, a rebuild): an early answer; the lock body gives the final one.
   if (!readMeetingExtraction(s, slug)) return 'gone'
   if (!ran.opportunity) return 'not-applicable'
   if (ran.opportunity.run.status === 'skipped_no_provider') return 'stop-no-provider'
@@ -177,11 +177,14 @@ async function analyseOne(
   if (!opportunity) return 'failed'
   if (!policy.coaching) opportunity = { ...opportunity, do_differently: [] }
 
-  const written = await withEntityLock(async () => {
+  const stored = await withEntityLock(async (): Promise<'written' | 'skipped' | 'gone'> => {
     const current = readMeetingExtraction(s, slug)
-    if (!current || !admitted()) return false
+    // The store went while the run waited for the lane (History delete all takes no lock): nothing to store and
+    // nothing to remember, whatever the reply said.
+    if (!current) return 'gone'
+    if (!admitted()) return 'skipped'
     const cs = current.opportunity?.run.status
-    if (current.opportunity && cs !== 'skipped_no_provider' && cs !== 'failed') return false // someone else got there first
+    if (current.opportunity && cs !== 'skipped_no_provider' && cs !== 'failed') return 'skipped' // someone else got there first
     const callMetrics =
       current.call_metrics ??
       (policy.coaching ? computeCallMetrics(md, nextStepFrom(opportunity, current.commitments)) : null)
@@ -191,9 +194,10 @@ async function analyseOne(
     // counterparts were once Forget has emptied the stored people list.
     const candidate = { ...current, opportunity, ...(callMetrics ? { call_metrics: callMetrics } : {}) }
     await writeMeetingExtraction(s, slug, suppressForgotten(s, candidate, md).extraction)
-    return true
+    return 'written'
   })
-  if (written && admitted()) {
+  if (stored === 'gone') return 'gone'
+  if (stored === 'written' && admitted()) {
     await deps.updateIndex(s, (idx) => {
       idx.revision += 1
     })

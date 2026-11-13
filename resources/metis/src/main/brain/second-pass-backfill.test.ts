@@ -29,7 +29,17 @@ import {
   whenSecondPassSettles,
   type SecondPassDeps
 } from './second-pass-backfill'
-import { purgeBrain, readIndex, readMeetingExtraction, slugify, writeIndex, writeMeetingExtraction } from './store'
+import {
+  purgeBrain,
+  readIndex,
+  readMeetingExtraction,
+  slugify,
+  withEntityLock,
+  writeIndex,
+  writeMeetingExtraction
+} from './store'
+// The entity lane is a live binding (export let) the hold helper below reads, never assigns.
+import * as storeLane from './store'
 
 const you = (t: string, c: string) => `**[${t}] You:** ${c}`
 const them = (t: string, c: string) => `**[${t}] Them (Dana):** ${c}`
@@ -176,6 +186,23 @@ function gatedPace(): { pace: SecondPassDeps['pace']; parked: Promise<void>; rel
     },
     parked: reached,
     release
+  }
+}
+
+/**
+ * Takes the entity lane (what an ingest finishing a job, a correction or a Forget does) and keeps it until released.
+ * `whenQueued` resolves once one more caller has lined up behind the hold: the lane promise is reassigned on every
+ * withEntityLock call, so the run parked on it is the only thing that can change it between the reply and the write.
+ */
+function holdEntityLane(): { whenQueued: () => Promise<void>; release: () => void; done: Promise<void> } {
+  let release = (): void => {}
+  const gate = new Promise<void>((r) => (release = r))
+  const done = withEntityLock(() => gate)
+  const lane = storeLane.entityMutationLock
+  return {
+    whenQueued: () => vi.waitFor(() => expect(storeLane.entityMutationLock).not.toBe(lane)),
+    release,
+    done
   }
 }
 
@@ -544,5 +571,47 @@ describe('the erased stay erased', () => {
     expect(existsSync(join(folder, '.brain'))).toBe(false)
     expect(secondPassStatus(s)).toMatchObject({ running: false, done: 1, failed: 0, stoppedBecause: null })
     expect(complete).toHaveBeenCalledTimes(1)
+  })
+
+  it('History delete all that lands while the run waits for the entity lock leaves nothing behind, even when the reply fails', async () => {
+    const [f] = files(1)
+    await legacy(f)
+    let fail: (e: Error) => void = () => {}
+    complete.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)))
+    complete.mockRejectedValue(new Error('provider exploded'))
+    startSecondPassBackfill(s, deps)
+    await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(1))
+    // Someone else holds the lane while the reply comes back; the run queues behind them.
+    const hold = holdEntityLane()
+    fail(new Error('provider exploded'))
+    await hold.whenQueued()
+    rmSync(join(folder, f))
+    // recall-ipc delete all: the transcripts go, the brain is purged, no lock is taken, nothing is cancelled
+    expect(purgeBrain(s, { mode: 'erase' }).ok).toBe(true)
+    expect(existsSync(join(folder, '.brain'))).toBe(false)
+    hold.release()
+    await hold.done
+    await whenSecondPassSettles()
+    expect(existsSync(join(folder, '.brain'))).toBe(false)
+    expect(secondPassStatus(s)).toMatchObject({ running: false, done: 0, failed: 0 })
+  })
+
+  it('a complete reply with nowhere left to store it is not counted as done', async () => {
+    const [f] = files(1)
+    await legacy(f)
+    let answer: (v: { text: string; provider: string }) => void = () => {}
+    complete.mockImplementationOnce(() => new Promise((r) => (answer = r)))
+    startSecondPassBackfill(s, deps)
+    await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(1))
+    const hold = holdEntityLane()
+    answer({ text: REPLY, provider: 'test' })
+    await hold.whenQueued()
+    rmSync(join(folder, f))
+    expect(purgeBrain(s, { mode: 'erase' }).ok).toBe(true)
+    hold.release()
+    await hold.done
+    await whenSecondPassSettles()
+    expect(existsSync(join(folder, '.brain'))).toBe(false)
+    expect(secondPassStatus(s)).toMatchObject({ running: false, done: 0, failed: 0, stoppedBecause: null })
   })
 })

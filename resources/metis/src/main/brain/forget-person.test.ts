@@ -342,6 +342,33 @@ describe('forgetPerson', () => {
     expect(r.x.people).toEqual([])
   })
 
+  it('reads the transcript to drop the metrics of a call that had the person as its only counterpart when the model named nobody', async () => {
+    const S = '2026-06-04_100000-solo-call.md'
+    const D = '2026-06-05_100000-duo-call.md'
+    const turn = (t: string, who: string, text: string): string => `**[${t}] ${who}:** ${text}`
+    const opening = [
+      turn('10:00:00', 'You', 'What does your approval process look like?'),
+      turn('10:00:20', `Them (${NAME})`, 'The price is too high.')
+    ]
+    writeFileSync(join(folder, S), [meetingMd('solo', '2026-06-04'), ...opening].join('\n'))
+    writeFileSync(
+      join(folder, D),
+      [meetingMd('duo', '2026-06-05'), ...opening, turn('10:00:30', 'Them (Dana Roe)', 'Dana here.')].join('\n')
+    )
+    for (const [f, d] of [
+      [S, '2026-06-04'],
+      [D, '2026-06-05']
+    ] as const)
+      await writeMeetingExtraction(
+        s,
+        slugify(f),
+        MeetingExtractionSchema.parse({ source_file: f, date: d, call_metrics: METRICS })
+      )
+    expect((await forgetPerson(s, 'quentin-vale')).ok).toBe(true)
+    expect(readMeetingExtraction(s, slugify(S))!.call_metrics).toBeUndefined()
+    expect(readMeetingExtraction(s, slugify(D))!.call_metrics).toBeDefined()
+  })
+
   it('scrubs the correction journal into content-free tombstones, the marks, and every copy', async () => {
     const before = readCorrectionsJournal(s)
     await forgetPerson(s, 'quentin-vale')
