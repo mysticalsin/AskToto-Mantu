@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { IPC, type Settings } from '@shared/ipc'
+import { RECALL_DELETE_ALL_IPC } from '@shared/contracts/recall-delete-all'
 
 const settings = { meetingsFolder: '/meetings' } as unknown as Settings
 
@@ -99,7 +100,8 @@ const CHANNELS = [
   IPC.recallSetPushMarker,
   IPC.recallBackfillSpeakers,
   IPC.debriefSave,
-  IPC.recallDeleteAll
+  IPC.recallDeleteAll,
+  RECALL_DELETE_ALL_IPC.status
 ]
 
 function setup(overrides: { requireAuth?: () => boolean; response?: number } = {}) {
@@ -268,6 +270,33 @@ describe('recall IPC', () => {
     })
   })
 
+  it('refuses a second delete-all while one is running, before its confirmation sheet', async () => {
+    type Wipe = { ok: boolean; deleted: number; failed: string[] }
+    let release: (result: Wipe) => void = () => {}
+    const wiping = new Promise<Wipe>((resolve) => {
+      release = resolve
+    })
+    mocks.deleteAllMeetings.mockImplementationOnce(() => wiping)
+    const { handler, showMessageBox } = setup()
+    const first = handler(IPC.recallDeleteAll)(event)
+    const second = await handler(IPC.recallDeleteAll)(event)
+    await vi.waitFor(() => expect(mocks.deleteAllMeetings).toHaveBeenCalled())
+    expect(showMessageBox).toHaveBeenCalledTimes(1)
+    expect(second).toEqual({ ok: false, deleted: 0, error: 'Already deleting. Wait for it to finish.' })
+    expect(await handler(RECALL_DELETE_ALL_IPC.status)(event)).toEqual({ phase: 'running' })
+    release({ ok: true, deleted: 2, failed: [] })
+    expect(await first).toEqual({ ok: true, deleted: 2, failed: [] })
+    expect(mocks.deleteAllMeetings).toHaveBeenCalledTimes(1)
+  })
+
+  it('settles the run back to idle when the person cancels the delete-all sheet', async () => {
+    const { handler } = setup({ response: 1 })
+    await handler(IPC.recallDeleteAll)(event)
+    expect(event.sender.send).toHaveBeenNthCalledWith(2, RECALL_DELETE_ALL_IPC.changed, { phase: 'idle' })
+    expect(await handler(RECALL_DELETE_ALL_IPC.status)(event)).toEqual({ phase: 'idle' })
+    expect(mocks.deleteAllMeetings).not.toHaveBeenCalled()
+  })
+
   describe('delete-all also removes the stores it used to leave behind (SEC M4)', () => {
     const put = (path: string): void => {
       mkdirSync(join(path, '..'), { recursive: true })
@@ -312,6 +341,21 @@ describe('recall IPC', () => {
           'transcript.deleted',
           expect.objectContaining({ residueRemoved: false })
         )
+      } finally {
+        dirs.failRm = false
+      }
+    })
+
+    it('keeps a partial wipe as the run outcome and pushes each move to the window', async () => {
+      seed()
+      const { handler } = setup()
+      dirs.failRm = true // a locked file: the removal rejects
+      try {
+        const result = await handler(IPC.recallDeleteAll)(event)
+        expect(event.sender.send).toHaveBeenNthCalledWith(1, RECALL_DELETE_ALL_IPC.changed, { phase: 'running' })
+        expect(event.sender.send).toHaveBeenNthCalledWith(2, RECALL_DELETE_ALL_IPC.changed, { phase: 'done', result })
+        expect(await handler(RECALL_DELETE_ALL_IPC.status)(event)).toEqual({ phase: 'done', result })
+        expect(result).toMatchObject({ ok: false, error: expect.stringContaining('could not be removed') })
       } finally {
         dirs.failRm = false
       }

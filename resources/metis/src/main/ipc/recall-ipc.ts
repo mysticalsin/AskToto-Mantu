@@ -22,6 +22,12 @@ import {
   type RecallExportPlainResult,
   type Settings
 } from '@shared/ipc'
+import {
+  RECALL_DELETE_ALL_IPC,
+  type RecallDeleteAllResult,
+  type RecallDeleteAllRun,
+  type RecallDeleteAllStatusReply
+} from '@shared/contracts/recall-delete-all'
 import { getSettings } from '../store'
 import { mainLog, auditLog } from '../logger'
 import { auditMeetingRef } from '../audit-meeting-ref'
@@ -343,6 +349,22 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
     return result
   })
 
+  // The delete-everything run is main's: one at a time, its outcome kept for a Settings pane that opens later.
+  let deleteAllRun: RecallDeleteAllRun = { phase: 'idle' }
+  const moveDeleteAll = (e: IpcMainInvokeEvent, next: RecallDeleteAllRun): void => {
+    deleteAllRun = next
+    try {
+      e.sender.send(RECALL_DELETE_ALL_IPC.changed, next)
+    } catch {
+      // the window is gone; the next status read serves the outcome
+    }
+  }
+  ipcMain.handle(RECALL_DELETE_ALL_IPC.status, (e): RecallDeleteAllStatusReply => {
+    assertMainWindow(e)
+    if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
+    return deleteAllRun
+  })
+
   // Delete EVERYTHING: every saved meeting + the index + the knowledge graph. For a GDPR/CCPA erasure
   // request or a full account wipe — not the same as recallDelete's one-at-a-time flow. Extra-emphatic
   // confirm (shows the real count, defaults to Cancel) since this is the single most destructive action
@@ -350,86 +372,110 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
   ipcMain.handle(IPC.recallDeleteAll, async (e) => {
     assertMainWindow(e)
     if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
-    // Count what the wipe will actually remove: deleteAllMeetings leaves files that are not Métis meetings
-    // in place, so the number the person confirms must not include them. A file that cannot be read yet is
-    // counted, because the wipe attempts it and reports it as failed if it still cannot be read.
-    const folder = resolveMeetingsFolder(getSettings())
-    let meetingCount = 0
-    for (const row of await listMeetings()) {
-      if ((await isOwnedMeetingFile(folder, row.file)) !== false) meetingCount++
+    if (deleteAllRun.phase === 'running') {
+      return { ok: false, deleted: 0, error: 'Already deleting. Wait for it to finish.' }
     }
-    const dialogOpts = {
-      type: 'warning' as const,
-      title: 'Delete all Métis data',
-      // Zero meetings is NOT an empty profile: the derived artifacts (.brain, the published wiki mirror,
-      // the graph) outlive the transcripts they were built from, so a folder whose meetings were already
-      // deleted one at a time still has plaintext to erase. This flow runs for it too.
-      message: meetingCount
-        ? `Delete all ${meetingCount} saved meeting${meetingCount === 1 ? '' : 's'}?`
-        : 'Delete all Métis data on this device?',
-      detail:
-        'This permanently removes every saved transcript, note, and the knowledge graph from this device. This cannot be undone.',
-      buttons: ['Delete everything', 'Cancel'],
-      defaultId: 1,
-      cancelId: 1
-    }
-    const { response } = await showMessageBox(dialogOpts)
-    if (response !== 0) return { ok: false, error: 'cancelled' }
-    const result = await deleteAllMeetings()
-    purgeGraphArtifacts() // legacy userData/graph artifacts + the runner's graphify-out/ manifest
-    const settings = getSettings()
-    const brainPurge = purgeBrain(settings, { mode: 'erase' }) // the `.brain/` knowledge store — entities, quotes, graph
-    // The wiki mirror is that same derived knowledge in CLEARTEXT (publish.ts writes it with
-    // `encrypt: false` by design), so an erasure that skipped it would leave a readable copy of every
-    // meeting, person and open commitment behind — and, with the brain gone, one nothing can ever prune.
-    // Unconditional, not gated on publishBrainPages: a mirror survives the publish OFF edge whenever that
-    // removal failed, and this promise is "everything", not "everything currently enabled".
-    const wiki = removeWiki(getSettings())
-    // The Métis-owned brain backup (.backup-v1, in the synced meetings folder), voiceprints, import jobs, the
-    // time-saved log and the live-meeting journal live outside the folders above and used to survive this wipe.
-    let residue: { ok: boolean; failed: string[] }
+    moveDeleteAll(e, { phase: 'running' })
     try {
-      const access = memoryAccess()
-      residue = await eraseDeleteAllResidue({
-        userData: () => app.getPath('userData'),
-        partitionId: () => (access.status === 'ok' ? access.partitionId : null),
-        brainRoot: () => brainDir(settings)
-      })
-    } catch {
-      residue = { ok: false, failed: ['unknown'] }
-    }
-    auditLog('transcript.deleted', {
-      bulk: true,
-      deleted: result.deleted,
-      failed: result.failed.length,
-      brainPurged: brainPurge.ok,
-      wikiRemoved: wiki.ok,
-      residueRemoved: residue.ok
-    })
-    if (!brainPurge.ok) {
-      return {
-        ...result,
-        ok: false,
-        error:
-          'Deleted the transcripts, but the Mantu Intelligence data could not be fully removed. Close anything using the meetings folder, then try again.'
+      // Count what the wipe will actually remove: deleteAllMeetings leaves files that are not Métis meetings
+      // in place, so the number the person confirms must not include them. A file that cannot be read yet is
+      // counted, because the wipe attempts it and reports it as failed if it still cannot be read.
+      const folder = resolveMeetingsFolder(getSettings())
+      let meetingCount = 0
+      for (const row of await listMeetings()) {
+        if ((await isOwnedMeetingFile(folder, row.file)) !== false) meetingCount++
       }
-    }
-    if (!wiki.ok) {
-      return {
-        ...result,
-        ok: false,
-        error:
-          'Deleted the transcripts, but the published wiki pages could not be removed. Close anything using the meetings folder, then try again.'
+      const dialogOpts = {
+        type: 'warning' as const,
+        title: 'Delete all Métis data',
+        // Zero meetings is NOT an empty profile: the derived artifacts (.brain, the published wiki mirror,
+        // the graph) outlive the transcripts they were built from, so a folder whose meetings were already
+        // deleted one at a time still has plaintext to erase. This flow runs for it too.
+        message: meetingCount
+          ? `Delete all ${meetingCount} saved meeting${meetingCount === 1 ? '' : 's'}?`
+          : 'Delete all Métis data on this device?',
+        detail:
+          'This permanently removes every saved transcript, note, and the knowledge graph from this device. This cannot be undone.',
+        buttons: ['Delete everything', 'Cancel'],
+        defaultId: 1,
+        cancelId: 1
       }
-    }
-    if (!residue.ok) {
-      return {
-        ...result,
-        ok: false,
-        error:
-          'Deleted the transcripts, but some other Métis data (a knowledge-store backup, voice signatures, import jobs or activity logs) could not be removed. Close anything using the meetings folder, then try again.'
+      const { response } = await showMessageBox(dialogOpts)
+      if (response !== 0) {
+        moveDeleteAll(e, { phase: 'idle' })
+        return { ok: false, error: 'cancelled' }
       }
+      const wipeEverything = async (): Promise<RecallDeleteAllResult> => {
+        const result = await deleteAllMeetings()
+        purgeGraphArtifacts() // legacy userData/graph artifacts + the runner's graphify-out/ manifest
+        const settings = getSettings()
+        const brainPurge = purgeBrain(settings, { mode: 'erase' }) // the `.brain/` knowledge store — entities, quotes, graph
+        // The wiki mirror is that same derived knowledge in CLEARTEXT (publish.ts writes it with
+        // `encrypt: false` by design), so an erasure that skipped it would leave a readable copy of every
+        // meeting, person and open commitment behind — and, with the brain gone, one nothing can ever prune.
+        // Unconditional, not gated on publishBrainPages: a mirror survives the publish OFF edge whenever that
+        // removal failed, and this promise is "everything", not "everything currently enabled".
+        const wiki = removeWiki(getSettings())
+        // The Métis-owned brain backup (.backup-v1, in the synced meetings folder), voiceprints, import jobs, the
+        // time-saved log and the live-meeting journal live outside the folders above and used to survive this wipe.
+        let residue: { ok: boolean; failed: string[] }
+        try {
+          const access = memoryAccess()
+          residue = await eraseDeleteAllResidue({
+            userData: () => app.getPath('userData'),
+            partitionId: () => (access.status === 'ok' ? access.partitionId : null),
+            brainRoot: () => brainDir(settings)
+          })
+        } catch {
+          residue = { ok: false, failed: ['unknown'] }
+        }
+        auditLog('transcript.deleted', {
+          bulk: true,
+          deleted: result.deleted,
+          failed: result.failed.length,
+          brainPurged: brainPurge.ok,
+          wikiRemoved: wiki.ok,
+          residueRemoved: residue.ok
+        })
+        if (!brainPurge.ok) {
+          return {
+            ...result,
+            ok: false,
+            error:
+              'Deleted the transcripts, but the Mantu Intelligence data could not be fully removed. Close anything using the meetings folder, then try again.'
+          }
+        }
+        if (!wiki.ok) {
+          return {
+            ...result,
+            ok: false,
+            error:
+              'Deleted the transcripts, but the published wiki pages could not be removed. Close anything using the meetings folder, then try again.'
+          }
+        }
+        if (!residue.ok) {
+          return {
+            ...result,
+            ok: false,
+            error:
+              'Deleted the transcripts, but some other Métis data (a knowledge-store backup, voice signatures, import jobs or activity logs) could not be removed. Close anything using the meetings folder, then try again.'
+          }
+        }
+        return result
+      }
+      const outcome = await wipeEverything()
+      moveDeleteAll(e, { phase: 'done', result: outcome })
+      return outcome
+    } catch (error) {
+      mainLog.error(`[delete-all] could not finish: ${error instanceof Error ? error.message : String(error)}`)
+      const result: RecallDeleteAllResult = {
+        ok: false,
+        deleted: 0,
+        failed: [],
+        error: 'Could not delete everything. Try again.'
+      }
+      moveDeleteAll(e, { phase: 'done', result })
+      return result
     }
-    return result
   })
 }

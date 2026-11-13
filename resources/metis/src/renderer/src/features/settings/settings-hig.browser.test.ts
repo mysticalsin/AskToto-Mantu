@@ -44,11 +44,17 @@ const base = {
   pickFolder: config.pickFolder ?? { ok: false, reason: 'cancelled' },
   repairScreenPermission: { ok: false, reason: 'tccutil-failed', exitCode: 1, guidance: 'Remove Métis, then add it again.' },
   preservedBrainIndexesList: { copies: [] },
+  recallDeleteAllStatus: config.deleteAllStatus ?? { phase: 'idle' },
   calendarToday: { ok: true, events: [] },
   getShortcutFailures: [],
   openMeetingsFolder: ''
 }
-window.toto = new Proxy({}, {
+window.toto = new Proxy({
+  onRecallDeleteAllChanged: (cb) => {
+    window.__deleteAllChanged = cb
+    return () => { window.__deleteAllChanged = null }
+  }
+}, {
   get: (target, key) => {
     if (typeof key !== 'string') return undefined
     if (!(key in target)) target[key] = record(key, key in base ? base[key] : undefined)
@@ -160,6 +166,7 @@ declare global {
     __higConfig: Record<string, unknown>
     __hig: { inspect(): Inspect; acceptWrites(): void }
     __unhandled?: string[]
+    __deleteAllChanged?: (run: unknown) => void
   }
 }
 
@@ -254,6 +261,56 @@ describe('Settings HIG behaviour (C25)', () => {
     await expect.poll(async () => (await inspect()).patches).toEqual([{ transcriptRetentionDays: 365 }])
     expect((await inspect()).calls).not.toContain('retentionPreview')
     expect(await page.getByRole('alertdialog').count()).toBe(0)
+  })
+
+  it('a retention window that is none of the five options shows its own day count', async () => {
+    await mount({ section: 'danger', settings: { ...SETTINGS, transcriptRetentionDays: 60 } })
+    const select = page.getByLabel('Auto-delete meetings older than')
+    expect(await select.inputValue()).toBe('60')
+    expect(await select.evaluate((el) => (el as HTMLSelectElement).selectedOptions[0]?.textContent)).toBe('60 days')
+    expect(await select.isDisabled()).toBe(false)
+  })
+
+  it('a retention window the organization locked shows its value, disabled, with the managed chip', async () => {
+    await mount({
+      section: 'danger',
+      settings: { ...SETTINGS, transcriptRetentionDays: 60, managedKeys: ['transcriptRetentionDays'] }
+    })
+    const select = page.getByLabel('Auto-delete meetings older than')
+    expect(await select.isDisabled()).toBe(true)
+    expect(await select.inputValue()).toBe('60')
+    expect(await page.locator('section').textContent()).toContain('Managed by your organization')
+  })
+
+  it('a pane opened after a partial delete-all still shows what could not be removed', async () => {
+    await mount({
+      section: 'danger',
+      settings: SETTINGS,
+      deleteAllStatus: {
+        phase: 'done',
+        result: {
+          ok: false,
+          deleted: 3,
+          failed: [],
+          error:
+            'Deleted the transcripts, but the published wiki pages could not be removed. Close anything using the meetings folder, then try again.'
+        }
+      }
+    })
+    await expect.poll(() => page.locator('section').textContent()).toContain('could not be removed')
+    expect(await page.getByRole('button', { name: 'Delete everything' }).isDisabled()).toBe(false)
+  })
+
+  it('a pane opened mid delete-all shows it running, then the pushed outcome, and starts no run itself', async () => {
+    await mount({ section: 'danger', settings: SETTINGS, deleteAllStatus: { phase: 'running' } })
+    const button = page.getByRole('button', { name: /Delet/ })
+    await expect.poll(() => button.isDisabled()).toBe(true)
+    expect(await button.textContent()).toContain('Deleting…')
+    const done = { phase: 'done', result: { ok: true, deleted: 4, failed: [] } }
+    await page.evaluate((run) => window.__deleteAllChanged?.(run), done)
+    await expect.poll(() => page.locator('section').textContent()).toContain('Deleted 4 meetings.')
+    await expect.poll(() => button.isDisabled()).toBe(false)
+    expect((await inspect()).calls).not.toContain('recallDeleteAll')
   })
 
   it('an unwritable meetings folder is refused inline and the folder stays', async () => {
