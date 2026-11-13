@@ -791,13 +791,9 @@ import {
 } from './parakeet'
 import { createListeningStateHandler } from './listening-state-ipc'
 import { appleSpeechLocale, appleSpeechTranscribe, sweepAppleSpeechTemp } from './apple-speech'
-import {
-  startCloudSttLive,
-  stopCloudSttLive,
-  pushCloudSttPcm,
-  updateCloudSttLiveLanguage
-} from './cloud-stt/live-session'
-import { cloudSttRequestBelongsToOwner, replaceCloudSttSessionIfCurrent } from './cloud-stt/session-replacement'
+import { pushCloudSttPcm, updateCloudSttLiveLanguage } from './cloud-stt/live-session'
+import { createCloudSttIpcLifecycle } from './cloud-stt/ipc-lifecycle'
+import { cloudSttRequestBelongsToOwner } from './cloud-stt/session-replacement'
 import { legacyDirectTokenGated, readLegacyCloudflareToken, resolveCloudSttGatewayId } from './cloud-stt/credentials'
 import { resolveEnterpriseLiveProfile } from '../shared/enterprise-live-profile'
 import { cloudSttStartAcknowledgement, resolveCloudSttStartProvider } from '../shared/cloud-stt-start'
@@ -1216,8 +1212,7 @@ function isRecentlyRetiredOverlaySender(event: Electron.IpcMainInvokeEvent): boo
   return !!frame && frame.parent === null && frame.url === sender.url
 }
 
-type CloudSttIpcOwner = { webContentsId: number; generation: number; captureId?: string }
-let cloudSttIpcGeneration = 0
+type CloudSttIpcOwner = { webContentsId: number; captureId?: string }
 let cloudSttIpcOwner: CloudSttIpcOwner | null = null
 
 function setCloudSttIpcOwner(owner: CloudSttIpcOwner | null): void {
@@ -1227,6 +1222,11 @@ function setCloudSttIpcOwner(owner: CloudSttIpcOwner | null): void {
   speechPackDesktop?.refresh()
   rebuildTrayMenu()
 }
+
+const cloudSttIpc = createCloudSttIpcLifecycle<CloudSttIpcOwner>({
+  getOwner: () => cloudSttIpcOwner,
+  setOwner: setCloudSttIpcOwner
+})
 
 /** Only the renderer that opened the current live-STT session may receive its tail callbacks. */
 function isCurrentCloudSttOwner(owner: CloudSttIpcOwner, sender: { id: number; isDestroyed: () => boolean }): boolean {
@@ -1243,9 +1243,7 @@ function invalidateCloudSttOwner(owner?: CloudSttWindowOwner<BrowserWindow, Elec
     speechDesktop?.invalidate('renderer-navigation')
   }
   if (!shouldClearCloudSttIpcOwner(cloudSttIpcOwner?.webContentsId, owner)) return
-  cloudSttIpcGeneration += 1
-  setCloudSttIpcOwner(null)
-  void stopCloudSttLive()
+  cloudSttIpc.invalidate()
 }
 // Fresh-question boundary state (written by IPC.listeningState / IPC.askResetContext / IPC.askStart, all
 // registered below). Module-level rather than closed over the IPC registration so the render-process-gone
@@ -7128,67 +7126,55 @@ function registerIpc(): void {
     // An opaque capture id scopes delayed force-stops to its session; keep the bound modest (renderer IPC input).
     const captureId =
       typeof p.captureId === 'string' && p.captureId.length > 0 && p.captureId.length <= 128 ? p.captureId : undefined
-    const owner: CloudSttIpcOwner = { webContentsId: e.sender.id, generation: ++cloudSttIpcGeneration, captureId }
-    setCloudSttIpcOwner(owner)
-    // A fresh start is an explicit replacement, not a graceful end of the prior capture.
-    const result = await replaceCloudSttSessionIfCurrent({
-      stop: () => stopCloudSttLive(),
-      isCurrent: () => isCurrentCloudSttOwner(owner, e.sender),
+    const result = await cloudSttIpc.start({
+      createOwner: () => ({ webContentsId: e.sender.id, captureId }),
+      isCurrent: (owner) => isCurrentCloudSttOwner(owner, e.sender),
       stale: () => ({ ok: false as const, error: 'Cloud speech session was replaced.', code: 'STALE' }),
-      start: () =>
-        startCloudSttLive(
-          {
-            provider,
-            asrLanguage: p.asrLanguage ?? settings.asrLanguage,
-            pinnedLang: p.pinnedLang,
-            profile: { name: settings.profile?.name, role: settings.profile?.role },
-            meetingId: p.meetingId,
-            captureId,
-            managedProfile: legacyDirectTokenGated(settings),
-            cloudflareToken: readLegacyCloudflareToken(legacyDirectTokenGated(settings), () => getApiKey('cloudflare')),
-            cloudflareBaseUrl: settings.cloudflareBaseUrl,
-            cloudflareAccountId: settings.cloudflareAccountId,
-            gatewayId: resolveCloudSttGatewayId(settings.cfAiGatewayId),
-            sonioxApiKey: getSonioxApiKey() || null,
-            egressAllowlist: getEgressAllowlist()
-          },
-          {
-            onFinal: (line) => {
-              if (!isCurrentCloudSttOwner(owner, e.sender)) return
-              e.sender.send(IPC.cloudSttFinal, line)
-            },
-            onInterim: (channel, text) => {
-              if (!isCurrentCloudSttOwner(owner, e.sender)) return
-              e.sender.send(IPC.cloudSttInterim, { channel, text })
-            },
-            onError: (message, info) => {
-              if (isCurrentCloudSttOwner(owner, e.sender)) e.sender.send(IPC.cloudSttError, { message, ...info })
-            },
-            onTrackRecovered: (channel) => {
-              if (isCurrentCloudSttOwner(owner, e.sender)) e.sender.send(IPC.cloudSttTrackRecovered, { channel })
-            }
-          }
-        )
+      liveOpts: () => ({
+        provider,
+        asrLanguage: p.asrLanguage ?? settings.asrLanguage,
+        pinnedLang: p.pinnedLang,
+        profile: { name: settings.profile?.name, role: settings.profile?.role },
+        meetingId: p.meetingId,
+        captureId,
+        managedProfile: legacyDirectTokenGated(settings),
+        cloudflareToken: readLegacyCloudflareToken(legacyDirectTokenGated(settings), () => getApiKey('cloudflare')),
+        cloudflareBaseUrl: settings.cloudflareBaseUrl,
+        cloudflareAccountId: settings.cloudflareAccountId,
+        gatewayId: resolveCloudSttGatewayId(settings.cfAiGatewayId),
+        sonioxApiKey: getSonioxApiKey() || null,
+        egressAllowlist: getEgressAllowlist()
+      }),
+      handlers: (isCurrent) => ({
+        onFinal: (line) => {
+          if (!isCurrent()) return
+          e.sender.send(IPC.cloudSttFinal, line)
+        },
+        onInterim: (channel, text) => {
+          if (!isCurrent()) return
+          e.sender.send(IPC.cloudSttInterim, { channel, text })
+        },
+        onError: (message, info) => {
+          if (isCurrent()) e.sender.send(IPC.cloudSttError, { message, ...info })
+        },
+        onTrackRecovered: (channel) => {
+          if (isCurrent()) e.sender.send(IPC.cloudSttTrackRecovered, { channel })
+        }
+      })
     })
-    if (!result.ok && cloudSttIpcOwner === owner) {
-      setCloudSttIpcOwner(null)
-    }
     return cloudSttStartAcknowledgement(result, provider)
   })
   ipcMain.handle(IPC.cloudSttStop, async (e, payload: unknown) => {
     assertMainWindow(e)
+    const p = (payload ?? {}) as { force?: unknown; captureId?: unknown }
+    // A start still waiting for the previous flush owns nothing yet; this stop cancels it.
+    if (cloudSttIpc.cancelWaitingStart(e.sender.id, p.captureId)) return { timedOut: false }
     const owner = cloudSttIpcOwner
     if (!owner || !isCurrentCloudSttOwner(owner, e.sender)) return { timedOut: false }
-    const p = (payload ?? {}) as { force?: unknown; captureId?: unknown }
     // A stale renderer continuation must never stop a newer cloud session in the same window. Legacy
     // unscoped stops remain accepted only for a legacy owner that was started without an identity.
     if (!cloudSttRequestBelongsToOwner(owner.captureId, p.captureId)) return { timedOut: false }
-    const force = p.force === true
-    const result = await stopCloudSttLive({ graceful: !force, timeoutMs: 5_000 })
-    if (cloudSttIpcOwner === owner) {
-      setCloudSttIpcOwner(null)
-    }
-    return result
+    return cloudSttIpc.stop(owner, p.force === true)
   })
   ipcMain.handle(IPC.cloudSttPush, (e, payload: unknown) => {
     assertMainWindow(e)
