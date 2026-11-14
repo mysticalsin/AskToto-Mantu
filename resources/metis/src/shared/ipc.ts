@@ -114,6 +114,7 @@ export const IPC = {
   dustLoginBegin: 'dust:loginBegin',
   dustLoginPoll: 'dust:loginPoll',
   dustLoginPickWorkspace: 'dust:loginPickWorkspace',
+  dustLoginCancel: 'dust:loginCancel',
   dustInstallCli: 'dust:installCli',
   dustInstallCliProgress: 'dust:installCli:progress',
   graphifyStatus: 'graphify:status',
@@ -2014,8 +2015,7 @@ export interface DustCliImport {
   accessDenied?: boolean
 }
 
-/** Result of IPC.dustLoginBegin — a device code was minted and the consent page opened in the browser.
- *  The renderer shows userCode/verificationUri and starts calling IPC.dustLoginPoll every intervalSec. */
+/** Result of IPC.dustLoginBegin: a device code was minted and the consent page opened; poll IPC.dustLoginPoll next. */
 export interface DustDeviceLoginStart {
   ok: boolean
   error?: string

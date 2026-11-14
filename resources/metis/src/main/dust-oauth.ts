@@ -137,9 +137,20 @@ function isHttpsUrl(raw: string): boolean {
   }
 }
 
+// The begin in flight. A cancel, or a newer begin, moves the epoch on and the superseded begin returns without
+// opening the consent page: a sign-in the card dropped while its code was being minted never reaches the browser.
+// Nothing to undo once the page is open; an unused code just expires.
+let beginEpoch = 0
+
+/** Supersede the begin in flight, if any. The renderer calls this whenever its card stops showing 'starting'. */
+export function cancelDustDeviceLogin(): void {
+  beginEpoch++
+}
+
 /** Step 1: ask WorkOS for a device code and open the consent page in the user's default browser. */
 export async function beginDustDeviceLogin(): Promise<DustDeviceLoginStart> {
   try {
+    const attempt = ++beginEpoch
     const res = await fetch(`https://${WORKOS_DOMAIN}/user_management/authorize/device`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -155,6 +166,8 @@ export async function beginDustDeviceLogin(): Promise<DustDeviceLoginStart> {
     if (!isHttpsUrl(data.verification_uri_complete)) {
       return { ok: false, error: 'Dust sign-in returned an unexpected verification link, so it was not opened.' }
     }
+    // The only side effect of this step. A begin the renderer dropped, or one a newer begin replaced, stops here.
+    if (attempt !== beginEpoch) return { ok: false, error: 'Dust sign-in was canceled.' }
     await shell.openExternal(data.verification_uri_complete)
     return {
       ok: true,

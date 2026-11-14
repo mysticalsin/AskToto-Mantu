@@ -19,6 +19,7 @@ vi.mock('@dust-tt/client', () => {
 
 import {
   beginDustDeviceLogin,
+  cancelDustDeviceLogin,
   pollDustDeviceLoginOnce,
   listDustWorkspacesForToken,
   completeDustOAuthLogin,
@@ -116,6 +117,65 @@ describe('dust-oauth', () => {
       const r = await beginDustDeviceLogin()
       expect(r.ok).toBe(false)
       expect(r.error).toMatch(/offline/)
+    })
+
+    const codeResponse = (userCode: string): Response =>
+      jsonResponse({
+        device_code: `dc-${userCode}`,
+        user_code: userCode,
+        verification_uri: 'https://signin.dust.tt/device',
+        verification_uri_complete: `https://signin.dust.tt/device?user_code=${userCode}`,
+        expires_in: 300,
+        interval: 5
+      })
+
+    // Begin with its device request held; cancel; the request lands. Seam fails at r.ok:
+    // the consent page opens for a sign-in nobody is waiting for.
+    it('a cancel while the device code is being minted leaves the consent page unopened', async () => {
+      let land!: (r: Response) => void
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(() => new Promise<Response>((resolve) => (land = resolve)))
+      )
+      const pending = beginDustDeviceLogin()
+      cancelDustDeviceLogin()
+      land(codeResponse('ABCD-EFGH'))
+      const r = await pending
+      expect(r.ok).toBe(false)
+      expect(r.deviceCode).toBeUndefined()
+      expect(mockOpenExternal).not.toHaveBeenCalled()
+    })
+
+    // Two begins, the first held, the second landing first. Seam fails at r.ok: both pages open.
+    it('a newer begin supersedes the one still in flight; only the newer consent page opens', async () => {
+      let landFirst!: (r: Response) => void
+      vi.stubGlobal(
+        'fetch',
+        vi
+          .fn()
+          .mockImplementationOnce(() => new Promise<Response>((resolve) => (landFirst = resolve)))
+          .mockImplementationOnce(async () => codeResponse('WXYZ-1234'))
+      )
+      const first = beginDustDeviceLogin()
+      const second = await beginDustDeviceLogin()
+      landFirst(codeResponse('ABCD-EFGH'))
+      const r = await first
+      expect(second.ok).toBe(true)
+      expect(r.ok).toBe(false)
+      expect(mockOpenExternal).toHaveBeenCalledTimes(1)
+      expect(mockOpenExternal).toHaveBeenCalledWith('https://signin.dust.tt/device?user_code=WXYZ-1234')
+    })
+
+    // Guard (passes at the seam): a cancel with nothing in flight does not touch the next begin.
+    it('a cancel before a begin changes nothing for that begin', async () => {
+      cancelDustDeviceLogin()
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => codeResponse('ABCD-EFGH'))
+      )
+      const r = await beginDustDeviceLogin()
+      expect(r.ok).toBe(true)
+      expect(mockOpenExternal).toHaveBeenCalledTimes(1)
     })
   })
 
