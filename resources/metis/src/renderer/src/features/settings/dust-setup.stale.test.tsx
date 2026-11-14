@@ -49,7 +49,8 @@ beforeEach(() => {
       expiresInSec: 300
     })),
     dustLoginPoll: vi.fn(async () => ({ status: 'pending' })),
-    dustLoginPickWorkspace: vi.fn(async () => ({ ok: true }))
+    dustLoginPickWorkspace: vi.fn(async () => ({ ok: true })),
+    dustLoginCancel: vi.fn(async () => {})
   }
   vi.stubGlobal('window', { toto, navigator: { platform: 'MacIntel' } })
 })
@@ -850,5 +851,62 @@ describe('DustSetup key save after a newer run took over', () => {
     await m.settle()
 
     expect(button(m, /^\s*Save\s*$/).props.disabled).toBe(false)
+  })
+})
+
+describe('DustSetup sign-in start taken over while main mints the device code', () => {
+  const begun = {
+    ok: true,
+    userCode: 'ABCD-1234',
+    verificationUri: 'https://example.invalid/verify',
+    intervalSec: 5,
+    expiresInSec: 300
+  }
+
+  // Reconnect with the install done and the begin held; Refresh takes over; the begin lands. HEAD fails at
+  // toHaveBeenCalledTimes(1) after the Refresh: the card drops the result but never tells main, which opens the page.
+  it('a takeover during the login begin tells main to drop it, and the landed begin paints nothing', async () => {
+    const begin = deferred<typeof begun>()
+    toto.dustLoginBegin.mockReturnValueOnce(begin.promise)
+    const { m } = mountCard(makeSettings(connected('wsA')))
+    await m.settle()
+    button(m, /Reconnect/).props.onClick()
+    await m.settle()
+    expect(toto.dustLoginBegin).toHaveBeenCalledTimes(1)
+    expect(toto.dustLoginCancel).not.toHaveBeenCalled()
+
+    button(m, /Refresh|Load my agents/).props.onClick()
+    await m.settle()
+    expect(toto.dustLoginCancel).toHaveBeenCalledTimes(1)
+
+    begin.resolve(begun)
+    await m.settle()
+    expect(m.text()).not.toContain('Waiting for you to finish in your browser')
+    expect(button(m, /Reconnect/).props.disabled).toBe(false)
+  })
+
+  // Leaving Settings while the code is being minted. HEAD fails at toHaveBeenCalledTimes(1).
+  it('leaving the card during the login begin tells main to drop it', async () => {
+    const begin = deferred<typeof begun>()
+    toto.dustLoginBegin.mockReturnValueOnce(begin.promise)
+    const { m } = mountCard(makeSettings(connected('wsA')))
+    await m.settle()
+    button(m, /Reconnect/).props.onClick()
+    await m.settle()
+    expect(toto.dustLoginCancel).not.toHaveBeenCalled()
+
+    m.unmount()
+
+    expect(toto.dustLoginCancel).toHaveBeenCalledTimes(1)
+  })
+
+  // Guard (passes at HEAD): the browser step is not told to drop while the begin is still wanted.
+  it('a begin that returns on its own reaches the browser step', async () => {
+    const { m } = mountCard(makeSettings(connected('wsA')))
+    await m.settle()
+    button(m, /Reconnect/).props.onClick()
+    await m.settle()
+    expect(m.text()).toContain('Waiting for you to finish in your browser')
+    expect(toto.dustLoginPickWorkspace).not.toHaveBeenCalled()
   })
 })

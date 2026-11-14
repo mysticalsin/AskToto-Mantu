@@ -34,8 +34,16 @@ export const DUST_OAUTH_IDLE: DustOAuthState = {
 /**
  * Poll at the server-given cadence while waiting for the user to finish the browser step. RFC 8628:
  * 'pending' keeps the same interval, 'slow_down' adds 5s, anything else ends the loop.
+ * Also tells main when the card stops showing 'starting', so a begin still in flight opens nothing.
  */
 export function useDustOAuthPolling(oauth: DustOAuthState, setOauth: Dispatch<SetStateAction<DustOAuthState>>): void {
+  // Main's begin is wanted only while the card shows 'starting'. When the phase moves on for any reason (another
+  // action took over, the card unmounted, or the begin itself returned) main is told, and a begin still minting its
+  // code returns without opening the consent page. After a begin that already returned there is nothing to drop.
+  useEffect(() => {
+    if (oauth.phase !== 'starting') return
+    return () => void window.toto.dustLoginCancel()
+  }, [oauth.phase])
   useEffect(() => {
     if (oauth.phase !== 'waiting') return
     let cancelled = false
