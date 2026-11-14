@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events'
 import { describe, expect, it, vi } from 'vitest'
 import { CloudSpeechSegmentEventSchema } from '@shared/cloud-speech'
 import { OWNER_SESSION_IPC } from '@shared/contracts/owner-session'
+import { AUTH_SIGN_IN_CANCEL_IPC } from '@shared/contracts/auth-sign-in-cancel'
 import { ACCOUNT_CHOICE_IPC } from '@shared/connector-account-choice'
 import { CONNECTOR_CONFIRM_IPC } from '@shared/connector-confirm'
 import { CONNECTOR_ACCOUNTS_IPC } from '@shared/connector-accounts'
@@ -101,6 +102,7 @@ describe('owner session wiring', () => {
     const { ipcMain } = wire()
     expect(ipcMain.handle.mock.calls.map((call) => call[0])).toEqual([
       OWNER_SESSION_IPC.status,
+      AUTH_SIGN_IN_CANCEL_IPC.cancel,
       ...Object.values(CONNECTOR_ACCOUNTS_IPC),
       ACCOUNT_CHOICE_IPC.current,
       ACCOUNT_CHOICE_IPC.decide,
@@ -178,6 +180,7 @@ describe('owner session wiring', () => {
         {
           length:
             3 +
+            Object.values(AUTH_SIGN_IN_CANCEL_IPC).length +
             Object.values(CONNECTOR_ACCOUNTS_IPC).length +
             3 +
             3 +

@@ -26,6 +26,7 @@ import {
   tenantMatches,
   type AuthSession
 } from './auth-session-policy'
+import { SignInCancelled, armSignInCancel, beginSignIn, endSignIn, signInInFlight } from './auth-sign-in-attempt'
 import { createSessionTenantResolver } from './auth-session-tenant'
 import { readSpeechAuthBoundary as readVerifiedSpeechAuthBoundary } from './auth-speech-boundary'
 import { isAdminManagedEnforced } from './auth-admin-policy'
@@ -359,13 +360,6 @@ export function completeSpeechAuthProfileReset(): void {
   speechAuthSessionEpoch += 1
   invalidateSpeechAuthLease()
 }
-
-// Single-flight guard for interactive sign-in. signIn() binds a loopback HTTP server, opens an external
-// browser, and races to write the session — so concurrent/looping calls (double-clicks, or a misbehaving
-// renderer spamming the IPC) would spawn multiple servers/browser windows and two writers racing on the
-// session file. One interactive flow at a time; extra calls are rejected until it settles. This is the
-// "rate limit auth endpoints" discipline applied at the main-process trust boundary, not the renderer.
-let signInInFlight = false
 
 const signInBackoff = createSignInBackoffController()
 
@@ -711,9 +705,8 @@ export async function signIn(): Promise<SignInResult> {
     }
   }
 
-  // Reject a second interactive flow while one is already running (see signInInFlight). Returning
-  // ok:false surfaces a clear message on the wall/Settings rather than silently opening a 2nd browser.
-  if (signInInFlight) return { ok: false, configured: true, error: 'A sign-in is already in progress.' }
+  // One interactive flow at a time (auth-sign-in-attempt.ts): say so instead of opening a second browser.
+  if (signInInFlight()) return { ok: false, configured: true, error: 'A sign-in is already in progress.' }
   const waitMs = signInBackoffRemainingMs()
   if (waitMs > 0) {
     return {
@@ -722,7 +715,7 @@ export async function signIn(): Promise<SignInResult> {
       error: `Too many failed sign-in attempts. Try again in ${Math.ceil(waitMs / 1000)}s.`
     }
   }
-  signInInFlight = true
+  beginSignIn()
   try {
     // PCA is wired to the encrypted on-disk token cache (makePca) so the Graph token survives for later
     // calendar reads. (CryptoProvider comes through the lazy msal() accessor — see makePca.)
@@ -761,10 +754,14 @@ export async function signIn(): Promise<SignInResult> {
         else reject(new Error(err || 'No authorization code returned.'))
       })
       server.on('error', reject)
-      const timer = setTimeout(() => {
+      // One exit for every early end: timeout, failed browser open, or the wall's cancel.
+      const settle = (error: Error): void => {
+        clearTimeout(timer)
         server.close()
-        reject(new Error('Sign-in timed out.'))
-      }, 300000)
+        reject(error)
+      }
+      const timer = setTimeout(() => settle(new Error('Sign-in timed out.')), 300000)
+      if (!armSignInCancel(() => settle(new SignInCancelled()))) return
       server.listen(0, '127.0.0.1', async () => {
         const addr = server.address()
         const port = typeof addr === 'object' && addr ? addr.port : 0
@@ -784,9 +781,7 @@ export async function signIn(): Promise<SignInResult> {
           })
           await shell.openExternal(authUrl)
         } catch (e) {
-          clearTimeout(timer)
-          server.close()
-          reject(e instanceof Error ? e : new Error(String(e)))
+          settle(e instanceof Error ? e : new Error(String(e)))
         }
       })
     })
@@ -859,13 +854,14 @@ export async function signIn(): Promise<SignInResult> {
     signInBackoff.recordSignInSuccess()
     return { ok: true, configured: true, email }
   } catch (e) {
+    // The user's own cancel from the wall: no backoff, no failure audit.
+    if (e instanceof SignInCancelled) return { ok: false, configured: true, error: e.message }
     signInBackoff.recordSignInFailure()
     auditLog('auth.signin_failed', { reason: coarseSignInFailure(e), consecutive: signInBackoff.failures })
     return { ok: false, configured: true, error: e instanceof Error ? e.message : String(e) }
   } finally {
-    // Always release the single-flight latch — success, denial, timeout, or throw — so a failed attempt
-    // never wedges sign-in permanently.
-    signInInFlight = false
+    // Always release the latch, whatever the outcome, so a failed attempt never wedges sign-in.
+    endSignIn()
   }
 }
 
