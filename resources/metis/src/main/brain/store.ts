@@ -183,10 +183,10 @@ async function listBrainNames(settings: Settings, relDir: string): Promise<strin
 export async function writeJson(settings: Settings, rel: string, value: unknown): Promise<void> {
   ensureDirs(settings)
   const p = join(brainDir(settings), rel)
-  await writeSaved(p, JSON.stringify(value, null, 2), !!settings.encryptTranscripts)
-  // Invalidate rather than pre-populate: `value` here is the pre-serialize object, not necessarily
-  // byte-identical to what a fresh parse() of the written JSON would yield (zod defaults/transforms) —
-  // and relying on mtime alone risks a same-mtime rapid write-then-read on low-resolution filesystems.
+  // Asked again at the rename: a purge that landed while the bytes were being written must not see them land.
+  await writeSaved(p, JSON.stringify(value, null, 2), !!settings.encryptTranscripts, () => assertMemoryOpen())
+  // Invalidate rather than pre-populate: `value` is the pre-serialize object, not necessarily what a fresh parse of
+  // the written JSON yields (zod defaults and transforms), and mtime alone can miss a same-mtime write-then-read.
   jsonCache.delete(p)
   _writeGen += 1
 }
