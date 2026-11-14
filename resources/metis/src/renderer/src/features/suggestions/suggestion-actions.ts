@@ -48,7 +48,7 @@ export class AdjustSession {
   }
 }
 
-/** Tells main the card was shown, once per revision per mount. */
+/** Tells main the card was shown whenever it is not the card acked last (main keeps one shown slot). */
 export async function ackShown(
   api: SuggestionsApi,
   tracker: { shouldAck(card: Pick<CardView, 'id' | 'revision'>): boolean },

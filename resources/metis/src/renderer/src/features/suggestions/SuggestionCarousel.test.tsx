@@ -1,10 +1,10 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import type { CardView } from '@shared/suggestions'
+import type { CardRef, CardView } from '@shared/suggestions'
 import type { QuietPolicy } from '@shared/quiet-mode-settings'
 import { SuggestionCarousel, SuggestionCarouselView, createOfferLatch, quietGate } from './SuggestionCarousel'
-import { carouselReducer, createShownTracker, initialCarousel } from './carousel-model'
+import { carouselReducer, createShownTracker, currentCard, initialCarousel, refOf } from './carousel-model'
 import { AdjustSession, ackShown } from './suggestion-actions'
 import { acceptOutcomeCopy } from './suggestion-copy'
 
@@ -59,6 +59,23 @@ function suggestionsApi(over: Record<string, unknown> = {}) {
     adjust: vi.fn(async () => ({ ok: true, revision: 2 }) as const),
     ...over
   } as unknown as Window['toto']['suggestions']
+}
+
+/** Main's rule in miniature: one shown slot, and accept is honoured only for the card in it, then empties it. */
+function slotApi() {
+  let slot: CardRef | null = null
+  return suggestionsApi({
+    shown: vi.fn(async (ref: CardRef) => {
+      slot = ref
+      return { ok: true } as const
+    }),
+    accept: vi.fn(async (ref: CardRef) => {
+      if (!slot || slot.id !== ref.id || slot.revision !== ref.revision || slot.nonce !== ref.nonce)
+        return { ok: false, reason: 'stale' } as const
+      slot = null
+      return { ok: true, sources: [] } as const
+    })
+  })
 }
 
 describe('suggestion carousel (G69)', () => {
@@ -144,5 +161,34 @@ describe('suggestion carousel (G69)', () => {
       [{ id: card(1).id, revision: 1, nonce: card(1).nonce }],
       [{ id: card(1).id, revision: 2, nonce: card(1).nonce }]
     ])
+  })
+
+  it('a card shown again after Previous is acked again, so Accept is honoured', async () => {
+    const api = slotApi()
+    const tracker = createShownTracker()
+    let state = carouselReducer(initialCarousel(NOW), { type: 'loaded', cards: [card(1), card(2)], lastShownId: null })
+    const ack = () => ackShown(api, tracker, currentCard(state)!)
+    await ack()
+    state = carouselReducer(state, { type: 'next' })
+    await ack()
+    state = carouselReducer(state, { type: 'prev' })
+    await ack()
+    expect(vi.mocked(api.shown).mock.calls.map(([ref]) => ref.id)).toEqual([card(1).id, card(2).id, card(1).id])
+    expect(await api.accept(refOf(card(1)))).toEqual({ ok: true, sources: [] })
+  })
+
+  it('the card the carousel falls back to after an accept is acked again', async () => {
+    const api = slotApi()
+    const tracker = createShownTracker()
+    let state = carouselReducer(initialCarousel(NOW), { type: 'loaded', cards: [card(1), card(2)], lastShownId: null })
+    const ack = () => ackShown(api, tracker, currentCard(state)!)
+    await ack()
+    state = carouselReducer(state, { type: 'next' })
+    await ack()
+    expect(await api.accept(refOf(card(2)))).toEqual({ ok: true, sources: [] })
+    state = carouselReducer(state, { type: 'removed', id: card(2).id })
+    await ack()
+    expect(vi.mocked(api.shown).mock.calls.at(-1)?.[0].id).toBe(card(1).id)
+    expect(await api.accept(refOf(card(1)))).toEqual({ ok: true, sources: [] })
   })
 })
