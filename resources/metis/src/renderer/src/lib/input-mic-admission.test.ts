@@ -238,6 +238,231 @@ describe('interactive microphone admission lifecycle', () => {
     expect(env.mediaDevices.removeEventListener).toHaveBeenCalledWith('devicechange', expect.any(Function))
   })
 
+  it('names only an end during startup as transient, busy, unconfirmed, cancellation and refusal as final', async () => {
+    const env = setup()
+    const { acquireInteractiveMic, isTransientAdmissionFailure } = await import('./input-mic-admission')
+    vi.mocked(window.toto.startInputSession).mockResolvedValueOnce({ ok: false, reason: 'busy' })
+    const busy = await acquireInteractiveMic({ audio: true }, 'conversation').catch((error: unknown) => error)
+    expect(busy).toBeInstanceOf(Error)
+    expect(isTransientAdmissionFailure(busy)).toBe(false)
+
+    const duringStartup = acquireInteractiveMic({ audio: true }, 'conversation')
+    await vi.waitFor(() => expect(env.getUserMedia).toHaveBeenCalledOnce())
+    env.changeDevice()
+    env.capture.resolve(mediaStream(env.track))
+    expect(isTransientAdmissionFailure(await duringStartup.catch((error: unknown) => error))).toBe(true)
+
+    const second = deferred<MediaStream>()
+    env.getUserMedia.mockReturnValueOnce(second.promise)
+    vi.mocked(window.toto.confirmInputSession).mockResolvedValueOnce(false)
+    const unconfirmed = acquireInteractiveMic({ audio: true }, 'conversation')
+    await vi.waitFor(() => expect(env.getUserMedia).toHaveBeenCalledTimes(2))
+    second.resolve(mediaStream(env.track))
+    expect(isTransientAdmissionFailure(await unconfirmed.catch((error: unknown) => error))).toBe(false)
+
+    const controller = new AbortController()
+    controller.abort()
+    const cancelled = await acquireInteractiveMic(
+      { audio: true },
+      'conversation',
+      'deliberate-talk',
+      controller.signal
+    ).catch((error: unknown) => error)
+    expect(isTransientAdmissionFailure(cancelled)).toBe(false)
+    vi.mocked(window.toto.startInputSession).mockResolvedValueOnce({ ok: false, reason: 'unauthorized' })
+    const refused = await acquireInteractiveMic({ audio: true }, 'conversation').catch((error: unknown) => error)
+    expect(isTransientAdmissionFailure(refused)).toBe(false)
+    expect(isTransientAdmissionFailure(new Error('Microphone admission is unavailable for this window.'))).toBe(false)
+  })
+
+  it('hands the revoke reason to the cleanups, and only a preemption or a local end lets a probe come back', async () => {
+    const env = setup()
+    const { acquireInteractiveMic, isTransientAdmissionFailure, isTransientLeaseEnd } = await import(
+      './input-mic-admission'
+    )
+    const pending = acquireInteractiveMic({ audio: true }, 'conversation')
+    await vi.waitFor(() => expect(env.getUserMedia).toHaveBeenCalledOnce())
+    env.capture.resolve(mediaStream(env.track))
+    const admitted = await pending
+    const cleanup = vi.fn()
+    admitted.admission.onRevoke(cleanup)
+    env.revokeInput({ sessionId: lease.sessionId, revision: lease.revision, reason: 'screen-locked' })
+    expect(cleanup).toHaveBeenCalledExactlyOnceWith('screen-locked')
+    const late = vi.fn()
+    admitted.admission.onRevoke(late)
+    expect(late).toHaveBeenCalledExactlyOnceWith('screen-locked')
+
+    const second = deferred<MediaStream>()
+    env.getUserMedia.mockReturnValueOnce(second.promise)
+    const duringStartup = acquireInteractiveMic({ audio: true }, 'conversation')
+    await vi.waitFor(() => expect(env.getUserMedia).toHaveBeenCalledTimes(2))
+    env.revokeInput({ sessionId: lease.sessionId, revision: lease.revision, reason: 'screen-locked' })
+    second.resolve(mediaStream(env.track))
+    const lockedDuringStartup = await duringStartup.catch((error: unknown) => error)
+    expect(lockedDuringStartup).toBeInstanceOf(Error)
+    expect(isTransientAdmissionFailure(lockedDuringStartup)).toBe(false)
+
+    const third = deferred<MediaStream>()
+    env.getUserMedia.mockReturnValueOnce(third.promise)
+    const preemptedDuringStartup = acquireInteractiveMic({ audio: true }, 'conversation')
+    await vi.waitFor(() => expect(env.getUserMedia).toHaveBeenCalledTimes(3))
+    env.revokeInput({ sessionId: lease.sessionId, revision: lease.revision, reason: 'arbitration-preempted' })
+    third.resolve(mediaStream(env.track))
+    expect(isTransientAdmissionFailure(await preemptedDuringStartup.catch((error: unknown) => error))).toBe(true)
+
+    expect(isTransientLeaseEnd(undefined)).toBe(true)
+    expect(isTransientLeaseEnd('arbitration-preempted')).toBe(true)
+    for (const reason of [
+      'user-stop',
+      'cancelled',
+      'owner-replaced',
+      'window-hidden',
+      'auth-revoked',
+      'sign-out',
+      'device-change',
+      'system-suspend',
+      'screen-locked',
+      'shutdown',
+      'renderer-reset'
+    ] as const) {
+      expect(isTransientLeaseEnd(reason)).toBe(false)
+    }
+  })
+
+  it('names every refusal made on behalf of main, and tells lease-end listeners once per lease with the reason', async () => {
+    const env = setup()
+    const { acquireInteractiveMic, isAdmissionRefusal, onInteractiveLeaseEnded } = await import('./input-mic-admission')
+    vi.mocked(window.toto.startInputSession).mockResolvedValueOnce({ ok: false, reason: 'busy' })
+    const busy = await acquireInteractiveMic({ audio: true }, 'conversation').catch((error: unknown) => error)
+    expect(isAdmissionRefusal(busy)).toBe(true)
+    expect(isAdmissionRefusal(new Error('Microphone admission is unavailable for this window.'))).toBe(true)
+    expect(isAdmissionRefusal(new DOMException('Microphone admission was cancelled.', 'AbortError'))).toBe(false)
+    expect(isAdmissionRefusal(new DOMException('Permission denied', 'NotAllowedError'))).toBe(false)
+    expect(isAdmissionRefusal(new Error('boom'))).toBe(false)
+
+    const ended = vi.fn()
+    const off = onInteractiveLeaseEnded(ended)
+    const pending = acquireInteractiveMic({ audio: true }, 'conversation')
+    await vi.waitFor(() => expect(env.getUserMedia).toHaveBeenCalledOnce())
+    env.capture.resolve(mediaStream(env.track))
+    const admitted = await pending
+    await admitted.admission.release()
+    expect(ended).toHaveBeenCalledTimes(1)
+    expect(ended.mock.calls[0]?.[0]).toBeUndefined()
+
+    const second = deferred<MediaStream>()
+    env.getUserMedia.mockReturnValueOnce(second.promise)
+    const next = acquireInteractiveMic({ audio: true }, 'conversation')
+    await vi.waitFor(() => expect(env.getUserMedia).toHaveBeenCalledTimes(2))
+    second.resolve(mediaStream(env.track))
+    const revokable = await next
+    env.revokeInput({ sessionId: lease.sessionId, revision: lease.revision, reason: 'screen-locked' })
+    expect(ended).toHaveBeenCalledTimes(2)
+    expect(ended.mock.calls[1]?.[0]).toBe('screen-locked')
+    await revokable.admission.release()
+    expect(ended).toHaveBeenCalledTimes(2)
+
+    const third = deferred<MediaStream>()
+    env.getUserMedia.mockReturnValueOnce(third.promise)
+    const duringStartup = acquireInteractiveMic({ audio: true }, 'conversation')
+    await vi.waitFor(() => expect(env.getUserMedia).toHaveBeenCalledTimes(3))
+    env.changeDevice()
+    third.resolve(mediaStream(env.track))
+    expect(isAdmissionRefusal(await duringStartup.catch((error: unknown) => error))).toBe(true)
+    expect(ended).toHaveBeenCalledTimes(3)
+
+    off()
+    const fourth = deferred<MediaStream>()
+    env.getUserMedia.mockReturnValueOnce(fourth.promise)
+    vi.mocked(window.toto.confirmInputSession).mockResolvedValueOnce(false)
+    const unconfirmed = acquireInteractiveMic({ audio: true }, 'conversation')
+    await vi.waitFor(() => expect(env.getUserMedia).toHaveBeenCalledTimes(4))
+    fourth.resolve(mediaStream(env.track))
+    expect(isAdmissionRefusal(await unconfirmed.catch((error: unknown) => error))).toBe(true)
+    expect(ended).toHaveBeenCalledTimes(3)
+  })
+
+  it('carries the revoke reason on an unconfirmed capture, and only busy or a preempted confirm may wait for the lease end', async () => {
+    const env = setup()
+    const { acquireInteractiveMic, isAdmissionRefusal, isHeldByAnotherLease } = await import('./input-mic-admission')
+    vi.mocked(window.toto.startInputSession).mockResolvedValueOnce({ ok: false, reason: 'busy' })
+    const busy = await acquireInteractiveMic({ audio: true }, 'conversation').catch((error: unknown) => error)
+    expect(isHeldByAnotherLease(busy)).toBe(true)
+
+    const confirmation = deferred<boolean>()
+    vi.mocked(window.toto.confirmInputSession).mockReturnValueOnce(confirmation.promise)
+    const preempted = acquireInteractiveMic({ audio: true }, 'conversation')
+    await vi.waitFor(() => expect(env.getUserMedia).toHaveBeenCalledOnce())
+    env.capture.resolve(mediaStream(env.track))
+    await vi.waitFor(() => expect(window.toto.confirmInputSession).toHaveBeenCalledOnce())
+    env.revokeInput({ sessionId: lease.sessionId, revision: lease.revision, reason: 'arbitration-preempted' })
+    confirmation.resolve(true)
+    const preemptedDuringConfirm = await preempted.catch((error: unknown) => error)
+    expect(preemptedDuringConfirm).toBeInstanceOf(Error)
+    expect((preemptedDuringConfirm as Error).cause).toBe('arbitration-preempted')
+    expect(isAdmissionRefusal(preemptedDuringConfirm)).toBe(true)
+    expect(isHeldByAnotherLease(preemptedDuringConfirm)).toBe(true)
+
+    const second = deferred<MediaStream>()
+    env.getUserMedia.mockReturnValueOnce(second.promise)
+    const lateConfirmation = deferred<boolean>()
+    vi.mocked(window.toto.confirmInputSession).mockReturnValueOnce(lateConfirmation.promise)
+    const locked = acquireInteractiveMic({ audio: true }, 'conversation')
+    await vi.waitFor(() => expect(env.getUserMedia).toHaveBeenCalledTimes(2))
+    second.resolve(mediaStream(env.track))
+    await vi.waitFor(() => expect(window.toto.confirmInputSession).toHaveBeenCalledTimes(2))
+    env.revokeInput({ sessionId: lease.sessionId, revision: lease.revision, reason: 'screen-locked' })
+    lateConfirmation.resolve(true)
+    const lockedDuringConfirm = await locked.catch((error: unknown) => error)
+    expect((lockedDuringConfirm as Error).cause).toBe('screen-locked')
+    expect(isAdmissionRefusal(lockedDuringConfirm)).toBe(true)
+    expect(isHeldByAnotherLease(lockedDuringConfirm)).toBe(false)
+
+    const third = deferred<MediaStream>()
+    env.getUserMedia.mockReturnValueOnce(third.promise)
+    vi.mocked(window.toto.confirmInputSession).mockResolvedValueOnce(false)
+    const hidden = acquireInteractiveMic({ audio: true }, 'conversation')
+    await vi.waitFor(() => expect(env.getUserMedia).toHaveBeenCalledTimes(3))
+    third.resolve(mediaStream(env.track))
+    const refusedConfirm = await hidden.catch((error: unknown) => error)
+    expect((refusedConfirm as Error).cause).toBeUndefined()
+    expect(isHeldByAnotherLease(refusedConfirm)).toBe(false)
+
+    const fourth = deferred<MediaStream>()
+    env.getUserMedia.mockReturnValueOnce(fourth.promise)
+    const lockedDuringStartup = acquireInteractiveMic({ audio: true }, 'conversation')
+    await vi.waitFor(() => expect(env.getUserMedia).toHaveBeenCalledTimes(4))
+    env.revokeInput({ sessionId: lease.sessionId, revision: lease.revision, reason: 'screen-locked' })
+    fourth.resolve(mediaStream(env.track))
+    expect(isHeldByAnotherLease(await lockedDuringStartup.catch((error: unknown) => error))).toBe(false)
+
+    const fifth = deferred<MediaStream>()
+    env.getUserMedia.mockReturnValueOnce(fifth.promise)
+    const preemptedDuringStartup = acquireInteractiveMic({ audio: true }, 'conversation')
+    await vi.waitFor(() => expect(env.getUserMedia).toHaveBeenCalledTimes(5))
+    env.revokeInput({ sessionId: lease.sessionId, revision: lease.revision, reason: 'arbitration-preempted' })
+    fifth.resolve(mediaStream(env.track))
+    expect(isHeldByAnotherLease(await preemptedDuringStartup.catch((error: unknown) => error))).toBe(false)
+
+    for (const reason of [
+      'window_hidden',
+      'screen_locked',
+      'meeting_reserved',
+      'unauthorized',
+      'shutdown',
+      'invalid_request',
+      'stale_session'
+    ] as const) {
+      vi.mocked(window.toto.startInputSession).mockResolvedValueOnce({ ok: false, reason })
+      const refused = await acquireInteractiveMic({ audio: true }, 'conversation').catch((error: unknown) => error)
+      expect(isAdmissionRefusal(refused)).toBe(true)
+      expect(isHeldByAnotherLease(refused)).toBe(false)
+    }
+    expect(isHeldByAnotherLease(new Error('Microphone admission is unavailable for this window.'))).toBe(false)
+    expect(isHeldByAnotherLease(new DOMException('Microphone admission was cancelled.', 'AbortError'))).toBe(false)
+    expect(isHeldByAnotherLease(new DOMException('Permission denied', 'NotAllowedError'))).toBe(false)
+  })
+
   it('stops and releases the stream when main refuses post-capture confirmation', async () => {
     const env = setup()
     vi.mocked(window.toto.confirmInputSession).mockResolvedValue(false)

@@ -37,6 +37,7 @@ export class InputSessionAuthority {
   #revision = 0
   #closing = false
   #shutdown = false
+  #screenLocked = false
   #token: () => string
   #now: () => number
   #onRevoked?: (owner: TrustedInputOwner, lease: InputSessionLease, reason: InputSessionStopReason) => void
@@ -67,6 +68,9 @@ export class InputSessionAuthority {
     if (this.#closing || this.#shutdown) return { ok: false, reason: 'shutdown' }
     const parsed = InputSessionStartSchema.safeParse(raw)
     if (!parsed.success) return { ok: false, reason: 'invalid_request' }
+    // Nobody asked for the microphone behind the lock screen: an ambient start (the Settings probe) waits for the
+    // unlock. An explicit start is a user action, and the hold chord already sits out the lock on its own.
+    if (this.#screenLocked && parsed.data.activation === 'ambient') return { ok: false, reason: 'screen_locked' }
     if (this.#active && !this.#sameContext(this.#active.owner, owner)) this.hardStop('owner-replaced')
     if (this.#meetingReserved) return { ok: false, reason: 'meeting_reserved' }
     // An explicit push-to-talk command (a hardware-minted voice turn) beats an ambient lease. Nothing preempts an
@@ -178,12 +182,18 @@ export class InputSessionAuthority {
 
   /** Hard stop invalidates admission synchronously and notifies the exact renderer lease owner. */
   hardStop(reason: InputSessionStopReason): void {
+    if (reason === 'screen-locked') this.#screenLocked = true
     this.#revokeActive(reason)
     try {
       this.#onHardStop?.(reason)
     } catch {
       /* authority stays revoked even if an observer fails */
     }
+  }
+
+  /** The power monitor's unlock: ambient starts are admitted again. */
+  noteScreenUnlocked(): void {
+    this.#screenLocked = false
   }
 
   #revokeActive(reason: InputSessionStopReason): void {

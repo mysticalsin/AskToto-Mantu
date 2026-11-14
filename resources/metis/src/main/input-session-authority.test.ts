@@ -146,6 +146,20 @@ describe('InputSessionAuthority', () => {
     })
   })
 
+  it('refuses ambient starts between a screen lock and the unlock, and only those', () => {
+    const sessions = authority()
+    const probe = { source: 'application-probe', purpose: 'conversation', activation: 'ambient' } as const
+    sessions.hardStop('system-suspend')
+    expect(sessions.start(owner, probe).ok).toBe(true)
+    sessions.hardStop('screen-locked')
+    expect(sessions.start(owner, probe)).toEqual({ ok: false, reason: 'screen_locked' })
+    expect(sessions.start(owner, { source: 'push-to-talk', purpose: 'command', activation: 'explicit' }).ok).toBe(true)
+    sessions.hardStop('user-stop')
+    expect(sessions.start(owner, probe)).toEqual({ ok: false, reason: 'screen_locked' })
+    sessions.noteScreenUnlocked()
+    expect(sessions.start(owner, probe).ok).toBe(true)
+  })
+
   it('closes interactive admission on first quit request while preserving meeting reservation for flush', () => {
     const sessions = authority()
     const interactive = sessions.start(owner, {

@@ -38,7 +38,7 @@ export interface InputSessionLifecycleControllerDependencies {
   }
   inputSessionAuthority: Pick<
     InputSessionAuthority,
-    'hardStop' | 'hasMeetingReservation' | 'meetingStartedAt' | 'releaseMeeting'
+    'hardStop' | 'hasMeetingReservation' | 'meetingStartedAt' | 'noteScreenUnlocked' | 'releaseMeeting'
   >
   meetingStartActivationAuthority: Pick<MeetingStartActivationAuthority, 'revokeAll'>
   meetingMicCaptureAuthority: Pick<MeetingMicCaptureAuthority, 'revokeMeeting'>
@@ -68,7 +68,7 @@ export class InputSessionLifecycleController {
   constructor(private readonly deps: InputSessionLifecycleControllerDependencies) {}
 
   installInputPowerLifecycleHooks(
-    register: (event: 'suspend' | 'lock-screen', callback: () => void) => void,
+    register: (event: 'suspend' | 'lock-screen' | 'unlock-screen', callback: () => void) => void,
     setReady: (ready: boolean) => void,
     logger: { error(message: string, error?: unknown): void }
   ): boolean {
@@ -85,6 +85,13 @@ export class InputSessionLifecycleController {
       lockScreenRegistered = true
     } catch (error) {
       logger.error('[input-session] microphone lock-screen revocation hook failed:', error)
+    }
+    // The unlock restores the ambient admission the lock closed. It is not a revocation boundary, so it does not
+    // gate readiness: without it the authority stays closed to ambient starts until the next launch.
+    try {
+      register('unlock-screen', () => this.deps.inputSessionAuthority.noteScreenUnlocked())
+    } catch (error) {
+      logger.error('[input-session] microphone unlock-screen hook failed:', error)
     }
     const ready = suspendRegistered && lockScreenRegistered
     setReady(ready)

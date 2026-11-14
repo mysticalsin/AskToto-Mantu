@@ -249,11 +249,12 @@ function admitCapture(fixture: ReturnType<typeof setup>, startedAt: number): str
   return grant.captureId
 }
 
-type InputPowerLifecycleEvent = 'suspend' | 'lock-screen'
+type InputPowerLifecycleEvent = 'suspend' | 'lock-screen' | 'unlock-screen'
 
 const POWER_HOOK_ERRORS: Record<InputPowerLifecycleEvent, string> = {
   suspend: '[input-session] microphone suspend revocation hook failed:',
-  'lock-screen': '[input-session] microphone lock-screen revocation hook failed:'
+  'lock-screen': '[input-session] microphone lock-screen revocation hook failed:',
+  'unlock-screen': '[input-session] microphone unlock-screen hook failed:'
 }
 const INCOMPLETE_POWER_HOOKS = '[input-session] microphone admission disabled: OS lifecycle hooks are incomplete'
 
@@ -353,8 +354,8 @@ describe('InputSessionLifecycleController', () => {
     const hooks = installPowerHooks(fixture)
 
     expect(hooks.ready).toBe(true)
-    expect(hooks.register.mock.calls.map(([event]) => event)).toEqual(['suspend', 'lock-screen'])
-    expect(hooks.trace).toEqual(['register:suspend', 'register:lock-screen', 'ready:true'])
+    expect(hooks.register.mock.calls.map(([event]) => event)).toEqual(['suspend', 'lock-screen', 'unlock-screen'])
+    expect(hooks.trace).toEqual(['register:suspend', 'register:lock-screen', 'register:unlock-screen', 'ready:true'])
     expect(hooks.setReady).toHaveBeenCalledExactlyOnceWith(true)
     expect(hooks.logger.error).not.toHaveBeenCalled()
   })
@@ -366,11 +367,12 @@ describe('InputSessionLifecycleController', () => {
     const hooks = installPowerHooks(fixture, { suspend: suspendError })
 
     expect(hooks.ready).toBe(false)
-    expect(hooks.register.mock.calls.map(([event]) => event)).toEqual(['suspend', 'lock-screen'])
+    expect(hooks.register.mock.calls.map(([event]) => event)).toEqual(['suspend', 'lock-screen', 'unlock-screen'])
     expect(hooks.trace).toEqual([
       'register:suspend',
       'error:[input-session] microphone suspend revocation hook failed::original',
       'register:lock-screen',
+      'register:unlock-screen',
       'ready:false',
       `error:${INCOMPLETE_POWER_HOOKS}`
     ])
@@ -385,11 +387,12 @@ describe('InputSessionLifecycleController', () => {
     const hooks = installPowerHooks(fixture, { 'lock-screen': lockError })
 
     expect(hooks.ready).toBe(false)
-    expect(hooks.register.mock.calls.map(([event]) => event)).toEqual(['suspend', 'lock-screen'])
+    expect(hooks.register.mock.calls.map(([event]) => event)).toEqual(['suspend', 'lock-screen', 'unlock-screen'])
     expect(hooks.trace).toEqual([
       'register:suspend',
       'register:lock-screen',
       'error:[input-session] microphone lock-screen revocation hook failed::original',
+      'register:unlock-screen',
       'ready:false',
       `error:${INCOMPLETE_POWER_HOOKS}`
     ])
@@ -408,12 +411,13 @@ describe('InputSessionLifecycleController', () => {
     const hooks = installPowerHooks(fixture, { suspend: suspendError, 'lock-screen': lockError })
 
     expect(hooks.ready).toBe(false)
-    expect(hooks.register.mock.calls.map(([event]) => event)).toEqual(['suspend', 'lock-screen'])
+    expect(hooks.register.mock.calls.map(([event]) => event)).toEqual(['suspend', 'lock-screen', 'unlock-screen'])
     expect(hooks.trace).toEqual([
       'register:suspend',
       'error:[input-session] microphone suspend revocation hook failed::original',
       'register:lock-screen',
       'error:[input-session] microphone lock-screen revocation hook failed::original',
+      'register:unlock-screen',
       'ready:false',
       `error:${INCOMPLETE_POWER_HOOKS}`
     ])
@@ -423,6 +427,31 @@ describe('InputSessionLifecycleController', () => {
       [POWER_HOOK_ERRORS['lock-screen'], lockError],
       [INCOMPLETE_POWER_HOOKS]
     ])
+  })
+
+  it('the unlock-screen callback reopens ambient admission that the lock closed', () => {
+    const fixture = setup()
+    const hooks = installPowerHooks(fixture)
+    const probe = { source: 'application-probe', purpose: 'conversation', activation: 'ambient' } as const
+    hooks.callbacks.get('lock-screen')?.()
+    expect(fixture.inputSessionAuthority.start(INPUT_OWNER, probe)).toEqual({ ok: false, reason: 'screen_locked' })
+    hooks.callbacks.get('unlock-screen')?.()
+    expect(fixture.inputSessionAuthority.start(INPUT_OWNER, probe).ok).toBe(true)
+  })
+
+  it('a failed unlock-screen registration is logged and leaves readiness and both boundaries as they are', () => {
+    const fixture = setup()
+    const unlockError = new Error('unlock-screen registration failed')
+    const hooks = installPowerHooks(fixture, { 'unlock-screen': unlockError })
+    expect(hooks.ready).toBe(true)
+    expect(hooks.trace).toEqual([
+      'register:suspend',
+      'register:lock-screen',
+      'register:unlock-screen',
+      'error:[input-session] microphone unlock-screen hook failed::original',
+      'ready:true'
+    ])
+    expect(hooks.logger.error.mock.calls).toEqual([[POWER_HOOK_ERRORS['unlock-screen'], unlockError]])
   })
 
   it.each([

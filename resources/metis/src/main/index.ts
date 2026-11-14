@@ -1561,7 +1561,7 @@ function installInputPowerLifecycleHooks(): boolean {
   return inputSessionLifecycleController.installInputPowerLifecycleHooks(
     (event, callback) => {
       if (event === 'suspend') powerMonitor.on('suspend', callback)
-      else powerMonitor.on('lock-screen', callback)
+      else (powerMonitor as NodeJS.EventEmitter).on(event, callback)
     },
     (ready) => {
       inputPowerLifecycleHooksReady = ready
