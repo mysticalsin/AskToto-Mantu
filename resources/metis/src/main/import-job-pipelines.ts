@@ -247,11 +247,13 @@ export async function finalizeImportJob(
       },
       writeAllowed
     )
+    // cancel() cannot delete a file it does not know about yet, and stopIfPolicyHeld reports a cancelled
+    // attempt as stopped, so the cancel check runs first on every bail-out after the save has landed.
+    if (await host.abandonIfCancelled(job, file)) return
     if (await host.stopIfPolicyHeld(job, attempt)) return
     job.file = file
     job.state = 'saving'
     await host.persist(job, attempt)
-    if (await host.stopIfPolicyHeld(job, attempt)) return
     if (await host.abandonIfCancelled(job, file)) return
     if (await host.stopIfPolicyHeld(job, attempt)) return
     job.state = 'recapping'
@@ -306,7 +308,12 @@ export async function finalizeImportJob(
     if (await host.stopIfPolicyHeld(job, attempt)) return
     await host.removeCheckpoint(job.jobId)
   } catch (error) {
-    if (error instanceof StaleImportJobWriteError) return
+    if (error instanceof StaleImportJobWriteError) {
+      // The 'saving' checkpoint is refused once cancel() has stopped the attempt; the meeting file it
+      // describes is already on disk.
+      if (job.file) await host.abandonIfCancelled(job, job.file)
+      return
+    }
     if (job.state === 'policy-held' || error instanceof ImportRetentionBlockedError) {
       if (job.state !== 'policy-held') await host.holdForPolicy(job)
     } else if (job.state !== 'cancelled') await host.fail(job, message(error))

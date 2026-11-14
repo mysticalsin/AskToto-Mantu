@@ -196,6 +196,13 @@ export class ImportJobRetentionCoordinator {
     this.policyHeldJobIds = this.policyHeldJobIds.filter((id) => id !== job.jobId)
   }
 
+  /** A dismissed job leaves the hold inventory and the durable copy with it, or its saved-import card returns. */
+  forget(jobId: string): void {
+    this.heldJobIds = this.heldJobIds.filter((id) => id !== jobId)
+    this.policyHeldJobIds = this.policyHeldJobIds.filter((id) => id !== jobId)
+    this.durableJobs.delete(jobId)
+  }
+
   async resume(jobId: string, store: ImportJobStore, host: ImportResumeHost): Promise<ImportJob> {
     host.assertAllowed()
     let job = host.jobs.get(jobId)
