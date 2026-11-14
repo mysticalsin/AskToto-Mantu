@@ -20,6 +20,10 @@ export function AnchoredPopover({
   children: ReactNode
 }): JSX.Element | null {
   const ref = useRef<HTMLDivElement>(null)
+  // The owner re-renders often (the overlay polls every second) and passes a fresh onClose each time; read it
+  // through a ref so initial focus and the document listeners run once per open, not once per parent render.
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null)
 
   useLayoutEffect(() => {
@@ -34,12 +38,14 @@ export function AnchoredPopover({
     const first = ref.current?.querySelector<HTMLElement>('button, input, [tabindex]')
     first?.focus()
     const close = (): void => {
-      onClose()
+      onCloseRef.current()
       anchor?.focus()
     }
     const onKey = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') {
         event.preventDefault()
+        // Keep this Escape from the window-level ladder, which would also close Settings or collapse the overlay.
+        event.stopPropagation()
         close()
       }
     }
@@ -53,7 +59,7 @@ export function AnchoredPopover({
       document.removeEventListener('keydown', onKey)
       document.removeEventListener('mousedown', onDown)
     }
-  }, [anchor, onClose])
+  }, [anchor])
 
   if (!anchor) return null
   return (
