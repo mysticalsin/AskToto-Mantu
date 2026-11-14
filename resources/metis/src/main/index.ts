@@ -7523,10 +7523,11 @@ function registerIpc(): void {
       })
       // G46: explicit snapshot and granted documents join the prompt as data; the turn's manifest is recorded (no capture).
       const sent = req.image ? screenObservation.checkSend(req.image) : null
-      await contextGrants?.runtime.prepareTurn(req, manifest.entries(), {
+      const prepared = contextGrants?.runtime.prepareTurn(req, manifest.entries(), {
         redact: s.redactSensitive ? redactSecrets : undefined,
         imageSourceId: sent?.ok ? sent.identity?.sourceId : undefined
       })
+      if (await brain.held(prepared)) return // a cancel or sign-out during the preparation still stops this ask
       // M2-0412: the fleet model policy narrows the org allowlist for ask/chat; CLI providers and 'local'
       // are governed by their own connect/routing toggles and never narrowed.
       const allowed = narrowAllowedForCapability(s, getAllowedProviders(), 'askChat', [...CLI_PROVIDER_IDS, 'local'])
@@ -7535,7 +7536,6 @@ function registerIpc(): void {
       const orgAllowed = getAllowedProviders()
       const route = planAsk({ req, settings: s, allowed, orgAllowed, policy: getActiveModelPolicy(s) })
       if (route.unavailable) return askTurns.fail(req.id, route.unavailable)
-
       // Screen-vision capability. Static per provider, EXCEPT Dust: its ability to read a screenshot depends
       // on the selected agent's underlying model (it uploads the shot as a content fragment), so consult the
       // per-agent capability instead of the static flag. Everything else uses PROVIDERS[p].vision.
