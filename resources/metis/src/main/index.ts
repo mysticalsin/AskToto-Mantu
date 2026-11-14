@@ -5174,9 +5174,8 @@ const trackTimer = <T extends ReturnType<typeof setInterval> | ReturnType<typeof
 }
 
 /**
- * Native notification scheduler: fires a system notification ~1 minute before each calendar event.
- * Polls every 30 s; calendar/meeting-alert.ts owns the cache, edge trigger, dedupe and the 5-minute
- * back-off after an unavailable calendar. Gated on the meetingNotifications setting.
+ * Native notification scheduler: a system notification ~1 minute before each calendar event. Polls every 30 s;
+ * calendar/meeting-alert.ts owns the cache, edge trigger, dedupe and back-off, all bound to the auth generation.
  */
 function startMeetingNotifier(): void {
   if (notifTimer) return
@@ -5184,6 +5183,7 @@ function startMeetingNotifier(): void {
     now: Date.now,
     enabled: () => !!getSettings().meetingNotifications && Notification.isSupported(),
     requireAuth,
+    authGeneration: authSessionGeneration,
     denyIfLimited: () => denyIfLimited('graph-calendar'),
     timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
     fetchToday: calendarToday,

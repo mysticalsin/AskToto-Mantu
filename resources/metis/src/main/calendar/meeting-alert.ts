@@ -17,6 +17,8 @@ export interface MeetingAlertDeps {
   /** The meetingNotifications setting and OS support for notifications. */
   enabled: () => boolean
   requireAuth: () => boolean
+  /** Main's auth identity generation (auth.ts authSessionGeneration): it moves on every sign-out and sign-in. */
+  authGeneration: () => number
   /** The same Graph rate gate the IPC path uses. */
   denyIfLimited: () => boolean
   timeZone: () => string
@@ -28,27 +30,43 @@ export interface MeetingAlertDeps {
 
 /**
  * One tick of the meeting notifier, run on main's 30 s interval (the timer stays in index.ts). Owns the
- * agenda cache, the previous-poll edge trigger and the dedupe set. A consent failure, an error or a thrown
- * fetch is remembered for five minutes, so an unavailable calendar is not re-requested every tick (D9-6).
+ * agenda cache, the previous-poll edge trigger and the dedupe set, all bound to the auth generation. A consent
+ * failure, an error or a thrown fetch is remembered for five minutes, so an unavailable calendar is not
+ * re-requested every tick (D9-6).
  */
 export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> {
   let cache: { events: CalendarEvent[]; ts: number } | null = null
   let backoffUntil = 0
   let prevPollMs = 0
+  let ownerGen: number | null = null
   // Bounded: the notifier polls for the life of the process.
   const notifiedKeys = new BoundedSet<string>(1_000)
 
-  async function todaysEvents(now: number): Promise<CalendarEvent[]> {
+  /** Everything remembered here belongs to one owner: a new generation (sign-out, sign-in) starts over. */
+  function bindOwner(gen: number): void {
+    if (gen === ownerGen) return
+    ownerGen = gen
+    cache = null
+    backoffUntil = 0
+    prevPollMs = 0
+    notifiedKeys.clear()
+  }
+
+  async function todaysEvents(now: number, gen: number): Promise<CalendarEvent[]> {
+    if (!deps.requireAuth()) return []
     if (cache && now - cache.ts <= CACHE_TTL_MS) return cache.events
-    if (now < backoffUntil || !deps.requireAuth() || deps.denyIfLimited()) return []
+    if (now < backoffUntil || deps.denyIfLimited()) return []
+    // The owner may change while the fetch is out; a result from the previous owner is neither kept nor announced.
     try {
       const res = await deps.fetchToday(deps.timeZone())
+      if (deps.authGeneration() !== gen) return []
       if (res.ok && res.events) {
         cache = { events: res.events, ts: now }
         return res.events
       }
       backoffUntil = now + NEGATIVE_TTL_MS
     } catch (e) {
+      if (deps.authGeneration() !== gen) return []
       backoffUntil = now + NEGATIVE_TTL_MS
       deps.warn('[meeting-notifier] tick failed:', e instanceof Error ? e.message : String(e))
     }
@@ -58,7 +76,9 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
   return async () => {
     if (!deps.enabled()) return
     const now = deps.now()
-    const events = await todaysEvents(now)
+    const gen = deps.authGeneration()
+    bindOwner(gen)
+    const events = await todaysEvents(now, gen)
     const prev = prevPollMs
     prevPollMs = now
     for (const ev of events) {
