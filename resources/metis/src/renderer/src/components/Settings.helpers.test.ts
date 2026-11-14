@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { serializeAsrCorrections, parseAsrCorrections, sameAsrCorrections, searchSettingsTabs } from './Settings'
+import { splitAsrCorrections, suggestedAsrNames } from '../lib/asr-corrections'
+import { AsrCorrectionPairSchema, BaseSettingsSchema } from '@shared/ipc'
 
 describe('vocabulary-corrections helpers', () => {
   it('serializes one "heard => correct" line per correction, in order', () => {
@@ -58,6 +60,34 @@ describe('vocabulary-corrections helpers', () => {
       ])
     ).toBe(false) // order matters
     expect(sameAsrCorrections(a, [{ from: 'a', to: 'b' }])).toBe(false)
+  })
+
+  it('parse drops a pair over 80 characters on either side so the saved list always passes the settings schema', () => {
+    const raw = ['acme => Acme', `${'x'.repeat(81)} => y`, `a => ${'y'.repeat(81)}`].join('\n')
+    expect(parseAsrCorrections(raw)).toEqual([{ from: 'acme', to: 'Acme' }])
+    expect(BaseSettingsSchema.shape.asrCorrections.safeParse(parseAsrCorrections(raw)).success).toBe(true)
+    // Boundary: 80 on a side is the schema's own limit and is kept.
+    expect(parseAsrCorrections(`${'x'.repeat(80)} => y\na => ${'y'.repeat(80)}`)).toHaveLength(2)
+  })
+
+  it('names the refused lines by the number the user sees in the textarea', () => {
+    const raw = ['acme => Acme', '', `${'x'.repeat(81)} => y`, 'b => c', `q => ${'z'.repeat(90)}`, 'notyet'].join('\n')
+    expect(splitAsrCorrections(raw)).toEqual({
+      kept: [
+        { from: 'acme', to: 'Acme' },
+        { from: 'b', to: 'c' }
+      ],
+      overLong: [3, 5]
+    })
+  })
+
+  it('suggests only names that fit a correction pair, so every chip can be saved', () => {
+    const long = 'A'.repeat(81)
+    const edge = 'B'.repeat(80)
+    const names = ['Acme', long, edge, 'Mantu']
+    const out = suggestedAsrNames(names, [{ from: 'mantu', to: 'Mantu' }])
+    expect(out).toEqual(['Acme', edge])
+    for (const n of out) expect(AsrCorrectionPairSchema.safeParse({ from: n.toLowerCase(), to: n }).success).toBe(true)
   })
 })
 
