@@ -38,3 +38,9 @@ export function openArtifactPreviewWindow(doc: { title: string; html: string }):
   contents.on('will-redirect', (event) => event.preventDefault())
   void contents.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(doc.html)}`)
 }
+
+/** Ends the preview with the owner it was shown for: the window has no bridge and cannot react to a sign-out itself. */
+export function closeArtifactPreviewWindow(): void {
+  if (current && !current.isDestroyed()) current.destroy()
+  current = null
+}

@@ -1,6 +1,6 @@
 import { clipboard, nativeImage, shell, type IpcMain } from 'electron'
 import { currentPartitionId, onMemoryPartitionChange } from '../../memory-partition/memory-access'
-import { openArtifactPreviewWindow } from '../../windows/artifact-preview-window'
+import { closeArtifactPreviewWindow, openArtifactPreviewWindow } from '../../windows/artifact-preview-window'
 import { registerArtifactsIpc } from '../../ipc/artifacts-ipc'
 import { saveNoteWithEffects } from '../../note-save'
 import { createAnswerNoteSaver } from './answer-note'
@@ -20,7 +20,7 @@ const DRAG_ICON_PNG =
 
 /**
  * The app's G53 composition: the in-memory artifact registry for the active memory partition, its service and IPC.
- * The single place that touches electron for artifacts. Records end with the owner.
+ * The single place that touches electron for artifacts. Records and the preview window end with the owner.
  */
 export function composeArtifacts(deps: ComposeArtifactsDeps): { registry: ArtifactRegistry } {
   const registry = createArtifactRegistry({ owner: currentPartitionId, fs: nodeArtifactFs, now: Date.now })
@@ -47,6 +47,9 @@ export function composeArtifacts(deps: ComposeArtifactsDeps): { registry: Artifa
       clipboard.writeImage(image)
     }
   })
-  onMemoryPartitionChange(() => registry.clear())
+  onMemoryPartitionChange(() => {
+    registry.clear()
+    closeArtifactPreviewWindow() // the preview shows the owner's file; it ends with the owner, like the records
+  })
   return { registry }
 }
