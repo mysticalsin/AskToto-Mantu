@@ -447,6 +447,7 @@ describe('interactive microphone admission lifecycle', () => {
     for (const reason of [
       'window_hidden',
       'screen_locked',
+      'system_suspend',
       'meeting_reserved',
       'unauthorized',
       'shutdown',

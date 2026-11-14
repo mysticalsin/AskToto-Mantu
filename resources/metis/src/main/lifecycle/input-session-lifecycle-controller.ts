@@ -38,7 +38,12 @@ export interface InputSessionLifecycleControllerDependencies {
   }
   inputSessionAuthority: Pick<
     InputSessionAuthority,
-    'hardStop' | 'hasMeetingReservation' | 'meetingStartedAt' | 'noteScreenUnlocked' | 'releaseMeeting'
+    | 'hardStop'
+    | 'hasMeetingReservation'
+    | 'meetingStartedAt'
+    | 'noteScreenUnlocked'
+    | 'noteSystemResumed'
+    | 'releaseMeeting'
   >
   meetingStartActivationAuthority: Pick<MeetingStartActivationAuthority, 'revokeAll'>
   meetingMicCaptureAuthority: Pick<MeetingMicCaptureAuthority, 'revokeMeeting'>
@@ -68,7 +73,7 @@ export class InputSessionLifecycleController {
   constructor(private readonly deps: InputSessionLifecycleControllerDependencies) {}
 
   installInputPowerLifecycleHooks(
-    register: (event: 'suspend' | 'lock-screen' | 'unlock-screen', callback: () => void) => void,
+    register: (event: 'suspend' | 'lock-screen' | 'unlock-screen' | 'resume', callback: () => void) => void,
     setReady: (ready: boolean) => void,
     logger: { error(message: string, error?: unknown): void }
   ): boolean {
@@ -86,12 +91,18 @@ export class InputSessionLifecycleController {
     } catch (error) {
       logger.error('[input-session] microphone lock-screen revocation hook failed:', error)
     }
-    // The unlock restores the ambient admission the lock closed. It is not a revocation boundary, so it does not
-    // gate readiness: without it the authority stays closed to ambient starts until the next launch.
+    // The unlock and the resume restore the ambient admission the lock or the suspend closed. They are not
+    // revocation boundaries, so they do not gate readiness: without them the authority stays closed to ambient
+    // starts until the next launch.
     try {
       register('unlock-screen', () => this.deps.inputSessionAuthority.noteScreenUnlocked())
     } catch (error) {
       logger.error('[input-session] microphone unlock-screen hook failed:', error)
+    }
+    try {
+      register('resume', () => this.deps.inputSessionAuthority.noteSystemResumed())
+    } catch (error) {
+      logger.error('[input-session] microphone resume hook failed:', error)
     }
     const ready = suspendRegistered && lockScreenRegistered
     setReady(ready)
