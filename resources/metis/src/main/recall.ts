@@ -741,7 +741,7 @@ export const setMeetingConfidential = serialisedByMeeting(
  * is returned in `skipped` instead of being unlinked, so what the confirmation counted and what the
  * wipe removes can never diverge.
  * `ownerCurrent` (the data-rights erasure passes it) is read before each file and again before its memory
- * tombstone: once it is false the file lands in `failed`.
+ * tombstone: once it is false the file lands in `failed`, and the index stays for that owner's next run.
  */
 export async function deleteAllMeetings(ownerCurrent: () => boolean = () => true): Promise<{
   ok: boolean
@@ -783,11 +783,9 @@ export async function deleteAllMeetings(ownerCurrent: () => boolean = () => true
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') failed.push(file)
     }
   }
-  try {
-    await removeMeetingFile(folder, 'index.md') // recreated fresh (header-only) on the next save
-  } catch {
-    /* best-effort — a missing/unwritable index doesn't fail the overall wipe */
-  }
+  // The index (header-only, recreated on the next save) goes with the files; a sweep the owner left keeps it for them.
+  // Best-effort: a missing or unwritable index does not fail the wipe.
+  if (ownerCurrent()) await removeMeetingFile(folder, 'index.md').catch(() => undefined)
   return { ok: failed.length === 0, deleted, failed, skipped }
 }
 

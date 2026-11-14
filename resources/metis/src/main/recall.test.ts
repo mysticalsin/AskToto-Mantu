@@ -379,6 +379,7 @@ describe('recall — deleteAllMeetings', () => {
     expect(r.deleted).toBe(2)
     expect(existsSync(f1)).toBe(false)
     expect(existsSync(f2)).toBe(false)
+    expect(existsSync(join(folder, 'index.md'))).toBe(false)
     expect((await listMeetings()).length).toBe(0)
   })
 
@@ -450,6 +451,24 @@ describe('recall — deleteAllMeetings', () => {
         .mock.calls.map(([file]) => basename(file))
         .sort()
     ).toEqual([basename(f1), basename(f2)].sort())
+  })
+
+  it('keeps the index for the next run of the owner who left during the sweep', async () => {
+    const base: SaveMeeting = {
+      title: 'M',
+      mode: 'meeting',
+      startedAt: 1_700_000_000_000,
+      lines: [],
+      recap: 'r'
+    }
+    await saveMeeting(testSettings, { ...base, title: 'One', startedAt: 1_700_000_000_000 })
+    await saveMeeting(testSettings, { ...base, title: 'Two', startedAt: 1_700_000_100_000 })
+    expect(existsSync(join(folder, 'index.md'))).toBe(true)
+
+    let checks = 0
+    const r = await deleteAllMeetings(() => checks++ === 0)
+    expect(r.ok).toBe(false)
+    expect(existsSync(join(folder, 'index.md'))).toBe(true)
   })
 })
 
