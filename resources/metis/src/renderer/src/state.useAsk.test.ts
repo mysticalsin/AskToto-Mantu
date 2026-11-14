@@ -929,4 +929,51 @@ describe('G54 composer attachments ride only the owner typed send', () => {
     expect(lastSent()).not.toHaveProperty('attachmentIds')
     expect(heldIds()).toEqual(['bbbbbbbb'])
   })
+
+  it('Retry resends the files its first send carried and takes nothing new from the composer', async () => {
+    const view = renderAsk()
+    await attach('aaaaaaaa')
+    const id = view.result.run({ mode: 'answer', prompt: 'What does the file say?', inputOrigin: 'user-typed' })
+    await host.__settle()
+    expect(lastSent()).toMatchObject({ attachmentIds: ['aaaaaaaa'], attachmentConversationKey: 'dock' })
+    expect(heldIds()).toEqual([])
+
+    // The ask fails after main consumed the file; a second file is attached before Retry.
+    toto.__fireError({ id, message: 'The provider refused the request.' })
+    await host.__settle()
+    await attach('bbbbbbbb')
+    view.result.retry()
+    await host.__settle()
+    expect(lastSent()).toMatchObject({
+      prompt: 'What does the file say?',
+      attachmentIds: ['aaaaaaaa'],
+      attachmentConversationKey: 'dock'
+    })
+    expect(heldIds()).toEqual(['bbbbbbbb'])
+
+    // Go deeper is a follow-up on the conversation as it is now: it carries no file, and Retry of that send
+    // replays it file-free. The second file waits for the owner's next typed question.
+    view.result.deeper()
+    await host.__settle()
+    expect(lastSent()).toMatchObject({ depth: 'deeper' })
+    expect(lastSent()).not.toHaveProperty('attachmentIds')
+    view.result.retry()
+    await host.__settle()
+    expect(lastSent()).toMatchObject({ depth: 'deeper' })
+    expect(lastSent()).not.toHaveProperty('attachmentIds')
+    expect(heldIds()).toEqual(['bbbbbbbb'])
+  })
+
+  it('Retry after a completed answer resends its files too, so main can say they are gone', async () => {
+    const view = renderAsk()
+    await attach('cccccccc')
+    const id = view.result.run({ mode: 'answer', prompt: 'Summarise the file', inputOrigin: 'user-typed' })
+    await host.__settle()
+    toto.__fireDone({ id })
+    await host.__settle()
+    view.result.retry()
+    await host.__settle()
+    expect(lastSent()).toMatchObject({ attachmentIds: ['cccccccc'], attachmentConversationKey: 'dock' })
+    expect(heldIds()).toEqual([])
+  })
 })
