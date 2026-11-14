@@ -11,7 +11,7 @@ import {
   symlinkSync
 } from 'node:fs'
 import { rename as renameAsync, unlink as unlinkAsync } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { generateKeyPairSync, privateDecrypt, createDecipheriv, constants } from 'node:crypto'
 import { app, safeStorage } from 'electron'
@@ -30,8 +30,10 @@ import {
   writeSaved,
   resolveMeetingsFolder,
   meetingDurationMin,
-  decryptToTemp
+  decryptToTemp,
+  decryptMeetingToTempAsync
 } from './transcripts'
+import { removeMeetingFile } from './meeting-files'
 import { formatTranscript } from './features/meetings/transcript-format'
 import { useStorageForTests } from './infra/storage/meetings-storage'
 import type { SaveMeeting, Settings } from '@shared/ipc'
@@ -1634,5 +1636,69 @@ describe('meetingDurationMin — span is correct under both timestamp convention
   it('a single-line meeting is a zero span, floored to 1; an empty meeting is 0', () => {
     expect(meetingDurationMin({ startedAt: 1, lines: [{ t: 5_000 }] })).toBe(1)
     expect(meetingDurationMin({ startedAt: 1, lines: [] })).toBe(0)
+  })
+})
+
+describe('decrypted temp copies follow their meeting', () => {
+  let folder: string
+  let tempDir: string
+  let settings: Settings
+
+  beforeEach(() => {
+    folder = mkdtempSync(join(tmpdir(), 'asktoto-temp-copy-test-'))
+    tempDir = mkdtempSync(join(tmpdir(), 'asktoto-temp-copy-temp-'))
+    settings = { ...baseSettings(), meetingsFolder: folder }
+    vi.mocked(renameAsync).mockImplementation(async (src, dest) => renameSync(src, dest))
+    const sandbox = process.env.ASKTOTO_TEST_SANDBOX_ROOT ?? '/tmp/asktoto-test-fallback'
+    ;(app.getPath as ReturnType<typeof vi.fn>).mockImplementation((name: string) => {
+      if (name === 'temp') return tempDir
+      if (name === 'userData') return join(sandbox, 'userdata')
+      if (name === 'documents') return join(sandbox, 'documents')
+      return join(sandbox, name)
+    })
+  })
+
+  afterEach(() => {
+    rmSync(folder, { recursive: true, force: true })
+    rmSync(tempDir, { recursive: true, force: true })
+    vi.restoreAllMocks()
+  })
+
+  const saveEncryptedMeeting = async (): Promise<string> => {
+    vi.spyOn(safeStorage, 'encryptString').mockImplementation((v: string) =>
+      Buffer.from('B64:' + Buffer.from(v, 'utf8').toString('base64'))
+    )
+    vi.spyOn(safeStorage, 'decryptString').mockImplementation((b: Buffer) => {
+      const s = b.toString('utf8')
+      return s.startsWith('B64:') ? Buffer.from(s.slice(4), 'base64').toString('utf8') : s
+    })
+    return saveMeeting({ ...settings, encryptTranscripts: true } as Settings, {
+      title: 'Temp copy meeting',
+      mode: 'meeting',
+      startedAt: 1_700_000_000_000,
+      lines: [{ speaker: 'them', text: 'TEMP-COPY-SECRET', t: 1_700_000_000_000 }],
+      recap: ''
+    })
+  }
+
+  it('the copy made for History Open goes when its meeting file is removed', async () => {
+    const file = await saveEncryptedMeeting()
+    const tmp = await decryptMeetingToTempAsync(file, readFileSync(file))
+    expect(readFileSync(tmp, 'utf8')).toContain('TEMP-COPY-SECRET')
+
+    await removeMeetingFile(dirname(file), basename(file))
+
+    expect(existsSync(tmp)).toBe(false)
+    expect(existsSync(file)).toBe(false)
+  })
+
+  it('the synchronous Open path registers its copy the same way', async () => {
+    const file = await saveEncryptedMeeting()
+    const tmp = decryptToTemp(file)
+    expect(readFileSync(tmp, 'utf8')).toContain('TEMP-COPY-SECRET')
+
+    await removeMeetingFile(dirname(file), basename(file))
+
+    expect(existsSync(tmp)).toBe(false)
   })
 })
