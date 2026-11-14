@@ -396,62 +396,78 @@ export function streamDust(opts: StreamOptions): StreamHandle {
       await pending.catch(() => {})
     }
 
-    // Dust may replay this request internally after auth refresh without re-entering main's attempt().
-    // Refresh main-owned context immediately before building any outbound message.
-    await opts.beforeProviderAttempt?.()
-    const messageBody = {
-      content: preamble + userText(opts.req),
-      mentions: [{ configurationId: opts.model }],
-      context: dustContext()
+    // Release the creation gate no matter how this attempt settles: a thrown exception, or an ask that ends up
+    // reusing a conversation created elsewhere, would otherwise leave the gate permanently pending and
+    // deadlock every future Dust request in this mode (resetDustConversation never touches this gate).
+    const releaseGate = (): void => {
+      if (!releaseCreationGate) return
+      ;(releaseCreationGate as () => void)()
+      releaseCreationGate = null
+      creationInFlight.delete(cacheKey)
     }
     let conversation: unknown
     let messageSId: string
-    const reusable = cachedConversation()
-    if (reusable) {
-      // Screen question on an ongoing conversation: postUserMessage takes no attachment, so the screenshot
-      // is attached to the conversation via its own content fragment first, then the message follows.
-      if (screenshotFragment) {
-        const frag = await api.postContentFragment({
+    try {
+      // Dust may replay this request internally after auth refresh without re-entering main's attempt().
+      // Refresh main-owned context immediately before building any outbound message.
+      await opts.beforeProviderAttempt?.()
+      const messageBody = {
+        content: preamble + userText(opts.req),
+        mentions: [{ configurationId: opts.model }],
+        context: dustContext()
+      }
+      const reusable = cachedConversation()
+      if (reusable) {
+        // This ask claimed a conversation created elsewhere (e.g. the prewarm), so nobody must wait on it.
+        releaseGate()
+        // Screen question on an ongoing conversation: postUserMessage takes no attachment, so the screenshot
+        // is attached to the conversation via its own content fragment first, then the message follows.
+        if (screenshotFragment) {
+          const frag = await api.postContentFragment({
+            conversationId: reusable.conversationId,
+            contentFragment: screenshotFragment,
+            signal: controller.signal
+          })
+          if (frag.isErr()) {
+            // A cancelled ask says nothing about the conversation, so the meeting thread stays cached.
+            if (controller.signal.aborted) return
+            if (await retryIfAuth(frag.error)) return
+            // Stale/deleted conversation — fall back to a fresh one (which attaches the fragment at create).
+            activeConversations.delete(cacheKey)
+            return run(creds, allowRetry)
+          }
+        }
+        // Same meeting, same agent — continue the existing conversation instead of starting cold.
+        const posted = await api.postUserMessage({
           conversationId: reusable.conversationId,
-          contentFragment: screenshotFragment,
+          message: messageBody,
           signal: controller.signal
         })
-        if (frag.isErr()) {
-          if (await retryIfAuth(frag.error)) return
-          // Stale/deleted conversation — fall back to a fresh one (which attaches the fragment at create).
+        if (posted.isErr()) {
+          if (controller.signal.aborted) return
+          // Auth first, WITHOUT dropping the cached conversation: an expired token says nothing about the
+          // conversation's validity, and clearing it here made the auth retry abandon the meeting thread
+          // and open a second Dust conversation (losing all accumulated meeting context).
+          if (await retryIfAuth(posted.error)) return
+          // Non-auth failure: the cached conversation may have expired/been deleted server-side — fall
+          // back to a fresh one rather than failing the whole ask over a stale cache entry.
           activeConversations.delete(cacheKey)
           return run(creds, allowRetry)
         }
-      }
-      // Same meeting, same agent — continue the existing conversation instead of starting cold.
-      const posted = await api.postUserMessage({
-        conversationId: reusable.conversationId,
-        message: messageBody,
-        signal: controller.signal
-      })
-      if (posted.isErr()) {
-        // Auth first, WITHOUT dropping the cached conversation: an expired token says nothing about the
-        // conversation's validity, and clearing it here made the auth retry abandon the meeting thread
-        // and open a second Dust conversation (losing all accumulated meeting context).
-        if (await retryIfAuth(posted.error)) return
-        // Non-auth failure: the cached conversation may have expired/been deleted server-side — fall
-        // back to a fresh one rather than failing the whole ask over a stale cache entry.
-        activeConversations.delete(cacheKey)
-        return run(creds, allowRetry)
-      }
-      const fetched = await api.getConversation({ conversationId: reusable.conversationId, signal: controller.signal })
-      if (fetched.isErr()) {
-        activeConversations.delete(cacheKey)
-        return fail(fetched.error.message)
-      }
-      conversation = fetched.value
-      messageSId = posted.value.sId
-      auditLog('dust.conversation', { action: 'reused' })
-    } else {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      let created: any
-      try {
-        created = await api.createConversation({
+        const fetched = await api.getConversation({
+          conversationId: reusable.conversationId,
+          signal: controller.signal
+        })
+        if (fetched.isErr()) {
+          if (controller.signal.aborted) return
+          activeConversations.delete(cacheKey)
+          return fail(fetched.error.message)
+        }
+        conversation = fetched.value
+        messageSId = posted.value.sId
+        auditLog('dust.conversation', { action: 'reused' })
+      } else {
+        const created = await api.createConversation({
           title: null,
           visibility: 'unlisted',
           message: messageBody,
@@ -459,35 +475,30 @@ export function streamDust(opts: StreamOptions): StreamHandle {
           ...(screenshotFragment ? { contentFragment: screenshotFragment } : {}),
           signal: controller.signal
         })
-      } finally {
-        // Release the creation gate no matter how this attempt settles — including a thrown exception,
-        // which the happy-path-only release this replaced would have left permanently pending, deadlocking
-        // every future Dust request in this app session (resetDustConversation never touches this gate).
-        if (releaseCreationGate) {
-          ;(releaseCreationGate as () => void)()
-          creationInFlight.delete(cacheKey)
+        releaseGate()
+        if (created.isErr()) {
+          if (await retryIfAuth(created.error)) return
+          return fail(created.error.message)
         }
+        conversation = created.value.conversation
+        messageSId = created.value.message.sId
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const sId = (conversation as any)?.sId
+        // A fresh-conversation request must not hijack the meeting's cache with its throwaway thread.
+        // Nor may a request that straddled a meeting-boundary reset (epoch changed while we awaited
+        // createConversation) repopulate the cache with the now-stale previous meeting's conversation.
+        if (sId && !opts.freshConversation && epochAtStart === conversationEpoch && !controller.signal.aborted) {
+          activeConversations.set(cacheKey, {
+            conversationId: sId,
+            workspaceId,
+            agentId: opts.model,
+            createdAt: Date.now()
+          })
+        }
+        auditLog('dust.conversation', { action: opts.freshConversation ? 'created-isolated' : 'created' })
       }
-      if (created.isErr()) {
-        if (await retryIfAuth(created.error)) return
-        return fail(created.error.message)
-      }
-      conversation = created.value.conversation
-      messageSId = created.value.message.sId
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const sId = (conversation as any)?.sId
-      // A fresh-conversation request must not hijack the meeting's cache with its throwaway thread.
-      // Nor may a request that straddled a meeting-boundary reset (epoch changed while we awaited
-      // createConversation) repopulate the cache with the now-stale previous meeting's conversation.
-      if (sId && !opts.freshConversation && epochAtStart === conversationEpoch && !controller.signal.aborted) {
-        activeConversations.set(cacheKey, {
-          conversationId: sId,
-          workspaceId,
-          agentId: opts.model,
-          createdAt: Date.now()
-        })
-      }
-      auditLog('dust.conversation', { action: opts.freshConversation ? 'created-isolated' : 'created' })
+    } finally {
+      releaseGate()
     }
     let streamed = await api.streamAgentAnswerEvents({
       conversation,
