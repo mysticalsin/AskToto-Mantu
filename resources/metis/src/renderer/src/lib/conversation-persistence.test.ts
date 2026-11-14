@@ -243,4 +243,33 @@ describe('conversation persistence for the Ask surface (G49)', () => {
     await vi.advanceTimersByTimeAsync(1000)
     expect(r.bridge.draftSet).not.toHaveBeenCalled()
   })
+
+  it("a refusal answered to the previous owner's append does not drop what the next owner holds", async () => {
+    let release: (v: Awaited<ReturnType<ConversationBridge['append']>>) => void = () => undefined
+    const slow = new Promise<Awaited<ReturnType<ConversationBridge['append']>>>((resolve) => (release = resolve))
+    const r = rig({ append: vi.fn().mockReturnValueOnce(slow) })
+    await r.controller.start('sys-general', 'signed-in:Work:a@x')
+    const pending = r.controller.record('sys-general', 'run-a', 'q', 'a')
+    // B replaces A while A's append is still out: B's own thread, turns and draft are bound.
+    ;(r.bridge.open as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      ok: true,
+      conversation: view(CID2),
+      created: false
+    })
+    await r.controller.start('sys-general', 'signed-in:Work:b@x')
+    expect(r.state.ids.at(-1)).toBe(CID2)
+    expect(r.state.input).toBe('half-typed')
+    // Main serves A's append once B's partition is the one in force and refuses it as stale.
+    release({ ok: false, reason: 'stale' })
+    await pending
+    expect(r.state.ids.at(-1)).toBe(CID2)
+    expect(r.state.history.current).toEqual([
+      { role: 'user', content: 'q1' },
+      { role: 'assistant', content: 'a1' }
+    ])
+    expect(r.state.input).toBe('half-typed')
+    r.controller.inputChanged('b types')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(r.bridge.draftSet).toHaveBeenCalledWith(CID2, 'b types')
+  })
 })
