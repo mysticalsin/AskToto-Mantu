@@ -218,6 +218,8 @@ let buildFenceCount = 0
 let buildFenceWait: Promise<void> | null = null
 let releaseBuildFenceWait: (() => void) | null = null
 let lastError: string | null = null
+// Bumped by every purge, read by the build in flight so it can discard what it wrote.
+let graphPurgeGeneration = 0
 
 export async function graphifyStatus(): Promise<GraphStatus> {
   const s = getSettings()
@@ -348,6 +350,7 @@ async function runGraphBuild(incremental: boolean): Promise<GraphStatus> {
   // This must precede the asynchronous confidentiality check too: a transcript discard joins a build
   // already admitted by the debounce timer before it removes that build's source file.
   building = true
+  const generationAtStart = graphPurgeGeneration
   lastError = null
   try {
     // Confidentiality fail-closed: never feed a confidential meeting into the graph (QA #10).
@@ -396,6 +399,12 @@ async function runGraphBuild(incremental: boolean): Promise<GraphStatus> {
   } catch (e) {
     lastError = e instanceof Error ? e.message : String(e)
   } finally {
+    // A purge that landed while the runner worked (a meeting delete, the retention sweep, Delete everything
+    // or an erasure) wins: the build read notes that are gone, so what it wrote is removed and not reported.
+    if (graphPurgeGeneration !== generationAtStart) {
+      purgeGraphArtifacts()
+      lastError = null
+    }
     building = false
   }
   return graphifyStatus()
@@ -593,9 +602,10 @@ export function graphHtml(): string | null {
  * graph.html renders them, manifest.json names them — leaking exactly the meeting content the
  * encryption is meant to protect. Best-effort: never throws (a failed unlink must not crash the
  * settings write that triggered it). Returns whether anything was actually removed, so a caller only
- * audit-logs `graph.purged` for a purge that really happened.
+ * audit-logs `graph.purged` for a purge that really happened. It also marks any build in flight as stale.
  */
 export function purgeGraphArtifacts(): boolean {
+  graphPurgeGeneration += 1
   let removed = false
   for (const p of [graphJsonPath(), graphHtmlPath(), runnerOutDir()]) {
     try {
