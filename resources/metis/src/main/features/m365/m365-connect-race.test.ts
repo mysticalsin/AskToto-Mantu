@@ -117,3 +117,21 @@ describe('empty-username account [REVIEW-S1213-F10-a]', () => {
     expect(existsSync(t.file)).toBe(false)
   })
 })
+
+describe('status() while a Connect waits for the browser step', () => {
+  it('reports the running consent, then the final state once the browser step ends', async () => {
+    let during: Awaited<ReturnType<M365Account['status']>> | null = null
+    const t = build(async (account, url) => {
+      during = await account().status()
+      void fetch(redirectFor(url))
+    })
+    const r = await t.account.connect({ mail: true })
+    expect(during).toEqual({ status: 'not_connected', grantedScopes: [], connecting: true })
+    expect(r.status).toBe('connected')
+    expect(await t.account.status()).toMatchObject({
+      status: 'connected',
+      grantedScopes: expect.arrayContaining(['Mail.Read'])
+    })
+    expect((await t.account.status()).connecting).toBeUndefined()
+  })
+})

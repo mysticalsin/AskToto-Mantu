@@ -7,6 +7,9 @@ import { CONSENT_CARD, SOURCE_TOGGLES, consentScopes, selectedSources, statusCop
 const btn =
   'no-drag cl-focus rounded-[8px] border border-[var(--cl-input)] bg-white/[0.04] px-3 py-1.5 text-[12px] text-[color:var(--cl-foreground)] hover:bg-white/[0.08] disabled:opacity-50'
 
+/** How long the card waits before reading main's status again while a consent is reported as running. */
+const M365_CONNECT_POLL_MS = 2_000
+
 /**
  * Microsoft 365 connection (CAP-30). Main owns every decision; this card explains what is asked, runs connect /
  * disconnect and shows the honest state. All text comes from m365-copy.ts (closed vocabulary), never from the network.
@@ -28,6 +31,21 @@ export function M365ConnectSection(): JSX.Element {
   useEffect(() => {
     void reload()
   }, [reload])
+  // Main owns the consent and never pushes its end, so a view that reports it is read again after a pause.
+  // Keying on the view arms one timer per reply: the chain stops at the first reply without the flag, and unmount clears it.
+  useEffect(() => {
+    if (!view.connecting) return
+    let cancelled = false
+    const t = window.setTimeout(() => {
+      void window.toto.m365.status().then((r) => {
+        if (!cancelled && r.ok) setView(r.view)
+      })
+    }, M365_CONNECT_POLL_MS)
+    return () => {
+      cancelled = true
+      window.clearTimeout(t)
+    }
+  }, [view])
 
   const run = async (op: () => Promise<M365ViewResponse>): Promise<void> => {
     setBusy(true)
@@ -54,6 +72,7 @@ export function M365ConnectSection(): JSX.Element {
 
   const copy = statusCopy(view)
   const connected = view.status === 'connected'
+  const waiting = busy || view.connecting === true
   return (
     <Section
       title="Microsoft 365"
@@ -90,7 +109,7 @@ export function M365ConnectSection(): JSX.Element {
                 id={`m365-${t.source}`}
                 className="no-drag cl-focus mt-0.5"
                 checked={sel[t.source]}
-                disabled={busy || connected}
+                disabled={waiting || connected}
                 onChange={(e) => setSel({ ...sel, [t.source]: e.target.checked })}
               />
               <label htmlFor={`m365-${t.source}`}>
@@ -113,10 +132,10 @@ export function M365ConnectSection(): JSX.Element {
             <button
               type="button"
               className={btn}
-              disabled={busy}
+              disabled={waiting}
               onClick={() => void run(() => window.toto.m365.connect(selectedSources(sel)))}
             >
-              {busy ? 'Waiting for Microsoft…' : 'Connect Microsoft 365'}
+              {waiting ? 'Waiting for Microsoft…' : 'Connect Microsoft 365'}
             </button>
           )}
           {copy.actions.includes('copy_admin_link') && (
@@ -125,7 +144,12 @@ export function M365ConnectSection(): JSX.Element {
             </button>
           )}
           {copy.actions.includes('disconnect') && (
-            <button type="button" className={btn} disabled={busy} onClick={() => void run(window.toto.m365.disconnect)}>
+            <button
+              type="button"
+              className={btn}
+              disabled={waiting}
+              onClick={() => void run(window.toto.m365.disconnect)}
+            >
               Disconnect
             </button>
           )}
