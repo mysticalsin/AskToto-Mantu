@@ -2516,6 +2516,30 @@ describe('Review during the drain is not abandoned by another meeting', () => {
     expect(s.ctx.copilotHistoryRef.current).toEqual([]) // the queued New meeting start carries no seed
   })
 
+  it('the queued start that lands after a dropped Resume clears the past meeting it left behind', () => {
+    const s = stopHost()
+    s.endReview()
+    s.newMeeting() // the first start of this drain is queued on it
+    s.ctx.pastMeeting = { recap: 'Earlier synthetic recap.' }
+    s.resumePastMeeting() // dropped: the queued start wins and the Review stays for now
+    expect(s.ctx.setPastMeeting).not.toHaveBeenCalled()
+    s.live.push(drainTail)
+    for (const onDrained of s.stops.splice(0)) onDrained('drained')
+    expect(s.listen.start).toHaveBeenCalledTimes(1)
+    expect(s.ctx.setPastMeeting).toHaveBeenCalledExactlyOnceWith(null) // the landed start owns the view, so the old Review too
+  })
+
+  it('New meeting from a past-meeting Review with no drain running clears the past meeting before it starts', () => {
+    const s = stopHost()
+    s.listen.listening = false // nothing draining
+    s.listen.lines = []
+    s.ctx.pastMeeting = { recap: 'Earlier synthetic recap.' }
+    s.newMeeting()
+    expect(s.listen.start).toHaveBeenCalledTimes(1)
+    expect(s.ctx.setPastMeeting).toHaveBeenCalledExactlyOnceWith(null)
+    expect(s.ctx.copilotHistoryRef.current).toEqual([]) // New meeting never seeds from the past recap
+  })
+
   it('Resume whose start opens the cloud consent prompt keeps its recap seed for the accepted start', () => {
     const s = stopHost()
     s.listen.listening = false // nothing draining: the only wait is the consent prompt

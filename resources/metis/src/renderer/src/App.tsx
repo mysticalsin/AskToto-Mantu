@@ -2198,10 +2198,10 @@ export function App(): JSX.Element {
           void persistLiveMeetingOnExitRef.current?.(snapshot)
         })
       }
-      // The rescue above captured the old owner synchronously. Nothing from it may attach to the meeting
-      // whose start id is about to replace it.
+      // The rescue captured the old owner synchronously; nothing from it may attach to the next start id.
       liveRecapTargetRef.current = null
       setView('copilot')
+      setPastMeeting(null) // the Review being left, live or past, must not come back on the next Stop
       setCollapsed(false)
       meetingStartRef.current = nextMeetingStart(meetingStartRef.current)
       retireSpeculativeMeeting()
