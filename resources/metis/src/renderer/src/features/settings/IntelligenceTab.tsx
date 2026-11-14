@@ -425,6 +425,9 @@ export function OperatorMcpServersSection(): JSX.Element | null {
   )
 }
 
+/** How long the knowledge graph card waits before reading main's build status again while a build is reported. */
+const GRAPH_BUILD_POLL_MS = 3_000
+
 export function GraphSection({
   settings,
   patch
@@ -437,6 +440,21 @@ export function GraphSection({
   const [rebuildErr, setRebuildErr] = useState<string | null>(null)
   const refresh = (): void => void window.toto.graphifyStatus().then(setStatus)
   useEffect(refresh, [settings.graphifyEnabled])
+  // Main owns the build flag and never pushes it, so a snapshot that reports a build is read again after a pause.
+  // Keying on the snapshot arms one timer per reply: the chain stops at the first idle reply, and unmount clears it.
+  useEffect(() => {
+    if (!status?.building) return
+    let cancelled = false
+    const t = window.setTimeout(() => {
+      void window.toto.graphifyStatus().then((s) => {
+        if (!cancelled) setStatus(s)
+      })
+    }, GRAPH_BUILD_POLL_MS)
+    return () => {
+      cancelled = true
+      window.clearTimeout(t)
+    }
+  }, [status])
 
   const rebuild = async (): Promise<void> => {
     setBusy(true)
