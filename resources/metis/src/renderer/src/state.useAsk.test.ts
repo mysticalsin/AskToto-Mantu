@@ -23,6 +23,7 @@
  * production code in src/renderer/src/state.ts under the timing model the bug actually depends on.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import type { AttachmentView } from '@shared/attachments'
 import type { StreamDelta, StreamDone, StreamError, StreamMeta } from '@shared/ipc'
 
 type Cleanup = void | (() => void)
@@ -139,9 +140,11 @@ vi.mock('react', () => ({
 // Imported AFTER the mock is declared (vitest hoists vi.mock above imports) so useAsk picks up the fake
 // 'react' host above instead of a real dispatcher-less call.
 import { useAsk } from './state'
+import { composerAttachments } from './lib/composer-attachments'
 
 type TotoStub = {
   ask: ReturnType<typeof vi.fn>
+  attachDroppedFiles: ReturnType<typeof vi.fn>
   cancel: ReturnType<typeof vi.fn>
   reportDisplayReceipt: ReturnType<typeof vi.fn>
   reportCardOutcome: ReturnType<typeof vi.fn>
@@ -170,6 +173,7 @@ function installTotoStub(): TotoStub {
   let errorCb: ((e: StreamError) => void) | null = null
   const stub: TotoStub = {
     ask: vi.fn().mockResolvedValue(undefined),
+    attachDroppedFiles: vi.fn().mockResolvedValue({ ok: true, attachments: [], rejected: [] }),
     cancel: vi.fn().mockResolvedValue(undefined),
     reportDisplayReceipt: vi.fn().mockResolvedValue(undefined),
     reportCardOutcome: vi.fn().mockResolvedValue(undefined),
@@ -853,5 +857,76 @@ describe('G71 — suggestion card identity and duplicate review', () => {
     await host.__settle()
     await nextFrame()
     expect(toto.reportCardOutcome.mock.calls).toEqual([[second, 'duplicate_rolled_back']])
+  })
+})
+
+describe('G54 composer attachments ride only the owner typed send', () => {
+  let toto: TotoStub
+  const held = (id: string): AttachmentView => ({
+    id,
+    name: 'notes.txt',
+    kind: 'text',
+    bytes: 5,
+    conversationKey: 'dock',
+    addedAt: 0
+  })
+  const attach = async (id: string): Promise<void> => {
+    toto.attachDroppedFiles.mockResolvedValueOnce({ ok: true, attachments: [held(id)], rejected: [] })
+    await composerAttachments.attachDropped([{ name: 'notes.txt' } as File])
+  }
+  const lastSent = (): Record<string, unknown> => toto.ask.mock.calls.at(-1)?.[0] as Record<string, unknown>
+  const heldIds = (): string[] => composerAttachments.getSnapshot().items.map((i) => i.id)
+
+  beforeEach(() => {
+    host.__reset()
+    toto = installTotoStub()
+    composerAttachments.takeForSend() // the singleton outlives a test: start each one empty
+  })
+
+  it('an automatic or spoken ask leaves the attached file in the composer and sends no ids', async () => {
+    const view = renderAsk()
+    await attach('aaaaaaaa')
+    expect(heldIds()).toEqual(['aaaaaaaa'])
+
+    view.result.run({ mode: 'suggest', outputIntent: 'ambient' })
+    await host.__settle()
+    expect(lastSent()).not.toHaveProperty('attachmentIds')
+    expect(heldIds()).toEqual(['aaaaaaaa'])
+
+    view.result.run({ mode: 'answer', outputIntent: 'ambient', prompt: 'no decision yet' })
+    await host.__settle()
+    expect(lastSent()).not.toHaveProperty('attachmentIds')
+    expect(heldIds()).toEqual(['aaaaaaaa'])
+
+    view.result.run({ mode: 'answer', prompt: 'Call me Ada', inputOrigin: 'user-spoken-by-owner' })
+    await host.__settle()
+    expect(lastSent()).not.toHaveProperty('attachmentIds')
+    expect(heldIds()).toEqual(['aaaaaaaa'])
+
+    // The owner's own typed question then carries the file, once.
+    view.result.run({ mode: 'answer', prompt: 'What does the file say?', inputOrigin: 'user-typed' })
+    await host.__settle()
+    expect(lastSent()).toMatchObject({ attachmentIds: ['aaaaaaaa'], attachmentConversationKey: 'dock' })
+    expect(heldIds()).toEqual([])
+  })
+
+  it('a replay never takes a file attached after the first send', async () => {
+    const view = renderAsk()
+    view.result.run({ mode: 'answer', prompt: 'first', inputOrigin: 'user-typed' })
+    await host.__settle()
+    expect(lastSent()).not.toHaveProperty('attachmentIds')
+
+    await attach('bbbbbbbb')
+    view.result.retry()
+    await host.__settle()
+    expect(lastSent()).toMatchObject({ prompt: 'first', inputOrigin: 'user-typed' })
+    expect(lastSent()).not.toHaveProperty('attachmentIds')
+    expect(heldIds()).toEqual(['bbbbbbbb'])
+
+    view.result.deeper()
+    await host.__settle()
+    expect(lastSent()).toMatchObject({ depth: 'deeper' })
+    expect(lastSent()).not.toHaveProperty('attachmentIds')
+    expect(heldIds()).toEqual(['bbbbbbbb'])
   })
 })

@@ -1666,6 +1666,7 @@ export function App(): JSX.Element {
       setCollapsed(false)
       suggest.run({
         mode: 'answer',
+        inputOrigin: 'user-typed',
         prompt: withContext(q),
         context: promptContext('manual', 3000, false),
         history: copilotHistoryRef.current
@@ -1699,17 +1700,16 @@ export function App(): JSX.Element {
         // the unconditional setInput('') below would still fire and silently drop whatever the user just
         // typed, with no feedback that the ask never went out.
         return
-      } else {
-        // MQA-236: a TYPED question never captures. The first-question-of-a-session branch used to route
-        // through the screen-capture ask here — a silent screenshot the user never asked for, and under the shipped
-        // Cloudflare default (vision: false) it routed the ask to the slow on-device vision model
-        // instead of the fast Worker. Screen intent is now always explicit: the Capture button, ⌘⇧S, or
-        // blank Enter ("look at my screen"). screenAsk keeps governing exactly those explicit paths.
-        setView('answer')
-        setCollapsed(false)
-        const id = ask.run({ mode: 'answer', prompt: q, inputOrigin: 'user-typed', history: historyRef.current })
-        pendingUserRef.current = { id, q }
       }
+      // MQA-236: a TYPED question never captures. The first-question-of-a-session branch used to route
+      // through the screen-capture ask here — a silent screenshot the user never asked for, and under the shipped
+      // Cloudflare default (vision: false) it routed the ask to the slow on-device vision model
+      // instead of the fast Worker. Screen intent is now always explicit: the Capture button, ⌘⇧S, or
+      // blank Enter ("look at my screen"). screenAsk keeps governing exactly those explicit paths.
+      setView('answer')
+      setCollapsed(false)
+      const id = ask.run({ mode: 'answer', prompt: q, inputOrigin: 'user-typed', history: historyRef.current })
+      pendingUserRef.current = { id, q }
     } else {
       if (!q) return
       setView('answer')
