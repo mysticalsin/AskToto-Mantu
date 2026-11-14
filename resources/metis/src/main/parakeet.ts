@@ -7,6 +7,7 @@ import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { utilityProcess, type UtilityProcess } from 'electron'
 import { mainLog } from './logger'
+import { SILENCE_RMS_THRESHOLD, isSilentChunk } from './silence-gate'
 import { assertPackagedParakeetRuntime } from './features/components/speech-pack/package-runtime-state'
 import {
   ASR_ASSETS_MISSING,
@@ -346,6 +347,9 @@ export async function parakeetTranscribe(samples: Float32Array): Promise<string>
   for (const sample of samples) {
     if (!Number.isFinite(sample)) throw new Error('Parakeet PCM samples must be finite.')
   }
+  // A chunk with no speech-level window cannot yield text; skip the host round trip. An empty chunk keeps
+  // its normal admission path.
+  if (samples.length > 0 && isSilentChunk(samples, SILENCE_RMS_THRESHOLD, SAMPLE_RATE)) return ''
   // The caller still owns this view and may detach or resize its buffer while decode is pending.
   // Capture the admitted amount once; accounting must never reread mutable caller-owned metadata.
   const admittedBytes = samples.byteLength
