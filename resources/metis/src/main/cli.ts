@@ -41,7 +41,7 @@ import { PROVIDERS } from '@shared/providers'
 import type { CliActionResult, CliInstallResult, CliSessionVerdict } from '@shared/ipc'
 import { managedCliEntry, managedCliCommand, installManagedCli, requireManagedNodePath } from './cli-installer'
 import { classifyExhaustion } from './llm/exhaustion'
-import { LEAN_CLAUDE_ARGS, codexErrorLine, codexModelArgs, isProtocolLine, withCodexModelFallback } from './cli-lean'
+import { CODEX_STREAM, LEAN_CLAUDE_ARGS, codexModelArgs, isProtocolLine, withCodexModelFallback } from './cli-lean'
 
 const execFileAsync = promisify(execFile)
 
@@ -451,6 +451,8 @@ interface CliConfig {
    *  deltas, so settling it as success hands the renderer a blank answer AND strands the ask — the
    *  caller's provider waterfall only ever advances from onError. */
   errorResultLine?(line: string): string | null
+  /** One delta is the whole finished answer, so a stall after it still completes the ask. */
+  deltaIsAnswer?: boolean
   /** Both CLIs run in a throwaway empty temp cwd: never the user's project, and no project instructions load. */
   useTmpCwd: boolean
 }
@@ -558,7 +560,7 @@ export const CLI_CONFIGS: Partial<Record<ProviderId, CliConfig>> = {
         return null
       }
     },
-    errorResultLine: codexErrorLine,
+    ...CODEX_STREAM,
     useTmpCwd: true
   }
 }
@@ -595,6 +597,7 @@ function runCliStreamOnce(opts: RunCliStreamOpts): { abort: () => void } {
 
   const controller = new AbortController()
   let settled = false
+  let delivered = false
   let tmpCwd: string | undefined
 
   let wd: { ping: () => void; clear: () => void }
@@ -604,11 +607,17 @@ function runCliStreamOnce(opts: RunCliStreamOpts): { abort: () => void } {
     wd?.clear()
     opts.handlers.onError(msg)
   }
-  // Per-tier idle budget from the caller (a live suggest gives up in seconds so failover can fire;
-  // recaps get full headroom) — a hung CLI must not block the real-time path for the full 120s.
+  // Per-tier idle budget from the caller: a hung CLI must not block the real-time path for the full 120s.
   const idleMs = opts.idleMs ?? STREAM_IDLE_MS
+  const finish = (): void => {
+    settled = true
+    wd.clear()
+    opts.handlers.onDone({ cacheStatus: 'n/a' })
+  }
   wd = idleWatchdog(() => {
-    fail(`${label}: stream timed out — no output for ${Math.round(idleMs / 1000)}s.`)
+    if (delivered && cfg?.deltaIsAnswer)
+      finish() // a child hanging after its answer must not lose it
+    else fail(`${label}: stream timed out — no output for ${Math.round(idleMs / 1000)}s.`)
     controller.abort()
   }, idleMs)
 
@@ -635,11 +644,10 @@ function runCliStreamOnce(opts: RunCliStreamOpts): { abort: () => void } {
       }
     }
 
-    // Everything above this point awaited — resolveBin shells out to `where.exe`/the login shell on a
-    // cold cache and mkdtemp is a real libuv boundary on every codex ask — so a Stop / new-chat /
-    // window-close abort can land BEFORE the spawn below. On the Windows .cmd-shim path spawn() is
-    // deliberately given no signal (see below) and the whole teardown is an 'abort' listener, which
-    // never fires when it is attached to an ALREADY-aborted signal. Spawning here would therefore
+    // Everything above this point awaited (resolveBin shells out on a cold cache, mkdtemp is a real
+    // libuv boundary), so a Stop / new-chat / window-close abort can land BEFORE the spawn below. On
+    // the Windows .cmd-shim path spawn() is deliberately given no signal (see below) and the whole
+    // teardown is an 'abort' listener, which never fires on an ALREADY-aborted signal. Spawning here would therefore
     // start a cmd.exe → claude/codex tree that nothing ever taskkills: it runs the cancelled turn to
     // completion and outlives the app (MQA-050). Bail before the spawn instead — the caller cancelled,
     // so there is nothing to report.
@@ -728,37 +736,32 @@ function runCliStreamOnce(opts: RunCliStreamOpts): { abort: () => void } {
     const rl = createInterface({ input: child.stdout!, crlfDelay: Infinity })
     rl.on('line', (line) => {
       if (!line.trim()) return
-      // The budget above is IDLE time, not a ceiling on the run: every protocol line proves the child
-      // is alive and working. codex-cli's parseLine returns text only for the FINISHED answer
-      // (item.completed/agent_message), so pinging from the delta branch alone left the timer
-      // unpingable for the whole `codex exec` run — a live suggest (15s) or a base ask (45s) was
-      // killed while the model was still reasoning, discarding an answer already in flight (MQA-040).
-      // Free-text chatter deliberately does NOT ping, so a genuinely hung CLI still times out.
+      // The budget is IDLE time, not a ceiling on the run: every protocol line proves the child is
+      // alive. codex-cli's parseLine returns text only for the FINISHED answer, so pinging from the
+      // delta branch alone killed runs still reasoning (MQA-040). Free-text chatter does NOT ping,
+      // so a genuinely hung CLI still times out.
       if (!settled && isProtocolLine(line)) wd.ping()
       try {
         const text = cfg.parseLine(line)
         if (text !== null) {
+          delivered ||= text !== ''
           opts.handlers.onDelta(text)
         }
       } catch {
         // Non-JSON lines (e.g. status messages) are silently ignored
       }
-      // Settle on the stream's own terminal marker rather than waiting for process exit: claude-cli's
-      // own global hooks can keep the child alive well after this line ships, which would otherwise
-      // trip the idle watchdog into a false 'stream timed out' error. Abort reuses the existing
-      // signal-linked kill plumbing (incl. killWindowsProcessTree) to tear the child down now.
+      // Settle on the stream's own terminal marker rather than waiting for process exit: lingering
+      // hooks or config keep the child alive well after this line ships, which would trip the idle
+      // watchdog into a false timeout. Abort reuses the signal-linked kill plumbing to tear it down.
       if (!settled && !controller.signal.aborted) {
-        // A terminal line can just as well report a FAILED run. It carries no text deltas, so settling
-        // it as success would paint the idle "Ask a question…" placeholder over a dead provider and
-        // stop the waterfall dead — the caller only fails over to the next provider from onError.
+        // A terminal line can just as well report a FAILED run, with no text deltas: settling it as
+        // success would stop the waterfall dead, since the caller only fails over from onError.
         const cliError = cfg.errorResultLine?.(line)
         if (cliError) {
           fail(`${label}: ${cliError}`)
           controller.abort()
         } else if (cfg.isResultLine?.(line)) {
-          settled = true
-          wd.clear()
-          opts.handlers.onDone({ cacheStatus: 'n/a' })
+          finish()
           controller.abort()
         }
       }
@@ -774,9 +777,7 @@ function runCliStreamOnce(opts: RunCliStreamOpts): { abort: () => void } {
       void cleanup()
       if (settled || controller.signal.aborted) return
       if (code === 0) {
-        settled = true
-        wd.clear()
-        opts.handlers.onDone({ cacheStatus: 'n/a' })
+        finish()
       } else {
         const stderr = Buffer.concat(stderrChunks).toString('utf8').trim()
         fail(stderr.slice(-500) || `${label}: exited with code ${code}`)

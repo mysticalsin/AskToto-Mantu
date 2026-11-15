@@ -6,17 +6,24 @@
  */
 
 import type { StreamCacheUsage } from '@shared/operator'
-import { CODEX_BASE_MODEL } from '@shared/providers'
+import { CODEX_BASE_MODEL, PROVIDERS } from '@shared/providers'
 
 /** claude-cli: no MCP servers beyond an explicit config (none), no settings files, nothing written to disk.
  *  Authentication is untouched: the login lives in the CLI's credential store, not in a settings source. */
 export const LEAN_CLAUDE_ARGS = ['--strict-mcp-config', '--setting-sources', '', '--no-session-persistence']
 
-/** codex-cli model, effort and MCP flags. A normal (fast model) ask reasons lightly; anything else gets medium.
- *  The effort value carries no quotes: the CLI reads an unparseable value as a plain string, and a quote in
- *  an arg is refused on the Windows .cmd shim path (see cmdShimSpawn). `omitModel` is the retry path. */
+/** codex-cli lean flags, model, effort and MCP flags. The owner's own config (hooks, skills, plugins, MCP
+ *  OAuth workers) keeps `codex exec` running long after its answer, so it is ignored, as are rules and the
+ *  session files; auth still comes from CODEX_HOME. A normal (fast model) ask reasons lightly; anything else
+ *  gets medium. The values carry no quotes: the CLI reads an unparseable value as a plain string, and a quote
+ *  in an arg is refused on the Windows .cmd shim path (see cmdShimSpawn). `omitModel` is the retry path. */
 export function codexModelArgs(model: string, omitModel?: boolean): string[] {
   return [
+    '--ignore-user-config',
+    '--ephemeral',
+    '--ignore-rules',
+    '-c',
+    'features.hooks=false',
     '-c',
     `model_reasoning_effort=${model === CODEX_BASE_MODEL ? 'low' : 'medium'}`,
     '-c',
@@ -25,9 +32,23 @@ export function codexModelArgs(model: string, omitModel?: boolean): string[] {
   ]
 }
 
-/** Idle budget for a CLI ask. */
+/** A normal question to a CLI provider (its fast model) that has printed nothing for this long fails over. */
+const BASE_CLI_IDLE_MS = 25_000
+
+/** Idle budget for a CLI ask: the caller's, capped at 25 s for a normal question answered by the fast model.
+ *  Think/deep models, recaps, summaries and vision keep the caller's budget. */
 export function cliAskIdleMs(a: { mode: string; model: string; idleMs: number | undefined }): number | undefined {
-  return a.idleMs
+  const base = a.mode === 'answer' && (a.model === CODEX_BASE_MODEL || a.model === PROVIDERS['claude-cli'].fastModel)
+  return base ? Math.min(a.idleMs ?? BASE_CLI_IDLE_MS, BASE_CLI_IDLE_MS) : a.idleMs
+}
+
+/** codex-cli's end-of-run marker. It prints it right after the answer, but the process can linger after it. */
+export function codexResultLine(line: string): boolean {
+  try {
+    return JSON.parse(line).type === 'turn.completed'
+  } catch {
+    return false
+  }
 }
 
 /** True when `line` is a structured event from the CLI's own JSON protocol, as opposed to free-text
@@ -60,6 +81,10 @@ export function codexErrorLine(line: string): string | null {
     return null
   }
 }
+
+/** codex-cli's stream ends: `turn.completed` finishes the ask at once (the process can linger after it),
+ *  a failed turn reports its error, and one delta is the whole answer so a stall after it still completes. */
+export const CODEX_STREAM = { isResultLine: codexResultLine, errorResultLine: codexErrorLine, deltaIsAnswer: true }
 
 interface FallbackOpts {
   providerId: string

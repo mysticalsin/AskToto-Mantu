@@ -623,7 +623,7 @@ export function resolveModelTier(
  *  model list of its own to read, so the interactive ask pins them; a model the account lacks is retried
  *  once without `-m` (main/cli.ts), which falls back to the CLI's own default. */
 export const CODEX_BASE_MODEL = 'gpt-6-luna'
-export const CODEX_THINK_MODEL = 'gpt-6.1-terra'
+export const CODEX_THINK_MODEL = 'gpt-5.6-terra'
 
 /** Cost/speed guardrail (per Tony): the CLI providers answer a normal question (base tier) with their fastest
  *  model and "hard thinking" (think/deep) with the next tier up: Haiku/Sonnet for claude-cli, the two Codex
