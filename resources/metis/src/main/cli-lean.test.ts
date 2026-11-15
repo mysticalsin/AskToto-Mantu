@@ -83,6 +83,64 @@ describe('claude-cli lean spawn', () => {
     expect(args).toContain('--no-session-persistence')
   })
 
+  it('loads no tools at all: an answer needs none, and the tool set costs startup time', () => {
+    const args = CLI_CONFIGS['claude-cli']!.buildArgs({ model: 'haiku' })
+    expect(hasPair(args, '--tools', '')).toBe(true)
+    expect(args).not.toContain('--bare')
+  })
+
+  it('stays launchable through a Windows .cmd shim with the empty tools value', () => {
+    const args = CLI_CONFIGS['claude-cli']!.buildArgs({ model: 'haiku' })
+    expect(() => cmdShimSpawn('C:\\npm\\claude.cmd', args)).not.toThrow()
+  })
+
+  it('turns off the CLI non-essential network traffic for the spawned child only', async () => {
+    process.env.CLAUDE_CODE_SESSION = 'inherited-session'
+    for (const providerId of ['claude-cli', 'codex-cli'] as const) {
+      h.spawnImpl.mockReset()
+      const { child } = fakeChild()
+      h.spawnImpl.mockReturnValue(child)
+      const stream = runCliStream({
+        providerId,
+        model: 'haiku',
+        system: '',
+        prompt: 'hi',
+        handlers: { onDelta: vi.fn(), onDone: vi.fn(), onError: vi.fn() }
+      })
+      await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalled())
+      const env = (h.spawnImpl.mock.calls[0][2] as { env: NodeJS.ProcessEnv }).env
+      expect(env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC).toBe(providerId === 'claude-cli' ? '1' : undefined)
+      if (providerId === 'claude-cli') expect(env.CLAUDE_CODE_SESSION).toBeUndefined()
+      stream.abort()
+    }
+  })
+
+  it('hands every text delta to the caller as its line arrives, before the answer finishes', async () => {
+    const { child, stdout } = fakeChild()
+    h.spawnImpl.mockReturnValue(child)
+    const onDelta = vi.fn()
+    const onDone = vi.fn()
+    liveStream = runCliStream({
+      providerId: 'claude-cli',
+      model: 'haiku',
+      system: '',
+      prompt: 'hi',
+      handlers: { onDelta, onDone, onError: vi.fn() }
+    })
+    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalled())
+    const delta = (text: string) =>
+      line({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text } } })
+    stdout.write(delta('The sky '))
+    await vi.waitFor(() => expect(onDelta).toHaveBeenCalledTimes(1))
+    expect(onDone).not.toHaveBeenCalled()
+    stdout.write(delta('is blue.'))
+    await vi.waitFor(() => expect(onDelta).toHaveBeenCalledTimes(2))
+    expect(onDone).not.toHaveBeenCalled()
+    stdout.write(line({ type: 'stream_event', event: { type: 'message_stop' } }))
+    await vi.waitFor(() => expect(onDone).toHaveBeenCalledTimes(1))
+    expect(onDelta.mock.calls.map((c) => c[0])).toEqual(['The sky ', 'is blue.'])
+  })
+
   it('keeps the tool lockdown and the model flag next to the lean flags', () => {
     const args = CLI_CONFIGS['claude-cli']!.buildArgs({ model: 'haiku' })
     expect(hasPair(args, '--allowedTools', '')).toBe(true)

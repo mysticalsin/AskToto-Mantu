@@ -6,6 +6,7 @@ import {
   isSpotlightRefReady,
   dustStoredAgentMissing,
   applyInteractiveGuardrail,
+  pinsDustBaseAgent,
   parseDustUrl,
   detectProvider,
   filterAllowedProviders,
@@ -186,6 +187,27 @@ describe('isSpotlightRefReady', () => {
     expect(isSpotlightRefReady({}, 'ws_123', pin, allViews)).toBe(false)
     expect(isSpotlightRefReady(keys, '', pin, allViews)).toBe(false)
     expect(isSpotlightRefReady(keys, 'ws_123', {}, allViews)).toBe(false)
+  })
+})
+
+describe('pinsDustBaseAgent', () => {
+  it('lets a normal question at think/deep use the thinking agent, and pins it at base', () => {
+    expect(pinsDustBaseAgent({ mode: 'answer', tier: 'base' })).toBe(true)
+    expect(pinsDustBaseAgent({ mode: 'answer', tier: 'think' })).toBe(false)
+    expect(pinsDustBaseAgent({ mode: 'answer', tier: 'deep' })).toBe(false)
+  })
+
+  it('keeps suggestions and vision reads on the base agent at every tier', () => {
+    for (const mode of ['suggest', 'vision']) {
+      for (const tier of ['base', 'think', 'deep'] as const) {
+        expect(pinsDustBaseAgent({ mode, tier })).toBe(true)
+      }
+    }
+  })
+
+  it('never pins an explicit agent override or a background mode', () => {
+    expect(pinsDustBaseAgent({ mode: 'answer', tier: 'base', agentOverride: 'agent-x' })).toBe(false)
+    expect(pinsDustBaseAgent({ mode: 'recap', tier: 'base' })).toBe(false)
   })
 })
 

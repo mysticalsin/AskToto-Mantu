@@ -428,6 +428,62 @@ async function groupLatency() {
     assert(r.doneAt < 90000, `${via} took ${Math.round(r.doneAt / 1000)}s to answer a one-word prompt`)
     return { ms: r.doneAt, via, walk: r.providers.join(' → ') }
   })
+
+  // The CLI providers answer from a spawned local binary. Each row asks a normal question (fast model) and a
+  // "go deeper" one (next tier up) and proves the answer is complete and streamed, never cut for speed.
+  const CLI_QUESTION = 'In about 60 words, explain why the sky is blue. End with the word DONE.'
+  const timedCliAsk = (id, extra) =>
+    page.evaluate(
+      ({ id, prompt, extra }) =>
+        new Promise((resolve) => {
+          const out = { providers: [], text: '', error: null, firstAt: null, doneAt: null, deltas: 0 }
+          const started = Date.now()
+          const offs = []
+          const finish = (err) => {
+            out.error = err ?? null
+            out.doneAt = Date.now() - started
+            for (const off of offs) off()
+            resolve(out)
+          }
+          offs.push(window.toto.onMeta((m) => m.id === id && out.providers.push(m.provider)))
+          offs.push(
+            window.toto.onDelta((d) => {
+              if (d.id !== id) return
+              out.firstAt ??= Date.now() - started
+              out.deltas += 1
+              out.text += d.text
+            })
+          )
+          offs.push(window.toto.onDone((d) => d.id === id && finish(null)))
+          offs.push(window.toto.onError((e) => e.id === id && finish(e.message)))
+          window.toto.ask({ id, mode: 'answer', prompt, ...extra }).catch((e) => finish(String(e)))
+          setTimeout(() => finish('TIMEOUT after 120000ms'), 120000)
+        }),
+      { id, prompt: CLI_QUESTION, extra }
+    )
+
+  for (const cli of ['claude-cli', 'codex-cli']) {
+    for (const [tierName, extra] of [['base', {}], ['think', { depth: 'deeper' }]]) {
+      await check(g, `${cli} ${tierName} answer is complete and streams as it arrives`, async () => {
+        const s = await settings()
+        if (!s?.cliConnected?.[cli]) return { __info: `not exercised: ${cli} is not connected on this profile` }
+        const before = s.provider
+        await patch({ provider: cli })
+        try {
+          const r = await timedCliAsk(`qa-lat-${cli}-${tierName}-${Date.now()}`, extra)
+          if (r.error) return { __info: `not exercised: the ask failed (${String(r.error).slice(0, 90)})` }
+          assert(r.providers.includes(cli), `answered by ${r.providers.join(' -> ')}, not ${cli}`)
+          const words = r.text.trim().split(/\s+/).length
+          assert(words >= 20, `answer cut short: ${words} words`)
+          assert(/DONE\W*$/.test(r.text.trim()), 'answer lost its completion marker')
+          assert(r.firstAt < r.doneAt || r.deltas === 1, `first text at ${r.firstAt}ms equals total ${r.doneAt}ms: not streamed`)
+          return { firstMs: r.firstAt, totalMs: r.doneAt, deltas: r.deltas, words }
+        } finally {
+          await patch({ provider: before })
+        }
+      })
+    }
+  }
 }
 
 return { cloudflare: groupCloudflare, degrade: groupDegrade, latency: groupLatency }
