@@ -7814,7 +7814,7 @@ function registerIpc(): void {
         }
         // Dust interactive speed pin: think/deep Dust AGENTS run server-side orchestration before their
         // first token (measured 6.6-28.3s TTFT vs ~2.6s for the base agent) — unusable mid-conversation.
-        // Interactive asks (chat/vision/suggest) always use the base agent; recaps, summaries, background
+        // Suggest/vision and base-tier chat use the base agent; think/deep chat, recaps, summaries, background
         // jobs, and explicit agentOverride (Spotlight Ref) keep the think/deep agents where depth > speed.
         if (provider === 'dust' && pinsDustBaseAgent({ mode: req.mode, tier, agentOverride: req.agentOverride })) {
           model = (s.providerModels['dust'] || '').trim() || model

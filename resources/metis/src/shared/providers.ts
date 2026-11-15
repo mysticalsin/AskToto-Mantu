@@ -643,11 +643,13 @@ export function applyInteractiveGuardrail(id: ProviderId, tier: ModelTier, model
 }
 
 /** Dust interactive speed pin: whether an ask is held on the base agent. Think/deep Dust agents run server-side
- *  orchestration before their first token, so a live suggestion or a vision read never uses them. An explicit
+ *  orchestration before their first token, so a live suggestion or a vision read never uses them. A normal
+ *  question that asked for depth (think/deep) is the one place the thinking agent is wanted. An explicit
  *  agent override is never pinned. */
 export function pinsDustBaseAgent(a: { mode: string; tier: ModelTier; agentOverride?: string }): boolean {
   if (a.agentOverride) return false
-  return a.mode === 'answer' || a.mode === 'vision' || a.mode === 'suggest'
+  if (a.mode === 'answer') return a.tier === 'base'
+  return a.mode === 'vision' || a.mode === 'suggest'
 }
 
 /** Is Dust configured with valid credentials right now — independent of whether it's the globally active

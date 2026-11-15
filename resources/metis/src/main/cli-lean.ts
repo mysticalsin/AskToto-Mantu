@@ -10,7 +10,16 @@ import { CODEX_BASE_MODEL, PROVIDERS } from '@shared/providers'
 
 /** claude-cli: no MCP servers beyond an explicit config (none), no settings files, nothing written to disk.
  *  Authentication is untouched: the login lives in the CLI's credential store, not in a settings source. */
-export const LEAN_CLAUDE_ARGS = ['--strict-mcp-config', '--setting-sources', '', '--no-session-persistence']
+export const LEAN_CLAUDE_ARGS = [
+  '--strict-mcp-config',
+  '--setting-sources',
+  '',
+  '--no-session-persistence',
+  // An answer needs no tools, and loading the tool set costs startup time. Never `--bare`: it skips the
+  // subscription login this provider relies on.
+  '--tools',
+  ''
+]
 
 /** codex-cli lean flags, model, effort and MCP flags. The owner's own config (hooks, skills, plugins, MCP
  *  OAuth workers) keeps `codex exec` running long after its answer, so it is ignored, as are rules and the

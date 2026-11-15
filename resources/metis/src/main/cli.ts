@@ -308,10 +308,9 @@ export function cliEnv(provider: ProviderId): NodeJS.ProcessEnv {
         delete env[k]
       }
     }
-    delete env.ANTHROPIC_BASE_URL
     // Remove API-key vars so `claude -p` auths via the user's CLI login, not API-key billing.
-    delete env.ANTHROPIC_API_KEY
-    delete env.ANTHROPIC_AUTH_TOKEN
+    for (const k of ['ANTHROPIC_BASE_URL', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN']) delete env[k]
+    env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1' // no update/telemetry round trips during an answer
   } else if (provider === 'codex-cli') {
     delete env.OPENAI_BASE_URL
   }
