@@ -904,6 +904,12 @@ export type StreamMeta = z.infer<typeof StreamMetaSchema>
  */
 const LOCAL_MODEL_IDS = ['qwen3.5-4b', 'qwen3.5-0.8b'] as const
 const BUNDLED_LOCAL_MODEL_ID: (typeof LOCAL_MODEL_IDS)[number] = 'qwen3.5-0.8b'
+/** A Local AI flag: accepts any boolean so old files parse, and always reads false. */
+const LocalAiOffSchema = z
+  .boolean()
+  .default(false)
+  .transform((): boolean => false)
+const alwaysApiRouting = (): 'local' | 'api' | 'auto' => 'api'
 const BundledLocalModelIdSchema = z.preprocess(
   // 'qwen3.5-2b' is a retired id from an earlier swap; it has no weights any more, so it maps to the
   // floor and boot re-upgrades from there if the machine allows.
@@ -1216,45 +1222,16 @@ export const BaseSettingsSchema = z.object({
   // Plane DCR client_id — public, like clickupClientId. The matching client_secret is encrypted in
   // mcpSecrets (`key-mcp-plane-client.bin`) because Plane's token endpoint requires client_secret_post.
   planeClientId: z.string().default(''),
-  // Métis Local uses a single on-device model. The preprocess is a persisted-settings migration for
-  // releases that offered qwen3.5-2b; unknown ids fail validation and fall back safely in
-  // main/store.ts instead of pointing llama-server at a file that can never exist.
+  // Local AI is removed from the product. The shape stays so an old settings.json still parses, but every
+  // flag that could route work on-device reads false whatever a profile, a write or a managed policy says.
   localLlm: z
     .object({
-      // Default FALSE: Cloudflare (the shipped default provider, with Worker URL + optional embedded
-      // METIS_PROXY_KEY) is the always-on cloud path. Métis Local ROUTING is opt-in — turning it on in
-      // Settings uses the on-device model. The weights themselves still download in the background whenever
-      // the app opens (RAM permitting), so enabling Local later does not wait on a multi-GB transfer.
-      // Keeping enabled false means a fresh install never silently routes work on-device ahead of
-      // Cloudflare / API providers.
-      enabled: z.boolean().default(false),
+      enabled: LocalAiOffSchema,
       modelId: BundledLocalModelIdSchema,
-      // All FALSE by default: useFor.X means "local FIRST for X" — it short-circuits even a configured
-      // cloud provider (local-routing.ts pickPrimaryProvider) and, for summary, makes local the EXCLUSIVE
-      // meeting-extraction route (brain/ingest.ts). Those are explicit per-surface privacy choices the
-      // user makes in Settings → Local AI, never defaults: with sparse settings persistence
-      // (main/store.ts setSettings), a default of true here would silently reroute every upgrading user
-      // who never touched Local AI off their configured cloud provider onto the small bundled model.
       useFor: z
-        .object({
-          suggest: z.boolean().default(false),
-          summary: z.boolean().default(false),
-          vision: z.boolean().default(false)
-        })
+        .object({ suggest: LocalAiOffSchema, summary: LocalAiOffSchema, vision: LocalAiOffSchema })
         .default({ suggest: false, summary: false, vision: false }),
-      // "Local as safety net", the opposite direction from useFor: when the normal cloud route is
-      // exhausted — every configured provider failed, or none is configured at all — in-scope work runs
-      // on the on-device model as the strictly-LAST candidate instead of failing with "no provider".
-      // Gates BOTH surfaces: the meeting-index waterfall (brain/ingest.ts pickProviderCandidates) and
-      // in-scope live asks (suggest/summary/vision — local-routing.ts localFallbackEligibleFor), and
-      // beneath that the absolute floor (localAnswerFloorEligibleFor), which drops the mode and tier
-      // limits entirely so a plain typed question is answered on-device rather than met with "add an API
-      // key" — the alternative there is not a better cloud answer, it is no answer. Only ever reachable
-      // when localLlm.enabled is true and the runtime+model are actually provisioned AND the org
-      // allowlist permits 'local' (localBaseReady). Defaults OFF with enabled: a safety net that would
-      // trigger a ~730 MB download the user never asked for is not a safety net. Settings → Local AI
-      // arms fallback when the user turns Local on.
-      fallback: z.boolean().default(false)
+      fallback: LocalAiOffSchema
     })
     .default({
       enabled: false,
@@ -1262,14 +1239,8 @@ export const BaseSettingsSchema = z.object({
       useFor: { suggest: false, summary: false, vision: false },
       fallback: false
     }),
-  // Wave 2 (docs/PROVIDER-ROUTING-POLICY.md): a top-level policy choice, separate from localLlm.useFor/
-  // fallback (which stay the per-mode mechanics 'auto' actually consults). 'local' prefers Métis Local for
-  // every eligible mode and only escalates to cloud on hard failure; 'api' keeps local out of the FIRST-
-  // attempt pick entirely (it still applies as the last-resort floor when localLlm.fallback is on — the
-  // "never fully stuck" guarantee stays true once Local is opted in); 'auto' (default) is today's
-  // health/headroom/useFor-driven behavior. With Local off by default, 'auto' still routes to Cloudflare /
-  // pasted API keys first. Legacy installs with no persisted value parse to 'auto'.
-  routingMode: z.enum(['local', 'api', 'auto']).default('auto'),
+  // Routing is always the API. A stored 'local' or 'auto' migrates to 'api' on read and on write.
+  routingMode: z.enum(['local', 'api', 'auto']).default('api').transform(alwaysApiRouting),
   // Resilience routing (the OmniRoute integration): what to do when a provider runs out of tokens/credit
   // rather than a key being rejected. See main/llm/exhaustion.ts + provider-health.ts. Both default ON —
   // they can only ever KEEP an ask answerable, never expose more than the user already configured.
@@ -1300,8 +1271,7 @@ export const BaseSettingsSchema = z.object({
     .object({
       enabled: z.boolean().default(true),
       maxPassesPerDay: z.number().int().min(1).max(4).default(2),
-      // Prefer Cloudflare / API providers for consolidation batches unless the user opts Local on.
-      preferLocal: z.boolean().default(false)
+      preferLocal: LocalAiOffSchema
     })
     .default({ enabled: true, maxPassesPerDay: 2, preferLocal: false }),
   // Speaker Intelligence (docs/SPEAKER-INTELLIGENCE-PLAN.md): "who's speaking" labels on THEM transcript lines
@@ -1607,7 +1577,7 @@ export const DEFAULT_SETTINGS: Settings = {
   providerModelsThinking: {},
   providerModelsDeep: {},
   providerModelsSpotlightRef: DUST_SPOTLIGHT_REF_AGENT_ID ? { dust: DUST_SPOTLIGHT_REF_AGENT_ID } : {},
-  routingMode: 'auto',
+  routingMode: 'api',
   resilience: { preferFreeOnExhaustion: true, budgetPreempt: true, hedge: true },
   thinkingMode: 'auto',
   askFollowUpMemory: false,
