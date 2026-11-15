@@ -25,6 +25,11 @@ export function codexModelArgs(model: string, omitModel?: boolean): string[] {
   ]
 }
 
+/** Idle budget for a CLI ask. */
+export function cliAskIdleMs(a: { mode: string; model: string; idleMs: number | undefined }): number | undefined {
+  return a.idleMs
+}
+
 /** True when `line` is a structured event from the CLI's own JSON protocol, as opposed to free-text
  *  chatter (claude-cli's global hooks log to stdout too). Only protocol lines count as proof that the
  *  child is alive; see the watchdog ping site in runCliStream. */
