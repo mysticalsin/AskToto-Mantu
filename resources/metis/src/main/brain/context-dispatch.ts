@@ -63,6 +63,11 @@ export function holdForCancel(
   }
 }
 
+/** How long a dispatch may wait on the brain proofs, memory recall and research: undefined means no cap. */
+export function contextWaitCapMs(_providerKind: string, _mode: string): number | undefined {
+  return undefined
+}
+
 export interface BrainContextDispatchDeps {
   getSettings: () => Settings
   currentOwner: (settings: Settings) => BrainContextOwner
@@ -349,7 +354,11 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
       holdForCancel(deps.streams, deps.req.id, race, abortResearch),
     refresh,
     /** Refresh, then run `dispatch`; skipped when the ask was cancelled while the proof was in flight. */
-    dispatch: (race: { addCleanup(fn: () => void): void } | undefined, dispatch: () => void): void => {
+    dispatch: (
+      race: { addCleanup(fn: () => void): void } | undefined,
+      dispatch: () => void,
+      _maxWaitMs?: number
+    ): void => {
       if (refusedByGate()) return
       const refreshing = refresh()
       if (!refreshing) return dispatch()

@@ -1,3 +1,4 @@
+import type { ProviderId } from '@shared/providers'
 import type { StreamHandle } from './shared'
 
 /**
@@ -13,6 +14,11 @@ export const HEDGE_DELAY_MS = 3000
 export const HEDGE_DELAY_SUGGEST_MS = 1200
 
 export type HedgeLeg = 'primary' | 'hedge'
+
+/** Whether a backup leg may race this primary at all (one conjunct of the ask's hedge gate in index.ts). */
+export function canHedgePrimary(_primary: ProviderId): boolean {
+  return true
+}
 
 /**
  * Single-writer race gate for one hedged ask (main/index.ts's attempt()/failover()). Exactly two legs

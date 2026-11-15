@@ -979,7 +979,7 @@ import {
   type ProviderDef
 } from '@shared/providers'
 import { askMetrics, planAsk } from './ask-route'
-import { HedgeRace, HEDGE_DELAY_MS, HEDGE_DELAY_SUGGEST_MS, type HedgeLeg } from './llm/hedge'
+import { HedgeRace, HEDGE_DELAY_MS, HEDGE_DELAY_SUGGEST_MS, canHedgePrimary, type HedgeLeg } from './llm/hedge'
 import { ThinkStripper } from './llm/think-strip'
 import { redactSecrets } from '@shared/redact'
 import { isSafeAccelerator } from '@shared/accelerator'
@@ -8357,19 +8357,19 @@ function registerIpc(): void {
         // in-scope local suggest. Without a race, the local leg's own terminals run un-suppressed, so the
         // "Nothing was sent to a cloud provider" message is actually delivered rather than markDead-swallowed.
         primary !== 'local' &&
+        canHedgePrimary(primary) &&
         route.tier === 'base' &&
         (req.mode === 'answer' || req.mode === 'vision' || req.mode === 'suggest') &&
         allowCrossProviderFailover(req)
       if (hedgeEligible) {
         const race = new HedgeRace()
-        // TRUE RACE (Tony's call): ANY cloud/CLI provider — Cloudflare or otherwise — and the on-device
-        // model start TOGETHER and
-        // the fastest answer wins. HEDGE_DELAY_MS exists to stop a merely-slow PAID primary being billed
-        // twice for one ask, but an on-device backup has no per-request cost and no quota, so that head
-        // start would be pure latency whenever the cloud turns out to be the slower of the two. Quality is
-        // preserved because HedgeRace declares the winner on FIRST TOKEN, not on start order — a healthy
-        // cloud provider that answers faster still wins and still serves its answer; local only takes the
-        // ask when it genuinely gets there first, which is the cloud-is-slow / cloud-is-down case.
+        // TRUE RACE (Tony's call): ANY cloud provider (never a CLI one, see canHedgePrimary) and the on-device
+        // model start TOGETHER and the fastest answer wins. HEDGE_DELAY_MS exists to stop a merely-slow PAID
+        // primary being billed twice for one ask, but an on-device backup has no per-request cost and no
+        // quota, so that head start would be pure latency whenever the cloud turns out to be the slower of
+        // the two. Quality is preserved because HedgeRace declares the winner on FIRST TOKEN, not on start
+        // order — a healthy cloud provider that answers faster still wins; local only takes the ask when it
+        // genuinely gets there first, which is the cloud-is-slow / cloud-is-down case.
         // This early pick decides the DELAY only: startHedgeLeg re-picks the provider at fire time against
         // the live primaryChain, so a primary that fails over in the meantime is still excluded correctly.
         const hedgeDelayMs =
