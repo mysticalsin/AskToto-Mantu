@@ -138,7 +138,8 @@ export class HedgeRace {
     // would land on top of the winner's live answer.
     if (this.winner !== null) return this.winner === leg ? 'surface' : 'suppress'
     const otherLeg: HedgeLeg = leg === 'primary' ? 'hedge' : 'primary'
-    const otherStillViable = otherLeg === 'hedge' ? this.hedgeMayStart && !this.deadLegs.has('hedge') : !this.deadLegs.has('primary')
+    const otherStillViable =
+      otherLeg === 'hedge' ? this.hedgeMayStart && !this.deadLegs.has('hedge') : !this.deadLegs.has('primary')
     return otherStillViable ? 'suppress' : 'surface'
   }
 

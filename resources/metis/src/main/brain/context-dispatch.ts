@@ -276,8 +276,11 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
     setApplied(local, [])
   }
 
-  /** One dispatch's lookups. `abandoned` flips when its wait cap passes and the dispatch went out without them. */
-  type Lookup = { abandoned: boolean }
+  /**
+   * One dispatch's lookups. `abandoned` flips when its wait cap passes and the dispatch went out without them.
+   * `filesCurrent` is set once the local file proof settled, so an abandon can still keep the local context.
+   */
+  type Lookup = { abandoned: boolean; filesCurrent?: boolean }
 
   const apply = (filesCurrent: boolean, lookup?: Lookup): void | Promise<void> => {
     if (lookup?.abandoned) return
@@ -353,18 +356,45 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
   /** Synchronous (undefined) unless a ready envelope needs its entity/source files re-proved. */
   const refresh = (lookup?: Lookup): void | Promise<void> => {
     const pending = envelope
-    if (pending?.status !== 'ready') return apply(true, lookup)
+    if (pending?.status !== 'ready') {
+      if (lookup) lookup.filesCurrent = true
+      return apply(true, lookup)
+    }
     return brainContextFilesCurrent(deps.getSettings, pending).then(
-      (current) => apply(current, lookup),
-      () => apply(false, lookup)
+      (current) => {
+        if (lookup) lookup.filesCurrent = current
+        return apply(current, lookup)
+      },
+      () => {
+        if (lookup) lookup.filesCurrent = false
+        return apply(false, lookup)
+      }
     )
   }
 
-  /** The cap passed: send nothing from the late lookups, and report that nothing was attached. */
-  const dropContext = (): void => {
-    deps.req.brainContext = undefined
-    deps.req.researchContext = undefined
-    setApplied(undefined, [])
+  /** Dispatches still waiting on the shared research fan-out. */
+  const waiting = new Set<Lookup>()
+
+  /**
+   * The cap passed: send nothing from the late remote lookups, and report that nothing remote was attached. The local
+   * context stays when its file proof had already settled; without that proof nothing is sent. The fan-out is
+   * aborted unless another dispatch still waits on it.
+   */
+  const abandon = (lookup: Lookup): void => {
+    lookup.abandoned = true
+    waiting.delete(lookup)
+    if (lookup.filesCurrent === undefined) {
+      deps.req.brainContext = undefined
+      deps.req.researchContext = undefined
+      setApplied(undefined, [])
+    } else {
+      localOnly(lookup.filesCurrent)
+    }
+    if (waiting.size === 0 && researchRun) {
+      researchAbort?.abort()
+      researchAbort = undefined
+      researchRun = undefined
+    }
   }
 
   return {
@@ -389,6 +419,7 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
       const refreshing = refresh(lookup)
       if (!refreshing) return dispatch()
       const hold = holdForCancel(deps.streams, deps.req.id, race, abortResearch)
+      waiting.add(lookup)
       const go = (): void => {
         if (!hold.release() && !refusedByGate()) dispatch()
       }
@@ -396,8 +427,7 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
         maxWaitMs === undefined
           ? (): void => {}
           : scheduleContextWait(() => {
-              lookup.abandoned = true
-              dropContext()
+              abandon(lookup)
               try {
                 go()
               } catch (err) {
@@ -407,9 +437,11 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
       void refreshing
         .then(() => {
           stopWaiting()
+          waiting.delete(lookup)
           if (!lookup.abandoned) go()
         })
         .catch((err) => {
+          waiting.delete(lookup)
           if (!lookup.abandoned) deps.onError(err)
         })
     }

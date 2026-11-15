@@ -1,7 +1,24 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { isDustReady, isSpotlightRefReady, dustStoredAgentMissing, applyInteractiveGuardrail, parseDustUrl, detectProvider, filterAllowedProviders, migrateRetiredModelId, migrateRetiredModelMap, providerBaseUrl, reasoningEffortFor, requiresUserBaseUrl, resolveModelTier, PROVIDERS, PROVIDER_IDS, dustAgentVision } from './providers'
+import {
+  isDustReady,
+  isSpotlightRefReady,
+  dustStoredAgentMissing,
+  applyInteractiveGuardrail,
+  parseDustUrl,
+  detectProvider,
+  filterAllowedProviders,
+  migrateRetiredModelId,
+  migrateRetiredModelMap,
+  providerBaseUrl,
+  reasoningEffortFor,
+  requiresUserBaseUrl,
+  resolveModelTier,
+  PROVIDERS,
+  PROVIDER_IDS,
+  dustAgentVision
+} from './providers'
 
 // MQA-001 (docs/qa/BUG-LEDGER.md): the registry shipped DeepSeek's retired 'deepseek-chat' /
 // 'deepseek-reasoner' ids as its defaults after their 2026-07-24 discontinuation date. If these tests
@@ -145,9 +162,7 @@ describe('dustStoredAgentMissing', () => {
   })
 
   it('does not false-negative a managed Spotlight Ref agent present on an all/workspace/published list', () => {
-    expect(
-      dustStoredAgentMissing('GOr913Zr5V', [{ sId: 'personal-list-only' }, { sId: 'GOr913Zr5V' }])
-    ).toBe(false)
+    expect(dustStoredAgentMissing('GOr913Zr5V', [{ sId: 'personal-list-only' }, { sId: 'GOr913Zr5V' }])).toBe(false)
   })
 })
 
@@ -189,15 +204,11 @@ describe('applyInteractiveGuardrail', () => {
   })
 
   it('pins anthropic base tier to the Haiku id regardless of the resolved model', () => {
-    expect(applyInteractiveGuardrail('anthropic', 'base', 'claude-opus-4-8')).toBe(
-      PROVIDERS.anthropic.fastModel
-    )
+    expect(applyInteractiveGuardrail('anthropic', 'base', 'claude-opus-4-8')).toBe(PROVIDERS.anthropic.fastModel)
   })
 
   it('pins anthropic think tier to the Sonnet id regardless of the resolved model', () => {
-    expect(applyInteractiveGuardrail('anthropic', 'think', 'claude-opus-4-8')).toBe(
-      PROVIDERS.anthropic.thinkModel
-    )
+    expect(applyInteractiveGuardrail('anthropic', 'think', 'claude-opus-4-8')).toBe(PROVIDERS.anthropic.thinkModel)
   })
 
   it('does NOT lock anthropic deep tier — Opus stays reachable for hard questions', () => {
@@ -264,7 +275,6 @@ describe('filterAllowedProviders — org data-residency allowlist', () => {
     expect(filterAllowedProviders(['anthropic', 'openai'], [])).toEqual([])
   })
 })
-
 
 /**
  * Cloudflare — an OPERATOR-hosted provider.
@@ -368,7 +378,9 @@ describe('Cloudflare provider registry', () => {
     // So vision:true is only safe while llm/openai.ts keeps building the first form. A refactor to bare
     // base64 would 400 every screen-ask on the default provider, and the flag above would then be a lie.
     const openai = readFileSync(join(__dirname, '..', 'main', 'llm', 'openai.ts'), 'utf8')
-    expect(openai).toMatch(/type: 'image_url', image_url: \{ url: `data:\$\{imageMime\(req\.image\)\};base64,\$\{req\.image\}` \}/)
+    expect(openai).toMatch(
+      /type: 'image_url', image_url: \{ url: `data:\$\{imageMime\(req\.image\)\};base64,\$\{req\.image\}` \}/
+    )
   })
 
   it('claims no free tier, because requests bill to the operator', () => {
