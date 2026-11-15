@@ -1,7 +1,20 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it, expect, vi } from 'vitest'
-import { HedgeRace } from './hedge'
+import { HedgeRace, canHedgePrimary } from './hedge'
+
+describe('canHedgePrimary', () => {
+  it('never starts a backup leg for a CLI primary', () => {
+    expect(canHedgePrimary('claude-cli')).toBe(false)
+    expect(canHedgePrimary('codex-cli')).toBe(false)
+  })
+
+  it('still lets a backup leg race a keyed cloud primary', () => {
+    expect(canHedgePrimary('anthropic')).toBe(true)
+    expect(canHedgePrimary('openai')).toBe(true)
+    expect(canHedgePrimary('dust')).toBe(true)
+  })
+})
 
 describe('HedgeRace', () => {
   it('is undecided until a leg declares a winner', () => {

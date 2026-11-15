@@ -175,10 +175,17 @@ describe('isSpotlightRefReady', () => {
 })
 
 describe('applyInteractiveGuardrail', () => {
-  it('locks claude-cli to Sonnet for every tier, ignoring the resolved model', () => {
-    expect(applyInteractiveGuardrail('claude-cli', 'base', 'haiku')).toBe('sonnet')
-    expect(applyInteractiveGuardrail('claude-cli', 'think', 'sonnet')).toBe('sonnet')
+  it('pins claude-cli to Haiku for a normal question and Sonnet for think/deep, ignoring the resolved model', () => {
+    expect(applyInteractiveGuardrail('claude-cli', 'base', 'sonnet')).toBe('haiku')
+    expect(applyInteractiveGuardrail('claude-cli', 'base', 'opus')).toBe('haiku')
+    expect(applyInteractiveGuardrail('claude-cli', 'think', 'haiku')).toBe('sonnet')
     expect(applyInteractiveGuardrail('claude-cli', 'deep', 'opus')).toBe('sonnet')
+  })
+
+  it('pins codex-cli to the fast model for base and the next tier up for think/deep', () => {
+    expect(applyInteractiveGuardrail('codex-cli', 'base', '')).toBe('gpt-6-luna')
+    expect(applyInteractiveGuardrail('codex-cli', 'think', '')).toBe('gpt-6.1-terra')
+    expect(applyInteractiveGuardrail('codex-cli', 'deep', '')).toBe('gpt-6.1-terra')
   })
 
   it('pins anthropic base tier to the Haiku id regardless of the resolved model', () => {
@@ -200,7 +207,6 @@ describe('applyInteractiveGuardrail', () => {
   it('passes every other provider/tier combination through unchanged', () => {
     expect(applyInteractiveGuardrail('openai', 'base', 'gpt-4o-mini')).toBe('gpt-4o-mini')
     expect(applyInteractiveGuardrail('dust', 'think', 'agent_abc')).toBe('agent_abc')
-    expect(applyInteractiveGuardrail('codex-cli', 'base', '')).toBe('')
   })
 })
 

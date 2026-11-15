@@ -141,9 +141,9 @@ describe('CLI_CONFIGS — security-critical arg arrays (must never relax)', () =
     expect(args[args.indexOf('-m') + 1]).toBe('gpt')
   })
 
-  it('codex-cli marks useTmpCwd so it never runs in the user project; claude-cli does not', () => {
+  it('both CLIs mark useTmpCwd so neither runs in the user project (claude-cli: no project CLAUDE.md or hooks)', () => {
     expect(CLI_CONFIGS['codex-cli']!.useTmpCwd).toBe(true)
-    expect(CLI_CONFIGS['claude-cli']!.useTmpCwd).toBe(false)
+    expect(CLI_CONFIGS['claude-cli']!.useTmpCwd).toBe(true)
   })
 })
 
