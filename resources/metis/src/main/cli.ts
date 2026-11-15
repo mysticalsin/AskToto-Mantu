@@ -41,6 +41,7 @@ import { PROVIDERS } from '@shared/providers'
 import type { CliActionResult, CliInstallResult, CliSessionVerdict } from '@shared/ipc'
 import { managedCliEntry, managedCliCommand, installManagedCli, requireManagedNodePath } from './cli-installer'
 import { classifyExhaustion } from './llm/exhaustion'
+import { LEAN_CLAUDE_ARGS, codexErrorLine, codexModelArgs, isProtocolLine, withCodexModelFallback } from './cli-lean'
 
 const execFileAsync = promisify(execFile)
 
@@ -437,7 +438,7 @@ interface CliConfig {
   bin: string
   // Builds the argv list. Prompt and system content are delivered via stdin, never as argv
   // args — prevents transcript/system text from appearing in `ps -ww` / /proc/<pid>/cmdline.
-  buildArgs(opts: { model: string }): string[]
+  buildArgs(opts: { model: string; omitModel?: boolean }): string[]
   parseLine(line: string): string | null
   /** True when `line` is the stream's own verified terminal marker. Optional — only implemented where
    *  the terminal-line schema is confirmed (claude-cli's `type:'result'`); left unset for providers
@@ -450,7 +451,7 @@ interface CliConfig {
    *  deltas, so settling it as success hands the renderer a blank answer AND strands the ask — the
    *  caller's provider waterfall only ever advances from onError. */
   errorResultLine?(line: string): string | null
-  /** codex runs in a throwaway temp cwd so it never touches the user's project. */
+  /** Both CLIs run in a throwaway empty temp cwd: never the user's project, and no project instructions load. */
   useTmpCwd: boolean
 }
 
@@ -482,6 +483,7 @@ export const CLI_CONFIGS: Partial<Record<ProviderId, CliConfig>> = {
         '',
         '--disallowedTools',
         '*',
+        ...LEAN_CLAUDE_ARGS,
         '--model',
         model || 'sonnet'
       ]
@@ -528,12 +530,12 @@ export const CLI_CONFIGS: Partial<Record<ProviderId, CliConfig>> = {
         return null
       }
     },
-    useTmpCwd: false
+    useTmpCwd: true
   },
 
   'codex-cli': {
     bin: 'codex',
-    buildArgs({ model }) {
+    buildArgs({ model, omitModel }) {
       // 'exec' with no positional arg reads the prompt from stdin.
       // system + prompt are written to child.stdin after spawn — never exposed in argv.
       return [
@@ -542,7 +544,7 @@ export const CLI_CONFIGS: Partial<Record<ProviderId, CliConfig>> = {
         '--skip-git-repo-check',
         '-c',
         'features.shell_tool=false',
-        ...(model ? ['-m', model] : [])
+        ...codexModelArgs(model, omitModel)
       ]
     },
     parseLine(line) {
@@ -556,6 +558,7 @@ export const CLI_CONFIGS: Partial<Record<ProviderId, CliConfig>> = {
         return null
       }
     },
+    errorResultLine: codexErrorLine,
     useTmpCwd: true
   }
 }
@@ -569,22 +572,12 @@ export interface RunCliStreamOpts {
   prompt: string
   /** Idle watchdog budget in ms (per-tier: live suggest ~15s, recap/deep 120s). Defaults to 120s. */
   idleMs?: number
+  /** Internal retry flag (see withCodexModelFallback): run without `-m`. */
+  omitModel?: boolean
   handlers: {
     onDelta: (text: string) => void
     onDone: (u: StreamCacheUsage) => void
     onError: (message: string) => void
-  }
-}
-
-/** True when `line` is a structured event from the CLI's own JSON protocol, as opposed to free-text
- *  chatter (claude-cli's global hooks log to stdout too). Only protocol lines count as proof that the
- *  child is alive — see the watchdog ping site in runCliStream. */
-function isProtocolLine(line: string): boolean {
-  try {
-    const obj: unknown = JSON.parse(line)
-    return typeof obj === 'object' && obj !== null
-  } catch {
-    return false
   }
 }
 
@@ -593,6 +586,10 @@ function isProtocolLine(line: string): boolean {
  * Returns { abort } immediately; the stream runs asynchronously.
  */
 export function runCliStream(opts: RunCliStreamOpts): { abort: () => void } {
+  return withCodexModelFallback(opts, runCliStreamOnce)
+}
+
+function runCliStreamOnce(opts: RunCliStreamOpts): { abort: () => void } {
   const cfg = CLI_CONFIGS[opts.providerId]
   const label = PROVIDERS[opts.providerId]?.label ?? opts.providerId
 
@@ -626,7 +623,7 @@ export function runCliStream(opts: RunCliStreamOpts): { abort: () => void } {
       return fail(`${label} CLI not found. Set it up in Settings → CLI Integration.`)
     }
 
-    // codex needs a throwaway working directory so it never mutates the user's project.
+    // Both CLIs need a throwaway working directory so they never touch the user's project.
     let cwd: string | undefined
     if (cfg.useTmpCwd) {
       try {
@@ -651,7 +648,7 @@ export function runCliStream(opts: RunCliStreamOpts): { abort: () => void } {
       return
     }
 
-    const args = cfg.buildArgs({ model: opts.model })
+    const args = cfg.buildArgs({ model: opts.model, omitModel: opts.omitModel })
     let spawnTarget: {
       command: string
       args: string[]

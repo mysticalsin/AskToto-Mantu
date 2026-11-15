@@ -631,14 +631,24 @@ export function resolveModelTier(
   return base || def.fastModel || def.defaultModel || ''
 }
 
-/** Cost/safety guardrail (per Tony): the CLI provider only ever answers as Sonnet in the interactive
- *  ask flow, never Haiku, never Opus, regardless of routeTier's escalation (hard/coding questions,
- *  factcheck, or thinkingMode 'always' would otherwise reach Opus here). The direct Anthropic API
- *  key's base/think tiers are pinned to Haiku/Sonnet so a stray providerModels edit can't drift them.
- *  Deep tier is deliberately EXEMPT on both: that's the Graph extraction pipeline's reserved path to
+/** Codex CLI model ids, fast tier for a normal question and the next tier up for think/deep. The CLI has no
+ *  model list of its own to read, so the interactive ask pins them; a model the account lacks is retried
+ *  once without `-m` (main/cli.ts), which falls back to the CLI's own default. */
+export const CODEX_BASE_MODEL = 'gpt-6-luna'
+export const CODEX_THINK_MODEL = 'gpt-6.1-terra'
+
+/** Cost/speed guardrail (per Tony): the CLI providers answer a normal question (base tier) with their fastest
+ *  model and "hard thinking" (think/deep) with the next tier up: Haiku/Sonnet for claude-cli, the two Codex
+ *  ids above for codex-cli. Never Opus here, regardless of routeTier's escalation (hard/coding questions,
+ *  factcheck, or thinkingMode 'always' would otherwise reach Opus). The direct Anthropic API key's base/think
+ *  tiers are pinned to Haiku/Sonnet so a stray providerModels edit can't drift them.
+ *  Deep tier is deliberately EXEMPT on the API key: that's the Graph extraction pipeline's reserved path to
  *  Opus (brain/ingest.ts and graphify.ts call resolveModelTier directly and never reach this function). */
 export function applyInteractiveGuardrail(id: ProviderId, tier: ModelTier, model: string): string {
-  if (id === 'claude-cli') return PROVIDERS['claude-cli'].thinkModel ?? 'sonnet'
+  if (id === 'claude-cli') {
+    return tier === 'base' ? PROVIDERS['claude-cli'].fastModel : (PROVIDERS['claude-cli'].thinkModel ?? 'sonnet')
+  }
+  if (id === 'codex-cli') return tier === 'base' ? CODEX_BASE_MODEL : CODEX_THINK_MODEL
   if (id === 'anthropic' && tier === 'base') return PROVIDERS.anthropic.fastModel
   if (id === 'anthropic' && tier === 'think') return PROVIDERS.anthropic.thinkModel ?? model
   return model

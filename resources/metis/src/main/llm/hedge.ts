@@ -1,4 +1,4 @@
-import type { ProviderId } from '@shared/providers'
+import { PROVIDERS, type ProviderId } from '@shared/providers'
 import type { StreamHandle } from './shared'
 
 /**
@@ -15,9 +15,11 @@ export const HEDGE_DELAY_SUGGEST_MS = 1200
 
 export type HedgeLeg = 'primary' | 'hedge'
 
-/** Whether a backup leg may race this primary at all (one conjunct of the ask's hedge gate in index.ts). */
-export function canHedgePrimary(_primary: ProviderId): boolean {
-  return true
+/** Whether a backup leg may race this primary at all (one conjunct of the ask's hedge gate in index.ts).
+ *  A CLI primary is never raced: it runs on the owner's own subscription, so a second leg would only
+ *  double the process load on a machine that is already the bottleneck. */
+export function canHedgePrimary(primary: ProviderId): boolean {
+  return PROVIDERS[primary].kind !== 'cli'
 }
 
 /**

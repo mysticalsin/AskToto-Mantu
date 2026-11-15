@@ -638,7 +638,7 @@ import {
   listEntities as listBrainEntities
 } from './brain/store'
 import { areBrainContextSourcesCurrent, buildBrainContextWithSources } from './brain/context'
-import { createBrainContextDispatch } from './brain/context-dispatch'
+import { contextWaitCapMs, createBrainContextDispatch } from './brain/context-dispatch'
 import { createBrainContextOwner } from './brain/context-owner'
 import { followUpMemoryContinues, reconcileMemoryAccess } from './memory-partition/memory-access'
 import {
@@ -7746,7 +7746,8 @@ function registerIpc(): void {
         // Retries, failovers and hedged legs may start after an account/profile/context boundary changed.
         // Revalidate at every provider dispatch and fail closed by omitting anything no longer current. The
         // file proofs are async, so the attempt re-enters itself (`refreshed`) once they settle.
-        if (!refreshed) return brain.dispatch(race?.gate, () => attempt(provider, attempted, retryCount, race, true))
+        const again = (): void => attempt(provider, attempted, retryCount, race, true)
+        if (!refreshed) return brain.dispatch(race?.gate, again, contextWaitCapMs(PROVIDERS[provider].kind, req.mode))
         const def = PROVIDERS[provider]
         if (allowed && !allowed.includes(provider)) {
           auditLog('provider.blocked', { provider })
@@ -7800,9 +7801,9 @@ function registerIpc(): void {
           model = portalFundedCloudflareModel(tier)
         }
         if (viaOperator && req.image) model = operatorVisionModel(provider, model) ?? model
-        // Guardrail (per Tony): CLI is Sonnet-only, Anthropic base/think are pinned to Haiku/Sonnet — both
-        // regardless of what routeTier or a user's providerModels override picked. Opus stays reachable only
-        // through the Graph pipeline (brain/ingest.ts, graphify.ts), which never calls this function.
+        // Guardrail (per Tony): CLI base is the fastest model and think/deep the next tier up, Anthropic base/think
+        // are pinned to Haiku/Sonnet, regardless of what routeTier or a user's providerModels override picked.
+        // Opus stays reachable only through the Graph pipeline (brain/ingest.ts, graphify.ts), not this function.
         model = applyInteractiveGuardrail(provider, tier, model)
         // M2-0412: once the guardrail's own hard pins are applied, let the fleet policy pin the final
         // model for a provider it governs (cloud API providers only — CLI kind and 'local' pass through
@@ -8365,11 +8366,10 @@ function registerIpc(): void {
         const race = new HedgeRace()
         // TRUE RACE (Tony's call): ANY cloud provider (never a CLI one, see canHedgePrimary) and the on-device
         // model start TOGETHER and the fastest answer wins. HEDGE_DELAY_MS exists to stop a merely-slow PAID
-        // primary being billed twice for one ask, but an on-device backup has no per-request cost and no
-        // quota, so that head start would be pure latency whenever the cloud turns out to be the slower of
-        // the two. Quality is preserved because HedgeRace declares the winner on FIRST TOKEN, not on start
-        // order — a healthy cloud provider that answers faster still wins; local only takes the ask when it
-        // genuinely gets there first, which is the cloud-is-slow / cloud-is-down case.
+        // primary being billed twice for one ask, but an on-device backup has no per-request cost or quota, so
+        // that head start would be pure latency whenever the cloud is the slower of the two. Quality is kept
+        // because HedgeRace declares the winner on FIRST TOKEN, not on start order: a healthy cloud provider
+        // that answers faster still wins; local only takes the ask when it genuinely gets there first.
         // This early pick decides the DELAY only: startHedgeLeg re-picks the provider at fire time against
         // the live primaryChain, so a primary that fails over in the meantime is still excluded correctly.
         const hedgeDelayMs =
