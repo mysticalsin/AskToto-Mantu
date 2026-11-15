@@ -81,106 +81,6 @@ function blockAfter(startAnchor: string, endMarker: string): string {
   return source.slice(start, end)
 }
 
-describe('Local AI distinguishes bundled compact weights from optional downloads (MQA-319)', () => {
-  const block = blockAfter('function LocalAiSection(', '\nfunction CliIntegration(')
-  // Copy assertions run over the code with `//` comments stripped. The comments explain WHY the old
-  // wording was wrong and legitimately quote it; that text never reaches a user.
-  const copy = block.replace(/^\s*\/\/.*$/gm, '')
-
-  it('loads readiness metadata and exposes start/retry, not cancel/delete', () => {
-    // The download state rides localModels:list. Retry re-arms ensureLocalModel without toggling Local AI.
-    expect(block).toMatch(/window\.toto\.localModelsList\(\)/)
-    expect(block).toMatch(/localModelsEnsure\(\)/)
-    expect(block).not.toMatch(/localModelsDownload|localModelsCancel|localModelsDelete/)
-  })
-
-  it('MQA-188 — describes the included compact model separately from optional downloads', () => {
-    expect(copy).not.toMatch(/The installer includes Qwen3\.5/)
-    expect(copy).toMatch(/model\.source === 'bundled'\s*\?\s*'Included with Métis\.'/)
-    expect(copy).toMatch(/Optional download after enabling Local AI or selecting Retry/)
-    expect(copy).toMatch(/Retry to download without enabling/i)
-    expect(copy).not.toMatch(/when the app opens|when Métis opens|once on first run|~730 MB/i)
-  })
-
-  it('MQA-191 — shows repair guidance only through the invalid-bundle branch, never as optional download recovery', () => {
-    expect(copy).toMatch(/unavailableReason === 'invalid-bundle'\s*\? invalidBundleText/)
-    const retryBranch = block.slice(block.indexOf('const canRetry'), block.indexOf('const percent'))
-    expect(retryBranch).not.toContain('invalid-bundle')
-    expect(copy).toMatch(/Repair or reinstall Métis from the latest official installer/)
-  })
-
-  it('MQA-187 — an in-flight download reads as a download, with its progress', () => {
-    expect(block).toMatch(/unavailableReason === 'downloading'/)
-    expect(block).toMatch(/downloadProgress/)
-    expect(block).toMatch(/Downloading/)
-  })
-
-  it('MQA-187 — a failed download names what has to be reachable and when it retries', () => {
-    expect(block).toMatch(/unavailableReason === 'download-failed'/)
-    expect(block).toMatch(/huggingface\.co/)
-    expect(block).toMatch(/next launch/i)
-    expect(copy).toMatch(/next launch while Local AI is enabled/i)
-  })
-
-  it('MQA-187 — the card re-polls while a download is running or has not started', () => {
-    expect(block).toMatch(/setTimeout/)
-    expect(block).toMatch(/'downloading'/)
-    expect(block).toMatch(/'not-downloaded'/)
-  })
-
-  it('still renders ready, unavailable and the RAM floor', () => {
-    expect(block).toMatch(/model\.ready/)
-    expect(block).toMatch(/model\.unavailableReason === 'insufficient-ram'/)
-    expect(block).toMatch(/Ready/)
-    expect(block).toMatch(/Unavailable/)
-  })
-
-  it('an available model remains visibly inactive while Local AI is off', () => {
-    expect(copy).toMatch(
-      /!settings\.localLlm\.enabled\s*\? 'Available on this device\. Local AI is off\. Enable it to use this model\.'/
-    )
-  })
-
-  it('a disk or RAM skip is a named refusal with Retry, not a silent idle', () => {
-    expect(block).toMatch(/unavailableReason === 'insufficient-disk'/)
-    expect(block).toMatch(/not enough free disk space/)
-    expect(block).toMatch(/insufficient-ram/)
-    expect(block).toMatch(/canRetry/)
-    expect(block).toMatch(/insufficient-disk/)
-    expect(block).toMatch(/Retry/)
-  })
-
-  it('contains a Retry control for a failed or not-yet-started fetch, not delete/cancel', () => {
-    expect(block).toMatch(/Retry/)
-    expect(block).toMatch(/localModelsEnsure/)
-    expect(block).not.toMatch(/>\s*Download\s*</)
-    expect(block).not.toMatch(/>\s*Delete\s*</)
-    expect(block).not.toMatch(/>\s*Cancel\s*</)
-  })
-
-  it('exposes an in-flight fetching state with progress', () => {
-    expect(block).toMatch(/Downloading \$\{percent\}%/)
-    expect(block).toMatch(/unavailableReason === 'downloading'/)
-  })
-})
-
-describe('runtime status line reads the true tri-state, not a boolean (finding 2)', () => {
-  const block = blockAfter('settings.localRuntimeState', '</div>')
-
-  it('the not-running branch no longer promises an unconditional automatic restart', () => {
-    // The old copy asserted "starts automatically" as fact with no hedge or recovery path — that stayed
-    // reassuring even once local-runtime.ts's restart budget was exhausted for the rest of the session.
-    expect(block).not.toMatch(/starts automatically on the first live suggestion/)
-  })
-
-  it("distinguishes the 'unavailable' lockout from a normal idle stop and names the app-restart recovery", () => {
-    // The tri-state now has a dedicated 'unavailable' branch (restart-budget lockout, cleared only by
-    // relaunch) that says so honestly, instead of the reassuring idle-stop copy.
-    expect(block).toMatch(/localRuntimeState === 'unavailable'/)
-    expect(block).toMatch(/Restart Métis/)
-  })
-})
-
 describe('connectCli() branches on accessDenied instead of misdirecting into a generic "no session" message (finding 3)', () => {
   // The failure messages moved to dust-setup-calls.ts (dustImportFailureState), unchanged.
   const block = blockAfter('export function dustImportFailureState', '\n// FILE: ')
@@ -771,19 +671,12 @@ describe('M2-0412 fleet model policy — "managed by your organization" banner',
     expect(thinking).toMatch(/modelPolicyLocked\s*\|\|\s*settings\.managedKeys\.includes\('providerModelsThinking'\)/)
   })
 
-  it('also surfaces the stt and localModel capabilities as managed banners in their split settings sections', () => {
-    const localBanner = blockAfter(
-      'const localModelPolicy = settings.modelPolicyCapabilities.localModel',
-      '{/* CLI Integration'
-    )
-    expect(localBanner).toMatch(/localModelPolicy &&/)
-    expect(localBanner).toMatch(/MODEL_POLICY_CAPABILITY_LABELS\.localModel/)
+  it('also surfaces the stt capability as a managed banner in its split settings section', () => {
     const sttBanner = blockAfter('const sttPolicy = settings.modelPolicyCapabilities.stt', '<Section title="Listen to"')
     expect(sttBanner).toMatch(/sttPolicy &&/)
     expect(sttBanner).toMatch(/MODEL_POLICY_CAPABILITY_LABELS\.stt/)
-    expect(`${localBanner}\n${sttBanner}`).toMatch(/Managed by your organization/)
-    expect(`${localBanner}\n${sttBanner}`).toMatch(/set on the Operator portal/)
+    expect(sttBanner).toMatch(/Managed by your organization/)
+    expect(sttBanner).toMatch(/set on the Operator portal/)
     expect(source).toContain('sttPolicy.provider')
-    expect(source).toContain('localModelPolicy.provider')
   })
 })

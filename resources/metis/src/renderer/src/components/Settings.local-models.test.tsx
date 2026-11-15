@@ -1,118 +1,125 @@
+/**
+ * Local AI no longer exists for users. These tests render the real Settings tabs (markup, not source) in the
+ * states that used to expose the Local AI card, its routing option and the copy that sent people to enable it.
+ */
 import { renderToStaticMarkup } from 'react-dom/server'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_SETTINGS, PublicSettingsSchema, type LocalModelSummary } from '@shared/ipc'
-import { AppleEngineNotice, LocalAiSection } from './Settings'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_SETTINGS, PublicSettingsSchema, type PublicSettings } from '@shared/ipc'
+import { Settings } from './Settings'
 
-const view = vi.hoisted(() => ({ models: null as LocalModelSummary[] | null }))
-// Render the real card at the IPC boundary. Effects/network are outside this copy-and-controls test;
-// useState(null) is the card's localModelsList result, while its other hooks and child components run.
-vi.mock('react', async (original) => {
-  const react = await original<typeof import('react')>()
-  return { ...react, useLayoutEffect: react.useEffect, useState: (initial: unknown) => initial === null ? [view.models, vi.fn()] : react.useState(initial) }
+vi.mock('react', async (importOriginal) => {
+  const react = await importOriginal<typeof import('react')>()
+  return { ...react, useLayoutEffect: react.useEffect }
 })
 
-const bundled: LocalModelSummary = {
-  id: 'qwen3.5-0.8b', label: 'Qwen3.5 0.8B', minTotalRamGB: 8,
-  source: 'bundled', ready: true, unavailableReason: null, downloadProgress: 0, downloadError: null
+type Tab = 'ai' | 'audio' | 'intelligence'
+
+function render(tab: Tab, patch: Record<string, unknown> = {}): string {
+  const settings = PublicSettingsSchema.parse({
+    ...DEFAULT_SETTINGS,
+    hasApiKey: false,
+    providerReady: false,
+    visionReady: false,
+    hasKeys: {},
+    hasEncryption: true,
+    resolvedMeetingsFolder: '',
+    ...patch
+  }) as PublicSettings
+  return renderToStaticMarkup(
+    <Settings
+      settings={settings}
+      initialTab={tab}
+      refreshSettings={async () => {}}
+      patch={() => {}}
+      saveKey={async () => {}}
+      recoverEncryptedProfile={async () => ({ ok: false })}
+      clearKey={async () => {}}
+      testKey={async () => ({ ok: true })}
+      navigationGuard={{} as never}
+    />
+  )
 }
-function publicSettingsWith(overrides: Record<string, unknown>) {
-  return PublicSettingsSchema.parse({
-    ...DEFAULT_SETTINGS, hasApiKey: false, providerReady: false, visionReady: false, hasKeys: {},
-    hasEncryption: true, resolvedMeetingsFolder: '', ...overrides
+
+const stub = (): unknown =>
+  new Proxy(() => undefined, {
+    get: (_t, k) => (k === 'then' ? undefined : stub()),
+    apply: () => new Promise(() => {})
   })
+beforeEach(() => vi.stubGlobal('window', { navigator: { platform: 'MacIntel' }, toto: stub() }))
+afterEach(() => vi.unstubAllGlobals())
+
+const LEGACY_LOCAL = {
+  localLlm: {
+    enabled: true,
+    modelId: 'qwen3.5-0.8b',
+    useFor: { suggest: true, summary: true, vision: true },
+    fallback: true
+  },
+  routingMode: 'local'
 }
-function renderModel(model: LocalModelSummary, enabled = false, others: LocalModelSummary[] = []): string {
-  view.models = [model, ...others]
-  const settings = publicSettingsWith({ localLlm: { ...DEFAULT_SETTINGS.localLlm, enabled, modelId: model.id } })
-  return renderToStaticMarkup(<LocalAiSection settings={settings} patch={() => {}} />)
-}
-afterEach(() => { view.models = null })
-const hasRetryButton = (html: string): boolean => [...html.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/g)]
-  .some((match) => match[1].replace(/<[^>]+>/g, '').trim() === 'Retry')
 
-describe('MQA-319: Local AI shows installed availability and the right recovery action', () => {
-  it('describes the included compact model and projector without opting the user in', () => {
-    const html = renderModel(bundled)
-    // The model card carries the bundled/optional distinction; the section no longer repeats it as prose.
-    expect(html).toContain('Qwen3.5 0.8B')
-    expect(html).not.toContain('The installer includes')
-    expect(html).toContain('Included with Métis')
-    expect(html).toContain('Available on this device. Local AI is off. Enable it to use this model.')
-    expect(html).toContain('aria-label="Enable Métis Local"')
-    expect(html).toContain('aria-checked="false"')
-    expect(html).not.toContain('not part of the installer')
-    expect(hasRetryButton(html)).toBe(false)
-  })
+describe('Settings > AI has no Local AI', () => {
+  for (const [name, patch] of [
+    ['a fresh profile', {}],
+    ['a profile upgraded with Local AI on', LEGACY_LOCAL],
+    ['a profile with a key and a ready provider', { hasKeys: { openai: true }, providerReady: true }]
+  ] as const) {
+    it(`renders no Local AI card, notice or on-device copy for ${name}`, () => {
+      const html = render('ai', patch).replace(/&#x27;/g, "'")
+      for (const text of [
+        'Local AI',
+        'Enable Métis Local',
+        'Métis Local',
+        'on-device model',
+        'safety net',
+        'Apple Intelligence',
+        'sudo fm license',
+        'Live suggestions',
+        'Use as a fallback when cloud AI is unavailable'
+      ]) {
+        expect(html, text).not.toContain(text)
+      }
+    })
 
-  it('shows repair/reinstall instead of download Retry for an invalid bundled payload', () => {
-    const html = renderModel({ ...bundled, ready: false, unavailableReason: 'invalid-bundle', downloadError: 'Repair or reinstall Métis from the latest official installer.' })
-    expect(html.includes('Repair or reinstall Métis from the latest official installer.')).toBe(true)
-    expect(html).not.toContain('Could not download the on-device model:')
-    expect(hasRetryButton(html)).toBe(false)
-    expect(html).not.toContain('Not downloaded yet.')
-  })
-
-  it('still offers a requested 4B download without claiming its files are included', () => {
-    const html = renderModel({ ...bundled, id: 'qwen3.5-4b', label: 'Qwen3.5 4B', source: 'download', ready: false, unavailableReason: 'not-downloaded' })
-    expect(html).toContain('Optional download after enabling Local AI or selecting Retry.')
-    expect(html).toContain('Not downloaded yet. Enable Local AI to start, or select Retry to download without enabling it.')
-    expect(hasRetryButton(html)).toBe(true)
-    expect(html).not.toContain('Included with Métis.')
-  })
-
-  it('preserves optional download progress and network-retry guidance', () => {
-    const downloading = renderModel({ ...bundled, source: 'download', ready: false, unavailableReason: 'downloading', downloadProgress: 0.42 })
-    expect(downloading).toContain('Downloading the on-device model... 42%')
-    expect(downloading).toContain('width:42%')
-    const failed = renderModel({ ...bundled, source: 'download', ready: false, unavailableReason: 'download-failed' })
-    expect(failed).toContain('huggingface.co')
-    expect(failed).toContain('next launch while Local AI is enabled')
-    expect(hasRetryButton(failed)).toBe(true)
-  })
-
-  it('does not let an unselected optional model error hide the usable included model', () => {
-    const html = renderModel(bundled, false, [{
-      ...bundled, id: 'qwen3.5-4b', label: 'Qwen3.5 4B', source: 'download', ready: false,
-      unavailableReason: 'insufficient-disk', downloadError: 'Synthetic optional 4B disk shortage'
-    }])
-    expect(html.includes('Included with Métis.')).toBe(true)
-    expect(html.includes('Synthetic optional 4B disk shortage')).toBe(false)
-    expect(hasRetryButton(html)).toBe(false)
-  })
-})
-
-describe('Speaker identification in Local AI', () => {
-  /** The same healthy included-model card as the MQA-319 cases, with only speakerId varied. */
-  function renderWithSpeakerId(speakerId: unknown): string {
-    view.models = [bundled]
-    return renderToStaticMarkup(<LocalAiSection settings={publicSettingsWith({ speakerId })} patch={() => {}} />)
+    it(`offers no Local routing option for ${name}`, () => {
+      const html = render('ai', patch)
+      expect(html).not.toContain('Routing mode')
+      expect(html).not.toMatch(/<button[^>]*>Local<\/button>/)
+    })
   }
 
+  it('keeps speaker identification, which only lived inside the removed card', () => {
+    const html = render('ai', {})
+    expect(html).toContain('aria-label="Speaker identification (beta)"')
+  })
+
   it('offers Save voiceprints, off, on a fresh install and says voiceprints from earlier versions are kept', () => {
-    const html = renderWithSpeakerId(DEFAULT_SETTINGS.speakerId)
+    const html = render('ai', { speakerId: DEFAULT_SETTINGS.speakerId })
     expect(html).toContain('aria-checked="false" aria-label="Save voiceprints"')
     expect(html).toContain('Voiceprints saved by earlier versions are kept and still used.')
   })
 
   it('hides Save voiceprints while speaker identification is off', () => {
-    expect(renderWithSpeakerId({ enabled: false, saveVoiceprints: true })).not.toContain('Save voiceprints')
+    expect(render('ai', { speakerId: { enabled: false, saveVoiceprints: true } })).not.toContain('Save voiceprints')
   })
 })
 
-describe('M2-0430: Apple Foundation Models licence notice', () => {
-  it('tells the owner how to enable Apple\'s model when the CLI licence has not been accepted', () => {
-    const html = renderToStaticMarkup(<AppleEngineNotice status="unlicensed" />)
-    expect(html).toContain('<code>sudo fm license</code>')
-    expect(html).toContain('license acceptance')
-    expect(html).toContain('restart Métis')
+describe('Settings tabs never send people to enable Local AI', () => {
+  it('the Speech tab never tells people to enable Local AI', () => {
+    for (const patch of [
+      { backgroundScreenContext: true, backgroundScreenReady: false, localReady: false },
+      { backgroundScreenContext: true, backgroundScreenReady: false, localReady: true }
+    ]) {
+      const html = render('audio', patch)
+      expect(html).not.toContain('Enable Local AI')
+      expect(html).not.toContain('Local AI is ready')
+    }
   })
 
-  it.each(['available', 'unsupported', 'disabled', 'unavailable'] as const)('renders nothing when the engine is %s', (status) => {
-    expect(renderToStaticMarkup(<AppleEngineNotice status={status} />)).toBe('')
-  })
-
-  it('the Local AI card renders no notice before the status arrives', () => {
-    view.models = [bundled]
-    expect(renderToStaticMarkup(<LocalAiSection settings={publicSettingsWith({})} patch={() => {}} />)).not.toContain('fm license')
+  it('the Intelligence tab has no on-device consolidation toggle', () => {
+    const html = render('intelligence', {
+      brainConsolidation: { enabled: true, maxPassesPerDay: 2, preferLocal: true }
+    })
+    expect(html).not.toContain('Prefer on-device model for consolidation')
   })
 })
