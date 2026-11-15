@@ -974,6 +974,7 @@ import {
   requiresUserBaseUrl,
   resolveModelTier,
   applyInteractiveGuardrail,
+  pinsDustBaseAgent,
   reasoningEffortFor,
   type ProviderId,
   type ProviderDef
@@ -7815,11 +7816,7 @@ function registerIpc(): void {
         // first token (measured 6.6-28.3s TTFT vs ~2.6s for the base agent) — unusable mid-conversation.
         // Interactive asks (chat/vision/suggest) always use the base agent; recaps, summaries, background
         // jobs, and explicit agentOverride (Spotlight Ref) keep the think/deep agents where depth > speed.
-        if (
-          provider === 'dust' &&
-          !req.agentOverride &&
-          (req.mode === 'answer' || req.mode === 'vision' || req.mode === 'suggest')
-        ) {
+        if (provider === 'dust' && pinsDustBaseAgent({ mode: req.mode, tier, agentOverride: req.agentOverride })) {
           model = (s.providerModels['dust'] || '').trim() || model
         }
         // Where this attempt will actually send the request: the user's endpoint for the providers that
