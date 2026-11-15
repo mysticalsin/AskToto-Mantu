@@ -52,7 +52,7 @@ const CREDIT_EXHAUSTED =
 // is a per-request RATE LIMIT (60s back-off), not a subscription cap; classifying it as a usage-cap would
 // wrongly demote the provider for up to an hour. Subscription caps announce themselves as "usage limit".
 const USAGE_CAP =
-  /usage limit reached|reached your usage limit|you'?ve reached your usage limit|claude (pro|max)?\s*usage limit|plan usage limit|monthly usage limit/
+  /usage limit reached|reached your usage limit|you'?ve reached your usage limit|hit your usage limit|claude (pro|max)?\s*usage limit|plan usage limit|monthly usage limit/
 const SESSION_CAP = /session usage limit|session limit reached|5[-\s]?hour (usage )?limit/
 const WEEKLY_CAP = /weekly usage limit|weekly limit reached|weekly limit/
 const DAILY_CAP = /daily (usage )?limit|daily quota/
@@ -139,7 +139,27 @@ export function parseCliUsageReset(message: string, now = Date.now()): number | 
       (Number(resetsIn[1] || 0) * HOUR_MS) + (Number(resetsIn[2] || 0) * 60_000) + (Number(resetsIn[3] || 0) * 1000)
     if (ms > 0 && ms < 30 * 24 * HOUR_MS) return now + ms
   }
-  return null
+  return localDateReset(message, now)
+}
+
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
+
+/** Codex prose: "try again at Dec 14th, 2026 5:33 PM", read as local time. Null when malformed or outside now..now+30d. */
+function localDateReset(message: string, now: number): number | null {
+  const m = message.match(
+    /try again at\s+([a-z]{3})[a-z]*\s+(\d{1,2})(?:st|nd|rd|th)?,\s*(\d{4})\s+(\d{1,2}):(\d{2})\s*(am|pm)/i
+  )
+  if (!m) return null
+  const month = MONTHS.indexOf(m[1].toLowerCase())
+  const day = Number(m[2])
+  const hour12 = Number(m[4])
+  const minute = Number(m[5])
+  if (month < 0 || hour12 < 1 || hour12 > 12 || minute > 59) return null
+  const hour = (hour12 % 12) + (m[6].toLowerCase() === 'pm' ? 12 : 0)
+  const when = new Date(Number(m[3]), month, day, hour, minute)
+  if (when.getDate() !== day) return null // day 31 in a 30-day month rolled over
+  const at = when.getTime()
+  return at > now && at < now + 30 * 24 * HOUR_MS ? at : null
 }
 
 // ── The classifier ───────────────────────────────────────────────────────────────────────────────────
@@ -159,7 +179,7 @@ export function parseCliUsageReset(message: string, now = Date.now()): number | 
 export function classifyExhaustion(message: unknown, status?: number | null, now = Date.now()): ExhaustionSignal | null {
   const text = String(message ?? '')
   if (!text.trim()) return null
-  const t = text.toLowerCase()
+  const t = text.toLowerCase().replace(/[‘’]/g, "'") // curly apostrophes ("You’ve hit your usage limit")
 
   // 1) Money.
   if (CREDIT_EXHAUSTED.test(t)) {

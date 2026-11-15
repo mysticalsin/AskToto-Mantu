@@ -142,6 +142,7 @@ import {
   resetProviderHealth,
   unhealthyProviders
 } from './llm/provider-health'
+import { markCliConnected, withParkReason } from './llm/provider-park'
 
 /** Wave 2 — session-scoped last successful failover hop for the one-shot UI chip. Never persisted. */
 let lastFailoverNotice: { from: string; to: string; at: number; reason: string } | null = null
@@ -2490,7 +2491,7 @@ function publicSettings(): PublicSettings {
     // MQA-004: the honest counterpart to providerReady — which providers actually REJECTED their
     // credentials recently, so the UI can say "your key stopped working" instead of claiming ready.
     unhealthyProviders: unhealthyProviders(),
-    lastFailover: lastFailoverNotice,
+    lastFailover: withParkReason(lastFailoverNotice),
     // Background on-device screen pre-analysis can actually run. Asked of the ENGINE, never recomputed
     // here: the old `s.backgroundScreenContext && localReady` copy missed the macOS OCR engine (Settings
     // said "not running" while it captured every 6s) and could not see a dead foreground watcher at all.
@@ -6399,12 +6400,7 @@ function registerIpc(): void {
     // Zero-token session probe. A billed testCli turn would treat Claude's weekly cap as "not
     // connected" and auto-send a prompt — Connect must never do that. Weekly-limit is ok: true.
     const r = await connectCliSession(p)
-    if (r.ok) {
-      const s = getSettings()
-      const next: Partial<typeof s> = { cliConnected: { ...s.cliConnected, [p]: true } }
-      if (isCliProviderId(p)) next.lastClickedCli = p
-      setSettings(next)
-    }
+    if (r.ok) markCliConnected(p)
     return r
   })
   // MQA-062: the Settings AI tab calls this on open, the way Settings already live-checks Dust. Gated
