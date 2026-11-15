@@ -199,8 +199,8 @@ describe('applyInteractiveGuardrail', () => {
 
   it('pins codex-cli to the fast model for base and the next tier up for think/deep', () => {
     expect(applyInteractiveGuardrail('codex-cli', 'base', '')).toBe('gpt-6-luna')
-    expect(applyInteractiveGuardrail('codex-cli', 'think', '')).toBe('gpt-6.1-terra')
-    expect(applyInteractiveGuardrail('codex-cli', 'deep', '')).toBe('gpt-6.1-terra')
+    expect(applyInteractiveGuardrail('codex-cli', 'think', '')).toBe('gpt-5.6-terra')
+    expect(applyInteractiveGuardrail('codex-cli', 'deep', '')).toBe('gpt-5.6-terra')
   })
 
   it('pins anthropic base tier to the Haiku id regardless of the resolved model', () => {

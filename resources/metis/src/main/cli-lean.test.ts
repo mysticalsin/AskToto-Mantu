@@ -24,6 +24,7 @@ vi.mock('node:child_process', async () => {
 })
 
 import { CLI_CONFIGS, clearBinCache, cmdShimSpawn, runCliStream } from './cli'
+import { cliAskIdleMs } from './cli-lean'
 
 let liveStream: { abort: () => void } | undefined
 afterEach(() => {
@@ -53,7 +54,7 @@ const hasPair = (args: string[], flag: string, value: string): boolean =>
   args.some((a, i) => a === flag && args[i + 1] === value)
 
 const CODEX_BASE = 'gpt-6-luna'
-const CODEX_THINK = 'gpt-6.1-terra'
+const CODEX_THINK = 'gpt-5.6-terra'
 const NEUTRAL_CWD = '/tmp/asktoto-cli-neutral'
 
 describe('claude-cli lean spawn', () => {
@@ -138,6 +139,18 @@ describe('codex-cli args per tier', () => {
     expect(hasPair(args, '-m', CODEX_THINK)).toBe(true)
     expect(hasPair(args, '-c', 'model_reasoning_effort=medium')).toBe(true)
     expect(hasPair(args, '-c', 'mcp_servers={}')).toBe(true)
+  })
+
+  it('skips the owner config, session files, rules and hooks, which make the CLI hang after its answer', () => {
+    for (const omitModel of [false, true]) {
+      const args = CLI_CONFIGS['codex-cli']!.buildArgs({ model: CODEX_BASE, omitModel })
+      expect(args).toContain('--ignore-user-config')
+      expect(args).toContain('--ephemeral')
+      expect(args).toContain('--ignore-rules')
+      expect(hasPair(args, '-c', 'features.hooks=false')).toBe(true)
+      expect(args).toContain('--json')
+      expect(hasPair(args, '-c', 'features.shell_tool=false')).toBe(true)
+    }
   })
 
   it('keeps the MCP override when no model is set, and keeps the shell tool off', () => {
@@ -249,5 +262,169 @@ describe('codex-cli retries once without -m when the model is not supported', ()
     await vi.waitFor(() => expect(handlers.onError).toHaveBeenCalledTimes(1))
 
     expect(h.spawnImpl).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('codex-cli refused model: the exact lines the CLI printed', () => {
+  const REAL_PLATFORM = process.platform
+  const REFUSED = "The 'gpt-6-terra' model is not supported when using Codex with a ChatGPT account."
+  beforeEach(() => {
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+    clearBinCache()
+    h.execFileImpl.mockReset()
+    h.spawnImpl.mockReset()
+    fsp.mkdtemp.mockReset()
+    fsp.rm.mockReset()
+    h.execFileImpl.mockResolvedValue({ stdout: '/usr/local/bin/codex\n', stderr: '' })
+    fsp.mkdtemp.mockResolvedValue('/tmp/asktoto-cli-codex')
+    fsp.rm.mockResolvedValue(undefined)
+  })
+  afterEach(() => Object.defineProperty(process, 'platform', { value: REAL_PLATFORM, configurable: true }))
+
+  it('an error event then a turn.failed in one chunk retries once without -m and the retry answers', async () => {
+    const first = fakeChild()
+    const second = fakeChild()
+    h.spawnImpl.mockReturnValueOnce(first.child).mockReturnValueOnce(second.child)
+    const handlers = { onDelta: vi.fn(), onDone: vi.fn(), onError: vi.fn() }
+    liveStream = runCliStream({ providerId: 'codex-cli', model: 'gpt-6-terra', system: '', prompt: 'hi', handlers })
+    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalledTimes(1))
+
+    first.stdout.write(
+      line({ type: 'error', message: REFUSED }) + line({ type: 'turn.failed', error: { message: REFUSED } })
+    )
+    first.child.emit('close', 1)
+    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalledTimes(2))
+    expect(h.spawnImpl.mock.calls[1][1] as string[]).not.toContain('-m')
+    expect(handlers.onError).not.toHaveBeenCalled()
+
+    second.stdout.write(line({ type: 'item.completed', item: { type: 'agent_message', text: '51' } }))
+    second.stdout.write(line({ type: 'turn.completed', usage: {} }))
+    await vi.waitFor(() => expect(handlers.onDone).toHaveBeenCalledTimes(1))
+    expect(handlers.onDelta).toHaveBeenCalledWith('51')
+    expect(handlers.onError).not.toHaveBeenCalled()
+  })
+
+  it('a turn.failed alone (no error event) retries once without -m', async () => {
+    const first = fakeChild()
+    const second = fakeChild()
+    h.spawnImpl.mockReturnValueOnce(first.child).mockReturnValueOnce(second.child)
+    const handlers = { onDelta: vi.fn(), onDone: vi.fn(), onError: vi.fn() }
+    liveStream = runCliStream({ providerId: 'codex-cli', model: 'gpt-6-terra', system: '', prompt: 'hi', handlers })
+    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalledTimes(1))
+    first.stdout.write(line({ type: 'turn.failed', error: { message: REFUSED } }))
+    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalledTimes(2))
+    expect(handlers.onError).not.toHaveBeenCalled()
+  })
+})
+
+describe('codex-cli delivers the answer as it arrives and never loses it', () => {
+  const REAL_PLATFORM = process.platform
+  const ANSWER = line({ type: 'item.completed', item: { type: 'agent_message', text: '51' } })
+  const tick = async (turns = 6): Promise<void> => {
+    for (let i = 0; i < turns; i++) await new Promise((resolve) => setImmediate(resolve))
+  }
+  beforeEach(() => {
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+    clearBinCache()
+    h.execFileImpl.mockReset()
+    h.spawnImpl.mockReset()
+    fsp.mkdtemp.mockReset()
+    fsp.rm.mockReset()
+    h.execFileImpl.mockResolvedValue({ stdout: '/usr/local/bin/codex\n', stderr: '' })
+    fsp.mkdtemp.mockResolvedValue('/tmp/asktoto-cli-codex')
+    fsp.rm.mockResolvedValue(undefined)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    Object.defineProperty(process, 'platform', { value: REAL_PLATFORM, configurable: true })
+  })
+
+  it('emits the delta when the agent_message line arrives, before any exit', async () => {
+    const { child, stdout } = fakeChild()
+    h.spawnImpl.mockReturnValue(child)
+    const handlers = { onDelta: vi.fn(), onDone: vi.fn(), onError: vi.fn() }
+    liveStream = runCliStream({ providerId: 'codex-cli', model: CODEX_BASE, system: '', prompt: 'hi', handlers })
+    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalled())
+    stdout.write(ANSWER)
+    await vi.waitFor(() => expect(handlers.onDelta).toHaveBeenCalledWith('51'))
+    expect(handlers.onDone).not.toHaveBeenCalled()
+  })
+
+  it('finishes on turn.completed and kills the child without waiting for it to exit', async () => {
+    const { child, stdout } = fakeChild()
+    h.spawnImpl.mockReturnValue(child)
+    const handlers = { onDelta: vi.fn(), onDone: vi.fn(), onError: vi.fn() }
+    liveStream = runCliStream({ providerId: 'codex-cli', model: CODEX_BASE, system: '', prompt: 'hi', handlers })
+    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalled())
+    stdout.write(ANSWER + line({ type: 'turn.completed', usage: {} }))
+    await vi.waitFor(() => expect(handlers.onDone).toHaveBeenCalledTimes(1))
+    expect(child.kill).toHaveBeenCalled()
+    expect(handlers.onError).not.toHaveBeenCalled()
+  })
+
+  it('a delivered answer still completes the ask when the child then hangs past the idle budget', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const { child, stdout } = fakeChild()
+    h.spawnImpl.mockReturnValue(child)
+    const handlers = { onDelta: vi.fn(), onDone: vi.fn(), onError: vi.fn() }
+    liveStream = runCliStream({
+      providerId: 'codex-cli',
+      model: CODEX_BASE,
+      system: '',
+      prompt: 'hi',
+      idleMs: 25_000,
+      handlers
+    })
+    await tick()
+    expect(h.spawnImpl).toHaveBeenCalled()
+    stdout.write(ANSWER)
+    await tick()
+    expect(handlers.onDelta).toHaveBeenCalledWith('51')
+
+    vi.advanceTimersByTime(25_000)
+    expect(handlers.onError).not.toHaveBeenCalled()
+    expect(handlers.onDone).toHaveBeenCalledTimes(1)
+    expect(child.kill).toHaveBeenCalled()
+  })
+
+  it('a hang with no answer delivered still times out so the ask can fail over', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const { child } = fakeChild()
+    h.spawnImpl.mockReturnValue(child)
+    const handlers = { onDelta: vi.fn(), onDone: vi.fn(), onError: vi.fn() }
+    liveStream = runCliStream({
+      providerId: 'codex-cli',
+      model: CODEX_BASE,
+      system: '',
+      prompt: 'hi',
+      idleMs: 25_000,
+      handlers
+    })
+    await tick()
+    vi.advanceTimersByTime(25_000)
+    expect(handlers.onError).toHaveBeenCalledTimes(1)
+    expect(handlers.onError.mock.calls[0][0]).toContain('timed out')
+    expect(handlers.onDone).not.toHaveBeenCalled()
+  })
+})
+
+describe('cliAskIdleMs: a base-tier CLI ask fails over after 25 s of silence', () => {
+  it('caps a base-model answer ask at 25 s', () => {
+    expect(cliAskIdleMs({ mode: 'answer', model: CODEX_BASE, idleMs: 45_000 })).toBe(25_000)
+    expect(cliAskIdleMs({ mode: 'answer', model: 'haiku', idleMs: 45_000 })).toBe(25_000)
+  })
+  it('never raises a smaller budget', () => {
+    expect(cliAskIdleMs({ mode: 'answer', model: 'haiku', idleMs: 20_000 })).toBe(20_000)
+    expect(cliAskIdleMs({ mode: 'suggest', model: 'haiku', idleMs: 15_000 })).toBe(15_000)
+  })
+  it('leaves think and deep models, recaps, summaries and vision at the caller budget', () => {
+    expect(cliAskIdleMs({ mode: 'answer', model: CODEX_THINK, idleMs: 90_000 })).toBe(90_000)
+    expect(cliAskIdleMs({ mode: 'answer', model: 'sonnet', idleMs: 120_000 })).toBe(120_000)
+    expect(cliAskIdleMs({ mode: 'recap', model: 'haiku', idleMs: 120_000 })).toBe(120_000)
+    expect(cliAskIdleMs({ mode: 'summary', model: CODEX_BASE, idleMs: 120_000 })).toBe(120_000)
+    expect(cliAskIdleMs({ mode: 'vision', model: 'haiku', idleMs: 60_000 })).toBe(60_000)
+  })
+  it('passes an unset budget through', () => {
+    expect(cliAskIdleMs({ mode: 'answer', model: 'haiku', idleMs: undefined })).toBe(25_000)
   })
 })

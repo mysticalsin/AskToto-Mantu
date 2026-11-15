@@ -312,8 +312,12 @@ describe('isResultLine — claude-cli terminal marker (kill-on-result)', () => {
     ).toBe(true)
   })
 
-  it('codex-cli has no isResultLine matcher — its terminal marker is unverified, left byte-identical', () => {
-    expect(CLI_CONFIGS['codex-cli']!.isResultLine).toBeUndefined()
+  it('codex-cli ends the stream on turn.completed only, so a hung child cannot hold a finished answer', () => {
+    const cfg = CLI_CONFIGS['codex-cli']!
+    const answer = JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'x' } })
+    expect(cfg.isResultLine?.(JSON.stringify({ type: 'turn.completed', usage: {} }))).toBe(true)
+    expect(cfg.isResultLine?.(answer)).toBe(false)
+    expect(cfg.isResultLine?.('not json at all')).toBe(false)
   })
 
   // MQA-020: is_error terminal lines were matched as success markers, so a CLI that died on a reached
