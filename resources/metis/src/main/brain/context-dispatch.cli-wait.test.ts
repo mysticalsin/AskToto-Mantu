@@ -3,7 +3,8 @@ import type { Settings } from '@shared/ipc'
 import { contextRecord, quoteAsData } from '@shared/context-authority'
 import type { ContextManifestEntry } from '@shared/context-manifest'
 import { contextWaitCapMs, createBrainContextDispatch } from './context-dispatch'
-import { unavailableBrainContextEnvelope, type BrainContextOwner } from './context-envelope'
+import { areBrainContextRecordsCurrent } from './context'
+import { createBrainContextEnvelope, unavailableBrainContextEnvelope, type BrainContextOwner } from './context-envelope'
 
 vi.mock('electron')
 vi.mock('./context', async (importOriginal) => ({
@@ -27,7 +28,19 @@ const gathered: Gathered = {
   sources: [{ origin: 'connector', authority: 'data', sourceId: 'mcp-fake-search', bytes: block.length, via: 'ask' }]
 }
 
-function setup(gather: () => Promise<Gathered>) {
+const readyEnvelope = () =>
+  createBrainContextEnvelope(owner, {
+    block: 'Maria promised pricing.',
+    matched: true,
+    sourceReferences: [],
+    sourceReferencesComplete: true,
+    recordFingerprints: [{ kind: 'person', slug: 'maria-silva', digest: 'b'.repeat(64) }]
+  })
+
+function setup(
+  gather: (prompt: string, signal?: AbortSignal) => Promise<Gathered>,
+  extra: { ready?: boolean; recall?: () => Promise<never> } = {}
+) {
   const req: { id: string; prompt: string; transcript: string; brainContext?: string; researchContext?: string } = {
     id: 'turn-cli-wait-1',
     prompt: 'Find the synthetic roadmap',
@@ -43,9 +56,10 @@ function setup(gather: () => Promise<Gathered>) {
     streams: new Map<string, { abort: () => void }>(),
     onError,
     onApplied: (_text, sources) => applied.push([...(sources ?? [])]),
+    ...(extra.recall ? { memoryServer: { recall: extra.recall } } : {}),
     research: { question: () => 'Find the synthetic roadmap', gather }
   })
-  brain.set(unavailableBrainContextEnvelope(owner))
+  brain.set(extra.ready ? readyEnvelope() : unavailableBrainContextEnvelope(owner))
   return { req, applied, onError, dispatch, brain }
 }
 
@@ -105,6 +119,44 @@ describe('brain context dispatch with a wait cap', () => {
 
     await vi.advanceTimersByTimeAsync(CAP * 2)
     expect(t.dispatch).toHaveBeenCalledTimes(1) // the cap timer never fires a second dispatch
+  })
+
+  it('keeps the local brain context when its file proof settled and only the remote lookups are late', async () => {
+    const t = setup(() => new Promise<Gathered>(() => {}), { ready: true, recall: () => new Promise<never>(() => {}) })
+    t.brain.dispatch(undefined, t.dispatch, CAP)
+    await vi.advanceTimersByTimeAsync(CAP)
+
+    expect(t.dispatch).toHaveBeenCalledTimes(1)
+    expect(t.req.brainContext).toBe('Maria promised pricing.')
+    expect(t.req.researchContext).toBeUndefined()
+    expect(t.applied.at(-1)?.map((e) => e.sourceId)).toEqual(['memory-document'])
+  })
+
+  it('still sends no context when the file proof has not settled by the cap', async () => {
+    vi.mocked(areBrainContextRecordsCurrent).mockImplementationOnce(() => new Promise<boolean>(() => {}))
+    const t = setup(() => new Promise<Gathered>(() => {}), { ready: true })
+    t.brain.dispatch(undefined, t.dispatch, CAP)
+    await vi.advanceTimersByTimeAsync(CAP)
+
+    expect(t.dispatch).toHaveBeenCalledTimes(1)
+    expect(t.req.brainContext).toBeUndefined()
+    expect(t.req.researchContext).toBeUndefined()
+    expect(t.applied.at(-1)).toEqual([])
+  })
+
+  it('aborts the research fan-out once the dispatch went out without it', async () => {
+    let signal: AbortSignal | undefined
+    const t = setup((_prompt, s) => {
+      signal = s
+      return new Promise<Gathered>(() => {})
+    })
+    t.brain.dispatch(undefined, t.dispatch, CAP)
+    await vi.advanceTimersByTimeAsync(CAP - 1)
+    expect(signal?.aborted).toBe(false)
+
+    await vi.advanceTimersByTimeAsync(1)
+    expect(t.dispatch).toHaveBeenCalledTimes(1)
+    expect(signal?.aborted).toBe(true)
   })
 
   it('keeps waiting for the lookups when no cap is given', async () => {
