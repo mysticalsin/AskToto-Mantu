@@ -1,0 +1,84 @@
+{
+  "workflowVersion": "dual-env-dev-merged-prod-approved-v1",
+  "appIdentityVersion": 2,
+  "appId": "app_metis_2c7b1ebe11c5",
+  "operation": "create",
+  "applicationType": "staticwebsite",
+  "slug": "metis",
+  "name": "Métis",
+  "description": "Métis desktop meeting copilot — VibeApps entry page.",
+  "ownerEmail": "tberbessou@mantu.com",
+  "ownerName": "Thomas Berbessou",
+  "repository": "metis",
+  "deploymentTargets": {
+    "dev": {
+      "subscriptionId": "1f703d5b-54cd-4d7e-863d-b61b35f40220",
+      "resourceGroup": "rg-vibecodedapps-sdc",
+      "serviceConnection": "SRV-CONN-VIBEAPPS",
+      "agentPool": "Azure Pipelines",
+      "vmImage": "ubuntu-latest",
+      "environment": "dev"
+    },
+    "prod": {
+      "subscriptionId": "1f703d5b-54cd-4d7e-863d-b61b35f40220",
+      "resourceGroup": "rg-vibecodedapps-prod-sdc",
+      "serviceConnection": "SRV-CONN-VIBEAPPS",
+      "agentPool": "Azure Pipelines",
+      "vmImage": "ubuntu-latest",
+      "environment": "prod"
+    }
+  },
+  "deploymentManifest": {
+    "version": 1,
+    "resources": [
+      {
+        "type": "staticwebsite",
+        "name": "web",
+        "path": "web",
+        "indexPath": "index.html",
+        "repoPath": "resources/web"
+      }
+    ]
+  },
+  "resources": [
+    {
+      "type": "staticwebsite",
+      "name": "web",
+      "path": "web",
+      "indexPath": "index.html",
+      "repoPath": "resources/web"
+    }
+  ],
+  "contentHash": "sha256:41305c08184b33d55068e38d82fc68f6622f86684637589a67669bad492f06c4",
+  "manifestHash": "sha256:3a66987e9e8d8a18192e90f97c5a07f619562ff62ff280434249ef0cbd8dee81",
+  "runtimeHash": "sha256:000810c1f9878bf72c7259dc9f575a0784b669579490cbfa27c9e7f6f07838ab",
+  "createdAt": "2026-11-17T10:01:08.222Z",
+  "updatedAt": "2026-11-17T10:01:08.222Z",
+  "resourceNaming": {
+    "version": 2,
+    "environments": {
+      "dev": {
+        "version": 2,
+        "subscriptionId": "1f703d5b-54cd-4d7e-863d-b61b35f40220",
+        "resourceGroup": "rg-vibecodedapps-sdc",
+        "resources": {
+          "staticwebsite:web": {
+            "type": "staticwebsite",
+            "azureName": "stmetisdevb483344c"
+          }
+        }
+      },
+      "prod": {
+        "version": 2,
+        "subscriptionId": "1f703d5b-54cd-4d7e-863d-b61b35f40220",
+        "resourceGroup": "rg-vibecodedapps-prod-sdc",
+        "resources": {
+          "staticwebsite:web": {
+            "type": "staticwebsite",
+            "azureName": "stmetis39442127"
+          }
+        }
+      }
+    }
+  }
+}

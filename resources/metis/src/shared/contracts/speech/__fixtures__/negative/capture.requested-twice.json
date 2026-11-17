@@ -1,6 +1,0 @@
-{
-  "generation": 1,
-  "engine": "parakeet",
-  "requestedTracks": ["microphone", "microphone"],
-  "capturedTracks": ["microphone"]
-}
