@@ -1041,6 +1041,9 @@ export const BaseSettingsSchema = z.object({
     .default([]),
   // Fire a native notification 1 minute before each calendar meeting starts (gated; off by default).
   meetingNotifications: z.boolean().default(false),
+  // Windows: keep the Métis window above every other window (the floating copilot). Off by default: Métis is an
+  // ordinary window with a taskbar button that can be minimized (owner decision 2026-11-18). No effect on macOS.
+  keepOnTop: z.boolean().default(false),
   temperature: z.number().min(0).max(1),
   // Hide the Métis WINDOW from screen capture & sharing (other apps can't see the overlay).
   // Purely about the window — it never blocks Métis's own screen capture.
@@ -1633,6 +1636,7 @@ export const DEFAULT_SETTINGS: Settings = {
   contextDocs: {},
   customModes: [],
   meetingNotifications: false,
+  keepOnTop: false,
   temperature: 0.4,
   contentProtection: true,
   privateView: false,

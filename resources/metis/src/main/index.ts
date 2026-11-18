@@ -858,6 +858,7 @@ import { createImportMeetingWriteAdapters } from './import-meeting-write-adapter
 import { allowsSpeculativeLocalWork } from './import-memory-pressure'
 import { bundledFfmpegPath, startFfmpegDecode, type FfmpegDecoder } from './ffmpeg-decoder'
 import { sameFileDocument } from './file-url'
+import { overlayAppWindow } from './windows/overlay-app-window'
 import {
   saveMeeting,
   meetingDurationMin,
@@ -2780,7 +2781,7 @@ function ensureExclusiveBoundsEventGuard(w: BrowserWindow, displayId: number): v
         screen.getAllDisplays().find((candidate) => candidate.id === displayId) ?? screen.getPrimaryDisplay()
       return exclusiveOnboardingBounds(display.bounds, display.workArea)
     },
-    ownsDisplay: () => onboardingExclusiveLive() && !overlayWindowTransparent && win === w
+    ownsDisplay: () => onboardingExclusiveLive() && !overlayWindowTransparent && win === w && !w.isMinimized()
   })
   exclusiveBoundsEventGuard = { window: w, displayId, stop }
 }
@@ -2821,6 +2822,7 @@ function armExclusiveBoundsWatch(w: BrowserWindow, displayId: number): void {
       stopExclusiveBoundsWatch()
       return
     }
+    if (w.isMinimized()) return // a minimized tour is the person's choice, not a clamp to repair
     const display =
       screen.getAllDisplays().find((candidate) => candidate.id === displayId) ?? screen.getPrimaryDisplay()
     const stage = exclusiveOnboardingBounds(display.bounds, display.workArea)
@@ -2982,7 +2984,14 @@ function armCompletedOnboardingExitFallback(overlay: BrowserWindow): void {
   timer.unref?.()
 }
 
+/** Windows: an ordinary app window unless Settings keeps it on top; macOS: overlay chrome (windows/overlay-app-window). */
+function currentOverlayAppWindow(transparent = overlayWindowTransparent): ReturnType<typeof overlayAppWindow> {
+  const keepOnTop = getSettings().keepOnTop === true
+  return overlayAppWindow({ platform: process.platform, onboardingLive: onboardingExclusiveLive(), transparent, keepOnTop })
+}
+
 function applyOverlayAlwaysOnTop(w: BrowserWindow): void {
+  if (!currentOverlayAppWindow().pinnedOnTop) return void w.setAlwaysOnTop(false)
   try {
     w.setAlwaysOnTop(true, 'screen-saver')
     pinWindowOnAllWorkspaces(w)
@@ -3056,6 +3065,7 @@ function createWindow(targetDisplay?: Electron.Display): void {
     islandResting = overlayUsesHover(layout)
   }
   const chrome = overlayWindowChrome(onboardingLive)
+  const tourChrome = currentOverlayAppWindow(chrome.transparent)
   overlayWindowTransparent = chrome.transparent
   const deferFirstShow = isBootFirstShowDeferred()
   const constructStartedMs = performance.now()
@@ -3070,10 +3080,10 @@ function createWindow(targetDisplay?: Electron.Display): void {
     hasShadow: false, // panel paints its own shadow; window shadow would box the transparent area
     resizable: false,
     movable: !onboardingLive,
-    skipTaskbar: true,
+    skipTaskbar: tourChrome.skipTaskbar,
     fullscreenable: chrome.fullscreenable,
     maximizable: false,
-    minimizable: false,
+    minimizable: tourChrome.minimizable,
     roundedCorners: chrome.roundedCorners,
     // macOS default min height can be ~44. Hide park is 8×2; without this, a display
     // move reports 8×44 (Tony listwins) even after clampHeight lets 2px through.
@@ -3144,13 +3154,13 @@ function createWindow(targetDisplay?: Electron.Display): void {
     win.setContentProtection(contentProtectionOn())
     // Island/bar overlay stays out of Mission Control; exclusive Act 1 must remain findable.
     win.setHiddenInMissionControl?.(!onboardingLive)
-    // Windows: the constructor's skipTaskbar:true is not durable — Electron/Windows re-adds the taskbar
-    // button after certain show/restore/focus transitions (long-standing upstream quirk). Re-assert on
-    // every transition that can resurrect it so the overlay NEVER appears in the taskbar (Tony, 2026-07-16:
-    // an overlay in the taskbar is pointless). Tray remains the discoverable affordance.
+    // Windows: skipTaskbar is not durable (Electron/Windows re-evaluate it on show/restore/focus), so re-assert
+    // the policy on every such transition. Since 2026-11-18 the policy keeps a taskbar button (an ordinary app the
+    // owner can minimize and find); restoring a parked overlay from the taskbar reveals the bar.
     if (process.platform === 'win32') {
       const overlay = win // capture THIS instance — the module-level `win` binding is reassignable
-      const reassertSkipTaskbar = (): void => overlay.setSkipTaskbar(true)
+      const reassertSkipTaskbar = (): void => overlay.setSkipTaskbar(currentOverlayAppWindow().skipTaskbar)
+      overlay.on('restore', () => islandResting && overlay === win && reveal('activate', { focus: true }))
       overlay.on('show', reassertSkipTaskbar)
       overlay.on('restore', reassertSkipTaskbar)
       overlay.on('focus', reassertSkipTaskbar)
@@ -3753,6 +3763,7 @@ function tickOverlayCursorWatch(): void {
     stopOverlayCursorWatch()
     return
   }
+  if (win.isMinimized()) return // a window the person minimized is not revealed by hovering the top edge
   // The Reader is a document the user opened (spec v3 §6): no leave-park, unhovered auto-park or dwell park
   // applies to it. It parks only on an explicit Hide, Escape, the hotkey, the tray or a window blur.
   if (!islandResting && rightEdgeSession.readerPending()) {
@@ -5943,6 +5954,7 @@ function registerIpc(): void {
     // unrelated save is wasteful and, on unsigned/dev builds, logs a noisy "Operation not permitted".
     // The cache is re-read from the OS after the write, so a refused login item never shows as on (HIG).
     if ('launchAtLogin' in p) applyLoginItem(next.launchAtLogin, refreshLoginItemOpenAtLoginCache)
+    if ('keepOnTop' in p && win && !win.isDestroyed()) applyOverlayAlwaysOnTop(win)
     // Shortcuts may have changed — re-register from the new settings, then rebuild the tray menu so its
     // accelerator labels reflect the new bindings instead of the ones baked in at createTray() boot time.
     registerShortcuts()
