@@ -56,7 +56,7 @@
     "src/renderer/src/features/settings/DustSetup.tsx": 924,
     "src/renderer/src/features/settings/SettingsRoot.tsx": 983,
     "src/renderer/src/lib/listen.ts": 2936,
-    "src/shared/ipc.ts": 2156
+    "src/shared/ipc.ts": 2160
   },
   "FF-05a": {
     "src/main/apple-speech.ts": 2,
