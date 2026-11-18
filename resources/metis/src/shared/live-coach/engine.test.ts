@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import type { TranscriptLine } from '../transcript-line'
-import { type CoachInput, coachFeedback, coachStep, initialCoachState } from './engine'
+import type { VerifiedAnalysis } from './analysis'
+import {
+  type CoachInput,
+  applyAnalysis,
+  coachFeedback,
+  coachStep,
+  initialCoachState,
+  markModelUnavailable
+} from './engine'
 
 const T0 = 1_700_000_000_000
 const MIN = 60_000
@@ -165,5 +173,90 @@ describe('coachStep', () => {
     const late = coachStep(initialCoachState(), input({ lines, nowMs: T0 + 5 * MIN + 30_000 }))
     expect(late.youShare ?? 0).toBeGreaterThan(0.9)
     expect(late.arbiter.visible?.text).toBe('You are doing most of the talking. Hand over with a question.')
+  })
+})
+
+describe('model results', () => {
+  const tick = (item: VerifiedAnalysis['checklist'][number]['item']): VerifiedAnalysis['checklist'][number] => ({
+    item,
+    t: T0 + 1_000,
+    quote: 'a quote from a line'
+  })
+  const analysis = (over: Partial<VerifiedAnalysis> = {}): VerifiedAnalysis => ({
+    checklist: [],
+    captures: [],
+    ...over
+  })
+  const pain = {
+    kind: 'pain' as const,
+    text: 'Reporting takes two days',
+    t: T0 + 1_000,
+    by: null,
+    source: 'model' as const
+  }
+
+  it('ticks a verified item, opens the model items and marks the model available', () => {
+    const s = applyAnalysis(initialCoachState(), analysis({ checklist: [tick('pain')] }), T0)
+    expect(s.checklist.pain).toBe('done')
+    expect(s.checklist.tools).toBe('open')
+    expect(s.checklist.context).toBe('open')
+    expect(s.checklist.stakeholders).toBe('open')
+    expect(s.modelAvailable).toBe(true)
+    expect(s.modelAttempted).toBe(true)
+  })
+
+  it('stores the same capture once, however often it comes back', () => {
+    const once = applyAnalysis(initialCoachState(), analysis({ captures: [pain] }), T0)
+    const twice = applyAnalysis(once, analysis({ captures: [{ ...pain, text: ' reporting takes  two days. ' }] }), T0)
+    expect(twice.captures).toEqual([pain])
+  })
+
+  it('does not store a model commitment that a local one already holds for the same line', () => {
+    const local = { kind: 'commitment' as const, text: 'I will send it', t: T0 + 2_000, by: 'you' as const }
+    const state = { ...initialCoachState(), captures: [{ ...local, source: 'local' as const }] }
+    const next = applyAnalysis(
+      state,
+      analysis({ captures: [{ ...local, text: 'Send the file', source: 'model' }] }),
+      T0
+    )
+    expect(next.captures).toHaveLength(1)
+  })
+
+  it('sends the model items back to unknown when the model goes away, keeping what was ticked', () => {
+    const on = applyAnalysis(initialCoachState(), analysis({ checklist: [tick('pain')] }), T0)
+    const off = markModelUnavailable(on)
+    expect(off.checklist.tools).toBe('unknown')
+    expect(off.checklist.context).toBe('unknown')
+    expect(off.checklist.pain).toBe('done')
+    expect(off.checklist.impact).toBe('open')
+    expect(off.modelAvailable).toBe(false)
+    expect(off.modelAttempted).toBe(true)
+  })
+
+  it('offers a discovery cue for an open model item, and none once the model is unavailable', () => {
+    const ticked = analysis({
+      checklist: (['context', 'pain', 'impact', 'timeline', 'nextStep'] as const).map(tick)
+    })
+    const on = applyAnalysis(initialCoachState(), ticked, T0)
+    const at20 = (s: typeof on) => coachStep(s, input({ nowMs: T0 + 20 * MIN })).arbiter.visible
+    expect(at20(on)?.key).toBe('discovery:tools')
+    expect(at20(markModelUnavailable(on))).toBeNull()
+  })
+
+  it('a next step ticked by the model suppresses the close cue', () => {
+    const planned = { plannedEndMs: T0 + 30 * MIN, nowMs: T0 + 26 * MIN }
+    expect(coachStep(initialCoachState(), input(planned)).arbiter.visible?.type).toBe('close')
+    const ticked = applyAnalysis(initialCoachState(), analysis({ checklist: [tick('nextStep')] }), T0)
+    const s = coachStep(ticked, input(planned))
+    expect(s.arbiter.visible?.type).not.toBe('close')
+    expect(s.arbiter.queue.some((c) => c.type === 'close')).toBe(false)
+  })
+
+  it('keeps the model state across a step', () => {
+    const on = applyAnalysis(initialCoachState(), analysis({ checklist: [tick('pain')] }), T0)
+    const s = coachStep(on, input({ nowMs: T0 + 1_000 }))
+    expect(s.modelAvailable).toBe(true)
+    expect(s.modelAttempted).toBe(true)
+    expect(s.checklist.pain).toBe('done')
   })
 })

@@ -212,3 +212,148 @@ describe('useLiveCoach', () => {
     expect(getQuietPolicy.mock.calls.length).toBeLessThanOrEqual(10)
   })
 })
+
+describe('useLiveCoach model check', () => {
+  const READY = { liveCoach: true, liveCoachIntensity: 'standard', providerReady: true } as const
+  const them = (text: string, ago: number): TranscriptLine => ({ speaker: 'them', text, t: Date.now() - ago })
+  const SAID = 'the weekly reporting eats two days of my team'
+  const OK_PAIN = {
+    kind: 'ok',
+    output: {
+      checklist: [{ item: 'pain', quote: 'weekly reporting eats two days' }],
+      captures: [{ kind: 'pain', text: 'Reporting takes two days', quote: 'weekly reporting eats two days', by: null }]
+    }
+  }
+  const OK_EMPTY = { kind: 'ok', output: { checklist: [], captures: [] } }
+  let analyze: ReturnType<typeof vi.fn>
+
+  beforeEach(() => {
+    analyze = vi.fn(async () => OK_PAIN)
+    vi.stubGlobal('window', { toto: { getQuietPolicy, quietOutputOffer, liveCoach: { analyze } } })
+  })
+
+  /** One new line a second for `seconds`, the way a live transcript grows. */
+  async function talk(m: Mounted<LiveCoachInput>, lines: TranscriptLine[], seconds: number): Promise<void> {
+    for (let i = 0; i < seconds; i++) {
+      lines.push(them(`and another thing number ${lines.length}`, 0))
+      m.update({ lines: [...lines] })
+      await run(SECOND)
+    }
+  }
+
+  it('sends the new lines, then ticks a verified item and lists a verified capture', async () => {
+    await start({ settings: READY, lines: [them(SAID, 5 * SECOND)] })
+    await run(2 * SECOND)
+    expect(analyze).toHaveBeenCalledTimes(1)
+    const request = analyze.mock.calls[0][0]
+    expect(request.lines).toEqual([{ speaker: 'them', text: SAID, t: expect.any(Number) }])
+    expect(request.open).toContain('pain')
+    expect(request.meetingStartedAt).toBeGreaterThan(0)
+    expect(latest.state.checklist.pain).toBe('done')
+    expect(latest.state.checklist.tools).toBe('open')
+    expect(latest.state.captures.filter((c) => c.source === 'model')).toHaveLength(1)
+    expect(latest.state.modelAvailable).toBe(true)
+  })
+
+  it('drops an item whose quote is in no sent line', async () => {
+    analyze.mockResolvedValue({
+      kind: 'ok',
+      output: { checklist: [{ item: 'pain', quote: 'nothing like this was ever said' }], captures: [] }
+    })
+    await start({ settings: READY, lines: [them(SAID, 5 * SECOND)] })
+    await run(2 * SECOND)
+    expect(analyze).toHaveBeenCalledTimes(1)
+    expect(latest.state.checklist.pain).toBe('open')
+    expect(latest.state.modelAvailable).toBe(true)
+  })
+
+  it('asks at most 4 times in 60 seconds however fast the lines come, and does ask', async () => {
+    analyze.mockResolvedValue(OK_EMPTY)
+    const lines = [them(SAID, 2 * SECOND)]
+    const m = await start({ settings: READY, lines })
+    await talk(m, lines, 60)
+    expect(analyze.mock.calls.length).toBeGreaterThanOrEqual(3)
+    expect(analyze.mock.calls.length).toBeLessThanOrEqual(4)
+  })
+
+  it('does not ask without new lines, and asks once for the same lines', async () => {
+    await start({ settings: READY })
+    await run(40 * SECOND)
+    expect(analyze).not.toHaveBeenCalled()
+    mounted?.update({ lines: [them(SAID, SECOND)] })
+    await run(40 * SECOND)
+    expect(analyze).toHaveBeenCalledTimes(1)
+  })
+
+  it('never has two checks in flight', async () => {
+    analyze.mockReturnValue(new Promise(() => {}))
+    const lines = [them(SAID, 2 * SECOND)]
+    const m = await start({ settings: READY, lines })
+    await talk(m, lines, 60)
+    expect(analyze).toHaveBeenCalledTimes(1)
+  })
+
+  it('stops asking for 2 minutes after two failures in a row and says the model is off', async () => {
+    analyze.mockResolvedValue({ kind: 'failed' })
+    const lines = [them(SAID, 2 * SECOND)]
+    const m = await start({ settings: READY, lines })
+    await talk(m, lines, 100)
+    expect(analyze).toHaveBeenCalledTimes(2)
+    expect(latest.state.modelAttempted).toBe(true)
+    expect(latest.state.modelAvailable).toBe(false)
+    expect(latest.state.checklist.tools).toBe('unknown')
+    await talk(m, lines, 50)
+    expect(analyze.mock.calls.length).toBeGreaterThan(2)
+  })
+
+  it('stops asking for 5 minutes when the model is unavailable, and the model rows go back to a dash', async () => {
+    analyze.mockResolvedValue({ kind: 'unavailable' })
+    const lines = [them(SAID, 2 * SECOND)]
+    const m = await start({ settings: READY, lines })
+    await talk(m, lines, 240)
+    expect(analyze).toHaveBeenCalledTimes(1)
+    expect(latest.state.checklist.tools).toBe('unknown')
+    expect(latest.state.modelAttempted).toBe(true)
+    await talk(m, lines, 70)
+    expect(analyze).toHaveBeenCalledTimes(2)
+  })
+
+  it('changes nothing when a result arrives after listening stopped', async () => {
+    let resolve: (value: unknown) => void = () => {}
+    analyze.mockReturnValue(new Promise((r) => (resolve = r)))
+    const m = await start({ settings: READY, lines: [them(SAID, 5 * SECOND)] })
+    await run(2 * SECOND)
+    expect(analyze).toHaveBeenCalledTimes(1)
+    m.update({ listening: false })
+    await m.settle()
+    resolve(OK_PAIN)
+    await run(SECOND)
+    expect(latest.state.checklist.pain).not.toBe('done')
+    expect(latest.state.captures.filter((c) => c.source === 'model')).toHaveLength(0)
+    expect(latest.state.modelAvailable).toBe(false)
+  })
+
+  it('with no provider ready it never asks, still cues on pace, and says the model is off', async () => {
+    const settings = { ...READY, providerReady: false, localSuggestReady: false, localFallbackReady: false }
+    const m = await start({ settings })
+    m.update({ lines: monologue() })
+    await run(2 * SECOND)
+    expect(analyze).not.toHaveBeenCalled()
+    expect(latest.state.arbiter.visible?.type).toBe('pace')
+    expect(latest.state.modelAttempted).toBe(true)
+    expect(latest.state.modelAvailable).toBe(false)
+  })
+
+  it('asks when only an on-device model is ready', async () => {
+    const settings = { ...READY, providerReady: false, localSuggestReady: true }
+    await start({ settings, lines: [them(SAID, 5 * SECOND)] })
+    await run(2 * SECOND)
+    expect(analyze).toHaveBeenCalledTimes(1)
+  })
+
+  it('never asks when the coach is off', async () => {
+    await start({ settings: { ...READY, liveCoach: false }, lines: [them(SAID, 5 * SECOND)] })
+    await run(40 * SECOND)
+    expect(analyze).not.toHaveBeenCalled()
+  })
+})

@@ -172,6 +172,22 @@ describe('LiveCoachMount privacy line', () => {
   })
 })
 
+describe('LiveCoachMount model line', () => {
+  const MODEL_OFF = 'AI checks are off right now. Pace and clarity cues still work.'
+
+  it('says AI checks are off once a model check was tried and is not available', () => {
+    expect(html({ coach: coachOf({ modelAttempted: true, modelAvailable: false }) })).toContain(MODEL_OFF)
+  })
+
+  it('says nothing before the first attempt', () => {
+    expect(html({ coach: coachOf() })).not.toContain(MODEL_OFF)
+  })
+
+  it('says nothing while the model is available', () => {
+    expect(html({ coach: coachOf({ modelAttempted: true, modelAvailable: true }) })).not.toContain(MODEL_OFF)
+  })
+})
+
 describe('LiveCoachMount focus', () => {
   it('never takes focus or goes modal on its own', () => {
     const out = html({ coach: coachOf(withCue()) })

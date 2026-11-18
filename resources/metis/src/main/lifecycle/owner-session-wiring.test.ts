@@ -30,6 +30,7 @@ import { M365_IPC } from '@shared/m365'
 import { DICTATION_MEMORY_IPC } from '@shared/dictation-memory'
 import { USER_MEMORY_IPC } from '@shared/user-memory'
 import { MEETING_RECORD_IPC } from '@shared/meeting-record'
+import { LIVE_COACH_IPC } from '@shared/live-coach/analysis'
 import { SUGGESTION_IPC } from '@shared/suggestions'
 import { IPC } from '@shared/ipc'
 import { SESSION_CONTEXT_IPC } from '@shared/session-context-request'
@@ -138,6 +139,7 @@ describe('owner session wiring', () => {
       ...HOME_WINDOW_CHANNELS,
       ...Object.values(USER_MEMORY_IPC),
       ...Object.values(MEETING_RECORD_IPC),
+      ...Object.values(LIVE_COACH_IPC),
       ...Object.values(SUGGESTION_IPC),
       ...Object.values(DATA_RIGHTS_IPC)
     ])
@@ -209,6 +211,7 @@ describe('owner session wiring', () => {
             HOME_WINDOW_CHANNELS.length +
             Object.values(USER_MEMORY_IPC).length +
             Object.values(MEETING_RECORD_IPC).length +
+            Object.values(LIVE_COACH_IPC).length +
             Object.values(SUGGESTION_IPC).length +
             Object.values(DATA_RIGHTS_IPC).length
         },
