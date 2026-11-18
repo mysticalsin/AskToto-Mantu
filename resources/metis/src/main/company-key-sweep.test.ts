@@ -19,14 +19,20 @@ const PROFILE = [
   'dust-refresh.bin'
 ]
 
-function deps(over: Partial<CompanyKeySweepDeps> = {}): CompanyKeySweepDeps {
-  return {
-    listProfileFiles: vi.fn(async () => PROFILE),
-    disconnect: vi.fn(async () => ({})),
-    resetCloudflareSettings: vi.fn(() => false),
+/** A profile folder that loses a key file when its provider is disconnected, unless `stuck` names it. */
+function deps(over: Partial<CompanyKeySweepDeps> = {}, files: string[] = PROFILE, stuck: string[] = []) {
+  let present = [...files]
+  const disconnect = vi.fn(async (p: string) => {
+    if (!stuck.includes(p)) present = present.filter((n) => n !== `key-${p}.bin`)
+    return {}
+  })
+  const d: CompanyKeySweepDeps = {
+    listProfileFiles: vi.fn(async () => [...present]),
+    disconnect,
     removeLocalModels: vi.fn(async () => false),
     ...over
   }
+  return d
 }
 
 beforeEach(() => {
@@ -34,63 +40,73 @@ beforeEach(() => {
 })
 
 describe('sweepPersonalLlmKeys', () => {
-  it('disconnects exactly the personal LLM providers and leaves Dust, speech and connector files alone', async () => {
+  it('disconnects the personal LLM providers and leaves Dust, speech and connector files alone', async () => {
     const d = deps()
     const result = await sweepPersonalLlmKeys(d)
-    const called = vi.mocked(d.disconnect).mock.calls.map(([p]) => p)
-    expect(called).toEqual(['openai', 'cloudflare'])
-    expect(result).toEqual({ removed: ['openai', 'cloudflare'], settingsReset: false, modelsRemoved: false, failed: 0 })
+    expect(vi.mocked(d.disconnect).mock.calls.map(([p]) => p)).toEqual(['openai'])
+    expect(result).toEqual({ removed: ['openai'], modelsRemoved: false, failed: 0 })
+  })
+
+  it('spares the Cloudflare key file, which also holds the direct speech token', async () => {
+    const d = deps({}, ['key-cloudflare.bin'])
+    const result = await sweepPersonalLlmKeys(d)
+    expect(d.disconnect).not.toHaveBeenCalled()
+    expect(result.removed).toEqual([])
+    expect(audits).toHaveLength(0)
   })
 
   it('writes one audit line with ids and counts only', async () => {
-    await sweepPersonalLlmKeys(
-      deps({ resetCloudflareSettings: vi.fn(() => true), removeLocalModels: vi.fn(async () => true) })
-    )
+    await sweepPersonalLlmKeys(deps({ removeLocalModels: vi.fn(async () => true) }))
     expect(audits).toHaveLength(1)
     const [event, detail] = audits[0] as [string, Record<string, unknown>]
     expect(event).toBe('credential.cleanup')
-    expect(detail).toMatchObject({
-      trigger: 'companyUpgrade',
-      providers: ['openai', 'cloudflare'],
-      settingsReset: true,
-      modelsRemoved: true,
-      failed: 0
-    })
+    expect(detail).toMatchObject({ trigger: 'companyUpgrade', providers: ['openai'], modelsRemoved: true, failed: 0 })
     expect(JSON.stringify(detail)).not.toMatch(/\.bin|\//)
   })
 
-  it('is silent when no personal key, setting or model folder is left', async () => {
-    const d = deps({ listProfileFiles: vi.fn(async () => ['key-dust.bin', 'key-soniox.bin', 'dust-refresh.bin']) })
+  it('is silent when no personal key or model folder is left', async () => {
+    const d = deps({}, ['key-dust.bin', 'key-soniox.bin', 'dust-refresh.bin'])
     const result = await sweepPersonalLlmKeys(d)
     expect(d.disconnect).not.toHaveBeenCalled()
     expect(audits).toHaveLength(0)
-    expect(result).toEqual({ removed: [], settingsReset: false, modelsRemoved: false, failed: 0 })
+    expect(result).toEqual({ removed: [], modelsRemoved: false, failed: 0 })
   })
 
-  it('counts a failed disconnect and still runs the rest', async () => {
-    const disconnect = vi.fn(async (p: string) => {
+  it('counts a failed disconnect and still removes the model folder', async () => {
+    const d = deps({}, ['key-openai.bin', 'key-anthropic.bin'])
+    const removeFile = vi.mocked(d.disconnect).getMockImplementation()!
+    vi.mocked(d.disconnect).mockImplementation(async (p) => {
       if (p === 'openai') throw new Error('locked')
-      return {}
+      return removeFile(p)
     })
-    const d = deps({ disconnect })
     const result = await sweepPersonalLlmKeys(d)
-    expect(disconnect).toHaveBeenCalledTimes(2)
+    expect(d.disconnect).toHaveBeenCalledTimes(2)
     expect(result.failed).toBe(1)
-    expect(result.removed).toEqual(['cloudflare'])
-    expect(d.resetCloudflareSettings).toHaveBeenCalledTimes(1)
+    expect(result.removed).toEqual(['anthropic'])
     expect(d.removeLocalModels).toHaveBeenCalledTimes(1)
   })
 
-  it('still resets settings and removes models when the profile cannot be listed', async () => {
+  it('does not count a key as removed while its file is still there', async () => {
+    const d = deps({}, PROFILE, ['openai'])
+    const result = await sweepPersonalLlmKeys(d)
+    expect(result.removed).toEqual([])
+    expect(result.failed).toBe(1)
+    const [, detail] = audits[0] as [string, Record<string, unknown>]
+    expect(detail).toMatchObject({ providers: [], failed: 1 })
+  })
+
+  it('leaves a record when every step fails', async () => {
     const d = deps({
       listProfileFiles: vi.fn(async () => {
         throw new Error('no folder')
       }),
-      resetCloudflareSettings: vi.fn(() => true)
+      removeLocalModels: vi.fn(async () => {
+        throw new Error('locked')
+      })
     })
     const result = await sweepPersonalLlmKeys(d)
-    expect(result.failed).toBe(1)
-    expect(result.settingsReset).toBe(true)
-    expect(d.disconnect).not.toHaveBeenCalled()
+    expect(result).toEqual({ removed: [], modelsRemoved: false, failed: 2 })
+    expect(audits).toHaveLength(1)
+    expect((audits[0] as [string, Record<string, unknown>])[1]).toMatchObject({ failed: 2 })
   })
 })

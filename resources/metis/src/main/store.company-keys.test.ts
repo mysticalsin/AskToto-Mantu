@@ -41,6 +41,23 @@ describe('getApiKey in the company app', () => {
     expect(store.hasApiKey('openai')).toBe(false)
   })
 
+  it('keeps the direct speech token readable while the Cloudflare LLM key stays refused', async () => {
+    const store = await import('./store')
+    store.setApiKey('cloudflare', 'cf-speech-token')
+    expect(store.getApiKey('cloudflare')).toBe('')
+    expect(store.hasApiKey('cloudflare')).toBe(false)
+    expect(store.getCloudSttToken()).toBe('cf-speech-token')
+  })
+
+  it('lists only allowed providers as set by an environment variable', async () => {
+    vi.stubEnv('OPENAI_API_KEY', 'sk-from-the-environment')
+    vi.stubEnv('DUST_API_KEY', 'dust-from-the-environment')
+    const store = await import('./store')
+    const listed = store.getEnvKeyProviders()
+    expect(listed).not.toContain('openai')
+    expect(listed).toContain('dust')
+  })
+
   it('still round-trips the Dust token', async () => {
     const store = await import('./store')
     store.setApiKey('dust', 'dust-workspace-token')
