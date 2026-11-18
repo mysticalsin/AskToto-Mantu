@@ -11,6 +11,7 @@ import {
   type SpeakerEmbeddingHostResponse,
   type SpeakerEmbeddingOwner
 } from './speaker-embedding-protocol'
+import type { SpeakerWindowAnalysis } from './speaker-turns'
 
 const MAX_QUEUED_PCM_BYTES = SPEAKER_MAX_SAMPLES * Float32Array.BYTES_PER_ELEMENT * 2
 const MAX_PENDING_REQUESTS = 16
@@ -326,4 +327,14 @@ export function killSpeakerEmbeddingHostForQuit(): void {
   } catch (error) {
     mainLog.warn('[speaker-embedding] quit-time kill failed:', asError(error).message)
   }
+}
+
+/** Seam: window analysis arrives with the host `diarize` request. */
+export async function analyzeSpeakerWindow(
+  _model: string,
+  _segmentation: string,
+  _samples: Float32Array,
+  _owner: SpeakerEmbeddingOwner = 'live'
+): Promise<SpeakerWindowAnalysis | null> {
+  return null
 }

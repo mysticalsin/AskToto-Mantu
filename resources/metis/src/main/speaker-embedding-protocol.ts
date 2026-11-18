@@ -1,16 +1,30 @@
 export const SPEAKER_SAMPLE_RATE = 16_000
 export const SPEAKER_MAX_SAMPLES = SPEAKER_SAMPLE_RATE * 30
 export const SPEAKER_EMBEDDING_DIMENSIONS = 512
+/** A local speaker needs at least this much clean audio (0.8 s) before it gets its own embedding. */
+export const SPEAKER_MIN_TURN_SAMPLES = 12_800
+/** The segmentation model separates at most three voices per window; further local speakers are dropped. */
+export const SPEAKER_MAX_LOCAL_SPEAKERS = 3
 
 export type SpeakerEmbeddingOwner = 'live' | 'import'
+
+/** One stretch of speech inside a window, in seconds from the window start. */
+export interface SpeakerTurnWire {
+  start: number
+  end: number
+  local: number
+}
 
 export type SpeakerEmbeddingHostRequest =
   | { type: 'warmup'; id: string; model: string }
   | { type: 'embed'; id: string; model: string; pcm: ArrayBuffer }
+  | { type: 'diarize'; id: string; model: string; segmentation: string; pcm: ArrayBuffer }
 
 export interface SpeakerEmbeddingHostResponse {
   type?: 'result' | 'error'
   id?: string
   embedding?: ArrayBuffer
   message?: string
+  turns?: SpeakerTurnWire[]
+  speakers?: Array<{ local: number; speechMs: number; embedding: ArrayBuffer | null }>
 }
