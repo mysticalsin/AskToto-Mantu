@@ -12,6 +12,11 @@ import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
 
 vi.mock('electron')
+// These scenarios drive the extraction walk through a keyed provider; the key policy has its own tests.
+vi.mock('../company-key-policy', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  personalKeyAllowed: () => true
+}))
 
 // Same fake as ingest-progress.test.ts: every completion resolves instantly with an empty-but-valid
 // extraction — only startBackfill's synchronous QUEUEING is under test here, not extraction content.

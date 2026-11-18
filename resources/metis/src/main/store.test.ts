@@ -551,23 +551,23 @@ describe('store', () => {
       const s = b.toString('utf8')
       return s.startsWith('B64:') ? Buffer.from(s.slice(4), 'base64').toString('utf8') : s
     })
-    const prev = process.env.MINIMAX_API_KEY
-    delete process.env.MINIMAX_API_KEY
+    const prev = process.env.DUST_API_KEY
+    delete process.env.DUST_API_KEY
     try {
-      const keyFile = join(userData, 'key-minimax.bin')
+      const keyFile = join(userData, 'key-dust.bin')
       writeFileSync(keyFile, Buffer.from('plain:sk-legacy-0001'))
 
       // First read returns the plaintext...
-      expect(getApiKey('minimax')).toBe('sk-legacy-0001')
+      expect(getApiKey('dust')).toBe('sk-legacy-0001')
       // ...and the file on disk is no longer the legacy plaintext marker, nor readable plaintext.
       const after = readFileSync(keyFile)
       expect(after.subarray(0, 6).toString('utf8')).not.toBe('plain:')
       expect(after.toString('utf8')).not.toContain('sk-legacy-0001')
       // Subsequent reads still return the same key (now via the decrypt path) — idempotent.
-      expect(getApiKey('minimax')).toBe('sk-legacy-0001')
+      expect(getApiKey('dust')).toBe('sk-legacy-0001')
     } finally {
-      if (prev === undefined) delete process.env.MINIMAX_API_KEY
-      else process.env.MINIMAX_API_KEY = prev
+      if (prev === undefined) delete process.env.DUST_API_KEY
+      else process.env.DUST_API_KEY = prev
     }
   })
 
@@ -1085,12 +1085,13 @@ describe('store', () => {
       expect(result.error).toBe('Cloudflare needs your Worker URL in Advanced settings first.')
     })
 
-    it('stores the METIS_PROXY_KEY through the same encrypted path as every other provider key', async () => {
-      // The per-user proxy key is a credential, so it must never land in settings.json next to the URL.
-      setApiKey('cloudflare', 'operator-issued-proxy-secret')
+    it('stores a provider key through the encrypted path, never in settings.json next to the URL', async () => {
+      // A key is a credential, so it must never land in settings.json beside the endpoint. Dust stands in:
+      // it is the only provider key the company app still reads back.
+      setApiKey('dust', 'operator-issued-proxy-secret')
       setSettings({ cloudflareBaseUrl: 'https://metis-ai.example.workers.dev/v1' })
 
-      expect(getApiKey('cloudflare')).toBe('operator-issued-proxy-secret')
+      expect(getApiKey('dust')).toBe('operator-issued-proxy-secret')
       const persisted = readPersisted(join(userData, 'settings.json'))
       expect(JSON.stringify(persisted)).not.toContain('operator-issued-proxy-secret')
       // The endpoint itself is not a secret and does belong in settings.
@@ -1198,16 +1199,16 @@ describe('store', () => {
   // test a freshly pasted key, never the one actually in use.
   describe('testApiKey falls back to the stored key when none is passed (MQA-060)', () => {
     it('tests the saved key on an empty argument instead of returning "No API key provided"', async () => {
-      setApiKey('openai', 'sk-stored-openai-key')
-      // A dummy allowlist-free env: the network call would run, so pin the allowlist to include openai and
+      setApiKey('dust', 'sk-stored-dust-key')
+      // A dummy allowlist-free env: the network call would run, so pin the allowlist to exclude dust and
       // assert we got PAST the empty-key floor (the org gate / network is what runs next, not the floor).
       const managed = join(userData, 'managed-config.json')
-      writeFileSync(managed, JSON.stringify({ allowedProviders: ['dust'] }), 'utf8') // excludes openai
-      const result = await testApiKey('openai', '   ') // empty/whitespace → should use the stored key
+      writeFileSync(managed, JSON.stringify({ allowedProviders: ['openai'] }), 'utf8') // excludes dust
+      const result = await testApiKey('dust', '   ') // empty/whitespace → should use the stored key
 
       // It reached the allowlist gate (proving the stored key was picked up), not the empty-key floor.
       expect(result.error).not.toBe('No API key provided.')
-      expect(result.error).toBe("GPT · OpenAI is not on your organization's approved provider list.")
+      expect(result.error).toBe("Dust · your agents is not on your organization's approved provider list.")
     })
 
     it('still returns the no-key error when the box is empty AND nothing is stored', async () => {
