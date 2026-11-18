@@ -93,6 +93,9 @@ export function showQuietNotification(options: {
   body: string
   directRequest?: boolean
   onClick?: () => void
+  /** Buttons on the notification (macOS only); `onAction` receives the index of the one pressed. */
+  actions?: { text: string }[]
+  onAction?: (index: number) => void
 }): QuietAction {
   if (!Notification.isSupported()) return 'drop'
   return submitQuietOutput('toast', options.directRequest === true, () => {

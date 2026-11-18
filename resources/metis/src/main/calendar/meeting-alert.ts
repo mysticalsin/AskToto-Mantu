@@ -23,6 +23,10 @@ export interface MeetingAlertDeps {
   fetchToday: (tz: string) => Promise<CalendarTodayResult>
   /** Shows the OS notification; clicking it reveals the overlay and starts nothing. */
   notify: (title: string, body: string) => void
+  /** The meetingAutoRecord setting. The tick also runs for it when meeting alerts are off. */
+  autoStartEnabled?: () => boolean
+  /** Called once per event, on the first poll where its start (within the late-join grace) has been reached. */
+  onEventStart?: (ev: CalendarEvent) => void
   warn: (message: string, error?: unknown) => void
 }
 
