@@ -14,7 +14,7 @@ vi.mock('../operator-ingest', async (importOriginal) => ({
   operatorAskTransport: () => route.transport
 }))
 
-import { hasUsableProvider, pickProviderCandidates } from './ingest'
+import { hasUsableProvider, pickProviderCandidates, runCompletion } from './ingest'
 
 const TRANSPORT = { url: 'https://operator.example.test', secret: 'synthetic-secret' }
 
@@ -43,7 +43,43 @@ describe('brain extraction follows the company route', () => {
     expect(picked.every((c) => c.key === '')).toBe(true)
     expect(picked[2].operatorTransport).toEqual(TRANSPORT)
     expect(picked[2].model).toBe(PORTAL_CF_DEEPSEEK_PRO)
-    expect(pickProviderCandidates(s, 'intelligence-pass')).toEqual(picked)
+    expect(picked).toHaveLength(3)
+  })
+
+  it('Update Intelligence keeps only the first candidate, so a failing CLI never spends company allowance per window', () => {
+    route.funded = ['cloudflare']
+    route.transport = TRANSPORT
+    const s = settings({ cliConnected: { 'claude-cli': true } })
+    const all = pickProviderCandidates(s)
+    expect(all.map((c) => c.provider)).toEqual(['claude-cli', 'cloudflare'])
+    expect(pickProviderCandidates(s, 'intelligence-pass')).toEqual(all.slice(0, 1))
+    expect(pickProviderCandidates(s, 'default')).toEqual(all)
+  })
+
+  it('Update Intelligence with only the Operator route still has its one candidate', () => {
+    route.funded = ['cloudflare']
+    route.transport = TRANSPORT
+    expect(pickProviderCandidates(settings(), 'intelligence-pass').map((c) => c.provider)).toEqual(['cloudflare'])
+  })
+
+  describe('runCompletion with no candidate', () => {
+    const NOT_SET_UP = 'Company AI is not set up for this seat. Ask your administrator.'
+    const OFFLINE = 'Company AI is offline. Your transcript and notes are saved; try again when you are back online.'
+
+    it('says the seat is not set up when there is no Operator transport', async () => {
+      await expect(runCompletion(settings(), 'sys', 'user', 'id')).rejects.toThrow(NOT_SET_UP)
+    })
+
+    it('says the seat is not set up when the licence funds no provider', async () => {
+      route.transport = TRANSPORT
+      await expect(runCompletion(settings(), 'sys', 'user', 'id')).rejects.toThrow(NOT_SET_UP)
+    })
+
+    it('says the company AI is offline when the route is set up but nothing can serve the call', async () => {
+      route.funded = ['cloudflare']
+      route.transport = TRANSPORT
+      await expect(runCompletion(settings({ routingMode: 'local' }), 'sys', 'user', 'id')).rejects.toThrow(OFFLINE)
+    })
   })
 
   it('a personal key in the environment changes no route', () => {

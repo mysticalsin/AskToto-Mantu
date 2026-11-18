@@ -5,6 +5,7 @@ import { OPERATOR_VISION_MODEL } from '@shared/operator-vision'
 import type { BackgroundRouteDeps } from './llm/background-route'
 import { askVisionForScreenCheck, type ScreenCheckAskDeps } from './screen-check-ask'
 
+const NOT_SET_UP = 'Company AI is not set up for this seat. Ask your administrator.'
 const TRANSPORT = { url: 'https://operator.example.test', secret: 'synthetic-secret' }
 
 type StreamOpts = {
@@ -59,13 +60,32 @@ describe('askVisionForScreenCheck', () => {
 
   it('with no company route it rejects with the offline line and creates no stream', async () => {
     const t = build(noRoute)
-    await expect(askVisionForScreenCheck('api', 'base64-image', t.deps)).rejects.toThrow(COMPANY_AI_OFFLINE)
+    await expect(askVisionForScreenCheck('api', 'base64-image', t.deps)).rejects.toThrow(NOT_SET_UP)
     expect(t.createStream).not.toHaveBeenCalled()
   })
 
   it('a connected CLI that cannot read images does not make the API check ready', async () => {
     const t = build(noRoute, { cliConnected: { 'claude-cli': true } })
+    await expect(askVisionForScreenCheck('api', 'base64-image', t.deps)).rejects.toThrow(NOT_SET_UP)
+    expect(t.createStream).not.toHaveBeenCalled()
+  })
+
+  it('with a company route that no provider can serve it rejects with the offline line', async () => {
+    const t = build({ ...operatorRoute, getAllowedProviders: () => ['openai'] })
     await expect(askVisionForScreenCheck('api', 'base64-image', t.deps)).rejects.toThrow(COMPANY_AI_OFFLINE)
+    expect(t.createStream).not.toHaveBeenCalled()
+  })
+
+  it('sends no screenshot when the active provider is on-device, even with the Operator funded', async () => {
+    const t = build(operatorRoute, { provider: 'local' })
+    await expect(askVisionForScreenCheck('api', 'base64-image', t.deps)).rejects.toThrow()
+    expect(t.createStream).not.toHaveBeenCalled()
+  })
+
+  it('sends no screenshot when vision is set to run on-device, even with the Operator funded', async () => {
+    const base = DEFAULT_SETTINGS.localLlm
+    const t = build(operatorRoute, { localLlm: { ...base, useFor: { ...base.useFor, vision: true } } })
+    await expect(askVisionForScreenCheck('api', 'base64-image', t.deps)).rejects.toThrow()
     expect(t.createStream).not.toHaveBeenCalled()
   })
 

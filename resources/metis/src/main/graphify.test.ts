@@ -188,13 +188,18 @@ describe('pickBackend — only Claude Code, never a personal key (MQA-058)', () 
   })
 
   it.each([
-    'openai',
     'claude',
     'auto'
   ] as const)('engine "%s" picks Claude Code with no key when it is installed', async (pref) => {
     store.settings = { graphifyBackend: pref } as Settings
     cli.present = true
     expect(await pickBackend()).toEqual({ backend: 'claude-cli' })
+  })
+
+  it('engine "openai" is the user choice of another vendor: it yields no backend even when Claude Code is installed', async () => {
+    store.settings = { graphifyBackend: 'openai' } as Settings
+    cli.present = true
+    expect(await pickBackend()).toBeNull()
   })
 
   it('an org allowlist that omits claude-cli fails closed even when Claude Code is installed', async () => {

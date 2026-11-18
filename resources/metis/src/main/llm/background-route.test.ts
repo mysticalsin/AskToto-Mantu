@@ -140,7 +140,20 @@ describe('backgroundStreamFields', () => {
 })
 
 describe('backgroundUnavailableMessage', () => {
-  it('is the company offline sentence', () => {
-    expect(backgroundUnavailableMessage()).toBe(COMPANY_AI_OFFLINE)
+  const NOT_SET_UP = 'Company AI is not set up for this seat. Ask your administrator.'
+
+  it('is the offline sentence when the company route is set up for the seat', () => {
+    expect(backgroundUnavailableMessage(settings(), funded('cloudflare'))).toBe(COMPANY_AI_OFFLINE)
+  })
+
+  it('says the seat is not set up when there is no Operator transport', () => {
+    expect(backgroundUnavailableMessage(settings(), deps())).toBe(NOT_SET_UP)
+    expect(backgroundUnavailableMessage(settings(), deps({ operatorFundedProviders: () => ['cloudflare'] }))).toBe(
+      NOT_SET_UP
+    )
+  })
+
+  it('says the seat is not set up when the licence funds no provider', () => {
+    expect(backgroundUnavailableMessage(settings(), deps({ operatorAskTransport: () => TRANSPORT }))).toBe(NOT_SET_UP)
   })
 })

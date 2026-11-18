@@ -8,7 +8,6 @@ import type { StreamHandlers, StreamOptions, StreamHandle } from '../llm/shared'
 import { clearApiKey, getSettings, setSettings } from '../store'
 import { brainBackfillProgress, startBackfill } from './ingest'
 import { startIntelligencePass } from './intelligence-pass'
-import { INTELLIGENCE_PASS_NO_PROVIDER } from './intelligence-pass-route'
 import { readIndex } from './store'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
@@ -111,7 +110,10 @@ describe('Update Intelligence pass: API once', () => {
   it('fails loud when no API is configured', async () => {
     writeFileSync(join(userData, 'managed-config.json'), JSON.stringify({ allowedProviders: [] }), 'utf8')
     writeFileSync(join(meetingsFolder, 'none.md'), '---\ndate: 2026-08-04\n---\nNo provider.', 'utf8')
-    expect(await startIntelligencePass()).toEqual({ queued: 0, error: INTELLIGENCE_PASS_NO_PROVIDER })
+    expect(await startIntelligencePass()).toEqual({
+      queued: 0,
+      error: 'Company AI is not set up for this seat. Ask your administrator.'
+    })
     expect(createStreamMock).not.toHaveBeenCalled()
   })
 

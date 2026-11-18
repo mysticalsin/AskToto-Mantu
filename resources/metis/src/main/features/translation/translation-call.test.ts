@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, type Settings } from '@shared/ipc'
-import { COMPANY_AI_OFFLINE } from '@shared/company-ai-copy'
 import { createTranslateFn, parseTranslatorReply, translationSystemPrompt } from './translation-call'
 
 // These cases run real send code with no profile store. The stored-profile guard is covered against a real
@@ -86,9 +85,12 @@ describe('translation call (G73)', () => {
     expect(call.apiKey).toBe('')
   })
 
-  it('with no company route it is unavailable with the offline line and sends nothing', async () => {
+  it('with no company route it is unavailable with the not-set-up line and sends nothing', async () => {
     const t = build('{"text":"ok","confidence":"high"}', {}, null, [])
-    await expect(t.translate(request, signal)).resolves.toEqual({ kind: 'unavailable', message: COMPANY_AI_OFFLINE })
+    await expect(t.translate(request, signal)).resolves.toEqual({
+      kind: 'unavailable',
+      message: 'Company AI is not set up for this seat. Ask your administrator.'
+    })
     expect(t.createStream).not.toHaveBeenCalled()
   })
 

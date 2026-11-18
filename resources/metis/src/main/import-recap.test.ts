@@ -2,7 +2,6 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, type Settings } from '@shared/ipc'
-import { COMPANY_AI_OFFLINE } from '@shared/company-ai-copy'
 import type { StreamOptions } from './llm/shared'
 import { ImportJobManager, type ImportJob } from './import-jobs'
 import {
@@ -27,6 +26,7 @@ vi.mock('./on-device-intent', async (importOriginal) => {
   }
 })
 
+const NOT_SET_UP = 'Company AI is not set up for this seat. Ask your administrator.'
 const OPERATOR_TRANSPORT = { url: 'https://operator.example.test', secret: 'synthetic-secret' }
 
 function settings(partial: Partial<Settings> = {}): Settings {
@@ -248,7 +248,7 @@ describe('runImportedRecap critical path', () => {
     expect(sent.operatorTransport).toEqual(OPERATOR_TRANSPORT)
   })
 
-  it('with no company route there is no stream, and a run with no candidate rejects with the offline line', async () => {
+  it('with no company route there is no stream, and a run with no candidate rejects with the not-set-up line', async () => {
     const createStream = vi.fn((opts: { handlers: { onError: (e: string) => void } }) => {
       opts.handlers.onError('no stream may start')
       return { abort: () => {} }
@@ -281,7 +281,7 @@ describe('runImportedRecap critical path', () => {
         },
         { ...noRoute, getSettings: () => settings(), redactSecrets: (t) => t, createStream: createStream as never }
       )
-    ).rejects.toThrow(COMPANY_AI_OFFLINE)
+    ).rejects.toThrow(NOT_SET_UP)
     expect(createStream).not.toHaveBeenCalled()
   })
 })

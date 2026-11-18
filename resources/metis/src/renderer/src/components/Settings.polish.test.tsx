@@ -398,6 +398,12 @@ describe('restored disclosures (review fixes)', () => {
     expect(brain.match(/Each rebuild is a model call/g)?.length).toBe(1)
   })
 
+  it('the graph Auto engine option no longer promises a fallback to a stored key', () => {
+    expect(brain).toContain('Graphify engine')
+    expect(brain).toContain('Auto · Claude Code on this device')
+    expect(brain).not.toContain('Auto · Claude Code, then your Claude or OpenAI key')
+  })
+
   it('CLI Integration says a managed copy is installed when missing', () => {
     expect(ai).toContain('Installs a managed copy if missing')
   })

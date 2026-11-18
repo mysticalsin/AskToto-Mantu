@@ -119,8 +119,11 @@ describe('runOpportunityPass', () => {
     expect(out.opportunity?.objections).toEqual([])
   })
 
-  it('records skipped_no_provider when no provider is configured', async () => {
-    const p = port([new Error('No configured AI provider for brain ingest.')])
+  it.each([
+    ['not set up for the seat', 'Company AI is not set up for this seat. Ask your administrator.'],
+    ['offline', 'Company AI is offline. Your transcript and notes are saved; try again when you are back online.']
+  ])('records skipped_no_provider when the company AI is unavailable (%s)', async (_name, message) => {
+    const p = port([new Error(message)])
     const out = await runOpportunityPass(p, x(), md('sales'), ['w'])
     expect(out.opportunity?.run.status).toBe('skipped_no_provider')
     expect(p.complete).toHaveBeenCalledTimes(1)
