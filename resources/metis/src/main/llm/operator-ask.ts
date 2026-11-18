@@ -7,6 +7,7 @@ import {
 import { getDurableMachineId } from '../license'
 import { hashOperatorId, operatorHmacHeaders } from '../operator-hmac-sign'
 import { mainLog } from '../logger'
+import { COMPANY_AI_OFFLINE, operatorAskFailureCopy } from '@shared/company-ai-copy'
 import { operatorVisionModel, parseOperatorImage, type OperatorImage } from '@shared/operator-vision'
 import { imageMime, userText, type StreamHandle, type StreamOptions } from './shared'
 
@@ -115,13 +116,15 @@ export function streamOperatorAsk(opts: StreamOptions): StreamHandle {
       }
       if (!res.ok || !ctype.includes('text/event-stream')) {
         let message = `Operator ask failed (${res.status})`
+        let parsed: unknown
         try {
-          const parsed = (await res.json()) as { error?: string }
-          if (parsed.error) message = parsed.error
+          parsed = await res.json()
+          const error = (parsed as { error?: string } | null)?.error
+          if (error) message = error
         } catch {
           /* keep status message */
         }
-        fail(message)
+        fail(operatorAskFailureCopy({ status: res.status, body: parsed }) ?? message)
         return
       }
       if (!res.body) {
@@ -206,7 +209,7 @@ export function streamOperatorAsk(opts: StreamOptions): StreamHandle {
       if (aborted) return
       const message = e instanceof Error ? e.message : String(e)
       mainLog.warn('[operator-ask] failed:', message)
-      fail(message)
+      fail(COMPANY_AI_OFFLINE)
     }
   })()
 

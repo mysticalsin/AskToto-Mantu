@@ -50,6 +50,7 @@ import {
 import { captureActiveForWindowRestart as captureActiveForWindowRestartState } from './lifecycle/window-restart'
 import { InputSessionLifecycleController } from './lifecycle/input-session-lifecycle-controller'
 import { operatorVisionModel } from '@shared/operator-vision'
+import { COMPANY_AI_OFFLINE } from '@shared/company-ai-copy'
 import { createMainTranscriptSaveReceipts, type TranscriptSaveSideEffect } from './features/meetings/main-save-receipts'
 import { installInputMicPermissionHandlers } from './input-mic-permissions'
 import { MeetingMicCaptureAuthority } from './meeting-mic-capture-authority'
@@ -7805,17 +7806,16 @@ function registerIpc(): void {
                     exhaustion.resetAt ? ` (${formatResetPhrase(exhaustion.resetAt)})` : ''
                   }. Add another provider in Settings → AI to keep going.`
                 : `${def.label} is out of credit. Add credit or switch providers in Settings → AI.`
-            : // A gateway between Métis and the model can fail for a reason only its OPERATOR can
-              // clear — a dead account token, a half-deployed Worker. Those arrive as a 502/503, which
-              // matches isTransient below, so without this branch the user is told to check their
-              // network while the real cause is a secret on the proxy. The proxy marks exactly those
-              // (and deliberately NOT its transient upstream blips, which SHOULD retry), so the marker
-              // is the signal that this sentence is already the actionable one — pass it through
-              // rather than replacing it. Ahead of isTransient because 502 matches both.
+            : // A gateway failure only its OPERATOR can clear (a dead account token, a half-deployed Worker)
+              // arrives as a 502/503, which matches isTransient below. The proxy marks exactly those (not
+              // its transient blips, which SHOULD retry), so the marker means this sentence is already
+              // the actionable one: pass it through. Ahead of isTransient because 502 matches both.
               isProxyOperatorFault(message)
               ? stripProxyFaultMarker(message)
               : isTransient(message)
-                ? "Connection issue — couldn't reach the provider after retrying. Check your network and try again."
+                ? viaOperator
+                  ? COMPANY_AI_OFFLINE
+                  : "Connection issue — couldn't reach the provider after retrying. Check your network and try again."
                 : // MQA-101: use dust.ts's maintained matcher, not a second copy of the phrasing regex —
                   // the inline copy missed the current "authenticated credential" wording, so a dead Dust
                   // session surfaced its raw 401 instead of this reconnect prompt.
