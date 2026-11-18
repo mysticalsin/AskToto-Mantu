@@ -902,6 +902,7 @@ import { credentialLifecycle, disconnectProvider } from './lifecycle/credential-
 import { applySettingsSetGuards } from './settings/settings-set-guards'
 import { redactCredentialSettings } from '@shared/credential-inventory'
 import { abortAllAskStreams, askTiming, boundedAnswerAskId } from './ask-stream-registry'
+import { answerInstantly } from './instant-answer-ask'
 import {
   beginDustDeviceLogin,
   pollDustDeviceLoginOnce,
@@ -7437,10 +7438,8 @@ function registerIpc(): void {
         }
       }
       // Fresh-question boundary (see the state block above): a plain interactive ask outside a live meeting
-      // starts clean unless the user opted into follow-up memory — and even then the memory expires after
-      // ASK_MEMORY_IDLE_MS of inactivity. Pinned/cascaded requests (agentOverride / providerOverride —
-      // Spotlight Ref, follow-up drafting, recap cascades) and mid-meeting asks keep their deliberate
-      // continuity; recap/suggest/summary modes never carried ad-hoc chat history to begin with.
+      // starts clean unless the user opted into follow-up memory (expires after ASK_MEMORY_IDLE_MS idle).
+      // Pinned/cascaded requests and mid-meeting asks keep their continuity; other modes carried no chat history.
       if (
         (req.mode === 'answer' || req.mode === 'vision') &&
         !req.agentOverride &&
@@ -7466,6 +7465,7 @@ function registerIpc(): void {
       // G14: a live-meeting ask takes its turn on the meeting's SessionQueue; `turn.send` drops stale output.
       const turn = await askTurns.begin({ id: req.id, mode: req.mode, handle: contextGate.handle(), ask: req })
       if (!turn) return
+      if (answerInstantly(req, turn, s.provider)) return
       // screenContext is a MAIN-ONLY field (like brainContext): never trust a value the renderer sent. Clear
       // it unconditionally after parse, then set it below strictly from main's own on-device screen cache.
       req.screenContext = undefined
