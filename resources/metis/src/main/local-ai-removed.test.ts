@@ -6,6 +6,7 @@ import { registerExplicitLocalModelEnsure } from './ipc/local-model-provisioning
 import type { ExplicitLocalModelSettingsSnapshot } from './local-model-provisioning'
 import { resolveOptionalComponents } from './features/components/speech-pack/optional-components'
 import type { OptionalRuntimeHostFacts } from './features/components/speech-pack/runtime-components'
+import { planAsk, type AskPlanInput } from './ask-route'
 
 vi.mock('electron')
 
@@ -89,6 +90,48 @@ describe('Local AI is removed: the model download does nothing', () => {
     await expect(handler({} as Electron.IpcMainInvokeEvent)).resolves.toEqual({ ok: false })
     expect(ensure).not.toHaveBeenCalled()
     expect(onReady).not.toHaveBeenCalled()
+  })
+})
+
+describe('Local AI is removed: routing and modules', () => {
+  const ask = (mode: 'suggest' | 'summary' | 'vision' | 'answer') => ({
+    id: 'a',
+    mode,
+    prompt: 'What is the plan?',
+    history: []
+  })
+
+  it.each(['suggest', 'summary', 'vision', 'answer'] as const)(
+    'planAsk never plans an on-device first attempt for %s, even with local and routing mode local set raw',
+    (mode) => {
+      const settings = {
+        ...DEFAULT_SETTINGS,
+        routingMode: 'local',
+        localLlm: enabledLocal
+      } as unknown as AskPlanInput['settings']
+      const plan = planAsk({
+        req: ask(mode) as AskPlanInput['req'],
+        settings,
+        allowed: null,
+        orgAllowed: null,
+        policy: null,
+        metrics: { increment: vi.fn() }
+      })
+      expect(plan.localPrimaryEligible).toBe(false)
+    }
+  )
+
+  it('main carries no on-device runtime, routing, model or provisioning module', () => {
+    const found = Object.keys(
+      import.meta.glob([
+        './llm/local*.ts',
+        './llm/fm-runtime*.ts',
+        './local-model-provisioning*.ts',
+        './ipc/local-model-provisioning*.ts',
+        '!./**/*.test.ts'
+      ])
+    ).sort()
+    expect(found).toEqual([])
   })
 })
 

@@ -152,7 +152,7 @@ describe('speech-pack desktop lifecycle', () => {
       logProvisioningFailure: vi.fn(),
       auditAsrTransfer
     })
-    expect(handlers.has(IPC.localModelsEnsure)).toBe(true)
+    expect(handlers.has(IPC.localModelsEnsure)).toBe(false)
     expect(mocks.getPackageRuntimeContract).not.toHaveBeenCalled()
     expect(mocks.readSettingsAtAuthorityBoundary).not.toHaveBeenCalled()
     expect(mocks.getSpeechPolicyAuthorityStatus).not.toHaveBeenCalled()

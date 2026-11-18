@@ -8,7 +8,6 @@ const auth = vi.hoisted(() => ({ signedIn: true }))
 vi.mock('../auth', () => ({ requireAuth: () => auth.signedIn }))
 const auditLogMock = vi.hoisted(() => vi.fn())
 vi.mock('../logger', () => ({ auditLog: auditLogMock }))
-vi.mock('../llm/local', () => ({ appleEngineStatus: async () => 'unlicensed' }))
 
 type Handler = Parameters<typeof ipcMain.handle>[1]
 const event = { sender: 'main-window' } as unknown as Electron.IpcMainInvokeEvent
@@ -51,6 +50,6 @@ describe('M2-0430: write-up IPC', () => {
     expect(() => handlers.get(IPC.localAppleEngineStatus)!(event)).toThrow('IPC denied')
     expect(auditLogMock).not.toHaveBeenCalled()
     const allowed = register()
-    await expect(allowed.get(IPC.localAppleEngineStatus)!(event)).resolves.toBe('unlicensed')
+    await expect(allowed.get(IPC.localAppleEngineStatus)!(event)).resolves.toBe('unavailable')
   })
 })
