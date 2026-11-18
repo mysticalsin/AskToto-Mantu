@@ -1,49 +1,117 @@
 import { z } from 'zod'
 import type { TranscriptLine } from '../transcript-line'
-import type { CaptureItem, ChecklistItem } from './types'
+import { speechLines } from './pace'
+import { CHECKLIST_ITEMS, type CaptureItem } from './types'
 
 export const LIVE_COACH_IPC = { analyze: 'live-coach:analyze' } as const
 export const COACH_WINDOW_MAX_LINES = 80
 export const COACH_WINDOW_MAX_CHARS = 3000
 export const COACH_MIN_INTERVAL_MS = 15_000
+/** Lines this close before the last one already sent are sent again, so a sentence cut across two reads stays whole. */
+const CONTEXT_MS = 60_000
+const LINE_MAX_CHARS = 600
+const MIN_QUOTE_CHARS = 12
 
-export interface CoachSentLine {
-  speaker: 'you' | 'them'
-  text: string
-  t: number
-}
+const ItemSchema = z.enum(CHECKLIST_ITEMS)
+const SideSchema = z.enum(['you', 'them'])
+const SentLineSchema = z.object({ speaker: SideSchema, text: z.string().max(LINE_MAX_CHARS), t: z.number() }).strict()
 
-export interface CoachAnalyzeRequest {
-  meetingStartedAt: number
-  lines: CoachSentLine[]
-  open: ChecklistItem[]
-}
+export const CoachAnalyzeRequestSchema = z
+  .object({
+    meetingStartedAt: z.number(),
+    lines: z.array(SentLineSchema).max(COACH_WINDOW_MAX_LINES),
+    open: z.array(ItemSchema).max(CHECKLIST_ITEMS.length)
+  })
+  .strict()
+export type CoachAnalyzeRequest = z.infer<typeof CoachAnalyzeRequestSchema>
+export type CoachSentLine = z.infer<typeof SentLineSchema>
 
-export interface CoachModelOutput {
-  checklist: { item: ChecklistItem; quote: string }[]
-  captures: { kind: CaptureItem['kind']; text: string; quote: string; by: 'you' | 'them' | null }[]
-}
+export const CoachModelOutputSchema = z.object({
+  checklist: z.array(z.object({ item: ItemSchema, quote: z.string().max(240) })).max(CHECKLIST_ITEMS.length),
+  captures: z
+    .array(
+      z.object({
+        kind: z.enum(['pain', 'tool', 'person', 'commitment']),
+        text: z.string().max(160),
+        quote: z.string().max(240),
+        by: SideSchema.nullable().default(null)
+      })
+    )
+    .max(8)
+})
+export type CoachModelOutput = z.infer<typeof CoachModelOutputSchema>
 
 export type CoachAnalyzeResult = { kind: 'ok'; output: CoachModelOutput } | { kind: 'unavailable' } | { kind: 'failed' }
 
-export const CoachAnalyzeRequestSchema = z.custom<CoachAnalyzeRequest>(() => true)
-export const CoachModelOutputSchema = z.custom<CoachModelOutput>(() => true)
-export const CoachAnalyzeResultSchema = z.custom<CoachAnalyzeResult>(() => true)
+export const CoachAnalyzeResultSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('ok'), output: CoachModelOutputSchema }),
+  z.object({ kind: z.literal('unavailable') }),
+  z.object({ kind: z.literal('failed') })
+])
 
+/** What survived the local check: every item here traces to a sent line. */
 export interface VerifiedAnalysis {
-  checklist: { item: ChecklistItem; t: number; quote: string }[]
+  checklist: { item: (typeof CHECKLIST_ITEMS)[number]; t: number; quote: string }[]
   captures: CaptureItem[]
 }
 
-export function verifyAnalysis(_output: CoachModelOutput, _sent: readonly CoachSentLine[]): VerifiedAnalysis {
-  return { checklist: [], captures: [] }
+const normalize = (text: string): string => text.toLowerCase().replace(/\s+/g, ' ').trim()
+
+/** The sent line that holds `quote`, or null. A short quote proves nothing, so it never matches. */
+function lineHolding(quote: string, sent: readonly CoachSentLine[]): CoachSentLine | null {
+  const wanted = normalize(quote)
+  if (wanted.length < MIN_QUOTE_CHARS) return null
+  return sent.find((line) => normalize(line.text).includes(wanted)) ?? null
 }
 
-export function coachWindow(_lines: readonly TranscriptLine[], _sinceT: number): CoachSentLine[] {
-  return []
+/**
+ * Keeps a model item only when its quote is text of one sent line. The time, and for a commitment who made it, come
+ * from that line, never from the model.
+ */
+export function verifyAnalysis(output: CoachModelOutput, sent: readonly CoachSentLine[]): VerifiedAnalysis {
+  const checklist: VerifiedAnalysis['checklist'] = []
+  for (const tick of output.checklist) {
+    const line = lineHolding(tick.quote, sent)
+    if (!line || checklist.some((c) => c.item === tick.item)) continue
+    checklist.push({ item: tick.item, t: line.t, quote: tick.quote })
+  }
+  const captures: CaptureItem[] = []
+  for (const found of output.captures) {
+    const line = lineHolding(found.quote, sent)
+    const text = found.text.trim()
+    if (!line || text === '') continue
+    captures.push({
+      kind: found.kind,
+      text,
+      t: line.t,
+      by: found.kind === 'commitment' ? line.speaker : found.by,
+      source: 'model'
+    })
+  }
+  return { checklist, captures }
 }
 
-export function nextAnalysisDue(_i: {
+/** The final lines to send: those from a minute before `sinceT`, the newest kept, within the line and character caps. */
+export function coachWindow(lines: readonly TranscriptLine[], sinceT: number): CoachSentLine[] {
+  const from = sinceT - CONTEXT_MS
+  const speech = speechLines(lines).filter((l) => l.t >= from)
+  const picked: CoachSentLine[] = []
+  let chars = 0
+  for (let i = speech.length - 1; i >= 0 && picked.length < COACH_WINDOW_MAX_LINES; i--) {
+    const { speaker, t } = speech[i]
+    const text = speech[i].text.trim().slice(0, LINE_MAX_CHARS)
+    if (chars + text.length > COACH_WINDOW_MAX_CHARS) break
+    if (speaker === 'you' || speaker === 'them') picked.push({ speaker, text, t })
+    chars += text.length
+  }
+  return picked.reverse()
+}
+
+/**
+ * True when a check may run: none in flight, something new to read, 15 s since the last one and any back-off over.
+ * `failures` is the caller's count; it turns a repeat failure into `pausedUntilMs`.
+ */
+export function nextAnalysisDue(i: {
   nowMs: number
   lastAtMs: number
   inFlight: boolean
@@ -51,5 +119,7 @@ export function nextAnalysisDue(_i: {
   failures: number
   pausedUntilMs: number
 }): boolean {
-  return false
+  return (
+    !i.inFlight && i.newFinalLines > 0 && i.nowMs - i.lastAtMs >= COACH_MIN_INTERVAL_MS && i.nowMs >= i.pausedUntilMs
+  )
 }

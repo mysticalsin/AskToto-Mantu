@@ -195,10 +195,35 @@ export function coachFeedback(
   return { ...state, arbiter: arbiterStep(state.arbiter, { type: 'feedback', verdict, nowMs }, INTENSITY[intensity]) }
 }
 
-export function applyAnalysis(state: CoachState, _analysis: VerifiedAnalysis, _nowMs: number): CoachState {
-  return state
+/** The items only a model can read. Until one answers they stay `unknown`, never cued. */
+const MODEL_ONLY = CHECKLIST_ITEMS.filter((item) => !LOCAL_ITEMS.includes(item))
+
+const sameWords = (text: string): string =>
+  text
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .replace(/[\s.!?,;:]+$/, '')
+    .trim()
+
+/** The same thing said twice: same kind and words, or a commitment already captured from the same line. */
+function isDuplicate(held: CaptureItem, found: CaptureItem): boolean {
+  if (held.kind !== found.kind) return false
+  return sameWords(held.text) === sameWords(found.text) || (found.kind === 'commitment' && held.t === found.t)
 }
 
+/** Folds a locally verified model result into the state: ticks, captures, and the model items open for cues. */
+export function applyAnalysis(state: CoachState, analysis: VerifiedAnalysis, _nowMs: number): CoachState {
+  const checklist = { ...state.checklist }
+  for (const item of MODEL_ONLY) if (checklist[item] === 'unknown') checklist[item] = 'open'
+  for (const tick of analysis.checklist) checklist[tick.item] = 'done'
+  const captures = [...state.captures]
+  for (const found of analysis.captures) if (!captures.some((held) => isDuplicate(held, found))) captures.push(found)
+  return { ...state, checklist, captures, modelAvailable: true, modelAttempted: true }
+}
+
+/** The model cannot be reached: the items only it could read go back to a dash. What it already ticked stays. */
 export function markModelUnavailable(state: CoachState): CoachState {
-  return state
+  const checklist = { ...state.checklist }
+  for (const item of MODEL_ONLY) if (checklist[item] !== 'done') checklist[item] = 'unknown'
+  return { ...state, checklist, modelAvailable: false, modelAttempted: true }
 }

@@ -1,7 +1,7 @@
-import type { IpcMain } from 'electron'
-import { LIVE_COACH_IPC, type CoachAnalyzeResult } from '@shared/live-coach/analysis'
+import type { IpcMain, IpcMainInvokeEvent } from 'electron'
+import { CoachAnalyzeRequestSchema, LIVE_COACH_IPC, type CoachAnalyzeResult } from '@shared/live-coach/analysis'
 import type { createCoachAnalyzeFn } from '../features/live-coach/coach-call'
-import type { AuthorizeSender } from './sender-auth'
+import type { AuthorizeSender, SenderEventLike } from './sender-auth'
 
 export interface LiveCoachIpcDependencies {
   ipcMain: Pick<IpcMain, 'handle'>
@@ -16,8 +16,31 @@ const UNAVAILABLE: CoachAnalyzeResult = { kind: 'unavailable' }
 
 /**
  * The renderer's seam to the live coach model check. Order: sender, sign-in, the organisation's switch, a strict payload.
- * Every refusal answers `unavailable`, so the coach falls back to its local cues. Meeting text is never logged.
+ * Every refusal answers `unavailable`, so the coach falls back to its local cues. One check runs per sender: a new
+ * request aborts the one before it. Meeting text is never logged.
  */
 export function registerLiveCoachIpc(deps: LiveCoachIpcDependencies): void {
-  deps.ipcMain.handle(LIVE_COACH_IPC.analyze, async (): Promise<CoachAnalyzeResult> => UNAVAILABLE)
+  const inFlight = new Map<number, AbortController>()
+  deps.ipcMain.handle(LIVE_COACH_IPC.analyze, async (event: IpcMainInvokeEvent, raw: unknown) => {
+    const sender = event as unknown as SenderEventLike
+    deps.authorizeSender(sender, {
+      surface: 'live-coach.analyze',
+      requireOwner: false,
+      allowedFrames: 'main-window-top'
+    })
+    if (!deps.requireAuth() || !deps.coachingAllowed()) return UNAVAILABLE
+    const parsed = CoachAnalyzeRequestSchema.safeParse(raw)
+    if (!parsed.success) return UNAVAILABLE
+    const id = sender.sender.id
+    inFlight.get(id)?.abort()
+    const controller = new AbortController()
+    inFlight.set(id, controller)
+    try {
+      return await deps.analyze(parsed.data, controller.signal)
+    } catch {
+      return { kind: 'failed' } satisfies CoachAnalyzeResult
+    } finally {
+      if (inFlight.get(id) === controller) inFlight.delete(id)
+    }
+  })
 }

@@ -1,13 +1,48 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { PublicSettings } from '@shared/ipc'
-import { type CoachState, coachFeedback, coachStep, initialCoachState } from '@shared/live-coach/engine'
+import { type CoachAnalyzeResult, coachWindow, nextAnalysisDue, verifyAnalysis } from '@shared/live-coach/analysis'
+import {
+  type CoachState,
+  applyAnalysis,
+  coachFeedback,
+  coachStep,
+  initialCoachState,
+  markModelUnavailable
+} from '@shared/live-coach/engine'
+import { speechLines } from '@shared/live-coach/pace'
 import { CHECKLIST_ITEMS } from '@shared/live-coach/types'
 import type { TranscriptLine } from '@shared/transcript-line'
 import { transcriptHealth } from './transcript-health'
 
 const TICK_MS = 1000
+const UNAVAILABLE_PAUSE_MS = 5 * 60_000
+const FAILED_PAUSE_MS = 2 * 60_000
+const FAILURES_BEFORE_PAUSE = 2
 
-type CoachSettings = Pick<PublicSettings, 'liveCoach' | 'liveCoachIntensity'>
+type CoachSettings = Pick<PublicSettings, 'liveCoach' | 'liveCoachIntensity'> &
+  Partial<Pick<PublicSettings, 'providerReady' | 'localSuggestReady' | 'localFallbackReady'>>
+
+/** The model check's own clock: when it last ran, what it has read, and how long to leave it alone. */
+interface Checks {
+  lastAtMs: number
+  lastT: number
+  sentCount: number
+  inFlight: boolean
+  failures: number
+  pausedUntilMs: number
+}
+const freshChecks = (): Checks => ({
+  lastAtMs: 0,
+  lastT: 0,
+  sentCount: 0,
+  inFlight: false,
+  failures: 0,
+  pausedUntilMs: 0
+})
+
+/** Some model could answer: a connected provider or an on-device one. With none, the check is not even tried. */
+const modelReady = (s: CoachSettings | null): boolean =>
+  s !== null && (s.providerReady === true || s.localSuggestReady === true || s.localFallbackReady === true)
 
 export interface LiveCoachApi {
   state: CoachState
@@ -47,11 +82,16 @@ function shown(s: CoachState): string {
     share,
     f.done,
     f.notUseful,
-    f.timedOut
+    f.timedOut,
+    s.modelAvailable,
+    s.modelAttempted
   ].join('|')
 }
 
-/** Runs the coach engine once a second while recording. Local rules only: no model call, nothing leaves the window. */
+/**
+ * Runs the coach engine once a second while recording. The cues are local rules. A model check on the cheap tier runs
+ * at most every 15 s to tick the checklist and fill the capture list; when it cannot, the local cues keep working.
+ */
 export function useLiveCoach(i: LiveCoachInput): LiveCoachApi {
   const [state, setState] = useState<CoachState>(initialCoachState)
   const [userPaused, setUserPaused] = useState(false)
@@ -62,12 +102,73 @@ export function useLiveCoach(i: LiveCoachInput): LiveCoachApi {
   const quiet = useRef(true)
   const offered = useRef(false)
   const startedAt = useRef(0)
+  const checks = useRef(freshChecks())
+  /** Bumped when listening stops, so a model result that arrives late is dropped. */
+  const run = useRef(0)
 
   const publish = useCallback((next: CoachState): void => {
     const changed = shown(next) !== shown(current.current)
     current.current = next
     if (changed) setState(next)
   }, [])
+
+  const check = useCallback(
+    (now: number): void => {
+      const cur = input.current
+      const before = current.current
+      if (before.status === 'off') return
+      if (!modelReady(cur.settings)) {
+        if (!before.modelAttempted) publish(markModelUnavailable(before))
+        return
+      }
+      const c = checks.current
+      const final = speechLines(cur.lines).length
+      if (final < c.sentCount) {
+        c.sentCount = 0
+        c.lastT = 0
+      }
+      const due = nextAnalysisDue({
+        nowMs: now,
+        lastAtMs: c.lastAtMs,
+        inFlight: c.inFlight,
+        newFinalLines: final - c.sentCount,
+        failures: c.failures,
+        pausedUntilMs: c.pausedUntilMs
+      })
+      const sent = due ? coachWindow(cur.lines, c.lastT) : []
+      const open = CHECKLIST_ITEMS.filter((item) => before.checklist[item] !== 'done')
+      if (sent.length === 0 || open.length === 0) return
+      c.inFlight = true
+      c.lastAtMs = now
+      c.sentCount = final
+      c.lastT = sent[sent.length - 1].t
+      const mine = run.current
+      const finish = (result: CoachAnalyzeResult): void => {
+        if (run.current !== mine) return
+        c.inFlight = false
+        const at = Date.now()
+        if (result.kind === 'ok') {
+          c.failures = 0
+          publish(applyAnalysis(current.current, verifyAnalysis(result.output, sent), at))
+          return
+        }
+        if (result.kind === 'unavailable') {
+          c.failures = 0
+          c.pausedUntilMs = at + UNAVAILABLE_PAUSE_MS
+        } else {
+          c.failures += 1
+          if (c.failures < FAILURES_BEFORE_PAUSE) return
+          c.failures = 0
+          c.pausedUntilMs = at + FAILED_PAUSE_MS
+        }
+        publish(markModelUnavailable(current.current))
+      }
+      void window.toto.liveCoach
+        .analyze({ meetingStartedAt: cur.meetingStartMs || startedAt.current, lines: sent, open })
+        .then(finish, () => finish({ kind: 'failed' }))
+    },
+    [publish]
+  )
 
   const step = useCallback((): void => {
     const cur = input.current
@@ -91,18 +192,20 @@ export function useLiveCoach(i: LiveCoachInput): LiveCoachApi {
       })
     })
     publish(next)
+    check(now)
     // A cue the arbiter is holding because of Quiet mode is offered to Quiet mode once per quiet period.
     if (next.status !== 'paused-quiet') offered.current = false
     else if (next.arbiter.queue.length > 0 && !offered.current) {
       offered.current = true
       void window.toto.quietOutputOffer('coachCue').catch(() => {})
     }
-  }, [publish])
+  }, [publish, check])
 
   useEffect(() => {
     if (!i.listening) return
     const fresh = initialCoachState()
     current.current = fresh
+    checks.current = freshChecks()
     setState(fresh)
     paused.current = false
     setUserPaused(false)
@@ -125,6 +228,7 @@ export function useLiveCoach(i: LiveCoachInput): LiveCoachApi {
     }, TICK_MS)
     return () => {
       live = false
+      run.current += 1
       clearInterval(timer)
     }
   }, [i.listening, step])

@@ -44,6 +44,8 @@ import { createProductionDataRights } from './data-rights-host'
 import { bootstrapDictationMemory } from './dictation-memory-wiring'
 import { bootstrapUserMemory } from './user-memory-wiring'
 import { bootstrapMeetingRecord } from './meeting-record-wiring'
+import { bootstrapLiveCoach } from './live-coach-wiring'
+import { readBrainRetentionPolicy } from '../brain/retention-stage'
 import { bootstrapSuggestions } from './suggestions-wiring'
 import { defaultResearchSources } from '../features/suggestions/default-sources'
 import {
@@ -302,6 +304,17 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     authorizeSender,
     requireAuth: () => requireAuth(),
     audit: (record) => auditLog('meeting.record', { ...record })
+  })
+  // Live coach: one routed model check, off when the organisation turned coaching off or its policy cannot be read.
+  bootstrapLiveCoach({
+    ipcMain,
+    authorizeSender,
+    requireAuth: () => requireAuth(),
+    providerDeps: deps.translationProviderDeps,
+    coachingAllowed: () => {
+      const published = getPublishedSettingsObservation()
+      return published?.readable === true && readBrainRetentionPolicy(published.settings).coaching
+    }
   })
 
   // G67 suggestions: read-only research over already-granted sources; off until the owner turns it on, nudges only through the quiet gate.
