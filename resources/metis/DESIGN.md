@@ -200,6 +200,70 @@ Home is the one window that composes the person's assistants, conversations and 
 - **Motion.** One 180 ms settle when a conversation opens (opacity and a 4 px rise, `--ease-spring`). Off under Reduce Motion.
 - **Honesty.** Opening a conversation in Home marks it read through its newest reply; following a selection made elsewhere does not. A source Home cannot read is said plainly (sign in, try again), never shown as empty.
 
+## Live coach
+
+Short private cues while the user records a call. The engine is pure and reads the transcript lines the overlay already holds; `src/shared/live-coach/copy.ts` is the single source of every string below.
+
+- **Placement.** Right-edge presentation: a dock panel on the right edge. Top presentation: a one-line strip at the top that expands the same panel below it (`aria-expanded`). Both live inside the overlay window, so they follow Hide from screen capture. No new window, no new view.
+- **One cue.** At most one cue card is visible. It lives 20 s, or until Done or Not useful. The gap between two cues is at least 90 s at every intensity (Calm: 180 s). Two Not useful on one cue type mute that type for the meeting.
+- **States.** On, paused (transcript unavailable), paused (quiet), paused (user), off (setting or organisation). Each state has words and an icon, never colour alone. Pausing keeps the checklist and the captured items.
+- **Quiet.** Cues are allowed during a call. They are held when Quiet mode is Always, when a readable screen share is active, or when text Focus is on.
+- **Keyboard.** Card buttons are real buttons. Enter on the focused card means Done, Escape means Not useful. Nothing in the coach is modal and nothing takes focus on its own.
+- **Motion.** Reduced motion: no slide, fade only, and the 20 s progress hairline is static.
+- **Privacy line.** The panel says it is private while content protection is on, and warns (with a Hide it button) while it is off.
+
+Copy, English in this release:
+
+| Key | Text |
+|---|---|
+| Cue, pace, monologue | You have talked for {n} min. Ask a question and listen. |
+| Cue, pace, share | You are doing most of the talking. Hand over with a question. |
+| Cue, clarity, long | That question was long. Ask it again in one short sentence. |
+| Cue, clarity, check | Not sure it landed? Ask one short question instead. |
+| Cue, commitment, you | Captured your commitment: {text} |
+| Cue, commitment, them | Captured their commitment: {text} |
+| Cue, discovery, context | You have not asked about their context yet. |
+| Cue, discovery, pain | No pain point yet. Ask what is hardest today. |
+| Cue, discovery, impact | No number yet. Ask how much time or money this costs. |
+| Cue, discovery, tools | Ask which tools they use today. |
+| Cue, discovery, stakeholders | Ask who else is involved in the decision. |
+| Cue, discovery, timeline | Ask when they need this by. |
+| Cue, discovery, next step | No next step yet. Agree who does what, and by when. |
+| Cue, close, timed | Five minutes left. Agree the next step: who and when. |
+| Cue, close, untimed | The call is wrapping up. Agree the next step: who and when. |
+| Card buttons | Done / Not useful |
+| Idle | Listening. I will speak up only when it helps. |
+| Paused, transcript | Coach paused: transcript unavailable. Cues come back when the transcript does. |
+| Paused, quiet | Cues are held while Quiet mode is on. |
+| Paused, user | Cues paused. (button: Resume) |
+| Pause control | Pause cues |
+| Model off | AI checks are off right now. Pace and clarity cues still work. |
+| Lock | Only you can see this. |
+| Unprotected | Others can see this if you share your screen. (button: Hide it) |
+| Organisation off | Your organisation has turned coaching off. |
+| Panel headings | Talk time / Checklist / Captured / Pains / Tools / People / Commitments |
+| Talk target | Aim for 35 to 50% |
+| Checklist labels | Context / Pain / Impact / Current tools / Stakeholders / Timeline / Next step |
+| Captured, empty | Nothing captured yet. |
+| Strip | {p}% you, {done} of 7, {n} commitments (button: Open coach / Close coach) |
+| Settings title | Live coach |
+| Settings description | Short private cues while you record a call. One at a time. Nothing is sent to anyone. |
+| Settings toggle | Live coach |
+| Settings intensity label | How often |
+| Calm | Calm: only the essentials, at most one cue every 3 minutes. |
+| Standard | Standard: at most one cue every 90 seconds. |
+| Coach me hard | Coach me hard: stricter targets, still at most one cue every 90 seconds. |
+| Scorecard title | Call scorecard |
+| Scorecard dimensions | Framing / Discovery depth / Impact quantified / Listening / Stakeholder map / Next steps |
+| Scorecard levels | Strong / OK / Work on this / Not enough evidence |
+| Tip heading | One thing to try next time |
+| Actions heading | Commitments |
+| Action buttons | Draft email / Copy Teams message / Save as action / Copy for agenda |
+| Actions note | Nothing is sent until you click. |
+| Action done | Draft created in Outlook. / Copied. / Saved to actions. |
+
+The separators in the strip are layout, drawn as separate elements, not typed in strings.
+
 ## Copy
 
 Métis voice. Do not clone Vibe Island strings.

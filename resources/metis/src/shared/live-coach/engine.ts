@@ -1,13 +1,27 @@
 import type { TranscriptLine } from '../transcript-line'
-import { type ArbiterState, initialArbiter } from './arbiter'
-import type {
-  CaptureItem,
-  ChecklistItem,
-  ChecklistState,
-  CoachIntensity,
-  CoachStatus,
-  TranscriptHealth
+import { detectNoDecisionEnding } from '../wrapup'
+import { type ArbiterState, arbiterStep, initialArbiter } from './arbiter'
+import { clarityTrigger } from './clarity'
+import { LOCAL_ITEMS, localChecklist } from './checklist'
+import { detectCommitment } from './commitments'
+import { cueText } from './copy'
+import { paceSignals, speechLines } from './pace'
+import {
+  CHECKLIST_ITEMS,
+  type CaptureItem,
+  type ChecklistItem,
+  type ChecklistState,
+  type CoachCue,
+  type CoachIntensity,
+  type CoachStatus,
+  INTENSITY,
+  type TranscriptHealth
 } from './types'
+
+const PRIORITY = { close: 50, pace: 40, clarity: 30, commitment: 20, discovery: 10 } as const
+const DEFAULT_PLANNED_MS = 30 * 60_000
+const SHARE_MIN_AGE_MS = 300_000
+const CLOSE_WINDOW_MS = 300_000
 
 export interface CoachState {
   status: CoachStatus
@@ -35,18 +49,12 @@ export interface CoachInput {
 }
 
 export function initialCoachState(): CoachState {
+  const checklist = {} as Record<ChecklistItem, ChecklistState>
+  for (const item of CHECKLIST_ITEMS) checklist[item] = LOCAL_ITEMS.includes(item) ? 'open' : 'unknown'
   return {
     status: 'on',
     arbiter: initialArbiter(),
-    checklist: {
-      context: 'unknown',
-      pain: 'unknown',
-      impact: 'unknown',
-      tools: 'unknown',
-      stakeholders: 'unknown',
-      timeline: 'unknown',
-      nextStep: 'unknown'
-    },
+    checklist,
     captures: [],
     youShare: null,
     monologueMs: 0,
@@ -55,15 +63,129 @@ export function initialCoachState(): CoachState {
   }
 }
 
-export function coachStep(previous: CoachState, _input: CoachInput): CoachState {
-  return previous
+function statusFor(input: CoachInput): CoachStatus {
+  if (!input.enabled) return 'off'
+  if (input.health === 'unavailable') return 'paused-transcript'
+  if (input.userPaused) return 'paused-user'
+  return input.quiet ? 'paused-quiet' : 'on'
+}
+
+function cue(
+  type: CoachCue['type'],
+  key: string,
+  text: string,
+  createdAtMs: number,
+  evidenceT: number | null
+): CoachCue {
+  return { id: key, type, key, text, createdAtMs, evidenceT, priority: PRIORITY[type] }
+}
+
+interface Ingested {
+  checklist: Record<ChecklistItem, ChecklistState>
+  captures: CaptureItem[]
+  added: CaptureItem[]
+  processedCount: number
+}
+
+/** Reads only the lines not read before. A provisional line stops the cursor so its final version is read later. */
+function ingest(state: CoachState, lines: readonly TranscriptLine[]): Ingested {
+  const fresh = lines.slice(state.processedCount)
+  const checklist = { ...state.checklist }
+  for (const item of Object.keys(localChecklist(fresh)) as ChecklistItem[]) checklist[item] = 'done'
+  const captures = [...state.captures]
+  const added: CaptureItem[] = []
+  for (const line of speechLines(fresh)) {
+    const found = detectCommitment(line)
+    if (!found || captures.some((c) => c.kind === 'commitment' && c.t === found.t && c.text === found.text)) continue
+    const item: CaptureItem = { kind: 'commitment', text: found.text, t: found.t, by: found.by, source: 'local' }
+    captures.push(item)
+    added.push(item)
+  }
+  const provisional = lines.findIndex((l) => l.provisional)
+  return { checklist, captures, added, processedCount: provisional === -1 ? lines.length : provisional }
+}
+
+function offersFor(
+  input: CoachInput,
+  speech: readonly TranscriptLine[],
+  read: Ingested,
+  state: CoachState,
+  signals: { monologueMs: number; youShare: number | null }
+): CoachCue[] {
+  const cfg = INTENSITY[input.intensity]
+  const { nowMs, meetingStartMs, plannedEndMs } = input
+  const offers: CoachCue[] = []
+
+  const newestT = speech.length > 0 ? speech[speech.length - 1].t : nowMs
+  if (signals.monologueMs > cfg.monologueMs) {
+    const minutes = Math.max(1, Math.round(signals.monologueMs / 60_000))
+    const key = `pace:mono:${newestT - signals.monologueMs}`
+    offers.push(cue('pace', key, cueText('pace', { minutes }), nowMs, null))
+  }
+  if (signals.youShare !== null && signals.youShare > cfg.shareMax) {
+    const key = `pace:share:${Math.floor((nowMs - meetingStartMs) / SHARE_MIN_AGE_MS)}`
+    offers.push(cue('pace', key, cueText('pace'), nowMs, null))
+  }
+
+  const clarity = clarityTrigger(speech)
+  if (clarity) {
+    const text = cueText('clarity', { clarity: clarity.kind })
+    offers.push(cue('clarity', `clarity:${clarity.t}`, text, clarity.t, clarity.t))
+  }
+
+  for (const item of read.added) {
+    const text = cueText('commitment', { by: item.by ?? 'you', text: item.text })
+    offers.push(cue('commitment', `commit:${item.t}`, text, item.t, item.t))
+  }
+
+  const planned = plannedEndMs === null ? DEFAULT_PLANNED_MS : plannedEndMs - meetingStartMs
+  if (planned > 0 && nowMs - meetingStartMs >= cfg.discoveryAt * planned) {
+    const seen = state.arbiter.seenKeys
+    const item = CHECKLIST_ITEMS.find((i) => read.checklist[i] === 'open' && !seen.includes(`discovery:${i}`))
+    if (item) offers.push(cue('discovery', `discovery:${item}`, cueText('discovery', { item }), nowMs, null))
+  }
+
+  if (read.checklist.nextStep !== 'done') {
+    const timed = plannedEndMs !== null && plannedEndMs > nowMs && plannedEndMs - nowMs <= CLOSE_WINDOW_MS
+    const untimed = plannedEndMs === null && detectNoDecisionEnding(speech.slice(), meetingStartMs, nowMs).honk
+    if (timed || untimed) offers.push(cue('close', 'close', cueText('close', { timed }), nowMs, null))
+  }
+
+  return offers.filter((c) => cfg.shownTypes.includes(c.type))
+}
+
+export function coachStep(previous: CoachState, input: CoachInput): CoachState {
+  const status = statusFor(input)
+  if (status === 'off') return { ...previous, status, arbiter: { ...previous.arbiter, visible: null, queue: [] } }
+
+  const state = input.lines.length < previous.processedCount ? initialCoachState() : previous
+  const read = ingest(state, input.lines)
+  const speech = speechLines(input.lines)
+  const pace = paceSignals(input.lines, input.nowMs)
+  const youShare = input.nowMs - input.meetingStartMs < SHARE_MIN_AGE_MS ? null : pace.youShare5m
+  const offers = offersFor(input, speech, read, state, { monologueMs: pace.monologueMs, youShare })
+  const arbiter = arbiterStep(
+    state.arbiter,
+    { type: 'offer', cues: offers, nowMs: input.nowMs, quiet: input.quiet || status !== 'on' },
+    INTENSITY[input.intensity]
+  )
+  return {
+    status,
+    arbiter,
+    checklist: read.checklist,
+    captures: read.captures,
+    youShare,
+    monologueMs: pace.monologueMs,
+    processedCount: read.processedCount,
+    modelAvailable: state.modelAvailable
+  }
 }
 
 export function coachFeedback(
   state: CoachState,
-  _verdict: 'done' | 'not-useful',
-  _nowMs: number,
-  _intensity: CoachIntensity
+  verdict: 'done' | 'not-useful',
+  nowMs: number,
+  intensity: CoachIntensity
 ): CoachState {
-  return state
+  return { ...state, arbiter: arbiterStep(state.arbiter, { type: 'feedback', verdict, nowMs }, INTENSITY[intensity]) }
 }
