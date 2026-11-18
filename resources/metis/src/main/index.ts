@@ -4360,8 +4360,8 @@ function sendHotkey(action: HotkeyAction): void {
       if (listeningActive) return
       const frame = currentMainActivationFrame()
       if (!frame || !meetingStartActivationAuthority.mint(frame, MEETING_START_ACTION)) return
-      meetingAutoStart.noteDelivered()
       w.webContents.send(IPC.hotkey, action)
+      meetingAutoStart.noteDelivered()
     }
     w.once('show', routeAfterShow)
     w.once('restore', routeAfterShow)
