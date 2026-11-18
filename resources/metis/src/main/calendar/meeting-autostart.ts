@@ -26,14 +26,13 @@ export interface MeetingAutoStartDeps {
 }
 
 /** A timed meeting with people or a join link: all-day and solo blocks never qualify. */
-export function isRealMeeting(_ev: CalendarEvent): boolean {
-  return true
+export function isRealMeeting(ev: CalendarEvent): boolean {
+  return !ev.allDay && !(ev.attendees === 0 && !ev.online)
 }
 
-/** A timed meeting with people or a join link, inside the start window. All-day and solo blocks never qualify. */
+/** A real meeting inside the start window. */
 export function eligibleForAutoStart(ev: CalendarEvent, now: number): boolean {
-  if (ev.allDay) return false
-  if (ev.attendees === 0 && !ev.online) return false
+  if (!isRealMeeting(ev)) return false
   const msUntil = Date.parse(ev.start) - now
   return msUntil <= AUTOSTART_EARLY_MS && msUntil >= -AUTOSTART_GRACE_MS
 }

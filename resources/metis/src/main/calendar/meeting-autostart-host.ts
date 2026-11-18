@@ -5,6 +5,7 @@ import { mainLog } from '../logger'
 import { showQuietNotification } from '../quiet-output'
 import { getSettings } from '../store'
 import { createMeetingAutoStart } from './meeting-autostart'
+import { createRecordingQuiet } from './recording-quiet'
 
 type QuietNotification = Parameters<typeof showQuietNotification>[0]
 
@@ -25,7 +26,10 @@ export function createMeetingAutoStartHost(host: MeetingAutoStartHost): ReturnTy
   enabled: () => boolean
   /** The recording state changed (setListeningActive). */
   noteListening: (on: boolean) => void
+  /** A recording runs or stopped under 2.5 s ago: meeting alerts stay quiet. */
+  alertsQuiet: () => boolean
 } {
+  const quiet = createRecordingQuiet(Date.now)
   const enabled = (): boolean => getSettings().meetingAutoRecord
   const notify = (title: string, body: string, extra: Partial<QuietNotification> = {}): void => {
     try {
@@ -68,6 +72,11 @@ export function createMeetingAutoStartHost(host: MeetingAutoStartHost): ReturnTy
   return {
     enabled,
     ...controller,
-    noteListening: (on) => (on ? controller.noteRecording() : controller.noteStopped())
+    noteListening: (on) => {
+      quiet.note(on)
+      if (on) controller.noteRecording()
+      else controller.noteStopped()
+    },
+    alertsQuiet: quiet.quiet
   }
 }

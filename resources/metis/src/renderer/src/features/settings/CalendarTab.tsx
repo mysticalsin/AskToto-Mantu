@@ -184,7 +184,7 @@ export function CalendarTab({
   const isOutlookConnected = !!authStatus?.signedIn
   // Meeting alerts show what the OS allows, with a way to fix it when it refuses (HIG).
   const { osState } = useSettingsOsState()
-  const alerts = notificationsView(settings.meetingNotifications ?? false, osState?.notifications)
+  const alerts = notificationsView(settings.meetingNotifications ?? true, osState?.notifications)
   const alertsHintId = useId()
 
   return (

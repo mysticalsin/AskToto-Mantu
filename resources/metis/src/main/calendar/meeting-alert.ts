@@ -1,6 +1,6 @@
 import type { CalendarEvent, CalendarTodayResult } from '@shared/ipc'
 import { BoundedSet } from '../bounded-set'
-import { AUTOSTART_EARLY_MS, AUTOSTART_GRACE_MS } from './meeting-autostart'
+import { AUTOSTART_EARLY_MS, AUTOSTART_GRACE_MS, isRealMeeting } from './meeting-autostart'
 
 const CACHE_TTL_MS = 30_000
 const NEGATIVE_TTL_MS = 5 * 60_000
@@ -8,9 +8,9 @@ const WINDOW_MS = 60_000
 const TOO_LATE_MS = -30_000
 const NOW_MS = 5_000
 
-/** The notification body from the real time left (D2-9, D9-5): never a fixed "1 minute". */
-export function meetingAlertBody(subject: string, msUntil: number): string {
-  return msUntil <= NOW_MS ? `${subject} is starting now` : `${subject} starts in less than a minute`
+/** The notification body from the real time left; the title is the meeting subject. */
+export function meetingAlertBody(msUntil: number): string {
+  return msUntil <= NOW_MS ? 'Starting now' : 'Starts in 1 minute'
 }
 
 export interface MeetingAlertDeps {
@@ -22,8 +22,10 @@ export interface MeetingAlertDeps {
   denyIfLimited: () => boolean
   timeZone: () => string
   fetchToday: (tz: string) => Promise<CalendarTodayResult>
-  /** Shows the OS notification; clicking it reveals the overlay and starts nothing. */
-  notify: (title: string, body: string) => void
+  /** Shows the OS notification, titled with the meeting; clicking it starts nothing. */
+  notify: (ev: CalendarEvent, body: string) => void
+  /** A recording runs or only just stopped: an alert is dropped, not deferred. */
+  quiet?: () => boolean
   /** The meetingAutoRecord setting. The tick also runs for it when meeting alerts are off. */
   autoStartEnabled?: () => boolean
   /** Called once per event, on the first poll where its start (within the late-join grace) has been reached. */
@@ -90,11 +92,11 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
       }
       // Edge trigger: fire on the first poll where the 60 s mark has been crossed, whatever the poll jitter.
       if (!alertOn || msUntil < TOO_LATE_MS || msUntil > WINDOW_MS) continue
-      if (prevMsUntil <= WINDOW_MS) continue
+      if (prevMsUntil <= WINDOW_MS || !isRealMeeting(ev) || deps.quiet?.()) continue
       const key = `${ev.subject}@${ev.start}`
       if (notifiedKeys.has(key)) continue
       notifiedKeys.add(key)
-      deps.notify('Meeting starting soon', meetingAlertBody(ev.subject, msUntil))
+      deps.notify(ev, meetingAlertBody(msUntil))
     }
   }
 }

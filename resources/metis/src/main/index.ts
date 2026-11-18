@@ -779,6 +779,7 @@ import {
 } from './auth'
 import { calendarToday } from './calendar'
 import { createMeetingAlert } from './calendar/meeting-alert'
+import { meetingAlertNotifier } from './calendar/meeting-alert-click'
 import { createMeetingAutoStartHost } from './calendar/meeting-autostart-host'
 import { createRendererCrashThrottle, pruneCrashLogs } from './crash-log-prune'
 import * as importJobsSnapshotIpc from './import-jobs-snapshot-ipc'
@@ -5186,13 +5187,12 @@ function startMeetingNotifier(): void {
     denyIfLimited: () => denyIfLimited('graph-calendar'),
     timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
     fetchToday: calendarToday,
-    notify: (title, body) => {
-      try {
-        showQuietNotification({ title, body, onClick: () => reveal('notification-click', { focus: false }) })
-      } catch {
-        /* notifications may be blocked by the OS */
-      }
-    },
+    notify: meetingAlertNotifier({
+      show: showQuietNotification,
+      openExternal: (url) => shell.openExternal(url),
+      reveal: () => reveal('notification-click', { focus: false })
+    }),
+    quiet: meetingAutoStart.alertsQuiet,
     autoStartEnabled: meetingAutoStart.enabled,
     onEventStart: meetingAutoStart.onEventStart,
     warn: (message, error) => mainLog.warn(message, error)
