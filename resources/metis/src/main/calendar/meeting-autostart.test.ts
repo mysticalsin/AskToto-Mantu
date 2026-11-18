@@ -53,6 +53,9 @@ function harness(over: Partial<MeetingAutoStartDeps> = {}) {
     isSpeechLeaseActive: () => false,
     permissions: () => ({ microphone: 'granted', screenRecording: 'granted', needsScreen: false }),
     start,
+    stop: vi.fn(),
+    schedule: () => () => {},
+    warn: vi.fn(),
     notifyStarted,
     notifyBlocked,
     ...over
@@ -66,7 +69,7 @@ describe('createMeetingAutoStart', () => {
     h.ctl.onEventStart(event(0))
     expect(h.start).toHaveBeenCalledTimes(1)
     expect(h.notifyStarted).toHaveBeenCalledTimes(1)
-    expect(h.notifyStarted).toHaveBeenCalledWith('Sync')
+    expect(h.notifyStarted).toHaveBeenCalledWith('Sync', expect.any(Function))
   })
 
   it('does nothing when the setting is off', () => {

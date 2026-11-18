@@ -13,8 +13,14 @@ export interface MeetingAutoStartDeps {
   isSpeechLeaseActive: () => boolean
   permissions: () => { microphone: PermissionStatus; screenRecording: PermissionStatus; needsScreen: boolean }
   start: () => void
-  notifyStarted: (subject: string) => void
+  /** Stops the running recording (the record shortcut path while recording). */
+  stop: () => void
+  /** One cancellable wakeup (infra/scheduler): bounds the wait for a start to become active. */
+  schedule: (run: () => void, delayMs: number) => () => void
+  /** The start is confirmed. `stop` ends this auto started recording and nothing else. */
+  notifyStarted: (subject: string, stop: () => void) => void
   notifyBlocked: () => void
+  warn: (message: string) => void
 }
 
 /** A timed meeting with people or a join link, inside the start window. All-day and solo blocks never qualify. */
@@ -35,6 +41,9 @@ const missing = (status: PermissionStatus): boolean => status === 'denied' || st
 export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
   onEventStart: (ev: CalendarEvent) => void
   noteStopped: () => void
+  noteRecording: () => void
+  noteStartRequested: () => void
+  stopIfAuto: (key: string) => void
 } {
   // Bounded: the notifier runs for the life of the process.
   const handled = new BoundedSet<string>(1_000)
@@ -57,11 +66,14 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
       handled.add(key)
       activeKey = key
       deps.start()
-      deps.notifyStarted(ev.subject)
+      deps.notifyStarted(ev.subject, () => {})
     },
     noteStopped() {
       if (activeKey) handled.add(activeKey)
       activeKey = null
-    }
+    },
+    noteRecording() {},
+    noteStartRequested() {},
+    stopIfAuto() {}
   }
 }
