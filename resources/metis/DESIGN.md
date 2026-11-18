@@ -219,3 +219,12 @@ Métis starts recording by itself when a timed calendar meeting begins. It is on
 - **Confirmed, not assumed.** The notification appears only once the recording is active. Until then a start is pending: no second auto start runs and a record shortcut toggle is dropped. A start from the record button or a manual shortcut is also latched, from the click or the shortcut until the recording is active, so the auto path never stops a session the owner is starting. A start that is not active after 15 seconds is dropped with a warning and no notification, and retried once while the meeting is still inside its 5 minute window, unless the shortcut already reached the window or the renderer's own start is under way (it may only be slow). The Stop button ends only the recording that meeting started; after the owner stops it, or starts another one, it does nothing.
 - **Trusted grant.** The start mints the meeting start activation grant without a user gesture. That is deliberate: the grant proves the request came from a trusted source, and the main process is one (the same call the tray and the shortcut make), and the start only runs while the owner has Auto record on.
 - **No auto stop.** The owner stops the recording.
+
+## Meeting alerts
+
+A notification one minute before a timed calendar meeting. On by default for a seat that never touched the toggle; an explicit off stays off. It can be turned off in Settings > Calendar > Notifications.
+
+- **Which meetings.** The same test as auto record: a timed event with attendees or a join link. All-day events and solo blocks with no link never alert.
+- **Copy.** Title is the meeting subject. Body "Starts in 1 minute", or "Starting now" when 5 seconds or less remain.
+- **Click.** With a join link, the click opens the link (https only) and nothing else. Without one, or when the link does not open, the click reveals the overlay without taking focus. A click never starts a recording.
+- **Quiet while recording.** No alert shows while a recording runs or within 2.5 seconds after it stops. A suppressed alert is dropped, not shown later.

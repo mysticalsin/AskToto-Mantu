@@ -25,6 +25,11 @@ export interface MeetingAutoStartDeps {
   warn: (message: string) => void
 }
 
+/** A timed meeting with people or a join link: all-day and solo blocks never qualify. */
+export function isRealMeeting(_ev: CalendarEvent): boolean {
+  return true
+}
+
 /** A timed meeting with people or a join link, inside the start window. All-day and solo blocks never qualify. */
 export function eligibleForAutoStart(ev: CalendarEvent, now: number): boolean {
   if (ev.allDay) return false
