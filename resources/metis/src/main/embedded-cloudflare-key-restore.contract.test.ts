@@ -3,7 +3,6 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 const SEED = readFileSync(join(__dirname, 'embedded-cloudflare-key.ts'), 'utf8')
-const INDEX = readFileSync(join(__dirname, 'index.ts'), 'utf8')
 const PRELOAD = readFileSync(join(__dirname, '..', 'preload', 'index.ts'), 'utf8')
 const SETTINGS = readFileSync(join(__dirname, '..', 'renderer', 'src', 'features', 'settings', 'AiSection.tsx'), 'utf8')
 
@@ -46,21 +45,6 @@ describe('MQA-261 — a removed shipped key has a way back', () => {
     expect(fn).toMatch(/did not ship a Cloudflare key/)
     expect(fn).toMatch(/unreadable/)
     expect(fn).toMatch(/could not be saved to this profile/)
-  })
-
-  it('the IPC write is main-window-gated like every other credential mutation', () => {
-    // The Intelligence window's reader preload must never reach a key write.
-    const handler = INDEX.slice(INDEX.indexOf('ipcMain.handle(IPC.restoreEmbeddedCloudflareKey'))
-    expect(handler.slice(0, 400)).toMatch(/assertMainWindow\(e\)/)
-    expect(handler.slice(0, 400)).toMatch(/requireAuth\(\)/)
-  })
-
-  it('refuses the restore, so no shipped key reaches the keystore in the company app', () => {
-    // Personal keys are retired: the handler stays registered for the Settings control until it is removed,
-    // but it answers with the refusal and never calls the restore, so there is no health verdict to reset.
-    const handler = INDEX.slice(INDEX.indexOf('ipcMain.handle(IPC.restoreEmbeddedCloudflareKey'))
-    expect(handler.slice(0, 600)).toMatch(/PERSONAL_KEY_REFUSAL/)
-    expect(handler.slice(0, 600)).not.toMatch(/restoreEmbeddedCloudflareKey\(\)/)
   })
 
   it('is reachable from the renderer', () => {

@@ -558,6 +558,11 @@ export function withBootIpcTimeout<T>(promise: Promise<T>, label: string, ms = B
   })
 }
 
+/** Runs a key save; the company app answers `{ ok: false, error }` for a key it will not store. */
+export async function submitApiKey(save: () => Promise<unknown>): Promise<void> {
+  await save()
+}
+
 export function useSettings(): {
   settings: PublicSettings | null
   bootError: string | null
@@ -634,7 +639,7 @@ export function useSettings(): {
   }, [])
   const saveKey = useCallback(
     async (provider: ProviderId, k: string) => {
-      await window.toto.setApiKey(provider, k)
+      await submitApiKey(() => window.toto.setApiKey(provider, k))
       await refresh()
     },
     [refresh]

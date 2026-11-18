@@ -1170,6 +1170,7 @@ export function getApiKey(provider: ProviderId): string {
 export function hasApiKey(provider: ProviderId): boolean {
   return getApiKey(provider).length > 0
 }
+export const getCloudSttToken = (): string => getApiKey('cloudflare') // direct speech token (cloudflare-nova3)
 
 // ─── Dust OAuth refresh token — same encryption backend as setApiKey/getApiKey, current format only ───
 // No legacy-format migration here (plaintext / bare safeStorage blob): this secret never existed before

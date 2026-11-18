@@ -66,7 +66,6 @@ import {
   CommandSpeechFinishSchema,
   CommandSpeechCancelSchema,
   AskStartSchema,
-  SetApiKeyPayloadSchema,
   ClearApiKeyPayloadSchema,
   TestApiKeyPayloadSchema,
   McpTestConnectionPayloadSchema,
@@ -110,6 +109,7 @@ import {
   getEgressAllowlist,
   getEnvKeyProviders,
   getApiKey,
+  getCloudSttToken,
   setApiKey,
   testApiKey,
   hasApiKey,
@@ -630,7 +630,7 @@ import {
   promptCacheKey as makePromptCacheKey,
   resolveOperatorBaseUrl
 } from '@shared/operator'
-import { PERSONAL_KEY_REFUSAL, refusePersonalKey } from './company-key-policy'
+import { registerCompanyKeyIpc } from './ipc/company-key-ipc'
 import { runCompanyKeySweep } from './company-key-sweep'
 import { loadVerifiedSkill, setModeSkillsOverlayRoot, skillLockHashForMode } from './mode-skills'
 import {
@@ -5975,10 +5975,6 @@ function registerIpc(): void {
     const serverUrl = urlLocked ? getSettings().licenseServerUrl || parsed.data.serverUrl : parsed.data.serverUrl
     return activateLicenseForRenderer(serverUrl, parsed.data.licenseKey)
   })
-  ipcMain.handle(IPC.cloudflareConnect, (e) => {
-    assertMainWindow(e)
-    return PERSONAL_KEY_REFUSAL // retired with personal keys; the Settings control goes in a later change
-  })
   // Read-only, local settings only — never touches the network. Mirrors metricsRead's pattern of
   // returning a safe empty/default shape (rather than throwing) when signed out.
   ipcMain.handle(IPC.licenseStatus, (e) => {
@@ -6088,33 +6084,16 @@ function registerIpc(): void {
   })
 
   // --- Provider API keys ---
-  ipcMain.handle(IPC.setApiKey, (e, payload: unknown) => {
-    assertMainWindow(e)
-    // Trust boundary is main, not the renderer — block persisting an attacker-supplied credential for an
-    // unauthenticated caller when auth is enforced. Return the current (unchanged) hasKeys map so the
-    // shape matches the normal success return exactly; no key is written.
-    if (!requireAuth()) return { hasKeys: hasKeysMap() }
-    const parsed = SetApiKeyPayloadSchema.parse(payload)
-    const refusal = refusePersonalKey(parsed.provider)
-    if (refusal) return { ...refusal, hasKeys: hasKeysMap() }
-    setApiKey(parsed.provider, parsed.key)
-    if (parsed.provider === 'dust' && parsed.key.trim()) retireDustOAuthSession() // a pasted key must outlive OAuth refresh
-    // MQA-003/MQA-004: the recorded "this key is broken" verdict was about the OLD credential. Clearing
-    // it here is what makes pasting a working key feel like it fixed the problem immediately, instead of
-    // the provider staying demoted and flagged until the cooldown happened to expire.
-    resetProviderHealth(parsed.provider)
-    resetHeadroom(parsed.provider) // the old key's remaining-budget snapshot is meaningless for a new key
-    // setApiKey() silently treats an empty/whitespace key as "clear the saved key" (store.ts) — audit the
-    // actual effect, not just the channel name, so a credential removal is never mislabeled as a set.
-    auditLog(parsed.key.trim() ? 'key.set' : 'key.removed', { provider: parsed.provider })
-    return { hasKeys: hasKeysMap() }
-  })
-
-  // The shipped Cloudflare key is no longer seeded or restored (company app); main-window-gated like every key write.
-  ipcMain.handle(IPC.restoreEmbeddedCloudflareKey, (e) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return { ok: false, error: 'Unlock Metis first.', hasKeys: hasKeysMap() }
-    return { ...PERSONAL_KEY_REFUSAL, hasKeys: hasKeysMap() }
+  registerCompanyKeyIpc({
+    ipcMain,
+    assertMainWindow,
+    requireAuth,
+    hasKeysMap,
+    setApiKey,
+    retireDustOAuthSession,
+    resetProviderHealth,
+    resetHeadroom,
+    auditLog
   })
 
   ipcMain.handle(IPC.clearApiKey, async (e, payload: unknown) => {
@@ -7040,7 +7019,7 @@ function registerIpc(): void {
             meetingId: p.meetingId,
             captureId,
             managedProfile: legacyDirectTokenGated(settings),
-            cloudflareToken: readLegacyCloudflareToken(legacyDirectTokenGated(settings), () => getApiKey('cloudflare')),
+            cloudflareToken: readLegacyCloudflareToken(legacyDirectTokenGated(settings), getCloudSttToken),
             cloudflareBaseUrl: settings.cloudflareBaseUrl,
             cloudflareAccountId: settings.cloudflareAccountId,
             gatewayId: resolveCloudSttGatewayId(settings.cfAiGatewayId),
