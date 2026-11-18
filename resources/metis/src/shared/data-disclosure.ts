@@ -542,7 +542,6 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
       'src/main/features/components/speech-pack/auto-backup',
       'src/main/features/components/speech-pack/speech-backup-state',
       'src/main/asr-model-download',
-      'src/main/llm/local-models',
       'src/main/managed-node',
       'src/main/cli-installer',
       'src/main/infra/process/registry'

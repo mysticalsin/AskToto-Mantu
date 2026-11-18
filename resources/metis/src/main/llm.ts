@@ -3,7 +3,6 @@ import { streamCli } from './llm/cli'
 import { streamDust } from './llm/dust'
 import { streamAnthropic } from './llm/anthropic'
 import { streamOpenAI } from './llm/openai'
-import { streamLocal } from './llm/local'
 import { streamOperatorAsk } from './llm/operator-ask'
 import { wrapEnterpriseStream } from './llm/enterprise-client'
 import { auditLog } from './logger'
@@ -25,7 +24,9 @@ export function dispatchStream(opts: StreamOptions): StreamHandle {
     case 'anthropic':
       return streamAnthropic(opts)
     case 'local':
-      return streamLocal(opts)
+      // No on-device model ships: a stray 'local' request fails cleanly and never reaches a cloud client.
+      queueMicrotask(() => opts.handlers.onError('On-device models are not available.'))
+      return { abort: () => undefined }
     default:
       return streamOpenAI(opts)
   }

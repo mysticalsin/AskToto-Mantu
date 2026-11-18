@@ -14,16 +14,11 @@ import { createStream } from '../llm'
 import { operatorAskTransport, operatorFundedProviders } from '../operator-ingest'
 import { CLI_PROVIDER_IDS, resolvePortalCloudflareModel } from '@shared/ask-routing'
 import { narrowAllowedForCapability, resolveManagedModel } from '../model-policy-client'
-import { localBaseReady } from '../llm/local-routing'
 import { intelligenceNoProviderMessage, intelligenceRequiresLocal } from '@shared/intelligence-pass'
-import { verifyIntegrity } from '../llm/local-models'
-import { getState as localRuntimeState, activeStreams as localActiveStreams } from '../llm/local-runtime'
 import { parse, readMeetingFields } from '../features/meetings/meeting-document'
-import { isLocalPreemption, whenLocalInteractiveIdle } from '../llm/local'
 import {
   EXTRACTION_REMINDER,
   ExtractionDoesNotFitError,
-  LOCAL_EXTRACTION_OUTPUT_TOKENS,
   MIN_LOCAL_WINDOW_CHARS,
   assertLocalWindowsFit,
   isContextOverflow
@@ -100,7 +95,6 @@ import {
   combineWindowExtractions,
   extractionWindowSize as resolveExtractionWindowSize,
   extractJsonObject,
-  localExtractionWindowChars,
   parseExtractionPayload,
   prepareMeetingWindows,
   recruitingRulesFor,
@@ -115,8 +109,6 @@ export {
   splitIntoWindows,
   verifyExtraction
 } from './extraction-normalization'
-
-export { localExtractionWindowChars } from './extraction-normalization'
 
 /** Default ingest waterfall, or the Update Intelligence button's local-first then API-once route. */
 export type IngestRoute = 'default' | 'intelligence-pass'
@@ -148,35 +140,15 @@ function hasUsableProviderForRoute(s: Settings, route: IngestRoute = 'default'):
 /** Ordered eligible candidates for brain extraction — the SAME eligibility checks pickProvider always
  *  ran (org allowedProviders, local-summary opt-in, connected/keyed, model resolved), but returns the
  *  full waterfall instead of stopping at the first hit, so a transport failure on one provider can fail
- *  over to the next WITHOUT ever reaching a provider these gates would have excluded. An enabled Métis
- *  Local summary setting is an explicit privacy choice: it is the ONLY candidate whenever active — never
- *  waterfalls into a cloud provider, since that would silently upload a transcript the user chose to
- *  keep on-device. Otherwise, when localLlm.fallback is on and local is ready, local is appended as
- *  the LAST candidate after the whole cloud waterfall — so a meeting still gets indexed when every cloud
- *  provider is down or none is configured, instead of never being indexed at all. */
+ *  over to the next WITHOUT ever reaching a provider these gates would have excluded. A profile that asks
+ *  for on-device processing has no candidate: it never waterfalls into a cloud provider. */
 export function pickProviderCandidates(s: Settings, route: IngestRoute = 'default'): IntelligencePassCandidate[] {
-  // Update Intelligence button only: Local first when ready, configured API once as failover.
-  // Must not reuse the default cloud-first waterfall, or a ready Local would be skipped.
+  // Update Intelligence button only: configured API once.
   if (route === 'intelligence-pass') return pickIntelligencePassCandidates(s)
 
-  // Exclusive on-device when the user opted Local summaries, set Routing mode → Local, or asked
-  // consolidation to prefer the on-device model — never waterfalls into cloud (would silently upload).
-  const preferOnDevice = intelligenceRequiresLocal(s)
-  if (preferOnDevice) {
-    // Runtime availability cannot loosen a user's explicit on-device choice.
-    if (!localBaseReady(s, getAllowedProviders())) return []
-    // MQA-018 (exclusive-local parity): honor the SAME session-long 'unavailable' lockout the fallback
-    // branch below already excludes, and that localOnlyRebuildBlocked's comment assumes is "already
-    // excluded upstream in pickProviderCandidates". This branch must NEVER waterfall to cloud (an explicit
-    // privacy choice) — but returning a `local` candidate while the runtime is in its restart-budget-
-    // exhausted lockout hands hasUsableProvider() the weakest possible evidence: it authorizes
-    // startRebuild's purge, then EVERY re-extraction fails against the dead runtime with nothing (cloud is
-    // off by choice) to catch it — a wiped brain that cannot rebuild until relaunch. Returning [] instead
-    // makes hasUsableProvider() false, so the rebuild refuses with its actionable error and the meeting
-    // stays unindexed (retried once the runtime recovers) — never uploaded.
-    if (localRuntimeState() === 'unavailable') return []
-    return [{ provider: 'local', model: s.localLlm.modelId, key: '' }]
-  }
+  // A profile that asks for on-device processing (Local summaries, Routing mode Local, or consolidation that
+  // prefers the on-device model) must never waterfall into cloud. No on-device model ships, so it has no candidate.
+  if (intelligenceRequiresLocal(s)) return []
 
   // Honor the org's allowedProviders policy — this background pipeline streams the full meeting
   // transcript to the provider, so an org that pinned e.g. ["dust"] for data residency must not have
@@ -217,23 +189,6 @@ export function pickProviderCandidates(s: Settings, route: IngestRoute = 'defaul
     // M2-0412: fleet policy pins the final model for a provider it governs, same as the interactive ask path.
     if (def.kind !== 'cli') model = resolveManagedModel(s, 'recap', p, model)
     candidates.push({ provider: p, model, key, ...(operatorTransport ? { operatorTransport } : {}) })
-  }
-  // Last-resort local fallback: appended AFTER every cloud candidate, never ahead of one, so a
-  // meeting still gets indexed when every configured cloud provider has failed or none is configured
-  // at all — instead of throwing 'No configured AI provider' and never indexing it. Distinct from the
-  // useFor.summary exclusive-local branch above (which returns early and never reaches this line):
-  // that's an explicit privacy choice ("local only, never cloud"), this is the opposite direction
-  // ("cloud first, local only once cloud is exhausted"). Gated on the same localBaseReady() eligibility
-  // (enabled, runtime+model provisioned, org allowlist permits 'local') so it can never silently start
-  // local processing for a user/org that hasn't opted in.
-  // MQA-018: runtime health, not just provisioning. localBaseReady() proves the binary and model are on
-  // disk and defers "can llama-server actually run?" to a failover that does not exist on this path —
-  // local is appended LAST, so there is nothing after it to catch a spawn failure. And hasUsableProvider()
-  // reads this same list to authorize startRebuild's purge, so a session-long 'unavailable' lockout
-  // (restart budget exhausted, cleared only by relaunch) would otherwise let an automatic source-refresh
-  // rebuild wipe the whole brain and then fail every single re-extraction.
-  if (s.localLlm.fallback && localBaseReady(s, allowed) && localRuntimeState() !== 'unavailable') {
-    candidates.push({ provider: 'local', model: s.localLlm.modelId, key: '' })
   }
   return candidates
 }
@@ -293,10 +248,7 @@ function runCompletionOnce(
 ): Promise<string> {
   const { provider, model, key } = picked
   const def = PROVIDERS[provider]
-  const isLocal = provider === 'local'
-  const req: AskStart = isLocal
-    ? ({ id, mode: 'summary', prompt: '', transcript: userText, history: [] } as AskStart)
-    : ({ id, mode: 'recap', prompt: userText, history: [] } as AskStart)
+  const req = { id, mode: 'recap', prompt: userText, history: [] } as AskStart
   return new Promise<string>((resolve, reject) => {
     let out = ''
     createStream({
@@ -311,17 +263,6 @@ function runCompletionOnce(
       model,
       temperature: 0, // extraction wants determinism, not creativity
       idleMs: 120_000,
-      maxOutputTokens: isLocal ? LOCAL_EXTRACTION_OUTPUT_TOKENS : undefined,
-      // A meeting recap pre-empts this call; runCompletionYielding resends it once the recap is done.
-      background: isLocal ? true : undefined,
-      // MQA-100: force syntactically valid JSON out of the small bundled model. Extraction parses the
-      // reply as JSON, and the 0.8B model intermittently returns an unterminated object — observed live
-      // as "No complete JSON object in model output" on a real meeting, which leaves that meeting
-      // unindexed until a later reconcile happens to retry it. llama-server compiles this into a GBNF
-      // grammar and masks every token that would break the syntax, so truncation becomes impossible
-      // rather than merely unlikely. Local only: cloud providers already return well-formed JSON, and
-      // sending them a param some proxies reject would risk a working path to fix one that isn't.
-      responseFormat: isLocal ? { type: 'json_object' } : undefined,
       freshConversation: true, // Dust: never join/replace the live meeting's cached conversation
       system,
       req,
@@ -334,25 +275,6 @@ function runCompletionOnce(
       }
     })
   })
-}
-
-/** runCompletionOnce, resent after a recap pre-empts it. Each resend first waits for the recap to finish,
- *  so a pre-empted extraction costs one request per recap, never a retry loop of its own. */
-async function runCompletionYielding(
-  s: Settings,
-  picked: IntelligencePassCandidate,
-  system: string,
-  userText: string,
-  id: string
-): Promise<string> {
-  for (;;) {
-    if (picked.provider === 'local') await whenLocalInteractiveIdle()
-    try {
-      return await runCompletionOnce(s, picked, system, userText, id)
-    } catch (e) {
-      if (picked.provider !== 'local' || !isLocalPreemption(e)) throw e
-    }
-  }
 }
 
 /** Run one extraction completion, walking the ordered eligible candidates (pickProviderCandidates) on a
@@ -376,7 +298,7 @@ export async function runCompletion(
   for (let i = 0; i < pool.length; i++) {
     const picked = pool[i]
     try {
-      const text = await runCompletionYielding(s, picked, system, userText, id)
+      const text = await runCompletionOnce(s, picked, system, userText, id)
       return { text, provider: picked.provider }
     } catch (e) {
       const hasNext = i < pool.length - 1
@@ -752,34 +674,6 @@ export function markBrainChanged(s: Settings = getSettings()): Promise<void> {
  * Live ingestion shares the worker queue, but it must never make the Index meetings control look busy. */
 function hasActiveBackfill(): boolean {
   return queue.some((job) => job.origin === 'backfill') || [...inFlightJobs].some((job) => job.origin === 'backfill')
-}
-
-/**
- * MQA-048: how many extractions may be in flight RIGHT NOW.
- *
- * EXTRACT_CONCURRENCY is sized for cloud providers. Local is a two-slot sidecar (local-runtime.ts's
- * `--parallel 2`) and runCompletionOnce sends every local extraction as mode 'summary', which
- * llm/local.ts pins to `id_slot: 1` — so three concurrent local extractions serialize on ONE slot for
- * zero throughput while occupying the slot the live meeting's own summary/recap needs. One at a time is
- * all the sidecar can actually do, and it leaves the live path a slot to land on.
- */
-function extractConcurrency(s: Settings): number {
-  return pickProviderCandidates(s)[0]?.provider === 'local' ? 1 : EXTRACT_CONCURRENCY
-}
-
-/**
- * MQA-048: should a background extraction stand aside for a real user-facing local stream?
- *
- * The same rule screen-preprocess.ts applies to its background describe ("Yield to real user-facing local
- * streams (live suggest/summary) — don't make them wait for a slot"): a meeting being indexed in the
- * background must never win the sidecar slot a live meeting is waiting on. Only backfill-origin jobs
- * yield — a just-saved meeting's own ingest is the user's action, not background work — and only while
- * local is the provider that would serve them. Yielded jobs stay AT THE FRONT of the queue and are
- * revived by exactly the paths that revive a no-provider stall: a finishing job's pump(), the 60s
- * reconcile tick, and Retry index (MQA-023).
- */
-function localExtractionShouldYield(s: Settings, route: IngestRoute = 'default'): boolean {
-  return pickProviderCandidates(s, route)[0]?.provider === 'local' && localActiveStreams() > extracting.size
 }
 
 /** MQA-023: is any job actually being worked on right now? A job pump() parked in `queue` because no
@@ -1486,17 +1380,11 @@ function pump(): void {
     const idx = queue.findIndex((j) => {
       if (j.origin !== 'backfill' || j.strategy === 'reconcile') return true
       s ??= getSettings()
-      return (
-        hasUsableProviderForRoute(s, j.route ?? 'default') &&
-        !localExtractionShouldYield(s, j.route ?? 'default') &&
-        (j.trigger === 'user' || deferral === null)
-      )
+      return hasUsableProviderForRoute(s, j.route ?? 'default') && (j.trigger === 'user' || deferral === null)
     })
     if (idx === -1) {
-      // Every queued backfill job is blocked. Two different reasons land here and they need different
-      // handling: no configured provider is something only the user can fix (say so, once per stall),
-      // while MQA-048's yield to a live local stream clears itself within one meeting — logging that
-      // would be noise, and claiming "no configured AI provider" for it would be wrong.
+      // Every queued backfill job is blocked. No configured provider is something only the user can fix,
+      // so say so once per stall.
       if (
         queue.length > 0 &&
         !loggedNoProviderStall &&
@@ -1509,10 +1397,6 @@ function pump(): void {
       }
       break
     }
-    // MQA-048: the sidecar cannot run two extractions at once, so starting a second only steals the live
-    // meeting's slot. Checked after the search, not in the while condition, so the single-job path never
-    // pays for a Settings read it cannot act on.
-    if (extracting.size > 0 && extractConcurrency(s ?? getSettings()) <= extracting.size) break
     loggedNoProviderStall = false
     const [job] = queue.splice(idx, 1)
     const endMaintenance = isUnattendedModelWork(job) ? beginMaintenance() : undefined
@@ -1811,38 +1695,6 @@ type StartRebuildOptions = {
   trigger?: WorkTrigger
 }
 
-/**
- * MQA-018: `hasUsableProvider` asks "is a provider CONFIGURED", which is the right question for queueing a
- * job and the wrong one for authorizing a purge. When the only candidate is `local`, "configured" is the
- * weakest possible evidence: the model files pass a byte-SIZE check that a half-synced or corrupted GGUF
- * also passes, and the failure only surfaces on the cold start that every re-extraction then hits — after
- * the entire `.brain/` tree is already deleted, with no candidate after local to fail over to. Each
- * re-extraction then burns its attempts to `exhausted`, which every automatic trigger holds until an
- * explicit Retry, so a background OneDrive-drift refresh turns a populated graph into 0 people / 0
- * accounts / 0 deals.
- *
- * So the destructive path asks the stronger question, and only when local is genuinely the sole recourse:
- * re-hash the model against the manifest first. This is not extra work — it is the SAME verifyIntegrity
- * the first extraction's cold start would run anyway (llm/local.ts's ensureLocalRuntimeStarted), moved to
- * before the purge instead of after it. RAM is checked inside it too (assertRamOk), and a session-long
- * 'unavailable' lockout is already excluded upstream in pickProviderCandidates.
- */
-async function localOnlyRebuildBlocked(s: Settings): Promise<string | null> {
-  const candidates = pickProviderCandidates(s)
-  // `length > 0` explicitly: every() on an empty array is true, and hashing gigabytes to answer a
-  // question about a provider set that does not exist would be pure cost. The hasUsableProvider guard
-  // above already rules that out today; this stops the invariant depending on caller ordering.
-  if (candidates.length === 0 || !candidates.every((c) => c.provider === 'local')) return null
-  try {
-    await verifyIntegrity(s.localLlm.modelId)
-    return null
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error)
-    mainLog.warn(`[brain] refusing to rebuild: Métis Local cannot load its model — ${detail}`)
-    return `Métis Local is the only provider available and it cannot load its model right now, so rebuilding would erase Mantu Intelligence without being able to rebuild it. Nothing was changed. ${detail}`
-  }
-}
-
 const REBUILD_BUSY_ERROR =
   'Intelligence indexing is already running. Wait for it to finish before rebuilding; nothing was reset.'
 
@@ -1907,8 +1759,8 @@ async function performStartRebuild(
       )
     }
   }
-  const localOnlyError = (await rebuildUnavailableError(s)) ?? (await localOnlyRebuildBlocked(s))
-  if (localOnlyError) return { queued: 0, error: localOnlyError }
+  const unavailableError = await rebuildUnavailableError(s)
+  if (unavailableError) return { queued: 0, error: unavailableError }
   const before = await readIndexAsync(s)
   const preserveSourceRefresh = options.sourceRefresh || before.sourceRefreshRequested
   if (preserveSourceRefresh) preserveSourceRefreshWork(before)

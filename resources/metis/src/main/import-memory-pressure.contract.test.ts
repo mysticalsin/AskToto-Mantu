@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import ts from 'typescript'
-import { flattenSource, sourceIndexOf } from '../../scripts/lib/source-layout'
+import { sourceIndexOf } from '../../scripts/lib/source-layout'
 
 const index = readFileSync(join(__dirname, 'index.ts'), 'utf8')
 const screenPreprocess = readFileSync(join(__dirname, 'screen-preprocess.ts'), 'utf8')
@@ -56,10 +56,8 @@ function importManagerCallback(text: string, name: string): string {
 }
 
 describe('import-memory pressure contract', () => {
-  it('defers every unattended local-start entry point before it can start or warm the sidecar', () => {
+  it('has no unattended local-start entry point left in main, and the background caption still defers', () => {
     const rendererPrewarm = between(index, 'ipcMain.handle(IPC.localPrewarm', '// --- Screen capture ---')
-    const earlyEnsure = between(index, 'Overlap local sidecar start', '// Receipt Mode:')
-    const bootWarm = between(index, 'const warmLocalIfReady = (): void => {', '// Windows toast attribution:')
     const backgroundVlm = between(screenPreprocess, 'if (!text) {', 'if (!text) return')
     const backgroundVlmStart = between(
       screenPreprocess,
@@ -67,22 +65,10 @@ describe('import-memory pressure contract', () => {
       'async function describeForWindow'
     )
 
-    expectBefore(rendererPrewarm, 'speculativeLocalWorkAllowed()', 'void prewarmLocal(')
-    expectBefore(earlyEnsure, 'speculativeLocalWorkAllowed()', 'ensureLocalRuntimeStarted(')
-    expectBefore(bootWarm, 'speculativeLocalWorkAllowed()', 'void prewarmLocal(')
-    expect(bootWarm).not.toContain('provisionLocalModel')
+    expect(rendererPrewarm).not.toMatch(/prewarmLocal|ensureLocalRuntimeStarted/)
+    expect(index).not.toMatch(/prewarmLocal\(|ensureLocalRuntimeStarted\(|warmLocalIfReady/)
+    expect(index).not.toContain('Overlap local sidecar start')
     expectBefore(backgroundVlm, 'allowSpeculativeLocalWork?.() === false', 'describeOnce(shot.image)')
-    expect(flattenSource(rendererPrewarm)).toContain(
-      flattenSource('prewarmLocal(s.localLlm.modelId, buildPrewarmMessages(text, s), speculativeLocalWorkAllowed)')
-    )
-    expect(flattenSource(bootWarm)).toContain(
-      flattenSource(
-        "prewarmLocal(cur.localLlm.modelId, buildPrewarmMessages('warm', cur), speculativeLocalWorkAllowed)"
-      )
-    )
-    expect(earlyEnsure).toContain(
-      "ensureLocalRuntimeStarted(s.localLlm.modelId, req.mode === 'vision', speculativeLocalWorkAllowed)"
-    )
     expect(backgroundVlmStart).toContain(
       'ensureLocalRuntimeStarted(s.localLlm.modelId, true, deps.allowSpeculativeLocalWork)'
     )

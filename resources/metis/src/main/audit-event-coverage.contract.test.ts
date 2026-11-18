@@ -60,7 +60,10 @@ const KNOWN_EXCEPTIONS = new Set<string>([
   // No transcript-import feature exists in src/main at all (grepped for any import-adjacent transcript
   // code) — this event predates or outlived a feature that is no longer in the tree.
   // index.ts's own comments say meeting-detect was removed from the app; this event is its last trace.
-  'meeting.detect.degraded'
+  'meeting.detect.degraded',
+  // Fired only by the sidecar supervisor, which went with the on-device runtime. The event stays declared because
+  // the observability projection and the packaged HK-M harness (scripts/qa/hk-m.mjs) still read it from logs.
+  'sidecar.unsupervised'
 ])
 
 /** Tracked, non-test TypeScript source under src/main — the surface this scan checks for call sites. */

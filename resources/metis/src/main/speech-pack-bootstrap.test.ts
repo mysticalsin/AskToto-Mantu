@@ -138,18 +138,10 @@ describe('speech-pack desktop lifecycle', () => {
     })
     const requireAuth = vi.fn(() => refusal !== 'authentication')
     const auditAsrTransfer = vi.fn()
-    const ensureLocalModel = vi.fn(async () => false)
     registerOptionalModelProvisioningIpc({
       ipcMain,
       assertMainWindow,
       requireAuth,
-      ensureLocalModel,
-      captureActive: () => false,
-      captureIdentity: () => 'capture:0',
-      localModelIdentity: () => 'model:0',
-      currentModelPolicyIdentity: () => 'policy:0',
-      refreshScreenPreprocess: vi.fn(),
-      logProvisioningFailure: vi.fn(),
       auditAsrTransfer
     })
     expect(handlers.has(IPC.localModelsEnsure)).toBe(false)
@@ -173,7 +165,6 @@ describe('speech-pack desktop lifecycle', () => {
       reachesPolicy && refusal !== 'unreadable settings' ? 1 : 0
     )
     expect(auditAsrTransfer).not.toHaveBeenCalled()
-    expect(ensureLocalModel).not.toHaveBeenCalled()
     expect(mocks.asrModelPath).not.toHaveBeenCalled()
     expect(mocks.asrFetch).not.toHaveBeenCalled()
   })
@@ -221,7 +212,6 @@ describe('speech-pack desktop lifecycle', () => {
       order.push('network')
       return new Response('abc', { headers: { 'content-length': '3' } })
     })
-    const ensureLocalModel = vi.fn(async () => false)
     const assertMainWindow = vi.fn(() => {
       order.push('sender')
     })
@@ -234,13 +224,6 @@ describe('speech-pack desktop lifecycle', () => {
         ipcMain,
         assertMainWindow,
         requireAuth,
-        ensureLocalModel,
-        captureActive: () => false,
-        captureIdentity: () => 'capture:0',
-        localModelIdentity: () => 'model:0',
-        currentModelPolicyIdentity: () => 'policy:0',
-        refreshScreenPreprocess: vi.fn(),
-        logProvisioningFailure: vi.fn(),
         auditAsrTransfer
       })
       expect(order).toEqual([])
@@ -257,7 +240,6 @@ describe('speech-pack desktop lifecycle', () => {
       expect(requireAuth).toHaveBeenCalledOnce()
       expect(auditAsrTransfer).toHaveBeenCalledOnce()
       expect(mocks.asrFetch).toHaveBeenCalledOnce()
-      expect(ensureLocalModel).not.toHaveBeenCalled()
       expect(await isHighTierAsrModelReady(mocks.asrFixture, join(root, 'asr-models'))).toBe(true)
       expect(asrModelDownloadState()).toEqual({ status: 'ready', progress: 1 })
     } finally {
@@ -272,62 +254,6 @@ describe('speech-pack desktop lifecycle', () => {
       })
       rmSync(root, { recursive: true, force: true })
     }
-  })
-
-  it.each([
-    ['admitted', true],
-    ['unreadable policy', false]
-  ] as const)('wires explicit local-model readiness through the IPC helper for %s admission', async (_, readable) => {
-    const handlers = new Map<string, (...args: any[]) => Promise<unknown>>()
-    const ipcMain = {
-      handle: (channel: string, handler: (...args: any[]) => Promise<unknown>) => handlers.set(channel, handler)
-    } as unknown as Electron.IpcMain
-    const modelPolicyIdentity = 'policy:unmanaged:0'
-    const settings = {
-      ...DEFAULT_SETTINGS,
-      localLlm: { ...DEFAULT_SETTINGS.localLlm, modelId: 'qwen3.5-0.8b' },
-      enterpriseLive: { ...DEFAULT_SETTINGS.enterpriseLive, managed: false, inferenceMode: 'legacy' as const },
-      operatorUrl: '',
-      operatorIngestSecret: '',
-      operatorLicenseToken: ''
-    }
-    mocks.getPackageRuntimeContract.mockResolvedValue({ status: 'legacy-full', profile: 'full', inventory: null })
-    mocks.readSettingsAtAuthorityBoundary.mockResolvedValue({
-      settings,
-      readable,
-      allowedProviders: null,
-      localSpeechPack: null
-    })
-    mocks.getSpeechPolicyAuthorityStatus.mockReturnValue({
-      status: 'unconfigured',
-      identity: modelPolicyIdentity
-    })
-    const ensureLocalModel = vi.fn(
-      async (_modelId: string, authorized: () => Promise<boolean>, validateCurrent: () => boolean) =>
-        (await authorized()) && validateCurrent()
-    )
-    const refreshScreenPreprocess = vi.fn()
-
-    registerOptionalModelProvisioningIpc({
-      ipcMain,
-      assertMainWindow: vi.fn(),
-      requireAuth: () => true,
-      ensureLocalModel,
-      captureActive: () => false,
-      captureIdentity: () => 'capture:0',
-      localModelIdentity: () => 'local-model:0',
-      currentModelPolicyIdentity: () => modelPolicyIdentity,
-      refreshScreenPreprocess,
-      logProvisioningFailure: vi.fn(),
-      auditAsrTransfer: vi.fn()
-    })
-
-    const handler = handlers.get(IPC.localModelsEnsure)
-    if (!handler) throw new Error('explicit model ensure handler was not registered')
-    // Local AI is removed from the product: the request is refused whatever the admission says.
-    await expect(handler({} as Electron.IpcMainInvokeEvent)).resolves.toEqual({ ok: false })
-    expect(ensureLocalModel).not.toHaveBeenCalled()
-    expect(refreshScreenPreprocess).not.toHaveBeenCalled()
   })
 
   it('refreshes current policy, selection and capture without starting a transfer', async () => {

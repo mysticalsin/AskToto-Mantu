@@ -5,7 +5,6 @@ import { assertCloudOnlyAllowsEngine, resolveEnterpriseLiveProfile } from '@shar
 import { SpeechPackActionRequestSchema, type SpeechPackActionResult } from '@shared/speech-pack'
 import { getPublishedSettingsObservation } from './settings-observation'
 import { registerHighTierAsrModelFetch } from './ipc/asr-model-download'
-import { registerExplicitLocalModelEnsure } from './ipc/local-model-provisioning'
 import {
   configureFreshLeanSpeechDefaults,
   getAdminLocalSpeechPackPolicy,
@@ -47,7 +46,7 @@ import {
 } from './features/components/speech-pack/speech-backup-state'
 import { publishSpeechBackupStatus, speechBackupStatus, speechBackupUsable } from './speech-backup-status'
 import { armOnce } from './infra/scheduler/speech-backup-schedule'
-import { localModelFactsFromMain, startComponentOffload } from './component-offload-bootstrap'
+import { startComponentOffload } from './component-offload-bootstrap'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { startSpeechPackPoll, waitForSpeechPackQuitFlush } from './infra/scheduler/speech-pack-poll'
@@ -57,43 +56,12 @@ export function registerOptionalModelProvisioningIpc(options: {
   ipcMain: Electron.IpcMain
   assertMainWindow: (event: Electron.IpcMainInvokeEvent) => void
   requireAuth: () => boolean
-  ensureLocalModel: (
-    modelId: string,
-    authorized: () => Promise<boolean>,
-    validateCurrent: () => boolean
-  ) => Promise<boolean>
-  captureActive: () => boolean
-  captureIdentity: () => string
-  localModelIdentity: () => string
-  currentModelPolicyIdentity: () => string
-  refreshScreenPreprocess: () => void
-  logProvisioningFailure: (error: unknown) => void
   auditAsrTransfer: () => void
 }): void {
   const packageRuntimeAvailable = async (): Promise<boolean> => {
     const contract = await getPackageRuntimeContract()
     return contract.status !== 'invalid' && contract.profile !== 'lean'
   }
-  const readSettings = async () => {
-    const authority = await readSettingsAtAuthorityBoundary()
-    return {
-      ...authority,
-      modelPolicy: getSpeechPolicyAuthorityStatus(authority.settings)
-    }
-  }
-  registerExplicitLocalModelEnsure({
-    ipcMain: options.ipcMain,
-    assertMainWindow: options.assertMainWindow,
-    runtimeAvailable: packageRuntimeAvailable,
-    captureActive: options.captureActive,
-    captureIdentity: options.captureIdentity,
-    localModelIdentity: options.localModelIdentity,
-    currentModelPolicyIdentity: options.currentModelPolicyIdentity,
-    readSettings,
-    ensure: options.ensureLocalModel,
-    onReady: options.refreshScreenPreprocess,
-    onFailure: options.logProvisioningFailure
-  })
   registerHighTierAsrModelFetch({
     ipcMain: options.ipcMain,
     assertMainWindow: options.assertMainWindow,
@@ -201,7 +169,6 @@ export function startSpeechPackDesktopFromMain(options: {
           return backup
         }
       : undefined,
-    localModelFacts: localModelFactsFromMain,
     offload: { receiptsPath: join(app.getPath('userData'), 'component-offload-receipts.json') },
     selectedEngine: () => getSettings().asrEngine,
     selectionIdentity: getSpeechPackSelectionIdentity,

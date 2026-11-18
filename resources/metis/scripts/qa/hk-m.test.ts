@@ -1,7 +1,4 @@
 import { describe, expect, it, vi } from 'vitest'
-import { LOCAL_MODELS } from '../../src/main/llm/local-models'
-import { PREWARM_MIN_FREE_RAM_GB as APP_PREWARM_MIN_FREE_RAM_GB } from '../../src/main/llm/local-routing'
-import { HK_M_MODEL_ID } from '../../src/main/qa-hk-m'
 import { parseVmStatAvailableBytes } from '../../src/main/llm/available-memory'
 import {
   advertisedRamFloorRefuses,
@@ -9,7 +6,6 @@ import {
   createProfilePlan,
   ensureSharedFinalSigtermRow,
   exitCodeForReportResult,
-  HK_M_MODEL_MIN_TOTAL_RAM_GB,
   finalSigtermVerdict,
   keepWaitingForScenario,
   launchEnv,
@@ -97,7 +93,7 @@ describe('HK-M profile modes', () => {
   })
 })
 
-const modelSidecar ={ pid: 101, ppid: 100, startedMs: 1001, exe: '/tmp/llama-server', role: 'llama-server' }
+const modelSidecar = { pid: 101, ppid: 100, startedMs: 1001, exe: '/tmp/llama-server', role: 'llama-server' }
 const renderer = { pid: 102, ppid: 100, startedMs: 1002, exe: '/tmp/Metis Helper', role: 'Metis Helper (Renderer)' }
 const ffmpeg = { pid: 103, ppid: 100, startedMs: 1003, exe: '/tmp/ffmpeg', role: 'ffmpeg' }
 
@@ -201,7 +197,10 @@ const supervisedModel = { pid: 101, ppid: 100, startedMs: 1001, exe: '/tmp/llama
 describe('HK-M relaunch runtime counts', () => {
   it('accepts no runtime when the row started none, and exactly one when it started a model', () => {
     expect(runtimeRoleVerdict([renderer], false)).toMatchObject({ ok: true, counts: {} })
-    expect(runtimeRoleVerdict([renderer, modelSidecar], true)).toMatchObject({ ok: true, counts: { 'llama-server': 1 } })
+    expect(runtimeRoleVerdict([renderer, modelSidecar], true)).toMatchObject({
+      ok: true,
+      counts: { 'llama-server': 1 }
+    })
   })
 
   it('fails a duplicated runtime role even when none was expected', () => {
@@ -448,7 +447,9 @@ describe('HK-M supervised cold start', () => {
 
 describe('HK-M scenario waiting', () => {
   it('keeps waiting for a missing marker or a sidecar that is not visible yet, but not for other failures', () => {
-    expect(scenarioStillStarting({ ok: false, status: 'BLOCKED_EXTERNAL', failure: 'scenario_not_triggered' })).toBe(true)
+    expect(scenarioStillStarting({ ok: false, status: 'BLOCKED_EXTERNAL', failure: 'scenario_not_triggered' })).toBe(
+      true
+    )
     expect(scenarioStillStarting({ ok: false, status: 'FAIL', failure: 'expected_model_sidecar_absent' })).toBe(true)
     expect(scenarioStillStarting({ ok: false, status: 'FAIL', failure: 'expected_ffmpeg_sidecar_absent' })).toBe(false)
     expect(scenarioStillStarting({ ok: true })).toBe(false)
@@ -457,7 +458,10 @@ describe('HK-M scenario waiting', () => {
 
 describe('HK-M setup failure', () => {
   const blocked = { ok: false, status: 'BLOCKED_EXTERNAL', failure: 'scenario_not_triggered' }
-  const refused = [{ event: 'app.renderer.ready' }, { event: 'hk-m.setup-failed', row: 'model-starting', error: 'InsufficientRamError' }]
+  const refused = [
+    { event: 'app.renderer.ready' },
+    { event: 'hk-m.setup-failed', row: 'model-starting', error: 'InsufficientRamError' }
+  ]
 
   it('ends a waiting row as soon as the app reports its setup failed, naming only the Error class', () => {
     expect(setupFailure(refused)).toBe('setup_failed:InsufficientRamError')
@@ -466,7 +470,9 @@ describe('HK-M setup failure', () => {
   })
 
   it('never copies anything but an identifier into the failure', () => {
-    expect(setupFailure([{ event: 'hk-m.setup-failed', error: '/private/tmp/model.gguf missing' }])).toBe('setup_failed:Error')
+    expect(setupFailure([{ event: 'hk-m.setup-failed', error: '/private/tmp/model.gguf missing' }])).toBe(
+      'setup_failed:Error'
+    )
     expect(setupFailure([{ event: 'hk-m.setup-failed' }])).toBe('setup_failed:Error')
     expect(setupFailure([{ event: 'local.runtime.start' }])).toBeNull()
   })
@@ -477,11 +483,7 @@ describe('HK-M setup failure', () => {
   })
 
   it('counts the refused-start evidence per row', () => {
-    const records = [
-      ...refused,
-      { event: 'local.runtime.missing' },
-      { event: 'hk-m.ram-floor-override' }
-    ]
+    const records = [...refused, { event: 'local.runtime.missing' }, { event: 'hk-m.ram-floor-override' }]
     const proof = scenarioEvidence('model-starting', { records, registry: [], sidecars: [renderer] })
     expect(proof.evidence.audit).toMatchObject({ localRuntimeMissing: 1, hkSetupFailed: 1, hkRamFloorOverride: 1 })
   })
@@ -521,16 +523,6 @@ describe('HK-M host memory evidence', () => {
     expect(advertisedRamFloorRefuses(8 * GIB)).toBe(false)
   })
 
-  it('uses the total-RAM floor of the model HK-M loads', () => {
-    const model = LOCAL_MODELS.find((entry) => entry.id === HK_M_MODEL_ID)
-    expect(model).toBeDefined()
-    expect(HK_M_MODEL_MIN_TOTAL_RAM_GB).toBe(model?.minTotalRamGB)
-  })
-
-  it('uses the free-RAM floor of the app prewarm gate', () => {
-    expect(PREWARM_MIN_FREE_RAM_GB).toBe(APP_PREWARM_MIN_FREE_RAM_GB)
-  })
-
   it('applies the localPrewarm free-memory floor', () => {
     expect(PREWARM_MIN_FREE_RAM_GB).toBe(4)
     expect(prewarmFreeRamFloorPasses(3.9 * GIB)).toBe(false)
@@ -541,8 +533,16 @@ describe('HK-M host memory evidence', () => {
     const host = { totalmemBytes: 7 * GIB, hwMemsizeBytes: 7 * GIB, advertisedRamGB: 7 }
     const rows = [
       { scenario: 'idle', memoryAtStart: { prewarmFreeRamFloorPasses: true } },
-      { scenario: 'model-starting', memoryAtStart: { prewarmFreeRamFloorPasses: false }, evidence: { audit: { hkRamFloorOverride: 1 } } },
-      { scenario: 'active-inference', memoryAtStart: { prewarmFreeRamFloorPasses: false }, evidence: { audit: { hkRamFloorOverride: 1 } } },
+      {
+        scenario: 'model-starting',
+        memoryAtStart: { prewarmFreeRamFloorPasses: false },
+        evidence: { audit: { hkRamFloorOverride: 1 } }
+      },
+      {
+        scenario: 'active-inference',
+        memoryAtStart: { prewarmFreeRamFloorPasses: false },
+        evidence: { audit: { hkRamFloorOverride: 1 } }
+      },
       { scenario: 'ffmpeg-import', status: 'NOT_RUN' }
     ]
     expect(runMemorySummary(host, rows)).toEqual({

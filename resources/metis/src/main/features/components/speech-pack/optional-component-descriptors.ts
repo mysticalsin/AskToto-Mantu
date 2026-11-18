@@ -10,8 +10,8 @@ import type { SpeechPackComponentId } from './manifest'
  *
  * - Parakeet is offered at the first hold (D-12): the first time command speech is needed and no cloud route
  *   serves it. Whisper and the local LLM are offered from Settings.
- * - Sizes for the speech models come from the pinned manifests. The local LLM size is the reviewed compact model
- *   plus projector (src/main/llm/local-models.ts, qwen3.5-0.8b); a test fails if the two drift.
+ * - Sizes for the speech models come from the pinned manifests. The local LLM row is a retired shape that is
+ *   never listed or offered (see local-ai-removed.test.ts).
  */
 export interface OptionalComponentDescriptor {
   readonly id: OptionalComponentId

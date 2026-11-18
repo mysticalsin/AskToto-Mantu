@@ -23,9 +23,9 @@ import { sourceIndexOf, sourceSnippet } from '../../scripts/lib/source-layout'
 const indexSrc = readFileSync(join(__dirname, 'index.ts'), 'utf8')
 
 describe('exhaustion is classified first and drives a kind-aware cooldown', () => {
-  it('classifies a pre-token, non-local failure through exhaustion.ts before the auth path', () => {
+  it('classifies a pre-token failure through exhaustion.ts before the auth path', () => {
     expect(indexSrc).toMatch(
-      /const exhaustion: ExhaustionSignal \| null =\s*\n?\s*!gotToken && provider !== 'local' \? classifyExhaustion\(message\) : null/
+      /const exhaustion: ExhaustionSignal \| null = !gotToken \? classifyExhaustion\(message\) : null/
     )
   })
 
@@ -44,10 +44,8 @@ describe('exhaustion is classified first and drives a kind-aware cooldown', () =
     expect(indexSrc).toMatch(/if \(!gotToken && !exhaustion\) retireCli\(provider, message\)/)
   })
 
-  it('never records the on-device model as a credential rejection (privacy-bypass fix, MQA-124)', () => {
-    // A local runtime error whose text matches isAuthFailure must not cool 'local' down — else the
-    // skip-cooling-primary fast path would swap a privacy-pinned local vision request onto cloud.
-    expect(indexSrc).toMatch(/const isCredentialRejection =\s*\n?\s*!exhaustion &&\s*\n?\s*provider !== 'local' &&/)
+  it('a credential rejection is classified only when it is not an exhaustion', () => {
+    expect(indexSrc).toMatch(/const isCredentialRejection =\s*\n?\s*!exhaustion && \(provider === 'dust'/)
   })
 })
 
@@ -84,7 +82,7 @@ describe('the user-facing message names the limit, not a misleading network erro
   })
 })
 
-describe('the backup chain: free-first ordering + the on-device answer floor', () => {
+describe('the backup chain: free-first ordering', () => {
   it('fails over preferring a free-tier backup when the primary ran OUT (not just any failure)', () => {
     expect(indexSrc).toMatch(/const preferFree = exhaustion != null && s\.resilience\.preferFreeOnExhaustion/)
     // F3 hedge: this call now also forwards the optional race context (undefined outside a hedged ask).
@@ -97,56 +95,19 @@ describe('the backup chain: free-first ordering + the on-device answer floor', (
     )
   })
 
-  it('the on-device answer floor is the DEAD-LAST hop, after even a cooling cloud provider', () => {
-    const pf = indexSrc.slice(sourceIndexOf(indexSrc, 'const coolingResort = order.find(eligible)'))
-    const coolingIdx = pf.indexOf('if (coolingResort) return coolingResort')
-    const floorIdx = pf.indexOf('localAnswerFloorEligibleFor(req, s, allowed)) return')
-    const nullIdx = pf.indexOf('return null')
-    expect(coolingIdx).toBeGreaterThan(-1)
-    expect(floorIdx).toBeGreaterThan(coolingIdx) // floor is offered AFTER the cooling last resort
-    expect(nullIdx).toBeGreaterThan(floorIdx) // and only then does the walk dead-end
+  it('a cooling cloud provider is the DEAD-LAST hop, and the walk then dead-ends', () => {
+    const pf = indexSrc.slice(sourceIndexOf(indexSrc, 'if (healthy) return healthy'))
+    const lastResortIdx = pf.indexOf('return order.find(eligible) ?? null')
+    expect(lastResortIdx).toBeGreaterThan(-1)
+    expect(pf.slice(0, lastResortIdx)).not.toMatch(/return 'local'/)
   })
 
-  it('MQA-241: a FIRST-attempt ineligibility reaches the floor too, not just an exhausted provider', () => {
-    // The third seam, and the one that was missed. MQA-122/123 fixed the floor for a provider that RAN
-    // OUT mid-session; a provider that was never configured at all takes a different branch —
-    // `attempted.length === 0`, which deliberately does not fail over — and that branch only offered the
-    // in-scope net (localFallbackEligibleFor), which is false for answer/recap by design. So the single
-    // most common request in the app, a typed question, dead-ended on "No API key for X. Open Settings
-    // (gear) and add it." on exactly the install Métis Local exists for: local model on, no key.
-    //
-    // The call must go through failover(), not straight to attempt('local', ...). pickFailover ranks the
-    // floor dead last, so a user whose ACTIVE provider is merely misconfigured still reaches their other
-    // key or the actionable setup error, instead of being quietly downgraded to the on-device model.
-    // Anchored on the zero-config net's own comment: `if (attempted.length === 0)` appears more than
-    // once in askStart, and this is the branch that decides between local and the setup error.
-    const anchor = 'Zero-config safety net (localLlm.fallback)'
-    expect(sourceIndexOf(indexSrc, anchor), 'seam anchor not found (source moved?)').toBeGreaterThan(-1)
-    const firstAttempt = indexSrc.slice(sourceIndexOf(indexSrc, anchor))
-    const seam = firstAttempt.slice(0, sourceIndexOf(firstAttempt, '} else if'))
-    expect(seam).toMatch(
-      sourceSnippet(
-        'localAnswerFloorEligibleFor(req, s, allowed) && failover(attempted.concat(provider), undefined, race)'
-      )
-    )
-    // Still gated on the same pinned-agent rule as the in-scope net beside it.
-    expect(seam).toMatch(sourceSnippet('allowCrossProviderFailover(req) && localAnswerFloorEligibleFor'))
-    // And it must sit AFTER the in-scope net, so an in-scope mode keeps taking the direct local hop.
-    expect(seam.indexOf('localFallbackEligibleFor')).toBeLessThan(seam.indexOf('localAnswerFloorEligibleFor'))
-  })
-
-  it('attempt() ACCEPTS the answer floor too — else pickFailover routes to local and attempt bounces it', () => {
-    // The physical sim proved this: without localAnswerFloorEligibleFor in attempt()'s local ineligible
-    // chain, an answer-mode failover to the floor was rejected with the "uses your cloud provider" message
-    // instead of answering on-device. Both seams must agree on the floor.
-    // localPrimaryEligibleFor (routingMode-aware) replaced bare localEligibleFor at this seam.
+  it('attempt() never accepts the retired local id: it is refused with an actionable message', () => {
     const chain = indexSrc.slice(
       sourceIndexOf(indexSrc, 'const ineligible ='),
-      sourceIndexOf(indexSrc, 'const ineligible =') + 700
+      sourceIndexOf(indexSrc, 'const ineligible =') + 300
     )
-    expect(chain).toMatch(/localPrimaryEligibleFor\(req, s, tier, allowed\) \|\|/)
-    expect(chain).toMatch(/localFallbackEligibleFor\(req, s, tier, allowed\) \|\|/)
-    expect(chain).toMatch(/localAnswerFloorEligibleFor\(req, s, allowed\)/)
+    expect(chain).toMatch(/provider === 'local'\s*\n?\s*\? 'On-device models are not available\./)
   })
 })
 

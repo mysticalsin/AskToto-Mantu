@@ -69,14 +69,6 @@ describe('M2-0412 — every real model call site resolves through the fleet poli
     )
   })
 
-  it('the on-device readiness gate is installed from the localModel policy entry', () => {
-    expect(src(MAIN_INDEX)).toContain(
-      'setLocalModelGate((modelId) => localModelAllowedByPolicy(getActiveModelPolicy(getSettings()), modelId))'
-    )
-    const routing = src('src/main/llm/local-routing.ts')
-    expect(routing).toContain('if (!localModelGate(s.localLlm.modelId)) return false')
-  })
-
   it('CLI providers and local are never narrowed by the fleet policy at any wired call site (own toggles govern them)', () => {
     for (const path of WIRED_CALL_SITES) {
       const text = src(path)
@@ -387,35 +379,20 @@ describe('M2-0412 — every createStream( call site in src/main resolves through
     expect(resolvesThroughPolicy(policyBodyFor(site))).toBe(false)
   })
 
-  it('gates the Settings local screen-check branch on the localModel policy before creating a stream', () => {
-    const ask = namedFunction(src(MAIN_INDEX), 'askVisionForScreenCheck')
-    const localBranch = ask.slice(ask.indexOf("if (backend === 'local')"), ask.indexOf('const provider = s.provider'))
-    expect(localBranch).toContain('localModelAllowedByPolicy(getActiveModelPolicy(s), s.localLlm.modelId)')
-    expect(localBranch.indexOf('localModelAllowedByPolicy')).toBeLessThan(localBranch.indexOf('createStream('))
-    expect(localBranch.indexOf('Promise.reject')).toBeLessThan(localBranch.indexOf('createStream('))
-    expect(localBranch).toContain('The selected provider is not allowed by the fleet model policy.')
-  })
-
-  it('rejects the Settings local screen-check branch with the policy error before any stream starts', async () => {
-    const policy = { version: 1 }
+  it('rejects the Settings local screen-check branch before any stream is created', async () => {
     const createStream = vi.fn()
-    const localModelAllowedByPolicy = vi.fn(() => false)
     const askVisionForScreenCheck = actualIndexFunction('askVisionForScreenCheck', {
       VISION_CHECK_PROMPT: 'Describe the screen.',
       VISION_CHECK_SYSTEM: 'Answer briefly.',
       getSettings: () => ({ localLlm: { modelId: 'blocked-local-model' } }),
-      getActiveModelPolicy: () => policy,
-      localModelAllowedByPolicy,
       collectVisionStream: vi.fn(),
-      createStream,
-      PROVIDERS: { local: { label: 'Metis Local' } }
+      createStream
     })
 
     await expect(askVisionForScreenCheck('local', 'base64-image')).rejects.toMatchObject({
       name: 'Error',
-      message: 'The selected provider is not allowed by the fleet model policy.'
+      message: 'No on-device model is available.'
     })
-    expect(localModelAllowedByPolicy).toHaveBeenCalledWith(policy, 'blocked-local-model')
     expect(createStream).not.toHaveBeenCalled()
   })
 })

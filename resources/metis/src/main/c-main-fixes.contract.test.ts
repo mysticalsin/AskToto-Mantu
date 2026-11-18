@@ -37,7 +37,7 @@ describe('findings 2 & 4: visionAvailable consults per-agent Dust vision, not th
     expect(helper).toMatch(/p === 'dust'\s*\? dustSelectedAgentVision\(s\.providerModels\.dust\)/)
 
     const start = sourceIndexOf(source, 'visionAvailable:')
-    const end = sourceIndexOf(source, '|| localVisionReady', start)
+    const end = sourceIndexOf(source, 'localReady: false,', start)
     expect(start).toBeGreaterThan(-1)
     expect(end).toBeGreaterThan(start)
     const body = source.slice(start, end)

@@ -1,19 +1,10 @@
 /**
  * Routing for the Update Intelligence button only.
- * Local first when Settings → Local AI is ready. Configured API once if Local is missing,
- * refused (disk/RAM), locked out, or errors. See docs/design/INTELLIGENCE-UPDATE.md.
+ * Configured API once. There is no on-device model. See docs/design/INTELLIGENCE-UPDATE.md.
  */
 import type { Settings } from '@shared/ipc'
-import {
-  PROVIDERS,
-  providerBaseUrl,
-  requiresUserBaseUrl,
-  resolveModelTier,
-  type ProviderId
-} from '@shared/providers'
+import { PROVIDERS, providerBaseUrl, requiresUserBaseUrl, resolveModelTier, type ProviderId } from '@shared/providers'
 import { getApiKey, getAllowedProviders } from '../store'
-import { localBaseReady } from '../llm/local-routing'
-import { getState as localRuntimeState } from '../llm/local-runtime'
 import { operatorAskTransport, operatorFundedProviders } from '../operator-ingest'
 import { CLI_PROVIDER_IDS, resolvePortalCloudflareModel } from '@shared/ask-routing'
 import { narrowAllowedForCapability, resolveManagedModel } from '../model-policy-client'
@@ -31,10 +22,7 @@ export {
   INTELLIGENCE_PASS_BOTH_FAILED
 } from '@shared/intelligence-pass'
 
-function pickConfiguredApiCandidate(
-  s: Settings,
-  allowed: string[] | null
-): IntelligencePassCandidate | null {
+function pickConfiguredApiCandidate(s: Settings, allowed: string[] | null): IntelligencePassCandidate | null {
   const order = [s.provider, ...(Object.keys(PROVIDERS) as ProviderId[])]
   const seen = new Set<ProviderId>()
   const funded = operatorFundedProviders()
@@ -61,24 +49,13 @@ function pickConfiguredApiCandidate(
   return null
 }
 
-/** Local is ready for this pass: enabled, on disk, RAM ok, org allows it, runtime not locked out. */
-export function intelligencePassLocalReady(s: Settings, allowed: string[] | null = getAllowedProviders()): boolean {
-  return localBaseReady(s, allowed) && localRuntimeState() !== 'unavailable'
-}
-
 /**
- * Ordered candidates for the Update Intelligence pass only.
- * [local?, configuredApi?] — local first when ready, API once as failover. Never the reverse
- * while Local is ready. Never the full cloud waterfall.
+ * Candidates for the Update Intelligence pass only: the configured API once. A profile that requires on-device
+ * processing has none. Never the full cloud waterfall.
  */
 export function pickIntelligencePassCandidates(s: Settings): IntelligencePassCandidate[] {
   const allowed = narrowAllowedForCapability(s, getAllowedProviders(), 'recap', [...CLI_PROVIDER_IDS, 'local'])
-  const out: IntelligencePassCandidate[] = []
-  if (intelligencePassLocalReady(s, allowed)) {
-    out.push({ provider: 'local', model: s.localLlm.modelId, key: '' })
-  }
-  if (intelligenceRequiresLocal(s)) return out
+  if (intelligenceRequiresLocal(s)) return []
   const api = pickConfiguredApiCandidate(s, allowed)
-  if (api) out.push(api)
-  return out
+  return api ? [api] : []
 }

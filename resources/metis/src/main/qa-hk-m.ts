@@ -15,7 +15,6 @@ import { join, resolve } from 'node:path'
 import { availableMemoryGB } from './llm/available-memory'
 import type { AuditEvent } from './logger'
 import type { bundledFfmpegPath, startFfmpegDecode } from './ffmpeg-decoder'
-import type * as localRuntime from './llm/local-runtime'
 import type { recordSidecarIntent } from './infra/process/registry'
 
 export const HK_M_SCENARIOS = ['idle', 'model-starting', 'active-inference', 'ffmpeg-import', 'registry-write'] as const
@@ -86,23 +85,6 @@ export function hostFloorOverridden(
   return true
 }
 
-/**
- * M2-0460: the token the HK-M hook's own model start carries down to assertRamOk. Since M2-0482 it is a caller of the
- * one gate and lifts nothing itself: a minted token counts only while the armed qaHostFloorOverride decision holds for
- * a known HK-M row, and then it marks that start with the per-start hk-m.ram-floor-override the HK-M report counts.
- * Tokens are minted only inside productionHkMDeps' model start (the set below is module-private); any other value,
- * caller or process counts as no token.
- */
-export interface HkMRamFloorOverride {
-  readonly kind: 'hk-m-ram-floor'
-}
-const mintedRamFloorOverrides = new WeakSet<object>()
-
-export function hkMRamFloorOverrideActive(override: unknown, env: NodeJS.ProcessEnv, packaged: boolean): boolean {
-  if (typeof override !== 'object' || override === null || !mintedRamFloorOverrides.has(override)) return false
-  return hostFloorOverrideArmed && hkMScenarioFromEnv(env, packaged) !== null
-}
-
 /** Content-free detail for hk-m.setup-failed: the row and the error's class name, never its message. */
 export function hkMSetupFailedDetail(row: HkMScenario, error: unknown): { row: HkMScenario; error: string } {
   if (!(error instanceof Error)) return { row, error: 'NonError' }
@@ -150,7 +132,6 @@ export async function runHkMScenario(scenario: HkMScenario, deps: HkMDeps): Prom
   }
 }
 
-export const HK_M_MODEL_ID = 'qwen3.5-0.8b'
 const HK_M_DECODE_SECONDS = 600
 const REGISTRY_WRITE_INTERVAL_MS = 2
 
@@ -159,15 +140,6 @@ const REGISTRY_WRITE_INTERVAL_MS = 2
  * cannot load modules lazily, and importing them here would drag the Electron-bound modules into this file's unit test.
  */
 export interface HkMModules {
-  // Spelled out rather than `typeof` llm/local: local-models.ts and local.ts import the floor gate and token from this
-  // file, so importing llm/local here would close an import cycle. qa-hooks.ts passes the real function, which tsc checks.
-  readonly ensureLocalRuntimeStarted: (
-    modelId: string,
-    vision?: boolean,
-    canStartSpeculatively?: () => boolean,
-    ramFloorOverride?: HkMRamFloorOverride
-  ) => Promise<void>
-  readonly localRuntime: Pick<typeof localRuntime, 'markActivity' | 'baseURL' | 'sessionKey'>
   readonly bundledFfmpegPath: typeof bundledFfmpegPath
   readonly startFfmpegDecode: typeof startFfmpegDecode
   readonly recordSidecarIntent: typeof recordSidecarIntent
@@ -180,35 +152,14 @@ export function productionHkMDeps(
   profileDir: string,
   resourcesDir: string
 ): HkMDeps {
-  const ramFloorOverride: HkMRamFloorOverride = Object.freeze({ kind: 'hk-m-ram-floor' })
-  mintedRamFloorOverrides.add(ramFloorOverride)
   return {
     audit,
     onError,
-    // Text-only and ungated. On a 7 GiB host the advertised-RAM floor is lifted by the armed qaHostFloorOverride
-    // gate (METIS_HK_M_SCENARIO names this row), the same single gate every other QA start goes through; the token
-    // only marks this start as the HK-M hook's own.
+    // No on-device runtime ships, so the two rows that drove it have nothing to hold open.
     startLocalModel: async () => {
-      await modules.ensureLocalRuntimeStarted(HK_M_MODEL_ID, false, undefined, ramFloorOverride)
+      throw new Error('No on-device runtime ships.')
     },
-    beginInference: () => {
-      void (async () => {
-        const runtime = modules.localRuntime
-        runtime.markActivity()
-        const response = await fetch(`${runtime.baseURL()}/chat/completions`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', authorization: `Bearer ${runtime.sessionKey()}` },
-          body: JSON.stringify({
-            model: 'local',
-            messages: [{ role: 'user', content: 'Count upward from 1, one number per line, without stopping.' }],
-            max_tokens: 4096,
-            stream: true
-          })
-        })
-        // Read slowly enough that the sidecar is still generating when main dies.
-        for await (const _chunk of response.body ?? []) await new Promise((resolve) => setTimeout(resolve, 50))
-      })().catch((error) => onError('active-inference', error))
-    },
+    beginInference: () => onError('active-inference', new Error('No on-device runtime ships.')),
     holdFfmpegDecode: async () => {
       const executable = modules.bundledFfmpegPath(resourcesDir)
       if (!executable) throw new Error('bundled ffmpeg missing')

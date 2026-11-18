@@ -44,7 +44,9 @@ describe('M2-0430: write-up IPC', () => {
   })
 
   it('rejects a sender that is not the main window before doing anything', async () => {
-    const denied = vi.fn(() => { throw new Error('IPC denied') })
+    const denied = vi.fn(() => {
+      throw new Error('IPC denied')
+    })
     const handlers = register(denied)
     expect(() => handlers.get(IPC.writeupSpan)!(event, { span: 'stop_to_recap_done', ms: 1 })).toThrow('IPC denied')
     expect(() => handlers.get(IPC.localAppleEngineStatus)!(event)).toThrow('IPC denied')

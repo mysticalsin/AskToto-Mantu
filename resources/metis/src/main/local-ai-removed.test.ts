@@ -1,9 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { DEFAULT_SETTINGS, IPC, SettingsSchema } from '@shared/ipc'
+import { DEFAULT_SETTINGS, SettingsSchema } from '@shared/ipc'
 import { validSettingsKeysOnly } from './fresh-lean-speech-defaults'
-import { localPrewarmEligible } from './llm/local-routing'
-import { registerExplicitLocalModelEnsure } from './ipc/local-model-provisioning'
-import type { ExplicitLocalModelSettingsSnapshot } from './local-model-provisioning'
 import { resolveOptionalComponents } from './features/components/speech-pack/optional-components'
 import type { OptionalRuntimeHostFacts } from './features/components/speech-pack/runtime-components'
 import { planAsk, type AskPlanInput } from './ask-route'
@@ -42,54 +39,9 @@ describe('Local AI is removed: settings writes and managed policy', () => {
     expect(clean.routingMode).toBe('api')
   })
 
-  it('the runtime never prewarms for a profile that asked for local', () => {
+  it('a parsed profile that asked for local has local off', () => {
     const settings = SettingsSchema.parse({ ...DEFAULT_SETTINGS, localLlm: enabledLocal })
     expect(settings.localLlm.enabled).toBe(false)
-    expect(localPrewarmEligible(settings, null, true, 64)).toBe(false)
-  })
-})
-
-describe('Local AI is removed: the model download does nothing', () => {
-  it('localModels:ensure refuses even when every admission check would pass', async () => {
-    const snapshot: ExplicitLocalModelSettingsSnapshot = {
-      settings: {
-        localLlm: enabledLocal,
-        enterpriseLive: DEFAULT_SETTINGS.enterpriseLive,
-        operatorUrl: '',
-        operatorIngestSecret: '',
-        operatorLicenseToken: ''
-      },
-      readable: true,
-      allowedProviders: null,
-      modelPolicy: { status: 'unmanaged', identity: 'policy-1' }
-    }
-    const handlers = new Map<string, (event: Electron.IpcMainInvokeEvent) => Promise<unknown>>()
-    const ipcMain = {
-      handle: vi.fn((channel: string, handler: (event: Electron.IpcMainInvokeEvent) => Promise<unknown>) => {
-        handlers.set(channel, handler)
-      })
-    }
-    const ensure = vi.fn(async () => true)
-    const onReady = vi.fn()
-    const readSettings = vi.fn(async () => snapshot)
-    registerExplicitLocalModelEnsure({
-      ipcMain,
-      assertMainWindow: vi.fn(),
-      runtimeAvailable: async () => true,
-      captureActive: () => false,
-      captureIdentity: () => 'capture-1',
-      localModelIdentity: () => 'model-1',
-      currentModelPolicyIdentity: () => 'policy-1',
-      readSettings,
-      ensure,
-      onReady,
-      onFailure: vi.fn()
-    })
-    const handler = handlers.get(IPC.localModelsEnsure)
-    if (!handler) throw new Error('ensure handler was not registered')
-    await expect(handler({} as Electron.IpcMainInvokeEvent)).resolves.toEqual({ ok: false })
-    expect(ensure).not.toHaveBeenCalled()
-    expect(onReady).not.toHaveBeenCalled()
   })
 })
 
@@ -101,25 +53,27 @@ describe('Local AI is removed: routing and modules', () => {
     history: []
   })
 
-  it.each(['suggest', 'summary', 'vision', 'answer'] as const)(
-    'planAsk never plans an on-device first attempt for %s, even with local and routing mode local set raw',
-    (mode) => {
-      const settings = {
-        ...DEFAULT_SETTINGS,
-        routingMode: 'local',
-        localLlm: enabledLocal
-      } as unknown as AskPlanInput['settings']
-      const plan = planAsk({
-        req: ask(mode) as AskPlanInput['req'],
-        settings,
-        allowed: null,
-        orgAllowed: null,
-        policy: null,
-        metrics: { increment: vi.fn() }
-      })
-      expect(plan.localPrimaryEligible).toBe(false)
-    }
-  )
+  it.each([
+    'suggest',
+    'summary',
+    'vision',
+    'answer'
+  ] as const)('planAsk never plans an on-device first attempt for %s, even with local and routing mode local set raw', (mode) => {
+    const settings = {
+      ...DEFAULT_SETTINGS,
+      routingMode: 'local',
+      localLlm: enabledLocal
+    } as unknown as AskPlanInput['settings']
+    const plan = planAsk({
+      req: ask(mode) as AskPlanInput['req'],
+      settings,
+      allowed: null,
+      orgAllowed: null,
+      policy: null,
+      metrics: { increment: vi.fn() }
+    })
+    expect(plan.localPrimaryEligible).toBe(false)
+  })
 
   it('main carries no on-device runtime, routing, model or provisioning module', () => {
     const found = Object.keys(

@@ -18,23 +18,6 @@ vi.mock('./opportunity-pass', () => ({ runOpportunityPass: async (_port: unknown
 
 vi.mock('electron')
 
-// Faithful-but-disk-free stand-in for the real localBaseReady (main/llm/local-routing.ts): mirrors its
-// two settings-driven checks (localLlm.enabled, the org allowlist) that this test suite actually
-// exercises, while skipping the real function's binary-on-disk / model-downloaded checks, which no test
-// environment here can satisfy. local-routing.test.ts already covers the real function's own logic —
-// this suite is only responsible for proving ingest.ts's pickProviderCandidates() consults it correctly.
-const localBaseReadyMock = vi.hoisted(() =>
-  vi.fn((s: { localLlm: { enabled: boolean } }, allowed: string[] | null) => {
-    if (!s.localLlm.enabled) return false
-    if (allowed && !allowed.includes('local')) return false
-    return true
-  })
-)
-vi.mock('../llm/local-routing', () => ({
-  localBaseReady: localBaseReadyMock,
-  resolveRoutingMode: (s: { routingMode?: string }) => s.routingMode ?? 'auto'
-}))
-
 const createStreamMock = vi.hoisted(() => vi.fn())
 vi.mock('../llm', () => ({ createStream: createStreamMock }))
 
@@ -105,12 +88,6 @@ describe('brain ingest — local last-resort index fallback', () => {
       }
     })
     createStreamMock.mockReset()
-    localBaseReadyMock.mockClear()
-    localBaseReadyMock.mockImplementation((s: { localLlm: { enabled: boolean } }, allowed: string[] | null) => {
-      if (!s.localLlm.enabled) return false
-      if (allowed && !allowed.includes('local')) return false
-      return true
-    })
   })
 
   afterEach(async () => {

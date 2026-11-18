@@ -23,11 +23,9 @@ describe('MQA-004 — a rejected credential is recorded, not forgotten', () => {
   it('records an auth failure on a pre-token error, using the Dust-aware matcher for Dust (MQA-101)', () => {
     // MQA-101 widened this: Dust's current "authenticated credential" wording carries no 401 digits, so
     // the generic isAuthFailure misses it — the cooldown never trips. dust.ts maintains the matcher.
-    // Gated on !exhaustion (429/credit/usage-cap is classified first, not a dead key) AND provider !== 'local'
-    // (the on-device model has no credentials — a local runtime error must never cool 'local' down and let the
-    // skip-cooling-primary path swap a privacy-pinned vision request to cloud). MQA-124 (docs/qa/BUG-LEDGER.md).
+    // Gated on !exhaustion (429/credit/usage-cap is classified first, not a dead key).
     expect(indexSrc).toMatch(
-      /const isCredentialRejection =\s*\n?\s*!exhaustion &&\s*\n?\s*provider !== 'local' &&\s*\n?\s*\(provider === 'dust' \? isDustAuthError\(\{ message \}\) : isAuthFailure\(message\)\)/
+      /const isCredentialRejection =\s*\n?\s*!exhaustion && \(provider === 'dust' \? isDustAuthError\(\{ message \}\) : isAuthFailure\(message\)\)/
     )
     expect(indexSrc).toMatch(
       /if \(!gotToken && isCredentialRejection\) recordAuthFailure\(provider, String\(message\)\)/
@@ -70,17 +68,15 @@ describe('MQA-003 / MQA-021 — a dead provider is demoted, never re-tried first
     expect(indexSrc).toMatch(/attempt\(skipDeadPrimary \?\? primary, skipDeadPrimary \? \[primary\] : \[\]\)/)
   })
 
-  it('prefers a healthy candidate, then the local fallback, then a cooling one as the absolute last resort', () => {
+  it('prefers a healthy candidate, then a cooling one as the absolute last resort', () => {
     // Ordered passes, not a filter: a cooling provider is demoted (never a hard block, or one revoked key
-    // would lock a user out of their only provider), but it now sits BELOW the local fallback (MQA-113) so
-    // a 2nd/Nth dead provider is not re-walked every ask ahead of the ready on-device model.
+    // would lock a user out of their only provider).
     // healthy now also excludes a provider whose live budget is nearly spent (budgetPreempt, fail-open).
     expect(indexSrc).toMatch(
       /const healthy = order\.find\(\(p\) => eligible\(p\) && !isCoolingDown\(p\) && !budgetBlocked\(p\)\)/
     )
     expect(indexSrc).toMatch(/if \(healthy\) return healthy/)
-    // The cooling last-resort is now captured before the on-device answer-floor is offered below it.
-    expect(indexSrc).toMatch(/const coolingResort = order\.find\(eligible\)/)
+    expect(indexSrc).toMatch(/return order\.find\(eligible\) \?\? null/)
   })
 
   it('a substituted primary stays in `attempted`, so the walk never circles back to it', () => {

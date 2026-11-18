@@ -15,7 +15,6 @@ import {
   type ProviderId
 } from '@shared/providers'
 import type { TranscriptLine } from '@shared/ipc'
-import { localFallbackEligibleFor, localPrimaryEligibleFor, resolveRoutingMode } from './llm/local-routing'
 import { CLI_PROVIDER_IDS, resolvePortalCloudflareModel } from '@shared/ask-routing'
 import { narrowAllowedForCapability, resolveManagedModel } from './model-policy-client'
 import { createStream } from './llm'
@@ -105,23 +104,20 @@ export interface ImportRecapProviderGate {
 }
 
 function importRecapRequiresLocal(settings: Settings): boolean {
-  return settings.localLlm.useFor.summary || resolveRoutingMode(settings) === 'local'
+  return settings.localLlm.useFor.summary || settings.routingMode === 'local'
 }
 
 /**
- * Prefer a connected API at the summary/base tier unless the user explicitly selected local
- * summaries. Redaction scrubs the outbound transcript; it does not disable configured cloud AI.
+ * Pick the connected API providers for the summary/base tier. There is no on-device model, so a profile that asks
+ * for local summaries gets no candidate. Redaction scrubs the outbound transcript; it does not disable configured
+ * cloud AI.
  */
 export function pickImportRecapCandidates(settings: Settings, gate: ImportRecapProviderGate): ProviderId[] {
   const allowed = narrowAllowedForCapability(settings, gate.getAllowedProviders(), 'recap', [
     ...CLI_PROVIDER_IDS,
     'local'
   ])
-  const localSummaryReady = localPrimaryEligibleFor({ mode: 'summary' }, settings, IMPORT_RECAP_TIER, allowed)
-  const localFallbackReady =
-    !localSummaryReady && localFallbackEligibleFor({ mode: 'summary' }, settings, IMPORT_RECAP_TIER, allowed)
-  const localReady = localSummaryReady || localFallbackReady
-  if (importRecapRequiresLocal(settings)) return localReady ? (['local'] as ProviderId[]) : []
+  if (importRecapRequiresLocal(settings)) return []
   const funded = gate.operatorFundedProviders?.() ?? []
   const transport = gate.operatorAskTransport?.(settings)
 
@@ -151,9 +147,7 @@ export function pickImportRecapCandidates(settings: Settings, gate: ImportRecapP
     settings.provider,
     ...(Object.keys(PROVIDERS) as ProviderId[])
   ]
-  const api = [...new Set(ordered)].filter(apiOk)
-  if (api.length) return api
-  return localReady ? (['local'] as ProviderId[]) : []
+  return [...new Set(ordered)].filter(apiOk)
 }
 
 export function importRecapModel(provider: ProviderId, settings: Settings): string {

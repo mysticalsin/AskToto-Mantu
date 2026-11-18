@@ -31,33 +31,6 @@ vi.mock('./opportunity-pass', () => ({ runOpportunityPass: async (_port: unknown
 
 vi.mock('electron')
 
-// Same disk-free stand-in the other ingest suites use: mirrors the real localBaseReady's two
-// settings-driven checks (localLlm.enabled, the org allowlist) and skips its binary-on-disk /
-// model-downloaded checks, which no test environment here can satisfy.
-const localBaseReadyMock = vi.hoisted(() =>
-  vi.fn((s: { localLlm: { enabled: boolean } }, allowed: string[] | null) => {
-    if (!s.localLlm.enabled) return false
-    if (allowed && !allowed.includes('local')) return false
-    return true
-  })
-)
-vi.mock('../llm/local-routing', () => ({
-  localBaseReady: localBaseReadyMock,
-  resolveRoutingMode: (s: { routingMode?: string }) => s.routingMode ?? 'auto'
-}))
-
-// The sidecar's live state plus its attached-stream count — the two things brain ingest now reads before
-// it is willing to occupy a local slot (MQA-048). Everything else stays real.
-const localRuntimeStateMock = vi.hoisted(() =>
-  vi.fn<() => 'stopped' | 'starting' | 'running' | 'unavailable'>(() => 'stopped')
-)
-const activeStreamsMock = vi.hoisted(() => vi.fn<() => number>(() => 0))
-vi.mock('../llm/local-runtime', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../llm/local-runtime')>()),
-  getState: localRuntimeStateMock,
-  activeStreams: activeStreamsMock
-}))
-
 const createStreamMock = vi.hoisted(() => vi.fn())
 vi.mock('../llm', () => ({ createStream: createStreamMock }))
 
@@ -167,14 +140,6 @@ describe('brain ingest — audited fixes', () => {
     trace.length = 0
     createStreamMock.mockReset()
     refreshDustCliSessionMock.mockReset()
-    localRuntimeStateMock.mockReturnValue('stopped')
-    activeStreamsMock.mockReturnValue(0)
-    localBaseReadyMock.mockClear()
-    localBaseReadyMock.mockImplementation((s: { localLlm: { enabled: boolean } }, allowed: string[] | null) => {
-      if (!s.localLlm.enabled) return false
-      if (allowed && !allowed.includes('local')) return false
-      return true
-    })
   })
 
   afterEach(async () => {

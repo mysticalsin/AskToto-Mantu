@@ -1,7 +1,6 @@
 import { ipcMain } from 'electron'
-import { IPC, WriteupSpanPayloadSchema } from '@shared/ipc'
+import { IPC, WriteupSpanPayloadSchema, type AppleEngineStatus } from '@shared/ipc'
 import { requireAuth } from '../auth'
-import { appleEngineStatus } from '../llm/local'
 import { auditLog } from '../logger'
 
 type SenderCheck = (event: Electron.IpcMainInvokeEvent) => void
@@ -15,7 +14,8 @@ type SenderCheck = (event: Electron.IpcMainInvokeEvent) => void
 export function registerWriteupIpc(assertMainWindow: SenderCheck): void {
   ipcMain.handle(IPC.localAppleEngineStatus, (e) => {
     assertMainWindow(e)
-    return appleEngineStatus()
+    // No on-device engine ships, so Settings is told the engine is unavailable.
+    return Promise.resolve<AppleEngineStatus>('unavailable')
   })
   ipcMain.handle(IPC.writeupSpan, (e, report: unknown) => {
     assertMainWindow(e)

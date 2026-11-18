@@ -16,8 +16,8 @@ import type { ModelPolicyDocument } from '@shared/model-policy'
 import type { ModelTier } from '@shared/providers'
 import type { CounterMetricId } from '@shared/responsiveness-metrics'
 import { routeTier } from '@shared/routing'
+import type { ProviderId } from '@shared/providers'
 import { getResponsivenessRecorder } from './infra/observability/responsiveness-recorder'
-import { localAnswerFloorEligibleFor, localFallbackEligibleFor, localPrimaryEligibleFor } from './llm/local-routing'
 
 export interface AskMetrics {
   increment(id: CounterMetricId): void
@@ -40,7 +40,7 @@ export interface AskPlanInput {
 
 export interface AskPlan {
   tier: ModelTier
-  /** The on-device model takes the first attempt (the old `localPrimaryEligibleFor` result at the final tier). */
+  /** No on-device model ships, so this is always false; the field stays for the plan's consumers. */
   localPrimaryEligible: boolean
   /** Why the request must not run, in words for the user; null when it may. */
   unavailable: string | null
@@ -52,25 +52,18 @@ export function isLocalOnlyOrg(orgAllowed: readonly string[] | null): boolean {
 }
 
 export function planAsk(input: AskPlanInput): AskPlan {
-  const { req, settings: s, allowed } = input
+  const { req, settings: s } = input
   const requestedTier = routeTier(req, s.thinkingMode)
   const capability = askCapabilityOf(req)
-  if (!capability) {
-    return {
-      tier: requestedTier,
-      localPrimaryEligible: localPrimaryEligibleFor(req, s, requestedTier, allowed),
-      unavailable: null
-    }
-  }
+  if (!capability) return { tier: requestedTier, localPrimaryEligible: false, unavailable: null }
   const costCeiling: CostClass | null = s.thinkingMode === 'never' ? 'low' : null
   const decision = routeCapability({
     capability,
     requestedTier,
     costCeiling,
     localOnly: isLocalOnlyOrg(input.orgAllowed),
-    localFirstAt: (tier) => localPrimaryEligibleFor(req, s, tier, allowed),
-    localLastResortAt: (tier) =>
-      localFallbackEligibleFor(req, s, tier, allowed) || localAnswerFloorEligibleFor(req, s, allowed),
+    localFirstAt: () => false,
+    localLastResortAt: () => false,
     policy: input.policy,
     orgAllowed: input.orgAllowed,
     cliReady: CLI_PROVIDER_IDS.some((id) => s.cliConnected[id] === true)
@@ -88,4 +81,26 @@ export function planAsk(input: AskPlanInput): AskPlan {
   }
   count(decision.localFirst ? 'router_local_first' : 'router_cloud_first')
   return { tier: decision.tier, localPrimaryEligible: decision.localFirst, unavailable: null }
+}
+
+/**
+ * The provider an ask attempts first: an explicit providerOverride wins (Dust cascades, Spotlight Ref), else the
+ * CLI-priority primary, else the user's globally active provider.
+ */
+export function pickPrimaryProvider(
+  providerOverride: ProviderId | undefined,
+  cliPrimary: ProviderId | undefined,
+  activeProvider: ProviderId
+): ProviderId {
+  return providerOverride ?? cliPrimary ?? activeProvider
+}
+
+/**
+ * Whether a request may fail over to a DIFFERENT provider when its primary can't answer. A request pinned to a
+ * specific Dust agent (`agentOverride`) has no valid cross-provider target: that managed agent lives only in Dust,
+ * so answering from another provider would return a reply that never touched the agent. A plain
+ * `providerOverride: 'dust'` cascade without agentOverride is not pinned and still fails over.
+ */
+export function allowCrossProviderFailover(req: { agentOverride?: string }): boolean {
+  return !req.agentOverride
 }

@@ -250,7 +250,7 @@ describe('every request seam resolves the endpoint through providerBaseUrl', () 
   })
 
   it('the import-recap path resolves the same way', () => {
-    expect(indexSource).toMatch(/baseURL: local \? undefined : providerBaseUrl\(provider, settings\)/)
+    expect(indexSource).toMatch(/baseURL: providerBaseUrl\(provider, settings\)/)
   })
 
   it('brain ingest sends BYOK to its endpoint and managed requests only through Operator', () => {
@@ -302,7 +302,7 @@ describe('an unconfigured endpoint is a routing decision, never a silent redirec
     // Without this gate a stored METIS_PROXY_KEY and no Worker URL — the ordinary state between the
     // operator sending the key and sending the URL — lights up the screen-ask affordances and prewarms
     // REAL captures (App.tsx canPrewarm → Bar.tsx onFocus → prewarmCapture) for an unsendable request.
-    expect(sliceFrom('visionAvailable:', '|| localVisionReady')).toMatch(
+    expect(sliceFrom('visionAvailable:', 'localReady: false,')).toMatch(
       /\(managedVisionReady\(p\) \|\| !requiresUserBaseUrl\(p\) \|\| !!providerBaseUrl\(p, s\)\)/
     )
     const managed = sliceFrom('const managedVisionReady =', 'const providerVisionReady =')

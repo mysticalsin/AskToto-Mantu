@@ -396,11 +396,6 @@ export type AuditEvent =
   | 'mcp.push.dead_letter'
   | 'mcp.push.skipped_confidential'
   | 'mcp.push.operator_requeue'
-  | 'local.runtime.start'
-  | 'local.runtime.stop'
-  | 'local.runtime.crash'
-  | 'local.runtime.restart'
-  | 'local.runtime.missing'
   | 'sidecar.reaped'
   | 'sidecar.reap.skipped'
   // M2-0028: content-free markers from the packaged HK-M proof (main/qa-hk-m.ts), written only when
@@ -408,10 +403,8 @@ export type AuditEvent =
   | 'hk-m.active-inference'
   | 'hk-m.ffmpeg-import'
   | 'hk-m.registry-write'
-  // M2-0460: a row's setup threw ({ row, error: <Error class name> }, never the message), and the advertised-RAM
-  // floor was lifted during an HK-M row ({ modelId, advertisedGB, requiredGB, totalmemBytes }).
+  // M2-0460: a row's setup threw ({ row, error: <Error class name> }, never the message).
   | 'hk-m.setup-failed'
-  | 'hk-m.ram-floor-override'
   // M2-0431: an overlay reveal parked within 2 s with no click or keypress (island/overlay-reveal-log.ts).
   // Projected to { visibleMs, zone, placement, layout } only (infra/observability/projection.ts).
   | 'overlay.flash'
@@ -426,12 +419,6 @@ export type AuditEvent =
   // M2-0482: the packaged, isolated-profile QA gate (qa-hk-m.ts qaHostFloorOverride) first lifted a RAM floor in this
   // process. Once per floor: { floor: "prewarm-available-ram" | "advertised-ram", hostTotalBytes, hostAvailableBytes }.
   | 'local.host-floor-override'
-  | 'local.model.checksum_fail'
-  // First-run weight download (local-model-download.ts). The weights are no longer bundled, so these
-  // are the audit trail for the only network fetch installed code makes for model files.
-  | 'local.model.download_start'
-  | 'local.model.download_ok'
-  | 'local.model.download_fail'
   | 'screen.preprocess.describe'
   // M2-0429: the background screen reader stopped retrying a failing capture (one line per failure streak).
   | 'screen.preprocess.suspended'
