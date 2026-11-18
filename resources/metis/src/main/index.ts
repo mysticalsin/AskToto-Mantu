@@ -963,7 +963,6 @@ import { isSafeAccelerator } from '@shared/accelerator'
 import { formatResetPhrase } from '@shared/reset-time'
 import { applySpeakerNames, clusterNamePairsFromAlignment } from '@shared/transcript-align'
 import { freezeAsciiUserAgent } from './app-user-agent'
-import { embeddedCloudflareKeyAvailable } from './embedded-cloudflare-key'
 
 /**
  * Builds the `refreshDustAuth` callback a Dust-routed stream/recap call hands to createStream — branches
@@ -2396,9 +2395,7 @@ function publicSettings(): PublicSettings {
     contentProtection: contentProtectionOn(),
     // Same rule for the stronger switch: the Privacy toggle must show what capture actually obeys.
     privateView: privateViewOn(),
-    // MQA-261: does a shipped key exist to fall back on? The renderer pairs this with
-    // hasKeys.cloudflare to decide whether to offer a restore — available AND not currently stored.
-    embeddedCloudflareKeyAvailable: embeddedCloudflareKeyAvailable(),
+    embeddedCloudflareKeyAvailable: false, // the company app restores no shipped key, so the card offers no restore
     providerReady,
     // gates screen-ask so shots never hit a non-vision model
     visionReady: providerReady && providerVisionReady(s.provider),
@@ -8759,8 +8756,8 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         }
       })
       // Company upgrade: remove personal LLM keys and the old on-device models left by an earlier build. Idempotent,
-      // silent once nothing is left; the renderer re-reads settings because the Cloudflare fields may have reset.
-      bootWork.run('sweepPersonalLlmKeys', async () => {
+      // silent once nothing is left; the renderer re-reads settings because the stored-key flags may have changed.
+      bootWork.run('runCompanyKeySweep', async () => {
         await runCompanyKeySweep()
         notifySettingsChanged()
       })

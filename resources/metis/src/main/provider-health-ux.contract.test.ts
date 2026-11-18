@@ -39,7 +39,8 @@ describe('MQA-004 — a rejected credential is recorded, not forgotten', () => {
   })
 
   it('clears the verdict when the key changes, so pasting a working key visibly fixes it', () => {
-    expect(indexSrc).toMatch(
+    // The save handler lives in the company key IPC module.
+    expect(readModuleSource(__dirname, './ipc/company-key-ipc').text).toMatch(
       /setApiKey\(parsed\.provider, parsed\.key\)[\s\S]{0,600}?resetProviderHealth\(parsed\.provider\)/
     )
     // G20: removal goes through disconnectProvider, which clears the key and then the verdict in one place.

@@ -231,10 +231,9 @@ export function getAdminLocalSpeechPackPolicy(): LocalSpeechPackPolicy | null {
   )
 }
 
-/** Providers whose key currently comes from an environment variable — for those, in-app 'Remove' is a
- *  no-op (the env still resolves), so the UI shows a 'set via environment variable' chip instead. */
+/** Providers whose key comes from an environment variable the app still honours (the UI shows a chip for them). */
 export function getEnvKeyProviders(): string[] {
-  const ids: string[] = PROVIDER_IDS.filter((p) => !!process.env[providerEnvironmentVariable(p)])
+  const ids: string[] = PROVIDER_IDS.filter((p) => personalKeyAllowed(p) && process.env[providerEnvironmentVariable(p)])
   if ((process.env.SONIOX_API_KEY || '').trim()) ids.push('soniox')
   return ids
 }
@@ -1123,7 +1122,10 @@ export function dustSelectedAgentVision(sId: string | undefined): boolean {
 }
 
 export function getApiKey(provider: ProviderId): string {
-  if (!personalKeyAllowed(provider)) return '' // company app: no personal key, from disk or the environment
+  return personalKeyAllowed(provider) ? readStoredKey(provider) : '' // company app: no personal key, disk or env
+}
+export const getCloudSttToken = (): string => readStoredKey('cloudflare') // speech token; skips the LLM key policy
+function readStoredKey(provider: ProviderId): string {
   // Env-var keys bypass the cache: O(1) and must stay live.
   const env = process.env[providerEnvironmentVariable(provider)]
   if (env) return env
@@ -1170,14 +1172,11 @@ export function getApiKey(provider: ProviderId): string {
 export function hasApiKey(provider: ProviderId): boolean {
   return getApiKey(provider).length > 0
 }
-export const getCloudSttToken = (): string => getApiKey('cloudflare') // direct speech token (cloudflare-nova3)
 
 // ─── Dust OAuth refresh token — same encryption backend as setApiKey/getApiKey, current format only ───
-// No legacy-format migration here (plaintext / bare safeStorage blob): this secret never existed before
-// the native OAuth flow, so there is no old-format data on disk to migrate. Kept as its own tiny pair of
-// functions rather than widening setApiKey/getApiKey to a free-form key name — a refresh token is not a
-// provider API key (no ENV_VAR fallback, no PROVIDERS-keyed cache) and forcing it through that path would
-// have meant carrying the legacy-migration branches for a secret that can never have legacy data.
+// No legacy-format migration here: this secret never existed before the native OAuth flow, so no old-format
+// data exists. Its own tiny pair of functions, not a free-form key name in setApiKey/getApiKey: a refresh token
+// is not a provider API key (no ENV_VAR fallback, no PROVIDERS-keyed cache) and would drag in migration branches.
 const dustRefreshTokenPath = () => join(dir(), 'dust-refresh.bin')
 
 export function setDustRefreshToken(token: string): void {

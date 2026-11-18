@@ -81,7 +81,7 @@ function encryptedProxyKeyRoute(store: string, secrets: string): boolean {
     file.statements.find(
       (node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === name
     )?.body
-  const getter = functionBody(source, 'getApiKey')
+  const getter = functionBody(source, 'readStoredKey') // getApiKey is the policy gate over this reader
   const setter = functionBody(source, 'setApiKey')
   const lookup = functionBody(secretSource, 'providerEnvironmentVariable')
   if (

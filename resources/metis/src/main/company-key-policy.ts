@@ -7,6 +7,13 @@ import type { ProviderId } from '@shared/providers'
 
 export const KEPT_KEY_PROVIDERS: readonly ProviderId[] = ['dust']
 
+/**
+ * Refused for LLM use but never deleted by the boot sweep: key-cloudflare.bin also holds the direct speech
+ * (cloudflare-nova3) token, which only the speech reader (store.getCloudSttToken) may use, until managed speech
+ * is confirmed on every seat.
+ */
+export const SWEEP_SPARED_PROVIDERS: readonly ProviderId[] = ['cloudflare']
+
 export function personalKeyAllowed(provider: ProviderId): boolean {
   return KEPT_KEY_PROVIDERS.includes(provider)
 }
