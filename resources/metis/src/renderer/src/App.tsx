@@ -34,6 +34,9 @@ import { SignInWall } from './components/SignInWall'
 import { LicenseGate } from './components/LicenseGate'
 import type { VisibilityToastState } from './components/VisibilityToast'
 import { OverlayToasts } from './components/OverlayToasts'
+import { LiveCoachMount } from './components/live-coach/LiveCoachMount'
+import { useLiveCoach } from './lib/live-coach/use-live-coach'
+import { useOrgCoachingOff } from './lib/live-coach/use-org-coaching'
 import { CloudSpeechConsentPrompt } from './components/CloudSpeechConsentPrompt'
 import { QuickActions, type QuickKind } from './components/QuickActions'
 import { ConfirmSheet } from './ui/ConfirmSheet'
@@ -455,13 +458,10 @@ export function App(): JSX.Element {
   }, [listen.captureDegraded, patch])
 
   const [input, setInput] = useState('')
-  // Every view except the idle bar is a lazy chunk. A view switch inside a click handler renders on
-  // React 18's synchronous discrete lane — if the target chunk isn't loaded yet the component
-  // suspends DURING sync input and React throws #426 ("A component suspended while responding to
-  // synchronous input"), crashing to the error boundary ("Métis hit a snag") instead of showing
-  // the Suspense fallback. Reproduced physically on first "Start listening" (cold Copilot chunk).
-  // The documented fix: mark view switches as transitions — the old view stays up for the few ms the
-  // chunk needs, then the new one mounts. setView keeps a stable identity and records History transitions.
+  // Every view except the idle bar is a lazy chunk. A view switch in a click handler renders on React 18's
+  // synchronous lane: a cold chunk would suspend DURING sync input and throw #426 (error boundary, seen on first
+  // "Start listening"). Fix: view switches are transitions, so the old view stays up until the chunk mounts.
+  // setView keeps a stable identity and records History transitions.
   const [view, setViewNow, setViewRaw] = useTransitionView(initialViewFromLaunch)
   // Leaving Review is recorded when requested: the exit animation and the transition delay the commit.
   const [setView, afterSurfaceExit] = useSurfaceExitView(view, setViewNow, undefined, (from, to) => {
@@ -558,6 +558,17 @@ export function App(): JSX.Element {
     meetingStartRef,
     signedIn: !!auth.status?.signedIn
   })
+  const coach = useLiveCoach({
+    lines: listen.lines,
+    listening: listen.listening,
+    capturing: listen.capturing,
+    paused: listen.paused,
+    error: listen.error,
+    meetingStartMs: meetingStartRef.current,
+    plannedEndMs: null,
+    settings,
+    orgCoachingOff: useOrgCoachingOff()
+  })
   const meetingPauseRef = useRef(freshMeetingPauseClock())
   // Exact live-recap ownership: only a run id paired with this meeting start may turn the carried-over answer text into saved notes.
   const liveRecapTargetRef = useRef<RecapPersistTarget | null>(null)
@@ -614,10 +625,9 @@ export function App(): JSX.Element {
   const [visibilityToast, setVisibilityToast] = useState<VisibilityToastState>(null)
 
   // ── Vibe-Island-style auto-hide overlay (MQA-274) ──────────────────────────────────────────────
-  // The overlay collapses to a slim top-center peek strip whenever it's idle and the pointer isn't over
-  // it, then reveals the full bar on hover or on an important event. Reveal/collapse are PURE content
-  // resizes of the always-on-top window (never show()/focus()), so the user's foreground app keeps focus
-  // — the non-activating notch contract. The pure state machine lives in lib/overlay-autohide.ts.
+  // The overlay collapses to a slim top-center peek strip when idle and the pointer is away, then reveals the
+  // full bar on hover or an important event. Both are PURE content resizes (never show()/focus()), so the
+  // foreground app keeps focus. The state machine lives in lib/overlay-autohide.ts.
   // D8b: the placement is main's (IPC.rightEdgeSurface), never the raw preference: a work area too small for
   // the right edge (RE-G09) renders top-center here exactly as main places it.
   const [rightEdgeSurface, setRightEdgeSurface] = useState<RightEdgeSurfaceState | null>(null)
@@ -1325,14 +1335,10 @@ export function App(): JSX.Element {
     if (listen.listening) honkedRef.current = false // new session re-arms the honk
   }, [listen.listening])
   useEffect(() => {
-    if (!listen.listening || honkedRef.current) return
-    // providerReady only — NOT localSuggestReady. The honk always fires suggest.run({ mode: 'answer', ... })
-    // (buildNoDecisionPrompt is deliberately answer-shaped, a free-form nudge, not a suggest-card prompt),
-    // and localSuggestReady is the suggest-mode opt-in, so it says nothing about whether answer mode can
-    // be served. Nor is this widened to localFallbackReady, which genuinely would serve it: the honk is
-    // the one request in the app the USER never asked for, and spending an unprompted multi-second
-    // sidecar inference on a machine small enough to be running the on-device model is a worse trade than
-    // staying quiet. Local answers what the user asks for; it does not volunteer.
+    // The live coach owns the wrap-up cue while it runs, so the user never gets two nudges.
+    if (!listen.listening || honkedRef.current || coach.state.status !== 'off') return
+    // providerReady only, not localSuggestReady or localFallbackReady: the honk is the one request the USER never
+    // asked for, so it never spends an unprompted sidecar inference on a small machine. Local answers; it does not volunteer.
     if (!(settings?.autoSuggest ?? true) || !settings?.providerReady) return
     if (suggest.answer?.streaming) return
     const verdict = detectNoDecisionEnding(listen.lines, meetingStartRef.current, Date.now())
@@ -1674,19 +1680,13 @@ export function App(): JSX.Element {
       })
     } else if (canUseScreen) {
       // Typed screen-ask: carry conversation memory + record the turn so follow-ups keep continuity.
-      // NOT gated on visionReady (the ACTIVE provider's own vision support) — askScreen → ask.run hits the
-      // main process, which fails over to a vision-capable provider when the active one can't read images
-      // (or returns a clear, actionable error if none is configured). Gating on visionReady here used to
-      // make blank Enter ("look at my screen") a silent no-op whenever a non-vision provider (e.g. Dust)
-      // was active, even with a usable vision key sitting right there. Gated on visionAvailable (SOME
-      // configured provider can read images) instead — without it, a fully vision-incapable setup (e.g.
-      // claude-cli/codex-cli/Grok only, all vision:false) hard-errored here instead of falling through to
-      // the plain-text else branch below.
-      // The stay-fast branch below answers a typed follow-up from HISTORY (no fresh capture) — the prior
-      // turn's text describes what was on screen. That premise only holds while follow-up memory is ON
-      // and main's fresh-question gate would still let the history through (same idle window). With
-      // memory off (the default) or the window expired, main wipes the history, which used to leave this
-      // branch answering with zero context (review blocker, 2026-08-04) — re-capture instead.
+      // NOT gated on visionReady (the ACTIVE provider's vision support): askScreen → ask.run hits main, which
+      // fails over to a vision-capable provider or returns an actionable error. Gating on it made blank Enter
+      // ("look at my screen") a silent no-op on a non-vision provider. Gated on visionAvailable (SOME configured
+      // provider can read images) instead; without it a vision-incapable setup falls through to the plain-text branch.
+      // The stay-fast branch below answers a typed follow-up from HISTORY (the prior turn describes the screen).
+      // That only holds while follow-up memory is ON and main's fresh-question gate still lets history through;
+      // otherwise main wipes it and this branch answered with zero context (review blocker, 2026-08-04): re-capture.
       const memoryLive =
         (settings?.askFollowUpMemory ?? false) && Date.now() - lastTurnAtRef.current <= ASK_MEMORY_IDLE_MS
       const priorAnswerOk = !!ask.answer?.text && !ask.answer.error && memoryLive
@@ -2055,12 +2055,9 @@ export function App(): JSX.Element {
   // change, unlike spotlightRef/whatNext). Cascades into Dust whenever Dust is configured, regardless of
   // which provider is active for everyday Q&A (e.g. Kimi) — see isDustReady.
   //
-  // Deliberately NO agentOverride: unlike Spotlight Ref (which is pinned to a specialized managed agent
-  // that only Dust hosts), a follow-up is generic email drafting that the interactive speed pin already
-  // routes to the base Dust agent for a mode-'answer' ask with no agentOverride (index.ts's
-  // "provider === 'dust' && !req.agentOverride" model gate) — identical agent, but WITHOUT the agentOverride
-  // pin this keeps the designed Dust-down failover (allowCrossProviderFailover): if Dust is unreachable, a
-  // configured cloud provider can still draft the email rather than dead-ending on a reconnect message.
+  // Deliberately NO agentOverride: a follow-up is generic email drafting that the speed pin already routes to the
+  // base Dust agent (index.ts's "provider === 'dust' && !req.agentOverride" gate). Without the pin the designed
+  // Dust-down failover (allowCrossProviderFailover) still lets a cloud provider draft the email.
   // Whether to weave our wins / case studies (held by the Spotlight Ref agent) into a grounded summary.
   // On by default when Spotlight Ref is reachable — the user asked for wins surfaced by default while
   // still being able to turn them off. Ignored when Spotlight Ref is not connected (nothing to ground).
@@ -3163,11 +3160,9 @@ export function App(): JSX.Element {
     // while the user is stuck on the onboarding/sign-in screen. Mirror those exact two gates here and let
     // only 'hide' through while gated; every other action either needs the widget (which isn't usably
     // on-screen yet) or has a capture/LLM/recording side effect.
-    // Both gates must fail CLOSED while their backing state is still loading (before the first
-    // settings/authStatus reply) — otherwise action hotkeys fire during that window even though the
-    // render tree itself fails closed there (see the `settings == null || auth.status == null` loading
-    // return further down). onboardingGate now gates on `settings == null` too; signInGate gates on
-    // `auth.status == null` via authNotReady, same as the render tree's own loading check.
+    // Both gates fail CLOSED while their state is loading (before the first settings/authStatus reply), as the
+    // render tree does (see the `settings == null || auth.status == null` loading return below). onboardingGate
+    // gates on `settings == null`; signInGate on `auth.status == null` via authNotReady.
     const onboardingGate = DEMO == null && (settings == null || !settings.onboardingDone)
     const authNotReady = auth.status == null
     const signInGate =
@@ -4190,6 +4185,14 @@ export function App(): JSX.Element {
         onConsentReminderOpenChange={setConsentReminderOpen}
         onAckConsentReminder={() => void patch({ lastConsentReminderAt: Date.now() })}
         onOpenShortcuts={() => openSettings('profile')}
+      />
+      <LiveCoachMount
+        coach={coach}
+        listening={listen.listening}
+        placement={rightEdgePresentation ? 'right' : 'top'}
+        minimized={minimized}
+        contentProtection={settings?.contentProtection ?? true}
+        onOpenPrivacySettings={() => void patch({ contentProtection: true })}
       />
       {showBarOrb ? (
         <div className="flex w-full justify-center">
