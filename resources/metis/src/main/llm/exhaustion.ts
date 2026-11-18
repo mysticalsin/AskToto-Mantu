@@ -79,7 +79,9 @@ export function parseRetryAfterMs(text: string): number | null {
 
   // "retry(-| )after ... 30" or "try again in 30 seconds" → integer seconds, but only when followed by a
   // seconds unit or bare number in a retry context (avoid grabbing an unrelated integer).
-  const relUnit = t.match(/(?:retry|again|reset\w*|available|wait)[^0-9]{0,20}(\d+(?:\.\d+)?)\s*(ms|s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours)\b/)
+  const relUnit = t.match(
+    /(?:retry|again|reset\w*|available|wait)[^0-9]{0,20}(\d+(?:\.\d+)?)\s*(ms|s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours)\b/
+  )
   if (relUnit) {
     const n = parseFloat(relUnit[1])
     const unit = relUnit[2]
@@ -135,8 +137,7 @@ export function parseCliUsageReset(message: string, now = Date.now()): number | 
   }
   const resetsIn = message.toLowerCase().match(/resets? in\s+(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?\s*(?:(\d+)\s*s)?/)
   if (resetsIn && (resetsIn[1] || resetsIn[2] || resetsIn[3])) {
-    const ms =
-      (Number(resetsIn[1] || 0) * HOUR_MS) + (Number(resetsIn[2] || 0) * 60_000) + (Number(resetsIn[3] || 0) * 1000)
+    const ms = Number(resetsIn[1] || 0) * HOUR_MS + Number(resetsIn[2] || 0) * 60_000 + Number(resetsIn[3] || 0) * 1000
     if (ms > 0 && ms < 30 * 24 * HOUR_MS) return now + ms
   }
   return localDateReset(message, now)
@@ -176,7 +177,11 @@ function localDateReset(message: string, now: number): number | null {
  * A rate-limit whose declared delay is ≥ 1h with no money/subscription wording is still a rate-limit, just
  * with a long honored window.
  */
-export function classifyExhaustion(message: unknown, status?: number | null, now = Date.now()): ExhaustionSignal | null {
+export function classifyExhaustion(
+  message: unknown,
+  status?: number | null,
+  now = Date.now()
+): ExhaustionSignal | null {
   const text = String(message ?? '')
   if (!text.trim()) return null
   const t = text.toLowerCase().replace(/[‘’]/g, "'") // curly apostrophes ("You’ve hit your usage limit")
