@@ -4,6 +4,8 @@ import { BoundedSet } from '../bounded-set'
 /** How early before its start, and how long after it, a calendar meeting may still auto start. */
 export const AUTOSTART_EARLY_MS = 5_000
 export const AUTOSTART_GRACE_MS = 5 * 60_000
+/** How long a start may take to become an active recording (reveal, grant, renderer) before it counts as lost. */
+export const AUTOSTART_CONFIRM_MS = 15_000
 
 export interface MeetingAutoStartDeps {
   now: () => number
@@ -49,12 +51,53 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
   const handled = new BoundedSet<string>(1_000)
   let activeKey: string | null = null
   let blockedNotified = false
+  // A start that was sent (by this module, or by the record shortcut) and is not active yet. The record shortcut
+  // toggles, so while one is pending a second start would stop it: nothing else may start until it settles.
+  let pending: Pending | null = null
 
-  return {
-    onEventStart(ev) {
+  const keyOf = (ev: CalendarEvent): string => `${ev.subject}@${ev.start}`
+
+  function hold(ev: CalendarEvent | null, retried: boolean): Pending {
+    const p: Pending = { ev, retried, cancelRequested: false, cancel: () => {} }
+    pending = p
+    p.cancel = deps.schedule(() => expire(p), AUTOSTART_CONFIRM_MS)
+    return p
+  }
+
+  function begin(ev: CalendarEvent, retried: boolean): void {
+    const key = keyOf(ev)
+    handled.add(key)
+    activeKey = key
+    hold(ev, retried)
+    deps.start()
+  }
+
+  /** The recording is active: tell the owner, or end it at once when Stop came in while it was starting. */
+  function confirm(p: Pending): void {
+    const ev = p.ev
+    if (!ev) return
+    if (p.cancelRequested) deps.stop()
+    else deps.notifyStarted(ev.subject, () => api.stopIfAuto(keyOf(ev)))
+  }
+
+  function expire(p: Pending): void {
+    if (pending !== p) return
+    pending = null
+    if (deps.isRecording()) {
+      confirm(p)
+      return
+    }
+    if (!p.ev) return
+    if (activeKey === keyOf(p.ev)) activeKey = null
+    deps.warn('[meeting-autostart] the recording did not become active after the start request')
+    if (p.retried || p.cancelRequested || !deps.enabled() || deps.isSpeechLeaseActive()) return
+    if (eligibleForAutoStart(p.ev, deps.now())) begin(p.ev, true)
+  }
+
+  const api = {
+    onEventStart(ev: CalendarEvent): void {
       if (!deps.enabled() || !eligibleForAutoStart(ev, deps.now())) return
-      const key = `${ev.subject}@${ev.start}`
-      if (handled.has(key) || deps.isRecording() || deps.isSpeechLeaseActive()) return
+      if (handled.has(keyOf(ev)) || pending || deps.isRecording() || deps.isSpeechLeaseActive()) return
       const p = deps.permissions()
       if (missing(p.microphone) || (p.needsScreen && missing(p.screenRecording))) {
         if (!blockedNotified) {
@@ -63,17 +106,40 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
         }
         return
       }
-      handled.add(key)
-      activeKey = key
-      deps.start()
-      deps.notifyStarted(ev.subject, () => {})
+      begin(ev, false)
     },
-    noteStopped() {
+    /** The recording ended. A start still pending is not touched: it has not become a recording yet. */
+    noteStopped(): void {
+      if (pending) return
       if (activeKey) handled.add(activeKey)
       activeKey = null
     },
-    noteRecording() {},
-    noteStartRequested() {},
-    stopIfAuto() {}
+    /** The recording became active (setListeningActive(true)): settles the pending start. */
+    noteRecording(): void {
+      const p = pending
+      if (!p) return
+      pending = null
+      p.cancel()
+      confirm(p)
+    },
+    /** A start went out through the record shortcut (any source): hold off auto starts until it settles. */
+    noteStartRequested(): void {
+      if (!pending) hold(null, true)
+    },
+    /** Ends the recording only while it is still the one this module started. */
+    stopIfAuto(key: string): void {
+      if (activeKey !== key) return
+      if (pending) pending.cancelRequested = true
+      else if (deps.isRecording()) deps.stop()
+    }
   }
+  return api
+}
+
+interface Pending {
+  /** The meeting being started, or null for a manual start. */
+  ev: CalendarEvent | null
+  retried: boolean
+  cancelRequested: boolean
+  cancel: () => void
 }

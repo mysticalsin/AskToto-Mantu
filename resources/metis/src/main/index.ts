@@ -1288,7 +1288,7 @@ function setListeningActive(on: boolean): void {
   if (listeningActive === on) return
   listeningActive = on
   if (!on) screenObservation.revoke('session-ended') // a stopped session cannot publish a late screen answer
-  if (!on) meetingAutoStart.noteStopped()
+  meetingAutoStart.noteListening(on)
   speechPackCaptureRevision += 1
   speechPackDesktop?.refresh()
   rebuildTrayMenu()
@@ -4339,6 +4339,7 @@ function showForExclusiveOnboarding(w: BrowserWindow): void {
 function sendHotkey(action: HotkeyAction): void {
   const w = ensureWindow()
   if (!w) return
+  if (action === 'toggle-listen' && !listeningActive) meetingAutoStart.noteStartRequested()
   if (action === 'settings') applySettingsSurface()
   if (action === 'settings') {
     if (!w.isVisible()) w.showInactive()
@@ -4347,9 +4348,8 @@ function sendHotkey(action: HotkeyAction): void {
     return
   }
   if (action === 'toggle-listen' && !listeningActive && !w.isVisible()) {
-    // Showing/restoring synchronously advances the input context and revokes unused grants. Mint only
-    // after that lifecycle callback has run; otherwise a hidden-window shortcut could invalidate its
-    // own start grant before the renderer consumes it.
+    // Showing/restoring synchronously advances the input context and revokes unused grants. Mint only after that
+    // lifecycle callback has run; otherwise a hidden-window shortcut could invalidate its own start grant.
     let routed = false
     let timeout: ReturnType<typeof setTimeout> | null = null
     const routeAfterShow = (): void => {

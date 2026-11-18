@@ -23,6 +23,8 @@ export interface MeetingAutoStartHost {
  */
 export function createMeetingAutoStartHost(host: MeetingAutoStartHost): ReturnType<typeof createMeetingAutoStart> & {
   enabled: () => boolean
+  /** The recording state changed (setListeningActive). */
+  noteListening: (on: boolean) => void
 } {
   const enabled = (): boolean => getSettings().meetingAutoRecord
   const notify = (title: string, body: string, extra: Partial<QuietNotification> = {}): void => {
@@ -32,38 +34,40 @@ export function createMeetingAutoStartHost(host: MeetingAutoStartHost): ReturnTy
       /* notifications may be blocked by the OS */
     }
   }
+  const controller = createMeetingAutoStart({
+    now: Date.now,
+    enabled,
+    isRecording: host.isRecording,
+    isSpeechLeaseActive: host.isSpeechLeaseActive,
+    permissions: () => {
+      const p = getNativeSpeechPermissions()
+      // Windows has no queryable permission state; an unknown answer there is not a refusal.
+      const settled = (s: PermissionStatus): PermissionStatus =>
+        process.platform === 'win32' && s === 'unknown' ? 'not-required' : s
+      return {
+        microphone: settled(p.microphone),
+        screenRecording: settled(p.screenRecording),
+        needsScreen: getSettings().audioSource !== 'mic'
+      }
+    },
+    start: host.toggleListen,
+    stop: host.toggleListen,
+    schedule: scheduleAutoStartDeadline,
+    warn: (message) => mainLog.warn(message),
+    notifyStarted: (subject, stop) =>
+      notify('Métis started recording', `${subject}. Click to open Métis.`, {
+        actions: [{ text: 'Stop' }],
+        onAction: stop
+      }),
+    notifyBlocked: () =>
+      notify(
+        'Métis could not auto record',
+        'Allow microphone access in System Settings to record meetings automatically.'
+      )
+  })
   return {
     enabled,
-    ...createMeetingAutoStart({
-      now: Date.now,
-      enabled,
-      isRecording: host.isRecording,
-      isSpeechLeaseActive: host.isSpeechLeaseActive,
-      permissions: () => {
-        const p = getNativeSpeechPermissions()
-        // Windows has no queryable permission state; an unknown answer there is not a refusal.
-        const settled = (s: PermissionStatus): PermissionStatus =>
-          process.platform === 'win32' && s === 'unknown' ? 'not-required' : s
-        return {
-          microphone: settled(p.microphone),
-          screenRecording: settled(p.screenRecording),
-          needsScreen: getSettings().audioSource !== 'mic'
-        }
-      },
-      start: host.toggleListen,
-      stop: host.toggleListen,
-      schedule: scheduleAutoStartDeadline,
-      warn: (message) => mainLog.warn(message),
-      notifyStarted: (subject, stop) =>
-        notify('Métis started recording', `${subject}. Click to open Métis.`, {
-          actions: [{ text: 'Stop' }],
-          onAction: stop
-        }),
-      notifyBlocked: () =>
-        notify(
-          'Métis could not auto record',
-          'Allow microphone access in System Settings to record meetings automatically.'
-        )
-    })
+    ...controller,
+    noteListening: (on) => (on ? controller.noteRecording() : controller.noteStopped())
   }
 }
