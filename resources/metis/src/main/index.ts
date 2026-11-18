@@ -3154,9 +3154,8 @@ function createWindow(targetDisplay?: Electron.Display): void {
     win.setContentProtection(contentProtectionOn())
     // Island/bar overlay stays out of Mission Control; exclusive Act 1 must remain findable.
     win.setHiddenInMissionControl?.(!onboardingLive)
-    // Windows: skipTaskbar is not durable (Electron/Windows re-evaluate it on show/restore/focus), so re-assert
-    // the policy on every such transition. Since 2026-11-18 the policy keeps a taskbar button (an ordinary app the
-    // owner can minimize and find); restoring a parked overlay from the taskbar reveals the bar.
+    // Windows: skipTaskbar is not durable (re-evaluated on show/restore/focus), so re-assert the policy on each; since
+    // 2026-11-18 it keeps a taskbar button (an ordinary app window); restoring a parked overlay reveals the bar.
     if (process.platform === 'win32') {
       const overlay = win // capture THIS instance — the module-level `win` binding is reassignable
       const reassertSkipTaskbar = (): void => overlay.setSkipTaskbar(currentOverlayAppWindow().skipTaskbar)
@@ -9344,6 +9343,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
           getWindow: () => win,
           isAuthenticated: requireAuth,
           isCaptureLifecycleReady: () => inputPowerLifecycleHooksReady,
+          isDisplayCaptureArmed: () => audioArmed,
           currentContext: currentInputSessionContext,
           authority: inputSessionAuthority,
           hasMeetingCaptureRequestOwner: (webContentsId, startedAt, context, requestingUrl) =>
