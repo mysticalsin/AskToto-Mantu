@@ -7679,10 +7679,10 @@ function registerIpc(): void {
           refreshDustAuth: provider === 'dust' ? makeRefreshDustAuth(s) : undefined,
           beforeProviderAttempt: brain.refresh,
           model,
+          tier,
           temperature: s.temperature,
-          // Reasoning-by-default models (Kimi, DeepSeek V4) burn hidden tokens and stall a 15s live-suggest
-          // budget unless told otherwise — providers.ts reasoningEffortFor decides per provider AND tier;
-          // undefined for every other provider, so their request bodies stay byte-identical.
+          // Reasoning-by-default models (Kimi, DeepSeek V4) stall a 15s live-suggest budget unless told
+          // otherwise: reasoningEffortFor decides per provider AND tier, undefined (body unchanged) elsewhere.
           reasoningEffort: reasoningEffortFor(provider, tier, s.thinkingMode === 'always'),
           idleMs,
           systemParts,

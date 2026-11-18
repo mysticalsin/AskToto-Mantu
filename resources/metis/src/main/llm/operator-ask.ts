@@ -70,8 +70,10 @@ export function streamOperatorAsk(opts: StreamOptions): StreamHandle {
     { role: 'user' as const, content: userText(opts.req) }
   ]
   // Enterprise-live F01: pass Portal tier so Worker does not hard-remap Pro→Flash.
+  // The routed tier wins; the model heuristic only covers callers that pass none.
   const askTier =
-    !image && (model.includes('deepseek-v4-pro') || (opts as { deep?: boolean }).deep === true) ? 'deep' : 'base'
+    opts.tier ??
+    (!image && (model.includes('deepseek-v4-pro') || (opts as { deep?: boolean }).deep === true) ? 'deep' : 'base')
   const body = JSON.stringify({
     provider: opts.providerId,
     model,

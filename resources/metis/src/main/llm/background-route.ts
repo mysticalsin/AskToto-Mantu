@@ -19,6 +19,8 @@ export type BackgroundCandidate = {
   provider: ProviderId
   kind: 'cli' | 'operator'
   model: string
+  /** The tier the route resolved the model for; the Operator hop sends it. */
+  tier: 'base' | 'deep'
   operatorTransport?: { url: string; secret: string }
 }
 
@@ -52,7 +54,7 @@ export function pickBackgroundCandidates(
   })
   const out: BackgroundCandidate[] = clis
     .filter((p) => !opts.vision || PROVIDERS[p].vision)
-    .map((p) => ({ provider: p, kind: 'cli', model: modelFor(s, p, opts.tier) }))
+    .map((p) => ({ provider: p, kind: 'cli', model: modelFor(s, p, opts.tier), tier: opts.tier }))
 
   const transport = deps.operatorAskTransport(s)
   if (!transport) return out
@@ -69,20 +71,21 @@ export function pickBackgroundCandidates(
   model = resolveManagedModel(s, opts.capability, provider, model)
   if (opts.vision) model = operatorVisionModel(provider, model) ?? ''
   if (!model) return out
-  return [...out, { provider, kind: 'operator', model, operatorTransport: transport }]
+  return [...out, { provider, kind: 'operator', model, tier: opts.tier, operatorTransport: transport }]
 }
 
 /** The stream fields every background caller spreads into `createStream`. */
 export function backgroundStreamFields(
   c: BackgroundCandidate
-): Pick<StreamOptions, 'providerId' | 'kind' | 'apiKey' | 'viaOperator' | 'operatorTransport' | 'model'> {
+): Pick<StreamOptions, 'providerId' | 'kind' | 'apiKey' | 'viaOperator' | 'operatorTransport' | 'model' | 'tier'> {
   return {
     providerId: c.provider,
     kind: PROVIDERS[c.provider].kind,
     apiKey: '',
     viaOperator: c.kind === 'operator',
     operatorTransport: c.operatorTransport,
-    model: c.model
+    model: c.model,
+    tier: c.tier
   }
 }
 
