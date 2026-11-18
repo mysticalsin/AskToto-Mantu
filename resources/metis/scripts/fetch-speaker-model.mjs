@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Provision the Speaker Intelligence embedding model (SPEAKER-INTELLIGENCE-PLAN §4):
 // 3D-Speaker CAM++ en_voxceleb 16k ONNX (~28MB, Apache-2.0), redistributed by sherpa-onnx's model
-// releases. Checksum-pinned like every other provisioned asset (fetch-llama-server.mjs pattern);
+// releases. Checksum-pinned like every other provisioned asset (fetch-models.mjs pattern);
 // resources/models/** already ships via extraResources on BOTH platforms, so no yml change is needed.
 // Skips when the pinned file is already present; hard-fails on checksum mismatch.
 import { createHash } from 'node:crypto'

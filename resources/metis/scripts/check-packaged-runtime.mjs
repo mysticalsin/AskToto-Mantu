@@ -13,13 +13,14 @@ import { execFileSync } from 'node:child_process'
 import { extractFile, getRawHeader, listPackage } from '@electron/asar'
 import { closeSync, createReadStream, lstatSync, openSync, readFileSync, readSync, readdirSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
-import { REPO_ROOT } from './local-model-assets.mjs'
-import { verifyLocalModelPayload } from './lib/local-model-inventory.mjs'
+import { fileURLToPath } from 'node:url'
+import { findRemovedLocalAiPayload } from './lib/removed-local-ai-payload.mjs'
 import { verifyPackagedSharp } from './verify-packaged-sharp.mjs'
 import { assertMacHelperSpeechUsage } from './lib/mac-helper-privacy.mjs'
 import { assertQaFaultHookMatchesIdentity } from './lib/qa-fault-hook.mjs'
 import { assertRuntimeTrustPins } from './lib/runtime-trust-pins.mjs'
 
+const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const argv = process.argv.slice(2)
 const target = argv.shift()
 let resourcesArgument
@@ -280,18 +281,6 @@ async function requireSameFile(source, packaged, { verifyHash = true } = {}) {
   )
 }
 
-async function requireTreeMatches(sourceDir, packagedDir, { nativeFile = () => false, label }) {
-  const sourceInventory = inventoryTree(sourceDir)
-  requireExactInventory(packagedDir, sourceInventory, label)
-  for (const entry of sourceInventory) {
-    if (entry.endsWith('/')) continue
-    const mutableNative = nativeFile(entry)
-    await requireSameFile(join(sourceDir, entry), join(packagedDir, entry), {
-      verifyHash: !(postSign && mutableNative)
-    })
-  }
-}
-
 function electronBuilderPackageJson(source) {
   const removedByElectronBuilder = new Set(['scripts', 'keywords', 'bugs'])
   return Object.fromEntries(Object.entries(source).filter(([key]) => !removedByElectronBuilder.has(key)))
@@ -444,22 +433,13 @@ for (const [root, files] of runtimeByRoot) {
   requireExactInventory(join(resourcesRoot, root), inventoryFromFiles(files), `${root} runtime`)
 }
 
-// Compact Qwen is a self-contained offline default. Exact inventory rejects extra models/caches;
-// immutable weights and license must match their pinned sizes and hashes even after native signing.
-await verifyLocalModelPayload(join(resourcesRoot, 'local-llm'))
-
-const LLAMA_ARCHIVE_PINS = {
-  // Both mac arches ship in every mac package (the .app is universal and selects at spawn time by
-  // process.arch), so both markers are pinned and both are verified regardless of which sub-build
-  // this run is inspecting.
-  mac: {
-    'arm64/.sha256': '7a43fd3c4ddd30f3c408da7c80975503f18b829da023a7d0e34bdb6f1b1a056f',
-    'x64/.sha256': 'f03f6669c7e34c2768ca4a318dd13e105dec46e1f87a2165d2be7fd6a0ee4716'
-  },
-  win: {
-    'cpu/.sha256': '422ad9b46f5ab60f7fd2e83783233eba2d9383e6f17d7ee916c80f19eb070e79',
-    'vulkan/.sha256': 'fcc0a8c0f0f3140122452ed2728cebb520c5fbc4fc921836ee3a45dd77e18c68'
-  }
+// Local AI is removed: no local model, licence or llama runtime may ride along, from a stale build
+// tree or a regressed builder config.
+const removedLocalAi = findRemovedLocalAiPayload(resourcesRoot)
+if (removedLocalAi.length) {
+  throw new Error(
+    `The package carries removed Local AI payload under ${resourcesRoot}:\n  ${removedLocalAi.join('\n  ')}`
+  )
 }
 
 const macArches = packagedArches
@@ -468,7 +448,6 @@ const expectedMachoArches = machoArches ?? macArches
 const platformConfig =
   target === 'mac'
     ? {
-        llamaName: 'mac',
         // Per-arch: after-pack prunes the foreign FFmpeg arch, and electron-builder's files
         // allowlist admits only the packaging arch's Sherpa addon (see electron-builder.yml). The
         // merged universal app is the union of both sub-builds, so it carries both of each.
@@ -483,7 +462,6 @@ const platformConfig =
         ]
       }
     : {
-        llamaName: 'win',
         ffmpegKeys: ['win32-x64/ffmpeg.exe'],
         sherpaPackages: ['sherpa-onnx-win-x64'],
         sherpaNative: [
@@ -494,28 +472,6 @@ const platformConfig =
           'sherpa-onnx.node'
         ]
       }
-
-const llamaSource = join(REPO_ROOT, 'resources', 'llama', platformConfig.llamaName)
-const llamaPackaged = join(resourcesRoot, 'llama', platformConfig.llamaName)
-await requireTreeMatches(llamaSource, llamaPackaged, {
-  label: `${target} llama runtime`,
-  // Exempt only what the platform's signing tool actually rewrites. macOS codesign re-seals every
-  // Mach-O in the tree (llama-server plus the dylib set); Windows signtool signs .exe and nothing
-  // else, so the ggml/llama DLLs stay compared against the reviewed source even post-sign.
-  nativeFile: (entry) => (target === 'win' ? entry.endsWith('.exe') : !entry.endsWith('.sha256'))
-})
-const llamaRootExpected = inventoryTree(llamaSource).map((entry) => `${platformConfig.llamaName}/${entry}`)
-llamaRootExpected.unshift(`${platformConfig.llamaName}/`)
-requireExactInventory(join(resourcesRoot, 'llama'), llamaRootExpected, 'llama platform root')
-for (const [marker, pin] of Object.entries(LLAMA_ARCHIVE_PINS[platformConfig.llamaName])) {
-  const sourceMarker = join(llamaSource, marker)
-  const packagedMarker = join(llamaPackaged, marker)
-  requireRegularFile(sourceMarker)
-  requireRegularFile(packagedMarker)
-  if (readFileSync(sourceMarker, 'utf8').trim() !== pin || readFileSync(packagedMarker, 'utf8').trim() !== pin) {
-    throw new Error(`llama archive marker does not match its hardcoded pin: ${marker}`)
-  }
-}
 
 const ffmpegSourceRoot = join(REPO_ROOT, 'resources', 'ffmpeg')
 const ffmpegPackagedRoot = join(resourcesRoot, 'ffmpeg')
@@ -667,5 +623,5 @@ console.log(
 
 console.log(
   `[check:packaged-runtime] OK ${target} (${postSign ? 'post-sign' : 'pre-sign'}) — exact reviewed ` +
-    'Qwen, ASR/ORT, llama-server, FFmpeg, Sherpa, and executable architecture'
+    'ASR/ORT, FFmpeg, Sherpa, and executable architecture, and no local model or llama runtime'
 )

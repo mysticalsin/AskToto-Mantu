@@ -50,8 +50,6 @@ function releasePrerequisites(platform) {
     ...(platform === 'win'
       ? [nodeScript('scripts/check-build-host.mjs', ['win'], { name: 'Check Windows build host' })]
       : []),
-    nodeScript('scripts/embed-cloudflare-key.mjs', [], { name: 'Embed Cloudflare key' }),
-    nodeScript('scripts/check-cloudflare-key-valid.mjs', [], { name: 'Validate embedded Cloudflare key' }),
     nodeScript('scripts/embed-operator-enroll-token.mjs', [], { name: 'Embed Operator enrolment token' }),
     ...(mac
       ? [
@@ -61,20 +59,14 @@ function releasePrerequisites(platform) {
           nodeScript('scripts/check-sherpa-platform.mjs', ['mac', 'arm64'], { name: 'Check mac arm64 Sherpa' }),
           nodeScript('scripts/check-sherpa-platform.mjs', ['mac', 'x64'], { name: 'Check mac x64 Sherpa' }),
           nodeScript('scripts/provision-electron-dist.mjs', [], { name: 'Provision Electron distribution' }),
-          nodeScript('scripts/fetch-llama-server.mjs', ['mac'], { name: 'Fetch mac llama sidecar' }),
-          nodeScript('scripts/check-llama-sidecar.mjs', ['mac'], { name: 'Check mac llama sidecar' }),
           nodeScript('scripts/build-mac-helper.mjs', [], { name: 'Build mac helper' }),
           nodeScript('scripts/check-mac-helper.mjs', ['mac'], { name: 'Check mac helper' })
         ]
       : [
           nodeScript('scripts/check-ffmpeg-sidecar.mjs', ['win'], { name: 'Check Windows ffmpeg sidecar' }),
-          nodeScript('scripts/check-sherpa-platform.mjs', ['win'], { name: 'Check Windows Sherpa' }),
-          nodeScript('scripts/fetch-llama-server.mjs', ['win'], { name: 'Fetch Windows llama sidecar' }),
-          nodeScript('scripts/check-llama-sidecar.mjs', ['win'], { name: 'Check Windows llama sidecar' })
+          nodeScript('scripts/check-sherpa-platform.mjs', ['win'], { name: 'Check Windows Sherpa' })
         ]),
     nodeScript('scripts/fetch-managed-node.mjs', [platform], { name: 'Fetch managed Node' }),
-    nodeScript('scripts/fetch-local-model.mjs', [], { name: 'Fetch local model' }),
-    nodeScript('scripts/check-local-model.mjs', [], { name: 'Check local model' }),
     ...(mac ? [npmRun('check:xcode', { name: 'Check Xcode tools' })] : []),
     nodeScript('scripts/check-release-secrets.mjs', [platform], { name: `Check ${platform} release secrets` }),
     nodeScript('scripts/check-provisioned-secrets.mjs', ['--profile', 'release'], {
@@ -146,12 +138,8 @@ const releasePlans = {
     nodeScript('scripts/provision-electron-dist.mjs', ['--platform=mas', 'arm64'], {
       name: 'Provision MAS Electron distribution'
     }),
-    nodeScript('scripts/fetch-llama-server.mjs', ['mac'], { name: 'Fetch mac llama sidecar' }),
-    nodeScript('scripts/check-llama-sidecar.mjs', ['mac'], { name: 'Check mac llama sidecar' }),
     nodeScript('scripts/build-mac-helper.mjs', [], { name: 'Build mac helper' }),
     nodeScript('scripts/check-mac-helper.mjs', ['mac'], { name: 'Check mac helper' }),
-    nodeScript('scripts/fetch-local-model.mjs', [], { name: 'Fetch local model' }),
-    nodeScript('scripts/check-local-model.mjs', [], { name: 'Check local model' }),
     npmRun('check:xcode', { name: 'Check Xcode tools' }),
     nodeScript('scripts/check-release-secrets.mjs', ['mas'], { name: 'Check MAS release secrets' }),
     nodeScript('scripts/check-provisioned-secrets.mjs', ['--profile', 'release'], {
@@ -179,10 +167,6 @@ const releasePlans = {
   'win-store': [
     nodeScript('scripts/check-ffmpeg-sidecar.mjs', ['win'], { name: 'Check Windows ffmpeg sidecar' }),
     nodeScript('scripts/check-sherpa-platform.mjs', ['win'], { name: 'Check Windows Sherpa' }),
-    nodeScript('scripts/fetch-llama-server.mjs', ['win'], { name: 'Fetch Windows llama sidecar' }),
-    nodeScript('scripts/check-llama-sidecar.mjs', ['win'], { name: 'Check Windows llama sidecar' }),
-    nodeScript('scripts/fetch-local-model.mjs', [], { name: 'Fetch local model' }),
-    nodeScript('scripts/check-local-model.mjs', [], { name: 'Check local model' }),
     nodeScript('scripts/check-release-secrets.mjs', ['win-store'], { name: 'Check Windows Store release secrets' }),
     nodeScript('scripts/check-provisioned-secrets.mjs', ['--profile', 'release'], {
       name: 'Check provisioned release secrets'

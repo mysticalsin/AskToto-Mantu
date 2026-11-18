@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { download } from './fetch-llama-server.mjs'
+import { download } from './lib/download.mjs'
 import { provisionManagedNodeArchive } from './lib/managed-node-provision.mjs'
 import { provisionVcRedist } from './lib/vcredist-pin.mjs'
 
@@ -31,7 +31,7 @@ function sha256File(path) {
 }
 
 /** Reuse a cached archive only when its sha256 matches; otherwise discard it and fetch through the
- *  shared retrying download (fetch-llama-server.mjs), so one DNS or connection failure on a CI runner
+ *  shared retrying download (lib/download.mjs), so one DNS or connection failure on a CI runner
  *  does not fail packaging. provisionManagedNodeArchive re-verifies the hash before extraction. */
 export async function fetchVerifiedArchive(url, archive, sha256, downloadOptions = {}) {
   if (existsSync(archive)) {

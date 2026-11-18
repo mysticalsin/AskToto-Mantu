@@ -119,25 +119,12 @@ Either shape uses the same disclosed, opt-in embedding mechanism, implemented in
    (`cloudflare-proxy/src/index.ts`'s multi-key union). A labeled key is revoked independently, by
    removing just that entry, without touching any other user's key. Size it as a minimum-quota fallback
    on the Worker side, not a shared admin credential.
-2. Supply the credential as build environment variables (build **Secrets** in CI, or exported shell vars
-   locally). All are read **only** from the environment — never a hardcoded value, never a committed file:
-   - `METIS_CLOUDFLARE_API_TOKEN` (or legacy `METIS_PROXY_KEY`) — the token to embed.
-   - For the **direct account** shape, also `METIS_CLOUDFLARE_ACCOUNT_ID` (the endpoint is derived as
-     `https://api.cloudflare.com/client/v4/accounts/<id>/ai/v1`), or `METIS_CLOUDFLARE_BASE_URL` to set a
-     full endpoint explicitly. Omit both for the bare Worker-proxy-key shape.
-   The predist/prebuild step `scripts/embed-cloudflare-key.mjs` then AES-256-GCM-encrypts the payload into
-   `build/cloudflare-embed/key.json` (gitignored). Only the **ciphertext** blob is written to disk; the
-   plaintext token is not. If no token env var is set, the step is a clean no-op (the normal keyless build).
-3. Build with `METIS_EMBED_CLOUDFLARE_KEY=1` set as well. `.github/workflows/release.yml` already sets this
-   for the mac/win release jobs, so with the account secrets configured in the repo the DMG/EXE embed the
-   credential **by default**; locally you set it explicitly, e.g.
-   `METIS_CLOUDFLARE_API_TOKEN=… METIS_CLOUDFLARE_ACCOUNT_ID=… METIS_EMBED_CLOUDFLARE_KEY=1 npm run dist`
-   (or `release:build:mac`, `dist:win`, `release:build:win`). This is a deliberate
-   **double opt-in**: the token env supplies the credential, and `METIS_EMBED_CLOUDFLARE_KEY=1` authorizes
-   packaging it. Without the second var, `scripts/check-embedded-cloudflare-key.mjs` refuses the package
-   outright rather than silently shipping a key nobody meant to embed. That same gate proves the packaged
-   blob is ciphertext (never a plaintext `proxyKey` field) and that the decrypted token appears **nowhere**
-   in the packaged app.
+2. **Packaging no longer embeds a key.** The build step that wrote `build/cloudflare-embed/key.json`
+   (`embed-cloudflare-key.mjs`) and its pre-ship probe are removed, and there is no opt-in any more.
+   `scripts/check-embedded-cloudflare-key.mjs` runs in every packaging chain and fails any package, or any
+   staged `build/cloudflare-embed/key.json`, that carries a key. A stale `key.json` on a build machine is
+   refused: delete it. Revoking the Worker's `embedded-default` label is an operator action outside this
+   repository.
 
 ### The encryption, and its honest limits
 
@@ -161,8 +148,8 @@ exactly once per profile. The decrypted value is never written to disk or logs a
 keystore's own ciphertext lands on disk. It never overwrites a key the user already has — their own paste
 (or an earlier seed) always wins, permanently, even across later updates.
 
-To rotate a leaked installer key without expanding its scope: `npm run rotate:embedded-keys`
-(see `docs/security/EMBEDDED-KEY-ROTATION.md`). That command never writes an account token.
+To retire an installer key that already shipped, remove its `embedded-default` entry from the Worker's
+`METIS_PROXY_KEYS` (see `docs/security/EMBEDDED-KEY-ROTATION.md`).
 
 ---
 

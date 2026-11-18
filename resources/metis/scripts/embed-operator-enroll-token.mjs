@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * embed-operator-enroll-token.mjs — build step that turns the Operator enrolment token into the ENCRYPTED
- * blob electron-builder packages (src/main/embedded-operator-enroll.ts reads it at runtime). Same pattern as
- * scripts/embed-cloudflare-key.mjs, and it reuses scripts/lib/embedded-cloudflare-crypto.mjs.
+ * blob electron-builder packages (src/main/embedded-operator-enroll.ts reads it at runtime). It uses
+ * scripts/lib/embedded-cloudflare-crypto.mjs.
  *
  * Reads the token ONLY from the environment, never from a file or from source:
  *   - METIS_OPERATOR_ENROLL_TOKEN        `METIS-ENR-1.<kid>.<secret>`

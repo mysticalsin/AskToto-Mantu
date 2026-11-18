@@ -78,7 +78,6 @@ function fixture(target: 'win' | 'mac' = 'win', arches = ['arm64']): Fixture {
   for (const name of [
     'check-packaged-runtime.mjs',
     'verify-packaged-sharp.mjs',
-    'lib/local-model-inventory.mjs',
     'lib/removed-local-ai-payload.mjs',
     'lib/mac-helper-privacy.mjs',
     'lib/qa-fault-hook.mjs'
@@ -95,10 +94,6 @@ function fixture(target: 'win' | 'mac' = 'win', arches = ['arm64']): Fixture {
     mkdirSync(dirname(destination), { recursive: true })
     copyFileSync(join(repo, 'resources', name), destination)
   }
-  put(
-    join(root, 'scripts/local-model-assets.mjs'),
-    `export const REPO_ROOT = ${JSON.stringify(root)}; export const LOCAL_MODEL_PAYLOAD = [];`
-  )
   const lock: Record<string, unknown> = {}
   function pkg(name: string, version: string, manifest: object, files: Record<string, string | Buffer>) {
     lock[`node_modules/${name}`] = { version }

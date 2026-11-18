@@ -68,13 +68,9 @@ to work, each with a graceful fallback — know about them so you're not surpris
    into `resources/models/`, `resources/asr/`, `resources/ort/`. It's idempotent (skips files already
    present before the final hash gate) and wired as `predist`/`prepack` so packaging always has them. Without
    running it, Listen still works in dev via a one-time CDN model download at runtime (see README's
-   "Known gaps"); run `npm run fetch-models` once if you want the bundled-model path locally. The
-   separate `npm run fetch:local-model` provisions the checksum-pinned Qwen3.5 0.8B payload, which exists so
-   `check-local-model.mjs` can re-hash it and prove the byte length and SHA-256 pinned in
-   `local-model-assets.mjs` are the real upstream file. Both are build-time operations, and neither ships:
-   the ASR models are installer assets, but the LLM weights are fetched on first run by
-   `src/main/llm/local-model-download.ts` (MQA-146) — an installed app does have a model downloader, and
-   only for these.
+   "Known gaps"); run `npm run fetch-models` once if you want the bundled-model path locally. No local
+   language model or llama runtime is provisioned or packaged: Local AI is removed, and
+   `check-packaged-runtime.mjs` fails any package that carries a `llama/`, `local-llm/` or `.gguf` payload.
 
 **Secrets/config in dev vs. prod** (`src/main/secrets.ts`): in dev (`!app.isPackaged`) or when
 `ASKTOTO_LOCAL_KEYSTORE` is set, secrets use a FILE backend — a per-install AES-256-GCM key persisted to

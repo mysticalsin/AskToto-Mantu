@@ -121,18 +121,6 @@ extraResources:
     to: win-ax
   - from: THIRD_PARTY_NOTICES.md
     to: THIRD_PARTY_NOTICES.md
-  # The existing compact Local AI default ships ready for offline opt-in. Copy only its reviewed
-  # model/projector pair, never another model, a partial download or a build cache. The post-package
-  # gate verifies this exact inventory and every immutable byte/hash, including after signing.
-  # Larger user-selected models remain optional downloads. Actual installers must still pass the
-  # unchanged 1.9 GiB release gate; no size estimate exempts a build from that check.
-  - from: resources/local-llm/LICENSE.QWEN3.5-APACHE-2.0.txt
-    to: local-llm/LICENSE.QWEN3.5-APACHE-2.0.txt
-  - from: resources/local-llm/models
-    to: local-llm/models
-    filter:
-      - qwen3.5-0.8b/model.gguf
-      - qwen3.5-0.8b/mmproj.gguf
   # Bundled ASR model weights — served via asr-model:// protocol (zero runtime download).
   # Populated by `npm run fetch-models` before packaging.
   - from: resources/models
@@ -172,15 +160,10 @@ extraResources:
   # Main verifies SHA-256 on load; a tampered file fails the ask out loud.
   - from: skills
     to: skills
-  # Optional, disclosed installer-embedded Cloudflare proxy key (docs/CLOUDFLARE.md, src/main/
-  # embedded-cloudflare-key.ts). build/cloudflare-embed/ is a real, always-present directory (tracked via
-  # .gitkeep) that is EMPTY on a normal build — electron-builder copies whatever it finds, so packaging
-  # never fails when there's nothing to embed. An operator who wants a fresh install to reach the default
-  # Cloudflare provider with zero paste-a-key setup sets METIS_PROXY_KEY at build time; the predist/prebuild
-  # step scripts/embed-cloudflare-key.mjs then writes an ENCRYPTED (AES-256-GCM) blob key.json here — the
-  # plaintext token is never written to disk. scripts/check-embedded-cloudflare-key.mjs gates every chain so
-  # the embed is never accidental (needs METIS_EMBED_CLOUDFLARE_KEY=1) and proves no plaintext token leaks
-  # into the package. The blob is OBFUSCATION, not secrecy — extractable with effort; see docs/CLOUDFLARE.md.
+  # build/cloudflare-embed/ is a real, always-present directory (tracked via .gitkeep) that stays EMPTY:
+  # no build step writes an embedded Cloudflare key any more, and src/main/embedded-cloudflare-key.ts
+  # is a no-op on an empty directory. scripts/check-embedded-cloudflare-key.mjs gates every chain and
+  # fails any package or staged tree that carries a key.json.
   - from: build/cloudflare-embed
     to: cloudflare-embed
   # Build-embedded Operator enrolment token (src/main/embedded-operator-enroll.ts). Same shape as the
@@ -245,24 +228,15 @@ mac:
   # in package.json, not pinned per-target here — the same reason mac.identity and directories.output are
   # kept out of this shared yml (see the note at the top). --universal builds arm64 and x64 separately and
   # lipos them, so every native sidecar must be provisioned for BOTH arches first; the check:ffmpeg /
-  # check:sherpa / check:llama / check-mac-helper gates in those chains are what enforce that.
-  # Pinned llama.cpp `llama-server` sidecar that powers Métis Local (on-device suggest/summary/vision) —
-  # mac binaries only (win ships its own build below via win.extraResources), so a mac package never
-  # carries the other platform's ~150 MB of dead-weight binaries. This tree holds BOTH mac arches
-  # (llama/mac/arm64 + llama/mac/x64): the mac target is universal, so one .app serves Intel and Apple
-  # Silicon, and upstream publishes per-arch archives rather than one fat binary. Populated by
-  # `npm run fetch:llama` (scripts/fetch-llama-server.mjs) before packaging; local-runtime.ts resolves
-  # process.resourcesPath/llama/mac/<process.arch> in a packaged build. No separate mac signing entry is needed:
-  # hardenedRuntime + entitlements below make electron-builder sign every executable/dylib it finds
-  # inside the packed .app, including this one — the same mechanism that already covers the ffmpeg
-  # sidecar above. electron-builder merges this list with the top-level extraResources.
+  # check:sherpa / check-mac-helper gates in those chains are what enforce that.
+  # No separate mac signing entry is needed for the sidecars below: hardenedRuntime + entitlements make
+  # electron-builder sign every executable/dylib it finds inside the packed .app, the same mechanism that
+  # covers the ffmpeg sidecar above. electron-builder merges this list with the top-level extraResources.
   extraResources:
-    - from: resources/llama/mac
-      to: llama/mac
     # metis-mac-helper Swift sidecar (Vision OCR + NSWorkspace frontmost watcher for background screen
     # context) — built by scripts/build-mac-helper.mjs, guarded by scripts/check-mac-helper.mjs in every
     # mac packaging chain. mac-helper.ts resolves it at process.resourcesPath/mac-helper. Signed by the
-    # same hardenedRuntime pass that covers llama-server/ffmpeg. The mas target inherits this list.
+    # same hardenedRuntime pass that covers ffmpeg. The mas target inherits this list.
     - from: resources/mac-helper
       to: mac-helper
     # Portable official Node so the managed Dust CLI can load keytar (Electron-as-node cannot).
@@ -277,11 +251,11 @@ mac:
   # here is exactly that: shipped once per arch under its own path, identical in both halves, and
   # selected at runtime rather than merged. metis-mac-helper needs no entry — it is already a fat
   # binary, which @electron/universal detects and skips on its own.
-  # managed-node is the same pattern as llama/ffmpeg: per-arch trees copied into BOTH
+  # managed-node is the same pattern as ffmpeg: per-arch trees copied into BOTH
   # universal halves, selected at runtime. Without this entry @electron/universal aborts:
   # Detected file "Contents/Resources/managed-node/darwin-arm64/bin/node" that's the same
   # in both x64 and arm64 builds (CI macOS package on 11dd883 / PR 164).
-  x64ArchFiles: '**/{@img,onnxruntime-node,sherpa-onnx-darwin-arm64,sherpa-onnx-darwin-x64,ffmpeg,llama,managed-node}/**'
+  x64ArchFiles: '**/{@img,onnxruntime-node,sherpa-onnx-darwin-arm64,sherpa-onnx-darwin-x64,ffmpeg,managed-node}/**'
   hardenedRuntime: true
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
@@ -357,13 +331,8 @@ win:
   target:
     - nsis      # → Metis-Setup-<version>.exe (installer)
     - portable  # → Metis-Portable-<version>.exe (no-install single exe)
-  # Pinned llama.cpp `llama-server` sidecar (win build only — vulkan + cpu variants; see mac.extraResources
-  # for why this is platform-scoped). Populated by `npm run fetch:llama` before packaging; local-runtime.ts
-  # resolves it at process.resourcesPath/llama/win/<vulkan|cpu> in a packaged build. electron-builder merges
-  # this list with the top-level extraResources.
+  # electron-builder merges this list with the top-level extraResources.
   extraResources:
-    - from: resources/llama/win
-      to: llama/win
     # Portable official Node so the managed Dust CLI can load keytar (Electron-as-node cannot).
     # Populated by scripts/fetch-managed-node.mjs before pack. The user never installs Node.
     - from: resources/managed-node/win-x64
