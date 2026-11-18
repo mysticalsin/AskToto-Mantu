@@ -655,7 +655,8 @@ jobs:
             resources/models
             resources/asr
             resources/ort
-          key: runtime-assets-${{ runner.os }}-${{ hashFiles('scripts/fetch-models.mjs', 'resources/runtime-assets-manifest.json') }}      - run: npm run dist
+          key: runtime-assets-${{ runner.os }}-${{ hashFiles('scripts/fetch-models.mjs', 'resources/runtime-assets-manifest.json') }}
+      - run: npm run dist
         env:
           # dist applies a complete ad-hoc signature for runtime verification; it is not Developer ID
           # signed/notarized and must never be substituted for release.yml's customer artifacts.
@@ -756,7 +757,8 @@ jobs:
             resources/models
             resources/asr
             resources/ort
-          key: runtime-assets-${{ runner.os }}-${{ hashFiles('scripts/fetch-models.mjs', 'resources/runtime-assets-manifest.json') }}      - run: npm run dist:win
+          key: runtime-assets-${{ runner.os }}-${{ hashFiles('scripts/fetch-models.mjs', 'resources/runtime-assets-manifest.json') }}
+      - run: npm run dist:win
       # AppX packaging only works on Windows runners (needs the Windows SDK). This verification job sets
       # no Windows certificate, so its EXE/AppX artifacts are unsigned and are not customer releases.
       - run: npm run dist:win:appx

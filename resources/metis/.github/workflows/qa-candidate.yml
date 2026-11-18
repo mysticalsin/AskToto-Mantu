@@ -206,7 +206,8 @@ jobs:
             resources/models
             resources/asr
             resources/ort
-          key: runtime-assets-${{ runner.os }}-${{ hashFiles('scripts/fetch-models.mjs', 'resources/runtime-assets-manifest.json') }}      # A stable identity keeps one designated requirement across candidates, so TCC grants persist.
+          key: runtime-assets-${{ runner.os }}-${{ hashFiles('scripts/fetch-models.mjs', 'resources/runtime-assets-manifest.json') }}
+      # A stable identity keeps one designated requirement across candidates, so TCC grants persist.
       # Without the secret the candidate is ad-hoc signed, and provenance says so.
       - name: Import the stable QA signing identity
         id: identity
@@ -321,7 +322,8 @@ jobs:
             resources/models
             resources/asr
             resources/ort
-          key: runtime-assets-${{ runner.os }}-${{ hashFiles('scripts/fetch-models.mjs', 'resources/runtime-assets-manifest.json') }}      # No signing secret reaches this job, so electron-builder leaves both installers unsigned.
+          key: runtime-assets-${{ runner.os }}-${{ hashFiles('scripts/fetch-models.mjs', 'resources/runtime-assets-manifest.json') }}
+      # No signing secret reaches this job, so electron-builder leaves both installers unsigned.
       - name: Build the lean win installers
         if: inputs.profile == 'lean'
         run: node scripts/lean-release.mjs win x64

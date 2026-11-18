@@ -37,18 +37,6 @@ V8 build — `docs/WINDOWS.md` states the rule and says outright there is no fla
 that the packaging chain compiles a **Swift** sidecar and needs Apple's toolchain for the DMG itself.
 So this is a macOS-only job, and this file is the whole of it.
 
-## Do NOT pre-stage the Mac binaries from Windows
-
-Tempting, and it does not work. `node scripts/fetch-llama-server.mjs mac` on Windows fails while
-unpacking, because Windows `tar.exe` cannot create the mac `.dylib` entries:
-
-```
-llama-b9957/libggml-cpu.0.dylib: Can't create '...': Invalid argument
-fetch-llama-server FAILED
-```
-
-(Verified on this repo, 2026-08-18.)
-
 ## One thing DOES need staging: the ffmpeg sidecars
 
 **Read this before Path A.** An earlier revision of this file said "nothing needs staging, start from
@@ -159,9 +147,7 @@ node scripts/check-ffmpeg-sidecar.mjs mac arm64
 node scripts/check-sherpa-platform.mjs mac arm64
 node scripts/provision-mac-natives.mjs
 node scripts/provision-electron-dist.mjs
-node scripts/fetch-llama-server.mjs mac && node scripts/check-llama-sidecar.mjs mac
 node scripts/build-mac-helper.mjs      && node scripts/check-mac-helper.mjs mac
-node scripts/fetch-local-model.mjs     && node scripts/check-local-model.mjs
 node scripts/fetch-speaker-model.mjs && node scripts/fetch-models.mjs
 npm run build:intelligence && npm run build
 
@@ -188,9 +174,7 @@ check-ffmpeg-sidecar mac arm64 / x64     VERIFY ONLY — stage these yourself (s
 check-sherpa-platform mac arm64 / x64    verify (provision-mac-natives supplies them)
 provision-mac-natives                    fetch
 provision-electron-dist                  fetch
-fetch-llama-server mac  → check-llama-sidecar mac
 build-mac-helper        → check-mac-helper mac      ← the Swift compile
-fetch-local-model       → check-local-model
 fetch-speaker-model     fetch-models                build:intelligence
 ```
 
@@ -200,7 +184,7 @@ Then `dist` itself runs:
 check:main-imports                    bytecode safety (no dynamic import in src/main)
 build                                 electron-vite → out/ (main compiled to .jsc)
 electron-builder --mac --universal    the package, arm64 + x64
-check-packaged-runtime mac            exact reviewed Qwen/ASR/llama/ffmpeg/sherpa + arch
+check-packaged-runtime mac            exact reviewed ASR/ffmpeg/sherpa + arch; no llama or local model
 check-update-metadata latest-mac.yml  the update feed matches what was built
 ```
 

@@ -254,8 +254,8 @@ jobs:
             resources/models
             resources/asr
             resources/ort
-          key: runtime-assets-${{ runner.os }}-${{ hashFiles('scripts/fetch-models.mjs', 'resources/runtime-assets-manifest.json') }}      # Release scripts fetch and verify every runtime asset before packaging. The compact Qwen default
-      # is embedded; only explicitly selected larger models retain a reviewed optional download path.
+          key: runtime-assets-${{ runner.os }}-${{ hashFiles('scripts/fetch-models.mjs', 'resources/runtime-assets-manifest.json') }}
+      # Release scripts fetch and verify every runtime asset before packaging.
       - run: npm run release:build:mac
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
@@ -368,8 +368,8 @@ jobs:
             resources/models
             resources/asr
             resources/ort
-          key: runtime-assets-${{ runner.os }}-${{ hashFiles('scripts/fetch-models.mjs', 'resources/runtime-assets-manifest.json') }}      # Release scripts fetch and verify every runtime asset before packaging. The compact Qwen default
-      # is embedded; only explicitly selected larger models retain a reviewed optional download path.
+          key: runtime-assets-${{ runner.os }}-${{ hashFiles('scripts/fetch-models.mjs', 'resources/runtime-assets-manifest.json') }}
+      # Release scripts fetch and verify every runtime asset before packaging.
       - run: npm run release:build:win
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN }}

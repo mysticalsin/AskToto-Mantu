@@ -613,8 +613,8 @@ export const SCENARIOS = Object.freeze({
     })
   }),
   // M2-0027 acceptance[4] via M2-0468: SIGKILL main with a live sidecar, relaunch, orphan reaped within 5 s of
-  // boot. The legacy rule is off in QA-identity bytes, so both platforms install promotable bytes. macOS
-  // requires the legacy-orphan row (a BLOCKED_EXTERNAL there is a PRECONDITION, not a PASS).
+  // boot. The legacy rule is off in QA-identity bytes, so both platforms install promotable bytes. Local AI is
+  // removed, so the real llama-server and legacy-orphan rows are retired and both platforms run the stand-in row.
   'sidecar-boot-reaper': Object.freeze({
     ticket: 'M2-0027',
     qaOnlyHook: false,
@@ -624,7 +624,7 @@ export const SCENARIOS = Object.freeze({
         variant: 'mac',
         artifact: 'candidate-mac',
         script: 'scripts/qa/sidecar-boot-reaper.mjs',
-        args: ({ app, report }) => [app, report, '--require-real-llama'],
+        args: ({ app, report }) => [app, report],
         report: 'sidecar-boot-reaper.json',
         isolatedProfiles: true
       }),
@@ -634,13 +634,7 @@ export const SCENARIOS = Object.freeze({
         script: 'scripts/qa/sidecar-boot-reaper.mjs',
         args: ({ app, report }) => [app, report],
         report: 'sidecar-boot-reaper.json',
-        isolatedProfiles: true,
-        notCovered: Object.freeze([
-          Object.freeze({
-            row: 'legacyOrphan',
-            reason: 'The legacy-orphan proof runs on macOS only; the report marks it BLOCKED_EXTERNAL.'
-          })
-        ])
+        isolatedProfiles: true
       })
     })
   }),

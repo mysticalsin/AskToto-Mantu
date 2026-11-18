@@ -34,7 +34,7 @@ import { homedir } from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { composeLockedAppendix } from './lock-mode-skills.mjs'
 import { get as httpsGet } from 'node:https'
-import { execFileSync, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = join(__dirname, '..')
@@ -334,18 +334,9 @@ function resolveBinary() {
         // universal package, and this bench spawns the binary, so only the running arch can execute.
         [join(base, 'mac', process.arch, 'llama-server')]
       : [join(base, 'win', 'vulkan', 'llama-server.exe'), join(base, 'win', 'cpu', 'llama-server.exe')]
-  let found = candidates.find((p) => existsSync(p))
-  if (!found) {
-    console.log(`[prove-local-ttft] llama-server binary missing — running fetch-llama-server.mjs ${platform}...`)
-    // process.execPath, not a bare `node`: bare names resolve through PATH only, so this would either
-    // ENOENT or re-enter a DIFFERENT Node than the one running this bench.
-    execFileSync(process.execPath, [join(REPO_ROOT, 'scripts', 'fetch-llama-server.mjs'), platform], {
-      cwd: REPO_ROOT,
-      stdio: 'inherit'
-    })
-    found = candidates.find((p) => existsSync(p))
-  }
-  if (!found) throw new Error(`llama-server binary still missing after fetch-llama-server.mjs ${platform}.`)
+  const found = candidates.find((p) => existsSync(p))
+  // Local AI is removed: no build step provisions the sidecar any more, so a missing binary is final.
+  if (!found) throw new Error(`llama-server binary missing under resources/llama (${platform}); no build provisions it any more.`)
   return { path: found, platform }
 }
 
