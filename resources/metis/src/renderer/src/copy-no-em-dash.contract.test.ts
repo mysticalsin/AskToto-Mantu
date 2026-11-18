@@ -46,6 +46,10 @@ const MODULES = [
   './components/DealDecisionForm',
   './components/ImportQueue',
   './components/OverlayPeek',
+  './components/live-coach/LiveCoachMount',
+  './components/live-coach/CueCard',
+  './components/live-coach/LiveCoachPanel',
+  './components/live-coach/LiveCoachStrip',
   '../../../intelligence/src/App'
 ]
 

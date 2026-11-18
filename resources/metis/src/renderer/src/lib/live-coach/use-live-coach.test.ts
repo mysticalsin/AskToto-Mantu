@@ -1,0 +1,214 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { TranscriptLine } from '@shared/transcript-line'
+import { mountComponent, type Mounted } from '../../test-helpers/hook-runtime'
+import { coachEnabled, useLiveCoach, type LiveCoachApi, type LiveCoachInput } from './use-live-coach'
+
+vi.mock('react', async (original) =>
+  (await import('../../test-helpers/hook-runtime')).installHookRuntime(await original<typeof import('react')>())
+)
+
+const SETTINGS = { liveCoach: true, liveCoachIntensity: 'standard' } as const
+const SECOND = 1000
+
+let latest: LiveCoachApi
+const Harness = (input: LiveCoachInput): null => {
+  latest = useLiveCoach(input)
+  return null
+}
+
+let coachCue: 'allow' | 'defer'
+let getQuietPolicy: ReturnType<typeof vi.fn>
+let quietOutputOffer: ReturnType<typeof vi.fn>
+let mounted: Mounted<LiveCoachInput> | null
+
+const you = (text: string, ago: number): TranscriptLine => ({ speaker: 'you', text, t: Date.now() - ago })
+/** About 100 seconds of one person talking, the newest line 2 seconds old. */
+const monologue = (): TranscriptLine[] => [
+  you('So here is the first part', 100 * SECOND),
+  you('and then the second part', 70 * SECOND),
+  you('and then the third part', 40 * SECOND),
+  you('and finally the fourth part', 2 * SECOND)
+]
+
+function input(over: Partial<LiveCoachInput> = {}): LiveCoachInput {
+  return {
+    lines: [],
+    listening: true,
+    capturing: true,
+    paused: false,
+    error: null,
+    meetingStartMs: Date.now() - 10 * 60 * SECOND,
+    plannedEndMs: null,
+    settings: SETTINGS,
+    orgCoachingOff: false,
+    ...over
+  }
+}
+async function start(over: Partial<LiveCoachInput> = {}): Promise<Mounted<LiveCoachInput>> {
+  mounted = mountComponent(Harness, input(over))
+  await mounted.settle()
+  return mounted
+}
+/** Lets the clock run for `ms`, one tick at a time, then lets the hook render. */
+async function run(ms: number): Promise<void> {
+  await vi.advanceTimersByTimeAsync(ms)
+  await mounted?.settle()
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'Date'] })
+  vi.setSystemTime(new Date('2026-11-18T15:00:00Z'))
+  coachCue = 'allow'
+  getQuietPolicy = vi.fn(async () => ({ coachCue }))
+  quietOutputOffer = vi.fn(async () => ({}))
+  mounted = null
+  vi.stubGlobal('window', { toto: { getQuietPolicy, quietOutputOffer } })
+})
+afterEach(() => {
+  mounted?.unmount()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+describe('coachEnabled', () => {
+  it('is off when there are no settings yet', () => {
+    expect(coachEnabled(null, false)).toBe(false)
+  })
+
+  it('is off when the organisation turned coaching off', () => {
+    expect(coachEnabled({ liveCoach: true }, true)).toBe(false)
+  })
+
+  it('is off when the person turned it off', () => {
+    expect(coachEnabled({ liveCoach: false }, false)).toBe(false)
+  })
+
+  it('is on when the setting is on and the organisation allows it', () => {
+    expect(coachEnabled({ liveCoach: true }, false)).toBe(true)
+  })
+})
+
+describe('useLiveCoach', () => {
+  it('shows a pace cue after a 100 second monologue', async () => {
+    const m = await start()
+    m.update({ lines: monologue() })
+    await run(2 * SECOND)
+    expect(latest.state.status).toBe('on')
+    expect(latest.state.arbiter.visible?.type).toBe('pace')
+  })
+
+  it('takes the cue away after 20 seconds', async () => {
+    const m = await start()
+    m.update({ lines: monologue() })
+    await run(2 * SECOND)
+    expect(latest.state.arbiter.visible).not.toBeNull()
+    await run(20 * SECOND)
+    expect(latest.state.arbiter.visible).toBeNull()
+    expect(latest.state.arbiter.feedback.timedOut).toBe(1)
+  })
+
+  it('clears the cue on done() and counts it', async () => {
+    const m = await start()
+    m.update({ lines: monologue() })
+    await run(2 * SECOND)
+    latest.done()
+    await m.settle()
+    expect(latest.state.arbiter.visible).toBeNull()
+    expect(latest.state.arbiter.feedback.done).toBe(1)
+  })
+
+  it('counts notUseful()', async () => {
+    const m = await start()
+    m.update({ lines: monologue() })
+    await run(2 * SECOND)
+    latest.notUseful()
+    await m.settle()
+    expect(latest.state.arbiter.visible).toBeNull()
+    expect(latest.state.arbiter.feedback.notUseful).toBe(1)
+  })
+
+  it('starts clean each time listening starts', async () => {
+    const commitment = [you('I will send the deck tomorrow', 3 * SECOND)]
+    const m = await start({ lines: commitment })
+    await run(2 * SECOND)
+    expect(latest.state.captures).toHaveLength(1)
+    m.update({ listening: false })
+    await m.settle()
+    m.update({ listening: true })
+    await m.settle()
+    expect(latest.state.captures).toHaveLength(0)
+  })
+
+  it('holds cues while quiet, says so, and offers the held cue to Quiet mode once', async () => {
+    coachCue = 'defer'
+    const m = await start()
+    m.update({ lines: monologue() })
+    await run(5 * SECOND)
+    expect(latest.state.status).toBe('paused-quiet')
+    expect(latest.state.arbiter.visible).toBeNull()
+    expect(quietOutputOffer).toHaveBeenCalledTimes(1)
+    expect(quietOutputOffer).toHaveBeenCalledWith('coachCue')
+  })
+
+  it('shows the held cue once quiet ends', async () => {
+    coachCue = 'defer'
+    const m = await start()
+    m.update({ lines: monologue() })
+    await run(3 * SECOND)
+    expect(latest.state.arbiter.visible).toBeNull()
+    coachCue = 'allow'
+    await run(2 * SECOND)
+    expect(latest.state.status).toBe('on')
+    expect(latest.state.arbiter.visible?.type).toBe('pace')
+  })
+
+  it('pauses on request: paused-user, no visible cue, and Resume brings it back', async () => {
+    const m = await start()
+    m.update({ lines: monologue() })
+    await run(2 * SECOND)
+    expect(latest.state.arbiter.visible).not.toBeNull()
+    latest.togglePause()
+    await m.settle()
+    expect(latest.userPaused).toBe(true)
+    expect(latest.state.status).toBe('paused-user')
+    expect(latest.state.arbiter.visible).toBeNull()
+    latest.togglePause()
+    await m.settle()
+    expect(latest.userPaused).toBe(false)
+    expect(latest.state.status).toBe('on')
+  })
+
+  it('reports a paused transcript when capture never starts', async () => {
+    await start({ capturing: false })
+    await run(12 * SECOND)
+    expect(latest.state.status).toBe('paused-transcript')
+  })
+
+  it('is off when the setting is off', async () => {
+    await start({ settings: { liveCoach: false, liveCoachIntensity: 'standard' } })
+    await run(2 * SECOND)
+    expect(latest.state.status).toBe('off')
+  })
+
+  it('does not read the quiet policy when not listening', async () => {
+    await start({ listening: false })
+    await run(5 * SECOND)
+    expect(getQuietPolicy).not.toHaveBeenCalled()
+  })
+
+  it('stops its clock on unmount', async () => {
+    await start()
+    await run(2 * SECOND)
+    mounted?.unmount()
+    getQuietPolicy.mockClear()
+    await vi.advanceTimersByTimeAsync(5 * SECOND)
+    expect(getQuietPolicy).not.toHaveBeenCalled()
+  })
+
+  it('reads the quiet policy at most once per second', async () => {
+    await start()
+    getQuietPolicy.mockClear()
+    await run(10 * SECOND)
+    expect(getQuietPolicy.mock.calls.length).toBeLessThanOrEqual(10)
+  })
+})
