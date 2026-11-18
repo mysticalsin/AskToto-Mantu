@@ -955,7 +955,15 @@ import {
   type ProviderId,
   type ProviderDef
 } from '@shared/providers'
-import { allowCrossProviderFailover, askMetrics, gateWithOnDevice, pickPrimaryProvider, planAsk } from './ask-route'
+import {
+  allowCrossProviderFailover,
+  askMetrics,
+  gateWithOnDevice,
+  isCompanyAskRoute,
+  pickCompanyFailover,
+  pickPrimaryProvider,
+  planAsk
+} from './ask-route'
 import { HedgeRace, HEDGE_DELAY_MS, HEDGE_DELAY_SUGGEST_MS, type HedgeLeg } from './llm/hedge'
 import { ThinkStripper } from './llm/think-strip'
 import { redactSecrets } from '@shared/redact'
@@ -7432,6 +7440,7 @@ function registerIpc(): void {
           if (isDustChatForbidden(p, req.providerOverride === 'dust')) return false
           // No on-device model ships: the 'local' id is never a candidate.
           if (p === 'local') return false
+          if (!isCompanyAskRoute(p, PROVIDERS[p].kind, operatorFundedProviders())) return false
           return (
             (!allowed || allowed.includes(p)) &&
             (PROVIDERS[p].kind === 'cli'
@@ -7458,21 +7467,14 @@ function registerIpc(): void {
         // is about to 429 (usage-headroom.ts). Fail-open — unknown headroom never demotes — and folded into
         // the `healthy` filter ONLY, so a budget-blocked provider is still reachable as the last resort below.
         const budgetBlocked = (p: ProviderId): boolean => s.resilience.budgetPreempt && isBudgetExhausted(p)
-        // OPERATOR.md order 2: the other connected CLI is next after last-clicked quota / rate limit.
-        const cliNext = workingCliOrder({
-          cliConnected: s.cliConnected,
-          lastClickedCli: s.lastClickedCli,
-          allowed
-        }).find((p) => eligible(p) && !isCoolingDown(p) && !budgetBlocked(p))
-        if (cliNext) return cliNext
-        const fundedNext = operatorFundedProviders().find(
-          (p) =>
-            p in PROVIDERS &&
-            eligible(p as ProviderId) &&
-            !isCoolingDown(p as ProviderId) &&
-            !budgetBlocked(p as ProviderId)
-        )
-        if (fundedNext) return fundedNext as ProviderId
+        // OPERATOR.md order 2: the other connected CLI is next after last-clicked quota / rate limit, then Operator.
+        const companyNext = pickCompanyFailover({
+          cliOrder: workingCliOrder({ cliConnected: s.cliConnected, lastClickedCli: s.lastClickedCli, allowed }),
+          funded: operatorFundedProviders(),
+          eligible,
+          usable: (p) => !isCoolingDown(p) && !budgetBlocked(p)
+        })
+        if (companyNext) return companyNext
         // MQA-003: prefer a provider whose credentials have NOT just been rejected and that has budget left.
         const healthy = order.find((p) => eligible(p) && !isCoolingDown(p) && !budgetBlocked(p))
         if (healthy) return healthy

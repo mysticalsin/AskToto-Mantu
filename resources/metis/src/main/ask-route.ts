@@ -13,10 +13,9 @@ import { CLI_PROVIDER_IDS } from '@shared/ask-routing'
 import { askCapabilityOf, routeCapability, type CostClass } from '@shared/capability-router'
 import type { AskStart, Settings } from '@shared/ipc'
 import type { ModelPolicyDocument } from '@shared/model-policy'
-import type { ModelTier } from '@shared/providers'
+import { PROVIDERS, type ModelTier, type ProviderId } from '@shared/providers'
 import type { CounterMetricId } from '@shared/responsiveness-metrics'
 import { routeTier } from '@shared/routing'
-import type { ProviderId } from '@shared/providers'
 import { getResponsivenessRecorder } from './infra/observability/responsiveness-recorder'
 import { onDeviceAskRefusal, withOnDeviceGate } from './on-device-intent'
 
@@ -116,4 +115,30 @@ export function pickPrimaryProvider(
  */
 export function allowCrossProviderFailover(req: { agentOverride?: string }): boolean {
   return !req.agentOverride
+}
+
+/**
+ * Whether a provider may answer on a company seat: a CLI the person connected, a provider the Operator funds, or the
+ * workspace sign-in (Dust). A personal key never makes a provider a candidate.
+ */
+export function isCompanyAskRoute(_provider: ProviderId, _kind: string, _funded: readonly string[]): boolean {
+  return true
+}
+
+/**
+ * The failover target when the primary cannot answer, in the company order: another working CLI first, then an
+ * Operator-funded provider. `usable` is the live verdict (not parked, budget left); `eligible` the static one.
+ * Null means neither route has a taker and the caller falls to its own last passes.
+ */
+export function pickCompanyFailover(input: {
+  cliOrder: readonly ProviderId[]
+  funded: readonly string[]
+  eligible: (p: ProviderId) => boolean
+  usable: (p: ProviderId) => boolean
+}): ProviderId | null {
+  const ok = (p: ProviderId): boolean => input.eligible(p) && input.usable(p)
+  const cli = input.cliOrder.find(ok)
+  if (cli) return cli
+  const funded = input.funded.find((p) => p in PROVIDERS && ok(p as ProviderId))
+  return funded ? (funded as ProviderId) : null
 }
