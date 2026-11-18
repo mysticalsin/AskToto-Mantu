@@ -34,6 +34,11 @@ export function armSlowNotice(onSlow: () => void, ms = HISTORY_DEGRADED_MS): () 
   return () => clearTimeout(timer)
 }
 
+/** The line shown in place of the list: a search with no hits, or no saved meetings at all. */
+export function emptyHistoryCopy(query: string): string {
+  return query.trim() ? 'No matching meetings.' : 'No meetings saved yet. Finish one with End & review.'
+}
+
 /** What the list area shows: 'blank' leaves it to the banner rather than claim there are no meetings. */
 export type ListBody = 'spinner' | 'rows' | 'empty' | 'blank'
 

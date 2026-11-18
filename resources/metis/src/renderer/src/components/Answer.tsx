@@ -146,6 +146,8 @@ export const Answer = memo(function Answer({
   askId?: string
   /** The right-edge dock has a fixed narrow reading surface; its footer must wrap inside that surface. */
   variant?: 'default' | 'sidecar'
+  /** How the run ended (AnswerState.completion); 'incomplete' without an error means the person stopped it. */
+  completion?: 'pending' | 'complete' | 'incomplete'
 }): JSX.Element {
   const [copied, flashCopied] = useFlash(1500)
   const [copyError, setCopyError] = useState<string | null>(null)
