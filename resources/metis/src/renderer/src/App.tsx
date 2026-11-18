@@ -117,6 +117,7 @@ import { useConversationMemory } from './lib/conversation-memory'
 import { savedRecapMode, useModesUsed } from './lib/modes-used'
 import { useAppSoundCues } from './lib/app-sound-cues'
 import { useAddKeyNudgeExpired } from './lib/add-key-nudge'
+import { toggleScreenShareVisibility } from './lib/screen-share-visibility'
 import { resolveReviewRecap } from './lib/review-recap'
 import { engineFallbackPatch, useWebgpuFallbackNote } from './lib/asr-fallback-notes'
 import { useEscapeKeyListener, useSettingsShortcut, useSettingsWindowMode } from './lib/overlay-window-effects'
@@ -2903,10 +2904,7 @@ export function App(): JSX.Element {
   // It does NOT touch privateView (whether Métis captures YOUR screen for screen questions) — that's a
   // separate, less-frequent switch in Settings → Privacy, kept off the bar to avoid conflating the two.
   const onToggleStealth = useCallback(() => {
-    const nextHidden = !(settings?.contentProtection ?? true) // contentProtection true = hidden from shares
-    void patch({ contentProtection: nextHidden })
-    // Hiding from a screen-share is invisible on the user's OWN screen, so confirm the toggle explicitly.
-    setVisibilityToast(nextHidden ? 'hidden' : 'visible')
+    void toggleScreenShareVisibility(settings?.contentProtection ?? true, patch, setVisibilityToast)
   }, [patch, settings?.contentProtection])
   const onTogglePanel = useCallback(() => {
     void (async () => {
