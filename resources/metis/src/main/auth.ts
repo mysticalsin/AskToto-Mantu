@@ -3,11 +3,12 @@ import { createServer } from 'node:http'
 import { readFileSync, writeFileSync, existsSync, renameSync, rmSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
-import type { PublicClientApplication } from '@azure/msal-node'
+import type { ICachePlugin, PublicClientApplication, TokenCacheContext } from '@azure/msal-node'
 import type { AuthStatus, SignInResult } from '@shared/ipc'
 import { setSettings } from './store'
 import { auditLog, mainLog, setAuditActor } from './logger'
 import { useFileBackend, encryptSecret, decryptSecret } from './secrets'
+import { EMPTY_TOKEN_CACHE, tokenCacheHasEntries } from './auth-token-cache'
 import { adminManagedConfigPath, readTrustedAdminManaged } from './win-security'
 import { authEnforced, noSsoAccessAllowed } from './auth-enforcement'
 import {
@@ -204,15 +205,14 @@ function writeSecretFileAtomically(path: string, blob: Buffer, bestEffort = fals
  * This is what lets a Graph access token survive past the interactive sign-in so getGraphToken()
  * can acquireTokenSilent later (e.g. to read the calendar). Never logged.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function makeCachePlugin(): any {
+export function makeCachePlugin(): ICachePlugin {
+  let cacheFileRead = false // set by beforeCacheAccess; afterCacheAccess never creates the file for an emptied store
   return {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    beforeCacheAccess: async (ctx: any): Promise<void> => {
+    beforeCacheAccess: async (ctx: TokenCacheContext): Promise<void> => {
+      let json: string | null = null
       try {
         const buf = readFileSync(msalCachePath())
-        let json: string | null = null
-
+        cacheFileRead = true
         if (useFileBackend()) {
           try {
             json = decryptSecret(buf)
@@ -242,16 +242,16 @@ function makeCachePlugin(): any {
             /* not AES-GCM either, or the file key is unrecoverable */
           }
         }
-        if (json !== null) ctx.tokenCache.deserialize(json)
       } catch {
-        /* no cache yet — start empty */
+        cacheFileRead = false // no cache yet, or sign-out removed it
       }
+      ctx.tokenCache.deserialize(json ?? EMPTY_TOKEN_CACHE) // disk is the authority, see auth-token-cache.ts
     },
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    afterCacheAccess: async (ctx: any): Promise<void> => {
+    afterCacheAccess: async (ctx: TokenCacheContext): Promise<void> => {
       if (!ctx.cacheHasChanged) return
       try {
         const json = ctx.tokenCache.serialize()
+        if (!cacheFileRead && !tokenCacheHasEntries(json)) return
         const blob = useFileBackend()
           ? encryptSecret(json)
           : safeStorage.isEncryptionAvailable()
