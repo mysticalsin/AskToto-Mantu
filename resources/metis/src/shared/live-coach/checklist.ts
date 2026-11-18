@@ -26,6 +26,17 @@ const TIMELINE: readonly RegExp[] = [
 
 export type LocalChecklist = Partial<Record<ChecklistItem, { t: number; quote: string }>>
 
+/** The first date phrase in the text, as written ("by Friday"), or null. */
+export function findDatePhrase(text: string): string | null {
+  const plain = text.replace(/[‘’]/g, "'")
+  let first: RegExpExecArray | null = null
+  for (const re of TIMELINE) {
+    const match = re.exec(plain)
+    if (match && (first === null || match.index < first.index)) first = match
+  }
+  return first ? text.slice(first.index, first.index + first[0].length) : null
+}
+
 function firstSentence(text: string, matches: (s: string) => boolean): string | null {
   for (const sentence of splitSentences(text)) {
     if (matches(sentence.replace(/[‘’]/g, "'"))) return sentence.slice(0, MAX_QUOTE_CHARS)

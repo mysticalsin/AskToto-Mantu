@@ -35,7 +35,8 @@ import { LicenseGate } from './components/LicenseGate'
 import type { VisibilityToastState } from './components/VisibilityToast'
 import { OverlayToasts } from './components/OverlayToasts'
 import { LiveCoachMount } from './components/live-coach/LiveCoachMount'
-import { useLiveCoach } from './lib/live-coach/use-live-coach'
+import type { CoachState } from '@shared/live-coach/engine'
+import { coachEnabled, useLiveCoach } from './lib/live-coach/use-live-coach'
 import { useOrgCoachingOff } from './lib/live-coach/use-org-coaching'
 import { CloudSpeechConsentPrompt } from './components/CloudSpeechConsentPrompt'
 import { QuickActions, type QuickKind } from './components/QuickActions'
@@ -376,9 +377,8 @@ export function App(): JSX.Element {
   // snapshot now refreshes on the next natural window focus, so the dead-key notice still arrives — just
   // not as a stinger on the answer.
   const followup = useAsk() // Review screen's follow-up draft — must NOT reuse `ask`, which already holds the recap there
-  // Cold Calling Mode (see maybeFireRecap + generateBookMeetings below): end-of-call coaching, fired
-  // automatically alongside the recap, and the manual "Book meetings" outreach draft built from it.
-  // Separate instances so neither can clobber the recap or each other.
+  // Cold Calling Mode (see maybeFireRecap + generateBookMeetings below): end-of-call coaching, fired with the recap,
+  // and the manual "Book meetings" outreach draft built from it. Separate instances so neither clobbers the recap.
   const coaching = useAsk()
   const booking = useAsk()
   // Generates a recap for a SAVED meeting (an import just finished, or the retroactive "Generate recap"
@@ -558,17 +558,23 @@ export function App(): JSX.Element {
     meetingStartRef,
     signedIn: !!auth.status?.signedIn
   })
+  const orgCoachingOff = useOrgCoachingOff()
   const coach = useLiveCoach({
     lines: listen.lines,
     listening: listen.listening,
     capturing: listen.capturing,
     paused: listen.paused,
     error: listen.error,
+    recognizerLive: listen.ready || listen.loading,
     meetingStartMs: meetingStartRef.current,
     plannedEndMs: null,
     settings,
-    orgCoachingOff: useOrgCoachingOff()
+    orgCoachingOff
   })
+  // The coach's last state while recording: Review reads it after the call ends.
+  const coachSnapshotRef = useRef<Pick<CoachState, 'checklist' | 'captures'> | null>(null)
+  if (listen.listening) coachSnapshotRef.current = coach.state
+  const coachOn = coachEnabled(settings, orgCoachingOff)
   const meetingPauseRef = useRef(freshMeetingPauseClock())
   // Exact live-recap ownership: only a run id paired with this meeting start may turn the carried-over answer text into saved notes.
   const liveRecapTargetRef = useRef<RecapPersistTarget | null>(null)
@@ -2126,9 +2132,8 @@ export function App(): JSX.Element {
     settings?.providerModels
   ])
 
-  // Cold Calling Mode "Book meetings": drafts outreach for everyone in the coaching notes' "People to invite or
-  // send to". Manual click only (Review's Book meetings / Redo chip): it can reach a real scheduling tool via
-  // Dust. Same base-Dust-agent routing as generateFollowup.
+  // Cold Calling Mode "Book meetings": drafts outreach for everyone in the coaching notes' "People to invite or send
+  // to". Manual click only (Review's Book meetings / Redo chip): it can reach a real scheduling tool via Dust.
   const generateBookMeetings = useCallback(() => {
     const notes = coaching.answer?.text ?? ''
     if (!notes.trim()) return
@@ -2371,8 +2376,7 @@ export function App(): JSX.Element {
       // A fresh meeting never inherits whatever ordinary answer happened to be visible before Stop.
       priorText: ''
     }
-    // Cold Calling Mode's end-of-call coaching rides the same trigger as the recap (a real, non-empty,
-    // provider-ready transcript) but is its own ask so a coaching failure can never blank the recap.
+    // Cold Calling end-of-call coaching rides the recap's trigger but is its own ask, so a failure never blanks the recap.
     if (mode === 'cold-call') generateColdCallCoaching()
   }, [
     listen.listening,
@@ -3696,6 +3700,7 @@ export function App(): JSX.Element {
             : retryLiveRecap
         }
         mcpConnections={settings?.mcpConnections ?? []}
+        coach={{ enabled: coachOn, snapshot: pm ? null : coachSnapshotRef.current }}
         finishingTranscript={listen.listening}
         onOpenFolder={async () => {
           // openMeetingsFolder resolves to a non-empty error string on failure (folder missing/moved,
@@ -3778,7 +3783,9 @@ export function App(): JSX.Element {
     booking.answer,
     generateBookMeetings,
     updateRecapManually,
-    navigationGuard
+    navigationGuard,
+    listen.listening,
+    coachOn
   ])
   const answerBody = useMemo(() => {
     if (!(capturing || captureError || ask.answer)) return null

@@ -63,6 +63,7 @@ import {
 } from '../lib/review-push-memory'
 import { PUSH_FAILED_COPY, REPLACE_EDITED_NOTES_CONFIRMATION } from './review/review-confirmations'
 import { ReviewClickupSection } from './review/ReviewClickupSection'
+import { ReviewCoachMount, type ReviewCoachInput } from './review/ReviewCoachMount'
 import { ReviewDebrief } from './review/ReviewDebrief'
 import { useClickupPush } from './review/useClickupPush'
 import { useConfirm } from '../ui/confirm-context'
@@ -94,17 +95,10 @@ export {
 export type { EditedRecap } from './review/review-recap'
 
 /**
- * MQA-092 — a push that landed before the meeting had a file yet.
- *
- * The push panel needs only `recapText`, not a saved path, and a LIVE meeting's `savedPath` stays null
- * until autosave lands — which can be deferred behind up to 5 retries with backoff. A push in that
- * window has nothing to stamp the marker onto, so without this it is remembered for the session and
- * forgotten at quit: the one case where the durable half would silently not apply.
- *
- * One slot, because only the live meeting can have a null savedPath and there is only ever one of those.
- * The flush below is guarded on the fingerprint matching the CURRENT payload, which makes writing it to
- * the wrong file impossible by construction: navigate to a different meeting and its payload hashes
- * differently, so nothing is written.
+ * MQA-092 — a push that landed before the meeting had a file yet. A LIVE meeting's `savedPath` stays null until
+ * autosave lands (up to 5 retries with backoff), so a push in that window has nothing to stamp the durable marker
+ * onto and would be forgotten at quit. One slot suffices: only the live meeting can have a null savedPath. The flush
+ * is guarded on the fingerprint matching the CURRENT payload, so writing to the wrong file is impossible.
  */
 let pendingCrmMarker: string | null = null
 
@@ -148,7 +142,8 @@ export const Review = memo(function Review({
   onDirtyChange,
   recapUnavailable,
   finishingTranscript,
-  coldCall
+  coldCall,
+  coach
 }: {
   /** Built-in or custom mode: picks the recap section layout (sales vs recruiting vs meeting, etc.). */
   mode?: string
@@ -217,22 +212,21 @@ export const Review = memo(function Review({
   /** Mirrors recapDirty (below) up to the owner (App) so its global Escape handler can gate on the same
    *  unsaved-edit check this component's own in-panel exits already run. Called with `false` on unmount. */
   onDirtyChange?: (dirty: boolean, save?: () => Promise<boolean>) => void
-  /** Live session only: the recap was deliberately skipped (no AI provider configured) instead of being
-   *  fired and left to fail with a red error. Shown in place of the "writing detailed notes…" spinner,
-   *  which would otherwise spin forever since no recap request was ever sent. */
+  /** Live session only: the recap was deliberately skipped (no AI provider configured) instead of failing with a
+   *  red error. Shown in place of the "writing detailed notes…" spinner, which would otherwise spin forever. */
   recapUnavailable?: { message: string; onOpenSettings?: () => void }
-  /** Live stop is still draining the last ASR windows — show "Finishing transcript…" instead of
-   *  pretending the LLM is already writing notes. */
+  /** Live stop is still draining the last ASR windows: show "Finishing transcript…", not "writing notes". */
   finishingTranscript?: boolean
-  /** Cold Calling Mode only (live session, see App.tsx maybeFireRecap): end-of-call coaching, fired
-   *  automatically alongside the recap, plus the manual "Book meetings" action drafted from it. Session-
-   *  only — not persisted, so a reopened past cold call never carries this. */
+  /** Cold Calling Mode only (live session, see App.tsx maybeFireRecap): end-of-call coaching, fired with the
+   *  recap, plus the manual "Book meetings" action drafted from it. Session-only: a reopened cold call has none. */
   coldCall?: {
     coaching: AnswerState | null
     onRetryCoaching?: () => void
     booking: AnswerState | null
     onBookMeetings: () => void
   }
+  /** Live Coach scorecard: whether it may show, and the coach's notes for a call just recorded (null when reopened). */
+  coach?: ReviewCoachInput
 }): JSX.Element {
   const askToConfirm = useConfirm()
   const [copied, flashCopied] = useFlash(1500)
@@ -241,9 +235,8 @@ export const Review = memo(function Review({
   const [exportError, setExportError] = useState<string | null>(null)
   const [transcriptOpen, setTranscriptOpen] = useState(!!showTranscript)
   useEffect(() => setTranscriptOpen(!!showTranscript), [showTranscript])
-  // Task MI-5 — confidential flag: excludes this meeting from every published wiki surface. Local state
-  // seeded from the `confidential` prop (the meeting's actual saved value for a reopened past meeting;
-  // false for a just-ended live one) and updated optimistically on toggle.
+  // Task MI-5 — confidential flag: excludes this meeting from every published wiki surface. Local state seeded
+  // from the `confidential` prop (the saved value for a reopened meeting, false for a live one), updated on toggle.
   const [confidentialFlag, setConfidentialFlag] = useState(!!confidential)
   const [confidentialBusy, setConfidentialBusy] = useState(false)
   // Q07 (D4-1): why the last change did not fully take, and the value a retry should aim for.
@@ -1040,9 +1033,16 @@ export const Review = memo(function Review({
           layout for anyone else; dismissible; blocks no other Review interaction. */}
       <ReviewEntityStrip file={savedPath} />
 
-      {/* 90-SECOND DEBRIEF: live reviews only, and never for a summary-only meeting (it keeps no transcript to
-          attach it to). */}
+      {/* 90-SECOND DEBRIEF: live reviews only, never for a summary-only meeting (no transcript to attach it to). */}
       {savedPath && !meetingMeta && !summaryOnly && <ReviewDebrief key={savedPath} savedPath={savedPath} />}
+      <ReviewCoachMount
+        lines={lines}
+        startedAt={startedAt ?? 0}
+        savedPath={savedPath}
+        meetingTitle={meetingMeta?.title ?? null}
+        coach={coach}
+        onOpenTranscript={() => setTranscriptOpen(true)}
+      />
 
       <section ref={summaryRef} tabIndex={-1} aria-live="polite" aria-atomic="false">
         <div className="mb-1.5 flex items-center justify-between">

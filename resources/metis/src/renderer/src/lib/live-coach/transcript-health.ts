@@ -21,6 +21,6 @@ export function transcriptHealth(i: TranscriptHealthInput): TranscriptHealth {
 }
 
 /** The speech recognizer is neither ready nor loading although audio has been open past the grace period. */
-export function recognizerFailed(_i: { capturing: boolean; live: boolean; listeningForMs: number }): boolean {
-  return false
+export function recognizerFailed(i: { capturing: boolean; live: boolean; listeningForMs: number }): boolean {
+  return i.capturing && !i.live && i.listeningForMs > RECOGNIZER_GRACE_MS
 }

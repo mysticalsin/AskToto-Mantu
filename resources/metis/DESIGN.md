@@ -247,7 +247,7 @@ Copy, English in this release:
 | Captured, empty | Nothing captured yet. |
 | Strip | {p}% you, {done} of 7, {n} commitments (button: Open coach / Close coach) |
 | Settings title | Live coach |
-| Settings description | Short private cues while you record a call. One at a time. Nothing is sent to anyone. |
+| Settings description | Short private cues while you record a call, one at a time. Short parts of the transcript go to your company AI to tick the checklist. Nothing is shown to other people on the call. |
 | Settings toggle | Live coach |
 | Settings intensity label | How often |
 | Calm | Calm: only the essentials, at most one cue every 3 minutes. |
@@ -258,9 +258,11 @@ Copy, English in this release:
 | Scorecard levels | Strong / OK / Work on this / Not enough evidence |
 | Tip heading | One thing to try next time |
 | Actions heading | Commitments |
-| Action buttons | Draft email / Copy Teams message / Save as action / Copy for agenda |
+| Action buttons | Draft email / Copy Teams message / Save as action / Copy for agenda (Copy email when Outlook cannot draft) |
 | Actions note | Nothing is sent until you click. |
 | Action done | Draft created in Outlook. / Copied. / Saved to actions. |
+| Action failed | That did not work. Try again. |
+| Scorecard row | Label, level as text and icon, the quote, and a time button (mm:ss) that jumps to the line. A row with no evidence says Not enough evidence and shows no quote. |
 
 The separators in the strip are layout, drawn as separate elements, not typed in strings.
 

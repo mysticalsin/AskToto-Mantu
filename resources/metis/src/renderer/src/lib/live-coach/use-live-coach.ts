@@ -12,7 +12,7 @@ import {
 import { speechLines } from '@shared/live-coach/pace'
 import { CHECKLIST_ITEMS } from '@shared/live-coach/types'
 import type { TranscriptLine } from '@shared/transcript-line'
-import { transcriptHealth } from './transcript-health'
+import { recognizerFailed, transcriptHealth } from './transcript-health'
 
 const TICK_MS = 1000
 const UNAVAILABLE_PAUSE_MS = 5 * 60_000
@@ -189,7 +189,11 @@ export function useLiveCoach(i: LiveCoachInput): LiveCoachApi {
         capturing: cur.capturing,
         paused: cur.paused,
         error: cur.error,
-        recognizerFailed: false,
+        recognizerFailed: recognizerFailed({
+          capturing: cur.capturing,
+          live: cur.recognizerLive ?? true,
+          listeningForMs: now - startedAt.current
+        }),
         listeningForMs: now - startedAt.current
       })
     })

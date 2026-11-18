@@ -16,7 +16,7 @@ export interface LiveCoachIpcDependencies {
   /** The organisation's coaching switch. Unreadable policy counts as not allowed. */
   coachingAllowed(): boolean
   /** True only when the organisation's policy is readable and turns coaching off. */
-  coachingOff?(): boolean
+  coachingOff(): boolean
 }
 
 const UNAVAILABLE: CoachAnalyzeResult = { kind: 'unavailable' }
@@ -50,5 +50,12 @@ export function registerLiveCoachIpc(deps: LiveCoachIpcDependencies): void {
       if (inFlight.get(id) === controller) inFlight.delete(id)
     }
   })
-  deps.ipcMain.handle(LIVE_COACH_IPC.orgStatus, async (): Promise<CoachOrgStatus> => ({ coachingOff: false }))
+  deps.ipcMain.handle(LIVE_COACH_IPC.orgStatus, async (event: IpcMainInvokeEvent): Promise<CoachOrgStatus> => {
+    deps.authorizeSender(event as unknown as SenderEventLike, {
+      surface: 'live-coach.org-status',
+      requireOwner: false,
+      allowedFrames: 'main-window-top'
+    })
+    return { coachingOff: deps.coachingOff() }
+  })
 }

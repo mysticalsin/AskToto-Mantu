@@ -63,7 +63,8 @@ export const LIVE_COACH_COPY = {
   },
   settings: {
     title: 'Live coach',
-    description: 'Short private cues while you record a call. One at a time. Nothing is sent to anyone.',
+    description:
+      'Short private cues while you record a call, one at a time. Short parts of the transcript go to your company AI to tick the checklist. Nothing is shown to other people on the call.',
     toggle: 'Live coach',
     intensityLabel: 'How often',
     calm: 'Calm: only the essentials, at most one cue every 3 minutes.',
@@ -143,7 +144,9 @@ export const LIVE_COACH_COPY = {
     draftDone: 'Draft created in Outlook.',
     copied: 'Copied.',
     saved: 'Saved to actions.',
-    failed: 'That did not work. Try again.'
+    failed: 'That did not work. Try again.',
+    noOutlook: 'Connect Outlook in Settings to make a draft. Nothing is sent.',
+    busy: 'Still working on it.'
   }
 } as const
 

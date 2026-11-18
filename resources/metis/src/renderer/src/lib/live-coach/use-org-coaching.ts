@@ -1,8 +1,34 @@
+import { useEffect, useState } from 'react'
+
+/** The organisation's policy can change while the app stays open, so it is read again now and then. */
+const REREAD_MS = 10 * 60_000
+
 /**
- * Whether the organisation has turned coaching off. The policy bridge (`brain:governanceStatus`) is exposed to the
- * Intelligence window only, not to the overlay, so the overlay cannot read it yet and the coach stays available.
- * The coach IPC added in a later round carries the answer; this hook is where it will be read.
+ * Whether the organisation has turned coaching off. Main answers (the overlay cannot read the governance status
+ * itself). False until main says otherwise and when the answer cannot be read, so the local coach stays available.
  */
 export function useOrgCoachingOff(): boolean {
-  return false
+  const [off, setOff] = useState(false)
+  useEffect(() => {
+    let alive = true
+    const read = (): void => {
+      try {
+        void window.toto.liveCoach
+          .orgCoachingOff()
+          .then((value) => {
+            if (alive) setOff(value)
+          })
+          .catch(() => {})
+      } catch {
+        // No bridge in this window: the coach stays available.
+      }
+    }
+    read()
+    const timer = setInterval(read, REREAD_MS)
+    return () => {
+      alive = false
+      clearInterval(timer)
+    }
+  }, [])
+  return off
 }
