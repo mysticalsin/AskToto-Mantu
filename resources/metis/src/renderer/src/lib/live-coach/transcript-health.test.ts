@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { transcriptHealth, type TranscriptHealthInput } from './transcript-health'
+import { recognizerFailed, transcriptHealth, type TranscriptHealthInput } from './transcript-health'
 
 const base: TranscriptHealthInput = {
   listening: true,
@@ -33,5 +33,25 @@ describe('transcriptHealth', () => {
 
   it('is ok while the user has paused the recording', () => {
     expect(transcriptHealth({ ...base, paused: true })).toBe('ok')
+  })
+})
+
+describe('recognizerFailed', () => {
+  const open = { capturing: true, live: false, listeningForMs: 16_000 }
+
+  it('is failed when audio is open and the recognizer is neither ready nor loading after the grace period', () => {
+    expect(recognizerFailed(open)).toBe(true)
+  })
+
+  it('is not failed while the recognizer is ready or loading', () => {
+    expect(recognizerFailed({ ...open, live: true })).toBe(false)
+  })
+
+  it('is not failed during the grace period', () => {
+    expect(recognizerFailed({ ...open, listeningForMs: 5_000 })).toBe(false)
+  })
+
+  it('is not failed when no audio channel is open, which the capture check already covers', () => {
+    expect(recognizerFailed({ ...open, capturing: false })).toBe(false)
   })
 })

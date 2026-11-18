@@ -10,7 +10,9 @@ const REQUEST: CoachAnalyzeRequest = {
 }
 const OK: CoachAnalyzeResult = { kind: 'ok', output: { checklist: [], captures: [] } }
 
-function harness(options: { refuse?: boolean; signedIn?: boolean; allowed?: boolean; analyze?: () => unknown } = {}) {
+function harness(
+  options: { refuse?: boolean; signedIn?: boolean; allowed?: boolean; off?: boolean; analyze?: () => unknown } = {}
+) {
   const handlers = new Map<string, (event: unknown, raw?: unknown) => Promise<unknown>>()
   const surfaces: Array<{ surface: string; requireOwner: boolean; allowedFrames: string }> = []
   const analyze = vi.fn<(request: CoachAnalyzeRequest, signal: AbortSignal) => unknown>(
@@ -26,15 +28,41 @@ function harness(options: { refuse?: boolean; signedIn?: boolean; allowed?: bool
     authorizeSender,
     requireAuth: () => options.signedIn ?? true,
     analyze: analyze as never,
-    coachingAllowed: () => options.allowed ?? true
+    coachingAllowed: () => options.allowed ?? true,
+    coachingOff: () => options.off ?? false
   })
   return {
     analyze,
     surfaces,
     call: (raw: unknown = REQUEST, senderId = 1) =>
-      handlers.get(LIVE_COACH_IPC.analyze)!({ sender: { id: senderId } }, raw)
+      handlers.get(LIVE_COACH_IPC.analyze)!({ sender: { id: senderId } }, raw),
+    orgStatus: (senderId = 1) => handlers.get(LIVE_COACH_IPC.orgStatus)!({ sender: { id: senderId } })
   }
 }
+
+describe('live coach IPC organisation status', () => {
+  it('says coaching is not off when the organisation allows it, behind the main-window top-frame gate', async () => {
+    const h = harness()
+    await expect(h.orgStatus()).resolves.toEqual({ coachingOff: false })
+    expect(h.surfaces).toHaveLength(1)
+    expect(h.surfaces[0]).toMatchObject({ requireOwner: false, allowedFrames: 'main-window-top' })
+    expect(h.surfaces[0].surface).toBe('live-coach.org-status')
+  })
+
+  it('says coaching is off when the organisation turned it off', async () => {
+    await expect(harness({ off: true }).orgStatus()).resolves.toEqual({ coachingOff: true })
+  })
+
+  it('a refused sender throws before any answer', async () => {
+    await expect(harness({ refuse: true, off: true }).orgStatus()).rejects.toBeInstanceOf(SenderRefusal)
+  })
+
+  it('does not run the model check or touch it', async () => {
+    const h = harness({ off: true })
+    await h.orgStatus()
+    expect(h.analyze).not.toHaveBeenCalled()
+  })
+})
 
 describe('live coach IPC', () => {
   it('runs the analysis for a valid request behind the main-window top-frame gate', async () => {

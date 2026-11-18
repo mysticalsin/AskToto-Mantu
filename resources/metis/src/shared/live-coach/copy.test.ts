@@ -51,6 +51,21 @@ describe('live coach copy', () => {
     expect(cueText('discovery', { item: 'impact' })).toBe('No number yet. Ask how much time or money this costs.')
   })
 
+  it('tells the truth in Settings: transcript excerpts are sent to the AI, nobody on the call sees anything', () => {
+    const text = LIVE_COACH_COPY.settings.description
+    expect(text).not.toContain('Nothing is sent to anyone')
+    expect(text).toContain('Short parts of the transcript go to your company AI to tick the checklist.')
+    expect(text).toContain('Nothing is shown to other people on the call.')
+  })
+
+  it('gives every scorecard tip as one short sentence', () => {
+    for (const tip of Object.values(LIVE_COACH_COPY.scorecard.tips)) {
+      expect(tip, tip).not.toMatch(/[\r\n]/)
+      expect(tip.length, tip).toBeLessThanOrEqual(90)
+      expect(tip.endsWith('.'), tip).toBe(true)
+    }
+  })
+
   it('never treats a quote as a replacement pattern', () => {
     expect(cueText('commitment', { by: 'you', text: "cost is $& and $' ok" })).toBe(
       "Captured your commitment: cost is $& and $' ok"

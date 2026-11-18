@@ -184,6 +184,27 @@ describe('useLiveCoach', () => {
     expect(latest.state.status).toBe('paused-transcript')
   })
 
+  it('reports a paused transcript when the recognizer is neither ready nor loading, and recovers', async () => {
+    const m = await start({ recognizerLive: false })
+    await run(10 * SECOND)
+    expect(latest.state.status).toBe('on')
+    await run(8 * SECOND)
+    expect(latest.state.status).toBe('paused-transcript')
+    m.update({ recognizerLive: true })
+    await run(2 * SECOND)
+    expect(latest.state.status).toBe('on')
+  })
+
+  it('stays on while the recognizer is live or its state is unknown', async () => {
+    await start({ recognizerLive: true })
+    await run(20 * SECOND)
+    expect(latest.state.status).toBe('on')
+    mounted?.unmount()
+    await start()
+    await run(20 * SECOND)
+    expect(latest.state.status).toBe('on')
+  })
+
   it('is off when the setting is off', async () => {
     await start({ settings: { liveCoach: false, liveCoachIntensity: 'standard' } })
     await run(2 * SECOND)
