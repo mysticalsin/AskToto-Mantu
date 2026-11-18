@@ -96,11 +96,11 @@ describe('MQA-051 / MQA-054 — the Dust keep-warm runs on every platform', () =
   })
 })
 
-describe('MQA-056: imported-recap candidates are connected APIs only', () => {
+describe('MQA-056: imported-recap candidates come from the company route only', () => {
   const recapSrc = readFileSync(join(__dirname, 'import-recap.ts'), 'utf8')
   const pick = recapSrc.slice(
     recapSrc.indexOf('export function pickImportRecapCandidates'),
-    recapSrc.indexOf('export function importRecapModel')
+    recapSrc.indexOf('export interface RunImportedRecapDeps')
   )
 
   it('never offers the on-device model: a profile that requires it gets no candidate', () => {
@@ -108,8 +108,10 @@ describe('MQA-056: imported-recap candidates are connected APIs only', () => {
     expect(pick).not.toMatch(/\['local'\] as ProviderId\[\]/)
   })
 
-  it('returns the connected API providers in order', () => {
-    expect(pick).toMatch(/return \[\.\.\.new Set\(ordered\)\]\.filter\(apiOk\)/)
+  it('returns the company route (connected CLIs, then the Operator) in order', () => {
+    expect(pick).toMatch(
+      /return pickBackgroundCandidates\(settings, \{ capability: 'recap', tier: IMPORT_RECAP_TIER \}, gate\)/
+    )
   })
 })
 

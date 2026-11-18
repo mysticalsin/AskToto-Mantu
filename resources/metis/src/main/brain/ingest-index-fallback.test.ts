@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { app } from 'electron'
 import { PROVIDER_IDS } from '@shared/providers'
 import type { StreamHandlers, StreamOptions, StreamHandle } from '../llm/shared'
-import { clearApiKey, getSettings, setApiKey, setSettings } from '../store'
+import { clearApiKey, getSettings, setSettings } from '../store'
 import { brainBackfillProgress, ingestFailureDetails, startBackfill } from './ingest'
 import { readIndex } from './store'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
@@ -17,11 +17,6 @@ import { installSpeechReadPolicy } from './__fixtures__/speech-read-policy'
 vi.mock('./opportunity-pass', () => ({ runOpportunityPass: async (_port: unknown, extraction: unknown) => extraction }))
 
 vi.mock('electron')
-// These scenarios drive the extraction walk through a keyed provider; the key policy has its own tests.
-vi.mock('../company-key-policy', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  personalKeyAllowed: () => true
-}))
 
 const createStreamMock = vi.hoisted(() => vi.fn())
 vi.mock('../llm', () => ({ createStream: createStreamMock }))
@@ -85,6 +80,7 @@ describe('brain ingest — local last-resort index fallback', () => {
     }
     setSettings({
       meetingsFolder,
+      cliConnected: {},
       localLlm: {
         enabled: true,
         modelId: 'qwen3.5-0.8b',
@@ -121,7 +117,7 @@ describe('brain ingest — local last-resort index fallback', () => {
 
   it('never contacts local when a cloud provider is configured and healthy (regression guard)', async () => {
     writeFileSync(join(meetingsFolder, 'cloud-healthy.md'), '---\ndate: 2026-01-01\n---\nAcme renewal call.', 'utf8')
-    setApiKey('anthropic', 'fake-anthropic-key')
+    setSettings({ cliConnected: { 'claude-cli': true } })
     createStreamMock.mockImplementation(respondJson())
 
     expect(await startBackfill()).toEqual({ queued: 1 })
@@ -129,7 +125,7 @@ describe('brain ingest — local last-resort index fallback', () => {
 
     expect(readIndex(getSettings()).ingested['cloud-healthy.md']?.ok).toBe(true)
     expect(createStreamMock).toHaveBeenCalledTimes(1)
-    expect(createStreamMock.mock.calls[0][0].providerId).toBe('anthropic')
+    expect(createStreamMock.mock.calls[0][0].providerId).toBe('claude-cli')
   })
 
   it('leaves legacy behavior unchanged when fallback is off — still throws with cloud exhausted', async () => {
@@ -174,10 +170,10 @@ describe('brain ingest — local last-resort index fallback', () => {
     writeFileSync(join(meetingsFolder, 'org-blocked.md'), '---\ndate: 2026-01-07\n---\nAcme call.', 'utf8')
     // A real per-user managed-config.json, at the exact path getAllowedProviders() reads
     // (join(app.getPath('userData'), 'managed-config.json')) — end-to-end, not mocked: an org that
-    // pinned ["anthropic"] must fail local closed exactly like it already fails every other
-    // non-approved cloud provider closed.
-    writeFileSync(join(userData, 'managed-config.json'), JSON.stringify({ allowedProviders: ['anthropic'] }), 'utf8')
-    setApiKey('anthropic', 'fake-anthropic-key')
+    // pinned ["claude-cli"] must fail local closed exactly like it already fails every other
+    // non-approved provider closed.
+    writeFileSync(join(userData, 'managed-config.json'), JSON.stringify({ allowedProviders: ['claude-cli'] }), 'utf8')
+    setSettings({ cliConnected: { 'claude-cli': true } })
     createStreamMock.mockImplementation(respondError('503 Service Unavailable'))
 
     expect(await startBackfill()).toEqual({ queued: 1 })
@@ -185,14 +181,14 @@ describe('brain ingest — local last-resort index fallback', () => {
 
     const record = readIndex(getSettings()).ingested['org-blocked.md']
     expect(record?.ok).toBe(false)
-    // anthropic is the ONLY eligible candidate throughout — local was excluded by policy before it could
+    // claude-cli is the ONLY eligible candidate throughout — local was excluded by policy before it could
     // ever become one, not merely last-and-unreached (the many-clouds test below covers ordering). Two
     // calls, not one: with a single-candidate pool exhausted on the first pass, extractMeeting's same-
     // provider "reminder" retry (ingest.ts's runWindow) re-walks the whole (still one-candidate) pool a
     // second time before giving up — the same doubling ingest-resilience.test.ts's "propagates the last
     // error..." case proves for a 2-provider pool (2 providers x 2 passes = 4 calls).
     expect(createStreamMock).toHaveBeenCalledTimes(2)
-    expect(createStreamMock.mock.calls.every((c) => c[0].providerId === 'anthropic')).toBe(true)
+    expect(createStreamMock.mock.calls.every((c) => c[0].providerId === 'claude-cli')).toBe(true)
   })
 
   it('redacts absolute paths out of per-file failure details before they reach the renderer', () => {

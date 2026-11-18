@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, type Settings } from '@shared/ipc'
+import { COMPANY_AI_OFFLINE } from '@shared/company-ai-copy'
 import { createTranslateFn, parseTranslatorReply, translationSystemPrompt } from './translation-call'
 
 // These cases run real send code with no profile store. The stored-profile guard is covered against a real
@@ -22,21 +23,34 @@ const settings = (partial: Partial<Settings> = {}): Settings => ({
 type StreamOpts = {
   system: string
   idleMs: number
+  apiKey: string
+  viaOperator?: boolean
+  providerId: string
   req: { transcript: string; id: string }
   handlers: { onDelta: (d: string) => void; onDone: (u: object) => void }
 }
 
-function build(reply: string, partial: Partial<Settings> = {}, allowed: string[] | null = null) {
+// The personal-key lookups are inert fixtures: a stray key must never change the route.
+const personalKey = { getApiKey: () => 'k', providerBaseUrl: () => '' }
+const TRANSPORT = { url: 'https://operator.example.test', secret: 'synthetic-secret' }
+
+function build(
+  reply: string,
+  partial: Partial<Settings> = {},
+  allowed: string[] | null = null,
+  funded: string[] = ['anthropic']
+) {
   const createStream = vi.fn((opts: StreamOpts) => {
     opts.handlers.onDelta(reply)
     opts.handlers.onDone({})
     return { abort: () => {} }
   })
   const translate = createTranslateFn({
+    ...personalKey,
     getSettings: () => settings(partial),
-    getApiKey: () => 'k',
     getAllowedProviders: () => allowed,
-    providerBaseUrl: () => '',
+    operatorFundedProviders: () => funded,
+    operatorAskTransport: () => TRANSPORT,
     redactSecrets: (t) => t.replace(/sk-[a-z0-9]+/g, '[redacted]'),
     createStream: createStream as never,
     getPolicy: () => null
@@ -68,6 +82,23 @@ describe('translation call (G73)', () => {
     expect(call.req.transcript).toBe('Bonjour à tous')
     expect(call.req.id).toBe('translation-u1-2')
     expect(call.idleMs).toBe(4_000)
+    expect(call.viaOperator).toBe(true)
+    expect(call.apiKey).toBe('')
+  })
+
+  it('with no company route it is unavailable with the offline line and sends nothing', async () => {
+    const t = build('{"text":"ok","confidence":"high"}', {}, null, [])
+    await expect(t.translate(request, signal)).resolves.toEqual({ kind: 'unavailable', message: COMPANY_AI_OFFLINE })
+    expect(t.createStream).not.toHaveBeenCalled()
+  })
+
+  it('a connected CLI is tried first and needs no key', async () => {
+    const t = build('{"text":"ok","confidence":"high"}', { cliConnected: { 'claude-cli': true } })
+    await t.translate(request, signal)
+    const call = t.createStream.mock.calls[0][0] as StreamOpts
+    expect(call.providerId).toBe('claude-cli')
+    expect(call.viaOperator).toBe(false)
+    expect(call.apiKey).toBe('')
   })
 
   it('invalid JSON or an empty text fails without a result', async () => {
@@ -120,10 +151,11 @@ describe('translation call (G73)', () => {
 
   it('never throws: a provider error is a failed outcome', async () => {
     const translate = createTranslateFn({
+      ...personalKey,
       getSettings: () => settings(),
-      getApiKey: () => 'k',
       getAllowedProviders: () => null,
-      providerBaseUrl: () => '',
+      operatorFundedProviders: () => ['anthropic'],
+      operatorAskTransport: () => TRANSPORT,
       redactSecrets: (t) => t,
       createStream: (() => {
         throw new Error('network')

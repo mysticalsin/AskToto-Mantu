@@ -32,8 +32,10 @@ describe('MQA-297 automatic summaries with a Métis license', () => {
     { name: 'Speaker 1', speaker: 'unknown', t: 0, text: 'Send the checklist tomorrow.' }
   ]
 
+  const ids = (list: Array<{ provider: string }>): string[] => list.map((c) => c.provider)
+
   it('accepts license-funded AI without a device API key or a direct provider endpoint', () => {
-    expect(pickImportRecapCandidates(settings(), gate)).toEqual(['cloudflare'])
+    expect(ids(pickImportRecapCandidates(settings(), gate))).toEqual(['cloudflare'])
     expect(pickImportRecapCandidates(settings(), { ...gate, operatorAskTransport: () => null })).toEqual([])
     expect(pickImportRecapCandidates(settings(), { ...gate, getAllowedProviders: () => ['local'] })).toEqual([])
   })
@@ -50,13 +52,14 @@ describe('MQA-297 automatic summaries with a Métis license', () => {
       endpoint: '',
       route: 'refused'
     },
+    // A personal key and a direct endpoint no longer open a direct route: the funded transport is the only route.
     {
       label: 'funded BYOK without endpoint',
       key: 'synthetic-key',
       funded: true,
       connected: true,
       endpoint: '',
-      route: 'refused'
+      route: 'managed'
     },
     {
       label: 'funded BYOK with endpoint',
@@ -64,7 +67,7 @@ describe('MQA-297 automatic summaries with a Métis license', () => {
       funded: true,
       connected: true,
       endpoint: 'https://worker.example.test/v1',
-      route: 'direct'
+      route: 'managed'
     }
   ])('MQA-215 routes the real import recap for $label without unintended stream work', async ({
     key,
@@ -88,7 +91,7 @@ describe('MQA-297 automatic summaries with a Métis license', () => {
       return { abort: () => {} }
     })
     const redact = vi.fn((text: string) => text)
-    expect(pickImportRecapCandidates(s, candidateGate)).toEqual(route === 'refused' ? [] : ['cloudflare'])
+    expect(ids(pickImportRecapCandidates(s, candidateGate))).toEqual(route === 'refused' ? [] : ['cloudflare'])
     const recap = await runImportedRecap(
       { jobId: 'endpoint-gate', mode: 'meeting', lines },
       { ...candidateGate, getSettings: () => s, redactSecrets: redact, createStream }
@@ -104,22 +107,23 @@ describe('MQA-297 automatic summaries with a Métis license', () => {
     expect(redact).toHaveBeenCalledOnce()
     expect(createStream.mock.calls[0][0]).toMatchObject({
       providerId: 'cloudflare',
-      apiKey: route === 'managed' ? '' : key,
-      viaOperator: route === 'managed',
-      operatorTransport: route === 'managed' ? transport : undefined,
-      baseURL: route === 'direct' ? endpoint : undefined
+      apiKey: '',
+      viaOperator: true,
+      operatorTransport: transport
     })
-    if (route === 'managed') expect(providerBaseUrl).not.toHaveBeenCalled()
+    expect(createStream.mock.calls[0][0].baseURL).toBeUndefined()
+    expect(providerBaseUrl).not.toHaveBeenCalled()
   })
 
   it.each([
     'success',
     'failure'
-  ] as const)('MQA-215 excludes an endpointless BYOK candidate from the three real attempts and preserves last eligible %s', async (outcome) => {
-    const eligible: ProviderId[] = ['anthropic', 'openai', 'deepseek']
+  ] as const)('MQA-215 never attempts a personal-key provider: only the company route runs, and preserves its %s', async (outcome) => {
+    const personal: ProviderId[] = ['anthropic', 'openai', 'deepseek']
     const s = settings({
       provider: 'cloudflare',
       cloudflareBaseUrl: '',
+      cliConnected: { 'claude-cli': true },
       providerModels: {
         ...DEFAULT_SETTINGS.providerModels,
         anthropic: PROVIDERS.anthropic.defaultModel,
@@ -128,40 +132,36 @@ describe('MQA-297 automatic summaries with a Métis license', () => {
       }
     })
     const candidateGate = {
-      getApiKey: (provider: ProviderId) => ([...eligible, 'cloudflare'].includes(provider) ? 'synthetic-key' : ''),
+      getApiKey: (provider: ProviderId) => ([...personal, 'cloudflare'].includes(provider) ? 'synthetic-key' : ''),
       providerBaseUrl: () => '',
-      getAllowedProviders: () => [...eligible, 'cloudflare'],
+      getAllowedProviders: () => null,
       operatorFundedProviders: () => ['cloudflare'],
       operatorAskTransport: () => transport
     }
     const createStream = vi.fn((opts: StreamOptions) => {
-      if (opts.providerId === 'deepseek' && outcome === 'success') {
-        opts.handlers.onDelta('## Overview\nThird eligible provider completed.')
+      if (opts.viaOperator && outcome === 'success') {
+        opts.handlers.onDelta('## Overview\nThe company route completed.')
         opts.handlers.onDone({})
       } else {
         opts.handlers.onError(`synthetic ${opts.providerId} cause`)
       }
       return { abort: () => {} }
     })
-    expect(pickImportRecapCandidates(s, candidateGate)).toEqual(eligible)
+    expect(ids(pickImportRecapCandidates(s, candidateGate))).toEqual(['claude-cli', 'cloudflare'])
     const recap = runImportedRecap(
       { jobId: 'endpoint-attempts', mode: 'meeting', lines },
       { ...candidateGate, getSettings: () => s, redactSecrets, createStream }
     )
     if (outcome === 'success') {
-      await expect(recap).resolves.toBe('## Overview\nThird eligible provider completed.')
+      await expect(recap).resolves.toBe('## Overview\nThe company route completed.')
     } else {
       await expect(recap).rejects.toThrow(
-        'Summary provider failed before completion (synthetic deepseek cause). Please retry.'
+        'Summary provider failed before completion (synthetic cloudflare cause). Please retry.'
       )
     }
-    expect(createStream.mock.calls.map(([opts]) => opts.providerId)).toEqual(eligible)
-    expect(createStream).toHaveBeenCalledTimes(3)
-    for (const [sent] of createStream.mock.calls) {
-      expect(sent.viaOperator).toBe(false)
-      expect(sent.operatorTransport).toBeUndefined()
-      expect(sent.apiKey).toBe('synthetic-key')
-    }
+    expect(createStream.mock.calls.map(([opts]) => opts.providerId)).toEqual(['claude-cli', 'cloudflare'])
+    for (const [sent] of createStream.mock.calls) expect(sent.apiKey).toBe('')
+    expect(createStream.mock.calls.map(([opts]) => opts.viaOperator)).toEqual([false, true])
   })
 
   it('redacts secrets before licensed cloud summary generation while preserving the original transcript', async () => {

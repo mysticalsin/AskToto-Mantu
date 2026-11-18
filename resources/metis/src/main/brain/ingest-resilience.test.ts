@@ -7,7 +7,7 @@ import { PROVIDER_IDS } from '@shared/providers'
 import { BrainIndexSchema } from '@shared/brain'
 import type { StreamHandlers, StreamOptions, StreamHandle } from '../llm/shared'
 import { MAX_INGEST_ATTEMPTS } from '../infra/scheduler/policy'
-import { clearApiKey, getSettings, setApiKey, setSettings } from '../store'
+import { clearApiKey, getSettings, setSettings } from '../store'
 import {
   brainBackfillProgress,
   ingestFailureCounts,
@@ -21,11 +21,6 @@ import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
 import { installSpeechReadPolicy } from './__fixtures__/speech-read-policy'
 
 vi.mock('electron')
-// These scenarios drive the extraction walk through a keyed provider; the key policy has its own tests.
-vi.mock('../company-key-policy', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  personalKeyAllowed: () => true
-}))
 
 const createStreamMock = vi.hoisted(() => vi.fn())
 vi.mock('../llm', () => ({ createStream: createStreamMock }))
@@ -54,6 +49,10 @@ describe('brain ingest resilience (T6 6a/6b)', () => {
     expect(brainBackfillProgress().running).toBe(false)
   }
 
+  const connectClis = (...ids: Array<'claude-cli' | 'codex-cli'>): void => {
+    setSettings({ cliConnected: Object.fromEntries(ids.map((id) => [id, true])) })
+  }
+
   const respondError =
     (message: string) =>
     (opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
@@ -79,9 +78,8 @@ describe('brain ingest resilience (T6 6a/6b)', () => {
       if (name === 'userData') return userData
       return join(userData, name)
     })
-    // A real provider env var in the test runner's own shell must never leak an extra eligible
-    // candidate into these tests — clear every provider's key so only the ones a test explicitly
-    // setApiKey()s are "connected".
+    // These scenarios walk the company route: only the CLIs a test connects are candidates. A personal key,
+    // stored or exported in the test runner's own shell, must change nothing, so clear every provider's key.
     for (const p of PROVIDER_IDS) clearApiKey(p)
     // getApiKey() short-circuits on the provider's env var before it reads the temp profile, so a
     // machine exporting a real KIMI_API_KEY / NVIDIA_API_KEY / … silently adds candidates to the
@@ -92,7 +90,7 @@ describe('brain ingest resilience (T6 6a/6b)', () => {
     for (const name of Object.keys(process.env)) {
       if (name.endsWith('_API_KEY')) vi.stubEnv(name, undefined)
     }
-    setSettings({ meetingsFolder })
+    setSettings({ meetingsFolder, cliConnected: {} })
     createStreamMock.mockReset()
   })
 
@@ -125,8 +123,7 @@ describe('brain ingest resilience (T6 6a/6b)', () => {
 
   it('fails over to the next eligible provider on a transport failure without needing the same-provider reminder retry', async () => {
     writeFileSync(join(meetingsFolder, 'failover.md'), '---\ndate: 2026-01-01\n---\nAcme wants a renewal.', 'utf8')
-    setApiKey('anthropic', 'fake-anthropic-key')
-    setApiKey('openai', 'fake-openai-key')
+    connectClis('claude-cli', 'codex-cli')
 
     createStreamMock
       .mockImplementationOnce(respondError('503 Service Unavailable'))
@@ -137,14 +134,13 @@ describe('brain ingest resilience (T6 6a/6b)', () => {
 
     expect(readIndex(getSettings()).ingested['failover.md']?.ok).toBe(true)
     expect(createStreamMock).toHaveBeenCalledTimes(2)
-    expect(createStreamMock.mock.calls[0][0].providerId).toBe('anthropic')
-    expect(createStreamMock.mock.calls[1][0].providerId).toBe('openai')
+    expect(createStreamMock.mock.calls[0][0].providerId).toBe('claude-cli')
+    expect(createStreamMock.mock.calls[1][0].providerId).toBe('codex-cli')
   })
 
   it('also fails over on a permanent-looking non-429 4xx from the active provider (the audited HTTP 404 case)', async () => {
     writeFileSync(join(meetingsFolder, 'dead-model.md'), '---\ndate: 2026-01-02\n---\nAcme call.', 'utf8')
-    setApiKey('anthropic', 'fake-anthropic-key')
-    setApiKey('openai', 'fake-openai-key')
+    connectClis('claude-cli', 'codex-cli')
 
     createStreamMock.mockImplementationOnce(respondError('404 page not found')).mockImplementationOnce(respondJson())
 
@@ -153,13 +149,12 @@ describe('brain ingest resilience (T6 6a/6b)', () => {
 
     expect(readIndex(getSettings()).ingested['dead-model.md']?.ok).toBe(true)
     expect(createStreamMock).toHaveBeenCalledTimes(2)
-    expect(createStreamMock.mock.calls[1][0].providerId).toBe('openai')
+    expect(createStreamMock.mock.calls[1][0].providerId).toBe('codex-cli')
   })
 
   it('keeps the JSON-reminder retry pinned to the SAME provider even when a second provider is eligible', async () => {
     writeFileSync(join(meetingsFolder, 'parse-fail.md'), '---\ndate: 2026-01-03\n---\nAcme discussed pricing.', 'utf8')
-    setApiKey('anthropic', 'fake-anthropic-key')
-    setApiKey('openai', 'fake-openai-key')
+    connectClis('claude-cli', 'codex-cli')
 
     // Not valid JSON — a parse failure, not a transport one, so failover must NOT engage here.
     createStreamMock.mockImplementationOnce(respondJson('not json at all')).mockImplementationOnce(respondJson())
@@ -169,14 +164,13 @@ describe('brain ingest resilience (T6 6a/6b)', () => {
 
     expect(readIndex(getSettings()).ingested['parse-fail.md']?.ok).toBe(true)
     expect(createStreamMock).toHaveBeenCalledTimes(2)
-    expect(createStreamMock.mock.calls[0][0].providerId).toBe('anthropic')
-    expect(createStreamMock.mock.calls[1][0].providerId).toBe('anthropic') // reminder retry, NOT openai
+    expect(createStreamMock.mock.calls[0][0].providerId).toBe('claude-cli')
+    expect(createStreamMock.mock.calls[1][0].providerId).toBe('claude-cli') // reminder retry, NOT codex-cli
   })
 
   it('propagates the last error after exhausting every eligible provider, then the reminder retry re-walks them all', async () => {
     writeFileSync(join(meetingsFolder, 'all-down.md'), '---\ndate: 2026-01-05\n---\nAcme call.', 'utf8')
-    setApiKey('anthropic', 'fake-anthropic-key')
-    setApiKey('openai', 'fake-openai-key')
+    connectClis('claude-cli', 'codex-cli')
     createStreamMock.mockImplementation(respondError('503 Service Unavailable'))
 
     expect(await startBackfill()).toEqual({ queued: 1 })
@@ -186,17 +180,17 @@ describe('brain ingest resilience (T6 6a/6b)', () => {
     // 2 eligible providers x (first attempt + reminder retry) = 4 calls total.
     expect(createStreamMock).toHaveBeenCalledTimes(4)
     expect(createStreamMock.mock.calls.map((c) => c[0].providerId)).toEqual([
-      'anthropic',
-      'openai',
-      'anthropic',
-      'openai'
+      'claude-cli',
+      'codex-cli',
+      'claude-cli',
+      'codex-cli'
     ])
     expect(readIndex(getSettings()).ingested['all-down.md']?.error).toContain('503')
   })
 
   it('marks a source exhausted after MAX_INGEST_ATTEMPTS consecutive failures and stops the automatic reconcile tick from retrying it', async () => {
     writeFileSync(join(meetingsFolder, 'always-fails.md'), '---\ndate: 2026-01-06\n---\nAcme renewal call.', 'utf8')
-    setApiKey('anthropic', 'fake-anthropic-key')
+    connectClis('claude-cli')
     createStreamMock.mockImplementation(respondError('404 page not found'))
 
     for (let i = 0; i < MAX_INGEST_ATTEMPTS; i++) {
@@ -218,7 +212,7 @@ describe('brain ingest resilience (T6 6a/6b)', () => {
 
   it('gives an exhausted record a fresh attempts budget on a manual retry instead of re-exhausting after one more failure', async () => {
     writeFileSync(join(meetingsFolder, 'always-fails-2.md'), '---\ndate: 2026-01-07\n---\nAcme call.', 'utf8')
-    setApiKey('anthropic', 'fake-anthropic-key')
+    connectClis('claude-cli')
     createStreamMock.mockImplementation(respondError('404 page not found'))
 
     for (let i = 0; i < MAX_INGEST_ATTEMPTS; i++) {
@@ -239,7 +233,7 @@ describe('brain ingest resilience (T6 6a/6b)', () => {
 
   it('lets a manual retry succeed and clear the exhausted flag entirely', async () => {
     writeFileSync(join(meetingsFolder, 'always-fails-3.md'), '---\ndate: 2026-01-08\n---\nAcme call.', 'utf8')
-    setApiKey('anthropic', 'fake-anthropic-key')
+    connectClis('claude-cli')
     createStreamMock.mockImplementation(respondError('404 page not found'))
 
     for (let i = 0; i < MAX_INGEST_ATTEMPTS; i++) {

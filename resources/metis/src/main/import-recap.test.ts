@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, type Settings } from '@shared/ipc'
+import { COMPANY_AI_OFFLINE } from '@shared/company-ai-copy'
+import type { StreamOptions } from './llm/shared'
 import { ImportJobManager, type ImportJob } from './import-jobs'
 import {
   IMPORT_RECAP_CACHE_KEY,
@@ -11,7 +13,8 @@ import {
   importedTranscriptText,
   importRecapSystem,
   pickImportRecapCandidates,
-  runImportedRecap
+  runImportedRecap,
+  runTranscriptCompletion
 } from './import-recap'
 
 // These cases model the choice on the Settings object they pass in. The stored-profile guard is covered
@@ -23,6 +26,8 @@ vi.mock('./on-device-intent', async (importOriginal) => {
     onDeviceOnlyRequested: (s?: Settings) => s !== undefined && intelligenceRequiresLocal(s)
   }
 })
+
+const OPERATOR_TRANSPORT = { url: 'https://operator.example.test', secret: 'synthetic-secret' }
 
 function settings(partial: Partial<Settings> = {}): Settings {
   return {
@@ -65,21 +70,49 @@ describe('import recap prefix and tier', () => {
   })
 })
 
-describe('pickImportRecapCandidates', () => {
-  const gate = {
-    getApiKey: (p: string) => (p === 'anthropic' ? 'sk-test' : ''),
-    providerBaseUrl: () => '',
-    getAllowedProviders: () => null
-  }
+// The company route: a connected CLI, then the Operator-funded provider. The personal-key lookups are inert
+// fixtures: a stray key for a provider must never change which provider is tried.
+const personalKey = {
+  getApiKey: (p: string) => (p === 'anthropic' || p === 'openai' ? 'sk-test' : ''),
+  providerBaseUrl: () => ''
+}
+const operatorGate = {
+  getAllowedProviders: (): string[] | null => null,
+  operatorFundedProviders: () => ['cloudflare'],
+  operatorAskTransport: () => OPERATOR_TRANSPORT
+}
+const providers = (list: Array<{ provider: string }>): string[] => list.map((c) => c.provider)
 
-  it('prefers a connected API unless local-only is explicit, including when redaction is enabled', () => {
-    expect(pickImportRecapCandidates(settings(), gate)[0]).toBe('anthropic')
-    expect(pickImportRecapCandidates(settings(), gate)).not.toContain('local')
-    expect(pickImportRecapCandidates(settings({ redactSensitive: true }), gate)[0]).toBe('anthropic')
-    expect(pickImportRecapCandidates(settings({ routingMode: 'local' }), gate)).not.toContain('anthropic')
-    const noApi = pickImportRecapCandidates(settings({ provider: 'openai' }), { ...gate, getApiKey: () => '' })
-    expect(noApi).not.toContain('anthropic')
-    expect(noApi).not.toContain('openai')
+describe('pickImportRecapCandidates', () => {
+  const gate = { ...personalKey, ...operatorGate }
+
+  it('prefers a connected CLI, then the funded Operator, including when redaction is enabled', () => {
+    const cli = { cliConnected: { 'claude-cli': true } }
+    expect(providers(pickImportRecapCandidates(settings(cli), gate))).toEqual(['claude-cli', 'cloudflare'])
+    expect(providers(pickImportRecapCandidates(settings(), gate))).toEqual(['cloudflare'])
+    expect(providers(pickImportRecapCandidates(settings({ ...cli, redactSensitive: true }), gate))[0]).toBe(
+      'claude-cli'
+    )
+    expect(pickImportRecapCandidates(settings({ ...cli, routingMode: 'local' }), gate)).toEqual([])
+    const noRoute = pickImportRecapCandidates(settings({ provider: 'openai' }), {
+      ...gate,
+      operatorFundedProviders: () => [],
+      operatorAskTransport: () => null
+    })
+    expect(noRoute).toEqual([])
+  })
+
+  it('a personal key in the environment or on disk changes no route', () => {
+    const saved = process.env.OPENAI_API_KEY
+    process.env.OPENAI_API_KEY = 'sk-synthetic-personal'
+    try {
+      const out = pickImportRecapCandidates(settings({ provider: 'openai' }), gate)
+      expect(providers(out)).toEqual(['cloudflare'])
+      expect(providers(out)).not.toContain('openai')
+    } finally {
+      if (saved === undefined) delete process.env.OPENAI_API_KEY
+      else process.env.OPENAI_API_KEY = saved
+    }
   })
 })
 
@@ -99,10 +132,9 @@ describe('runImportedRecap critical path', () => {
           mode: 'meeting'
         },
         {
+          ...personalKey,
+          ...operatorGate,
           getSettings: () => settings(),
-          getApiKey: () => 'sk-test',
-          getAllowedProviders: () => null,
-          providerBaseUrl: () => '',
           redactSecrets: (t) => t,
           createStream: createStream as never
         }
@@ -132,10 +164,9 @@ describe('runImportedRecap critical path', () => {
           mode: 'meeting'
         },
         {
+          ...personalKey,
+          ...operatorGate,
           getSettings: () => settings(),
-          getApiKey: () => 'sk-test',
-          getAllowedProviders: () => null,
-          providerBaseUrl: () => '',
           redactSecrets: (t) => t,
           createStream: createStream as never
         }
@@ -162,10 +193,9 @@ describe('runImportedRecap critical path', () => {
     const recap = await runImportedRecap(
       { jobId: 'j3', lines: [{ name: 'Alex', speaker: 'unknown', text: 'we decided to ship', t: 1 }], mode: 'meeting' },
       {
+        ...personalKey,
+        ...operatorGate,
         getSettings: () => settings({ outputLanguage: 'English', summaryLanguage: 'French' }),
-        getApiKey: () => 'sk-test',
-        getAllowedProviders: () => null,
-        providerBaseUrl: () => '',
         redactSecrets: (t) => t,
         createStream: createStream as never
       }
@@ -179,6 +209,80 @@ describe('runImportedRecap critical path', () => {
     }
     expect(arg.promptCacheKey).toBe(IMPORT_RECAP_CACHE_KEY)
     expect(arg.systemCacheTtl).toBe('1h')
+  })
+
+  it('streams through the Operator with no key even when a personal key for the selected provider exists', async () => {
+    const saved = process.env.OPENAI_API_KEY
+    process.env.OPENAI_API_KEY = 'sk-synthetic-personal'
+    const createStream = vi.fn(
+      (opts: { handlers: { onDelta: (d: string) => void; onDone: (usage: object) => void } }) => {
+        opts.handlers.onDelta('## Overview\nok')
+        opts.handlers.onDone({})
+        return { abort: () => {} }
+      }
+    )
+    try {
+      await runImportedRecap(
+        {
+          jobId: 'j4',
+          lines: [{ name: 'Alex', speaker: 'unknown', text: 'we decided to ship', t: 1 }],
+          mode: 'meeting'
+        },
+        {
+          ...personalKey,
+          ...operatorGate,
+          getSettings: () => settings({ provider: 'openai' }),
+          redactSecrets: (t) => t,
+          createStream: createStream as never
+        }
+      )
+    } finally {
+      if (saved === undefined) delete process.env.OPENAI_API_KEY
+      else process.env.OPENAI_API_KEY = saved
+    }
+    expect(createStream).toHaveBeenCalledOnce()
+    const sent = createStream.mock.calls[0][0] as unknown as StreamOptions
+    expect(sent.providerId).toBe('cloudflare')
+    expect(sent.viaOperator).toBe(true)
+    expect(sent.apiKey).toBe('')
+    expect(sent.operatorTransport).toEqual(OPERATOR_TRANSPORT)
+  })
+
+  it('with no company route there is no stream, and a run with no candidate rejects with the offline line', async () => {
+    const createStream = vi.fn((opts: { handlers: { onError: (e: string) => void } }) => {
+      opts.handlers.onError('no stream may start')
+      return { abort: () => {} }
+    })
+    const noRoute = {
+      ...personalKey,
+      ...operatorGate,
+      operatorFundedProviders: () => [],
+      operatorAskTransport: () => null
+    }
+    await expect(
+      runImportedRecap(
+        {
+          jobId: 'j5',
+          lines: [{ name: 'Alex', speaker: 'unknown', text: 'we decided to ship', t: 1 }],
+          mode: 'meeting'
+        },
+        { ...noRoute, getSettings: () => settings(), redactSecrets: (t) => t, createStream: createStream as never }
+      )
+    ).resolves.toBeUndefined()
+    await expect(
+      runTranscriptCompletion(
+        {
+          reqId: 'none',
+          system: 'sys',
+          transcript: 'hello',
+          idleMs: 1_000,
+          candidates: pickImportRecapCandidates(settings(), noRoute),
+          label: 'Summary'
+        },
+        { ...noRoute, getSettings: () => settings(), redactSecrets: (t) => t, createStream: createStream as never }
+      )
+    ).rejects.toThrow(COMPANY_AI_OFFLINE)
+    expect(createStream).not.toHaveBeenCalled()
   })
 })
 

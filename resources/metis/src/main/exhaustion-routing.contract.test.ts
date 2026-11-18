@@ -71,7 +71,7 @@ describe('the retry vs fail-over decision respects the exhaustion kind', () => {
 
 describe('the user-facing message names the limit, not a misleading network error', () => {
   it('has a dedicated exhaustion message ladder (rate-limited / usage limit / out of credit)', () => {
-    expect(indexSrc).toMatch(/const friendly = exhaustion/)
+    expect(indexSrc).toMatch(/const friendly =\s+exhaustion/)
     expect(indexSrc).toMatch(/is rate-limited right now/)
     expect(indexSrc).toMatch(/hit its usage limit/)
     expect(indexSrc).toMatch(/is out of credit\./)

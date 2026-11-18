@@ -28,10 +28,12 @@ async function systemFor(mode: string | undefined): Promise<string> {
   await runImportedRecap(
     { jobId: 'j', lines: [{ name: 'A', speaker: 'unknown', text: 'hello', t: 1 }], ...(mode ? { mode } : {}) },
     {
+      // The personal-key lookups are inert fixtures: the route is the Operator, never the key.
+      ...{ getApiKey: () => 'sk-test', providerBaseUrl: () => '' },
       getSettings: settings,
-      getApiKey: () => 'sk-test',
       getAllowedProviders: () => null,
-      providerBaseUrl: () => '',
+      operatorFundedProviders: () => ['cloudflare'],
+      operatorAskTransport: () => ({ url: 'https://operator.example.test', secret: 'synthetic-secret' }),
       redactSecrets: (t) => t,
       createStream: createStream as never
     }

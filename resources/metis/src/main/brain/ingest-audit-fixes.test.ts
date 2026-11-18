@@ -6,7 +6,7 @@ import { app } from 'electron'
 import { PROVIDER_IDS } from '@shared/providers'
 import { DealEntitySchema, type BrainIndex } from '@shared/brain'
 import type { StreamHandlers, StreamOptions, StreamHandle } from '../llm/shared'
-import { clearApiKey, getApiKey, getSettings, setApiKey, setSettings } from '../store'
+import { clearApiKey, getSettings, setApiKey, setSettings } from '../store'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import {
   brainBackfillProgress,
@@ -30,17 +30,9 @@ import { installSpeechReadPolicy } from './__fixtures__/speech-read-policy'
 vi.mock('./opportunity-pass', () => ({ runOpportunityPass: async (_port: unknown, extraction: unknown) => extraction }))
 
 vi.mock('electron')
-// These scenarios drive the extraction walk through a keyed provider; the key policy has its own tests.
-vi.mock('../company-key-policy', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  personalKeyAllowed: () => true
-}))
 
 const createStreamMock = vi.hoisted(() => vi.fn())
 vi.mock('../llm', () => ({ createStream: createStreamMock }))
-
-const refreshDustCliSessionMock = vi.hoisted(() => vi.fn())
-vi.mock('../dustcli', () => ({ refreshDustCliSession: refreshDustCliSessionMock }))
 
 // MQA-046 is an ORDERING defect: whether the store is still being written when it is wiped. The real
 // purgeBrain is kept (the rebuild must genuinely work); it only records when it ran, relative to the
@@ -61,7 +53,7 @@ vi.mock('./store', async (importOriginal) => {
  * The remaining audited ingest defects (docs/qa/BUG-LEDGER.md): a rebuild wiping the store out from under
  * an in-flight index write (MQA-046), a stalled backfill that never resumes (MQA-047), background
  * extraction monopolizing the on-device sidecar (MQA-048), a pending meeting reported as a failed one
- * (MQA-049), an expired Dust token that never self-heals during indexing (MQA-055), a connected Codex CLI
+ * (MQA-049), Dust kept out of the background route (MQA-055, it was an expired token that never self-healed), a connected Codex CLI
  * dropped from the waterfall (MQA-057), and an unserialized promise settlement (MQA-085).
  */
 // Retention (S2): a generic-mode meeting needs a confident model call_type, or nothing is stored.
@@ -108,6 +100,9 @@ describe('brain ingest — audited fixes', () => {
   const allowProviders = (providers: string[]): void => {
     writeFileSync(join(userData, 'managed-config.json'), JSON.stringify({ allowedProviders: providers }), 'utf8')
   }
+  const connectClaudeCli = (): void => {
+    setSettings({ cliConnected: { 'claude-cli': true } })
+  }
   const okCount = (): number => Object.values(readIndex(getSettings()).ingested).filter((r) => r.ok).length
   const writeMeeting = (name: string): string => {
     const file = join(meetingsFolder, name)
@@ -144,7 +139,6 @@ describe('brain ingest — audited fixes', () => {
     held.length = 0
     trace.length = 0
     createStreamMock.mockReset()
-    refreshDustCliSessionMock.mockReset()
   })
 
   afterEach(async () => {
@@ -198,8 +192,8 @@ describe('brain ingest — audited fixes', () => {
 
   it('MQA-049: a just-saved meeting still being extracted raises no failure banner', async () => {
     const file = writeMeeting('just-saved.md')
-    allowProviders(['anthropic'])
-    setApiKey('anthropic', 'fake-anthropic-key')
+    allowProviders(['claude-cli'])
+    connectClaudeCli()
     createStreamMock.mockImplementation(holdStream)
 
     await enqueueIngest(file)
@@ -344,47 +338,23 @@ describe('brain ingest — audited fixes', () => {
 
   // ── MQA-055 ────────────────────────────────────────────────────────────────
 
-  it('MQA-055: hands Dust a token refresher, and it re-mints and persists the session', async () => {
+  // Dust is retrieval only (the Ask routing law): it is never a background extraction provider, so there is no
+  // token to re-mint here. A connected Dust workspace with an allowlist that names only Dust gives no provider.
+  it('MQA-055: a connected Dust workspace is not a background provider, so there is nothing to refresh', async () => {
     writeMeeting('dust-indexed.md')
     allowProviders(['dust'])
     setApiKey('dust', 'stale-token')
     setSettings({ dustWorkspaceId: 'ws-old', dustBaseUrl: 'https://dust.tt' })
     createStreamMock.mockImplementation(respondJson())
 
-    expect(await startBackfill()).toEqual({ queued: 1 })
-    await waitForIdle()
-
-    const opts = createStreamMock.mock.calls[0][0] as StreamOptions
-    expect(opts.providerId).toBe('dust')
-    expect(typeof opts.refreshDustAuth).toBe('function')
-
-    // The ~1h OAuth token lapsed mid-backfill; dust.ts calls this on the pre-token auth failure and
-    // replays the request once with what it returns.
-    refreshDustCliSessionMock.mockResolvedValue({
-      ok: true,
-      token: 'fresh-token',
-      workspaceId: 'ws-new',
-      baseUrl: 'https://eu.dust.tt'
-    })
-    await expect(opts.refreshDustAuth?.()).resolves.toEqual({
-      apiKey: 'fresh-token',
-      workspaceId: 'ws-new',
-      baseURL: 'https://eu.dust.tt'
-    })
-    // Persisted as a side effect, so every later extraction in the same batch uses the fresh token.
-    expect(getApiKey('dust')).toBe('fresh-token')
-    expect(getSettings().dustWorkspaceId).toBe('ws-new')
-    expect(getSettings().dustBaseUrl).toBe('https://eu.dust.tt')
-
-    // A CLI that cannot re-mint yields null rather than a half-written session.
-    refreshDustCliSessionMock.mockResolvedValue({ ok: false, error: 'no session' })
-    await expect(opts.refreshDustAuth?.()).resolves.toBeNull()
+    expect(await startBackfill()).toEqual({ queued: 0, deferred: 'no-provider' })
+    expect(createStreamMock).not.toHaveBeenCalled()
   })
 
-  it('MQA-055: never offers the Dust refresher to a non-Dust provider', async () => {
-    writeMeeting('anthropic-indexed.md')
-    allowProviders(['anthropic'])
-    setApiKey('anthropic', 'fake-anthropic-key')
+  it('MQA-055: never offers the Dust refresher to a company-route provider', async () => {
+    writeMeeting('claude-indexed.md')
+    allowProviders(['claude-cli'])
+    connectClaudeCli()
     createStreamMock.mockImplementation(respondJson())
 
     expect(await startBackfill()).toEqual({ queued: 1 })
@@ -415,8 +385,8 @@ describe('brain ingest — audited fixes', () => {
 
   it('MQA-046: lets every queued index.json write land before it purges the store', async () => {
     writeMeeting('indexed.md')
-    allowProviders(['anthropic'])
-    setApiKey('anthropic', 'fake-anthropic-key')
+    allowProviders(['claude-cli'])
+    connectClaudeCli()
     createStreamMock.mockImplementation(respondJson())
     expect(await startBackfill()).toEqual({ queued: 1 })
     await waitForIdle()
@@ -444,8 +414,8 @@ describe('brain ingest — audited fixes', () => {
 
   it('MQA-048: keeps full extraction concurrency when a cloud provider serves the batch', async () => {
     for (const name of ['a.md', 'b.md', 'c.md', 'd.md']) writeMeeting(name)
-    allowProviders(['anthropic'])
-    setApiKey('anthropic', 'fake-anthropic-key')
+    allowProviders(['claude-cli'])
+    connectClaudeCli()
     createStreamMock.mockImplementation(holdStream)
 
     expect(await startBackfill()).toEqual({ queued: 4 })
@@ -467,14 +437,14 @@ describe('brain ingest — audited fixes', () => {
 
   it('MQA-047: a backfill frozen at N of M by a mid-run provider loss resumes when a provider returns', async () => {
     for (const name of ['a.md', 'b.md', 'c.md', 'd.md']) writeMeeting(name)
-    allowProviders(['anthropic'])
-    setApiKey('anthropic', 'fake-anthropic-key')
+    allowProviders(['claude-cli'])
+    connectClaudeCli()
     createStreamMock.mockImplementation(holdStream)
 
     expect(await startBackfill()).toEqual({ queued: 4 })
     await vi.waitFor(() => expect(held).toHaveLength(3), { timeout: 10_000 })
 
-    // The key is rotated (or an admin pushes an allowlist) while the batch is running.
+    // An admin pushes an allowlist (or the CLI session is lost) while the batch is running.
     allowProviders([])
     releaseHeld()
 
@@ -487,7 +457,7 @@ describe('brain ingest — audited fixes', () => {
     expect(okCount()).toBe(3)
     expect(createStreamMock).toHaveBeenCalledTimes(3)
 
-    allowProviders(['anthropic']) // the fresh key is pasted
+    allowProviders(['claude-cli']) // the allowlist is lifted
     requestBackfill()
 
     await vi.waitFor(() => expect(held).toHaveLength(1), { timeout: 10_000 })
