@@ -1,7 +1,16 @@
 /** Actual runtime gate + real ASAR + synthetic native headers; never loads Sharp or Electron. */
 import { createPackageWithOptions, getRawHeader } from '@electron/asar'
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { finished } from 'node:stream/promises'
 import type { Writable } from 'node:stream'
@@ -56,8 +65,9 @@ interface Fixture {
   run: (postSign?: boolean) => string
 }
 function fixture(target: 'win' | 'mac' = 'win', arches = ['arm64']): Fixture {
-  // Under node_modules only to resolve the actual @electron/asar from the copied, unmodified gate.
-  const root = mkdtempSync(join(repo, 'node_modules', '.sharp-gate-'))
+  // Under node_modules only to resolve the actual @electron/asar from the copied, unmodified gate. The gate
+  // derives its repository root from its own real path, so the fixture root must be a real path too.
+  const root = realpathSync(mkdtempSync(join(repo, 'node_modules', '.sharp-gate-')))
   roots.push(root)
   const stage = join(root, 'stage')
   const resources = join(root, 'resources')
@@ -69,6 +79,7 @@ function fixture(target: 'win' | 'mac' = 'win', arches = ['arm64']): Fixture {
     'check-packaged-runtime.mjs',
     'verify-packaged-sharp.mjs',
     'lib/local-model-inventory.mjs',
+    'lib/removed-local-ai-payload.mjs',
     'lib/mac-helper-privacy.mjs',
     'lib/qa-fault-hook.mjs'
   ]) {

@@ -1,8 +1,10 @@
-import { readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { decryptEmbeddedBlob } from './embedded-cloudflare-crypto'
 import { decryptProxyKey, encryptProxyKey } from '../../scripts/lib/embedded-cloudflare-crypto.mjs'
+import { checkEmbeddedCloudflareKey } from '../../scripts/check-embedded-cloudflare-key.mjs'
 
 /**
  * MQA-273 (docs/qa/BUG-LEDGER.md) — the embedded Cloudflare account must be ON BY DEFAULT: a fresh profile
@@ -21,9 +23,6 @@ import { decryptProxyKey, encryptProxyKey } from '../../scripts/lib/embedded-clo
  */
 const read = (...p: string[]): string => readFileSync(join(__dirname, ...p), 'utf8').replace(/\r\n/g, '\n')
 const seedSrc = read('embedded-cloudflare-key.ts')
-const embedScript = read('..', '..', 'scripts', 'embed-cloudflare-key.mjs')
-const gateScript = read('..', '..', 'scripts', 'check-embedded-cloudflare-key.mjs')
-const probeScript = read('..', '..', 'scripts', 'check-cloudflare-key-valid.mjs')
 
 const DUMMY_TOKEN = 'cfut_test_dummy_0123456789ABCDEFghij+/='
 const DUMMY_BASE = 'https://api.cloudflare.com/client/v4/accounts/0123456789abcdef0123456789abcdef/ai/v1'
@@ -66,22 +65,35 @@ describe('MQA-273 — the runtime seeds the endpoint alongside the key, on a fre
   })
 })
 
-describe('MQA-273 — the build, gate and probe agree on the direct-account shape', () => {
-  it('the embed script derives the account endpoint from an env account id and writes a JSON payload', () => {
-    expect(embedScript).toMatch(/METIS_CLOUDFLARE_API_TOKEN/)
-    expect(embedScript).toMatch(/METIS_CLOUDFLARE_ACCOUNT_ID/)
-    expect(embedScript).toMatch(/client\/v4\/accounts\/\$\{accountId\}\/ai\/v1/)
-    expect(embedScript).toMatch(/JSON\.stringify\(\{ token, baseUrl \}\)/)
+describe('MQA-273 — the packaging gate refuses any embedded key', () => {
+  const dummyBlob = JSON.stringify(encryptProxyKey(JSON.stringify({ token: DUMMY_TOKEN, baseUrl: DUMMY_BASE })))
+  const withResources = (keyJson: string | null): { dir: string; localBundlePath: string; cleanup: () => void } => {
+    const scratch = mkdtempSync(join(tmpdir(), 'metis-embedded-account-'))
+    const embed = join(scratch, 'release', 'resources', 'cloudflare-embed')
+    mkdirSync(embed, { recursive: true })
+    if (keyJson !== null) writeFileSync(join(embed, 'key.json'), keyJson)
+    return {
+      dir: join(scratch, 'release'),
+      localBundlePath: join(scratch, 'build', 'cloudflare-embed', 'key.json'),
+      cleanup: () => rmSync(scratch, { recursive: true, force: true })
+    }
+  }
+
+  it('fails a package that carries an encrypted direct-account blob', () => {
+    const fixture = withResources(dummyBlob)
+    try {
+      expect(checkEmbeddedCloudflareKey(fixture).ok).toBe(false)
+    } finally {
+      fixture.cleanup()
+    }
   })
 
-  it('the packaging gate scans for the TOKEN inside the JSON payload, not the wrapper', () => {
-    expect(gateScript).toMatch(/JSON\.parse\(payload\)/)
-    expect(gateScript).toMatch(/obj\.token/)
-    expect(gateScript).toMatch(/scanForPlaintext\(resourcesDir, token, hits\)/)
-  })
-
-  it('the pre-ship probe validates the embedded DIRECT endpoint when the blob carries one', () => {
-    expect(probeScript).toMatch(/embeddedBaseUrl/)
-    expect(probeScript).toMatch(/obj\?\.baseUrl/)
+  it('passes a clean resources directory', () => {
+    const fixture = withResources(null)
+    try {
+      expect(checkEmbeddedCloudflareKey(fixture).ok).toBe(true)
+    } finally {
+      fixture.cleanup()
+    }
   })
 })
