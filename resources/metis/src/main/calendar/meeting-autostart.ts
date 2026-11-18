@@ -56,11 +56,20 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
   // A start that was sent (by this module, or by the record shortcut) and is not active yet. The record shortcut
   // toggles, so while one is pending a second start would stop it: nothing else may start until it settles.
   let pending: Pending | null = null
+  // True only inside this module's own start(), so acceptToggle can tell it from a shortcut toggle.
+  let sending = false
 
   const keyOf = (ev: CalendarEvent): string => `${ev.subject}@${ev.start}`
 
   function hold(ev: CalendarEvent | null, retried: boolean): Pending {
-    const p: Pending = { ev, retried, cancelRequested: false, cancel: () => {} }
+    const p: Pending = {
+      ev,
+      retried,
+      cancelRequested: false,
+      delivered: false,
+      rendererStarting: false,
+      cancel: () => {}
+    }
     pending = p
     p.cancel = deps.schedule(() => expire(p), AUTOSTART_CONFIRM_MS)
     return p
@@ -71,7 +80,12 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
     handled.add(key)
     activeKey = key
     hold(ev, retried)
-    deps.start()
+    sending = true
+    try {
+      deps.start()
+    } finally {
+      sending = false
+    }
   }
 
   /** The recording is active: tell the owner, or end it at once when Stop came in while it was starting. */
@@ -92,7 +106,16 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
     if (!p.ev) return
     if (activeKey === keyOf(p.ev)) activeKey = null
     deps.warn('[meeting-autostart] the recording did not become active after the start request')
-    if (p.retried || p.cancelRequested || !deps.enabled() || deps.isSpeechLeaseActive()) return
+    // A start already delivered or under way may only be slow: a second toggle would stop it.
+    if (
+      p.retried ||
+      p.delivered ||
+      p.rendererStarting ||
+      p.cancelRequested ||
+      !deps.enabled() ||
+      deps.isSpeechLeaseActive()
+    )
+      return
     if (eligibleForAutoStart(p.ev, deps.now())) begin(p.ev, true)
   }
 
@@ -124,14 +147,25 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
       p.cancel()
       confirm(p)
     },
-    /** A start went out through the record shortcut (any source): hold off auto starts until it settles. */
+    /** The renderer's own start is under way: hold off auto starts until it settles, and never retry over it. */
     noteStartRequested(): void {
-      if (!pending) hold(null, true)
+      if (pending) pending.rendererStarting = true
+      else hold(null, true).rendererStarting = true
     },
+    /**
+     * A record shortcut toggle asks to start. False while an auto start is pending (it would stop that start);
+     * otherwise it is latched like a manual start and may go ahead.
+     */
     acceptToggle(): boolean {
+      if (sending) return true
+      if (pending?.ev) return false
+      if (!pending) hold(null, true)
       return true
     },
-    noteDelivered(): void {},
+    /** The record shortcut reached the window (the hidden window route delivers it after the reveal). */
+    noteDelivered(): void {
+      if (pending) pending.delivered = true
+    },
     /** Ends the recording only while it is still the one this module started. */
     stopIfAuto(key: string): void {
       if (activeKey !== key) return
@@ -147,5 +181,9 @@ interface Pending {
   ev: CalendarEvent | null
   retried: boolean
   cancelRequested: boolean
+  /** The record shortcut was sent to the window. */
+  delivered: boolean
+  /** The renderer reported its own start path running. */
+  rendererStarting: boolean
   cancel: () => void
 }

@@ -74,6 +74,7 @@ export function registerMeetingMicIpc(deps: MeetingMicIpcDependencies): void {
     const minted = deps.activation.mint(frame, MEETING_START_ACTION)
     if (minted) startAudit('activation', 'granted')
     else startAudit('activation', 'denied', deps.activation.mintDenial?.(frame, MEETING_START_ACTION) ?? 'refused')
+    if (minted) deps.onStartRequested?.()
     return minted
   })
   deps.ipcMain.handle(IPC.meetingStartActivationReady, (event): boolean => {
@@ -83,6 +84,7 @@ export function registerMeetingMicIpc(deps: MeetingMicIpcDependencies): void {
     const ready = frame ? deps.activation.hasPending(frame) : false
     // Only the denied fallback is worth a record: the common path never calls this handler at all.
     if (!ready) startAudit('activation-ready', 'denied', blocked ?? (frame ? 'no-pending-grant' : 'no-frame'))
+    else deps.onStartRequested?.()
     return ready
   })
   deps.ipcMain.handle(IPC.meetingStartActivationCancel, (event): boolean => {

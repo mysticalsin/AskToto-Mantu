@@ -3304,8 +3304,7 @@ function createWindow(targetDisplay?: Electron.Display): void {
     invalidateCloudSttOwner(selfOwner)
     // MQA-038: recovery reloads the SAME window, so the renderer-OWNED module state survives and the remounted
     // renderer never sends the listeningState(false) it owed us: `listeningActive` would stay true for the session
-    // (fresh-question boundary suspended, tray dot and power-save block stuck on "meeting in progress"). Reset the
-    // whole set here, mirroring the meeting-start boundary.
+    // (boundary suspended, tray dot and power-save block stuck on "meeting in progress"). Reset the whole set here.
     resetDustConversation()
     discardActiveLiveSpeakerSession()
     setListeningActive(false)
@@ -4339,7 +4338,7 @@ function showForExclusiveOnboarding(w: BrowserWindow): void {
 function sendHotkey(action: HotkeyAction): void {
   const w = ensureWindow()
   if (!w) return
-  if (action === 'toggle-listen' && !listeningActive) meetingAutoStart.noteStartRequested()
+  if (action === 'toggle-listen' && !listeningActive && !meetingAutoStart.acceptToggle()) return
   if (action === 'settings') applySettingsSurface()
   if (action === 'settings') {
     if (!w.isVisible()) w.showInactive()
@@ -4348,8 +4347,7 @@ function sendHotkey(action: HotkeyAction): void {
     return
   }
   if (action === 'toggle-listen' && !listeningActive && !w.isVisible()) {
-    // Showing/restoring synchronously advances the input context and revokes unused grants. Mint only after that
-    // lifecycle callback has run; otherwise a hidden-window shortcut could invalidate its own start grant.
+    // Showing/restoring revokes unused grants synchronously: mint only after that, or the start grant is lost.
     let routed = false
     let timeout: ReturnType<typeof setTimeout> | null = null
     const routeAfterShow = (): void => {
@@ -4362,6 +4360,7 @@ function sendHotkey(action: HotkeyAction): void {
       if (listeningActive) return
       const frame = currentMainActivationFrame()
       if (!frame || !meetingStartActivationAuthority.mint(frame, MEETING_START_ACTION)) return
+      meetingAutoStart.noteDelivered()
       w.webContents.send(IPC.hotkey, action)
     }
     w.once('show', routeAfterShow)
@@ -4386,6 +4385,7 @@ function sendHotkey(action: HotkeyAction): void {
     const frame = currentMainActivationFrame()
     if (frame) meetingStartActivationAuthority.mint(frame, MEETING_START_ACTION)
   }
+  if (action === 'toggle-listen') meetingAutoStart.noteDelivered()
   w.webContents.send(IPC.hotkey, action)
 }
 
@@ -5169,8 +5169,7 @@ function registerShortcuts(): void {
 let notifTimer: ReturnType<typeof setInterval> | null = null
 
 // Long-lived background intervals (Dust token refresh, license heartbeat, brain reconcile, retention sweep) do
-// network/DNS or disk work. One firing as the process is torn down can trip a SIGTRAP on a blocking-pool thread
-// (the shutdown-race crash class), so will-quit cancels them ALL, tracked here, before the rest of teardown.
+// network/DNS or disk work; one firing during teardown can SIGTRAP, so will-quit cancels them ALL from here.
 const backgroundTimers: Array<ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>> = []
 const trackTimer = <T extends ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>>(t: T): T => {
   backgroundTimers.push(t)
@@ -8826,7 +8825,8 @@ function registerIpc(): void {
     isMainWindowVisible: () => !!win && !win.isDestroyed() && win.isVisible(),
     activationFrameFromEvent,
     activation: meetingStartActivationAuthority,
-    capture: meetingMicCaptureAuthority
+    capture: meetingMicCaptureAuthority,
+    onStartRequested: meetingAutoStart.noteStartRequested
   })
   ipcMain.handle(
     IPC.listeningState,
