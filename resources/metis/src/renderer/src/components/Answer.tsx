@@ -110,7 +110,8 @@ export const Answer = memo(function Answer({
   onGoDeeper,
   captureAccel,
   askId,
-  variant = 'default'
+  variant = 'default',
+  completion
 }: {
   text: string
   streaming: boolean
@@ -279,18 +280,23 @@ export const Answer = memo(function Answer({
   // Byline on the answer itself: names the brain that actually produced this text, so a failover away from
   // the configured provider is visible instead of silent, and a request streaming under a stale previous
   // answer still says who is working on it.
-  const attribution = who ? (
-    <div className="flex items-center gap-1.5 text-[11px] text-[color:var(--color-ink-3)]">
-      {streaming ? (
-        <AgentStatus kind="working" size="inline" caption />
-      ) : (
-        <>
-          <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-accent)]" />
-          Answered by {who}
-        </>
-      )}
-    </div>
-  ) : null
+  // A run the person stopped is never credited as an answer: only a finished one reads "Answered by".
+  const stopped = completion === 'incomplete' && !streaming && !error
+  const attribution =
+    who || stopped ? (
+      <div className="flex items-center gap-1.5 text-[11px] text-[color:var(--color-ink-3)]">
+        {streaming ? (
+          <AgentStatus kind="working" size="inline" caption />
+        ) : stopped ? (
+          'Stopped. Partial answer.'
+        ) : (
+          <>
+            <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-accent)]" />
+            Answered by {who}
+          </>
+        )}
+      </div>
+    ) : null
 
   const copy = (): void => {
     if (!text) return
@@ -453,9 +459,11 @@ export const Answer = memo(function Answer({
           {/* Capture can be UNBOUND ('' is the unbind sentinel — see the shortcuts schema in shared/ipc.ts),
               so never print a key hint with an empty key in it. Point at the bar's camera button instead,
               which is always there. Same truthfulness rule Bar.tsx:555 already applies to its tooltip. */}
-          {captureAccel
-            ? `Ask a question or press ${accelLabel(captureAccel)} to capture your screen.`
-            : 'Ask a question, or use the camera button in the bar to capture your screen.'}
+          {stopped
+            ? 'Stopped before an answer.'
+            : captureAccel
+              ? `Ask a question or press ${accelLabel(captureAccel)} to capture your screen.`
+              : 'Ask a question, or use the camera button in the bar to capture your screen.'}
         </div>
       </div>
     )

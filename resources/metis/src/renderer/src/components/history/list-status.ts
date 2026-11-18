@@ -9,6 +9,7 @@
  *   - A late 'slow' never overrides an answer that already arrived.
  */
 import type { MeetingSummary } from '@shared/ipc'
+import { END_MEETING_LABEL } from '@shared/meeting-labels'
 
 export const HISTORY_DEGRADED_MS = 2000
 
@@ -36,7 +37,7 @@ export function armSlowNotice(onSlow: () => void, ms = HISTORY_DEGRADED_MS): () 
 
 /** The line shown in place of the list: a search with no hits, or no saved meetings at all. */
 export function emptyHistoryCopy(query: string): string {
-  return query.trim() ? 'No matching meetings.' : 'No meetings saved yet. Finish one with End & review.'
+  return query.trim() ? 'No matching meetings.' : `No meetings saved yet. Finish one with ${END_MEETING_LABEL}.`
 }
 
 /** What the list area shows: 'blank' leaves it to the banner rather than claim there are no meetings. */

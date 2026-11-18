@@ -92,6 +92,7 @@ import { AUDIO_TAB_KEYWORDS } from './audio-tab-keywords'
 import { AiSection } from './AiSection'
 import { PROFILE_CREDENTIAL_STORE, isProfileUnlockError } from './credential-store'
 import { pickReadyProvider } from './provider-readiness'
+import { soleMatchId } from './settings-search'
 import { haltAllOnboardingAudio, unlockOnboardingAudio } from '../../lib/onboarding-music'
 import { readLastSettingsPane, writeLastSettingsPane } from '../../lib/settings-last-pane'
 import { SETTINGS_SHEET_FRAME_CLASS } from '../../ui/PanelLoading'
@@ -138,11 +139,9 @@ const LICENSE_UI_ENABLED: boolean = false
 
 type TabId = 'ai' | 'personalize' | 'audio' | 'privacy' | 'meetings' | 'intelligence' | 'about' | 'calendar' | 'profile'
 
-// Icons are Lucide components except Mantu Intelligence, which carries the official Mantu "M" mark —
-// both render through the same `<t.icon size={14} />` call, so the type is the shared size-taking shape.
-// `keywords` seed the search field below —
-// each list is the REAL card titles living under that tab (see the `<Section title=...>` calls), so a
-// search never promises a match that isn't actually there.
+// Icons are Lucide components except Mantu Intelligence (the Mantu "M" mark); both render through `<t.icon size={14} />`.
+// `keywords` seed the search field below: each list is the REAL card titles under that tab (see the
+// `<Section title=...>` calls), so a search never promises a match that isn't actually there.
 //
 // INVARIANT: fuzzyIncludes(keyword, query) matches when a KEYWORD contains the typed query as a
 // substring — so a Section's exact title is only findable if some keyword in its tab's list is at
@@ -330,12 +329,8 @@ function fuzzyIncludes(haystack: string, needle: string): boolean {
   return norm(haystack).includes(norm(needle))
 }
 
-/**
- * Pure search over TABS, extracted out of the component so it is unit-testable without a render
- * harness (Settings.tsx has none — see Settings.contract.test.ts header note). Matches a tab's
- * label plus its keywords (see the INVARIANT comment above TABS): every real Section title in a
- * tab must appear in that tab's keywords, so a search for it here is a real proof, not a hope.
- */
+/** Pure search over TABS (unit-testable without a render harness): a tab's label plus its keywords, see the
+ *  INVARIANT above TABS. */
 export function searchSettingsTabs(query: string): ((typeof TABS)[number] & { matchedKeyword?: string })[] {
   const q = query.trim()
   if (!q) return []
@@ -393,9 +388,8 @@ export function Settings({
   const [tab, setTab] = useState<TabId>(
     () => initialTab ?? readLastSettingsPane(TABS.map((t) => t.id)) ?? 'personalize'
   )
-  // Guided search — jumps between sections instead of the old dig-through-nine-tabs pattern. Matches the
-  // tab label plus its real card keywords (see TABS above), so a hit always points at something that
-  // actually exists on that tab.
+  // Guided search: matches the tab label plus its real card keywords (see TABS above) and opens the tab
+  // as soon as exactly one matches.
   const [query, setQuery] = useState('')
   // Tabs get `reportedPatch`; fields that explain a failure themselves use the raw `patch`.
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -484,7 +478,11 @@ export function Settings({
           />
           <input
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value)
+              const only = soleMatchId(searchSettingsTabs(e.target.value))
+              if (only) jumpTo(only)
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && searchMatches.length > 0) jumpTo(searchMatches[0].id)
               if (e.key === 'Escape') setQuery('')

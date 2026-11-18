@@ -838,9 +838,7 @@ export function RecallView({
             <AgentStatus kind="searching" size="inline" caption />
           </div>
         ) : body === 'blank' ? null : body === 'empty' ? (
-          <div className="py-2 text-[13px] text-[color:var(--color-ink-2)]">
-            {emptyHistoryCopy(q)}
-          </div>
+          <div className="py-2 text-[13px] text-[color:var(--color-ink-2)]">{emptyHistoryCopy(q)}</div>
         ) : (
           <>
             {capNotice && <div className="px-1 pt-2 text-[11px] text-[color:var(--color-ink-3)]">{capNotice}</div>}

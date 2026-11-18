@@ -297,7 +297,7 @@ export function useAsk(): {
   }, [updateAnswer])
 
   const finishCurrent = useCallback(
-    (completion: 'complete' | 'incomplete', error: string | null, retainPrevious = false): AnswerState | null => {
+    (completion: 'complete' | 'incomplete', error: string | null): AnswerState | null => {
       const id = idRef.current
       if (!id) return answerRef.current
       flush() // includes current tokens that have not reached their animation frame or first paint
@@ -312,8 +312,8 @@ export function useAsk(): {
               streaming: false,
               completion,
               error,
-              text: noOutput && !retainPrevious ? '' : a.text,
-              usedScreen: noOutput && !retainPrevious ? false : a.usedScreen
+              text: noOutput ? '' : a.text,
+              usedScreen: noOutput ? false : a.usedScreen
             }
           : a
       )
@@ -482,8 +482,7 @@ export function useAsk(): {
   const cancel = useCallback((): AnswerState | null => {
     const id = idRef.current
     if (!id) return answerRef.current
-    const mode = lastReqRef.current?.mode
-    const snapshot = finishCurrent('incomplete', null, mode !== 'recap' && mode !== 'summary')
+    const snapshot = finishCurrent('incomplete', null)
     // finishCurrent drains and detaches BEFORE IPC; there is no cancelled-ID set/timer to retain.
     void window.toto.cancel(id)
     return snapshot

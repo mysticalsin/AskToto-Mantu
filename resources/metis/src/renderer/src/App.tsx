@@ -3809,10 +3809,10 @@ export function App(): JSX.Element {
         usedScreen={ask.answer?.usedScreen}
         modeId={ask.answer?.modeId}
         provider={ask.answer?.provider}
+        completion={capturing ? undefined : ask.answer?.completion}
         // ask.fail() (the quick-action "unavailable" paths) always sets prompt:'' — there's nothing for
         // retryAnswer to replay, so the button must not render at all instead of looking clickable and
-        // silently doing nothing (retryAnswer's own `if (!p) return` already knew this; the button just
-        // never checked).
+        // silently doing nothing.
         onRetry={capturing || !ask.answer?.prompt ? undefined : retryAnswer}
         onOpenSettings={() => openSettings('ai')}
         onGoDeeper={capturing ? undefined : goDeeper}
