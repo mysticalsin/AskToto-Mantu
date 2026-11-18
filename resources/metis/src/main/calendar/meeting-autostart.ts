@@ -45,6 +45,8 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
   noteStopped: () => void
   noteRecording: () => void
   noteStartRequested: () => void
+  acceptToggle: () => boolean
+  noteDelivered: () => void
   stopIfAuto: (key: string) => void
 } {
   // Bounded: the notifier runs for the life of the process.
@@ -126,6 +128,10 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
     noteStartRequested(): void {
       if (!pending) hold(null, true)
     },
+    acceptToggle(): boolean {
+      return true
+    },
+    noteDelivered(): void {},
     /** Ends the recording only while it is still the one this module started. */
     stopIfAuto(key: string): void {
       if (activeKey !== key) return

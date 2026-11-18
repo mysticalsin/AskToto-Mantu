@@ -26,6 +26,8 @@ export interface MeetingMicIpcDependencies {
   /** Content-free Start diagnostics (stage, outcome, reason code). Defaults to the audit-log recorder. */
   startAudit?: MeetingStartAudit
   capture: Pick<MeetingMicCaptureAuthority, 'admit' | 'confirm' | 'release'>
+  /** The renderer's own start path is under way (a click observed, or a start asking for its grant). */
+  onStartRequested?: () => void
 }
 
 function captureFrameFromEvent(event: IpcMainInvokeEvent): MeetingMicCaptureFrame | null {
