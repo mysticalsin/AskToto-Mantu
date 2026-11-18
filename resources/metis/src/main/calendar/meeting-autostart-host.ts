@@ -1,0 +1,66 @@
+import type { PermissionStatus } from '@shared/ipc'
+import { getNativeSpeechPermissions } from '../platform-perms'
+import { showQuietNotification } from '../quiet-output'
+import { getSettings } from '../store'
+import { createMeetingAutoStart } from './meeting-autostart'
+
+type QuietNotification = Parameters<typeof showQuietNotification>[0]
+
+export interface MeetingAutoStartHost {
+  isRecording: () => boolean
+  isSpeechLeaseActive: () => boolean
+  /** The trusted record-shortcut path: starts when idle, stops while recording. */
+  toggleListen: () => void
+  /** Reveals the overlay without taking focus. */
+  reveal: () => void
+}
+
+/**
+ * The Electron side of meeting auto record: reads the setting and the OS permissions, starts through the record
+ * shortcut path and tells the owner with a notification that is never held back (the start is never silent).
+ */
+export function createMeetingAutoStartHost(host: MeetingAutoStartHost): ReturnType<typeof createMeetingAutoStart> & {
+  enabled: () => boolean
+} {
+  const enabled = (): boolean => getSettings().meetingAutoRecord
+  const notify = (title: string, body: string, extra: Partial<QuietNotification> = {}): void => {
+    try {
+      showQuietNotification({ title, body, directRequest: true, onClick: host.reveal, ...extra })
+    } catch {
+      /* notifications may be blocked by the OS */
+    }
+  }
+  return {
+    enabled,
+    ...createMeetingAutoStart({
+      now: Date.now,
+      enabled,
+      isRecording: host.isRecording,
+      isSpeechLeaseActive: host.isSpeechLeaseActive,
+      permissions: () => {
+        const p = getNativeSpeechPermissions()
+        // Windows has no queryable permission state; an unknown answer there is not a refusal.
+        const settled = (s: PermissionStatus): PermissionStatus =>
+          process.platform === 'win32' && s === 'unknown' ? 'not-required' : s
+        return {
+          microphone: settled(p.microphone),
+          screenRecording: settled(p.screenRecording),
+          needsScreen: getSettings().audioSource !== 'mic'
+        }
+      },
+      start: host.toggleListen,
+      notifyStarted: (subject) =>
+        notify('Métis started recording', `${subject}. Click to open Métis.`, {
+          actions: [{ text: 'Stop' }],
+          onAction: () => {
+            if (host.isRecording()) host.toggleListen()
+          }
+        }),
+      notifyBlocked: () =>
+        notify(
+          'Métis could not auto record',
+          'Allow microphone access in System Settings to record meetings automatically.'
+        )
+    })
+  }
+}
