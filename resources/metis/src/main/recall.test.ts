@@ -12,6 +12,7 @@ import {
 } from 'node:fs'
 import { join, basename } from 'node:path'
 import { tmpdir } from 'node:os'
+import { writeFile } from 'node:fs/promises'
 import { safeStorage } from 'electron'
 import { saveMeeting, isEncryptedFile } from './transcripts'
 import {
@@ -38,6 +39,7 @@ import { publishMeetingCard, wikiDir } from './brain/publish'
 import type { Settings, SaveMeeting } from '@shared/ipc'
 import type { RecallHydration } from '@shared/recall-hydration'
 import { useStorageForTests } from './infra/storage/meetings-storage'
+import { withMeetingMutation } from './infra/storage/meeting-mutation-lane'
 import type { ContentPresence } from './infra/storage/dataless'
 import { HYDRATE_DEADLINE_MS } from './infra/storage/gateway'
 import { propagateMeetingMemoryDeletion } from './memory-server/delete-propagation'
@@ -469,6 +471,51 @@ describe('recall — deleteAllMeetings', () => {
     const r = await deleteAllMeetings(() => checks++ === 0)
     expect(r.ok).toBe(false)
     expect(existsSync(join(folder, 'index.md'))).toBe(true)
+  })
+
+  const settle = () => new Promise<void>((r) => setTimeout(r, 100))
+  const oneMeeting = () =>
+    saveMeeting(testSettings, { title: 'One', mode: 'meeting', startedAt: 1_700_000_000_000, lines: [], recap: 'r' })
+
+  it('waits for a write that holds the meeting lane before removing that meeting', async () => {
+    const f1 = await oneMeeting()
+    let open!: () => void
+    const gate = new Promise<void>((r) => {
+      open = r
+    })
+    const held = withMeetingMutation(f1, async () => {
+      await gate
+    })
+    const wipe = deleteAllMeetings()
+    await settle()
+    expect(existsSync(f1)).toBe(true)
+
+    open()
+    await held
+    const r = await wipe
+    expect(r).toMatchObject({ ok: true, deleted: 1 })
+    expect(existsSync(f1)).toBe(false)
+  })
+
+  it('a write in flight when the wipe starts cannot bring the meeting back', async () => {
+    const f1 = await oneMeeting()
+    const original = readFileSync(f1)
+    let open!: () => void
+    const gate = new Promise<void>((r) => {
+      open = r
+    })
+    const held = withMeetingMutation(f1, async () => {
+      await gate
+      await writeFile(f1, original)
+    })
+    const wipe = deleteAllMeetings()
+    await settle()
+    open()
+    await held
+    const r = await wipe
+    expect(existsSync(f1)).toBe(false)
+    expect(r).toMatchObject({ ok: true, deleted: 1 })
+    expect((await listMeetings()).length).toBe(0)
   })
 })
 

@@ -774,7 +774,8 @@ export async function deleteAllMeetings(ownerCurrent: () => boolean = () => true
         skipped.push(file)
         continue
       }
-      await removeMeetingFile(folder, file)
+      // Inside the file's lane: a recap, marker, rename or debrief save in flight lands first and is then removed.
+      await withMeetingMutation(join(folder, file), () => removeMeetingFile(folder, file))
       if (!ownerCurrent()) throw new Error('owner changed')
       deleted++
       await propagateMeetingMemoryDeletion(file)
