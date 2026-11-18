@@ -302,6 +302,15 @@ describe('Settings HIG behaviour (C25)', () => {
     expect(await page.getByRole('switch', { name: 'Meeting alerts' }).getAttribute('aria-checked')).toBe('false')
   })
 
+  it('Auto record meetings shows the saved choice and turning it off saves false', async () => {
+    await mount({ section: 'calendar', settings: { ...SETTINGS, meetingAutoRecord: true } })
+    const toggle = page.getByRole('switch', { name: 'Auto record meetings' })
+    expect(await toggle.count()).toBe(1)
+    expect(await toggle.getAttribute('aria-checked')).toBe('true')
+    await toggle.click()
+    await expect.poll(async () => (await inspect()).patches).toEqual([{ meetingAutoRecord: false }])
+  })
+
   it('the custom endpoint is validated next to the field, never saved when invalid, saved at once when valid', async () => {
     await mount({ section: 'endpoint', settings: SETTINGS })
     const field = page.getByLabel('Custom endpoint URL')

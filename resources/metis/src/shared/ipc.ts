@@ -1018,13 +1018,12 @@ export const BaseSettingsSchema = z.object({
   encryptTranscripts: z.boolean().default(true),
   meetingSpeechWorker: z.boolean().default(true), // WP03 kill switch: off runs speech codecs inline, same output
   liveMeetingJournal: z.boolean().default(true), // WP03 kill switch: off = no live-journal I/O at all
-  // Task MI-5 — publish a plaintext markdown mirror (entity pages + per-meeting note cards + an
-  // llms.txt-shaped index) under `<meetingsFolder>/wiki/` so Dust/graphify/any agent can read the
-  // CRM-corrected brain even while encryptTranscripts keeps the raw transcripts locked. First-run
-  // default is derived from `!encryptTranscripts` (see main/store.ts's getSettings — computed once,
-  // only while the key has never been explicitly chosen); the schema default below only matters for a
-  // brand-new BaseSettingsSchema.parse() call site that doesn't go through that derivation (e.g. tests).
-  // Every publish.ts entry point re-checks this flag itself, so it's always safe to leave off.
+  // Task MI-5 — publish a plaintext markdown mirror (entity pages, per-meeting note cards, an llms.txt-shaped
+  // index) under `<meetingsFolder>/wiki/` so Dust/graphify/any agent can read the CRM-corrected brain even
+  // while encryptTranscripts keeps the raw transcripts locked. First-run default is derived from
+  // `!encryptTranscripts` (see main/store.ts's getSettings — computed once, only while the key has never been
+  // explicitly chosen); the schema default below only matters for a brand-new BaseSettingsSchema.parse() call
+  // site that doesn't go through that derivation (e.g. tests). Every publish.ts entry point re-checks it.
   publishBrainPages: z.boolean().default(false),
   // Auto-delete saved meetings older than N days (GDPR/CCPA storage-limitation control). 0 = off, keep
   // forever (the historical default — an explicit choice, not a silent one, since flipping this on is
@@ -1033,8 +1032,7 @@ export const BaseSettingsSchema = z.object({
   systemPrompt: z.string(),
   // Per-mode system prompts (pre-filled from DEFAULT_MODE_PROMPTS; user edits override). Plug-and-play.
   modePrompts: z.record(z.string(), z.string()).default({}),
-  // Imported reference documents (Cluely-style "add files for context"), keyed PER MODE so a doc
-  // attached for Interview never leaks into Sales/Meeting/General. Text-extracted client-side.
+  // Imported reference documents, keyed PER MODE so one attached for Interview never leaks elsewhere.
   contextDocs: z
     .record(z.string(), z.array(z.object({ name: z.string().max(200), text: z.string().max(120000) })).max(25))
     .default({}),
@@ -1045,6 +1043,7 @@ export const BaseSettingsSchema = z.object({
     .default([]),
   // Fire a native notification 1 minute before each calendar meeting starts (gated; off by default).
   meetingNotifications: z.boolean().default(false),
+  meetingAutoRecord: z.boolean().default(true),
   temperature: z.number().min(0).max(1),
   // Hide the Métis WINDOW from screen capture & sharing (other apps can't see the overlay).
   // Purely about the window — it never blocks Métis's own screen capture.
@@ -1637,6 +1636,7 @@ export const DEFAULT_SETTINGS: Settings = {
   contextDocs: {},
   customModes: [],
   meetingNotifications: false,
+  meetingAutoRecord: true,
   temperature: 0.4,
   contentProtection: true,
   privateView: false,

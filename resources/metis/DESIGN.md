@@ -207,3 +207,15 @@ Métis voice. Do not clone Vibe Island strings.
 ## Operator
 
 Cloudflare Access packed ops console plus client prompt cache: `docs/design/OPERATOR.md`. Map geo is `request.cf` only. Not overlay chrome. Not the Fly license-server.
+
+## Auto record (MAS)
+
+Métis starts recording by itself when a timed calendar meeting begins. It is on by default and can be turned off in Settings > Calendar > Notifications.
+
+- **Setting row.** Label "Auto record meetings". Description "Start recording when a calendar meeting begins. Needs Microsoft sign-in."
+- **Trigger.** A calendar event with attendees or a join link, from 5 seconds before its start to 5 minutes after. All-day events never start it. It never starts while a recording or a dictation is running, and a meeting the owner stopped is not restarted.
+- **Never silent.** The same start path as the record shortcut runs, so the consent reminder, the recording dot and the tray show it. One notification follows: title "Métis started recording", body "<meeting subject>. Click to open Métis.", with a Stop button on macOS.
+- **No permission.** If microphone access (or screen access when system audio is on) is missing, nothing starts. One notification per app run: title "Métis could not auto record", body "Allow microphone access in System Settings to record meetings automatically."
+- **Confirmed, not assumed.** The notification appears only once the recording is active. Until then a start is pending: no second auto start runs and a record shortcut toggle is dropped. A start from the record button or a manual shortcut is also latched, from the click or the shortcut until the recording is active, so the auto path never stops a session the owner is starting. A start that is not active after 15 seconds is dropped with a warning and no notification, and retried once while the meeting is still inside its 5 minute window, unless the shortcut already reached the window or the renderer's own start is under way (it may only be slow). The Stop button ends only the recording that meeting started; after the owner stops it, or starts another one, it does nothing.
+- **Trusted grant.** The start mints the meeting start activation grant without a user gesture. That is deliberate: the grant proves the request came from a trusted source, and the main process is one (the same call the tray and the shortcut make), and the start only runs while the owner has Auto record on.
+- **No auto stop.** The owner stops the recording.

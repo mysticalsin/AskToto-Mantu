@@ -778,6 +778,7 @@ import {
 } from './auth'
 import { calendarToday } from './calendar'
 import { createMeetingAlert } from './calendar/meeting-alert'
+import { createMeetingAutoStartHost } from './calendar/meeting-autostart-host'
 import { createRendererCrashThrottle, pruneCrashLogs } from './crash-log-prune'
 import * as importJobsSnapshotIpc from './import-jobs-snapshot-ipc'
 import { fetchTeamsTranscriptForMeeting } from './graph-transcript'
@@ -1248,10 +1249,15 @@ function invalidateCloudSttOwner(owner?: CloudSttWindowOwner<BrowserWindow, Elec
   void stopCloudSttLive()
 }
 // Fresh-question boundary state (written by IPC.listeningState / IPC.askResetContext / IPC.askStart, all
-// registered below). Module-level rather than closed over the IPC registration so the render-process-gone
-// recovery can re-sync it: main can never observe the listeningState(false) a dead renderer owed it, and a
-// stuck `listeningActive` disables the boundary for the rest of the app session (MQA-038).
+// registered below). Module-level so the render-process-gone recovery can re-sync it: main never observes the
+// listeningState(false) a dead renderer owed it, and a stuck `listeningActive` disables the boundary (MQA-038).
 let listeningActive = false
+const meetingAutoStart = createMeetingAutoStartHost({
+  isRecording: () => listeningActive,
+  isSpeechLeaseActive: () => inputSessionAuthority.activeLease !== null,
+  toggleListen: () => sendHotkey('toggle-listen'),
+  reveal: () => reveal('notification-click', { focus: false })
+})
 let speechPackDesktop: ReturnType<typeof startSpeechPackDesktopFromMain> | null = null
 let speechDesktop: ReturnType<typeof startSpeechDesktopBootstrap> | null = null
 
@@ -1280,6 +1286,7 @@ function setListeningActive(on: boolean): void {
   if (listeningActive === on) return
   listeningActive = on
   if (!on) screenObservation.revoke('session-ended') // a stopped session cannot publish a late screen answer
+  meetingAutoStart.noteListening(on)
   speechPackCaptureRevision += 1
   speechPackDesktop?.refresh()
   rebuildTrayMenu()
@@ -3293,13 +3300,9 @@ function createWindow(targetDisplay?: Electron.Display): void {
     // A dead/reloading renderer cannot receive final STT messages or issue Stop. Force-close the live
     // socket before reload so provider callbacks cannot bleed into the new renderer session.
     invalidateCloudSttOwner(selfOwner)
-    // MQA-038: recovery reloads the SAME window, so createWindow()'s crash/recovery guard above never
-    // runs and the renderer-OWNED module state survives the renderer that set it. The remounted renderer
-    // starts idle and never sends the listeningState(false) it owed us, so `listeningActive` would stay
-    // true for the rest of the session — permanently suspending the fresh-question boundary, so every
-    // later plain ask keeps the dead meeting's Dust conversation and its replayed history. The tray dot
-    // and the power-save block would likewise stay stuck on "meeting in progress" (before-quit reads
-    // them as exactly that). Reset the whole set here, mirroring the meeting-start boundary.
+    // MQA-038: recovery reloads the SAME window, so the renderer-OWNED module state survives and the remounted
+    // renderer never sends the listeningState(false) it owed us: `listeningActive` would stay true for the session
+    // (boundary suspended, tray dot and power-save block stuck on "meeting in progress"). Reset the whole set here.
     resetDustConversation()
     discardActiveLiveSpeakerSession()
     setListeningActive(false)
@@ -4333,6 +4336,7 @@ function showForExclusiveOnboarding(w: BrowserWindow): void {
 function sendHotkey(action: HotkeyAction): void {
   const w = ensureWindow()
   if (!w) return
+  if (action === 'toggle-listen' && !listeningActive && !meetingAutoStart.acceptToggle()) return
   if (action === 'settings') applySettingsSurface()
   if (action === 'settings') {
     if (!w.isVisible()) w.showInactive()
@@ -4341,9 +4345,7 @@ function sendHotkey(action: HotkeyAction): void {
     return
   }
   if (action === 'toggle-listen' && !listeningActive && !w.isVisible()) {
-    // Showing/restoring synchronously advances the input context and revokes unused grants. Mint only
-    // after that lifecycle callback has run; otherwise a hidden-window shortcut could invalidate its
-    // own start grant before the renderer consumes it.
+    // Showing/restoring revokes unused grants synchronously: mint only after that, or the start grant is lost.
     let routed = false
     let timeout: ReturnType<typeof setTimeout> | null = null
     const routeAfterShow = (): void => {
@@ -4357,6 +4359,7 @@ function sendHotkey(action: HotkeyAction): void {
       const frame = currentMainActivationFrame()
       if (!frame || !meetingStartActivationAuthority.mint(frame, MEETING_START_ACTION)) return
       w.webContents.send(IPC.hotkey, action)
+      meetingAutoStart.noteDelivered()
     }
     w.once('show', routeAfterShow)
     w.once('restore', routeAfterShow)
@@ -4380,6 +4383,7 @@ function sendHotkey(action: HotkeyAction): void {
     const frame = currentMainActivationFrame()
     if (frame) meetingStartActivationAuthority.mint(frame, MEETING_START_ACTION)
   }
+  if (action === 'toggle-listen') meetingAutoStart.noteDelivered()
   w.webContents.send(IPC.hotkey, action)
 }
 
@@ -5162,22 +5166,15 @@ function registerShortcuts(): void {
 
 let notifTimer: ReturnType<typeof setInterval> | null = null
 
-// Long-lived background intervals (Dust token refresh, license heartbeat, brain reconcile, retention
-// sweep) each do network/DNS or disk work on a timer. If one fires exactly as the process is torn down
-// — an OS quit, or an abrupt kill of a dev/driven instance — a resolve-in-flight can trip a SIGTRAP on
-// a blocking-pool thread (the shutdown-race crash class). Tracked here so will-quit cancels them ALL
-// before the rest of teardown, closing that race for good.
+// Long-lived background intervals (Dust token refresh, license heartbeat, brain reconcile, retention sweep) do
+// network/DNS or disk work; one firing during teardown can SIGTRAP, so will-quit cancels them ALL from here.
 const backgroundTimers: Array<ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>> = []
 const trackTimer = <T extends ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>>(t: T): T => {
   backgroundTimers.push(t)
   return t
 }
 
-/**
- * Native notification scheduler: fires a system notification ~1 minute before each calendar event.
- * Polls every 30 s; calendar/meeting-alert.ts owns the cache, edge trigger, dedupe and the 5-minute
- * back-off after an unavailable calendar. Gated on the meetingNotifications setting.
- */
+/** Meeting notifier: a 30 s poll (calendar/meeting-alert.ts) for the 60 s alert and the auto record start. */
 function startMeetingNotifier(): void {
   if (notifTimer) return
   const tick = createMeetingAlert({
@@ -5194,6 +5191,8 @@ function startMeetingNotifier(): void {
         /* notifications may be blocked by the OS */
       }
     },
+    autoStartEnabled: meetingAutoStart.enabled,
+    onEventStart: meetingAutoStart.onEventStart,
     warn: (message, error) => mainLog.warn(message, error)
   })
   notifTimer = setInterval(() => {
@@ -8830,7 +8829,8 @@ function registerIpc(): void {
     isMainWindowVisible: () => !!win && !win.isDestroyed() && win.isVisible(),
     activationFrameFromEvent,
     activation: meetingStartActivationAuthority,
-    capture: meetingMicCaptureAuthority
+    capture: meetingMicCaptureAuthority,
+    onStartRequested: meetingAutoStart.noteStartRequested
   })
   ipcMain.handle(
     IPC.listeningState,
