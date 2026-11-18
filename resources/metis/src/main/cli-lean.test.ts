@@ -201,15 +201,13 @@ describe('codex-cli args per tier', () => {
   })
 
   it('skips the owner config, session files, rules and hooks, which make the CLI hang after its answer', () => {
-    for (const omitModel of [false, true]) {
-      const args = CLI_CONFIGS['codex-cli']!.buildArgs({ model: CODEX_BASE, omitModel })
-      expect(args).toContain('--ignore-user-config')
-      expect(args).toContain('--ephemeral')
-      expect(args).toContain('--ignore-rules')
-      expect(hasPair(args, '-c', 'features.hooks=false')).toBe(true)
-      expect(args).toContain('--json')
-      expect(hasPair(args, '-c', 'features.shell_tool=false')).toBe(true)
-    }
+    const args = CLI_CONFIGS['codex-cli']!.buildArgs({ model: CODEX_BASE })
+    expect(args).toContain('--ignore-user-config')
+    expect(args).toContain('--ephemeral')
+    expect(args).toContain('--ignore-rules')
+    expect(hasPair(args, '-c', 'features.hooks=false')).toBe(true)
+    expect(args).toContain('--json')
+    expect(hasPair(args, '-c', 'features.shell_tool=false')).toBe(true)
   })
 
   it('keeps the MCP override when no model is set, and keeps the shell tool off', () => {
@@ -227,7 +225,7 @@ describe('codex-cli args per tier', () => {
   })
 })
 
-describe('codex-cli retries once without -m when the model is not supported', () => {
+describe('codex-cli retries once with the sibling approved model when the model is not supported', () => {
   const REAL_PLATFORM = process.platform
   const NOT_SUPPORTED = "The 'gpt-6-luna' model is not supported when using Codex with a ChatGPT account."
   beforeEach(() => {
@@ -261,8 +259,8 @@ describe('codex-cli retries once without -m when the model is not supported', ()
     await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalledTimes(2))
 
     const retryArgs = h.spawnImpl.mock.calls[1][1] as string[]
-    expect(retryArgs).not.toContain('-m')
-    expect(hasPair(retryArgs, '-c', 'model_reasoning_effort=low')).toBe(true)
+    expect(hasPair(retryArgs, '-m', CODEX_THINK)).toBe(true)
+    expect(hasPair(retryArgs, '-c', 'model_reasoning_effort=medium')).toBe(true)
     expect(hasPair(retryArgs, '-c', 'mcp_servers={}')).toBe(true)
     expect(handlers.onError).not.toHaveBeenCalled()
 
@@ -281,8 +279,19 @@ describe('codex-cli retries once without -m when the model is not supported', ()
     await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalledTimes(2))
 
     const retryArgs = h.spawnImpl.mock.calls[1][1] as string[]
-    expect(retryArgs).not.toContain('-m')
-    expect(hasPair(retryArgs, '-c', 'model_reasoning_effort=medium')).toBe(true)
+    expect(hasPair(retryArgs, '-m', CODEX_BASE)).toBe(true)
+    expect(hasPair(retryArgs, '-c', 'model_reasoning_effort=low')).toBe(true)
+  })
+
+  it('a model with no approved sibling is not retried: the refusal goes to the caller', async () => {
+    const { first, handlers } = start('some-other-model')
+    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalledTimes(1))
+
+    first.stdout.write(line({ type: 'turn.failed', error: { message: NOT_SUPPORTED } }))
+    await vi.waitFor(() => expect(handlers.onError).toHaveBeenCalledTimes(1))
+
+    expect(h.spawnImpl).toHaveBeenCalledTimes(1)
+    expect(handlers.onDone).not.toHaveBeenCalled()
   })
 
   it('does not retry on any other failure', async () => {
@@ -340,12 +349,12 @@ describe('codex-cli refused model: the exact lines the CLI printed', () => {
   })
   afterEach(() => Object.defineProperty(process, 'platform', { value: REAL_PLATFORM, configurable: true }))
 
-  it('an error event then a turn.failed in one chunk retries once without -m and the retry answers', async () => {
+  it('an error event then a turn.failed in one chunk retries once with the sibling model and the retry answers', async () => {
     const first = fakeChild()
     const second = fakeChild()
     h.spawnImpl.mockReturnValueOnce(first.child).mockReturnValueOnce(second.child)
     const handlers = { onDelta: vi.fn(), onDone: vi.fn(), onError: vi.fn() }
-    liveStream = runCliStream({ providerId: 'codex-cli', model: 'gpt-6-terra', system: '', prompt: 'hi', handlers })
+    liveStream = runCliStream({ providerId: 'codex-cli', model: CODEX_THINK, system: '', prompt: 'hi', handlers })
     await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalledTimes(1))
 
     first.stdout.write(
@@ -353,7 +362,7 @@ describe('codex-cli refused model: the exact lines the CLI printed', () => {
     )
     first.child.emit('close', 1)
     await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalledTimes(2))
-    expect(h.spawnImpl.mock.calls[1][1] as string[]).not.toContain('-m')
+    expect(hasPair(h.spawnImpl.mock.calls[1][1] as string[], '-m', CODEX_BASE)).toBe(true)
     expect(handlers.onError).not.toHaveBeenCalled()
 
     second.stdout.write(line({ type: 'item.completed', item: { type: 'agent_message', text: '51' } }))
@@ -363,15 +372,16 @@ describe('codex-cli refused model: the exact lines the CLI printed', () => {
     expect(handlers.onError).not.toHaveBeenCalled()
   })
 
-  it('a turn.failed alone (no error event) retries once without -m', async () => {
+  it('a turn.failed alone (no error event) retries once with the sibling model', async () => {
     const first = fakeChild()
     const second = fakeChild()
     h.spawnImpl.mockReturnValueOnce(first.child).mockReturnValueOnce(second.child)
     const handlers = { onDelta: vi.fn(), onDone: vi.fn(), onError: vi.fn() }
-    liveStream = runCliStream({ providerId: 'codex-cli', model: 'gpt-6-terra', system: '', prompt: 'hi', handlers })
+    liveStream = runCliStream({ providerId: 'codex-cli', model: CODEX_THINK, system: '', prompt: 'hi', handlers })
     await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalledTimes(1))
     first.stdout.write(line({ type: 'turn.failed', error: { message: REFUSED } }))
     await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalledTimes(2))
+    expect(hasPair(h.spawnImpl.mock.calls[1][1] as string[], '-m', CODEX_BASE)).toBe(true)
     expect(handlers.onError).not.toHaveBeenCalled()
   })
 })

@@ -4,12 +4,14 @@ import {
   GUARD_LINE,
   LAST_THEM_SLOT,
   TRANSCRIPT_SLOT,
+  assistAsk,
   assistPrompt,
   explainAsk,
   fieldContext,
   noDecisionAsk,
   promptContext,
   screenRunContext,
+  typedCallAsk,
   withContext
 } from './ask-context'
 
@@ -100,6 +102,21 @@ describe('transcript-bearing asks carry slots and declarations, never transcript
     const generic = explainAsk('', false)
     expect(generic.prompt).not.toContain(TRANSCRIPT_SLOT)
     expect(generic.context).toBeUndefined()
+  })
+
+  it('fixed coach actions carry an empty routeOn, so the scaffold text never raises their tier', () => {
+    expect(noDecisionAsk().routeOn).toBe('')
+    expect(explainAsk('x', false).routeOn).toBe('')
+    expect(explainAsk('', true).routeOn).toBe('')
+    expect(assistAsk().routeOn).toBe('')
+    expect(assistAsk()).toMatchObject({ prompt: assistPrompt(), redactPrompt: true })
+  })
+
+  it('a typed copilot question routes on its own words and keeps the transcript context', () => {
+    const ask = typedCallAsk('why?')
+    expect(ask.routeOn).toBe('why?')
+    expect(ask.prompt).toBe(withContext('why?'))
+    expect(ask.context).toEqual({ kind: 'manual', tailChars: 3000, requireTranscript: false })
   })
 
   it('the last-THEM slot is a distinct token', () => {

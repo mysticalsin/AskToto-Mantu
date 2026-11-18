@@ -823,8 +823,8 @@ const AskStartBaseSchema = z.object({
   context: AskContextRequestSchema.optional(),
   /** 'deeper' = the user tapped "Go deeper" → re-ask for a fuller answer (injected per-turn, never cached) */
   depth: z.enum(['deeper']).optional(),
-  /** 'factcheck' = a verification ask → the router sends it to the strongest model (verifier path). */
-  kind: z.enum(['answer', 'factcheck']).optional(),
+  kind: z.enum(['answer', 'factcheck']).optional(), // 'factcheck' = a verification ask (think tier)
+  routeOn: z.string().optional(), // the user's own words, for tier routing only; '' = a fixed coach action
   /** When true, main redacts high-confidence secrets (as redactSecrets() does for the transcript) out of THIS
    *  request's `prompt` before it reaches a cloud model. Captured content only, never the user's typed text:
    *  "typed questions are never changed" depends on it staying unset there. Optional like the other flags. */

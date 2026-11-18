@@ -57,6 +57,18 @@ export const withContext = (q: string): string =>
 export const assistPrompt = (): string =>
   `${ASSIST_PROMPT}\n\nLive transcript (THEM = the other person, YOU = me):\n\"\"\"\n${TRANSCRIPT_SLOT}\n\"\"\"${GUARD_LINE}`
 
+/** The Assist button's ask: the prompt, redacted by main (tier routing comes with the fix). */
+export const assistAsk = (): Pick<AskRequest, 'prompt' | 'redactPrompt' | 'routeOn'> => ({
+  prompt: assistPrompt(),
+  redactPrompt: true
+})
+
+/** A typed copilot question over the live transcript (tier routing comes with the fix). */
+export const typedCallAsk = (q: string): Pick<AskRequest, 'prompt' | 'context' | 'routeOn'> => ({
+  prompt: withContext(q),
+  context: promptContext('manual', 3000, false)
+})
+
 /** The once-per-meeting No-Decision Honk: a transcript-derived nudge, redacted by main, refused without a transcript. */
 export const noDecisionAsk = (): AskRequest => ({
   mode: 'answer',

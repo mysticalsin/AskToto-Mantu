@@ -642,6 +642,17 @@ export function applyInteractiveGuardrail(id: ProviderId, tier: ModelTier, model
   return model
 }
 
+/** Keeps a fleet-policy model in the class the tier asked for (filled in with the fix). */
+export function holdTierClass(
+  _id: ProviderId,
+  _tier: ModelTier,
+  _guarded: string,
+  managed: string,
+  _workerEnforced = false
+): string {
+  return managed
+}
+
 /** Dust interactive speed pin: whether an ask is held on the base agent. Think/deep Dust agents run server-side
  *  orchestration before their first token, so a live suggestion or a vision read never uses them. A normal
  *  question that asked for depth (think/deep) is the one place the thinking agent is wanted. An explicit

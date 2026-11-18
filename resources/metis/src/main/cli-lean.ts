@@ -41,6 +41,11 @@ export function codexModelArgs(model: string, omitModel?: boolean): string[] {
   ]
 }
 
+/** The other approved codex model, for the one retry after a refusal (filled in with the fix). */
+export function codexSiblingModel(_model: string): string {
+  return ''
+}
+
 /** A normal question to a CLI provider (its fast model) that has printed nothing for this long fails over. */
 const BASE_CLI_IDLE_MS = 25_000
 

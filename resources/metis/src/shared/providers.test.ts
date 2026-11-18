@@ -6,6 +6,7 @@ import {
   isSpotlightRefReady,
   dustStoredAgentMissing,
   applyInteractiveGuardrail,
+  holdTierClass,
   pinsDustBaseAgent,
   parseDustUrl,
   detectProvider,
@@ -233,13 +234,45 @@ describe('applyInteractiveGuardrail', () => {
     expect(applyInteractiveGuardrail('anthropic', 'think', 'claude-opus-4-8')).toBe(PROVIDERS.anthropic.thinkModel)
   })
 
-  it('does NOT lock anthropic deep tier — Opus stays reachable for hard questions', () => {
-    expect(applyInteractiveGuardrail('anthropic', 'deep', 'claude-opus-4-8')).toBe('claude-opus-4-8')
+  it('pins anthropic deep tier to the Sonnet id: no Opus on a path the user waits on', () => {
+    expect(applyInteractiveGuardrail('anthropic', 'deep', 'claude-opus-4-8')).toBe(PROVIDERS.anthropic.thinkModel)
+  })
+
+  it('leaves the graph extraction path on Opus: resolveModelTier deep is not guarded', () => {
+    expect(resolveModelTier('anthropic', {}, {}, 'deep')).toBe('claude-opus-4-8')
   })
 
   it('passes every other provider/tier combination through unchanged', () => {
     expect(applyInteractiveGuardrail('openai', 'base', 'gpt-4o-mini')).toBe('gpt-4o-mini')
     expect(applyInteractiveGuardrail('dust', 'think', 'agent_abc')).toBe('agent_abc')
+  })
+})
+
+describe('holdTierClass: a fleet policy picks the model, the tier class holds', () => {
+  const fast = PROVIDERS.anthropic.fastModel
+  const sonnet = PROVIDERS.anthropic.thinkModel as string
+
+  it('base tier gets the registry fast model, whatever the policy named', () => {
+    expect(holdTierClass('anthropic', 'base', fast, 'claude-opus-4-8')).toBe(fast)
+    expect(holdTierClass('openai', 'base', 'gpt-4o-mini', 'gpt-5')).toBe('gpt-4o-mini')
+  })
+
+  it('think and deep never reach an Opus-class policy model', () => {
+    expect(holdTierClass('anthropic', 'think', sonnet, 'claude-opus-4-8')).toBe(sonnet)
+    expect(holdTierClass('anthropic', 'deep', sonnet, 'claude-opus-4-8')).toBe(sonnet)
+  })
+
+  it('think keeps a policy model that is not Opus-class', () => {
+    expect(holdTierClass('anthropic', 'think', sonnet, 'claude-sonnet-4-5')).toBe('claude-sonnet-4-5')
+  })
+
+  it('a provider with no fast model registered keeps the policy model at base (Dust agents)', () => {
+    expect(holdTierClass('dust', 'base', 'agent_a', 'agent_b')).toBe('agent_b')
+  })
+
+  it('an ask the Worker enforces keeps the policy model at every tier', () => {
+    expect(holdTierClass('anthropic', 'base', fast, 'claude-opus-4-8', true)).toBe('claude-opus-4-8')
+    expect(holdTierClass('anthropic', 'think', sonnet, 'claude-opus-4-8', true)).toBe('claude-opus-4-8')
   })
 })
 

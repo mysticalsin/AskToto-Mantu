@@ -52,6 +52,8 @@ export interface AskRequest {
   inputOrigin?: 'user-typed' | 'user-spoken-by-owner'
   label?: string
   kind?: 'answer' | 'factcheck'
+  /** The user's own words, for tier routing only (never sent to a model); '' = a fixed coach action. */
+  routeOn?: string
   /** When true, main runs secret-redaction over `prompt` (not just `transcript`). Set only when the
    *  prompt embeds transcript-derived text (e.g. the fact-check transcript fallback) — never on a
    *  user's typed question, which must never be altered. */
