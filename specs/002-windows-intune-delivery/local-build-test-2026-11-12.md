@@ -59,7 +59,8 @@ Installer SHA-256 `ce6ab98afc9f20d6a6f1d9d74b36d6d162e27ea29e2f6c5b4490edcf6d3f2
 |---|---|
 | Overlay window (Windows) | PASS: not topmost, no tool-window style (taskbar button), minimizable; stays minimized 5 s after a minimize, restores on request |
 | Memory after start | 7 processes, ~855 MB working set (local AI off) |
-| Listen, system audio | FAIL, cause narrowed: the renderer's `getDisplayMedia` is refused with `NotAllowedError` even while Listen is live and the loopback is armed (probed audio-only and video+audio). Nothing reaches the display-media handler's logs. Likely cause (not yet proven): Electron sends the display request through the session permission handler as a `media` request with audio, and `input-mic-permissions.ts` admits audio only against a *pending* meeting capture owner, which the microphone has already consumed |
+| Listen, system audio | FAIL on this build: `getDisplayMedia` refused with `NotAllowedError` while Listen was live and the loopback armed. Root cause (proven with a standalone Electron 43.8.3 probe): `getDisplayMedia` reaches the session permission handler as `media` with an **empty** `mediaTypes` list; `input-mic-permissions.ts` treated that as unknown and denied it, so the display-media handler never ran. Fixed in `ea20f498` |
+| Listen, system audio after `ea20f498` | PASS: installer SHA-256 `cb469425843149bd0ea3d98d4c4a0b6add937ce973b4fd8070e7b7751a2c23b1`; no "System audio unavailable" / "Mic only" note, no capture warning; speech played through the speakers was transcribed on the far side ("THEM" / "SPEAKER 2") |
 
 ## Open findings (not fixed)
 
