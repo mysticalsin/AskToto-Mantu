@@ -151,7 +151,7 @@ describe('createBootWork (M2-0031)', () => {
     const work = createBootWork({ limit: 1, fallbackMs: 60_000 })
     const win = fakeWindow()
     work.run('runBootSidecarReaper', () => new Promise<void>(() => {}))
-    work.run('startAvailableMemorySampler', vi.fn())
+    work.run('prewarmCli', vi.fn())
     work.releaseAfterFirstShow(win)
     await settle()
     expect(auditLog).not.toHaveBeenCalled()
@@ -239,7 +239,6 @@ describe('boot wiring in index.ts (M2-0518)', () => {
 
   it.each([
     'runBootSidecarReaper',
-    'startAvailableMemorySampler',
     'prewarmCli',
     'verifyCliSessions',
     'importEmbeddedCloudflareKey',

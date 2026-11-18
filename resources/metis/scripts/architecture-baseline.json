@@ -44,10 +44,10 @@
     "src/main/brain/store.ts": 1061,
     "src/main/cli.ts": 1688,
     "src/main/import-jobs.ts": 999,
-    "src/main/index.ts": 9367,
+    "src/main/index.ts": 9363,
     "src/main/store.ts": 1339,
     "src/main/transcripts.ts": 968,
-    "src/renderer/src/App.tsx": 4562,
+    "src/renderer/src/App.tsx": 4486,
     "src/renderer/src/components/Bar.tsx": 942,
     "src/renderer/src/components/BrainRecordPage.tsx": 810,
     "src/renderer/src/components/BrainView.tsx": 1229,
@@ -58,7 +58,7 @@
     "src/renderer/src/features/settings/DustSetup.tsx": 911,
     "src/renderer/src/features/settings/SettingsRoot.tsx": 961,
     "src/renderer/src/lib/listen.ts": 2936,
-    "src/shared/ipc.ts": 2130
+    "src/shared/ipc.ts": 2124
   },
   "FF-05a": {
     "src/main/apple-speech.ts": 2,

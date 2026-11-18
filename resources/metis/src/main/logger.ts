@@ -400,7 +400,6 @@ export type AuditEvent =
   | 'sidecar.reap.skipped'
   // M2-0028: content-free markers from the packaged HK-M proof (main/qa-hk-m.ts), written only when
   // METIS_HK_M_SCENARIO selects a row on an isolated QA profile.
-  | 'hk-m.active-inference'
   | 'hk-m.ffmpeg-import'
   | 'hk-m.registry-write'
   // M2-0460: a row's setup threw ({ row, error: <Error class name> }, never the message).
@@ -416,9 +415,6 @@ export type AuditEvent =
   // outcome and args hash per dispatch. Never a path, an argument, a title or any speech.
   | 'qa.chord_fifo'
   | 'qa.desktop_action.dispatched'
-  // M2-0482: the packaged, isolated-profile QA gate (qa-hk-m.ts qaHostFloorOverride) first lifted a RAM floor in this
-  // process. Once per floor: { floor: "prewarm-available-ram" | "advertised-ram", hostTotalBytes, hostAvailableBytes }.
-  | 'local.host-floor-override'
   | 'screen.preprocess.describe'
   // M2-0429: the background screen reader stopped retrying a failing capture (one line per failure streak).
   | 'screen.preprocess.suspended'

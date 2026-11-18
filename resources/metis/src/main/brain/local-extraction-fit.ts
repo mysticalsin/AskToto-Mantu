@@ -10,8 +10,8 @@ const MAX_LOCAL_WINDOWS = 12
 export class ExtractionDoesNotFitError extends Error {
   constructor() {
     super(
-      "This meeting does not fit the on-device model's context on this Mac, so it was not indexed. " +
-        'Select Retry after closing other apps, or index it with a cloud provider.'
+      'This meeting is too long to index in one pass, so it was not indexed. ' +
+        'Select Retry, or index it with a cloud provider.'
     )
     this.name = 'ExtractionDoesNotFitError'
   }

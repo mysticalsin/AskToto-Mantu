@@ -144,7 +144,7 @@ describe('speech-pack desktop lifecycle', () => {
       requireAuth,
       auditAsrTransfer
     })
-    expect(handlers.has(IPC.localModelsEnsure)).toBe(false)
+    expect(handlers.has('localModels:ensure')).toBe(false)
     expect(mocks.getPackageRuntimeContract).not.toHaveBeenCalled()
     expect(mocks.readSettingsAtAuthorityBoundary).not.toHaveBeenCalled()
     expect(mocks.getSpeechPolicyAuthorityStatus).not.toHaveBeenCalled()

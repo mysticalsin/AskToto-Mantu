@@ -183,7 +183,6 @@ import { reconcileLoginItem } from './lifecycle/login-item-reconcile'
 import { registerHistoryTraceIpc } from './ipc/history-trace-ipc'
 import { configureSidecarRegistry, createSidecarRegistry } from './infra/process/registry'
 import { runBootSidecarReaper } from './infra/process/reaper'
-import { startAvailableMemorySampler } from './infra/scheduler/memory-sampler'
 import { createSpeakerId, type SpeakerEnrollmentSnapshot, type SpeakerId, type SpeakerLabel } from './speaker-id'
 import { releaseSpeakerEmbedding, killSpeakerEmbeddingHostForQuit } from './speaker-embedding-client'
 import {
@@ -8754,11 +8753,8 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       const bootWork = createBootWork() // M2-0031: non-first-paint fs work starts after the first show, under the pool cap
       bootWorkGate = bootWork
       configureSidecarRegistry(createSidecarRegistry(app.getPath('userData')))
-      // M2-0518: child processes first paint does not need; the reaper spares this launch's own sidecars, the memory gate reads freemem() meanwhile.
+      // M2-0518: child processes first paint does not need; the reaper spares this launch's own sidecars.
       bootWork.run('runBootSidecarReaper', () => runBootSidecarReaper(app.getPath('userData')))
-      bootWork.run('startAvailableMemorySampler', () => {
-        startAvailableMemorySampler()
-      }) // M2-0430: vm_stat reading for the local-model memory gate
       // M2-0033: unattended model work waits for the maintenance gate.
       startMaintenanceGate({ interactiveActive: () => false })
       app.on('web-contents-created', (_event, contents) => {

@@ -94,14 +94,10 @@ describe('MQA-285 — prewarm concrete Whisper at app ready, keep that engine ho
 })
 
 describe('MQA-285 — recap/write after stop does not block the click', () => {
-  it('endReview prewarms the recap LLM in the background and does not await listen.stop', () => {
-    expect(endReview).toMatch(/localPrewarm/)
+  it('endReview kicks off listen.stop without awaiting it and sends no model prewarm', () => {
+    expect(endReview).not.toMatch(/localPrewarm/)
     expect(endReview).not.toMatch(/await listen\.stop/)
-    const prewarmAt = endReview.search(/localPrewarm/)
-    const stopAt = endReview.search(/listen\.stop\(/)
-    expect(prewarmAt).toBeGreaterThan(-1)
-    expect(stopAt).toBeGreaterThan(-1)
-    expect(prewarmAt).toBeLessThan(stopAt)
+    expect(endReview.search(/listen\.stop\(/)).toBeGreaterThan(-1)
   })
 })
 

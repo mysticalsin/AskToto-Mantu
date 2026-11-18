@@ -14,8 +14,8 @@ type SenderCheck = (event: Electron.IpcMainInvokeEvent) => void
 export function registerWriteupIpc(assertMainWindow: SenderCheck): void {
   ipcMain.handle(IPC.localAppleEngineStatus, (e) => {
     assertMainWindow(e)
-    // No on-device engine ships, so Settings is told the engine is unavailable.
-    return Promise.resolve<AppleEngineStatus>('unavailable')
+    // No on-device engine ships: unsupported off macOS, unavailable on it.
+    return Promise.resolve<AppleEngineStatus>(process.platform === 'darwin' ? 'unavailable' : 'unsupported')
   })
   ipcMain.handle(IPC.writeupSpan, (e, report: unknown) => {
     assertMainWindow(e)

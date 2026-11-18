@@ -101,7 +101,7 @@ function findRepoRoot(startDir: string): string {
 }
 
 /** Absolute path where the helper binary lives for THIS run (packaged resources vs repo checkout) —
- *  same dual resolution local-runtime.ts uses for llama-server. */
+ *  same dual resolution the bundled ffmpeg uses. */
 export function macHelperPath(): string {
   if (app.isPackaged) return join(process.resourcesPath, 'mac-helper', 'metis-mac-helper')
   return join(findRepoRoot(__dirname), 'resources', 'mac-helper', 'metis-mac-helper')

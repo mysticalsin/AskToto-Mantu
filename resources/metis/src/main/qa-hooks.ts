@@ -6,26 +6,13 @@
  * isolated ASKTOTO_USERDATA profile and the env names a known row, and it writes only content-free markers the
  * harness reads before it SIGKILLs main.
  */
-import { join } from 'node:path'
 import { app } from 'electron'
 import { auditLog, mainLog } from './logger'
 import { bundledFfmpegPath, startFfmpegDecode } from './ffmpeg-decoder'
 import { recordSidecarIntent } from './infra/process/registry'
-import {
-  armQaHostFloorOverride,
-  hkMScenarioFromEnv,
-  hkMSetupFailedDetail,
-  productionHkMDeps,
-  runHkMScenario
-} from './qa-hk-m'
+import { hkMScenarioFromEnv, hkMSetupFailedDetail, productionHkMDeps, runHkMScenario } from './qa-hk-m'
 
 export { QA_IDENTITY_BUILD, installQaFaultHook } from './qa-identity'
-
-// M2-0482: the QA RAM-floor override is decided once, at import, before index.ts consults any floor. It reads the
-// launch env, not app.getPath('userData'), so it does not depend on index.ts's later setPath. Electron's default
-// userData is appData/<app name>; resolve that path only when the packaged-only override can use it.
-const defaultUserDataPath = app.isPackaged ? join(app.getPath('appData'), app.getName()) : ''
-armQaHostFloorOverride(process.env, app.isPackaged, defaultUserDataPath)
 
 const hkMScenario = hkMScenarioFromEnv(process.env, app.isPackaged)
 if (hkMScenario) {
