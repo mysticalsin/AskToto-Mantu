@@ -2,13 +2,15 @@ import { useState } from 'react'
 import { UserX } from 'lucide-react'
 import { TextButton } from './ui'
 
-type Stage = 'idle' | 'confirm' | 'working' | 'done'
+type Stage = 'idle' | 'confirm' | 'working' | 'partial' | 'done'
 
 /**
  * "Forget this person": a data-subject erasure. Two steps (ask, then confirm in words), because it cannot be undone.
  * The wording says exactly what goes and what stays: the person disappears from every record, quote, promise and
  * correction the brain derived, and a hashed note keeps them from being added again; the saved transcripts are the
  * user's own and stay until a meeting is deleted.
+ * A partial result (main kept the entity so the erasure can be run again) is not final: the dialog stays with a Try
+ * again button.
  */
 export function ForgetPerson({
   id,
@@ -42,13 +44,9 @@ export function ForgetPerson({
             ? `Forgotten. ${items} ${items === 1 ? 'item' : 'items'} removed from the brain.`
             : 'Part of the erasure could not finish. Nothing else was lost; try again.'
       )
-      setStage('done')
-      // The erasure is irreversible and already finished: a failing refresh must never offer it again.
-      try {
-        await onDone()
-      } catch {
-        onError('Forgotten, but this page could not refresh. Reopen it.')
-      }
+      const partial = r.found && !r.complete
+      setStage(partial ? 'partial' : 'done')
+      await onDone()
     } catch {
       onError('Could not forget this person.')
       setStage('confirm')
@@ -80,9 +78,14 @@ export function ForgetPerson({
         call analysis and recruiting notes, and from your saved corrections. Métis will not add them again. Your saved
         transcripts are not changed. This cannot be undone.
       </p>
+      {stage === 'partial' && (
+        <p role="status" className="text-[12px] text-[color:var(--color-ink-3)]">
+          {summary}
+        </p>
+      )}
       <div className="flex items-center gap-1">
         <TextButton icon={UserX} onClick={() => void erase()} disabled={stage === 'working'}>
-          {stage === 'working' ? 'Forgetting…' : 'Forget permanently'}
+          {stage === 'working' ? 'Forgetting…' : stage === 'partial' ? 'Try again' : 'Forget permanently'}
         </TextButton>
         <TextButton onClick={() => setStage('idle')} disabled={stage === 'working'}>
           Cancel
