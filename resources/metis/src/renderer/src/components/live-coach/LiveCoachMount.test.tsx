@@ -32,6 +32,7 @@ function propsOf(over: Partial<LiveCoachMountProps> = {}): LiveCoachMountProps {
   return {
     coach: coachOf(),
     listening: true,
+    stopping: false,
     placement: 'right',
     minimized: false,
     contentProtection: true,
@@ -48,6 +49,11 @@ const buttonsOf = (over: Partial<LiveCoachMountProps> = {}): El[] =>
 describe('LiveCoachMount visibility', () => {
   it('renders nothing when not listening', () => {
     expect(html({ listening: false })).toBe('')
+  })
+
+  it('renders nothing as soon as stop starts, even while listening is still true', () => {
+    expect(html({ listening: true, stopping: true })).toBe('')
+    expect(html({ listening: true, stopping: true, placement: 'top' })).toBe('')
   })
 
   it('renders nothing when the coach is off', () => {
@@ -81,6 +87,24 @@ describe('LiveCoachMount cue and states', () => {
     expect(out).toContain('Coach paused: transcript unavailable.')
     expect(out).not.toContain('data-cue-card')
     expect(out).not.toContain(cue.text)
+  })
+
+  it('says the transcript is unavailable once and does not claim to be listening', () => {
+    for (const placement of ['right', 'top'] as const) {
+      const out = html({ coach: coachOf({ status: 'paused-transcript' }), placement })
+      expect(count(out, 'Coach paused: transcript unavailable.'), placement).toBe(1)
+      expect(out, placement).not.toContain('I will speak up')
+    }
+  })
+
+  it('does not claim to be listening while paused by the user or by quiet mode', () => {
+    for (const status of ['paused-user', 'paused-quiet'] as const) {
+      for (const placement of ['right', 'top'] as const) {
+        expect(html({ coach: coachOf({ status }), placement }), `${status} ${placement}`).not.toContain(
+          'I will speak up'
+        )
+      }
+    }
   })
 
   it('says why cues are held in quiet mode', () => {

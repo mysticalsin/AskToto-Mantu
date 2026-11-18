@@ -139,6 +139,18 @@ describe('useLiveCoach', () => {
     expect(latest.state.captures).toHaveLength(0)
   })
 
+  it('resets the coach state as soon as listening stops', async () => {
+    const m = await start({ lines: [you('I will send the deck tomorrow', 3 * SECOND), ...monologue()] })
+    await run(2 * SECOND)
+    expect(latest.state.captures).toHaveLength(1)
+    expect(latest.state.arbiter.visible).not.toBeNull()
+    m.update({ listening: false })
+    await m.settle()
+    expect(latest.state.captures).toHaveLength(0)
+    expect(latest.state.arbiter.visible).toBeNull()
+    expect(latest.state.youShare).toBeNull()
+  })
+
   it('holds cues while quiet, says so, and offers the held cue to Quiet mode once', async () => {
     coachCue = 'defer'
     const m = await start()

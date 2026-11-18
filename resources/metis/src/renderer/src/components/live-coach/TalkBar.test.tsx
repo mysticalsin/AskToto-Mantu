@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import { TalkBar } from './TalkBar'
 
-const render = (youShare: number | null): string => renderToStaticMarkup(createElement(TalkBar, { youShare }))
+const render = (youShare: number | null, idle?: boolean): string =>
+  renderToStaticMarkup(createElement(TalkBar, { youShare, idle }))
 const visibleText = (html: string): string => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ')
 
 describe('TalkBar', () => {
@@ -16,6 +17,10 @@ describe('TalkBar', () => {
     const text = visibleText(render(null))
     expect(text).toContain(LIVE_COACH_COPY.idle)
     expect(text.replace(LIVE_COACH_COPY.talkTarget, '')).not.toMatch(/\d\s*%/)
+  })
+
+  it('leaves the idle line out when told the coach is not listening', () => {
+    expect(visibleText(render(null, false))).not.toContain('I will speak up')
   })
 
   it('marks the target zone and says the target in words', () => {

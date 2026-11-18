@@ -76,4 +76,11 @@ describe('LiveCoachStrip', () => {
     expect(m.text()).toContain('Listening. I will speak up only when it helps.')
     expect(m.text()).not.toMatch(/\d+% you/)
   })
+
+  it('shows no idle line when the coach is paused, the status row says why', () => {
+    for (const status of ['paused-transcript', 'paused-quiet', 'paused-user'] as const) {
+      const { m } = open({ ...initialCoachState(), status })
+      expect(m.text(), status).not.toContain('I will speak up')
+    }
+  })
 })

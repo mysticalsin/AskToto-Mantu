@@ -5,10 +5,12 @@ import { elementsOf, textOf, type El } from '../../test-helpers/hook-runtime'
 import { ToggleRow } from '../../ui/Toggle'
 import { LiveCoachSection } from './LiveCoachSection'
 
-function setup(opts: { managedKeys?: string[]; orgCoachingOff?: boolean; intensity?: string } = {}) {
+function setup(
+  opts: { managedKeys?: string[]; orgCoachingOff?: boolean; intensity?: string; liveCoach?: boolean } = {}
+) {
   const patch = vi.fn()
   const settings = {
-    liveCoach: true,
+    liveCoach: opts.liveCoach ?? true,
     liveCoachIntensity: opts.intensity ?? 'standard',
     managedKeys: opts.managedKeys ?? []
   } as unknown as PublicSettings
@@ -41,6 +43,22 @@ describe('LiveCoachSection', () => {
     expect(text).toContain(LIVE_COACH_COPY.settings.standard)
     expect(text).toContain(LIVE_COACH_COPY.settings.hard)
     expect(text).toContain(LIVE_COACH_COPY.settings.intensityLabel)
+  })
+
+  it('reads the levels in plain words', () => {
+    const text = textOf(setup().tree)
+    expect(text).toContain('Gentle: a tip now and then')
+    expect(text).toContain('Standard')
+    expect(text).toContain('Strict: tips sooner')
+    expect(text).not.toContain('Calm')
+    expect(text).not.toContain('Coach me hard')
+  })
+
+  it('disables every frequency option while the coach is off, and keeps the toggle usable', () => {
+    const { toggle, radios } = setup({ liveCoach: false })
+    expect(toggle?.props.disabled).toBe(false)
+    expect(radios).toHaveLength(3)
+    expect(radios.every((r) => r.props.disabled === true)).toBe(true)
   })
 
   it('marks the saved intensity as chosen', () => {
