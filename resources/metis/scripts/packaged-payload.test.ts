@@ -35,6 +35,7 @@ describe('the packaged payload carries no Local AI runtime or weights', () => {
     expect(entries.filter((e) => REMOVED.test(e.to))).toEqual([])
     expect(entries.filter((e) => /resources\/(llama|local-llm|local-ai)/.test(e.from))).toEqual([])
     expect(entries.filter((e) => (e.filter ?? []).some((f) => /\.gguf$/.test(f)))).toEqual([])
+    expect(entries.filter((e) => /\.gguf$|LICENSE\.QWEN/.test(e.from))).toEqual([])
   })
 
   it.each([

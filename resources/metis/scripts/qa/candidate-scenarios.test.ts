@@ -793,7 +793,7 @@ describe('the scenario registry', () => {
     )
   })
 
-  it('declares sidecar-boot-reaper on the promotable mac DMG (legacy-orphan row required) and the win Setup', () => {
+  it('declares sidecar-boot-reaper on the promotable mac DMG and the win Setup', () => {
     const scenario = SCENARIOS['sidecar-boot-reaper']
     expect(scenario.ticket).toBe('M2-0027')
     expect(scenario.qaOnlyHook).toBe(false)
@@ -819,7 +819,7 @@ describe('the scenario registry', () => {
     expect(VARIANTS.mac.assets('1.0.0')).toContain('Metis-1.0.0.dmg')
     expect(VARIANTS.win.assets('1.0.0')).toContain('Metis-Setup-1.0.0.exe')
     expect('notCovered' in mac).toBe(false)
-    expect(win.notCovered.map(({ row }) => row)).toEqual(['legacyOrphan'])
+    expect('notCovered' in win).toBe(false)
   })
 
   it('requires both the DMG and the Setup sha256 for sidecar-boot-reaper and switches both jobs on', () => {
@@ -840,7 +840,7 @@ describe('the scenario registry', () => {
     )
   })
 
-  it('runs the reaper on the installed app with --require-real-llama on macOS only', () => {
+  it('runs the reaper on the installed app with no model flag on either platform', () => {
     const base = { scenario: 'sidecar-boot-reaper', sha256: MAC_SHA, outDir: 'candidate-scenario' }
     expect(
       scenarioCommand({
@@ -852,8 +852,7 @@ describe('the scenario registry', () => {
     ).toEqual([
       'scripts/qa/sidecar-boot-reaper.mjs',
       '../../_temp/candidate-install/Metis.app',
-      'candidate-scenario/sidecar-boot-reaper.json',
-      '--require-real-llama'
+      'candidate-scenario/sidecar-boot-reaper.json'
     ])
     expect(
       scenarioCommand({
@@ -1572,7 +1571,7 @@ describe('lane.json', () => {
     expect(laneSummary(lane(0))).toContain('| build_run_id | `4242` |')
   })
 
-  it('lists the rows the Windows reaper leg cannot prove as not covered, in lane.json and the summary', () => {
+  it('records the Windows reaper leg with no not-covered rows, in lane.json and the summary', () => {
     const app = '../../_temp/candidate-install/Metis.exe'
     const winArgv = scenarioCommand({
       scenario: 'sidecar-boot-reaper',
@@ -1602,11 +1601,10 @@ describe('lane.json', () => {
       environment: { kind: 'hosted-runner', host: 'windows-latest' },
       command: `node scripts/qa/sidecar-boot-reaper.mjs ${app} candidate-scenario/sidecar-boot-reaper.json`,
       outcome: 'PASS',
-      report: 'sidecar-boot-reaper.json',
-      not_covered: [{ row: 'legacyOrphan', reason: expect.stringMatching(/macOS only/) }]
+      report: 'sidecar-boot-reaper.json'
     })
-    const summary = laneSummary(win)
-    expect(summary).toContain('| not covered: legacyOrphan |')
+    expect('not_covered' in win).toBe(false)
+    expect(laneSummary(win)).not.toContain('not covered')
     expect(contentProblems(JSON.stringify(win), { account: 'runneradmin' })).toEqual([])
     expect('not_covered' in lane(0)).toBe(false)
   })
@@ -1977,8 +1975,8 @@ describe('candidate-scenarios.mjs run', () => {
     expect(report).toMatchObject({
       ticket: 'M2-0033',
       result: 'PRECONDITION',
-      exitCode: 2,
-      control: { status: 'BLOCKED_EXTERNAL' }
+      exitCode: 2
     })
+    expect(report).not.toHaveProperty('control')
   })
 })
