@@ -245,6 +245,7 @@ describe('runImportedRecap critical path', () => {
     expect(sent.providerId).toBe('cloudflare')
     expect(sent.viaOperator).toBe(true)
     expect(sent.apiKey).toBe('')
+    expect(sent.tier).toBe('base')
     expect(sent.operatorTransport).toEqual(OPERATOR_TRANSPORT)
   })
 

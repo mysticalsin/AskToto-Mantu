@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import type { AskStart } from '@shared/ipc'
 import { COMPANY_AI_OFFLINE, companyAiAllowanceUsed } from '@shared/company-ai-copy'
+import type { ModelTier } from '@shared/providers'
 import type { StreamHandlers } from './shared'
 
 vi.mock('electron', () => ({ app: { getPath: () => '/tmp', getVersion: () => '1.8.2' } }))
@@ -396,6 +397,49 @@ describe('enterprise-live F10 usage propagation', () => {
       { inputTokens: 12, outputTokens: 34, cacheStatus: 'not-reported' },
       { status: 'complete', reason: 'stop' }
     )
+  })
+
+  describe('tier sent to the Operator', () => {
+    async function postedTier(tier: ModelTier | undefined, model: string, mode = 'answer'): Promise<unknown> {
+      const h = handlers()
+      const fetcher = vi.fn(
+        async (_url: Parameters<typeof fetch>[0], _init?: RequestInit) =>
+          new Response('data: {"t":"done"}\n\n', { headers: { 'content-type': 'text/event-stream' } })
+      )
+      vi.stubGlobal('fetch', fetcher)
+      streamOperatorAsk({
+        providerId: 'cloudflare',
+        kind: 'openai',
+        apiKey: '',
+        viaOperator: true,
+        operatorTransport: { url: 'https://operator.test', secret: 'METIS-OP-1.fixture' },
+        model,
+        tier,
+        temperature: 0.2,
+        system: 'sys',
+        req: { ...req, mode } as AskStart,
+        handlers: h
+      })
+      await vi.waitFor(() => expect(h.onDone).toHaveBeenCalled())
+      return (JSON.parse(String((fetcher.mock.calls[0]?.[1] as RequestInit).body)) as { tier: string }).tier
+    }
+
+    it('posts think for a think-tier ask on a flash model', async () => {
+      expect(await postedTier('think', '@cf/deepseek-ai/deepseek-v4-flash-0731')).toBe('think')
+    })
+
+    it('posts deep for a deep-tier ask', async () => {
+      expect(await postedTier('deep', '@cf/deepseek-ai/deepseek-v4-flash-0731')).toBe('deep')
+    })
+
+    it('posts base for a quick or coach ask even on a pro model', async () => {
+      expect(await postedTier('base', '@cf/deepseek-ai/deepseek-v4-pro', 'suggest')).toBe('base')
+    })
+
+    it('keeps the model heuristic when no tier is passed', async () => {
+      expect(await postedTier(undefined, '@cf/deepseek-ai/deepseek-v4-pro')).toBe('deep')
+      expect(await postedTier(undefined, '@cf/deepseek-ai/deepseek-v4-flash-0731')).toBe('base')
+    })
   })
 })
 
