@@ -27,9 +27,12 @@ const liveDeps: InstantAskDeps = {
 export function answerInstantly(
   req: AskStart,
   turn: { send(channel: string, payload: unknown): boolean },
-  provider: ProviderId,
+  settings: { provider: ProviderId; askFollowUpMemory: boolean },
   deps: InstantAskDeps = liveDeps
 ): boolean {
+  if (req.agentOverride || req.providerOverride || req.kind === 'factcheck') return false
+  // A Dust conversation lives server side: an instant turn would be missing from it on the next follow-up.
+  if (settings.provider === 'dust' && settings.askFollowUpMemory) return false
   const now = deps.now ?? Date.now
   const startedAt = now()
   const text = instantAnswer({
@@ -40,8 +43,8 @@ export function answerInstantly(
     hasAttachments: (req.attachmentIds?.length ?? 0) > 0,
     hasScreenContext: !!req.image || !!req.visionEvidence || !!req.wantsScreenContext
   })
-  if (text === null || req.agentOverride || req.providerOverride || req.kind === 'factcheck') return false
-  turn.send(IPC.streamMeta, { id: req.id, provider, tier: 'base' })
+  if (text === null) return false
+  turn.send(IPC.streamMeta, { id: req.id, provider: settings.provider, tier: 'base' })
   deps.firstVisible(req.id)
   turn.send(IPC.streamDelta, { id: req.id, text })
   turn.send(IPC.streamDone, { id: req.id })

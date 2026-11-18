@@ -21,7 +21,7 @@ export const LEAN_CLAUDE_ARGS = [
   ''
 ]
 
-/** codex-cli lean flags, model, effort and MCP flags. The owner's own config (hooks, skills, plugins, MCP
+/** codex-cli lean flags, model, effort and MCP flags (verified on codex-cli 0.167.0). The owner's own config (hooks, skills, plugins, MCP
  *  OAuth workers) keeps `codex exec` running long after its answer, so it is ignored, as are rules and the
  *  session files; auth still comes from CODEX_HOME. A normal (fast model) ask reasons lightly; anything else
  *  gets medium. The values carry no quotes: the CLI reads an unparseable value as a plain string, and a quote
@@ -91,9 +91,27 @@ export function codexErrorLine(line: string): string | null {
   }
 }
 
+/** True for a codex event that starts more work: a new item other than the message itself, or a reasoning line.
+ *  A turn can hold several `agent_message` items, so an early one is not the answer when this follows it. */
+export function codexStartsNewWork(line: string): boolean {
+  try {
+    const obj = JSON.parse(line)
+    const type: unknown = obj.item?.type
+    const startedOther = obj.type === 'item.started' && type !== 'agent_message'
+    return startedOther || (obj.type === 'item.completed' && type === 'reasoning')
+  } catch {
+    return false
+  }
+}
+
 /** codex-cli's stream ends: `turn.completed` finishes the ask at once (the process can linger after it),
- *  a failed turn reports its error, and one delta is the whole answer so a stall after it still completes. */
-export const CODEX_STREAM = { isResultLine: codexResultLine, errorResultLine: codexErrorLine, deltaIsAnswer: true }
+ *  a failed turn reports its error, and a stall after a delta still completes the ask unless new work started
+ *  after that delta (see codexStartsNewWork): then it fails over as a timeout. */
+export const CODEX_STREAM = {
+  isResultLine: codexResultLine,
+  errorResultLine: codexErrorLine,
+  startsNewWork: codexStartsNewWork
+}
 
 interface FallbackOpts {
   providerId: string

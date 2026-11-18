@@ -18,6 +18,8 @@ export interface InstantAnswerInput {
 
 const MAX_PROMPT_CHARS = 200
 const MAX_RESULT = 1e15
+// A non-integer this large cannot be shown exactly in 15 significant digits, so the model answers it.
+const MAX_FRACTION_RESULT = 1e9
 
 // Private-use placeholders for the word forms that are not a plain operator character.
 const PERCENT_OF = '\u0001'
@@ -63,6 +65,13 @@ function normalize(prompt: string): string {
   return text
 }
 
+// French wording, matched before the word forms are rewritten: it makes "1.500" read as a grouped 1500.
+const FRENCH_WORDING =
+  /(?<![\p{L}\p{N}])(?:combien|calcule|c'est combien|moins|fois|multipli[ée] par|divis[ée] par|pour ?cent|racine)(?![\p{L}\p{N}])/u
+const DOT_GROUP = /\d\.\d{3}(?!\d)/u
+// A single comma group ("1,500") is a decimal comma in French, so it is never read as thousands.
+const SINGLE_COMMA_GROUP = /^\d{1,3},\d{3}$/u
+
 // An unspaced run like 10/12/2024 or 514-555-1234 is a date or a number, not a chain of operations.
 const LOOKS_LIKE_DATE_OR_PHONE = /\d([-/.])\d+\1\d/u
 
@@ -76,8 +85,10 @@ function tokenize(text: string): Token[] | null {
   while (TOKEN.lastIndex < text.length) {
     const match = TOKEN.exec(text)
     if (!match) return null
-    if (match[1] !== undefined) tokens.push({ kind: 'num', value: Number(match[1].replace(/,/g, '')) })
-    else if (match[2] !== undefined) {
+    if (match[1] !== undefined) {
+      if (SINGLE_COMMA_GROUP.test(match[1])) return null
+      tokens.push({ kind: 'num', value: Number(match[1].replace(/,/g, '')) })
+    } else if (match[2] !== undefined) {
       const symbol = match[2] === '×' ? '*' : match[2] === '÷' ? '/' : match[2]
       tokens.push({ kind: 'sym', value: symbol })
     }
@@ -94,6 +105,11 @@ function evaluate(tokens: Token[]): { value: number; operations: number } {
   const fail = (): never => {
     throw new Unparsed()
   }
+  // An intermediate beyond the exact-integer range may already be rounded, even if the final result looks fine.
+  const exact = (value: number): number => {
+    if (Math.abs(value) > Number.MAX_SAFE_INTEGER) fail()
+    return value
+  }
   const peekSym = (): string | undefined => {
     const token = tokens[at]
     return token && token.kind === 'sym' ? token.value : undefined
@@ -105,7 +121,7 @@ function evaluate(tokens: Token[]): { value: number; operations: number } {
       at++
       operations++
       const right = term()
-      left = op === '+' ? left + right : left - right
+      left = exact(op === '+' ? left + right : left - right)
     }
     return left
   }
@@ -116,9 +132,9 @@ function evaluate(tokens: Token[]): { value: number; operations: number } {
       at++
       operations++
       const right = unary()
-      if (op === '*') left *= right
-      else if (op === '/') left /= right
-      else left = (left / 100) * right
+      if (op === '*') left = exact(left * right)
+      else if (op === '/') left = exact(left / right)
+      else left = exact((left / 100) * right)
     }
     return left
   }
@@ -138,7 +154,7 @@ function evaluate(tokens: Token[]): { value: number; operations: number } {
     if (peekSym() !== '^') return base
     at++
     operations++
-    return base ** unary()
+    return exact(base ** unary())
   }
 
   const postfix = (): number => {
@@ -146,7 +162,7 @@ function evaluate(tokens: Token[]): { value: number; operations: number } {
     for (let op = peekSym(); op === SQUARED || op === CUBED; op = peekSym()) {
       at++
       operations++
-      value = value ** (op === SQUARED ? 2 : 3)
+      value = exact(value ** (op === SQUARED ? 2 : 3))
     }
     return value
   }
@@ -156,7 +172,7 @@ function evaluate(tokens: Token[]): { value: number; operations: number } {
     if (!token) return fail()
     if (token.kind === 'num') {
       at++
-      return token.value
+      return exact(token.value)
     }
     if (token.value === '(') {
       at++
@@ -168,7 +184,13 @@ function evaluate(tokens: Token[]): { value: number; operations: number } {
     if (token.value === SQRT) {
       at++
       operations++
-      return Math.sqrt(atom())
+      const next = tokens[at]
+      const parenthesised = next?.kind === 'sym' && next.value === '('
+      const root = Math.sqrt(atom())
+      // "square root of 16 plus 9" is ambiguous in speech: only a parenthesised operand may be followed on.
+      const after = peekSym()
+      if (!parenthesised && after !== undefined && after !== ')') return fail()
+      return root
     }
     return fail()
   }
@@ -178,10 +200,12 @@ function evaluate(tokens: Token[]): { value: number; operations: number } {
   return { value, operations }
 }
 
-/** At most 10 significant digits, trailing zeros trimmed; exact integers stay as plain digits. */
+/** Exact integers stay as plain digits; other results round to 15 significant digits (clears float noise such as
+ *  0.1 + 0.2) with trailing zeros trimmed. A non-integer too large for that precision is left to the model. */
 function format(value: number): string | null {
   if (!Number.isFinite(value) || Math.abs(value) > MAX_RESULT) return null
-  const rounded = Number.isInteger(value) ? value : Number.parseFloat(value.toPrecision(10))
+  if (!Number.isInteger(value) && Math.abs(value) >= MAX_FRACTION_RESULT) return null
+  const rounded = Number.isInteger(value) ? value : Number.parseFloat(value.toPrecision(15))
   if (!Number.isFinite(rounded) || Math.abs(rounded) > MAX_RESULT) return null
   const text = String(rounded)
   return text.includes('e') ? null : text
@@ -194,6 +218,7 @@ export function instantAnswer(input: InstantAnswerInput): string | null {
 
   let text = normalize(input.prompt)
   if (!text || LOOKS_LIKE_DATE_OR_PHONE.test(text)) return null
+  if (FRENCH_WORDING.test(text) && DOT_GROUP.test(text)) return null
   for (const [pattern, replacement] of WORD_FORMS) text = text.replace(pattern, replacement)
 
   const tokens = tokenize(text)

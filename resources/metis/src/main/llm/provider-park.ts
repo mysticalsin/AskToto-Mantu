@@ -22,7 +22,7 @@ export function withParkReason(hop: Hop | null, now = Date.now()): Hop | null {
 }
 
 /** A CLI passed its Connect probe: remember it as connected, make it the last clicked CLI, and drop any
- *  usage-limit park (the user just proved the session works). */
+ *  usage-limit park (a login-only probe passes when capped, so the next ask may park it again: acceptable). */
 export function markCliConnected(p: ProviderId): void {
   resetProviderHealth(p)
   const s = getSettings()

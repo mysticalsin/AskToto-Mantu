@@ -7465,7 +7465,7 @@ function registerIpc(): void {
       // G14: a live-meeting ask takes its turn on the meeting's SessionQueue; `turn.send` drops stale output.
       const turn = await askTurns.begin({ id: req.id, mode: req.mode, handle: contextGate.handle(), ask: req })
       if (!turn) return
-      if (answerInstantly(req, turn, s.provider)) return
+      if (answerInstantly(req, turn, s)) return
       // screenContext is a MAIN-ONLY field (like brainContext): never trust a value the renderer sent. Clear
       // it unconditionally after parse, then set it below strictly from main's own on-device screen cache.
       req.screenContext = undefined

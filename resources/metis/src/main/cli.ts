@@ -450,8 +450,9 @@ interface CliConfig {
    *  deltas, so settling it as success hands the renderer a blank answer AND strands the ask — the
    *  caller's provider waterfall only ever advances from onError. */
   errorResultLine?(line: string): string | null
-  /** One delta is the whole finished answer, so a stall after it still completes the ask. */
-  deltaIsAnswer?: boolean
+  /** Set where a delta is the finished answer: a stall after it still completes the ask, unless this returns
+   *  true for a line that arrived after the last delta (more work started), which fails over instead. */
+  startsNewWork?(line: string): boolean
   /** Both CLIs run in a throwaway empty temp cwd: never the user's project, and no project instructions load. */
   useTmpCwd: boolean
 }
@@ -614,7 +615,7 @@ function runCliStreamOnce(opts: RunCliStreamOpts): { abort: () => void } {
     opts.handlers.onDone({ cacheStatus: 'n/a' })
   }
   wd = idleWatchdog(() => {
-    if (delivered && cfg?.deltaIsAnswer)
+    if (delivered && cfg?.startsNewWork)
       finish() // a child hanging after its answer must not lose it
     else fail(`${label}: stream timed out — no output for ${Math.round(idleMs / 1000)}s.`)
     controller.abort()
@@ -742,10 +743,8 @@ function runCliStreamOnce(opts: RunCliStreamOpts): { abort: () => void } {
       if (!settled && isProtocolLine(line)) wd.ping()
       try {
         const text = cfg.parseLine(line)
-        if (text !== null) {
-          delivered ||= text !== ''
-          opts.handlers.onDelta(text)
-        }
+        delivered = text !== null ? delivered || text !== '' : delivered && !cfg.startsNewWork?.(line)
+        if (text !== null) opts.handlers.onDelta(text)
       } catch {
         // Non-JSON lines (e.g. status messages) are silently ignored
       }
