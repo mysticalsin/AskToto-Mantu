@@ -186,16 +186,19 @@ describe('packaged offline ASR protocol', () => {
   })
 })
 
-describe('Windows taskbar policy: Métis has zero taskbar presence (Tony, 2026-07-16)', () => {
-  it('the overlay constructs with skipTaskbar and re-asserts it on win32 show/restore/focus', () => {
-    // Constructor flag alone is not durable on Windows (Electron re-adds the taskbar button after
+// The 2026-07-16 "zero taskbar presence" policy was replaced by the owner on 2026-11-18: on Windows the overlay is an
+// ordinary app window with a taskbar button (see windows/overlay-app-window.ts). The policy still comes from one place
+// and is still re-asserted on every transition, because Windows does not keep the constructor flag.
+describe('Windows taskbar policy: one source, re-asserted on every transition (owner, 2026-11-18)', () => {
+  it('the overlay constructs from the app-window policy and re-asserts it on win32 show/restore/focus', () => {
+    // Constructor flag alone is not durable on Windows (Electron re-evaluates the taskbar button after
     // certain show/focus transitions) — both layers must stay.
-    expect(source).toMatch(/skipTaskbar: true/)
+    expect(source).toMatch(/skipTaskbar: tourChrome\.skipTaskbar/)
     const reassertIdx = source.indexOf('const reassertSkipTaskbar')
     expect(reassertIdx).toBeGreaterThan(-1)
     const block = source.slice(reassertIdx - 200, reassertIdx + 400)
     expect(block).toMatch(/process\.platform === 'win32'/)
-    expect(block).toMatch(/setSkipTaskbar\(true\)/)
+    expect(block).toMatch(/setSkipTaskbar\(currentOverlayAppWindow\(\)\.skipTaskbar\)/)
     for (const event of ['show', 'restore', 'focus']) {
       expect(block).toContain(`'${event}', reassertSkipTaskbar`)
     }
