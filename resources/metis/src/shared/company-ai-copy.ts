@@ -1,5 +1,6 @@
 // The two sentences the seat shows when the company AI route cannot answer, and the mapping from an
 // Operator reply to them. Pure: no imports from main, so a Settings banner can reuse the same copy.
+import type { ProviderId } from './providers'
 
 export const COMPANY_AI_OFFLINE =
   'Company AI is offline. Your transcript and notes are saved; try again when you are back online.'
@@ -37,4 +38,15 @@ export function operatorAskFailureCopy(f: { status: number | null; body?: unknow
     }
   }
   return null
+}
+
+/**
+ * Providers a failover walk must not try after the company hop failed. Stub for the seam: skips nothing yet.
+ */
+export function companyFailureSkips(
+  _message: string,
+  _funded: readonly string[],
+  _ownKey: (provider: ProviderId) => string
+): ProviderId[] {
+  return []
 }
