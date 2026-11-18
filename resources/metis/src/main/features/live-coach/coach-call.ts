@@ -24,8 +24,6 @@ import {
   runTranscriptCompletion,
   type RunImportedRecapDeps
 } from '../../import-recap'
-import { localAnswerFloorEligibleFor, localFallbackEligibleFor, localPrimaryEligibleFor } from '../../llm/local-routing'
-import { narrowAllowedForCapability } from '../../model-policy-client'
 
 export interface CoachCallDeps extends RunImportedRecapDeps {
   /** The verified fleet policy, or null when the organisation has none. */
@@ -87,18 +85,15 @@ export function createCoachAnalyzeFn(
     try {
       const settings = deps.getSettings()
       const orgAllowed = deps.getAllowedProviders()
-      const allowed = narrowAllowedForCapability(settings, orgAllowed, 'recap', [...CLI_PROVIDER_IDS, 'local'])
-      const probe = { mode: 'summary' } as const
       const decision = routeCapability({
         capability: 'suggest',
         requestedTier: IMPORT_RECAP_TIER,
         deadlineMs: DEADLINE_MS,
         costCeiling: null,
         localOnly: isLocalOnlyOrg(orgAllowed),
-        localFirstAt: (tier) => localPrimaryEligibleFor(probe, settings, tier, allowed),
-        localLastResortAt: (tier) =>
-          localFallbackEligibleFor(probe, settings, tier, allowed) ||
-          localAnswerFloorEligibleFor(probe, settings, allowed),
+        // The company app ships no on-device model: local is never first and never a last resort.
+        localFirstAt: () => false,
+        localLastResortAt: () => false,
         policy: deps.getPolicy(),
         orgAllowed,
         cliReady: CLI_PROVIDER_IDS.some((id) => settings.cliConnected[id] === true)
