@@ -4,6 +4,7 @@ import { scheduleAutoStartDeadline } from '../infra/scheduler/autostart-deadline
 import { mainLog } from '../logger'
 import { showQuietNotification } from '../quiet-output'
 import { getSettings } from '../store'
+import type { MeetingAlertDeps } from './meeting-alert'
 import { createMeetingAutoStart } from './meeting-autostart'
 import { createRecordingQuiet } from './recording-quiet'
 
@@ -28,6 +29,8 @@ export function createMeetingAutoStartHost(host: MeetingAutoStartHost): ReturnTy
   noteListening: (on: boolean) => void
   /** A recording runs or stopped under 2.5 s ago: meeting alerts stay quiet. */
   alertsQuiet: () => boolean
+  /** The three meeting alert deps that belong to auto record, ready to spread into the notifier. */
+  alertWiring: Pick<MeetingAlertDeps, 'quiet' | 'autoStartEnabled' | 'onEventStart'>
 } {
   const quiet = createRecordingQuiet(Date.now)
   const enabled = (): boolean => getSettings().meetingAutoRecord
@@ -77,6 +80,7 @@ export function createMeetingAutoStartHost(host: MeetingAutoStartHost): ReturnTy
       if (on) controller.noteRecording()
       else controller.noteStopped()
     },
-    alertsQuiet: quiet.quiet
+    alertsQuiet: quiet.quiet,
+    alertWiring: { quiet: quiet.quiet, autoStartEnabled: enabled, onEventStart: controller.onEventStart }
   }
 }

@@ -14,7 +14,7 @@ export interface MeetingAlertNotifierDeps {
 export function meetingAlertNotifier(deps: MeetingAlertNotifierDeps): (ev: CalendarEvent, body: string) => void {
   return (ev, body) => {
     const onClick = (): void => {
-      if (!ev.joinUrl) {
+      if (!ev.joinUrl || !/^https:/i.test(ev.joinUrl)) {
         deps.reveal()
         return
       }

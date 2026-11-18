@@ -5184,6 +5184,7 @@ function startMeetingNotifier(): void {
     now: Date.now,
     enabled: () => !!getSettings().meetingNotifications && Notification.isSupported(),
     requireAuth,
+    sessionEpoch: authSessionGeneration,
     denyIfLimited: () => denyIfLimited('graph-calendar'),
     timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
     fetchToday: calendarToday,
@@ -5192,9 +5193,7 @@ function startMeetingNotifier(): void {
       openExternal: (url) => shell.openExternal(url),
       reveal: () => reveal('notification-click', { focus: false })
     }),
-    quiet: meetingAutoStart.alertsQuiet,
-    autoStartEnabled: meetingAutoStart.enabled,
-    onEventStart: meetingAutoStart.onEventStart,
+    ...meetingAutoStart.alertWiring,
     warn: (message, error) => mainLog.warn(message, error)
   })
   notifTimer = setInterval(() => {

@@ -226,5 +226,5 @@ A notification one minute before a timed calendar meeting. On by default for a s
 
 - **Which meetings.** The same test as auto record: a timed event with attendees or a join link. All-day events and solo blocks with no link never alert.
 - **Copy.** Title is the meeting subject. Body "Starts in 1 minute", or "Starting now" when 5 seconds or less remain.
-- **Click.** With a join link, the click opens the link (https only) and nothing else. Without one, or when the link does not open, the click reveals the overlay without taking focus. A click never starts a recording.
+- **Click.** With a join link, the click opens the link (https only) and nothing else. Without one, or when the link does not open, the click reveals the overlay without taking focus. A click never starts a recording. Any https join link opens, the same as clicking it in the calendar app; there is no meeting host allow-list in this version.
 - **Quiet while recording.** No alert shows while a recording runs or within 2.5 seconds after it stops. A suppressed alert is dropped, not shown later.

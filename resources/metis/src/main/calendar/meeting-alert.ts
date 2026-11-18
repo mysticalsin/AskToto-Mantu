@@ -18,6 +18,8 @@ export interface MeetingAlertDeps {
   /** The meetingNotifications setting and OS support for notifications. */
   enabled: () => boolean
   requireAuth: () => boolean
+  /** Advances when the signed-in session changes: the cache and the dedupe sets belong to one owner. */
+  sessionEpoch?: () => number
   /** The same Graph rate gate the IPC path uses. */
   denyIfLimited: () => boolean
   timeZone: () => string
@@ -42,13 +44,19 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
   let cache: { events: CalendarEvent[]; ts: number } | null = null
   let backoffUntil = 0
   let prevPollMs = 0
+  let seenEpoch: number | undefined
   // Bounded: the notifier polls for the life of the process.
   const notifiedKeys = new BoundedSet<string>(1_000)
   const startedKeys = new BoundedSet<string>(1_000)
 
   async function todaysEvents(now: number): Promise<CalendarEvent[]> {
+    // Auth first: a signed-out seat never gets the previous owner's meetings from the cache.
+    if (!deps.requireAuth()) {
+      cache = null
+      return []
+    }
     if (cache && now - cache.ts <= CACHE_TTL_MS) return cache.events
-    if (now < backoffUntil || !deps.requireAuth() || deps.denyIfLimited()) return []
+    if (now < backoffUntil || deps.denyIfLimited()) return []
     try {
       const res = await deps.fetchToday(deps.timeZone())
       if (res.ok && res.events) {
@@ -68,6 +76,16 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
     const autoStartOn = !!deps.onEventStart && deps.autoStartEnabled?.() === true
     if (!alertOn && !autoStartOn) return
     const now = deps.now()
+    const epoch = deps.sessionEpoch?.()
+    if (epoch !== seenEpoch) {
+      // A new owner starts clean: nothing carried over from the last one, and its first poll is a first poll.
+      seenEpoch = epoch
+      cache = null
+      backoffUntil = 0
+      prevPollMs = 0
+      notifiedKeys.clear()
+      startedKeys.clear()
+    }
     const events = await todaysEvents(now)
     const prev = prevPollMs
     prevPollMs = now
@@ -92,6 +110,8 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
       }
       // Edge trigger: fire on the first poll where the 60 s mark has been crossed, whatever the poll jitter.
       if (!alertOn || msUntil < TOO_LATE_MS || msUntil > WINDOW_MS) continue
+      // A meeting the auto record path is starting right now is announced by its own notice, not by this alert.
+      if (autoStartOn && inStartWindow) continue
       if (prevMsUntil <= WINDOW_MS || !isRealMeeting(ev) || deps.quiet?.()) continue
       const key = `${ev.subject}@${ev.start}`
       if (notifiedKeys.has(key)) continue
