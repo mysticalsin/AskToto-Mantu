@@ -219,6 +219,58 @@ describe('createMeetingAutoStart', () => {
     expect(h.start).toHaveBeenCalledTimes(2)
   })
 
+  it('drops a record shortcut toggle while an auto start is pending, but lets its own start through', () => {
+    let own: boolean | null = null
+    let ctl: ReturnType<typeof createMeetingAutoStart> | null = null
+    const start = vi.fn(() => {
+      own = ctl?.acceptToggle() ?? null
+    })
+    const h = harness({ start })
+    ctl = h.ctl
+    h.ctl.onEventStart(event(0))
+    expect(start).toHaveBeenCalledTimes(1)
+    expect(own).toBe(true)
+    expect(h.ctl.acceptToggle()).toBe(false)
+    h.becomeActive(h.ctl)
+    expect(h.ctl.acceptToggle()).toBe(true)
+  })
+
+  it('keeps accepting toggles while a manual start is pending, and latches it', () => {
+    const h = harness()
+    expect(h.ctl.acceptToggle()).toBe(true)
+    expect(h.ctl.acceptToggle()).toBe(true)
+    h.ctl.onEventStart(event(0))
+    expect(h.start).not.toHaveBeenCalled()
+  })
+
+  it('does not retry when the hotkey was already delivered to the window', () => {
+    const h = harness()
+    h.ctl.onEventStart(event(0))
+    h.ctl.noteDelivered()
+    h.setNow(NOW + 20_000)
+    h.expireWait()
+    expect(h.start).toHaveBeenCalledTimes(1)
+    expect(h.warn).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not retry while a start from the renderer is in progress', () => {
+    const h = harness()
+    h.ctl.onEventStart(event(0))
+    h.ctl.noteStartRequested()
+    h.setNow(NOW + 20_000)
+    h.expireWait()
+    expect(h.start).toHaveBeenCalledTimes(1)
+  })
+
+  it('a renderer started recording blocks an auto start in the gap before it is active', () => {
+    const h = harness()
+    h.ctl.noteStartRequested()
+    h.ctl.onEventStart(event(0))
+    expect(h.start).not.toHaveBeenCalled()
+    h.becomeActive(h.ctl)
+    expect(h.notifyStarted).not.toHaveBeenCalled()
+  })
+
   it('does nothing when the setting is off', () => {
     const h = harness({ enabled: () => false })
     h.ctl.onEventStart(event(0))
