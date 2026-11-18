@@ -1,5 +1,6 @@
 import type { TranscriptLine } from '../transcript-line'
 import { detectNoDecisionEnding } from '../wrapup'
+import type { VerifiedAnalysis } from './analysis'
 import { type ArbiterState, arbiterStep, initialArbiter } from './arbiter'
 import { clarityTrigger } from './clarity'
 import { LOCAL_ITEMS, localChecklist } from './checklist'
@@ -33,6 +34,8 @@ export interface CoachState {
   /** Lines before this index are final and already read. */
   processedCount: number
   modelAvailable: boolean
+  /** A model check was tried, so "available" is known rather than just not yet asked. */
+  modelAttempted: boolean
 }
 
 export interface CoachInput {
@@ -59,7 +62,8 @@ export function initialCoachState(): CoachState {
     youShare: null,
     monologueMs: 0,
     processedCount: 0,
-    modelAvailable: false
+    modelAvailable: false,
+    modelAttempted: false
   }
 }
 
@@ -177,7 +181,8 @@ export function coachStep(previous: CoachState, input: CoachInput): CoachState {
     youShare,
     monologueMs: pace.monologueMs,
     processedCount: read.processedCount,
-    modelAvailable: state.modelAvailable
+    modelAvailable: state.modelAvailable,
+    modelAttempted: state.modelAttempted
   }
 }
 
@@ -188,4 +193,12 @@ export function coachFeedback(
   intensity: CoachIntensity
 ): CoachState {
   return { ...state, arbiter: arbiterStep(state.arbiter, { type: 'feedback', verdict, nowMs }, INTENSITY[intensity]) }
+}
+
+export function applyAnalysis(state: CoachState, _analysis: VerifiedAnalysis, _nowMs: number): CoachState {
+  return state
+}
+
+export function markModelUnavailable(state: CoachState): CoachState {
+  return state
 }
