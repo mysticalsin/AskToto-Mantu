@@ -23,6 +23,7 @@ import {
   unreapedDeadRegistryCount,
   UNRELATED_FIXTURE_LIFETIME_MS
 } from './hk-m.mjs'
+import * as harness from './hk-m.mjs'
 
 vi.mock('electron')
 
@@ -96,6 +97,40 @@ describe('HK-M profile modes', () => {
 const modelSidecar = { pid: 101, ppid: 100, startedMs: 1001, exe: '/tmp/llama-server', role: 'llama-server' }
 const renderer = { pid: 102, ppid: 100, startedMs: 1002, exe: '/tmp/Metis Helper', role: 'Metis Helper (Renderer)' }
 const ffmpeg = { pid: 103, ppid: 100, startedMs: 1003, exe: '/tmp/ffmpeg', role: 'ffmpeg' }
+
+describe('HK-M scenario list', () => {
+  it('drives only idle, ffmpeg-import and registry-write', () => {
+    expect([...(harness.SCENARIOS ?? [])]).toEqual(['idle', 'ffmpeg-import', 'registry-write'])
+  })
+
+  it('treats the retired model rows as unknown scenarios, and the remaining rows still pass', () => {
+    for (const retired of ['model-starting', 'active-inference']) {
+      expect(scenarioEvidence(retired, { records: [], registry: [], sidecars: [] })).toMatchObject({
+        ok: false,
+        status: 'FAIL',
+        failure: 'unknown_scenario'
+      })
+    }
+    expect(scenarioEvidence('idle', { records: [], registry: [], sidecars: [] })).toMatchObject({ ok: true })
+    expect(
+      scenarioEvidence('ffmpeg-import', { records: [{ event: 'hk-m.ffmpeg-import' }], registry: [], sidecars: [ffmpeg] })
+    ).toMatchObject({ ok: true })
+    expect(
+      scenarioEvidence('registry-write', {
+        records: [{ event: 'hk-m.registry-write' }],
+        registry: [{ kind: 'intent', name: 'llama-server' }],
+        sidecars: []
+      })
+    ).toMatchObject({ ok: true })
+  })
+
+  it('no longer counts model or RAM-floor evidence', () => {
+    const proof = scenarioEvidence('idle', { records: [], registry: [], sidecars: [] })
+    expect(Object.keys(proof.evidence.audit).sort()).toEqual(
+      ['hkFfmpegImport', 'hkRegistryWrite', 'hkSetupFailed', 'sidecarSpawn'].sort()
+    )
+  })
+})
 
 describe('HK-M scenario evidence', () => {
   it('does not accept an ordinary Electron child as model-starting proof', () => {

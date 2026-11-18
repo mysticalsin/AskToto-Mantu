@@ -26,6 +26,18 @@ function fakeDeps(overrides: Partial<HkMDeps> = {}): HkMDeps & { order: string[]
   }
 }
 
+describe('hk-m scenario list', () => {
+  it('lists only rows that still have work to hold open', () => {
+    expect([...HK_M_SCENARIOS]).toEqual(['idle', 'ffmpeg-import', 'registry-write'])
+  })
+
+  it('no longer accepts the retired model rows from the environment', () => {
+    for (const retired of ['model-starting', 'active-inference']) {
+      expect(hkMScenarioFromEnv({ ASKTOTO_USERDATA: '/qa-profile', METIS_HK_M_SCENARIO: retired }, true)).toBeNull()
+    }
+  })
+})
+
 describe('hkMScenarioFromEnv', () => {
   it('is inert unless packaged, on an isolated profile, and naming a known row', () => {
     const env = { ASKTOTO_USERDATA: '/qa-profile', METIS_HK_M_SCENARIO: 'active-inference' }
