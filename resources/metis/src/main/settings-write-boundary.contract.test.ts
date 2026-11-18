@@ -189,7 +189,7 @@ describe('settings:set — main-owned keys are not renderer-writable', () => {
   it('MQA-133: the Dust device code stays in main and is never returned to the renderer', () => {
     const start = indexSrc.indexOf('ipcMain.handle(IPC.dustLoginBegin')
     const body = indexSrc.slice(start, start + 900)
-    expect(body).toMatch(/pendingDustDeviceCode = r\.ok && r\.deviceCode \? r\.deviceCode : null/)
+    expect(body).toMatch(/if \(r\.ok && r\.deviceCode\) pendingDustDeviceCode = r\.deviceCode/)
     // The response is destructured to drop the code before it crosses the IPC boundary.
     expect(body).toMatch(/deviceCode: _withheld/)
 

@@ -100,10 +100,10 @@ describe('searchSettingsTabs — settings search must find real section titles, 
     }
   })
 
-  it('Wave 5 — Speech / Brain labels and routing / consolidation search', () => {
+  it('Wave 5: Speech / Brain labels and consolidation search; routing mode is no longer a setting', () => {
     expect(searchSettingsTabs('Speech').map((m) => m.id)).toContain('audio')
     expect(searchSettingsTabs('Brain').map((m) => m.id)).toContain('intelligence')
-    expect(searchSettingsTabs('routing mode').map((m) => m.id)).toContain('ai')
+    expect(searchSettingsTabs('routing mode').map((m) => m.id)).not.toContain('ai')
     expect(searchSettingsTabs('Brain consolidation').map((m) => m.id)).toContain('intelligence')
     expect(searchSettingsTabs('batch index').map((m) => m.id)).toContain('intelligence')
   })
