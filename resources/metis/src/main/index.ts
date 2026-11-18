@@ -859,6 +859,7 @@ import { allowsSpeculativeLocalWork } from './import-memory-pressure'
 import { bundledFfmpegPath, startFfmpegDecode, type FfmpegDecoder } from './ffmpeg-decoder'
 import { sameFileDocument } from './file-url'
 import { overlayAppWindow } from './windows/overlay-app-window'
+import { createMoveSizeLatch, overlayMouseIgnore } from './windows/overlay-pointer'
 import {
   saveMeeting,
   meetingDurationMin,
@@ -1150,6 +1151,8 @@ function privateViewOn(): boolean {
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
 let audioArmed = false // loopback capture only granted during an explicit user-initiated Listen
+let overlayPointerOverAir = false // renderer report: pointer over the transparent margin (windows/overlay-pointer.ts)
+const moveSizeLatch = createMoveSizeLatch()
 const speechCaptureGrants = new SpeechCaptureGrantRegistry()
 let speechNavigationEpoch = 1
 const commandConfirm = createCommandConfirmRuntime({
@@ -3987,7 +3990,9 @@ function parkOverlayAfterHideSpring(force = false): boolean {
 function applyHideClickThrough(): void {
   if (!win || win.isDestroyed()) return
   try {
-    win.setIgnoreMouseEvents(overlayClickThrough())
+    const hide = overlayClickThrough()
+    const m = overlayMouseIgnore({ platform: process.platform, hideClickThrough: hide, pointerOverAir: overlayPointerOverAir, onboardingLive: onboardingExclusiveLive() })
+    win.setIgnoreMouseEvents(m.ignore, m.forward ? { forward: true } : undefined)
   } catch {
     /* headless */
   }
@@ -4892,7 +4897,7 @@ function moveBy(dx: number, dy: number): void {
   // toggleVisible so scroll/move hotkeys recover instead of staying permanently dead for the process life.
   const w = ensureWindow()
   if (!w) return
-  const b = w.getBounds()
+  const b = moveSizeLatch.hold(w.getBounds()) // windows/overlay-pointer.ts: fractional scaling grew it per step
   // Right edge is a vertical-only sidecar. Keeping ownership on its current display avoids a
   // misleading cross-display drag while preserving a stable per-display anchor A, which every rect follows.
   const display = screen.getDisplayMatching(b)
@@ -8885,6 +8890,7 @@ function registerIpc(): void {
   // --- Window management ---
   ipcMain.handle(IPC.windowResize, (e, payload: { height: number; width?: number }) => {
     assertMainWindow(e)
+    moveSizeLatch.release()
     const display = win ? screen.getDisplayMatching(win.getBounds()) : null
     if (display && resolvedOverlayPlacementForDisplay(display) === 'right-edge') return
     // Hide rest stays the 1–8px hairline. The 120px hug floor and BAR_MIN_HEIGHT (44) must not
@@ -8990,6 +8996,11 @@ function registerIpc(): void {
     hardStopInputSession('window-hidden')
     win?.hide()
     noteOverlay('renderer')
+  })
+  ipcMain.handle(IPC.windowAirClickThrough, (e, air: unknown) => {
+    assertMainWindow(e)
+    overlayPointerOverAir = air === true
+    applyHideClickThrough()
   })
   ipcMain.handle(IPC.windowToggle, (e) => {
     assertMainWindow(e)

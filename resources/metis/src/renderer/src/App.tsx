@@ -41,6 +41,7 @@ import { useAsk, useAutoResize, useSettings, useAuth, useQuietRelease, type Answ
 import { useConversationBridge } from './lib/use-conversation-bridge'
 import { VoiceActionsLayer } from './components/voice/VoiceActionsLayer'
 import { useWindowDrag } from './lib/window-drag'
+import { useAirClickThrough } from './lib/air-click-through'
 import { noteCrashContext } from './lib/crash-context'
 import { useTransitionView } from './lib/history-transition'
 import { NavigationGuardService, askReviewGuard, type NavigationGuardRequest } from './lib/navigation-guard'
@@ -249,6 +250,7 @@ export function saveFailureReason(err: unknown): string {
 export function App(): JSX.Element {
   const autoResizeRoot = useAutoResize() // callback ref — tracks the live root across view switches
   const rootElementRef = useRef<HTMLElement | null>(null)
+  useAirClickThrough(rootElementRef)
   const setRoot = useCallback(
     (el: HTMLElement | null) => {
       rootElementRef.current = el

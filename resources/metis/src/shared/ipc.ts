@@ -246,6 +246,7 @@ export const IPC = {
   windowResize: 'window:resize',
   windowMode: 'window:mode',
   windowMoveBy: 'window:moveBy',
+  windowAirClickThrough: 'window:airClickThrough',
   windowHide: 'window:hide',
   windowToggle: 'window:toggle',
   windowQuit: 'window:quit',
