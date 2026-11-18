@@ -9,6 +9,7 @@ function event(subject: string, startMs: number): CalendarEvent {
 function harness(over: Partial<MeetingAlertDeps> = {}) {
   let now = 1_700_000_000_000
   const notify = vi.fn()
+  const onEventStart = vi.fn()
   const fetchToday = vi.fn<(tz: string) => Promise<CalendarTodayResult>>()
   const deps: MeetingAlertDeps = {
     now: () => now,
@@ -18,12 +19,14 @@ function harness(over: Partial<MeetingAlertDeps> = {}) {
     timeZone: () => 'UTC',
     fetchToday,
     notify,
+    onEventStart,
     warn: vi.fn(),
     ...over
   }
   return {
     tick: createMeetingAlert(deps),
     notify,
+    onEventStart,
     fetchToday,
     advance: (ms: number) => {
       now += ms
@@ -99,5 +102,49 @@ describe('createMeetingAlert', () => {
     h.advance(30_000)
     await h.tick()
     expect(h.fetchToday).toHaveBeenCalledTimes(2)
+  })
+
+  it('still polls and starts meetings when alerts are off but auto record is on, without notifying', async () => {
+    const h = harness({ enabled: () => false, autoStartEnabled: () => true })
+    h.fetchToday.mockResolvedValue({ ok: true, events: [event('Sync', h.at(-10_000))] })
+    await h.tick()
+    expect(h.fetchToday).toHaveBeenCalledTimes(1)
+    expect(h.onEventStart).toHaveBeenCalledTimes(1)
+    expect(h.notify).not.toHaveBeenCalled()
+  })
+
+  it('crossing the 60 s mark notifies but does not start the meeting', async () => {
+    const h = harness({ autoStartEnabled: () => true })
+    h.fetchToday.mockResolvedValue({ ok: true, events: [event('Sync', h.at(45_000))] })
+    await h.tick()
+    expect(h.notify).toHaveBeenCalledTimes(1)
+    expect(h.onEventStart).not.toHaveBeenCalled()
+  })
+
+  it('starts a meeting once over the ticks that cross its start', async () => {
+    const h = harness({ autoStartEnabled: () => true })
+    h.fetchToday.mockResolvedValue({ ok: true, events: [event('Sync', h.at(20_000))] })
+    await h.tick()
+    expect(h.onEventStart).not.toHaveBeenCalled()
+    h.advance(30_000)
+    await h.tick()
+    h.advance(30_000)
+    await h.tick()
+    expect(h.onEventStart).toHaveBeenCalledTimes(1)
+    expect(h.onEventStart.mock.calls[0]?.[0]).toMatchObject({ subject: 'Sync' })
+  })
+
+  it('does not start a meeting that began more than five minutes before the first poll', async () => {
+    const h = harness({ autoStartEnabled: () => true })
+    h.fetchToday.mockResolvedValue({ ok: true, events: [event('Sync', h.at(-6 * 60_000))] })
+    await h.tick()
+    expect(h.onEventStart).not.toHaveBeenCalled()
+  })
+
+  it('does not start meetings when auto record is off', async () => {
+    const h = harness({ autoStartEnabled: () => false })
+    h.fetchToday.mockResolvedValue({ ok: true, events: [event('Sync', h.at(-10_000))] })
+    await h.tick()
+    expect(h.onEventStart).not.toHaveBeenCalled()
   })
 })
