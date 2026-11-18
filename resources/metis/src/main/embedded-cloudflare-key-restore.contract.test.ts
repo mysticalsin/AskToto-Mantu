@@ -55,11 +55,12 @@ describe('MQA-261 — a removed shipped key has a way back', () => {
     expect(handler.slice(0, 400)).toMatch(/requireAuth\(\)/)
   })
 
-  it('clears the recorded health verdict on restore', () => {
-    // The reason a user reaches for this is usually that asks started failing. A stale auth verdict against
-    // cloudflare would keep the restored key demoted until it happened to succeed.
+  it('refuses the restore, so no shipped key reaches the keystore in the company app', () => {
+    // Personal keys are retired: the handler stays registered for the Settings control until it is removed,
+    // but it answers with the refusal and never calls the restore, so there is no health verdict to reset.
     const handler = INDEX.slice(INDEX.indexOf('ipcMain.handle(IPC.restoreEmbeddedCloudflareKey'))
-    expect(handler.slice(0, 600)).toMatch(/resetProviderHealth\('cloudflare'\)/)
+    expect(handler.slice(0, 600)).toMatch(/PERSONAL_KEY_REFUSAL/)
+    expect(handler.slice(0, 600)).not.toMatch(/restoreEmbeddedCloudflareKey\(\)/)
   })
 
   it('is reachable from the renderer', () => {

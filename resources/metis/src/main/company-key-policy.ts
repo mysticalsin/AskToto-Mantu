@@ -7,8 +7,8 @@ import type { ProviderId } from '@shared/providers'
 
 export const KEPT_KEY_PROVIDERS: readonly ProviderId[] = ['dust']
 
-export function personalKeyAllowed(_provider: ProviderId): boolean {
-  return true
+export function personalKeyAllowed(provider: ProviderId): boolean {
+  return KEPT_KEY_PROVIDERS.includes(provider)
 }
 
 /** What a key handler answers for a credential the company app no longer takes. */

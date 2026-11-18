@@ -34,6 +34,7 @@ import {
 } from '@shared/providers'
 import { DUST_EMPTY_AGENTS_ERROR } from '@shared/dust-validate'
 import { mainLog } from './logger'
+import { personalKeyAllowed } from './company-key-policy'
 import {
   KeychainKeyRecoveryError,
   decryptSecret,
@@ -1122,14 +1123,14 @@ export function dustSelectedAgentVision(sId: string | undefined): boolean {
 }
 
 export function getApiKey(provider: ProviderId): string {
-  // Env-var keys bypass the cache — they're already an O(1) lookup and must stay live.
+  if (!personalKeyAllowed(provider)) return '' // company app: no personal key, from disk or the environment
+  // Env-var keys bypass the cache: O(1) and must stay live.
   const env = process.env[providerEnvironmentVariable(provider)]
   if (env) return env
 
   if (_apiKeyCache.has(provider)) return _apiKeyCache.get(provider)!
 
-  // Compute from disk (file read + AES decrypt). All paths below land on a single `key` assignment
-  // so we can cache the result regardless of which branch resolved it.
+  // Compute from disk (file read + AES decrypt); every branch lands on one `key` so the result is cached.
   let key = ''
   try {
     const buf = readFileSync(keyPath(provider))
@@ -1142,8 +1143,7 @@ export function getApiKey(provider: ProviderId): string {
         /* keep the plaintext file; key still works */
       }
     } else {
-      // ATKAES1 envelope, or a legacy keystore-only blob. A denied read is recorded as a typed refusal
-      // (credential-read-denial.ts) that testApiKey and callers can surface; it never carries the secret.
+      // ATKAES1 envelope or legacy keystore blob. A denied read is a typed refusal (credential-read-denial.ts), never the secret.
       const opened = openSealedCredential(buf, {
         marker: AES_KEY_MARKER,
         credential: 'provider-api-key',

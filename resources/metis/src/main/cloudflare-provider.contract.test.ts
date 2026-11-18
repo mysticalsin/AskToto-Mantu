@@ -339,8 +339,10 @@ describe('Settings offers Cloudflare connect, not a paste happy path', () => {
     expect(settingsSource).toMatch(/data-cf-aig-connect/)
     expect(settingsSource).toMatch(/Log in to Cloudflare/)
     expect(settingsSource).toMatch(/id === 'cloudflare' \? connectCloudflare/)
-    expect(indexSource).toMatch(/cloudflareConnectTarget\(getSettings\(\)\)/)
-    expect(indexSource).toMatch(/shell\.openExternal\(target\.href\)/)
+    // The company app retired personal keys: the main handler stays registered but refuses (no browser opens).
+    expect(indexSource).toMatch(
+      /ipcMain\.handle\(IPC\.cloudflareConnect, \(e\) => \{\s*assertMainWindow\(e\)\s*return PERSONAL_KEY_REFUSAL/
+    )
   })
 
   it('auto-opens Advanced for every provider that needs a URL, not just Custom by name', () => {

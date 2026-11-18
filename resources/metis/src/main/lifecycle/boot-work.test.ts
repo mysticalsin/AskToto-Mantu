@@ -241,7 +241,7 @@ describe('boot wiring in index.ts (M2-0518)', () => {
     'runBootSidecarReaper',
     'prewarmCli',
     'verifyCliSessions',
-    'importEmbeddedCloudflareKey',
+    'runCompanyKeySweep',
     'reconcileLaunchAtLogin',
     'sweepStaleTempFiles',
     'recoverOrphanDrafts',

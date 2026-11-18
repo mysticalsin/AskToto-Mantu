@@ -630,7 +630,8 @@ import {
   promptCacheKey as makePromptCacheKey,
   resolveOperatorBaseUrl
 } from '@shared/operator'
-import { cloudflareConnectTarget } from './cloudflare-connect'
+import { PERSONAL_KEY_REFUSAL, refusePersonalKey } from './company-key-policy'
+import { runCompanyKeySweep } from './company-key-sweep'
 import { loadVerifiedSkill, setModeSkillsOverlayRoot, skillLockHashForMode } from './mode-skills'
 import {
   operatorAskTransport,
@@ -962,11 +963,7 @@ import { isSafeAccelerator } from '@shared/accelerator'
 import { formatResetPhrase } from '@shared/reset-time'
 import { applySpeakerNames, clusterNamePairsFromAlignment } from '@shared/transcript-align'
 import { freezeAsciiUserAgent } from './app-user-agent'
-import {
-  importEmbeddedCloudflareKey,
-  embeddedCloudflareKeyAvailable,
-  restoreEmbeddedCloudflareKey
-} from './embedded-cloudflare-key'
+import { embeddedCloudflareKeyAvailable } from './embedded-cloudflare-key'
 
 /**
  * Builds the `refreshDustAuth` callback a Dust-routed stream/recap call hands to createStream — branches
@@ -5980,10 +5977,7 @@ function registerIpc(): void {
   })
   ipcMain.handle(IPC.cloudflareConnect, (e) => {
     assertMainWindow(e)
-    const target = cloudflareConnectTarget(getSettings())
-    if (!target.ok) return target
-    void shell.openExternal(target.href)
-    return target
+    return PERSONAL_KEY_REFUSAL // retired with personal keys; the Settings control goes in a later change
   })
   // Read-only, local settings only — never touches the network. Mirrors metricsRead's pattern of
   // returning a safe empty/default shape (rather than throwing) when signed out.
@@ -6101,6 +6095,8 @@ function registerIpc(): void {
     // shape matches the normal success return exactly; no key is written.
     if (!requireAuth()) return { hasKeys: hasKeysMap() }
     const parsed = SetApiKeyPayloadSchema.parse(payload)
+    const refusal = refusePersonalKey(parsed.provider)
+    if (refusal) return { ...refusal, hasKeys: hasKeysMap() }
     setApiKey(parsed.provider, parsed.key)
     if (parsed.provider === 'dust' && parsed.key.trim()) retireDustOAuthSession() // a pasted key must outlive OAuth refresh
     // MQA-003/MQA-004: the recorded "this key is broken" verdict was about the OLD credential. Clearing
@@ -6114,21 +6110,11 @@ function registerIpc(): void {
     return { hasKeys: hasKeysMap() }
   })
 
-  // MQA-261: put the shipped Cloudflare key back. Main-window-gated like every other credential write —
-  // the Intelligence window's reader preload must never reach a key mutation.
-  //
-  // resetProviderHealth is not incidental: the reason a user reaches for this is usually that asks started
-  // failing, and a recorded auth verdict against 'cloudflare' would otherwise keep the restored key
-  // demoted until it happened to succeed. Same pairing setApiKey and clearApiKey already use.
+  // The shipped Cloudflare key is no longer seeded or restored (company app); main-window-gated like every key write.
   ipcMain.handle(IPC.restoreEmbeddedCloudflareKey, (e) => {
     assertMainWindow(e)
     if (!requireAuth()) return { ok: false, error: 'Unlock Metis first.', hasKeys: hasKeysMap() }
-    const result = restoreEmbeddedCloudflareKey()
-    if (result.ok) {
-      resetProviderHealth('cloudflare')
-      resetHeadroom('cloudflare')
-    }
-    return { ...result, hasKeys: hasKeysMap() }
+    return { ...PERSONAL_KEY_REFUSAL, hasKeys: hasKeysMap() }
   })
 
   ipcMain.handle(IPC.clearApiKey, async (e, payload: unknown) => {
@@ -8793,13 +8779,10 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
           void verifyCliSessions()
         }
       })
-      // Seed an optional installer-embedded Cloudflare proxy key, once per profile, so a fresh install of
-      // the default provider can answer with zero paste-a-key setup when the operator chose to embed one.
-      // See embedded-cloudflare-key.ts — a no-op when no bundle was packaged.
-      // M2-0518: the first-launch seed decrypts the bundle and writes the keystore, so it starts behind the first show;
-      // the renderer then re-reads settings, so a seeded provider shows as ready without a relaunch.
-      bootWork.run('importEmbeddedCloudflareKey', () => {
-        importEmbeddedCloudflareKey()
+      // Company upgrade: remove personal LLM keys and the old on-device models left by an earlier build. Idempotent,
+      // silent once nothing is left; the renderer re-reads settings because the Cloudflare fields may have reset.
+      bootWork.run('sweepPersonalLlmKeys', async () => {
+        await runCompanyKeySweep()
         notifySettingsChanged()
       })
       {
