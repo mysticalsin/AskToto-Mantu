@@ -91,7 +91,8 @@ describe('claude-cli lean spawn', () => {
 
   it('stays launchable through a Windows .cmd shim with the empty tools value', () => {
     const args = CLI_CONFIGS['claude-cli']!.buildArgs({ model: 'haiku' })
-    expect(() => cmdShimSpawn('C:\\npm\\claude.cmd', args)).not.toThrow()
+    const target = cmdShimSpawn('C:\\npm\\claude.cmd', args)
+    expect(target.args[3]).toContain('"--tools" ""')
   })
 
   it('turns off the CLI non-essential network traffic for the spawned child only', async () => {
@@ -443,6 +444,76 @@ describe('codex-cli delivers the answer as it arrives and never loses it', () =>
     expect(handlers.onError).not.toHaveBeenCalled()
     expect(handlers.onDone).toHaveBeenCalledTimes(1)
     expect(child.kill).toHaveBeenCalled()
+  })
+
+  it('a stall after a partial message fails over when more work started after it', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const { child, stdout } = fakeChild()
+    h.spawnImpl.mockReturnValue(child)
+    const handlers = { onDelta: vi.fn(), onDone: vi.fn(), onError: vi.fn() }
+    liveStream = runCliStream({
+      providerId: 'codex-cli',
+      model: CODEX_THINK,
+      system: '',
+      prompt: 'hi',
+      idleMs: 25_000,
+      handlers
+    })
+    await tick()
+    stdout.write(ANSWER)
+    await tick()
+    expect(handlers.onDelta).toHaveBeenCalledWith('51')
+    stdout.write(line({ type: 'item.started', item: { type: 'reasoning' } }))
+    await tick()
+
+    vi.advanceTimersByTime(25_000)
+    expect(handlers.onDone).not.toHaveBeenCalled()
+    expect(handlers.onError).toHaveBeenCalledTimes(1)
+    expect(handlers.onError.mock.calls[0][0]).toContain('timed out')
+  })
+
+  it('a stall after a partial message and a reasoning line fails over too', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const { child, stdout } = fakeChild()
+    h.spawnImpl.mockReturnValue(child)
+    const handlers = { onDelta: vi.fn(), onDone: vi.fn(), onError: vi.fn() }
+    liveStream = runCliStream({
+      providerId: 'codex-cli',
+      model: CODEX_THINK,
+      system: '',
+      prompt: 'hi',
+      idleMs: 25_000,
+      handlers
+    })
+    await tick()
+    stdout.write(ANSWER + line({ type: 'item.completed', item: { type: 'reasoning', text: 'thinking' } }))
+    await tick()
+
+    vi.advanceTimersByTime(25_000)
+    expect(handlers.onDone).not.toHaveBeenCalled()
+    expect(handlers.onError).toHaveBeenCalledTimes(1)
+  })
+
+  it('a later message completes the ask again after the work that followed the first one', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const { child, stdout } = fakeChild()
+    h.spawnImpl.mockReturnValue(child)
+    const handlers = { onDelta: vi.fn(), onDone: vi.fn(), onError: vi.fn() }
+    liveStream = runCliStream({
+      providerId: 'codex-cli',
+      model: CODEX_THINK,
+      system: '',
+      prompt: 'hi',
+      idleMs: 25_000,
+      handlers
+    })
+    await tick()
+    stdout.write(ANSWER + line({ type: 'item.started', item: { type: 'reasoning' } }) + ANSWER)
+    await tick()
+
+    vi.advanceTimersByTime(25_000)
+    expect(handlers.onError).not.toHaveBeenCalled()
+    expect(handlers.onDone).toHaveBeenCalledTimes(1)
   })
 
   it('a hang with no answer delivered still times out so the ask can fail over', async () => {

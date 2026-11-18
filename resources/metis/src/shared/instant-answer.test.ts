@@ -72,11 +72,19 @@ describe('instantAnswer: exact arithmetic answers locally', () => {
   })
 
   it('takes thousands separators only in groups of three', () => {
-    expect(ask('1,250 + 50')).toBe('1300')
     expect(ask('1,250,000 / 2')).toBe('625000')
+    expect(ask('1,250,000 + 1')).toBe('1250001')
     expect(ask('1,25 + 1')).toBeNull()
     expect(ask('1,2505 + 1')).toBeNull()
     expect(ask('12,34,567 + 1')).toBeNull()
+  })
+
+  it('refuses a separator a French reader would take as a decimal comma or a grouping dot', () => {
+    expect(ask('1,500 + 50')).toBeNull()
+    expect(ask('combien font 1,500 fois 2')).toBeNull()
+    expect(ask('combien font 1.500 fois 2')).toBeNull()
+    expect(ask('1.500 plus 1')).toBe('2.5')
+    expect(ask('combien font 1.5 fois 2')).toBe('3')
   })
 
   it('takes decimals and negatives', () => {
@@ -85,12 +93,31 @@ describe('instantAnswer: exact arithmetic answers locally', () => {
     expect(ask('-4 + 10')).toBe('6')
   })
 
-  it('rounds to at most 10 significant digits and trims trailing zeros', () => {
-    expect(ask('1 / 3')).toBe('0.3333333333')
-    expect(ask('2 / 3')).toBe('0.6666666667')
+  it('rounds to 15 significant digits and trims trailing zeros', () => {
+    expect(ask('1 / 3')).toBe('0.333333333333333')
+    expect(ask('2 / 3')).toBe('0.666666666666667')
     expect(ask('0.1 + 0.2')).toBe('0.3')
     expect(ask('1 / 8')).toBe('0.125')
-    expect(ask('100000 / 3')).toBe('33333.33333')
+    expect(ask('100000 / 3')).toBe('33333.3333333333')
+  })
+
+  it('never answers a large non-integer with a rounded wrong value', () => {
+    expect(ask('12345678901 / 2')).toBeNull()
+    expect(ask('123456789012.5 * 1')).toBeNull()
+    expect(ask('123456789 / 2')).toBe('61728394.5')
+  })
+
+  it('refuses a result whose intermediate step left the exact integer range', () => {
+    expect(ask('99999999999999 * 99 / 99')).toBeNull()
+    expect(ask('99999999999999 * 99')).toBeNull()
+    expect(ask('9007199254740993 - 1')).toBeNull()
+  })
+
+  it('refuses a spoken root followed by another operator, but not a parenthesised one', () => {
+    expect(ask('square root of 16 plus 9')).toBeNull()
+    expect(ask('sqrt 16 * 2')).toBeNull()
+    expect(ask('sqrt(16) + 9')).toBe('13')
+    expect(ask('(sqrt 16) + 9')).toBe('13')
   })
 
   it('keeps large exact integers as plain digits and refuses beyond 1e15', () => {
