@@ -70,6 +70,15 @@ describe('meetingAlertNotifier', () => {
     expect(h.reveal).toHaveBeenCalledTimes(1)
   })
 
+  it('never passes a mailto link to the OS', async () => {
+    const h = harness()
+    h.notify(event({ joinUrl: 'mailto:someone@example.com?subject=hi' }), 'Starts in 1 minute')
+    h.shown[0]?.onClick()
+    await settle()
+    expect(h.open).not.toHaveBeenCalled()
+    expect(h.reveal).toHaveBeenCalledTimes(1)
+  })
+
   it('swallows a notification that cannot be shown', () => {
     const h = harness(undefined, () => {
       throw new Error('blocked')

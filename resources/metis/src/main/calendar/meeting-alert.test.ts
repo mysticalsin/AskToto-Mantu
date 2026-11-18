@@ -117,6 +117,56 @@ describe('createMeetingAlert', () => {
     expect(h.notify).not.toHaveBeenCalled()
   })
 
+  it('does not show the alert when the same first tick also auto starts the meeting', async () => {
+    const h = harness({ autoStartEnabled: () => true })
+    h.fetchToday.mockResolvedValue({ ok: true, events: [event('Sync', h.at(3_000))] })
+    await h.tick()
+    expect(h.onEventStart).toHaveBeenCalledTimes(1)
+    expect(h.notify).not.toHaveBeenCalled()
+  })
+
+  it('drops the warm cache at once when the seat signs out, and does not show its subject', async () => {
+    let signedIn = true
+    const h = harness({ requireAuth: () => signedIn })
+    h.fetchToday.mockResolvedValue({ ok: true, events: [event('Secret', h.at(90_000))] })
+    await h.tick()
+    signedIn = false
+    h.advance(10_000)
+    await h.tick()
+    signedIn = true
+    h.advance(1_000)
+    await h.tick()
+    expect(h.fetchToday).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not alert from the previous owner cache after the session changes', async () => {
+    let epoch = 1
+    const h = harness({ sessionEpoch: () => epoch })
+    h.fetchToday.mockResolvedValueOnce({ ok: true, events: [event('Old', h.at(90_000))] })
+    await h.tick()
+    epoch = 2
+    h.advance(10_000)
+    h.fetchToday.mockResolvedValueOnce({ ok: true, events: [event('New', h.at(45_000))] })
+    await h.tick()
+    expect(h.fetchToday).toHaveBeenCalledTimes(2)
+    expect(h.notify).toHaveBeenCalledTimes(1)
+    expect(h.notify).toHaveBeenCalledWith(expect.objectContaining({ subject: 'New' }), 'Starts in 1 minute')
+  })
+
+  it('alerts a new owner for a meeting the previous owner was already alerted about', async () => {
+    let epoch = 1
+    const h = harness({ sessionEpoch: () => epoch })
+    h.fetchToday.mockResolvedValue({ ok: true, events: [event('Shared', h.at(75_000))] })
+    await h.tick()
+    h.advance(20_000)
+    await h.tick()
+    expect(h.notify).toHaveBeenCalledTimes(1)
+    epoch = 2
+    h.advance(1_000)
+    await h.tick()
+    expect(h.notify).toHaveBeenCalledTimes(2)
+  })
+
   it('does nothing when disabled, signed out or rate limited', async () => {
     for (const over of [{ enabled: () => false }, { requireAuth: () => false }, { denyIfLimited: () => true }]) {
       const h = harness(over)
