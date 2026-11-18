@@ -599,6 +599,7 @@ import {
 } from './lifecycle/cloud-stt-window-owner'
 import { installAppQuitLifecycle } from './lifecycle/app-quit-lifecycle'
 import { registerQuitIpc } from './ipc/quit-ipc'
+import { registerOverlayAirIpc } from './ipc/overlay-air-ipc'
 import { QA_IDENTITY_BUILD, installQaFaultHook } from './qa-hooks'
 import { createCommandMicAvailability, createVoiceActionsRuntime } from './voice/voice-actions-runtime'
 import { createMainVoiceTurns } from './voice/voice-turns-main'
@@ -8997,10 +8998,13 @@ function registerIpc(): void {
     win?.hide()
     noteOverlay('renderer')
   })
-  ipcMain.handle(IPC.windowAirClickThrough, (e, air: unknown) => {
-    assertMainWindow(e)
-    overlayPointerOverAir = air === true
-    applyHideClickThrough()
+  registerOverlayAirIpc({
+    ipcMain,
+    assertMainWindow,
+    setPointerOverAir: (air) => {
+      overlayPointerOverAir = air
+      applyHideClickThrough()
+    }
   })
   ipcMain.handle(IPC.windowToggle, (e) => {
     assertMainWindow(e)
