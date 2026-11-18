@@ -2,8 +2,15 @@ import { describe, expect, it, vi } from 'vitest'
 import type { CalendarEvent, CalendarTodayResult } from '@shared/ipc'
 import { createMeetingAlert, meetingAlertBody, type MeetingAlertDeps } from './meeting-alert'
 
-function event(subject: string, startMs: number): CalendarEvent {
-  return { subject, start: new Date(startMs).toISOString(), allDay: false, attendees: 0 } as unknown as CalendarEvent
+function event(subject: string, startMs: number, over: Partial<CalendarEvent> = {}): CalendarEvent {
+  return {
+    subject,
+    start: new Date(startMs).toISOString(),
+    allDay: false,
+    online: false,
+    attendees: 2,
+    ...over
+  } as unknown as CalendarEvent
 }
 
 function harness(over: Partial<MeetingAlertDeps> = {}) {
@@ -35,16 +42,16 @@ function harness(over: Partial<MeetingAlertDeps> = {}) {
   }
 }
 
-describe('meetingAlertBody (D2-9, D9-5)', () => {
-  it('states the real remaining time instead of a fixed minute', () => {
-    expect(meetingAlertBody('Sync', 45_000)).toBe('Sync starts in less than a minute')
-    expect(meetingAlertBody('Sync', 59_999)).toBe('Sync starts in less than a minute')
+describe('meetingAlertBody', () => {
+  it('says starts in 1 minute while more than 5 s remain', () => {
+    expect(meetingAlertBody(45_000)).toBe('Starts in 1 minute')
+    expect(meetingAlertBody(59_999)).toBe('Starts in 1 minute')
   })
 
   it('says starting now at 5 s or less, including an event that already began', () => {
-    expect(meetingAlertBody('Sync', 5_000)).toBe('Sync is starting now')
-    expect(meetingAlertBody('Sync', 0)).toBe('Sync is starting now')
-    expect(meetingAlertBody('Sync', -20_000)).toBe('Sync is starting now')
+    expect(meetingAlertBody(5_000)).toBe('Starting now')
+    expect(meetingAlertBody(0)).toBe('Starting now')
+    expect(meetingAlertBody(-20_000)).toBe('Starting now')
   })
 })
 
@@ -55,7 +62,59 @@ describe('createMeetingAlert', () => {
     await h.tick()
     await h.tick()
     expect(h.notify).toHaveBeenCalledTimes(1)
-    expect(h.notify).toHaveBeenCalledWith('Meeting starting soon', 'Sync starts in less than a minute')
+    expect(h.notify).toHaveBeenCalledWith(expect.objectContaining({ subject: 'Sync' }), 'Starts in 1 minute')
+  })
+
+  it('says starting now when the first poll finds the start within 5 s', async () => {
+    const h = harness()
+    h.fetchToday.mockResolvedValue({ ok: true, events: [event('Sync', h.at(5_000))] })
+    await h.tick()
+    expect(h.notify).toHaveBeenCalledWith(expect.objectContaining({ subject: 'Sync' }), 'Starting now')
+  })
+
+  it('does not notify for an all-day event or a solo block with no join link', async () => {
+    const h = harness()
+    h.fetchToday.mockResolvedValue({
+      ok: true,
+      events: [
+        event('Holiday', h.at(45_000), { allDay: true }),
+        event('Focus', h.at(45_000), { attendees: 0, online: false })
+      ]
+    })
+    await h.tick()
+    expect(h.notify).not.toHaveBeenCalled()
+  })
+
+  it('notifies for a meeting with a join link and no attendees', async () => {
+    const h = harness()
+    h.fetchToday.mockResolvedValue({
+      ok: true,
+      events: [event('Call', h.at(45_000), { attendees: 0, online: true })]
+    })
+    await h.tick()
+    expect(h.notify).toHaveBeenCalledTimes(1)
+  })
+
+  it('drops an alert that falls while quiet, and does not show it later', async () => {
+    let quiet = true
+    const h = harness({ quiet: () => quiet })
+    h.fetchToday.mockResolvedValue({ ok: true, events: [event('Sync', h.at(45_000))] })
+    await h.tick()
+    expect(h.notify).not.toHaveBeenCalled()
+    quiet = false
+    h.advance(10_000)
+    await h.tick()
+    expect(h.notify).not.toHaveBeenCalled()
+  })
+
+  it('still starts the meeting while quiet', async () => {
+    const h = harness({ autoStartEnabled: () => true, quiet: () => true })
+    h.fetchToday.mockResolvedValue({ ok: true, events: [event('Sync', h.at(20_000))] })
+    await h.tick()
+    h.advance(30_000)
+    await h.tick()
+    expect(h.onEventStart).toHaveBeenCalledTimes(1)
+    expect(h.notify).not.toHaveBeenCalled()
   })
 
   it('does nothing when disabled, signed out or rate limited', async () => {

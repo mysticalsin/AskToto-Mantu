@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { CalendarEvent } from '@shared/ipc'
-import { createMeetingAutoStart, eligibleForAutoStart, type MeetingAutoStartDeps } from './meeting-autostart'
+import {
+  createMeetingAutoStart,
+  eligibleForAutoStart,
+  isRealMeeting,
+  type MeetingAutoStartDeps
+} from './meeting-autostart'
 
 const NOW = 1_700_000_000_000
 
@@ -15,6 +20,18 @@ function event(startOffsetMs: number, over: Partial<CalendarEvent> = {}): Calend
     ...over
   }
 }
+
+describe('isRealMeeting', () => {
+  it('rejects all-day events and solo blocks with no join link', () => {
+    expect(isRealMeeting(event(0, { allDay: true }))).toBe(false)
+    expect(isRealMeeting(event(0, { attendees: 0, online: false }))).toBe(false)
+  })
+
+  it('accepts attendees, or a join link without attendees', () => {
+    expect(isRealMeeting(event(0, { attendees: 0, online: true }))).toBe(true)
+    expect(isRealMeeting(event(0, { attendees: 3 }))).toBe(true)
+  })
+})
 
 describe('eligibleForAutoStart', () => {
   it('skips all-day events', () => {
