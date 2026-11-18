@@ -62,6 +62,8 @@ Installer SHA-256 `ce6ab98afc9f20d6a6f1d9d74b36d6d162e27ea29e2f6c5b4490edcf6d3f2
 | Listen, system audio | FAIL on this build: `getDisplayMedia` refused with `NotAllowedError` while Listen was live and the loopback armed. Root cause (proven with a standalone Electron 43.8.3 probe): `getDisplayMedia` reaches the session permission handler as `media` with an **empty** `mediaTypes` list; `input-mic-permissions.ts` treated that as unknown and denied it, so the display-media handler never ran. Fixed in `ea20f498` |
 | Listen, system audio after `ea20f498` | PASS: installer SHA-256 `cb469425843149bd0ea3d98d4c4a0b6add937ce973b4fd8070e7b7751a2c23b1`; no "System audio unavailable" / "Mic only" note, no capture warning; speech played through the speakers was transcribed on the far side ("THEM" / "SPEAKER 2") |
 
+| Empty air around the bar (owner report) | Before `141c61f5`/`dcd890cb`: a press in the transparent margin grabbed the window, and dragging grew it ~1 DIP per step (880x192 -> 940x248 after 60 `moveBy` steps at 125 %). After (installer SHA-256 `969bfce117b5170f16a7ba4f5875f2ea8611713bd8272d4a70a0959feb598171`): the same 60 steps keep 880x192 (outer size jitters by 1 px, returns exact); a simulated pointer over the air makes the window click-through (`WS_EX_TRANSPARENT`), over the bar it takes the mouse again |
+
 ## Open findings (not fixed)
 
 | Finding | Notes |
