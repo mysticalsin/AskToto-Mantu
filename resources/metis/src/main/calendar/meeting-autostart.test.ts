@@ -44,32 +44,179 @@ describe('eligibleForAutoStart', () => {
 
 function harness(over: Partial<MeetingAutoStartDeps> = {}) {
   const start = vi.fn()
+  const stop = vi.fn()
+  const warn = vi.fn()
   const notifyStarted = vi.fn()
   const notifyBlocked = vi.fn()
+  let recording = false
+  let now = NOW
+  let timers: Array<{ run: () => void; cancelled: boolean }> = []
   const deps: MeetingAutoStartDeps = {
-    now: () => NOW,
+    now: () => now,
     enabled: () => true,
-    isRecording: () => false,
+    isRecording: () => recording,
     isSpeechLeaseActive: () => false,
     permissions: () => ({ microphone: 'granted', screenRecording: 'granted', needsScreen: false }),
     start,
-    stop: vi.fn(),
-    schedule: () => () => {},
-    warn: vi.fn(),
+    stop,
+    schedule: (run) => {
+      const t = { run, cancelled: false }
+      timers.push(t)
+      return () => {
+        t.cancelled = true
+      }
+    },
+    warn,
     notifyStarted,
     notifyBlocked,
     ...over
   }
-  return { ctl: createMeetingAutoStart(deps), start, notifyStarted, notifyBlocked }
+  return {
+    ctl: createMeetingAutoStart(deps),
+    start,
+    stop,
+    warn,
+    notifyStarted,
+    notifyBlocked,
+    /** The recording becomes active, as setListeningActive(true) reports it. */
+    becomeActive(ctl: ReturnType<typeof createMeetingAutoStart>) {
+      recording = true
+      ctl.noteRecording()
+    },
+    setNow(ms: number) {
+      now = ms
+    },
+    /** The bounded wait for a start to become active runs out. */
+    expireWait() {
+      const due = timers.filter((t) => !t.cancelled)
+      timers = []
+      for (const t of due) t.run()
+    }
+  }
 }
 
+const keyOf = (ev: CalendarEvent): string => `${ev.subject}@${ev.start}`
+
 describe('createMeetingAutoStart', () => {
-  it('starts once and names the meeting', () => {
+  it('starts once and names the meeting only after the recording is active', () => {
     const h = harness()
     h.ctl.onEventStart(event(0))
     expect(h.start).toHaveBeenCalledTimes(1)
+    expect(h.notifyStarted).not.toHaveBeenCalled()
+    h.becomeActive(h.ctl)
     expect(h.notifyStarted).toHaveBeenCalledTimes(1)
     expect(h.notifyStarted).toHaveBeenCalledWith('Sync', expect.any(Function))
+  })
+
+  it('starts once for two events that begin together, with one notification', () => {
+    const h = harness()
+    h.ctl.onEventStart(event(0))
+    h.ctl.onEventStart(event(0, { subject: 'Focus block', online: true }))
+    h.becomeActive(h.ctl)
+    expect(h.start).toHaveBeenCalledTimes(1)
+    expect(h.notifyStarted).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not toggle while a manual start is still pending', () => {
+    const h = harness()
+    h.ctl.noteStartRequested()
+    h.ctl.onEventStart(event(0))
+    expect(h.start).not.toHaveBeenCalled()
+  })
+
+  it('does not auto start again once a manual start has settled', () => {
+    const h = harness()
+    h.ctl.noteStartRequested()
+    h.becomeActive(h.ctl)
+    h.ctl.onEventStart(event(0))
+    expect(h.start).not.toHaveBeenCalled()
+    expect(h.notifyStarted).not.toHaveBeenCalled()
+  })
+
+  it('stops the recording it started when its notification Stop is used', () => {
+    const h = harness()
+    h.ctl.onEventStart(event(0))
+    h.becomeActive(h.ctl)
+    const stop = h.notifyStarted.mock.calls[0][1] as () => void
+    stop()
+    expect(h.stop).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves a later manual recording alone when an old notification Stop is used', () => {
+    const h = harness()
+    h.ctl.onEventStart(event(0))
+    h.becomeActive(h.ctl)
+    const stop = h.notifyStarted.mock.calls[0][1] as () => void
+    h.ctl.noteStopped()
+    h.ctl.noteStartRequested()
+    h.becomeActive(h.ctl)
+    stop()
+    h.ctl.stopIfAuto(keyOf(event(0)))
+    expect(h.stop).not.toHaveBeenCalled()
+  })
+
+  it('stops as soon as the recording is active when Stop is used while the start is pending', () => {
+    const h = harness()
+    const ev = event(0)
+    h.ctl.onEventStart(ev)
+    h.ctl.stopIfAuto(keyOf(ev))
+    expect(h.stop).not.toHaveBeenCalled()
+    h.becomeActive(h.ctl)
+    expect(h.stop).toHaveBeenCalledTimes(1)
+    expect(h.notifyStarted).not.toHaveBeenCalled()
+  })
+
+  it('keeps the pending start when a stop signal arrives before it becomes active', () => {
+    const h = harness()
+    h.ctl.onEventStart(event(0))
+    h.ctl.noteStopped()
+    h.becomeActive(h.ctl)
+    expect(h.notifyStarted).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not claim a recording when the start never becomes active, and warns', () => {
+    const h = harness()
+    h.ctl.onEventStart(event(0))
+    h.expireWait()
+    expect(h.notifyStarted).not.toHaveBeenCalled()
+    expect(h.warn).toHaveBeenCalledTimes(1)
+  })
+
+  it('retries one unconfirmed start inside the 5 minute window, and no more', () => {
+    const h = harness()
+    h.ctl.onEventStart(event(0))
+    h.setNow(NOW + 20_000)
+    h.expireWait()
+    expect(h.start).toHaveBeenCalledTimes(2)
+    h.setNow(NOW + 40_000)
+    h.expireWait()
+    expect(h.start).toHaveBeenCalledTimes(2)
+  })
+
+  it('names the meeting when the retry is confirmed', () => {
+    const h = harness()
+    h.ctl.onEventStart(event(0))
+    h.expireWait()
+    h.becomeActive(h.ctl)
+    expect(h.notifyStarted).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not retry an unconfirmed start after the window has closed', () => {
+    const h = harness()
+    h.ctl.onEventStart(event(0))
+    h.setNow(NOW + 6 * 60_000)
+    h.expireWait()
+    expect(h.start).toHaveBeenCalledTimes(1)
+  })
+
+  it('frees the latch after a failed start so a later meeting can start', () => {
+    const h = harness()
+    h.ctl.onEventStart(event(0))
+    h.setNow(NOW + 6 * 60_000)
+    h.expireWait()
+    h.setNow(NOW + 7 * 60_000)
+    h.ctl.onEventStart(event(7 * 60_000, { subject: 'Review' }))
+    expect(h.start).toHaveBeenCalledTimes(2)
   })
 
   it('does nothing when the setting is off', () => {
