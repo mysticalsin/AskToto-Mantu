@@ -33,7 +33,14 @@
     "src/shared/contracts/knowledge/issue.ts": 1,
     "src/shared/contracts/knowledge/mutation.ts": 1,
     "src/shared/contracts/knowledge/provenance.ts": 1,
-    "src/shared/contracts/knowledge/record.ts": 1
+    "src/shared/contracts/knowledge/record.ts": 1,
+    "src/shared/live-coach/arbiter.ts": 1,
+    "src/shared/live-coach/checklist.ts": 1,
+    "src/shared/live-coach/clarity.ts": 1,
+    "src/shared/live-coach/commitments.ts": 1,
+    "src/shared/live-coach/copy.ts": 1,
+    "src/shared/live-coach/engine.ts": 1,
+    "src/shared/live-coach/pace.ts": 1
   },
   "FF-04": {
     "src/main/auth.ts": 969,
