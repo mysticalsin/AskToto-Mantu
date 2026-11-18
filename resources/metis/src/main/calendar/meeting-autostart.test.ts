@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { CalendarEvent } from '@shared/ipc'
 import {
+  AUTOSTART_COUNTDOWN_MS,
   createMeetingAutoStart,
   eligibleForAutoStart,
   isRealMeeting,
@@ -67,7 +68,7 @@ function harness(over: Partial<MeetingAutoStartDeps> = {}) {
   const notifyBlocked = vi.fn()
   let recording = false
   let now = NOW
-  let timers: Array<{ run: () => void; cancelled: boolean }> = []
+  let timers: Array<{ run: () => void; cancelled: boolean; delayMs: number }> = []
   const deps: MeetingAutoStartDeps = {
     now: () => now,
     enabled: () => true,
@@ -76,8 +77,8 @@ function harness(over: Partial<MeetingAutoStartDeps> = {}) {
     permissions: () => ({ microphone: 'granted', screenRecording: 'granted', needsScreen: false }),
     start,
     stop,
-    schedule: (run) => {
-      const t = { run, cancelled: false }
+    schedule: (run, delayMs) => {
+      const t = { run, cancelled: false, delayMs }
       timers.push(t)
       return () => {
         t.cancelled = true
@@ -102,6 +103,14 @@ function harness(over: Partial<MeetingAutoStartDeps> = {}) {
     },
     setNow(ms: number) {
       now = ms
+    },
+    /** The 5 s notice runs out. */
+    fireCountdown() {
+      const due = timers.filter((t) => !t.cancelled && t.delayMs === AUTOSTART_COUNTDOWN_MS)
+      for (const t of due) {
+        t.cancelled = true
+        t.run()
+      }
     },
     /** The bounded wait for a start to become active runs out. */
     expireWait() {
@@ -353,5 +362,80 @@ describe('createMeetingAutoStart', () => {
     })
     h.ctl.onEventStart(event(0))
     expect(h.start).not.toHaveBeenCalled()
+  })
+})
+
+describe('createMeetingAutoStart countdown', () => {
+  it('announces the start for 5 s and starts nothing until it runs out', () => {
+    const countdown = vi.fn()
+    const h = harness({ countdown })
+    h.ctl.onEventStart(event(0))
+    expect(countdown).toHaveBeenCalledTimes(1)
+    expect(countdown).toHaveBeenCalledWith('Sync', expect.any(Function))
+    expect(h.start).not.toHaveBeenCalled()
+    h.fireCountdown()
+    expect(h.start).toHaveBeenCalledTimes(1)
+    h.becomeActive(h.ctl)
+    expect(h.notifyStarted).toHaveBeenCalledTimes(1)
+  })
+
+  it('announces a meeting once, however often it is offered during the 5 s', () => {
+    const countdown = vi.fn()
+    const h = harness({ countdown })
+    h.ctl.onEventStart(event(0))
+    h.ctl.onEventStart(event(0))
+    h.ctl.onEventStart(event(0, { subject: 'Review' }))
+    expect(countdown).toHaveBeenCalledTimes(1)
+    h.fireCountdown()
+    expect(h.start).toHaveBeenCalledTimes(1)
+  })
+
+  it('Cancel starts nothing and the meeting is handled for good', () => {
+    const countdown = vi.fn()
+    const h = harness({ countdown })
+    h.ctl.onEventStart(event(0))
+    const cancel = countdown.mock.calls[0][1] as () => void
+    cancel()
+    h.fireCountdown()
+    expect(h.start).not.toHaveBeenCalled()
+    h.ctl.onEventStart(event(0))
+    expect(countdown).toHaveBeenCalledTimes(1)
+    expect(h.start).not.toHaveBeenCalled()
+  })
+
+  it('does not start if auto record was switched off during the 5 s', () => {
+    let on = true
+    const h = harness({ countdown: vi.fn(), enabled: () => on })
+    h.ctl.onEventStart(event(0))
+    on = false
+    h.fireCountdown()
+    expect(h.start).not.toHaveBeenCalled()
+  })
+
+  it('does not start if a recording began during the 5 s', () => {
+    const h = harness({ countdown: vi.fn() })
+    h.ctl.onEventStart(event(0))
+    h.becomeActive(h.ctl)
+    h.fireCountdown()
+    expect(h.start).not.toHaveBeenCalled()
+  })
+
+  it('a manual start during the 5 s replaces the notice', () => {
+    const h = harness({ countdown: vi.fn() })
+    h.ctl.onEventStart(event(0))
+    expect(h.ctl.acceptToggle()).toBe(true)
+    h.fireCountdown()
+    expect(h.start).not.toHaveBeenCalled()
+  })
+
+  it('shows no notice when permission is missing, only the blocked notice', () => {
+    const countdown = vi.fn()
+    const h = harness({
+      countdown,
+      permissions: () => ({ microphone: 'denied', screenRecording: 'granted', needsScreen: false })
+    })
+    h.ctl.onEventStart(event(0))
+    expect(countdown).not.toHaveBeenCalled()
+    expect(h.notifyBlocked).toHaveBeenCalledTimes(1)
   })
 })

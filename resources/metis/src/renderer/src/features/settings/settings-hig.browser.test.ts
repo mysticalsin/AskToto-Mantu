@@ -311,6 +311,65 @@ describe('Settings HIG behaviour (C25)', () => {
     await expect.poll(async () => (await inspect()).patches).toEqual([{ meetingAutoRecord: false }])
   })
 
+  it('without a Microsoft account both meeting switches are disabled, say why, and offer one Connect button', async () => {
+    await mount({
+      section: 'calendar',
+      settings: SETTINGS,
+      authStatus: { configured: true, signedIn: false, domain: 'example.invalid' }
+    })
+    await page.getByText('Connect Microsoft to turn this on.').waitFor()
+    expect(await page.getByText('Connect Microsoft to turn this on.').count()).toBe(1)
+    expect(await page.getByRole('switch', { name: 'Meeting alerts' }).isDisabled()).toBe(true)
+    expect(await page.getByRole('switch', { name: 'Auto record meetings' }).isDisabled()).toBe(true)
+    expect(await page.getByRole('button', { name: /^Connect/ }).count()).toBe(1)
+    await page.getByRole('switch', { name: 'Auto record meetings' }).click({ force: true })
+    expect((await inspect()).patches).toEqual([])
+  })
+
+  it('the Connect button next to the switches signs in', async () => {
+    await mount({
+      section: 'calendar',
+      settings: SETTINGS,
+      authStatus: { configured: true, signedIn: false, domain: 'example.invalid' }
+    })
+    await page.getByRole('button', { name: /^Connect/ }).click()
+    await expect.poll(async () => (await inspect()).calls).toContain('signIn')
+  })
+
+  it('with a Microsoft account the switches work and no reason is shown', async () => {
+    await mount({ section: 'calendar', settings: SETTINGS })
+    await page.getByRole('switch', { name: 'Meeting alerts' }).waitFor()
+    expect(await page.getByRole('switch', { name: 'Meeting alerts' }).isDisabled()).toBe(false)
+    expect(await page.getByRole('switch', { name: 'Auto record meetings' }).isDisabled()).toBe(false)
+    expect(await page.getByText('Connect Microsoft to turn this on.').count()).toBe(0)
+  })
+
+  it('with managed Microsoft IDs the person only sees Sign in with Microsoft', async () => {
+    await mount({
+      section: 'calendar',
+      settings: { ...SETTINGS, managedKeys: ['azureClientId', 'azureTenantId', 'azureAllowedDomain'] },
+      authStatus: { configured: true, signedIn: false, domain: 'example.invalid' }
+    })
+    await page.getByRole('button', { name: 'Sign in with Microsoft' }).waitFor()
+    expect(await page.getByLabel('Application (client) ID').count()).toBe(0)
+    expect(await page.getByLabel('Directory (tenant) ID').count()).toBe(0)
+    expect(await page.getByText('IT setup').count()).toBe(0)
+    expect(await page.getByRole('button', { name: 'Change IDs' }).count()).toBe(0)
+  })
+
+  it('without managed IDs the ID fields wait under an IT setup disclosure', async () => {
+    await mount({
+      section: 'calendar',
+      settings: SETTINGS,
+      authStatus: { configured: false, signedIn: false, email: '', domain: '' }
+    })
+    const summary = page.getByText('IT setup', { exact: true })
+    await summary.waitFor()
+    expect(await page.getByLabel('Application (client) ID').isVisible()).toBe(false)
+    await summary.click()
+    expect(await page.getByLabel('Application (client) ID').isVisible()).toBe(true)
+  })
+
   it('the custom endpoint is validated next to the field, never saved when invalid, saved at once when valid', async () => {
     await mount({ section: 'endpoint', settings: SETTINGS })
     const field = page.getByLabel('Custom endpoint URL')
@@ -478,6 +537,7 @@ describe('Settings HIG behaviour (C25)', () => {
       rejectPatch: true,
       authStatus: { configured: false, signedIn: false, email: '', domain: '' }
     })
+    await page.getByText('IT setup', { exact: true }).click()
     await page.getByLabel('Application (client) ID').fill('00000000-0000-0000-0000-000000000001')
     await page.getByLabel('Directory (tenant) ID').fill('00000000-0000-0000-0000-000000000002')
     await page.getByLabel('Allowed email domain').fill('example.invalid')
