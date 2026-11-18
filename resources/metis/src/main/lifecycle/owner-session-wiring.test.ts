@@ -53,9 +53,15 @@ vi.mock('../infra/storage/draft-transcript-write-state', async (importOriginal) 
   ...(await importOriginal<typeof import('../infra/storage/draft-transcript-write-state')>()),
   onDraftMeetingFinalizing: vi.fn(() => () => undefined)
 }))
+vi.mock('../features/meeting-participant/service', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../features/meeting-participant/service')>()),
+  bindStandDownToOwnerSession: vi.fn(() => () => undefined)
+}))
 
 import { checkpointAfterDraftSave } from '../features/meetings/transcript-checkpoint-binding'
 import { onDraftMeetingFinalizing } from '../infra/storage/draft-transcript-write-state'
+import { getMeetingParticipantService } from '../features/meeting-participant/runtime'
+import { bindStandDownToOwnerSession } from '../features/meeting-participant/service'
 import { createRelayRevisionTap, segmentEventToRevisionEvent } from '../features/meetings/relay-revision-adapter'
 import { bindOwnerRevocationClosure } from '../features/meetings/session-closure'
 import {
@@ -136,6 +142,11 @@ describe('owner session wiring', () => {
       ...Object.values(DATA_RIGHTS_IPC)
     ])
     expect(ipcMain.on.mock.calls.map((call) => call[0])).toEqual([ARTIFACT_IPC.dragStart])
+  })
+
+  it('binds the meeting participant stand-down to the owner session', () => {
+    const { wiring } = wire()
+    expect(bindStandDownToOwnerSession).toHaveBeenCalledWith(getMeetingParticipantService(), wiring.ownerSession)
   })
 
   it('boots the local memory partitions with the authority it exposes, before it registers any handler (G19)', () => {

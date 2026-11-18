@@ -3,7 +3,12 @@ import type { MeetingPackage } from '@shared/meeting-participant/package'
 import type { ClientOutcome, OperatorMeetingClient } from './client'
 import type { InboxWriter } from './inbox'
 import { PKG_ID_1, PKG_ID_2, PKG_KEY, samplePackage } from './__fixtures__/package-fixtures'
-import { MeetingParticipantService, PACKAGE_PULL_MS, type MeetingParticipantSettingsView } from './service'
+import {
+  MeetingParticipantService,
+  PACKAGE_PULL_MS,
+  PACKAGE_SHELVE_MS,
+  type MeetingParticipantSettingsView
+} from './service'
 
 /** An in-memory inbox with scriptable failures; records every write. */
 class MemoryInbox implements InboxWriter {
@@ -172,7 +177,7 @@ describe('package pull', () => {
     expect(t.inbox.files.size).toBe(2)
   })
 
-  it('stops retrying a package that keeps failing, until relaunch', async () => {
+  it('stops retrying a package that keeps failing; a reset clears the shelf', async () => {
     const t = setup()
     t.inbox.failWrites = 99
     for (let i = 0; i < 7; i++) await t.service.pullPackages(true)
@@ -186,5 +191,20 @@ describe('package pull', () => {
     const t = setup()
     t.client.fetchPackage.mockResolvedValueOnce({ kind: 'gone' })
     expect(await t.service.pullPackages(true)).toEqual({ filed: 0, alreadyFiled: 1, failed: 0 })
+  })
+
+  it('tries a shelved package again after the cooldown, not before', async () => {
+    const t = setup()
+    t.inbox.failWrites = 99
+    for (let i = 0; i < 7; i++) await t.service.pullPackages(true)
+    expect(t.inbox.writes).toBe(5)
+    t.inbox.failWrites = 0
+    t.advance(PACKAGE_SHELVE_MS - 1)
+    expect(await t.service.pullPackages(true)).toMatchObject({ filed: 0 })
+    expect(t.inbox.writes).toBe(5)
+    t.advance(1)
+    expect(await t.service.pullPackages(true)).toMatchObject({ filed: 1 })
+    expect(t.client.ackPackage).toHaveBeenCalledWith(PKG_ID_1)
+    expect(t.server.size).toBe(0)
   })
 })

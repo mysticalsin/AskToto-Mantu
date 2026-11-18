@@ -14,6 +14,8 @@ import type { TranslationCallDeps } from '../features/translation/translation-ca
 import { bindMeetingContexts, type MeetingContexts } from '../features/session-context/wiring'
 import { bindTranscriptCheckpointStore } from '../features/meetings/transcript-checkpoint-binding'
 import { bindMeetingEndClosure, bindOwnerRevocationClosure } from '../features/meetings/session-closure'
+import { getMeetingParticipantService } from '../features/meeting-participant/runtime'
+import { bindStandDownToOwnerSession } from '../features/meeting-participant/service'
 import { onDraftMeetingFinalizing } from '../infra/storage/draft-transcript-write-state'
 import { createLanguageChangeAudit } from '../ipc/cloud-speech-language-audit'
 import { composeArtifacts } from '../features/artifacts'
@@ -153,6 +155,7 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
   )
   // The disposers are discarded on purpose: these bindings live for the app lifetime.
   bindOwnerRevocationClosure(ownerSession, transcriptRevision.store)
+  bindStandDownToOwnerSession(getMeetingParticipantService(), ownerSession) // CAP-41: sign-out withdraws the seat's intents
   bindMeetingSpeechInvalidation(ownerSession, meetingSpeech)
   bindTranscriptCheckpointStore(transcriptRevision.store)
   bindMeetingEndClosure(onDraftMeetingFinalizing, transcriptRevision.store)
