@@ -216,7 +216,8 @@ export async function recordRetentionSkip(
       ok: true,
       skipped: reason,
       ...(callType ? { callType } : {}),
-      ...(reason === 'personal' || reason === 'unclassified' ? { needsClassification: true } : {}),
+      // A Personal call is a choice already made (nothing is stored by design); only an unclassified one asks.
+      ...(reason === 'unclassified' ? { needsClassification: true } : {}),
       ...(version ? { sourceVersion: version } : {}),
       ...(sourceDigest && sourceRootId ? { sourceDigest, sourceRootId } : {}),
       attempts: 0
