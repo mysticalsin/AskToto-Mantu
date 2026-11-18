@@ -37,18 +37,22 @@
  * "person" a user could see or delete from a future enrollment UI by mistake.
  */
 import { existsSync, readFileSync, writeFileSync, renameSync, unlinkSync } from 'node:fs'
+import { access } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { app } from 'electron'
 import { mainLog } from './logger'
 import { decryptSecret, encryptSecret } from './secrets'
-import { computeSpeakerEmbedding, speakerEmbeddingAvailable } from './speaker-embedding-client'
+import { analyzeSpeakerWindow, computeSpeakerEmbedding, speakerEmbeddingAvailable } from './speaker-embedding-client'
 import { registerVoiceprintCache } from './speaker-id-cache'
 import type { SpeakerEmbeddingOwner } from './speaker-embedding-protocol'
 import { createSpeakerClusterer, cosineSimilarity, meanEmbedding, type SpeakerClusterer } from './speaker-cluster'
+import { dominantSpeaker, labelConfidence, type SpeakerWindowAnalysis } from './speaker-turns'
 
 /** Minimum cosine similarity for an enrolled-profile match. Deliberately above the session-cluster
  *  threshold (0.5): claiming "this is Jane" needs more evidence than "same unnamed voice as before". */
 const ID_THRESHOLD = 0.55
+/** The session clusterer's join threshold (speaker-cluster.ts default), used to judge how safe a cluster match is. */
+const CLUSTER_THRESHOLD = 0.5
 /** Backward-compatible unkeyed API only: this silence gap infers a new meeting. Explicit keyed sessions
  *  use their create/dispose boundary instead, so transcript labels can never be recycled mid-session. */
 const SESSION_GAP_MS = 30 * 60_000
@@ -86,6 +90,12 @@ export interface SpeakerLabel {
    *  isEchoBleed) — `name`/`source` are meaningless in this case; the caller should suppress or relabel
    *  the line rather than attribute the operator's own words to "the other person". */
   echo?: boolean
+  /** 'low' when more than one voice shared the window, there was little speech, or the match was thin. */
+  confidence: 'high' | 'low'
+  /** Milliseconds of speech behind this label (the whole window when no analysis was available). */
+  speechMs: number
+  /** Other voices heard in the same window, already known to this session or to a saved profile. */
+  others?: Array<{ name: string; speechMs: number }>
 }
 
 /**
@@ -101,6 +111,41 @@ export function isEchoBleed(embedding: Float32Array, operatorCentroid: Float32Ar
   return cosineSimilarity(embedding, operatorCentroid) >= ECHO_THRESHOLD
 }
 
+interface PickedVoice {
+  embedding: Float32Array
+  /** Its share of all speech in the window. */
+  share: number
+  speechMs: number
+  /** Other voices with their own audio, not the operator. */
+  heard: Array<{ embedding: Float32Array; speechMs: number }>
+  /** True when the operator's own voice dominated and another voice was used instead. */
+  forceLow: boolean
+}
+
+/** The voice that names an analysed window: the dominant one. When that is the operator's own voice bleeding
+ *  through the loopback, another voice with speech of its own keeps the line (low confidence); with none the
+ *  window is an echo and null comes back. */
+function pickVoice(
+  analysis: SpeakerWindowAnalysis,
+  dominantLocal: number,
+  operator: Float32Array | null
+): PickedVoice | null {
+  const total = analysis.speakers.reduce((sum, s) => sum + s.speechMs, 0)
+  const voices = analysis.speakers
+    .filter((s): s is typeof s & { embedding: Float32Array } => s.embedding !== null)
+    .sort((a, b) => Number(b.local === dominantLocal) - Number(a.local === dominantLocal) || b.speechMs - a.speechMs)
+  const echoing = voices[0] !== undefined && isEchoBleed(voices[0].embedding, operator)
+  const primary = echoing ? voices.slice(1).find((s) => !isEchoBleed(s.embedding, operator)) : voices[0]
+  if (!primary) return null
+  return {
+    embedding: primary.embedding,
+    share: total > 0 ? primary.speechMs / total : 1,
+    speechMs: primary.speechMs,
+    heard: voices.filter((s) => s !== primary && !isEchoBleed(s.embedding, operator)),
+    forceLow: echoing
+  }
+}
+
 interface VoiceProfile {
   name: string
   centroid: number[]
@@ -109,6 +154,8 @@ interface VoiceProfile {
 
 interface EmbeddingExtractor {
   compute: (samples: Float32Array, owner?: SpeakerEmbeddingOwner) => Float32Array | null | Promise<Float32Array | null>
+  /** Who speaks when in one window, with one embedding per voice. Absent when the segmentation model is missing. */
+  analyze?: (samples: Float32Array, owner?: SpeakerEmbeddingOwner) => Promise<SpeakerWindowAnalysis | null>
   available?: (owner?: SpeakerEmbeddingOwner) => boolean | Promise<boolean>
 }
 
@@ -149,11 +196,19 @@ interface EnrollmentSnapshotState {
   clusterEmbeddings: Map<string, Float32Array[]>
 }
 
-export function speakerModelPath(): string {
+function speakerModelFile(name: string): string {
   const base = app.isPackaged
     ? join(process.resourcesPath, 'models')
     : join(findRepoRoot(__dirname), 'resources', 'models')
-  return join(base, 'speaker', 'embedding.onnx')
+  return join(base, 'speaker', name)
+}
+
+export function speakerModelPath(): string {
+  return speakerModelFile('embedding.onnx')
+}
+
+export function speakerSegmentationPath(): string {
+  return speakerModelFile('segmentation.onnx')
 }
 
 function findRepoRoot(startDir: string): string {
@@ -172,8 +227,22 @@ function findRepoRoot(startDir: string): string {
 function buildSherpaExtractor(): EmbeddingExtractor | null {
   const modelPath = speakerModelPath()
   if (!existsSync(modelPath)) return null
+  // Window analysis needs the segmentation model too. Without it analyze() answers null and the caller keeps
+  // today's whole-window embedding. Async probe, remembered once found, retried while absent.
+  const segmentationPath = speakerSegmentationPath()
+  let segmentationFound = false
+  const hasSegmentation = async (): Promise<boolean> => {
+    if (segmentationFound) return true
+    segmentationFound = await access(segmentationPath).then(
+      () => true,
+      () => false
+    )
+    return segmentationFound
+  }
   return {
     compute: (samples, owner = 'live') => computeSpeakerEmbedding(modelPath, samples, owner),
+    analyze: async (samples, owner = 'live') =>
+      (await hasSegmentation()) ? analyzeSpeakerWindow(modelPath, segmentationPath, samples, owner) : null,
     available: (owner = 'live') => speakerEmbeddingAvailable(modelPath, owner)
   }
 }
@@ -360,8 +429,23 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     }
   }
 
-  const matchProfile = (embedding: Float32Array): SpeakerLabel | null => {
-    let best: SpeakerLabel | null = null
+  /** Window analysis, or null when the extractor has none, declines, or throws (the caller then embeds the whole window). */
+  const analyse = async (
+    ex: EmbeddingExtractor,
+    samples: Float32Array,
+    owner: SpeakerEmbeddingOwner
+  ): Promise<SpeakerWindowAnalysis | null> => {
+    if (!ex.analyze) return null
+    try {
+      return await ex.analyze(samples, owner)
+    } catch (e) {
+      mainLog.warn('[speaker-id] window analysis failed', e instanceof Error ? e.message : String(e))
+      return null
+    }
+  }
+
+  const matchProfile = (embedding: Float32Array): Pick<SpeakerLabel, 'name' | 'source' | 'similarity'> | null => {
+    let best: Pick<SpeakerLabel, 'name' | 'source' | 'similarity'> | null = null
     for (const profile of loadProfiles()) {
       if (profile.name === OPERATOR_PROFILE_NAME) continue // never a candidate for a THEM label
       const sim = cosineSimilarity(embedding, Float32Array.from(profile.centroid))
@@ -370,6 +454,19 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
       }
     }
     return best
+  }
+
+  /** Read-only: the saved profile or session cluster this voice already belongs to. Never opens a cluster. */
+  const knownVoiceName = (session: SpeakerSessionState, embedding: Float32Array): string | null => {
+    const profile = matchProfile(embedding)
+    if (profile) return profile.name
+    let best: { label: string; similarity: number } | null = null
+    for (const label of session.clusterEmbeddings.keys()) {
+      const centroid = session.clusterer.centroid(label)
+      const similarity = centroid ? cosineSimilarity(embedding, centroid) : 0
+      if (similarity >= CLUSTER_THRESHOLD && (!best || similarity > best.similarity)) best = { label, similarity }
+    }
+    return best?.label ?? null
   }
 
   // Shared centroid-merge logic behind enroll() (raw audio, the public/manual-enrollment API) and
@@ -441,25 +538,64 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     if (!ex) return null
     const epoch = policyEpoch
     const t = now()
-    const embedding = await compute(ex, samples, owner)
-    if (!embedding || epoch !== policyEpoch || !isCurrent()) return null
+    const analysis = ex.analyze ? await analyse(ex, samples, owner) : null // no await at all without analyze
+    const dominant = analysis ? dominantSpeaker(analysis) : null
+    // Without a usable analysis the whole window is one voice, exactly as before the segmentation model.
+    const whole = analysis && dominant ? null : await compute(ex, samples, owner)
+    if ((!whole && !(analysis && dominant)) || epoch !== policyEpoch || !isCurrent()) return null
     if (resetAfterGap && session.lastWindowAt && t - session.lastWindowAt > SESSION_GAP_MS) {
       session.clusterer.reset()
     }
     session.lastWindowAt = t
-    if (isEchoBleed(embedding, operatorCentroid(session))) {
-      return { name: '', source: 'cluster', similarity: 1, echo: true }
+    const operator = operatorCentroid(session)
+
+    const windowMs = Math.round(samples.length / 16)
+    const picked: PickedVoice | null =
+      analysis && dominant
+        ? pickVoice(analysis, dominant.local, operator)
+        : whole && !isEchoBleed(whole, operator)
+          ? { embedding: whole, share: 1, speechMs: windowMs, heard: [], forceLow: false }
+          : null
+    if (!picked)
+      return { name: '', source: 'cluster', similarity: 1, echo: true, confidence: 'low', speechMs: windowMs }
+    const voice = picked
+    const others = voice.heard.flatMap((s) => {
+      const name = knownVoiceName(session, s.embedding)
+      return name ? [{ name, speechMs: s.speechMs }] : []
+    })
+    const enrolled = matchProfile(voice.embedding)
+    let named: { name: string; source: 'profile' | 'cluster'; similarity: number; isNew: boolean }
+    if (enrolled) {
+      named = { ...enrolled, isNew: false }
+    } else {
+      const assigned = session.clusterer.assign(voice.embedding)
+      let buf = session.clusterEmbeddings.get(assigned.label)
+      if (!buf) {
+        buf = []
+        session.clusterEmbeddings.set(assigned.label, buf)
+      }
+      pushCapped(buf, voice.embedding)
+      named = { name: assigned.label, source: 'cluster', similarity: assigned.similarity, isNew: assigned.isNew }
     }
-    const enrolled = matchProfile(embedding)
-    if (enrolled) return enrolled
-    const assigned = session.clusterer.assign(embedding)
-    let buf = session.clusterEmbeddings.get(assigned.label)
-    if (!buf) {
-      buf = []
-      session.clusterEmbeddings.set(assigned.label, buf)
+    const confidence = voice.forceLow
+      ? 'low'
+      : labelConfidence({
+          share: voice.share,
+          speechMs: voice.speechMs,
+          similarity: named.similarity,
+          threshold: named.source === 'profile' ? ID_THRESHOLD : CLUSTER_THRESHOLD,
+          source: named.source,
+          isNew: named.isNew,
+          forced: false
+        })
+    return {
+      name: named.name,
+      source: named.source,
+      similarity: named.similarity,
+      confidence,
+      speechMs: voice.speechMs,
+      ...(others.length > 0 ? { others } : {})
     }
-    pushCapped(buf, embedding)
-    return { name: assigned.label, source: 'cluster', similarity: assigned.similarity }
   }
 
   const observeInSession = async (

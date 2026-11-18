@@ -31,6 +31,31 @@ and their licenses.
 - **Used for**: the optional Parakeet transcription engine (Settings → AI)
 - **Bundled at**: `resources/asr/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/`
 
+## Speaker identification models
+
+### 3D-Speaker CAM++ (iic/speech_campplus_sv_en_voxceleb_16k)
+- **Publisher**: Alibaba DAMO Academy / the 3D-Speaker project, ONNX export redistributed by
+  [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)
+- **License**: Apache License 2.0, as stated on the
+  [ModelScope model card](https://modelscope.cn/models/iic/speech_campplus_sv_en_voxceleb_16k) and in the
+  [3D-Speaker repository](https://github.com/modelscope/3D-Speaker). The card states the licence of the weights
+  and does not discuss the terms of their training data.
+- **Used for**: turning a stretch of one person's speech into a voice embedding so the same voice keeps the same
+  speaker label during a meeting
+- **Bundled at**: `resources/models/speaker/embedding.onnx`; licence text beside it in
+  `LICENSE.3D-SPEAKER-CAMPPLUS-APACHE-2.0.txt`
+
+### pyannote segmentation-3.0 (int8 ONNX conversion)
+- **Publisher**: the pyannote authors, CNRS ([pyannote/segmentation-3.0](https://huggingface.co/pyannote/segmentation-3.0)),
+  int8 ONNX conversion published by [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)
+- **License**: MIT License, Copyright (c) 2022 CNRS
+- **Used for**: finding who speaks when inside one audio window, so overlapping voices can be told apart
+- **Bundled at**: `resources/models/speaker/segmentation.onnx`; licence text beside it in
+  `LICENSE.PYANNOTE-SEGMENTATION-3.0-MIT.txt`
+
+Both files are fetched by `scripts/fetch-speaker-model.mjs` from pinned upstream URLs and verified by size and
+SHA-256 in `resources/runtime-assets-manifest.json`.
+
 ## Runtime binaries
 
 ### FFmpeg 7.1.1
