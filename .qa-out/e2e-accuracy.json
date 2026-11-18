@@ -1,0 +1,35 @@
+{
+  "at": "2026-11-18T19:36:36.242Z",
+  "groups": [
+    "accuracy"
+  ],
+  "passed": 1,
+  "failed": 0,
+  "skipped": 3,
+  "results": [
+    {
+      "group": "accuracy",
+      "name": "a transcript with known, checkable content is saved",
+      "status": "pass",
+      "detail": "/var/folders/5m/c_klcrrj4yj_jxhf4t6vhb080000gn/T/metis-qa-cb-1795028297/Métis Meetings/2026-11-18_161935-a6dd8e5f372f.md"
+    },
+    {
+      "group": "accuracy",
+      "name": "(extraction accuracy checks)",
+      "status": "info",
+      "detail": "not exercised — indexing did not settle within 12 min (on-device model busy); re-run with --only=accuracy"
+    },
+    {
+      "group": "accuracy",
+      "name": "ANSWER ACCURACY: asking about the budget returns the number from the transcript",
+      "status": "info",
+      "detail": "not exercised — the ask failed (No API key for DeepSeek. Open Settings (gear) and add it.)"
+    },
+    {
+      "group": "accuracy",
+      "name": "clean up the accuracy fixture",
+      "status": "info",
+      "detail": "left in place — extraction never settled, so deleting it would make the next run start over: /var/folders/5m/c_klcrrj4yj_jxhf4t6vhb080000gn/T/metis-qa-cb-1795028297/Métis Meetings/2026-11-18_161935-a6dd8e5f372f.md"
+    }
+  ]
+}

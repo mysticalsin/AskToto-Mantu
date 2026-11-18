@@ -1,0 +1,47 @@
+{
+  "at": "2026-11-18T19:24:17.202Z",
+  "groups": [
+    "window"
+  ],
+  "passed": 5,
+  "failed": 0,
+  "skipped": 0,
+  "results": [
+    {
+      "group": "window",
+      "name": "window mode + resize IPC do not throw",
+      "status": "pass",
+      "detail": "ok"
+    },
+    {
+      "group": "window",
+      "name": "hide then toggle restores the window",
+      "status": "pass",
+      "detail": "ok"
+    },
+    {
+      "group": "window",
+      "name": "shortcut failures are reported (registration conflicts are visible)",
+      "status": "pass",
+      "detail": {
+        "failures": []
+      }
+    },
+    {
+      "group": "window",
+      "name": "graphify status answers",
+      "status": "pass",
+      "detail": {
+        "ok": true
+      }
+    },
+    {
+      "group": "window",
+      "name": "import job list answers (empty is fine)",
+      "status": "pass",
+      "detail": {
+        "jobs": 0
+      }
+    }
+  ]
+}

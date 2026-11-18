@@ -6,6 +6,8 @@ export const AUTOSTART_EARLY_MS = 5_000
 export const AUTOSTART_GRACE_MS = 5 * 60_000
 /** How long a start may take to become an active recording (reveal, grant, renderer) before it counts as lost. */
 export const AUTOSTART_CONFIRM_MS = 15_000
+/** How long the owner can cancel an automatic start before it runs. */
+export const AUTOSTART_COUNTDOWN_MS = 5_000
 
 export interface MeetingAutoStartDeps {
   now: () => number
@@ -21,6 +23,11 @@ export interface MeetingAutoStartDeps {
   schedule: (run: () => void, delayMs: number) => () => void
   /** The start is confirmed. `stop` ends this auto started recording and nothing else. */
   notifyStarted: (subject: string, stop: () => void) => void
+  /**
+   * Tells the owner a recording starts in 5 s and hands over Cancel. When given, every automatic start waits that
+   * long first; cancelling starts nothing and marks the meeting handled.
+   */
+  countdown?: (subject: string, cancel: () => void) => void
   notifyBlocked: () => void
   warn: (message: string) => void
 }
@@ -62,6 +69,16 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
   let pending: Pending | null = null
   // True only inside this module's own start(), so acceptToggle can tell it from a shortcut toggle.
   let sending = false
+  // The 5 s notice before an automatic start: the meeting it announces and the wakeup that ends it.
+  let counting: { key: string; cancelTimer: () => void } | null = null
+
+  /** Ends the notice without starting. The meeting counts as handled when the owner (or a manual start) chose that. */
+  function endCountdown(markHandled: boolean): void {
+    if (!counting) return
+    if (markHandled) handled.add(counting.key)
+    counting.cancelTimer()
+    counting = null
+  }
 
   const keyOf = (ev: CalendarEvent): string => `${ev.subject}@${ev.start}`
 
@@ -126,7 +143,7 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
   const api = {
     onEventStart(ev: CalendarEvent): void {
       if (!deps.enabled() || !eligibleForAutoStart(ev, deps.now())) return
-      if (handled.has(keyOf(ev)) || pending || deps.isRecording() || deps.isSpeechLeaseActive()) return
+      if (handled.has(keyOf(ev)) || counting || pending || deps.isRecording() || deps.isSpeechLeaseActive()) return
       const p = deps.permissions()
       if (missing(p.microphone) || (p.needsScreen && missing(p.screenRecording))) {
         if (!blockedNotified) {
@@ -135,7 +152,22 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
         }
         return
       }
-      begin(ev, false)
+      if (!deps.countdown) {
+        begin(ev, false)
+        return
+      }
+      const key = keyOf(ev)
+      const cancelTimer = deps.schedule(() => {
+        counting = null
+        handled.add(key)
+        // The owner may have changed their mind, or started a recording, while the notice was up.
+        if (!deps.enabled() || pending || deps.isRecording() || deps.isSpeechLeaseActive()) return
+        begin(ev, false)
+      }, AUTOSTART_COUNTDOWN_MS)
+      counting = { key, cancelTimer }
+      deps.countdown(ev.subject, () => {
+        if (counting?.key === key) endCountdown(true)
+      })
     },
     /** The recording ended. A start still pending is not touched: it has not become a recording yet. */
     noteStopped(): void {
@@ -153,6 +185,7 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
     },
     /** The renderer's own start is under way: hold off auto starts until it settles, and never retry over it. */
     noteStartRequested(): void {
+      endCountdown(true)
       if (pending) pending.rendererStarting = true
       else hold(null, true).rendererStarting = true
     },
@@ -163,6 +196,7 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
     acceptToggle(): boolean {
       if (sending) return true
       if (pending?.ev) return false
+      endCountdown(true)
       if (!pending) hold(null, true)
       return true
     },

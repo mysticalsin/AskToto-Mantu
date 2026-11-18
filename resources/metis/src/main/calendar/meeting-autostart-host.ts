@@ -66,6 +66,13 @@ export function createMeetingAutoStartHost(host: MeetingAutoStartHost): ReturnTy
         actions: [{ text: 'Stop' }],
         onAction: stop
       }),
+    countdown: (subject, cancel) => {
+      // Action buttons exist on macOS only; elsewhere the click is the Cancel.
+      const buttons = process.platform === 'darwin'
+      notify(`Recording starts in 5 s: ${subject}`, buttons ? 'Press Cancel to skip it.' : 'Click to cancel.', {
+        ...(buttons ? { actions: [{ text: 'Cancel' }], onAction: cancel } : { onClick: cancel })
+      })
+    },
     notifyBlocked: () =>
       notify(
         'Métis could not auto record',

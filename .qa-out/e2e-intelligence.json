@@ -1,0 +1,137 @@
+{
+  "at": "2026-11-18T19:24:34.995Z",
+  "groups": [
+    "intelligence"
+  ],
+  "passed": 16,
+  "failed": 0,
+  "skipped": 0,
+  "results": [
+    {
+      "group": "intelligence",
+      "name": "the dashboard window opens from the main window",
+      "status": "pass",
+      "detail": {
+        "ok": true
+      }
+    },
+    {
+      "group": "intelligence",
+      "name": "it loads the bundled dashboard, not the \"bundle not found\" error page",
+      "status": "pass",
+      "detail": {
+        "title": "Mantu Intelligence",
+        "chars": 400
+      }
+    },
+    {
+      "group": "intelligence",
+      "name": "the dashboard preload stays read-only — no window.toto, no privileged writes",
+      "status": "pass",
+      "detail": "backfill,fieldDecision,getCallTypes,getData,getGovernance,getRecruiting,getSecondPassStatus,getStatus,runPass,setCallType,startSecondPass"
+    },
+    {
+      "group": "intelligence",
+      "name": "getStatus answers with a coherent shape",
+      "status": "pass",
+      "detail": {
+        "meetings": 0,
+        "people": 0,
+        "deals": 0
+      }
+    },
+    {
+      "group": "intelligence",
+      "name": "getData returns the dashboard graph",
+      "status": "pass",
+      "detail": {
+        "people": 0,
+        "deals": 0,
+        "meetings": 0
+      }
+    },
+    {
+      "group": "intelligence",
+      "name": "Today (/) renders without hitting the error boundary",
+      "status": "pass",
+      "detail": {
+        "chars": 449
+      }
+    },
+    {
+      "group": "intelligence",
+      "name": "Coaching (/coaching) renders without hitting the error boundary",
+      "status": "pass",
+      "detail": {
+        "chars": 673
+      }
+    },
+    {
+      "group": "intelligence",
+      "name": "Deals (/deals) renders without hitting the error boundary",
+      "status": "pass",
+      "detail": {
+        "chars": 563
+      }
+    },
+    {
+      "group": "intelligence",
+      "name": "Accounts (/accounts) renders without hitting the error boundary",
+      "status": "pass",
+      "detail": {
+        "chars": 590
+      }
+    },
+    {
+      "group": "intelligence",
+      "name": "People (/people) renders without hitting the error boundary",
+      "status": "pass",
+      "detail": {
+        "chars": 593
+      }
+    },
+    {
+      "group": "intelligence",
+      "name": "Stats (/stats) renders without hitting the error boundary",
+      "status": "pass",
+      "detail": {
+        "chars": 1417
+      }
+    },
+    {
+      "group": "intelligence",
+      "name": "Relationships (/graph) renders without hitting the error boundary",
+      "status": "pass",
+      "detail": {
+        "chars": 1317,
+        "canvases": 1
+      }
+    },
+    {
+      "group": "intelligence",
+      "name": "Meetings (/meetings) renders without hitting the error boundary",
+      "status": "pass",
+      "detail": {
+        "chars": 420
+      }
+    },
+    {
+      "group": "intelligence",
+      "name": "the graph tile counts the DISPLAY graph, not the raw brain graph",
+      "status": "pass",
+      "detail": "0 nodes · 0 edges (raw brain graph has 0 nodes)"
+    },
+    {
+      "group": "intelligence",
+      "name": "a full pass over every route raises no uncaught error",
+      "status": "pass",
+      "detail": "8 routes, 0 uncaught errors"
+    },
+    {
+      "group": "intelligence",
+      "name": "the dashboard closes cleanly",
+      "status": "pass",
+      "detail": "closed (or already closed)"
+    }
+  ]
+}
