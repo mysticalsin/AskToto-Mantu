@@ -28,3 +28,8 @@ export function operatorAskFailureCopy(f: { status: number | null; body?: unknow
   }
   return null
 }
+
+/** Seat copy when the company hop reports a limit. Stub: no caller uses it yet. */
+export function companyExhaustionCopy(_message: string, _resetAt: number | null): string {
+  return ''
+}

@@ -67,7 +67,7 @@ function augmentedPath(): string {
   const merged = [...cur, ...EXTRA_BINS.filter((p) => !cur.includes(p) && existsSync(p))]
   return merged.join(delimiter)
 }
-const spawnEnv = (extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({
+export const spawnEnv = (extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({
   ...process.env,
   PATH: augmentedPath(),
   ...extra
