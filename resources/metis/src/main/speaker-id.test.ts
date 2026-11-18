@@ -13,6 +13,7 @@ vi.mock('./logger', () => ({
 }))
 
 import { createSpeakerId, isEchoBleed } from './speaker-id'
+import type { SpeakerWindowAnalysis } from './speaker-turns'
 import { sourceIndexOf } from '../../scripts/lib/source-layout'
 
 /** Fake extractor: derives the "embedding" from the first sample value — window [v, ...] becomes a
@@ -611,5 +612,107 @@ describe('MQA-237 — embeddings must never use N-API external buffers (dead-in-
     const src = readFileSync(join(__dirname, 'speaker-embedding-host.ts'), 'utf8')
     expect(src).toMatch(/nativeExtractor\.compute\(stream, false\)/)
     expect(src).not.toMatch(/nativeExtractor\.compute\(stream\)/)
+  })
+})
+
+/** One-hot-ish voice vector, same construction as fakeExtractor so cluster math lines up. */
+function voice(axis: number): Float32Array {
+  const v = new Float32Array(8)
+  v[axis] = 1
+  v[7] = 0.1
+  return v
+}
+
+function analysisOf(...speakers: Array<[number, number, Float32Array | null]>): SpeakerWindowAnalysis {
+  return {
+    turns: [],
+    speakers: speakers.map(([local, speechMs, embedding]) => ({ local, speechMs, embedding }))
+  }
+}
+
+/** Extractor whose window analysis is scripted: each analyze() call takes the next entry (null means none,
+ *  an Error is thrown). compute() is the plain fake, so a fallback path is observable. */
+function analyzingExtractor(script: Array<SpeakerWindowAnalysis | null | Error>) {
+  const analyze = vi.fn(async (): Promise<SpeakerWindowAnalysis | null> => {
+    const next = script.shift() ?? null
+    if (next instanceof Error) throw next
+    return next
+  })
+  return { ...fakeExtractor(), analyze }
+}
+
+function longWindow(axis: number, seconds = 4): Float32Array {
+  const w = new Float32Array(16_000 * seconds).fill(0.5)
+  w[0] = axis
+  return w
+}
+
+describe('window analysis labelling (turn-aware embeddings)', () => {
+  it('labels the dominant voice, lists the other voice, and never opens a cluster for the minority', async () => {
+    // First call: no analysis, so the plain path names the minority voice Speaker 1.
+    const extractor = analyzingExtractor([null, analysisOf([0, 7000, voice(0)], [1, 3000, voice(3)])])
+    const id = makeId(dir, { extractor })
+    expect(await id.labelWindow(windowFor(3))).toMatchObject({ name: 'Speaker 1' })
+
+    const label = await id.labelWindow(longWindow(0))
+    expect(label).toMatchObject({ name: 'Speaker 2', source: 'cluster', speechMs: 7000 })
+    expect(label!.others).toEqual([{ name: 'Speaker 1', speechMs: 3000 }])
+    // The minority voice did not open a cluster: the next brand-new voice is Speaker 3.
+    expect(await id.labelWindow(windowFor(5))).toMatchObject({ name: 'Speaker 3' })
+  })
+
+  it('marks a 55/45 split as low confidence and a clean window as high', async () => {
+    const extractor = analyzingExtractor([
+      analysisOf([0, 5500, voice(0)], [1, 4500, voice(3)]),
+      analysisOf([0, 6000, voice(0)])
+    ])
+    const id = makeId(dir, { extractor })
+    expect((await id.labelWindow(longWindow(0)))!.confidence).toBe('low')
+    expect((await id.labelWindow(longWindow(0)))!.confidence).toBe('high')
+  })
+
+  it('keeps the line when the dominant voice is the operator but another voice has speech, as low confidence', async () => {
+    const extractor = analyzingExtractor([analysisOf([0, 6000, voice(1)], [1, 4000, voice(4)])])
+    const id = makeId(dir, { extractor })
+    await id.observeOperatorWindow(windowFor(1))
+    const label = await id.labelWindow(longWindow(1))
+    expect(label).not.toBeNull()
+    expect(label!.echo).toBeUndefined()
+    expect(label).toMatchObject({ name: 'Speaker 1', source: 'cluster', confidence: 'low' })
+  })
+
+  it('still reports echo when the dominant voice is the operator and nobody else is heard', async () => {
+    const extractor = analyzingExtractor([analysisOf([0, 6000, voice(1)])])
+    const id = makeId(dir, { extractor })
+    await id.observeOperatorWindow(windowFor(1))
+    expect(await id.labelWindow(longWindow(1))).toMatchObject({ echo: true })
+  })
+
+  it('falls back to the whole-window embedding when analysis throws', async () => {
+    const extractor = analyzingExtractor([new Error('helper died')])
+    const id = makeId(dir, { extractor })
+    const label = await id.labelWindow(longWindow(2))
+    expect(label).toMatchObject({ name: 'Speaker 1', source: 'cluster', confidence: 'high' })
+    expect(extractor.analyze).toHaveBeenCalledTimes(1)
+  })
+
+  it('falls back to the whole-window embedding when analysis finds no usable speaker', async () => {
+    const extractor = analyzingExtractor([analysisOf([0, 600, null])])
+    const id = makeId(dir, { extractor })
+    expect(await id.labelWindow(longWindow(2))).toMatchObject({ name: 'Speaker 1' })
+  })
+
+  it('without analysis, labels as before and derives confidence from the whole window', async () => {
+    const id = makeId(dir)
+    expect(await id.labelWindow(longWindow(2))).toMatchObject({ name: 'Speaker 1', confidence: 'high', speechMs: 4000 })
+    expect(await id.labelWindow(windowFor(2))).toMatchObject({ name: 'Speaker 1', confidence: 'low' })
+  })
+
+  it('never analyses a mic window', async () => {
+    const extractor = analyzingExtractor([analysisOf([0, 6000, voice(1)])])
+    const id = makeId(dir, { extractor })
+    expect(id.createSession('live:1')).toBe(true)
+    await id.observeSessionOperatorWindow('live:1', longWindow(1), 'live')
+    expect(extractor.analyze).not.toHaveBeenCalled()
   })
 })

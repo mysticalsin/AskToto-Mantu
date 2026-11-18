@@ -549,3 +549,53 @@ describe('speaker embedding utility client', () => {
     await finalRelease
   })
 })
+
+describe('speaker window analysis client', () => {
+  it('sends a diarize request with both model paths and parses turns and embeddings', async () => {
+    const pending = api.analyzeSpeakerWindow('/embedding.onnx', '/segmentation.onnx', new Float32Array(16), 'live')
+    const sent = await request('diarize')
+    expect(sent).toMatchObject({ model: '/embedding.onnx', segmentation: '/segmentation.onnx' })
+    expect(sent.pcm).toBeInstanceOf(ArrayBuffer)
+    child.emit('message', {
+      type: 'result',
+      id: sent.id,
+      turns: [{ start: 0, end: 1, local: 0 }],
+      speakers: [
+        { local: 0, speechMs: 1000, embedding: new Float32Array(512).fill(0.5).buffer },
+        { local: 1, speechMs: 300, embedding: null }
+      ]
+    })
+    const analysis = await pending
+    expect(analysis?.turns).toEqual([{ start: 0, end: 1, local: 0 }])
+    expect(analysis?.speakers.map((s) => [s.local, s.speechMs, s.embedding === null])).toEqual([
+      [0, 1000, false],
+      [1, 300, true]
+    ])
+    expect(analysis?.speakers[0].embedding).toBeInstanceOf(Float32Array)
+    expect(analysis?.speakers[0].embedding).toHaveLength(512)
+  })
+
+  it('rejects an embedding of the wrong size and a malformed result', async () => {
+    const wrongSize = api.analyzeSpeakerWindow('/embedding.onnx', '/segmentation.onnx', new Float32Array(16), 'live')
+    const first = await request('diarize')
+    child.emit('message', {
+      type: 'result',
+      id: first.id,
+      turns: [],
+      speakers: [{ local: 0, speechMs: 900, embedding: new Float32Array(3).buffer }]
+    })
+    await expect(wrongSize).rejects.toThrow(/exactly 512/)
+
+    const malformed = api.analyzeSpeakerWindow('/embedding.onnx', '/segmentation.onnx', new Float32Array(16), 'live')
+    const second = await request('diarize', child, 2)
+    child.emit('message', { type: 'result', id: second.id })
+    await expect(malformed).rejects.toThrow(/no window analysis/)
+  })
+
+  it('refuses non-finite PCM before any work is admitted', async () => {
+    await expect(
+      api.analyzeSpeakerWindow('/embedding.onnx', '/segmentation.onnx', Float32Array.from([Number.NaN]), 'live')
+    ).rejects.toThrow(/finite/)
+    expect(electron.utilityProcess.fork).not.toHaveBeenCalled()
+  })
+})
