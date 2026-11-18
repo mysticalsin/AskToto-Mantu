@@ -16,6 +16,7 @@ import type { ModelPolicyDocument } from '@shared/model-policy'
 import { PROVIDERS, type ModelTier, type ProviderId } from '@shared/providers'
 import type { CounterMetricId } from '@shared/responsiveness-metrics'
 import { routeTier } from '@shared/routing'
+import { personalKeyAllowed } from './company-key-policy'
 import { getResponsivenessRecorder } from './infra/observability/responsiveness-recorder'
 import { onDeviceAskRefusal, withOnDeviceGate } from './on-device-intent'
 
@@ -121,8 +122,8 @@ export function allowCrossProviderFailover(req: { agentOverride?: string }): boo
  * Whether a provider may answer on a company seat: a CLI the person connected, a provider the Operator funds, or the
  * workspace sign-in (Dust). A personal key never makes a provider a candidate.
  */
-export function isCompanyAskRoute(_provider: ProviderId, _kind: string, _funded: readonly string[]): boolean {
-  return true
+export function isCompanyAskRoute(provider: ProviderId, kind: string, funded: readonly string[]): boolean {
+  return kind === 'cli' || funded.includes(provider) || personalKeyAllowed(provider)
 }
 
 /**

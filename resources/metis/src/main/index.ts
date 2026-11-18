@@ -7438,9 +7438,8 @@ function registerIpc(): void {
           if (tried.includes(p)) return false
           // Dust is retrieval only. Never a general-chat failover unless this ask was pinned to Dust.
           if (isDustChatForbidden(p, req.providerOverride === 'dust')) return false
-          // No on-device model ships: the 'local' id is never a candidate.
-          if (p === 'local') return false
-          if (!isCompanyAskRoute(p, PROVIDERS[p].kind, operatorFundedProviders())) return false
+          // No on-device model ships ('local' is never a candidate); a personal key never makes one a candidate.
+          if (p === 'local' || !isCompanyAskRoute(p, PROVIDERS[p].kind, operatorFundedProviders())) return false
           return (
             (!allowed || allowed.includes(p)) &&
             (PROVIDERS[p].kind === 'cli'
