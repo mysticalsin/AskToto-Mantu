@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import type { AskStart } from '@shared/ipc'
+import { COMPANY_AI_OFFLINE, companyAiAllowanceUsed } from '@shared/company-ai-copy'
 import type { StreamHandlers } from './shared'
 
 vi.mock('electron', () => ({ app: { getPath: () => '/tmp', getVersion: () => '1.8.2' } }))
@@ -343,5 +344,68 @@ describe('enterprise-live F10 usage propagation', () => {
       { inputTokens: 12, outputTokens: 34, cacheStatus: 'not-reported' },
       { status: 'complete', reason: 'stop' }
     )
+  })
+})
+
+describe('company AI failure copy', () => {
+  const run = (fetcher: ReturnType<typeof vi.fn>): { h: StreamHandlers; abort: () => void } => {
+    vi.stubGlobal('fetch', fetcher)
+    const h = handlers()
+    const stream = streamOperatorAsk({
+      providerId: 'openai', kind: 'openai', apiKey: '', viaOperator: true,
+      operatorTransport: { url: 'https://operator.test', secret: 'METIS-OP-1.fixture' },
+      model: 'gpt-4o-mini', temperature: 0.2, system: 'sys', req, handlers: h
+    })
+    return { h, abort: stream.abort }
+  }
+  const json = (status: number, body: unknown): Response =>
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+
+  beforeEach(() => {
+    machineIdentity.durableId = 'machine-test'
+  })
+
+  it('shows the offline sentence once and posts exactly once when the fetch throws', async () => {
+    const fetcher = vi.fn(async () => {
+      throw new TypeError('fetch failed')
+    })
+    const { h } = run(fetcher)
+    await vi.waitFor(() => expect(h.onError).toHaveBeenCalled())
+    expect(h.onError).toHaveBeenCalledTimes(1)
+    expect(h.onError).toHaveBeenCalledWith(COMPANY_AI_OFFLINE)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the offline sentence for a gateway 503', async () => {
+    const { h } = run(vi.fn(async () => json(503, {})))
+    await vi.waitFor(() => expect(h.onError).toHaveBeenCalled())
+    expect(h.onError).toHaveBeenCalledWith(COMPANY_AI_OFFLINE)
+  })
+
+  it('shows the allowance sentence with the reset time on a spent meter', async () => {
+    const resetAt = Date.UTC(2026, 10, 19, 0, 0, 0)
+    const { h } = run(
+      vi.fn(async () => json(429, { ok: false, error: 'meter_exhausted', meter: { used: 5, limit: 5, resetAt } }))
+    )
+    await vi.waitFor(() => expect(h.onError).toHaveBeenCalled())
+    expect(h.onError).toHaveBeenCalledWith(companyAiAllowanceUsed(resetAt))
+    expect(h.onDelta).not.toHaveBeenCalled()
+  })
+
+  it('keeps the existing message for a rejected seat', async () => {
+    const { h } = run(vi.fn(async () => json(403, { ok: false, error: 'seat_not_approved' })))
+    await vi.waitFor(() => expect(h.onError).toHaveBeenCalled())
+    expect(h.onError).toHaveBeenCalledWith('seat_not_approved')
+  })
+
+  it('stays silent when the ask is aborted before the fetch rejects', async () => {
+    let rejectFetch: (e: unknown) => void = () => {}
+    const fetcher = vi.fn(() => new Promise<Response>((_res, rej) => { rejectFetch = rej }))
+    const { h, abort } = run(fetcher)
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalled())
+    abort()
+    rejectFetch(new TypeError('fetch failed'))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(h.onError).not.toHaveBeenCalled()
   })
 })
