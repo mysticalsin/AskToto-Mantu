@@ -5,25 +5,20 @@
  * The transcript is the variable suffix. Import recap uses the summary/base tier, not think.
  */
 import type { AskStart, Settings } from '@shared/ipc'
-import {
-  PROVIDERS,
-  applyInteractiveGuardrail,
-  providerBaseUrl,
-  reasoningEffortFor,
-  requiresUserBaseUrl,
-  resolveModelTier,
-  type ProviderId
-} from '@shared/providers'
+import { reasoningEffortFor } from '@shared/providers'
 import type { TranscriptLine } from '@shared/ipc'
-import { CLI_PROVIDER_IDS, resolvePortalCloudflareModel } from '@shared/ask-routing'
-import { narrowAllowedForCapability, resolveManagedModel } from './model-policy-client'
 import { createStream } from './llm'
-import type { StreamCompletion, StreamHandle } from './llm/shared'
-import type { ModelPolicyCapability } from '@shared/model-policy'
+import {
+  backgroundStreamFields,
+  backgroundUnavailableMessage,
+  pickBackgroundCandidates,
+  type BackgroundCandidate,
+  type BackgroundRouteDeps
+} from './llm/background-route'
+import type { StreamHandle } from './llm/shared'
 import type { ImportJob } from './import-jobs'
 import { CONVERSATION_MODES, type BuiltinMode } from '@shared/ipc'
 import { recapPromptFor } from '@shared/prompts'
-import { localImportRecapProblem } from './import-recap-validation'
 import { LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE } from '@shared/intelligence-pass'
 import { onDeviceOnlyRequested } from './on-device-intent'
 
@@ -97,82 +92,26 @@ export function importRecapSystem(hasSpeakerNames: boolean, summaryLanguage?: st
   )
 }
 
-export interface ImportRecapProviderGate {
-  getApiKey: (provider: ProviderId) => string
-  providerBaseUrl: (provider: ProviderId, settings: Settings) => string
-  getAllowedProviders: () => string[] | null
-  operatorFundedProviders?: () => string[]
-  operatorAskTransport?: (settings: Settings) => { url: string; secret: string } | null
-}
+export type ImportRecapProviderGate = BackgroundRouteDeps
 
 function importRecapRequiresLocal(settings: Settings): boolean {
   return onDeviceOnlyRequested(settings)
 }
 
 /**
- * Pick the connected API providers for the summary/base tier. There is no on-device model, so a profile that asks
- * for local summaries gets no candidate. Redaction scrubs the outbound transcript; it does not disable configured
- * cloud AI.
+ * The company route for the summary/base tier: connected CLIs, then the Operator-funded provider. There is no
+ * on-device model, so a profile that asks for local summaries gets no candidate. Redaction scrubs the outbound
+ * transcript; it does not disable the company route.
  */
-export function pickImportRecapCandidates(settings: Settings, gate: ImportRecapProviderGate): ProviderId[] {
-  const allowed = narrowAllowedForCapability(settings, gate.getAllowedProviders(), 'recap', [
-    ...CLI_PROVIDER_IDS,
-    'local'
-  ])
+export function pickImportRecapCandidates(settings: Settings, gate: ImportRecapProviderGate): BackgroundCandidate[] {
   if (importRecapRequiresLocal(settings)) return []
-  const funded = gate.operatorFundedProviders?.() ?? []
-  const transport = gate.operatorAskTransport?.(settings)
-
-  const apiOk = (provider: ProviderId): boolean => {
-    const def = PROVIDERS[provider]
-    if (!def || (allowed && !allowed.includes(provider))) return false
-    if (provider === 'local') return false
-    if (def.kind === 'cli') return !!settings.cliConnected[provider]
-    const key = gate.getApiKey(provider)
-    const managed = !key && !!transport && funded.includes(provider)
-    if (!key && !managed) return false
-    if (!managed && requiresUserBaseUrl(provider) && !gate.providerBaseUrl(provider, settings)) return false
-    if (provider === 'dust' && !settings.dustWorkspaceId) return false
-    return !!resolveModelTier(
-      provider,
-      settings.providerModels,
-      settings.providerModelsThinking,
-      IMPORT_RECAP_TIER,
-      settings.providerModelsDeep
-    )
-  }
-
-  const ordered: ProviderId[] = [
-    ...(settings.dustWorkspaceId && gate.getApiKey('dust') && settings.providerModels.dust
-      ? (['dust'] as ProviderId[])
-      : []),
-    settings.provider,
-    ...(Object.keys(PROVIDERS) as ProviderId[])
-  ]
-  return [...new Set(ordered)].filter(apiOk)
-}
-
-export function importRecapModel(provider: ProviderId, settings: Settings): string {
-  const def = PROVIDERS[provider]
-  if (provider === 'local') return settings.localLlm.modelId
-  const raw =
-    resolveModelTier(
-      provider,
-      settings.providerModels,
-      settings.providerModelsThinking,
-      IMPORT_RECAP_TIER,
-      settings.providerModelsDeep
-    ) || def.defaultModel
-  return applyInteractiveGuardrail(provider, IMPORT_RECAP_TIER, raw)
+  return pickBackgroundCandidates(settings, { capability: 'recap', tier: IMPORT_RECAP_TIER }, gate)
 }
 
 export interface RunImportedRecapDeps extends ImportRecapProviderGate {
   getSettings: () => Settings
   redactSecrets: (text: string) => string
   createStream: typeof createStream
-  refreshDustAuth?: (
-    settings: Settings
-  ) => (() => Promise<{ apiKey: string; workspaceId?: string; baseURL?: string } | null>) | undefined
   logWarn?: (message: string) => void
 }
 
@@ -183,23 +122,18 @@ export interface TranscriptCompletionRequest {
   systemParts?: { cachedPrefix: string; volatile: string }
   transcript: string
   idleMs: number
-  /** The fleet-policy capability whose model pins the final model for a provider the policy governs. */
-  policyCapability: ModelPolicyCapability
-  /** Providers to try, best first (the caller picked them; at most `IMPORT_RECAP_MAX_ATTEMPTS` run). */
-  candidates: readonly ProviderId[]
+  /** Company-route candidates, best first (the caller picked them; at most `IMPORT_RECAP_MAX_ATTEMPTS` run). */
+  candidates: readonly BackgroundCandidate[]
   /** Noun used in failure copy, e.g. `Summary`. */
   label: string
-  /** Copy for "no provider could run it". */
-  noneMessage: string
   promptCacheKey?: string
-  /** Returns failure copy when an on-device result is unusable. Only the recap path sets it. */
-  validateLocal?: (text: string, completion: StreamCompletion | undefined) => string | null
   signal?: AbortSignal
 }
 
 /**
- * One streamed completion over the transcript through the configured providers, with the Operator policy model pinned
- * per provider. The single provider loop shared by the imported recap and the live translation channel (G73).
+ * One streamed completion over the transcript through the company route (CLI first, then the Operator). Each
+ * candidate already carries its policy-pinned model. The single provider loop shared by the imported recap and
+ * the live translation channel (G73). With no candidate it rejects with the offline line.
  */
 export async function runTranscriptCompletion(
   request: TranscriptCompletionRequest,
@@ -210,38 +144,9 @@ export async function runTranscriptCompletion(
   let lastError: Error | null = null
   const attempts = request.candidates.slice(0, IMPORT_RECAP_MAX_ATTEMPTS)
 
-  for (const provider of attempts) {
+  for (const candidate of attempts) {
     if (request.signal?.aborted) throw new Error(`${label} was cancelled.`)
-    const def = PROVIDERS[provider]
-    const local = provider === 'local'
-    const key = local ? '' : deps.getApiKey(provider)
-    const operatorTransport =
-      !local && def.kind !== 'cli' && !key && deps.operatorFundedProviders?.().includes(provider)
-        ? deps.operatorAskTransport?.(settings)
-        : null
-    if (!local && def.kind !== 'cli' && !key && !operatorTransport) {
-      lastError = new Error(
-        `Métis managed AI is unavailable. Check your license connection in Settings and retry the ${label.toLowerCase()}.`
-      )
-      continue
-    }
-    const viaOperator = !!operatorTransport
-    const req: AskStart = {
-      id: request.reqId,
-      mode: local ? 'summary' : 'recap',
-      prompt: '',
-      transcript,
-      history: []
-    }
-    const rawModel = importRecapModel(provider, settings)
-    const preManagedModel =
-      viaOperator && provider === 'cloudflare' ? resolvePortalCloudflareModel(rawModel, IMPORT_RECAP_TIER) : rawModel
-    // M2-0412: fleet policy pins the final model for a provider it governs, same as the ask/ingest
-    // paths — applied last so it can override the legacy hardcoded Cloudflare pin above.
-    const model =
-      !local && def.kind !== 'cli'
-        ? resolveManagedModel(settings, request.policyCapability, provider, preManagedModel)
-        : preManagedModel
+    const req: AskStart = { id: request.reqId, mode: 'recap', prompt: '', transcript, history: [] }
     try {
       const completed = await new Promise<string>((resolveText, rejectText) => {
         let text = ''
@@ -254,17 +159,9 @@ export async function runTranscriptCompletion(
         const settle = (): void => request.signal?.removeEventListener('abort', onAbort)
         handle =
           deps.createStream({
-            providerId: provider,
-            kind: def.kind,
-            apiKey: viaOperator ? '' : key,
-            viaOperator,
-            operatorTransport: operatorTransport ?? undefined,
-            baseURL: local || viaOperator ? undefined : deps.providerBaseUrl(provider, settings),
-            workspaceId: settings.dustWorkspaceId,
-            refreshDustAuth: provider === 'dust' ? deps.refreshDustAuth?.(settings) : undefined,
-            model,
+            ...backgroundStreamFields(candidate),
             temperature: settings.temperature,
-            reasoningEffort: reasoningEffortFor(provider, IMPORT_RECAP_TIER, false),
+            reasoningEffort: reasoningEffortFor(candidate.provider, IMPORT_RECAP_TIER, false),
             idleMs: request.idleMs,
             freshConversation: true,
             promptCacheKey: request.promptCacheKey,
@@ -278,11 +175,6 @@ export async function runTranscriptCompletion(
               },
               onDone: (_usage, completion) => {
                 settle()
-                const localProblem = local ? request.validateLocal?.(text, completion) : null
-                if (localProblem) {
-                  rejectText(new Error(localProblem))
-                  return
-                }
                 if (completion?.status === 'incomplete') {
                   rejectText(
                     new Error(
@@ -308,7 +200,7 @@ export async function runTranscriptCompletion(
       if (request.signal?.aborted) break
     }
   }
-  throw lastError ?? new Error(request.noneMessage)
+  throw lastError ?? new Error(backgroundUnavailableMessage())
 }
 
 export async function runImportedRecap(
@@ -337,16 +229,10 @@ export async function runImportedRecap(
       systemParts: { cachedPrefix: prefix, volatile: systemTail },
       transcript,
       idleMs: 120_000,
-      policyCapability: 'recap',
       candidates,
       label: 'Summary',
-      noneMessage: 'No configured AI provider could generate the imported summary.',
       promptCacheKey:
-        prefix === IMPORT_RECAP_SYSTEM_PREFIX ? IMPORT_RECAP_CACHE_KEY : `${IMPORT_RECAP_CACHE_KEY}:${job.mode}`,
-      validateLocal: (text, completion) =>
-        localImportRecapProblem(text, completion, prefix, transcript)
-          ? 'Local AI did not produce a complete, structured recap. Retry the summary or explicitly choose a different AI provider in Settings → AI. This local request was not sent to the cloud.'
-          : null
+        prefix === IMPORT_RECAP_SYSTEM_PREFIX ? IMPORT_RECAP_CACHE_KEY : `${IMPORT_RECAP_CACHE_KEY}:${job.mode}`
     },
     deps
   )

@@ -6,7 +6,7 @@
  * the shared `runTranscriptCompletion`. Meeting text is never logged here.
  */
 import { CLI_PROVIDER_IDS } from '@shared/ask-routing'
-import { routeCapability, policyCapabilityFor } from '@shared/capability-router'
+import { routeCapability } from '@shared/capability-router'
 import {
   TRANSLATION_MAX_SOURCE,
   TRANSLATION_MAX_TEXT,
@@ -15,6 +15,7 @@ import {
 } from '@shared/live-translation'
 import type { ModelPolicyDocument } from '@shared/model-policy'
 import { isLocalOnlyOrg } from '../../ask-route'
+import { backgroundUnavailableMessage } from '../../llm/background-route'
 import {
   IMPORT_RECAP_TIER,
   pickImportRecapCandidates,
@@ -66,8 +67,6 @@ export function parseTranslatorReply(reply: string): { text: string; lowConfiden
   return { text, lowConfidence: parsed.data.confidence === 'low' }
 }
 
-const NO_PROVIDER_COPY = 'No AI provider is ready for live translation. Check Settings → AI. Nothing was sent.'
-
 /** Builds the `translate` function the channel calls. Never throws: every failure is a typed outcome. */
 export function createTranslateFn(
   deps: TranslationCallDeps
@@ -89,7 +88,7 @@ export function createTranslateFn(
       })
       if (decision.kind === 'unavailable') return { kind: 'unavailable', message: decision.message }
       const candidates = pickImportRecapCandidates(settings, deps)
-      if (!candidates.length) return { kind: 'unavailable', message: NO_PROVIDER_COPY }
+      if (!candidates.length) return { kind: 'unavailable', message: backgroundUnavailableMessage() }
       const redacted = settings.redactSensitive ? deps.redactSecrets(request.text) : request.text
       const source = redacted.slice(0, TRANSLATION_MAX_SOURCE)
       const reply = await runTranscriptCompletion(
@@ -98,10 +97,8 @@ export function createTranslateFn(
           system: translationSystemPrompt(request.target, request.lang),
           transcript: source,
           idleMs: decision.deadlineMs,
-          policyCapability: policyCapabilityFor('translate') ?? 'recap',
           candidates,
           label: 'Translation',
-          noneMessage: NO_PROVIDER_COPY,
           signal
         },
         deps

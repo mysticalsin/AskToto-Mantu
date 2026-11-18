@@ -14,6 +14,16 @@ export function companyAiAllowanceUsed(resetAt: number | null): string {
 }
 
 /**
+ * Seat copy when the company hop (the Operator) reports a limit. The company app has no provider to add, so the
+ * "add another provider" advice never applies: a sentence the route already produced stands, and any other limit
+ * (a bare 429 rate_limited, a spent cap) reads as the allowance sentence.
+ */
+export function companyExhaustionCopy(message: string, resetAt: number | null): string {
+  if (message === COMPANY_AI_OFFLINE || message.startsWith(ALLOWANCE_USED)) return message
+  return companyAiAllowanceUsed(resetAt)
+}
+
+/**
  * Maps an Operator ask failure to seat copy, or null when the existing message should stand.
  * A thrown fetch and gateway statuses mean the route is unreachable; a spent meter is its own state.
  */
@@ -27,9 +37,4 @@ export function operatorAskFailureCopy(f: { status: number | null; body?: unknow
     }
   }
   return null
-}
-
-/** Seat copy when the company hop reports a limit. Stub: no caller uses it yet. */
-export function companyExhaustionCopy(_message: string, _resetAt: number | null): string {
-  return ''
 }
