@@ -4,8 +4,9 @@ import { join } from 'node:path'
 import { readModuleSource } from '../test-helpers/module-source'
 
 /**
- * Source contract for the "your API key stopped working" path — MQA-003, MQA-004, MQA-005
- * (docs/qa/BUG-LEDGER.md).
+ * Source contract for the "your API key stopped working" path — MQA-003, MQA-004, MQA-005, plus
+ * MQA-113 (the breaker skips every unhealthy provider, not only the first) and MQA-124 (a runtime error
+ * never cools a provider and moves a privacy-pinned request to a cloud one) (docs/qa/BUG-LEDGER.md).
  *
  * These three defects were found by physically driving the app with a revoked DeepSeek key
  * (scripts/qa/e2e-workflows.mjs, `--only=degrade`). The behavioral logic lives in

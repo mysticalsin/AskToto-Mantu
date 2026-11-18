@@ -17,6 +17,8 @@ import { sourceIndexOf, sourceSnippet } from '../../scripts/lib/source-layout'
  *   MQA-120 — exhaustion with no backup showed a misleading "Connection issue" instead of the real limit.
  *   MQA-121 — the server Retry-After was ignored in the ask path.
  *   MQA-122 — answer mode had no on-device backup; it dead-ended with an error when the sole provider ran out.
+ *   MQA-124: a runtime error matching isAuthFailure wrongly cooled a provider and moved a privacy-pinned vision request to a cloud provider.
+ *   MQA-241: a keyless typed question dead-ended instead of being routed through failover() to the answer floor.
  *   MQA-123 — pickFailover routed to the answer floor but attempt() bounced it (found by the physical sim).
  *   MQA-203 — a multi-day reset was phrased as a bare clock time, so a weekly cap read as "later today".
  */
