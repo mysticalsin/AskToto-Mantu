@@ -36,7 +36,7 @@
     "src/shared/contracts/knowledge/record.ts": 1
   },
   "FF-04": {
-    "src/main/auth.ts": 973,
+    "src/main/auth.ts": 969,
     "src/main/brain/corrections.ts": 1633,
     "src/main/brain/ingest.ts": 2717,
     "src/main/brain/publish.ts": 953,

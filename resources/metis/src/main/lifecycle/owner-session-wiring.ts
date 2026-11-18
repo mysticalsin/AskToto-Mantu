@@ -19,8 +19,10 @@ import { createLanguageChangeAudit } from '../ipc/cloud-speech-language-audit'
 import { composeArtifacts } from '../features/artifacts'
 import { createOutputsStalePush } from '../ipc/push-outputs-stale'
 import { registerOwnerSessionIpc } from '../ipc/register-owner-session'
+import { registerSignInCancelIpc } from '../ipc/sign-in-cancel-ipc'
 import type { AuthorizeSender } from '../ipc/sender-auth'
 import { authSessionGeneration, authStatus, requireAuth } from '../auth'
+import { cancelSignIn } from '../auth-sign-in-attempt'
 import { auditLog, mainLog } from '../logger'
 import { getResponsivenessRecorder } from '../infra/observability/responsiveness-recorder'
 import { bindMeetingMicRendererReset } from '../meeting-mic-capture-authority'
@@ -118,6 +120,8 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     ownerSession,
     currentInputSessionContext
   })
+  // The sign-in wall's "Cancel and start over": main drops the browser sign-in it is waiting on.
+  registerSignInCancelIpc({ ipcMain, assertMainWindow, cancelSignIn })
   bootstrapConnectorAccounts({
     ipcMain,
     assertMainWindow,
