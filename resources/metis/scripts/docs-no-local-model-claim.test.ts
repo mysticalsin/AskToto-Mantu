@@ -1,3 +1,4 @@
+// MQA-146: compliance and deployment docs must not claim a bundled local model the installer no longer ships.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'

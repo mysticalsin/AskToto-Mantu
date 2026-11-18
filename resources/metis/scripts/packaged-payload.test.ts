@@ -34,6 +34,7 @@ describe('the packaged payload carries no Local AI runtime or weights', () => {
     expect(entries.length).toBeGreaterThan(0)
     expect(entries.filter((e) => REMOVED.test(e.to))).toEqual([])
     expect(entries.filter((e) => /resources\/(llama|local-llm|local-ai)/.test(e.from))).toEqual([])
+    // MQA-243: the installer ships no local model weights or their licence, so no doc may claim one is bundled.
     expect(entries.filter((e) => (e.filter ?? []).some((f) => /\.gguf$/.test(f)))).toEqual([])
     expect(entries.filter((e) => /\.gguf$|LICENSE\.QWEN/.test(e.from))).toEqual([])
   })
