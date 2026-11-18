@@ -11,6 +11,8 @@ export interface LiveCoachWiringDeps {
   providerDeps(): CoachCallDeps
   /** The organisation's coaching switch (the same source as `coaching` in the governance status). */
   coachingAllowed(): boolean
+  /** True only when the policy is readable and turns coaching off; the renderer hides the coach then. */
+  coachingOff(): boolean
 }
 
 /**
@@ -23,6 +25,7 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
     authorizeSender: deps.authorizeSender,
     requireAuth: deps.requireAuth,
     analyze: (request, signal) => createCoachAnalyzeFn(deps.providerDeps())(request, signal),
-    coachingAllowed: deps.coachingAllowed
+    coachingAllowed: deps.coachingAllowed,
+    coachingOff: deps.coachingOff
   })
 }

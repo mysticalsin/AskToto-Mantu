@@ -62,6 +62,8 @@ export interface LiveCoachInput {
   plannedEndMs: number | null
   settings: CoachSettings | null
   orgCoachingOff: boolean
+  /** The speech recognizer is ready or loading. Absent means unknown, which is treated as live. */
+  recognizerLive?: boolean
 }
 
 /** No settings, no coach. The person's switch and the organisation's switch must both allow it. */

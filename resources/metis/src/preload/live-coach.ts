@@ -6,9 +6,9 @@ import {
   type CoachAnalyzeResult
 } from '../shared/live-coach/analysis'
 
-/** Live coach model check bridge. The reply is re-validated here; anything unexpected is a failed check. */
+/** Live coach bridge. Replies are re-validated here; anything unexpected is a failed check, and the coach stays on. */
 export function createLiveCoachPreloadApi(ipc: Pick<IpcRenderer, 'invoke'>): {
-  liveCoach: { analyze(request: CoachAnalyzeRequest): Promise<CoachAnalyzeResult> }
+  liveCoach: { analyze(request: CoachAnalyzeRequest): Promise<CoachAnalyzeResult>; orgCoachingOff(): Promise<boolean> }
 } {
   return {
     liveCoach: {
@@ -19,6 +19,9 @@ export function createLiveCoachPreloadApi(ipc: Pick<IpcRenderer, 'invoke'>): {
         } catch {
           return { kind: 'failed' }
         }
+      },
+      async orgCoachingOff() {
+        return false
       }
     }
   }

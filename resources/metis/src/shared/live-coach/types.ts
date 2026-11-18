@@ -50,5 +50,9 @@ export interface CaptureItem {
   source: 'local' | 'model'
 }
 
+export const SCORE_DIMENSIONS = ['framing', 'discovery', 'impact', 'listening', 'stakeholders', 'nextSteps'] as const
+export type ScoreDimension = (typeof SCORE_DIMENSIONS)[number]
+export type ScoreLevel = 'strong' | 'ok' | 'work' | 'none'
+
 export type CoachStatus = 'on' | 'paused-transcript' | 'paused-quiet' | 'paused-user' | 'off'
 export type TranscriptHealth = 'ok' | 'unavailable'

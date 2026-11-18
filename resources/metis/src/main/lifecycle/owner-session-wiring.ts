@@ -314,6 +314,10 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     coachingAllowed: () => {
       const published = getPublishedSettingsObservation()
       return published?.readable === true && readBrainRetentionPolicy(published.settings).coaching
+    },
+    coachingOff: () => {
+      const published = getPublishedSettingsObservation()
+      return published?.readable === true && !readBrainRetentionPolicy(published.settings).coaching
     }
   })
 

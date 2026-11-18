@@ -3,7 +3,11 @@ import type { TranscriptLine } from '../transcript-line'
 import { speechLines } from './pace'
 import { CHECKLIST_ITEMS, type CaptureItem } from './types'
 
-export const LIVE_COACH_IPC = { analyze: 'live-coach:analyze' } as const
+export const LIVE_COACH_IPC = { analyze: 'live-coach:analyze', orgStatus: 'live-coach:org-status' } as const
+
+/** Whether the organisation has turned coaching off. The overlay cannot read the governance status, so main answers. */
+export const CoachOrgStatusSchema = z.object({ coachingOff: z.boolean() }).strict()
+export type CoachOrgStatus = z.infer<typeof CoachOrgStatusSchema>
 export const COACH_WINDOW_MAX_LINES = 80
 export const COACH_WINDOW_MAX_CHARS = 3000
 export const COACH_MIN_INTERVAL_MS = 15_000

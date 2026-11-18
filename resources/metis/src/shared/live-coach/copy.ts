@@ -1,4 +1,4 @@
-import type { ChecklistItem, CueType } from './types'
+import type { ChecklistItem, CueType, ScoreDimension, ScoreLevel } from './types'
 
 /** Single source of every Live coach string. The same table is in DESIGN.md. */
 export const LIVE_COACH_COPY = {
@@ -81,18 +81,69 @@ export const LIVE_COACH_COPY = {
       nextSteps: 'Next steps'
     },
     levels: { strong: 'Strong', ok: 'OK', work: 'Work on this', none: 'Not enough evidence' },
-    tipHeading: 'One thing to try next time'
+    tipHeading: 'One thing to try next time',
+    jump: 'Jump to {time} in the transcript',
+    tips: {
+      nextSteps: 'Before you hang up, agree who does what and by when.',
+      listening: 'Ask one question, then wait for the full answer before you speak.',
+      impact: 'Ask for one number: hours, money or people affected.',
+      discovery: 'Ask two more open questions before you propose anything.',
+      framing: 'Open with the purpose, the agenda and how much time you have.',
+      stakeholders: 'Ask who else needs to agree, and what each of them cares about.'
+    } satisfies Record<ScoreDimension, string>,
+    notes: {
+      framing: {
+        strong: 'You set the purpose and the plan early.',
+        ok: 'You gave part of the frame early.',
+        work: 'The call started without a clear frame.',
+        none: 'No framing found in the first two minutes.'
+      },
+      discovery: {
+        strong: 'Most of the discovery topics came up.',
+        ok: 'Some of the discovery topics came up.',
+        work: 'Few discovery topics came up.',
+        none: 'No discovery topics found.'
+      },
+      impact: {
+        strong: 'Numbers came up more than once.',
+        ok: 'A number came up once.',
+        work: 'No number came up.',
+        none: 'No number came up.'
+      },
+      listening: {
+        strong: 'Your talk time and turns were balanced.',
+        ok: 'You spoke a little more than ideal.',
+        work: 'You did most of the talking or spoke for long stretches.',
+        none: 'Not enough speech to measure listening.'
+      },
+      stakeholders: {
+        strong: 'Several people involved were named.',
+        ok: 'One person involved was named.',
+        work: 'Nobody involved was named.',
+        none: 'No people involved were named.'
+      },
+      nextSteps: {
+        strong: 'A next step was agreed with a date.',
+        ok: 'A next step was agreed, without a date.',
+        work: 'No next step was agreed.',
+        none: 'No next step found.'
+      }
+    } satisfies Record<ScoreDimension, Record<ScoreLevel, string>>
   },
   actions: {
     heading: 'Commitments',
     draftEmail: 'Draft email',
+    copyEmail: 'Copy email',
+    byYou: 'You',
+    byThem: 'Them',
     copyTeams: 'Copy Teams message',
     saveAction: 'Save as action',
     copyAgenda: 'Copy for agenda',
     note: 'Nothing is sent until you click.',
     draftDone: 'Draft created in Outlook.',
     copied: 'Copied.',
-    saved: 'Saved to actions.'
+    saved: 'Saved to actions.',
+    failed: 'That did not work. Try again.'
   }
 } as const
 

@@ -1,5 +1,10 @@
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
-import { CoachAnalyzeRequestSchema, LIVE_COACH_IPC, type CoachAnalyzeResult } from '@shared/live-coach/analysis'
+import {
+  CoachAnalyzeRequestSchema,
+  LIVE_COACH_IPC,
+  type CoachAnalyzeResult,
+  type CoachOrgStatus
+} from '@shared/live-coach/analysis'
 import type { createCoachAnalyzeFn } from '../features/live-coach/coach-call'
 import type { AuthorizeSender, SenderEventLike } from './sender-auth'
 
@@ -8,8 +13,10 @@ export interface LiveCoachIpcDependencies {
   authorizeSender: AuthorizeSender
   requireAuth(): boolean
   analyze: ReturnType<typeof createCoachAnalyzeFn>
-  /** The organisation's coaching switch. */
+  /** The organisation's coaching switch. Unreadable policy counts as not allowed. */
   coachingAllowed(): boolean
+  /** True only when the organisation's policy is readable and turns coaching off. */
+  coachingOff?(): boolean
 }
 
 const UNAVAILABLE: CoachAnalyzeResult = { kind: 'unavailable' }
@@ -43,4 +50,5 @@ export function registerLiveCoachIpc(deps: LiveCoachIpcDependencies): void {
       if (inFlight.get(id) === controller) inFlight.delete(id)
     }
   })
+  deps.ipcMain.handle(LIVE_COACH_IPC.orgStatus, async (): Promise<CoachOrgStatus> => ({ coachingOff: false }))
 }
