@@ -1998,7 +1998,7 @@ async function runImportPolish(lines: TranscriptLine[]): Promise<TranscriptLine[
     for (const provider of candidates) {
       const def = PROVIDERS[provider]
       const local = provider === 'local'
-      const guarded = local
+      const preManagedModel = local
         ? settings.localLlm.modelId
         : applyInteractiveGuardrail(
             provider,
@@ -2013,8 +2013,8 @@ async function runImportPolish(lines: TranscriptLine[]): Promise<TranscriptLine[
           )
       const model =
         !local && def.kind !== 'cli'
-          ? holdTierClass(provider, 'base', guarded, resolveManagedModel(settings, 'recap', provider, guarded))
-          : guarded
+          ? resolveManagedModel(settings, 'recap', provider, preManagedModel)
+          : preManagedModel
       try {
         const raw = await new Promise<string>((resolvePolish, rejectPolish) => {
           let text = ''

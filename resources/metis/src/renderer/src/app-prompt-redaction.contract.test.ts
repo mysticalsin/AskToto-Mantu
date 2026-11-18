@@ -178,7 +178,8 @@ describe('transcript-derived asks redact (Q01)', () => {
   it('a prompt that embeds a transcript slot declares a context, so main can fill it', () => {
     const slotted = sites.filter(
       (s) =>
-        s.callee !== 'askScreen' && /TRANSCRIPT_SLOT|withContext\(|assistPrompt\(|assistAsk\(|typedCallAsk\(/.test(s.resolved)
+        s.callee !== 'askScreen' &&
+        /TRANSCRIPT_SLOT|withContext\(|assistPrompt\(|assistAsk\(|typedCallAsk\(/.test(s.resolved)
     )
     expect(slotted.length).toBeGreaterThan(0)
     const missing = slotted.filter((s) => {

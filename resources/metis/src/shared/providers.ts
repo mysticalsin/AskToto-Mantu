@@ -621,7 +621,7 @@ export function resolveModelTier(
 
 /** Codex CLI model ids, fast tier for a normal question and the next tier up for think/deep. The CLI has no
  *  model list of its own to read, so the interactive ask pins them; a model the account lacks is retried
- *  once with the other of the two (main/cli-lean.ts), never without `-m`. */
+ *  once with the other of the two (main/cli-lean.ts); an empty model id still omits `-m`. */
 export const CODEX_BASE_MODEL = 'gpt-6-luna'
 export const CODEX_THINK_MODEL = 'gpt-5.6-terra'
 
@@ -643,9 +643,10 @@ export function applyInteractiveGuardrail(id: ProviderId, tier: ModelTier, model
   return model
 }
 
-/** A fleet policy picks the model but never the tier class: base stays on the registry fast model, think and
- *  deep never reach an Opus-class id (the guarded model stands in). An ask the Worker enforces (Operator-funded)
- *  keeps the policy model, since the Worker refuses any other pair. */
+/** A fleet policy picks the model but never the tier class: base stays on the guardrailed pick (the registry fast
+ *  model when that pick is Opus-class), think and deep never reach an Opus-class id (the guarded model stands in).
+ *  An ask the Worker enforces (Operator-funded) keeps the policy model, since the Worker refuses any other pair,
+ *  except an Opus-class one: that becomes the family's fast model at base and its think model above. */
 export function holdTierClass(
   id: ProviderId,
   tier: ModelTier,
@@ -653,9 +654,13 @@ export function holdTierClass(
   managed: string,
   workerEnforced = false
 ): string {
-  if (workerEnforced || managed === guarded) return managed
-  if (tier === 'base') return PROVIDERS[id].fastModel || managed
-  return /opus/i.test(managed) ? guarded : managed
+  if (managed === guarded) return managed
+  const { fastModel, thinkModel } = PROVIDERS[id]
+  const opus = /opus/i.test(managed)
+  if (workerEnforced) return opus ? (tier === 'base' ? fastModel : thinkModel) || guarded : managed
+  if (tier !== 'base') return opus ? guarded : managed
+  if (!fastModel) return managed
+  return guarded && !/opus/i.test(guarded) ? guarded : fastModel
 }
 
 /** Dust interactive speed pin: whether an ask is held on the base agent. Think/deep Dust agents run server-side

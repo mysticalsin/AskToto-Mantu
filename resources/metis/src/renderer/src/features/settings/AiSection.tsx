@@ -640,8 +640,8 @@ export function AiSection({
             </div>
             {provider === 'anthropic' && (
               <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                Locked: base always answers as Haiku, thinking as Sonnet, a cost guardrail. Hard/coding questions still
-                escalate to Opus automatically; that tier isn't shown here.
+                Locked: base always answers as Haiku, thinking as Sonnet, a cost guardrail. Hard questions use Sonnet
+                too, never a larger model.
               </p>
             )}
             <datalist id={`m-${provider}`}>
@@ -702,7 +702,7 @@ export function AiSection({
             Managed by your organization: Ask/chat uses{' '}
             <strong>{PROVIDERS[askChatPolicy.provider as ProviderId]?.label ?? askChatPolicy.provider}</strong> (
             {askChatPolicy.model}
-            ), set on the Operator portal.
+            ), set on the Operator portal. The policy picks the model; quick asks stay on the fast model.
           </span>
         </div>
       )}

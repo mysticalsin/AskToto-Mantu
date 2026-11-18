@@ -131,7 +131,7 @@ interface FallbackOpts {
 
 /**
  * Run a codex ask; when it fails before any answer text because the pinned model is not supported, run it
- * once more with the same prompt and the sibling approved model (a spawn never runs without `-m`). Everything
+ * once more with the same prompt and the sibling approved model (an empty model id still omits `-m`). Everything
  * else, a model with no sibling and a second failure go to the caller's own onError unchanged.
  */
 export function withCodexModelFallback<T extends FallbackOpts>(

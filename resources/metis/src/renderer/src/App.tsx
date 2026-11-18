@@ -175,6 +175,7 @@ import {
   assistAsk,
   explainAsk,
   fieldContext,
+  fixedAction,
   hasDisplayMismatch,
   noDecisionAsk,
   promptContext,
@@ -487,9 +488,8 @@ export function App(): JSX.Element {
   const [capturing, setCapturing] = useState(false)
   // Synchronous in-flight guard for askScreen(): capturing (state) only flips true via startTransition, so
   // two fast triggers (double-click / hotkey-plus-click) both read the OLD `capturing` and both start a
-  // capture before the deferred state update ever commits — mirrors listen.ts's startingRef pattern. Read
-  // and set in askScreen before its first `await` (but after the early returns, which the `finally` that
-  // clears it doesn't cover); cleared in that `finally`. `capturing` (state) still drives the UI as before.
+  // capture before the deferred state update ever commits (mirrors listen.ts's startingRef pattern). Set in
+  // askScreen before its first `await`, after the early returns the `finally` doesn't cover; cleared there.
   const capturingRef = useRef(false)
   const [captureError, setCaptureError] = useState<string | null>(null)
   // Set true after consecutive autosave failures during a live meeting (disk full / permissions) so the
@@ -1454,31 +1454,28 @@ export function App(): JSX.Element {
         kind?: 'answer' | 'factcheck'
         history?: ChatTurn[]
         record?: string
-        // The caller carries explicit user-typed content that stands on its own without the screen (a chat
-        // question, not a blank "look at my screen"). On a denied Screen Recording grant, answer it as a
-        // text-only ask WITH the capture notice still shown — so the user is never blocked out of chat by a
-        // permission they declined, and the degrade is announced (non-silent), not a hidden substitution.
+        // The caller carries typed content that stands on its own without the screen (a chat question, not a
+        // blank "look at my screen"). On a denied Screen Recording grant, answer it as a text-only ask WITH the
+        // capture notice still shown, so the user is never blocked out of chat by a permission they declined.
         allowTextFallback?: boolean
         // The prompt embeds captured transcript text rather than only typed text, so main redacts it.
         redactPrompt?: boolean
+        routeOn?: string
       }
     ): Promise<string | null> => {
       if (!requireProvider('vision')) return null
       // The ref, not `capturing` (state): see capturingRef's declaration. Reading the state here let a
       // double-click / hotkey-plus-click pair both see the pre-transition `false` and both run a capture
-      // + a billed vision request — and on the first screen-ask of a session the lazy <Answer> mount
-      // suspends the transition, so that stale window is the whole chunk-resolution time, not a frame.
+      // + a billed vision request, and on the first screen-ask the lazy <Answer> mount suspends the
+      // transition, so that stale window is the whole chunk-resolution time, not a frame.
       if (capturingRef.current) return null
       const epoch = meetingSessionRef.current.epoch // before setView: a boundary during the capture drops it
       const stale = (): boolean => meetingSessionRef.current.epoch !== epoch
       // Mount the Answer view + the "capturing" busy state as ONE transition. `capturing` (not just
       // `view`) drives the first mount of the lazy <Answer> chunk in the render branch below, and React
-      // ALWAYS suspends a lazy component's very first render — so a bare synchronous setCapturing(true)
-      // here suspended DURING discrete click input and threw #426 ("hit a snag") on the first screen-ask.
-      // setView is already a transition, but this sibling setCapturing(true) was not, so it mounted
-      // <Answer> on the synchronous lane and defeated that wrap. Batching all four in one startTransition
-      // keeps the mount on the transition lane: the prior UI holds for the ~1 tick the chunk needs, then
-      // Answer commits. (Only data-dependent because a keyless profile bails at requireProvider first.)
+      // ALWAYS suspends a lazy component's very first render, so a bare synchronous setCapturing(true)
+      // suspended DURING discrete click input and threw #426 ("hit a snag") on the first screen-ask.
+      // Batching all four in one startTransition keeps the mount on the transition lane.
       startTransition(() => {
         setView('answer')
         setCollapsed(false)
@@ -1490,9 +1487,9 @@ export function App(): JSX.Element {
       capturingRef.current = true
       try {
         // Fast-path (M13): if background preprocessing already has a fresh, on-device description of the
-        // current window, answer from it WITHOUT capturing or uploading an image — main injects the cached
-        // description (+ recent audio) into a mode:'answer' ask. Needs an answer-capable provider, since
-        // mode:'answer' isn't local-scoped; a local-only setup falls through to the live vision path below.
+        // current window, answer from it WITHOUT capturing or uploading an image: main injects the cached
+        // description (+ recent audio) into a mode:'answer' ask. That needs an answer-capable provider, so a
+        // local-only setup falls through to the live vision path below.
         if ((settings?.backgroundScreenContext ?? false) && settings?.providerReady) {
           try {
             const ctx = await window.toto.screenContext()
@@ -1506,6 +1503,7 @@ export function App(): JSX.Element {
                 kind: opts?.kind,
                 history: opts?.history,
                 redactPrompt: opts?.redactPrompt,
+                routeOn: opts?.routeOn,
                 context: screenRunContext(prompt, 'screen', true), // main fuses the recent speech too
                 wantsScreenContext: true
               })
@@ -1528,6 +1526,7 @@ export function App(): JSX.Element {
           image: shot.image,
           prompt,
           redactPrompt: opts?.redactPrompt,
+          routeOn: opts?.routeOn,
           context: screenRunContext(prompt, 'screen'),
           label: opts?.label,
           kind: opts?.kind,
@@ -1538,10 +1537,9 @@ export function App(): JSX.Element {
         return id
       } catch (e) {
         // Screen capture failed (permission revoked, no display, Private View on, a transient
-        // ScreenCaptureKit hiccup) — fall back to a text-only answer instead of blocking the whole ask,
-        // BUT surface a non-terminal notice so the user knows WHY the screen wasn't seen (this used to
-        // degrade silently: captureError was declared but never set). usedScreen comes back false for a
-        // mode:'answer' run, so the UI never claims to have seen a screen it didn't.
+        // ScreenCaptureKit hiccup): fall back to a text-only answer instead of blocking the whole ask,
+        // BUT surface a non-terminal notice so the user knows WHY the screen wasn't seen. usedScreen comes
+        // back false for a mode:'answer' run, so the UI never claims to have seen a screen it didn't.
         // IPC flattens the custom PrivateViewBlockedError to a plain message string (its class/name is
         // lost across the boundary), so we match on the message content, not `instanceof`.
         // Errors cross the IPC boundary wrapped as "Error invoking remote method 'capture:screen': ..."
@@ -1572,6 +1570,7 @@ export function App(): JSX.Element {
           mode: 'answer',
           prompt,
           redactPrompt: opts?.redactPrompt,
+          routeOn: opts?.routeOn,
           context: screenRunContext(prompt, 'manual'),
           label: fallbackLabel,
           kind: opts?.kind,
@@ -1593,13 +1592,10 @@ export function App(): JSX.Element {
     setView('copilot')
     setCollapsed(false)
     setCaptureError(null)
-    // NOT gated on visionReady (the ACTIVE provider's own vision support): askScreen/suggest.run → the
-    // main process fails over to a vision-capable provider when the active one can't read images (see the
-    // typed screen-ask path). Gating here made Assist silently skip capture whenever a non-vision provider
-    // (e.g. Dust) was active, even with a usable vision key configured. Also gated on visionAvailable (SOME
-    // configured provider can read images), mirroring the quick-action handlers below — without it, a fully
-    // vision-incapable setup (no provider anywhere supports images) still attempted a screen capture + vision
-    // ask that main can never route, hard-erroring instead of falling through to the text-only suggestion.
+    // NOT gated on visionReady (the ACTIVE provider's own vision support): main fails over to a vision-capable
+    // provider when the active one can't read images, so gating here made Assist silently skip capture on a
+    // non-vision provider (e.g. Dust) even with a usable vision key. Gated on visionAvailable (SOME provider
+    // can read images) like the quick actions below, else a vision-incapable setup hard-errors on the capture.
     const canUseScreen = Boolean((settings?.screenAsk ?? true) && settings?.visionAvailable)
     if (canUseScreen) {
       try {
@@ -1680,11 +1676,10 @@ export function App(): JSX.Element {
       // configured provider can read images) instead — without it, a fully vision-incapable setup (e.g.
       // claude-cli/codex-cli/Grok only, all vision:false) hard-errored here instead of falling through to
       // the plain-text else branch below.
-      // The stay-fast branch below answers a typed follow-up from HISTORY (no fresh capture) — the prior
-      // turn's text describes what was on screen. That premise only holds while follow-up memory is ON
-      // and main's fresh-question gate would still let the history through (same idle window). With
-      // memory off (the default) or the window expired, main wipes the history, which used to leave this
-      // branch answering with zero context (review blocker, 2026-08-04) — re-capture instead.
+      // The stay-fast branch below answers a typed follow-up from HISTORY (no fresh capture): the prior
+      // turn's text describes what was on screen. That holds only while follow-up memory is ON and main's
+      // fresh-question gate would still let the history through (same idle window). With memory off (the
+      // default) or window expired main wipes it, so re-capture (review blocker, 2026-08-04: zero context).
       const memoryLive =
         (settings?.askFollowUpMemory ?? false) && Date.now() - lastTurnAtRef.current <= ASK_MEMORY_IDLE_MS
       const priorAnswerOk = !!ask.answer?.text && !ask.answer.error && memoryLive
@@ -1941,9 +1936,8 @@ export function App(): JSX.Element {
   //    question replaces it (liveSuggestId above, or a new user ask). Never auto-send.
 
   const whatNext = useCallback(() => {
-    // Gate on the suggest task: the dominant live-meeting route (transcript present) fires mode
-    // 'suggest', which Métis Local serves — a local-only setup must reach it. The rarer no-transcript
-    // text route fires mode 'answer' (cloud-only) and re-gates bare below before it can error out.
+    // Gate on the suggest task: the dominant live-meeting route fires mode 'suggest', which Métis Local
+    // serves. The rarer no-transcript text route fires mode 'answer' (cloud-only) and re-gates bare below.
     if (!requireProvider('suggest')) return
     const typed = input.trim()
     const transcript = listen.text()
@@ -1957,11 +1951,14 @@ export function App(): JSX.Element {
       return
     }
     if (route.transport === 'screen') {
-      void askScreen(buildWhatNextPrompt('', 'screen'), {
-        label: 'What to say next',
-        history: historyRef.current,
-        record: typed || 'What should I say next?'
-      })
+      void askScreen(
+        buildWhatNextPrompt('', 'screen'),
+        fixedAction({
+          label: 'What to say next',
+          history: historyRef.current,
+          record: typed || 'What should I say next?'
+        })
+      )
       return
     }
     // Text route fires mode 'answer' — Métis Local never serves it, so this branch needs a cloud
@@ -3353,17 +3350,19 @@ export function App(): JSX.Element {
         if (route.transport === 'screen') {
           setView('answer')
           setCollapsed(false)
-          // Fold the live transcript into the vision prompt when one exists, so the screen-grounded
-          // answer is also aware of the conversation (reuses the same helper as in-meeting typed asks).
+          // Fold the live transcript into the vision prompt when one exists, so the answer knows the conversation.
           const screenPrompt = transcript.trim()
             ? withContext('Explain what is on my screen in simple terms.')
             : 'Explain what is on my screen in simple terms.'
-          void askScreen(screenPrompt, {
-            redactPrompt: true,
-            label: 'Explaining your screen',
-            history: historyRef.current,
-            record: typed || 'Explain what is on my screen in simple terms.'
-          })
+          void askScreen(
+            screenPrompt,
+            fixedAction({
+              redactPrompt: true,
+              label: 'Explaining your screen',
+              history: historyRef.current,
+              record: typed || 'Explain what is on my screen in simple terms.'
+            })
+          )
           return
         }
         const explain = explainAsk(typed, !!transcript.trim()) // the transcript-sourced prompt is redacted in main
@@ -3408,15 +3407,17 @@ export function App(): JSX.Element {
           return
         }
         if (route.transport === 'screen') {
-          // The bundled local model handles this image directly. Keep its prompt on the base tier and
-          // do not append transcript text that could escalate the request to a cloud-only tier. Cloud
-          // providers retain the richer transcript context they had before.
+          // The bundled local model handles this image directly: keep its prompt on the base tier with no
+          // transcript text that could escalate it to a cloud-only tier. Cloud providers keep the transcript.
           const screenPrompt = settings?.localVisionReady
             ? LOCAL_SCREEN_SUMMARY_PROMPT
             : transcript.trim()
               ? withContext('Summarize what is on my screen.')
               : 'Summarize what is on my screen.'
-          void askScreen(screenPrompt, { redactPrompt: true, label: 'Viewed screen', history: historyRef.current })
+          void askScreen(
+            screenPrompt,
+            fixedAction({ redactPrompt: true, label: 'Viewed screen', history: historyRef.current })
+          )
           return
         }
         // Cascade into Dust whenever it's configured, regardless of the active provider — same reasoning

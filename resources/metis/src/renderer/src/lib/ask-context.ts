@@ -73,7 +73,7 @@ export const typedCallAsk = (q: string): Pick<AskRequest, 'prompt' | 'context' |
 })
 
 /** A fixed screen action (what to say next, explain, summarize): its own instruction text never raises the tier. */
-export const fixedAction = <T extends object>(opts: T): T & Pick<AskRequest, 'routeOn'> => opts
+export const fixedAction = <T extends object>(opts: T): T & Pick<AskRequest, 'routeOn'> => ({ ...opts, routeOn: '' })
 
 /** The once-per-meeting No-Decision Honk: a transcript-derived nudge, redacted by main, refused without a transcript. */
 export const noDecisionAsk = (): AskRequest => ({
