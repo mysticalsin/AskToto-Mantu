@@ -51,6 +51,16 @@ documented scripted-launch switch). Dust sign-in needs the owner's account.
 | `2296da28` | On a 16 GB laptop with little free RAM the local model got 4096 tokens per slot; every on-device answer failed ("4268 tokens exceeds 4096"). The 0.8B now keeps 8192 per slot |
 | `d4c1e6a4` | Sidecar identity calls (~2.5 s idle) overran their 5 s timeout while the model loaded, so the llama sidecar went unregistered |
 
+## Re-test 2026-11-18 (branch `ai/windows-window-perf`)
+
+Installer SHA-256 `ce6ab98afc9f20d6a6f1d9d74b36d6d162e27ea29e2f6c5b4490edcf6d3f2745`, upgrade-install over `C:\MetisTest` exit 0 (167 s).
+
+| Check | Result |
+|---|---|
+| Overlay window (Windows) | PASS: not topmost, no tool-window style (taskbar button), minimizable; stays minimized 5 s after a minimize, restores on request |
+| Memory after start | 7 processes, ~855 MB working set (local AI off) |
+| Listen, system audio | FAIL, cause narrowed: the renderer's `getDisplayMedia` is refused with `NotAllowedError` even while Listen is live and the loopback is armed (probed audio-only and video+audio). Nothing reaches the display-media handler's logs. Likely cause (not yet proven): Electron sends the display request through the session permission handler as a `media` request with audio, and `input-mic-permissions.ts` admits audio only against a *pending* meeting capture owner, which the microphone has already consumed |
+
 ## Open findings (not fixed)
 
 | Finding | Notes |
