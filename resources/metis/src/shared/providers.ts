@@ -621,36 +621,41 @@ export function resolveModelTier(
 
 /** Codex CLI model ids, fast tier for a normal question and the next tier up for think/deep. The CLI has no
  *  model list of its own to read, so the interactive ask pins them; a model the account lacks is retried
- *  once without `-m` (main/cli.ts), which falls back to the CLI's own default. */
+ *  once with the other of the two (main/cli-lean.ts), never without `-m`. */
 export const CODEX_BASE_MODEL = 'gpt-6-luna'
 export const CODEX_THINK_MODEL = 'gpt-5.6-terra'
 
 /** Cost/speed guardrail (per Tony): the CLI providers answer a normal question (base tier) with their fastest
  *  model and "hard thinking" (think/deep) with the next tier up: Haiku/Sonnet for claude-cli, the two Codex
  *  ids above for codex-cli. Never Opus here, regardless of routeTier's escalation (hard/coding questions,
- *  factcheck, or thinkingMode 'always' would otherwise reach Opus). The direct Anthropic API key's base/think
- *  tiers are pinned to Haiku/Sonnet so a stray providerModels edit can't drift them.
- *  Deep tier is deliberately EXEMPT on the API key: that's the Graph extraction pipeline's reserved path to
- *  Opus (brain/ingest.ts and graphify.ts call resolveModelTier directly and never reach this function). */
+ *  factcheck, or thinkingMode 'always' would otherwise reach Opus). The direct Anthropic API key is pinned the
+ *  same way (base Haiku, think and deep Sonnet) so a stray providerModels edit can't drift it. There is no deep
+ *  exemption: graph extraction keeps Opus because brain/ingest.ts and graphify.ts call resolveModelTier
+ *  directly and never reach this function. */
 export function applyInteractiveGuardrail(id: ProviderId, tier: ModelTier, model: string): string {
   if (id === 'claude-cli') {
     return tier === 'base' ? PROVIDERS['claude-cli'].fastModel : (PROVIDERS['claude-cli'].thinkModel ?? 'sonnet')
   }
   if (id === 'codex-cli') return tier === 'base' ? CODEX_BASE_MODEL : CODEX_THINK_MODEL
-  if (id === 'anthropic' && tier === 'base') return PROVIDERS.anthropic.fastModel
-  if (id === 'anthropic' && tier === 'think') return PROVIDERS.anthropic.thinkModel ?? model
+  if (id === 'anthropic') {
+    return tier === 'base' ? PROVIDERS.anthropic.fastModel : (PROVIDERS.anthropic.thinkModel ?? model)
+  }
   return model
 }
 
-/** Keeps a fleet-policy model in the class the tier asked for (filled in with the fix). */
+/** A fleet policy picks the model but never the tier class: base stays on the registry fast model, think and
+ *  deep never reach an Opus-class id (the guarded model stands in). An ask the Worker enforces (Operator-funded)
+ *  keeps the policy model, since the Worker refuses any other pair. */
 export function holdTierClass(
-  _id: ProviderId,
-  _tier: ModelTier,
-  _guarded: string,
+  id: ProviderId,
+  tier: ModelTier,
+  guarded: string,
   managed: string,
-  _workerEnforced = false
+  workerEnforced = false
 ): string {
-  return managed
+  if (workerEnforced || managed === guarded) return managed
+  if (tier === 'base') return PROVIDERS[id].fastModel || managed
+  return /opus/i.test(managed) ? guarded : managed
 }
 
 /** Dust interactive speed pin: whether an ask is held on the base agent. Think/deep Dust agents run server-side

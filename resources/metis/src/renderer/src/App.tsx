@@ -172,13 +172,14 @@ import {
   GUARD_LINE,
   SCREEN_CONTEXT_LOST_NOTICE,
   TRANSCRIPT_SLOT,
-  assistPrompt,
+  assistAsk,
   explainAsk,
   fieldContext,
   hasDisplayMismatch,
   noDecisionAsk,
   promptContext,
   screenRunContext,
+  typedCallAsk,
   withContext
 } from './lib/ask-context'
 import { buildFactCheckRequest } from './lib/fact-check-request'
@@ -1592,7 +1593,6 @@ export function App(): JSX.Element {
     setView('copilot')
     setCollapsed(false)
     setCaptureError(null)
-    const basePrompt = assistPrompt()
     // NOT gated on visionReady (the ACTIVE provider's own vision support): askScreen/suggest.run → the
     // main process fails over to a vision-capable provider when the active one can't read images (see the
     // typed screen-ask path). Gating here made Assist silently skip capture whenever a non-vision provider
@@ -1610,8 +1610,7 @@ export function App(): JSX.Element {
         if (hasDisplayMismatch(shot)) setCaptureError(CAPTURE_DISPLAY_MISMATCH_NOTICE)
         suggest.run({
           mode: 'vision',
-          prompt: basePrompt,
-          redactPrompt: true,
+          ...assistAsk(),
           context: promptContext('screen', 4000, false),
           image: shot.image,
           label: 'Viewed screen',
@@ -1637,8 +1636,7 @@ export function App(): JSX.Element {
     }
     suggest.run({
       mode: 'answer',
-      prompt: basePrompt,
-      redactPrompt: true,
+      ...assistAsk(),
       context: promptContext('manual', 4000, false),
       history: copilotHistoryRef.current
     })
@@ -1984,6 +1982,7 @@ export function App(): JSX.Element {
     const id = ask.run({
       mode: 'answer',
       prompt: prompt + GUARD_LINE,
+      routeOn: '',
       redactPrompt: !typed,
       context: typed ? undefined : promptContext('manual', 3000),
       history: historyRef.current

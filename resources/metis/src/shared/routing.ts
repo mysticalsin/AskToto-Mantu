@@ -114,7 +114,7 @@ export function routeTier(
   if (req.mode === 'recap') return 'think' // the post-meeting document — Sonnet's depth is plenty
   if (req.mode === 'summary') return 'base' // quick recap of a transcript — base is fine
   // chat / vision → 3-way escalation by difficulty.
-  const prompt = req.prompt || ''
+  const prompt = req.routeOn ?? req.prompt ?? ''
   if (isHardQuestion(prompt)) return 'deep'
   if (isHeavyQuestion(prompt)) return 'think'
   return 'base'

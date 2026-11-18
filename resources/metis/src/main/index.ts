@@ -976,6 +976,7 @@ import {
   requiresUserBaseUrl,
   resolveModelTier,
   applyInteractiveGuardrail,
+  holdTierClass,
   pinsDustBaseAgent,
   reasoningEffortFor,
   type ProviderId,
@@ -1997,7 +1998,7 @@ async function runImportPolish(lines: TranscriptLine[]): Promise<TranscriptLine[
     for (const provider of candidates) {
       const def = PROVIDERS[provider]
       const local = provider === 'local'
-      const preManagedModel = local
+      const guarded = local
         ? settings.localLlm.modelId
         : applyInteractiveGuardrail(
             provider,
@@ -2012,8 +2013,8 @@ async function runImportPolish(lines: TranscriptLine[]): Promise<TranscriptLine[
           )
       const model =
         !local && def.kind !== 'cli'
-          ? resolveManagedModel(settings, 'recap', provider, preManagedModel)
-          : preManagedModel
+          ? holdTierClass(provider, 'base', guarded, resolveManagedModel(settings, 'recap', provider, guarded))
+          : guarded
       try {
         const raw = await new Promise<string>((resolvePolish, rejectPolish) => {
           let text = ''
@@ -4737,7 +4738,10 @@ function askVisionForScreenCheck(backend: 'local' | 'api', image: string): Promi
           resolveModelTier(provider, s.providerModels, s.providerModelsThinking, 'base', s.providerModelsDeep) ||
             def.fastModel
         )
-  const model = def.kind === 'cli' ? preManagedModel : resolveManagedModel(s, 'askChat', provider, preManagedModel)
+  const model =
+    def.kind === 'cli'
+      ? preManagedModel
+      : holdTierClass(provider, 'base', preManagedModel, resolveManagedModel(s, 'askChat', provider, preManagedModel))
   return collectVisionStream((handlers) =>
     createStream({
       providerId: provider,
@@ -7798,15 +7802,11 @@ function registerIpc(): void {
           model = portalFundedCloudflareModel(tier)
         }
         if (viaOperator && req.image) model = operatorVisionModel(provider, model) ?? model
-        // Guardrail (per Tony): CLI base is the fastest model and think/deep the next tier up, Anthropic base/think
-        // are pinned to Haiku/Sonnet, regardless of what routeTier or a user's providerModels override picked.
-        // Opus stays reachable only through the Graph pipeline (brain/ingest.ts, graphify.ts), not this function.
+        // Guardrail (per Tony): base is the fastest model, think and deep one tier up, never Opus here. The fleet
+        // policy picks the model but the tier class holds (holdTierClass); Operator-funded asks keep the policy pick.
         model = applyInteractiveGuardrail(provider, tier, model)
-        // M2-0412: once the guardrail's own hard pins are applied, let the fleet policy pin the final
-        // model for a provider it governs (cloud API providers only — CLI kind and 'local' pass through
-        // unchanged, see narrowAllowedForCapability above for why).
         if (def.kind !== 'cli' && provider !== 'local') {
-          model = resolveManagedModel(s, 'askChat', provider, model)
+          model = holdTierClass(provider, tier, model, resolveManagedModel(s, 'askChat', provider, model), viaOperator)
         }
         // Dust interactive speed pin: think/deep Dust AGENTS run server-side orchestration before their
         // first token (measured 6.6-28.3s TTFT vs ~2.6s for the base agent) — unusable mid-conversation.

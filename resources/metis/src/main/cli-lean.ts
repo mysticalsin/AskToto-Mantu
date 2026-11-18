@@ -6,7 +6,7 @@
  */
 
 import type { StreamCacheUsage } from '@shared/operator'
-import { CODEX_BASE_MODEL, PROVIDERS } from '@shared/providers'
+import { CODEX_BASE_MODEL, CODEX_THINK_MODEL, PROVIDERS } from '@shared/providers'
 
 /** claude-cli: no MCP servers beyond an explicit config (none), no settings files, nothing written to disk.
  *  Authentication is untouched: the login lives in the CLI's credential store, not in a settings source. */
@@ -25,8 +25,8 @@ export const LEAN_CLAUDE_ARGS = [
  *  OAuth workers) keeps `codex exec` running long after its answer, so it is ignored, as are rules and the
  *  session files; auth still comes from CODEX_HOME. A normal (fast model) ask reasons lightly; anything else
  *  gets medium. The values carry no quotes: the CLI reads an unparseable value as a plain string, and a quote
- *  in an arg is refused on the Windows .cmd shim path (see cmdShimSpawn). `omitModel` is the retry path. */
-export function codexModelArgs(model: string, omitModel?: boolean): string[] {
+ *  in an arg is refused on the Windows .cmd shim path (see cmdShimSpawn). */
+export function codexModelArgs(model: string): string[] {
   return [
     '--ignore-user-config',
     '--ephemeral',
@@ -37,13 +37,14 @@ export function codexModelArgs(model: string, omitModel?: boolean): string[] {
     `model_reasoning_effort=${model === CODEX_BASE_MODEL ? 'low' : 'medium'}`,
     '-c',
     'mcp_servers={}',
-    ...(model && !omitModel ? ['-m', model] : [])
+    ...(model ? ['-m', model] : [])
   ]
 }
 
-/** The other approved codex model, for the one retry after a refusal (filled in with the fix). */
-export function codexSiblingModel(_model: string): string {
-  return ''
+/** The other approved codex model, for the one retry after a refusal; none for a model outside the pair. */
+export function codexSiblingModel(model: string): string {
+  if (model === CODEX_BASE_MODEL) return CODEX_THINK_MODEL
+  return model === CODEX_THINK_MODEL ? CODEX_BASE_MODEL : ''
 }
 
 /** A normal question to a CLI provider (its fast model) that has printed nothing for this long fails over. */
@@ -121,7 +122,6 @@ export const CODEX_STREAM = {
 interface FallbackOpts {
   providerId: string
   model: string
-  omitModel?: boolean
   handlers: {
     onDelta: (text: string) => void
     onDone: (u: StreamCacheUsage) => void
@@ -131,14 +131,15 @@ interface FallbackOpts {
 
 /**
  * Run a codex ask; when it fails before any answer text because the pinned model is not supported, run it
- * once more with the same prompt and no `-m` (the effort and MCP overrides stay). Everything else, and a
- * second failure, goes to the caller's own onError unchanged.
+ * once more with the same prompt and the sibling approved model (a spawn never runs without `-m`). Everything
+ * else, a model with no sibling and a second failure go to the caller's own onError unchanged.
  */
 export function withCodexModelFallback<T extends FallbackOpts>(
   opts: T,
   run: (o: T) => { abort: () => void }
 ): { abort: () => void } {
-  if (opts.providerId !== 'codex-cli' || !opts.model || opts.omitModel) return run(opts)
+  if (opts.providerId !== 'codex-cli' || !opts.model) return run(opts)
+  const sibling = codexSiblingModel(opts.model)
   let aborted = false
   let streamed = false
   let retried = false
@@ -152,9 +153,11 @@ export function withCodexModelFallback<T extends FallbackOpts>(
         opts.handlers.onDelta(text)
       },
       onError: (message) => {
-        if (retried || streamed || aborted || !isModelNotSupported(message)) return opts.handlers.onError(message)
+        if (retried || streamed || aborted || !sibling || !isModelNotSupported(message)) {
+          return opts.handlers.onError(message)
+        }
         retried = true
-        current = run({ ...opts, omitModel: true })
+        current = run({ ...opts, model: sibling })
       }
     }
   })

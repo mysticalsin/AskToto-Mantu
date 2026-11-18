@@ -39,11 +39,12 @@ export const screenRunContext = (
 export const explainAsk = (
   typed: string,
   hasTranscript: boolean
-): Pick<AskRequest, 'prompt' | 'redactPrompt' | 'context'> => {
+): Pick<AskRequest, 'prompt' | 'redactPrompt' | 'context' | 'routeOn'> => {
   const { prompt, source } = buildExplainPrompt(typed, hasTranscript ? TRANSCRIPT_SLOT : '')
   const fromTranscript = source === 'transcript'
   return {
     prompt: prompt + GUARD_LINE,
+    routeOn: '',
     redactPrompt: fromTranscript,
     ...(fromTranscript ? { context: promptContext('manual', 3_000) } : {})
   }
@@ -57,15 +58,17 @@ export const withContext = (q: string): string =>
 export const assistPrompt = (): string =>
   `${ASSIST_PROMPT}\n\nLive transcript (THEM = the other person, YOU = me):\n\"\"\"\n${TRANSCRIPT_SLOT}\n\"\"\"${GUARD_LINE}`
 
-/** The Assist button's ask: the prompt, redacted by main (tier routing comes with the fix). */
+/** The Assist button's ask: a fixed coach action, so its scaffold text never raises the tier (`routeOn` ''). */
 export const assistAsk = (): Pick<AskRequest, 'prompt' | 'redactPrompt' | 'routeOn'> => ({
   prompt: assistPrompt(),
-  redactPrompt: true
+  redactPrompt: true,
+  routeOn: ''
 })
 
-/** A typed copilot question over the live transcript (tier routing comes with the fix). */
+/** A typed copilot question over the live transcript: routed on the typed words, not on the wrapper around them. */
 export const typedCallAsk = (q: string): Pick<AskRequest, 'prompt' | 'context' | 'routeOn'> => ({
   prompt: withContext(q),
+  routeOn: q,
   context: promptContext('manual', 3000, false)
 })
 
@@ -74,6 +77,7 @@ export const noDecisionAsk = (): AskRequest => ({
   mode: 'answer',
   outputIntent: 'ambient',
   prompt: buildNoDecisionPrompt(TRANSCRIPT_SLOT) + GUARD_LINE,
+  routeOn: '',
   redactPrompt: true,
   context: promptContext('conversation', 4000)
 })

@@ -437,7 +437,7 @@ interface CliConfig {
   bin: string
   // Builds the argv list. Prompt and system content are delivered via stdin, never as argv
   // args — prevents transcript/system text from appearing in `ps -ww` / /proc/<pid>/cmdline.
-  buildArgs(opts: { model: string; omitModel?: boolean }): string[]
+  buildArgs(opts: { model: string }): string[]
   parseLine(line: string): string | null
   /** True when `line` is the stream's own verified terminal marker. Optional — only implemented where
    *  the terminal-line schema is confirmed (claude-cli's `type:'result'`); left unset for providers
@@ -537,17 +537,10 @@ export const CLI_CONFIGS: Partial<Record<ProviderId, CliConfig>> = {
 
   'codex-cli': {
     bin: 'codex',
-    buildArgs({ model, omitModel }) {
+    buildArgs({ model }) {
       // 'exec' with no positional arg reads the prompt from stdin.
       // system + prompt are written to child.stdin after spawn — never exposed in argv.
-      return [
-        'exec',
-        '--json',
-        '--skip-git-repo-check',
-        '-c',
-        'features.shell_tool=false',
-        ...codexModelArgs(model, omitModel)
-      ]
+      return ['exec', '--json', '--skip-git-repo-check', '-c', 'features.shell_tool=false', ...codexModelArgs(model)]
     },
     parseLine(line) {
       try {
@@ -574,8 +567,6 @@ export interface RunCliStreamOpts {
   prompt: string
   /** Idle watchdog budget in ms (per-tier: live suggest ~15s, recap/deep 120s). Defaults to 120s. */
   idleMs?: number
-  /** Internal retry flag (see withCodexModelFallback): run without `-m`. */
-  omitModel?: boolean
   handlers: {
     onDelta: (text: string) => void
     onDone: (u: StreamCacheUsage) => void
@@ -656,7 +647,7 @@ function runCliStreamOnce(opts: RunCliStreamOpts): { abort: () => void } {
       return
     }
 
-    const args = cfg.buildArgs({ model: opts.model, omitModel: opts.omitModel })
+    const args = cfg.buildArgs({ model: opts.model })
     let spawnTarget: {
       command: string
       args: string[]
