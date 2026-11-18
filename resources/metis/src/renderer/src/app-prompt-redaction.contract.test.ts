@@ -24,11 +24,30 @@ interface Site {
 }
 
 const TRANSCRIPT_TOKEN =
-  /listen\.text\(|\btx\b|\btranscript\b|transcriptToText\(|withContext\(|assistPrompt\(|TRANSCRIPT_SLOT|noDecisionAsk\(/
+  /listen\.text\(|\btx\b|\btranscript\b|transcriptToText\(|withContext\(|assistPrompt\(|assistAsk\(|typedCallAsk\(|TRANSCRIPT_SLOT|noDecisionAsk\(/
 
-/** Whether a call's object declares a `context`, directly or in a conditional spread. */
+/** The ask builders whose result carries the prompt (and for the first, the redact flag) into a `.run` by spread. */
+const PROMPT_SPREADS = /^(assistAsk|typedCallAsk)\(/
+
+/** The text of the prompt-carrying builders a request object spreads in (`...assistAsk()`); '' when it spreads none. */
+function spreadPromptText(obj: ts.ObjectLiteralExpression): string {
+  return obj.properties
+    .flatMap((p) => (ts.isSpreadAssignment(p) && PROMPT_SPREADS.test(p.expression.getText(file)) ? [p.expression] : []))
+    .map((e) => e.getText(file))
+    .join('\n')
+}
+
+/** The options object of an askScreen call, looking through the fixedAction(...) wrapper that only adds `routeOn`. */
+function optionsObject(node: ts.Expression | undefined): ts.ObjectLiteralExpression | undefined {
+  if (node && ts.isCallExpression(node) && node.expression.getText(file) === 'fixedAction') {
+    return optionsObject(node.arguments[0])
+  }
+  return node && ts.isObjectLiteralExpression(node) ? node : undefined
+}
+
+/** Whether a call's object declares a `context`, directly, in a conditional spread, or through typedCallAsk(). */
 const declaresContext = (call: ts.Node | undefined): boolean =>
-  !!call && ts.isObjectLiteralExpression(call) && /\bcontext\s*:/.test(call.getText(file))
+  !!call && ts.isObjectLiteralExpression(call) && /\bcontext\s*:|\.\.\.typedCallAsk\(/.test(call.getText(file))
 
 function propOf(obj: ts.ObjectLiteralExpression, name: string): ts.ObjectLiteralElementLike | undefined {
   return obj.properties.find((p) => p.name !== undefined && p.name.getText(file) === name)
@@ -102,19 +121,20 @@ function collectSites(): Site[] {
       if (/\.run$/.test(callee) && node.arguments[0] && ts.isObjectLiteralExpression(node.arguments[0])) {
         const obj = node.arguments[0]
         const prompt = propOf(obj, 'prompt')
-        if (prompt) {
+        const spread = spreadPromptText(obj)
+        if (prompt || spread) {
           const flag = propOf(obj, 'redactPrompt')
           sites.push({
             fn: enclosingName(node),
             callee,
-            resolved: resolve(scope, propInitializerText(prompt)),
-            hasRedactFlag: !!flag && propInitializerText(flag) !== 'false',
+            resolved: resolve(scope, prompt ? propInitializerText(prompt) : spread),
+            hasRedactFlag: (!!flag && propInitializerText(flag) !== 'false') || /^assistAsk\(/.test(spread),
             node
           })
         }
       } else if (callee === 'askScreen' && node.arguments[0]) {
-        const opts = node.arguments[1]
-        const flag = opts && ts.isObjectLiteralExpression(opts) ? propOf(opts, 'redactPrompt') : undefined
+        const opts = optionsObject(node.arguments[1])
+        const flag = opts ? propOf(opts, 'redactPrompt') : undefined
         sites.push({
           fn: enclosingName(node),
           callee,
@@ -157,7 +177,8 @@ describe('transcript-derived asks redact (Q01)', () => {
 
   it('a prompt that embeds a transcript slot declares a context, so main can fill it', () => {
     const slotted = sites.filter(
-      (s) => s.callee !== 'askScreen' && /TRANSCRIPT_SLOT|withContext\(|assistPrompt\(/.test(s.resolved)
+      (s) =>
+        s.callee !== 'askScreen' && /TRANSCRIPT_SLOT|withContext\(|assistPrompt\(|assistAsk\(|typedCallAsk\(/.test(s.resolved)
     )
     expect(slotted.length).toBeGreaterThan(0)
     const missing = slotted.filter((s) => {

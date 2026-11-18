@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CounterMetricId } from '@shared/responsiveness-metrics'
 import { emptyModelPolicyEntry, MODEL_POLICY_CAPABILITIES, type ModelPolicyDocument } from '@shared/model-policy'
+import { AskStartSchema } from '@shared/ipc'
 import { routeTier } from '@shared/routing'
 
 const local = vi.hoisted(() => ({
@@ -98,6 +99,19 @@ describe('routeOn', () => {
   it('a fixed coach action routes base even though its scaffold text is long', () => {
     expect(run({ req: ask({ prompt: wrapped }) }).plan.tier).toBe('think')
     expect(run({ req: ask({ prompt: wrapped, routeOn: '' }) }).plan.tier).toBe('base')
+  })
+
+  it('the ask:start payload keeps routeOn and kind through the schema main parses with, so the router sees them', () => {
+    const payload = { id: 'a', mode: 'answer', prompt: wrapped, history: [] }
+    const plan = (extra: Record<string, unknown>) => run({ req: AskStartSchema.parse({ ...payload, ...extra }) }).plan
+    expect(plan({}).tier).toBe('think')
+    expect(plan({ routeOn: '' }).tier).toBe('base')
+    expect(plan({ routeOn: 'What is the capital of France?' }).tier).toBe('base')
+    expect(plan({ kind: 'factcheck' }).tier).toBe('think')
+    expect(AskStartSchema.parse({ ...payload, routeOn: '', kind: 'factcheck' })).toMatchObject({
+      routeOn: '',
+      kind: 'factcheck'
+    })
   })
 })
 

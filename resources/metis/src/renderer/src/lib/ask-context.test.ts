@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import { buildWhatNextPrompt } from '@shared/quick-actions'
+import { routeTier } from '@shared/routing'
 import { AskContextRequestSchema } from '@shared/session-context-request'
+import { buildAskStart } from './ask-start'
 import {
   GUARD_LINE,
   LAST_THEM_SLOT,
@@ -8,6 +11,7 @@ import {
   assistPrompt,
   explainAsk,
   fieldContext,
+  fixedAction,
   noDecisionAsk,
   promptContext,
   screenRunContext,
@@ -121,5 +125,32 @@ describe('transcript-bearing asks carry slots and declarations, never transcript
 
   it('the last-THEM slot is a distinct token', () => {
     expect(LAST_THEM_SLOT).not.toBe(TRANSCRIPT_SLOT)
+  })
+})
+
+describe('fixed screen actions stay on the base tier (what the ask:start payload carries to routeTier)', () => {
+  const prompts = {
+    assist: assistPrompt(),
+    whatNext: buildWhatNextPrompt('', 'screen'),
+    explain: withContext('Explain what is on my screen in simple terms.'),
+    explainBare: 'Explain what is on my screen in simple terms.',
+    summarize: withContext('Summarize what is on my screen.')
+  }
+  const tierOf = (prompt: string, fixed: boolean): string => {
+    const opts = fixed ? fixedAction({ label: 'Viewed screen' }) : { label: 'Viewed screen' }
+    return routeTier(buildAskStart('a', { mode: 'vision', prompt, ...opts }), 'auto')
+  }
+
+  it.each(Object.entries(prompts))('%s: the fixed action routes base', (_name, prompt) => {
+    expect(tierOf(prompt, true)).toBe('base')
+  })
+
+  it('without the fixed action the same instruction text would raise the tier (the guard is what holds it)', () => {
+    expect(tierOf(prompts.explain, false)).not.toBe('base')
+    expect(tierOf(prompts.summarize, false)).not.toBe('base')
+  })
+
+  it('keeps every other option of the action untouched', () => {
+    expect(fixedAction({ label: 'x', redactPrompt: true })).toEqual({ label: 'x', redactPrompt: true, routeOn: '' })
   })
 })

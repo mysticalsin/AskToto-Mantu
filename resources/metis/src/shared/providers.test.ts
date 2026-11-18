@@ -252,9 +252,17 @@ describe('holdTierClass: a fleet policy picks the model, the tier class holds', 
   const fast = PROVIDERS.anthropic.fastModel
   const sonnet = PROVIDERS.anthropic.thinkModel as string
 
-  it('base tier gets the registry fast model, whatever the policy named', () => {
+  it('base tier gets the fast model, whatever the policy named', () => {
     expect(holdTierClass('anthropic', 'base', fast, 'claude-opus-4-8')).toBe(fast)
     expect(holdTierClass('openai', 'base', 'gpt-4o-mini', 'gpt-5')).toBe('gpt-4o-mini')
+  })
+
+  it("base keeps the guardrailed pick, such as the user's own base override, over the registry fast model", () => {
+    expect(holdTierClass('openai', 'base', 'gpt-4.1-mini', 'gpt-5')).toBe('gpt-4.1-mini')
+  })
+
+  it('base falls back to the registry fast model when the guarded pick is Opus-class', () => {
+    expect(holdTierClass('openai', 'base', 'claude-opus-4-8', 'gpt-5')).toBe('gpt-4o-mini')
   })
 
   it('think and deep never reach an Opus-class policy model', () => {
@@ -270,9 +278,16 @@ describe('holdTierClass: a fleet policy picks the model, the tier class holds', 
     expect(holdTierClass('dust', 'base', 'agent_a', 'agent_b')).toBe('agent_b')
   })
 
-  it('an ask the Worker enforces keeps the policy model at every tier', () => {
-    expect(holdTierClass('anthropic', 'base', fast, 'claude-opus-4-8', true)).toBe('claude-opus-4-8')
-    expect(holdTierClass('anthropic', 'think', sonnet, 'claude-opus-4-8', true)).toBe('claude-opus-4-8')
+  it('an ask the Worker enforces keeps a policy model that is not Opus-class at every tier', () => {
+    expect(holdTierClass('anthropic', 'base', fast, 'claude-sonnet-4-5', true)).toBe('claude-sonnet-4-5')
+    expect(holdTierClass('anthropic', 'think', sonnet, 'claude-sonnet-4-5', true)).toBe('claude-sonnet-4-5')
+    expect(holdTierClass('openai', 'base', 'gpt-4o-mini', 'gpt-5', true)).toBe('gpt-5')
+  })
+
+  it('an Operator-funded interactive ask still refuses an Opus-class model: fast at base, think at think and deep', () => {
+    expect(holdTierClass('anthropic', 'base', fast, 'claude-opus-4-8', true)).toBe(fast)
+    expect(holdTierClass('anthropic', 'think', sonnet, 'claude-opus-4-8', true)).toBe(sonnet)
+    expect(holdTierClass('anthropic', 'deep', sonnet, 'claude-opus-4-8', true)).toBe(sonnet)
   })
 })
 
