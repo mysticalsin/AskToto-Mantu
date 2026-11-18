@@ -10,6 +10,8 @@ import { LiveCoachStrip } from './LiveCoachStrip'
 export interface LiveCoachMountProps {
   coach: LiveCoachApi
   listening: boolean
+  /** Stop was initiated: `listening` stays true while the last audio drains, the coach hides at once. */
+  stopping: boolean
   placement: 'right' | 'top'
   minimized: boolean
   contentProtection: boolean
@@ -77,13 +79,14 @@ function privacyRow(contentProtection: boolean, onHide: () => void): JSX.Element
 export function LiveCoachMount({
   coach,
   listening,
+  stopping,
   placement,
   minimized,
   contentProtection,
   onOpenPrivacySettings
 }: LiveCoachMountProps): JSX.Element | null {
   const { state } = coach
-  if (!listening || minimized || state.status === 'off') return null
+  if (!listening || stopping || minimized || state.status === 'off') return null
   const cue = state.status === 'on' ? state.arbiter.visible : null
   return (
     <section aria-label={LIVE_COACH_COPY.settings.title} className="no-drag flex w-full flex-col gap-2">

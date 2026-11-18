@@ -64,12 +64,12 @@ export const LIVE_COACH_COPY = {
   settings: {
     title: 'Live coach',
     description:
-      'Short private cues while you record a call, one at a time. Short parts of the transcript go to your company AI to tick the checklist. Nothing is shown to other people on the call.',
+      'Short private cues while you record a call, one at a time. Short parts of the transcript go to your company AI to check things off. Nothing is shown to other people on the call.',
     toggle: 'Live coach',
     intensityLabel: 'How often',
-    calm: 'Calm: only the essentials, at most one cue every 3 minutes.',
-    standard: 'Standard: at most one cue every 90 seconds.',
-    hard: 'Coach me hard: stricter targets, still at most one cue every 90 seconds.'
+    calm: 'Gentle: a tip now and then',
+    standard: 'Standard',
+    hard: 'Strict: tips sooner'
   },
   scorecard: {
     title: 'Call scorecard',

@@ -3,8 +3,8 @@ import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 const TARGET_FROM = 35
 const TARGET_TO = 50
 
-/** How much of the last five minutes the user talked, against the 35 to 50% target. `null` means too early to say. */
-export function TalkBar({ youShare }: { youShare: number | null }): JSX.Element {
+/** How much of the last five minutes the user talked, against the 35 to 50% target. `null` means too early to say; `idle` is false while the coach is paused. */
+export function TalkBar({ youShare, idle = true }: { youShare: number | null; idle?: boolean }): JSX.Element {
   const percent = youShare === null ? null : Math.round(youShare * 100)
   return (
     <div className="flex flex-col gap-1.5">
@@ -26,7 +26,9 @@ export function TalkBar({ youShare }: { youShare: number | null }): JSX.Element 
         )}
       </div>
       <p className="text-[12px] text-[color:var(--color-ink-2)]">{LIVE_COACH_COPY.talkTarget}</p>
-      {percent === null && <p className="text-[12px] text-[color:var(--color-ink-2)]">{LIVE_COACH_COPY.idle}</p>}
+      {percent === null && idle && (
+        <p className="text-[12px] text-[color:var(--color-ink-2)]">{LIVE_COACH_COPY.idle}</p>
+      )}
     </div>
   )
 }

@@ -4196,6 +4196,7 @@ export function App(): JSX.Element {
       <LiveCoachMount
         coach={coach}
         listening={listen.listening}
+        stopping={stoppingRef.current}
         placement={rightEdgePresentation ? 'right' : 'top'}
         minimized={minimized}
         contentProtection={settings?.contentProtection ?? true}

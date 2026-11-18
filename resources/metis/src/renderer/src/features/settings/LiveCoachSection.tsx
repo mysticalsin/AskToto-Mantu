@@ -17,7 +17,7 @@ export function LiveCoachSection({
 }): JSX.Element {
   const copy = LIVE_COACH_COPY.settings
   const toggleLocked = orgCoachingOff || settings.managedKeys.includes('liveCoach')
-  const intensityLocked = orgCoachingOff || settings.managedKeys.includes('liveCoachIntensity')
+  const intensityLocked = orgCoachingOff || !settings.liveCoach || settings.managedKeys.includes('liveCoachIntensity')
   return (
     <Section title={copy.title} desc={copy.description} icon={Radio}>
       {orgCoachingOff && (

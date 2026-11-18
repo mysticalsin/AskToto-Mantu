@@ -11,7 +11,7 @@ import { TalkBar } from './TalkBar'
 export function LiveCoachPanel({ state }: { variant: 'dock'; state: CoachState }): JSX.Element {
   return (
     <div data-live-coach-panel className="no-drag flex flex-col gap-4 rounded-[14px] bg-white/[0.04] px-4 py-3.5">
-      <TalkBar youShare={state.youShare} />
+      <TalkBar youShare={state.youShare} idle={state.status === 'on'} />
       <CoachChecklist checklist={state.checklist} />
       {state.modelAttempted && !state.modelAvailable && (
         <p data-live-coach-model-off className="text-[12px] text-[color:var(--color-ink-2)]">

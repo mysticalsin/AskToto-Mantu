@@ -28,7 +28,7 @@ export function LiveCoachStrip({ state }: { state: CoachState }): JSX.Element {
       >
         <div className="flex min-w-0 flex-wrap items-center gap-x-2">
           {state.youShare === null ? (
-            <span>{LIVE_COACH_COPY.idle}</span>
+            state.status === 'on' && <span>{LIVE_COACH_COPY.idle}</span>
           ) : (
             <>
               <span>{copy.you.replace('{p}', String(Math.round(state.youShare * 100)))}</span>

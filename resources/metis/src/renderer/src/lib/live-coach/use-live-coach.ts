@@ -208,13 +208,14 @@ export function useLiveCoach(i: LiveCoachInput): LiveCoachApi {
   }, [publish, check])
 
   useEffect(() => {
-    if (!i.listening) return
+    // Also runs when stop starts, so the idle bar never shows the last meeting's coach state.
     const fresh = initialCoachState()
     current.current = fresh
     checks.current = freshChecks()
     setState(fresh)
     paused.current = false
     setUserPaused(false)
+    if (!i.listening) return
     quiet.current = true
     offered.current = false
     startedAt.current = Date.now()
