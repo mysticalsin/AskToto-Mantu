@@ -50,7 +50,7 @@ import {
 import { captureActiveForWindowRestart as captureActiveForWindowRestartState } from './lifecycle/window-restart'
 import { InputSessionLifecycleController } from './lifecycle/input-session-lifecycle-controller'
 import { operatorVisionModel } from '@shared/operator-vision'
-import { COMPANY_AI_OFFLINE, companyExhaustionCopy } from '@shared/company-ai-copy'
+import { COMPANY_AI_OFFLINE, companyExhaustionCopy, companyFailureSkips } from '@shared/company-ai-copy'
 import { createMainTranscriptSaveReceipts, type TranscriptSaveSideEffect } from './features/meetings/main-save-receipts'
 import { installInputMicPermissionHandlers } from './input-mic-permissions'
 import { MeetingMicCaptureAuthority } from './meeting-mic-capture-authority'
@@ -7596,16 +7596,16 @@ function registerIpc(): void {
             else streams.set(req.id, { abort: () => clearTimeout(timer) })
             return
           }
-          // Retries exhausted or non-transient: fall over to another provider (pre-token only). When the
-          // just-failed provider ran OUT (credit/tokens/usage-cap), prefer a free-tier backup.
+          // Retries exhausted or non-transient: fall over to another provider (pre-token only), preferring a free tier
+          // when the failed one ran OUT. After a company outage or spent allowance, other funded providers are skipped.
           const preferFree = exhaustion != null && s.resilience.preferFreeOnExhaustion
-          if (!gotToken && failover(attempted.concat(provider), preferFree, race)) return
+          const tried = attempted.concat(provider, companyFailureSkips(message, operatorFundedProviders(), getApiKey))
+          if (!gotToken && failover(tried, preferFree, race)) return
           // Replace raw client transport strings ("Unexpected network error from DustAPI: fetch failed")
           // with a clean message; keep the Dust-auth one-click reconnect path; else pass the message.
-          // Reaching here means failover found NO backup — so an exhaustion message names the limit and
-          // the fix (add a provider / add credit / wait for the reset) instead of a misleading
-          // "Connection issue" (the old bug: a 429 was reported as a network fault) or a raw provider
-          // string like "Claude AI usage limit reached|1754160000".
+          // Reaching here means failover found NO backup — so an exhaustion message names the limit and the fix (add a
+          // provider / add credit / wait for the reset) instead of a misleading "Connection issue" (the old bug: a 429
+          // was reported as a network fault) or a raw provider string like "Claude AI usage limit reached|1754160000".
           // The company hop never says "add a provider": it has none to add (companyExhaustionCopy).
           const friendly =
             exhaustion && viaOperator

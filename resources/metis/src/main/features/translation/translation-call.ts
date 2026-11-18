@@ -88,7 +88,7 @@ export function createTranslateFn(
       })
       if (decision.kind === 'unavailable') return { kind: 'unavailable', message: decision.message }
       const candidates = pickImportRecapCandidates(settings, deps)
-      if (!candidates.length) return { kind: 'unavailable', message: backgroundUnavailableMessage() }
+      if (!candidates.length) return { kind: 'unavailable', message: backgroundUnavailableMessage(settings, deps) }
       const redacted = settings.redactSensitive ? deps.redactSecrets(request.text) : request.text
       const source = redacted.slice(0, TRANSLATION_MAX_SOURCE)
       const reply = await runTranscriptCompletion(

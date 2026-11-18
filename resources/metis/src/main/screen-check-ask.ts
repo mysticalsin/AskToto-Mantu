@@ -9,7 +9,7 @@ import type { createStream } from './llm'
 import {
   backgroundStreamFields,
   backgroundUnavailableMessage,
-  pickBackgroundCandidates,
+  pickVisionCheckCandidates,
   type BackgroundRouteDeps
 } from './llm/background-route'
 import { collectVisionStream } from './screen-capture-check'
@@ -26,12 +26,9 @@ export async function askVisionForScreenCheck(
   deps: ScreenCheckAskDeps
 ): Promise<{ text: string; label: string }> {
   if (backend === 'local') throw new Error('No on-device model is available.')
-  const candidates = pickBackgroundCandidates(
-    deps.getSettings(),
-    { capability: 'askChat', tier: 'base', vision: true },
-    deps
-  )
-  if (!candidates.length) throw new Error(backgroundUnavailableMessage())
+  const settings = deps.getSettings()
+  const candidates = pickVisionCheckCandidates(settings, deps)
+  if (!candidates.length) throw new Error(backgroundUnavailableMessage(settings, deps))
   const req: AskStart = {
     id: `screen-check-${(deps.now ?? Date.now)()}`,
     mode: 'vision',
@@ -63,5 +60,5 @@ export async function askVisionForScreenCheck(
       lastError = e instanceof Error ? e : new Error(String(e))
     }
   }
-  throw lastError ?? new Error(backgroundUnavailableMessage())
+  throw lastError ?? new Error(backgroundUnavailableMessage(settings, deps))
 }

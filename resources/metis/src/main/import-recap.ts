@@ -133,7 +133,7 @@ export interface TranscriptCompletionRequest {
 /**
  * One streamed completion over the transcript through the company route (CLI first, then the Operator). Each
  * candidate already carries its policy-pinned model. The single provider loop shared by the imported recap and
- * the live translation channel (G73). With no candidate it rejects with the offline line.
+ * the live translation channel (G73). With no candidate it rejects with the company AI line.
  */
 export async function runTranscriptCompletion(
   request: TranscriptCompletionRequest,
@@ -200,7 +200,7 @@ export async function runTranscriptCompletion(
       if (request.signal?.aborted) break
     }
   }
-  throw lastError ?? new Error(backgroundUnavailableMessage())
+  throw lastError ?? new Error(backgroundUnavailableMessage(settings, deps))
 }
 
 export async function runImportedRecap(

@@ -1,9 +1,12 @@
-// The two sentences the seat shows when the company AI route cannot answer, and the mapping from an
+// The sentences the seat shows when the company AI route cannot answer, and the mapping from an
 // Operator reply to them. Pure: no imports from main, so a Settings banner can reuse the same copy.
-import type { ProviderId } from './providers'
+import { PROVIDERS, type ProviderId } from './providers'
 
 export const COMPANY_AI_OFFLINE =
   'Company AI is offline. Your transcript and notes are saved; try again when you are back online.'
+
+/** The seat has no company route at all (no Operator link, or no funded provider): retrying never helps. */
+export const COMPANY_AI_NOT_SET_UP = 'Company AI is not set up for this seat. Ask your administrator.'
 
 const ALLOWANCE_USED = "Today's company AI allowance is used."
 
@@ -24,29 +27,41 @@ export function companyExhaustionCopy(message: string, resetAt: number | null): 
   return companyAiAllowanceUsed(resetAt)
 }
 
+type OperatorFailureBody = { error?: unknown; meter?: { resetAt?: unknown } | null }
+
 /**
  * Maps an Operator ask failure to seat copy, or null when the existing message should stand.
  * A thrown fetch and gateway statuses mean the route is unreachable; a spent meter is its own state.
  */
 export function operatorAskFailureCopy(f: { status: number | null; body?: unknown; thrown?: boolean }): string | null {
-  if (f.thrown || f.status === 502 || f.status === 503 || f.status === 504) return COMPANY_AI_OFFLINE
-  if (f.status === 429 && f.body && typeof f.body === 'object') {
-    const body = f.body as { error?: unknown; meter?: { resetAt?: unknown } | null }
-    if (body.error === 'meter_exhausted') {
-      const resetAt = body.meter?.resetAt
-      return companyAiAllowanceUsed(typeof resetAt === 'number' ? resetAt : null)
-    }
+  const body: OperatorFailureBody = f.body && typeof f.body === 'object' ? (f.body as OperatorFailureBody) : {}
+  if (f.thrown) return COMPANY_AI_OFFLINE
+  if (f.status === 502 || f.status === 503 || f.status === 504) {
+    // Operator's own `{ ok: false, error }` reply is a fault only the admin can clear (a refused upstream key, a
+    // locked vault): the network is fine, so its message stands. Only a gateway page or an empty body is "offline".
+    return typeof body.error === 'string' ? null : COMPANY_AI_OFFLINE
+  }
+  if (f.status === 429 && body.error === 'meter_exhausted') {
+    const resetAt = body.meter?.resetAt
+    return companyAiAllowanceUsed(typeof resetAt === 'number' ? resetAt : null)
   }
   return null
 }
 
+/** True for a sentence the company route itself produced because it cannot answer. */
+export const isCompanyAiUnavailableCopy = (message: string): boolean =>
+  message === COMPANY_AI_OFFLINE || message === COMPANY_AI_NOT_SET_UP
+
 /**
- * Providers a failover walk must not try after the company hop failed. Stub for the seam: skips nothing yet.
+ * Providers a failover walk must not try after the company hop failed (offline or the allowance spent): every other
+ * Operator-funded provider shares the same unreachable route or the same spent meter, so trying one only sends a
+ * second request to the same place. A provider the seat holds its own key for stays reachable, and so does a CLI.
  */
 export function companyFailureSkips(
-  _message: string,
-  _funded: readonly string[],
-  _ownKey: (provider: ProviderId) => string
+  message: string,
+  funded: readonly string[],
+  ownKey: (provider: ProviderId) => string
 ): ProviderId[] {
-  return []
+  if (message !== COMPANY_AI_OFFLINE && !message.startsWith(ALLOWANCE_USED)) return []
+  return funded.filter((p): p is ProviderId => p in PROVIDERS && !ownKey(p as ProviderId))
 }

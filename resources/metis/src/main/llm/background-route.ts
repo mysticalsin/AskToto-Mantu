@@ -7,7 +7,7 @@
 import type { Settings } from '@shared/ipc'
 import { PROVIDERS, applyInteractiveGuardrail, resolveModelTier, type ProviderId } from '@shared/providers'
 import { CLI_PROVIDER_IDS, nextAskRoute, resolvePortalCloudflareModel, workingCliOrder } from '@shared/ask-routing'
-import { COMPANY_AI_OFFLINE } from '@shared/company-ai-copy'
+import { COMPANY_AI_NOT_SET_UP, COMPANY_AI_OFFLINE } from '@shared/company-ai-copy'
 import { operatorVisionModel } from '@shared/operator-vision'
 import type { ModelPolicyCapability } from '@shared/model-policy'
 import { narrowAllowedForCapability, resolveManagedModel } from '../model-policy-client'
@@ -86,6 +86,21 @@ export function backgroundStreamFields(
   }
 }
 
-export function backgroundUnavailableMessage(): string {
-  return COMPANY_AI_OFFLINE
+/**
+ * Why a background call has no candidate. A seat with no Operator link or no funded provider is not set up: retrying
+ * never helps, so it is told to ask its administrator. Any other empty route reads as the company AI being offline.
+ */
+export function backgroundUnavailableMessage(s: Settings, deps: BackgroundRouteDeps): string {
+  return deps.operatorAskTransport(s) && deps.operatorFundedProviders().length > 0
+    ? COMPANY_AI_OFFLINE
+    : COMPANY_AI_NOT_SET_UP
+}
+
+/**
+ * Candidates for the Settings screen self-check. It uploads a screenshot, so a seat whose active provider or vision
+ * setting is on-device gets none: the self-check must not send a picture the user chose to keep on the device.
+ */
+export function pickVisionCheckCandidates(s: Settings, deps: BackgroundRouteDeps): BackgroundCandidate[] {
+  if (s.provider === 'local' || s.localLlm.useFor.vision) return []
+  return pickBackgroundCandidates(s, { capability: 'askChat', tier: 'base', vision: true }, deps)
 }

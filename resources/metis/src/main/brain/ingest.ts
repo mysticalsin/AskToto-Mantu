@@ -13,7 +13,6 @@ import { getSettings } from '../store'
 import { createStream } from '../llm'
 import { backgroundStreamFields } from '../llm/background-route'
 import { noProviderMessage, onDeviceOnlyRequested } from '../on-device-intent'
-import { intelligenceNoProviderMessage } from '@shared/intelligence-pass'
 import { parse, readMeetingFields } from '../features/meetings/meeting-document'
 import {
   EXTRACTION_REMINDER,
@@ -85,7 +84,8 @@ import { preserveQuarantinedBeforeRebuild } from './rebuild-quarantine'
 import { publishForExtraction, publishIndexes, publishAll } from './publish'
 import { pruneWarnings, resumePendingRetractions, retractMeeting } from './retract-meeting'
 import { refuseIfDemoTagged } from '@shared/demo-guard'
-import { pickIntelligencePassCandidates, type IntelligencePassCandidate } from './intelligence-pass-route'
+import { intelligencePassUnavailableMessage, pickIntelligencePassCandidates } from './intelligence-pass-route'
+import type { IntelligencePassCandidate } from './intelligence-pass-route'
 import {
   buildExtractionSystem,
   combineWindowExtractions,
@@ -119,9 +119,8 @@ export type IngestRoute = 'default' | 'intelligence-pass'
 
 // ── LLM call ─────────────────────────────────────────────────────────────────
 
-/** Cheap "is any provider usable at all" check — reuses pickProvider's own resolution logic so the two
- *  can never drift out of sync. Used to bail out of backfill work BEFORE burning a queued job (and its
- *  one reinforcement retry) on a call that's guaranteed to reject with "No configured AI provider". */
+/** Cheap "is any provider usable at all" check, from pickProvider's own resolution so the two never drift. Used to
+ *  bail out of backfill work BEFORE burning a queued job (and its one retry) on a call guaranteed to reject. */
 export function hasUsableProvider(s: Settings): boolean {
   return pickProvider(s) !== null
 }
@@ -135,10 +134,10 @@ function hasUsableProviderForRoute(s: Settings, route: IngestRoute = 'default'):
 
 /** Ordered eligible candidates for brain extraction: the Ask route (connected CLIs, then the Operator-funded
  *  provider), so a transport failure on one fails over to the next without reaching a provider the gates
- *  excluded. A profile that asks for on-device processing has no candidate. Every route reads the same list. */
-export function pickProviderCandidates(s: Settings, _route: IngestRoute = 'default'): IntelligencePassCandidate[] {
+ *  excluded. A profile that asks for on-device processing has no candidate. Update Intelligence keeps the first. */
+export function pickProviderCandidates(s: Settings, route: IngestRoute = 'default'): IntelligencePassCandidate[] {
   if (onDeviceOnlyRequested(s)) return []
-  return pickIntelligencePassCandidates(s)
+  return pickIntelligencePassCandidates(s, route)
 }
 
 /** Pick the first usable text provider — kept for callers that only need a yes/no or a single candidate
@@ -212,7 +211,7 @@ export async function runCompletion(
 ): Promise<{ text: string; provider: ProviderId }> {
   const candidates = pickProviderCandidates(s, route)
   const pool = onlyProvider ? candidates.filter((c) => c.provider === onlyProvider) : candidates
-  if (pool.length === 0) throw new Error('No configured AI provider for brain ingest.')
+  if (pool.length === 0) throw new Error(intelligencePassUnavailableMessage(s))
   for (let i = 0; i < pool.length; i++) {
     const picked = pool[i]
     try {
@@ -228,7 +227,7 @@ export async function runCompletion(
     }
   }
   // Unreachable (the loop above returns or throws); keeps the return type honest for control-flow analysis.
-  throw new Error('No configured AI provider for brain ingest.')
+  throw new Error(intelligencePassUnavailableMessage(s))
 }
 
 async function extractMeeting(

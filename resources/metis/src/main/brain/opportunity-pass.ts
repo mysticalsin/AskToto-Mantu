@@ -10,6 +10,7 @@
  * The retention filter (applyRetentionFilter) runs on this output afterwards, with evidence required.
  */
 import type { MeetingExtraction } from '@shared/brain'
+import { isCompanyAiUnavailableCopy } from '@shared/company-ai-copy'
 import {
   OpportunityBlockSchema,
   OpportunityPayloadSchema,
@@ -43,7 +44,7 @@ const REMINDER = '\n\nREMINDER: your ENTIRE reply must be one valid JSON object.
 
 const isOverflow = (e: unknown): boolean =>
   /exceeds the available context size/i.test(String((e as Error)?.message ?? e))
-const isNoProvider = (e: unknown): boolean => /No configured AI provider/i.test(String((e as Error)?.message ?? e))
+const isNoProvider = (e: unknown): boolean => isCompanyAiUnavailableCopy(String((e as Error)?.message ?? e))
 
 const norm = (s: string): string =>
   s

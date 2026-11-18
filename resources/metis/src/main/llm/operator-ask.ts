@@ -48,7 +48,9 @@ export function streamOperatorAsk(opts: StreamOptions): StreamHandle {
     }
     const visionModel = operatorVisionModel(opts.providerId, model)
     if (!visionModel) {
-      queueMicrotask(() => fail('This managed model cannot read screenshots. Choose a supported vision model in Settings.'))
+      queueMicrotask(() =>
+        fail('This managed model cannot read screenshots. Choose a supported vision model in Settings.')
+      )
       return { abort: () => ac.abort() }
     }
     image = parsed.image
@@ -69,9 +71,7 @@ export function streamOperatorAsk(opts: StreamOptions): StreamHandle {
   ]
   // Enterprise-live F01: pass Portal tier so Worker does not hard-remap Pro→Flash.
   const askTier =
-    (!image && (model.includes('deepseek-v4-pro') || (opts as { deep?: boolean }).deep === true))
-      ? 'deep'
-      : 'base'
+    !image && (model.includes('deepseek-v4-pro') || (opts as { deep?: boolean }).deep === true) ? 'deep' : 'base'
   const body = JSON.stringify({
     provider: opts.providerId,
     model,
@@ -99,7 +99,9 @@ export function streamOperatorAsk(opts: StreamOptions): StreamHandle {
       const ctype = res.headers.get('content-type') || ''
       const location = res.headers.get('location')
       if (isHtmlContentType(ctype) || looksLikeAccessRedirect(location)) {
-        fail(BUNDLE_GOT_LOGIN_HTML)
+        // An edge outage page (a 5xx that is not the Access login redirect) is the route being down, not a login.
+        const edgeDown = res.status >= 500 && !looksLikeAccessRedirect(location)
+        fail(edgeDown ? COMPANY_AI_OFFLINE : BUNDLE_GOT_LOGIN_HTML)
         return
       }
       if (res.ok) {
@@ -188,10 +190,18 @@ export function streamOperatorAsk(opts: StreamOptions): StreamHandle {
             const usage: { inputTokens?: number; outputTokens?: number; cacheStatus: 'not-reported' } = {
               cacheStatus: 'not-reported'
             }
-            if (typeof parsed.inputTokens === 'number' && Number.isFinite(parsed.inputTokens) && parsed.inputTokens >= 0) {
+            if (
+              typeof parsed.inputTokens === 'number' &&
+              Number.isFinite(parsed.inputTokens) &&
+              parsed.inputTokens >= 0
+            ) {
               usage.inputTokens = parsed.inputTokens
             }
-            if (typeof parsed.outputTokens === 'number' && Number.isFinite(parsed.outputTokens) && parsed.outputTokens >= 0) {
+            if (
+              typeof parsed.outputTokens === 'number' &&
+              Number.isFinite(parsed.outputTokens) &&
+              parsed.outputTokens >= 0
+            ) {
               usage.outputTokens = parsed.outputTokens
             }
             opts.handlers.onDone(usage, {

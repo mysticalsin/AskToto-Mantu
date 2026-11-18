@@ -512,7 +512,7 @@ export function GraphSection({
               aria-label="Graphify engine"
               className={'flex-1 ' + ctl}
             >
-              <option value="auto">Auto · Claude Code, then your Claude or OpenAI key</option>
+              <option value="auto">Auto · Claude Code on this device</option>
               <option value="claude">Claude · uses your Anthropic key</option>
               <option value="openai">OpenAI · uses your OpenAI key</option>
             </select>

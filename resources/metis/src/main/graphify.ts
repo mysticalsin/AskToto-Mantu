@@ -182,12 +182,14 @@ async function hasClaudeCli(): Promise<boolean> {
 
 /**
  * Pick the extraction backend: the local Claude Code CLI, which holds its own sign-in. No key is ever read or
- * passed, and the engine setting no longer routes anywhere: the Python runner has no backend that can reach the
- * company route, so a seat without Claude Code has no graph. Honors the org allowedProviders policy: graphify
- * streams the full transcript to its backend, so a pinned data-residency policy gates it like the ask path.
+ * passed. The engine setting still narrows it: 'openai' is the user's choice of another vendor, which the runner
+ * cannot reach here, so it yields no backend rather than sending the notes to Claude Code. A seat without Claude
+ * Code has no graph. Honors the org allowedProviders policy: graphify streams the full transcript to its backend,
+ * so a pinned data-residency policy gates it like the ask path.
  */
 // exported for unit tests (graphify.test.ts)
 export async function pickBackend(): Promise<{ backend: string } | null> {
+  if (getSettings().graphifyBackend === 'openai') return null
   const allowed = getAllowedProviders()
   if (allowed && !allowed.includes('claude-cli')) return null
   return (await hasClaudeCli()) ? { backend: 'claude-cli' } : null

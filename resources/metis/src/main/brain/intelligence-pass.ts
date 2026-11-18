@@ -5,7 +5,7 @@
 import { getSettings } from '../store'
 import { auditLog } from '../logger'
 import { startBackfill, type BackfillStartHandle, type BackfillStartResult } from './ingest'
-import { INTELLIGENCE_PASS_NO_PROVIDER, pickIntelligencePassCandidates } from './intelligence-pass-route'
+import { intelligencePassUnavailableMessage, pickIntelligencePassCandidates } from './intelligence-pass-route'
 import { noProviderMessage } from '../on-device-intent'
 
 export type IntelligencePassStartResult = BackfillStartResult & {
@@ -21,13 +21,14 @@ export type IntelligencePassStartHandle = Promise<IntelligencePassStartResult> &
 export function startIntelligencePass(): IntelligencePassStartHandle {
   const s = getSettings()
   if (pickIntelligencePassCandidates(s).length === 0) {
-    const result = { queued: 0, error: noProviderMessage(s, INTELLIGENCE_PASS_NO_PROVIDER) }
+    const result = { queued: 0, error: noProviderMessage(s, intelligencePassUnavailableMessage(s)) }
     return Object.assign(Promise.resolve(result), result)
   }
   const started: BackfillStartHandle = startBackfill(undefined, { route: 'intelligence-pass', trigger: 'user' })
   const promise = started.then((result): IntelligencePassStartResult => {
-    if (result.deferred === 'no-provider')
-      return { queued: 0, error: noProviderMessage(s, INTELLIGENCE_PASS_NO_PROVIDER) }
+    if (result.deferred === 'no-provider') {
+      return { queued: 0, error: noProviderMessage(s, intelligencePassUnavailableMessage(s)) }
+    }
     auditLog('brain.intelligencePass.start', { queued: result.queued, preparing: result.preparing === true })
     if (result.queued === 0 && !result.preparing) return { ...result, upToDate: true }
     return result
