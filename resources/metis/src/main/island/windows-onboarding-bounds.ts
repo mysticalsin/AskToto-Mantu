@@ -1,4 +1,10 @@
-import type { Rect } from './geometry'
+/** Same shape as island/geometry.ts Rect; kept local so this module is not on an import cycle. */
+interface Rect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
 
 /**
  * Windows first run (owner report 2026-11-19: the welcome covered the whole screen and the taskbar, so it could not be
