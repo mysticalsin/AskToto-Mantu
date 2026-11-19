@@ -33,8 +33,10 @@ vi.mock('../quiet-output', () => ({
 vi.mock('../store', () => ({ getSettings: () => ({ meetingAutoRecord: true, audioSource: 'mic' }) }))
 
 import type { CalendarEvent } from '@shared/ipc'
-import { MEETING_COUNTDOWN_IPC } from '@shared/meeting-countdown'
+import { MEETING_COUNTDOWN_IPC, MEETING_COUNTDOWN_STALE_MS } from '@shared/meeting-countdown'
 import { QA_MEETING_COUNTDOWN_CHANNEL } from '../ipc/meeting-countdown-qa'
+import { latchOverlayDismissal } from './countdown-dismissal'
+import { AUTOSTART_CONFIRM_MS } from './meeting-autostart'
 import { createMeetingAutoStartHost, type MeetingAutoStartHost } from './meeting-autostart-host'
 
 const realPlatform = process.platform
@@ -390,6 +392,110 @@ describe('createMeetingAutoStartHost', () => {
         overlay.ack()
         fireCountdown()
         expect(toggleListen).toHaveBeenCalledTimes(1)
+      })
+    })
+
+    describe('the window latch', () => {
+      /** The overlay window with the latch wired the way createWindow wires it. */
+      const withWindow = () => {
+        const h = makeHost()
+        const win = new EventEmitter()
+        const state = { resting: false }
+        latchOverlayDismissal(win, { rested: () => state.resting, dismissed: () => h.host.noteCountdownHidden() })
+        return { ...h, win, state }
+      }
+      const paths: Array<[string, 'hide' | 'resize' | 'move', boolean]> = [
+        ['the top-center toggle hides the window', 'hide', false],
+        ['the renderer Hide hides the window', 'hide', false],
+        ['the window collapses to the pill', 'resize', true],
+        ['closing Settings parks the window', 'resize', true],
+        ['a layout change parks the window', 'move', true]
+      ]
+
+      it.each(paths)('starts nothing when %s and it shows again before the next check', (_n, event, rested) => {
+        const { host, toggleListen, overlay, win, state, pin } = withWindow()
+        host.onEventStart(meeting())
+        overlay.ack()
+        state.resting = rested
+        win.emit(event)
+        state.resting = false
+        fireCountdown()
+        expect(toggleListen).not.toHaveBeenCalled()
+        expect(notShownNotices()).toHaveLength(0)
+        expect(pin.on).toBe(false)
+      })
+
+      it('starts nothing when the window is minimized and restored between two checks', () => {
+        const { host, toggleListen, overlay, win } = withWindow()
+        host.onEventStart(meeting())
+        overlay.ack()
+        win.emit('minimize')
+        fireCountdown()
+        expect(toggleListen).not.toHaveBeenCalled()
+      })
+
+      it('does not cancel the countdown with the hide that came before the overlay confirmed it', () => {
+        const { host, toggleListen, overlay, win } = withWindow()
+        host.onEventStart(meeting())
+        win.emit('hide')
+        overlay.ack()
+        fireCountdown()
+        expect(toggleListen).toHaveBeenCalledTimes(1)
+      })
+
+      it('lets a window that only moves or resizes while open run the countdown to the start', () => {
+        const { host, toggleListen, overlay, win } = withWindow()
+        host.onEventStart(meeting())
+        overlay.ack()
+        win.emit('resize')
+        win.emit('move')
+        fireCountdown()
+        expect(toggleListen).toHaveBeenCalledTimes(1)
+      })
+    })
+
+    describe('every manual start goes through acceptToggle or noteStartRequested', () => {
+      /** An auto start delivered but not active at the deadline: it is late, and no clock limit applies to it. */
+      const lateStart = () => {
+        const state = { recording: false }
+        const h = makeHost(undefined, { isRecording: () => state.recording })
+        const ev = meeting()
+        h.host.onEventStart(ev)
+        h.overlay.ack()
+        fireCountdown()
+        h.host.noteDelivered()
+        // The last one: the start's own wait, scheduled after the one that forgets the ended countdown.
+        scheduled
+          .filter((t) => t.delayMs === AUTOSTART_CONFIRM_MS && !t.cancelled)
+          .at(-1)
+          ?.run()
+        return { ...h, ev, state }
+      }
+      const startedNotices = (): unknown[] => shown.filter((n) => n.title === 'Métis started recording')
+      const takeovers: Array<[string, (h: ReturnType<typeof lateStart>) => void]> = [
+        ['the record shortcut', (h) => void h.host.acceptToggle()],
+        ['the renderer', (h) => h.host.noteStartRequested()]
+      ]
+
+      it('announces a late auto start that nobody took over, however long it took', () => {
+        const h = lateStart()
+        h.state.recording = true
+        h.host.noteListening(true)
+        expect(startedNotices()).toHaveLength(1)
+      })
+
+      it.each(takeovers)('%s starting a recording drops the late auto start: no notice, no stop', (_n, take) => {
+        const h = lateStart()
+        take(h)
+        h.state.recording = true
+        h.host.noteListening(true)
+        h.host.stopIfAuto(`${h.ev.subject}@${h.ev.start}`)
+        expect(startedNotices()).toHaveLength(0)
+        expect(h.toggleListen).toHaveBeenCalledTimes(1)
+      })
+
+      it('keeps the overlay and the controller on the same confirmation window', () => {
+        expect(MEETING_COUNTDOWN_STALE_MS).toBe(AUTOSTART_CONFIRM_MS)
       })
     })
 

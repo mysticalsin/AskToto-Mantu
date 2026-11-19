@@ -1,8 +1,9 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import type { MeetingCountdownNotice } from '@shared/meeting-countdown'
+import { MEETING_COUNTDOWN_STALE_MS, type MeetingCountdownNotice } from '@shared/meeting-countdown'
 import {
   ackOnceVisible,
+  dropStaleCountdown,
   followMeetingCountdown,
   MeetingCountdownToast,
   watchCountdownHidden
@@ -77,6 +78,24 @@ describe('followMeetingCountdown', () => {
     f.stop()
     expect(f.offShow).toHaveBeenCalledTimes(1)
     expect(f.offEnd).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('dropStaleCountdown', () => {
+  const state = { id: 'c1', subject: 'Sync', endsAt: 10_000 }
+
+  it('keeps a countdown through its end time and the whole confirmation window after it', () => {
+    expect(dropStaleCountdown(state, 9_000)).toBe(state)
+    expect(dropStaleCountdown(state, 10_000)).toBe(state)
+    expect(dropStaleCountdown(state, 10_000 + MEETING_COUNTDOWN_STALE_MS)).toBe(state)
+  })
+
+  it('drops it once the window has passed, so a lost end push never leaves the bar forced open', () => {
+    expect(dropStaleCountdown(state, 10_000 + MEETING_COUNTDOWN_STALE_MS + 1)).toBeNull()
+  })
+
+  it('has nothing to drop without a countdown', () => {
+    expect(dropStaleCountdown(null, 99_000)).toBeNull()
   })
 })
 

@@ -192,10 +192,14 @@ describe('right-edge session: the Reader (M2-0202 S3, RE-P01 Reader rows)', () =
       expect(quiet.retries()).toBe(0)
     })
 
-    it('an explicit park is allowed under the pin and releases it: that is the owner dismissing it', () => {
+    it('an explicit park is allowed under the pin but only the committed park releases it', () => {
       const h = session()
       h.s.hold(true)
       expect(h.s.parkAllowed('explicit')).toBe(true)
+      // Allowed is not parked: a park that did not happen must leave the countdown pinned.
+      expect(h.s.held()).toBe(true)
+      expect(h.s.parkAllowed('pointer-leave')).toBe(false)
+      h.s.hold(false)
       expect(h.s.held()).toBe(false)
     })
 
