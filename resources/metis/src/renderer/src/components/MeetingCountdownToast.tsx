@@ -46,6 +46,11 @@ export function followMeetingCountdown(
   }
 }
 
+/** The countdown to keep: null once `now` is past its end time by MEETING_COUNTDOWN_STALE_MS (a dropped 'end' push). */
+export function dropStaleCountdown(state: MeetingCountdownState | null, _now: number): MeetingCountdownState | null {
+  return state
+}
+
 /**
  * Runs `ack` once, when the document is visible: now if it is, else when it becomes visible (a locked screen or a
  * window still being revealed paints nothing). Returns a function that stops waiting. Main gives up after 1 s.

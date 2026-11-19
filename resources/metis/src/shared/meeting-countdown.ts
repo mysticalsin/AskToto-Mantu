@@ -1,5 +1,11 @@
 import { z } from 'zod'
 
+/**
+ * How long after its end time a countdown the overlay still shows is dropped by the overlay itself: a lost 'end' push
+ * must never leave the bar forced open. It is the time main allows a start to become active (AUTOSTART_CONFIRM_MS).
+ */
+export const MEETING_COUNTDOWN_STALE_MS = 15_000
+
 /** The overlay's 5 s auto record countdown, kept out of ipc.ts so that file does not grow. */
 export const MEETING_COUNTDOWN_IPC = {
   /** Main to renderer: show the countdown with a Cancel button. Payload: MeetingCountdownNotice. */
