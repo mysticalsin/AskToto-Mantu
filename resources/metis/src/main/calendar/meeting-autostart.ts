@@ -8,6 +8,8 @@ export const AUTOSTART_GRACE_MS = 5 * 60_000
 export const AUTOSTART_CONFIRM_MS = 15_000
 /** How long the owner can cancel an automatic start before it runs. */
 export const AUTOSTART_COUNTDOWN_MS = 5_000
+/** How often the notice checks that auto record is still switched on. */
+const COUNTDOWN_WATCH_MS = 1_000
 
 export interface MeetingAutoStartDeps {
   now: () => number
@@ -25,9 +27,12 @@ export interface MeetingAutoStartDeps {
   notifyStarted: (subject: string, stop: () => void) => void
   /**
    * Tells the owner a recording starts in 5 s and hands over Cancel. When given, every automatic start waits that
-   * long first; cancelling starts nothing and marks the meeting handled.
+   * long first; cancelling starts nothing and marks the meeting handled. Cancel after the 5 s ends this meeting's
+   * recording. Returns false when the notice did not reach the screen: then nothing starts.
    */
-  countdown?: (subject: string, cancel: () => void) => void
+  countdown?: (subject: string, cancel: () => void) => boolean
+  /** The owner is still signed in. Checked again when the 5 s end. */
+  signedIn?: () => boolean
   notifyBlocked: () => void
   warn: (message: string) => void
 }
@@ -69,15 +74,27 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
   let pending: Pending | null = null
   // True only inside this module's own start(), so acceptToggle can tell it from a shortcut toggle.
   let sending = false
-  // The 5 s notice before an automatic start: the meeting it announces and the wakeup that ends it.
-  let counting: { key: string; cancelTimer: () => void } | null = null
+  // The 5 s notice before an automatic start: the meeting it announces, the wakeup that ends it and the
+  // wakeup that watches the switch.
+  let counting: { key: string; cancelTimer: () => void; cancelWatch: () => void } | null = null
 
   /** Ends the notice without starting. The meeting counts as handled when the owner (or a manual start) chose that. */
   function endCountdown(markHandled: boolean): void {
     if (!counting) return
     if (markHandled) handled.add(counting.key)
     counting.cancelTimer()
+    counting.cancelWatch()
     counting = null
+  }
+
+  /** Turning auto record off while the notice is up ends it, so the notice never promises a recording that will not come. */
+  function watchSwitch(key: string): void {
+    if (counting?.key !== key) return
+    counting.cancelWatch = deps.schedule(() => {
+      if (counting?.key !== key) return
+      if (deps.enabled()) watchSwitch(key)
+      else endCountdown(false)
+    }, COUNTDOWN_WATCH_MS)
   }
 
   const keyOf = (ev: CalendarEvent): string => `${ev.subject}@${ev.start}`
@@ -158,16 +175,25 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
       }
       const key = keyOf(ev)
       const cancelTimer = deps.schedule(() => {
+        counting?.cancelWatch()
         counting = null
         handled.add(key)
-        // The owner may have changed their mind, or started a recording, while the notice was up.
-        if (!deps.enabled() || pending || deps.isRecording() || deps.isSpeechLeaseActive()) return
+        // The owner may have changed their mind, signed out or started a recording while the notice was up.
+        if (!deps.enabled() || (deps.signedIn && !deps.signedIn()) || !eligibleForAutoStart(ev, deps.now())) return
+        if (pending || deps.isRecording() || deps.isSpeechLeaseActive()) return
         begin(ev, false)
       }, AUTOSTART_COUNTDOWN_MS)
-      counting = { key, cancelTimer }
-      deps.countdown(ev.subject, () => {
+      counting = { key, cancelTimer, cancelWatch: () => {} }
+      watchSwitch(key)
+      const shown = deps.countdown(ev.subject, () => {
+        // After the 5 s the recording is running or starting: Cancel then ends this meeting's recording.
         if (counting?.key === key) endCountdown(true)
+        else api.stopIfAuto(key)
       })
+      if (!shown) {
+        endCountdown(true)
+        deps.warn('[meeting-autostart] the countdown notice was not shown, so the recording was not started')
+      }
     },
     /** The recording ended. A start still pending is not touched: it has not become a recording yet. */
     noteStopped(): void {

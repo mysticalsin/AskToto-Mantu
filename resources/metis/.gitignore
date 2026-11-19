@@ -155,4 +155,8 @@ operator/backups/
 
 # Private planning and working records (not application source)
 .codex-plans/
+
+# QA run output and its debug script
+.qa-out/
+.qa-out-pages.mjs
 .codex-plan-*.md

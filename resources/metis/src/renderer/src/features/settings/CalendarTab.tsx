@@ -196,7 +196,7 @@ export function CalendarTab({
       <Section title="Notifications" icon={Bell}>
         <ToggleRow
           label="Meeting alerts"
-          on={alerts.on}
+          on={alerts.on && !needsMicrosoft}
           onChange={(v) => void patch({ meetingNotifications: v })}
           disabled={alertsManaged || needsMicrosoft}
           managedChip={alertsManaged}
@@ -207,7 +207,7 @@ export function CalendarTab({
         <ToggleRow
           label="Auto record meetings"
           desc="Start recording when a calendar meeting begins. Needs Microsoft sign-in."
-          on={settings.meetingAutoRecord ?? true}
+          on={(settings.meetingAutoRecord ?? true) && !needsMicrosoft}
           onChange={(v) => void patch({ meetingAutoRecord: v })}
           disabled={autoRecordManaged || needsMicrosoft}
           managedChip={autoRecordManaged}
@@ -217,7 +217,7 @@ export function CalendarTab({
         {needsMicrosoft && (
           <div className="flex items-center justify-between gap-3">
             <span id={needsMicrosoftId} className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-              Connect Microsoft to turn this on.
+              Works once Microsoft is connected.
             </span>
             <button
               type="button"

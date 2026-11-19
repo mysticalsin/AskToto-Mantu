@@ -1,4 +1,5 @@
 import type { PermissionStatus } from '@shared/ipc'
+import { requireAuth } from '../auth'
 import { getNativeSpeechPermissions } from '../platform-perms'
 import { scheduleAutoStartDeadline } from '../infra/scheduler/autostart-deadline'
 import { mainLog } from '../logger'
@@ -34,11 +35,13 @@ export function createMeetingAutoStartHost(host: MeetingAutoStartHost): ReturnTy
 } {
   const quiet = createRecordingQuiet(Date.now)
   const enabled = (): boolean => getSettings().meetingAutoRecord
-  const notify = (title: string, body: string, extra: Partial<QuietNotification> = {}): void => {
+  /** True when the notification reached the OS: it is never held back, but it is dropped where unsupported. */
+  const notify = (title: string, body: string, extra: Partial<QuietNotification> = {}): boolean => {
     try {
-      showQuietNotification({ title, body, directRequest: true, onClick: host.reveal, ...extra })
+      return showQuietNotification({ title, body, directRequest: true, onClick: host.reveal, ...extra }) === 'allow'
     } catch {
       /* notifications may be blocked by the OS */
+      return false
     }
   }
   const controller = createMeetingAutoStart({
@@ -69,10 +72,11 @@ export function createMeetingAutoStartHost(host: MeetingAutoStartHost): ReturnTy
     countdown: (subject, cancel) => {
       // Action buttons exist on macOS only; elsewhere the click is the Cancel.
       const buttons = process.platform === 'darwin'
-      notify(`Recording starts in 5 s: ${subject}`, buttons ? 'Press Cancel to skip it.' : 'Click to cancel.', {
+      return notify(`Recording starts in 5 s: ${subject}`, buttons ? 'Press Cancel to skip it.' : 'Click to cancel.', {
         ...(buttons ? { actions: [{ text: 'Cancel' }], onAction: cancel } : { onClick: cancel })
       })
     },
+    signedIn: requireAuth,
     notifyBlocked: () =>
       notify(
         'Métis could not auto record',
