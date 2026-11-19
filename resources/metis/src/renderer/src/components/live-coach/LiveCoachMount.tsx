@@ -86,7 +86,7 @@ export function LiveCoachMount({
   onOpenPrivacySettings
 }: LiveCoachMountProps): JSX.Element | null {
   const { state } = coach
-  if (!listening || stopping || minimized) return null
+  if (!(listening || coach.harness === true) || stopping || minimized) return null
   if (coach.consentNeeded) {
     return <CoachConsentGate onAccept={() => coach.answerConsent(true)} onRefuse={() => coach.answerConsent(false)} />
   }

@@ -7,6 +7,12 @@ import {
   type ShareSignal
 } from '../../ipc/live-coach-qa-ipc'
 import type { AuthorizeSender } from '../../ipc/sender-auth'
+import { installScreenShareReader, type QuietPolicyInput } from '../../quiet-policy'
+
+const SHARE_READINGS: Record<'sharing' | 'none', QuietPolicyInput['screenShare']> = {
+  sharing: { available: true, state: 'sharing' },
+  none: { available: true, state: 'not-sharing' }
+}
 
 export { QA_CHANNELS } from '../../ipc/live-coach-qa-ipc'
 export type { QaHarnessState, QaLine, ShareSignal }
@@ -33,6 +39,7 @@ export function createQaHarness(): QaHarness {
     },
     setShareSignal(signal) {
       share = signal
+      installScreenShareReader(signal === 'unknown' ? null : () => SHARE_READINGS[signal])
     },
     state: () => ({ lines, seeded, share }),
     register: (deps) => registerLiveCoachQaIpc({ ...deps, controls: harness })

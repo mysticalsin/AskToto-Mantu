@@ -7,7 +7,7 @@ import {
   type CoachAnalyzeResult
 } from '../shared/live-coach/analysis'
 import { ConsentReplySchema, type ConsentState } from '../shared/live-coach/consent'
-import type { QaEvent, QaLine, ShareSignal } from '../shared/live-coach/qa'
+import { QA_CHANNELS, QA_EVENT_SOURCE, type QaEvent, type QaLine, type ShareSignal } from '../shared/live-coach/qa'
 
 /** Dev QA bridge: puts the page into a harness meeting and feeds it. It exists only when main answered the probe. */
 export interface LiveCoachQaApi {
@@ -18,27 +18,51 @@ export interface LiveCoachQaApi {
   state(): Promise<unknown>
 }
 
-/** Not wired yet. */
-export function createLiveCoachQaApi(
-  _ipc: Pick<IpcRenderer, 'invoke'>,
-  _post: (event: QaEvent) => void
-): LiveCoachQaApi {
+const QA_PROBES = 15
+const QA_PROBE_GAP_MS = 1000
+
+/**
+ * A meeting event reaches the coach hook as a window message, which crosses the preload boundary. Lines are
+ * delivered only after main validated and kept them, so the page never sees a line the harness refused.
+ */
+export function createLiveCoachQaApi(ipc: Pick<IpcRenderer, 'invoke'>, post: (event: QaEvent) => void): LiveCoachQaApi {
+  const reply = async (channel: string, arg: unknown): Promise<{ ok: boolean }> => {
+    const answer = (await ipc.invoke(channel, arg)) as { ok?: boolean } | undefined
+    return { ok: answer?.ok === true }
+  }
   return {
-    start: () => {},
-    stop: () => {},
-    feed: async () => ({ ok: false }),
-    share: async () => ({ ok: false }),
-    state: async () => undefined
+    start: () => post({ source: QA_EVENT_SOURCE, type: 'start' }),
+    stop: () => post({ source: QA_EVENT_SOURCE, type: 'stop' }),
+    async feed(lines) {
+      const result = await reply(QA_CHANNELS.feed, lines)
+      if (result.ok) post({ source: QA_EVENT_SOURCE, type: 'lines', lines })
+      return result
+    },
+    share: (signal) => reply(QA_CHANNELS.share, signal),
+    state: () => ipc.invoke(QA_CHANNELS.state)
   }
 }
 
-/** Not wired yet. */
+/**
+ * Asks main whether the harness is on and exposes the bridge only on a yes. A packaged build or an unset flag has no
+ * handler, so every probe fails and nothing is ever exposed.
+ */
 export async function exposeLiveCoachQa(
-  _ipc: Pick<IpcRenderer, 'invoke'>,
-  _expose: (api: LiveCoachQaApi) => void,
-  _post: (event: QaEvent) => void,
-  _wait?: (ms: number) => Promise<void>
-): Promise<void> {}
+  ipc: Pick<IpcRenderer, 'invoke'>,
+  expose: (api: LiveCoachQaApi) => void,
+  post: (event: QaEvent) => void,
+  wait: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+): Promise<void> {
+  for (let attempt = 0; attempt < QA_PROBES; attempt += 1) {
+    try {
+      const answer = (await ipc.invoke(QA_CHANNELS.enabled)) as { ok?: boolean } | undefined
+      if (answer?.ok === true) return expose(createLiveCoachQaApi(ipc, post))
+    } catch {
+      // No handler, or no owner yet: ask again shortly.
+    }
+    await wait(QA_PROBE_GAP_MS)
+  }
+}
 
 /** Live coach bridge. Replies are re-validated here; anything unexpected is a failed check, and the coach stays off. */
 export function createLiveCoachPreloadApi(ipc: Pick<IpcRenderer, 'invoke'>): {
