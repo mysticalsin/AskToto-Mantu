@@ -3,6 +3,7 @@ import { MeetingOpenErrorToast } from './MeetingOpenErrorToast'
 import { NewMeetingToast } from './NewMeetingToast'
 import { OperatorGateToast } from './OperatorGateToast'
 import { RecoveredDraftToast } from './RecoveredDraftToast'
+import { MeetingCountdownToast, useMeetingCountdown } from './MeetingCountdownToast'
 import { RecordingConsentReminder } from './RecordingConsentReminder'
 import { ShortcutFailureToast, useShortcutFailureToast } from './ShortcutFailureToast'
 import { UpdateReadyToast } from './UpdateReadyToast'
@@ -23,6 +24,7 @@ export const DIRECT_TOAST_COMPONENTS = [
   'VisibilityToast',
   'MeetingOpenErrorToast',
   'OperatorGateToast',
+  'MeetingCountdownToast',
   'RecordingConsentReminder'
 ] as const
 
@@ -59,6 +61,7 @@ export interface OverlayToastsProps {
 export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
   const { updateReady } = props
   const shortcutToast = useShortcutFailureToast()
+  const meetingCountdown = useMeetingCountdown()
   const [quietPolicy, setQuietPolicy] = useState<QuietPolicy | null>(null)
   const [deferredBatch, setDeferredBatch] = useState<QuietDeferredBatch | null>(null)
   const offeredWhileQuiet = useRef(false)
@@ -129,6 +132,7 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
       <VisibilityToast state={props.visibilityToast} onDismiss={props.onDismissVisibility} />
       <MeetingOpenErrorToast message={props.openMeetingError} onDismiss={props.onDismissOpenMeetingError} />
       <OperatorGateToast message={props.operatorGateNotice} onDismiss={props.onDismissOperatorGate} />
+      <MeetingCountdownToast countdown={meetingCountdown.countdown} onCancel={meetingCountdown.cancel} />
       <ShortcutFailureToast
         message={nextQuietToast === 'shortcut' ? shortcutToast.message : null}
         onOpenShortcuts={props.onOpenShortcuts}
@@ -179,6 +183,7 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
       !!props.visibilityToast ||
       !!props.openMeetingError ||
       !!props.operatorGateNotice ||
+      !!meetingCountdown.countdown ||
       !!shortcutToast.message)
   return (
     <div

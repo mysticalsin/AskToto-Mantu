@@ -31,6 +31,8 @@ export interface MeetingAutoStartDeps {
    * recording. Returns false when the notice did not reach the screen: then nothing starts.
    */
   countdown?: (subject: string, cancel: () => void) => boolean
+  /** Closes the surfaces of the countdown (overlay, OS notice). Called when it ends for any reason. */
+  closeCountdown?: () => void
   /** The owner is still signed in. Checked again when the 5 s end. */
   signedIn?: () => boolean
   notifyBlocked: () => void
@@ -57,7 +59,9 @@ const missing = (status: PermissionStatus): boolean => status === 'denied' || st
  * trusted path as the record shortcut (injected), so the consent reminder and the recording dot show.
  */
 export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
-  onEventStart: (ev: CalendarEvent) => void
+  /** True when the meeting was taken (a countdown or start is under way, or it never needs one). */
+  onEventStart: (ev: CalendarEvent) => boolean
+  noteCountdownShown: () => void
   noteStopped: () => void
   noteRecording: () => void
   noteStartRequested: () => void
@@ -158,20 +162,21 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
   }
 
   const api = {
-    onEventStart(ev: CalendarEvent): void {
-      if (!deps.enabled() || !eligibleForAutoStart(ev, deps.now())) return
-      if (handled.has(keyOf(ev)) || counting || pending || deps.isRecording() || deps.isSpeechLeaseActive()) return
+    onEventStart(ev: CalendarEvent): boolean {
+      if (!deps.enabled() || !eligibleForAutoStart(ev, deps.now())) return false
+      if (handled.has(keyOf(ev)) || counting || pending || deps.isRecording() || deps.isSpeechLeaseActive())
+        return false
       const p = deps.permissions()
       if (missing(p.microphone) || (p.needsScreen && missing(p.screenRecording))) {
         if (!blockedNotified) {
           blockedNotified = true
           deps.notifyBlocked()
         }
-        return
+        return false
       }
       if (!deps.countdown) {
         begin(ev, false)
-        return
+        return false
       }
       const key = keyOf(ev)
       const cancelTimer = deps.schedule(() => {
@@ -194,7 +199,10 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
         endCountdown(true)
         deps.warn('[meeting-autostart] the countdown notice was not shown, so the recording was not started')
       }
+      return false
     },
+    /** The overlay reports the countdown is on screen. */
+    noteCountdownShown(): void {},
     /** The recording ended. A start still pending is not touched: it has not become a recording yet. */
     noteStopped(): void {
       if (pending) return

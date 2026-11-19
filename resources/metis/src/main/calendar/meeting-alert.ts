@@ -31,7 +31,7 @@ export interface MeetingAlertDeps {
   /** The meetingAutoRecord setting. The tick also runs for it when meeting alerts are off. */
   autoStartEnabled?: () => boolean
   /** Called once per event, on the first poll where its start (within the late-join grace) has been reached. */
-  onEventStart?: (ev: CalendarEvent) => void
+  onEventStart?: (ev: CalendarEvent) => boolean
   warn: (message: string, error?: unknown) => void
 }
 

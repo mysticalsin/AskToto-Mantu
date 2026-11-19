@@ -5,6 +5,7 @@ import { scheduleAutoStartDeadline } from '../infra/scheduler/autostart-deadline
 import { mainLog } from '../logger'
 import { showQuietNotification } from '../quiet-output'
 import { getSettings } from '../store'
+import type { MeetingCountdownIpcDeps } from '../ipc/meeting-countdown-ipc'
 import type { MeetingAlertDeps } from './meeting-alert'
 import { createMeetingAutoStart } from './meeting-autostart'
 import { createRecordingQuiet } from './recording-quiet'
@@ -18,6 +19,11 @@ export interface MeetingAutoStartHost {
   toggleListen: () => void
   /** Reveals the overlay without taking focus. */
   reveal: () => void
+  /** The overlay countdown channels: its answers come in over ipc, the countdown goes out through send. */
+  ipc?: Pick<MeetingCountdownIpcDeps, 'ipcMain' | 'assertMainWindow'>
+  send?: (channel: string, payload: unknown) => void
+  /** Defaults to the running platform. */
+  platform?: NodeJS.Platform
 }
 
 /**

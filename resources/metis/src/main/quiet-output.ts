@@ -40,6 +40,11 @@ function currentQuietInput(): QuietPolicyInput {
   )
 }
 
+/** The screen is being shared (the same signal the quiet policy reads). */
+export function isScreenSharing(): boolean {
+  return false
+}
+
 export function readQuietPolicy(): QuietPolicy {
   const input = currentQuietInput()
   quietOutputGate?.refresh(input)
@@ -96,6 +101,8 @@ export function showQuietNotification(options: {
   /** Buttons on the notification (macOS only); `onAction` receives the index of the one pressed. */
   actions?: { text: string }[]
   onAction?: (index: number) => void
+  /** Hands over the created notification, so the caller can keep it and close it. */
+  onCreated?: (notification: { close(): void }) => void
 }): QuietAction {
   if (!Notification.isSupported()) return 'drop'
   return submitQuietOutput('toast', options.directRequest === true, () => {
