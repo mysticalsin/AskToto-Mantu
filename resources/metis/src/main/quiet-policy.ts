@@ -104,6 +104,9 @@ export function readOsFocusSignal(): { voice: QuietFocusSignal; text: QuietFocus
   return { voice: 'unknown', text: 'unknown' }
 }
 
+/** The one place a share signal can be supplied. Only the dev QA harness calls it. Not wired yet. */
+export function installScreenShareReader(_reader: (() => QuietPolicyInput['screenShare']) | null): void {}
+
 /** No cross-app sharing signal is wired on either OS. UNKNOWN is assumed not-sharing only while unavailable. */
 export function readScreenShareSignal(): QuietPolicyInput['screenShare'] {
   return { available: false, state: 'unknown' }

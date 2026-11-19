@@ -13,6 +13,7 @@ import { type ConsentState, coachMayRun, meetingKeyOf } from '@shared/live-coach
 import { speechLines } from '@shared/live-coach/pace'
 import { CHECKLIST_ITEMS, INTENSITY } from '@shared/live-coach/types'
 import type { TranscriptLine } from '@shared/transcript-line'
+import { harnessInput, useCoachHarness } from './use-coach-harness'
 import { recognizerFailed, transcriptHealth } from './transcript-health'
 
 const TICK_MS = 1000
@@ -56,6 +57,8 @@ export interface LiveCoachApi {
   /** The coach is on and this meeting has no recorded yes or no yet: the consent gate shows and nothing else does. */
   consentNeeded: boolean
   answerConsent(accepted: boolean): void
+  /** A QA harness meeting is standing in for the recording: the mount shows the coach although nothing is listening. */
+  harness?: boolean
 }
 
 export interface LiveCoachInput {
@@ -102,7 +105,10 @@ function shown(s: CoachState): string {
  * cheap tier runs every 5 to 15 s (by level) to tick the checklist and fill the capture list; when it cannot, the
  * local cues keep working.
  */
-export function useLiveCoach(i: LiveCoachInput): LiveCoachApi {
+export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
+  const harness = useCoachHarness()
+  const harnessOn = harness !== null
+  const i = harness ? harnessInput(real, harness) : real
   const [state, setState] = useState<CoachState>(initialCoachState)
   const [userPaused, setUserPaused] = useState(false)
   /** `loading` until main has answered for this meeting, so a decision already recorded never flashes the gate. */
@@ -313,7 +319,16 @@ export function useLiveCoach(i: LiveCoachInput): LiveCoachApi {
   // Without a recorded yes the coach is off to every reader, whatever the engine last held.
   const exposed = accepted ? state : NOT_ASKED
   return useMemo(
-    () => ({ state: exposed, done, notUseful, togglePause, userPaused, consentNeeded, answerConsent }),
-    [exposed, done, notUseful, togglePause, userPaused, consentNeeded, answerConsent]
+    () => ({
+      state: exposed,
+      done,
+      notUseful,
+      togglePause,
+      userPaused,
+      consentNeeded,
+      answerConsent,
+      harness: harnessOn
+    }),
+    [exposed, done, notUseful, togglePause, userPaused, consentNeeded, answerConsent, harnessOn]
   )
 }

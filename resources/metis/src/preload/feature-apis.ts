@@ -1,4 +1,4 @@
-import type { IpcRenderer } from 'electron'
+import { contextBridge, type IpcRenderer } from 'electron'
 import { createCloudSpeechPreloadApi } from './cloud-speech'
 import { createCommandConfirmPreloadApi } from './command-confirm'
 import { createTranscriptRevisionPreloadApi } from './transcript-revision'
@@ -43,11 +43,17 @@ import { createMeetingParticipantPreloadApi } from './meeting-participant'
 import { createCallTypePreloadApi } from './call-type'
 import { createBrainGovernancePreloadApi } from './brain-governance'
 import { createDealDecisionPreloadApi } from './deal-decision'
-import { createLiveCoachPreloadApi } from './live-coach'
+import { createLiveCoachPreloadApi, exposeLiveCoachQa } from './live-coach'
 import { createSignInCancelPreloadApi } from './sign-in-cancel'
 
 /** The preload bridges that are one self-contained feature each, composed here so index.ts stays under its size cap. */
 export function createFeaturePreloadApis(ipc: IpcRenderer) {
+  const page = globalThis as typeof globalThis & { postMessage(message: unknown, origin: string): void }
+  void exposeLiveCoachQa(
+    ipc,
+    (api) => contextBridge.exposeInMainWorld('totoQa', api),
+    (event) => page.postMessage(event, '*')
+  )
   return {
     ...createCloudSpeechPreloadApi(ipc),
     ...createTranscriptRevisionPreloadApi(ipc),

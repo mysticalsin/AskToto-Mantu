@@ -1,15 +1,11 @@
 import type { IpcMain } from 'electron'
 import { z } from 'zod'
 import { COACH_WINDOW_MAX_LINES } from '@shared/live-coach/analysis'
+import { QA_CHANNELS, type QaLine, type ShareSignal } from '@shared/live-coach/qa'
 import type { AuthorizeSender, SenderEventLike } from './sender-auth'
 
-export type ShareSignal = 'sharing' | 'none' | 'unknown'
-
-export interface QaLine {
-  speaker: 'you' | 'them'
-  text: string
-  t: number
-}
+export { QA_CHANNELS }
+export type { QaLine, ShareSignal }
 
 export interface QaHarnessState {
   lines: readonly QaLine[]
@@ -24,14 +20,6 @@ export interface QaControls {
   setShareSignal(signal: ShareSignal): void
   state(): QaHarnessState
 }
-
-/** Channels the harness owns. All of them require the owner and the main window's top frame. */
-export const QA_CHANNELS = {
-  feed: 'live-coach-qa:feed',
-  seed: 'live-coach-qa:seed',
-  share: 'live-coach-qa:share',
-  state: 'live-coach-qa:state'
-} as const
 
 const FeedSchema = z
   .array(z.object({ speaker: z.enum(['you', 'them']), text: z.string().max(600), t: z.number() }).strict())
@@ -80,5 +68,7 @@ export function registerLiveCoachQaIpc(deps: {
       return { ok: true }
     }) as never
   )
+  // The preload bridge asks this once: a yes is the only thing that makes the dev bridge appear in the page.
+  ipcMain.handle(QA_CHANNELS.enabled, guarded('live-coach-qa.enabled', () => ({ ok: true })) as never)
   ipcMain.handle(QA_CHANNELS.state, guarded('live-coach-qa.state', () => controls.state()) as never)
 }

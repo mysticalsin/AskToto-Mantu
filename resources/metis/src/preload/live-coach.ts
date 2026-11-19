@@ -7,6 +7,38 @@ import {
   type CoachAnalyzeResult
 } from '../shared/live-coach/analysis'
 import { ConsentReplySchema, type ConsentState } from '../shared/live-coach/consent'
+import type { QaEvent, QaLine, ShareSignal } from '../shared/live-coach/qa'
+
+/** Dev QA bridge: puts the page into a harness meeting and feeds it. It exists only when main answered the probe. */
+export interface LiveCoachQaApi {
+  start(): void
+  stop(): void
+  feed(lines: readonly QaLine[]): Promise<{ ok: boolean }>
+  share(signal: ShareSignal): Promise<{ ok: boolean }>
+  state(): Promise<unknown>
+}
+
+/** Not wired yet. */
+export function createLiveCoachQaApi(
+  _ipc: Pick<IpcRenderer, 'invoke'>,
+  _post: (event: QaEvent) => void
+): LiveCoachQaApi {
+  return {
+    start: () => {},
+    stop: () => {},
+    feed: async () => ({ ok: false }),
+    share: async () => ({ ok: false }),
+    state: async () => undefined
+  }
+}
+
+/** Not wired yet. */
+export async function exposeLiveCoachQa(
+  _ipc: Pick<IpcRenderer, 'invoke'>,
+  _expose: (api: LiveCoachQaApi) => void,
+  _post: (event: QaEvent) => void,
+  _wait?: (ms: number) => Promise<void>
+): Promise<void> {}
 
 /** Live coach bridge. Replies are re-validated here; anything unexpected is a failed check, and the coach stays off. */
 export function createLiveCoachPreloadApi(ipc: Pick<IpcRenderer, 'invoke'>): {
