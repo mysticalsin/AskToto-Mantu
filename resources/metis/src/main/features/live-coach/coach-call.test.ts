@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { COACH_DIGEST_MAX_CHARS, type CoachAnalyzeRequest } from '@shared/live-coach/analysis'
 import { DEFAULT_SETTINGS, type Settings } from '@shared/ipc'
 import type { ModelPolicyDocument } from '@shared/model-policy'
-import { PROVIDERS, type ProviderId } from '@shared/providers'
+import { CODEX_BASE_MODEL, PROVIDERS, type ProviderId } from '@shared/providers'
 import { pickImportRecapCandidates } from '../../import-recap'
 import {
   type CoachCallDeps,
@@ -242,6 +242,23 @@ describe('createCoachAnalyzeFn', () => {
       const t = build(REPLY, connected, null, ['claude-cli'])
       await expect(t.analyze(request, signal)).resolves.toMatchObject({ kind: 'ok' })
       expect(asked(t).slice(0, 2)).toEqual(['claude-cli', 'dust'])
+    })
+
+    it.each([
+      ['claude-cli', PROVIDERS['claude-cli'].fastModel, 'sonnet'],
+      ['codex-cli', CODEX_BASE_MODEL, 'gpt-5.6-terra']
+    ] as const)('asks %s on its base-tier model, never the thinking model or an empty one', async (id, base, think) => {
+      const t = build(REPLY, {
+        cliConnected: { [id]: true } as Settings['cliConnected'],
+        providerModels: { ...settings().providerModels, [id]: 'synthetic-user-model' },
+        providerModelsThinking: { ...settings().providerModelsThinking, [id]: 'synthetic-think-model' }
+      })
+      await expect(t.analyze(request, signal)).resolves.toMatchObject({ kind: 'ok' })
+      const call = t.createStream.mock.calls[0][0] as StreamOpts
+      expect(call.providerId).toBe(id)
+      expect(call.model).toBe(base)
+      expect(call.model).not.toBe(think)
+      expect(call.model).not.toBe('')
     })
 
     it('starts with the company assistant provider when no tool is connected', async () => {

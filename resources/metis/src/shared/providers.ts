@@ -423,10 +423,7 @@ export const PROVIDER_IDS = Object.keys(PROVIDERS) as ProviderId[]
 /** Filter provider ids to an org data-residency allowlist. A null/undefined allowlist = unrestricted
  *  (ids returned unchanged); otherwise only ids present in the allowlist survive. Used by the onboarding
  *  picker + Settings grid so the UI offers only what the main process will actually let answer. */
-export function filterAllowedProviders(
-  ids: ProviderId[],
-  allowed: string[] | null | undefined
-): ProviderId[] {
+export function filterAllowedProviders(ids: ProviderId[], allowed: string[] | null | undefined): ProviderId[] {
   if (!allowed) return ids
   return ids.filter((id) => allowed.includes(id))
 }
@@ -508,10 +505,7 @@ export function parseDustUrl(input: string): {
     // agent at garbage when a user pasted a chat link. Agent ids appear in the builder path
     // (/builder/agents|assistants/<sId>) or in the ?assistant=/assistantId=/agentId= query params.
     const a = u.pathname.match(/\/builder\/(?:agents|assistants)\/([^/?#]+)/)
-    const qa =
-      u.searchParams.get('assistant') ||
-      u.searchParams.get('assistantId') ||
-      u.searchParams.get('agentId')
+    const qa = u.searchParams.get('assistant') || u.searchParams.get('assistantId') || u.searchParams.get('agentId')
     if (a && a[1] && a[1] !== 'new') out.agentId = a[1]
     else if (qa) out.agentId = qa
   } catch {
@@ -520,11 +514,7 @@ export function parseDustUrl(input: string): {
   return out
 }
 
-export function resolveModel(
-  id: ProviderId,
-  providerModels: Partial<Record<string, string>>,
-  fast = false
-): string {
+export function resolveModel(id: ProviderId, providerModels: Partial<Record<string, string>>, fast = false): string {
   const def = PROVIDERS[id]
   const chosen = providerModels[id]
   if (fast) return chosen || def.fastModel || def.defaultModel || ''
@@ -598,9 +588,7 @@ export function migrateRetiredModelId(id: ProviderId, model: string): string {
 
 /** Whole-map migration for one persisted providerModels-shaped record. Returns the SAME object when
  *  nothing changed, so callers can cheaply detect a no-op and skip a settings rewrite. */
-export function migrateRetiredModelMap(
-  models: Partial<Record<string, string>>
-): Partial<Record<string, string>> {
+export function migrateRetiredModelMap(models: Partial<Record<string, string>>): Partial<Record<string, string>> {
   let changed = false
   const next: Partial<Record<string, string>> = {}
   for (const [providerId, model] of Object.entries(models)) {
@@ -631,17 +619,58 @@ export function resolveModelTier(
   return base || def.fastModel || def.defaultModel || ''
 }
 
-/** Cost/safety guardrail (per Tony): the CLI provider only ever answers as Sonnet in the interactive
- *  ask flow, never Haiku, never Opus, regardless of routeTier's escalation (hard/coding questions,
- *  factcheck, or thinkingMode 'always' would otherwise reach Opus here). The direct Anthropic API
- *  key's base/think tiers are pinned to Haiku/Sonnet so a stray providerModels edit can't drift them.
- *  Deep tier is deliberately EXEMPT on both: that's the Graph extraction pipeline's reserved path to
- *  Opus (brain/ingest.ts and graphify.ts call resolveModelTier directly and never reach this function). */
+/** Codex CLI model ids, fast tier for a normal question and the next tier up for think/deep. The CLI has no
+ *  model list of its own to read, so the interactive ask pins them; a model the account lacks is retried
+ *  once with the other of the two (main/cli-lean.ts); an empty model id still omits `-m`. */
+export const CODEX_BASE_MODEL = 'gpt-6-luna'
+export const CODEX_THINK_MODEL = 'gpt-5.6-terra'
+
+/** Cost/speed guardrail (per Tony): the CLI providers answer a normal question (base tier) with their fastest
+ *  model and "hard thinking" (think/deep) with the next tier up: Haiku/Sonnet for claude-cli, the two Codex
+ *  ids above for codex-cli. Never Opus here, regardless of routeTier's escalation (hard/coding questions,
+ *  factcheck, or thinkingMode 'always' would otherwise reach Opus). The direct Anthropic API key is pinned the
+ *  same way (base Haiku, think and deep Sonnet) so a stray providerModels edit can't drift it. There is no deep
+ *  exemption: graph extraction keeps Opus because brain/ingest.ts and graphify.ts call resolveModelTier
+ *  directly and never reach this function. */
 export function applyInteractiveGuardrail(id: ProviderId, tier: ModelTier, model: string): string {
-  if (id === 'claude-cli') return PROVIDERS['claude-cli'].thinkModel ?? 'sonnet'
-  if (id === 'anthropic' && tier === 'base') return PROVIDERS.anthropic.fastModel
-  if (id === 'anthropic' && tier === 'think') return PROVIDERS.anthropic.thinkModel ?? model
+  if (id === 'claude-cli') {
+    return tier === 'base' ? PROVIDERS['claude-cli'].fastModel : (PROVIDERS['claude-cli'].thinkModel ?? 'sonnet')
+  }
+  if (id === 'codex-cli') return tier === 'base' ? CODEX_BASE_MODEL : CODEX_THINK_MODEL
+  if (id === 'anthropic') {
+    return tier === 'base' ? PROVIDERS.anthropic.fastModel : (PROVIDERS.anthropic.thinkModel ?? model)
+  }
   return model
+}
+
+/** A fleet policy picks the model but never the tier class: base stays on the guardrailed pick (the registry fast
+ *  model when that pick is Opus-class), think and deep never reach an Opus-class id (the guarded model stands in).
+ *  An ask the Worker enforces (Operator-funded) keeps the policy model, since the Worker refuses any other pair,
+ *  except an Opus-class one: that becomes the family's fast model at base and its think model above. */
+export function holdTierClass(
+  id: ProviderId,
+  tier: ModelTier,
+  guarded: string,
+  managed: string,
+  workerEnforced = false
+): string {
+  if (managed === guarded) return managed
+  const { fastModel, thinkModel } = PROVIDERS[id]
+  const opus = /opus/i.test(managed)
+  if (workerEnforced) return opus ? (tier === 'base' ? fastModel : thinkModel) || guarded : managed
+  if (tier !== 'base') return opus ? guarded : managed
+  if (!fastModel) return managed
+  return guarded && !/opus/i.test(guarded) ? guarded : fastModel
+}
+
+/** Dust interactive speed pin: whether an ask is held on the base agent. Think/deep Dust agents run server-side
+ *  orchestration before their first token, so a live suggestion or a vision read never uses them. A normal
+ *  question that asked for depth (think/deep) is the one place the thinking agent is wanted. An explicit
+ *  agent override is never pinned. */
+export function pinsDustBaseAgent(a: { mode: string; tier: ModelTier; agentOverride?: string }): boolean {
+  if (a.agentOverride) return false
+  if (a.mode === 'answer') return a.tier === 'base'
+  return a.mode === 'vision' || a.mode === 'suggest'
 }
 
 /** Is Dust configured with valid credentials right now — independent of whether it's the globally active
@@ -664,10 +693,7 @@ export function isDustReady(
  *  The list passed here must include workspace / published / all views (see listDustAgents). A
  *  view:list-only load can omit managed agents; that is not proof they are gone, so an empty list
  *  stays inconclusive and a merged list that still contains the pin returns false. */
-export function dustStoredAgentMissing(
-  agentId: string,
-  agents: readonly { sId: string }[] | null
-): boolean {
+export function dustStoredAgentMissing(agentId: string, agents: readonly { sId: string }[] | null): boolean {
   if (!agentId) return false
   if (agents === null || agents.length === 0) return false
   return !agents.some((a) => a.sId === agentId)
@@ -701,9 +727,7 @@ export function isSpotlightRefReady(
  * families whose *current* models are multimodal; a rare misclassification degrades gracefully (a
  * text-only agent gets a best-effort answer, or a vision agent is skipped for another vision provider).
  */
-export function dustAgentVision(
-  agent: { modelProviderId?: string; modelId?: string } | null | undefined
-): boolean {
+export function dustAgentVision(agent: { modelProviderId?: string; modelId?: string } | null | undefined): boolean {
   if (!agent) return false
   const provider = (agent.modelProviderId || '').toLowerCase()
   const model = (agent.modelId || '').toLowerCase()

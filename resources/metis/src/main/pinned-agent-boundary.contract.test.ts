@@ -88,13 +88,16 @@ describe('renderer pins Spotlight Ref to Dust but lets the generic follow-up cas
       appSrc.indexOf('const capture = useCallback')
     )
     // The email itself is the base Métis agent: providerOverride 'dust' with NO agentOverride, so a Dust
-    // outage still fails over to a configured cloud provider rather than dead-ending.
-    expect(call).toMatch(/followup\.run\(\{ mode: 'answer', prompt, providerOverride: 'dust' \}\)/)
-    // No-Dust path: plain ask on the active provider — the email recap no longer HARD-requires Dust.
-    expect(call).toMatch(/followup\.run\(\{ mode: 'answer', prompt \}\)/)
+    // outage still fails over to a configured cloud provider rather than dead-ending. The draft comes from
+    // emailRecapAsk, whose request type has no agentOverride key (ask-context.test.ts runs it for real).
+    expect(call).toMatch(
+      /followup\.run\(\{\s*\.\.\.emailRecapAsk\(title, recapText, winsBlock\),\s*\.\.\.\(\w+ \? \{ providerOverride: 'dust' as const \} : \{\}\)\s*\}\)/
+    )
+    // No-Dust path: the plain draft runs on the active provider — the email recap no longer HARD-requires Dust.
     // The email generation must NOT pin an agentOverride — Spotlight Ref is only the wins source, fetched
     // separately (below), never the drafter.
     expect(call).not.toMatch(/followup\.run\([^)]*agentOverride/)
+    expect(call).not.toMatch(/agentOverride/)
   })
 
   it('Spotlight Ref is used ONLY to fetch the success stories, on its own pinned ask', () => {
