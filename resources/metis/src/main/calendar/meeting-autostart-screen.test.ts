@@ -48,6 +48,7 @@ const makePower = () => {
   const power = {
     state: 'active',
     getSystemIdleState: vi.fn(() => power.state),
+    getSystemIdleTime: vi.fn(() => 0),
     on: vi.fn((event: string, fn: () => void) => void events.on(event, fn)),
     emit: (event: string) => void events.emit(event)
   }

@@ -28,11 +28,12 @@ function harness(openExternal: (url: string) => Promise<void> = async () => {}, 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 describe('meetingAlertNotifier', () => {
-  it('titles the notification with the meeting and carries the body', () => {
+  it('uses a neutral title and carries the body: the meeting subject never reaches the notification', () => {
     const h = harness()
     h.notify(event(), 'Starts in 1 minute')
     expect(h.shown).toHaveLength(1)
-    expect(h.shown[0]).toMatchObject({ title: 'Sync', body: 'Starts in 1 minute' })
+    expect(h.shown[0]).toMatchObject({ title: 'Meeting starting soon', body: 'Starts in 1 minute' })
+    expect(JSON.stringify(h.shown[0])).not.toContain('Sync')
   })
 
   it('opens the join link on click and does not reveal', async () => {

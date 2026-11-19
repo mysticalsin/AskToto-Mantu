@@ -125,6 +125,16 @@ describe('createMeetingAlert', () => {
     expect(h.notify).not.toHaveBeenCalled()
   })
 
+  it('still shows the alert when the auto start did not take the meeting', async () => {
+    const h = harness({ autoStartEnabled: () => true })
+    h.onEventStart.mockReturnValue(false)
+    h.fetchToday.mockResolvedValue({ ok: true, events: [event('Sync', h.at(3_000))] })
+    await h.tick()
+    expect(h.onEventStart).toHaveBeenCalledTimes(1)
+    expect(h.notify).toHaveBeenCalledTimes(1)
+    expect(h.notify).toHaveBeenCalledWith(expect.objectContaining({ subject: 'Sync' }), 'Starting now')
+  })
+
   it('drops the warm cache at once when the seat signs out, and does not show its subject', async () => {
     let signedIn = true
     const h = harness({ requireAuth: () => signedIn })

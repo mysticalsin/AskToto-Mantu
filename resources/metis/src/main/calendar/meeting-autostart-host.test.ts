@@ -30,7 +30,10 @@ vi.mock('../quiet-output', () => ({
     return outcome.value
   }
 }))
-vi.mock('../store', () => ({ getSettings: () => ({ meetingAutoRecord: true, audioSource: 'mic' }) }))
+const protection = vi.hoisted(() => ({ value: true }))
+vi.mock('../store', () => ({
+  getSettings: () => ({ meetingAutoRecord: true, audioSource: 'mic', contentProtection: protection.value })
+}))
 
 import type { CalendarEvent } from '@shared/ipc'
 import { MEETING_COUNTDOWN_IPC, MEETING_COUNTDOWN_STALE_MS } from '@shared/meeting-countdown'
@@ -125,7 +128,7 @@ const fireCountdown = (): void => {
 
 /** The notices that say no countdown could be shown. */
 const notShownNotices = (): Array<Record<string, unknown>> =>
-  shown.filter((n) => n.title === 'Métis could not show the recording countdown')
+  shown.filter((n) => n.title === 'Métis did not record this meeting')
 
 /** The OS notification handed back by the n-th showQuietNotification call. */
 const notice = (index: number): { close: ReturnType<typeof vi.fn> } => {
@@ -142,6 +145,7 @@ afterEach(() => {
   outcome.value = 'allow'
   signedIn.value = true
   sharing.value = false
+  protection.value = true
   perms.microphone = 'granted'
   warn.mockClear()
 })
@@ -160,7 +164,7 @@ describe('createMeetingAutoStartHost', () => {
     host.onEventStart(meeting())
     expect(shown).toHaveLength(1)
     expect(shown[0]).toMatchObject({
-      title: 'Recording starts in 5 s: Sync',
+      title: 'Recording starts in 5 s',
       actions: [{ text: 'Cancel' }],
       directRequest: true
     })
@@ -199,7 +203,7 @@ describe('createMeetingAutoStartHost', () => {
     const { host, toggleListen, overlay } = makeHost()
     host.onEventStart(meeting())
     overlay.ack()
-    expect(shown[0].title).toBe('Recording starts in 5 s: Sync')
+    expect(shown[0].title).toBe('Recording starts in 5 s')
     expect(shown[0].actions).toBeUndefined()
     expect(String(shown[0].body)).toContain('Click to cancel')
     ;(shown[0].onClick as () => void)()
@@ -622,7 +626,7 @@ describe('createMeetingAutoStartHost', () => {
       fireCountdown()
       expect(toggleListen).not.toHaveBeenCalled()
       expect(notShownNotices()).toHaveLength(1)
-      expect(String(notShownNotices()[0].body)).toContain('Sync')
+      expect(JSON.stringify(notShownNotices()[0])).not.toContain('Sync')
       host.onEventStart(poll)
       expect(overlay.sent.filter((s) => s.channel === MEETING_COUNTDOWN_IPC.show)).toHaveLength(2)
       fireCountdown()
@@ -698,7 +702,7 @@ describe('createMeetingAutoStartHost', () => {
       startAndConfirm(host, overlay)
       expect(shown[0]).toMatchObject({
         title: 'Métis started recording',
-        body: 'Sync. Click to open Métis.',
+        body: 'Click to open Métis.',
         actions: [{ text: 'Stop' }]
       })
     })
@@ -712,11 +716,12 @@ describe('createMeetingAutoStartHost', () => {
       expect(JSON.stringify(shown[0])).not.toContain('Sync')
     })
 
-    it('offers Stop on Windows too', () => {
+    it('offers no Stop on Windows: the notice says nothing about it', () => {
       setPlatform('win32')
       const { host, overlay } = makeHost()
       startAndConfirm(host, overlay)
-      expect(shown[0].actions).toEqual([{ text: 'Stop' }])
+      expect(shown[0].actions).toBeUndefined()
+      expect(String(shown[0].body)).not.toContain('Stop')
     })
 
     it('keeps a reference to the notice so its Stop handler survives, and drops it when the recording stops', () => {
