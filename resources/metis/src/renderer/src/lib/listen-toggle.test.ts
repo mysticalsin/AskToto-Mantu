@@ -167,4 +167,8 @@ describe('runListenToggle', () => {
     expect(STOP_STILL_FINISHING_MSG).not.toMatch(/—/)
     expect(STOP_STILL_FINISHING_MSG.length).toBeLessThanOrEqual(80)
   })
+
+  it('says the meeting is being saved instead of refusing', () => {
+    expect(STOP_STILL_FINISHING_MSG).toBe('Saving your meeting...')
+  })
 })

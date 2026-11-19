@@ -125,3 +125,29 @@ describe('bundle-response — Access HTML is never a successful bundle', () => {
     expect(bundleKindForUrl('https://github.com/x/y.tar.bz2')).toBe('archive')
   })
 })
+
+describe('UX2 plain speech failure copy', () => {
+  const tagged = (kind: string, message: string): Error =>
+    Object.assign(new Error(message), { name: 'SpeechPackError', kind })
+  const KINDS = ['offline', 'disk', 'tamper', 'captive', 'http', 'cancelled', 'policy']
+
+  it('turns the raw transfer failure into a sentence with a next step', () => {
+    for (const err of [new Error('transfer failed'), ...KINDS.map((kind) => tagged(kind, 'transfer failed'))]) {
+      const message = bundleFailureUserMessage(err)
+      expect(message).not.toMatch(/transfer failed|reinstall|installer/i)
+      expect(message).toMatch(/try again|administrator|restart/i)
+    }
+  })
+
+  it('keeps the disk and login-page remedies for the matching kinds', () => {
+    expect(bundleFailureUserMessage(tagged('disk', 'disk is full'))).toBe(BUNDLE_DISK)
+    expect(bundleFailureUserMessage(tagged('captive', 'redirected to a login page'))).toBe(BUNDLE_GOT_LOGIN_HTML)
+  })
+
+  it('never tells a seller to reinstall, and still reads as a damaged built-in payload', () => {
+    expect(BUNDLE_REPAIR).not.toMatch(/reinstall|installer/i)
+    expect(isRepairRequiredBundleMessage(BUNDLE_REPAIR)).toBe(true)
+    expect(isRetryableBundleMessage(BUNDLE_REPAIR)).toBe(false)
+    expect(bundleFailureUserMessage(new Error(BUNDLE_REPAIR))).toBe(BUNDLE_REPAIR)
+  })
+})
