@@ -63,7 +63,12 @@ const KNOWN_EXCEPTIONS = new Set<string>([
   'meeting.detect.degraded',
   // Fired only by the sidecar supervisor, which went with the on-device runtime. The event stays declared because
   // the observability projection and the packaged HK-M harness (scripts/qa/hk-m.mjs) still read it from logs.
-  'sidecar.unsupervised'
+  'sidecar.unsupervised',
+  // Still fired, but the scan cannot see it: the call sites (company-key-ipc.ts, the Soniox handler in index.ts)
+  // pick the event with a ternary, `auditLog(key.trim() ? 'key.set' : 'key.removed', ...)`, so the name is not the
+  // literal first argument. company-key-ipc.test.ts proves the event fires. The only literal call site went with
+  // the deleted embedded key restore module.
+  'key.set'
 ])
 
 /** Tracked, non-test TypeScript source under src/main — the surface this scan checks for call sites. */

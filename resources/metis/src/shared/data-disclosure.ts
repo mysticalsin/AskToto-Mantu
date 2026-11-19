@@ -471,7 +471,6 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
       'auth-lkg-config.json',
       'auth-configured.flag',
       'license-cache.bin',
-      '.cloudflare-key-seeded',
       'machine-id.txt',
       'identity',
       'identity.json'
