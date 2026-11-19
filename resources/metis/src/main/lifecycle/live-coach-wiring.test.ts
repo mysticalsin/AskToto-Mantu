@@ -3,6 +3,8 @@ import { LIVE_COACH_IPC } from '@shared/live-coach/analysis'
 import type { AuthorizeSender } from '../ipc/sender-auth'
 import { bootstrapLiveCoach } from './live-coach-wiring'
 
+vi.mock('../secrets', () => ({ encryptSecret: (plain: string) => Buffer.from(plain), decryptSecret: String }))
+
 function boot(harness: { isPackaged: boolean; flag: string | undefined }) {
   const channels: string[] = []
   bootstrapLiveCoach({
@@ -12,8 +14,12 @@ function boot(harness: { isPackaged: boolean; flag: string | undefined }) {
     providerDeps: () => ({}) as never,
     coachingAllowed: () => true,
     coachingOff: () => false,
+    host: {
+      app: { getPath: () => 'synthetic-user-data', isPackaged: harness.isPackaged },
+      ownerSession: { currentOwnerKey: () => null, currentTenantKey: () => null }
+    },
     consent: { get: async () => 'unset', set: async () => false },
-    harness
+    env: { METIS_COACH_HARNESS: harness.flag }
   })
   return channels
 }
@@ -46,5 +52,23 @@ describe('bootstrapLiveCoach', () => {
     const channels = boot({ isPackaged: false, flag: '1' })
     await settle()
     expect(channels.filter((c) => c.startsWith('live-coach-qa:')).length).toBeGreaterThan(0)
+  })
+
+  it('builds the consent store from the app data folder when no stand-in is given', async () => {
+    const getPath = vi.fn(() => 'synthetic-user-data')
+    bootstrapLiveCoach({
+      ipcMain: { handle: vi.fn() },
+      authorizeSender: (() => null) as unknown as AuthorizeSender,
+      requireAuth: () => true,
+      providerDeps: () => ({}) as never,
+      coachingAllowed: () => true,
+      coachingOff: () => false,
+      host: {
+        app: { getPath, isPackaged: true },
+        ownerSession: { currentOwnerKey: () => null, currentTenantKey: () => null }
+      }
+    })
+    await settle()
+    expect(getPath).toHaveBeenCalledWith('userData')
   })
 })

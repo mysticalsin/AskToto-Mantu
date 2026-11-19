@@ -44,7 +44,6 @@ import { createProductionDataRights } from './data-rights-host'
 import { bootstrapDictationMemory } from './dictation-memory-wiring'
 import { bootstrapUserMemory } from './user-memory-wiring'
 import { bootstrapMeetingRecord } from './meeting-record-wiring'
-import { createCoachConsent } from '../features/live-coach/consent-store'
 import { bootstrapLiveCoach } from './live-coach-wiring'
 import { readBrainRetentionPolicy } from '../brain/retention-stage'
 import { bootstrapSuggestions } from './suggestions-wiring'
@@ -312,8 +311,7 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     authorizeSender,
     requireAuth: () => requireAuth(),
     providerDeps: deps.translationProviderDeps,
-    consent: createCoachConsent(app.getPath('userData'), ownerSession, { seal: encryptSecret, open: decryptSecret }),
-    harness: { isPackaged: app.isPackaged, flag: process.env.METIS_COACH_HARNESS },
+    host: { app, ownerSession },
     coachingAllowed: () => {
       const published = getPublishedSettingsObservation()
       return published?.readable === true && readBrainRetentionPolicy(published.settings).coaching

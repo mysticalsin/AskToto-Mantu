@@ -1,5 +1,6 @@
 /** The small registration boundary that keeps the listening-stop IPC honest about native release. */
 import { ListeningStatePayloadSchema, type ListeningStatePayload } from '@shared/ipc'
+import { noteRecording } from './features/live-coach/recording-session'
 import { type MeetingStartAudit, recordMeetingStart } from './meeting-start-audit'
 
 interface ListeningStateDependencies<Event> {
@@ -63,6 +64,7 @@ export function createListeningStateHandler<Event>(
     dependencies.setListeningActive(on)
     dependencies.setTrayRecording(on)
     dependencies.setRecordingPowerSaveBlock(on)
+    noteRecording(on)
     if (on) {
       startAudit('transition', 'accepted')
       dependencies.onMeetingStart()
