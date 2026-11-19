@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { CoachAnalyzeRequest } from '@shared/live-coach/analysis'
 import { DEFAULT_SETTINGS, type Settings } from '@shared/ipc'
 import { PROVIDERS } from '@shared/providers'
-import { coachSystemPrompt, createCoachAnalyzeFn, parseCoachReply } from './coach-call'
+import { coachCandidates, coachSystemPrompt, createCoachAnalyzeFn, parseCoachReply } from './coach-call'
 
 const settings = (partial: Partial<Settings> = {}): Settings => ({
   ...DEFAULT_SETTINGS,
@@ -15,6 +15,7 @@ const settings = (partial: Partial<Settings> = {}): Settings => ({
 })
 
 type StreamOpts = {
+  providerId: string
   system: string
   idleMs: number
   model: string
@@ -27,8 +28,14 @@ const REPLY = JSON.stringify({
   captures: [{ kind: 'pain', text: 'Reporting', quote: 'the weekly reporting eats two days', by: null }]
 })
 
-function build(reply: string, partial: Partial<Settings> = {}, allowed: string[] | null = null) {
+function build(
+  reply: string,
+  partial: Partial<Settings> = {},
+  allowed: string[] | null = null,
+  failFor: string[] = []
+) {
   const createStream = vi.fn((opts: StreamOpts) => {
+    if (failFor.includes(opts.providerId)) throw new Error('provider down')
     opts.handlers.onDelta(reply)
     opts.handlers.onDone({})
     return { abort: () => {} }
@@ -81,6 +88,21 @@ describe('coachSystemPrompt', () => {
   })
 })
 
+describe('coachCandidates', () => {
+  it('moves the command line tools to the front, keeping each group in order', () => {
+    expect(coachCandidates(['dust', 'anthropic', 'claude-cli', 'codex-cli'])).toEqual([
+      'claude-cli',
+      'codex-cli',
+      'dust',
+      'anthropic'
+    ])
+  })
+
+  it('returns a list with no command line tool unchanged', () => {
+    expect(coachCandidates(['dust', 'anthropic'])).toEqual(['dust', 'anthropic'])
+  })
+})
+
 describe('createCoachAnalyzeFn', () => {
   it('returns the parsed output and sends one You or Them line per utterance on the base tier', async () => {
     const t = build(REPLY)
@@ -113,6 +135,46 @@ describe('createCoachAnalyzeFn', () => {
 
   it('is failed when the reply is not the expected JSON', async () => {
     await expect(build('not json at all').analyze(request, signal)).resolves.toEqual({ kind: 'failed' })
+  })
+
+  it('asks on the base tier, never the thinking or deep model', async () => {
+    const t = build(REPLY)
+    await t.analyze(request, signal)
+    const model = (t.createStream.mock.calls[0][0] as StreamOpts).model
+    expect(model).toBe(PROVIDERS.anthropic.fastModel)
+    expect(model).not.toBe('synthetic-think-model')
+    expect(model).not.toBe('synthetic-deep-model')
+  })
+
+  describe('connected command line tools', () => {
+    const company: Partial<Settings> = {
+      dustWorkspaceId: 'workspace',
+      providerModels: { ...settings().providerModels, dust: 'synthetic-company-model' }
+    }
+    const connected: Partial<Settings> = {
+      ...company,
+      cliConnected: { 'claude-cli': true } as Settings['cliConnected']
+    }
+    const asked = (t: ReturnType<typeof build>): string[] =>
+      t.createStream.mock.calls.map((c) => (c[0] as StreamOpts).providerId)
+
+    it('tries a connected command line tool before the company assistant provider', async () => {
+      const t = build(REPLY, connected)
+      await expect(t.analyze(request, signal)).resolves.toMatchObject({ kind: 'ok' })
+      expect(asked(t)[0]).toBe('claude-cli')
+    })
+
+    it('falls through to the company assistant provider when the tool fails', async () => {
+      const t = build(REPLY, connected, null, ['claude-cli'])
+      await expect(t.analyze(request, signal)).resolves.toMatchObject({ kind: 'ok' })
+      expect(asked(t).slice(0, 2)).toEqual(['claude-cli', 'dust'])
+    })
+
+    it('starts with the company assistant provider when no tool is connected', async () => {
+      const t = build(REPLY, company)
+      await t.analyze(request, signal)
+      expect(asked(t)[0]).toBe('dust')
+    })
   })
 
   it('never throws: a provider error is a failed result', async () => {

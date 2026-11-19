@@ -9,7 +9,9 @@ const cue: CoachCue = {
   id: 'pace:share:1',
   type: 'pace',
   key: 'pace:share:1',
-  text: 'You are doing most of the talking. Hand over with a question.',
+  chip: 'Hand over',
+  say: 'What is your take on this?',
+  why: 'You are doing most of the talking.',
   createdAtMs: 0,
   evidenceT: null,
   priority: 40
@@ -26,7 +28,7 @@ function setup() {
     return found as El
   }
   const key = (name: string, onButton = false): void => {
-    const target = onButton ? button('Done') : root
+    const target = onButton ? button('Used it') : root
     expect(typeof root.props.onKeyDown).toBe('function')
     root.props.onKeyDown({
       key: name,
@@ -40,9 +42,9 @@ function setup() {
 }
 
 describe('CueCard', () => {
-  it('renders the cue text once', () => {
+  it('renders the say line, the why and the chip once each', () => {
     const html = renderToStaticMarkup(createElement(CueCard, { cue, onDone: () => {}, onNotUseful: () => {} }))
-    expect(html.split(cue.text).length - 1).toBe(1)
+    for (const part of [cue.say, cue.why, cue.chip]) expect(html.split(part).length - 1, part).toBe(1)
   })
 
   it('is a polite status region the keyboard can reach', () => {
@@ -52,30 +54,30 @@ describe('CueCard', () => {
     expect(root.props.tabIndex).toBe(0)
   })
 
-  it('has real buttons named Done and Not useful', () => {
+  it('has real buttons named Used it and Skip', () => {
     const { button } = setup()
-    expect(button('Done').props.type).toBe('button')
-    expect(button('Not useful').props.type).toBe('button')
+    expect(button('Used it').props.type).toBe('button')
+    expect(button('Skip').props.type).toBe('button')
   })
 
   it('calls the right handler once per click', () => {
     const { button, onDone, onNotUseful } = setup()
-    button('Done').props.onClick()
+    button('Used it').props.onClick()
     expect(onDone).toHaveBeenCalledTimes(1)
     expect(onNotUseful).not.toHaveBeenCalled()
-    button('Not useful').props.onClick()
+    button('Skip').props.onClick()
     expect(onNotUseful).toHaveBeenCalledTimes(1)
     expect(onDone).toHaveBeenCalledTimes(1)
   })
 
-  it('treats Escape on the card as Not useful', () => {
+  it('treats Escape on the card as Skip', () => {
     const { key, onNotUseful, onDone } = setup()
     key('Escape')
     expect(onNotUseful).toHaveBeenCalledTimes(1)
     expect(onDone).not.toHaveBeenCalled()
   })
 
-  it('treats Enter on the card as Done', () => {
+  it('treats Enter on the card as Used it', () => {
     const { key, onNotUseful, onDone } = setup()
     key('Enter')
     expect(onDone).toHaveBeenCalledTimes(1)

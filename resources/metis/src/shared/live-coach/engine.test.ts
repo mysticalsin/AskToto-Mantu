@@ -62,7 +62,9 @@ describe('coachStep', () => {
     const s = coachStep(initialCoachState(), input({ lines: monologue, nowMs: T0 + 100_000 }))
     expect(s.monologueMs).toBe(95_000)
     expect(s.arbiter.visible?.type).toBe('pace')
-    expect(s.arbiter.visible?.text).toBe('You have talked for 2 min. Ask a question and listen.')
+    expect(s.arbiter.visible?.chip).toBe('Hand over')
+    expect(s.arbiter.visible?.say).toBe('What does that look like on your side?')
+    expect(s.arbiter.visible?.why).toBe('You have talked for 2 min.')
   })
 
   it('(d) captures a commitment once, even when the same lines are stepped again', () => {
@@ -73,7 +75,9 @@ describe('coachStep', () => {
       { kind: 'commitment', text: "I'll send you the deck tomorrow", t: T0 + 1_000, by: 'you', source: 'local' }
     ])
     expect(once.arbiter.visible?.type).toBe('commitment')
-    expect(once.arbiter.visible?.text).toBe("Captured your commitment: I'll send you the deck tomorrow")
+    expect(once.arbiter.visible?.chip).toBe('Pin a date')
+    expect(once.arbiter.visible?.say).toBe('When do you need that from me?')
+    expect(once.arbiter.visible?.why).toBe("You promised: I'll send you the deck tomorrow")
   })
 
   it('reads a line again when its provisional placeholder is replaced by the final line', () => {
@@ -108,7 +112,10 @@ describe('coachStep', () => {
     expect(early.arbiter.queue).toEqual([])
     const later = coachStep(initialCoachState(), input({ lines, nowMs: T0 + 16 * MIN }))
     expect(later.arbiter.visible?.key).toBe('discovery:impact')
-    expect(later.arbiter.visible?.text).toBe('No number yet. Ask how much time or money this costs.')
+    expect(later.arbiter.visible?.item).toBe('impact')
+    expect(later.arbiter.visible?.chip).toBe('Go deeper')
+    expect(later.arbiter.visible?.say).toBe('How many hours a week does this take?')
+    expect(later.arbiter.visible?.why).toBe('No number yet.')
   })
 
   it('never cues an item the coach cannot detect and never shows discovery on calm', () => {
@@ -124,7 +131,10 @@ describe('coachStep', () => {
     const lines = [line('them', T0 + 1_000, 'hello there')]
     const s = coachStep(initialCoachState(), input({ lines, plannedEndMs, nowMs: T0 + 26 * MIN }))
     expect(s.arbiter.visible?.type).toBe('close')
-    expect(s.arbiter.visible?.text).toBe('Five minutes left. Agree the next step: who and when.')
+    expect(s.arbiter.visible?.item).toBe('nextStep')
+    expect(s.arbiter.visible?.chip).toBe('Wrap up')
+    expect(s.arbiter.visible?.say).toBe('Before we wrap up, who does what, and by when?')
+    expect(s.arbiter.visible?.why).toBe('Five minutes left, no next step yet.')
     const agreed = [...lines, line('you', T0 + 2_000, "I'll send the offer by Friday")]
     const quiet = coachStep(initialCoachState(), input({ lines: agreed, plannedEndMs, nowMs: T0 + 26 * MIN }))
     expect(quiet.arbiter.visible?.type).not.toBe('close')
@@ -140,7 +150,9 @@ describe('coachStep', () => {
     const lines = [...talk, line('them', T0 + 13 * MIN, 'ok thanks everyone, talk soon')]
     const s = coachStep(initialCoachState(), input({ lines, nowMs: T0 + 14 * MIN }))
     expect(s.arbiter.visible?.type).toBe('close')
-    expect(s.arbiter.visible?.text).toBe('The call is wrapping up. Agree the next step: who and when.')
+    expect(s.arbiter.visible?.item).toBe('nextStep')
+    expect(s.arbiter.visible?.say).toBe('Before we wrap up, who does what, and by when?')
+    expect(s.arbiter.visible?.why).toBe('The call is wrapping up, no next step yet.')
   })
 
   it('(h) restarts from the lines when the list shrinks', () => {
@@ -172,7 +184,8 @@ describe('coachStep', () => {
     const lines = talk(T0 + 5 * MIN)
     const late = coachStep(initialCoachState(), input({ lines, nowMs: T0 + 5 * MIN + 30_000 }))
     expect(late.youShare ?? 0).toBeGreaterThan(0.9)
-    expect(late.arbiter.visible?.text).toBe('You are doing most of the talking. Hand over with a question.')
+    expect(late.arbiter.visible?.say).toBe('What is your take on this?')
+    expect(late.arbiter.visible?.why).toBe('You are doing most of the talking.')
   })
 })
 

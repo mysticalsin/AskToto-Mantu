@@ -6,12 +6,15 @@ import type { CaptureItem, CoachCue } from '@shared/live-coach/types'
 import type { LiveCoachApi } from '../../lib/live-coach/use-live-coach'
 import { elementsOf, textOf, type El } from '../../test-helpers/hook-runtime'
 import { LiveCoachMount, type LiveCoachMountProps } from './LiveCoachMount'
+import { LiveCoachPanel } from './LiveCoachPanel'
 
 const cue: CoachCue = {
   id: 'pace:share:1',
   type: 'pace',
   key: 'pace:share:1',
-  text: 'You are doing most of the talking. Hand over with a question.',
+  chip: 'Hand over',
+  say: 'What is your take on this?',
+  why: 'You are doing most of the talking.',
   createdAtMs: 0,
   evidenceT: null,
   priority: 40
@@ -66,27 +69,35 @@ describe('LiveCoachMount visibility', () => {
 })
 
 describe('LiveCoachMount cue and states', () => {
-  it('shows exactly one cue card with the cue text', () => {
+  it('shows exactly one cue card with the say line', () => {
     const out = html({ coach: coachOf(withCue()) })
     expect(count(out, 'data-cue-card')).toBe(1)
-    expect(count(out, cue.text)).toBe(1)
+    expect(count(out, cue.say)).toBe(1)
   })
 
   it('wires the card buttons to the coach', () => {
     const coach = coachOf(withCue())
-    const card = elementsOf(LiveCoachMount(propsOf({ coach }))).find((e) => (e.props as { cue?: unknown }).cue === cue)
-    expect(card).toBeDefined()
-    card!.props.onDone()
-    card!.props.onNotUseful()
+    const panel = elementsOf(LiveCoachMount(propsOf({ coach }))).find((e) => e.type === LiveCoachPanel)
+    expect(panel).toBeDefined()
+    expect(panel!.props.onDone).toBe(coach.done)
+    expect(panel!.props.onNotUseful).toBe(coach.notUseful)
+    panel!.props.onDone()
+    panel!.props.onNotUseful()
     expect(coach.done).toHaveBeenCalledTimes(1)
     expect(coach.notUseful).toHaveBeenCalledTimes(1)
+  })
+
+  it('top: with a cue the card is not shown, and the say line is on the strip once', () => {
+    const out = html({ coach: coachOf(withCue()), placement: 'top' })
+    expect(out).not.toContain('data-cue-card')
+    expect(count(out, cue.say)).toBe(1)
   })
 
   it('says the transcript is unavailable and shows no cue card even when a cue is set', () => {
     const out = html({ coach: coachOf({ ...withCue(), status: 'paused-transcript' }) })
     expect(out).toContain('Coach paused: transcript unavailable.')
     expect(out).not.toContain('data-cue-card')
-    expect(out).not.toContain(cue.text)
+    expect(out).not.toContain(cue.say)
   })
 
   it('says the transcript is unavailable once and does not claim to be listening', () => {
@@ -147,32 +158,14 @@ describe('LiveCoachMount placement', () => {
     expect(out).not.toContain('data-checklist-row')
   })
 
-  it('right: the panel with seven checklist rows and no strip', () => {
-    const out = html()
-    expect(count(out, 'data-live-coach-panel')).toBe(1)
-    expect(out).not.toContain('data-live-coach-strip')
-    expect(out.match(/<li[^>]*data-checklist-row/g)?.length).toBe(7)
-  })
-
-  it('right: checklist rows are honest, unknown items carry no check mark', () => {
-    const coach = coachOf({
-      checklist: { ...initialCoachState().checklist, impact: 'done' }
-    })
-    const rows = html({ coach }).match(/<li[^>]*data-checklist-row[\s\S]*?<\/li>/g) ?? []
-    const row = (label: string): string => rows.find((r) => r.includes(`aria-label="${label}`)) ?? ''
-    expect(row('Context')).toContain('aria-label="Context: not checked yet"')
-    expect(row('Context')).not.toContain('lucide-check')
-    expect(row('Impact')).toContain('aria-label="Impact: done"')
-    expect(row('Impact')).toContain('lucide-check')
-    expect(row('Timeline')).toContain('aria-label="Timeline: not done yet"')
-    expect(row('Timeline')).not.toContain('lucide-check')
-  })
-
-  it('right: shows the talk bar and the captured list', () => {
+  it('right: one panel, no strip, and none of the instruments', () => {
     const captures: CaptureItem[] = [{ kind: 'commitment', text: 'send the deck', t: 1, by: 'you', source: 'local' }]
     const out = html({ coach: coachOf({ youShare: 0.4, captures }) })
-    expect(out).toContain('40% you')
-    expect(out).toContain('send the deck')
+    expect(count(out, 'data-live-coach-panel')).toBe(1)
+    expect(out).not.toContain('data-live-coach-strip')
+    expect(out).not.toContain('data-checklist-row')
+    expect(out).not.toContain('40% you')
+    expect(out).not.toContain('send the deck')
   })
 })
 
