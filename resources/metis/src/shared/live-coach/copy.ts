@@ -77,6 +77,24 @@ export const LIVE_COACH_COPY = {
     standard: 'Standard: a tip about every 30 seconds',
     hard: 'Strict: a tip about every 10 seconds'
   },
+  /** The pre-call brief: what was said and promised last time, from your own meeting notes. */
+  brief: {
+    title: 'Before the call',
+    open: 'Pre-call brief',
+    close: 'Close brief',
+    refresh: 'Refresh',
+    loading: 'Reading your notes.',
+    refreshed: 'Last refreshed {time}',
+    lastMeeting: 'Last meeting',
+    youOwe: 'You promised',
+    theyOwe: 'They promised',
+    people: 'People',
+    objections: 'Concerns they raised',
+    questions: 'Questions to ask',
+    undated: 'undated',
+    empty: 'Nothing on file for this meeting yet.',
+    unavailable: 'The brief is not available right now.'
+  },
   scorecard: {
     title: 'Call scorecard',
     dimensions: {

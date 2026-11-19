@@ -13,7 +13,9 @@ import {
   type ConsentReply,
   type ConsentState
 } from '@shared/live-coach/consent'
+import { BriefRequestSchema, type BriefResult } from '@shared/live-coach/brief'
 import type { createCoachAnalyzeFn } from '../features/live-coach/coach-call'
+import type { BriefService } from '../features/live-coach/brief-service'
 import type { AuthorizeSender, SenderEventLike } from './sender-auth'
 
 export interface LiveCoachIpcDependencies {
@@ -30,9 +32,12 @@ export interface LiveCoachIpcDependencies {
     get(meetingKey: string): Promise<ConsentState>
     set(meetingKey: string, state: 'accepted' | 'refused'): Promise<boolean>
   }
+  /** The pre-call brief. It reads the brain and the calendar for the owner only, and answers `unavailable` otherwise. */
+  brief: BriefService
 }
 
 const UNAVAILABLE: CoachAnalyzeResult = { kind: 'unavailable' }
+const BRIEF_UNAVAILABLE: BriefResult = { kind: 'unavailable' }
 const UNSET: ConsentReply = { state: 'unset' }
 
 /**
@@ -80,6 +85,15 @@ export function registerLiveCoachIpc(deps: LiveCoachIpcDependencies): void {
     if (!deps.requireAuth() || !parsed.success) return UNSET
     return { state: await deps.consent.get(parsed.data.meetingKey) } satisfies ConsentReply
   })
+  for (const [channel, surface, run] of [
+    [LIVE_COACH_IPC.briefGet, 'live-coach.brief-get', (k?: string) => deps.brief.get(k)],
+    [LIVE_COACH_IPC.briefRefresh, 'live-coach.brief-refresh', (k?: string) => deps.brief.refresh(k)]
+  ] as const) {
+    deps.ipcMain.handle(channel, async (_event: IpcMainInvokeEvent, raw: unknown) => {
+      const { meetingKey } = (raw ?? {}) as { meetingKey?: string }
+      return run(meetingKey).catch((): BriefResult => BRIEF_UNAVAILABLE)
+    })
+  }
   deps.ipcMain.handle(LIVE_COACH_IPC.consentSet, async (event: IpcMainInvokeEvent, raw: unknown) => {
     owner(event, 'live-coach.consent-set')
     const parsed = ConsentSetRequestSchema.safeParse(raw)

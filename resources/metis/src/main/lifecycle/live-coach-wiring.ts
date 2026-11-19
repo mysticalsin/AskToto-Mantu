@@ -55,7 +55,8 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
     analyze: (request, signal) => createCoachAnalyzeFn(deps.providerDeps())(request, signal),
     coachingAllowed: deps.coachingAllowed,
     coachingOff: deps.coachingOff,
-    consent
+    consent,
+    brief: { get: async () => ({ kind: 'unavailable' }), refresh: async () => ({ kind: 'unavailable' }) }
   })
   const flag = (deps.env ?? process.env).METIS_COACH_HARNESS
   void loadQaHarness({ isPackaged: host.app.isPackaged, flag })

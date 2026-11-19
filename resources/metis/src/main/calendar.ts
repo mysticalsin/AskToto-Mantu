@@ -124,6 +124,27 @@ export async function calendarTodayForConnector(tz: string): Promise<CalendarCon
   return fetchCalendarToday(outcome.token, tz)
 }
 
+/**
+ * One calendar event with its sensitivity label, for the live coach only (main-side: the shared `CalendarEvent` is
+ * unchanged). Times are epoch milliseconds. `attendeeOrgs` holds only the organisation part of each attendee's
+ * address, never a full address or a name.
+ */
+export interface CalendarEventWithSensitivity {
+  subject: string
+  startMs: number
+  endMs: number
+  allDay: boolean
+  sensitivity: string | null
+  attendeeOrgs: string[]
+}
+
+const EVENT_SELECT = 'subject,start,end,location,isAllDay,onlineMeeting,attendees'
+
+/** Seam: the calendar read for the coach is not built yet. */
+export async function calendarUpcomingForCoach(_nowMs: number): Promise<CalendarEventWithSensitivity[] | null> {
+  return null
+}
+
 async function fetchCalendarToday(token: string, tz: string): Promise<CalendarConnectorResult> {
   const zone = safeTimeZone(tz)
 
@@ -131,7 +152,7 @@ async function fetchCalendarToday(token: string, tz: string): Promise<CalendarCo
     const { start, end } = todayBounds(zone)
     const url =
       `${GRAPH}/me/calendarView?startDateTime=${encodeURIComponent(start)}&endDateTime=${encodeURIComponent(end)}` +
-      `&$select=subject,start,end,location,isAllDay,onlineMeeting,attendees&$orderby=start/dateTime&$top=25`
+      `&$select=${EVENT_SELECT}&$orderby=start/dateTime&$top=25`
     const res = await fetch(url, {
       headers: { Authorization: `Bearer ${token}`, Prefer: `outlook.timezone="${zone}"` },
       signal: AbortSignal.timeout(GRAPH_TIMEOUT_MS)

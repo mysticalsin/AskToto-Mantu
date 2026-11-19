@@ -1,7 +1,13 @@
 import type { IpcMain } from 'electron'
 import { z } from 'zod'
 import { COACH_WINDOW_MAX_LINES } from '@shared/live-coach/analysis'
-import { QA_CHANNELS, type QaLine, type ShareSignal } from '@shared/live-coach/qa'
+import {
+  QA_BRAIN_FIXTURES,
+  QA_CHANNELS,
+  type QaBrainFixture,
+  type QaLine,
+  type ShareSignal
+} from '@shared/live-coach/qa'
 import type { AuthorizeSender, SenderEventLike } from './sender-auth'
 
 export { QA_CHANNELS }
@@ -16,6 +22,8 @@ export interface QaHarnessState {
 export interface QaControls {
   feedTranscript(lines: readonly QaLine[]): void
   setShareSignal(signal: ShareSignal): void
+  /** Writes a fixture into the brain store of the profile the app was launched with. False when it could not. */
+  seedBrain(fixture: QaBrainFixture): Promise<boolean>
   state(): QaHarnessState
 }
 
@@ -23,6 +31,7 @@ const FeedSchema = z
   .array(z.object({ speaker: z.enum(['you', 'them']), text: z.string().max(600), t: z.number() }).strict())
   .max(COACH_WINDOW_MAX_LINES)
 const ShareSchema = z.enum(['sharing', 'none', 'unknown'])
+const FixtureSchema = z.enum(QA_BRAIN_FIXTURES)
 
 /** Registers the `live-coach-qa:*` channels. Only the harness module calls this, and only in an unpackaged flagged run. */
 export function registerLiveCoachQaIpc(deps: {
@@ -54,6 +63,13 @@ export function registerLiveCoachQaIpc(deps: {
       if (!parsed.success) return { ok: false }
       controls.setShareSignal(parsed.data)
       return { ok: true }
+    }) as never
+  )
+  ipcMain.handle(
+    QA_CHANNELS.seedBrain,
+    guarded('live-coach-qa.seed-brain', async (raw: unknown) => {
+      const parsed = FixtureSchema.safeParse(raw)
+      return { ok: parsed.success && (await controls.seedBrain(parsed.data)) }
     }) as never
   )
   // The preload bridge asks this once: a yes is the only thing that makes the dev bridge appear in the page.

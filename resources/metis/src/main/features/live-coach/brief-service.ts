@@ -1,0 +1,59 @@
+import { briefIsEmpty, composeBrief, type BriefResult, type CoachBrief } from '@shared/live-coach/brief'
+import type { BrainBriefPort } from './brief-brain-port'
+import type { CounterpartSource } from './counterpart'
+
+/** A saved brief may be shown again for this long. A meeting marked confidential in between must not outlive it. */
+export const BRIEF_CACHE_FRESH_MS = 60_000
+
+export interface BriefCachePort {
+  /** The saved brief for a meeting, or null when none is saved or it is older than `freshMs`. */
+  get(meetingKey: string, freshMs: number): Promise<CoachBrief | null>
+  put(brief: CoachBrief): Promise<void>
+}
+
+export interface BriefServiceDeps {
+  brain: BrainBriefPort
+  counterpart: CounterpartSource
+  /** The organisation's coaching switch. */
+  coachingAllowed(): boolean
+  /** A call is being recorded: no brief is built or shown then. */
+  callLive(): boolean
+  store: BriefCachePort
+  now(): number
+}
+
+export interface BriefService {
+  get(meetingKey?: string): Promise<BriefResult>
+  refresh(meetingKey?: string): Promise<BriefResult>
+}
+
+const UNAVAILABLE: BriefResult = { kind: 'unavailable' }
+const EMPTY: BriefResult = { kind: 'empty' }
+
+/**
+ * The pre-call brief for the next meeting on the calendar, built from the brain with no model. Seam: the coaching
+ * switch, the live-call check and the restricted-event rule are not applied yet.
+ */
+export function createBriefService(deps: BriefServiceDeps): BriefService {
+  async function build(meetingKey: string | undefined, useCache: boolean): Promise<BriefResult> {
+    try {
+      const nowMs = deps.now()
+      const next = await deps.counterpart.next(nowMs)
+      if (!next) return EMPTY
+      if (meetingKey !== undefined && meetingKey !== next.meetingKey) return EMPTY
+      if (useCache) {
+        const saved = await deps.store.get(next.meetingKey, BRIEF_CACHE_FRESH_MS).catch(() => null)
+        if (saved) return { kind: 'ready', brief: saved }
+      }
+      const read = await deps.brain.read({ meetingKey: next.meetingKey, title: next.title, orgs: next.orgs })
+      if (read.kind !== 'ready') return read.kind === 'empty' ? EMPTY : UNAVAILABLE
+      const brief = composeBrief(read.input, nowMs)
+      if (briefIsEmpty(brief)) return EMPTY
+      await deps.store.put(brief).catch(() => undefined)
+      return { kind: 'ready', brief }
+    } catch {
+      return UNAVAILABLE
+    }
+  }
+  return { get: (k) => build(k, true), refresh: (k) => build(k, false) }
+}

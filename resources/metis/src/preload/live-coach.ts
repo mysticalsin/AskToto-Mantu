@@ -6,11 +6,13 @@ import {
   type CoachAnalyzeRequest,
   type CoachAnalyzeResult
 } from '../shared/live-coach/analysis'
+import { BRIEF_DUE_EVENT, BriefResultSchema, type BriefResult } from '../shared/live-coach/brief'
 import { ConsentReplySchema, type ConsentState } from '../shared/live-coach/consent'
 import {
   COACH_QA_ARG,
   QA_CHANNELS,
   QA_EVENT_SOURCE,
+  type QaBrainFixture,
   type QaEvent,
   type QaLine,
   type ShareSignal
@@ -22,6 +24,8 @@ export interface LiveCoachQaApi {
   stop(): void
   feed(lines: readonly QaLine[]): Promise<{ ok: boolean }>
   share(signal: ShareSignal): Promise<{ ok: boolean }>
+  /** Writes a brain fixture into the profile the app was launched with. */
+  seedBrain(fixture: QaBrainFixture): Promise<{ ok: boolean }>
   state(): Promise<unknown>
 }
 
@@ -46,6 +50,7 @@ export function createLiveCoachQaApi(ipc: Pick<IpcRenderer, 'invoke'>, post: (ev
       return result
     },
     share: (signal) => reply(QA_CHANNELS.share, signal),
+    seedBrain: async () => ({ ok: false }),
     state: () => ipc.invoke(QA_CHANNELS.state)
   }
 }
@@ -82,7 +87,7 @@ export async function exposeLiveCoachQa(
  * change it, which is what lets the page-side QA hook trust it.
  */
 export function createLiveCoachPreloadApi(
-  ipc: Pick<IpcRenderer, 'invoke'>,
+  ipc: Pick<IpcRenderer, 'invoke'> & Partial<Pick<IpcRenderer, 'on' | 'removeListener'>>,
   argv: readonly string[] = process.argv
 ): {
   liveCoach: {
@@ -91,8 +96,23 @@ export function createLiveCoachPreloadApi(
     orgCoachingOff(): Promise<boolean>
     consentGet(meetingKey: string): Promise<ConsentState>
     consentSet(meetingKey: string, state: 'accepted' | 'refused'): Promise<ConsentState>
+    briefGet(meetingKey?: string): Promise<BriefResult>
+    briefRefresh(meetingKey?: string): Promise<BriefResult>
+    /** Main says a brief is ready for the next meeting. Returns the unsubscribe. */
+    onBriefDue(listener: (meetingKey: string) => void): () => void
   }
 } {
+  /** An unreadable or malformed reply is `unavailable`: the brief shows nothing it could not read. */
+  const briefReply = async (channel: string, meetingKey: string | undefined): Promise<BriefResult> => {
+    try {
+      const parsed = BriefResultSchema.safeParse(
+        await ipc.invoke(channel, meetingKey === undefined ? {} : { meetingKey })
+      )
+      return parsed.success ? parsed.data : { kind: 'unavailable' }
+    } catch {
+      return { kind: 'unavailable' }
+    }
+  }
   /** An unreadable or malformed reply is `unset`: no answer never counts as a yes. */
   const consentReply = async (channel: string, request: unknown): Promise<ConsentState> => {
     try {
@@ -122,7 +142,10 @@ export function createLiveCoachPreloadApi(
         }
       },
       consentGet: (meetingKey) => consentReply(LIVE_COACH_IPC.consentGet, { meetingKey }),
-      consentSet: (meetingKey, state) => consentReply(LIVE_COACH_IPC.consentSet, { meetingKey, state })
+      consentSet: (meetingKey, state) => consentReply(LIVE_COACH_IPC.consentSet, { meetingKey, state }),
+      briefGet: async () => ({ kind: 'unavailable' }),
+      briefRefresh: async () => ({ kind: 'unavailable' }),
+      onBriefDue: () => () => undefined
     }
   }
 }

@@ -7,7 +7,9 @@ export const LIVE_COACH_IPC = {
   analyze: 'live-coach:analyze',
   orgStatus: 'live-coach:org-status',
   consentGet: 'live-coach:consent-get',
-  consentSet: 'live-coach:consent-set'
+  consentSet: 'live-coach:consent-set',
+  briefGet: 'live-coach:brief-get',
+  briefRefresh: 'live-coach:brief-refresh'
 } as const
 
 /** Whether the organisation has turned coaching off. The overlay cannot read the governance status, so main answers. */

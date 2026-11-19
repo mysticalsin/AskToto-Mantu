@@ -7,15 +7,17 @@ export interface QaLine {
 
 export type ShareSignal = 'sharing' | 'none' | 'unknown'
 
-/**
- * Channels the QA harness owns. Main registers them only in an unpackaged run started with the harness flag. Brain
- * seeding has no channel yet: it is deferred to LC6, which needs it for the brief.
- */
+/** The brain fixtures the harness can write: one account with two people, one past meeting and one objection. */
+export const QA_BRAIN_FIXTURES = ['acme-account', 'acme-account-confidential'] as const
+export type QaBrainFixture = (typeof QA_BRAIN_FIXTURES)[number]
+
+/** Channels the QA harness owns. Main registers them only in an unpackaged run started with the harness flag. */
 export const QA_CHANNELS = {
   enabled: 'live-coach-qa:enabled',
   feed: 'live-coach-qa:feed',
   share: 'live-coach-qa:share',
-  state: 'live-coach-qa:state'
+  state: 'live-coach-qa:state',
+  seedBrain: 'live-coach-qa:seed-brain'
 } as const
 
 /** The launch argument main gives the main window only in an unpackaged run with the harness flag. */
