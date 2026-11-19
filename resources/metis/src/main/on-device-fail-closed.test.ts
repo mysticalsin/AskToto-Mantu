@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { app } from 'electron'
 import { PROVIDER_IDS } from '@shared/providers'
 import { LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE } from '@shared/intelligence-pass'
-import { clearApiKey, getApiKey, getSettings, setApiKey } from './store'
+import { clearApiKey, getSettings } from './store'
 import { pickImportRecapCandidates } from './import-recap'
 import { pickIntelligencePassCandidates } from './brain/intelligence-pass-route'
 import { startIntelligencePass } from './brain/intelligence-pass'
@@ -32,12 +32,13 @@ describe('background LLM jobs fail closed for a profile that chose on-device pro
   const storeProfile = (choice: OnDeviceChoice | null): void => {
     writeStoredProfile(userData, {
       meetingsFolder,
-      provider: 'anthropic',
+      provider: 'claude-cli',
+      cliConnected: { 'claude-cli': true },
       ...(choice ? ON_DEVICE_CHOICES[choice] : {})
     })
   }
   const gate = {
-    getApiKey: () => 'fake-anthropic-key',
+    getApiKey: () => '',
     providerBaseUrl: () => '',
     getAllowedProviders: (): string[] | null => null
   }
@@ -55,7 +56,6 @@ describe('background LLM jobs fail closed for a profile that chose on-device pro
     for (const name of Object.keys(process.env)) {
       if (name.endsWith('_API_KEY')) vi.stubEnv(name, undefined)
     }
-    setApiKey('anthropic', 'fake-anthropic-key')
     writeFileSync(join(meetingsFolder, 'one.md'), '---\ndate: 2026-08-01\n---\nAcme renewal.', 'utf8')
     createStreamMock.mockReset()
   })
@@ -75,12 +75,11 @@ describe('background LLM jobs fail closed for a profile that chose on-device pro
     }
   })
 
-  it('control: without an on-device choice the key is stored and both routes find a provider', () => {
+  it('control: without an on-device choice the connected CLI is a candidate on both routes', () => {
     storeProfile(null)
 
-    expect(getApiKey('anthropic')).toBe('fake-anthropic-key')
-    expect(pickIntelligencePassCandidates(getSettings()).map((c) => c.provider)).toEqual(['anthropic'])
-    expect(pickImportRecapCandidates(getSettings(), gate)).toContain('anthropic')
+    expect(pickIntelligencePassCandidates(getSettings()).map((c) => c.provider)).toEqual(['claude-cli'])
+    expect(pickImportRecapCandidates(getSettings(), gate)).toContain('claude-cli')
   })
 
   it.each(choices)('the intelligence pass has no candidate for a stored choice of %s', (choice) => {

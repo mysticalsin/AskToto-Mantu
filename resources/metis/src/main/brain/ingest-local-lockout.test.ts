@@ -6,7 +6,7 @@ import { app } from 'electron'
 import { PROVIDER_IDS } from '@shared/providers'
 import { LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE } from '@shared/intelligence-pass'
 import type { StreamHandlers, StreamOptions, StreamHandle } from '../llm/shared'
-import { clearApiKey, getSettings, setApiKey } from '../store'
+import { clearApiKey, getSettings } from '../store'
 import { hasUsableProvider, pickProviderCandidates, startBackfill, startRebuild } from './ingest'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
@@ -31,11 +31,12 @@ describe('brain ingest: a profile that chose on-device processing never uploads 
   let meetingsFolder: string
   let restoreSpeechReadPolicy = (): void => {}
 
-  /** A cloud key is present in every case: the refusal must come from the stored choice, not from a missing key. */
+  /** A connected CLI is present in every case: the refusal must come from the stored choice, not from a missing route. */
   const storeProfile = (choice: OnDeviceChoice | null): void => {
     writeStoredProfile(userData, {
       meetingsFolder,
-      provider: 'anthropic',
+      provider: 'claude-cli',
+      cliConnected: { 'claude-cli': true },
       ...(choice ? ON_DEVICE_CHOICES[choice] : {})
     })
   }
@@ -51,12 +52,11 @@ describe('brain ingest: a profile that chose on-device processing never uploads 
     })
 
     // getApiKey() short-circuits on a provider's env var before it reads the temp profile, so sweep every
-    // real *_API_KEY the dev shell might export, then store the one cloud key this profile owns.
+    // real *_API_KEY the dev shell might export. The company route is the CLI the stored profile connects.
     for (const provider of PROVIDER_IDS) clearApiKey(provider)
     for (const name of Object.keys(process.env)) {
       if (name.endsWith('_API_KEY')) vi.stubEnv(name, undefined)
     }
-    setApiKey('anthropic', 'fake-anthropic-key')
     writeFileSync(
       join(meetingsFolder, 'local-only.md'),
       '---\ndate: 2026-07-14\n---\nCustomer asked for an offline follow-up next Tuesday.',
@@ -80,16 +80,16 @@ describe('brain ingest: a profile that chose on-device processing never uploads 
     }
   })
 
-  it('control: the same profile with a cloud key and no on-device choice has a provider', () => {
+  it('control: the same profile with a connected CLI and no on-device choice has a provider', () => {
     storeProfile(null)
 
     expect(hasUsableProvider(getSettings())).toBe(true)
-    expect(pickProviderCandidates(getSettings()).map((c) => c.provider)).toContain('anthropic')
+    expect(pickProviderCandidates(getSettings()).map((c) => c.provider)).toContain('claude-cli')
   })
 
   it.each(
     Object.keys(ON_DEVICE_CHOICES) as OnDeviceChoice[]
-  )('a stored choice of %s leaves the provider list empty even with a cloud key', (choice) => {
+  )('a stored choice of %s leaves the provider list empty even with a connected CLI', (choice) => {
     storeProfile(choice)
 
     expect(pickProviderCandidates(getSettings())).toEqual([])

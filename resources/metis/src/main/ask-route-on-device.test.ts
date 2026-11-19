@@ -7,7 +7,7 @@ import { PROVIDER_IDS } from '@shared/providers'
 import { LOCAL_ONLY_ASK_UNAVAILABLE } from '@shared/intelligence-pass'
 import { onDeviceOffPatch } from '@shared/on-device-exit'
 import { planAsk, type AskPlanInput } from './ask-route'
-import { clearApiKey, getSettings, setApiKey, setSettings } from './store'
+import { clearApiKey, getSettings, setSettings } from './store'
 import {
   ON_DEVICE_CHOICES,
   writeStoredProfile,
@@ -61,7 +61,6 @@ describe('planAsk refuses transcript asks for a profile that chose on-device pro
     for (const name of Object.keys(process.env)) {
       if (name.endsWith('_API_KEY')) vi.stubEnv(name, undefined)
     }
-    setApiKey('anthropic', 'fake-anthropic-key')
   })
 
   afterEach(() => {
@@ -71,7 +70,7 @@ describe('planAsk refuses transcript asks for a profile that chose on-device pro
 
   it.each(
     choices.flatMap((choice) => MODES_WITH_TRANSCRIPT.map((mode) => [choice, mode] as const))
-  )('a stored %s profile with a cloud key: %s is refused with the on-device copy', (choice, mode) => {
+  )('a stored %s profile: %s is refused with the on-device copy', (choice, mode) => {
     writeStoredProfile(userData, { provider: 'anthropic', ...ON_DEVICE_CHOICES[choice] })
 
     expect(plan(mode).unavailable).toBe(LOCAL_ONLY_ASK_UNAVAILABLE)
@@ -82,7 +81,7 @@ describe('planAsk refuses transcript asks for a profile that chose on-device pro
     ['a screen ask', 'vision', { image: 'data:image/png;base64,AAAA', prompt: 'Maria said 40k, what is on screen' }],
     ['a fact-check', 'answer', { kind: 'factcheck', prompt: 'Maria: we grew 300 percent' }],
     ['a Spotlight pinned to a Dust agent', 'answer', { providerOverride: 'dust', agentOverride: 'a1' }]
-  ] as const)('%s is refused for a stored on-device profile with a cloud key', (_name, mode, extra) => {
+  ] as const)('%s is refused for a stored on-device profile', (_name, mode, extra) => {
     writeStoredProfile(userData, { provider: 'anthropic', ...ON_DEVICE_CHOICES['local summaries'] })
 
     expect(plan(mode, extra).unavailable).toBe(LOCAL_ONLY_ASK_UNAVAILABLE)

@@ -7,7 +7,7 @@ import { PROVIDER_IDS } from '@shared/providers'
 import { LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE } from '@shared/intelligence-pass'
 import { onDeviceOffPatch } from '@shared/on-device-exit'
 import type { StreamHandlers, StreamOptions, StreamHandle } from './llm/shared'
-import { clearApiKey, getSettings, readUserRaw, setApiKey, setSettings } from './store'
+import { clearApiKey, getSettings, readUserRaw, setSettings } from './store'
 import {
   onDeviceKeysHeld,
   onDeviceKeysHeldNow,
@@ -44,7 +44,12 @@ describe('Use Company AI instead: the settings write that ends the on-device ref
   const choices = Object.keys(ON_DEVICE_CHOICES) as OnDeviceChoice[]
 
   const storeProfile = (choice: OnDeviceChoice): void => {
-    writeStoredProfile(userData, { meetingsFolder, provider: 'anthropic', ...ON_DEVICE_CHOICES[choice] })
+    writeStoredProfile(userData, {
+      meetingsFolder,
+      provider: 'claude-cli',
+      cliConnected: { 'claude-cli': true },
+      ...ON_DEVICE_CHOICES[choice]
+    })
   }
 
   beforeEach(() => {
@@ -60,7 +65,6 @@ describe('Use Company AI instead: the settings write that ends the on-device ref
     for (const name of Object.keys(process.env)) {
       if (name.endsWith('_API_KEY')) vi.stubEnv(name, undefined)
     }
-    setApiKey('anthropic', 'fake-anthropic-key')
     writeFileSync(join(meetingsFolder, 'one.md'), '---\ndate: 2026-08-01\n---\nAcme renewal next quarter.', 'utf8')
     vi.clearAllMocks()
   })
