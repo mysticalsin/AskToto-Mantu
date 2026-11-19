@@ -44,6 +44,7 @@ import { createOnboardingSkip, type OnboardingSkipOutcome } from '../lib/onboard
 export { licenseErrorMessage } from './OnboardingLicenseScene'
 import { HeroWelcome, OnboardingHeroVideo, prefersReducedMotion } from './OnboardingWelcomeScene'
 import { OnboardingSignInScene } from './OnboardingSignInScene'
+import { OnboardingWindowControls } from './OnboardingWindowControls'
 import { prefetchOnboardingDemoChunks } from '../lib/onboarding-demo-prefetch'
 // Keep the scripted demo ready when the user reaches Reveal; its heavy Answer/Copilot
 // children remain lazy inside the demo scene.
@@ -1183,6 +1184,7 @@ export function OnboardingExperience({
         >
           {music.muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
         </button>
+        <OnboardingWindowControls />
         {canSkipOnboarding({ scene, consent }) && <OnboardingSkip onConfirm={skip} />}
         <div className="onboard-tour-chrome flex h-9 shrink-0 items-center justify-center pt-3">
           <ActProgress scene={scene} />

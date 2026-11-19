@@ -334,10 +334,22 @@ button.onboard-cta {
   pointer-events: auto !important;
   z-index: 6;
 }
-.onboard-mute {
+/* Feature 003: Minimize and Quit sit in the corner; mute and Skip setup move left of them. */
+.onboard-window-controls {
   position: absolute;
   top: 16px;
   right: 16px;
+  z-index: 21;
+  display: flex;
+  gap: 8px;
+}
+.onboard-mute.onboard-window-btn {
+  position: static;
+}
+.onboard-mute {
+  position: absolute;
+  top: 16px;
+  right: 120px;
   z-index: 20;
   display: inline-flex;
   align-items: center;
@@ -619,7 +631,7 @@ button.onboard-cta {
 .onboard-skip-button {
   position: absolute;
   top: 16px;
-  right: 68px;
+  right: 172px;
   z-index: 20;
   min-height: 44px;
   padding: 0 12px;

@@ -600,6 +600,7 @@ import {
 import { installAppQuitLifecycle } from './lifecycle/app-quit-lifecycle'
 import { registerQuitIpc } from './ipc/quit-ipc'
 import { registerOverlayAirIpc } from './ipc/overlay-air-ipc'
+import { registerWindowControlsIpc } from './ipc/window-controls-ipc'
 import { QA_IDENTITY_BUILD, installQaFaultHook } from './qa-hooks'
 import { createCommandMicAvailability, createVoiceActionsRuntime } from './voice/voice-actions-runtime'
 import { createMainVoiceTurns } from './voice/voice-turns-main'
@@ -8999,6 +9000,7 @@ function registerIpc(): void {
     win?.hide()
     noteOverlay('renderer')
   })
+  registerWindowControlsIpc({ ipcMain, assertMainWindow, getWindow: () => win })
   registerOverlayAirIpc({
     ipcMain,
     assertMainWindow,

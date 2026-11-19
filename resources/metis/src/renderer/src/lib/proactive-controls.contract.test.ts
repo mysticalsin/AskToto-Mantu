@@ -27,7 +27,7 @@ describe('proactive controls contract (G77)', () => {
       ['../App', 4577], // reviewed: feature 003 Dust sign-in and bar wiring (2026-11-19)
       ['../../../main/index', 9772],
       ['../../../shared/ipc', 2181],
-      ['../../../preload/index', 795]
+      ['../../../preload/index', 796] // reviewed: first-run Minimize (feature 003)
     ]
     for (const [specifier, max] of baseline) {
       const { text } = readModuleSource(__dirname, specifier)

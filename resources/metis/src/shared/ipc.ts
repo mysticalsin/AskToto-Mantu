@@ -254,6 +254,7 @@ export const IPC = {
   // Renderer -> main (one way): the live meeting is flushed, so a pending quit may proceed (Q02).
   quitFlushDone: 'window:quitFlushDone',
   windowMinimize: 'window:minimize',
+  windowMinimizeOs: 'window:minimizeOs', // first-run Minimize (feature 003); windowMinimize is the bar's orb
   // Vibe-Island auto-hide: pin the overlay to the top-center of its current display and re-arm the
   // resizeTo anchor there, so the peek strip / revealed bar grow downward from the top edge. Never
   // shows or focuses the window — a pure setBounds, so the user's foreground app keeps focus.

@@ -673,6 +673,7 @@ const api = {
   hide: (): Promise<void> => ipcRenderer.invoke(IPC.windowHide),
   toggle: (): Promise<void> => ipcRenderer.invoke(IPC.windowToggle),
   quit: (): Promise<void> => ipcRenderer.invoke(IPC.windowQuit),
+  minimizeWindow: (): Promise<void> => ipcRenderer.invoke(IPC.windowMinimizeOs),
   relaunch: (): Promise<void> => ipcRenderer.invoke(IPC.windowRelaunch),
   quitFlushDone: (): void => ipcRenderer.send(IPC.quitFlushDone),
 
