@@ -3,7 +3,7 @@ export const SPEAKER_MAX_SAMPLES = SPEAKER_SAMPLE_RATE * 30
 export const SPEAKER_EMBEDDING_DIMENSIONS = 512
 /** A local speaker needs at least this much clean audio (0.8 s) before it gets its own embedding. */
 export const SPEAKER_MIN_TURN_SAMPLES = 12_800
-/** The segmentation model separates at most three voices per window; further local speakers are dropped. */
+/** At most three voices per window are kept; further local speakers are dropped after their overlap is cut. */
 export const SPEAKER_MAX_LOCAL_SPEAKERS = 3
 
 export type SpeakerEmbeddingOwner = 'live' | 'import'

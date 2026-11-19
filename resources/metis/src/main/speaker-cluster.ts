@@ -26,7 +26,9 @@ export interface ClusterAssignment {
 }
 
 export interface SpeakerClusterer {
-  assign: (embedding: Float32Array) => ClusterAssignment
+  /** With `open: false` a voice that matches nothing is answered like a full clusterer would: the nearest label as a
+   *  forced guess, no new cluster. The very first voice still opens one. */
+  assign: (embedding: Float32Array, opts?: { open?: boolean }) => ClusterAssignment
   /** Number of distinct speakers observed so far. */
   size: () => number
   /** Snapshot of a cluster's centroid (for enrollment joins) — null for an unknown label. */
@@ -61,7 +63,8 @@ export interface ClustererOptions {
   maxSpeakers?: number
 }
 
-const DEFAULT_THRESHOLD = 0.5
+/** The join threshold of a default clusterer; callers judging how safe a cluster match is read it from here. */
+export const CLUSTER_THRESHOLD = 0.5
 const DEFAULT_ALPHA = 0.2
 const DEFAULT_MAX_SPEAKERS = 8
 
@@ -95,7 +98,7 @@ export function meanEmbedding(embeddings: readonly Float32Array[]): Float32Array
 }
 
 export function createSpeakerClusterer(options: ClustererOptions = {}): SpeakerClusterer {
-  const threshold = options.threshold ?? DEFAULT_THRESHOLD
+  const threshold = options.threshold ?? CLUSTER_THRESHOLD
   const alpha = options.alpha ?? DEFAULT_ALPHA
   const maxSpeakers = options.maxSpeakers ?? DEFAULT_MAX_SPEAKERS
 
@@ -159,13 +162,13 @@ export function createSpeakerClusterer(options: ClustererOptions = {}): SpeakerC
   }
 
   return {
-    assign: (embedding) => {
+    assign: (embedding, opts) => {
       const { index, similarity } = nearest(embedding)
       if (index >= 0 && similarity >= threshold) {
         emaUpdate(index, embedding)
         return { label: clusters[index].label, isNew: false, similarity }
       }
-      if (index >= 0 && clusters.length >= maxSpeakers) {
+      if (index >= 0 && (clusters.length >= maxSpeakers || opts?.open === false)) {
         return { label: clusters[index].label, isNew: false, similarity, forced: true }
       }
       const label = `Speaker ${nextNumber++}`

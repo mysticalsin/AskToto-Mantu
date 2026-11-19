@@ -7,6 +7,7 @@ import { assertLegacyRuntimeClosure } from './features/components/speech-pack/pa
 import {
   SPEAKER_EMBEDDING_DIMENSIONS,
   SPEAKER_MAX_SAMPLES,
+  SpeakerHelperLostError,
   type SpeakerEmbeddingHostRequest,
   type SpeakerEmbeddingHostResponse,
   type SpeakerEmbeddingOwner
@@ -16,12 +17,16 @@ import type { SpeakerWindowAnalysis } from './speaker-turns'
 const MAX_QUEUED_PCM_BYTES = SPEAKER_MAX_SAMPLES * Float32Array.BYTES_PER_ELEMENT * 2
 const MAX_PENDING_REQUESTS = 16
 const REQUEST_TIMEOUT_MS = 15_000
+/** Window analysis runs segmentation, the diarizer's own embedding passes and one embedding per voice. */
+const DIARIZE_TIMEOUT_MS = 30_000
 const EXIT_TIMEOUT_MS = 5_000
 
 interface PendingRequest {
   resolve(response: SpeakerEmbeddingHostResponse): void
   reject(error: Error): void
-  timer: NodeJS.Timeout
+  /** Null while the request waits behind earlier ones: the helper is serial, so its clock starts at the front. */
+  timer: NodeJS.Timeout | null
+  start(): void
 }
 
 interface AdmittedWork {
@@ -68,10 +73,16 @@ function asError(error: unknown): Error {
 
 function failPending(generation: Generation, error: Error): void {
   for (const pending of generation.pending.values()) {
-    clearTimeout(pending.timer)
+    if (pending.timer) clearTimeout(pending.timer)
     pending.reject(error)
   }
   generation.pending.clear()
+}
+
+/** The helper answers in order, so the oldest unanswered request is the one it is working on. */
+function startFront(generation: Generation): void {
+  const front = generation.pending.values().next().value
+  if (front && front.timer === null) front.start()
 }
 
 function finishTermination(generation: Generation): void {
@@ -87,7 +98,10 @@ function finishTermination(generation: Generation): void {
 
 function handleExit(generation: Generation, code: number | null): void {
   if (generation.state === 'active') {
-    failPending(generation, new Error(`The speaker embedding helper exited unexpectedly (code ${code ?? 'unknown'}).`))
+    failPending(
+      generation,
+      new SpeakerHelperLostError(`The speaker embedding helper exited unexpectedly (code ${code ?? 'unknown'}).`)
+    )
     if (current === generation) current = null
     return
   }
@@ -118,7 +132,8 @@ function spawnGeneration(): Generation {
     const pending = generation.pending.get(response.id)
     if (!pending) return
     generation.pending.delete(response.id)
-    clearTimeout(pending.timer)
+    if (pending.timer) clearTimeout(pending.timer)
+    startFront(generation)
     if (response.type === 'result') pending.resolve(response)
     else pending.reject(new Error(response.message || 'Speaker embedding failed.'))
   })
@@ -176,20 +191,29 @@ async function requestHost(
   const generation = current?.state === 'active' ? current : spawnGeneration()
   const id = `g${generation.number}:r${requestNumber++}`
   return new Promise<SpeakerEmbeddingHostResponse>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      generation.pending.delete(id)
-      const failure = new Error(`Speaker embedding ${request.type} timed out.`)
-      reject(failure)
-      void terminateGeneration(generation, failure).catch((terminationError) => {
-        mainLog.error('[speaker-embedding] timed-out helper did not exit:', asError(terminationError).message)
-      })
-    }, REQUEST_TIMEOUT_MS)
-    generation.pending.set(id, { resolve, reject, timer })
+    const budget = request.type === 'diarize' ? DIARIZE_TIMEOUT_MS : REQUEST_TIMEOUT_MS
+    const entry: PendingRequest = {
+      resolve,
+      reject,
+      timer: null,
+      start: () => {
+        entry.timer = setTimeout(() => {
+          generation.pending.delete(id)
+          const failure = new SpeakerHelperLostError(`Speaker embedding ${request.type} timed out.`)
+          reject(failure)
+          void terminateGeneration(generation, failure).catch((terminationError) => {
+            mainLog.error('[speaker-embedding] timed-out helper did not exit:', asError(terminationError).message)
+          })
+        }, budget)
+      }
+    }
+    generation.pending.set(id, entry)
+    startFront(generation)
     try {
       generation.child.postMessage({ ...request, id })
     } catch (error) {
       generation.pending.delete(id)
-      clearTimeout(timer)
+      if (entry.timer) clearTimeout(entry.timer)
       const failure = asError(error)
       reject(failure)
       void terminateGeneration(generation, failure).catch((terminationError) => {

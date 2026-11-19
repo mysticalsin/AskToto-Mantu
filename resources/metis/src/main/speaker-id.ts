@@ -44,9 +44,15 @@ import { mainLog } from './logger'
 import { decryptSecret, encryptSecret } from './secrets'
 import { analyzeSpeakerWindow, computeSpeakerEmbedding, speakerEmbeddingAvailable } from './speaker-embedding-client'
 import { registerVoiceprintCache } from './speaker-id-cache'
-import type { SpeakerEmbeddingOwner } from './speaker-embedding-protocol'
-import { createSpeakerClusterer, cosineSimilarity, meanEmbedding, type SpeakerClusterer } from './speaker-cluster'
-import { dominantSpeaker, labelConfidence, type SpeakerWindowAnalysis } from './speaker-turns'
+import { SPEAKER_SAMPLE_RATE, SpeakerHelperLostError, type SpeakerEmbeddingOwner } from './speaker-embedding-protocol'
+import {
+  CLUSTER_THRESHOLD,
+  createSpeakerClusterer,
+  cosineSimilarity,
+  meanEmbedding,
+  type SpeakerClusterer
+} from './speaker-cluster'
+import { dominantSpeaker, labelConfidence, UNSURE, type SpeakerWindowAnalysis } from './speaker-turns'
 import { isEchoBleed, pickVoice, type PickedVoice } from './speaker-voice-pick'
 import {
   LIVE_MERGE_EVERY,
@@ -58,8 +64,6 @@ import {
 /** Minimum cosine similarity for an enrolled-profile match. Deliberately above the session-cluster
  *  threshold (0.5): claiming "this is Jane" needs more evidence than "same unnamed voice as before". */
 const ID_THRESHOLD = 0.55
-/** The session clusterer's join threshold (speaker-cluster.ts default), used to judge how safe a cluster match is. */
-const CLUSTER_THRESHOLD = 0.5
 /** Backward-compatible unkeyed API only: this silence gap infers a new meeting. Explicit keyed sessions
  *  use their create/dispose boundary instead, so transcript labels can never be recycled mid-session. */
 const SESSION_GAP_MS = 30 * 60_000
@@ -195,10 +199,20 @@ function buildSherpaExtractor(): EmbeddingExtractor | null {
     )
     return segmentationFound
   }
+  // One timed-out or crashed analysis ends window analysis for this extractor: every later window would wait the
+  // full budget again on a helper restarted with cold models. Labels fall back to the whole-window embedding.
+  let helperLost = false
   return {
     compute: (samples, owner = 'live') => computeSpeakerEmbedding(modelPath, samples, owner),
-    analyze: async (samples, owner = 'live') =>
-      (await hasSegmentation()) ? analyzeSpeakerWindow(modelPath, segmentationPath, samples, owner) : null,
+    analyze: async (samples, owner = 'live') => {
+      if (helperLost || !(await hasSegmentation())) return null
+      try {
+        return await analyzeSpeakerWindow(modelPath, segmentationPath, samples, owner)
+      } catch (error) {
+        if (error instanceof SpeakerHelperLostError) helperLost = true
+        throw error
+      }
+    },
     available: (owner = 'live') => speakerEmbeddingAvailable(modelPath, owner)
   }
 }
@@ -513,7 +527,7 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     const operator = operatorCentroid(session)
     const liveMerge = !resetAfterGap && owner === 'live' // keyed live meetings only, never imports or the legacy API
 
-    const windowMs = Math.round(samples.length / 16)
+    const windowMs = Math.round((samples.length * 1000) / SPEAKER_SAMPLE_RATE)
     const picked: PickedVoice | null =
       analysis && dominant
         ? pickVoice(analysis, dominant.local, operator)
@@ -532,7 +546,9 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     if (enrolled) {
       named = { ...enrolled, isNew: false, forced: false }
     } else {
-      const assigned = session.clusterer.assign(voice.embedding)
+      // A brief or echo-adjacent voice may join a cluster it matches but never opens a new label.
+      const brief = analysis !== null && (voice.forceLow || voice.speechMs < UNSURE.minSpeechMs)
+      const assigned = session.clusterer.assign(voice.embedding, { open: !brief })
       // A forced guess (the clusterer is full) must not feed the cluster it was pinned to.
       if (!assigned.forced) {
         let buf = session.clusterEmbeddings.get(assigned.label)

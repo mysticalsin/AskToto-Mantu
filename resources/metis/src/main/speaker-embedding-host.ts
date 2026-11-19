@@ -66,7 +66,9 @@ async function embeddingOf(nativeExtractor: any, samples: Float32Array): Promise
   return embedding
 }
 
-/** Segments from the diarizer as turns inside the window, locals renumbered by first appearance and capped. */
+/** Segments from the diarizer as turns inside the window, locals renumbered by first appearance. Not capped here:
+ *  the diarizer's clustering can return more voices than we keep, and their overlap must still be cut out of
+ *  the audio of the voices we do keep. */
 function toTurns(segments: unknown, windowSeconds: number): SpeakerTurnWire[] {
   if (!Array.isArray(segments)) throw new Error('Speaker segmentation returned no segments.')
   const ordered = (segments as Array<{ start: number; end: number; speaker: number }>)
@@ -79,7 +81,7 @@ function toTurns(segments: unknown, windowSeconds: number): SpeakerTurnWire[] {
     const local = locals.get(segment.speaker) as number
     const start = Math.max(0, segment.start)
     const end = Math.min(windowSeconds, segment.end)
-    if (local < SPEAKER_MAX_LOCAL_SPEAKERS && end > start) turns.push({ start, end, local })
+    if (end > start) turns.push({ start, end, local })
   }
   return turns
 }
@@ -155,9 +157,11 @@ export function attachSpeakerEmbeddingHost(port: SpeakerEmbeddingHostPort, depen
         const samples = readSamples(pcm)
         const nativeExtractor = getExtractor(request.model)
         const segments = await getDiarizer(request.model, segmentation).process(samples)
-        const turns = toTurns(segments, samples.length / SPEAKER_SAMPLE_RATE)
+        const allTurns = toTurns(segments, samples.length / SPEAKER_SAMPLE_RATE)
+        const turns = allTurns.filter((turn) => turn.local < SPEAKER_MAX_LOCAL_SPEAKERS)
         const speakers: Array<{ local: number; speechMs: number; embedding: ArrayBufferLike | null }> = []
-        for (const group of groupTurns(turns, samples.length)) {
+        // Overlap is cut against every voice first; only then are the kept voices capped.
+        for (const group of groupTurns(allTurns, samples.length).filter((g) => g.local < SPEAKER_MAX_LOCAL_SPEAKERS)) {
           const clean = sliceSpeakerAudio(samples, group.ranges, SPEAKER_MIN_TURN_SAMPLES)
           const embedding = clean ? (await embeddingOf(nativeExtractor, clean)).buffer : null
           speakers.push({ local: group.local, speechMs: group.speechMs, embedding })
