@@ -560,7 +560,7 @@ async function updateMeetingRecapUnlocked(
  * untouched. Same basename guard + "preserve encryption exactly as found" convention as
  * renameMeeting/updateMeetingRecap/setMeetingConfidential.
  */
-async function updateMeetingTranscriptUnlocked(
+export async function updateMeetingTranscriptUnlocked(
   settings: Settings,
   file: string,
   lines: TranscriptLine[]

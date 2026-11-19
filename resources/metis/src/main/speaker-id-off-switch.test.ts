@@ -22,7 +22,8 @@ const source = ts.createSourceFile(
 const liveSpeakerReceipts = new Map()
 const importSpeakerOwners = new Map()
 const warnSpeakerFailure = vi.fn()
-const speakerIdPolicyGlobals = { liveSpeakerReceipts, importSpeakerOwners }
+const sweepMeetingPrints = vi.fn()
+const speakerIdPolicyGlobals = { liveSpeakerReceipts, importSpeakerOwners, speakerWiring: { sweepMeetingPrints } }
 
 function actualFunction(name: string, globals: Record<string, unknown>): (...args: any[]) => any {
   const declaration = source.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === name)
@@ -260,7 +261,7 @@ describe('Speaker Intelligence hard off-switch wiring', () => {
   it('disabled backfill preserves transcript naming but performs no enrollment', async () => {
     const lines = [{ t: 1_000, text: 'Synthetic transcript text', name: 'Speaker 1', speaker: 'them' as const }]
     const settings = { speakerId: { enabled: false } }
-    const updateMeetingTranscript = vi.fn(async () => ({ ok: true }))
+    const updateMeetingTranscript = vi.fn(async (..._args: unknown[]) => ({ ok: true }))
     const speakerId = { discardSession: vi.fn(), autoEnrollFromLabeledWindows: vi.fn(() => 1) }
     const applySpeakerIdPolicy = actualFunction('applySpeakerIdPolicy', {
       speakerIdInstance: speakerId,
@@ -281,7 +282,11 @@ describe('Speaker Intelligence hard off-switch wiring', () => {
       speakerId: () => speakerId as unknown as SpeakerId,
       existingSpeakerId: () => speakerId as unknown as SpeakerId,
       audit: vi.fn(),
-      updateTranscript: updateMeetingTranscript,
+      // Like the real lane: the transform runs on the lines read at write time and its result is what is written.
+      updateTranscript: async (settingsArg, file, transform) => {
+        const next = transform(lines)
+        return next ? updateMeetingTranscript(settingsArg, file, next) : { ok: true }
+      },
       meetingPath: (_settings, file) => join('/unused', file),
       enqueueIngest: async () => undefined,
       warn: vi.fn(),
@@ -319,7 +324,7 @@ describe('Speaker Intelligence hard off-switch wiring', () => {
       speakerId: () => speakerId as unknown as SpeakerId,
       existingSpeakerId: () => speakerId as unknown as SpeakerId,
       audit: vi.fn(),
-      updateTranscript: vi.fn(async () => ({ ok: true })),
+      updateTranscript: async (_settings, _file, transform) => (transform(lines), { ok: true }),
       meetingPath: (_settings, file) => join('/unused', file),
       enqueueIngest,
       warn: vi.fn(),

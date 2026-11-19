@@ -23,7 +23,9 @@ function setup(overrides: Partial<SpeakerBackfillDeps> = {}) {
     recallRead: async () => ({ ok: true, lines: saved, startedAt: T0 }),
     fetchTeamsTranscript: async () => ({ entries: [{ name: 'Alice Johnson', text: TEXT, tSec: T0 / 1000 + 10 }] }),
     operatorName: () => 'Operator',
-    updateTranscript: vi.fn(async () => {
+    // Like the real lane: the transform runs on the lines read at write time, and its result is what gets written.
+    updateTranscript: vi.fn(async (_settings, _file, transform) => {
+      if (!transform(saved)) return { ok: true }
       order.push('write')
       return { ok: true }
     }),

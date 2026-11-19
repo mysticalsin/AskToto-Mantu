@@ -2,7 +2,8 @@
  * Voice embeddings kept from recent meetings, so a speaker renamed in Review can still become a saved voice after the
  * live session is gone. A biometric at-rest file, so it is as guarded as the voiceprint store: written only while
  * speaker identification and "save voiceprints" are both on, sealed, capped at 20 meetings, expired after 14 days
- * (checked when read or written, no timer), and removed by forget-all, the off switch sweep and the data-rights eraser.
+ * (checked when read or written and pruned from disk at startup, no timer), dropped with its meeting when that is
+ * deleted, and removed by forget-all, the off switch sweep and the data-rights eraser.
  */
 import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import type { SpeakerSessionPrint } from '../../speaker-id-types'
@@ -28,6 +29,14 @@ export interface MeetingPrintsStore {
   get(meeting: string): Promise<SpeakerSessionPrint[] | null>
   /** Drop one label of a meeting once it has been used. */
   consume(meeting: string, label: string): Promise<void>
+  /** A label of a meeting was renamed in its transcript: keep the stored voice data under the same name. */
+  relabel(meeting: string, from: string, to: string): Promise<void>
+  /** Forget one meeting (it was deleted). */
+  drop(meeting: string): Promise<void>
+  /** Remove expired entries from disk, or the whole file while the feature is off. Run once at startup. */
+  prune(): Promise<void>
+  /** Remove the file if the feature is off right now. Cheap enough to call on every settings read. */
+  sweep(): Promise<void>
   /** Remove the file. */
   clear(): Promise<void>
 }
@@ -160,6 +169,10 @@ export function createMeetingPrintsStore(deps: MeetingPrintsDeps): MeetingPrints
           deps.warn?.(`meeting prints not updated: ${error instanceof Error ? error.message : String(error)}`)
         }
       }),
+    relabel: async () => undefined,
+    drop: async () => undefined,
+    prune: async () => undefined,
+    sweep: async () => undefined,
     clear: () => serial(() => remove().catch(() => undefined))
   }
 }

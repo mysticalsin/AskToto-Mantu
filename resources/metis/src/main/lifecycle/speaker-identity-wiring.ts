@@ -16,8 +16,10 @@ import { createSpeakerIdentityService } from '../features/speaker-identity/servi
 import { fetchTeamsTranscriptForMeeting } from '../graph-transcript'
 import { registerSpeakerIdentityIpc } from '../ipc/speaker-identity-ipc'
 import { auditLog, mainLog } from '../logger'
+import { onMeetingDeleted } from '../meeting-deleted-listeners'
 import { safeMeetingBasename } from '../meeting-path'
-import { recallRead, updateMeetingTranscript } from '../recall'
+import { recallRead } from '../recall'
+import { updateMeetingTranscriptWith } from '../recall-transcript-update'
 import { decryptSecret, encryptSecret } from '../secrets'
 import { createSpeakerBackfill } from '../speaker-backfill'
 import type { SpeakerId, SpeakerSessionPrint } from '../speaker-id-types'
@@ -39,10 +41,14 @@ export function createSpeakerIdentityWiring(deps: SpeakerIdentityWiringDeps) {
   const prints = createMeetingPrintsStore({
     path: () => join(app.getPath('userData'), MEETING_PRINTS_FILE),
     seal: { encrypt: encryptSecret, decrypt: decryptSecret },
-    enabled: () => deps.speakerEnabled() && saveVoiceprints(),
+    // Read the settings directly: the off switch sweep below runs inside the policy that `speakerEnabled` applies.
+    enabled: () => getSettings().speakerId.enabled && saveVoiceprints(),
     now: () => Date.now(),
     warn: (message) => mainLog.warn(`[speaker-identity] ${message}`)
   })
+  // Expired entries leave the disk once per launch, and a deleted or retention-swept meeting takes its voice data along.
+  void app.whenReady().then(() => prints.prune())
+  onMeetingDeleted((file) => void prints.drop(file))
 
   /** Teams-transcript name backfill onto a saved meeting (best effort, never throws): see speaker-backfill.ts. */
   const backfillSpeakerNames = createSpeakerBackfill({
@@ -52,7 +58,7 @@ export function createSpeakerIdentityWiring(deps: SpeakerIdentityWiringDeps) {
     recallRead,
     fetchTeamsTranscript: fetchTeamsTranscriptForMeeting,
     operatorName: () => authStatus().name,
-    updateTranscript: updateMeetingTranscript,
+    updateTranscript: updateMeetingTranscriptWith,
     meetingPath: (settings, name) => join(resolveMeetingsFolder(settings), name),
     enqueueIngest,
     speakerEnabled: deps.speakerEnabled,
@@ -65,8 +71,8 @@ export function createSpeakerIdentityWiring(deps: SpeakerIdentityWiringDeps) {
 
   /** What the close-time label refinement reads and rewrites; the rewrite goes through the same serialised writer. */
   const speakerRefineDeps = {
-    read: (file: string) => recallRead(file),
-    write: (file: string, lines: TranscriptLine[]) => updateMeetingTranscript(getSettings(), file, lines),
+    update: (file: string, transform: (lines: TranscriptLine[]) => TranscriptLine[] | null) =>
+      updateMeetingTranscriptWith(getSettings(), file, transform),
     audit: auditLog
   }
 
@@ -77,7 +83,7 @@ export function createSpeakerIdentityWiring(deps: SpeakerIdentityWiringDeps) {
     existingSpeakerId: deps.existingSpeakerId,
     safeMeetingBasename,
     recallRead,
-    updateTranscript: (file, lines) => updateMeetingTranscript(getSettings(), file, lines),
+    updateTranscript: (file, transform) => updateMeetingTranscriptWith(getSettings(), file, transform),
     afterTranscriptRewrite: (file) =>
       enqueueIngest(join(resolveMeetingsFolder(getSettings()), file), { force: true, reingest: true }),
     prints,
@@ -98,6 +104,8 @@ export function createSpeakerIdentityWiring(deps: SpeakerIdentityWiringDeps) {
   return {
     backfillSpeakerNames,
     speakerRefineDeps,
+    /** Remove the kept voice data as soon as identification or saving is off. Called on every policy application. */
+    sweepMeetingPrints: (): void => void prints.sweep(),
     /** Keep a closed live meeting's voice embeddings for a later rename in Review. Never throws. */
     persistMeetingPrints: async (file: string, kept: readonly SpeakerSessionPrint[]): Promise<void> => {
       const name = safeMeetingBasename(file)

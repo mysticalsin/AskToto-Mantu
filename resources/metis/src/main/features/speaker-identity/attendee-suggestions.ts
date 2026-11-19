@@ -18,6 +18,9 @@ export interface CalendarEventSpan {
   attendees: readonly CalendarAttendee[]
 }
 
+/** People open the app a little before an invite starts, so an event starting this soon after `startedAt` still counts. */
+export const EVENT_LEAD_MS = 5 * 60 * 1000
+
 export interface AttendeeSuggestionsDeps {
   /** Events whose interval contains `at`, or null when the calendar could not be read. */
   eventsAt(at: number): Promise<readonly CalendarEventSpan[] | null>

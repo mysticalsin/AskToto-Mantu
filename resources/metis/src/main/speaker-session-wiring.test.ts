@@ -28,6 +28,7 @@ import { toSpeakerFeedLabel } from '@shared/speaker-label-wire'
 import { createSpeakerBackfill, type SpeakerBackfillDeps } from './speaker-backfill'
 import { createSpeakerId, type SpeakerEnrollmentSnapshot, type SpeakerId } from './speaker-id'
 import { refineSavedSpeakerLabels } from './speaker-refine'
+import type { TranscriptLine } from '@shared/transcript-line'
 import { crashDetail } from './infra/observability/crash-taxonomy'
 import { createImportMeetingWriteAdapters } from './import-meeting-write-adapters'
 import { readModuleSource } from '../test-helpers/module-source'
@@ -177,6 +178,24 @@ interface SessionApi {
   win: any
 }
 
+/** The refinement's lane over plain read and write fakes: read the lines, let the transform decide, write what it returns. */
+interface RefineFakes {
+  read: (file: string) => Promise<{ ok: boolean; lines?: TranscriptLine[] }>
+  write: (file: string, lines: TranscriptLine[]) => Promise<{ ok: boolean; error?: string }>
+  audit: Parameters<typeof refineSavedSpeakerLabels>[0]['audit']
+}
+function refineDepsOver(fakes: RefineFakes) {
+  return {
+    update: async (file: string, transform: (lines: TranscriptLine[]) => TranscriptLine[] | null) => {
+      const read = await fakes.read(file)
+      if (!read.ok || !read.lines) return { ok: false }
+      const next = transform(read.lines)
+      return next ? fakes.write(file, next) : { ok: true }
+    },
+    audit: fakes.audit
+  }
+}
+
 function sessionApi(options: {
   id: SpeakerId
   enabled?: () => boolean
@@ -184,7 +203,7 @@ function sessionApi(options: {
   onPackRefresh?: () => void
   backfill?: (file: string, snapshot?: SpeakerEnrollmentSnapshot) => Promise<unknown>
   /** What the close-time label refinement reads, rewrites and audits (the real refinement runs against it). */
-  refineDeps?: Parameters<typeof refineSavedSpeakerLabels>[0]
+  refineDeps?: RefineFakes
   /** Keeps a closed meeting's voice prints for a later rename in Review (the real store lives in main's wiring). */
   persistPrints?: (file: string, prints: unknown[]) => Promise<unknown>
   powerHooksReady?: boolean
@@ -321,11 +340,10 @@ function sessionApi(options: {
     backfillSpeakerNames: options.backfill ?? (async () => ({ ok: true, named: 0 })),
     refineSavedSpeakerLabels,
     persistMeetingPrints: options.persistPrints ?? (async () => undefined),
-    speakerRefineDeps: options.refineDeps ?? {
-      read: async () => ({ ok: false }),
-      write: async () => ({ ok: true }),
-      audit: vi.fn()
-    },
+    speakerWiring: { sweepMeetingPrints: vi.fn() },
+    speakerRefineDeps: refineDepsOver(
+      options.refineDeps ?? { read: async () => ({ ok: false }), write: async () => ({ ok: true }), audit: vi.fn() }
+    ),
     mainLog: { warn: vi.fn(), error: vi.fn() },
     rebuildTrayMenu: lifecycle.rebuildTrayMenu,
     speechPackDesktop: { refresh: lifecycle.refreshSpeechPack },
@@ -1263,9 +1281,11 @@ function makeSnapshot(id: SpeakerId, key: string, axis: number): Promise<Speaker
 }
 
 /** The real backfill sequence over one saved line that the Teams transcript names "Alice" (Speaker 1 is Alice). */
+const BACKFILL_TEXT = "Let's lock the Q3 roadmap today"
+const BACKFILL_LINES = [{ t: 1_000, text: BACKFILL_TEXT, name: 'Speaker 1', speaker: 'them' as const }]
 function backfillWith(id: SpeakerId, overrides: Partial<SpeakerBackfillDeps> = {}) {
-  const text = "Let's lock the Q3 roadmap today"
-  const original = [{ t: 1_000, text, name: 'Speaker 1', speaker: 'them' as const }]
+  const text = BACKFILL_TEXT
+  const original = BACKFILL_LINES
   return createSpeakerBackfill({
     requireAuth: () => true,
     getSettings: () => ({ speakerId: { enabled: true } }) as never,
@@ -1273,7 +1293,8 @@ function backfillWith(id: SpeakerId, overrides: Partial<SpeakerBackfillDeps> = {
     recallRead: async () => ({ ok: true, lines: original, startedAt: 1_000 }),
     fetchTeamsTranscript: async () => ({ entries: [{ name: 'Alice', text, tSec: 1 }] }),
     operatorName: () => 'Operator',
-    updateTranscript: async () => ({ ok: true }),
+    // Like the real lane: the transform runs on the saved lines at write time.
+    updateTranscript: async (_settings, _file, transform) => (transform(original), { ok: true }),
     meetingPath: (_settings, file) => `/meetings/${file}`,
     enqueueIngest: async () => undefined,
     speakerEnabled: () => true,
@@ -1301,7 +1322,8 @@ describe('snapshot-only enrollment after durable name write', () => {
     const backfill = backfillWith(wrapped, {
       speakerId: () => wrapped,
       existingSpeakerId: () => wrapped,
-      updateTranscript: async () => {
+      updateTranscript: async (_settings, _file, transform) => {
+        transform(BACKFILL_LINES)
         order.push('write')
         return { ok: true }
       }

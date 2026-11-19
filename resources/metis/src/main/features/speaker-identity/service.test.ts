@@ -26,6 +26,15 @@ function fakePrints(initial: Record<string, SpeakerSessionPrint[]> = {}) {
         (store.get(meeting) ?? []).filter((p) => p.label !== label)
       )
     }),
+    relabel: vi.fn(async (meeting, from, to) => {
+      store.set(
+        meeting,
+        (store.get(meeting) ?? []).map((p) => (p.label === from ? { ...p, label: to } : p))
+      )
+    }),
+    drop: vi.fn(async (meeting) => void store.delete(meeting)),
+    prune: vi.fn(async () => undefined),
+    sweep: vi.fn(async () => undefined),
     clear: vi.fn(async () => store.clear())
   }
   return { prints, store }
@@ -40,7 +49,8 @@ function setup(
     id?: Partial<SpeakerId> | null
     prints?: Record<string, SpeakerSessionPrint[]>
     read?: SpeakerIdentityDeps['recallRead']
-    write?: SpeakerIdentityDeps['updateTranscript']
+    /** What the lane writes once the transform produced lines. */
+    write?: (file: string, lines: TranscriptLine[]) => Promise<{ ok: boolean; error?: string }>
   } = {}
 ) {
   const { prints, store } = fakePrints(over.prints)
@@ -52,6 +62,7 @@ function setup(
       { name: 'Alex Test', samples: 2 }
     ]),
     deleteProfile: vi.fn(() => true),
+    deleteOwnProfile: vi.fn(() => true),
     ...over.id
   } as unknown as SpeakerId
   const audit = vi.fn()
@@ -61,6 +72,13 @@ function setup(
   const recallRead = vi.fn(
     over.read ?? (async () => ({ ok: true, lines: over.file ?? [], startedAt: over.startedAt ?? STARTED }))
   )
+  /** Like the real lane: read the lines, let the transform decide, write only what it returns. */
+  const updateTranscriptWith: SpeakerIdentityDeps['updateTranscript'] = async (file, transform) => {
+    const read = await recallRead(file)
+    if (!read.ok || !read.lines) return { ok: false }
+    const next = transform(read.lines)
+    return next ? updateTranscript(file, next) : { ok: true }
+  }
   const deps: SpeakerIdentityDeps = {
     speakerEnabled: () => over.enabled ?? true,
     saveVoiceprints: () => over.saving ?? true,
@@ -68,7 +86,7 @@ function setup(
     existingSpeakerId: () => (over.id === null ? null : id),
     safeMeetingBasename: (f) => (/^[\w.-]+\.md$/.test(f) ? f : null),
     recallRead,
-    updateTranscript,
+    updateTranscript: updateTranscriptWith,
     afterTranscriptRewrite,
     prints,
     suggest,

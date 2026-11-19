@@ -31,7 +31,11 @@ export interface SpeakerIdentityDeps {
   existingSpeakerId(): SpeakerId | null
   safeMeetingBasename(file: string): string | null
   recallRead(file: string): Promise<{ ok: boolean; lines?: TranscriptLine[]; startedAt?: number }>
-  updateTranscript(file: string, lines: TranscriptLine[]): Promise<{ ok: boolean; error?: string }>
+  /** Re-reads the saved lines inside the meeting's lane and writes what `transform` returns (null: write nothing). */
+  updateTranscript(
+    file: string,
+    transform: (lines: TranscriptLine[]) => TranscriptLine[] | null
+  ): Promise<{ ok: boolean; error?: string }>
   /** Queue the brain's extraction again after a saved transcript changed. Best effort. */
   afterTranscriptRewrite(file: string): Promise<unknown>
   prints: MeetingPrintsStore
@@ -98,16 +102,16 @@ export function createSpeakerIdentityService(deps: SpeakerIdentityDeps): Speaker
   ): Promise<SpeakerRenameResult> => {
     const file = deps.safeMeetingBasename(scope.file)
     if (!file) return { ok: false, reason: 'invalid' }
-    const read = await deps.recallRead(file)
-    if (!read.ok || !read.lines) return { ok: false, reason: 'failed' }
-    const lines = read.lines
-    const renamed = lines.map((line) =>
-      line.speaker === 'you' ? line : remapTranscriptSpeakerNames([line], { [from]: to })[0]
-    )
-    const renamedLines = renamed.filter((line, index) => line !== lines[index]).length
-    if (renamedLines === 0) return { ok: false, reason: 'unknown-speaker' }
-    const written = await deps.updateTranscript(file, renamed)
+    let renamedLines = 0
+    const written = await deps.updateTranscript(file, (lines) => {
+      const renamed = lines.map((line) =>
+        line.speaker === 'you' ? line : remapTranscriptSpeakerNames([line], { [from]: to })[0]
+      )
+      renamedLines = renamed.filter((line, index) => line !== lines[index]).length
+      return renamedLines === 0 ? null : renamed
+    })
     if (!written.ok) return { ok: false, reason: 'failed' }
+    if (renamedLines === 0) return { ok: false, reason: 'unknown-speaker' }
     await deps.afterTranscriptRewrite(file).catch(() => undefined)
     const memory = remember ? await rememberSaved(file, from, to) : { remembered: false }
     deps.audit('speaker.renamed', { lines: renamedLines, remembered: memory.remembered ? 1 : 0 })

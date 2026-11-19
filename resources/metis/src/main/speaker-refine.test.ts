@@ -14,8 +14,12 @@ function depsFor(lines: TranscriptLine[] | null) {
   const write = vi.fn(async (_file: string, _lines: TranscriptLine[]) => ({ ok: true }))
   const audit = vi.fn()
   const deps: SpeakerRefineDeps = {
-    read: vi.fn(async () => (lines ? { ok: true, lines } : { ok: false })),
-    write,
+    // Like the real lane: the lines are read, the transform decides, and only what it returns is written.
+    update: vi.fn(async (file, transform) => {
+      if (!lines) return { ok: false }
+      const next = transform(lines)
+      return next ? write(file, next) : { ok: true }
+    }),
     audit
   }
   return { deps, write, audit }
@@ -53,7 +57,7 @@ describe('refineSavedSpeakerLabels', () => {
     await expect(refineSavedSpeakerLabels(deps, 'meeting.md', new Map())).resolves.toEqual({ ok: true, relabelled: 0 })
     expect(write).not.toHaveBeenCalled()
     expect(audit).not.toHaveBeenCalled()
-    expect(deps.read).toHaveBeenCalledTimes(1)
+    expect(deps.update).toHaveBeenCalledTimes(1)
   })
 
   it('answers not ok and never writes when the meeting cannot be read', async () => {
@@ -66,8 +70,8 @@ describe('refineSavedSpeakerLabels', () => {
   })
 
   it('reports a failed write as not ok without auditing it', async () => {
-    const { deps, audit } = depsFor(saved)
-    deps.write = vi.fn(async () => ({ ok: false, error: 'disk full' }))
+    const { deps, write, audit } = depsFor(saved)
+    write.mockImplementation(async () => ({ ok: false, error: 'disk full' }))
     await expect(refineSavedSpeakerLabels(deps, 'meeting.md', new Map([['Speaker 3', 'Speaker 1']]))).resolves.toEqual({
       ok: false,
       relabelled: 0

@@ -639,6 +639,7 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
       saveProfiles()
       return true
     },
+    deleteOwnProfile: () => false,
     available: async (owner = 'live') => {
       const ex = getExtractor()
       if (!ex) return false

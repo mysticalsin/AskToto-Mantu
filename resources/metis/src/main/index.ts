@@ -547,6 +547,7 @@ function applySpeakerIdPolicy(enabled: boolean): boolean {
     importSpeakerOwners.clear()
     speakerIdInstance?.discardSession()
   }
+  speakerWiring.sweepMeetingPrints() // kept meeting voice data goes the moment identification or saving is off
   return enabled
 }
 
@@ -5370,13 +5371,13 @@ function setTrayRecording(on: boolean): void {
 }
 
 /** Name backfill, label refinement, kept voice prints and the rename channels: see speaker-identity-wiring.ts. */
-const { backfillSpeakerNames, speakerRefineDeps, persistMeetingPrints, registerSpeakerIdentityIpc } =
-  createSpeakerIdentityWiring({
-    speakerId: getSpeakerId,
-    existingSpeakerId: () => speakerIdInstance,
-    speakerEnabled: speakerIdProcessingEnabled,
-    warn: warnSpeakerFailure
-  })
+const speakerWiring = createSpeakerIdentityWiring({
+  speakerId: getSpeakerId,
+  existingSpeakerId: () => speakerIdInstance,
+  speakerEnabled: speakerIdProcessingEnabled,
+  warn: warnSpeakerFailure
+})
+const { backfillSpeakerNames, speakerRefineDeps, persistMeetingPrints, registerSpeakerIdentityIpc } = speakerWiring
 
 /** Snapshot of the getSettings()-derived values that drive live side effects OUTSIDE settingsSet (window
  *  content protection, global shortcuts, tray labels). getSettings() already refreshes live from
@@ -8797,9 +8798,7 @@ function registerIpc(): void {
       releaseParakeet: parakeetRelease,
       releaseSpeakerEmbedding: () => releaseSpeakerEmbedding('live'),
       onMeetingStart: () => {
-        if (speakerIdProcessingEnabled()) {
-          speakerIdInstance?.resetSession()
-        }
+        if (speakerIdProcessingEnabled()) speakerIdInstance?.resetSession()
         // A new meeting starting is the one clean boundary for Dust conversation continuity — everything
         // from here until the NEXT meeting starts shares one conversation (see resetDustConversation).
         resetDustConversation()

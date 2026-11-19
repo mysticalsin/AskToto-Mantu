@@ -24,7 +24,12 @@ export interface SpeakerBackfillDeps {
   recallRead(file: string): Promise<{ ok: boolean; lines?: TranscriptLine[]; startedAt?: number; error?: string }>
   fetchTeamsTranscript(range: { startedAt: number; endedAt: number }): Promise<{ entries: VttEntry[] } | null>
   operatorName(): string | undefined
-  updateTranscript(settings: Settings, file: string, lines: TranscriptLine[]): Promise<{ ok: boolean; error?: string }>
+  /** Re-reads the saved lines inside the meeting's lane and writes what `transform` returns (null: write nothing). */
+  updateTranscript(
+    settings: Settings,
+    file: string,
+    transform: (lines: TranscriptLine[]) => TranscriptLine[] | null
+  ): Promise<{ ok: boolean; error?: string }>
   /** The saved meeting's path in the meetings folder. */
   meetingPath(settings: Settings, file: string): string
   /** Queue the brain's extraction of one saved meeting. */
@@ -57,12 +62,22 @@ export function createSpeakerBackfill(
       const fetched = await deps.fetchTeamsTranscript({ startedAt: read.startedAt, endedAt })
       if (!fetched) return { ok: true, named: 0 } // no Teams transcript available yet: quiet no-op
 
-      const { lines, named } = applySpeakerNames(read.lines, fetched.entries, { operatorName: deps.operatorName() })
-      if (named === 0) return { ok: true, named: 0 }
+      const options = { operatorName: deps.operatorName() }
+      if (applySpeakerNames(read.lines, fetched.entries, options).named === 0) return { ok: true, named: 0 }
 
-      const clusterNamePairs = clusterNamePairsFromAlignment(read.lines, lines)
-      const result = await deps.updateTranscript(settings, safeName, lines)
+      // The fetch above can take a while, so the names are applied to the lines as they are when the write happens
+      // (a rename made meanwhile stays), not to the ones read before it.
+      let named = 0
+      let clusterNamePairs: ReturnType<typeof clusterNamePairsFromAlignment> = []
+      const result = await deps.updateTranscript(settings, safeName, (current) => {
+        const applied = applySpeakerNames(current, fetched.entries, options)
+        named = applied.named
+        if (named === 0) return null
+        clusterNamePairs = clusterNamePairsFromAlignment(current, applied.lines)
+        return applied.lines
+      })
       if (!result.ok) return { ok: false, error: result.error }
+      if (named === 0) return { ok: true, named: 0 }
 
       // Enrollment is authorized only by the one-shot snapshot from this exact closed+saved live owner,
       // and only after the renamed transcript is durable. Manual/no-token backfill may still improve text

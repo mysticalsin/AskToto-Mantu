@@ -59,6 +59,8 @@ export interface SpeakerId {
   autoEnrollFromLabeledWindows: (pairs: readonly { clusterLabel: string; name: string }[]) => number
   listProfiles: () => Array<{ name: string; samples: number }>
   deleteProfile: (name: string) => boolean
+  /** Delete the user's own voiceprint, which the list never shows. True when there was one. */
+  deleteOwnProfile: () => boolean
   /** True when the extractor is loadable (model present + addon healthy). */
   available: (owner?: SpeakerEmbeddingOwner) => Promise<boolean>
   /** MQA-238: whole-session cluster merge at import end, see SpeakerClusterer.mergePass. Returns the
