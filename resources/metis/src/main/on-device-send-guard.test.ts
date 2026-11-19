@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { app } from 'electron'
 import type { Settings } from '@shared/ipc'
-import { LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE } from '@shared/intelligence-pass'
+import { LOCAL_ONLY_ASK_UNAVAILABLE } from '@shared/intelligence-pass'
 import { areBrainContextRecordsCurrent, areBrainContextSourcesCurrent } from './brain/context'
 import { createBrainContextEnvelope } from './brain/context-envelope'
 import type { BrainContextOwner } from './brain/context-envelope'
@@ -89,7 +89,7 @@ describe('the on-device guard at the provider send point', () => {
     finishProof(true)
     await vi.waitFor(() => expect(onRefused).toHaveBeenCalledTimes(1))
 
-    expect(onRefused).toHaveBeenCalledWith(LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE)
+    expect(onRefused).toHaveBeenCalledWith(LOCAL_ONLY_ASK_UNAVAILABLE)
     expect(send).not.toHaveBeenCalled()
   })
 
@@ -111,7 +111,7 @@ describe('the on-device guard at the provider send point', () => {
     dispatch.dispatch(undefined, send)
 
     expect(send).not.toHaveBeenCalled()
-    expect(onRefused).toHaveBeenCalledWith(LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE)
+    expect(onRefused).toHaveBeenCalledWith(LOCAL_ONLY_ASK_UNAVAILABLE)
   })
 
   it('keeps the conversation gate refusal ahead of its own', () => {
@@ -135,8 +135,8 @@ describe('the on-device guard at the provider send point', () => {
     onChoseOnDevice()
     finishProof(true)
 
-    await expect(hook).rejects.toThrow(LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE)
-    expect(onRefused).toHaveBeenCalledWith(LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE)
+    await expect(hook).rejects.toThrow(LOCAL_ONLY_ASK_UNAVAILABLE)
+    expect(onRefused).toHaveBeenCalledWith(LOCAL_ONLY_ASK_UNAVAILABLE)
   })
 
   it('the provider-attempt hook passes for an ordinary profile', async () => {

@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { METIS_COMMAND_PROPOSAL_TTL_MS } from '@shared/metis-command-proposal'
 import { METIS_COMMAND_IDLE_TIMEOUT_MS, createMetisCommandRuntime } from './metis-command-runtime'
 
+vi.mock('./on-device-intent', () => ({ onDeviceSendRefusal: () => null }))
+
 describe('command runtime proposals', () => {
   it('does not execute after parsing a command', async () => {
     const execute = vi.fn()

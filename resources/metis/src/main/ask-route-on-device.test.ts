@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { app } from 'electron'
 import { PROVIDER_IDS } from '@shared/providers'
-import { LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE } from '@shared/intelligence-pass'
+import { LOCAL_ONLY_ASK_UNAVAILABLE } from '@shared/intelligence-pass'
 import { onDeviceOffPatch } from '@shared/on-device-exit'
 import { planAsk, type AskPlanInput } from './ask-route'
 import { clearApiKey, getSettings, setApiKey, setSettings } from './store'
@@ -74,7 +74,7 @@ describe('planAsk refuses transcript asks for a profile that chose on-device pro
   )('a stored %s profile with a cloud key: %s is refused with the on-device copy', (choice, mode) => {
     writeStoredProfile(userData, { provider: 'anthropic', ...ON_DEVICE_CHOICES[choice] })
 
-    expect(plan(mode).unavailable).toBe(LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE)
+    expect(plan(mode).unavailable).toBe(LOCAL_ONLY_ASK_UNAVAILABLE)
   })
 
   it.each([
@@ -85,7 +85,7 @@ describe('planAsk refuses transcript asks for a profile that chose on-device pro
   ] as const)('%s is refused for a stored on-device profile with a cloud key', (_name, mode, extra) => {
     writeStoredProfile(userData, { provider: 'anthropic', ...ON_DEVICE_CHOICES['local summaries'] })
 
-    expect(plan(mode, extra).unavailable).toBe(LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE)
+    expect(plan(mode, extra).unavailable).toBe(LOCAL_ONLY_ASK_UNAVAILABLE)
   })
 
   it('an ordinary profile is not refused', () => {
@@ -97,12 +97,12 @@ describe('planAsk refuses transcript asks for a profile that chose on-device pro
 
     writeStoredProfile(userData, { provider: 'anthropic', ...ON_DEVICE_CHOICES['local routing'] })
 
-    expect(plan('summary').unavailable).toBe(LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE)
+    expect(plan('summary').unavailable).toBe(LOCAL_ONLY_ASK_UNAVAILABLE)
   })
 
   it('the Company AI switch ends the refusal', () => {
     writeStoredProfile(userData, { provider: 'anthropic', ...ON_DEVICE_CHOICES['local summaries'] })
-    expect(plan('suggest').unavailable).toBe(LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE)
+    expect(plan('suggest').unavailable).toBe(LOCAL_ONLY_ASK_UNAVAILABLE)
 
     setSettings(onDeviceOffPatch(getSettings()))
 
