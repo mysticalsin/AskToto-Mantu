@@ -37,4 +37,6 @@ Plan: [plan.md](plan.md). Tests first where there is logic.
 
 - [x] T015 `DESIGN.md`: onboarding order, bar layout, Settings structure
 - [x] T016 Fold into `specs/onboarding`, `specs/overlay`, `specs/ask`, `specs/services`
-- [ ] T017 Typecheck, affected tests, `check:architecture`; build the installer and check on Windows
+- [x] T017 Typecheck, affected tests, `check:architecture`; build the installer and check on Windows (2026-11-19:
+      first-run window 1671x983 centred in a 1920x1080 work area, not topmost, minimizable, in the taskbar; Minimize/
+      Quit added after owner feedback; Dust sign-in itself not exercised: needs the owner's account)
