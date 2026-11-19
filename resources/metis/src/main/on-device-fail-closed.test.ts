@@ -7,6 +7,7 @@ import { PROVIDER_IDS } from '@shared/providers'
 import { LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE } from '@shared/intelligence-pass'
 import { clearApiKey, getSettings } from './store'
 import { pickImportRecapCandidates } from './import-recap'
+import type { BackgroundRouteDeps } from './llm/background-route'
 import { pickIntelligencePassCandidates } from './brain/intelligence-pass-route'
 import { startIntelligencePass } from './brain/intelligence-pass'
 import { useStorageForTests } from './infra/storage/meetings-storage'
@@ -37,10 +38,11 @@ describe('background LLM jobs fail closed for a profile that chose on-device pro
       ...(choice ? ON_DEVICE_CHOICES[choice] : {})
     })
   }
-  const gate = {
-    getApiKey: () => '',
-    providerBaseUrl: () => '',
-    getAllowedProviders: (): string[] | null => null
+  // The company route with no Operator link: only the connected CLI can be a candidate.
+  const gate: BackgroundRouteDeps = {
+    getAllowedProviders: () => null,
+    operatorFundedProviders: () => [],
+    operatorAskTransport: () => null
   }
 
   beforeEach(() => {
@@ -79,7 +81,7 @@ describe('background LLM jobs fail closed for a profile that chose on-device pro
     storeProfile(null)
 
     expect(pickIntelligencePassCandidates(getSettings()).map((c) => c.provider)).toEqual(['claude-cli'])
-    expect(pickImportRecapCandidates(getSettings(), gate)).toContain('claude-cli')
+    expect(pickImportRecapCandidates(getSettings(), gate).map((c) => c.provider)).toEqual(['claude-cli'])
   })
 
   it.each(choices)('the intelligence pass has no candidate for a stored choice of %s', (choice) => {

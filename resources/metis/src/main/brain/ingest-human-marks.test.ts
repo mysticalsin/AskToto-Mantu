@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { app } from 'electron'
 import type { StreamHandlers, StreamOptions, StreamHandle } from '../llm/shared'
-import { getSettings, setApiKey, setSettings } from '../store'
+import { getSettings, setSettings } from '../store'
 import { MeetingExtractionSchema, type MeetingExtraction } from '@shared/brain'
 import { brainBackfillProgress, finishRebuildReplay, ingestExtraction, settleCommitment, startRebuild } from './ingest'
 import { mergeEntities, replayCorrections } from './corrections'
@@ -16,11 +16,6 @@ import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
 import { installSpeechReadPolicy } from './__fixtures__/speech-read-policy'
 
 vi.mock('electron')
-// These scenarios drive the extraction walk through a keyed provider; the key policy has its own tests.
-vi.mock('../company-key-policy', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  personalKeyAllowed: () => true
-}))
 
 const streamJson = vi.hoisted(() => ({ value: '{}' }))
 vi.mock('../llm', () => ({
@@ -67,7 +62,7 @@ describe('human marks survive a rebuild (Q04 / D8-2)', () => {
       return join(userData, name)
     })
     setSettings({ meetingsFolder })
-    setApiKey('anthropic', 'fake-test-key-not-real')
+    setSettings({ cliConnected: { 'claude-cli': true } })
     streamJson.value = '{}'
   })
 

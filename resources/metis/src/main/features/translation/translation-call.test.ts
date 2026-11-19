@@ -1,14 +1,16 @@
 import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, type Settings } from '@shared/ipc'
+import { LOCAL_ONLY_ASK_UNAVAILABLE } from '@shared/intelligence-pass'
 import { createTranslateFn, parseTranslatorReply, translationSystemPrompt } from './translation-call'
 
 // These cases run real send code with no profile store. The stored-profile guard is covered against a real
 // profile in on-device-fail-closed.test.ts.
+const onDevice = vi.hoisted(() => ({ held: false }))
 vi.mock('../../on-device-intent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../on-device-intent')>()),
   onDeviceSendRefusal: () => null,
   onDeviceAskRefusal: () => null,
-  onDeviceOnlyRequested: () => false
+  onDeviceOnlyRequested: () => onDevice.held
 }))
 
 const settings = (partial: Partial<Settings> = {}): Settings => ({
@@ -92,6 +94,20 @@ describe('translation call (G73)', () => {
       message: 'Company AI is not set up for this seat. Ask your administrator.'
     })
     expect(t.createStream).not.toHaveBeenCalled()
+  })
+
+  it('a stored on-device profile gets the on-device refusal, not the company-unavailable line', async () => {
+    onDevice.held = true
+    try {
+      const t = build('{"text":"ok","confidence":"high"}', { cliConnected: { 'claude-cli': true } })
+      await expect(t.translate(request, signal)).resolves.toEqual({
+        kind: 'unavailable',
+        message: LOCAL_ONLY_ASK_UNAVAILABLE
+      })
+      expect(t.createStream).not.toHaveBeenCalled()
+    } finally {
+      onDevice.held = false
+    }
   })
 
   it('a connected CLI is tried first and needs no key', async () => {

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { createHash, randomBytes } from 'node:crypto'
 import { app, safeStorage } from 'electron'
 import type { StreamHandlers, StreamOptions, StreamHandle } from '../llm/shared'
-import { getSettings, setApiKey, setSettings } from '../store'
+import { getSettings, setSettings } from '../store'
 import {
   brainBackfillProgress,
   enqueueIngest,
@@ -24,11 +24,6 @@ import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
 import { resetSecretKeyCache } from '../secrets'
 
 vi.mock('electron')
-// These scenarios drive the extraction walk through a keyed provider; the key policy has its own tests.
-vi.mock('../company-key-policy', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  personalKeyAllowed: () => true
-}))
 
 const createStreamMock = vi.hoisted(() => vi.fn())
 vi.mock('../llm', () => ({ createStream: createStreamMock }))
@@ -122,7 +117,7 @@ describe('brain ingest — gated behind an unreadable index.json', () => {
     meetingsFolder = mkdtempSync(join(tmpdir(), 'metis-index-unavailable-meetings-'))
     restoreElectronMocks(userData)
     setSettings({ meetingsFolder })
-    setApiKey('anthropic', 'fake-anthropic-key')
+    setSettings({ cliConnected: { 'claude-cli': true } })
     createStreamMock.mockReset()
     createStreamMock.mockImplementation(respondJson())
 

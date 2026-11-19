@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { app } from 'electron'
 import type { StreamHandlers, StreamOptions, StreamHandle } from '../llm/shared'
-import { getSettings, setSettings, setApiKey } from '../store'
+import { getSettings, setSettings } from '../store'
 import {
   startBackfill,
   requestBackfill,
@@ -26,11 +26,6 @@ import { installSpeechReadPolicy } from './__fixtures__/speech-read-policy'
 vi.mock('./opportunity-pass', () => ({ runOpportunityPass: async (_port: unknown, extraction: unknown) => extraction }))
 
 vi.mock('electron')
-// These scenarios drive the extraction walk through a keyed provider; the key policy has its own tests.
-vi.mock('../company-key-policy', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  personalKeyAllowed: () => true
-}))
 
 // Every completion resolves instantly with an empty-but-schema-valid extraction (every
 // MeetingExtractionSchema field has a zod .default()) — the merge/index-write path runs for real,
@@ -88,7 +83,7 @@ describe('backfill progress bookkeeping across runs', () => {
       if (name.endsWith('_API_KEY')) vi.stubEnv(name, undefined)
     }
     setSettings({ meetingsFolder })
-    setApiKey('anthropic', 'fake-test-key-not-real')
+    setSettings({ cliConnected: { 'claude-cli': true } })
   })
 
   afterEach(async () => {

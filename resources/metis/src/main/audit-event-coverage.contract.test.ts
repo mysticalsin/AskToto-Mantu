@@ -68,7 +68,10 @@ const KNOWN_EXCEPTIONS = new Set<string>([
   // pick the event with a ternary, `auditLog(key.trim() ? 'key.set' : 'key.removed', ...)`, so the name is not the
   // literal first argument. company-key-ipc.test.ts proves the event fires. The only literal call site went with
   // the deleted embedded key restore module.
-  'key.set'
+  'key.set',
+  // Fired only by the import polish pass, which this branch deleted as dead code in the company app; the event
+  // stays declared for logs written by earlier versions. Checked: no auditLog('transcript.imported') call remains.
+  'transcript.imported'
 ])
 
 /** Tracked, non-test TypeScript source under src/main — the surface this scan checks for call sites. */

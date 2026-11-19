@@ -8,6 +8,15 @@ vi.mock('./model-policy-client', async (importOriginal) => ({
   resolveManagedModel: pin
 }))
 
+// These cases run real send code with no profile store. The stored-profile guard is covered against a real
+// profile in on-device-fail-closed.test.ts.
+vi.mock('./on-device-intent', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./on-device-intent')>()),
+  onDeviceSendRefusal: () => null,
+  onDeviceAskRefusal: () => null,
+  onDeviceOnlyRequested: () => false
+}))
+
 import { pickImportRecapCandidates, runTranscriptCompletion, type RunImportedRecapDeps } from './import-recap'
 
 const settings = (): Settings => ({

@@ -49,7 +49,7 @@ describe('pinned Dust-agent requests never fail over to a generic provider', () 
     expect(indexSrc).toMatch(/hasFailoverTarget = !!pickFailover\(attempted\.concat\(provider\)\)/)
     // F3 hedge: this call now also forwards the optional race context (undefined outside a hedged ask) —
     // the pin is on the provider/preferFree args pickFailover-vs-failover parity actually depends on.
-    expect(indexSrc).toMatch(/!gotToken && failover\(attempted\.concat\(provider\), preferFree, race\)/)
+    expect(indexSrc).toMatch(/!gotToken && failover\(tried, preferFree, race\)/)
   })
 })
 

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { app } from 'electron'
 import type { Settings } from '@shared/ipc'
 import type { StreamHandlers, StreamOptions, StreamHandle } from '../llm/shared'
-import { setSettings, setApiKey } from '../store'
+import { setSettings } from '../store'
 import { MeetingExtractionSchema, type MeetingExtraction, type DealEntity } from '@shared/brain'
 import { buildMarsWeek, renderMarsMarkdown } from '@shared/mars'
 import {
@@ -37,11 +37,6 @@ import { installSpeechReadPolicy } from './__fixtures__/speech-read-policy'
 vi.mock('./opportunity-pass', () => ({ runOpportunityPass: async (_port: unknown, extraction: unknown) => extraction }))
 
 vi.mock('electron')
-// These scenarios drive the extraction walk through a keyed provider; the key policy has its own tests.
-vi.mock('../company-key-policy', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  personalKeyAllowed: () => true
-}))
 
 // Default: every completion resolves instantly with an empty-but-schema-valid extraction (every
 // MeetingExtractionSchema field has a zod .default()) — matches ingest-progress.test.ts's own mock.
@@ -508,7 +503,7 @@ describe('windowed extraction end-to-end (Task MI-4, kills D2 — mocked createS
       return join(userData, name)
     })
     setSettings({ meetingsFolder })
-    setApiKey('anthropic', 'fake-test-key-not-real')
+    setSettings({ cliConnected: { 'claude-cli': true } })
   })
 
   // MQA-007: settle the index-write lane before removing either profile dir — see the note on the

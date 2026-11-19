@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { app } from 'electron'
 import type { StreamHandlers, StreamOptions, StreamHandle } from '../llm/shared'
-import { getSettings, setSettings, setApiKey } from '../store'
+import { getSettings, setSettings } from '../store'
 import * as brainStore from './store'
 import {
   canConsolidateToday,
@@ -17,11 +17,6 @@ import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
 
 vi.mock('electron')
-// These scenarios drive the extraction walk through a keyed provider; the key policy has its own tests.
-vi.mock('../company-key-policy', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  personalKeyAllowed: () => true
-}))
 
 // Same fake as ingest-progress.test.ts: every completion resolves instantly with an empty-but-valid
 // extraction — only startBackfill's synchronous QUEUEING is under test here, not extraction content.
@@ -146,7 +141,7 @@ describe('runConsolidationIfDue', () => {
   })
 
   it('queues every not-yet-ingested meeting and records exactly one pass when something was found', async () => {
-    setApiKey('anthropic', 'fake-test-key-not-real')
+    setSettings({ cliConnected: { 'claude-cli': true } })
     writeFileSync(join(meetingsFolder, 'meeting-1.md'), '---\ndate: 2026-01-01\n---\nhello', 'utf8')
     writeFileSync(join(meetingsFolder, 'meeting-2.md'), '---\ndate: 2026-01-02\n---\nworld', 'utf8')
     const s = getSettings()
@@ -162,7 +157,7 @@ describe('runConsolidationIfDue', () => {
   })
 
   it('never spends the daily budget on a tick that finds nothing to do', async () => {
-    setApiKey('anthropic', 'fake-test-key-not-real')
+    setSettings({ cliConnected: { 'claude-cli': true } })
     // No meetings on disk at all.
     const s = getSettings()
     const r = await runConsolidationIfDue(s)
