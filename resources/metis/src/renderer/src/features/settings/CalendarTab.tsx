@@ -187,8 +187,6 @@ export function CalendarTab({
   // Both switches need a calendar to act on: until Microsoft is connected they are off-limits, with the reason and the fix.
   const needsMicrosoft = authStatus !== null && !isOutlookConnected
   const needsMicrosoftId = useId()
-  const alertsManaged = settings.managedKeys.includes('meetingNotifications')
-  const autoRecordManaged = settings.managedKeys.includes('meetingAutoRecord')
 
   return (
     <div className="flex flex-col gap-6">
@@ -198,8 +196,8 @@ export function CalendarTab({
           label="Meeting alerts"
           on={alerts.on && !needsMicrosoft}
           onChange={(v) => void patch({ meetingNotifications: v })}
-          disabled={alertsManaged || needsMicrosoft}
-          managedChip={alertsManaged}
+          disabled={settings.managedKeys.includes('meetingNotifications') || needsMicrosoft}
+          managedChip={settings.managedKeys.includes('meetingNotifications')}
           icon={Bell}
           describedBy={alerts.hint ? alertsHintId : needsMicrosoft ? needsMicrosoftId : undefined}
         />
@@ -209,8 +207,8 @@ export function CalendarTab({
           desc="Start recording when a calendar meeting begins. Needs Microsoft sign-in."
           on={(settings.meetingAutoRecord ?? true) && !needsMicrosoft}
           onChange={(v) => void patch({ meetingAutoRecord: v })}
-          disabled={autoRecordManaged || needsMicrosoft}
-          managedChip={autoRecordManaged}
+          disabled={settings.managedKeys.includes('meetingAutoRecord') || needsMicrosoft}
+          managedChip={settings.managedKeys.includes('meetingAutoRecord')}
           icon={Video}
           describedBy={needsMicrosoft ? needsMicrosoftId : undefined}
         />
