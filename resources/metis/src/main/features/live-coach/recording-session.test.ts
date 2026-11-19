@@ -35,7 +35,7 @@ describe('consent that only counts inside the recording it was given in', () => 
   it('a decision given in this recording is honoured', async () => {
     const { clock, store } = consentAt()
     const consent = consentForRecording(store)
-    noteRecording(true, 1_000)
+    noteRecording(true, 1_000, 7)
     clock.now = 1_500
     await expect(consent.set('7', 'accepted')).resolves.toBe(true)
     await expect(consent.get('7')).resolves.toBe('accepted')
@@ -44,12 +44,12 @@ describe('consent that only counts inside the recording it was given in', () => 
   it('a reused old key is refused: a yes from an earlier recording does not carry over', async () => {
     const { clock, store } = consentAt()
     const consent = consentForRecording(store)
-    noteRecording(true, 1_000)
+    noteRecording(true, 1_000, 7)
     clock.now = 1_500
     await consent.set('7', 'accepted')
     noteRecording(false)
 
-    noteRecording(true, 5_000)
+    noteRecording(true, 5_000, 7)
     clock.now = 5_100
     await expect(consent.get('7')).resolves.toBe('unset')
     await expect(consent.set('7', 'accepted')).resolves.toBe(true)
@@ -59,18 +59,40 @@ describe('consent that only counts inside the recording it was given in', () => 
   it('with nothing recording there is no consent to read and none to write', async () => {
     const { store } = consentAt()
     const consent = consentForRecording(store)
-    noteRecording(true, 1_000)
+    noteRecording(true, 1_000, 7)
     await consent.set('7', 'accepted')
     noteRecording(false)
     await expect(consent.get('7')).resolves.toBe('unset')
     await expect(consent.set('8', 'accepted')).resolves.toBe(false)
-    noteRecording(true, 1_000)
+    noteRecording(true, 1_000, 8)
     await expect(store.get('8')).resolves.toBe('unset')
   })
 
-  it('a start time of zero, which the QA harness uses, honours every decision', async () => {
+  it('a key that is not the current meeting is refused, read or written, and nothing is stored for it', async () => {
     const { store } = consentAt()
-    const consent = consentForRecording(store, () => 0)
+    const consent = consentForRecording(store)
+    noteRecording(true, 1_000, 7)
+    await expect(consent.set('8', 'accepted')).resolves.toBe(false)
+    await expect(consent.get('8')).resolves.toBe('unset')
+    await expect(store.get('8')).resolves.toBe('unset')
+    await expect(consent.set('7', 'accepted')).resolves.toBe(true)
+  })
+
+  it('a recording whose start named no meeting admits no key', async () => {
+    const { store } = consentAt()
+    const consent = consentForRecording(store)
+    noteRecording(true, 1_000)
+    await expect(consent.set('7', 'accepted')).resolves.toBe(false)
+    await expect(consent.get('7')).resolves.toBe('unset')
+  })
+
+  it('a start time of zero and any key, which the QA harness uses, honours every decision', async () => {
+    const { store } = consentAt()
+    const consent = consentForRecording(
+      store,
+      () => 0,
+      () => true
+    )
     await consent.set('7', 'accepted')
     await expect(consent.get('7')).resolves.toBe('accepted')
   })

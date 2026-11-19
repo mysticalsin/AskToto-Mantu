@@ -87,7 +87,7 @@ describe('bootstrapLiveCoach', () => {
     })
 
     it('a decision is written while main has a recording', async () => {
-      noteRecording(true, 1_000)
+      noteRecording(true, 1_000, 7)
       const { consent } = await consentSetWith({ isPackaged: true, flag: undefined })
       expect(consent.set).toHaveBeenCalledWith('7', 'accepted')
     })
