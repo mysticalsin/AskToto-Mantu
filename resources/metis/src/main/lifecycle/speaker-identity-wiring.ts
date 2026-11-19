@@ -38,7 +38,7 @@ export interface SpeakerIdentityWiringDeps {
 }
 
 /** The two save gates of the speaker identifier. A managed lock that holds saving off wins over the explicit tick. */
-export function speakerSaveGates(): Pick<SpeakerIdDeps, 'canSaveVoiceprints' | 'explicitSaveBlocked'> {
+export function speakerPolicyGates(): Pick<SpeakerIdDeps, 'canSaveVoiceprints' | 'explicitSaveBlocked'> {
   return {
     canSaveVoiceprints: () => getSettings().speakerId.saveVoiceprints,
     explicitSaveBlocked: () => getLockedKeys().includes('speakerId') && !getSettings().speakerId.saveVoiceprints

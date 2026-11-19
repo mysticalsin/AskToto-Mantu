@@ -9,6 +9,8 @@ export interface SpeakerLabel {
    *  isEchoBleed): `name`/`source` are meaningless in this case; the caller should suppress or relabel
    *  the line rather than attribute the operator's own words to "the other person". */
   echo?: boolean
+  /** With `echo`: the voice also matched the owner's saved voiceprint, not only this meeting's microphone samples. */
+  isOwner?: boolean
   /** 'low' when more than one voice shared the window, there was little speech, or the match was thin. */
   confidence: 'high' | 'low'
   /** Milliseconds of speech behind this label (the whole window when no analysis was available). */
@@ -36,7 +38,15 @@ export interface SpeakerSessionPrint {
 export interface SpeakerRenameOutcome {
   ok: boolean
   remembered: boolean
-  reason?: 'unknown-speaker' | 'invalid-name' | 'need-more-speech' | 'saving-off'
+  reason?: 'unknown-speaker' | 'invalid-name' | 'need-more-speech' | 'saving-off' | 'others-not-remembered'
+}
+
+/** One voice kept from an earlier version. `usable` is true while the voice model is the one that made it. */
+export interface LegacyVoice {
+  id: string
+  label: string
+  decision: 'pending' | 'keep'
+  usable: boolean
 }
 
 export interface SpeakerId {
@@ -61,6 +71,13 @@ export interface SpeakerId {
   deleteProfile: (name: string) => boolean
   /** Delete the user's own voiceprint, which the list never shows. True when there was one. */
   deleteOwnProfile: () => boolean
+  /** 'learned' while the owner's print exists and matches the installed model, 'model-changed' when it does not. */
+  ownerVoiceStatus: () => 'none' | 'learned' | 'model-changed'
+  /** Delete the owner's learned voiceprint. True when there was one. */
+  deleteOwnerVoice: () => boolean
+  listLegacyPrints: () => LegacyVoice[]
+  /** Keep or delete one voice from an earlier version. False for an unknown id. */
+  decideLegacyPrint: (id: string, decision: 'keep' | 'delete') => boolean
   /** True when the extractor is loadable (model present + addon healthy). */
   available: (owner?: SpeakerEmbeddingOwner) => Promise<boolean>
   /** MQA-238: whole-session cluster merge at import end, see SpeakerClusterer.mergePass. Returns the

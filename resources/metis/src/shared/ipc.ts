@@ -8,6 +8,7 @@ import { TranscriptLineSchema, type TranscriptLine } from './transcript-line'
 import { CloudSpeechSettingsSchema, DEFAULT_CLOUD_SPEECH_SETTINGS } from './broker-speech-settings'
 import type { ProviderId } from './providers'
 import { LocalVisionEvidenceSchema } from './local-ai'
+import { DEFAULT_SPEAKER_ID_SETTINGS, SpeakerIdSettingsSchema } from './speaker-settings'
 import { AskContextRequestSchema } from './session-context-request'
 import { EntityKindSchema } from './brain'
 import { OPERATOR_LICENSE_MAX } from './operator-license'
@@ -1274,20 +1275,8 @@ export const BaseSettingsSchema = z.object({
       preferLocal: LocalAiOffSchema
     })
     .default({ enabled: true, maxPassesPerDay: 2, preferLocal: false }),
-  // Speaker Intelligence (docs/SPEAKER-INTELLIGENCE-PLAN.md): "who's speaking" labels on THEM transcript lines
-  // from on-device voice embeddings (sherpa-onnx, same addon as Parakeet).
-  // `enabled` (default on) gives session-local labels: "Speaker N" clusters held in memory for one meeting. The
-  // embedding model ships in every build and speaker-id.ts degrades to unlabeled lines when the extractor is
-  // unavailable, so this default costs nothing where it cannot work.
-  // `saveVoiceprints` (default off) is the opt-in for anything that outlives a meeting (voiceprints.json, kept meeting
-  // voice data). Exception: the live "Remember this voice" tick saves one voice while off, unless a managed lock on
-  // speakerId holds it off. A stored speakerId written before this field existed parses with it off.
-  speakerId: z
-    .object({
-      enabled: z.boolean().default(true),
-      saveVoiceprints: z.boolean().default(false)
-    })
-    .default({ enabled: true, saveVoiceprints: false }),
+  // Speaker Intelligence settings and their policy: shared/speaker-settings.ts.
+  speakerId: SpeakerIdSettingsSchema,
   // Durable "time saved" usage counters (shared/time-saved.ts). Incremented ONCE when a meeting file is
   // first written (main/store.ts recordMeetingSummarized) — a rebuild/re-index never re-counts, and this
   // survives transcriptRetentionDays deleting the meetings a live sum would need, so the lifetime figure
@@ -1669,7 +1658,7 @@ export const DEFAULT_SETTINGS: Settings = {
     useFor: { suggest: false, summary: false, vision: false },
     fallback: false
   },
-  speakerId: { enabled: true, saveVoiceprints: false },
+  speakerId: DEFAULT_SPEAKER_ID_SETTINGS,
   brainConsolidation: { enabled: true, maxPassesPerDay: 2, preferLocal: false },
   usageStats: { meetingsSummarized: 0, conversationMinutes: 0, firstMeetingAt: 0 },
   timeSaved: { writeupRatio: 0.2, floorMin: 5, capMin: 30 },

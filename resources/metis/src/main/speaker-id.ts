@@ -660,6 +660,10 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
       saveProfiles()
       return true
     },
+    ownerVoiceStatus: () => 'none',
+    deleteOwnerVoice: () => false,
+    listLegacyPrints: () => [],
+    decideLegacyPrint: () => false,
     available: async (owner = 'live') => {
       const ex = getExtractor()
       if (!ex) return false
