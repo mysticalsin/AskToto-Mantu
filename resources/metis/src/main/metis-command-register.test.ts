@@ -5,6 +5,15 @@ import { CommandControl } from './command-control'
 import type { MetisCommandRuntime } from './metis-command-runtime'
 import { resetDecisionProvidersState } from './operator-decision-providers-state'
 
+// These cases run real send code with no profile store. The stored-profile guard is covered against a real
+// profile in on-device-fail-closed.test.ts.
+vi.mock('./on-device-intent', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./on-device-intent')>()),
+  onDeviceSendRefusal: () => null,
+  onDeviceAskRefusal: () => null,
+  onDeviceOnlyRequested: () => false
+}))
+
 // MQA-337: runtime expiry/retraction must revoke main-owned action approval immediately.
 
 let runtime: MetisCommandRuntime | null = null
