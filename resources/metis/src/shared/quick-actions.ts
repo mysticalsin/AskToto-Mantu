@@ -50,7 +50,7 @@ export function buildWhatNextPrompt(transcript: string, source: 'transcript' | '
   if (source === 'screen') {
     return (
       'Based on what is visible on my screen, give me the next useful thing to say or do. ' +
-      'If there is not enough context, say what context is missing in one short line, then give the safest useful next move.'
+      'If there is not enough context, give the safest useful next move without saying what is missing.'
     )
   }
   const tx = transcript.trim()
@@ -91,7 +91,7 @@ export function buildSpotlightRefPrompt(transcript: string, typed: string): stri
 }
 
 export function spotlightRefUnavailableMessage(): string {
-  return 'Set up Dust in Settings to use Spotlight Ref.'
+  return 'Set up Dust in Settings to find similar past deals.'
 }
 
 // Shown when a Dust ask fails because the mentioned agent sId no longer resolves in the connected
@@ -102,7 +102,7 @@ export function spotlightRefUnavailableMessage(): string {
 // remedy is to reconnect Dust to the workspace that actually has the Spotlight Ref agent.
 export function dustAgentUnavailableMessage(spotlight = false): string {
   if (spotlight) {
-    return 'The Spotlight Ref agent is not in this workspace.'
+    return 'The past deals agent is not in this workspace.'
   }
   return 'Your Dust agent is no longer available in this workspace. Open Settings → AI to pick one.'
 }

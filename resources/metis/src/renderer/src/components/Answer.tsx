@@ -20,7 +20,7 @@ import { TextButton } from './ui'
 import { AgentStatus } from './AgentStatus'
 import { ArtifactChips, saveNoteForTurn } from './ArtifactChips'
 import { LinkFailureNotice } from './LinkFailureNotice'
-import { copyText } from '../lib/copy-text'
+import { copyText, markdownToPlainText } from '../lib/copy-text'
 import { useFlash } from '../lib/useFlash'
 import { OtherModeNote } from './OtherModeNote'
 import { accelLabel } from '../lib/keys'
@@ -303,7 +303,7 @@ export const Answer = memo(function Answer({
 
   const copy = (): void => {
     if (!text) return
-    void copyText(text, navigator.clipboard).then((failure) => {
+    void copyText(markdownToPlainText(text), navigator.clipboard).then((failure) => {
       if (failure) {
         setCopyError(failure)
         return

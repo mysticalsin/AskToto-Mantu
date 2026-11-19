@@ -29,7 +29,7 @@ export const DEVON_SPOTLIGHT_REF_MAC_PATH = [
   'Dust card: Set up Dust automatically — this installs the managed Dust CLI into userData/managed-cli/dust, then signs in. Confirm the workspace hosts Spotlight Ref (GOr913Zr5V). Do not treat a REST view:list omission as a reason to reconnect.',
   'CLI Integration: Connect Claude Code. Expect Connected, or "Signed in. Weekly usage limit reached" — never "not connected" for a weekly cap. Never auto-send a prompt.',
   'CLI Integration: Connect Codex. Expect Connected (codex login status = Logged in using ChatGPT). If it fails while the terminal says logged in, that is a Métis probe bug.',
-  'Close Settings. Click Spotlight Ref on the bar.',
+  'Close Settings. Click Find similar past deals on the bar.',
   'Ask: Data and AI projects.',
   'Métis must spawn managed dust chat --sId GOr913Zr5V -m … (never --with-tools). Record the project names the CLI agent returns. Do not invent a list.',
   'READY TO MERGE stays no until this Mac-show through the installed Dust CLI.'

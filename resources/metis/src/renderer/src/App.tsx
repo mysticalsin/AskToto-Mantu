@@ -2021,7 +2021,7 @@ export function App(): JSX.Element {
     // not dead-end a connected workspace. A failed/empty list is inconclusive — run the pin.
     void (async () => {
       if (!isDustReady(hasKeys, workspaceId, spotlightModels) || !refAgent) {
-        ask.fail(spotlightRefUnavailableMessage(), 'Spotlight Ref')
+        ask.fail(spotlightRefUnavailableMessage(), 'Find similar past deals')
         return
       }
       // Do not gate on the REST agent picker / view:list — a managed agent omitted from

@@ -9,9 +9,9 @@
 import type { ConfirmActionInput } from '../../lib/navigation-guard'
 
 export const LOG_OUT_CONFIRMATION: ConfirmActionInput = {
-  title: 'Log out of Métis?',
+  title: 'Sign out of Métis?',
   message: "You'll need to sign in again to use Dust and your Mantu Microsoft account.",
-  confirmLabel: 'Log Out'
+  confirmLabel: 'Sign Out'
 }
 
 export const REPLAY_ONBOARDING_CONFIRMATION: ConfirmActionInput = {

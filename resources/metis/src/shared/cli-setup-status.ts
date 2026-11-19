@@ -1,5 +1,5 @@
 /**
- * Cloud Code (claude-cli) + Codex (codex-cli) "Set up automatically" walk.
+ * Cloud Code (claude-cli) + Codex (codex-cli) "Connect" walk.
  * Honest chip: Installing → Waiting for login → Connected.
  * Connected requires a working binary AND a successful testCli / cliConnected — never the button returning.
  * Never stores CLI tokens. Dust stays retrieval-only.
@@ -51,5 +51,5 @@ export function cliSetupChip(s: {
 }
 
 export function cliDoneLine(s: { msg: string | null; version: string | null; chipLabel: string }): string | null {
-  return s.msg || s.version || null
+  return s.msg && s.msg !== s.chipLabel ? s.msg : null
 }

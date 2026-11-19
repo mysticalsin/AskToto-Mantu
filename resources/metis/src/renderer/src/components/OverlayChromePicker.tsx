@@ -57,7 +57,7 @@ export function OverlayChromePicker({
 
   return (
     <div>
-      <div role="radiogroup" aria-label="Overlay chrome" className={'overlay-chrome-grid' + (layouts.length === 2 ? ' overlay-chrome-grid--two' : '')}>
+      <div role="radiogroup" aria-label="How Métis rests" className={'overlay-chrome-grid' + (layouts.length === 2 ? ' overlay-chrome-grid--two' : '')}>
       {layouts.map((id, index) => {
         const on = selected === id
         return (

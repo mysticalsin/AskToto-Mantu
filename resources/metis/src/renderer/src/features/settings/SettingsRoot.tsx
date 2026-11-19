@@ -132,16 +132,14 @@ export function settingsScrollClipsOverflowX(className: string): boolean {
   return allowsY && clipsX && !allowsX
 }
 
-// Phase 1: license activation is OFF. The LicenseSection component + main-process license code stay in
-// source (nothing enforces a license today — licenseGateEnabled defaults off), so this only hides the
-// Profile section until we ship licensing. Flip to true to bring the UI back with zero other changes.
+// Phase 1: license activation is OFF (licenseGateEnabled defaults off, nothing enforces a license), so this
+// only hides the Profile section until licensing ships. Flip to true to bring the UI back unchanged.
 const LICENSE_UI_ENABLED: boolean = false
 
 type TabId = 'ai' | 'personalize' | 'audio' | 'privacy' | 'meetings' | 'intelligence' | 'about' | 'calendar' | 'profile'
 
 // Icons are Lucide components except Mantu Intelligence (the Mantu "M" mark); both render through `<t.icon size={14} />`.
-// `keywords` seed the search field below: each list is the REAL card titles under that tab (see the
-// `<Section title=...>` calls), so a search never promises a match that isn't actually there.
+// `keywords` seed the search field below: the REAL card titles under each tab (see the `<Section title=...>` calls).
 //
 // INVARIANT: fuzzyIncludes(keyword, query) matches when a KEYWORD contains the typed query as a
 // substring — so a Section's exact title is only findable if some keyword in its tab's list is at
@@ -660,7 +658,7 @@ export function Settings({
                       </p>
                     ) : null}
                     <p className="mt-3 mb-0 text-[12px] font-medium text-[color:var(--cl-foreground)]">
-                      Overlay chrome
+                      How Métis rests
                     </p>
                     <OverlayChromePicker
                       value={settings.overlayLayout}
@@ -681,7 +679,9 @@ export function Settings({
                       }).layout
                     ) ? (
                       <>
-                        <p className="mt-3 mb-0 text-[12px] font-medium text-[color:var(--cl-foreground)]">Bar rest</p>
+                        <p className="mt-3 mb-0 text-[12px] font-medium text-[color:var(--cl-foreground)]">
+                          Minimized bar look
+                        </p>
                         <OverlayOrbPicker
                           value={settings.overlayOrbStyle}
                           locked={settings.managedKeys.includes('overlayOrbStyle')}
@@ -936,7 +936,7 @@ export function Settings({
           className="no-drag cl-focus flex items-center gap-1.5 rounded-[10px] border border-[var(--cl-border)] bg-white/[0.03] px-3 py-2 text-[12px] text-[color:var(--cl-foreground)] transition-colors hover:border-[var(--cl-input)] hover:bg-white/[0.08]"
         >
           <LogOut size={13} className="shrink-0 text-[color:var(--cl-muted-foreground)]" />
-          Log out
+          Sign out of Métis
         </button>
         <button
           type="button"
