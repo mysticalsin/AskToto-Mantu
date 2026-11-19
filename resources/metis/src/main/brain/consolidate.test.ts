@@ -6,7 +6,12 @@ import { app } from 'electron'
 import type { StreamHandlers, StreamOptions, StreamHandle } from '../llm/shared'
 import { getSettings, setSettings, setApiKey } from '../store'
 import * as brainStore from './store'
-import { canConsolidateToday, recordConsolidationPass, runConsolidationIfDue, resetConsolidationLockForTests } from './consolidate'
+import {
+  canConsolidateToday,
+  recordConsolidationPass,
+  runConsolidationIfDue,
+  resetConsolidationLockForTests
+} from './consolidate'
 import { brainBackfillProgress } from './ingest'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
