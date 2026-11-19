@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Mic } from 'lucide-react'
 import type { MeetingCountdownNotice } from '@shared/meeting-countdown'
 
 type Unsub = () => void
@@ -27,10 +28,20 @@ export function followMeetingCountdown(
   set: (state: MeetingCountdownState | null) => void,
   now: () => number
 ): Unsub {
-  void bridge
-  void set
-  void now
-  return () => {}
+  let currentId: string | null = null
+  const offShow = bridge.onMeetingCountdown((notice) => {
+    currentId = notice.id
+    set({ id: notice.id, subject: notice.subject, endsAt: now() + notice.seconds * 1000 })
+  })
+  const offEnd = bridge.onMeetingCountdownEnd((id) => {
+    if (id !== currentId) return
+    currentId = null
+    set(null)
+  })
+  return () => {
+    offShow()
+    offEnd()
+  }
 }
 
 /**
@@ -75,7 +86,28 @@ export interface MeetingCountdownToastProps {
 
 /** Non-modal and never takes focus: a status with the one action that matters. */
 export function MeetingCountdownToast({ countdown, onCancel }: MeetingCountdownToastProps): JSX.Element | null {
-  void countdown
-  void onCancel
-  return null
+  if (!countdown) return null
+  const title = countdown.subject
+    ? `Recording starts in ${countdown.secondsLeft} s: ${countdown.subject}`
+    : `Recording starts in ${countdown.secondsLeft} s`
+  return (
+    <div role="status" aria-live="polite" className="fade-up glass-strong rounded-[14px] px-3.5 py-2.5">
+      <div className="flex items-center gap-3">
+        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--color-accent-soft)]">
+          <Mic size={14} className="text-[var(--color-accent-text)]" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-[13px] font-medium text-[color:var(--color-ink)]">{title}</div>
+          <div className="text-[11px] leading-snug text-[color:var(--color-ink-2)]">Cancel to skip this meeting.</div>
+        </div>
+        <button
+          type="button"
+          onClick={onCancel}
+          className="no-drag focus-ring shrink-0 rounded-lg bg-[var(--color-accent)] px-2.5 py-1 text-[12px] font-medium text-white hover:brightness-110"
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
+  )
 }

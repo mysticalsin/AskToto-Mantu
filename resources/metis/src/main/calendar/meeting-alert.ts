@@ -48,6 +48,8 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
   // Bounded: the notifier polls for the life of the process.
   const notifiedKeys = new BoundedSet<string>(1_000)
   const startedKeys = new BoundedSet<string>(1_000)
+  // Meetings whose start was offered and not taken (busy, no permission): offered again while in the window.
+  const declinedKeys = new BoundedSet<string>(1_000)
 
   async function todaysEvents(now: number): Promise<CalendarEvent[]> {
     // Auth first: a signed-out seat never gets the previous owner's meetings from the cache.
@@ -85,6 +87,7 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
       prevPollMs = 0
       notifiedKeys.clear()
       startedKeys.clear()
+      declinedKeys.clear()
     }
     const events = await todaysEvents(now)
     const prev = prevPollMs
@@ -97,13 +100,15 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
       const prevMsUntil = prev > 0 ? startMs - prev : Number.POSITIVE_INFINITY
       // A second edge, at the start itself: the first poll that reaches it (or finds it within the late-join grace).
       const inStartWindow = msUntil <= AUTOSTART_EARLY_MS && msUntil >= -AUTOSTART_GRACE_MS
-      if (autoStartOn && inStartWindow && prevMsUntil > AUTOSTART_EARLY_MS) {
-        const startKey = `${ev.subject}@${ev.start}`
+      const startKey = `${ev.subject}@${ev.start}`
+      if (autoStartOn && inStartWindow && (prevMsUntil > AUTOSTART_EARLY_MS || declinedKeys.has(startKey))) {
         if (!startedKeys.has(startKey)) {
-          startedKeys.add(startKey)
+          // Started only once the start took the meeting; a declined one is offered again on the next poll.
           try {
-            deps.onEventStart?.(ev)
+            if (deps.onEventStart?.(ev)) startedKeys.add(startKey)
+            else declinedKeys.add(startKey)
           } catch (e) {
+            startedKeys.add(startKey)
             deps.warn('[meeting-notifier] auto start failed:', e instanceof Error ? e.message : String(e))
           }
         }

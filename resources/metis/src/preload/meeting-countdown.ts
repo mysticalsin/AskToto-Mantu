@@ -1,5 +1,9 @@
 import type { IpcRenderer } from 'electron'
-import type { MeetingCountdownNotice } from '../shared/meeting-countdown'
+import {
+  MEETING_COUNTDOWN_IPC,
+  MeetingCountdownNoticeSchema,
+  type MeetingCountdownNotice
+} from '../shared/meeting-countdown'
 
 type Unsub = () => void
 
@@ -10,11 +14,23 @@ export function createMeetingCountdownPreloadApi(ipc: Pick<IpcRenderer, 'on' | '
   meetingCountdownAck(id: string): Promise<void>
   meetingCountdownCancel(id: string): Promise<void>
 } {
-  void ipc
   return {
-    onMeetingCountdown: () => () => {},
-    onMeetingCountdownEnd: () => () => {},
-    meetingCountdownAck: async () => {},
-    meetingCountdownCancel: async () => {}
+    onMeetingCountdown: (cb) => {
+      const handler = (_e: unknown, raw: unknown): void => {
+        const parsed = MeetingCountdownNoticeSchema.safeParse(raw)
+        if (parsed.success) cb(parsed.data)
+      }
+      ipc.on(MEETING_COUNTDOWN_IPC.show, handler)
+      return () => ipc.removeListener(MEETING_COUNTDOWN_IPC.show, handler)
+    },
+    onMeetingCountdownEnd: (cb) => {
+      const handler = (_e: unknown, id: unknown): void => {
+        if (typeof id === 'string') cb(id)
+      }
+      ipc.on(MEETING_COUNTDOWN_IPC.end, handler)
+      return () => ipc.removeListener(MEETING_COUNTDOWN_IPC.end, handler)
+    },
+    meetingCountdownAck: (id) => ipc.invoke(MEETING_COUNTDOWN_IPC.ack, { id }),
+    meetingCountdownCancel: (id) => ipc.invoke(MEETING_COUNTDOWN_IPC.cancel, { id })
   }
 }

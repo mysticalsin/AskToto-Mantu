@@ -42,7 +42,8 @@ function currentQuietInput(): QuietPolicyInput {
 
 /** The screen is being shared (the same signal the quiet policy reads). */
 export function isScreenSharing(): boolean {
-  return false
+  const { screenShare } = currentQuietInput()
+  return screenShare.available && screenShare.state !== 'not-sharing'
 }
 
 export function readQuietPolicy(): QuietPolicy {
@@ -98,7 +99,7 @@ export function showQuietNotification(options: {
   body: string
   directRequest?: boolean
   onClick?: () => void
-  /** Buttons on the notification (macOS only); `onAction` receives the index of the one pressed. */
+  /** Buttons on the notification (macOS and Windows); `onAction` receives the index of the one pressed. */
   actions?: { text: string }[]
   onAction?: (index: number) => void
   /** Hands over the created notification, so the caller can keep it and close it. */
@@ -106,7 +107,7 @@ export function showQuietNotification(options: {
 }): QuietAction {
   if (!Notification.isSupported()) return 'drop'
   return submitQuietOutput('toast', options.directRequest === true, () => {
-    const buttons = process.platform === 'darwin' ? options.actions : undefined
+    const buttons = process.platform === 'darwin' || process.platform === 'win32' ? options.actions : undefined
     const notification = new Notification({
       title: options.title,
       body: options.body,
@@ -114,6 +115,7 @@ export function showQuietNotification(options: {
     })
     if (options.onClick) notification.on('click', options.onClick)
     if (options.onAction) notification.on('action', (_event, index) => options.onAction?.(index))
+    options.onCreated?.(notification)
     notification.show()
   })
 }

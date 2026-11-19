@@ -28,7 +28,8 @@ export interface MeetingAutoStartDeps {
   /**
    * Tells the owner a recording starts in 5 s and hands over Cancel. When given, every automatic start waits that
    * long first; cancelling starts nothing and marks the meeting handled. Cancel after the 5 s ends this meeting's
-   * recording. Returns false when the notice did not reach the screen: then nothing starts.
+   * recording. Returns false when the countdown could not be sent at all. Sent is not seen: nothing starts until
+   * the overlay confirms it rendered the countdown (noteCountdownShown) within 1 s.
    */
   countdown?: (subject: string, cancel: () => void) => boolean
   /** Closes the surfaces of the countdown (overlay, OS notice). Called when it ends for any reason. */
@@ -78,9 +79,12 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
   let pending: Pending | null = null
   // True only inside this module's own start(), so acceptToggle can tell it from a shortcut toggle.
   let sending = false
-  // The 5 s notice before an automatic start: the meeting it announces, the wakeup that ends it and the
-  // wakeup that watches the switch.
-  let counting: { key: string; cancelTimer: () => void; cancelWatch: () => void } | null = null
+  // A start that missed the 15 s deadline but was already under way: it may still become active, and then it gets
+  // its started notice and honours a late Cancel. Dropped when a manual start takes over or the recording ends.
+  let late: Pending | null = null
+  // The 5 s notice before an automatic start: the meeting it announces, whether the overlay confirmed it is on
+  // screen, the wakeup that ends it and the wakeup that watches the switch and the confirmation.
+  let counting: { key: string; shown: boolean; cancelTimer: () => void; cancelWatch: () => void } | null = null
 
   /** Ends the notice without starting. The meeting counts as handled when the owner (or a manual start) chose that. */
   function endCountdown(markHandled: boolean): void {
@@ -89,15 +93,22 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
     counting.cancelTimer()
     counting.cancelWatch()
     counting = null
+    deps.closeCountdown?.()
   }
 
-  /** Turning auto record off while the notice is up ends it, so the notice never promises a recording that will not come. */
+  /**
+   * Once a second while the notice is up: turning auto record off ends it, so the notice never promises a recording
+   * that will not come, and so does an overlay that has not confirmed the countdown by the first check.
+   */
   function watchSwitch(key: string): void {
     if (counting?.key !== key) return
     counting.cancelWatch = deps.schedule(() => {
       if (counting?.key !== key) return
-      if (deps.enabled()) watchSwitch(key)
-      else endCountdown(false)
+      if (!deps.enabled()) endCountdown(false)
+      else if (!counting.shown) {
+        endCountdown(true)
+        deps.warn('[meeting-autostart] the overlay did not confirm the countdown, so the recording was not started')
+      } else watchSwitch(key)
     }, COUNTDOWN_WATCH_MS)
   }
 
@@ -121,6 +132,7 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
     const key = keyOf(ev)
     handled.add(key)
     activeKey = key
+    late = null
     hold(ev, retried)
     sending = true
     try {
@@ -146,26 +158,69 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
       return
     }
     if (!p.ev) return
-    if (activeKey === keyOf(p.ev)) activeKey = null
     deps.warn('[meeting-autostart] the recording did not become active after the start request')
     // A start already delivered or under way may only be slow: a second toggle would stop it.
-    if (
-      p.retried ||
-      p.delivered ||
-      p.rendererStarting ||
-      p.cancelRequested ||
-      !deps.enabled() ||
-      deps.isSpeechLeaseActive()
-    )
+    const slow = p.retried || p.delivered || p.rendererStarting || p.cancelRequested
+    if (!slow && deps.enabled() && !deps.isSpeechLeaseActive() && eligibleForAutoStart(p.ev, deps.now())) {
+      if (activeKey === keyOf(p.ev)) activeKey = null
+      // The retry is announced again: the first notice may be long gone by now.
+      offer(p.ev, true)
       return
-    if (eligibleForAutoStart(p.ev, deps.now())) begin(p.ev, true)
+    }
+    // activeKey stays: this meeting's late Cancel and Stop still apply if the start becomes active after all.
+    late = p
+  }
+
+  /** Announces the start for 5 s and begins it when the overlay confirmed the countdown and nothing changed. */
+  function offer(ev: CalendarEvent, retried: boolean): boolean {
+    if (!deps.countdown) {
+      begin(ev, retried)
+      return true
+    }
+    const key = keyOf(ev)
+    const cancelTimer = deps.schedule(() => {
+      const c = counting
+      c?.cancelWatch()
+      counting = null
+      handled.add(key)
+      deps.closeCountdown?.()
+      if (!c?.shown) {
+        deps.warn('[meeting-autostart] the overlay did not confirm the countdown, so the recording was not started')
+        return
+      }
+      // The owner may have changed their mind, signed out or started a recording while the notice was up.
+      if (!deps.enabled() || (deps.signedIn && !deps.signedIn()) || !eligibleForAutoStart(ev, deps.now())) return
+      if (pending || deps.isRecording() || deps.isSpeechLeaseActive()) return
+      begin(ev, retried)
+    }, AUTOSTART_COUNTDOWN_MS)
+    counting = { key, shown: false, cancelTimer, cancelWatch: () => {} }
+    watchSwitch(key)
+    const reached = deps.countdown(ev.subject, () => {
+      // After the 5 s the recording is running or starting: Cancel then ends this meeting's recording.
+      if (counting?.key === key) endCountdown(true)
+      else api.stopIfAuto(key)
+    })
+    if (!reached) {
+      endCountdown(true)
+      deps.warn('[meeting-autostart] the countdown notice was not shown, so the recording was not started')
+    }
+    return true
+  }
+
+  /** A manual start takes over from a slow auto start that missed its deadline. */
+  function dropLate(): void {
+    if (!late) return
+    late = null
+    activeKey = null
   }
 
   const api = {
     onEventStart(ev: CalendarEvent): boolean {
+      // Nothing to offer, ever: not a meeting worth recording, or one the owner already decided.
+      if (!isRealMeeting(ev)) return true
       if (!deps.enabled() || !eligibleForAutoStart(ev, deps.now())) return false
-      if (handled.has(keyOf(ev)) || counting || pending || deps.isRecording() || deps.isSpeechLeaseActive())
-        return false
+      if (handled.has(keyOf(ev))) return true
+      if (counting || pending || deps.isRecording() || deps.isSpeechLeaseActive()) return false
       const p = deps.permissions()
       if (missing(p.microphone) || (p.needsScreen && missing(p.screenRecording))) {
         if (!blockedNotified) {
@@ -174,45 +229,29 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
         }
         return false
       }
-      if (!deps.countdown) {
-        begin(ev, false)
-        return false
-      }
-      const key = keyOf(ev)
-      const cancelTimer = deps.schedule(() => {
-        counting?.cancelWatch()
-        counting = null
-        handled.add(key)
-        // The owner may have changed their mind, signed out or started a recording while the notice was up.
-        if (!deps.enabled() || (deps.signedIn && !deps.signedIn()) || !eligibleForAutoStart(ev, deps.now())) return
-        if (pending || deps.isRecording() || deps.isSpeechLeaseActive()) return
-        begin(ev, false)
-      }, AUTOSTART_COUNTDOWN_MS)
-      counting = { key, cancelTimer, cancelWatch: () => {} }
-      watchSwitch(key)
-      const shown = deps.countdown(ev.subject, () => {
-        // After the 5 s the recording is running or starting: Cancel then ends this meeting's recording.
-        if (counting?.key === key) endCountdown(true)
-        else api.stopIfAuto(key)
-      })
-      if (!shown) {
-        endCountdown(true)
-        deps.warn('[meeting-autostart] the countdown notice was not shown, so the recording was not started')
-      }
-      return false
+      return offer(ev, false)
     },
     /** The overlay reports the countdown is on screen. */
-    noteCountdownShown(): void {},
+    noteCountdownShown(): void {
+      if (counting) counting.shown = true
+    },
     /** The recording ended. A start still pending is not touched: it has not become a recording yet. */
     noteStopped(): void {
       if (pending) return
       if (activeKey) handled.add(activeKey)
       activeKey = null
+      late = null
     },
     /** The recording became active (setListeningActive(true)): settles the pending start. */
     noteRecording(): void {
       const p = pending
-      if (!p) return
+      if (!p) {
+        // A slow start that missed its deadline, active at last, while its meeting is still inside the window.
+        const slow = late
+        late = null
+        if (slow?.ev && eligibleForAutoStart(slow.ev, deps.now())) confirm(slow)
+        return
+      }
       pending = null
       p.cancel()
       confirm(p)
@@ -220,6 +259,7 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
     /** The renderer's own start is under way: hold off auto starts until it settles, and never retry over it. */
     noteStartRequested(): void {
       endCountdown(true)
+      dropLate()
       if (pending) pending.rendererStarting = true
       else hold(null, true).rendererStarting = true
     },
@@ -231,6 +271,7 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
       if (sending) return true
       if (pending?.ev) return false
       endCountdown(true)
+      dropLate()
       if (!pending) hold(null, true)
       return true
     },
@@ -242,6 +283,7 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
     stopIfAuto(key: string): void {
       if (activeKey !== key) return
       if (pending) pending.cancelRequested = true
+      else if (late) late.cancelRequested = true
       else if (deps.isRecording()) deps.stop()
     }
   }

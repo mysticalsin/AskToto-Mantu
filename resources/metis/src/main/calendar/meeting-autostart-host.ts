@@ -1,16 +1,18 @@
 import type { PermissionStatus } from '@shared/ipc'
+import { MEETING_COUNTDOWN_IPC } from '@shared/meeting-countdown'
 import { requireAuth } from '../auth'
 import { getNativeSpeechPermissions } from '../platform-perms'
 import { scheduleAutoStartDeadline } from '../infra/scheduler/autostart-deadline'
 import { mainLog } from '../logger'
-import { showQuietNotification } from '../quiet-output'
+import { isScreenSharing, showQuietNotification } from '../quiet-output'
 import { getSettings } from '../store'
-import type { MeetingCountdownIpcDeps } from '../ipc/meeting-countdown-ipc'
+import { registerMeetingCountdownIpc, type MeetingCountdownIpcDeps } from '../ipc/meeting-countdown-ipc'
 import type { MeetingAlertDeps } from './meeting-alert'
-import { createMeetingAutoStart } from './meeting-autostart'
+import { AUTOSTART_COUNTDOWN_MS, createMeetingAutoStart } from './meeting-autostart'
 import { createRecordingQuiet } from './recording-quiet'
 
 type QuietNotification = Parameters<typeof showQuietNotification>[0]
+type OsNotice = { close(): void }
 
 export interface MeetingAutoStartHost {
   isRecording: () => boolean
@@ -20,15 +22,15 @@ export interface MeetingAutoStartHost {
   /** Reveals the overlay without taking focus. */
   reveal: () => void
   /** The overlay countdown channels: its answers come in over ipc, the countdown goes out through send. */
-  ipc?: Pick<MeetingCountdownIpcDeps, 'ipcMain' | 'assertMainWindow'>
-  send?: (channel: string, payload: unknown) => void
-  /** Defaults to the running platform. */
-  platform?: NodeJS.Platform
+  ipc: Pick<MeetingCountdownIpcDeps, 'ipcMain' | 'assertMainWindow'>
+  send: (channel: string, payload: unknown) => void
 }
 
 /**
  * The Electron side of meeting auto record: reads the setting and the OS permissions, starts through the record
- * shortcut path and tells the owner with a notification that is never held back (the start is never silent).
+ * shortcut path and tells the owner. The countdown before a start is shown on the overlay, a surface Métis controls,
+ * and only a countdown the overlay confirmed it rendered lets the start run. The OS notification is a second channel
+ * (it can be off, or hidden by Focus), never held back and never counted on.
  */
 export function createMeetingAutoStartHost(host: MeetingAutoStartHost): ReturnType<typeof createMeetingAutoStart> & {
   enabled: () => boolean
@@ -50,6 +52,10 @@ export function createMeetingAutoStartHost(host: MeetingAutoStartHost): ReturnTy
       return false
     }
   }
+  // The countdown on screen now, and the OS notice that mirrors it. Kept so the notice is closed when it ends and
+  // its Cancel action keeps a live reference until then.
+  let active: { id: string; cancel: () => void; os: OsNotice | null } | null = null
+  let seq = 0
   const controller = createMeetingAutoStart({
     now: Date.now,
     enabled,
@@ -71,23 +77,66 @@ export function createMeetingAutoStartHost(host: MeetingAutoStartHost): ReturnTy
     schedule: scheduleAutoStartDeadline,
     warn: (message) => mainLog.warn(message),
     notifyStarted: (subject, stop) =>
-      notify('Métis started recording', `${subject}. Click to open Métis.`, {
+      notify('Métis started recording', `${isScreenSharing() ? '' : `${subject}. `}Click to open Métis.`, {
         actions: [{ text: 'Stop' }],
         onAction: stop
       }),
     countdown: (subject, cancel) => {
-      // Action buttons exist on macOS only; elsewhere the click is the Cancel.
-      const buttons = process.platform === 'darwin'
-      return notify(`Recording starts in 5 s: ${subject}`, buttons ? 'Press Cancel to skip it.' : 'Click to cancel.', {
-        ...(buttons ? { actions: [{ text: 'Cancel' }], onAction: cancel } : { onClick: cancel })
-      })
+      // Nothing shared on screen names the meeting.
+      const named = !isScreenSharing()
+      const current = { id: `meeting-countdown-${++seq}`, cancel, os: null as OsNotice | null }
+      active = current
+      try {
+        host.reveal()
+        host.send(MEETING_COUNTDOWN_IPC.show, {
+          id: current.id,
+          subject: named ? subject : null,
+          seconds: AUTOSTART_COUNTDOWN_MS / 1000
+        })
+      } catch {
+        active = null
+        return false
+      }
+      // Action buttons exist on macOS and Windows; elsewhere the click is the Cancel.
+      const buttons = process.platform === 'darwin' || process.platform === 'win32'
+      notify(
+        named ? `Recording starts in 5 s: ${subject}` : 'Recording starts in 5 s',
+        buttons ? 'Press Cancel to skip it.' : 'Click to cancel.',
+        {
+          ...(buttons ? { actions: [{ text: 'Cancel' }], onAction: cancel } : { onClick: cancel }),
+          onCreated: (n) => {
+            if (active === current) current.os = n
+            else n.close()
+          }
+        }
+      )
+      return true
+    },
+    closeCountdown: () => {
+      const ended = active
+      active = null
+      if (!ended) return
+      try {
+        ended.os?.close()
+        host.send(MEETING_COUNTDOWN_IPC.end, ended.id)
+      } catch {
+        /* the notice may already be gone */
+      }
     },
     signedIn: requireAuth,
-    notifyBlocked: () =>
-      notify(
-        'Métis could not auto record',
-        'Allow microphone access in System Settings to record meetings automatically.'
-      )
+    notifyBlocked: () => {
+      const settings = process.platform === 'win32' ? 'Windows Settings' : 'System Settings'
+      notify('Métis could not auto record', `Allow microphone access in ${settings} to record meetings automatically.`)
+    }
+  })
+  registerMeetingCountdownIpc({
+    ...host.ipc,
+    ack: (id) => {
+      if (active?.id === id) controller.noteCountdownShown()
+    },
+    cancel: (id) => {
+      if (active?.id === id) active.cancel()
+    }
   })
   return {
     enabled,

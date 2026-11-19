@@ -1208,15 +1208,13 @@ function isRecentlyRetiredOverlaySender(event: Electron.IpcMainInvokeEvent): boo
     retiringOverlaySenders.delete(id)
     return false
   }
-  // A numeric WebContents ID is normally unique for the process, but keeping the object identity closes
-  // even a theoretical ID-reuse gap: a different renderer can never inherit a retiring overlay's grace.
+  // Object identity closes a WebContents ID-reuse gap: another renderer never inherits a retiring overlay's grace.
   if (event.sender !== sender.contents) {
     retiringOverlaySenders.delete(id)
     return false
   }
   const frame = event.senderFrame
-  // Match the same top-frame + exact URL constraint as assertMainWindow. A stale subframe or any other
-  // WebContents cannot borrow this grace record.
+  // Same top-frame + exact URL constraint as assertMainWindow: a stale subframe cannot borrow this grace record.
   return !!frame && frame.parent === null && frame.url === sender.url
 }
 
@@ -1259,7 +1257,9 @@ const meetingAutoStart = createMeetingAutoStartHost({
   isRecording: () => listeningActive,
   isSpeechLeaseActive: () => inputSessionAuthority.activeLease !== null,
   toggleListen: () => sendHotkey('toggle-listen'),
-  reveal: () => reveal('notification-click', { focus: false })
+  reveal: () => reveal('notification-click', { focus: false }),
+  ipc: { ipcMain, assertMainWindow },
+  send: (channel, payload) => win?.webContents.send(channel, payload)
 })
 let speechPackDesktop: ReturnType<typeof startSpeechPackDesktopFromMain> | null = null
 let speechDesktop: ReturnType<typeof startSpeechDesktopBootstrap> | null = null
