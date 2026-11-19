@@ -13,6 +13,8 @@ import type { ProviderId } from '@shared/providers'
 import { streamOpenAI } from './openai'
 import type { StreamOptions } from './shared'
 
+vi.mock('../on-device-intent', () => ({ onDeviceSendRefusal: () => null }))
+
 const req: AskStart = { id: 'guard-1', mode: 'answer', prompt: 'hello', history: [] } as AskStart
 
 function optsFor(providerId: ProviderId, baseURL?: string): StreamOptions {

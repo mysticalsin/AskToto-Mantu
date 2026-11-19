@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+
+vi.mock('../on-device-intent', () => ({ onDeviceSendRefusal: () => null }))
+
 import { outputTokenBudget } from './openai'
 
 describe('OpenAI-compatible completion budget', () => {
