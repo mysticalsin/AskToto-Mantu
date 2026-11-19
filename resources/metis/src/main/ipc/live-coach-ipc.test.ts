@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { LIVE_COACH_IPC, type CoachAnalyzeRequest, type CoachAnalyzeResult } from '@shared/live-coach/analysis'
+import type { BriefResult } from '@shared/live-coach/brief'
 import { meetingKeyOf, type ConsentState } from '@shared/live-coach/consent'
 import { registerLiveCoachIpc } from './live-coach-ipc'
 import { SenderRefusal, type AuthorizeSender } from './sender-auth'
@@ -31,6 +32,10 @@ function harness(
     })
   }
   const surfaces: Array<{ surface: string; requireOwner: boolean; allowedFrames: string }> = []
+  const brief = {
+    get: vi.fn(async (): Promise<BriefResult> => ({ kind: 'empty' })),
+    refresh: vi.fn(async (): Promise<BriefResult> => ({ kind: 'empty' }))
+  }
   const analyze = vi.fn<(request: CoachAnalyzeRequest, signal: AbortSignal) => unknown>(
     options.analyze ?? (async () => OK)
   )
@@ -46,12 +51,16 @@ function harness(
     analyze: analyze as never,
     coachingAllowed: () => options.allowed ?? true,
     coachingOff: () => options.off ?? false,
-    consent
+    consent,
+    brief
   })
   return {
     analyze,
     consent,
+    brief,
     surfaces,
+    briefGet: (raw: unknown = {}) => handlers.get(LIVE_COACH_IPC.briefGet)!({ sender: { id: 1 } }, raw),
+    briefRefresh: (raw: unknown = {}) => handlers.get(LIVE_COACH_IPC.briefRefresh)!({ sender: { id: 1 } }, raw),
     consentGet: (raw: unknown) => handlers.get(LIVE_COACH_IPC.consentGet)!({ sender: { id: 1 } }, raw),
     consentSet: (raw: unknown) => handlers.get(LIVE_COACH_IPC.consentSet)!({ sender: { id: 1 } }, raw),
     call: (raw: unknown = REQUEST, senderId = 1) =>
@@ -239,5 +248,54 @@ describe('live coach IPC', () => {
     await Promise.resolve()
     expect(signals).toHaveLength(2)
     expect(signals[0].aborted).toBe(false)
+  })
+})
+
+describe('live coach IPC pre-call brief', () => {
+  const READY: BriefResult = { kind: 'unavailable' }
+
+  it('both brief channels require the owner on the main-window top frame', async () => {
+    const h = harness()
+    await h.briefGet()
+    await h.briefRefresh()
+    expect(h.surfaces.map((s) => s.surface)).toEqual(['live-coach.brief-get', 'live-coach.brief-refresh'])
+    for (const s of h.surfaces) expect(s).toMatchObject({ requireOwner: true, allowedFrames: 'main-window-top' })
+  })
+
+  it('a sender that is not the owner is refused and the brief is never built', async () => {
+    const h = harness({ refuse: true })
+    await expect(h.briefGet()).rejects.toBeInstanceOf(SenderRefusal)
+    await expect(h.briefRefresh()).rejects.toBeInstanceOf(SenderRefusal)
+    expect(h.brief.get).not.toHaveBeenCalled()
+    expect(h.brief.refresh).not.toHaveBeenCalled()
+  })
+
+  it('a signed-out session gets unavailable and the brief is never built', async () => {
+    const h = harness({ signedIn: false })
+    await expect(h.briefGet()).resolves.toEqual({ kind: 'unavailable' })
+    await expect(h.briefRefresh()).resolves.toEqual({ kind: 'unavailable' })
+    expect(h.brief.get).not.toHaveBeenCalled()
+    expect(h.brief.refresh).not.toHaveBeenCalled()
+  })
+
+  it('answers with what the service built, and passes the meeting key on', async () => {
+    const h = harness()
+    await expect(h.briefGet({ meetingKey: '1700000600000' })).resolves.toEqual({ kind: 'empty' })
+    expect(h.brief.get).toHaveBeenCalledWith('1700000600000')
+    await h.briefRefresh()
+    expect(h.brief.refresh).toHaveBeenCalledWith(undefined)
+  })
+
+  it('answers unavailable for a malformed payload', async () => {
+    const h = harness()
+    await expect(h.briefGet({ meetingKey: 'x' })).resolves.toEqual({ kind: 'unavailable' })
+    await expect(h.briefGet({ meetingKey: '1', extra: true })).resolves.toEqual({ kind: 'unavailable' })
+    expect(h.brief.get).not.toHaveBeenCalled()
+  })
+
+  it('answers unavailable when the service throws', async () => {
+    const h = harness()
+    h.brief.get.mockRejectedValueOnce(new Error('boom'))
+    await expect(h.briefGet()).resolves.toEqual(READY)
   })
 })

@@ -5,6 +5,7 @@ import { initialCoachState, type CoachState } from '@shared/live-coach/engine'
 import type { CaptureItem, CoachCue } from '@shared/live-coach/types'
 import type { LiveCoachApi } from '../../lib/live-coach/use-live-coach'
 import { elementsOf, textOf, type El } from '../../test-helpers/hook-runtime'
+import { CoachBriefCard } from './CoachBriefCard'
 import { CoachConsentGate } from './CoachConsentGate'
 import { LiveCoachMount, type LiveCoachMountProps } from './LiveCoachMount'
 import { LiveCoachPanel } from './LiveCoachPanel'
@@ -262,6 +263,45 @@ describe('LiveCoachMount model line', () => {
 
   it('says nothing while the model is available', () => {
     expect(html({ coach: coachOf({ modelAttempted: true, modelAvailable: true }) })).not.toContain(MODEL_OFF)
+  })
+})
+
+describe('LiveCoachMount pre-call brief', () => {
+  const idle = (over: Partial<LiveCoachMountProps> = {}, enabled = true): LiveCoachMountProps =>
+    propsOf({ coach: { ...coachOf(), enabled }, listening: false, ...over })
+  const hasBrief = (props: LiveCoachMountProps): boolean =>
+    elementsOf(LiveCoachMount(props)).some((e) => e.type === CoachBriefCard)
+
+  it('shows the brief card before a call, in the right-edge slot', () => {
+    expect(hasBrief(idle())).toBe(true)
+    expect(html(idle())).toContain('Pre-call brief')
+  })
+
+  it('never shows it while a call is live', () => {
+    expect(hasBrief(idle({ listening: true }))).toBe(false)
+    expect(html(idle({ listening: true }))).not.toContain('Pre-call brief')
+  })
+
+  it('never shows it during a QA harness call', () => {
+    expect(hasBrief(idle({ coach: { ...coachOf(), enabled: true, harness: true } }))).toBe(false)
+  })
+
+  it('never shows it while a call is stopping', () => {
+    expect(hasBrief(idle({ listening: true, stopping: true }))).toBe(false)
+    expect(hasBrief(idle({ listening: false, stopping: true }))).toBe(false)
+  })
+
+  it('stays away when the coach is off, minimized, or docked at the top', () => {
+    expect(hasBrief(idle({}, false))).toBe(false)
+    expect(hasBrief(propsOf({ coach: coachOf(), listening: false }))).toBe(false)
+    expect(hasBrief(idle({ minimized: true }))).toBe(false)
+    expect(hasBrief(idle({ placement: 'top' }))).toBe(false)
+  })
+
+  it('does not change what a live call shows', () => {
+    const live = html(propsOf({ coach: { ...coachOf({ status: 'on', ...withCue() }), enabled: true } }))
+    expect(live).toContain(cue.say)
+    expect(live).not.toContain('Pre-call brief')
   })
 })
 

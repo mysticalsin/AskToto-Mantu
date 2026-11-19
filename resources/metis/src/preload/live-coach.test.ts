@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { LIVE_COACH_IPC, type CoachAnalyzeRequest } from '../shared/live-coach/analysis'
+import { BRIEF_DUE_EVENT } from '../shared/live-coach/brief'
 import { QA_CHANNELS, QA_EVENT_SOURCE } from '../shared/live-coach/qa'
 import { createLiveCoachPreloadApi, createLiveCoachQaApi, exposeLiveCoachQa } from './live-coach'
 
@@ -89,7 +90,14 @@ describe('live coach preload bridge', () => {
     await exposeLiveCoachQa({ invoke }, expose, vi.fn(), NO_WAIT, QA_ARGV)
     expect(invoke).toHaveBeenCalledWith(QA_CHANNELS.enabled)
     expect(expose).toHaveBeenCalledTimes(1)
-    expect(Object.keys(expose.mock.calls[0][0]).sort()).toEqual(['feed', 'share', 'start', 'state', 'stop'])
+    expect(Object.keys(expose.mock.calls[0][0]).sort()).toEqual([
+      'feed',
+      'seedBrain',
+      'share',
+      'start',
+      'state',
+      'stop'
+    ])
   })
 
   it('exposes nothing when no handler exists (packaged build, flag unset) or main says no', async () => {
@@ -160,6 +168,80 @@ describe('live coach preload bridge', () => {
     const invoke = vi.fn(async () => ({ ok: true }))
     await expect(createLiveCoachQaApi({ invoke }, vi.fn()).share('sharing')).resolves.toEqual({ ok: true })
     expect(invoke).toHaveBeenCalledWith(QA_CHANNELS.share, 'sharing')
+  })
+
+  it('the brain seed goes to main on its own channel', async () => {
+    const invoke = vi.fn(async () => ({ ok: true }))
+    await expect(createLiveCoachQaApi({ invoke }, vi.fn()).seedBrain('acme-account')).resolves.toEqual({ ok: true })
+    expect(invoke).toHaveBeenCalledWith(QA_CHANNELS.seedBrain, 'acme-account')
+  })
+
+  describe('pre-call brief', () => {
+    const brief = {
+      kind: 'ready',
+      brief: {
+        meetingKey: '1700000600000',
+        company: 'Acme Corp',
+        refreshedAtMs: 1_700_000_000_000,
+        lastMeeting: { text: 'Acme kickoff', source: 'Acme kickoff', date: '2026-11-10' },
+        commitments: [],
+        people: [],
+        objections: [],
+        competitors: [],
+        news: [],
+        crm: [],
+        questions: []
+      }
+    }
+
+    it('asks on its own channels and passes a valid reply through', async () => {
+      const invoke = vi.fn(async () => brief)
+      const { liveCoach } = createLiveCoachPreloadApi({ invoke })
+      await expect(liveCoach.briefGet()).resolves.toEqual(brief)
+      expect(invoke).toHaveBeenLastCalledWith(LIVE_COACH_IPC.briefGet, {})
+      await expect(liveCoach.briefRefresh('1700000600000')).resolves.toEqual(brief)
+      expect(invoke).toHaveBeenLastCalledWith(LIVE_COACH_IPC.briefRefresh, { meetingKey: '1700000600000' })
+    })
+
+    it('a malformed, unsourced or failed reply is unavailable', async () => {
+      const unsourced = {
+        ...brief,
+        brief: { ...brief.brief, objections: [{ text: 'x', source: '', date: null }] }
+      }
+      for (const reply of [{ kind: 'maybe' }, unsourced, 'ready', null, { ...brief, extra: 1 }]) {
+        const api = createLiveCoachPreloadApi({ invoke: vi.fn(async () => reply) })
+        await expect(api.liveCoach.briefGet()).resolves.toEqual({ kind: 'unavailable' })
+      }
+      const failing = createLiveCoachPreloadApi({
+        invoke: vi.fn(async () => {
+          throw new Error('boom')
+        })
+      })
+      await expect(failing.liveCoach.briefGet()).resolves.toEqual({ kind: 'unavailable' })
+      await expect(failing.liveCoach.briefRefresh()).resolves.toEqual({ kind: 'unavailable' })
+    })
+
+    it('tells the page when main says a brief is ready, with the key only, and can stop listening', () => {
+      const listeners: Array<(event: unknown, payload: unknown) => void> = []
+      const on = vi.fn((_channel: string, fn: (event: unknown, payload: unknown) => void) => void listeners.push(fn))
+      const removeListener = vi.fn()
+      const { liveCoach } = createLiveCoachPreloadApi({ invoke: vi.fn(), on: on as never, removeListener })
+      const heard = vi.fn()
+      const stop = liveCoach.onBriefDue(heard)
+      expect(on).toHaveBeenCalledWith(BRIEF_DUE_EVENT, expect.any(Function))
+      listeners[0]!({}, { meetingKey: '1700000600000', secret: 'ignored' })
+      listeners[0]!({}, { meetingKey: 'not a key' })
+      listeners[0]!({}, null)
+      expect(heard).toHaveBeenCalledTimes(1)
+      expect(heard).toHaveBeenCalledWith('1700000600000')
+      stop()
+      expect(removeListener).toHaveBeenCalledWith(BRIEF_DUE_EVENT, listeners[0])
+    })
+
+    it('does not fail when the renderer has no event support', () => {
+      const { liveCoach } = createLiveCoachPreloadApi({ invoke: vi.fn() })
+      expect(() => liveCoach.onBriefDue(vi.fn())()).not.toThrow()
+    })
   })
 
   it('a rejected invoke is a failed check', async () => {

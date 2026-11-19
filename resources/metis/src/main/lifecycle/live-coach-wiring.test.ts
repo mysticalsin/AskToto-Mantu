@@ -1,14 +1,36 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LIVE_COACH_IPC } from '@shared/live-coach/analysis'
+import type { BriefResult } from '@shared/live-coach/brief'
+import { QA_CHANNELS } from '@shared/live-coach/qa'
 import { noteRecording } from '../features/live-coach/recording-session'
 import type { AuthorizeSender } from '../ipc/sender-auth'
 import { bootstrapLiveCoach } from './live-coach-wiring'
 
 vi.mock('../secrets', () => ({ encryptSecret: (plain: string) => Buffer.from(plain), decryptSecret: String }))
 
+// The production brief pulls in the brain, the calendar and a timer: stand it in and watch what is asked of it.
+const production = vi.hoisted(() => ({
+  seedBrainIntoProfile: vi.fn(async (_fixture: string) => true),
+  createProductionBrief: vi.fn(() => ({
+    service: {
+      get: async () => ({ kind: 'unavailable' as const }),
+      refresh: async () => ({ kind: 'unavailable' as const })
+    },
+    stop: () => undefined
+  }))
+}))
+vi.mock('./live-coach-brief-wiring', () => production)
+
+/** A stand-in brief, so the boot does not build the production one. */
+const briefStub = () => ({
+  get: vi.fn(async (): Promise<BriefResult> => ({ kind: 'empty' })),
+  refresh: vi.fn(async (): Promise<BriefResult> => ({ kind: 'empty' }))
+})
+
 function boot(harness: { isPackaged: boolean; flag: string | undefined }) {
   const channels: string[] = []
   bootstrapLiveCoach({
+    brief: briefStub(),
     ipcMain: { handle: vi.fn((channel: string) => void channels.push(channel)) },
     authorizeSender: (() => null) as unknown as AuthorizeSender,
     requireAuth: () => true,
@@ -61,6 +83,7 @@ describe('bootstrapLiveCoach', () => {
       const handlers = new Map<string, (event: unknown, raw?: unknown) => Promise<unknown>>()
       const consent = { get: vi.fn(async () => 'accepted' as const), set: vi.fn(async () => true) }
       bootstrapLiveCoach({
+        brief: briefStub(),
         ipcMain: { handle: vi.fn((channel: string, fn: never) => void handlers.set(channel, fn)) },
         authorizeSender: (() => null) as unknown as AuthorizeSender,
         requireAuth: () => true,
@@ -101,6 +124,7 @@ describe('bootstrapLiveCoach', () => {
   it('builds the consent store from the app data folder when no stand-in is given', async () => {
     const getPath = vi.fn(() => 'synthetic-user-data')
     bootstrapLiveCoach({
+      brief: briefStub(),
       ipcMain: { handle: vi.fn() },
       authorizeSender: (() => null) as unknown as AuthorizeSender,
       requireAuth: () => true,
@@ -114,5 +138,73 @@ describe('bootstrapLiveCoach', () => {
     })
     await settle()
     expect(getPath).toHaveBeenCalledWith('userData')
+  })
+
+  describe('pre-call brief', () => {
+    function bootBrief(options: { brief?: ReturnType<typeof briefStub>; isPackaged?: boolean; flag?: string }) {
+      const handlers = new Map<string, (event: unknown, raw?: unknown) => Promise<unknown>>()
+      bootstrapLiveCoach({
+        ...(options.brief ? { brief: options.brief } : {}),
+        ipcMain: { handle: vi.fn((channel: string, fn: never) => void handlers.set(channel, fn)) },
+        authorizeSender: (() => null) as unknown as AuthorizeSender,
+        requireAuth: () => true,
+        providerDeps: () => ({}) as never,
+        coachingAllowed: () => true,
+        coachingOff: () => false,
+        host: {
+          app: { getPath: () => 'synthetic-user-data', isPackaged: options.isPackaged ?? true },
+          ownerSession: { currentOwnerKey: () => null, currentTenantKey: () => null }
+        },
+        consent: { get: async () => 'unset', set: async () => false },
+        env: { METIS_COACH_HARNESS: options.flag }
+      })
+      return handlers
+    }
+    const call = (
+      h: Map<string, (event: unknown, raw?: unknown) => Promise<unknown>>,
+      channel: string,
+      raw?: unknown
+    ) => h.get(channel)!({ sender: { id: 1 } }, raw)
+
+    afterEach(() => vi.clearAllMocks())
+
+    it('answers the brief channels through the stand-in service and builds no production brief', async () => {
+      const brief = briefStub()
+      const h = bootBrief({ brief })
+      await settle()
+      await expect(call(h, LIVE_COACH_IPC.briefGet, {})).resolves.toEqual({ kind: 'empty' })
+      expect(brief.get).toHaveBeenCalledTimes(1)
+      expect(production.createProductionBrief).not.toHaveBeenCalled()
+    })
+
+    it('builds the production brief once at boot, so its T-10 timer runs before anyone asks', async () => {
+      const h = bootBrief({})
+      await settle()
+      expect(production.createProductionBrief).toHaveBeenCalledTimes(1)
+      await call(h, LIVE_COACH_IPC.briefGet, {})
+      await call(h, LIVE_COACH_IPC.briefRefresh, {})
+      expect(production.createProductionBrief).toHaveBeenCalledTimes(1)
+    })
+
+    it('the brain seed channel is absent in a packaged build, even with the flag set', async () => {
+      const h = bootBrief({ brief: briefStub(), isPackaged: true, flag: '1' })
+      await settle()
+      expect([...h.keys()]).not.toContain(QA_CHANNELS.seedBrain)
+      expect(production.seedBrainIntoProfile).not.toHaveBeenCalled()
+    })
+
+    it('the brain seed channel is absent in an unpackaged build without the flag', async () => {
+      const h = bootBrief({ brief: briefStub(), isPackaged: false, flag: undefined })
+      await settle()
+      expect([...h.keys()]).not.toContain(QA_CHANNELS.seedBrain)
+    })
+
+    it('an unpackaged flagged build seeds the profile it was launched with, through the seed channel', async () => {
+      const h = bootBrief({ brief: briefStub(), isPackaged: false, flag: '1' })
+      await settle()
+      expect([...h.keys()]).toContain(QA_CHANNELS.seedBrain)
+      await expect(call(h, QA_CHANNELS.seedBrain, 'acme-account')).resolves.toEqual({ ok: true })
+      expect(production.seedBrainIntoProfile).toHaveBeenCalledWith('acme-account')
+    })
   })
 })

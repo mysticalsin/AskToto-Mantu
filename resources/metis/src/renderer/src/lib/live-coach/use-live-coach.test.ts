@@ -97,6 +97,22 @@ describe('coachEnabled', () => {
   })
 })
 
+describe('useLiveCoach pre-call brief switch', () => {
+  it('says the brief may show only when the person and the organisation both allow the coach', async () => {
+    const on = await start({ listening: false })
+    expect(latest.enabled).toBe(true)
+    on.unmount()
+    await start({ listening: false, orgCoachingOff: true })
+    expect(latest.enabled).toBe(false)
+    mounted?.unmount()
+    await start({ listening: false, settings: { liveCoach: false, liveCoachIntensity: 'standard' } })
+    expect(latest.enabled).toBe(false)
+    mounted?.unmount()
+    await start({ listening: false, settings: null })
+    expect(latest.enabled).toBe(false)
+  })
+})
+
 describe('useLiveCoach', () => {
   it('shows a pace cue after a 100 second monologue', async () => {
     const m = await start()
