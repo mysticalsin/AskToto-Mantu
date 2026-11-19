@@ -20,6 +20,8 @@ export const MeetingCountdownNoticeSchema = z.object({
   id: z.string().min(1).max(64),
   /** Null while the screen is shared: the overlay then names no meeting. */
   subject: z.string().max(500).nullable(),
-  seconds: z.number().int().min(1).max(60)
+  seconds: z.number().int().min(1).max(60),
+  /** When the countdown runs out, by main's clock: the overlay shows exactly what main will act on. */
+  endsAt: z.number().int().positive()
 })
 export type MeetingCountdownNotice = z.infer<typeof MeetingCountdownNoticeSchema>

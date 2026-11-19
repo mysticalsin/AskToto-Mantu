@@ -21,6 +21,12 @@ import { OUTLOOK_SIGN_OUT_CONFIRMATION } from './settings-confirmations'
 // shows the prior connection state instantly instead of flashing a loading spinner again.
 let lastOutlookAuthStatus: AuthStatus | null = null
 
+/** Why a meeting switch is off and locked until Microsoft is connected: each switch carries its own line. */
+const NEEDS_MICROSOFT = 'Works once Microsoft is connected.'
+/** Connect Microsoft on a device with no IT configuration: both ways forward, in one message. */
+const MICROSOFT_NOT_SET_UP =
+  "Connect Microsoft needs your organization's app IDs. Enter them under IT setup below, or ask IT to deploy the Métis configuration."
+
 /**
  * Calendar tab: Microsoft / Outlook (Entra SSO) calendar connection plus the meeting notification toggle.
  */
@@ -88,7 +94,7 @@ export function CalendarTab({
 
   const saveOutlookIds = async (): Promise<void> => {
     if (azureLocked) {
-      setOutlookErr('Microsoft sign-in IDs are managed by your organization and cannot be changed here.')
+      setOutlookErr('The Microsoft IDs are managed by your organization and cannot be changed here.')
       return
     }
     const ci = clientId.trim()
@@ -119,9 +125,12 @@ export function CalendarTab({
     try {
       const r = await window.toto.signIn()
       if (!mountedRef.current) return
-      if (!r.ok) setOutlookErr(r.error || 'Sign-in failed.')
+      if (!r.ok) {
+        const notSetUp = authStatus?.configured === false && /not configured/i.test(r.error ?? '')
+        setOutlookErr(notSetUp ? MICROSOFT_NOT_SET_UP : r.error || 'Could not connect Microsoft.')
+      }
     } catch {
-      if (mountedRef.current) setOutlookErr('Sign-in failed. Try again.')
+      if (mountedRef.current) setOutlookErr('Could not connect Microsoft. Try again.')
     } finally {
       if (mountedRef.current) setOutlookBusy(false)
     }
@@ -184,9 +193,18 @@ export function CalendarTab({
   const { osState } = useSettingsOsState()
   const alerts = notificationsView(settings.meetingNotifications ?? true, osState?.notifications)
   const alertsHintId = useId()
-  // Both switches need a calendar to act on: until Microsoft is connected they are off-limits, with the reason and the fix.
+  // Both switches need a calendar to act on: until Microsoft is connected each shows off and locked, with its own
+  // reason (focusable, so the keyboard reaches it) and the fix. Connecting shows each one's stored value.
   const needsMicrosoft = authStatus !== null && !isOutlookConnected
-  const needsMicrosoftId = useId()
+  const alertsReasonId = useId()
+  const autoRecordReasonId = useId()
+  const reason = (id: string): JSX.Element => (
+    <span id={id} tabIndex={0} className="cl-focus rounded text-[11px] text-[color:var(--cl-muted-foreground)]">
+      {NEEDS_MICROSOFT}
+    </span>
+  )
+  const describedByIds = (...ids: Array<string | false>): string | undefined =>
+    ids.filter(Boolean).join(' ') || undefined
 
   return (
     <div className="flex flex-col gap-6">
@@ -199,24 +217,23 @@ export function CalendarTab({
           disabled={settings.managedKeys.includes('meetingNotifications') || needsMicrosoft}
           managedChip={settings.managedKeys.includes('meetingNotifications')}
           icon={Bell}
-          describedBy={alerts.hint ? alertsHintId : needsMicrosoft ? needsMicrosoftId : undefined}
+          describedBy={describedByIds(!!alerts.hint && alertsHintId, needsMicrosoft && alertsReasonId)}
         />
         {alerts.hint && <OsSettingsHint id={alertsHintId} text={alerts.hint} pane="notifications" />}
+        {needsMicrosoft && reason(alertsReasonId)}
         <ToggleRow
           label="Auto record meetings"
-          desc="Start recording when a calendar meeting begins. Needs Microsoft sign-in."
+          desc="Start recording when a calendar meeting begins. Needs a connected Microsoft account."
           on={(settings.meetingAutoRecord ?? false) && !needsMicrosoft}
           onChange={(v) => void patch({ meetingAutoRecord: v })}
           disabled={settings.managedKeys.includes('meetingAutoRecord') || needsMicrosoft}
           managedChip={settings.managedKeys.includes('meetingAutoRecord')}
           icon={Video}
-          describedBy={needsMicrosoft ? needsMicrosoftId : undefined}
+          describedBy={describedByIds(needsMicrosoft && autoRecordReasonId)}
         />
         {needsMicrosoft && (
           <div className="flex items-center justify-between gap-3">
-            <span id={needsMicrosoftId} className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-              Works once Microsoft is connected.
-            </span>
+            {reason(autoRecordReasonId)}
             <button
               type="button"
               disabled={outlookBusy}
@@ -250,7 +267,7 @@ export function CalendarTab({
             </div>
           )}
 
-          {/* Managed or already configured IDs: the person only ever sees the sign-in button. */}
+          {/* Managed or already configured IDs: the person only ever sees the Connect Microsoft button. */}
           {!isOutlookConnected && authStatus !== null && azureLocked && (
             <div className="flex flex-col gap-2">
               <button
@@ -260,7 +277,7 @@ export function CalendarTab({
                 className="no-drag cl-focus flex items-center justify-center gap-2 rounded-[8px] bg-[var(--cl-primary)] px-3 py-2 text-[13px] font-medium text-white hover:opacity-90 disabled:opacity-50"
               >
                 {outlookBusy ? <InlineOrb kind="connecting" /> : null}
-                Sign in with Microsoft
+                Connect Microsoft
               </button>
               {authStatus.domain && (
                 <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">

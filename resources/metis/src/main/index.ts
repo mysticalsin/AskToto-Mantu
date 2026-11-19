@@ -1258,6 +1258,7 @@ const meetingAutoStart = createMeetingAutoStartHost({
   isSpeechLeaseActive: () => inputSessionAuthority.activeLease !== null,
   toggleListen: () => sendHotkey('toggle-listen'),
   reveal: () => reveal('notification-click', { focus: false }),
+  surface: () => (!win || win.isDestroyed() || !win.isVisible() ? 'hidden' : settingsSurfaceOpen ? 'settings' : 'bar'),
   ipc: { ipcMain, assertMainWindow },
   send: (channel, payload) => win?.webContents.send(channel, payload)
 })
@@ -5169,8 +5170,7 @@ function registerShortcuts(): void {
 
 let notifTimer: ReturnType<typeof setInterval> | null = null
 
-// Long-lived background intervals (Dust token refresh, license heartbeat, brain reconcile, retention sweep) do
-// network/DNS or disk work; one firing during teardown can SIGTRAP, so will-quit cancels them ALL from here.
+// Long-lived background timers (token refresh, heartbeat, reconcile, sweep) do network or disk work; will-quit cancels ALL.
 const backgroundTimers: Array<ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>> = []
 const trackTimer = <T extends ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>>(t: T): T => {
   backgroundTimers.push(t)

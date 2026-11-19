@@ -28,8 +28,9 @@ export interface MeetingAutoStartDeps {
   /**
    * Tells the owner a recording starts in 5 s and hands over Cancel. When given, every automatic start waits that
    * long first; cancelling starts nothing and marks the meeting handled. Cancel after the 5 s ends this meeting's
-   * recording. Returns false when the countdown could not be sent at all. Sent is not seen: nothing starts until
-   * the overlay confirms it rendered the countdown (noteCountdownShown) within 1 s.
+   * recording. Returns false when the countdown could not be shown at all. Sent is not seen: nothing starts until
+   * the overlay confirms it rendered the countdown (noteCountdownShown) within 1 s. Without that the meeting is not
+   * marked handled (the next poll offers it again) and notifyNotShown tells the owner once.
    */
   countdown?: (subject: string, cancel: () => void) => boolean
   /** Closes the surfaces of the countdown (overlay, OS notice). Called when it ends for any reason. */
@@ -88,6 +89,8 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
   // The 5 s notice before an automatic start: the meeting it announces, whether the overlay confirmed it is on
   // screen, the wakeup that ends it and the wakeup that watches the switch and the confirmation.
   let counting: { key: string; shown: boolean; cancelTimer: () => void; cancelWatch: () => void } | null = null
+  // Meetings whose owner was already told that no countdown could be shown: one notice each, however often retried.
+  const unseen = new BoundedSet<string>(1_000)
 
   /** Ends the notice without starting. The meeting counts as handled when the owner (or a manual start) chose that. */
   function endCountdown(markHandled: boolean): void {
@@ -100,18 +103,29 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
   }
 
   /**
+   * The owner could not have seen the countdown, so nothing starts. The meeting is not marked handled: the next poll
+   * offers it again while it is inside its window, and the owner hears of it once.
+   */
+  function dropUnseen(key: string, subject: string, why: string): void {
+    deps.warn(`[meeting-autostart] ${why}, so the recording was not started`)
+    if (unseen.has(key)) return
+    unseen.add(key)
+    deps.notifyNotShown?.(subject)
+  }
+
+  /**
    * Once a second while the notice is up: turning auto record off ends it, so the notice never promises a recording
    * that will not come, and so does an overlay that has not confirmed the countdown by the first check.
    */
-  function watchSwitch(key: string): void {
+  function watchSwitch(key: string, subject: string): void {
     if (counting?.key !== key) return
     counting.cancelWatch = deps.schedule(() => {
       if (counting?.key !== key) return
       if (!deps.enabled()) endCountdown(false)
       else if (!counting.shown) {
-        endCountdown(true)
-        deps.warn('[meeting-autostart] the overlay did not confirm the countdown, so the recording was not started')
-      } else watchSwitch(key)
+        endCountdown(false)
+        dropUnseen(key, subject, 'the overlay did not confirm the countdown')
+      } else watchSwitch(key, subject)
     }, COUNTDOWN_WATCH_MS)
   }
 
@@ -185,27 +199,27 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
       const c = counting
       c?.cancelWatch()
       counting = null
-      handled.add(key)
       deps.closeCountdown?.()
       if (!c?.shown) {
-        deps.warn('[meeting-autostart] the overlay did not confirm the countdown, so the recording was not started')
+        dropUnseen(key, ev.subject, 'the overlay did not confirm the countdown')
         return
       }
+      handled.add(key)
       // The owner may have changed their mind, signed out or started a recording while the notice was up.
       if (!deps.enabled() || (deps.signedIn && !deps.signedIn()) || !eligibleForAutoStart(ev, deps.now())) return
       if (pending || deps.isRecording() || deps.isSpeechLeaseActive()) return
       begin(ev, retried)
     }, AUTOSTART_COUNTDOWN_MS)
     counting = { key, shown: false, cancelTimer, cancelWatch: () => {} }
-    watchSwitch(key)
+    watchSwitch(key, ev.subject)
     const reached = deps.countdown(ev.subject, () => {
       // After the 5 s the recording is running or starting: Cancel then ends this meeting's recording.
       if (counting?.key === key) endCountdown(true)
       else api.stopIfAuto(key)
     })
     if (!reached) {
-      endCountdown(true)
-      deps.warn('[meeting-autostart] the countdown notice was not shown, so the recording was not started')
+      endCountdown(false)
+      dropUnseen(key, ev.subject, 'the countdown notice was not shown')
     }
     return true
   }
@@ -238,8 +252,10 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
     noteCountdownShown(): void {
       if (counting) counting.shown = true
     },
-    /** The overlay that confirmed the countdown is gone. */
-    noteCountdownLost(): void {},
+    /** The overlay that confirmed the countdown reloaded or crashed: it can no longer show or cancel it. */
+    noteCountdownLost(): void {
+      if (counting) counting.shown = false
+    },
     /** The recording ended. A start still pending is not touched: it has not become a recording yet. */
     noteStopped(): void {
       if (pending) return
@@ -274,7 +290,11 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
      */
     acceptToggle(): boolean {
       if (sending) return true
-      if (pending?.ev) return false
+      if (pending?.ev) {
+        // The owner pressed record while the auto start is still coming up: that is a Cancel, not a second start.
+        if (activeKey) api.stopIfAuto(activeKey)
+        return false
+      }
       endCountdown(true)
       dropLate()
       if (!pending) hold(null, true)

@@ -22,16 +22,18 @@ export interface MeetingCountdownBridge {
   onMeetingCountdownEnd(cb: (id: string) => void): Unsub
 }
 
-/** Follows the countdown main pushes: sets it on show and clears it when main ends the one with the same id. */
+/**
+ * Follows the countdown main pushes: sets it on show, with the end time main chose, and clears it when main ends the
+ * one with the same id.
+ */
 export function followMeetingCountdown(
   bridge: MeetingCountdownBridge,
-  set: (state: MeetingCountdownState | null) => void,
-  now: () => number
+  set: (state: MeetingCountdownState | null) => void
 ): Unsub {
   let currentId: string | null = null
   const offShow = bridge.onMeetingCountdown((notice) => {
     currentId = notice.id
-    set({ id: notice.id, subject: notice.subject, endsAt: now() + notice.seconds * 1000 })
+    set({ id: notice.id, subject: notice.subject, endsAt: notice.endsAt })
   })
   const offEnd = bridge.onMeetingCountdownEnd((id) => {
     if (id !== currentId) return
@@ -44,13 +46,25 @@ export function followMeetingCountdown(
   }
 }
 
-/** Runs `ack` once the overlay is on screen. Returns a function that stops waiting. */
+/**
+ * Runs `ack` once, when the document is visible: now if it is, else when it becomes visible (a locked screen or a
+ * window still being revealed paints nothing). Returns a function that stops waiting. Main gives up after 1 s.
+ */
 export function ackOnceVisible(
-  _doc: Pick<Document, 'visibilityState' | 'addEventListener' | 'removeEventListener'>,
+  doc: Pick<Document, 'visibilityState' | 'addEventListener' | 'removeEventListener'>,
   ack: () => void
 ): Unsub {
-  ack()
-  return () => {}
+  if (doc.visibilityState === 'visible') {
+    ack()
+    return () => {}
+  }
+  const onChange = (): void => {
+    if (doc.visibilityState !== 'visible') return
+    doc.removeEventListener('visibilitychange', onChange)
+    ack()
+  }
+  doc.addEventListener('visibilitychange', onChange)
+  return () => doc.removeEventListener('visibilitychange', onChange)
 }
 
 /**
@@ -63,7 +77,7 @@ export function useMeetingCountdown(): { countdown: MeetingCountdownView | null;
   useEffect(() => {
     // A toast must never take the overlay down: a missing bridge just means no countdown.
     try {
-      return followMeetingCountdown(window.toto, setState, Date.now)
+      return followMeetingCountdown(window.toto, setState)
     } catch {
       return undefined
     }

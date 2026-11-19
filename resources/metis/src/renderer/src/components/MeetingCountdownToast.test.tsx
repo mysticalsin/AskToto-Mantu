@@ -46,8 +46,7 @@ describe('followMeetingCountdown', () => {
           return offEnd
         }
       },
-      set,
-      () => 1_000
+      set
     )
     return { show: (n: MeetingCountdownNotice) => show(n), end: (id: string) => end(id), set, stop, offShow, offEnd }
   }

@@ -1,14 +1,20 @@
-import type { PermissionStatus } from '@shared/ipc'
+import { app } from 'electron'
+import type { CalendarEvent, PermissionStatus } from '@shared/ipc'
 import { MEETING_COUNTDOWN_IPC } from '@shared/meeting-countdown'
 import { requireAuth } from '../auth'
 import { getNativeSpeechPermissions } from '../platform-perms'
 import { scheduleAutoStartDeadline } from '../infra/scheduler/autostart-deadline'
 import { mainLog } from '../logger'
+import { QA_IDENTITY_BUILD } from '../qa-identity'
 import { isScreenSharing, showQuietNotification } from '../quiet-output'
 import { getSettings } from '../store'
-import { registerMeetingCountdownIpc, type MeetingCountdownIpcDeps } from '../ipc/meeting-countdown-ipc'
+import {
+  qaMeetingCountdownEnabled,
+  registerMeetingCountdownIpc,
+  type MeetingCountdownIpcDeps
+} from '../ipc/meeting-countdown-ipc'
 import type { MeetingAlertDeps } from './meeting-alert'
-import { AUTOSTART_COUNTDOWN_MS, createMeetingAutoStart } from './meeting-autostart'
+import { AUTOSTART_CONFIRM_MS, AUTOSTART_COUNTDOWN_MS, createMeetingAutoStart } from './meeting-autostart'
 import { createRecordingQuiet } from './recording-quiet'
 
 type QuietNotification = Parameters<typeof showQuietNotification>[0]
@@ -21,10 +27,22 @@ export interface MeetingAutoStartHost {
   toggleListen: () => void
   /** Reveals the overlay without taking focus. */
   reveal: () => void
+  /** What the overlay shows now: nothing, the bar, or the Settings surface (a countdown must not close that). */
+  surface: () => 'hidden' | 'bar' | 'settings'
   /** The overlay countdown channels: its answers come in over ipc, the countdown goes out through send. */
   ipc: Pick<MeetingCountdownIpcDeps, 'ipcMain' | 'assertMainWindow'>
   send: (channel: string, payload: unknown) => void
 }
+
+/** The made-up meeting of the QA countdown trigger: it begins now and has attendees and a join link. */
+const qaMeeting = (): CalendarEvent => ({
+  subject: 'QA test meeting',
+  start: new Date().toISOString(),
+  end: new Date(Date.now() + 30 * 60_000).toISOString(),
+  allDay: false,
+  online: true,
+  attendees: 2
+})
 
 /**
  * The Electron side of meeting auto record: reads the setting and the OS permissions, starts through the record
@@ -55,6 +73,13 @@ export function createMeetingAutoStartHost(host: MeetingAutoStartHost): ReturnTy
   // The countdown on screen now, and the OS notice that mirrors it. Kept so the notice is closed when it ends and
   // its Cancel action keeps a live reference until then.
   let active: { id: string; cancel: () => void; os: OsNotice | null } | null = null
+  // The countdown that just ran out. A Cancel pressed in its last moments reaches main after it ended, so the overlay's
+  // Cancel keeps reaching it for AUTOSTART_CONFIRM_MS, or until the next countdown.
+  let lastEnded: { id: string; cancel: () => void; forget: () => void } | null = null
+  const forgetEnded = (): void => {
+    lastEnded?.forget()
+    lastEnded = null
+  }
   let seq = 0
   const controller = createMeetingAutoStart({
     now: Date.now,
@@ -85,13 +110,21 @@ export function createMeetingAutoStartHost(host: MeetingAutoStartHost): ReturnTy
       // Nothing shared on screen names the meeting.
       const named = !isScreenSharing()
       const current = { id: `meeting-countdown-${++seq}`, cancel, os: null as OsNotice | null }
+      forgetEnded()
       active = current
       try {
-        host.reveal()
+        // The Settings surface stays as it is: the countdown shows on it. Anything still hidden after the reveal
+        // cannot show a countdown, so there is none and nothing starts.
+        if (host.surface() !== 'settings') host.reveal()
+        if (host.surface() === 'hidden') {
+          active = null
+          return false
+        }
         host.send(MEETING_COUNTDOWN_IPC.show, {
           id: current.id,
           subject: named ? subject : null,
-          seconds: AUTOSTART_COUNTDOWN_MS / 1000
+          seconds: AUTOSTART_COUNTDOWN_MS / 1000,
+          endsAt: Date.now() + AUTOSTART_COUNTDOWN_MS
         })
       } catch {
         active = null
@@ -116,6 +149,14 @@ export function createMeetingAutoStartHost(host: MeetingAutoStartHost): ReturnTy
       const ended = active
       active = null
       if (!ended) return
+      forgetEnded()
+      lastEnded = {
+        id: ended.id,
+        cancel: ended.cancel,
+        forget: scheduleAutoStartDeadline(() => {
+          lastEnded = null
+        }, AUTOSTART_CONFIRM_MS)
+      }
       try {
         ended.os?.close()
         host.send(MEETING_COUNTDOWN_IPC.end, ended.id)
@@ -127,7 +168,12 @@ export function createMeetingAutoStartHost(host: MeetingAutoStartHost): ReturnTy
     notifyBlocked: () => {
       const settings = process.platform === 'win32' ? 'Windows Settings' : 'System Settings'
       notify('Métis could not auto record', `Allow microphone access in ${settings} to record meetings automatically.`)
-    }
+    },
+    notifyNotShown: (subject) =>
+      notify(
+        'Métis could not show the recording countdown',
+        `It did not record ${isScreenSharing() ? 'the meeting' : subject}.`
+      )
   })
   registerMeetingCountdownIpc({
     ...host.ipc,
@@ -135,8 +181,18 @@ export function createMeetingAutoStartHost(host: MeetingAutoStartHost): ReturnTy
       if (active?.id === id) controller.noteCountdownShown()
     },
     cancel: (id) => {
-      if (active?.id === id) active.cancel()
-    }
+      const target = active?.id === id ? active : lastEnded?.id === id ? lastEnded : null
+      target?.cancel()
+    },
+    lost: (id) => {
+      if (active?.id === id) controller.noteCountdownLost()
+    },
+    // QA identity builds only: the real countdown path with a made-up meeting (it needs auto record on and mic access).
+    qaTrigger:
+      QA_IDENTITY_BUILD &&
+      qaMeetingCountdownEnabled({ qaIdentity: QA_IDENTITY_BUILD, packaged: app.isPackaged, env: process.env })
+        ? () => void controller.onEventStart(qaMeeting())
+        : undefined
   })
   return {
     enabled,
