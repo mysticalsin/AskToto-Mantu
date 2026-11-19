@@ -341,13 +341,28 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
     return brainContextFilesCurrent(deps.getSettings, pending).then(apply, () => apply(false))
   }
 
+  /**
+   * The provider-attempt hook for a provider that sends after its own await (Dust posts right after it): refresh,
+   * then throw when the gate no longer allows a send, so nothing is posted.
+   */
+  const refreshForSend = (): void | Promise<void> => {
+    const refuse = (): void => {
+      const message = deps.gate?.refusal()
+      if (!message) return
+      refusedByGate()
+      throw new Error(message)
+    }
+    const pending = refresh()
+    return pending ? pending.then(refuse) : refuse()
+  }
+
   return {
     set: (next: BrainContextEnvelope): void => {
       envelope = next
     },
     hold: (race?: { addCleanup(fn: () => void): void }) =>
       holdForCancel(deps.streams, deps.req.id, race, abortResearch),
-    refresh,
+    refresh: refreshForSend,
     /** Refresh, then run `dispatch`; skipped when the ask was cancelled while the proof was in flight. */
     dispatch: (race: { addCleanup(fn: () => void): void } | undefined, dispatch: () => void): void => {
       if (refusedByGate()) return

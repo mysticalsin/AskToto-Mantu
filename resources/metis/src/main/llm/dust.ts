@@ -398,7 +398,16 @@ export function streamDust(opts: StreamOptions): StreamHandle {
 
     // Dust may replay this request internally after auth refresh without re-entering main's attempt().
     // Refresh main-owned context immediately before building any outbound message.
-    await opts.beforeProviderAttempt?.()
+    try {
+      await opts.beforeProviderAttempt?.()
+    } catch (err) {
+      // A refused send must not leave the creation gate held, or every later ask for this agent waits on it.
+      if (releaseCreationGate) {
+        ;(releaseCreationGate as () => void)()
+        creationInFlight.delete(cacheKey)
+      }
+      return fail(errMsg(err))
+    }
     const messageBody = {
       content: preamble + userText(opts.req),
       mentions: [{ configurationId: opts.model }],

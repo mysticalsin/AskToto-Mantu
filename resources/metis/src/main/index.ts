@@ -954,7 +954,7 @@ import {
   type ProviderId,
   type ProviderDef
 } from '@shared/providers'
-import { allowCrossProviderFailover, askMetrics, pickPrimaryProvider, planAsk } from './ask-route'
+import { allowCrossProviderFailover, askMetrics, gateWithOnDevice, pickPrimaryProvider, planAsk } from './ask-route'
 import { HedgeRace, HEDGE_DELAY_MS, HEDGE_DELAY_SUGGEST_MS, type HedgeLeg } from './llm/hedge'
 import { ThinkStripper } from './llm/think-strip'
 import { redactSecrets } from '@shared/redact'
@@ -7259,7 +7259,7 @@ function registerIpc(): void {
         req,
         streams,
         onError: failAskStart,
-        gate: contextGate,
+        gate: gateWithOnDevice(contextGate),
         onRefused: (message) => askTurns.fail(req.id, message),
         onApplied: (text, sources) => contextGrants?.manifests.setMemory(req.id, text, sources),
         research: { question: contextGate.researchQuestion, gather: owners.research.gather, skip: privateViewOn }

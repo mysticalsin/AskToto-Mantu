@@ -61,9 +61,11 @@ export function onDeviceKeysHeldNow(): OnDeviceKey[] {
   return onDeviceKeysHeld(readUserRaw(), getLockedKeys(), validatedManaged())
 }
 
-/** The refusal for a transcript-bearing ask (Stop summary, recap, live suggest); null when the ask may run. */
-export function onDeviceAskRefusal(mode: string): string | null {
-  if (mode !== 'summary' && mode !== 'recap' && mode !== 'suggest') return null
+/**
+ * The refusal for any ask or background send; null when it may run. Every ask mode can carry meeting text
+ * (the ledger transcript is written into the prompt before planning), so there is no per-mode allow-list.
+ */
+export function onDeviceAskRefusal(): string | null {
   return onDeviceKeysHeldNow().length > 0 ? LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE : null
 }
 
@@ -75,9 +77,12 @@ export function onDeviceOnlyRequested(s?: Settings): boolean {
   return (s !== undefined && intelligenceRequiresLocal(s)) || onDeviceKeysHeldNow().length > 0
 }
 
-/** The ask context gate widened with the on-device refusal (seam: no behaviour change yet). */
+/**
+ * The ask's context gate widened with the on-device refusal. The brain dispatch checks its gate before and after
+ * its await, for every provider (CLI, Operator, key), so the choice is read again at the last point before a send.
+ */
 export function withOnDeviceGate(gate: { refusal(): string | null }): { refusal(): string | null } {
-  return gate
+  return { refusal: () => gate.refusal() ?? onDeviceAskRefusal() }
 }
 
 /** The refusal copy for the Intelligence surfaces; otherwise the ordinary no-provider copy. */

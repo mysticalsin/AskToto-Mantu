@@ -18,7 +18,7 @@ import type { CounterMetricId } from '@shared/responsiveness-metrics'
 import { routeTier } from '@shared/routing'
 import type { ProviderId } from '@shared/providers'
 import { getResponsivenessRecorder } from './infra/observability/responsiveness-recorder'
-import { onDeviceAskRefusal } from './on-device-intent'
+import { onDeviceAskRefusal, withOnDeviceGate } from './on-device-intent'
 
 export interface AskMetrics {
   increment(id: CounterMetricId): void
@@ -47,6 +47,14 @@ export interface AskPlan {
   unavailable: string | null
 }
 
+/**
+ * The ask's context gate widened with the on-device refusal. askStart hands it to the brain dispatch, which checks
+ * it before and after its await for every provider and again in the provider-attempt hook, so the choice is read
+ * once more after the last await.
+ */
+export const gateWithOnDevice = (gate: { refusal(): string | null }): { refusal(): string | null } =>
+  withOnDeviceGate(gate)
+
 /** An organisation list that names the on-device model and nothing else is local-only. */
 export function isLocalOnlyOrg(orgAllowed: readonly string[] | null): boolean {
   return orgAllowed !== null && orgAllowed.length > 0 && orgAllowed.every((p) => p === 'local')
@@ -55,9 +63,9 @@ export function isLocalOnlyOrg(orgAllowed: readonly string[] | null): boolean {
 export function planAsk(input: AskPlanInput): AskPlan {
   const { req, settings: s } = input
   const requestedTier = routeTier(req, s.thinkingMode)
-  // A profile that chose on-device processing never sends a transcript off the device. Read at plan time, which
-  // askStart reaches after every await and immediately before the provider attempt.
-  const onDevice = onDeviceAskRefusal(req.mode)
+  // A profile that chose on-device processing sends nothing to a cloud provider, in any mode: every mode can carry
+  // meeting text. The brain dispatch gate re-checks at send time (gateWithOnDevice).
+  const onDevice = onDeviceAskRefusal()
   if (onDevice) return { tier: requestedTier, localPrimaryEligible: false, unavailable: onDevice }
   const capability = askCapabilityOf(req)
   if (!capability) return { tier: requestedTier, localPrimaryEligible: false, unavailable: null }
