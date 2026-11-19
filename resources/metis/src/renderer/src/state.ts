@@ -367,7 +367,7 @@ export function useAsk(): {
     const offErr = window.toto.onError((e: StreamError) => {
       if (!idRef.current || e.id !== idRef.current) return
       // Cancellation detaches before IPC. A still-owned error is real even if it says "abort" or "cancel"; keep partial text, never swallow it.
-      finishCurrent('incomplete', e.message)
+      finishCurrent('incomplete', e.message || 'The request failed. Try again.')
     })
     return () => {
       offDelta()

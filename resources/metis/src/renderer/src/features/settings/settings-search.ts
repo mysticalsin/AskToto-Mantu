@@ -8,6 +8,5 @@ export function searchInput<T extends { id: string }>(
   value: string,
   matches: readonly T[]
 ): { query: string; tab: T['id'] | null } {
-  const tab = soleMatchId(matches)
-  return { query: tab ? '' : value, tab }
+  return { query: value, tab: soleMatchId(matches) }
 }

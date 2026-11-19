@@ -423,7 +423,7 @@ export const Review = memo(function Review({
     return true
   }
 
-  const disregard = disregardHandler(navigationGuard, lines.length, onDiscard)
+  const disregard = disregardHandler(navigationGuard, lines.length, onDiscard, savedPath)
   useEffect(() => {
     // Keyed on savedPath (not just mount): the meeting's own async save lands AFTER this screen mounts,
     // so a mount-only fetch never includes the meeting you just finished. Re-fetch when the save resolves.

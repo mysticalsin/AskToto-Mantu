@@ -19,15 +19,27 @@ export function EmptyMeetingNote(): JSX.Element {
   )
 }
 
-/** True when Disregard may go ahead: a meeting with speech keeps the existing flow, an empty one asks first. */
-export async function confirmEmptyDisregard(guard: NavigationGuardService, lineCount: number): Promise<boolean> {
-  return lineCount > 0 || confirmAction(guard, EMPTY_DISREGARD_CONFIRMATION)
+/**
+ * True when Disregard may go ahead: a meeting with speech or a saved copy keeps the existing flow (main asks
+ * before deleting saved files), an empty unsaved one asks first.
+ */
+export async function confirmEmptyDisregard(
+  guard: NavigationGuardService,
+  lineCount: number,
+  savedPath?: string | null
+): Promise<boolean> {
+  return lineCount > 0 || !!savedPath || confirmAction(guard, EMPTY_DISREGARD_CONFIRMATION)
 }
 
 /** The Disregard button's click handler: runs `onDiscard` once confirmEmptyDisregard allows it. */
-export function disregardHandler(guard: NavigationGuardService, lineCount: number, onDiscard?: () => void): () => void {
+export function disregardHandler(
+  guard: NavigationGuardService,
+  lineCount: number,
+  onDiscard?: () => void,
+  savedPath?: string | null
+): () => void {
   return () => {
-    void confirmEmptyDisregard(guard, lineCount).then((ok) => {
+    void confirmEmptyDisregard(guard, lineCount, savedPath).then((ok) => {
       if (ok) onDiscard?.()
     })
   }

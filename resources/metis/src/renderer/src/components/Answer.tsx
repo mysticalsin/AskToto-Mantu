@@ -284,7 +284,10 @@ export const Answer = memo(function Answer({
   const stopped = completion === 'incomplete' && !streaming && !error
   const attribution =
     who || stopped ? (
-      <div className="flex items-center gap-1.5 text-[11px] text-[color:var(--color-ink-3)]">
+      <div
+        role={stopped ? 'status' : undefined}
+        className="flex items-center gap-1.5 text-[11px] text-[color:var(--color-ink-3)]"
+      >
         {streaming ? (
           <AgentStatus kind="working" size="inline" caption />
         ) : stopped ? (

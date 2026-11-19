@@ -92,7 +92,7 @@ import { AUDIO_TAB_KEYWORDS } from './audio-tab-keywords'
 import { AiSection } from './AiSection'
 import { PROFILE_CREDENTIAL_STORE, isProfileUnlockError } from './credential-store'
 import { pickReadyProvider } from './provider-readiness'
-import { soleMatchId } from './settings-search'
+import { searchInput } from './settings-search'
 import { haltAllOnboardingAudio, unlockOnboardingAudio } from '../../lib/onboarding-music'
 import { readLastSettingsPane, writeLastSettingsPane } from '../../lib/settings-last-pane'
 import { SETTINGS_SHEET_FRAME_CLASS } from '../../ui/PanelLoading'
@@ -479,9 +479,9 @@ export function Settings({
           <input
             value={query}
             onChange={(e) => {
-              setQuery(e.target.value)
-              const only = soleMatchId(searchSettingsTabs(e.target.value))
-              if (only) jumpTo(only)
+              const next = searchInput(e.target.value, searchSettingsTabs(e.target.value))
+              setQuery(next.query)
+              if (next.tab) setTab(next.tab)
             }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && searchMatches.length > 0) jumpTo(searchMatches[0].id)
