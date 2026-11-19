@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { MAX_SUGGESTIONS, suggestAttendees, type CalendarEventSpan } from './attendee-suggestions'
+import { EVENT_LEAD_MS, MAX_SUGGESTIONS, suggestAttendees, type CalendarEventSpan } from './attendee-suggestions'
 import { createGraphAttendeeEvents } from './graph-attendee-events'
 
 const AT = Date.parse('2026-11-02T15:00:00Z')
@@ -38,7 +38,10 @@ describe('attendee suggestions', () => {
     expect(await suggestAttendees({ eventsAt: async () => [], operator: () => operator }, AT)).toEqual(none)
     expect(
       await suggestAttendees(
-        { eventsAt: async () => [event(['Jane Doe'], { start: AT + 10, end: AT + 20 })], operator: () => operator },
+        {
+          eventsAt: async () => [event(['Jane Doe'], { start: AT + EVENT_LEAD_MS + 1, end: AT + EVENT_LEAD_MS + 20 })],
+          operator: () => operator
+        },
         AT
       )
     ).toEqual(none)
@@ -71,6 +74,27 @@ describe('attendee suggestions', () => {
     expect(result.names).not.toContain('You')
     expect(result.names).toHaveLength(MAX_SUGGESTIONS)
     expect(new Set(result.names.map((n) => n.toLowerCase())).size).toBe(result.names.length)
+  })
+
+  it('uses the one event that starts a few minutes after the meeting was started', async () => {
+    const soon = event(['Jane Doe'], { start: AT + EVENT_LEAD_MS - 1000, end: AT + 3_600_000 })
+    expect(await suggestAttendees({ eventsAt: async () => [soon], operator: () => operator }, AT)).toEqual({
+      source: 'calendar',
+      names: ['Jane Doe']
+    })
+  })
+
+  it('prefers the event that is running over one that is about to start, and answers none for two upcoming ones', async () => {
+    const running = event(['Jane Doe'])
+    const next = event(['Alex Test'], { start: AT + 60_000, end: AT + 3_600_000 })
+    expect(await suggestAttendees({ eventsAt: async () => [next, running], operator: () => operator }, AT)).toEqual({
+      source: 'calendar',
+      names: ['Jane Doe']
+    })
+    expect(await suggestAttendees({ eventsAt: async () => [next, next], operator: () => operator }, AT)).toEqual({
+      source: 'none',
+      names: []
+    })
   })
 
   it('answers none when the only attendee is the operator', async () => {
@@ -109,6 +133,24 @@ describe('the Graph source', () => {
     expect(url).toContain('/me/calendarView?startDateTime=2026-11-02T15%3A00%3A00.000Z')
     expect(url).toContain('$select=start,end,attendees')
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer tok')
+  })
+
+  it('includes the organizer, who is often not in the attendee list, and looks a few minutes ahead', async () => {
+    const fetchMock = vi.fn(async () =>
+      response([
+        {
+          start: { dateTime: '2026-11-02T15:02:00.0000000' },
+          end: { dateTime: '2026-11-02T16:00:00.0000000' },
+          organizer: { emailAddress: { name: 'Olive Organizer', address: 'olive@example.com' } },
+          attendees: [{ type: 'required', emailAddress: { name: 'Jane Doe', address: 'jane@example.com' } }]
+        }
+      ])
+    )
+    const spans = await createGraphAttendeeEvents({ token: async () => 'tok', fetch: fetchMock as never })(AT)
+    expect(spans?.[0].attendees.map((a) => a.name)).toEqual(['Olive Organizer', 'Jane Doe'])
+    const [url] = fetchMock.mock.calls[0] as unknown as [string]
+    expect(url).toContain('organizer')
+    expect(url).toContain(`endDateTime=${encodeURIComponent(new Date(AT + EVENT_LEAD_MS).toISOString())}`)
   })
 
   it('answers null without a token or on a failed response', async () => {

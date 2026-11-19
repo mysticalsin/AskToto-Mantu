@@ -195,6 +195,17 @@ describe('Speaker Intelligence hard off-switch wiring', () => {
     expect(applyAbsent(false)).toBe(false)
   })
 
+  it('every policy application sweeps the voice data kept from recent meetings', () => {
+    const apply = actualFunction('applySpeakerIdPolicy', {
+      speakerIdInstance: { discardSession: vi.fn() },
+      ...speakerIdPolicyGlobals
+    })
+    sweepMeetingPrints.mockClear()
+    apply(true)
+    apply(false)
+    expect(sweepMeetingPrints).toHaveBeenCalledTimes(2)
+  })
+
   it('a live label that completes after the setting turns off is not returned', async () => {
     const settings = { speakerId: { enabled: true } }
     let resolve!: (value: { name: string }) => void

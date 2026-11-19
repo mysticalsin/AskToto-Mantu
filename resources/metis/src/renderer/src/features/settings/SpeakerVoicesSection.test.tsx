@@ -178,6 +178,14 @@ describe('the Speakers settings section', () => {
     expect(patch).toHaveBeenLastCalledWith({ speakerId: { enabled: true, saveVoiceprints: true } })
   })
 
+  it('the save switch says in plain words that it also saves other people and the user, and where the data stays', () => {
+    const m = mountComponent(SpeakerVoicesSection, { settings: settings({ enabled: true }), patch: noop })
+    const desc = String(m.byType(ToggleRow)[1].props.desc)
+    expect(desc).toContain('other people')
+    expect(desc).toContain('your own voice')
+    expect(desc).toContain('this device')
+  })
+
   it('hides the save switch while identification is off, and disables both when the organisation manages them', () => {
     const off = mountComponent(SpeakerVoicesSection, { settings: settings({ enabled: false }), patch: noop })
     expect(off.byType(ToggleRow)).toHaveLength(1)

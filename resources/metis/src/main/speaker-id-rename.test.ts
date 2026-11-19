@@ -105,18 +105,43 @@ describe('renaming a speaker of a live meeting', () => {
 })
 
 describe('remembering a renamed voice', () => {
-  it('writes nothing while saving voiceprints is off', async () => {
+  it('without the rename tick writes nothing while saving voiceprints is off', async () => {
     const id = makeId({ save: false })
     id.createSession('live:1')
     await windows(id, 'live:1', [0, 0, 0])
-    expect(id.renameSessionSpeaker('live:1', 'Speaker 1', 'Jane Doe', true)).toEqual({
-      ok: true,
-      remembered: false,
-      reason: 'saving-off'
-    })
+    expect(id.renameSessionSpeaker('live:1', 'Speaker 1', 'Jane Doe', false)).toEqual({ ok: true, remembered: false })
     id.snapshotSession('live:1')
     expect(encrypt).not.toHaveBeenCalled()
     expect(id.listProfiles()).toEqual([])
+  })
+
+  it('remembers exactly the one voice the user ticked even while saving voiceprints is off', async () => {
+    const id = makeId({ save: false })
+    id.createSession('live:1')
+    await windows(id, 'live:1', [0, 0, 1, 1])
+    expect(id.renameSessionSpeaker('live:1', 'Speaker 1', 'Jane Doe', true)).toEqual({ ok: true, remembered: true })
+    expect(id.listProfiles()).toEqual([{ name: 'Jane Doe', samples: 2 }]) // the other voice is not saved
+  })
+
+  it('a voice ticked with one window is still remembered at close while saving voiceprints is off', async () => {
+    const id = makeId({ save: false })
+    id.createSession('live:1')
+    await windows(id, 'live:1', [0])
+    id.renameSessionSpeaker('live:1', 'Speaker 1', 'Jane Doe', true)
+    await windows(id, 'live:1', [0])
+    expect(id.snapshotSession('live:1')).not.toBeNull()
+    expect(id.listProfiles()).toEqual([{ name: 'Jane Doe', samples: 2 }])
+  })
+
+  it('a remembered voice does not switch automatic enrolment on: other names are still not saved', async () => {
+    const id = makeId({ save: false })
+    id.createSession('live:1')
+    await windows(id, 'live:1', [0, 0, 1, 1, 1])
+    id.renameSessionSpeaker('live:1', 'Speaker 1', 'Jane Doe', true)
+    const snapshot = id.snapshotSession('live:1')
+    expect(snapshot).not.toBeNull()
+    if (snapshot) expect(id.enrollFromSnapshot(snapshot, [{ clusterLabel: 'Speaker 2', name: 'Alex Test' }])).toBe(0)
+    expect(id.listProfiles()).toEqual([{ name: 'Jane Doe', samples: 2 }])
   })
 
   it('enrols at once when at least two windows back the voice', async () => {

@@ -59,6 +59,22 @@ describe('the default extractor after the helper is lost', () => {
     }
   })
 
+  it('tries window analysis again when the next meeting starts', async () => {
+    client.analyzeSpeakerWindow.mockRejectedValue(new SpeakerHelperLostError('Speaker embedding diarize timed out.'))
+    const { id, cleanup } = makeId()
+    try {
+      id.createSession('live:1')
+      await id.labelSessionWindow('live:1', window(), 'live')
+      await id.labelSessionWindow('live:1', window(), 'live')
+      expect(client.analyzeSpeakerWindow).toHaveBeenCalledTimes(1)
+      id.createSession('live:2')
+      await id.labelSessionWindow('live:2', window(), 'live')
+      expect(client.analyzeSpeakerWindow).toHaveBeenCalledTimes(2)
+    } finally {
+      cleanup()
+    }
+  })
+
   it('keeps analysing after a failure that does not mean the helper is lost', async () => {
     client.analyzeSpeakerWindow.mockRejectedValue(new Error('Speaker segmentation returned no segments.'))
     const { id, cleanup } = makeId()

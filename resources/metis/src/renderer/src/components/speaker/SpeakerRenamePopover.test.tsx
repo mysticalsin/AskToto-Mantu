@@ -77,7 +77,7 @@ describe('the rename popover', () => {
     expect(m.text()).not.toContain(SPEAKER_COPY.suggestionsHeader)
   })
 
-  it('ticking remember shows the consent line, unticking hides it, and Save sends remember after switching saving on', async () => {
+  it('ticking remember shows the consent line, unticking hides it, and Save sends remember without touching settings', async () => {
     const m = mountComponent(SpeakerRenamePopover, props())
     await m.settle()
     expect(m.text()).not.toContain(SPEAKER_COPY.consent)
@@ -91,26 +91,24 @@ describe('the rename popover', () => {
     checkbox(m).props.onChange({ target: { checked: true } })
     type(m, 'Jane Doe')
     await m.settle()
-    expect(toto.setSettings).not.toHaveBeenCalled() // nothing changes before Save
     save(m).props.onClick()
     await m.settle()
-    expect(toto.setSettings).toHaveBeenCalledWith({ speakerId: { enabled: true, saveVoiceprints: true } })
     expect(toto.renameSpeaker).toHaveBeenCalledWith({ scope: SCOPE, from: 'Speaker 2', to: 'Jane Doe', remember: true })
-    expect(toto.setSettings.mock.invocationCallOrder[0]).toBeLessThan(toto.renameSpeaker.mock.invocationCallOrder[0])
+    // Remembering one voice never switches on saving voiceprints for later meetings.
+    expect(toto.setSettings).not.toHaveBeenCalled()
   })
 
-  it('does not show the consent line or touch settings when saving is already on', async () => {
-    toto.getSettings.mockResolvedValue({ speakerId: { enabled: true, saveVoiceprints: true } })
-    const m = mountComponent(SpeakerRenamePopover, props())
-    await m.settle()
-    checkbox(m).props.onChange({ target: { checked: true } })
-    type(m, 'Jane Doe')
-    await m.settle()
-    expect(m.text()).not.toContain(SPEAKER_COPY.consent)
-    save(m).props.onClick()
-    await m.settle()
+  it('says in plain words that only this voice is saved, whatever the saving setting is', async () => {
+    for (const saveVoiceprints of [false, true]) {
+      toto.getSettings.mockResolvedValue({ speakerId: { enabled: true, saveVoiceprints } })
+      const m = mountComponent(SpeakerRenamePopover, props())
+      await m.settle()
+      checkbox(m).props.onChange({ target: { checked: true } })
+      await m.settle()
+      expect(m.text()).toContain(SPEAKER_COPY.consent)
+      expect(SPEAKER_COPY.consent).toContain('only this voice')
+    }
     expect(toto.setSettings).not.toHaveBeenCalled()
-    expect(toto.renameSpeaker).toHaveBeenCalledOnce()
   })
 
   it.each([['Speaker 4'], ['__operator__'], ['You'], ['   ']])('disables Save for the name %j', async (name) => {

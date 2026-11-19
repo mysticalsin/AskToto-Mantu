@@ -49,20 +49,26 @@ describe('speaker identity IPC', () => {
     for (const method of Object.values(t.service)) expect(method).not.toHaveBeenCalled()
   })
 
-  it('answers a signed-out window with nothing and calls no service method', async () => {
+  it('answers a signed-out window with nothing for rename and suggestions and calls no service method', async () => {
     const t = register({ requireAuth: () => false })
     expect(await call(t, SPEAKER_IDENTITY_IPC.rename, rename)).toEqual({ ok: false, reason: 'unavailable' })
     expect(await call(t, SPEAKER_IDENTITY_IPC.suggestions, { scope: rename.scope })).toEqual({
       source: 'none',
       names: []
     })
-    expect(await call(t, SPEAKER_IDENTITY_IPC.profiles)).toEqual({ ok: false, reason: 'unavailable' })
-    expect(await call(t, SPEAKER_IDENTITY_IPC.deleteProfile, { name: 'Jane Doe' })).toEqual({
-      ok: false,
-      reason: 'unavailable'
+    expect(t.service.rename).not.toHaveBeenCalled()
+    expect(t.service.suggestions).not.toHaveBeenCalled()
+  })
+
+  it('lists, deletes and forgets saved voices while signed out: they are local data only', async () => {
+    const t = register({ requireAuth: () => false })
+    expect(await call(t, SPEAKER_IDENTITY_IPC.profiles)).toEqual({
+      ok: true,
+      profiles: [{ name: 'Jane Doe', samples: 3 }]
     })
-    expect(await call(t, SPEAKER_IDENTITY_IPC.forgetAll)).toEqual({ ok: false, reason: 'unavailable' })
-    for (const method of Object.values(t.service)) expect(method).not.toHaveBeenCalled()
+    expect(await call(t, SPEAKER_IDENTITY_IPC.deleteProfile, { name: 'Jane Doe' })).toEqual({ ok: true, removed: 1 })
+    expect(await call(t, SPEAKER_IDENTITY_IPC.forgetAll)).toEqual({ ok: true, removed: 3 })
+    expect(t.service.deleteProfile).toHaveBeenCalledWith('Jane Doe')
   })
 
   it('answers an invalid payload with invalid and calls no service method', async () => {

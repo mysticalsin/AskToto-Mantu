@@ -213,6 +213,14 @@ describe('renaming in a saved meeting', () => {
     expect(t.id.enrollFromPrints).not.toHaveBeenCalled()
   })
 
+  it('a rename without remembering keeps the stored voice data under the new name', async () => {
+    const prints = { '2026-11-01-sync.md': [{ label: 'Speaker 2', windows: 2, embeddings: [vec(1), vec(2)] }] }
+    const t = setup({ file: FILE, prints })
+    await t.service.rename(saved())
+    expect(t.prints.relabel).toHaveBeenCalledWith('2026-11-01-sync.md', 'Speaker 2', 'Jane Doe')
+    expect(t.store.get('2026-11-01-sync.md')?.map((p) => p.label)).toEqual(['Jane Doe'])
+  })
+
   it('with saving voiceprints off, never enrols either', async () => {
     const t = setup({ file: FILE, saving: false })
     expect(await t.service.rename(saved({ remember: true }))).toMatchObject({ rememberBlocked: 'saving-off' })
@@ -328,6 +336,12 @@ describe('saved voices', () => {
     expect(await t.service.forgetAll()).toEqual({ ok: true, removed: 2 })
     expect(t.id.deleteProfile).toHaveBeenCalledTimes(2)
     expect(t.prints.clear).toHaveBeenCalledOnce()
+  })
+
+  it('forget all also deletes the user own voiceprint, which the list never shows', async () => {
+    const t = setup()
+    await t.service.forgetAll()
+    expect(t.id.deleteOwnProfile).toHaveBeenCalledOnce()
   })
 
   it('answers failed instead of throwing when the store breaks', async () => {

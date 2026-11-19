@@ -135,6 +135,64 @@ describe('meeting prints store', () => {
     expect(existsSync(path)).toBe(false)
   })
 
+  it('drop forgets one meeting and keeps the others, and removes the file when it was the last', async () => {
+    await store.put('a.md', prints(1))
+    await store.put('b.md', prints(2))
+    await store.drop('a.md')
+    expect(await store.get('a.md')).toBeNull()
+    expect(await store.get('b.md')).not.toBeNull()
+    await store.drop('b.md')
+    expect(existsSync(path)).toBe(false)
+    await expect(store.drop('b.md')).resolves.toBeUndefined()
+  })
+
+  it('relabel renames one label of one meeting and leaves the rest alone', async () => {
+    await store.put('a.md', prints(1))
+    await store.put('b.md', prints(2))
+    await store.relabel('a.md', 'Speaker 1', 'Jane Doe')
+    expect((await store.get('a.md'))?.map((p) => p.label)).toEqual(['Jane Doe', 'Speaker 2'])
+    expect((await store.get('b.md'))?.map((p) => p.label)).toEqual(['Speaker 1', 'Speaker 2'])
+    await expect(store.relabel('a.md', 'Nobody', 'X')).resolves.toBeUndefined()
+    await expect(store.relabel('missing.md', 'Speaker 1', 'X')).resolves.toBeUndefined()
+  })
+
+  it('prune takes expired meetings off the disk, not only out of the answer', async () => {
+    await store.put('old.md', prints(1))
+    now += MEETING_PRINTS_TTL_MS - 1000
+    await store.put('fresh.md', prints(2))
+    now += 2000 // old.md is now past 14 days, fresh.md is not
+    await store.prune()
+    now -= MEETING_PRINTS_TTL_MS // an earlier clock would show old.md again if it were still stored
+    expect(await store.get('old.md')).toBeNull()
+    expect(await store.get('fresh.md')).not.toBeNull()
+  })
+
+  it('prune removes the file when every meeting expired', async () => {
+    await store.put('old.md', prints(1))
+    now += MEETING_PRINTS_TTL_MS + 1
+    await store.prune()
+    expect(existsSync(path)).toBe(false)
+  })
+
+  it('prune removes the file while the feature is off', async () => {
+    await store.put('a.md', prints())
+    enabled = false
+    await store.prune()
+    expect(existsSync(path)).toBe(false)
+  })
+
+  it('sweep removes the file as soon as the feature is off, and leaves it while on', async () => {
+    await store.put('a.md', prints())
+    await store.sweep()
+    expect(existsSync(path)).toBe(true)
+    enabled = false
+    await store.sweep()
+    expect(existsSync(path)).toBe(false)
+    enabled = true
+    await expect(store.put('b.md', prints())).resolves.toBe(true) // a later put still works after a sweep
+    expect(existsSync(path)).toBe(true)
+  })
+
   it('serialises writers so concurrent puts all land', async () => {
     await Promise.all([store.put('a.md', prints(1)), store.put('b.md', prints(2)), store.put('c.md', prints(3))])
     for (const name of ['a.md', 'b.md', 'c.md']) expect(await store.get(name)).not.toBeNull()
