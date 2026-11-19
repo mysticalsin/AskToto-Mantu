@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { LIVE_COACH_IPC, type CoachAnalyzeRequest, type CoachAnalyzeResult } from '@shared/live-coach/analysis'
+import { meetingKeyOf, type ConsentState } from '@shared/live-coach/consent'
 import { registerLiveCoachIpc } from './live-coach-ipc'
 import { SenderRefusal, type AuthorizeSender } from './sender-auth'
 
@@ -11,9 +12,24 @@ const REQUEST: CoachAnalyzeRequest = {
 const OK: CoachAnalyzeResult = { kind: 'ok', output: { checklist: [], captures: [] } }
 
 function harness(
-  options: { refuse?: boolean; signedIn?: boolean; allowed?: boolean; off?: boolean; analyze?: () => unknown } = {}
+  options: {
+    refuse?: boolean
+    signedIn?: boolean
+    allowed?: boolean
+    off?: boolean
+    analyze?: () => unknown
+    consent?: ConsentState
+  } = {}
 ) {
   const handlers = new Map<string, (event: unknown, raw?: unknown) => Promise<unknown>>()
+  const decisions = new Map<string, ConsentState>()
+  const consent = {
+    get: vi.fn(async (key: string): Promise<ConsentState> => decisions.get(key) ?? options.consent ?? 'accepted'),
+    set: vi.fn(async (key: string, state: 'accepted' | 'refused') => {
+      decisions.set(key, state)
+      return true
+    })
+  }
   const surfaces: Array<{ surface: string; requireOwner: boolean; allowedFrames: string }> = []
   const analyze = vi.fn<(request: CoachAnalyzeRequest, signal: AbortSignal) => unknown>(
     options.analyze ?? (async () => OK)
@@ -29,16 +45,100 @@ function harness(
     requireAuth: () => options.signedIn ?? true,
     analyze: analyze as never,
     coachingAllowed: () => options.allowed ?? true,
-    coachingOff: () => options.off ?? false
+    coachingOff: () => options.off ?? false,
+    consent
   })
   return {
     analyze,
+    consent,
     surfaces,
+    consentGet: (raw: unknown) => handlers.get(LIVE_COACH_IPC.consentGet)!({ sender: { id: 1 } }, raw),
+    consentSet: (raw: unknown) => handlers.get(LIVE_COACH_IPC.consentSet)!({ sender: { id: 1 } }, raw),
     call: (raw: unknown = REQUEST, senderId = 1) =>
       handlers.get(LIVE_COACH_IPC.analyze)!({ sender: { id: senderId } }, raw),
     orgStatus: (senderId = 1) => handlers.get(LIVE_COACH_IPC.orgStatus)!({ sender: { id: senderId } })
   }
 }
+
+describe('live coach IPC consent', () => {
+  const KEY = meetingKeyOf(REQUEST.meetingStartedAt)
+
+  it('analyze answers unavailable while no consent is recorded, and never runs the model check', async () => {
+    const h = harness({ consent: 'unset' })
+    await expect(h.call()).resolves.toEqual({ kind: 'unavailable' })
+    expect(h.consent.get).toHaveBeenCalledWith(KEY)
+    expect(h.analyze).not.toHaveBeenCalled()
+  })
+
+  it('analyze answers unavailable after a refusal', async () => {
+    const h = harness({ consent: 'refused' })
+    await expect(h.call()).resolves.toEqual({ kind: 'unavailable' })
+    expect(h.analyze).not.toHaveBeenCalled()
+  })
+
+  it('analyze does not read consent when the organisation switch already says no', async () => {
+    const h = harness({ allowed: false })
+    await h.call()
+    expect(h.consent.get).not.toHaveBeenCalled()
+  })
+
+  it('analyze runs once the meeting has an accepted decision', async () => {
+    const h = harness({ consent: 'unset' })
+    await h.consentSet({ meetingKey: KEY, state: 'accepted' })
+    await expect(h.call()).resolves.toEqual(OK)
+  })
+
+  it('consent get and set require the owner on the main-window top frame', async () => {
+    const h = harness()
+    await h.consentGet({ meetingKey: KEY })
+    await h.consentSet({ meetingKey: KEY, state: 'refused' })
+    expect(h.surfaces.map((s) => s.surface)).toEqual(['live-coach.consent-get', 'live-coach.consent-set'])
+    for (const s of h.surfaces) expect(s).toMatchObject({ requireOwner: true, allowedFrames: 'main-window-top' })
+  })
+
+  it('a consentSet from a sender that is not the owner is refused and changes nothing', async () => {
+    const h = harness({ refuse: true, consent: 'unset' })
+    await expect(h.consentSet({ meetingKey: KEY, state: 'accepted' })).rejects.toBeInstanceOf(SenderRefusal)
+    expect(h.consent.set).not.toHaveBeenCalled()
+    await expect(h.consent.get(KEY)).resolves.toBe('unset')
+  })
+
+  it('a forged analyze call from a sender that is not the owner is refused before consent is read', async () => {
+    const h = harness({ refuse: true })
+    await expect(h.call()).rejects.toBeInstanceOf(SenderRefusal)
+    expect(h.consent.get).not.toHaveBeenCalled()
+    expect(h.analyze).not.toHaveBeenCalled()
+  })
+
+  it('consentSet stores the answer and replies with what is stored', async () => {
+    const h = harness({ consent: 'unset' })
+    await expect(h.consentSet({ meetingKey: KEY, state: 'refused' })).resolves.toEqual({ state: 'refused' })
+    expect(h.consent.set).toHaveBeenCalledWith(KEY, 'refused')
+    await expect(h.consentGet({ meetingKey: KEY })).resolves.toEqual({ state: 'refused' })
+  })
+
+  it('consentSet answers unset for a malformed payload, when signed out, or when the organisation says no', async () => {
+    for (const other of [harness({ signedIn: false }), harness({ allowed: false })]) {
+      await expect(other.consentSet({ meetingKey: KEY, state: 'accepted' })).resolves.toEqual({ state: 'unset' })
+      expect(other.consent.set).not.toHaveBeenCalled()
+    }
+    const h = harness()
+    await expect(h.consentSet({ meetingKey: KEY, state: 'unset' })).resolves.toEqual({ state: 'unset' })
+    await expect(h.consentSet({ meetingKey: 'x', state: 'accepted' })).resolves.toEqual({ state: 'unset' })
+    expect(h.consent.set).not.toHaveBeenCalled()
+  })
+
+  it('consentSet answers unset when the store could not write', async () => {
+    const h = harness()
+    h.consent.set.mockResolvedValue(false)
+    await expect(h.consentSet({ meetingKey: KEY, state: 'accepted' })).resolves.toEqual({ state: 'unset' })
+  })
+
+  it('consentGet answers unset for a malformed payload or when signed out', async () => {
+    await expect(harness().consentGet({ meetingKey: 5 })).resolves.toEqual({ state: 'unset' })
+    await expect(harness({ signedIn: false }).consentGet({ meetingKey: KEY })).resolves.toEqual({ state: 'unset' })
+  })
+})
 
 describe('live coach IPC organisation status', () => {
   it('says coaching is not off when the organisation allows it, behind the main-window top-frame gate', async () => {
@@ -71,7 +171,7 @@ describe('live coach IPC', () => {
     expect(h.analyze).toHaveBeenCalledTimes(1)
     expect(h.analyze.mock.calls[0][0]).toEqual(REQUEST)
     expect(h.surfaces).toHaveLength(1)
-    expect(h.surfaces[0]).toMatchObject({ requireOwner: false, allowedFrames: 'main-window-top' })
+    expect(h.surfaces[0]).toMatchObject({ requireOwner: true, allowedFrames: 'main-window-top' })
   })
 
   it('a refused sender throws before the analysis runs', async () => {

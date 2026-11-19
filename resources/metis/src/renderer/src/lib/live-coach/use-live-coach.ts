@@ -50,6 +50,8 @@ export interface LiveCoachApi {
   notUseful(): void
   togglePause(): void
   userPaused: boolean
+  consentNeeded: boolean
+  answerConsent(accepted: boolean): void
 }
 
 export interface LiveCoachInput {
@@ -257,7 +259,7 @@ export function useLiveCoach(i: LiveCoachInput): LiveCoachApi {
   }, [step])
 
   return useMemo(
-    () => ({ state, done, notUseful, togglePause, userPaused }),
+    () => ({ state, done, notUseful, togglePause, userPaused, consentNeeded: false, answerConsent: () => {} }),
     [state, done, notUseful, togglePause, userPaused]
   )
 }

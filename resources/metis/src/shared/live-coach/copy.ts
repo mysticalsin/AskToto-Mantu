@@ -59,6 +59,8 @@ export const LIVE_COACH_COPY = {
     user: 'Cues paused.',
     resume: 'Resume'
   },
+  /** Placeholder wording until the owner approves the legal text. The two buttons are deliberately equal. */
+  consent: { text: 'Use the live coach for this meeting?', accept: 'Accept', refuse: 'Refuse' },
   pauseControl: 'Pause cues',
   modelOff: 'AI checks are off right now. Pace and clarity cues still work.',
   lock: 'Only you can see this.',

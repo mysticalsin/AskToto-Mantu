@@ -5,6 +5,7 @@ import { initialCoachState, type CoachState } from '@shared/live-coach/engine'
 import type { CaptureItem, CoachCue } from '@shared/live-coach/types'
 import type { LiveCoachApi } from '../../lib/live-coach/use-live-coach'
 import { elementsOf, textOf, type El } from '../../test-helpers/hook-runtime'
+import { CoachConsentGate } from './CoachConsentGate'
 import { LiveCoachMount, type LiveCoachMountProps } from './LiveCoachMount'
 import { LiveCoachPanel } from './LiveCoachPanel'
 
@@ -20,13 +21,15 @@ const cue: CoachCue = {
   priority: 40
 }
 
-function coachOf(over: Partial<CoachState> = {}, userPaused = false): LiveCoachApi {
+function coachOf(over: Partial<CoachState> = {}, userPaused = false, consentNeeded = false): LiveCoachApi {
   return {
     state: { ...initialCoachState(), ...over },
     done: vi.fn(),
     notUseful: vi.fn(),
     togglePause: vi.fn(),
-    userPaused
+    userPaused,
+    consentNeeded,
+    answerConsent: vi.fn()
   }
 }
 const withCue = (): Partial<CoachState> => ({ arbiter: { ...initialCoachState().arbiter, visible: cue } })
@@ -48,6 +51,45 @@ const html = (over: Partial<LiveCoachMountProps> = {}): string =>
 const count = (haystack: string, needle: string): number => haystack.split(needle).length - 1
 const buttonsOf = (over: Partial<LiveCoachMountProps> = {}): El[] =>
   elementsOf(LiveCoachMount(propsOf(over))).filter((e) => e.type === 'button')
+
+describe('LiveCoachMount consent gate', () => {
+  const gate = (over: Partial<LiveCoachMountProps> = {}): LiveCoachMountProps =>
+    propsOf({ coach: coachOf({ status: 'on', ...withCue() }, false, true), ...over })
+
+  it('shows only the question and two buttons while there is no answer, even with a cue waiting', () => {
+    const out = renderToStaticMarkup(createElement(LiveCoachMount, gate()))
+    expect(count(out, '<button')).toBe(2)
+    expect(out).not.toContain(cue.say)
+    expect(out).not.toContain('Pause cues')
+    expect(out).not.toContain('Only you can see this.')
+  })
+
+  it('Accept and Refuse are the same element type with the same classes, and neither is primary', () => {
+    const [accept, refuse] = elementsOf(CoachConsentGate({ onAccept: vi.fn(), onRefuse: vi.fn() })).filter(
+      (e) => e.type === 'button'
+    )
+    expect(accept.type).toBe(refuse.type)
+    expect(accept.props.className).toBe(refuse.props.className)
+    expect(textOf(accept)).toBe('Accept')
+    expect(textOf(refuse)).toBe('Refuse')
+    expect(accept.props.className).not.toMatch(/primary|accent/)
+  })
+
+  it('accepting and refusing answer the coach', () => {
+    const props = gate()
+    const shown = LiveCoachMount(props) as unknown as El
+    shown.props.onAccept()
+    shown.props.onRefuse()
+    expect(props.coach.answerConsent).toHaveBeenNthCalledWith(1, true)
+    expect(props.coach.answerConsent).toHaveBeenNthCalledWith(2, false)
+  })
+
+  it('renders nothing when not listening, stopping or minimized, even while the answer is missing', () => {
+    expect(renderToStaticMarkup(createElement(LiveCoachMount, gate({ listening: false })))).toBe('')
+    expect(renderToStaticMarkup(createElement(LiveCoachMount, gate({ stopping: true })))).toBe('')
+    expect(renderToStaticMarkup(createElement(LiveCoachMount, gate({ minimized: true })))).toBe('')
+  })
+})
 
 describe('LiveCoachMount visibility', () => {
   it('renders nothing when not listening', () => {

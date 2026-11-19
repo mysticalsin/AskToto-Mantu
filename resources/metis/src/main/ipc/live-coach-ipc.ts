@@ -17,6 +17,7 @@ export interface LiveCoachIpcDependencies {
   coachingAllowed(): boolean
   /** True only when the organisation's policy is readable and turns coaching off. */
   coachingOff(): boolean
+  consent: unknown
 }
 
 const UNAVAILABLE: CoachAnalyzeResult = { kind: 'unavailable' }
@@ -58,4 +59,6 @@ export function registerLiveCoachIpc(deps: LiveCoachIpcDependencies): void {
     })
     return { coachingOff: deps.coachingOff() }
   })
+  deps.ipcMain.handle(LIVE_COACH_IPC.consentGet, async () => ({ state: 'unset' }))
+  deps.ipcMain.handle(LIVE_COACH_IPC.consentSet, async () => ({ state: 'unset' }))
 }

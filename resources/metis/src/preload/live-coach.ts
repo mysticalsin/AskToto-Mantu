@@ -9,7 +9,12 @@ import {
 
 /** Live coach bridge. Replies are re-validated here; anything unexpected is a failed check, and the coach stays on. */
 export function createLiveCoachPreloadApi(ipc: Pick<IpcRenderer, 'invoke'>): {
-  liveCoach: { analyze(request: CoachAnalyzeRequest): Promise<CoachAnalyzeResult>; orgCoachingOff(): Promise<boolean> }
+  liveCoach: {
+    analyze(request: CoachAnalyzeRequest): Promise<CoachAnalyzeResult>
+    orgCoachingOff(): Promise<boolean>
+    consentGet(meetingKey: string): Promise<'unset' | 'accepted' | 'refused'>
+    consentSet(meetingKey: string, state: 'accepted' | 'refused'): Promise<'unset' | 'accepted' | 'refused'>
+  }
 } {
   return {
     liveCoach: {
@@ -28,7 +33,9 @@ export function createLiveCoachPreloadApi(ipc: Pick<IpcRenderer, 'invoke'>): {
         } catch {
           return false
         }
-      }
+      },
+      consentGet: async () => 'unset',
+      consentSet: async () => 'unset'
     }
   }
 }

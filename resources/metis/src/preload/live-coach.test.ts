@@ -51,6 +51,33 @@ describe('live coach preload bridge', () => {
     await expect(failing.liveCoach.orgCoachingOff()).resolves.toBe(false)
   })
 
+  it('sends the consent question and the answer on their own channels and passes a valid reply through', async () => {
+    const invoke = vi.fn(async () => ({ state: 'accepted' }))
+    const { liveCoach } = createLiveCoachPreloadApi({ invoke })
+    await expect(liveCoach.consentGet('1700000000000')).resolves.toBe('accepted')
+    expect(invoke).toHaveBeenLastCalledWith(LIVE_COACH_IPC.consentGet, { meetingKey: '1700000000000' })
+    await expect(liveCoach.consentSet('1700000000000', 'accepted')).resolves.toBe('accepted')
+    expect(invoke).toHaveBeenLastCalledWith(LIVE_COACH_IPC.consentSet, {
+      meetingKey: '1700000000000',
+      state: 'accepted'
+    })
+  })
+
+  it('a malformed or failed consent reply is unset, never a yes', async () => {
+    for (const reply of [{ state: 'yes' }, { state: 'accepted', extra: 1 }, 'accepted', null]) {
+      const api = createLiveCoachPreloadApi({ invoke: vi.fn(async () => reply) })
+      await expect(api.liveCoach.consentGet('1')).resolves.toBe('unset')
+      await expect(api.liveCoach.consentSet('1', 'accepted')).resolves.toBe('unset')
+    }
+    const failing = createLiveCoachPreloadApi({
+      invoke: vi.fn(async () => {
+        throw new Error('boom')
+      })
+    })
+    await expect(failing.liveCoach.consentGet('1')).resolves.toBe('unset')
+    await expect(failing.liveCoach.consentSet('1', 'refused')).resolves.toBe('unset')
+  })
+
   it('a rejected invoke is a failed check', async () => {
     const api = createLiveCoachPreloadApi({
       invoke: vi.fn(async () => {

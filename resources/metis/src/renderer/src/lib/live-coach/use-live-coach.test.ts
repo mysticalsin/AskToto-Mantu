@@ -20,6 +20,8 @@ let coachCue: 'allow' | 'defer'
 let getQuietPolicy: ReturnType<typeof vi.fn>
 let quietOutputOffer: ReturnType<typeof vi.fn>
 let mounted: Mounted<LiveCoachInput> | null
+let consentGet: ReturnType<typeof vi.fn>
+let consentSet: ReturnType<typeof vi.fn>
 
 const you = (text: string, ago: number): TranscriptLine => ({ speaker: 'you', text, t: Date.now() - ago })
 /** About 100 seconds of one person talking, the newest line 2 seconds old. */
@@ -62,7 +64,10 @@ beforeEach(() => {
   getQuietPolicy = vi.fn(async () => ({ coachCue }))
   quietOutputOffer = vi.fn(async () => ({}))
   mounted = null
-  vi.stubGlobal('window', { toto: { getQuietPolicy, quietOutputOffer } })
+  // Every meeting is already accepted unless a test says otherwise.
+  consentGet = vi.fn(async () => 'accepted')
+  consentSet = vi.fn(async (_key: string, state: string) => state)
+  vi.stubGlobal('window', { toto: { getQuietPolicy, quietOutputOffer, liveCoach: { consentGet, consentSet } } })
 })
 afterEach(() => {
   mounted?.unmount()
@@ -262,7 +267,9 @@ describe('useLiveCoach model check', () => {
 
   beforeEach(() => {
     analyze = vi.fn(async () => OK_PAIN)
-    vi.stubGlobal('window', { toto: { getQuietPolicy, quietOutputOffer, liveCoach: { analyze } } })
+    vi.stubGlobal('window', {
+      toto: { getQuietPolicy, quietOutputOffer, liveCoach: { analyze, consentGet, consentSet } }
+    })
   })
 
   /** One new line a second for `seconds`, the way a live transcript grows. */
@@ -392,5 +399,121 @@ describe('useLiveCoach model check', () => {
     await start({ settings: { ...READY, liveCoach: false }, lines: [them(SAID, 5 * SECOND)] })
     await run(40 * SECOND)
     expect(analyze).not.toHaveBeenCalled()
+  })
+})
+
+describe('useLiveCoach consent', () => {
+  const READY = { liveCoach: true, liveCoachIntensity: 'standard', providerReady: true } as const
+  const SAID = 'the weekly reporting eats two days of my team'
+  let analyze: ReturnType<typeof vi.fn>
+
+  beforeEach(() => {
+    analyze = vi.fn(async () => ({ kind: 'ok', output: { checklist: [], captures: [] } }))
+    vi.stubGlobal('window', {
+      toto: { getQuietPolicy, quietOutputOffer, liveCoach: { analyze, consentGet, consentSet } }
+    })
+  })
+
+  const said = (): TranscriptLine[] => [{ speaker: 'them', text: SAID, t: Date.now() - 5 * SECOND }]
+
+  it('asks, shows nothing else and does nothing while the meeting has no answer', async () => {
+    consentGet.mockResolvedValue('unset')
+    const m = await start({ settings: READY, lines: said() })
+    m.update({ lines: [...said(), ...monologue()] })
+    await run(40 * SECOND)
+    expect(latest.consentNeeded).toBe(true)
+    expect(latest.state.status).toBe('off')
+    expect(latest.state.arbiter.visible).toBeNull()
+    expect(getQuietPolicy).not.toHaveBeenCalled()
+    expect(analyze).not.toHaveBeenCalled()
+  })
+
+  it('does not flash the question while main has not answered yet', async () => {
+    consentGet.mockReturnValue(new Promise(() => {}))
+    await start({ settings: READY })
+    await run(2 * SECOND)
+    expect(latest.consentNeeded).toBe(false)
+    expect(getQuietPolicy).not.toHaveBeenCalled()
+  })
+
+  it('stays silent and asks nothing after a refusal, with no engine tick and no model check', async () => {
+    consentGet.mockResolvedValue('refused')
+    const m = await start({ settings: READY, lines: said() })
+    m.update({ lines: [...said(), ...monologue()] })
+    await run(40 * SECOND)
+    expect(latest.consentNeeded).toBe(false)
+    expect(latest.state.status).toBe('off')
+    expect(latest.state.arbiter.visible).toBeNull()
+    expect(getQuietPolicy).not.toHaveBeenCalled()
+    expect(analyze).not.toHaveBeenCalled()
+  })
+
+  it('an unreadable answer counts as no answer', async () => {
+    consentGet.mockRejectedValue(new Error('boom'))
+    await start({ settings: READY, lines: said() })
+    await run(10 * SECOND)
+    expect(latest.consentNeeded).toBe(true)
+    expect(analyze).not.toHaveBeenCalled()
+  })
+
+  it('does not ask when the coach is off by setting or by the organisation', async () => {
+    consentGet.mockResolvedValue('unset')
+    await start({ settings: { ...READY, liveCoach: false } })
+    expect(latest.consentNeeded).toBe(false)
+    mounted?.unmount()
+    await start({ settings: READY, orgCoachingOff: true })
+    expect(latest.consentNeeded).toBe(false)
+    expect(consentGet).not.toHaveBeenCalled()
+  })
+
+  it('accepting records the answer for this meeting, then the coach runs', async () => {
+    consentGet.mockResolvedValue('unset')
+    const m = await start({ settings: READY, lines: said() })
+    expect(latest.consentNeeded).toBe(true)
+    const key = consentGet.mock.calls[0][0]
+    latest.answerConsent(true)
+    await m.settle()
+    expect(consentSet).toHaveBeenCalledWith(key, 'accepted')
+    expect(latest.consentNeeded).toBe(false)
+    await run(2 * SECOND)
+    expect(analyze).toHaveBeenCalledTimes(1)
+    expect(analyze.mock.calls[0][0].meetingStartedAt).toBe(Number(key))
+  })
+
+  it('refusing records the answer and the coach stays off', async () => {
+    consentGet.mockResolvedValue('unset')
+    const m = await start({ settings: READY, lines: said() })
+    latest.answerConsent(false)
+    await m.settle()
+    expect(consentSet).toHaveBeenCalledWith(expect.any(String), 'refused')
+    expect(latest.consentNeeded).toBe(false)
+    await run(40 * SECOND)
+    expect(analyze).not.toHaveBeenCalled()
+  })
+
+  it('keeps asking when main could not store the answer', async () => {
+    consentGet.mockResolvedValue('unset')
+    consentSet.mockResolvedValue('unset')
+    const m = await start({ settings: READY, lines: said() })
+    latest.answerConsent(true)
+    await m.settle()
+    expect(latest.consentNeeded).toBe(true)
+    await run(10 * SECOND)
+    expect(analyze).not.toHaveBeenCalled()
+  })
+
+  it('asks again for the next meeting', async () => {
+    consentGet.mockResolvedValue('unset')
+    const m = await start({ settings: READY })
+    latest.answerConsent(true)
+    await m.settle()
+    expect(latest.consentNeeded).toBe(false)
+    m.update({ listening: false })
+    await m.settle()
+    vi.setSystemTime(new Date('2026-11-18T16:00:00Z'))
+    m.update({ listening: true, meetingStartMs: 0 })
+    await m.settle()
+    expect(latest.consentNeeded).toBe(true)
+    expect(consentGet.mock.calls[0][0]).not.toBe(consentGet.mock.calls.at(-1)?.[0])
   })
 })

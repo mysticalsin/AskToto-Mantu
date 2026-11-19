@@ -3,6 +3,7 @@ import type { LucideIcon } from 'lucide-react'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import type { CoachStatus } from '@shared/live-coach/types'
 import type { LiveCoachApi } from '../../lib/live-coach/use-live-coach'
+import { CoachConsentGate } from './CoachConsentGate'
 import { LiveCoachPanel } from './LiveCoachPanel'
 import { LiveCoachStrip } from './LiveCoachStrip'
 
@@ -85,7 +86,9 @@ export function LiveCoachMount({
   onOpenPrivacySettings
 }: LiveCoachMountProps): JSX.Element | null {
   const { state } = coach
-  if (!listening || stopping || minimized || state.status === 'off') return null
+  if (!listening || stopping || minimized) return null
+  if (coach.consentNeeded) return <CoachConsentGate onAccept={() => {}} onRefuse={() => {}} />
+  if (state.status === 'off') return null
   return (
     <section aria-label={LIVE_COACH_COPY.settings.title} className="no-drag flex w-full flex-col gap-2">
       {statusRow(state.status, coach)}
