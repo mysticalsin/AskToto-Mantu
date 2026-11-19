@@ -12,6 +12,7 @@ const OTHER: SealedScope = { ...OWNER, ownerKey: 'c'.repeat(64) }
 const seal = (plain: string): Buffer => Buffer.from(plain, 'utf8')
 const open = (sealed: Buffer): string => sealed.toString('utf8')
 const T0 = 1_700_000_000_000
+const G = 'ok:none'
 
 const brief = (key: string, at = T0): CoachBrief =>
   composeBrief(
@@ -42,18 +43,32 @@ function memory(scope: () => SealedScope | null) {
 describe('brief cache store', () => {
   it('returns a saved brief while it is fresh and nothing after that', async () => {
     const { store, clock } = memory(() => OWNER)
-    await store.put(brief('1'))
-    expect((await store.get('1', 60_000))?.company).toBe('Acme Corp')
+    await store.put(brief('1'), G)
+    expect((await store.get('1', 60_000, G))?.company).toBe('Acme Corp')
     clock.now = T0 + 60_001
-    expect(await store.get('1', 60_000)).toBeNull()
-    expect(await store.get('2', 60_000)).toBeNull()
+    expect(await store.get('1', 60_000, G)).toBeNull()
+    expect(await store.get('2', 60_000, G)).toBeNull()
+  })
+
+  it('returns the brief itself, with nothing of the guard in it', async () => {
+    const { store } = memory(() => OWNER)
+    await store.put(brief('1'), G)
+    expect(await store.get('1', 60_000, G)).toEqual(brief('1'))
+  })
+
+  it('a brief saved under another guard, or under none, is not returned', async () => {
+    const { store, files } = memory(() => OWNER)
+    await store.put(brief('1'), G)
+    expect(await store.get('1', 60_000, 'ok:changed')).toBeNull()
+    expect(await store.get('1', 60_000, G)).not.toBeNull()
+    expect([...files.values()][0]?.toString('utf8')).toContain(G)
   })
 
   it('a newer brief for the same meeting replaces the older one', async () => {
     const { store } = memory(() => OWNER)
-    await store.put(brief('1'))
-    await store.put({ ...brief('1'), company: 'Renamed Corp' })
-    expect((await store.get('1', 60_000))?.company).toBe('Renamed Corp')
+    await store.put(brief('1'), G)
+    await store.put({ ...brief('1'), company: 'Renamed Corp' }, G)
+    expect((await store.get('1', 60_000, G))?.company).toBe('Renamed Corp')
   })
 
   it('is sealed on disk: the plain text is not in the stored bytes', async () => {
@@ -65,29 +80,29 @@ describe('brief cache store', () => {
       scope: () => OWNER,
       now: () => T0
     })
-    await sealing.put(brief('1'))
+    await sealing.put(brief('1'), G)
     expect(files.size).toBe(1)
     expect([...files.values()][0]?.toString('utf8')).not.toContain('Acme')
-    expect((await sealing.get('1', 60_000))?.company).toBe('Acme Corp')
+    expect((await sealing.get('1', 60_000, G))?.company).toBe('Acme Corp')
   })
 
   it('another owner on the same partition reads nothing and overwrites nothing', async () => {
     let scope: SealedScope | null = OWNER
     const { store, files } = memory(() => scope)
-    await store.put(brief('1'))
+    await store.put(brief('1'), G)
     expect(files.size).toBe(1)
     const before = Buffer.from([...files.values()][0] ?? '')
     scope = OTHER
-    expect(await store.get('1', 60_000)).toBeNull()
-    await store.put(brief('2'))
+    expect(await store.get('1', 60_000, G)).toBeNull()
+    await store.put(brief('2'), G)
     expect([...files.values()][0]?.equals(before)).toBe(true)
   })
 
   it('signed out reads and writes nothing', async () => {
     const { store, files } = memory(() => null)
-    await store.put(brief('1'))
+    await store.put(brief('1'), G)
     expect(files.size).toBe(0)
-    expect(await store.get('1', 60_000)).toBeNull()
+    expect(await store.get('1', 60_000, G)).toBeNull()
   })
 })
 
@@ -106,9 +121,9 @@ describe('production brief cache', () => {
       { seal, open },
       () => PID
     )
-    await cache.put(brief('1', Date.now()))
+    await cache.put(brief('1', Date.now()), G)
     expect(existsSync(join(dir, 'live-coach-brief'))).toBe(true)
     expect(readdirSync(join(dir, 'live-coach-brief'))).toEqual([`${PID}.bin`])
-    expect((await cache.get('1', 60_000))?.meetingKey).toBe('1')
+    expect((await cache.get('1', 60_000, G))?.meetingKey).toBe('1')
   })
 })

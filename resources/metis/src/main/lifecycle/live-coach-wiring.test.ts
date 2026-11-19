@@ -8,10 +8,24 @@ import { bootstrapLiveCoach } from './live-coach-wiring'
 
 vi.mock('../secrets', () => ({ encryptSecret: (plain: string) => Buffer.from(plain), decryptSecret: String }))
 
+// The harness and the seed are part of every build, so what matters is that they are never made or reached in a
+// packaged one: the harness factory is spied around the real one.
+const harnessSpy = vi.hoisted(() => ({ created: vi.fn() }))
+vi.mock('../features/live-coach/qa-harness', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../features/live-coach/qa-harness')>()
+  return {
+    ...actual,
+    createQaHarness: () => {
+      harnessSpy.created()
+      return actual.createQaHarness()
+    }
+  }
+})
+
 // The production brief pulls in the brain, the calendar and a timer: stand it in and watch what is asked of it.
 const production = vi.hoisted(() => ({
   seedBrainIntoProfile: vi.fn(async (_fixture: string) => true),
-  createProductionBrief: vi.fn(() => ({
+  createProductionBrief: vi.fn((_host: { harnessCallLive?: () => boolean }) => ({
     service: {
       get: async () => ({ kind: 'unavailable' as const }),
       refresh: async () => ({ kind: 'unavailable' as const })
@@ -46,29 +60,32 @@ function boot(harness: { isPackaged: boolean; flag: string | undefined }) {
   })
   return channels
 }
-/** Lets the harness's dynamic import, if it was started, finish and register. */
+/** Lets anything the boot started in the background finish. */
 const settle = async (): Promise<void> => {
-  await vi.dynamicImportSettled()
   for (let n = 0; n < 5; n++) await Promise.resolve()
 }
 
 describe('bootstrapLiveCoach', () => {
+  afterEach(() => harnessSpy.created.mockClear())
+
   it('registers the coach channels, including consent, in every build', async () => {
     const channels = boot({ isPackaged: true, flag: undefined })
     await settle()
     for (const channel of Object.values(LIVE_COACH_IPC)) expect(channels).toContain(channel)
   })
 
-  it('a packaged build registers no live-coach-qa channel, even with the flag set', async () => {
+  it('a packaged build creates no harness and registers no live-coach-qa channel, even with the flag set', async () => {
     const channels = boot({ isPackaged: true, flag: '1' })
     await settle()
     expect(channels.filter((c) => c.startsWith('live-coach-qa:'))).toEqual([])
+    expect(harnessSpy.created).not.toHaveBeenCalled()
   })
 
-  it('an unpackaged build without the flag registers none either', async () => {
+  it('an unpackaged build without the flag creates no harness and registers none either', async () => {
     const channels = boot({ isPackaged: false, flag: undefined })
     await settle()
     expect(channels.filter((c) => c.startsWith('live-coach-qa:'))).toEqual([])
+    expect(harnessSpy.created).not.toHaveBeenCalled()
   })
 
   it('an unpackaged build with the flag registers the harness channels', async () => {
@@ -141,7 +158,12 @@ describe('bootstrapLiveCoach', () => {
   })
 
   describe('pre-call brief', () => {
-    function bootBrief(options: { brief?: ReturnType<typeof briefStub>; isPackaged?: boolean; flag?: string }) {
+    function bootBrief(options: {
+      brief?: ReturnType<typeof briefStub>
+      isPackaged?: boolean
+      flag?: string
+      userData?: string
+    }) {
       const handlers = new Map<string, (event: unknown, raw?: unknown) => Promise<unknown>>()
       bootstrapLiveCoach({
         ...(options.brief ? { brief: options.brief } : {}),
@@ -156,7 +178,7 @@ describe('bootstrapLiveCoach', () => {
           ownerSession: { currentOwnerKey: () => null, currentTenantKey: () => null }
         },
         consent: { get: async () => 'unset', set: async () => false },
-        env: { METIS_COACH_HARNESS: options.flag }
+        env: { METIS_COACH_HARNESS: options.flag, ASKTOTO_USERDATA: options.userData }
       })
       return handlers
     }
@@ -186,11 +208,12 @@ describe('bootstrapLiveCoach', () => {
       expect(production.createProductionBrief).toHaveBeenCalledTimes(1)
     })
 
-    it('the brain seed channel is absent in a packaged build, even with the flag set', async () => {
-      const h = bootBrief({ brief: briefStub(), isPackaged: true, flag: '1' })
+    it('the brain seed channel is absent in a packaged build, even with the flag and a profile folder set', async () => {
+      const h = bootBrief({ brief: briefStub(), isPackaged: true, flag: '1', userData: 'synthetic-profile' })
       await settle()
       expect([...h.keys()]).not.toContain(QA_CHANNELS.seedBrain)
       expect(production.seedBrainIntoProfile).not.toHaveBeenCalled()
+      expect(harnessSpy.created).not.toHaveBeenCalled()
     })
 
     it('the brain seed channel is absent in an unpackaged build without the flag', async () => {
@@ -200,11 +223,33 @@ describe('bootstrapLiveCoach', () => {
     })
 
     it('an unpackaged flagged build seeds the profile it was launched with, through the seed channel', async () => {
-      const h = bootBrief({ brief: briefStub(), isPackaged: false, flag: '1' })
+      const h = bootBrief({ brief: briefStub(), isPackaged: false, flag: '1', userData: 'synthetic-profile' })
       await settle()
       expect([...h.keys()]).toContain(QA_CHANNELS.seedBrain)
       await expect(call(h, QA_CHANNELS.seedBrain, 'acme-account')).resolves.toEqual({ ok: true })
       expect(production.seedBrainIntoProfile).toHaveBeenCalledWith('acme-account')
+    })
+
+    it('without a profile folder the seed is refused before it can write anything', async () => {
+      const h = bootBrief({ brief: briefStub(), isPackaged: false, flag: '1' })
+      await settle()
+      await expect(call(h, QA_CHANNELS.seedBrain, 'acme-account')).resolves.toEqual({ ok: false })
+      expect(production.seedBrainIntoProfile).not.toHaveBeenCalled()
+    })
+
+    it('the production brief sees a harness call as a live call, once lines were fed', async () => {
+      const h = bootBrief({ isPackaged: false, flag: '1', userData: 'synthetic-profile' })
+      await settle()
+      const host = production.createProductionBrief.mock.calls[0]![0]
+      expect(host.harnessCallLive?.()).toBe(false)
+      await call(h, QA_CHANNELS.feed, [{ speaker: 'them', text: 'hello', t: 5 }])
+      expect(host.harnessCallLive?.()).toBe(true)
+    })
+
+    it('without the harness the production brief never sees a harness call', async () => {
+      bootBrief({ isPackaged: true })
+      await settle()
+      expect(production.createProductionBrief.mock.calls[0]![0].harnessCallLive?.()).toBe(false)
     })
   })
 })

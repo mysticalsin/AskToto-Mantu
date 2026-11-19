@@ -85,6 +85,42 @@ describe('brain brief port', () => {
     expect(read.kind).toBe('ready')
   })
 
+  it('keeps a commitment owner only when it is exactly you or them, and drops any other', async () => {
+    const mixed = PersonEntitySchema.parse({
+      id: 'dana',
+      name: 'Dana Reyes',
+      meetings: [KICKOFF],
+      commitments: [
+        { text: 'Mine', by: 'you', date: '2026-11-10', meeting: 'kickoff.md', status: 'open' },
+        { text: 'Theirs', by: 'them', date: '2026-11-10', meeting: 'kickoff.md', status: 'open' },
+        { text: 'Named other', by: 'Lee Chen', date: '2026-11-10', meeting: 'kickoff.md', status: 'open' },
+        { text: 'Shouted', by: 'YOU', date: '2026-11-10', meeting: 'kickoff.md', status: 'open' }
+      ]
+    })
+    const read = await createBrainBriefPort(io({ person: async () => mixed, deal: async () => null })).read(QUERY)
+    expect(read.kind).toBe('ready')
+    if (read.kind !== 'ready') return
+    expect(read.input.commitments.map((c) => [c.by, c.fact.text])).toEqual([
+      ['you', 'Mine'],
+      ['them', 'Theirs']
+    ])
+  })
+
+  it("leaves the signed-in user's own organisation out of the attendee organisations", async () => {
+    const own = await createBrainBriefPort(io({ ownOrg: () => 'acme' })).read({
+      ...QUERY,
+      title: 'Quarterly review',
+      orgs: ['acme']
+    })
+    expect(own).toEqual({ kind: 'empty' })
+    const other = await createBrainBriefPort(io({ ownOrg: () => 'initech' })).read({
+      ...QUERY,
+      title: 'Quarterly review',
+      orgs: ['acme', 'initech']
+    })
+    expect(other.kind).toBe('ready')
+  })
+
   it('is empty when no account matches', async () => {
     expect(await createBrainBriefPort(io()).read({ ...QUERY, title: 'Dentist', orgs: [] })).toEqual({ kind: 'empty' })
   })
@@ -138,6 +174,60 @@ describe('brain brief port', () => {
         })
       )
       expect(await port.read(QUERY)).toEqual({ kind: 'unavailable' })
+    })
+  })
+
+  describe('the guard that a saved brief is stored under', () => {
+    const guardOf = async (overrides: Partial<BrainBriefIo> = {}) => {
+      const port = createBrainBriefPort(io(overrides))
+      expect(port).toHaveProperty('guard')
+      return port.guard()
+    }
+
+    it('is the same for the same recall status and confidential set, whatever the order', async () => {
+      const a = await guardOf({ confidential: async () => new Set(['a.md', 'b.md']) })
+      const b = await guardOf({ confidential: async () => new Set(['b.md', 'a.md']) })
+      expect(a).not.toBeNull()
+      expect(a).toBe(b)
+    })
+
+    it('changes when a meeting becomes confidential', async () => {
+      const before = await guardOf({ confidential: async () => new Set(['a.md']) })
+      const after = await guardOf({ confidential: async () => new Set(['a.md', 'secret.md']) })
+      expect(before).not.toBeNull()
+      expect(after).not.toBeNull()
+      expect(after).not.toBe(before)
+    })
+
+    it('changes when the recall status changes between ok and partition-empty', async () => {
+      const ok = await guardOf({ recallStatus: async () => 'ok' })
+      const empty = await guardOf({ recallStatus: async () => 'partition-empty' })
+      expect(ok).not.toBeNull()
+      expect(empty).not.toBeNull()
+      expect(empty).not.toBe(ok)
+    })
+
+    it('holds no meeting name', async () => {
+      const guard = await guardOf({ confidential: async () => new Set(['secret.md']) })
+      expect(guard).not.toBeNull()
+      expect(guard).not.toContain('secret')
+    })
+
+    it.each<RecallStatus>([
+      'locked',
+      'unavailable',
+      'signed-out',
+      'stale'
+    ])('is null for recall status %s, an unreadable confidential set, or no settings', async (status) => {
+      expect(await guardOf({ recallStatus: async () => status })).toBeNull()
+      expect(
+        await guardOf({
+          confidential: async () => {
+            throw new Error('disk')
+          }
+        })
+      ).toBeNull()
+      expect(await guardOf({ settings: () => null })).toBeNull()
     })
   })
 

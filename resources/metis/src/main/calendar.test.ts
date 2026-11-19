@@ -178,6 +178,37 @@ describe('calendarUpcomingForCoach', () => {
     expect(JSON.stringify(events)).not.toMatch(/dana|reyes|@/i)
   })
 
+  it('asks for the cancelled flag and the response, and skips cancelled and declined events', async () => {
+    const fetchMock = stubFetch({
+      value: [
+        { ...GRAPH_EVENT, subject: 'Cancelled', isCancelled: true },
+        { ...GRAPH_EVENT, subject: 'Declined', responseStatus: { response: 'declined' } },
+        { ...GRAPH_EVENT, subject: 'Accepted', responseStatus: { response: 'accepted' } },
+        { ...GRAPH_EVENT, subject: 'Organiser', isCancelled: false, responseStatus: { response: 'organizer' } },
+        { ...GRAPH_EVENT, subject: 'Tentative', responseStatus: { response: 'tentativelyAccepted' } },
+        { ...GRAPH_EVENT, subject: 'Unanswered' }
+      ]
+    })
+    const events = await calendarUpcomingForCoach(NOW)
+    const [url] = fetchMock.mock.calls[0] as unknown as [string]
+    const select = new URL(url).searchParams.get('$select') ?? ''
+    expect(select).toContain('isCancelled')
+    expect(select).toContain('responseStatus')
+    expect(events?.map((e) => e.subject)).toEqual(['Accepted', 'Organiser', 'Tentative', 'Unanswered'])
+  })
+
+  it('the agenda read asks for neither field and returns the same shape', async () => {
+    const fetchMock = stubFetch({ value: [{ ...GRAPH_EVENT, isCancelled: true }] })
+    const result = await calendarToday('UTC')
+    const [url] = fetchMock.mock.calls[0] as unknown as [string]
+    const select = new URL(url).searchParams.get('$select') ?? ''
+    expect(select).not.toContain('isCancelled')
+    expect(select).not.toContain('responseStatus')
+    expect(result.events).toHaveLength(1)
+    expect(result.events?.[0]).not.toHaveProperty('isCancelled')
+    expect(result.events?.[0]).not.toHaveProperty('responseStatus')
+  })
+
   it('an event with no usable times is left out', async () => {
     stubFetch({ value: [{ subject: 'Broken', start: {}, end: {} }, GRAPH_EVENT] })
     expect((await calendarUpcomingForCoach(NOW))?.map((e) => e.subject)).toEqual(['Acme weekly sync'])

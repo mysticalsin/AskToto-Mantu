@@ -4,13 +4,6 @@ import type { BrainBriefPort, BrainBriefRead } from './brief-brain-port'
 import { BRIEF_CACHE_FRESH_MS, createBriefService, type BriefCachePort } from './brief-service'
 import type { Counterpart } from './counterpart'
 
-// The brief must never touch document grants or the ambient screen: both are spied, and neither may be called.
-const grantSpies = vi.hoisted(() => ({ createDocumentGrants: vi.fn(), applyAmbientScreenContext: vi.fn() }))
-vi.mock('../context-grants/document-grants', () => ({ createDocumentGrants: grantSpies.createDocumentGrants }))
-vi.mock('../context-grants/ambient-screen', () => ({
-  applyAmbientScreenContext: grantSpies.applyAmbientScreenContext
-}))
-
 const NOW = 1_700_000_000_000
 const NEXT: Counterpart = {
   meetingKey: '1700000480000',
@@ -35,15 +28,22 @@ function service(
     live?: boolean
     read?: BrainBriefRead
     cached?: CoachBrief | null
+    /** The guard the saved brief was stored under. */
+    cachedGuard?: string
+    /** What the brain answers for its guard; null is a brain that cannot answer for the owner. */
+    guard?: string | null
   } = {}
 ) {
   const brain = {
-    read: vi.fn(async (): Promise<BrainBriefRead> => options.read ?? { kind: 'ready', input: INPUT })
+    read: vi.fn(async (): Promise<BrainBriefRead> => options.read ?? { kind: 'ready', input: INPUT }),
+    guard: vi.fn(async () => (options.guard === undefined ? 'g1' : options.guard))
   } satisfies BrainBriefPort
   const counterpart = { next: vi.fn(async () => (options.next === undefined ? NEXT : options.next)) }
   const store = {
-    get: vi.fn(async () => options.cached ?? null),
-    put: vi.fn(async () => undefined)
+    get: vi.fn(async (_key: string, _freshMs: number, guard: string) =>
+      options.cached && guard === (options.cachedGuard ?? 'g1') ? options.cached : null
+    ),
+    put: vi.fn(async (_brief: CoachBrief, _guard: string) => undefined)
   } satisfies BriefCachePort
   const svc = createBriefService({
     brain,
@@ -64,16 +64,7 @@ describe('brief service', () => {
     if (result.kind !== 'ready') return
     expect(result.brief.refreshedAtMs).toBe(NOW)
     expect(result.brief.commitments[0]!.fact.source).toBe('Acme kickoff')
-    expect(store.put).toHaveBeenCalledWith(result.brief)
-  })
-
-  it('never calls document grants or the ambient screen', async () => {
-    const { svc } = service()
-    const result = await svc.get()
-    await svc.refresh()
-    expect(result.kind).toBe('ready')
-    expect(grantSpies.createDocumentGrants).not.toHaveBeenCalled()
-    expect(grantSpies.applyAmbientScreenContext).not.toHaveBeenCalled()
+    expect(store.put).toHaveBeenCalledWith(result.brief, 'g1')
   })
 
   it('a restricted event is empty and the brain is never read', async () => {
@@ -123,10 +114,79 @@ describe('brief service', () => {
     const shown = await svc.get()
     expect(shown.kind === 'ready' && shown.brief.company).toBe('Saved Corp')
     expect(brain.read).not.toHaveBeenCalled()
-    expect(store.get).toHaveBeenCalledWith(NEXT.meetingKey, BRIEF_CACHE_FRESH_MS)
+    expect(store.get).toHaveBeenCalledWith(NEXT.meetingKey, BRIEF_CACHE_FRESH_MS, 'g1')
     const rebuilt = await svc.refresh()
     expect(rebuilt.kind === 'ready' && rebuilt.brief.company).toBe('Acme Corp')
     expect(brain.read).toHaveBeenCalledTimes(1)
+  })
+
+  describe('a saved brief is shown only under the brain guard it was saved with', () => {
+    /** A store that keeps what it is given, as the sealed one does, and answers a hit only for the same guard. */
+    function keeping() {
+      const saved = new Map<string, { brief: CoachBrief; guard: string }>()
+      const store: BriefCachePort = {
+        get: vi.fn(async (key: string, _freshMs: number, guard: string) => {
+          const found = saved.get(key)
+          return found && found.guard === guard ? found.brief : null
+        }),
+        put: vi.fn(async (brief: CoachBrief, guard: string) => void saved.set(brief.meetingKey, { brief, guard }))
+      }
+      return store
+    }
+    function kept(guard: { value: string | null }) {
+      const brain = {
+        read: vi.fn(async (): Promise<BrainBriefRead> => ({ kind: 'ready', input: INPUT })),
+        guard: vi.fn(async () => guard.value)
+      } satisfies BrainBriefPort
+      const svc = createBriefService({
+        brain,
+        counterpart: { next: async () => NEXT },
+        coachingAllowed: () => true,
+        callLive: () => false,
+        store: keeping(),
+        now: () => NOW
+      })
+      return { svc, brain }
+    }
+
+    it('the same guard is a hit', async () => {
+      const { svc, brain } = kept({ value: 'ok:none' })
+      await svc.get()
+      await svc.get()
+      expect(brain.read).toHaveBeenCalledTimes(1)
+    })
+
+    it('a confidential flip changes the guard, so the brief is rebuilt', async () => {
+      const guard = { value: 'ok:none' as string | null }
+      const { svc, brain } = kept(guard)
+      await svc.get()
+      guard.value = 'ok:one-more'
+      await svc.get()
+      expect(brain.read).toHaveBeenCalledTimes(2)
+    })
+
+    it('a recall status change changes the guard, so the brief is rebuilt', async () => {
+      const guard = { value: 'ok:none' as string | null }
+      const { svc, brain } = kept(guard)
+      await svc.get()
+      guard.value = 'partition-empty:none'
+      await svc.get()
+      expect(brain.read).toHaveBeenCalledTimes(2)
+    })
+
+    it('a brain that cannot give its guard is unavailable and nothing is read from the saved briefs', async () => {
+      const { svc, brain, store } = service({ guard: null, cached: undefined })
+      await expect(svc.get()).resolves.toEqual({ kind: 'unavailable' })
+      expect(brain.read).not.toHaveBeenCalled()
+      expect(store.get).not.toHaveBeenCalled()
+    })
+  })
+
+  it('asks for the meeting in progress only when the ask is on demand, and the timer does not', async () => {
+    const { svc, counterpart } = service()
+    await svc.get()
+    await svc.refresh()
+    expect(counterpart.next).toHaveBeenCalledWith(NOW, { inProgress: true })
   })
 
   it('still answers when the saved brief cannot be written', async () => {

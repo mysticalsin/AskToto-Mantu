@@ -2,26 +2,26 @@ import { describe, expect, it, vi } from 'vitest'
 import { loadQaHarness } from './qa-harness-loader'
 
 const harness = { feedTranscript: vi.fn() }
-const loader = () => vi.fn(async () => ({ createQaHarness: () => harness as never }))
+const maker = () => vi.fn(() => harness as never)
 
 describe('loadQaHarness', () => {
-  it('returns null for a packaged build and never imports the module, even with the flag set', async () => {
-    const load = loader()
-    await expect(loadQaHarness({ isPackaged: true, flag: '1' }, load)).resolves.toBeNull()
-    expect(load).not.toHaveBeenCalled()
+  it('returns null for a packaged build and never creates the harness, even with the flag set', () => {
+    const create = maker()
+    expect(loadQaHarness({ isPackaged: true, flag: '1' }, create)).toBeNull()
+    expect(create).not.toHaveBeenCalled()
   })
 
-  it('returns null without the flag, or with any other value, and never imports the module', async () => {
-    const load = loader()
+  it('returns null without the flag, or with any other value, and never creates the harness', () => {
+    const create = maker()
     for (const flag of [undefined, '', '0', 'true', ' 1']) {
-      await expect(loadQaHarness({ isPackaged: false, flag }, load)).resolves.toBeNull()
+      expect(loadQaHarness({ isPackaged: false, flag }, create)).toBeNull()
     }
-    expect(load).not.toHaveBeenCalled()
+    expect(create).not.toHaveBeenCalled()
   })
 
-  it('loads the harness for an unpackaged build started with the flag', async () => {
-    const load = loader()
-    await expect(loadQaHarness({ isPackaged: false, flag: '1' }, load)).resolves.toBe(harness)
-    expect(load).toHaveBeenCalledTimes(1)
+  it('creates the harness for an unpackaged build started with the flag', () => {
+    const create = maker()
+    expect(loadQaHarness({ isPackaged: false, flag: '1' }, create)).toBe(harness)
+    expect(create).toHaveBeenCalledTimes(1)
   })
 })

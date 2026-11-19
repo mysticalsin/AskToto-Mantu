@@ -61,4 +61,27 @@ describe('counterpart source', () => {
     await source.next(NOW + COUNTERPART_REFRESH_MS)
     expect(events).toHaveBeenCalledTimes(2)
   })
+
+  describe('back-to-back meetings', () => {
+    const current = event({ subject: 'Running now', startMs: NOW - 20 * 60_000, endMs: NOW + 10 * 60_000 })
+    const following = event({ subject: 'Next up', startMs: NOW + 10 * 60_000, endMs: NOW + 40 * 60_000 })
+
+    it('the next meeting is the first one that has not started, not the one in progress', async () => {
+      const source = createCounterpartSource({ events: async () => [current, following] })
+      expect((await source.next(NOW))?.title).toBe('Next up')
+      expect((await source.next(NOW, { inProgress: true }))?.title).toBe('Next up')
+    })
+
+    it('a meeting that starts exactly now is in progress, not next', async () => {
+      const starting = event({ subject: 'Starting', startMs: NOW, endMs: NOW + 30 * 60_000 })
+      const source = createCounterpartSource({ events: async () => [starting, following] })
+      expect((await source.next(NOW))?.title).toBe('Next up')
+    })
+
+    it('with nothing else ahead, the timer sees no meeting and an on-demand ask falls back to the current one', async () => {
+      const source = createCounterpartSource({ events: async () => [current] })
+      expect(await source.next(NOW)).toBeNull()
+      expect((await source.next(NOW, { inProgress: true }))?.title).toBe('Running now')
+    })
+  })
 })

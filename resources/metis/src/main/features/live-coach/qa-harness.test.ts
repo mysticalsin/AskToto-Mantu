@@ -46,6 +46,15 @@ describe('QA harness', () => {
     expect(h.qa.state()).toEqual({ lines, share: 'sharing' })
   })
 
+  it('is a live call once lines were fed, and not before or after they are cleared', async () => {
+    const h = registered()
+    expect(h.qa.callLive?.()).toBe(false)
+    await h.call(QA_CHANNELS.feed, [{ speaker: 'them', text: 'hello', t: 5 }])
+    expect(h.qa.callLive?.()).toBe(true)
+    await h.call(QA_CHANNELS.feed, [])
+    expect(h.qa.callLive?.()).toBe(false)
+  })
+
   describe('brain seeding', () => {
     it('is a live-coach-qa channel that requires the owner on the main-window top frame', async () => {
       const seed = vi.fn(async () => true)
