@@ -98,6 +98,6 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
     ipcMain,
     authorizeSender,
     requireAuth,
-    ...(env.ASKTOTO_USERDATA?.trim() ? { seedBrain: (fixture) => seedBrainIntoProfile(fixture) } : {})
+    ...(env.ASKTOTO_USERDATA?.trim() ? { seedBrain: (fixture) => seedBrainIntoProfile(fixture, env) } : {})
   })
 }

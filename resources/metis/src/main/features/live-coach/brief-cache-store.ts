@@ -47,23 +47,23 @@ export function createBriefCacheStore(deps: BriefCacheStoreDeps): BriefCachePort
   })
   const now = deps.now ?? Date.now
   return {
-    async get(meetingKey, freshMs, guard) {
+    async get(meetingKey, freshMs, guard, scope) {
       const result = await core.transact((doc) => {
         const found = doc.briefs.find((b) => b.meetingKey === meetingKey)
         if (!found || found.guard !== guard || now() - found.refreshedAtMs > freshMs)
           return { commit: false, value: null }
         const { guard: _guard, ...brief } = found
         return { commit: false, value: brief }
-      })
+      }, scope)
       return result.ok ? result.value : null
     },
-    async put(brief: CoachBrief, guard: string) {
+    async put(brief: CoachBrief, guard: string, scope?: SealedScope) {
       await core.transact((doc) => {
         const briefs = [...doc.briefs.filter((b) => b.meetingKey !== brief.meetingKey), { ...brief, guard }].slice(
           -MAX_BRIEFS
         )
         return { commit: true, doc: { ...doc, briefs }, value: true }
-      })
+      }, scope)
     }
   }
 }

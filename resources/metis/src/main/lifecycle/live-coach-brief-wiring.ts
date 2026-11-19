@@ -1,4 +1,5 @@
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { realpath } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { BrowserWindow, type App } from 'electron'
 import type { AccountEntity } from '@shared/brain'
 import { BRIEF_DUE_EVENT } from '@shared/live-coach/brief'
@@ -27,11 +28,14 @@ import { startCoachBriefSchedule } from '../infra/scheduler/coach-brief-schedule
 import { decryptSecret, encryptSecret } from '../secrets'
 import { getPublishedSettingsObservation } from '../settings-observation'
 import { resolveMeetingsFolder, writeSaved } from '../transcripts'
+import { ownerPartitionScope } from './owner-partition-scope'
 import type { OwnerSessionAuthority } from './owner-session-authority'
 
 export interface ProductionBriefHost {
   app: Pick<App, 'getPath'>
   ownerSession: Pick<OwnerSessionAuthority, 'currentOwnerKey' | 'currentTenantKey'>
+  /** Defaults to G19's partition in force; a test seam. */
+  partition?(): string | null
   requireAuth(): boolean
   coachingAllowed(): boolean
   /** The QA harness's stand-in calendar, when it is loaded and seeded. */
@@ -72,28 +76,64 @@ export function createProductionBrief(host: ProductionBriefHost): { service: Bri
   const counterpart: CounterpartSource = {
     next: (nowMs, options) => (host.harnessCalendar() ? harness.next(nowMs, options) : calendar.next(nowMs, options))
   }
+  const callLive = (): boolean => recordingStartedAt() !== null || host.harnessCallLive()
   const service = createBriefService({
     brain,
     counterpart,
     coachingAllowed: host.coachingAllowed,
-    callLive: () => recordingStartedAt() !== null || host.harnessCallLive(),
-    store: createBriefCache(host.app.getPath('userData'), host.ownerSession, {
-      seal: encryptSecret,
-      open: decryptSecret
-    }),
-    now: Date.now
+    callLive,
+    store: createBriefCache(
+      host.app.getPath('userData'),
+      host.ownerSession,
+      { seal: encryptSecret, open: decryptSecret },
+      host.partition
+    ),
+    now: Date.now,
+    scope: ownerPartitionScope({ ownerSession: host.ownerSession, partition: host.partition })
   })
+  const notify = (meetingKey: string): void => {
+    for (const win of BrowserWindow.getAllWindows()) win.webContents.send(BRIEF_DUE_EVENT, { meetingKey })
+  }
+  // A T-10 that fires during an earlier call: the brief is built and saved then, and the page is told once the call has
+  // ended, if that meeting has not started. The timer's own minute tick is what notices the end of the call.
+  let waiting: string | null = null
   const stop = startCoachBriefSchedule({
     enabled: () => host.requireAuth() && host.coachingAllowed(),
-    next: (nowMs) => counterpart.next(nowMs),
+    async next(nowMs) {
+      const upcoming = await counterpart.next(nowMs)
+      if (waiting !== null && !callLive()) {
+        const key = waiting
+        waiting = null
+        if (upcoming?.meetingKey === key && upcoming.startMs > nowMs) notify(key)
+      }
+      return upcoming
+    },
     now: Date.now,
     async onDue(meetingKey) {
       // Build it now so the card opens at once; the payload carries only the key, never a fact.
-      await service.refresh(meetingKey)
-      for (const win of BrowserWindow.getAllWindows()) win.webContents.send(BRIEF_DUE_EVENT, { meetingKey })
+      await service.refresh(meetingKey, { cacheOnly: true })
+      if (callLive()) waiting = meetingKey
+      else notify(meetingKey)
     }
   })
   return { service, stop }
+}
+
+/** The real path of a folder that may not exist yet: its nearest existing parent is resolved and the rest appended. */
+async function realPathOf(path: string): Promise<string> {
+  const absolute = resolve(path)
+  try {
+    return await realpath(absolute)
+  } catch {
+    const parent = dirname(absolute)
+    return parent === absolute ? absolute : join(await realPathOf(parent), basename(absolute))
+  }
+}
+
+/** True when `folder` is the profile folder or inside it once every link on both paths is followed. */
+async function insideProfile(profile: string, folder: string): Promise<boolean> {
+  const inside = relative(await realPathOf(profile), await realPathOf(folder))
+  return !(inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside))
 }
 
 /**
@@ -108,8 +148,10 @@ export async function seedBrainIntoProfile(
   if (!profile) return false
   const settings = readableSettings()
   if (!settings) return false
-  const inside = relative(resolve(profile), resolve(resolveMeetingsFolder(settings)))
-  if (inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)) return false
+  // The configured folder is checked before it is resolved: resolving copies legacy meetings forward into it.
+  const configured = settings.meetingsFolder?.trim()
+  if (configured && !(await insideProfile(profile, configured))) return false
+  if (!(await insideProfile(profile, resolveMeetingsFolder(settings)))) return false
   return seedBrainFixture(fixture, {
     writeAccount: (slug, account) => writeAccount(settings, slug, account),
     writePerson: (slug, person) => writePerson(settings, slug, person),

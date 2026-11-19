@@ -17,12 +17,15 @@ export interface BriefFact {
   date: string | null
 }
 
+/** Whose promise it is: yours, the counterpart's, or another named person's (shown with the name, never asked about). */
+export type CommitmentOwner = 'you' | 'them' | 'other'
+
 export interface CoachBrief {
   meetingKey: string
   company: string | null
   refreshedAtMs: number
   lastMeeting: BriefFact | null
-  commitments: { by: 'you' | 'them'; fact: BriefFact }[]
+  commitments: { by: CommitmentOwner; fact: BriefFact }[]
   people: { name: string; role: string | null }[]
   objections: BriefFact[]
   competitors: string[]
@@ -38,7 +41,7 @@ export interface BriefInput {
   meetingKey: string
   company: string | null
   lastMeeting: BriefFact | null
-  commitments: { by: 'you' | 'them'; fact: BriefFact }[]
+  commitments: { by: CommitmentOwner; fact: BriefFact }[]
   people: { name: string; role: string | null }[]
   objections: BriefFact[]
 }
@@ -57,7 +60,7 @@ export const CoachBriefSchema = z
     company: z.string().max(200).nullable(),
     refreshedAtMs: z.number(),
     lastMeeting: FactSchema.nullable(),
-    commitments: z.array(z.object({ by: z.enum(['you', 'them']), fact: FactSchema }).strict()).max(20),
+    commitments: z.array(z.object({ by: z.enum(['you', 'them', 'other']), fact: FactSchema }).strict()).max(20),
     people: z.array(z.object({ name: z.string().max(200), role: z.string().max(200).nullable() }).strict()).max(20),
     objections: z.array(FactSchema).max(20),
     competitors: z.array(z.string().max(200)).max(20),

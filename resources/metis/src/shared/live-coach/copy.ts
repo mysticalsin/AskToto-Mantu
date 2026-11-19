@@ -88,6 +88,7 @@ export const LIVE_COACH_COPY = {
     lastMeeting: 'Last meeting',
     youOwe: 'You promised',
     theyOwe: 'They promised',
+    othersOwe: 'Also promised',
     people: 'People',
     objections: 'Concerns they raised',
     questions: 'Questions to ask',

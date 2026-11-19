@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import type { AccountEntity, DealEntity, MeetingRef, PersonEntity } from '@shared/brain'
 import type { RecallStatus } from '@shared/contracts/memory-partition'
 import type { Settings } from '@shared/ipc'
+import { ownedByUser } from '@shared/brain-retention-filter'
 import type { BriefFact, BriefInput } from '@shared/live-coach/brief'
 import { excludeConfidentialFromEntity } from '../../brain/context-retention'
 
@@ -121,12 +122,17 @@ export function createBrainBriefPort(io: BrainBriefIo): BrainBriefPort {
         const latest = [...account.meetings].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))[0]
         const seen = new Set<string>()
         const commitments: BriefInput['commitments'] = []
+        const personNames = new Set(people.flatMap((p) => [p.name, ...p.aliases]).map((n) => norm(n)))
         for (const c of [...people.flatMap((p) => p.commitments), ...deals.flatMap((d) => d.commitments)]) {
           const key = c.text.trim().toLowerCase()
-          // Only a literal you or them says whose promise it is; any other owner would turn a question around.
-          if (c.status !== 'open' || (c.by !== 'you' && c.by !== 'them') || seen.has(key)) continue
+          if (c.status !== 'open' || !c.by.trim() || seen.has(key)) continue
           seen.add(key)
-          commitments.push({ by: c.by, fact: fact(c.text, c.meeting, c.date) })
+          // The user's own words for themselves are yours, and a person read for this brief is theirs. Any other name
+          // is kept as a fact under that name: it never becomes a question about who owes what.
+          if (ownedByUser(c.by)) commitments.push({ by: 'you', fact: fact(c.text, c.meeting, c.date) })
+          else if (c.by.trim().toLowerCase() === 'them' || personNames.has(norm(c.by)))
+            commitments.push({ by: 'them', fact: fact(c.text, c.meeting, c.date) })
+          else commitments.push({ by: 'other', fact: fact(`${c.by.trim()}: ${c.text}`, c.meeting, c.date) })
         }
         const objections: BriefFact[] = [
           ...people.flatMap((p) => p.stance_trail.filter((s) => s.kind === 'objection')),

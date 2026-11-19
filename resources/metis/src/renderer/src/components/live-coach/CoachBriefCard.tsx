@@ -35,6 +35,7 @@ function section(title: string, rows: JSX.Element[]): JSX.Element | null {
 function briefBody(brief: CoachBrief): JSX.Element {
   const you = brief.commitments.filter((c) => c.by === 'you')
   const them = brief.commitments.filter((c) => c.by === 'them')
+  const others = brief.commitments.filter((c) => c.by === 'other')
   const last = brief.lastMeeting
   return (
     <div className="flex flex-col gap-2">
@@ -50,6 +51,10 @@ function briefBody(brief: CoachBrief): JSX.Element {
       {section(
         copy.theyOwe,
         them.map((c, i) => factRow(`t${i}`, c.fact))
+      )}
+      {section(
+        copy.othersOwe,
+        others.map((c, i) => factRow(`x${i}`, c.fact))
       )}
       {section(
         copy.people,
