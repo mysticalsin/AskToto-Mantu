@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
-import { LIVE_COACH_IPC, type CoachAnalyzeRequest, type CoachAnalyzeResult } from '@shared/live-coach/analysis'
+import {
+  COACH_DIGEST_MAX_CHARS,
+  LIVE_COACH_IPC,
+  type CoachAnalyzeRequest,
+  type CoachAnalyzeResult
+} from '@shared/live-coach/analysis'
 import type { BriefResult } from '@shared/live-coach/brief'
 import { meetingKeyOf, type ConsentState } from '@shared/live-coach/consent'
 import { registerLiveCoachIpc } from './live-coach-ipc'
@@ -110,6 +115,24 @@ describe('live coach IPC consent', () => {
     await expect(h.consentSet({ meetingKey: KEY, state: 'accepted' })).rejects.toBeInstanceOf(SenderRefusal)
     expect(h.consent.set).not.toHaveBeenCalled()
     await expect(h.consent.get(KEY)).resolves.toBe('unset')
+  })
+
+  it('analyze passes the pre-call notes through once consent is recorded, and refuses notes over the cap', async () => {
+    const h = harness()
+    const notes = 'Company: Acme Corp\nYou promised: Send the pricing proposal'
+    await expect(h.call({ ...REQUEST, brief: notes })).resolves.toEqual(OK)
+    expect(h.analyze.mock.calls[0][0]).toEqual({ ...REQUEST, brief: notes })
+    h.analyze.mockClear()
+    await expect(h.call({ ...REQUEST, brief: 'x'.repeat(COACH_DIGEST_MAX_CHARS + 1) })).resolves.toEqual({
+      kind: 'unavailable'
+    })
+    expect(h.analyze).not.toHaveBeenCalled()
+  })
+
+  it('analyze never forwards notes without a recorded yes', async () => {
+    const h = harness({ consent: 'unset' })
+    await expect(h.call({ ...REQUEST, brief: 'Company: Acme Corp' })).resolves.toEqual({ kind: 'unavailable' })
+    expect(h.analyze).not.toHaveBeenCalled()
   })
 
   it('a forged analyze call from a sender that is not the owner is refused before consent is read', async () => {

@@ -77,6 +77,15 @@ describe('CueCard', () => {
     expect(onDone).not.toHaveBeenCalled()
   })
 
+  it('keeps Escape on the card from reaching any other Escape handler', () => {
+    const { root } = setup()
+    const preventDefault = vi.fn()
+    const stopPropagation = vi.fn()
+    root.props.onKeyDown({ key: 'Escape', target: root, currentTarget: root, preventDefault, stopPropagation })
+    expect(preventDefault).toHaveBeenCalledTimes(1)
+    expect(stopPropagation).toHaveBeenCalledTimes(1)
+  })
+
   it('treats Enter on the card as Used it', () => {
     const { key, onNotUseful, onDone } = setup()
     key('Enter')

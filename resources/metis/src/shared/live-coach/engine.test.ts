@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { TranscriptLine } from '../transcript-line'
 import type { VerifiedAnalysis } from './analysis'
+import { composeBrief } from './brief'
 import {
   type CoachInput,
   applyAnalysis,
@@ -47,6 +48,20 @@ describe('coachStep', () => {
     expect(back.status).toBe('on')
     expect(back.checklist.impact).toBe('done')
     expect(back.captures).toHaveLength(1)
+  })
+
+  it('keeps the held brief through every step, a pause and a transcript that restarts', () => {
+    const brief = composeBrief(
+      { meetingKey: '1', company: 'Acme Corp', lastMeeting: null, commitments: [], people: [], objections: [] },
+      T0
+    )
+    const held = { ...initialCoachState(), brief }
+    const lines = [line('them', T0 + 1_000, 'it costs 5k a month'), line('you', T0 + 2_000, "I'll send the offer")]
+    const stepped = coachStep(held, input({ lines, nowMs: T0 + 3_000 }))
+    expect(stepped.brief).toBe(brief)
+    expect(coachStep(stepped, input({ lines, nowMs: T0 + 4_000, enabled: false })).brief).toBe(brief)
+    expect(coachStep(stepped, input({ lines: [], nowMs: T0 + 5_000 })).brief).toBe(brief)
+    expect(initialCoachState().brief).toBeNull()
   })
 
   it('reports paused-user and paused-quiet and shows nothing while paused', () => {

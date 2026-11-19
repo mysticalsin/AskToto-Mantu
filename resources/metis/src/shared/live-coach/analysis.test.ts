@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { TranscriptLine } from '../transcript-line'
 import {
+  COACH_DIGEST_MAX_CHARS,
   COACH_WINDOW_MAX_CHARS,
   COACH_WINDOW_MAX_LINES,
   CoachAnalyzeRequestSchema,
@@ -156,6 +157,14 @@ describe('schemas', () => {
     expect(CoachAnalyzeRequestSchema.safeParse({ ...request, lines: many }).success).toBe(false)
     const long = [{ ...request.lines[0], text: 'y'.repeat(601) }]
     expect(CoachAnalyzeRequestSchema.safeParse({ ...request, lines: long }).success).toBe(false)
+  })
+  it('accepts the pre-call notes as one string up to the cap, and nothing longer or of another type', () => {
+    const ok = (brief: unknown): boolean => CoachAnalyzeRequestSchema.safeParse({ ...request, brief }).success
+    expect(ok('Company: Acme Corp')).toBe(true)
+    expect(ok('y'.repeat(COACH_DIGEST_MAX_CHARS))).toBe(true)
+    expect(ok('y'.repeat(COACH_DIGEST_MAX_CHARS + 1))).toBe(false)
+    expect(ok({ company: 'Acme Corp' })).toBe(false)
+    expect(ok(['Company: Acme Corp'])).toBe(false)
   })
   it('checks the shape of a result', () => {
     expect(CoachAnalyzeResultSchema.safeParse({ kind: 'unavailable' }).success).toBe(true)

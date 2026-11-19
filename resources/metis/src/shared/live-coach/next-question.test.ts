@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { type BriefFact, composeBrief } from './brief'
 import { LIVE_COACH_COPY } from './copy'
 import { initialCoachState, type CoachState } from './engine'
 import { followUpCount, nextQuestion, visibleCue } from './next-question'
@@ -64,6 +65,43 @@ describe('nextQuestion', () => {
 
   it('is null while the coach is paused', () => {
     expect(nextQuestion(stateOf({ status: 'paused-user', checklist: checklist(['impact']) }))).toBeNull()
+  })
+
+  describe('with a pre-call brief', () => {
+    const fact = (text: string): BriefFact => ({ text, source: 'Acme kickoff', date: '2026-11-10' })
+    const brief = composeBrief(
+      {
+        meetingKey: '1700000600000',
+        company: 'Acme Corp',
+        lastMeeting: null,
+        commitments: [{ by: 'you', fact: fact('Send the pricing proposal') }],
+        people: [],
+        objections: [fact('Worried the rollout will slow the support team')]
+      },
+      0
+    )
+
+    it("asks the brief's question for an open commitment before the checklist question", () => {
+      const state = stateOf({ brief, checklist: checklist(['impact']) })
+      expect(nextQuestion(state)).toBe(brief.questions[0])
+      expect(nextQuestion(state)).toContain('Send the pricing proposal [Acme kickoff, 2026-11-10]')
+    })
+
+    it('falls back to the checklist question once the commitment was said', () => {
+      const said: CaptureItem = {
+        kind: 'commitment',
+        text: "I'll send the pricing proposal on Friday",
+        t: 1,
+        by: 'you',
+        source: 'local'
+      }
+      const state = stateOf({ brief, captures: [said], checklist: checklist(['impact']) })
+      expect(nextQuestion(state)).toBe(LIVE_COACH_COPY.ask.impact)
+    })
+
+    it('is still null while the coach is paused', () => {
+      expect(nextQuestion(stateOf({ brief, status: 'paused-quiet' }))).toBeNull()
+    })
   })
 })
 

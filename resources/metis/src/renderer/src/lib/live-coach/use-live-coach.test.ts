@@ -1,4 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { COACH_DIGEST_MAX_CHARS } from '@shared/live-coach/analysis'
+import { type BriefFact, type CoachBrief, composeBrief } from '@shared/live-coach/brief'
+import { nextQuestion } from '@shared/live-coach/next-question'
+import { CUE_TTL_MS } from '@shared/live-coach/types'
 import type { TranscriptLine } from '@shared/transcript-line'
 import { mountComponent, type Mounted } from '../../test-helpers/hook-runtime'
 import { coachEnabled, useLiveCoach, type LiveCoachApi, type LiveCoachInput } from './use-live-coach'
@@ -539,5 +543,182 @@ describe('useLiveCoach consent', () => {
     await m.settle()
     expect(latest.consentNeeded).toBe(true)
     expect(consentGet.mock.calls[0][0]).not.toBe(consentGet.mock.calls.at(-1)?.[0])
+  })
+})
+
+describe('useLiveCoach pre-call context', () => {
+  const READY = { liveCoach: true, liveCoachIntensity: 'standard', providerReady: true } as const
+  const SAID = 'the weekly reporting eats two days of my team'
+  const fact = (text: string): BriefFact => ({ text, source: 'Acme kickoff', date: '2026-11-10' })
+  const briefAt = (nowMs: number): CoachBrief =>
+    composeBrief(
+      {
+        meetingKey: '1700000600000',
+        company: 'Acme Corp',
+        lastMeeting: fact('Acme kickoff'),
+        commitments: [
+          { by: 'you', fact: fact('Send the pricing proposal') },
+          { by: 'them', fact: fact('Send the security questionnaire') }
+        ],
+        people: [],
+        objections: []
+      },
+      nowMs
+    )
+  const ready = (nowMs = Date.now()) => ({ kind: 'ready' as const, brief: briefAt(nowMs) })
+  const contextKeys = (): string[] => latest.state.arbiter.seenKeys.filter((k) => k.startsWith('context:'))
+  const themSaid = (): TranscriptLine[] => [{ speaker: 'them', text: SAID, t: Date.now() - 5 * SECOND }]
+  let briefGet: ReturnType<typeof vi.fn>
+  let analyze: ReturnType<typeof vi.fn>
+  let onBriefDue: ReturnType<typeof vi.fn>
+  let due: (() => void) | null
+
+  beforeEach(() => {
+    briefGet = vi.fn(async () => ready())
+    analyze = vi.fn(async () => ({ kind: 'ok', output: { checklist: [], captures: [] } }))
+    due = null
+    onBriefDue = vi.fn((cb: () => void) => {
+      due = cb
+      return () => {}
+    })
+    vi.stubGlobal('window', {
+      toto: {
+        getQuietPolicy,
+        quietOutputOffer,
+        liveCoach: { analyze, consentGet, consentSet, briefGet, onBriefDue }
+      },
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn()
+    })
+  })
+
+  it('offers one context line from an open commitment, and the next question comes from the brief', async () => {
+    await start()
+    await run(2 * SECOND)
+    expect(latest.state.arbiter.visible?.key).toBe('context:0')
+    expect(latest.state.arbiter.visible?.chip).toBe('From your notes')
+    expect(latest.state.arbiter.visible?.why).toBe('Still open from last time: Send the pricing proposal')
+    expect(nextQuestion(latest.state)).toBe(latest.state.brief?.questions[1])
+  })
+
+  it('offers at most one context line in five minutes', async () => {
+    // A meeting that has just begun, so no discovery cue falls due inside these five minutes.
+    const m = await start({ meetingStartMs: Date.now() })
+    await run(2 * SECOND)
+    latest.done()
+    await m.settle()
+    await run(4 * 60 * SECOND)
+    expect(contextKeys()).toEqual(['context:0'])
+    expect(latest.state.arbiter.visible).toBeNull()
+    await run(61 * SECOND)
+    expect(contextKeys()).toEqual(['context:0', 'context:1'])
+    expect(latest.state.arbiter.visible?.key).toBe('context:1')
+  })
+
+  it('clears a context cue by itself after the cue time', async () => {
+    await start()
+    await run(2 * SECOND)
+    expect(latest.state.arbiter.visible?.key).toBe('context:0')
+    await run(CUE_TTL_MS)
+    expect(latest.state.arbiter.visible).toBeNull()
+    expect(latest.state.arbiter.feedback.timedOut).toBe(1)
+  })
+
+  it('does not offer a commitment that was already said on the call', async () => {
+    const said = [you('I will send the pricing proposal on Friday', 3 * SECOND)]
+    await start({ lines: said })
+    await run(40 * SECOND)
+    expect(contextKeys()).toEqual(['context:1'])
+  })
+
+  it('holds a brief read before the call, even though main refuses one during the call', async () => {
+    briefGet.mockResolvedValueOnce(ready()).mockResolvedValue({ kind: 'unavailable' })
+    const m = await start({ listening: false })
+    expect(briefGet).toHaveBeenCalledTimes(1)
+    m.update({ listening: true })
+    await run(2 * SECOND)
+    expect(latest.state.arbiter.visible?.key).toBe('context:0')
+  })
+
+  it('reads the brief again when main says one is due', async () => {
+    await start({ listening: false })
+    expect(briefGet).toHaveBeenCalledTimes(1)
+    due?.()
+    await mounted?.settle()
+    expect(briefGet).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows and sends nothing from the brief without a recorded yes', async () => {
+    consentGet.mockResolvedValue('unset')
+    await start({ settings: READY, lines: themSaid() })
+    await run(10 * SECOND)
+    expect(latest.consentNeeded).toBe(true)
+    expect(latest.state.brief).toBeNull()
+    expect(latest.state.arbiter.visible).toBeNull()
+    expect(analyze).not.toHaveBeenCalled()
+  })
+
+  it('shows nothing from the brief after a refusal', async () => {
+    consentGet.mockResolvedValue('refused')
+    await start()
+    await run(10 * SECOND)
+    expect(latest.state.brief).toBeNull()
+    expect(latest.state.arbiter.visible).toBeNull()
+  })
+
+  it('adds nothing when the brief is unavailable, empty, or older than an hour', async () => {
+    briefGet.mockResolvedValue({ kind: 'unavailable' })
+    await start()
+    await run(5 * SECOND)
+    expect(latest.state.brief).toBeNull()
+    expect(latest.state.arbiter.visible).toBeNull()
+    mounted?.unmount()
+    briefGet.mockResolvedValue({ kind: 'empty' })
+    await start()
+    await run(5 * SECOND)
+    expect(latest.state.brief).toBeNull()
+    mounted?.unmount()
+    briefGet.mockResolvedValue(ready(Date.now() - 61 * 60 * SECOND))
+    await start()
+    await run(5 * SECOND)
+    expect(latest.state.brief).toBeNull()
+    expect(latest.state.arbiter.visible).toBeNull()
+  })
+
+  it('never reads the brief while the coach is off', async () => {
+    await start({ settings: { ...READY, liveCoach: false } })
+    await run(5 * SECOND)
+    expect(briefGet).not.toHaveBeenCalled()
+  })
+
+  it('drops the brief when the call ends and reads one again for the next call', async () => {
+    const m = await start()
+    await run(2 * SECOND)
+    expect(latest.state.brief).not.toBeNull()
+    m.update({ listening: false })
+    await m.settle()
+    expect(latest.state.brief).toBeNull()
+    m.update({ listening: true })
+    await run(2 * SECOND)
+    expect(latest.state.brief).not.toBeNull()
+    expect(briefGet.mock.calls.length).toBeGreaterThanOrEqual(3)
+  })
+
+  it('sends the notes with the model check, capped, and nothing when there is no brief', async () => {
+    await start({ settings: READY, lines: themSaid() })
+    await run(2 * SECOND)
+    expect(analyze).toHaveBeenCalledTimes(1)
+    const notes = analyze.mock.calls[0][0].brief as string
+    expect(notes).toBe(
+      'Company: Acme Corp\nYou promised: Send the pricing proposal\nThey promised: Send the security questionnaire'
+    )
+    expect(notes.length).toBeLessThanOrEqual(COACH_DIGEST_MAX_CHARS)
+    mounted?.unmount()
+    analyze.mockClear()
+    briefGet.mockResolvedValue({ kind: 'unavailable' })
+    await start({ settings: READY, lines: themSaid() })
+    await run(2 * SECOND)
+    expect(analyze).toHaveBeenCalledTimes(1)
+    expect('brief' in analyze.mock.calls[0][0]).toBe(false)
   })
 })

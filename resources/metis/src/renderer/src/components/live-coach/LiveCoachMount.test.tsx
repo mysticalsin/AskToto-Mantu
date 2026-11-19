@@ -1,8 +1,11 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
+import { type BriefFact, composeBrief } from '@shared/live-coach/brief'
+import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import { initialCoachState, type CoachState } from '@shared/live-coach/engine'
 import type { CaptureItem, CoachCue } from '@shared/live-coach/types'
+import { NATIVE_WINDOW_MATRIX } from '@shared/window-layering'
 import type { LiveCoachApi } from '../../lib/live-coach/use-live-coach'
 import { elementsOf, textOf, type El } from '../../test-helpers/hook-runtime'
 import { CoachBriefCard } from './CoachBriefCard'
@@ -247,6 +250,99 @@ describe('LiveCoachMount privacy line', () => {
     expect(hide).toBeDefined()
     hide!.props.onClick()
     expect(onOpenPrivacySettings).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('LiveCoachMount privacy and access rules', () => {
+  const STATUSES = ['on', 'paused-transcript', 'paused-quiet', 'paused-user'] as const
+  const STATUS_TEXT: Record<(typeof STATUSES)[number], string> = {
+    on: LIVE_COACH_COPY.settings.title,
+    'paused-transcript': LIVE_COACH_COPY.paused.transcript,
+    'paused-quiet': LIVE_COACH_COPY.paused.quiet,
+    'paused-user': LIVE_COACH_COPY.paused.user
+  }
+  const ICON_NAME: Record<(typeof STATUSES)[number], string> = {
+    on: 'Listening',
+    'paused-transcript': 'Transcript unavailable',
+    'paused-quiet': 'Quiet mode',
+    'paused-user': 'Paused'
+  }
+
+  it('renders the privacy row whenever the coach section renders, in every state and placement', () => {
+    for (const status of STATUSES) {
+      for (const placement of ['right', 'top'] as const) {
+        for (const withCard of [false, true]) {
+          const coach = coachOf({ status, ...(withCard ? withCue() : {}) })
+          expect(html({ coach, placement }), `${status} ${placement}`).toContain(LIVE_COACH_COPY.lock)
+          const open = html({ coach, placement, contentProtection: false })
+          expect(open, `${status} ${placement} open`).toContain(LIVE_COACH_COPY.unprotected.text)
+          expect(open).toContain(LIVE_COACH_COPY.unprotected.button)
+        }
+      }
+    }
+  })
+
+  it('puts the coach in the overlay window, which hides from capture whenever the setting is on', () => {
+    const overlay = NATIVE_WINDOW_MATRIX.find((w) => w.id === 'overlay')
+    expect(overlay?.composited).toBe(true)
+    expect(overlay?.contentProtection).toBe('follows-setting')
+    expect(overlay?.appearsInCaptureWhenProtected).toBe(false)
+  })
+
+  it('gives every status an icon with a text name as well as words, so none is colour alone', () => {
+    for (const status of STATUSES) {
+      const out = html({ coach: coachOf({ status }) })
+      expect(out, status).toMatch(new RegExp(`<svg[^>]*aria-label="${ICON_NAME[status]}"`))
+      expect(out, status).toMatch(/<svg[^>]*role="img"/)
+      expect(out, status).toContain(`>${STATUS_TEXT[status]}</span>`)
+      expect(LIVE_COACH_COPY.statusIcon[status]).toBe(ICON_NAME[status])
+    }
+  })
+
+  it('shows the listening indicator whenever the coach is on and capture runs', () => {
+    for (const placement of ['right', 'top'] as const) {
+      const out = html({ coach: coachOf({ status: 'on' }), placement, listening: true })
+      expect(out, placement).toMatch(/<svg[^>]*aria-label="Listening"/)
+    }
+  })
+})
+
+describe('LiveCoachMount brief context in a call', () => {
+  const fact = (text: string): BriefFact => ({ text, source: 'Acme kickoff', date: '2026-11-10' })
+  const brief = composeBrief(
+    {
+      meetingKey: '1700000600000',
+      company: 'Acme Corp',
+      lastMeeting: fact('Acme kickoff'),
+      commitments: [{ by: 'you', fact: fact('Send the pricing proposal') }],
+      people: [{ name: 'Dana Reyes', role: 'VP Operations' }],
+      objections: [fact('Worried the rollout will slow the support team')]
+    },
+    0
+  )
+
+  it('adds nothing beyond the cue, the next question and the follow-ups line', () => {
+    const out = html({ coach: coachOf({ brief }) })
+    expect(count(out, 'data-live-coach-panel')).toBe(1)
+    expect(count(out, brief.questions[0])).toBe(1)
+    for (const text of ['Acme Corp', 'Dana Reyes', 'VP Operations', 'rollout', 'Before the call', 'Questions to ask'])
+      expect(out, text).not.toContain(text)
+  })
+
+  it('shows the context line only through the one cue card', () => {
+    const context: CoachCue = {
+      ...cue,
+      id: 'context:0',
+      key: 'context:0',
+      chip: LIVE_COACH_COPY.context.chip,
+      say: LIVE_COACH_COPY.context.you.say,
+      why: 'Still open from last time: Send the pricing proposal'
+    }
+    const out = html({ coach: coachOf({ brief, arbiter: { ...initialCoachState().arbiter, visible: context } }) })
+    expect(count(out, 'data-cue-card')).toBe(1)
+    expect(count(out, context.say)).toBe(1)
+    expect(count(out, 'Used it')).toBe(1)
+    expect(count(out, 'Skip')).toBe(1)
   })
 })
 
