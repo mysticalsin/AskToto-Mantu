@@ -366,6 +366,18 @@ describe('live incomplete responses preserve buffered partial text', () => {
       error: 'Response incomplete. Try again.'
     })
   })
+
+  it('gives a failure with an empty message a real error, so it is never read as a stop', async () => {
+    host.__reset()
+    const toto = installTotoStub()
+    const view = renderAsk()
+    const id = view.result.run({ mode: 'answer' })
+    await host.__settle()
+    toto.__fireError({ id, message: '' })
+    await host.__settle()
+    expect(view.result.answer).toMatchObject({ id, completion: 'incomplete', streaming: false })
+    expect(view.result.answer?.error).toBeTruthy()
+  })
 })
 
 describe('useAsk completion and cancellation ownership', () => {

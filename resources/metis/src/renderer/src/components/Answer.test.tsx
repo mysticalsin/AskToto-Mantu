@@ -134,6 +134,14 @@ describe('Answer stopped by the person (PE-2, PE-3)', () => {
     expect(html).toContain('The provider refused the request.')
     expect(html).not.toContain('Stopped')
   })
+
+  it('announces a stopped run to screen readers with role="status"', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="Alternate pl" streaming={false} error={null} completion="incomplete" />
+    )
+    expect(html).toContain('Stopped. Partial answer.')
+    expect(html).toMatch(/role="status"[^>]*>[^<]*Stopped\. Partial answer\./)
+  })
 })
 
 describe('Answer error card (P5)', () => {

@@ -42,4 +42,16 @@ describe('Empty meeting (PE-8)', () => {
     await expect(confirmEmptyDisregard(guard, 3)).resolves.toBe(true)
     expect(request).not.toHaveBeenCalled()
   })
+
+  it('does not ask a second time when the meeting has a saved copy, since main asks before deleting it', async () => {
+    const guard = new NavigationGuardService()
+    const request = vi.spyOn(guard, 'request').mockResolvedValue('cancel')
+    await expect(confirmEmptyDisregard(guard, 0, '/notes/meeting.md')).resolves.toBe(true)
+    expect(request).not.toHaveBeenCalled()
+
+    const onDiscard = vi.fn()
+    disregardHandler(guard, 0, onDiscard, '/notes/meeting.md')()
+    await vi.waitFor(() => expect(onDiscard).toHaveBeenCalledTimes(1))
+    expect(request).not.toHaveBeenCalled()
+  })
 })
