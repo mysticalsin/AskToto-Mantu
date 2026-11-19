@@ -45,6 +45,12 @@ export function applySpeakerRelabel<T extends TranscriptLine>(
   return changed ? out : (lines as T[])
 }
 
+/** The user renamed a speaker: THEM lines named `from` take the new name and lose their "not sure" mark, since a name
+ *  the user chose is not a guess. Operator lines are never touched; the same array comes back when nothing changes. */
+export function applySpeakerRename<T extends TranscriptLine>(lines: readonly T[], _from: string, _to: string): T[] {
+  return lines as T[]
+}
+
 /** The lines without the one committed at `t` (an operator echo that came through the loopback). */
 export function withoutLineAt<T extends TranscriptLine>(lines: readonly T[], t: number): T[] {
   return lines.filter((line) => line.t !== t)

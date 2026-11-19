@@ -15,6 +15,7 @@ import {
 } from '@shared/cloud-stt-language'
 import { canUpgradeSpeakerLabel } from '@shared/speaker-names'
 import { applySpeakerRelabel, attachSpeakerLabel, withoutLineAt, type SpeakerFeedLabel } from './listen-speaker-lines'
+import { useSpeakerRenames } from './use-speaker-renames'
 import { WHISPER_WORKLET_SRC } from './whisper-worklet-src'
 import { CLOUD_CAPTURE_WORKLET_SRC } from './cloud-capture-worklet-src'
 import { isWindows } from './keys'
@@ -500,10 +501,9 @@ export function useListen(
     linesRef.current = next
     setLines(next)
   }, [])
-  // Removes the provisional bubble (if any is still showing) — called at every point a window's decode
-  // has SETTLED, whether that produced a real line or not (silence, a dropped duplicate, a decode error),
-  // so the placeholder never lingers once there is nothing left to wait for. A no-op when clear()/stop()
-  // already wiped `lines` out from under it.
+  // Removes the provisional bubble (if any is still showing), called at every point a window's decode has SETTLED,
+  // whether that produced a real line or not (silence, a dropped duplicate, a decode error), so the placeholder never
+  // lingers once there is nothing left to wait for. A no-op when clear()/stop() already wiped `lines` out from under it.
   const clearProvisional = useCallback((): void => {
     const p = provisionalRef.current
     if (!p) return
@@ -513,8 +513,7 @@ export function useListen(
     linesRef.current = next
     setLines(next)
   }, [])
-  // Speaker Intelligence (1C.2): applies a feed's speaker label to the line committed at `t` (the `t` commitLine
-  // returned) and moves lines main re-labelled (merged voices), here and in main's ledger. Never overwrites a confirmed name.
+  // Speaker label from a feed: set on the line committed at `t`, merged voices moved, here and in main's ledger.
   const applyFeedLabel = useCallback((t: number, label: SpeakerFeedLabel): void => {
     const before = linesRef.current
     const labelled = attachSpeakerLabel(before, t, label).lines
@@ -531,6 +530,7 @@ export function useListen(
     linesRef.current = next
     setLines(next)
   }, [])
+  useSpeakerRenames(linesRef, setLines, sessionStartedAtRef)
 
   // Add a transcribed line + fire the auto-answer hook. Shared by the Whisper worker and Parakeet paths.
   // `name` is the optional Speaker Intelligence label (main-side voice embedding on THEM windows) — the

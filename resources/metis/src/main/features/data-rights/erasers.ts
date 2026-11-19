@@ -197,6 +197,7 @@ function voiceprintEraser(entry: DataStoreEntry, host: Pick<ErasureHost, 'userDa
  *  in the meetings folder (synced to cloud storage) and the userData stores that hold quotes, voices and activity. */
 const DELETE_ALL_RESIDUE_PATH_STORES = [
   'voiceprints',
+  'voiceprint-meetings',
   'import-jobs',
   'time-saved-log',
   'meeting-journal',
@@ -325,6 +326,7 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
     'desktop-task-acks': pathEraser(entry('desktop-task-acks'), host),
     'computer-control-receipts': pathEraser(entry('computer-control-receipts'), host),
     voiceprints: voiceprintEraser(entry('voiceprints'), host),
+    'voiceprint-meetings': pathEraser(entry('voiceprint-meetings'), host),
     'artifacts-registry': hook(() => host.clearArtifacts()),
     'task-browser-profile': {
       async erase() {

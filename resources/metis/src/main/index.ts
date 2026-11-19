@@ -791,7 +791,6 @@ import { calendarToday } from './calendar'
 import { createMeetingAlert } from './calendar/meeting-alert'
 import { createRendererCrashThrottle, pruneCrashLogs } from './crash-log-prune'
 import * as importJobsSnapshotIpc from './import-jobs-snapshot-ipc'
-import { fetchTeamsTranscriptForMeeting } from './graph-transcript'
 import {
   parakeetModelReady,
   ensureParakeetModel,
@@ -896,7 +895,6 @@ import {
   deleteMeetingAndRetract as deleteMeeting,
   deleteMeetingAtPath,
   updateMeetingRecap,
-  updateMeetingTranscript,
   isMeetingConfidentialOnDisk,
   sweepExpiredMeetings
 } from './recall'
@@ -995,7 +993,7 @@ import { redactSecrets } from '@shared/redact'
 import { isSafeAccelerator } from '@shared/accelerator'
 import { formatResetPhrase } from '@shared/reset-time'
 import { toSpeakerFeedLabel } from '@shared/speaker-label-wire'
-import { createSpeakerBackfill } from './speaker-backfill'
+import { createSpeakerIdentityWiring } from './lifecycle/speaker-identity-wiring'
 import { refineSavedSpeakerLabels } from './speaker-refine'
 import { freezeAsciiUserAgent } from './app-user-agent'
 import {
@@ -5368,31 +5366,13 @@ function setTrayRecording(on: boolean): void {
   rebuildTrayMenu()
 }
 
-/** Teams-transcript name backfill onto a saved meeting (best effort, never throws): see speaker-backfill.ts. */
-const backfillSpeakerNames = createSpeakerBackfill({
-  requireAuth,
-  getSettings,
-  safeMeetingBasename,
-  recallRead,
-  fetchTeamsTranscript: fetchTeamsTranscriptForMeeting,
-  operatorName: () => authStatus().name,
-  updateTranscript: updateMeetingTranscript,
-  meetingPath: (settings, name) => join(resolveMeetingsFolder(settings), name),
-  enqueueIngest,
-  speakerEnabled: speakerIdProcessingEnabled,
+/** Name backfill, label refinement, kept voice prints and the rename channels: see speaker-identity-wiring.ts. */
+const { backfillSpeakerNames, speakerRefineDeps, registerSpeakerIdentityIpc } = createSpeakerIdentityWiring({
   speakerId: getSpeakerId,
   existingSpeakerId: () => speakerIdInstance,
-  audit: auditLog,
-  warn: warnSpeakerFailure,
-  logFailure: (e) => mainLog.warn('[speaker-backfill] failed:', e instanceof Error ? e.message : String(e))
+  speakerEnabled: speakerIdProcessingEnabled,
+  warn: warnSpeakerFailure
 })
-
-/** What the close-time label refinement reads and rewrites; the rewrite goes through the same serialised writer. */
-const speakerRefineDeps = {
-  read: (file: string) => recallRead(file),
-  write: (file: string, lines: TranscriptLine[]) => updateMeetingTranscript(getSettings(), file, lines),
-  audit: auditLog
-}
 
 /** Snapshot of the getSettings()-derived values that drive live side effects OUTSIDE settingsSet (window
  *  content protection, global shortcuts, tray labels). getSettings() already refreshes live from
@@ -5974,6 +5954,7 @@ function registerIpc(): void {
     assertMainWindow(e)
     return activateOperatorLicenseFromIpc(payload)
   })
+  registerSpeakerIdentityIpc({ ipcMain, assertMainWindow })
   registerOperatorReportingIpc({
     ipcMain,
     assertMainWindow,

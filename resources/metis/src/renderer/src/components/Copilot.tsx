@@ -2,7 +2,6 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { OtherModeNote } from './OtherModeNote'
 import { Eye, EyeOff, AudioLines, Copy, Check, AlertTriangle } from 'lucide-react'
 import type { TranscriptLine } from '@shared/ipc'
-import { transcriptDisplayName } from '@shared/speaker-names'
 import { isScreenCapturePermissionError, needsAppRelaunchForScreenCapture } from '@shared/screen-capture'
 import type { AnswerState } from '../state'
 import { Markdown } from './Markdown'
@@ -10,6 +9,11 @@ import { TextButton } from './ui'
 import { AgentStatus } from './AgentStatus'
 import { useFlash } from '../lib/useFlash'
 import { translationFor, useLiveTranslation, type TranslationEntry } from '../lib/live-translation'
+import { liveSpeakerLines } from '../lib/speaker-rename-bridge'
+import { SpeakerChip } from './speaker/SpeakerChip'
+
+/** A speaker renamed from a chip: the live transcript renames its own lines. */
+const renameLiveSpeaker = ({ from, to }: { from: string; to: string }): void => liveSpeakerLines.rename(from, to)
 
 // Cap on how many transcript lines render live in the copilot panel — see the comment above transcriptRows.
 const TRANSCRIPT_RENDER_LIMIT = 150
@@ -32,7 +36,6 @@ const TranscriptRow = memo(function TranscriptRow({
   /** G73: the translation of this exact revision of the line, a separate channel that never rewrites `line.text`. */
   translation?: TranslationEntry | null
 }): JSX.Element {
-  const label = transcriptDisplayName(line, { youLabel })
   return (
     <div className={line.speaker === 'you' ? 'flex justify-end' : 'flex justify-start'}>
       <div
@@ -48,7 +51,13 @@ const TranscriptRow = memo(function TranscriptRow({
           line.provisional ? 'opacity-40' : ''
         ].join(' ')}
       >
-        <span className="mr-1.5 text-[10px] font-semibold uppercase text-[color:var(--color-ink-3)]">{label}</span>
+        <SpeakerChip
+          line={line}
+          youLabel={youLabel}
+          className="mr-1.5 text-[10px] font-semibold uppercase text-[color:var(--color-ink-3)]"
+          getScope={liveSpeakerLines.scope}
+          onRenamed={renameLiveSpeaker}
+        />
         {line.text}
         {translation && (
           <div className="mt-0.5 text-[12px] italic text-[color:var(--color-ink-3)]">

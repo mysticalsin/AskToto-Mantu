@@ -44,6 +44,7 @@ import { DustSetup } from './DustSetup'
 import { PROFILE_CREDENTIAL_STORE, apiKeyStorageNote, isProfileUnlockError } from './credential-store'
 import { prettyModel, providerLimitLabel } from './ai-section-labels'
 import { pickReadyProvider } from './provider-readiness'
+import { SpeakerVoicesSection } from './SpeakerVoicesSection'
 
 // Providers excluded from generic provider tiles because they have dedicated setup cards.
 // The retired on-device provider is also excluded wherever `selectable`/`keyEntrySection` is computed.
@@ -764,7 +765,7 @@ export function AiSection({
 
       {provider === 'anthropic' && keyEntrySection}
 
-      <SpeakerIdSection settings={settings} patch={patch} />
+      <SpeakerVoicesSection settings={settings} patch={patch} />
 
       {/* Backups & limits — what happens when a provider runs out of tokens/credit (the resilience layer). */}
       <ResilienceSection settings={settings} patch={patch} />
@@ -1264,40 +1265,6 @@ export function AsrModelRow({ engine }: { engine: PublicSettings['asrEngine'] })
         </TextButton>
       )}
     </div>
-  )
-}
-
-/** Speaker identification. Its toggles lived inside the removed Local AI card; the feature is separate. */
-function SpeakerIdSection({
-  settings,
-  patch
-}: {
-  settings: PublicSettings
-  patch: (p: Partial<PublicSettings>) => void
-}): JSX.Element {
-  return (
-    <Section title="Speaker identification" icon={Cpu}>
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-col gap-0.5">
-          <ToggleRow
-            disabled={settings.managedKeys.includes('speakerId')}
-            label="Speaker identification (beta)"
-            desc="Label who's speaking in meetings using on-device voice recognition. Voice data never leaves this device."
-            on={settings.speakerId.enabled}
-            onChange={(v) => patch({ speakerId: { ...settings.speakerId, enabled: v } })}
-          />
-          {settings.speakerId.enabled && (
-            <ToggleRow
-              disabled={settings.managedKeys.includes('speakerId')}
-              label="Save voiceprints"
-              desc="Keep voiceprints on this device so Métis can name people in later meetings. Voiceprints saved by earlier versions are kept and still used."
-              on={settings.speakerId.saveVoiceprints}
-              onChange={(v) => patch({ speakerId: { ...settings.speakerId, saveVoiceprints: v } })}
-            />
-          )}
-        </div>
-      </div>
-    </Section>
   )
 }
 
