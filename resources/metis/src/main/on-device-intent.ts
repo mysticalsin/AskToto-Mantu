@@ -7,8 +7,8 @@
  * holds the choice (settings.json is per profile, so the guard is owner-scoped), and this module reads it before
  * the coercion. Background LLM jobs refuse while it is set; saving those settings off clears it.
  *
- * Invariant: the choice only goes from held to not held. Every writer (settings:set, managed policy, boot
- * migration) coerces these keys off, so a send that passed its check cannot be followed by a flip to held.
+ * Invariant: the choice only goes from held to not held. settings:set and managed policy coerce these keys off and
+ * boot migration leaves them untouched, so a send that passed its check cannot be followed by a flip to held.
  */
 import type { Settings } from '@shared/ipc'
 import {
