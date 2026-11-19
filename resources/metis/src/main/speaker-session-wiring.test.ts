@@ -24,7 +24,10 @@ import {
 import { InputSessionLifecycleController } from './lifecycle/input-session-lifecycle-controller'
 import { TranscriptSaveReceiptStore } from './transcript-save-receipts'
 import { createListeningStateHandler } from './listening-state-ipc'
+import { toSpeakerFeedLabel } from '@shared/speaker-label-wire'
+import { createSpeakerBackfill, type SpeakerBackfillDeps } from './speaker-backfill'
 import { createSpeakerId, type SpeakerEnrollmentSnapshot, type SpeakerId } from './speaker-id'
+import { refineSavedSpeakerLabels } from './speaker-refine'
 import { crashDetail } from './infra/observability/crash-taxonomy'
 import { createImportMeetingWriteAdapters } from './import-meeting-write-adapters'
 import { readModuleSource } from '../test-helpers/module-source'
@@ -180,6 +183,8 @@ function sessionApi(options: {
   now?: () => number
   onPackRefresh?: () => void
   backfill?: (file: string, snapshot?: SpeakerEnrollmentSnapshot) => Promise<unknown>
+  /** What the close-time label refinement reads, rewrites and audits (the real refinement runs against it). */
+  refineDeps?: Parameters<typeof refineSavedSpeakerLabels>[0]
   powerHooksReady?: boolean
   authSessionGeneration?: number
   ownerSession?: { revokeAll(reason: string): void } | null
@@ -312,6 +317,12 @@ function sessionApi(options: {
       }
     },
     backfillSpeakerNames: options.backfill ?? (async () => ({ ok: true, named: 0 })),
+    refineSavedSpeakerLabels,
+    speakerRefineDeps: options.refineDeps ?? {
+      read: async () => ({ ok: false }),
+      write: async () => ({ ok: true }),
+      audit: vi.fn()
+    },
     mainLog: { warn: vi.fn(), error: vi.fn() },
     rebuildTrayMenu: lifecycle.rebuildTrayMenu,
     speechPackDesktop: { refresh: lifecycle.refreshSpeechPack },
@@ -487,7 +498,8 @@ function feedHandler(
     getSettings: () => ({ asrLanguage: 'auto' }),
     captureLiveSpeakerKey: api.captureLiveSpeakerKey,
     labelThemAudio: api.labelThemAudio,
-    observeOperatorAudio: api.observeOperatorAudio
+    observeOperatorAudio: api.observeOperatorAudio,
+    toSpeakerFeedLabel
   })
 }
 
@@ -1243,28 +1255,26 @@ function makeSnapshot(id: SpeakerId, key: string, axis: number): Promise<Speaker
   })()
 }
 
-function backfillWith(id: SpeakerId, overrides: Record<string, unknown> = {}) {
-  const original = [{ t: 1_000, text: 'hello', name: 'Speaker 1', speaker: 'them' }]
-  const renamed = [{ ...original[0], name: 'Alice' }]
-  return actualFunction('backfillSpeakerNames', {
+/** The real backfill sequence over one saved line that the Teams transcript names "Alice" (Speaker 1 is Alice). */
+function backfillWith(id: SpeakerId, overrides: Partial<SpeakerBackfillDeps> = {}) {
+  const text = "Let's lock the Q3 roadmap today"
+  const original = [{ t: 1_000, text, name: 'Speaker 1', speaker: 'them' as const }]
+  return createSpeakerBackfill({
     requireAuth: () => true,
-    getSettings: () => ({ speakerId: { enabled: true } }),
-    safeMeetingBasename: (file: string) => file,
+    getSettings: () => ({ speakerId: { enabled: true } }) as never,
+    safeMeetingBasename: (file) => file,
     recallRead: async () => ({ ok: true, lines: original, startedAt: 1_000 }),
-    fetchTeamsTranscriptForMeeting: async () => ({ entries: [] }),
-    authStatus: () => ({ name: 'Operator' }),
-    applySpeakerNames: () => ({ lines: renamed, named: 1 }),
-    clusterNamePairsFromAlignment: () => [{ clusterLabel: 'Speaker 1', name: 'Alice' }],
-    speakerIdProcessingEnabled: () => true,
-    getSpeakerId: () => id,
-    speakerIdInstance: id,
-    auditLog: vi.fn(),
-    updateMeetingTranscript: async () => ({ ok: true }),
+    fetchTeamsTranscript: async () => ({ entries: [{ name: 'Alice', text, tSec: 1 }] }),
+    operatorName: () => 'Operator',
+    updateTranscript: async () => ({ ok: true }),
+    meetingPath: (_settings, file) => `/meetings/${file}`,
     enqueueIngest: async () => undefined,
-    resolveMeetingsFolder: () => '/meetings',
-    join,
-    mainLog: { warn: vi.fn() },
-    warnSpeakerFailure: vi.fn(),
+    speakerEnabled: () => true,
+    speakerId: () => id,
+    existingSpeakerId: () => id,
+    audit: vi.fn(),
+    warn: vi.fn(),
+    logFailure: vi.fn(),
     ...overrides
   })
 }
@@ -1282,9 +1292,9 @@ describe('snapshot-only enrollment after durable name write', () => {
       }
     } as SpeakerId
     const backfill = backfillWith(wrapped, {
-      speakerIdInstance: wrapped,
-      getSpeakerId: () => wrapped,
-      updateMeetingTranscript: async () => {
+      speakerId: () => wrapped,
+      existingSpeakerId: () => wrapped,
+      updateTranscript: async () => {
         order.push('write')
         return { ok: true }
       }
@@ -1299,7 +1309,7 @@ describe('snapshot-only enrollment after durable name write', () => {
     const id = realSpeakerId()
     const token = await makeSnapshot(id, 'live:1100', 2)
     const backfill = backfillWith(id, {
-      updateMeetingTranscript: async () => ({ ok: false, error: 'write failed' })
+      updateTranscript: async () => ({ ok: false, error: 'write failed' })
     })
 
     await expect(backfill('meeting.md', token)).resolves.toEqual({ ok: false, error: 'write failed' })

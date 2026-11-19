@@ -7,6 +7,7 @@ import ts from 'typescript'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { app } from 'electron'
 import { getSettings, setSettings } from './store'
+import { createSpeakerBackfill } from './speaker-backfill'
 import { createSpeakerId, type SpeakerId, type SpeakerIdDeps, type SpeakerLabel } from './speaker-id'
 import { createImportMeetingWriteAdapters } from './import-meeting-write-adapters'
 
@@ -257,7 +258,7 @@ describe('Speaker Intelligence hard off-switch wiring', () => {
   })
 
   it('disabled backfill preserves transcript naming but performs no enrollment', async () => {
-    const lines = [{ t: 1_000, text: 'Synthetic transcript text', name: 'Speaker 1', speaker: 'them' }]
+    const lines = [{ t: 1_000, text: 'Synthetic transcript text', name: 'Speaker 1', speaker: 'them' as const }]
     const settings = { speakerId: { enabled: false } }
     const updateMeetingTranscript = vi.fn(async () => ({ ok: true }))
     const speakerId = { discardSession: vi.fn(), autoEnrollFromLabeledWindows: vi.fn(() => 1) }
@@ -269,23 +270,22 @@ describe('Speaker Intelligence hard off-switch wiring', () => {
       getSettings: () => settings,
       applySpeakerIdPolicy
     })
-    const backfill = actualFunction('backfillSpeakerNames', {
+    const backfill = createSpeakerBackfill({
       requireAuth: () => true,
-      getSettings: () => settings,
-      speakerIdProcessingEnabled,
-      safeMeetingBasename: (file: string) => file,
+      getSettings: () => settings as never,
+      speakerEnabled: speakerIdProcessingEnabled,
+      safeMeetingBasename: (file) => file,
       recallRead: async () => ({ ok: true, lines, startedAt: 1_000 }),
-      fetchTeamsTranscriptForMeeting: async () => ({ entries: [] }),
-      authStatus: () => ({ name: 'Synthetic operator' }),
-      applySpeakerNames: () => ({ named: 1, lines: [{ ...lines[0], name: 'Resolved person' }] }),
-      clusterNamePairsFromAlignment: () => [{ clusterLabel: 'Speaker 1', name: 'Resolved person' }],
-      getSpeakerId: () => speakerId,
-      auditLog: vi.fn(),
-      updateMeetingTranscript,
+      fetchTeamsTranscript: async () => ({ entries: [{ name: 'Resolved person', text: lines[0].text, tSec: 1 }] }),
+      operatorName: () => 'Synthetic operator',
+      speakerId: () => speakerId as unknown as SpeakerId,
+      existingSpeakerId: () => speakerId as unknown as SpeakerId,
+      audit: vi.fn(),
+      updateTranscript: updateMeetingTranscript,
+      meetingPath: (_settings, file) => join('/unused', file),
       enqueueIngest: async () => undefined,
-      resolveMeetingsFolder: () => '/unused',
-      join,
-      mainLog: { warn: vi.fn() }
+      warn: vi.fn(),
+      logFailure: vi.fn()
     })
 
     await expect(backfill('synthetic.md')).resolves.toEqual({ ok: true, named: 1 })
@@ -296,7 +296,7 @@ describe('Speaker Intelligence hard off-switch wiring', () => {
   })
 
   it('speaker backfill re-ingests that meeting only and never asks for a whole-brain rebuild (Q04b)', async () => {
-    const lines = [{ t: 1_000, text: 'Synthetic transcript text', name: 'Speaker 1', speaker: 'them' }]
+    const lines = [{ t: 1_000, text: 'Synthetic transcript text', name: 'Speaker 1', speaker: 'them' as const }]
     const settings = { speakerId: { enabled: false } }
     const enqueueIngest = vi.fn(async () => undefined)
     const speakerId = { discardSession: vi.fn(), autoEnrollFromLabeledWindows: vi.fn(() => 1) }
@@ -308,23 +308,22 @@ describe('Speaker Intelligence hard off-switch wiring', () => {
       getSettings: () => settings,
       applySpeakerIdPolicy
     })
-    const backfill = actualFunction('backfillSpeakerNames', {
+    const backfill = createSpeakerBackfill({
       requireAuth: () => true,
-      getSettings: () => settings,
-      speakerIdProcessingEnabled,
-      safeMeetingBasename: (file: string) => file,
+      getSettings: () => settings as never,
+      speakerEnabled: speakerIdProcessingEnabled,
+      safeMeetingBasename: (file) => file,
       recallRead: async () => ({ ok: true, lines, startedAt: 1_000 }),
-      fetchTeamsTranscriptForMeeting: async () => ({ entries: [] }),
-      authStatus: () => ({ name: 'Synthetic operator' }),
-      applySpeakerNames: () => ({ named: 1, lines: [{ ...lines[0], name: 'Resolved person' }] }),
-      clusterNamePairsFromAlignment: () => [{ clusterLabel: 'Speaker 1', name: 'Resolved person' }],
-      getSpeakerId: () => speakerId,
-      auditLog: vi.fn(),
-      updateMeetingTranscript: vi.fn(async () => ({ ok: true })),
+      fetchTeamsTranscript: async () => ({ entries: [{ name: 'Resolved person', text: lines[0].text, tSec: 1 }] }),
+      operatorName: () => 'Synthetic operator',
+      speakerId: () => speakerId as unknown as SpeakerId,
+      existingSpeakerId: () => speakerId as unknown as SpeakerId,
+      audit: vi.fn(),
+      updateTranscript: vi.fn(async () => ({ ok: true })),
+      meetingPath: (_settings, file) => join('/unused', file),
       enqueueIngest,
-      resolveMeetingsFolder: () => '/unused',
-      join,
-      mainLog: { warn: vi.fn() }
+      warn: vi.fn(),
+      logFailure: vi.fn()
     })
 
     await backfill('synthetic.md')

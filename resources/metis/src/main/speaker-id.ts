@@ -47,6 +47,13 @@ import { registerVoiceprintCache } from './speaker-id-cache'
 import type { SpeakerEmbeddingOwner } from './speaker-embedding-protocol'
 import { createSpeakerClusterer, cosineSimilarity, meanEmbedding, type SpeakerClusterer } from './speaker-cluster'
 import { dominantSpeaker, labelConfidence, type SpeakerWindowAnalysis } from './speaker-turns'
+import { isEchoBleed, pickVoice, type PickedVoice } from './speaker-voice-pick'
+import {
+  LIVE_MERGE_EVERY,
+  LIVE_MERGE_THRESHOLD,
+  mergeSessionClusters,
+  type MergeableSession
+} from './speaker-session-merge'
 
 /** Minimum cosine similarity for an enrolled-profile match. Deliberately above the session-cluster
  *  threshold (0.5): claiming "this is Jane" needs more evidence than "same unnamed voice as before". */
@@ -56,11 +63,6 @@ const CLUSTER_THRESHOLD = 0.5
 /** Backward-compatible unkeyed API only: this silence gap infers a new meeting. Explicit keyed sessions
  *  use their create/dispose boundary instead, so transcript labels can never be recycled mid-session. */
 const SESSION_GAP_MS = 30 * 60_000
-/** Cosine similarity above which a THEM window is treated as the operator's OWN voice leaking through
- *  the loopback rather than the other person speaking. Deliberately higher than ID_THRESHOLD — this is
- *  claiming "you just heard yourself", the strongest claim speaker-id.ts makes, so it needs the strongest
- *  evidence. ~0.7 per SPEAKER-INTELLIGENCE-PLAN §3.3. */
-const ECHO_THRESHOLD = 0.7
 /** Reserved voiceprint name for the operator's own echo-defense profile (see observeOperatorWindow).
  *  Double-underscore so it can never collide with a real enrolled person's name (enroll() trims/validates
  *  user-typed names, none of which would ever produce this), and listProfiles() filters it out on sight. */
@@ -96,54 +98,8 @@ export interface SpeakerLabel {
   speechMs: number
   /** Other voices heard in the same window, already known to this session or to a saved profile. */
   others?: Array<{ name: string; speechMs: number }>
-}
-
-/**
- * Exported for unit testing — the pure decision behind labelWindow's echo-defense check (see
- * ECHO_THRESHOLD's block comment above). `operatorCentroid` is null whenever no operator voiceprint
- * exists yet (a brand-new install, or speaker identification just turned on) — echo defense degrades to
- * "never fires" rather than throwing, exactly like every other missing-data case in this file.
- */
-export function isEchoBleed(embedding: Float32Array, operatorCentroid: Float32Array | null): boolean {
-  if (!operatorCentroid || operatorCentroid.length === 0 || embedding.length !== operatorCentroid.length) {
-    return false
-  }
-  return cosineSimilarity(embedding, operatorCentroid) >= ECHO_THRESHOLD
-}
-
-interface PickedVoice {
-  embedding: Float32Array
-  /** Its share of all speech in the window. */
-  share: number
-  speechMs: number
-  /** Other voices with their own audio, not the operator. */
-  heard: Array<{ embedding: Float32Array; speechMs: number }>
-  /** True when the operator's own voice dominated and another voice was used instead. */
-  forceLow: boolean
-}
-
-/** The voice that names an analysed window: the dominant one. When that is the operator's own voice bleeding
- *  through the loopback, another voice with speech of its own keeps the line (low confidence); with none the
- *  window is an echo and null comes back. */
-function pickVoice(
-  analysis: SpeakerWindowAnalysis,
-  dominantLocal: number,
-  operator: Float32Array | null
-): PickedVoice | null {
-  const total = analysis.speakers.reduce((sum, s) => sum + s.speechMs, 0)
-  const voices = analysis.speakers
-    .filter((s): s is typeof s & { embedding: Float32Array } => s.embedding !== null)
-    .sort((a, b) => Number(b.local === dominantLocal) - Number(a.local === dominantLocal) || b.speechMs - a.speechMs)
-  const echoing = voices[0] !== undefined && isEchoBleed(voices[0].embedding, operator)
-  const primary = echoing ? voices.slice(1).find((s) => !isEchoBleed(s.embedding, operator)) : voices[0]
-  if (!primary) return null
-  return {
-    embedding: primary.embedding,
-    share: total > 0 ? primary.speechMs / total : 1,
-    speechMs: primary.speechMs,
-    heard: voices.filter((s) => s !== primary && !isEchoBleed(s.embedding, operator)),
-    forceLow: echoing
-  }
+  /** Absorbed label -> surviving label for clusters the session merged since the last label it returned. */
+  relabel?: Record<string, string>
 }
 
 interface VoiceProfile {
@@ -182,11 +138,11 @@ export interface SpeakerEnrollmentSnapshot {
   readonly [speakerEnrollmentSnapshotBrand]: true
 }
 
-interface SpeakerSessionState {
-  clusterer: SpeakerClusterer
-  clusterEmbeddings: Map<string, Float32Array[]>
+interface SpeakerSessionState extends MergeableSession {
   operatorBuffer: Float32Array[]
   lastWindowAt: number
+  /** Labelled THEM windows so far, for the live merge cadence. */
+  windows: number
 }
 
 interface EnrollmentSnapshotState {
@@ -291,6 +247,9 @@ export interface SpeakerId {
     owner: SpeakerEmbeddingOwner
   ) => Promise<void>
   finalizeSessionByKey: (sessionKey: string) => Map<string, string>
+  /** Close-time merge of a live meeting at the first-pass threshold. Never renumbers: returns every absorbed ->
+   *  surviving label the session produced (live merges included), empty for an unknown key. */
+  finalizeLiveSessionByKey: (sessionKey: string) => Map<string, string>
   /** Dispose transient state without persistence. Returns false for an invalid or unknown key. */
   disposeSession: (sessionKey: string) => boolean
   /** Close an enabled session, flush its qualified operator buffer, and move its cluster vectors into
@@ -324,8 +283,10 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
   const newSessionState = (clusterer: SpeakerClusterer = createSpeakerClusterer()): SpeakerSessionState => ({
     clusterer,
     clusterEmbeddings: new Map(),
+    merged: new Map(),
     operatorBuffer: [],
-    lastWindowAt: 0
+    lastWindowAt: 0,
+    windows: 0
   })
   let legacySession = newSessionState(legacyClusterer)
   const sessions = new Map<string, SpeakerSessionState>()
@@ -518,7 +479,9 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     session.operatorBuffer = []
     session.clusterEmbeddings.clear()
     session.clusterer.reset()
+    session.merged.clear()
     session.lastWindowAt = 0
+    session.windows = 0
   }
 
   const flushOperatorProfile = (session: SpeakerSessionState): void => {
@@ -548,6 +511,7 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     }
     session.lastWindowAt = t
     const operator = operatorCentroid(session)
+    const liveMerge = !resetAfterGap && owner === 'live' // keyed live meetings only, never imports or the legacy API
 
     const windowMs = Math.round(samples.length / 16)
     const picked: PickedVoice | null =
@@ -564,19 +528,33 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
       return name ? [{ name, speechMs: s.speechMs }] : []
     })
     const enrolled = matchProfile(voice.embedding)
-    let named: { name: string; source: 'profile' | 'cluster'; similarity: number; isNew: boolean }
+    let named: { name: string; source: 'profile' | 'cluster'; similarity: number; isNew: boolean; forced: boolean }
     if (enrolled) {
-      named = { ...enrolled, isNew: false }
+      named = { ...enrolled, isNew: false, forced: false }
     } else {
       const assigned = session.clusterer.assign(voice.embedding)
-      let buf = session.clusterEmbeddings.get(assigned.label)
-      if (!buf) {
-        buf = []
-        session.clusterEmbeddings.set(assigned.label, buf)
+      // A forced guess (the clusterer is full) must not feed the cluster it was pinned to.
+      if (!assigned.forced) {
+        let buf = session.clusterEmbeddings.get(assigned.label)
+        if (!buf) {
+          buf = []
+          session.clusterEmbeddings.set(assigned.label, buf)
+        }
+        pushCapped(buf, voice.embedding)
       }
-      pushCapped(buf, voice.embedding)
-      named = { name: assigned.label, source: 'cluster', similarity: assigned.similarity, isNew: assigned.isNew }
+      named = {
+        name: assigned.label,
+        source: 'cluster',
+        similarity: assigned.similarity,
+        isNew: assigned.isNew,
+        forced: assigned.forced === true
+      }
     }
+    // Live meeting only: merge clusters that proved to be one voice, and carry the news on this label.
+    const absorbed =
+      liveMerge && ++session.windows % LIVE_MERGE_EVERY === 0
+        ? mergeSessionClusters(session, LIVE_MERGE_THRESHOLD, EMBED_BUFFER_K)
+        : new Map<string, string>()
     const confidence = voice.forceLow
       ? 'low'
       : labelConfidence({
@@ -586,15 +564,16 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
           threshold: named.source === 'profile' ? ID_THRESHOLD : CLUSTER_THRESHOLD,
           source: named.source,
           isNew: named.isNew,
-          forced: false
+          forced: named.forced
         })
     return {
-      name: named.name,
+      name: absorbed.get(named.name) ?? named.name,
       source: named.source,
       similarity: named.similarity,
       confidence,
       speechMs: voice.speechMs,
-      ...(others.length > 0 ? { others } : {})
+      ...(others.length > 0 ? { others } : {}),
+      ...(absorbed.size > 0 ? { relabel: Object.fromEntries(absorbed) } : {})
     }
   }
 
@@ -742,6 +721,12 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
       if (!validSessionKey(sessionKey)) return new Map()
       return sessions.get(sessionKey)?.clusterer.mergePass() ?? new Map()
     },
+    finalizeLiveSessionByKey: (sessionKey) => {
+      const session = validSessionKey(sessionKey) ? sessions.get(sessionKey) : undefined
+      if (!session) return new Map()
+      mergeSessionClusters(session, CLUSTER_THRESHOLD, EMBED_BUFFER_K)
+      return new Map(session.merged)
+    },
     disposeSession: (sessionKey) => {
       if (!validSessionKey(sessionKey)) return false
       const session = sessions.get(sessionKey)
@@ -789,3 +774,4 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
 }
 
 export { resetVoiceprintCaches } from './speaker-id-cache'
+export { isEchoBleed }

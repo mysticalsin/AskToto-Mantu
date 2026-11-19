@@ -984,7 +984,7 @@ import { ThinkStripper } from './llm/think-strip'
 import { redactSecrets } from '@shared/redact'
 import { isSafeAccelerator } from '@shared/accelerator'
 import { formatResetPhrase } from '@shared/reset-time'
-import { applySpeakerNames, clusterNamePairsFromAlignment } from '@shared/transcript-align'
+import { createSpeakerBackfill } from './speaker-backfill'
 import { freezeAsciiUserAgent } from './app-user-agent'
 import {
   importEmbeddedCloudflareKey,
@@ -5356,75 +5356,24 @@ function setTrayRecording(on: boolean): void {
   rebuildTrayMenu()
 }
 
-/**
- * Speaker Intelligence (Phases A/B) — best-effort backfill of resolved human names onto a saved
- * meeting's transcript lines, from the Microsoft Teams transcript of the SAME online meeting (when one
- * exists — see graph-transcript.ts's own doc comment for the tenant prerequisites). Runs fire-and-forget
- * right after a live meeting's normal save (IPC.saveTranscript below); recall:backfillSpeakers has no screen yet, so a
- * first attempt that finds nothing is NOT retried from Review. The Teams transcript can take a few minutes to finish
- * processing after the meeting ends, so that first attempt often legitimately finds nothing yet.
- *
- * Every failure path degrades to a quiet, non-throwing result: a missing Graph permission, a meeting with
- * no Teams transcript, no text/time overlap, or being signed out must never surface as an error to the
- * user or touch the saved file. `named: 0` is a normal outcome, not a failure.
- */
-async function backfillSpeakerNames(
-  file: string,
-  snapshot?: SpeakerEnrollmentSnapshot
-): Promise<{ ok: boolean; named?: number; error?: string }> {
-  try {
-    if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
-    const settings = getSettings()
-    const safeName = safeMeetingBasename(file)
-    if (!safeName) return { ok: false, error: 'Invalid meeting file name.' }
-    const read = await recallRead(safeName)
-    if (!read.ok || !read.lines) return { ok: false, error: read.error || 'Meeting file not found.' }
-    if (!read.startedAt) return { ok: false, error: 'This meeting has no recorded start time.' }
-
-    const endedAt = read.lines.length ? read.lines[read.lines.length - 1].t : read.startedAt
-    const fetched = await fetchTeamsTranscriptForMeeting({ startedAt: read.startedAt, endedAt })
-    if (!fetched) return { ok: true, named: 0 } // no Teams transcript available yet — quiet no-op
-
-    const operatorName = authStatus().name
-    const { lines, named } = applySpeakerNames(read.lines, fetched.entries, { operatorName })
-    if (named === 0) return { ok: true, named: 0 }
-
-    const clusterNamePairs = clusterNamePairsFromAlignment(read.lines, lines)
-    const result = await updateMeetingTranscript(settings, safeName, lines)
-    if (!result.ok) return { ok: false, error: result.error }
-
-    // Enrollment is authorized only by the one-shot snapshot from this exact closed+saved live owner,
-    // and only after the renamed transcript is durable. Manual/no-token backfill may still improve text
-    // names but can never persist a voiceprint from legacy or another meeting's buffers.
-    if (snapshot && clusterNamePairs.length && speakerIdProcessingEnabled()) {
-      try {
-        const enrolled = getSpeakerId().enrollFromSnapshot(snapshot, clusterNamePairs)
-        if (enrolled) auditLog('speaker.auto_enrolled', { enrolled })
-      } catch (error) {
-        warnSpeakerFailure('auto-enroll failed', error)
-      }
-    }
-
-    auditLog('transcript.speakers_backfilled', { named })
-    // Re-run extraction now that the saved transcript names real speakers — the brain prompt already
-    // attributes commitments to "you"/"them"/a name when the speaker is clear (see shared/brain.ts).
-    await enqueueIngest(join(resolveMeetingsFolder(settings), safeName), { force: true, reingest: true })
-    return { ok: true, named }
-  } catch (e) {
-    mainLog.warn('[speaker-backfill] failed:', e instanceof Error ? e.message : String(e))
-    return { ok: false, error: 'Could not backfill speaker names.' }
-  } finally {
-    // enrollFromSnapshot is one-shot. An empty attempt consumes it on every early return/failure and is
-    // harmless after a successful enrollment already consumed the capability.
-    if (snapshot) {
-      try {
-        speakerIdInstance?.enrollFromSnapshot(snapshot, [])
-      } catch (error) {
-        warnSpeakerFailure('snapshot cleanup failed', error)
-      }
-    }
-  }
-}
+/** Teams-transcript name backfill onto a saved meeting (best effort, never throws): see speaker-backfill.ts. */
+const backfillSpeakerNames = createSpeakerBackfill({
+  requireAuth,
+  getSettings,
+  safeMeetingBasename,
+  recallRead,
+  fetchTeamsTranscript: fetchTeamsTranscriptForMeeting,
+  operatorName: () => authStatus().name,
+  updateTranscript: updateMeetingTranscript,
+  meetingPath: (settings, name) => join(resolveMeetingsFolder(settings), name),
+  enqueueIngest,
+  speakerEnabled: speakerIdProcessingEnabled,
+  speakerId: getSpeakerId,
+  existingSpeakerId: () => speakerIdInstance,
+  audit: auditLog,
+  warn: warnSpeakerFailure,
+  logFailure: (e) => mainLog.warn('[speaker-backfill] failed:', e instanceof Error ? e.message : String(e))
+})
 
 /** Snapshot of the getSettings()-derived values that drive live side effects OUTSIDE settingsSet (window
  *  content protection, global shortcuts, tray labels). getSettings() already refreshes live from
