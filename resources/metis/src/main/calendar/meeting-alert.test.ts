@@ -16,7 +16,7 @@ function event(subject: string, startMs: number, over: Partial<CalendarEvent> = 
 function harness(over: Partial<MeetingAlertDeps> = {}) {
   let now = 1_700_000_000_000
   const notify = vi.fn()
-  const onEventStart = vi.fn()
+  const onEventStart = vi.fn((_ev: CalendarEvent) => true)
   const fetchToday = vi.fn<(tz: string) => Promise<CalendarTodayResult>>()
   const deps: MeetingAlertDeps = {
     now: () => now,
@@ -241,6 +241,48 @@ describe('createMeetingAlert', () => {
     await h.tick()
     expect(h.onEventStart).toHaveBeenCalledTimes(1)
     expect(h.onEventStart.mock.calls[0]?.[0]).toMatchObject({ subject: 'Sync' })
+  })
+
+  it('offers a meeting again on the next poll while the start was not taken, then stops once it is', async () => {
+    const h = harness({ autoStartEnabled: () => true })
+    h.onEventStart.mockReturnValueOnce(false).mockReturnValueOnce(false).mockReturnValue(true)
+    h.fetchToday.mockResolvedValue({ ok: true, events: [event('Sync', h.at(20_000))] })
+    await h.tick()
+    h.advance(30_000)
+    await h.tick()
+    expect(h.onEventStart).toHaveBeenCalledTimes(1)
+    h.advance(30_000)
+    await h.tick()
+    expect(h.onEventStart).toHaveBeenCalledTimes(2)
+    h.advance(30_000)
+    await h.tick()
+    expect(h.onEventStart).toHaveBeenCalledTimes(3)
+    h.advance(30_000)
+    await h.tick()
+    expect(h.onEventStart).toHaveBeenCalledTimes(3)
+  })
+
+  it('stops offering a declined meeting once it is past the five minute grace', async () => {
+    const h = harness({ autoStartEnabled: () => true })
+    h.onEventStart.mockReturnValue(false)
+    h.fetchToday.mockResolvedValue({ ok: true, events: [event('Sync', h.at(3_000))] })
+    await h.tick()
+    expect(h.onEventStart).toHaveBeenCalledTimes(1)
+    h.advance(6 * 60_000)
+    await h.tick()
+    expect(h.onEventStart).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not retry a start that threw', async () => {
+    const h = harness({ autoStartEnabled: () => true })
+    h.onEventStart.mockImplementation(() => {
+      throw new Error('boom')
+    })
+    h.fetchToday.mockResolvedValue({ ok: true, events: [event('Sync', h.at(3_000))] })
+    await h.tick()
+    h.advance(30_000)
+    await h.tick()
+    expect(h.onEventStart).toHaveBeenCalledTimes(1)
   })
 
   it('does not start a meeting that began more than five minutes before the first poll', async () => {

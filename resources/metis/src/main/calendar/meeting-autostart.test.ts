@@ -60,12 +60,17 @@ describe('eligibleForAutoStart', () => {
   })
 })
 
-function harness(over: Partial<MeetingAutoStartDeps> = {}) {
+/**
+ * `ack: false` leaves the overlay silent. By default the overlay confirms every countdown right after the offer,
+ * as the renderer does once it has rendered it.
+ */
+function harness(over: Partial<MeetingAutoStartDeps> = {}, opts: { ack?: boolean } = {}) {
   const start = vi.fn()
   const stop = vi.fn()
   const warn = vi.fn()
   const notifyStarted = vi.fn()
   const notifyBlocked = vi.fn()
+  const closeCountdown = vi.fn()
   let recording = false
   let now = NOW
   let timers: Array<{ run: () => void; cancelled: boolean; delayMs: number }> = []
@@ -87,15 +92,26 @@ function harness(over: Partial<MeetingAutoStartDeps> = {}) {
     warn,
     notifyStarted,
     notifyBlocked,
+    closeCountdown,
     ...over
   }
+  const ctl = createMeetingAutoStart(deps)
+  if (deps.countdown && opts.ack !== false) {
+    const offer = ctl.onEventStart
+    ctl.onEventStart = (ev) => {
+      const taken = offer(ev)
+      ctl.noteCountdownShown()
+      return taken
+    }
+  }
   return {
-    ctl: createMeetingAutoStart(deps),
+    ctl,
     start,
     stop,
     warn,
     notifyStarted,
     notifyBlocked,
+    closeCountdown,
     /** The recording becomes active, as setListeningActive(true) reports it. */
     becomeActive(ctl: ReturnType<typeof createMeetingAutoStart>) {
       recording = true
@@ -370,6 +386,71 @@ describe('createMeetingAutoStart', () => {
     h.ctl.onEventStart(event(0))
     expect(h.start).not.toHaveBeenCalled()
   })
+
+  it('a slow start that becomes active after the 15 s deadline still gets the started notice with Stop', () => {
+    const h = harness()
+    h.ctl.onEventStart(event(0))
+    h.ctl.noteDelivered()
+    h.setNow(NOW + 20_000)
+    h.expireWait()
+    expect(h.warn).toHaveBeenCalledTimes(1)
+    expect(h.notifyStarted).not.toHaveBeenCalled()
+    h.becomeActive(h.ctl)
+    expect(h.notifyStarted).toHaveBeenCalledTimes(1)
+    expect(h.notifyStarted).toHaveBeenCalledWith('Sync', expect.any(Function))
+    const stop = h.notifyStarted.mock.calls[0][1] as () => void
+    stop()
+    expect(h.stop).toHaveBeenCalledTimes(1)
+  })
+
+  it('a late Cancel applies to a slow start that becomes active after the deadline', () => {
+    const h = harness()
+    const ev = event(0)
+    h.ctl.onEventStart(ev)
+    h.ctl.noteDelivered()
+    h.setNow(NOW + 20_000)
+    h.expireWait()
+    h.ctl.stopIfAuto(keyOf(ev))
+    expect(h.stop).not.toHaveBeenCalled()
+    h.becomeActive(h.ctl)
+    expect(h.stop).toHaveBeenCalledTimes(1)
+    expect(h.notifyStarted).not.toHaveBeenCalled()
+  })
+
+  it('a manual start after the deadline takes over from the slow auto start', () => {
+    const h = harness()
+    const ev = event(0)
+    h.ctl.onEventStart(ev)
+    h.ctl.noteDelivered()
+    h.setNow(NOW + 20_000)
+    h.expireWait()
+    h.ctl.noteStartRequested()
+    h.becomeActive(h.ctl)
+    h.ctl.stopIfAuto(keyOf(ev))
+    expect(h.notifyStarted).not.toHaveBeenCalled()
+    expect(h.stop).not.toHaveBeenCalled()
+  })
+
+  it('reports that it took the meeting when it starts it, or when there is nothing to offer', () => {
+    expect(harness().ctl.onEventStart(event(0))).toBe(true)
+    expect(harness().ctl.onEventStart(event(0, { attendees: 0, online: false }))).toBe(true)
+    const h = harness()
+    h.ctl.onEventStart(event(0))
+    expect(h.ctl.onEventStart(event(0))).toBe(true)
+  })
+
+  it('reports that it did not take the meeting when something else is in the way', () => {
+    const pending = harness()
+    pending.ctl.noteStartRequested()
+    expect(pending.ctl.onEventStart(event(0))).toBe(false)
+    expect(harness({ isRecording: () => true }).ctl.onEventStart(event(0))).toBe(false)
+    expect(harness({ isSpeechLeaseActive: () => true }).ctl.onEventStart(event(0))).toBe(false)
+    expect(harness({ enabled: () => false }).ctl.onEventStart(event(0))).toBe(false)
+    const denied = harness({
+      permissions: () => ({ microphone: 'denied', screenRecording: 'granted', needsScreen: false })
+    })
+    expect(denied.ctl.onEventStart(event(0))).toBe(false)
+  })
 })
 
 /** A countdown notice that reached the screen. */
@@ -542,5 +623,108 @@ describe('createMeetingAutoStart countdown', () => {
     h.ctl.onEventStart(event(0))
     expect(countdown).not.toHaveBeenCalled()
     expect(h.notifyBlocked).toHaveBeenCalledTimes(1)
+  })
+
+  it('starts nothing when the notice was accepted but the overlay never confirmed the countdown', () => {
+    const h = harness({ countdown: delivered() }, { ack: false })
+    h.ctl.onEventStart(event(0))
+    h.fireCountdown()
+    expect(h.start).not.toHaveBeenCalled()
+    expect(h.warn).toHaveBeenCalledTimes(1)
+    expect(h.closeCountdown).toHaveBeenCalledTimes(1)
+  })
+
+  it('ends the countdown with a warning when the overlay has not confirmed it after 1 s', () => {
+    const h = harness({ countdown: delivered() }, { ack: false })
+    h.ctl.onEventStart(event(0))
+    h.fireWatch()
+    expect(h.warn).toHaveBeenCalledTimes(1)
+    expect(h.closeCountdown).toHaveBeenCalledTimes(1)
+    h.fireCountdown()
+    expect(h.start).not.toHaveBeenCalled()
+  })
+
+  it('starts when the overlay confirmed the countdown, and the 1 s check stays quiet', () => {
+    const h = harness({ countdown: delivered() })
+    h.ctl.onEventStart(event(0))
+    h.fireWatch()
+    expect(h.warn).not.toHaveBeenCalled()
+    h.fireCountdown()
+    expect(h.start).toHaveBeenCalledTimes(1)
+  })
+
+  it('a confirmation that arrives after the countdown ended starts nothing', () => {
+    const h = harness({ countdown: delivered() }, { ack: false })
+    h.ctl.onEventStart(event(0))
+    h.fireWatch()
+    h.ctl.noteCountdownShown()
+    h.fireCountdown()
+    expect(h.start).not.toHaveBeenCalled()
+  })
+
+  describe('closes the countdown surfaces exactly once when it ends', () => {
+    type Run = ReturnType<typeof harness> & { countdown: ReturnType<typeof delivered> }
+    const cases: Array<[string, (h: Run, flags: { on: boolean; signedIn: boolean }) => void]> = [
+      ['Cancel', (h) => (h.countdown.mock.calls[0][1] as () => void)()],
+      [
+        'the countdown running out',
+        (h) => {
+          h.fireCountdown()
+        }
+      ],
+      [
+        'auto record switched off',
+        (h, flags) => {
+          flags.on = false
+          h.fireWatch()
+        }
+      ],
+      ['a manual start', (h) => void h.ctl.acceptToggle()],
+      ['a start from the renderer', (h) => h.ctl.noteStartRequested()],
+      [
+        'signing out',
+        (h, flags) => {
+          flags.signedIn = false
+          h.fireCountdown()
+        }
+      ]
+    ]
+    it.each(cases)('%s', (_name, end) => {
+      const flags = { on: true, signedIn: true }
+      const countdown = delivered()
+      const h = { ...harness({ countdown, enabled: () => flags.on, signedIn: () => flags.signedIn }), countdown }
+      h.ctl.onEventStart(event(0))
+      expect(h.closeCountdown).not.toHaveBeenCalled()
+      end(h, flags)
+      expect(h.closeCountdown).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  it('retries an unconfirmed start through a fresh countdown, never straight to a start', () => {
+    const countdown = delivered()
+    const h = harness({ countdown })
+    h.ctl.onEventStart(event(0))
+    h.fireCountdown()
+    expect(h.start).toHaveBeenCalledTimes(1)
+    h.setNow(NOW + 20_000)
+    h.expireWait()
+    expect(h.start).toHaveBeenCalledTimes(1)
+    expect(countdown).toHaveBeenCalledTimes(2)
+    h.ctl.noteCountdownShown()
+    h.fireCountdown()
+    expect(h.start).toHaveBeenCalledTimes(2)
+  })
+
+  it('cancelling the retry countdown starts nothing more', () => {
+    const countdown = delivered()
+    const h = harness({ countdown })
+    h.ctl.onEventStart(event(0))
+    h.fireCountdown()
+    h.setNow(NOW + 20_000)
+    h.expireWait()
+    expect(countdown).toHaveBeenCalledTimes(2)
+    ;(countdown.mock.calls[1][1] as () => void)()
+    h.fireCountdown()
+    expect(h.start).toHaveBeenCalledTimes(1)
   })
 })
