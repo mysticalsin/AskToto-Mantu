@@ -5,7 +5,7 @@ import { type BriefFact, composeBrief } from '@shared/live-coach/brief'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import { initialCoachState, type CoachState } from '@shared/live-coach/engine'
 import type { CaptureItem, CoachCue } from '@shared/live-coach/types'
-import { NATIVE_WINDOW_MATRIX } from '@shared/window-layering'
+import { NATIVE_WINDOW_MATRIX, surfacePolicy, UI_SURFACE_HOST } from '@shared/window-layering'
 import type { LiveCoachApi } from '../../lib/live-coach/use-live-coach'
 import { elementsOf, textOf, type El } from '../../test-helpers/hook-runtime'
 import { CoachBriefCard } from './CoachBriefCard'
@@ -287,6 +287,26 @@ describe('LiveCoachMount privacy and access rules', () => {
     expect(overlay?.composited).toBe(true)
     expect(overlay?.contentProtection).toBe('follows-setting')
     expect(overlay?.appearsInCaptureWhenProtected).toBe(false)
+  })
+
+  it('actually draws the coach panel and strip, in the surfaces the overlay window hosts', () => {
+    const panel = html({ coach: coachOf(), placement: 'right' })
+    expect(count(panel, 'data-live-coach-panel')).toBe(1)
+    const strip = html({ coach: coachOf(), placement: 'top' })
+    expect(count(strip, 'data-live-coach-strip')).toBe(1)
+    // The panel lives in the right-edge column and the strip on the bar: both are the overlay window's own.
+    for (const [surface, drawn] of [
+      ['right-edge-sidecar', panel],
+      ['overlay-bar', strip]
+    ] as const) {
+      expect(drawn, surface).toContain(LIVE_COACH_COPY.lock)
+      expect(UI_SURFACE_HOST[surface], surface).toBe('overlay')
+      expect(surfacePolicy(surface), surface).toMatchObject({
+        id: 'overlay',
+        contentProtection: 'follows-setting',
+        appearsInCaptureWhenProtected: false
+      })
+    }
   })
 
   it('gives every status an icon with a text name as well as words, so none is colour alone', () => {

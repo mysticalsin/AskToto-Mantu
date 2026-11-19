@@ -3,8 +3,16 @@ import { COACH_DIGEST_MAX_CHARS } from './analysis'
 import { composeBrief, type BriefFact, type BriefInput, type CoachBrief } from './brief'
 import { LIVE_COACH_COPY } from './copy'
 import { initialCoachState, type CoachState } from './engine'
-import { briefDigest, CONTEXT_EVERY_MS, contextLine, contextOffer, contextQuestion } from './live-context'
-import type { CaptureItem } from './types'
+import {
+  briefDigest,
+  CONTEXT_EVERY_MS,
+  contextKeysOf,
+  contextLine,
+  contextOffer,
+  contextQuestion,
+  markContextTaken
+} from './live-context'
+import type { CaptureItem, CoachCue } from './types'
 
 const NOW = 1_700_000_000_000
 const fact = (text: string, source = 'Acme kickoff', date: string | null = '2026-11-10'): BriefFact => ({
@@ -127,6 +135,50 @@ describe('contextQuestion', () => {
     })
     expect(contextQuestion(brief, all)).toBeNull()
     expect(contextQuestion(briefOf({ commitments: [] }), stateOf())).toBeNull()
+  })
+})
+
+describe('contextKeysOf and markContextTaken', () => {
+  const cueOf = (key: string): CoachCue => ({
+    id: key,
+    type: 'discovery',
+    key,
+    chip: 'c',
+    say: 's',
+    why: 'w',
+    createdAtMs: NOW,
+    evidenceT: null,
+    priority: 5
+  })
+
+  it('has one key per commitment, in order, and none without a brief', () => {
+    expect(contextKeysOf(briefOf())).toEqual(['context:0', 'context:1'])
+    expect(contextKeysOf(briefOf({ commitments: [] }))).toEqual([])
+    expect(contextKeysOf(null)).toEqual([])
+  })
+
+  it('adds the keys the arbiter no longer holds to the offered keys, so the question moves on', () => {
+    const brief = briefOf()
+    const lost = markContextTaken(stateOf(), ['context:0'])
+    expect(lost.arbiter.seenKeys).toEqual(['context:0'])
+    expect(contextQuestion(brief, lost)).toBe(brief.questions[1])
+    expect(contextLine(brief, lost)?.why).toContain('Send the security questionnaire')
+  })
+
+  it('leaves alone a key the arbiter still holds, queued, on screen or already offered', () => {
+    const arbiter = {
+      ...initialCoachState().arbiter,
+      visible: cueOf('context:0'),
+      queue: [cueOf('context:1')],
+      seenKeys: ['context:2']
+    }
+    const state = stateOf({ arbiter })
+    expect(markContextTaken(state, ['context:0', 'context:1', 'context:2'])).toBe(state)
+  })
+
+  it('does nothing without keys', () => {
+    const state = stateOf()
+    expect(markContextTaken(state, [])).toBe(state)
   })
 })
 

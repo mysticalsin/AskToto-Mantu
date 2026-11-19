@@ -571,10 +571,13 @@ describe('useLiveCoach pre-call context', () => {
   let briefGet: ReturnType<typeof vi.fn>
   let analyze: ReturnType<typeof vi.fn>
   let onBriefDue: ReturnType<typeof vi.fn>
+  let briefInProgress: ReturnType<typeof vi.fn>
   let due: (() => void) | null
 
   beforeEach(() => {
     briefGet = vi.fn(async () => ready())
+    // Main says the held brief is for the meeting under way unless a test says otherwise.
+    briefInProgress = vi.fn(async () => true)
     analyze = vi.fn(async () => ({ kind: 'ok', output: { checklist: [], captures: [] } }))
     due = null
     onBriefDue = vi.fn((cb: () => void) => {
@@ -585,7 +588,7 @@ describe('useLiveCoach pre-call context', () => {
       toto: {
         getQuietPolicy,
         quietOutputOffer,
-        liveCoach: { analyze, consentGet, consentSet, briefGet, onBriefDue }
+        liveCoach: { analyze, consentGet, consentSet, briefGet, briefInProgress, onBriefDue }
       },
       addEventListener: vi.fn(),
       removeEventListener: vi.fn()
@@ -720,5 +723,143 @@ describe('useLiveCoach pre-call context', () => {
     await run(2 * SECOND)
     expect(analyze).toHaveBeenCalledTimes(1)
     expect('brief' in analyze.mock.calls[0][0]).toBe(false)
+  })
+
+  describe('whose brief it is', () => {
+    const KEY = '1700000600000'
+
+    it('asks main about the held brief once the call starts, and uses it only on a yes', async () => {
+      const m = await start({ listening: false })
+      expect(briefInProgress).not.toHaveBeenCalled()
+      m.update({ listening: true })
+      await run(2 * SECOND)
+      expect(briefInProgress).toHaveBeenCalledWith(KEY)
+      expect(latest.state.brief?.meetingKey).toBe(KEY)
+      expect(latest.state.arbiter.visible?.key).toBe('context:0')
+    })
+
+    it('back to back: the earlier meeting brief is not used in the next call', async () => {
+      const m = await start()
+      await run(2 * SECOND)
+      expect(latest.state.brief).not.toBeNull()
+      m.update({ listening: false })
+      await m.settle()
+      // Main has not yet built the next brief, so it still answers with the earlier one.
+      briefInProgress.mockResolvedValue(false)
+      m.update({ listening: true, meetingStartMs: Date.now() })
+      await run(5 * SECOND)
+      expect(briefInProgress).toHaveBeenLastCalledWith(KEY)
+      expect(latest.state.brief).toBeNull()
+      expect(latest.state.arbiter.visible).toBeNull()
+      expect(contextKeys()).toEqual([])
+    })
+
+    it('an unplanned call does not pick up the next meeting brief', async () => {
+      briefInProgress.mockResolvedValue(false)
+      await start({ settings: READY, lines: themSaid() })
+      await run(10 * SECOND)
+      expect(briefInProgress).toHaveBeenCalledWith(KEY)
+      expect(latest.state.brief).toBeNull()
+      expect(latest.state.arbiter.visible).toBeNull()
+      expect(analyze).toHaveBeenCalled()
+      expect('brief' in analyze.mock.calls[0][0]).toBe(false)
+    })
+
+    it('clears the held brief when a call ends, so the next call starts with none until main is asked again', async () => {
+      const m = await start()
+      await run(2 * SECOND)
+      expect(latest.state.brief).not.toBeNull()
+      // Main is slow to answer once the call has ended.
+      briefGet.mockReturnValue(new Promise(() => {}))
+      m.update({ listening: false })
+      await m.settle()
+      m.update({ listening: true, meetingStartMs: Date.now() })
+      await run(5 * SECOND)
+      expect(latest.state.brief).toBeNull()
+    })
+
+    it('uses no brief when main cannot be asked', async () => {
+      briefInProgress.mockRejectedValue(new Error('boom'))
+      await start()
+      await run(5 * SECOND)
+      expect(latest.state.brief).toBeNull()
+      mounted?.unmount()
+      vi.stubGlobal('window', {
+        toto: {
+          getQuietPolicy,
+          quietOutputOffer,
+          liveCoach: { analyze, consentGet, consentSet, briefGet, onBriefDue }
+        },
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn()
+      })
+      await start()
+      await run(5 * SECOND)
+      expect(latest.state.brief).toBeNull()
+    })
+  })
+
+  describe('a context cue the arbiter does not take', () => {
+    const THREE = ['Send the pricing proposal', 'Book the pilot kickoff', 'Share the rollout plan']
+    const threeCommitments = (): CoachBrief =>
+      composeBrief(
+        {
+          meetingKey: '1700000600000',
+          company: 'Acme Corp',
+          lastMeeting: fact('Acme kickoff'),
+          commitments: THREE.map((text) => ({ by: 'you' as const, fact: fact(text) })),
+          people: [],
+          objections: []
+        },
+        Date.now()
+      )
+    const asksAboutBrief = (): boolean => THREE.some((text) => (nextQuestion(latest.state) ?? '').includes(text))
+
+    it('Gentle mode never shows the context line, so its question is not left standing', async () => {
+      briefGet.mockImplementation(async () => ({ kind: 'ready', brief: threeCommitments() }))
+      await start({ settings: { liveCoach: true, liveCoachIntensity: 'calm' }, meetingStartMs: Date.now() })
+      await run(2 * SECOND)
+      expect(latest.state.brief).not.toBeNull()
+      expect(latest.state.arbiter.visible).toBeNull()
+      expect(asksAboutBrief()).toBe(false)
+      await run(6 * 60 * SECOND)
+      expect(latest.state.arbiter.visible?.key ?? '').not.toMatch(/^context:/)
+      expect(asksAboutBrief()).toBe(false)
+    })
+
+    it('two Skips mute the line, and the question of the commitment left over goes with it', async () => {
+      briefGet.mockImplementation(async () => ({ kind: 'ready', brief: threeCommitments() }))
+      await start({ meetingStartMs: Date.now() })
+      await run(2 * SECOND)
+      expect(latest.state.arbiter.visible?.key).toBe('context:0')
+      latest.notUseful()
+      await mounted?.settle()
+      await run(5 * 60 * SECOND + 2 * SECOND)
+      expect(latest.state.arbiter.visible?.key).toBe('context:1')
+      latest.notUseful()
+      await mounted?.settle()
+      await run(2 * SECOND)
+      expect(asksAboutBrief()).toBe(false)
+      await run(6 * 60 * SECOND)
+      expect(latest.state.arbiter.visible).toBeNull()
+      expect(asksAboutBrief()).toBe(false)
+    })
+
+    it('a line that went stale in the queue during Quiet mode is not offered again', async () => {
+      await start({ meetingStartMs: Date.now() })
+      await run(2 * SECOND)
+      expect(latest.state.arbiter.visible?.key).toBe('context:0')
+      coachCue = 'defer'
+      await run(2 * SECOND)
+      expect(latest.state.status).toBe('paused-quiet')
+      await run(60 * SECOND)
+      // The held line is stale by the time Quiet mode ends, so the arbiter lets it go.
+      coachCue = 'allow'
+      await run(3 * SECOND)
+      expect(latest.state.arbiter.queue).toEqual([])
+      expect(latest.state.arbiter.visible).toBeNull()
+      await run(6 * 60 * SECOND)
+      expect(contextKeys()).toEqual(['context:0', 'context:1'])
+    })
   })
 })

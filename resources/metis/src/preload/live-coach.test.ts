@@ -221,6 +221,23 @@ describe('live coach preload bridge', () => {
       await expect(failing.liveCoach.briefRefresh()).resolves.toEqual({ kind: 'unavailable' })
     })
 
+    it('asks whether a meeting is the one under way, and only a clear yes is a yes', async () => {
+      const invoke = vi.fn(async () => ({ inProgress: true }))
+      const { liveCoach } = createLiveCoachPreloadApi({ invoke })
+      await expect(liveCoach.briefInProgress('1700000600000')).resolves.toBe(true)
+      expect(invoke).toHaveBeenLastCalledWith(LIVE_COACH_IPC.briefInProgress, { meetingKey: '1700000600000' })
+      for (const reply of [{ inProgress: false }, { inProgress: 'yes' }, { inProgress: true, extra: 1 }, true, null]) {
+        const api = createLiveCoachPreloadApi({ invoke: vi.fn(async () => reply) })
+        await expect(api.liveCoach.briefInProgress('1700000600000')).resolves.toBe(false)
+      }
+      const failing = createLiveCoachPreloadApi({
+        invoke: vi.fn(async () => {
+          throw new Error('boom')
+        })
+      })
+      await expect(failing.liveCoach.briefInProgress('1700000600000')).resolves.toBe(false)
+    })
+
     it('tells the page when main says a brief is ready, with the key only, and can stop listening', () => {
       const listeners: Array<(event: unknown, payload: unknown) => void> = []
       const on = vi.fn((_channel: string, fn: (event: unknown, payload: unknown) => void) => void listeners.push(fn))

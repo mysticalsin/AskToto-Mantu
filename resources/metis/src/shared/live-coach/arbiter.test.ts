@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { type ArbiterState, arbiterStep, initialArbiter } from './arbiter'
+import { type ArbiterState, arbiterStep, cueTypeBlocked, initialArbiter } from './arbiter'
 import { type CoachCue, type CueType, INTENSITY } from './types'
 
 const T = 1_000_000
@@ -173,6 +173,17 @@ describe('arbiter', () => {
     s = offer(s, [mk('clarity', 'c9', T + 2_000), mk('close', 'x9', T + 2_000)], T + 2_000)
     expect(s.queue.length).toBe(3)
     expect(s.queue[0].key).toBe('x9')
+  })
+
+  it('knows a cue type is blocked when the level never shows it, or two Skips muted it', () => {
+    const fresh = initialArbiter()
+    expect(cueTypeBlocked(fresh, 'discovery', INTENSITY.calm)).toBe(true)
+    expect(cueTypeBlocked(fresh, 'pace', INTENSITY.calm)).toBe(false)
+    expect(cueTypeBlocked(fresh, 'discovery', std)).toBe(false)
+    const skipped = (n: number): ArbiterState => ({ ...fresh, notUsefulByType: { discovery: n } })
+    expect(cueTypeBlocked(skipped(1), 'discovery', std)).toBe(false)
+    expect(cueTypeBlocked(skipped(2), 'discovery', std)).toBe(true)
+    expect(cueTypeBlocked(skipped(2), 'pace', std)).toBe(false)
   })
 
   it('counts Done and clears the visible cue', () => {

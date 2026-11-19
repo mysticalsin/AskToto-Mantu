@@ -293,4 +293,70 @@ describe('brief service', () => {
       await expect(svc.refresh(NEXT.meetingKey, { cacheOnly: true })).resolves.toMatchObject({ kind: 'ready' })
     })
   })
+
+  describe('in progress', () => {
+    const RUNNING: Counterpart = { ...NEXT, startMs: NOW - 60_000 }
+
+    it('is true for the meeting the calendar says is under way, and reads no brain and no saved brief', async () => {
+      const { svc, brain, store, counterpart } = service({ underWay: [RUNNING] })
+      await expect(svc.inProgress(RUNNING.meetingKey)).resolves.toBe(true)
+      expect(counterpart.underWay).toHaveBeenCalledWith(NOW)
+      expect(brain.read).not.toHaveBeenCalled()
+      expect(brain.guard).not.toHaveBeenCalled()
+      expect(store.get).not.toHaveBeenCalled()
+      expect(store.put).not.toHaveBeenCalled()
+    })
+
+    it('is false for a meeting that is not under way', async () => {
+      const { svc } = service({ underWay: [{ ...RUNNING, meetingKey: '1699999999000' }] })
+      await expect(svc.inProgress(RUNNING.meetingKey)).resolves.toBe(false)
+    })
+
+    it('is false with nothing under way', async () => {
+      await expect(service({ underWay: [] }).svc.inProgress(RUNNING.meetingKey)).resolves.toBe(false)
+    })
+
+    it('is false for a restricted event', async () => {
+      const { svc } = service({ underWay: [{ ...RUNNING, restricted: true }] })
+      await expect(svc.inProgress(RUNNING.meetingKey)).resolves.toBe(false)
+    })
+
+    it('is false while coaching is off, without asking the calendar', async () => {
+      const { svc, counterpart } = service({ underWay: [RUNNING], allowed: false })
+      await expect(svc.inProgress(RUNNING.meetingKey)).resolves.toBe(false)
+      expect(counterpart.underWay).not.toHaveBeenCalled()
+    })
+
+    it('is false when there is no owner, without asking the calendar', async () => {
+      const counterpart = { next: async () => RUNNING, underWay: vi.fn(async () => [RUNNING]) }
+      const svc = createBriefService({
+        brain: { read: vi.fn(), guard: vi.fn() } as never,
+        counterpart,
+        coachingAllowed: () => true,
+        callLive: () => true,
+        store: { get: vi.fn(), put: vi.fn() } as never,
+        now: () => NOW,
+        scope: () => null
+      })
+      await expect(svc.inProgress(RUNNING.meetingKey)).resolves.toBe(false)
+      expect(counterpart.underWay).not.toHaveBeenCalled()
+    })
+
+    it('is false when the calendar throws', async () => {
+      const svc = createBriefService({
+        brain: { read: vi.fn(), guard: vi.fn() } as never,
+        counterpart: {
+          next: async () => RUNNING,
+          underWay: async () => {
+            throw new Error('boom')
+          }
+        },
+        coachingAllowed: () => true,
+        callLive: () => false,
+        store: { get: vi.fn(), put: vi.fn() } as never,
+        now: () => NOW
+      })
+      await expect(svc.inProgress(RUNNING.meetingKey)).resolves.toBe(false)
+    })
+  })
 })

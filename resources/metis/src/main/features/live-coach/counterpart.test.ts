@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { CalendarEventWithSensitivity } from '../../calendar'
-import { COUNTERPART_REFRESH_MS, createCounterpartSource, isRestricted } from './counterpart'
+import { COUNTERPART_REFRESH_MS, createCounterpartSource, EARLY_JOIN_MS, isRestricted } from './counterpart'
 
 const NOW = 1_700_000_000_000
 const event = (over: Partial<CalendarEventWithSensitivity> = {}): CalendarEventWithSensitivity => ({
@@ -82,6 +82,41 @@ describe('counterpart source', () => {
       const source = createCounterpartSource({ events: async () => [current] })
       expect(await source.next(NOW)).toBeNull()
       expect((await source.next(NOW, { inProgress: true }))?.title).toBe('Running now')
+    })
+  })
+
+  describe('meetings under way', () => {
+    const titles = async (events: CalendarEventWithSensitivity[], at = NOW): Promise<string[]> =>
+      (await createCounterpartSource({ events: async () => events }).underWay(at)).map((c) => c.title)
+
+    it('lists the meeting that has started and not ended, and none that are over or far ahead', async () => {
+      const running = event({ subject: 'Running', startMs: NOW - 20 * 60_000, endMs: NOW + 10 * 60_000 })
+      const over = event({ subject: 'Over', startMs: NOW - 60 * 60_000, endMs: NOW - 30 * 60_000 })
+      const later = event({ subject: 'Later', startMs: NOW + 8 * 60_000 })
+      expect(await titles([over, running, later])).toEqual(['Running'])
+    })
+
+    it('a meeting that ended exactly now is over, so a back-to-back call is not the earlier one', async () => {
+      const first = event({ subject: 'First', startMs: NOW - 30 * 60_000, endMs: NOW })
+      const second = event({ subject: 'Second', startMs: NOW, endMs: NOW + 30 * 60_000 })
+      expect(await titles([first, second])).toEqual(['Second'])
+    })
+
+    it('counts a meeting that starts within the early-join window, and not one just outside it', async () => {
+      const soon = event({ subject: 'Soon', startMs: NOW + EARLY_JOIN_MS })
+      const notYet = event({ subject: 'Not yet', startMs: NOW + EARLY_JOIN_MS + 1 })
+      expect(await titles([soon, notYet])).toEqual(['Soon'])
+    })
+
+    it('skips all-day events and keeps the restricted flag', async () => {
+      const allDay = event({ subject: 'Day', allDay: true, startMs: NOW - 60_000 })
+      const secret = event({ subject: 'Secret', startMs: NOW - 60_000, sensitivity: 'confidential' })
+      const found = await createCounterpartSource({ events: async () => [allDay, secret] }).underWay(NOW)
+      expect(found.map((c) => [c.title, c.restricted])).toEqual([['Secret', true]])
+    })
+
+    it('an unreadable calendar is no meeting', async () => {
+      expect(await createCounterpartSource({ events: async () => null }).underWay(NOW)).toEqual([])
     })
   })
 })

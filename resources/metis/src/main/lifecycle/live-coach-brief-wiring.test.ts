@@ -229,6 +229,44 @@ describe('the production brief', () => {
     expect(mocks.calendar).not.toHaveBeenCalled()
   })
 
+  describe('whether a held brief is for the meeting under way', () => {
+    const event = (startMs: number) => ({
+      subject: 'Acme sync',
+      startMs,
+      endMs: startMs + 30 * 60_000,
+      allDay: false,
+      sensitivity: null,
+      attendeeOrgs: []
+    })
+
+    it('is yes for a calendar meeting under way and no for one that is still far ahead', async () => {
+      const running = Date.now() - 5 * 60_000
+      const ahead = Date.now() + 20 * 60_000
+      mocks.calendar.mockResolvedValue([event(running), event(ahead)])
+      const { service } = createProductionBrief(host())
+      await expect(service.inProgress(String(running))).resolves.toBe(true)
+      await expect(service.inProgress(String(ahead))).resolves.toBe(false)
+    })
+
+    it('a harness call stands in for the harness meeting, even a few minutes ahead, and the real calendar is not read', async () => {
+      const start = Date.now() + 8 * 60_000
+      const { service } = createProductionBrief(host({ harnessCalendar: () => [event(start)] }))
+      await expect(service.inProgress(String(start))).resolves.toBe(true)
+      await expect(service.inProgress(String(start + 1000))).resolves.toBe(false)
+      expect(mocks.calendar).not.toHaveBeenCalled()
+    })
+
+    it('is no and reads nothing while no verified owner is in force', async () => {
+      const running = Date.now() - 5 * 60_000
+      mocks.calendar.mockResolvedValue([event(running)])
+      const { service } = createProductionBrief(
+        host({ ownerSession: { currentOwnerKey: () => null, currentTenantKey: () => null } })
+      )
+      await expect(service.inProgress(String(running))).resolves.toBe(false)
+      expect(mocks.calendar).not.toHaveBeenCalled()
+    })
+  })
+
   describe('a T-10 that fires while an earlier call is still recording', () => {
     type Timer = { next(nowMs: number): Promise<{ meetingKey: string } | null>; onDue(key: string): Promise<void> }
     const startMs = () => Date.now() + 5 * 60_000

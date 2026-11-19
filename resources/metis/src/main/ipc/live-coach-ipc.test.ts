@@ -68,8 +68,7 @@ function harness(
     surfaces,
     briefGet: (raw: unknown = {}) => handlers.get(LIVE_COACH_IPC.briefGet)!({ sender: { id: 1 } }, raw),
     briefRefresh: (raw: unknown = {}) => handlers.get(LIVE_COACH_IPC.briefRefresh)!({ sender: { id: 1 } }, raw),
-    briefInProgress: (raw: unknown) =>
-      handlers.get(LIVE_COACH_IPC.briefInProgress)!({ sender: { id: 1 } }, raw),
+    briefInProgress: (raw: unknown) => handlers.get(LIVE_COACH_IPC.briefInProgress)!({ sender: { id: 1 } }, raw),
     consentGet: (raw: unknown) => handlers.get(LIVE_COACH_IPC.consentGet)!({ sender: { id: 1 } }, raw),
     consentSet: (raw: unknown) => handlers.get(LIVE_COACH_IPC.consentSet)!({ sender: { id: 1 } }, raw),
     call: (raw: unknown = REQUEST, senderId = 1) =>
@@ -324,5 +323,50 @@ describe('live coach IPC pre-call brief', () => {
     const h = harness()
     h.brief.get.mockRejectedValueOnce(new Error('boom'))
     await expect(h.briefGet()).resolves.toEqual(READY)
+  })
+})
+
+describe('live coach IPC brief in progress', () => {
+  const KEY = '1700000600000'
+
+  it('requires the owner on the main-window top frame', async () => {
+    const h = harness()
+    await h.briefInProgress({ meetingKey: KEY })
+    expect(h.surfaces.map((s) => s.surface)).toEqual(['live-coach.brief-in-progress'])
+    expect(h.surfaces[0]).toMatchObject({ requireOwner: true, allowedFrames: 'main-window-top' })
+  })
+
+  it('refuses a sender that is not the owner and asks the service nothing', async () => {
+    const h = harness({ refuse: true })
+    await expect(h.briefInProgress({ meetingKey: KEY })).rejects.toBeInstanceOf(SenderRefusal)
+    expect(h.brief.inProgress).not.toHaveBeenCalled()
+  })
+
+  it('answers no while signed out, without asking the service', async () => {
+    const h = harness({ signedIn: false, inProgress: true })
+    await expect(h.briefInProgress({ meetingKey: KEY })).resolves.toEqual({ inProgress: false })
+    expect(h.brief.inProgress).not.toHaveBeenCalled()
+  })
+
+  it('answers no for a malformed payload', async () => {
+    const h = harness({ inProgress: true })
+    for (const raw of [undefined, {}, { meetingKey: 'x' }, { meetingKey: KEY, extra: 1 }, 'nope'])
+      await expect(h.briefInProgress(raw)).resolves.toEqual({ inProgress: false })
+    expect(h.brief.inProgress).not.toHaveBeenCalled()
+  })
+
+  it('passes the key on and answers what the service says', async () => {
+    const yes = harness({ inProgress: true })
+    await expect(yes.briefInProgress({ meetingKey: KEY })).resolves.toEqual({ inProgress: true })
+    expect(yes.brief.inProgress).toHaveBeenCalledWith(KEY)
+    await expect(harness({ inProgress: false }).briefInProgress({ meetingKey: KEY })).resolves.toEqual({
+      inProgress: false
+    })
+  })
+
+  it('answers no when the service throws', async () => {
+    const h = harness()
+    h.brief.inProgress.mockRejectedValueOnce(new Error('boom'))
+    await expect(h.briefInProgress({ meetingKey: KEY })).resolves.toEqual({ inProgress: false })
   })
 })
