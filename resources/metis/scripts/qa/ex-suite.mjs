@@ -19,7 +19,16 @@
 
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
 import { createServer } from 'node:net'
 import { freemem, tmpdir, totalmem } from 'node:os'
 import { basename, dirname, join } from 'node:path'
@@ -48,15 +57,15 @@ export const SETTLE_TIMEOUT_MS = 60_000
 export const LEDGER_QUIET_MS = 5_000
 export const QUIT_TIMEOUT_MS = 30_000
 export const OWNED_EXIT_TIMEOUT_MS = 15_000
-export const CONTROL_PREWARM_TIMEOUT_MS = 90_000
 export const CONTROL_ASK_TIMEOUT_MS = 120_000
 /** PREWARM_MIN_FREE_RAM_GB (src/main/llm/local-routing.ts); recorded as evidence only. */
 export const PREWARM_MIN_FREE_RAM_GB = 4
 
 /** Every wait the packaged run can make, at its bound: the job timeout must cover it. */
 export function worstCaseRunMs(launches) {
-  const perLaunch = Math.max(READY_TIMEOUT_MS, LAUNCH_MIN_MS) + SETTLE_TIMEOUT_MS + QUIT_TIMEOUT_MS + OWNED_EXIT_TIMEOUT_MS
-  return launches * perLaunch + CONTROL_PREWARM_TIMEOUT_MS + CONTROL_ASK_TIMEOUT_MS
+  const perLaunch =
+    Math.max(READY_TIMEOUT_MS, LAUNCH_MIN_MS) + SETTLE_TIMEOUT_MS + QUIT_TIMEOUT_MS + OWNED_EXIT_TIMEOUT_MS
+  return launches * perLaunch + CONTROL_ASK_TIMEOUT_MS
 }
 
 /** The five ledger states and the synthetic source each one is seeded on. Only the state names reach the report. */
@@ -155,13 +164,18 @@ export function seedProfile(root, now = Date.now()) {
   const meetingsFolder = join(root, 'meetings')
   mkdirSync(profile, { recursive: true, mode: 0o700 })
   mkdirSync(join(meetingsFolder, '.brain', 'meetings'), { recursive: true })
-  for (const [state, file] of Object.entries(STATE_FILES)) writeFileSync(join(meetingsFolder, file), syntheticTranscript(state), 'utf8')
+  for (const [state, file] of Object.entries(STATE_FILES))
+    writeFileSync(join(meetingsFolder, file), syntheticTranscript(state), 'utf8')
   const observations = Object.fromEntries(
     Object.values(STATE_FILES).map((file) => [file, sourceObservation(statSync(join(meetingsFolder, file)))])
   )
   const index = seedIndex({ now, observations })
   writeFileSync(join(meetingsFolder, '.brain', 'index.json'), JSON.stringify(index, null, 2), 'utf8')
-  writeFileSync(join(meetingsFolder, '.brain', 'meetings', `${UNACKED_SLUG}.json`), JSON.stringify(SEED_EXTRACTION, null, 2), 'utf8')
+  writeFileSync(
+    join(meetingsFolder, '.brain', 'meetings', `${UNACKED_SLUG}.json`),
+    JSON.stringify(SEED_EXTRACTION, null, 2),
+    'utf8'
+  )
   writeFileSync(join(profile, 'settings.json'), JSON.stringify(seedSettings(meetingsFolder), null, 2), { mode: 0o600 })
   return { profile, meetingsFolder, seeded: seededRecords(index) }
 }
@@ -255,7 +269,9 @@ export function schedulerVerdict(records) {
       trigger: scan.trigger === 'user' || scan.trigger === 'automatic' ? scan.trigger : 'unknown',
       queued: Number.isInteger(scan.queued) ? scan.queued : null,
       revived: Number.isInteger(scan.revived) ? scan.revived : null,
-      ...Object.fromEntries(HELD_COUNT_FIELDS.map((field) => [field, Number.isInteger(scan[field]) ? scan[field] : null]))
+      ...Object.fromEntries(
+        HELD_COUNT_FIELDS.map((field) => [field, Number.isInteger(scan[field]) ? scan[field] : null])
+      )
     }))
   }
 }
@@ -280,7 +296,8 @@ export function initialCensus(spawnedAtMs) {
 /** One census sample. The sampling gap counts only while the quiet period can still be violated. */
 export function censusStep(state, { atMs, table, mainPid, installRoot, platform = 'darwin' }) {
   const next = { ...state, samples: state.samples + 1, lastAtMs: atMs }
-  if (state.lastAtMs - state.spawnedAtMs <= QUIET_PERIOD_MS) next.maxGapMs = Math.max(state.maxGapMs, atMs - state.lastAtMs)
+  if (state.lastAtMs - state.spawnedAtMs <= QUIET_PERIOD_MS)
+    next.maxGapMs = Math.max(state.maxGapMs, atMs - state.lastAtMs)
   const offsets = llamaStartOffsets(table, { mainPid, installRoot, platform })
   if (offsets === null) return next
   next.mainSeen = true
@@ -325,16 +342,22 @@ export function bootVerdict(boots) {
         preconditions.push(`boot ${n}: the census left a ${boot.census.maxGapMs} ms gap in the quiet period`)
       }
       if (boot.census.firstLlamaStartMs !== null && boot.census.firstLlamaStartMs < QUIET_PERIOD_MS) {
-        failures.push(`boot ${n}: llama-server started ${Math.round(boot.census.firstLlamaStartMs / 1000)} s after boot`)
+        failures.push(
+          `boot ${n}: llama-server started ${Math.round(boot.census.firstLlamaStartMs / 1000)} s after boot`
+        )
       }
     }
     const audit = boot.audit
     if (audit) {
       if (audit.firstAuditedModelStartMs !== null && audit.firstAuditedModelStartMs < QUIET_PERIOD_MS) {
-        failures.push(`boot ${n}: a local model start was audited ${Math.round(audit.firstAuditedModelStartMs / 1000)} s after boot`)
+        failures.push(
+          `boot ${n}: a local model start was audited ${Math.round(audit.firstAuditedModelStartMs / 1000)} s after boot`
+        )
       }
       if (audit.windowOpenUptimeMs !== null && audit.windowOpenUptimeMs < QUIET_PERIOD_MS) {
-        failures.push(`boot ${n}: the maintenance window opened ${Math.round(audit.windowOpenUptimeMs / 1000)} s after boot`)
+        failures.push(
+          `boot ${n}: the maintenance window opened ${Math.round(audit.windowOpenUptimeMs / 1000)} s after boot`
+        )
       }
       if (n > 1 && audit.prevShutdown !== 'clean') failures.push(`boot ${n}: the previous launch did not end cleanly`)
     }
@@ -358,7 +381,7 @@ export function blockedControl(refused, detail = {}) {
     refused,
     censusMeaningful: false,
     note: 'No app path started llama-server on this runner, so the 120-s census could not be shown to be meaningful.',
-    unblock: 'Run on a host where window.toto.localPrewarm or a local suggest request starts the bundled model.',
+    unblock: 'Run on a host where a local suggest request starts the bundled model.',
     ...detail
   }
 }
@@ -382,7 +405,8 @@ export function parseArgs(argv) {
     if (rest[i] === '--relaunches') launches = Number(rest[++i])
     else throw new Precondition(USAGE)
   }
-  if (!Number.isInteger(launches) || launches < MIN_LAUNCHES) throw new Precondition(`--relaunches must be an integer of at least ${MIN_LAUNCHES}.`)
+  if (!Number.isInteger(launches) || launches < MIN_LAUNCHES)
+    throw new Precondition(`--relaunches must be an integer of at least ${MIN_LAUNCHES}.`)
   return { mode: 'packaged', appPath, reportPath, launches }
 }
 
@@ -477,7 +501,11 @@ function hostMemory() {
     availableBytes = null
   }
   const available = availableBytes ?? freemem()
-  return { totalmemBytes: totalmem(), availableBytes: available, prewarmFloorPasses: available / 1024 ** 3 >= PREWARM_MIN_FREE_RAM_GB }
+  return {
+    totalmemBytes: totalmem(),
+    availableBytes: available,
+    prewarmFloorPasses: available / 1024 ** 3 >= PREWARM_MIN_FREE_RAM_GB
+  }
 }
 
 async function withTotoPage(port, timeoutMs, fn) {
@@ -549,30 +577,32 @@ async function quitCleanly({ port, child, exit, installRoot }) {
 }
 
 /**
- * After the last census window: start the bundled model through window.toto.localPrewarm, then, if that path
- * starts nothing (its free-RAM floor, or any other refusal), through an explicit local suggest request.
+ * After the last census window: start the bundled model through an explicit local suggest request.
  */
 async function positiveControl({ port, mainPid, installRoot, profile, auditFrom }) {
   const memory = hostMemory()
   const running = () => {
     const table = listProcesses('darwin')
-    return ownedProcesses(table, { mainPid, installRoot, platform: 'darwin' }).some((entry) => entry.role === 'llama-server')
+    return ownedProcesses(table, { mainPid, installRoot, platform: 'darwin' }).some(
+      (entry) => entry.role === 'llama-server'
+    )
   }
   const alreadyRunning = running()
   const refused = []
   const paths = [
-    {
-      name: 'window.toto.localPrewarm',
-      timeoutMs: CONTROL_PREWARM_TIMEOUT_MS,
-      start: (page) => page.evaluate(() => window.toto.localPrewarm('ex-suite positive control'))
-    },
     {
       name: 'window.toto.ask (suggest, local route)',
       timeoutMs: CONTROL_ASK_TIMEOUT_MS,
       start: (page) =>
         page.evaluate(() => {
           window.toto
-            .ask({ id: `ex-suite-control-${Date.now()}`, mode: 'suggest', prompt: '', transcript: 'THEM: hello there', history: [] })
+            .ask({
+              id: `ex-suite-control-${Date.now()}`,
+              mode: 'suggest',
+              prompt: '',
+              transcript: 'THEM: hello there',
+              history: []
+            })
             .catch(() => undefined)
         })
     }
@@ -616,7 +646,10 @@ async function runLaunch({ boot, last, executable, installRoot, profile, meeting
   const port = await freeLoopbackPort()
   const auditFrom = readAudit(profile).length
   const spawnedAt = Date.now()
-  const child = spawn(executable, [`--remote-debugging-port=${port}`], { env: launchEnv(process.env, profile), stdio: 'ignore' })
+  const child = spawn(executable, [`--remote-debugging-port=${port}`], {
+    env: launchEnv(process.env, profile),
+    stdio: 'ignore'
+  })
   const exit = { settled: false, code: null }
   child.once('exit', (code) => Object.assign(exit, { settled: true, code }))
   child.once('error', () => Object.assign(exit, { settled: true }))
@@ -631,7 +664,16 @@ async function runLaunch({ boot, last, executable, installRoot, profile, meeting
   }
   sample()
   const timer = setInterval(sample, SAMPLE_INTERVAL_MS)
-  const result = { boot, readyMs: null, durationMs: null, settleMs: null, census: null, audit: null, quit: null, control: null }
+  const result = {
+    boot,
+    readyMs: null,
+    durationMs: null,
+    settleMs: null,
+    census: null,
+    audit: null,
+    quit: null,
+    control: null
+  }
   // The same object the finally block completes (census, audit), so an early return still reports both.
   const fail = (failure) => Object.assign(result, { failure })
   const bootRecords = () => readAudit(profile).slice(auditFrom)
@@ -650,14 +692,17 @@ async function runLaunch({ boot, last, executable, installRoot, profile, meeting
     result.readyMs = Date.now() - spawnedAt
 
     if (boot === 1) {
-      const folder = await withTotoPage(port, 60_000, (page) => page.evaluate(async () => (await window.toto.getSettings()).resolvedMeetingsFolder))
+      const folder = await withTotoPage(port, 60_000, (page) =>
+        page.evaluate(async () => (await window.toto.getSettings()).resolvedMeetingsFolder)
+      )
       let same = false
       try {
         same = folder.reached && realpathSync.native(folder.value) === meetingsReal
       } catch {
         same = false
       }
-      if (!same) throw new Precondition('The app did not open the seeded meetings folder, so its ledger was never measured.')
+      if (!same)
+        throw new Precondition('The app did not open the seeded meetings folder, so its ledger was never measured.')
     }
 
     await waitFor(() => exit.settled || Date.now() - spawnedAt >= LAUNCH_MIN_MS, LAUNCH_MIN_MS, 500)
@@ -667,15 +712,19 @@ async function runLaunch({ boot, last, executable, installRoot, profile, meeting
     const settleStart = Date.now()
     let stamp = ledgerStamp(meetingsFolder)
     let quietSince = Date.now()
-    await waitFor(() => {
-      const now = ledgerStamp(meetingsFolder)
-      if (now !== stamp) {
-        stamp = now
-        quietSince = Date.now()
-      }
-      const windowOpen = bootAudit(bootRecords(), spawnedAt).windowOpenUptimeMs !== null
-      return exit.settled || (windowOpen && Date.now() - quietSince >= LEDGER_QUIET_MS)
-    }, SETTLE_TIMEOUT_MS, 500)
+    await waitFor(
+      () => {
+        const now = ledgerStamp(meetingsFolder)
+        if (now !== stamp) {
+          stamp = now
+          quietSince = Date.now()
+        }
+        const windowOpen = bootAudit(bootRecords(), spawnedAt).windowOpenUptimeMs !== null
+        return exit.settled || (windowOpen && Date.now() - quietSince >= LEDGER_QUIET_MS)
+      },
+      SETTLE_TIMEOUT_MS,
+      500
+    )
     result.settleMs = Date.now() - settleStart
     if (exit.settled) return fail(EXITED_EARLY)
 
@@ -718,7 +767,8 @@ async function runPackaged({ appPath, reportPath, launches }) {
   let root = null
   try {
     if (process.platform !== 'darwin') throw new Precondition('The packaged EX suite runs on macOS only.')
-    if (!appPath.endsWith('.app') || !existsSync(appPath)) throw new Precondition('The installed app is not a .app bundle.')
+    if (!appPath.endsWith('.app') || !existsSync(appPath))
+      throw new Precondition('The installed app is not a .app bundle.')
     const installRoot = realpathSync.native(appPath)
     const executable = join(installRoot, 'Contents', 'MacOS', basename(installRoot, '.app'))
     if (!existsSync(executable)) throw new Precondition('The app bundle has no executable.')
@@ -732,7 +782,15 @@ async function runPackaged({ appPath, reportPath, launches }) {
     report.host = hostMemory()
     const snapshots = []
     for (let boot = 1; boot <= launches; boot++) {
-      const launch = await runLaunch({ boot, last: boot === launches, executable, installRoot, profile, meetingsFolder, meetingsReal })
+      const launch = await runLaunch({
+        boot,
+        last: boot === launches,
+        executable,
+        installRoot,
+        profile,
+        meetingsFolder,
+        meetingsReal
+      })
       if (launch.control) {
         report.control = launch.control
         delete launch.control
@@ -786,7 +844,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   main().then(
     (code) => process.exit(code),
     (error) => {
-      console.error(`[ex-suite] ${error instanceof Precondition ? error.message : error?.name ?? 'Error'}`)
+      console.error(`[ex-suite] ${error instanceof Precondition ? error.message : (error?.name ?? 'Error')}`)
       process.exit(error instanceof Precondition ? 2 : 1)
     }
   )

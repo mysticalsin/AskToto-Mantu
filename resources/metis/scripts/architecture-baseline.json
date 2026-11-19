@@ -15,7 +15,6 @@
     "src/main/application-discovery.ts": 1,
     "src/main/application-intents.ts": 1,
     "src/main/features/meetings/meeting-public-projection.ts": 1,
-    "src/main/llm/prewarm.ts": 1,
     "src/main/operator-test-keypair.ts": 1,
     "src/renderer/src/components/CommandListeningPill.tsx": 1,
     "src/renderer/src/components/ControlBar.tsx": 1,
@@ -44,7 +43,7 @@
     "src/main/brain/store.ts": 1061,
     "src/main/cli.ts": 1694,
     "src/main/import-jobs.ts": 999,
-    "src/main/index.ts": 9363,
+    "src/main/index.ts": 9358,
     "src/main/store.ts": 1339,
     "src/main/transcripts.ts": 968,
     "src/renderer/src/App.tsx": 4480,
@@ -58,7 +57,7 @@
     "src/renderer/src/features/settings/DustSetup.tsx": 911,
     "src/renderer/src/features/settings/SettingsRoot.tsx": 961,
     "src/renderer/src/lib/listen.ts": 2936,
-    "src/shared/ipc.ts": 2124
+    "src/shared/ipc.ts": 2121
   },
   "FF-05a": {
     "src/main/apple-speech.ts": 2,
@@ -298,7 +297,7 @@
     "src/shared/reset-time.test.ts": 2
   },
   "FF-09": {
-    "src/main/index.ts": 101
+    "src/main/index.ts": 100
   },
   "FF-10": {
     "src/main/apple-speech.ts": 1,

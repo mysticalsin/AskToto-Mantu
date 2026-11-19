@@ -152,8 +152,7 @@ export function streamOpenAI(opts: StreamOptions): StreamHandle {
     // Inner function: build params + run the streaming loop. `includeUsage` controls whether
     // stream_options.include_usage is sent — some providers 400 on it, triggering a retry without it.
     const wantCache =
-      isOpenAICloudCacheEligible(opts.providerId, opts.kind, !!opts.llamaSlotOptions) &&
-      !cacheUnsupported.has(cacheEndpointKey(opts))
+      isOpenAICloudCacheEligible(opts.providerId, opts.kind, false) && !cacheUnsupported.has(cacheEndpointKey(opts))
     const doStream = async (
       includeUsage: boolean,
       includeEffort: boolean,
@@ -197,15 +196,6 @@ export function streamOpenAI(opts: StreamOptions): StreamHandle {
         params.max_tokens = maxTokens
       }
       if (!fixedTemperature) params.temperature = opts.temperature
-      // llama-server per-slot prompt-cache pinning (PLAN.md §4.3) — an explicit two-key copy, never a
-      // spread, so this narrow carrier can never smuggle extra fields (messages/model/stream) through it.
-      // No caller sets llamaSlotOptions now that the local runtime is gone, so this is a no-op and request
-      // bodies stay byte-identical to before this field existed.
-      if (opts.llamaSlotOptions) {
-        if (opts.llamaSlotOptions.id_slot !== undefined) params.id_slot = opts.llamaSlotOptions.id_slot
-        if (opts.llamaSlotOptions.cache_prompt !== undefined) params.cache_prompt = opts.llamaSlotOptions.cache_prompt
-      }
-
       type ChatStream = AsyncIterable<{
         choices?: { delta?: { content?: string; reasoning_content?: string }; finish_reason?: unknown }[]
         usage?: unknown

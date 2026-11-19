@@ -82,13 +82,6 @@ export interface StreamOptions {
   req: AskStart
   handlers: StreamHandlers
   /**
-   * llama-server-only per-slot prompt-cache pinning (PLAN.md §4.3/§4.4). No caller sets this now that the
-   * local runtime is gone; openai.ts copies EXACTLY these two keys into the request params when present (never a generic
-   * spread), so no caller can use it to smuggle extra fields into the request body. Every other provider
-   * leaves it undefined and its request body is byte-identical to before this field existed.
-   */
-  llamaSlotOptions?: { id_slot?: number; cache_prompt?: boolean }
-  /**
    * OpenAI-compatible `response_format`. Set ONLY by brain/ingest.ts for the on-device extraction call
    * (MQA-100): llama-server turns it into a GBNF grammar and masks any token that would break JSON
    * syntax, so a small model cannot return an unterminated object. Undefined everywhere else, so every

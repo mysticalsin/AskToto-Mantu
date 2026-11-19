@@ -114,7 +114,6 @@ jobs:
           -App "$env:RUNNER_TEMP\hk-w-install\Metis.exe"
           -OutDir hk-w-output
           -Cycles ${{ inputs.cycles }}
-          -PrewarmScript scripts/qa/hk-w-prewarm.mjs
       - name: Summarize the verdict
         run: |
           node scripts/qa/hk-w-report.mjs hk-w-output/hk-w.json hk-w-output/hk-w-summary.json

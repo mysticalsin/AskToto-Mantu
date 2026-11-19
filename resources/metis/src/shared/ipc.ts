@@ -326,9 +326,6 @@ export const IPC = {
   asrModelState: 'asrModel:state',
   asrModelFetch: 'asrModel:fetch',
   asrModelRemove: 'asrModel:remove',
-  // Live-meeting pre-warm (PLAN.md §4.4): a debounced transcript tail, fire-and-forget, so the sidecar's
-  // per-slot KV cache stays hot between real suggest requests. See LocalPrewarmPayloadSchema.
-  localPrewarm: 'local:prewarm',
   // M2-0430: Apple engine status for Settings, and the renderer's content-free post-meeting spans.
   localAppleEngineStatus: 'local:appleEngineStatus',
   writeupSpan: 'writeup:span',

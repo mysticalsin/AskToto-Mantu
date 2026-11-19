@@ -7194,11 +7194,6 @@ function registerIpc(): void {
     return { ok: true }
   })
 
-  // No on-device model to warm: the renderer's pre-warm call is accepted from the main window and ignored.
-  ipcMain.handle(IPC.localPrewarm, (e) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return
-  })
   registerWriteupIpc(assertMainWindow)
 
   // --- Screen capture ---

@@ -22,11 +22,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
-import { chromium } from 'playwright-core'
 
 const QA_BUNDLE_ID = 'com.mantu.asktoto.qa'
 const MAIN_PID_TIMEOUT_MS = 30_000
-const LLAMA_SERVER_TIMEOUT_MS = 120_000
 const RELAUNCH_CLICK_TIMEOUT_MS = 15_000
 const RELAUNCH_CLICK_INTERVAL_MS = 500
 const OLD_MAIN_EXIT_TIMEOUT_MS = 15_000
@@ -208,58 +206,6 @@ function countByClass(processes, bundle) {
   return counts
 }
 
-async function findTotoPage(browser) {
-  for (const context of browser.contexts()) {
-    for (const page of context.pages()) {
-      try {
-        if (await page.evaluate(() => typeof window.toto !== 'undefined')) return page
-      } catch {
-        /* not the toto page, or it navigated mid-check */
-      }
-    }
-  }
-  return null
-}
-
-/** Connects over CDP and finds the page exposing `window.toto`, retrying the connect itself as well as the
- *  page search within one deadline: right after `open -n`, the remote-debugging port is not yet guaranteed
- *  to be listening, so `connectOverCDP` can throw on the first attempts, and the page is almost never ready
- *  the instant the port opens either. Returns the still-open browser and page for the caller to use and
- *  then close; a connection that yields no page is closed before the next attempt. */
-async function connectAndFindTotoPage(port, timeoutMs, intervalMs = 500) {
-  return waitFor(async () => {
-    let browser
-    try {
-      browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`)
-      const page = await findTotoPage(browser)
-      if (page) return { browser, page }
-      await browser.close()
-    } catch {
-      if (browser) await browser.close().catch(() => {})
-    }
-    return undefined
-  }, timeoutMs, intervalMs)
-}
-
-async function prewarmAndWaitForLlamaServer(port, mainPid, bundle) {
-  const found = await connectAndFindTotoPage(port, MAIN_PID_TIMEOUT_MS, 500)
-  if (!found) throw new Precondition('No page exposing window.toto was found over CDP.')
-  try {
-    await found.page.evaluate(() => window.toto.localPrewarm('M2-0026 fault proof'))
-  } finally {
-    await found.browser.close()
-  }
-  const descendants = await waitFor(
-    () => {
-      const matches = descendantsOf(ps(), mainPid).filter((proc) => classify(proc.command, bundle) === 'llama-server')
-      return matches.length ? matches : undefined
-    },
-    LLAMA_SERVER_TIMEOUT_MS,
-    500
-  )
-  return Boolean(descendants)
-}
-
 async function clickRelaunchButton(mainPid) {
   const script = `tell application "System Events" to click button "Relaunch Métis" of window 1 of (first process whose unix id is ${mainPid})`
   const deadline = Date.now() + RELAUNCH_CLICK_TIMEOUT_MS
@@ -290,9 +236,13 @@ async function main() {
     if (!appName) throw new Precondition('The zip contains no .app bundle.')
     const bundle = join(extractDir, appName)
 
-    const bundleId = execFileSync('plutil', ['-extract', 'CFBundleIdentifier', 'raw', join(bundle, 'Contents', 'Info.plist')], {
-      encoding: 'utf8'
-    }).trim()
+    const bundleId = execFileSync(
+      'plutil',
+      ['-extract', 'CFBundleIdentifier', 'raw', join(bundle, 'Contents', 'Info.plist')],
+      {
+        encoding: 'utf8'
+      }
+    ).trim()
     if (bundleId !== QA_BUNDLE_ID) {
       throw new Precondition(`Refusing to fault a non-QA identity (${bundleId}). SIGUSR2 has no hook to catch it.`)
     }
@@ -309,7 +259,9 @@ async function main() {
     try {
       execFileSync('osascript', ['-e', 'tell application "System Events" to count processes'], { stdio: 'ignore' })
     } catch {
-      throw new Precondition('System Events GUI scripting is unavailable — grant Accessibility to the runner (M2-0007).')
+      throw new Precondition(
+        'System Events GUI scripting is unavailable — grant Accessibility to the runner (M2-0007).'
+      )
     }
 
     const phases = []
@@ -319,11 +271,6 @@ async function main() {
     const launched = await waitFor(() => findMainPid(bundle), MAIN_PID_TIMEOUT_MS, 500)
     if (!launched) throw new Failure('The QA build never reached a main process within 30s.')
     const oldMain = launched
-
-    const gotLlama = await prewarmAndWaitForLlamaServer(args.port, oldMain.pid, bundle)
-    if (!gotLlama) {
-      throw new Precondition('No llama-server appeared within 120s — seed the profile with the local model (M2-0007).')
-    }
 
     const before = descendantsOf(ps(), oldMain.pid)
     const faultedAt = Date.now()
@@ -342,18 +289,18 @@ async function main() {
       path: 'onFatal-relaunch',
       owned: countByClass(before, bundle),
       oldMainExitMs,
-      survivors: survivors(before, censusAfterRelaunch).map((proc) => ({ pid: proc.pid, class: classify(proc.command, bundle) })),
-      strays: strays(censusAfterRelaunch, bundle).map((proc) => ({ pid: proc.pid, class: classify(proc.command, bundle) })),
+      survivors: survivors(before, censusAfterRelaunch).map((proc) => ({
+        pid: proc.pid,
+        class: classify(proc.command, bundle)
+      })),
+      strays: strays(censusAfterRelaunch, bundle).map((proc) => ({
+        pid: proc.pid,
+        class: classify(proc.command, bundle)
+      })),
       relaunched: true
     })
 
     // --- Phase 2: SIGTERM -> will-quit, on the relaunched instance -------------------------------------
-    let llamaServer = false
-    try {
-      llamaServer = await prewarmAndWaitForLlamaServer(args.port, relaunched.pid, bundle)
-    } catch {
-      llamaServer = false
-    }
     const beforeSigterm = descendantsOf(ps(), relaunched.pid)
     process.kill(relaunched.pid, 'SIGTERM')
     await waitFor(() => !isAlive(relaunched.pid), SIGTERM_EXIT_TIMEOUT_MS, 250)
@@ -363,9 +310,14 @@ async function main() {
     phases.push({
       path: 'sigterm-will-quit',
       owned: countByClass(beforeSigterm, bundle),
-      llamaServer,
-      survivors: survivors(beforeSigterm, censusAfterSigterm).map((proc) => ({ pid: proc.pid, class: classify(proc.command, bundle) })),
-      strays: strays(censusAfterSigterm, bundle).map((proc) => ({ pid: proc.pid, class: classify(proc.command, bundle) }))
+      survivors: survivors(beforeSigterm, censusAfterSigterm).map((proc) => ({
+        pid: proc.pid,
+        class: classify(proc.command, bundle)
+      })),
+      strays: strays(censusAfterSigterm, bundle).map((proc) => ({
+        pid: proc.pid,
+        class: classify(proc.command, bundle)
+      }))
     })
 
     const failed = phases.some((phase) => phase.survivors.length || phase.strays.length)
