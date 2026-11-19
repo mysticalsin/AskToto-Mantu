@@ -21,9 +21,11 @@ interface ListeningStateDependencies<Event> {
 
 /**
  * Main's listening state changing is the one thing that ends a recording, so the recording session follows it here.
- * Returns the state it was given so the single place that holds the state can assign through it.
+ * Returns the state it was given so the single place that holds the state can assign through it. A start is left to
+ * the accepted start below, which alone knows the meeting main admitted.
  */
 export function noteListening(on: boolean): boolean {
+  if (!on) noteRecording(false)
   return on
 }
 
@@ -72,7 +74,7 @@ export function createListeningStateHandler<Event>(
     dependencies.setListeningActive(on)
     dependencies.setTrayRecording(on)
     dependencies.setRecordingPowerSaveBlock(on)
-    noteRecording(on)
+    noteRecording(on, undefined, parsed.data.startedAt)
     if (on) {
       startAudit('transition', 'accepted')
       dependencies.onMeetingStart()

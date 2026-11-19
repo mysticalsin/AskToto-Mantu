@@ -2,7 +2,11 @@ import type { App, IpcMain } from 'electron'
 import { createCoachAnalyzeFn, type CoachCallDeps } from '../features/live-coach/coach-call'
 import { createCoachConsent, type CoachConsent } from '../features/live-coach/consent-store'
 import { loadQaHarness } from '../features/live-coach/qa-harness-loader'
-import { consentForRecording, recordingStartedAt } from '../features/live-coach/recording-session'
+import {
+  consentForRecording,
+  isRecordingMeetingKey,
+  recordingStartedAt
+} from '../features/live-coach/recording-session'
 import { registerLiveCoachIpc } from '../ipc/live-coach-ipc'
 import type { AuthorizeSender } from '../ipc/sender-auth'
 import { decryptSecret, encryptSecret } from '../secrets'
@@ -41,7 +45,8 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
   const consent = consentForRecording(
     deps.consent ??
       createCoachConsent(host.app.getPath('userData'), host.ownerSession, { seal: encryptSecret, open: decryptSecret }),
-    () => (harnessLoaded ? 0 : recordingStartedAt())
+    () => (harnessLoaded ? 0 : recordingStartedAt()),
+    (meetingKey) => harnessLoaded || isRecordingMeetingKey(meetingKey)
   )
   registerLiveCoachIpc({
     ipcMain,
