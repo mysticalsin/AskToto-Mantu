@@ -1,5 +1,5 @@
 import { COACH_DIGEST_MAX_CHARS } from './analysis'
-import type { BriefFact, CoachBrief } from './brief'
+import { BRIEF_QUESTION, type BriefFact, type CoachBrief } from './brief'
 import { LIVE_COACH_COPY } from './copy'
 import type { CoachState } from './engine'
 import type { CoachCue, CueLine } from './types'
@@ -8,6 +8,8 @@ import type { CoachCue, CueLine } from './types'
 export const CONTEXT_EVERY_MS = 5 * 60_000
 /** Context cue keys all start with this, so they can be told from every other cue. */
 export const CONTEXT_KEY_PREFIX = 'context:'
+/** A concern in the brief has a question but never a cue, so it has a key only to be marked taken. */
+const objectionKey = (index: number): string => `${CONTEXT_KEY_PREFIX}objection:${index}`
 
 /** Below every other cue type (discovery is 10), so a context line never beats a pace, clarity, commitment or close cue. */
 const CONTEXT_PRIORITY = 5
@@ -79,23 +81,33 @@ export function contextLine(brief: CoachBrief | null, state: CoachState): CueLin
 }
 
 /**
- * The brief's own question for the first open commitment whose line has not been offered. It is one of the
- * brief's fixed-template questions, never new wording.
+ * The brief's own question for the first open commitment whose line has not been offered, then for the first concern
+ * not yet used. It is the fixed-template question built for that one fact, never new wording and never a search of the
+ * question list for the fact's words.
  */
 export function contextQuestion(brief: CoachBrief | null, state: CoachState): string | null {
   if (!brief || state.status !== 'on') return null
   const taken = takenKeys(state)
   for (const c of openCommitments(brief, state)) {
     if (taken.has(c.key)) continue
-    const question = brief.questions.find((q) => q.includes(c.fact.text))
-    if (question) return question
+    const question = BRIEF_QUESTION[c.by](c.fact)
+    if (brief.questions.includes(question)) return question
+  }
+  for (const [i, concern] of brief.objections.entries()) {
+    if (taken.has(objectionKey(i))) continue
+    const question = BRIEF_QUESTION.objection(concern)
+    if (brief.questions.includes(question)) return question
   }
   return null
 }
 
-/** Every context key the brief could make, one per commitment. */
+/** Every context key the brief could make: one per commitment, then one per concern. */
 export function contextKeysOf(brief: CoachBrief | null): string[] {
-  return brief ? brief.commitments.map((_, i) => `${CONTEXT_KEY_PREFIX}${i}`) : []
+  if (!brief) return []
+  return [
+    ...brief.commitments.map((_, i) => `${CONTEXT_KEY_PREFIX}${i}`),
+    ...brief.objections.map((_, i) => objectionKey(i))
+  ]
 }
 
 /**
@@ -131,7 +143,7 @@ export function contextOffer(
   }
 }
 
-const OWNER_LABEL = { you: 'You promised', them: 'They promised', other: 'Also promised' } as const
+const OWNER_LABEL = { you: 'You promised', them: 'They promised' } as const
 
 /**
  * The company and the open commitments as short lines of plain data for the model check. Only these two parts of the
@@ -141,7 +153,10 @@ export function briefDigest(brief: CoachBrief | null): string | null {
   if (!brief) return null
   const lines = [
     ...(brief.company ? [`Company: ${oneLine(brief.company)}`] : []),
-    ...brief.commitments.map(({ by, fact }) => `${OWNER_LABEL[by]}: ${oneLine(fact.text)}`)
+    // A third person's promise is for the screen only: their name is never sent to the model.
+    ...brief.commitments.flatMap(({ by, fact }) =>
+      by === 'other' ? [] : [`${OWNER_LABEL[by]}: ${oneLine(fact.text)}`]
+    )
   ]
   const kept: string[] = []
   let size = 0

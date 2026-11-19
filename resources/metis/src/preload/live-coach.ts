@@ -1,6 +1,7 @@
 import type { IpcRenderer } from 'electron'
 import {
   CoachAnalyzeResultSchema,
+  CoachModelReadyReplySchema,
   CoachOrgStatusSchema,
   LIVE_COACH_IPC,
   type CoachAnalyzeRequest,
@@ -143,7 +144,12 @@ export function createLiveCoachPreloadApi(
         }
       },
       async modelReady() {
-        return false
+        try {
+          const parsed = CoachModelReadyReplySchema.safeParse(await ipc.invoke(LIVE_COACH_IPC.modelReady))
+          return parsed.success && parsed.data.ready
+        } catch {
+          return false
+        }
       },
       async orgCoachingOff() {
         try {

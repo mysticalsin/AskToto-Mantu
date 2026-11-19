@@ -10,6 +10,7 @@ import { CueCard } from './CueCard'
  */
 export function LiveCoachPanel({
   state,
+  aiReady,
   onDone,
   onNotUseful
 }: {
@@ -24,13 +25,21 @@ export function LiveCoachPanel({
   const question = nextQuestion(state)
   const followUps = followUpCount(state)
   const listening = state.status === 'on' && !cue
-  const modelOff = state.modelAttempted && !state.modelAvailable
-  if (!cue && !question && followUps === 0 && !listening && !modelOff) return null
+  // Main said no AI is ready: that is the reason, so the "checks are off" line (a check was tried and failed) stays out.
+  const noAi = aiReady === false
+  const modelOff = state.modelAttempted && !state.modelAvailable && !noAi
+  const micOnly = state.status === 'on' && !state.farSideHeard
+  if (!cue && !question && followUps === 0 && !listening && !modelOff && !noAi && !micOnly) return null
   const copy = LIVE_COACH_COPY
   return (
-    <div data-live-coach-panel className="no-drag flex flex-col gap-3 rounded-[14px] bg-white/[0.04] px-4 py-3.5">
+    <div data-live-coach-panel className="no-drag flex flex-col gap-3 rounded-[14px] px-4 py-3.5">
       {cue && <CueCard key={cue.id} cue={cue} onDone={onDone} onNotUseful={onNotUseful} />}
       {listening && <p className="text-[12px] text-[color:var(--color-ink-2)]">{copy.idle}</p>}
+      {micOnly && (
+        <p data-live-coach-mic-only className="text-[12px] text-[color:var(--color-ink-2)]">
+          {copy.micOnly}
+        </p>
+      )}
       {question && (
         <div className="flex flex-col gap-1">
           <span className="text-[11px] font-medium tracking-wide text-[color:var(--color-ink-2)]">
@@ -42,6 +51,11 @@ export function LiveCoachPanel({
       {followUps > 0 && (
         <p className="text-[12px] text-[color:var(--color-ink-2)]">
           {followUps === 1 ? copy.followUpsOne : copy.followUps.replace('{n}', String(followUps))}
+        </p>
+      )}
+      {noAi && (
+        <p data-live-coach-no-ai className="text-[12px] text-[color:var(--color-ink-2)]">
+          {copy.noAi}
         </p>
       )}
       {modelOff && (

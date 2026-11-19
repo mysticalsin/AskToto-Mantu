@@ -98,12 +98,21 @@ export function LiveCoachMount({
   }
   if (state.status === 'off') return null
   return (
-    <section aria-label={LIVE_COACH_COPY.settings.title} className="no-drag flex w-full flex-col gap-2">
+    <section
+      aria-label={LIVE_COACH_COPY.settings.title}
+      className="live-coach-surface no-drag flex w-full flex-col gap-2"
+    >
       {statusRow(state.status, coach)}
       {placement === 'top' ? (
         <LiveCoachStrip state={state} onDone={coach.done} onNotUseful={coach.notUseful} />
       ) : (
-        <LiveCoachPanel variant="dock" state={state} onDone={coach.done} onNotUseful={coach.notUseful} />
+        <LiveCoachPanel
+          variant="dock"
+          state={state}
+          aiReady={coach.aiReady}
+          onDone={coach.done}
+          onNotUseful={coach.notUseful}
+        />
       )}
       {privacyRow(contentProtection, onOpenPrivacySettings)}
     </section>

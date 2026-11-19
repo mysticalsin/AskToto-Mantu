@@ -10,8 +10,13 @@ export const LIVE_COACH_IPC = {
   consentSet: 'live-coach:consent-set',
   briefGet: 'live-coach:brief-get',
   briefRefresh: 'live-coach:brief-refresh',
-  briefInProgress: 'live-coach:brief-in-progress'
+  briefInProgress: 'live-coach:brief-in-progress',
+  modelReady: 'live-coach:model-ready'
 } as const
+
+/** Whether the coach's model check could be sent anywhere right now. Main decides: it owns the router and the policy. */
+export const CoachModelReadyReplySchema = z.object({ ready: z.boolean() }).strict()
+export type CoachModelReadyReply = z.infer<typeof CoachModelReadyReplySchema>
 
 /** Whether the organisation has turned coaching off. The overlay cannot read the governance status, so main answers. */
 export const CoachOrgStatusSchema = z.object({ coachingOff: z.boolean() }).strict()

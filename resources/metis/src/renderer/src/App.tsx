@@ -567,7 +567,7 @@ export function App(): JSX.Element {
     error: listen.error,
     recognizerLive: listen.ready || listen.loading,
     meetingStartMs: meetingStartRef.current,
-    plannedEndMs: null,
+    captureDegraded: listen.captureDegraded,
     settings,
     orgCoachingOff
   })

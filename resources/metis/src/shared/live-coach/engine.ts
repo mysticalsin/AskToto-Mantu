@@ -55,8 +55,8 @@ export interface CoachInput {
   quiet: boolean
   userPaused: boolean
   health: TranscriptHealth
-  /** The other side of the call is being captured. Absent counts as heard. */
-  farSideHeard?: boolean
+  /** The other side of the call is being captured. When it is not, the talk share and the monologue say nothing true. */
+  farSideHeard: boolean
 }
 
 export function initialCoachState(): CoachState {
@@ -178,8 +178,10 @@ export function coachStep(previous: CoachState, input: CoachInput): CoachState {
   const read = ingest(state, input.lines)
   const speech = speechLines(input.lines)
   const pace = paceSignals(input.lines, input.nowMs)
-  const youShare = input.nowMs - input.meetingStartMs < SHARE_MIN_AGE_MS ? null : pace.youShare5m
-  const offers = offersFor(input, speech, read, state, { monologueMs: pace.monologueMs, youShare })
+  // With no far side heard, "you" is the only voice there is: neither a share nor a monologue means anything.
+  const monologueMs = input.farSideHeard ? pace.monologueMs : 0
+  const youShare = input.farSideHeard && input.nowMs - input.meetingStartMs >= SHARE_MIN_AGE_MS ? pace.youShare5m : null
+  const offers = offersFor(input, speech, read, state, { monologueMs, youShare })
   const arbiter = arbiterStep(
     state.arbiter,
     { type: 'offer', cues: offers, nowMs: input.nowMs, quiet: input.quiet || status !== 'on' },
@@ -191,12 +193,12 @@ export function coachStep(previous: CoachState, input: CoachInput): CoachState {
     checklist: read.checklist,
     captures: read.captures,
     youShare,
-    monologueMs: pace.monologueMs,
+    monologueMs,
     processedCount: read.processedCount,
     modelAvailable: state.modelAvailable,
     modelAttempted: state.modelAttempted,
     brief: state.brief,
-    farSideHeard: state.farSideHeard
+    farSideHeard: input.farSideHeard
   }
 }
 

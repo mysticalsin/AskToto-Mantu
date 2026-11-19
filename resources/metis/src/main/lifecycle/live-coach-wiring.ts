@@ -1,6 +1,6 @@
 import type { App, IpcMain } from 'electron'
 import type { BriefService } from '../features/live-coach/brief-service'
-import { createCoachAnalyzeFn, type CoachCallDeps } from '../features/live-coach/coach-call'
+import { coachModelReady, createCoachAnalyzeFn, type CoachCallDeps } from '../features/live-coach/coach-call'
 import { createCoachConsent, type CoachConsent } from '../features/live-coach/consent-store'
 import type { QaHarness } from '../features/live-coach/qa-harness'
 import { loadQaHarness } from '../features/live-coach/qa-harness-loader'
@@ -75,6 +75,7 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
     authorizeSender,
     requireAuth,
     analyze: (request, signal) => createCoachAnalyzeFn(deps.providerDeps())(request, signal),
+    modelReady: () => coachModelReady(deps.providerDeps()),
     coachingAllowed: deps.coachingAllowed,
     coachingOff: deps.coachingOff,
     consent,

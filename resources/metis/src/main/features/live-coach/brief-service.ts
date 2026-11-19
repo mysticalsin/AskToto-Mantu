@@ -1,7 +1,7 @@
 import { briefIsEmpty, composeBrief, type BriefResult, type CoachBrief } from '@shared/live-coach/brief'
 import type { SealedScope } from '../../infra/storage/sealed-scoped-store'
 import type { BrainBriefPort } from './brief-brain-port'
-import type { CounterpartSource } from './counterpart'
+import type { Counterpart, CounterpartSource } from './counterpart'
 
 /** A saved brief may be shown again for this long. A meeting marked confidential in between must not outlive it. */
 export const BRIEF_CACHE_FRESH_MS = 60_000
@@ -45,6 +45,11 @@ export interface BriefService {
    */
   inProgress(meetingKey: string): Promise<boolean>
 }
+
+const latestStart = (meetings: readonly Counterpart[]): Counterpart | null =>
+  meetings.reduce<Counterpart | null>((a, m) => (a === null || m.startMs > a.startMs ? m : a), null)
+const earliestStart = (meetings: readonly Counterpart[]): Counterpart | null =>
+  meetings.reduce<Counterpart | null>((a, m) => (a === null || m.startMs < a.startMs ? m : a), null)
 
 const UNAVAILABLE: BriefResult = { kind: 'unavailable' }
 const EMPTY: BriefResult = { kind: 'empty' }
@@ -92,8 +97,13 @@ export function createBriefService(deps: BriefServiceDeps): BriefService {
     async inProgress(meetingKey) {
       if (!deps.coachingAllowed() || (deps.scope && deps.scope() === null)) return false
       try {
-        const meetings = await deps.counterpart.underWay(deps.now())
-        return meetings.some((m) => m.meetingKey === meetingKey && !m.restricted)
+        const nowMs = deps.now()
+        const meetings = await deps.counterpart.underWay(nowMs)
+        // Back to back: the latest meeting that has started is the one under way. One that has not started yet (inside
+        // the early-join window) is only the answer when no earlier meeting is still open.
+        const started = meetings.filter((m) => m.startMs <= nowMs)
+        const pick = started.length > 0 ? latestStart(started) : earliestStart(meetings)
+        return pick !== null && pick.meetingKey === meetingKey && !pick.restricted
       } catch {
         return false
       }

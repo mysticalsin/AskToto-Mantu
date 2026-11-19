@@ -24,7 +24,7 @@ export function LiveCoachStrip({
     <div className="flex flex-col gap-2">
       <div
         data-live-coach-strip
-        className="no-drag flex items-center justify-between gap-3 rounded-[14px] bg-white/[0.04] px-3.5 py-2 text-[13px] text-[color:var(--color-ink)]"
+        className="no-drag flex items-center justify-between gap-3 rounded-[14px] px-3.5 py-2 text-[13px] text-[color:var(--color-ink)]"
       >
         <div className="flex min-w-0 flex-wrap items-center gap-x-2">
           {cue ? (

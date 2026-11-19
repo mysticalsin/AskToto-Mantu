@@ -99,6 +99,13 @@ function sourced(fact: BriefFact | null): BriefFact | null {
 /** `[meeting, date]` after a question, so every question can be checked against its meeting. */
 export const citation = (fact: BriefFact): string => `[${fact.source}, ${fact.date ?? 'undated'}]`
 
+/** The fixed question for one fact. The live coach asks for a fact's question by building it again, never by search. */
+export const BRIEF_QUESTION = {
+  you: (fact: BriefFact): string => `Where do we stand on what you promised: ${fact.text} ${citation(fact)}`,
+  them: (fact: BriefFact): string => `Has this arrived yet: ${fact.text} ${citation(fact)}`,
+  objection: (fact: BriefFact): string => `Did we settle this concern: ${fact.text} ${citation(fact)}`
+} as const
+
 /**
  * Builds the brief from brain facts alone, with no model. Facts without a source are dropped, lists are capped, and
  * every question is a fixed template around one cited fact, at most five in all: what you promised, what they
@@ -116,13 +123,9 @@ export function composeBrief(input: BriefInput, nowMs: number): CoachBrief {
     .filter((f): f is BriefFact => f !== null)
     .slice(0, MAX_OBJECTIONS)
   const questions = [
-    ...commitments
-      .filter((c) => c.by === 'you')
-      .map((c) => `Where do we stand on what you promised: ${c.fact.text} ${citation(c.fact)}`),
-    ...commitments
-      .filter((c) => c.by === 'them')
-      .map((c) => `Has this arrived yet: ${c.fact.text} ${citation(c.fact)}`),
-    ...objections.map((o) => `Did we settle this concern: ${o.text} ${citation(o)}`)
+    ...commitments.filter((c) => c.by === 'you').map((c) => BRIEF_QUESTION.you(c.fact)),
+    ...commitments.filter((c) => c.by === 'them').map((c) => BRIEF_QUESTION.them(c.fact)),
+    ...objections.map(BRIEF_QUESTION.objection)
   ].slice(0, BRIEF_MAX_QUESTIONS)
   return {
     meetingKey: input.meetingKey,

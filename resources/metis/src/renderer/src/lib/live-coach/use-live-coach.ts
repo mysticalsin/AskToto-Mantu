@@ -12,7 +12,13 @@ import {
   markModelUnavailable
 } from '@shared/live-coach/engine'
 import { type ConsentState, coachMayRun, meetingKeyOf } from '@shared/live-coach/consent'
-import { briefDigest, contextKeysOf, contextOffer, markContextTaken } from '@shared/live-coach/live-context'
+import {
+  CONTEXT_KEY_PREFIX,
+  briefDigest,
+  contextKeysOf,
+  contextOffer,
+  markContextTaken
+} from '@shared/live-coach/live-context'
 import { speechLines } from '@shared/live-coach/pace'
 import { CHECKLIST_ITEMS, INTENSITY } from '@shared/live-coach/types'
 import type { TranscriptLine } from '@shared/transcript-line'
@@ -27,8 +33,12 @@ const FAILURES_BEFORE_PAUSE = 2
 /** A brief older than this belongs to some earlier meeting and is not used in a call. */
 const BRIEF_MAX_AGE_MS = 60 * 60_000
 
-type CoachSettings = Pick<PublicSettings, 'liveCoach' | 'liveCoachIntensity'> &
-  Partial<Pick<PublicSettings, 'providerReady' | 'localSuggestReady' | 'localFallbackReady'>>
+/** While no AI is ready, main is asked again every this many ticks: a tool connected mid-call starts the checks. */
+const AI_RECHECK_TICKS = 15
+/** While the held brief is not the meeting under way, main is asked again every this many ticks. */
+const BRIEF_RECHECK_TICKS = 60
+
+type CoachSettings = Pick<PublicSettings, 'liveCoach' | 'liveCoachIntensity'>
 
 /** The model check's own clock: when it last ran, what it has read, and how long to leave it alone. */
 interface Checks {
@@ -47,10 +57,6 @@ const freshChecks = (): Checks => ({
   failures: 0,
   pausedUntilMs: 0
 })
-
-/** Some model could answer: a connected provider or an on-device one. With none, the check is not even tried. */
-const modelReady = (s: CoachSettings | null): boolean =>
-  s !== null && (s.providerReady === true || s.localSuggestReady === true || s.localFallbackReady === true)
 
 const NOT_ASKED: CoachState = { ...initialCoachState(), status: 'off' }
 
@@ -78,7 +84,7 @@ export interface LiveCoachInput {
   paused: boolean
   error: string | null
   meetingStartMs: number
-  plannedEndMs: number | null
+  plannedEndMs?: number | null
   settings: CoachSettings | null
   orgCoachingOff: boolean
   /** The speech recognizer is ready or loading. Absent means unknown, which is treated as live. */
@@ -102,6 +108,9 @@ function shown(s: CoachState): string {
     s.arbiter.visible?.id ?? '',
     // The next question is derived from the cues already offered, so a new offered key changes the screen.
     s.arbiter.seenKeys.length,
+    // So is a context line waiting in the queue: it takes its question out of the running while it waits.
+    s.arbiter.queue.filter((c) => c.key.startsWith(CONTEXT_KEY_PREFIX)).length,
+    s.farSideHeard,
     checks,
     s.captures.length,
     share,
@@ -153,6 +162,11 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
   const contextOffered = useRef(new Set<string>())
   /** The held brief's meeting, once main said it is the one under way. A brief of any other meeting is never used. */
   const [briefMeeting, setBriefMeeting] = useState<string | null>(null)
+  const heldKeyRef = useRef<string | null>(null)
+  const briefMeetingRef = useRef<string | null>(null)
+  /** Main's answer on whether any AI could run the model check. Null until it has answered for this meeting. */
+  const [aiReady, setAiReady] = useState<boolean | null>(null)
+  const aiReadyRef = useRef<boolean | null>(null)
 
   const publish = useCallback((next: CoachState): void => {
     const changed = shown(next) !== shown(current.current)
@@ -165,8 +179,9 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
       const cur = input.current
       const before = current.current
       if (before.status === 'off' || !coachMayRun(consentRef.current as ConsentState)) return
-      if (!modelReady(cur.settings)) {
-        if (!before.modelAttempted) publish(markModelUnavailable(before))
+      if (aiReadyRef.current !== true) {
+        // No model call until main says an AI is ready. Once it said no, the model rows read as a dash.
+        if (aiReadyRef.current === false && !before.modelAttempted) publish(markModelUnavailable(before))
         return
       }
       const c = checks.current
@@ -220,6 +235,51 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
     [publish]
   )
 
+  const applyReady = useCallback(
+    (yes: boolean): void => {
+      const was = aiReadyRef.current
+      aiReadyRef.current = yes
+      setAiReady(yes)
+      if (yes && was === false) {
+        // An AI arrived mid-call: forget the failures and the pause its absence caused, so the checks start now.
+        checks.current = freshChecks()
+        if (current.current.modelAttempted) publish({ ...current.current, modelAttempted: false })
+      }
+    },
+    [publish]
+  )
+
+  const askReady = useCallback((): void => {
+    const api = window.toto?.liveCoach
+    if (!api?.modelReady) return
+    const mine = run.current
+    void api.modelReady().then(
+      (yes) => {
+        if (run.current === mine) applyReady(yes === true)
+      },
+      () => {
+        if (run.current === mine) applyReady(false)
+      }
+    )
+  }, [applyReady])
+
+  // The brief held for the call may belong to another meeting, and the calendar moves on (back to back meetings): ask
+  // main again. A yes lets the brief in, and a no takes back one that was let in.
+  const askBriefMeeting = useCallback((): void => {
+    const key = heldKeyRef.current
+    const api = window.toto?.liveCoach
+    if (key === null || !api?.briefInProgress) return
+    const mine = run.current
+    void api.briefInProgress(key).then(
+      (yes) => {
+        if (run.current !== mine || heldKeyRef.current !== key) return
+        if (yes) setBriefMeeting(key)
+        else if (briefMeetingRef.current === key) setBriefMeeting(null)
+      },
+      () => {}
+    )
+  }, [])
+
   const step = useCallback((): void => {
     if (!coachMayRun(consentRef.current as ConsentState)) return
     const cur = input.current
@@ -229,11 +289,12 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
       lines: cur.lines,
       nowMs: now,
       meetingStartMs: cur.meetingStartMs || startedAt.current,
-      plannedEndMs: cur.plannedEndMs,
+      plannedEndMs: cur.plannedEndMs ?? null,
       intensity,
       enabled: coachEnabled(cur.settings, cur.orgCoachingOff),
       quiet: quiet.current,
       userPaused: paused.current,
+      farSideHeard: cur.captureDegraded?.side !== 'them',
       health: transcriptHealth({
         listening: cur.listening,
         capturing: cur.capturing,
@@ -309,6 +370,8 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
     paused.current = false
     contextAt.current = Number.NEGATIVE_INFINITY
     contextOffered.current.clear()
+    aiReadyRef.current = null
+    setAiReady(null)
     setUserPaused(false)
     if (!i.listening || !accepted) return
     quiet.current = true
@@ -323,8 +386,12 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
         .catch(() => {})
     }
     readQuiet()
+    let ticks = 0
     const timer = setInterval(() => {
+      ticks += 1
       readQuiet()
+      if (ticks % AI_RECHECK_TICKS === 0 && aiReadyRef.current !== true) askReady()
+      if (ticks % BRIEF_RECHECK_TICKS === 0) askBriefMeeting()
       step()
     }, TICK_MS)
     return () => {
@@ -332,7 +399,12 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
       run.current += 1
       clearInterval(timer)
     }
-  }, [i.listening, accepted, step])
+  }, [i.listening, accepted, step, askReady, askBriefMeeting])
+
+  // Whether any AI could run the model check is main's to say: once at the start, again when the settings change.
+  useEffect(() => {
+    if (i.listening && accepted) askReady()
+  }, [i.listening, accepted, i.settings, askReady])
 
   // Read the brief while no call is live, when the next meeting is near (main says so) and at the start of a call. Main
   // builds none once a call is recorded, so an answer that is not a brief keeps the one already held during a call. When
@@ -371,6 +443,8 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
   // The held brief may be for another meeting: the one before it in back-to-back calls, or the next one when this call
   // is unplanned. Main answers from the calendar whether it is the meeting under way, and only a yes lets it in.
   const heldKey = heldBrief?.meetingKey ?? null
+  heldKeyRef.current = heldKey
+  briefMeetingRef.current = briefMeeting
   useEffect(() => {
     setBriefMeeting(null)
     const api = window.toto?.liveCoach
@@ -438,8 +512,9 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
       consentNeeded,
       answerConsent,
       harness: harnessOn,
-      enabled
+      enabled,
+      aiReady
     }),
-    [exposed, done, notUseful, togglePause, userPaused, consentNeeded, answerConsent, harnessOn, enabled]
+    [exposed, done, notUseful, togglePause, userPaused, consentNeeded, answerConsent, harnessOn, enabled, aiReady]
   )
 }

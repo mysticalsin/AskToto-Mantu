@@ -94,7 +94,9 @@ function impactRow(speech: readonly TranscriptLine[]): ScoreRow {
 function listeningRow(speech: TranscriptLine[]): ScoreRow {
   const stats = talkStats(speech)
   const run = longestYouRun(speech)
-  if (stats.youShare === null || stats.youWords === 0 || run === null) return row('listening', 'none', null)
+  // With no word from the far side, a talk share is not a listening score: it only says nobody else was heard.
+  if (stats.youShare === null || stats.youWords === 0 || stats.themWords === 0 || run === null)
+    return row('listening', 'none', null)
   const { youShare, longestMonologueSec } = stats
   const level =
     youShare > 0.6 || longestMonologueSec > 120

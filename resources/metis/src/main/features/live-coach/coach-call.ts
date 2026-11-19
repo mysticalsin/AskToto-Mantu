@@ -101,9 +101,34 @@ export function coachCandidates(candidates: readonly ProviderId[]): ProviderId[]
   return [...candidates.filter(isCli), ...candidates.filter((id) => !isCli(id))]
 }
 
+/**
+ * The providers the coach may call right now, in the order it tries them. Empty when the router refuses (a local-only
+ * organisation, no policy model) or nothing is connected. The company app ships no on-device model, so `local` is never
+ * listed: the analyze call and the readiness answer both come from here and cannot disagree.
+ */
+function coachRoute(deps: CoachCallDeps): { candidates: ProviderId[] } {
+  const settings = deps.getSettings()
+  const orgAllowed = deps.getAllowedProviders()
+  const decision = routeCapability({
+    capability: 'suggest',
+    requestedTier: IMPORT_RECAP_TIER,
+    deadlineMs: DEADLINE_MS,
+    costCeiling: null,
+    localOnly: isLocalOnlyOrg(orgAllowed),
+    // The company app ships no on-device model: local is never first and never a last resort.
+    localFirstAt: () => false,
+    localLastResortAt: () => false,
+    policy: deps.getPolicy(),
+    orgAllowed,
+    cliReady: CLI_PROVIDER_IDS.some((id) => settings.cliConnected[id] === true)
+  })
+  if (decision.kind === 'unavailable') return { candidates: [] }
+  return { candidates: coachCandidates(pickImportRecapCandidates(settings, deps).filter((id) => id !== 'local')) }
+}
+
 /** True when the coach's model call could be sent somewhere the router and the organisation allow. */
-export function coachModelReady(_deps: CoachCallDeps): boolean {
-  return false
+export function coachModelReady(deps: CoachCallDeps): boolean {
+  return coachRoute(deps).candidates.length > 0
 }
 
 const NO_PROVIDER_COPY = 'No AI provider is ready for the live coach. Nothing was sent.'
@@ -115,22 +140,7 @@ export function createCoachAnalyzeFn(
   return async (request, signal) => {
     try {
       const settings = deps.getSettings()
-      const orgAllowed = deps.getAllowedProviders()
-      const decision = routeCapability({
-        capability: 'suggest',
-        requestedTier: IMPORT_RECAP_TIER,
-        deadlineMs: DEADLINE_MS,
-        costCeiling: null,
-        localOnly: isLocalOnlyOrg(orgAllowed),
-        // The company app ships no on-device model: local is never first and never a last resort.
-        localFirstAt: () => false,
-        localLastResortAt: () => false,
-        policy: deps.getPolicy(),
-        orgAllowed,
-        cliReady: CLI_PROVIDER_IDS.some((id) => settings.cliConnected[id] === true)
-      })
-      if (decision.kind === 'unavailable') return { kind: 'unavailable' }
-      const candidates = coachCandidates(pickImportRecapCandidates(settings, deps))
+      const { candidates } = coachRoute(deps)
       if (!candidates.length) return { kind: 'unavailable' }
       const text = request.lines.map((l) => `${l.speaker === 'you' ? 'You' : 'Them'}: ${l.text}`).join('\n')
       const transcript = (settings.redactSensitive ? deps.redactSecrets(text) : text).slice(0, TRANSCRIPT_MAX_CHARS)
@@ -142,7 +152,7 @@ export function createCoachAnalyzeFn(
           reqId: `coach-${request.meetingStartedAt}-${last?.t ?? 0}`,
           system: coachSystemPrompt(request.open, notes !== ''),
           transcript: notes ? `${notesBlock(notes)}${transcript}` : transcript,
-          idleMs: decision.deadlineMs,
+          idleMs: DEADLINE_MS,
           policyCapability: policyCapabilityFor('suggest') ?? 'askChat',
           candidates,
           label: 'Live coach',

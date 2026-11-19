@@ -3,6 +3,7 @@ import {
   CoachAnalyzeRequestSchema,
   LIVE_COACH_IPC,
   type CoachAnalyzeResult,
+  type CoachModelReadyReply,
   type CoachOrgStatus
 } from '@shared/live-coach/analysis'
 import {
@@ -29,7 +30,7 @@ export interface LiveCoachIpcDependencies {
   requireAuth(): boolean
   analyze: ReturnType<typeof createCoachAnalyzeFn>
   /** Whether the coach's model check could be sent anywhere right now. */
-  modelReady?(): boolean
+  modelReady(): boolean
   /** The organisation's coaching switch. Unreadable policy counts as not allowed. */
   coachingAllowed(): boolean
   /** True only when the organisation's policy is readable and turns coaching off. */
@@ -47,6 +48,7 @@ const UNAVAILABLE: CoachAnalyzeResult = { kind: 'unavailable' }
 const BRIEF_UNAVAILABLE: BriefResult = { kind: 'unavailable' }
 const NOT_IN_PROGRESS: BriefInProgressReply = { inProgress: false }
 const UNSET: ConsentReply = { state: 'unset' }
+const NOT_READY: CoachModelReadyReply = { ready: false }
 
 /**
  * The renderer's seam to the live coach model check and its consent. Order: owner sender, sign-in, the organisation's
@@ -120,5 +122,14 @@ export function registerLiveCoachIpc(deps: LiveCoachIpcDependencies): void {
     const { meetingKey, state } = parsed.data
     if (!(await deps.consent.set(meetingKey, state))) return UNSET
     return { state: await deps.consent.get(meetingKey) } satisfies ConsentReply
+  })
+  deps.ipcMain.handle(LIVE_COACH_IPC.modelReady, async (event: IpcMainInvokeEvent): Promise<CoachModelReadyReply> => {
+    owner(event, 'live-coach.model-ready')
+    if (!deps.requireAuth() || !deps.coachingAllowed()) return NOT_READY
+    try {
+      return { ready: deps.modelReady() }
+    } catch {
+      return NOT_READY
+    }
   })
 }
