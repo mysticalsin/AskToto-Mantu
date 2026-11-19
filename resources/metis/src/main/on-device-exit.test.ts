@@ -8,7 +8,12 @@ import { LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE } from '@shared/intelligence-pass'
 import { onDeviceOffPatch } from '@shared/on-device-exit'
 import type { StreamHandlers, StreamOptions, StreamHandle } from './llm/shared'
 import { clearApiKey, getSettings, readUserRaw, setApiKey, setSettings } from './store'
-import { onDeviceOnlyRequested, storedAskedForOnDevice } from './on-device-intent'
+import {
+  onDeviceKeysHeld,
+  onDeviceKeysHeldNow,
+  onDeviceOnlyRequested,
+  storedAskedForOnDevice
+} from './on-device-intent'
 import { startRebuild } from './brain/ingest'
 import { useStorageForTests } from './infra/storage/meetings-storage'
 import { settleBrainWritesForTests } from './test-helpers/settle-brain-writes'
@@ -98,5 +103,66 @@ describe('Use Company AI instead: the settings write that ends the on-device ref
 
     expect(result.error).toBeUndefined()
     expect(createStreamMock).toHaveBeenCalled()
+  })
+
+  it('a locked key that is already safe does not hold the profile on-device', () => {
+    storeProfile('local routing')
+    writeFileSync(
+      join(userData, 'managed-config.json'),
+      JSON.stringify({ routingMode: 'api', lockedKeys: ['routingMode'] }),
+      'utf8'
+    )
+
+    expect(onDeviceKeysHeldNow()).toEqual([])
+    expect(onDeviceOnlyRequested()).toBe(false)
+  })
+
+  it('an unlocked key still holds the profile when another key is locked safe', () => {
+    writeStoredProfile(userData, {
+      meetingsFolder,
+      provider: 'anthropic',
+      routingMode: 'local',
+      brainConsolidation: { preferLocal: true }
+    })
+    writeFileSync(
+      join(userData, 'managed-config.json'),
+      JSON.stringify({ routingMode: 'api', lockedKeys: ['routingMode'] }),
+      'utf8'
+    )
+
+    expect(onDeviceKeysHeldNow()).toEqual(['brainConsolidation'])
+    expect(onDeviceOnlyRequested()).toBe(true)
+  })
+})
+
+describe('onDeviceKeysHeld judges a locked key by its managed value', () => {
+  const stored = {
+    routingMode: 'local',
+    localLlm: { useFor: { summary: true } },
+    brainConsolidation: { preferLocal: true }
+  }
+
+  it('drops a locked key whose managed value is safe, whatever the stored layer says', () => {
+    expect(onDeviceKeysHeld(stored, ['routingMode'], { routingMode: 'api' })).toEqual([
+      'localLlm',
+      'brainConsolidation'
+    ])
+    expect(onDeviceKeysHeld(stored, ['localLlm'], { localLlm: { useFor: { summary: false } } })).toEqual([
+      'routingMode',
+      'brainConsolidation'
+    ])
+  })
+
+  it('keeps a locked key whose managed value is still on-device, even when the stored layer is clean', () => {
+    expect(onDeviceKeysHeld({}, ['routingMode'], { routingMode: 'local' })).toEqual(['routingMode'])
+  })
+
+  it('an unreadable profile holds every unlocked key and judges locked keys by the managed layer', () => {
+    expect(onDeviceKeysHeld(null, [], {})).toEqual(['routingMode', 'localLlm', 'brainConsolidation'])
+    expect(onDeviceKeysHeld(null, ['routingMode'], { routingMode: 'api' })).toEqual(['localLlm', 'brainConsolidation'])
+  })
+
+  it('nothing is held for a clean profile', () => {
+    expect(onDeviceKeysHeld({ provider: 'anthropic' }, [], {})).toEqual([])
   })
 })

@@ -106,7 +106,7 @@ describe('background LLM jobs fail closed for a profile that chose on-device pro
 
   it('the refusal copy is the one the product promised', () => {
     expect(LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE).toBe(
-      'On-device processing is no longer available, so Métis will not index these meetings. Turn this off in Settings to use Company AI.'
+      'On-device processing is no longer available, so Métis will not index these meetings. Use Company AI instead in Settings.'
     )
   })
 
