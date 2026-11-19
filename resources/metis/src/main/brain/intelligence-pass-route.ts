@@ -8,7 +8,7 @@ import { getApiKey, getAllowedProviders } from '../store'
 import { operatorAskTransport, operatorFundedProviders } from '../operator-ingest'
 import { CLI_PROVIDER_IDS, resolvePortalCloudflareModel } from '@shared/ask-routing'
 import { narrowAllowedForCapability, resolveManagedModel } from '../model-policy-client'
-import { intelligenceRequiresLocal } from '@shared/intelligence-pass'
+import { onDeviceOnlyRequested } from '../on-device-intent'
 
 export type IntelligencePassCandidate = {
   provider: ProviderId
@@ -55,7 +55,7 @@ function pickConfiguredApiCandidate(s: Settings, allowed: string[] | null): Inte
  */
 export function pickIntelligencePassCandidates(s: Settings): IntelligencePassCandidate[] {
   const allowed = narrowAllowedForCapability(s, getAllowedProviders(), 'recap', [...CLI_PROVIDER_IDS, 'local'])
-  if (intelligenceRequiresLocal(s)) return []
+  if (onDeviceOnlyRequested(s)) return []
   const api = pickConfiguredApiCandidate(s, allowed)
   return api ? [api] : []
 }

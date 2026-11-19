@@ -7,6 +7,13 @@ import type { StreamOptions } from './llm/shared'
 import { pickImportRecapCandidates, runImportedRecap } from './import-recap'
 import { ImportJobManager } from './import-jobs'
 
+// These cases model the choice on the Settings object they pass in. The stored-profile guard is covered
+// against a real profile in on-device-fail-closed.test.ts.
+vi.mock('./on-device-intent', async () => {
+  const { intelligenceRequiresLocal } = await import('@shared/intelligence-pass')
+  return { onDeviceOnlyRequested: (s?: Settings) => s !== undefined && intelligenceRequiresLocal(s) }
+})
+
 describe('MQA-297 automatic summaries with a Métis license', () => {
   const transport = { url: 'https://operator.test', secret: 'synthetic-seat-license' }
   const gate = {
@@ -216,7 +223,7 @@ describe('MQA-297 automatic summaries with a Métis license', () => {
           createStream
         }
       )
-    ).rejects.toThrow(/local.only.*not ready/i)
+    ).rejects.toThrow(/on-device processing is no longer available/i)
     expect(createStream).not.toHaveBeenCalled()
   })
 
@@ -263,7 +270,7 @@ describe('MQA-297 automatic summaries with a Métis license', () => {
     expect(manager.get('contained-local')).toMatchObject({
       state: 'done',
       file: 'synthetic-import.md',
-      recapError: expect.stringMatching(/local.only.*not ready/i)
+      recapError: expect.stringMatching(/on-device processing is no longer available/i)
     })
     expect(manager.get('contained-local')?.recapError).not.toMatch(/transcript saved/i)
     expect(updateRecap).not.toHaveBeenCalled()

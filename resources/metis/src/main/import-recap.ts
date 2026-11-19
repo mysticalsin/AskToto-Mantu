@@ -24,6 +24,8 @@ import type { ImportJob } from './import-jobs'
 import { CONVERSATION_MODES, type BuiltinMode } from '@shared/ipc'
 import { recapPromptFor } from '@shared/prompts'
 import { localImportRecapProblem } from './import-recap-validation'
+import { LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE } from '@shared/intelligence-pass'
+import { onDeviceOnlyRequested } from './on-device-intent'
 
 export const IMPORT_RECAP_TIER = 'base' as const
 export const IMPORT_RECAP_MAX_ATTEMPTS = 3
@@ -104,7 +106,7 @@ export interface ImportRecapProviderGate {
 }
 
 function importRecapRequiresLocal(settings: Settings): boolean {
-  return settings.localLlm.useFor.summary || settings.routingMode === 'local'
+  return onDeviceOnlyRequested(settings)
 }
 
 /**
@@ -317,9 +319,7 @@ export async function runImportedRecap(
   const candidates = pickImportRecapCandidates(settings, deps)
   if (!candidates.length) {
     if (importRecapRequiresLocal(settings)) {
-      throw new Error(
-        'Local-only summaries are enabled, but Métis Local is not ready. Open Settings → AI → Local AI. Nothing was sent to the cloud.'
-      )
+      throw new Error(LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE)
     }
     return undefined
   }

@@ -10,7 +10,7 @@ export const INTELLIGENCE_UPDATING_LABEL = 'Updating'
 export const INTELLIGENCE_PASS_NO_PROVIDER = 'Connect an API provider in Settings to update Intelligence.'
 
 export const LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE =
-  'Local-only meeting processing is not ready. Connect an API provider in Settings → AI. Nothing was sent to the cloud.'
+  'On-device processing is no longer available, so Métis will not index these meetings. Turn this off in Settings to use Company AI.'
 
 export function intelligenceRequiresLocal(
   s: Pick<Settings, 'localLlm' | 'routingMode' | 'brainConsolidation'>

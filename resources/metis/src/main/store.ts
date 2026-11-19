@@ -421,7 +421,7 @@ function readUserRawDecoded(): Record<string, unknown> | null {
 }
 
 /** A file from a newer build (or with a malformed version) reads as unreadable: defaults, no writes, original kept. */
-const readUserRaw = (): Record<string, unknown> | null =>
+export const readUserRaw = (): Record<string, unknown> | null =>
   rejectUnsupportedSettingsVersion(readUserRawDecoded(), mainLog)
 
 /** Serialize user overrides, encrypted at rest. */

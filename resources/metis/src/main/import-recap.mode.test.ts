@@ -2,6 +2,12 @@ import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, type Settings } from '@shared/ipc'
 import { IMPORT_RECAP_SYSTEM_PREFIX, importRecapSystemPrefixFor, runImportedRecap } from './import-recap'
 
+// The stored-profile guard is covered against a real profile in on-device-fail-closed.test.ts.
+vi.mock('./on-device-intent', async () => {
+  const { intelligenceRequiresLocal } = await import('@shared/intelligence-pass')
+  return { onDeviceOnlyRequested: (s?: Settings) => s !== undefined && intelligenceRequiresLocal(s) }
+})
+
 const settings = (): Settings => ({
   ...DEFAULT_SETTINGS,
   provider: 'anthropic',

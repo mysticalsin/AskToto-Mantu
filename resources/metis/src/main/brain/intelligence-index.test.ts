@@ -243,7 +243,7 @@ describe('click with meetings and an empty brain queues work', () => {
     const s = { ...DEFAULT_SETTINGS, meetingsFolder: folder, encryptTranscripts: false, routingMode: 'local' as const }
     setIntelligenceIndexWork(async () => completedRun({ ran: false, queued: 0, deferred: 'no-provider' }))
     const result = await runIntelligenceIndex('click', s)
-    expect(result.error).toMatch(/local.only.*not ready/i)
+    expect(result.error).toMatch(/on-device processing is no longer available/i)
     await vi.waitFor(() => expect(intelligenceIndexStatus(s).running).toBe(false), { timeout: 10_000 })
     resetIntelligenceIndexLockForTests()
     expect(intelligenceIndexStatus(s).lastError).toBe(result.error)

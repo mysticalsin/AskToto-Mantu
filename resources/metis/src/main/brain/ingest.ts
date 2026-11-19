@@ -14,7 +14,7 @@ import { createStream } from '../llm'
 import { operatorAskTransport, operatorFundedProviders } from '../operator-ingest'
 import { CLI_PROVIDER_IDS, resolvePortalCloudflareModel } from '@shared/ask-routing'
 import { narrowAllowedForCapability, resolveManagedModel } from '../model-policy-client'
-import { intelligenceNoProviderMessage, intelligenceRequiresLocal } from '@shared/intelligence-pass'
+import { noProviderMessage, onDeviceOnlyRequested } from '../on-device-intent'
 import { parse, readMeetingFields } from '../features/meetings/meeting-document'
 import {
   EXTRACTION_REMINDER,
@@ -148,7 +148,7 @@ export function pickProviderCandidates(s: Settings, route: IngestRoute = 'defaul
 
   // A profile that asks for on-device processing (Local summaries, Routing mode Local, or consolidation that
   // prefers the on-device model) must never waterfall into cloud. No on-device model ships, so it has no candidate.
-  if (intelligenceRequiresLocal(s)) return []
+  if (onDeviceOnlyRequested(s)) return []
 
   // Honor the org's allowedProviders policy — this background pipeline streams the full meeting
   // transcript to the provider, so an org that pinned e.g. ["dust"] for data residency must not have
@@ -1753,10 +1753,7 @@ async function performStartRebuild(
   if (!hasUsableProvider(s)) {
     return {
       queued: 0,
-      error: intelligenceNoProviderMessage(
-        s,
-        'Connect an AI provider in Settings → AI before rebuilding Mantu Intelligence.'
-      )
+      error: noProviderMessage(s, 'Connect an AI provider in Settings → AI before rebuilding Mantu Intelligence.')
     }
   }
   const unavailableError = await rebuildUnavailableError(s)
