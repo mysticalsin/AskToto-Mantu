@@ -1,5 +1,5 @@
 /** Pure line-array transforms behind the live transcript's speaker labels (extracted from listen.ts). */
-import { canUpgradeSpeakerLabel } from '@shared/speaker-names'
+import { canUpgradeSpeakerLabel, remapTranscriptSpeakerNames } from '@shared/speaker-names'
 import type { SpeakerFeedLabel } from '@shared/speaker-label-wire'
 import type { TranscriptLine } from '@shared/transcript-line'
 
@@ -47,8 +47,15 @@ export function applySpeakerRelabel<T extends TranscriptLine>(
 
 /** The user renamed a speaker: THEM lines named `from` take the new name and lose their "not sure" mark, since a name
  *  the user chose is not a guess. Operator lines are never touched; the same array comes back when nothing changes. */
-export function applySpeakerRename<T extends TranscriptLine>(lines: readonly T[], _from: string, _to: string): T[] {
-  return lines as T[]
+export function applySpeakerRename<T extends TranscriptLine>(lines: readonly T[], from: string, to: string): T[] {
+  let changed = false
+  const out = lines.map((line) => {
+    if (line.speaker !== 'them' || line.name !== from) return line
+    const [renamed] = remapTranscriptSpeakerNames([line], { [from]: to })
+    changed ||= renamed !== line
+    return renamed
+  })
+  return changed ? out : (lines as T[])
 }
 
 /** The lines without the one committed at `t` (an operator echo that came through the loopback). */

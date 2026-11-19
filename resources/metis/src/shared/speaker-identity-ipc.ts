@@ -3,6 +3,7 @@
  * for main, preload and the renderer, kept out of `ipc.ts` so that file stays flat.
  */
 import { z } from 'zod'
+import { isOverlapSpeakerLabel, isSessionSpeakerLabel, isUnknownSpeakerLabel } from './speaker-names'
 
 export const SPEAKER_IDENTITY_IPC = {
   rename: 'speaker-identity:rename',
@@ -13,30 +14,50 @@ export const SPEAKER_IDENTITY_IPC = {
 } as const
 
 export const SPEAKER_NAME_MAX = 80
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/u
+/** Words that name a side of the call or an internal profile, never a person. Compared case-insensitively. */
+const RESERVED_NAMES = new Set(['you', 'them', '__operator__'])
 
-/** Seam: accepts every name as typed. */
+/**
+ * The one rule for a name the user types: whitespace collapsed, 1 to 80 characters, no control characters, and never
+ * a label the app hands out itself ("Speaker 4", "Unknown speaker 1", "Overlapping speakers"), a side of the call
+ * ("You", "Them"), the reserved operator profile, or a name that ends like a guess ("(not sure)"). Returns the cleaned
+ * name, or null when it is not acceptable.
+ */
 export function validateSpeakerName(raw: string): string | null {
-  return raw
+  if (CONTROL_CHARS.test(raw)) return null
+  const name = raw.replace(/\s+/g, ' ').trim()
+  if (name.length < 1 || name.length > SPEAKER_NAME_MAX) return null
+  if (RESERVED_NAMES.has(name.toLowerCase())) return null
+  if (isSessionSpeakerLabel(name) || isUnknownSpeakerLabel(name) || isOverlapSpeakerLabel(name)) return null
+  if (/\(not sure\)$/i.test(name)) return null
+  return name
 }
 
 const SpeakerScopeSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('live'), startedAt: z.number() }),
-  z.object({ kind: z.literal('saved'), file: z.string() })
+  z.object({ kind: z.literal('live'), startedAt: z.number().int().positive() }).strict(),
+  z.object({ kind: z.literal('saved'), file: z.string().min(1).max(255) }).strict()
 ])
 export type SpeakerScope = z.infer<typeof SpeakerScopeSchema>
 
-export const SpeakerRenameRequestSchema = z.object({
-  scope: SpeakerScopeSchema,
-  from: z.string(),
-  to: z.string(),
-  remember: z.boolean().optional()
-})
-export type SpeakerRenameRequest = { scope: SpeakerScope; from: string; to: string; remember: boolean }
+export const SpeakerRenameRequestSchema = z
+  .object({
+    scope: SpeakerScopeSchema,
+    from: z.string().min(1).max(SPEAKER_NAME_MAX),
+    to: z
+      .string()
+      .min(1)
+      .max(SPEAKER_NAME_MAX)
+      .refine((name) => validateSpeakerName(name) !== null),
+    remember: z.boolean()
+  })
+  .strict()
+export type SpeakerRenameRequest = z.infer<typeof SpeakerRenameRequestSchema>
 
-export const SpeakerSuggestionsRequestSchema = z.object({ scope: SpeakerScopeSchema })
+export const SpeakerSuggestionsRequestSchema = z.object({ scope: SpeakerScopeSchema }).strict()
 export type SpeakerSuggestionsRequest = z.infer<typeof SpeakerSuggestionsRequestSchema>
 
-export const SpeakerDeleteProfileRequestSchema = z.object({ name: z.string() })
+export const SpeakerDeleteProfileRequestSchema = z.object({ name: z.string().min(1).max(SPEAKER_NAME_MAX) }).strict()
 
 export type SpeakerRememberBlocked = 'need-more-speech' | 'saving-off' | 'no-voice-data'
 

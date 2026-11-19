@@ -5,13 +5,16 @@
  *
  * Audit events carry counts only, never a name. Suggestions are returned to the window and never written anywhere.
  */
-import type {
-  SpeakerDeleteResult,
-  SpeakerProfilesResult,
-  SpeakerRenameRequest,
-  SpeakerRenameResult,
-  SpeakerScope,
-  SpeakerSuggestions
+import { splitUnsureSuffix, remapTranscriptSpeakerNames } from '@shared/speaker-names'
+import {
+  validateSpeakerName,
+  type SpeakerDeleteResult,
+  type SpeakerProfilesResult,
+  type SpeakerRememberBlocked,
+  type SpeakerRenameRequest,
+  type SpeakerRenameResult,
+  type SpeakerScope,
+  type SpeakerSuggestions
 } from '@shared/speaker-identity-ipc'
 import type { TranscriptLine } from '@shared/transcript-line'
 import type { SpeakerId } from '../../speaker-id-types'
@@ -44,13 +47,134 @@ export interface SpeakerIdentityService {
   forgetAll(): Promise<SpeakerDeleteResult>
 }
 
-/** Seam: every action answers that it is not available yet. */
-export function createSpeakerIdentityService(_deps: SpeakerIdentityDeps): SpeakerIdentityService {
+const NO_SUGGESTIONS: SpeakerSuggestions = { source: 'none', names: [] }
+const MIN_PRINT_EMBEDDINGS = 2
+
+export function createSpeakerIdentityService(deps: SpeakerIdentityDeps): SpeakerIdentityService {
+  const canRemember = (): boolean => deps.speakerEnabled() && deps.saveVoiceprints()
+
+  /** A live meeting: the session names the voice; the window renames its own lines. */
+  const renameLive = (startedAt: number, from: string, to: string, remember: boolean): SpeakerRenameResult => {
+    const id = deps.speakerEnabled() ? deps.existingSpeakerId() : null
+    if (!id) return { ok: false, reason: deps.speakerEnabled() ? 'unknown-speaker' : 'unavailable' }
+    const outcome = id.renameSessionSpeaker(`live:${startedAt}`, from, to, remember)
+    if (!outcome.ok) return { ok: false, reason: outcome.reason === 'invalid-name' ? 'invalid' : 'unknown-speaker' }
+    deps.audit('speaker.renamed', { lines: 0, remembered: outcome.remembered ? 1 : 0 })
+    const blocked: SpeakerRememberBlocked | undefined =
+      outcome.reason === 'need-more-speech' || outcome.reason === 'saving-off'
+        ? outcome.reason
+        : remember && !outcome.remembered
+          ? 'no-voice-data'
+          : undefined
+    return {
+      ok: true,
+      renamedLines: 0,
+      remembered: outcome.remembered,
+      ...(blocked ? { rememberBlocked: blocked } : {})
+    }
+  }
+
+  /** The voice's prints from the saved meeting, enrolled under the new name when saving is on. */
+  const rememberSaved = async (
+    file: string,
+    from: string,
+    to: string
+  ): Promise<{ remembered: boolean; blocked?: SpeakerRememberBlocked }> => {
+    if (!canRemember()) return { remembered: false, blocked: 'saving-off' }
+    const kept = (await deps.prints.get(file))?.filter((print) => print.label === from) ?? []
+    const embeddings = kept.flatMap((print) => print.embeddings)
+    if (embeddings.length === 0) return { remembered: false, blocked: 'no-voice-data' }
+    if (embeddings.length < MIN_PRINT_EMBEDDINGS) return { remembered: false, blocked: 'need-more-speech' }
+    if (!deps.speakerId().enrollFromPrints(to, embeddings)) return { remembered: false, blocked: 'no-voice-data' }
+    await deps.prints.consume(file, from)
+    return { remembered: true }
+  }
+
+  const renameSaved = async (
+    scope: { file: string },
+    from: string,
+    to: string,
+    remember: boolean
+  ): Promise<SpeakerRenameResult> => {
+    const file = deps.safeMeetingBasename(scope.file)
+    if (!file) return { ok: false, reason: 'invalid' }
+    const read = await deps.recallRead(file)
+    if (!read.ok || !read.lines) return { ok: false, reason: 'failed' }
+    const lines = read.lines
+    const renamed = lines.map((line) =>
+      line.speaker === 'you' ? line : remapTranscriptSpeakerNames([line], { [from]: to })[0]
+    )
+    const renamedLines = renamed.filter((line, index) => line !== lines[index]).length
+    if (renamedLines === 0) return { ok: false, reason: 'unknown-speaker' }
+    const written = await deps.updateTranscript(file, renamed)
+    if (!written.ok) return { ok: false, reason: 'failed' }
+    await deps.afterTranscriptRewrite(file).catch(() => undefined)
+    const memory = remember ? await rememberSaved(file, from, to) : { remembered: false }
+    deps.audit('speaker.renamed', { lines: renamedLines, remembered: memory.remembered ? 1 : 0 })
+    return {
+      ok: true,
+      renamedLines,
+      remembered: memory.remembered,
+      ...('blocked' in memory && memory.blocked ? { rememberBlocked: memory.blocked } : {})
+    }
+  }
+
   return {
-    rename: async () => ({ ok: false, reason: 'unavailable' }),
-    suggestions: async () => ({ source: 'none', names: [] }),
-    profiles: async () => ({ ok: false, reason: 'unavailable' }),
-    deleteProfile: async () => ({ ok: false, reason: 'unavailable' }),
-    forgetAll: async () => ({ ok: false, reason: 'unavailable' })
+    async rename(request) {
+      const to = validateSpeakerName(request.to)
+      const from = splitUnsureSuffix(request.from.trim()).name
+      if (!to || !from) return { ok: false, reason: 'invalid' }
+      try {
+        return request.scope.kind === 'live'
+          ? renameLive(request.scope.startedAt, from, to, request.remember)
+          : await renameSaved(request.scope, from, to, request.remember)
+      } catch {
+        return { ok: false, reason: 'failed' }
+      }
+    },
+
+    async suggestions(scope) {
+      try {
+        if (scope.kind === 'live') return await deps.suggest(scope.startedAt)
+        const file = deps.safeMeetingBasename(scope.file)
+        const read = file ? await deps.recallRead(file) : null
+        return read?.ok && read.startedAt ? await deps.suggest(read.startedAt) : NO_SUGGESTIONS
+      } catch {
+        return NO_SUGGESTIONS
+      }
+    },
+
+    async profiles() {
+      try {
+        // Turning either switch off ends what was kept for a later rename.
+        if (!canRemember()) await deps.prints.clear()
+        return { ok: true, profiles: deps.speakerId().listProfiles() }
+      } catch {
+        return { ok: false, reason: 'unavailable' }
+      }
+    },
+
+    async deleteProfile(name) {
+      try {
+        const removed = deps.speakerId().deleteProfile(name) ? 1 : 0
+        if (removed) deps.audit('speaker.voice_deleted', { count: removed })
+        return { ok: true, removed }
+      } catch {
+        return { ok: false, reason: 'failed' }
+      }
+    },
+
+    async forgetAll() {
+      try {
+        const id = deps.speakerId()
+        let removed = 0
+        for (const profile of id.listProfiles()) if (id.deleteProfile(profile.name)) removed++
+        await deps.prints.clear()
+        deps.audit('speaker.voice_deleted', { count: removed })
+        return { ok: true, removed }
+      } catch {
+        return { ok: false, reason: 'failed' }
+      }
+    }
   }
 }

@@ -356,11 +356,13 @@ function completeLiveSpeakerReceipt(startedAt: number): void {
   liveSpeakerReceipts.delete(startedAt)
   let snapshot: SpeakerEnrollmentSnapshot | null = null
   let merged = new Map<string, string>()
+  let prints: ReturnType<SpeakerId['exportSessionPrints']> = []
   try {
     if (speakerIdProcessingEnabled()) {
       // Close-time merge before the snapshot, so the enrolment buffers and the saved labels name the same voices.
       try {
         merged = speakerIdInstance?.finalizeLiveSessionByKey(receipt.key) ?? merged
+        prints = speakerIdInstance?.exportSessionPrints(receipt.key) ?? prints
       } catch (error) {
         warnSpeakerFailure('session finalize failed', error)
       }
@@ -371,6 +373,7 @@ function completeLiveSpeakerReceipt(startedAt: number): void {
     disposeSpeakerKey(receipt.key)
   }
 
+  void persistMeetingPrints(receipt.savedFile, prints) // kept only under the opt-in, for a later rename in Review
   // Both rewrite the saved file, so the name backfill starts only once the label refinement has settled.
   void refineSavedSpeakerLabels(speakerRefineDeps, receipt.savedFile, merged)
     .catch((error) => warnSpeakerFailure('post-save speaker refinement failed', error))
@@ -5367,12 +5370,13 @@ function setTrayRecording(on: boolean): void {
 }
 
 /** Name backfill, label refinement, kept voice prints and the rename channels: see speaker-identity-wiring.ts. */
-const { backfillSpeakerNames, speakerRefineDeps, registerSpeakerIdentityIpc } = createSpeakerIdentityWiring({
-  speakerId: getSpeakerId,
-  existingSpeakerId: () => speakerIdInstance,
-  speakerEnabled: speakerIdProcessingEnabled,
-  warn: warnSpeakerFailure
-})
+const { backfillSpeakerNames, speakerRefineDeps, persistMeetingPrints, registerSpeakerIdentityIpc } =
+  createSpeakerIdentityWiring({
+    speakerId: getSpeakerId,
+    existingSpeakerId: () => speakerIdInstance,
+    speakerEnabled: speakerIdProcessingEnabled,
+    warn: warnSpeakerFailure
+  })
 
 /** Snapshot of the getSettings()-derived values that drive live side effects OUTSIDE settingsSet (window
  *  content protection, global shortcuts, tray labels). getSettings() already refreshes live from

@@ -54,13 +54,20 @@ import {
 } from './speaker-cluster'
 import { dominantSpeaker, labelConfidence, UNSURE, type SpeakerWindowAnalysis } from './speaker-turns'
 import { isEchoBleed, pickVoice, type PickedVoice } from './speaker-voice-pick'
-import {
-  LIVE_MERGE_EVERY,
-  LIVE_MERGE_THRESHOLD,
-  mergeSessionClusters,
-  type MergeableSession
-} from './speaker-session-merge'
+import { LIVE_MERGE_EVERY, LIVE_MERGE_THRESHOLD, mergeSessionClusters } from './speaker-session-merge'
 import type { SpeakerEnrollmentSnapshot, SpeakerId, SpeakerLabel } from './speaker-id-types'
+import {
+  carryNamesOver,
+  clearRenameState,
+  displayName,
+  enrollQueued,
+  exportPrints,
+  newRenameState,
+  renameSpeaker,
+  REMEMBER_MIN_WINDOWS,
+  type RenamableSession,
+  type RenameDeps
+} from './speaker-rename'
 
 /** Minimum cosine similarity for an enrolled-profile match. Deliberately above the session-cluster
  *  threshold (0.5): claiming "this is Jane" needs more evidence than "same unnamed voice as before". */
@@ -126,7 +133,7 @@ export interface SpeakerIdDeps {
   clusterer?: SpeakerClusterer
 }
 
-interface SpeakerSessionState extends MergeableSession {
+interface SpeakerSessionState extends RenamableSession {
   operatorBuffer: Float32Array[]
   lastWindowAt: number
   /** Labelled THEM windows so far, for the live merge cadence. */
@@ -224,6 +231,7 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     clusterer,
     clusterEmbeddings: new Map(),
     merged: new Map(),
+    ...newRenameState(),
     operatorBuffer: [],
     lastWindowAt: 0,
     windows: 0
@@ -420,6 +428,7 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     session.clusterEmbeddings.clear()
     session.clusterer.reset()
     session.merged.clear()
+    clearRenameState(session)
     session.lastWindowAt = 0
     session.windows = 0
   }
@@ -465,7 +474,7 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     const voice = picked
     const others = voice.heard.flatMap((s) => {
       const name = knownVoiceName(session, s.embedding)
-      return name ? [{ name, speechMs: s.speechMs }] : []
+      return name ? [{ name: displayName(session, name), speechMs: s.speechMs }] : []
     })
     const enrolled = matchProfile(voice.embedding)
     let named: { name: string; source: 'profile' | 'cluster'; similarity: number; isNew: boolean; forced: boolean }
@@ -497,6 +506,7 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
       liveMerge && ++session.windows % LIVE_MERGE_EVERY === 0
         ? mergeSessionClusters(session, LIVE_MERGE_THRESHOLD, EMBED_BUFFER_K)
         : new Map<string, string>()
+    const moves = carryNamesOver(session, absorbed) // a name the user gave an absorbed voice moves with it
     const confidence = voice.forceLow
       ? 'low'
       : labelConfidence({
@@ -509,13 +519,13 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
           forced: named.forced
         })
     return {
-      name: absorbed.get(named.name) ?? named.name,
+      name: displayName(session, absorbed.get(named.name) ?? named.name),
       source: named.source,
       similarity: named.similarity,
       confidence,
       speechMs: voice.speechMs,
       ...(others.length > 0 ? { others } : {}),
-      ...(absorbed.size > 0 ? { relabel: Object.fromEntries(absorbed) } : {})
+      ...(moves.size > 0 ? { relabel: Object.fromEntries(moves) } : {})
     }
   }
 
@@ -547,11 +557,23 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     return count
   }
 
+  const renameDeps: RenameDeps = {
+    canSave: canSaveVoiceprints,
+    enroll: enrollEmbeddings,
+    matchesOtherProfile: (embedding, name) => {
+      const match = matchProfile(embedding)
+      return match !== null && match.name !== name
+    }
+  }
+
   const validSessionKey = (sessionKey: string): boolean =>
     sessionKey.length > 0 &&
     sessionKey.length <= 160 &&
     sessionKey.trim().length > 0 &&
     !/[\u0000-\u001f\u007f-\u009f]/u.test(sessionKey)
+
+  const keyed = (sessionKey: string): SpeakerSessionState | undefined =>
+    validSessionKey(sessionKey) ? sessions.get(sessionKey) : undefined
 
   const cleanupExpiredSnapshots = (at: number): void => {
     for (const [token, snapshot] of snapshots) {
@@ -664,15 +686,31 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
       return sessions.get(sessionKey)?.clusterer.mergePass() ?? new Map()
     },
     finalizeLiveSessionByKey: (sessionKey) => {
-      const session = validSessionKey(sessionKey) ? sessions.get(sessionKey) : undefined
+      const session = keyed(sessionKey)
       if (!session) return new Map()
-      mergeSessionClusters(session, CLUSTER_THRESHOLD, EMBED_BUFFER_K)
-      return new Map(session.merged)
+      const moves = carryNamesOver(session, mergeSessionClusters(session, CLUSTER_THRESHOLD, EMBED_BUFFER_K))
+      const out = new Map([...session.merged].map(([from, into]) => [from, displayName(session, into)] as const))
+      return new Map([...out, ...moves])
     },
-    // Seam: naming a voice and keeping its prints arrive with the rename step.
-    renameSessionSpeaker: () => ({ ok: false, remembered: false, reason: 'unknown-speaker' }),
-    exportSessionPrints: () => [],
-    enrollFromPrints: () => false,
+    renameSessionSpeaker: (sessionKey, from, to, remember) => {
+      const session = keyed(sessionKey)
+      return session
+        ? renameSpeaker(session, renameDeps, from, to, remember)
+        : { ok: false, remembered: false, reason: 'unknown-speaker' }
+    },
+    exportSessionPrints: (sessionKey) => {
+      const session = keyed(sessionKey)
+      return session ? exportPrints(session) : []
+    },
+    enrollFromPrints: (name, embeddings) => {
+      const centroid = meanEmbedding(embeddings)
+      return (
+        centroid !== null &&
+        embeddings.length >= REMEMBER_MIN_WINDOWS &&
+        !renameDeps.matchesOtherProfile(centroid, name) &&
+        enrollEmbeddings(name, embeddings)
+      )
+    },
     disposeSession: (sessionKey) => {
       if (!validSessionKey(sessionKey)) return false
       const session = sessions.get(sessionKey)
@@ -688,6 +726,7 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
 
       sessions.delete(sessionKey)
       flushOperatorProfile(session)
+      enrollQueued(session, renameDeps)
       const clusterEmbeddings = new Map<string, Float32Array[]>()
       for (const [label, embeddings] of session.clusterEmbeddings) {
         clusterEmbeddings.set(

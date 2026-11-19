@@ -241,6 +241,10 @@ export type AuditEvent =
   // Speaker Intelligence (P2): the auto-enrollment flywheel folded >=1 session cluster's buffered
   // embeddings into a permanent voiceprint under a Teams-VTT-resolved real name (see backfillSpeakerNames).
   | 'speaker.auto_enrolled'
+  // Speaker identity: a speaker was renamed (lines changed and whether the voice was kept, as counts), and saved voices
+  // were deleted (a count). Never a name.
+  | 'speaker.renamed'
+  | 'speaker.voice_deleted'
   | 'brain.commitment.settled'
   | 'brain.deal.outcome'
   | 'brain.deal.decision'

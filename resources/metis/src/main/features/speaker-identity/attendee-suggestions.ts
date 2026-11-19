@@ -2,7 +2,7 @@
  * Names from the calendar invite for a meeting, offered as suggestions in the rename popover. They are never applied
  * by this code: a person name reaches a transcript only when the user picks it or a voiceprint matched.
  */
-import type { SpeakerSuggestions } from '@shared/speaker-identity-ipc'
+import { validateSpeakerName, type SpeakerSuggestions } from '@shared/speaker-identity-ipc'
 
 export const MAX_SUGGESTIONS = 20
 
@@ -25,10 +25,36 @@ export interface AttendeeSuggestionsDeps {
   operator(): { name?: string; email?: string }
 }
 
-/** Seam: no suggestions. */
-export async function suggestAttendees(
-  _deps: AttendeeSuggestionsDeps,
-  _startedAt: number
-): Promise<SpeakerSuggestions> {
-  return { source: 'none', names: [] }
+const NONE: SpeakerSuggestions = { source: 'none', names: [] }
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/gu
+const same = (a: string | undefined, b: string | undefined): boolean =>
+  !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase()
+
+/**
+ * The attendee names of the one event that was running at `startedAt`. Zero events, several overlapping events, an
+ * unreadable calendar or an event with nobody else on it all answer "none": a guess between two invites would be wrong
+ * as often as right.
+ */
+export async function suggestAttendees(deps: AttendeeSuggestionsDeps, startedAt: number): Promise<SpeakerSuggestions> {
+  let events: readonly CalendarEventSpan[] | null
+  try {
+    events = await deps.eventsAt(startedAt)
+  } catch {
+    return NONE
+  }
+  const running = (events ?? []).filter((event) => event.start <= startedAt && startedAt <= event.end)
+  if (running.length !== 1) return NONE
+
+  const operator = deps.operator()
+  const seen = new Set<string>()
+  const names: string[] = []
+  for (const attendee of running[0].attendees) {
+    if (same(attendee.name, operator.name) || same(attendee.address, operator.email)) continue
+    const name = validateSpeakerName((attendee.name ?? '').replace(CONTROL_CHARS, ' '))
+    if (!name || seen.has(name.toLowerCase())) continue
+    seen.add(name.toLowerCase())
+    names.push(name)
+    if (names.length === MAX_SUGGESTIONS) break
+  }
+  return names.length > 0 ? { source: 'calendar', names } : NONE
 }
