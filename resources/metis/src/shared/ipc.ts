@@ -1043,7 +1043,7 @@ export const BaseSettingsSchema = z.object({
     .default([]),
   // Fire a native notification 1 minute before each calendar meeting starts (gated; off by default).
   meetingNotifications: z.boolean().default(false),
-  meetingAutoRecord: z.boolean().default(true),
+  meetingAutoRecord: z.boolean().default(false),
   temperature: z.number().min(0).max(1),
   // Hide the Métis WINDOW from screen capture & sharing (other apps can't see the overlay).
   // Purely about the window — it never blocks Métis's own screen capture.
@@ -1636,7 +1636,7 @@ export const DEFAULT_SETTINGS: Settings = {
   contextDocs: {},
   customModes: [],
   meetingNotifications: false,
-  meetingAutoRecord: true,
+  meetingAutoRecord: false,
   temperature: 0.4,
   contentProtection: true,
   privateView: false,

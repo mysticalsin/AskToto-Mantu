@@ -203,7 +203,7 @@ export function CalendarTab({
         <ToggleRow
           label="Auto record meetings"
           desc="Start recording when a calendar meeting begins. Needs Microsoft sign-in."
-          on={settings.meetingAutoRecord ?? true}
+          on={settings.meetingAutoRecord ?? false}
           onChange={(v) => void patch({ meetingAutoRecord: v })}
           disabled={settings.managedKeys.includes('meetingAutoRecord')}
           icon={Video}

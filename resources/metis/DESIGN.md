@@ -210,7 +210,7 @@ Cloudflare Access packed ops console plus client prompt cache: `docs/design/OPER
 
 ## Auto record (MAS)
 
-Métis starts recording by itself when a timed calendar meeting begins. It is on by default and can be turned off in Settings > Calendar > Notifications.
+Métis starts recording by itself when a timed calendar meeting begins. It is off by default, for new and existing installs, and the owner turns it on in Settings > Calendar > Notifications.
 
 - **Setting row.** Label "Auto record meetings". Description "Start recording when a calendar meeting begins. Needs Microsoft sign-in."
 - **Trigger.** A calendar event with attendees or a join link, from 5 seconds before its start to 5 minutes after. All-day events never start it. It never starts while a recording or a dictation is running, and a meeting the owner stopped is not restarted.
