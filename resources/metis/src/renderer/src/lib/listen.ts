@@ -312,6 +312,7 @@ export function useListen(
   const queue = useRef<LiveAudioWindow[]>([])
   const busy = useRef(false)
   const readyRef = useRef(false)
+  const loadFailedRef = useRef(false) // the speech model failed to load for good: Stop must not wait for it
 
   // Exact text of the note a failed audio window put in the banner, so the next window that decodes can
   // retract THAT note and nothing else (see noteAfterDecodedWindow). Null whenever nothing is outstanding.
@@ -946,6 +947,7 @@ export function useListen(
           // the next successful window takes it back down; a LOAD failure (readyRef false) stays sticky,
           // because nothing is going to recover it on its own.
           if (readyRef.current) decodeNoteRef.current = note
+          else loadFailedRef.current = true
           setState((s) => ({ ...s, error: note, loading: false }))
         }
         clearProvisional() // this window has settled (with an error) — the placeholder's job is done
@@ -1607,6 +1609,7 @@ export function useListen(
         disarmNetworkRetry() // a fresh session supersedes any retry armed for the previous one
         crashedRef.current = false // fresh session — re-enable stop()'s teardown after any prior crash
         parakeetFailures.current = 0 // reset the failure streak so a new session gets a clean shot at Parakeet
+        loadFailedRef.current = false
         parakeetEmptyRunRef.current = 0 // clear the empty-window run counter for a fresh session
         engineRef.current = engine
         themRunRef.current = '' // fresh session → no carried-over 'them' question turn
@@ -2592,7 +2595,10 @@ export function useListen(
           (engineRef.current === 'cloud' ? (cloudSttPushesRef.current.get(myEpoch)?.size ?? 0) : 0)
         let leastOutstanding = outstandingWork()
         let lastProgressAt = Date.now()
-        let noProgressMs = stopDrainNoProgressMs({ engine: engineRef.current, engineUnavailable: false })
+        let noProgressMs = stopDrainNoProgressMs({
+          engine: engineRef.current,
+          engineUnavailable: loadFailedRef.current
+        })
         const finishTeardown = (): void => {
           // A new start() ran while we were draining — it already owns the session; do not clobber it.
           if (
@@ -2684,7 +2690,10 @@ export function useListen(
           if (outstanding < leastOutstanding) {
             leastOutstanding = outstanding
             lastProgressAt = Date.now()
-            noProgressMs = stopDrainNoProgressMs({ engine: engineRef.current, engineUnavailable: false })
+            noProgressMs = stopDrainNoProgressMs({
+              engine: engineRef.current,
+              engineUnavailable: loadFailedRef.current
+            })
           } else if (Date.now() - lastProgressAt >= noProgressMs) {
             operation.drainIncomplete = true
             queue.current = []

@@ -8,6 +8,8 @@ export function captureErrorActions(error: string): CaptureErrorAction[] {
   if (isScreenCapturePermissionError(error)) {
     actions.push(needsAppRelaunchForScreenCapture(error) ? 'relaunch' : 'screen')
   }
-  if (/start the microphone|microphone|mic access/i.test(error)) actions.push('microphone')
+  // Only a failure to start the mic: a system audio note may still mention "your microphone" as the fallback.
+  if (/^Couldn't start the microphone|^Could not start the microphone|mic access/i.test(error))
+    actions.push('microphone')
   return actions
 }
