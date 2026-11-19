@@ -49,3 +49,7 @@ export function cliSetupChip(s: {
   if (s.loginOpened) return { kind: 'waiting-for-login', label: 'Waiting for login' }
   return { kind: 'idle', label: '' }
 }
+
+export function cliDoneLine(s: { msg: string | null; version: string | null; chipLabel: string }): string | null {
+  return s.msg || s.version || null
+}

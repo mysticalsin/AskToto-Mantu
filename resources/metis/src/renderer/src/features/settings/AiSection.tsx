@@ -30,7 +30,7 @@ import {
   type ProviderId
 } from '@shared/providers'
 import { shouldUseBundledAsr } from '../../lib/asr-offline'
-import { cliSetupChip } from '@shared/cli-setup-status'
+import { cliDoneLine, cliSetupChip } from '@shared/cli-setup-status'
 import { AgentStatus, InlineOrb } from '../../components/AgentStatus'
 import { TextButton } from '../../components/ui'
 import { ctl } from '../../ui/ctl'
@@ -1417,6 +1417,7 @@ function CliIntegration({
       loginOpened: st.phase === 'waiting-for-login' || st.phase === 'setup-opened',
       error: st.phase === 'error' || st.phase === 'install-error' ? st.msg : null
     })
+    const doneLine = cliDoneLine({ msg: st.msg, version: st.version, chipLabel: chip.label })
     const allowed = isAllowed(id)
     const cardLocked = locked || !allowed
     const desc =
@@ -1515,11 +1516,10 @@ function CliIntegration({
         {/* Connecting spinner */}
         {st.phase === 'connecting' && <AgentStatus kind="connecting" size="inline" caption />}
 
-        {/* Connected version info */}
-        {st.phase === 'done' && (st.version || st.msg) && (
+        {st.phase === 'done' && doneLine && (
           <span className="text-[11px] text-[color:var(--cl-success)]">
             <CircleCheck size={12} className="mr-1 inline" />
-            {st.msg || st.version}
+            {doneLine}
           </span>
         )}
 

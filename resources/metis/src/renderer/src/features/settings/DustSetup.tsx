@@ -45,6 +45,7 @@ import {
 } from './dust-setup-calls'
 import { DUST_DISCONNECT_CONFIRMATION, DUST_REMOVE_KEY_CONFIRMATION } from './settings-confirmations'
 import { dustDisconnectPatch } from './dust-disconnect'
+import { dustAgentLabel } from './dust-agent-label'
 
 export function DustSetup({
   settings,
@@ -846,7 +847,7 @@ export function DustSetup({
             )}
             <div className={'w-full opacity-60 ' + ctl}>
               {spotlightAgent
-                ? (agents?.find((a) => a.sId === spotlightAgent)?.name ?? spotlightAgent)
+                ? dustAgentLabel(agents, spotlightAgent, 'Set by your organization')
                 : 'Not configured yet'}
             </div>
           </div>
@@ -876,9 +877,9 @@ export function DustSetup({
               : err && keySaved && hasWs
                 ? err
                 : connected
-                  ? `Workspace ${settings.dustWorkspaceId}. Base: ${selectedAgentName || agent}${
+                  ? `Workspace ${settings.dustWorkspaceId}. Base: ${dustAgentLabel(agents, agent, 'not found in this workspace')}${
                       thinkAgent
-                        ? `, Thinking: ${agents?.find((a) => a.sId === thinkAgent)?.name || thinkAgent}`
+                        ? `, Thinking: ${dustAgentLabel(agents, thinkAgent, 'not found in this workspace')}`
                         : ' (thinking → same as base)'
                     }.`
                   : loading && keySaved && hasWs
