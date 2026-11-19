@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { AccountEntitySchema, DealEntitySchema, PersonEntitySchema } from '@shared/brain'
+import { AccountEntitySchema, DealEntitySchema, PersonEntitySchema, type PersonEntity } from '@shared/brain'
 import type { Settings } from '@shared/ipc'
 import type { RecallStatus } from '@shared/contracts/memory-partition'
 import { createBrainBriefPort, type BrainBriefIo } from './brief-brain-port'
@@ -20,6 +20,7 @@ const dana = PersonEntitySchema.parse({
   id: 'dana',
   name: 'Dana Reyes',
   role: 'VP Operations',
+  role_provenance: { value: 'VP Operations', source_file: 'kickoff.md', date: '2026-11-10' },
   meetings: [KICKOFF, SECRET],
   commitments: [
     { text: 'Send the security questionnaire', by: 'them', date: '2026-11-10', meeting: 'kickoff.md', status: 'open' },
@@ -62,7 +63,7 @@ describe('brain brief port', () => {
     if (read.kind !== 'ready') return
     expect(read.input.company).toBe('Acme Corp')
     expect(read.input.lastMeeting).toEqual({ text: 'Acme board talk', source: 'Acme board talk', date: '2026-11-12' })
-    expect(read.input.people).toEqual([{ name: 'Dana Reyes', role: 'VP Operations' }])
+    expect(read.input.people).toEqual([{ name: 'Dana Reyes', role: 'VP Operations [Acme kickoff, 2026-11-10]' }])
     expect(read.input.commitments.map((c) => [c.by, c.fact.text])).toEqual([
       ['them', 'Send the security questionnaire'],
       ['them', 'Share the board numbers'],
@@ -206,6 +207,73 @@ describe('brain brief port', () => {
         })
       )
       expect(await port.read(QUERY)).toEqual({ kind: 'unavailable' })
+    })
+  })
+
+  describe('a role comes from its provenance, never from the plain mirror', () => {
+    const personWith = (overrides: Record<string, unknown>) =>
+      PersonEntitySchema.parse({ id: 'dana', name: 'Dana Reyes', meetings: [KICKOFF, SECRET], ...overrides })
+    const rolesOf = async (person: PersonEntity, confidential: string[] = []) => {
+      const read = await createBrainBriefPort(
+        io({ person: async () => person, deal: async () => null, confidential: async () => new Set(confidential) })
+      ).read(QUERY)
+      expect(read.kind).toBe('ready')
+      return read.kind === 'ready' ? read.input.people : []
+    }
+
+    it('a role learned only in a confidential meeting is not shown', async () => {
+      const person = personWith({
+        role: 'Chief Financial Officer',
+        role_provenance: { value: 'Chief Financial Officer', source_file: 'secret.md', date: '2026-11-12' }
+      })
+      const people = await rolesOf(person, ['secret.md'])
+      expect(people).toEqual([{ name: 'Dana Reyes', role: null }])
+      expect(JSON.stringify(people)).not.toContain('Chief Financial Officer')
+    })
+
+    it('a role from a meeting that is not confidential is shown with its meeting and date', async () => {
+      const person = personWith({
+        role: 'IT Director',
+        role_provenance: { value: 'IT Director', source_file: 'kickoff.md', date: '2026-11-10' }
+      })
+      expect(await rolesOf(person, ['secret.md'])).toEqual([
+        { name: 'Dana Reyes', role: 'IT Director [Acme kickoff, 2026-11-10]' }
+      ])
+    })
+
+    it('falls back to the newest earlier role from a meeting that is not confidential, with that citation', async () => {
+      const person = personWith({
+        role: 'Chief Financial Officer',
+        role_provenance: {
+          value: 'Chief Financial Officer',
+          source_file: 'secret.md',
+          date: '2026-11-12',
+          superseded: [{ value: 'Controller', source_file: 'kickoff.md', date: '2026-11-10', confidence: 'EXTRACTED' }]
+        }
+      })
+      expect(await rolesOf(person, ['secret.md'])).toEqual([
+        { name: 'Dana Reyes', role: 'Controller [Acme kickoff, 2026-11-10]' }
+      ])
+    })
+
+    it('a plain role with no provenance is not shown', async () => {
+      expect(await rolesOf(personWith({ role: 'VP Operations' }))).toEqual([{ name: 'Dana Reyes', role: null }])
+    })
+
+    it('a guessed role that no one confirmed is not shown', async () => {
+      const person = personWith({
+        role: 'Advisor',
+        role_provenance: { value: 'Advisor', source_file: 'kickoff.md', date: '2026-11-10', confidence: 'INFERRED' }
+      })
+      expect(await rolesOf(person)).toEqual([{ name: 'Dana Reyes', role: null }])
+    })
+
+    it('a role edited by you has no meeting and is shown as an edit', async () => {
+      const person = personWith({
+        role: 'Head of Ops',
+        role_provenance: { value: 'Head of Ops', source_file: '', date: '2026-11-14', state: 'edited' }
+      })
+      expect(await rolesOf(person)).toEqual([{ name: 'Dana Reyes', role: 'Head of Ops [edited by you, 2026-11-14]' }])
     })
   })
 
