@@ -136,7 +136,7 @@ function hasUsableProviderForRoute(s: Settings, route: IngestRoute = 'default'):
  *  provider), so a transport failure on one fails over to the next without reaching a provider the gates
  *  excluded. A profile that asks for on-device processing has no candidate. Update Intelligence keeps the first. */
 export function pickProviderCandidates(s: Settings, route: IngestRoute = 'default'): IntelligencePassCandidate[] {
-  if (onDeviceOnlyRequested(s)) return []
+  if (onDeviceOnlyRequested(s)) return [] // defence in depth: the route applies the same guard
   return pickIntelligencePassCandidates(s, route)
 }
 

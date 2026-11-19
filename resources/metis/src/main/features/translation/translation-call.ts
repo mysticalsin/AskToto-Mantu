@@ -13,8 +13,10 @@ import {
   TranslatorOutputSchema,
   type LiveTranslationTarget
 } from '@shared/live-translation'
+import { LOCAL_ONLY_ASK_UNAVAILABLE } from '@shared/intelligence-pass'
 import type { ModelPolicyDocument } from '@shared/model-policy'
 import { isLocalOnlyOrg } from '../../ask-route'
+import { onDeviceOnlyRequested } from '../../on-device-intent'
 import { backgroundUnavailableMessage } from '../../llm/background-route'
 import {
   IMPORT_RECAP_TIER,
@@ -88,7 +90,11 @@ export function createTranslateFn(
       })
       if (decision.kind === 'unavailable') return { kind: 'unavailable', message: decision.message }
       const candidates = pickImportRecapCandidates(settings, deps)
-      if (!candidates.length) return { kind: 'unavailable', message: backgroundUnavailableMessage(settings, deps) }
+      if (!candidates.length) {
+        // A stored on-device profile empties the route on purpose: say so before blaming the company AI.
+        if (onDeviceOnlyRequested(settings)) return { kind: 'unavailable', message: LOCAL_ONLY_ASK_UNAVAILABLE }
+        return { kind: 'unavailable', message: backgroundUnavailableMessage(settings, deps) }
+      }
       const redacted = settings.redactSensitive ? deps.redactSecrets(request.text) : request.text
       const source = redacted.slice(0, TRANSLATION_MAX_SOURCE)
       const reply = await runTranscriptCompletion(
