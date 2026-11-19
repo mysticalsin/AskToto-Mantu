@@ -3,15 +3,19 @@ import { ChevronDown, ChevronUp } from 'lucide-react'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import type { CoachState } from '@shared/live-coach/engine'
 import { visibleCue } from '@shared/live-coach/next-question'
+import { CoachStatusLines } from './CoachStatusLines'
 import { LiveCoachPanel } from './LiveCoachPanel'
 
 /** The top placement: the chip and the line to say, or the idle line, and a button that opens the same panel underneath. */
 export function LiveCoachStrip({
   state,
+  aiReady,
   onDone,
   onNotUseful
 }: {
   state: CoachState
+  /** Main's answer on whether any AI could run the model check. Null or absent means not asked yet. */
+  aiReady?: boolean | null
   onDone(): void
   onNotUseful(): void
 }): JSX.Element {
@@ -49,9 +53,17 @@ export function LiveCoachStrip({
           <Chevron size={14} aria-hidden="true" />
         </button>
       </div>
+      <CoachStatusLines state={state} aiReady={aiReady} />
       {open && (
         <div id={panelId}>
-          <LiveCoachPanel variant="dock" state={state} onDone={onDone} onNotUseful={onNotUseful} />
+          <LiveCoachPanel
+            variant="dock"
+            state={state}
+            aiReady={aiReady}
+            status={false}
+            onDone={onDone}
+            onNotUseful={onNotUseful}
+          />
         </div>
       )}
     </div>

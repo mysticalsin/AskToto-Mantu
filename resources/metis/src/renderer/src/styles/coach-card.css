@@ -4,7 +4,7 @@
   padding: 8px;
   border: 1px solid rgba(157, 82, 255, 0.27);
   border-radius: 16px;
-  background: linear-gradient(180deg, #15052b 0%, #0c0319 100%);
+  background: linear-gradient(180deg, var(--color-coach-surface-top) 0%, var(--color-coach-surface-bottom) 100%);
 }
 .coach-card {
   flex: 0 0 auto;

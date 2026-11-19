@@ -1,4 +1,5 @@
 import { CaptureSchema, type Capture, type Track } from '@shared/contracts/speech'
+import { THEM_LOST_MSG } from './listen-notes'
 
 export type ListenCaptureSource = 'mic' | 'system' | 'both'
 export type ListenCaptureEngine = 'whisper' | 'parakeet' | 'apple' | 'cloud'
@@ -224,7 +225,10 @@ export function degradedAfterMicRecovery(
   hasThemChannel: boolean
 ): CaptureDegraded | null {
   if (current?.side !== 'you') return current
-  return wantsSystem && !hasThemChannel ? themDegraded : null
+  if (!wantsSystem || hasThemChannel) return null
+  // System audio is wanted and not captured. A failed retry made while the mic note held the slot left no cause, so
+  // the far side's loss is recorded here rather than dropped.
+  return themDegraded ?? { side: 'them', note: THEM_LOST_MSG, permission: false }
 }
 
 export function themRecoveryFailureIsNoop(error: string | null, captureDegraded: CaptureDegraded | null): boolean {

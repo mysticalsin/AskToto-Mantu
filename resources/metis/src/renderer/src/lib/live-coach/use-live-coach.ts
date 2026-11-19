@@ -13,6 +13,7 @@ import {
 } from '@shared/live-coach/engine'
 import { type ConsentState, coachMayRun, meetingKeyOf } from '@shared/live-coach/consent'
 import {
+  CONTEXT_EVERY_MS,
   CONTEXT_KEY_PREFIX,
   briefDigest,
   contextKeysOf,
@@ -38,7 +39,8 @@ const AI_RECHECK_TICKS = 15
 /** While the held brief is not the meeting under way, main is asked again every this many ticks. */
 const BRIEF_RECHECK_TICKS = 60
 
-type CoachSettings = Pick<PublicSettings, 'liveCoach' | 'liveCoachIntensity'>
+type CoachSettings = Pick<PublicSettings, 'liveCoach' | 'liveCoachIntensity'> &
+  Partial<Pick<PublicSettings, 'audioSource'>>
 
 /** The model check's own clock: when it last ran, what it has read, and how long to leave it alone. */
 interface Checks {
@@ -294,7 +296,8 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
       enabled: coachEnabled(cur.settings, cur.orgCoachingOff),
       quiet: quiet.current,
       userPaused: paused.current,
-      farSideHeard: cur.captureDegraded?.side !== 'them',
+      // A microphone-only source has no far side to hear, whatever the capture reports.
+      farSideHeard: cur.captureDegraded?.side !== 'them' && cur.settings?.audioSource !== 'mic',
       health: transcriptHealth({
         listening: cur.listening,
         capturing: cur.capturing,
@@ -322,6 +325,9 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
           contextOffered.current.add(context.key)
           const offer = { type: 'offer', cues: [context], nowMs: now, quiet: quiet.current } as const
           next = { ...next, arbiter: arbiterStep(next.arbiter, offer, INTENSITY[intensity]) }
+        } else if (now - Math.max(contextAt.current, startedAt.current) >= CONTEXT_EVERY_MS) {
+          // A five-minute turn with no line left to offer: a concern's question has no line, so it goes rather than stand all call.
+          next = markContextTaken(next, contextKeysOf(next.brief))
         }
       }
     }

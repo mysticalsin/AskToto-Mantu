@@ -13,7 +13,10 @@ const GATE_BUTTON =
 export function CoachConsentGate({ onAccept, onRefuse }: CoachConsentGateProps): JSX.Element {
   const copy = LIVE_COACH_COPY.consent
   return (
-    <section aria-label={LIVE_COACH_COPY.settings.title} className="no-drag flex w-full flex-col gap-2 px-1">
+    <section
+      aria-label={LIVE_COACH_COPY.settings.title}
+      className="live-coach-surface no-drag flex w-full flex-col gap-2"
+    >
       <p className="text-[13px] text-[color:var(--color-ink)]">{copy.text}</p>
       <div className="flex gap-2">
         <button type="button" onClick={onAccept} className={GATE_BUTTON}>

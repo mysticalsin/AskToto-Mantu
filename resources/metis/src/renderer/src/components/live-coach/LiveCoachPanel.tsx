@@ -1,6 +1,7 @@
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import type { CoachState } from '@shared/live-coach/engine'
 import { followUpCount, nextQuestion, visibleCue } from '@shared/live-coach/next-question'
+import { CoachStatusLines, coachStatusFlags } from './CoachStatusLines'
 import { CueCard } from './CueCard'
 
 /**
@@ -11,10 +12,13 @@ import { CueCard } from './CueCard'
 export function LiveCoachPanel({
   state,
   aiReady,
+  status = true,
   onDone,
   onNotUseful
 }: {
   variant: 'dock'
+  /** The state lines (no AI, microphone only) show here. The top strip shows them itself and turns this off. */
+  status?: boolean
   /** Main's answer on whether any AI could run the model check. Null or absent means not asked yet. */
   aiReady?: boolean | null
   state: CoachState
@@ -25,21 +29,17 @@ export function LiveCoachPanel({
   const question = nextQuestion(state)
   const followUps = followUpCount(state)
   const listening = state.status === 'on' && !cue
+  const flags = coachStatusFlags(state, aiReady)
   // Main said no AI is ready: that is the reason, so the "checks are off" line (a check was tried and failed) stays out.
-  const noAi = aiReady === false
-  const modelOff = state.modelAttempted && !state.modelAvailable && !noAi
-  const micOnly = state.status === 'on' && !state.farSideHeard
-  if (!cue && !question && followUps === 0 && !listening && !modelOff && !noAi && !micOnly) return null
+  const modelOff = state.modelAttempted && !state.modelAvailable && !flags.noAi
+  const hasStatus = status && (flags.noAi || flags.micOnly)
+  if (!cue && !question && followUps === 0 && !listening && !modelOff && !hasStatus) return null
   const copy = LIVE_COACH_COPY
   return (
     <div data-live-coach-panel className="no-drag flex flex-col gap-3 rounded-[14px] px-4 py-3.5">
       {cue && <CueCard key={cue.id} cue={cue} onDone={onDone} onNotUseful={onNotUseful} />}
       {listening && <p className="text-[12px] text-[color:var(--color-ink-2)]">{copy.idle}</p>}
-      {micOnly && (
-        <p data-live-coach-mic-only className="text-[12px] text-[color:var(--color-ink-2)]">
-          {copy.micOnly}
-        </p>
-      )}
+      {status && <CoachStatusLines state={state} aiReady={aiReady} />}
       {question && (
         <div className="flex flex-col gap-1">
           <span className="text-[11px] font-medium tracking-wide text-[color:var(--color-ink-2)]">
@@ -51,11 +51,6 @@ export function LiveCoachPanel({
       {followUps > 0 && (
         <p className="text-[12px] text-[color:var(--color-ink-2)]">
           {followUps === 1 ? copy.followUpsOne : copy.followUps.replace('{n}', String(followUps))}
-        </p>
-      )}
-      {noAi && (
-        <p data-live-coach-no-ai className="text-[12px] text-[color:var(--color-ink-2)]">
-          {copy.noAi}
         </p>
       )}
       {modelOff && (

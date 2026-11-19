@@ -104,7 +104,7 @@ export function LiveCoachMount({
     >
       {statusRow(state.status, coach)}
       {placement === 'top' ? (
-        <LiveCoachStrip state={state} onDone={coach.done} onNotUseful={coach.notUseful} />
+        <LiveCoachStrip state={state} aiReady={coach.aiReady} onDone={coach.done} onNotUseful={coach.notUseful} />
       ) : (
         <LiveCoachPanel
           variant="dock"
