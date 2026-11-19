@@ -8,8 +8,17 @@ export const AUTOSTART_GRACE_MS = 5 * 60_000
 export const AUTOSTART_CONFIRM_MS = 15_000
 /** How long the owner can cancel an automatic start before it runs. */
 export const AUTOSTART_COUNTDOWN_MS = 5_000
+/**
+ * A seat with no keyboard or mouse input for this long counts as unattended, like a locked screen: a display that
+ * powered off without locking looks active to the window. Owner decision (2026-11-19): 2 minutes.
+ */
+export const AUTOSTART_MAX_IDLE_S = 120
+/** How long after a countdown nobody saw the meeting is offered once more. */
+export const AUTOSTART_UNSEEN_RETRY_MS = 10_000
 /** How often the notice checks that auto record is still switched on. */
 const COUNTDOWN_WATCH_MS = 1_000
+/** Every way a listening start can happen that is not this module's own: each one takes over from a late auto start. */
+export const LISTENING_START_ENTRY_POINTS = ['acceptToggle', 'noteStartRequested'] as const
 
 export interface MeetingAutoStartDeps {
   now: () => number
@@ -42,7 +51,7 @@ export interface MeetingAutoStartDeps {
    * second and when the 5 s end. A countdown the owner dismissed (an explicit Hide) counts as a Cancel.
    */
   stillShown?: () => boolean
-  /** The screen is locked: nobody can see a countdown, so none is started (the meeting is offered again later). */
+  /** The screen is locked or the seat idle: nobody can see a countdown, so none is started (offered again later). */
   screenLocked?: () => boolean
   /** The owner is still signed in. Checked again when the 5 s end. */
   signedIn?: () => boolean
@@ -116,18 +125,23 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
   }
 
   /**
-   * The owner could not have seen the countdown, so nothing starts. The first miss does not mark the meeting handled:
-   * the next poll offers it once more while it is inside its window, and the owner hears of it once. The second miss
-   * does, silently.
+   * The owner could not have seen the countdown, so nothing starts. The first miss does not mark the meeting handled
+   * and the owner hears of it once; the meeting is offered once more, by the poll (`retry` false: the caller reports
+   * it was not taken) or after AUTOSTART_UNSEEN_RETRY_MS. The second miss marks it handled, silently.
    */
-  function dropUnseen(key: string, subject: string, why: string): void {
+  function dropUnseen(ev: CalendarEvent, why: string, retry: boolean): void {
+    const key = keyOf(ev)
     deps.warn(`[meeting-autostart] ${why}, so the recording was not started`)
     if (unseen.has(key)) {
       handled.add(key)
       return
     }
     unseen.add(key)
-    deps.notifyNotShown?.(subject)
+    deps.notifyNotShown?.(ev.subject)
+    if (retry)
+      deps.schedule(() => {
+        if (!handled.has(key)) api.onEventStart(ev)
+      }, AUTOSTART_UNSEEN_RETRY_MS)
   }
 
   /**
@@ -135,16 +149,17 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
    * that will not come, and so does an overlay that has not confirmed the countdown by the first check. A countdown
    * that left the screen after it was confirmed (an explicit Hide) was dismissed: it ends as a Cancel.
    */
-  function watchSwitch(key: string, subject: string): void {
+  function watchSwitch(ev: CalendarEvent): void {
+    const key = keyOf(ev)
     if (counting?.key !== key) return
     counting.cancelWatch = deps.schedule(() => {
       if (counting?.key !== key) return
       if (!deps.enabled()) endCountdown(false)
       else if (!counting.shown) {
         endCountdown(false)
-        dropUnseen(key, subject, 'the overlay did not confirm the countdown')
+        dropUnseen(ev, 'the overlay did not confirm the countdown', true)
       } else if (deps.stillShown && !deps.stillShown()) endCountdown(true)
-      else watchSwitch(key, subject)
+      else watchSwitch(ev)
     }, COUNTDOWN_WATCH_MS)
   }
 
@@ -222,7 +237,7 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
       const onScreen = !deps.stillShown || deps.stillShown()
       deps.closeCountdown?.()
       if (!c?.shown) {
-        dropUnseen(key, ev.subject, 'the overlay did not confirm the countdown')
+        dropUnseen(ev, 'the overlay did not confirm the countdown', true)
         return
       }
       handled.add(key)
@@ -234,7 +249,7 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
       begin(ev, retried)
     }, AUTOSTART_COUNTDOWN_MS)
     counting = { key, shown: false, cancelTimer, cancelWatch: () => {} }
-    watchSwitch(key, ev.subject)
+    watchSwitch(ev)
     const reached = deps.countdown(ev.subject, () => {
       // After the 5 s the recording is running or starting: Cancel then ends this meeting's recording.
       if (counting?.key === key) endCountdown(true)
@@ -242,9 +257,10 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
     })
     if (!reached) {
       endCountdown(false)
-      dropUnseen(key, ev.subject, 'the countdown notice was not shown')
+      // Not taken: the poll offers it again, so no retry of its own.
+      dropUnseen(ev, 'the countdown notice was not shown', false)
     }
-    return true
+    return reached
   }
 
   /** A manual start takes over from a slow auto start that missed its deadline. */

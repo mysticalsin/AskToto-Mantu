@@ -8,7 +8,7 @@ const WINDOW_MS = 60_000
 const TOO_LATE_MS = -30_000
 const NOW_MS = 5_000
 
-/** The notification body from the real time left; the title is the meeting subject. */
+/** The notification body from the real time left; the title is neutral. */
 export function meetingAlertBody(msUntil: number): string {
   return msUntil <= NOW_MS ? 'Starting now' : 'Starts in 1 minute'
 }
@@ -24,7 +24,7 @@ export interface MeetingAlertDeps {
   denyIfLimited: () => boolean
   timeZone: () => string
   fetchToday: (tz: string) => Promise<CalendarTodayResult>
-  /** Shows the OS notification, titled with the meeting; clicking it starts nothing. */
+  /** Shows the OS notification (neutral title, never the subject); clicking it starts nothing. */
   notify: (ev: CalendarEvent, body: string) => void
   /** A recording runs or only just stopped: an alert is dropped, not deferred. */
   quiet?: () => boolean
@@ -115,8 +115,8 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
       }
       // Edge trigger: fire on the first poll where the 60 s mark has been crossed, whatever the poll jitter.
       if (!alertOn || msUntil < TOO_LATE_MS || msUntil > WINDOW_MS) continue
-      // A meeting the auto record path is starting right now is announced by its own notice, not by this alert.
-      if (autoStartOn && inStartWindow) continue
+      // A meeting the auto record path took is announced by its own notice, not by this alert; one it declined is not.
+      if (autoStartOn && inStartWindow && startedKeys.has(startKey)) continue
       if (prevMsUntil <= WINDOW_MS || !isRealMeeting(ev) || deps.quiet?.()) continue
       const key = `${ev.subject}@${ev.start}`
       if (notifiedKeys.has(key)) continue

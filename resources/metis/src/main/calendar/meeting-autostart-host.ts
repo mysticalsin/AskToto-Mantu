@@ -11,7 +11,12 @@ import { getSettings } from '../store'
 import { registerMeetingCountdownIpc, type MeetingCountdownIpcDeps } from '../ipc/meeting-countdown-ipc'
 import { qaMeetingCountdownEnabled, registerMeetingCountdownQaIpc } from '../ipc/meeting-countdown-qa'
 import type { MeetingAlertDeps } from './meeting-alert'
-import { AUTOSTART_CONFIRM_MS, AUTOSTART_COUNTDOWN_MS, createMeetingAutoStart } from './meeting-autostart'
+import {
+  AUTOSTART_CONFIRM_MS,
+  AUTOSTART_COUNTDOWN_MS,
+  AUTOSTART_MAX_IDLE_S,
+  createMeetingAutoStart
+} from './meeting-autostart'
 import { createRecordingQuiet } from './recording-quiet'
 
 type QuietNotification = Parameters<typeof showQuietNotification>[0]
@@ -20,6 +25,8 @@ type OsNotice = { close(): void }
 /** The part of Electron's powerMonitor the countdown uses. */
 export interface ScreenPower {
   getSystemIdleState: (idleThresholdSeconds: number) => string
+  /** Seconds since the last keyboard or mouse input. */
+  getSystemIdleTime: () => number
   on(event: 'lock-screen', listener: () => void): unknown
   on(event: 'suspend', listener: () => void): unknown
 }
@@ -102,10 +109,12 @@ export function createMeetingAutoStartHost(host: MeetingAutoStartHost): ReturnTy
   // Stops watching the overlay that confirmed the countdown (set once the ipc is registered).
   let stopWatching = (): void => {}
   let seq = 0
-  // A locked screen counts as on screen to the window and the renderer, so it is asked of the OS.
+  // A locked screen, or one that powered off unlocked, counts as on screen to the window and the renderer, so nobody
+  // being there is asked of the OS: locked, or no input for AUTOSTART_MAX_IDLE_S.
   const locked = (): boolean => {
     try {
-      return (host.power ?? systemPower())?.getSystemIdleState(1) === 'locked'
+      const power = host.power ?? systemPower()
+      return power?.getSystemIdleState(1) === 'locked' || (power?.getSystemIdleTime() ?? 0) >= AUTOSTART_MAX_IDLE_S
     } catch {
       return false
     }
@@ -130,10 +139,12 @@ export function createMeetingAutoStartHost(host: MeetingAutoStartHost): ReturnTy
     stop: host.toggleListen,
     schedule: scheduleAutoStartDeadline,
     warn: (message) => mainLog.warn(message),
-    notifyStarted: (subject, stop) =>
-      notify('Métis started recording', `${isScreenSharing() ? '' : `${subject}. `}Click to open Métis.`, {
-        actions: [{ text: 'Stop' }],
-        onAction: stop,
+    // OS notices never carry the meeting: screen-share detection is not wired, so a notice could land on a shared
+    // screen. The subject appears only inside the overlay, which content protection keeps out of captures.
+    notifyStarted: (_subject, stop) =>
+      notify('Métis started recording', 'Click to open Métis.', {
+        // Only macOS is known to draw the action button.
+        ...(process.platform === 'darwin' ? { actions: [{ text: 'Stop' }], onAction: stop } : {}),
         onCreated: (n) => {
           startedNotice = n
         }
@@ -141,8 +152,8 @@ export function createMeetingAutoStartHost(host: MeetingAutoStartHost): ReturnTy
     stillShown: () => host.surface() !== 'hidden' && (host.pin?.held() ?? true) && !locked(),
     screenLocked: locked,
     countdown: (subject, cancel) => {
-      // Nothing shared on screen names the meeting.
-      const named = !isScreenSharing()
+      // The overlay names the meeting only while content protection keeps it out of captures, and nothing is shared.
+      const named = getSettings().contentProtection && !isScreenSharing()
       const current = { id: `meeting-countdown-${++seq}`, cancel, os: null as OsNotice | null }
       forgetEnded()
       active = current
@@ -168,17 +179,13 @@ export function createMeetingAutoStartHost(host: MeetingAutoStartHost): ReturnTy
       host.pin?.hold(true)
       // Only macOS is known to draw the action button; elsewhere the click on the notice is the Cancel.
       const buttons = process.platform === 'darwin'
-      notify(
-        named ? `Recording starts in 5 s: ${subject}` : 'Recording starts in 5 s',
-        buttons ? 'Press Cancel to skip it.' : 'Click to cancel.',
-        {
-          ...(buttons ? { actions: [{ text: 'Cancel' }], onAction: cancel } : { onClick: cancel }),
-          onCreated: (n) => {
-            if (active === current) current.os = n
-            else n.close()
-          }
+      notify('Recording starts in 5 s', buttons ? 'Press Cancel to skip it.' : 'Click to cancel.', {
+        ...(buttons ? { actions: [{ text: 'Cancel' }], onAction: cancel } : { onClick: cancel }),
+        onCreated: (n) => {
+          if (active === current) current.os = n
+          else n.close()
         }
-      )
+      })
       return true
     },
     closeCountdown: () => {
@@ -207,11 +214,8 @@ export function createMeetingAutoStartHost(host: MeetingAutoStartHost): ReturnTy
       const settings = process.platform === 'win32' ? 'Windows Settings' : 'System Settings'
       notify('Métis could not auto record', `Allow microphone access in ${settings} to record meetings automatically.`)
     },
-    notifyNotShown: (subject) =>
-      notify(
-        'Métis could not show the recording countdown',
-        `It did not record ${isScreenSharing() ? 'the meeting' : subject}.`
-      )
+    notifyNotShown: () =>
+      notify('Métis did not record this meeting', 'The recording countdown could not be shown. Click to open Métis.')
   })
   stopWatching = registerMeetingCountdownIpc({
     ...host.ipc,

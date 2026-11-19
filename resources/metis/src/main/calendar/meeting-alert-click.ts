@@ -8,7 +8,7 @@ export interface MeetingAlertNotifierDeps {
 }
 
 /**
- * The meeting alert notification: titled with the meeting. A click opens its join link (https only) and nothing
+ * The meeting alert notification: a neutral title, no meeting subject. A click opens its join link (https only) and nothing
  * else; with no link, or one that does not open, it reveals the overlay. It never starts a recording.
  */
 export function meetingAlertNotifier(deps: MeetingAlertNotifierDeps): (ev: CalendarEvent, body: string) => void {
@@ -21,7 +21,8 @@ export function meetingAlertNotifier(deps: MeetingAlertNotifierDeps): (ev: Calen
       void openExternalLink(ev.joinUrl, { openExternal: deps.openExternal, notifyFailure: deps.reveal })
     }
     try {
-      deps.show({ title: ev.subject, body, onClick })
+      // The subject stays out of an OS notice: it could land on a shared screen.
+      deps.show({ title: 'Meeting starting soon', body, onClick })
     } catch {
       /* notifications may be blocked by the OS */
     }
