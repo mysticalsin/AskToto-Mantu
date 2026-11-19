@@ -231,6 +231,8 @@ const api = {
   /** How many saved meetings a retention window would delete, so Settings can ask before shortening it. */
   retentionPreview: (retentionDays: number): Promise<RetentionPreviewResult> =>
     ipcRenderer.invoke(SETTINGS_OS_STATE_IPC.retentionPreview, retentionDays),
+  /** Settings: whether this profile chose the retired on-device processing (background jobs refuse it). */
+  onDeviceIntent: (): Promise<boolean> => ipcRenderer.invoke(SETTINGS_OS_STATE_IPC.onDeviceIntent),
   /** M2-0429: reset only Métis's own Screen Recording entry, then relaunch (macOS). */
   repairScreenPermission: (): Promise<ScreenRepairResult> => ipcRenderer.invoke(IPC.permissionsRepairScreen),
   /** M2-0429: "It's already on" — record it and relaunch (macOS). */

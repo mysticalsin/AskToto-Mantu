@@ -13,7 +13,9 @@ export const SETTINGS_OS_STATE_IPC = {
   /** Renderer → main: open one allowlisted System Settings pane. */
   openSystemSettings: 'settings:openSystemSettings',
   /** Renderer → main: how many saved meetings a retention window would delete. */
-  retentionPreview: 'settings:retentionPreview'
+  retentionPreview: 'settings:retentionPreview',
+  /** Renderer → main: whether the stored profile chose the retired on-device processing. */
+  onDeviceIntent: 'settings:onDeviceIntent'
 } as const
 
 export type LoginItemOsState = {
