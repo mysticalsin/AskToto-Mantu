@@ -89,7 +89,7 @@ import { LOG_OUT_CONFIRMATION, REPLAY_ONBOARDING_CONFIRMATION } from './settings
 import { PermissionsSection, screenRecordingJustGranted } from './PermissionsSection'
 import { AudioTab } from './AudioTab'
 import { AUDIO_TAB_KEYWORDS } from './audio-tab-keywords'
-import { AiSection } from './AiSection'
+import { AiSectionWithNotice } from './AiSectionWithNotice'
 import { PROFILE_CREDENTIAL_STORE, isProfileUnlockError } from './credential-store'
 import { pickReadyProvider } from './provider-readiness'
 import { haltAllOnboardingAudio, unlockOnboardingAudio } from '../../lib/onboarding-music'
@@ -596,7 +596,7 @@ export function Settings({
         <TabIconContext.Provider value={TABS.find((t) => t.id === tab)?.icon}>
           <div className="flex min-w-0 max-w-full flex-col gap-6 px-5 pt-5 pb-16">
             {tab === 'ai' && (
-              <AiSection
+              <AiSectionWithNotice
                 settings={settings}
                 patch={reportedPatch}
                 saveKey={saveKey}

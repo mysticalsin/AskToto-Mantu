@@ -1,6 +1,11 @@
 import { RefreshCw } from 'lucide-react'
 import { InlineOrb } from './AgentStatus'
 
+/** An Intelligence error line, shown as plain text. */
+export function RefusalMessage({ message }: { message: string; onOpenSettings?: () => void }): JSX.Element {
+  return <>{message}</>
+}
+
 /**
  * Update Intelligence control. Shows Updating + a working orb the instant the click is in flight.
  * The parent owns the invoke; this only makes the working state honest and visible.
