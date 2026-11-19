@@ -13,6 +13,8 @@ export function createMeetingCountdownPreloadApi(ipc: Pick<IpcRenderer, 'on' | '
   onMeetingCountdownEnd(cb: (id: string) => void): Unsub
   meetingCountdownAck(id: string): Promise<void>
   meetingCountdownCancel(id: string): Promise<void>
+  /** QA identity builds only: main has no handler for it anywhere else. */
+  meetingCountdownQaTrigger(): Promise<void>
 } {
   return {
     onMeetingCountdown: (cb) => {
@@ -31,6 +33,7 @@ export function createMeetingCountdownPreloadApi(ipc: Pick<IpcRenderer, 'on' | '
       return () => ipc.removeListener(MEETING_COUNTDOWN_IPC.end, handler)
     },
     meetingCountdownAck: (id) => ipc.invoke(MEETING_COUNTDOWN_IPC.ack, { id }),
-    meetingCountdownCancel: (id) => ipc.invoke(MEETING_COUNTDOWN_IPC.cancel, { id })
+    meetingCountdownCancel: (id) => ipc.invoke(MEETING_COUNTDOWN_IPC.cancel, { id }),
+    meetingCountdownQaTrigger: () => ipc.invoke(MEETING_COUNTDOWN_IPC.qaTrigger)
   }
 }

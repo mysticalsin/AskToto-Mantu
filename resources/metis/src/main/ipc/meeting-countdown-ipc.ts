@@ -22,3 +22,15 @@ export function registerMeetingCountdownIpc(deps: MeetingCountdownIpcDeps): void
   answer(MEETING_COUNTDOWN_IPC.ack, deps.ack)
   answer(MEETING_COUNTDOWN_IPC.cancel, deps.cancel)
 }
+
+/** The env value that asks for the QA countdown trigger. */
+export const QA_MEETING_COUNTDOWN_ENV = 'METIS_QA_MEETING_COUNTDOWN'
+
+/** Whether the QA countdown trigger may exist. */
+export function qaMeetingCountdownEnabled(_input: {
+  qaIdentity: boolean
+  packaged: boolean
+  env: Readonly<Record<string, string | undefined>>
+}): boolean {
+  return false
+}

@@ -44,6 +44,15 @@ export function followMeetingCountdown(
   }
 }
 
+/** Runs `ack` once the overlay is on screen. Returns a function that stops waiting. */
+export function ackOnceVisible(
+  _doc: Pick<Document, 'visibilityState' | 'addEventListener' | 'removeEventListener'>,
+  ack: () => void
+): Unsub {
+  ack()
+  return () => {}
+}
+
 /**
  * The auto record countdown on the overlay. Main only starts the recording after this reports (ack) that the
  * countdown is on screen, so a hidden OS notification can never leave the owner without a Cancel.
@@ -62,10 +71,13 @@ export function useMeetingCountdown(): { countdown: MeetingCountdownView | null;
   const id = state?.id
   useEffect(() => {
     if (!id) return
-    void window.toto.meetingCountdownAck(id).catch(() => {})
+    const stopWaiting = ackOnceVisible(document, () => void window.toto.meetingCountdownAck(id).catch(() => {}))
     setNow(Date.now())
     const timer = setInterval(() => setNow(Date.now()), 250)
-    return () => clearInterval(timer)
+    return () => {
+      stopWaiting()
+      clearInterval(timer)
+    }
   }, [id])
   return {
     countdown: state

@@ -9,7 +9,9 @@ export const MEETING_COUNTDOWN_IPC = {
   /** Renderer to main: the countdown is on screen. Payload: { id }. */
   ack: 'meetingCountdown:ack',
   /** Renderer to main: the owner pressed Cancel. Payload: { id }. */
-  cancel: 'meetingCountdown:cancel'
+  cancel: 'meetingCountdown:cancel',
+  /** Renderer to main, QA identity builds only: run the countdown path with a made-up meeting. No payload. */
+  qaTrigger: 'meetingCountdown:qaTrigger'
 } as const
 
 export const MeetingCountdownIdSchema = z.object({ id: z.string().min(1).max(64) })

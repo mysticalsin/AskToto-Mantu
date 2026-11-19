@@ -34,6 +34,8 @@ export interface MeetingAutoStartDeps {
   countdown?: (subject: string, cancel: () => void) => boolean
   /** Closes the surfaces of the countdown (overlay, OS notice). Called when it ends for any reason. */
   closeCountdown?: () => void
+  /** Tells the owner, once per meeting, that no countdown could be shown and so nothing was recorded. */
+  notifyNotShown?: (subject: string) => void
   /** The owner is still signed in. Checked again when the 5 s end. */
   signedIn?: () => boolean
   notifyBlocked: () => void
@@ -63,6 +65,7 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
   /** True when the meeting was taken (a countdown or start is under way, or it never needs one). */
   onEventStart: (ev: CalendarEvent) => boolean
   noteCountdownShown: () => void
+  noteCountdownLost: () => void
   noteStopped: () => void
   noteRecording: () => void
   noteStartRequested: () => void
@@ -235,6 +238,8 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
     noteCountdownShown(): void {
       if (counting) counting.shown = true
     },
+    /** The overlay that confirmed the countdown is gone. */
+    noteCountdownLost(): void {},
     /** The recording ended. A start still pending is not touched: it has not become a recording yet. */
     noteStopped(): void {
       if (pending) return
