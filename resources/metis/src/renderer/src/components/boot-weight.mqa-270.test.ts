@@ -51,6 +51,8 @@ describe('MQA-270 (B3): the shiki warm is an explicit call, not a module-load si
   })
 })
 
+// A config pin only: it reads electron-builder.yml, not a built asar, so it guards the exclusion rule and not the
+// packaged output.
 describe('MQA-270 (B6): the dead ORT wasm copy stays out of the asar', () => {
   it('excludes the Vite-emitted duplicate, never the live resources/ort copy', () => {
     const builder = readFileSync(join(__dirname, '../../../../electron-builder.yml'), 'utf8')

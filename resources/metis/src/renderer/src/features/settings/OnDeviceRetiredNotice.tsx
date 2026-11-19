@@ -3,8 +3,8 @@
  *
  * Main refuses every meeting job for such a profile (main/on-device-intent.ts), so the top of Settings → AI says
  * so in one plain notice. "Use Company AI instead" asks once, then writes the retired flags off through the
- * ordinary settings write; "Keep paused" changes nothing and the notice stays. A managed policy that pins any of
- * the flags disables the switch.
+ * ordinary settings write for the keys no policy pins; "Keep paused" changes nothing and the notice stays. With
+ * every held key pinned by a managed policy the switch is disabled.
  */
 import { useCallback, useEffect, useState } from 'react'
 import type { PublicSettings } from '@shared/ipc'
@@ -12,8 +12,8 @@ import {
   type OnDeviceKey,
   ON_DEVICE_MANAGED_COPY,
   ON_DEVICE_RETIRED_NOTICE,
-  onDeviceFlagsManaged,
-  onDeviceOffPatch
+  onDeviceSwitchPatch,
+  onDeviceUnlockedKeys
 } from '@shared/on-device-exit'
 
 // The two dialog buttons share one class so neither reads as the default choice.
@@ -102,15 +102,17 @@ export function OnDeviceRetiredNotice({
     void refresh()
   }, [refresh])
   if (held.length === 0) return null
+  // Only the held keys no policy pins can be written; with none left, the organisation holds the choice.
+  const unlocked = onDeviceUnlockedKeys(held, settings.managedKeys)
   return (
     <OnDeviceRetiredNoticeView
-      managed={onDeviceFlagsManaged(settings.managedKeys)}
+      managed={unlocked.length === 0}
       confirming={confirming}
       onSwitch={() => setConfirming(true)}
       onCancel={() => setConfirming(false)}
       onConfirm={() => {
         setConfirming(false)
-        void Promise.resolve(patch(onDeviceOffPatch(settings))).then(refresh)
+        void Promise.resolve(patch(onDeviceSwitchPatch(settings, unlocked))).then(refresh)
       }}
     />
   )

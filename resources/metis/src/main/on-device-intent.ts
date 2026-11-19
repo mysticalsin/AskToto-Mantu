@@ -14,7 +14,7 @@ import {
   LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE
 } from '@shared/intelligence-pass'
 import { ON_DEVICE_RETIRED_KEYS, type OnDeviceKey } from '@shared/on-device-exit'
-import { readUserRaw } from './store'
+import { getLockedKeys, readUserRaw, validatedManaged } from './store'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -31,30 +31,40 @@ function holds(layer: Record<string, unknown>, key: OnDeviceKey): boolean {
   return consolidation?.preferLocal === true
 }
 
-/** The retired keys that still hold an on-device choice in the stored (uncoerced) settings. */
+/**
+ * The retired keys that still hold an on-device choice. A key a managed policy locks is judged by its managed
+ * value, because getSettings drops the stored value of a locked key; every other key by the stored layer.
+ */
 export function onDeviceKeysHeld(
   raw: Record<string, unknown> | null,
-  _locked: readonly string[],
-  _managed: Record<string, unknown>
+  locked: readonly string[],
+  managed: Record<string, unknown>
 ): OnDeviceKey[] {
-  // An unreadable profile cannot prove the user did not choose on-device, so it refuses rather than uploads.
-  if (raw === null) return [...ON_DEVICE_RETIRED_KEYS]
-  return ON_DEVICE_RETIRED_KEYS.filter((key) => holds(raw, key))
+  return ON_DEVICE_RETIRED_KEYS.filter((key) => {
+    if (locked.includes(key)) return holds(managed, key)
+    // An unreadable profile cannot prove the user did not choose on-device, so it refuses rather than uploads.
+    return raw === null || holds(raw, key)
+  })
 }
 
 /** True when the stored (uncoerced) settings ask for on-device-only processing. */
-export function storedAskedForOnDevice(raw: Record<string, unknown> | null): boolean {
-  return onDeviceKeysHeld(raw, [], {}).length > 0
+export function storedAskedForOnDevice(
+  raw: Record<string, unknown> | null,
+  locked: readonly string[] = [],
+  managed: Record<string, unknown> = {}
+): boolean {
+  return onDeviceKeysHeld(raw, locked, managed).length > 0
 }
 
-/** The retired keys that hold an on-device choice right now. */
+/** The retired keys that hold an on-device choice right now, locks applied. */
 export function onDeviceKeysHeldNow(): OnDeviceKey[] {
-  return onDeviceKeysHeld(readUserRaw(), [], {})
+  return onDeviceKeysHeld(readUserRaw(), getLockedKeys(), validatedManaged())
 }
 
 /** The refusal for a transcript-bearing ask (Stop summary, recap, live suggest); null when the ask may run. */
-export function onDeviceAskRefusal(_mode: string): string | null {
-  return null
+export function onDeviceAskRefusal(mode: string): string | null {
+  if (mode !== 'summary' && mode !== 'recap' && mode !== 'suggest') return null
+  return onDeviceKeysHeldNow().length > 0 ? LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE : null
 }
 
 /**
@@ -62,7 +72,7 @@ export function onDeviceAskRefusal(_mode: string): string | null {
  * Either the stored layer asks for it, or the settings object the caller holds still carries the flags.
  */
 export function onDeviceOnlyRequested(s?: Settings): boolean {
-  return (s !== undefined && intelligenceRequiresLocal(s)) || storedAskedForOnDevice(readUserRaw())
+  return (s !== undefined && intelligenceRequiresLocal(s)) || onDeviceKeysHeldNow().length > 0
 }
 
 /** The refusal copy for the Intelligence surfaces; otherwise the ordinary no-provider copy. */

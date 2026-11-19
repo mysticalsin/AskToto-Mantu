@@ -37,6 +37,11 @@ the Mac permission and Settings experience follows Apple's Human Interface Guide
 - Optional speech components report a full disk as a disk error and keep the previous working version.
 - Security updates for bundled dependencies (MCP SDK 1.32.1 and others).
 
+## Merge order
+The removal of the on-device runtime (`feat/local-runtime-removal`) must merge together with, or before,
+`feat/company-pack`. Until company-pack lands, the installer still fetches and ships the on-device engine binary
+and model file that this branch no longer uses.
+
 ## Availability
 Every 2.12 capability has one disposition in [`docs/release-2.12/dispositions.json`](release-2.12/dispositions.json):
 Available, Preview (off), Not in 2.12 (with a reason), or Pending qualification while its exact-artifact checks are

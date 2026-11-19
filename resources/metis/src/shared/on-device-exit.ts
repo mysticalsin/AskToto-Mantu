@@ -39,14 +39,15 @@ export function onDeviceOffPatch(
 }
 
 /** The held keys the person can switch off here. */
-export function onDeviceUnlockedKeys(held: readonly OnDeviceKey[], _managedKeys: readonly string[]): OnDeviceKey[] {
-  return [...held]
+export function onDeviceUnlockedKeys(held: readonly OnDeviceKey[], managedKeys: readonly string[]): OnDeviceKey[] {
+  return held.filter((key) => !managedKeys.includes(key))
 }
 
 /** The off patch for the given keys only. */
 export function onDeviceSwitchPatch(
   s: Pick<PublicSettings, 'localLlm' | 'brainConsolidation'>,
-  _keys: readonly OnDeviceKey[]
+  keys: readonly OnDeviceKey[]
 ): Partial<Pick<PublicSettings, OnDeviceKey>> {
-  return onDeviceOffPatch(s)
+  const off = onDeviceOffPatch(s)
+  return Object.fromEntries(keys.map((key) => [key, off[key]]))
 }
