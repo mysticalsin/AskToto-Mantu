@@ -60,4 +60,10 @@ describe('data rights copy (G82)', () => {
     expect(refusalText('meeting-recording')).toContain('Stop the meeting')
     expect(refusalText('anything-else')).toBe("Couldn't do that. Try again.")
   })
+
+  it('a signed out refusal says why erasing needs an account', () => {
+    expect(refusalText('signed-out')).toBe(
+      'Sign in to erase your data. Erasing is tied to your account so only you can do it.'
+    )
+  })
 })
