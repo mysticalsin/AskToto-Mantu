@@ -34,6 +34,7 @@ vi.mock('../store', () => ({ getSettings: () => ({ meetingAutoRecord: true, audi
 
 import type { CalendarEvent } from '@shared/ipc'
 import { MEETING_COUNTDOWN_IPC } from '@shared/meeting-countdown'
+import { QA_MEETING_COUNTDOWN_CHANNEL } from '../ipc/meeting-countdown-qa'
 import { createMeetingAutoStartHost, type MeetingAutoStartHost } from './meeting-autostart-host'
 
 const realPlatform = process.platform
@@ -70,8 +71,21 @@ const makeOverlay = () => {
     ended: () => sent.filter((s) => s.channel === MEETING_COUNTDOWN_IPC.end),
     /** The renderer rendered the countdown. */
     ack: (id?: string) => handlers.get(MEETING_COUNTDOWN_IPC.ack)?.({ sender }, { id: id ?? makeOverlayId(sent) }),
-    cancel: (id?: string) => handlers.get(MEETING_COUNTDOWN_IPC.cancel)?.({}, { id: id ?? makeOverlayId(sent) })
+    cancel: (id?: string) => handlers.get(MEETING_COUNTDOWN_IPC.cancel)?.({}, { id: id ?? makeOverlayId(sent) }),
+    /** The renderer reports the document hidden after it confirmed the countdown. */
+    hidden: (id?: string) => handlers.get(MEETING_COUNTDOWN_IPC.hidden)?.({}, { id: id ?? makeOverlayId(sent) })
   }
+}
+/** The countdown pin of the overlay surface, as the right-edge session holds it. */
+const makePin = () => {
+  const pin = {
+    on: false,
+    hold: vi.fn((on: boolean) => {
+      pin.on = on
+    }),
+    held: () => pin.on
+  }
+  return pin
 }
 const makeOverlayId = (sent: Array<{ channel: string; payload: unknown }>): string =>
   (sent.find((s) => s.channel === MEETING_COUNTDOWN_IPC.show)?.payload as { id: string }).id
@@ -79,10 +93,12 @@ const makeOverlayId = (sent: Array<{ channel: string; payload: unknown }>): stri
 const makeHost = (toggleListen = vi.fn(), over: Partial<MeetingAutoStartHost> = {}) => {
   const overlay = makeOverlay()
   const reveal = vi.fn()
+  const pin = makePin()
   return {
     toggleListen,
     overlay,
     reveal,
+    pin,
     host: createMeetingAutoStartHost({
       isRecording: () => false,
       isSpeechLeaseActive: () => false,
@@ -91,6 +107,7 @@ const makeHost = (toggleListen = vi.fn(), over: Partial<MeetingAutoStartHost> = 
       surface: () => 'bar',
       ipc: overlay.ipc,
       send: overlay.send,
+      pin,
       ...over
     })
   }
@@ -162,12 +179,17 @@ describe('createMeetingAutoStartHost', () => {
     expect(toggleListen).not.toHaveBeenCalled()
   })
 
-  it('Windows also gets a Cancel button on the notice', () => {
+  it('Windows names no button on the notice: it says to click it, and the click cancels', () => {
     setPlatform('win32')
-    const { host } = makeHost()
+    const { host, toggleListen, overlay } = makeHost()
     host.onEventStart(meeting())
-    expect(shown[0].actions).toEqual([{ text: 'Cancel' }])
-    expect(shown[0].onAction).toEqual(expect.any(Function))
+    overlay.ack()
+    expect(shown[0].actions).toBeUndefined()
+    expect(String(shown[0].body)).toContain('Click to cancel')
+    expect(String(shown[0].body)).not.toContain('Press Cancel')
+    ;(shown[0].onClick as () => void)()
+    fireCountdown()
+    expect(toggleListen).not.toHaveBeenCalled()
   })
 
   it('where there are no buttons the notice says to click it, and the click cancels', () => {
@@ -291,7 +313,113 @@ describe('createMeetingAutoStartHost', () => {
 
     it('offers no QA trigger channel outside the QA identity build', () => {
       const { overlay } = makeHost()
-      expect(overlay.handlers.has(MEETING_COUNTDOWN_IPC.qaTrigger)).toBe(false)
+      expect(overlay.handlers.has(QA_MEETING_COUNTDOWN_CHANNEL)).toBe(false)
+    })
+
+    describe('the countdown pin', () => {
+      it('holds the overlay pinned from the shown countdown until it ends', () => {
+        const { host, overlay, pin } = makeHost()
+        expect(pin.on).toBe(false)
+        host.onEventStart(meeting())
+        expect(pin.on).toBe(true)
+        overlay.ack()
+        fireCountdown()
+        expect(pin.on).toBe(false)
+      })
+
+      it('releases the pin when Cancel or a manual start ends it', () => {
+        const cancelled = makeHost()
+        cancelled.host.onEventStart(meeting())
+        cancelled.overlay.ack()
+        cancelled.overlay.cancel()
+        expect(cancelled.pin.on).toBe(false)
+        const manual = makeHost()
+        manual.host.onEventStart(meeting())
+        manual.host.acceptToggle()
+        expect(manual.pin.on).toBe(false)
+      })
+
+      it('never pins an overlay that is still hidden after the reveal', () => {
+        const { host, pin } = makeHost(undefined, { surface: () => 'hidden' })
+        host.onEventStart(meeting())
+        expect(pin.on).toBe(false)
+      })
+
+      it('starts nothing when the overlay was hidden after it confirmed the countdown', () => {
+        let surface: 'bar' | 'hidden' = 'bar'
+        const { host, toggleListen, overlay } = makeHost(undefined, { surface: () => surface })
+        host.onEventStart(meeting())
+        overlay.ack()
+        surface = 'hidden'
+        fireCountdown()
+        expect(toggleListen).not.toHaveBeenCalled()
+      })
+
+      it('starts nothing when an explicit Hide released the pin in the last second', () => {
+        const { host, toggleListen, overlay, pin } = makeHost()
+        host.onEventStart(meeting())
+        overlay.ack()
+        pin.on = false
+        fireCountdown()
+        expect(toggleListen).not.toHaveBeenCalled()
+        expect(notShownNotices()).toHaveLength(0)
+      })
+
+      it('starts nothing when the overlay reports its document hidden after the confirmation', () => {
+        const { host, toggleListen, overlay } = makeHost()
+        host.onEventStart(meeting())
+        overlay.ack()
+        overlay.hidden()
+        fireCountdown()
+        expect(toggleListen).not.toHaveBeenCalled()
+        expect(notShownNotices()).toHaveLength(0)
+      })
+
+      it('ignores a hidden report for another countdown id', () => {
+        const { host, toggleListen, overlay } = makeHost()
+        host.onEventStart(meeting())
+        overlay.ack()
+        overlay.hidden('other')
+        fireCountdown()
+        expect(toggleListen).toHaveBeenCalledTimes(1)
+      })
+
+      it('keeps a countdown that stays shown running to the start', () => {
+        const { host, toggleListen, overlay } = makeHost()
+        host.onEventStart(meeting())
+        overlay.ack()
+        fireCountdown()
+        expect(toggleListen).toHaveBeenCalledTimes(1)
+      })
+    })
+
+    describe('the overlay watch', () => {
+      it('attaches only for the confirmation of the countdown on screen', () => {
+        const { host, overlay } = makeHost()
+        host.onEventStart(meeting())
+        overlay.ack('stale')
+        expect(overlay.sender.listenerCount('render-process-gone')).toBe(0)
+        overlay.ack()
+        expect(overlay.sender.listenerCount('render-process-gone')).toBe(1)
+      })
+
+      it('is removed when the countdown ends, for every way it ends', () => {
+        const ends: Array<(h: ReturnType<typeof makeHost>) => void> = [
+          (h) => h.overlay.cancel(),
+          () => fireCountdown(),
+          (h) => void h.host.acceptToggle()
+        ]
+        for (const end of ends) {
+          scheduled.length = 0
+          const h = makeHost()
+          h.host.onEventStart(meeting())
+          h.overlay.ack()
+          expect(h.overlay.sender.listenerCount('render-process-gone')).toBe(1)
+          end(h)
+          expect(h.overlay.sender.listenerCount('render-process-gone')).toBe(0)
+          expect(h.overlay.sender.listenerCount('did-start-navigation')).toBe(0)
+        }
+      })
     })
 
     it('starts nothing when the OS notice was accepted but the overlay never confirmed it', () => {
@@ -483,6 +611,20 @@ describe('createMeetingAutoStartHost', () => {
       const { host, overlay } = makeHost()
       startAndConfirm(host, overlay)
       expect(shown[0].actions).toEqual([{ text: 'Stop' }])
+    })
+
+    it('keeps a reference to the notice so its Stop handler survives, and drops it when the recording stops', () => {
+      setPlatform('darwin')
+      const { host, overlay } = makeHost()
+      startAndConfirm(host, overlay)
+      expect(shown[0].onCreated).toEqual(expect.any(Function))
+      const created = { close: vi.fn() }
+      ;(shown[0].onCreated as (n: { close: () => void }) => void)(created)
+      expect(created.close).not.toHaveBeenCalled()
+      host.noteListening(false)
+      expect(created.close).toHaveBeenCalledTimes(1)
+      host.noteListening(false)
+      expect(created.close).toHaveBeenCalledTimes(1)
     })
   })
 

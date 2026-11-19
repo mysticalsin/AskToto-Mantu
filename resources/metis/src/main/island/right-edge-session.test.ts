@@ -149,6 +149,72 @@ describe('right-edge session: the Reader (M2-0202 S3, RE-P01 Reader rows)', () =
     expect(h.s.parkAllowed('explicit')).toBe(false)
   })
 
+  describe('the countdown pin', () => {
+    it('is not held until a countdown holds it', () => {
+      const h = session()
+      expect(h.s.held()).toBe(false)
+      expect(h.s.parkAllowed('pointer-leave')).toBe(true)
+      expect(h.s.parkAllowed('auto-park')).toBe(true)
+    })
+
+    it('refuses the pointer-leave park and the unhovered auto-park while held, with no page pin reported', () => {
+      const h = session()
+      h.report([])
+      h.s.hold(true)
+      expect(h.s.held()).toBe(true)
+      for (let tick = 0; tick < 5; tick++) {
+        expect(h.s.parkAllowed('pointer-leave')).toBe(false)
+        expect(h.s.parkAllowed('auto-park')).toBe(false)
+      }
+      expect(h.logged.filter((line) => line.includes('pointer-leave'))).toHaveLength(1)
+    })
+
+    it('retries a refused leave-park once the countdown releases the pin', () => {
+      const h = session()
+      h.s.hold(true)
+      expect(h.s.parkAllowed('pointer-leave')).toBe(false)
+      h.s.hold(false)
+      expect(h.s.held()).toBe(false)
+      expect(h.retries()).toBe(1)
+      expect(h.s.parkAllowed('pointer-leave')).toBe(true)
+    })
+
+    it('does not retry while a page pin still holds, nor when nothing was refused', () => {
+      const h = session()
+      h.report(['typing'])
+      h.s.hold(true)
+      expect(h.s.parkAllowed('pointer-leave')).toBe(false)
+      h.s.hold(false)
+      expect(h.retries()).toBe(0)
+      const quiet = session()
+      quiet.s.hold(true)
+      quiet.s.hold(false)
+      expect(quiet.retries()).toBe(0)
+    })
+
+    it('an explicit park is allowed under the pin and releases it: that is the owner dismissing it', () => {
+      const h = session()
+      h.s.hold(true)
+      expect(h.s.parkAllowed('explicit')).toBe(true)
+      expect(h.s.held()).toBe(false)
+    })
+
+    it('an IME composition still refuses an explicit park, and the pin stays', () => {
+      const h = session()
+      h.report(['ime'])
+      h.s.hold(true)
+      expect(h.s.parkAllowed('explicit')).toBe(false)
+      expect(h.s.held()).toBe(true)
+    })
+
+    it('a reloaded page drops the pin with its own pins', () => {
+      const h = session()
+      h.s.hold(true)
+      h.s.reset()
+      expect(h.s.held()).toBe(false)
+    })
+  })
+
   it('RE_BLUR_TOGGLE_GRACE_MS absorbs only a tray toggle after a blur park, once', () => {
     const h = readerSession()
     h.s.noteBlurPark(1_000)

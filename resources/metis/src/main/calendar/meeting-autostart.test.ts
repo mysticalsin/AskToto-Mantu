@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { CalendarEvent } from '@shared/ipc'
 import {
   AUTOSTART_COUNTDOWN_MS,
+  AUTOSTART_GRACE_MS,
   createMeetingAutoStart,
   eligibleForAutoStart,
   isRealMeeting,
@@ -417,6 +418,36 @@ describe('createMeetingAutoStart', () => {
     expect(h.notifyStarted).not.toHaveBeenCalled()
   })
 
+  it('a requested Cancel stops a slow start even when it only becomes active after the meeting window', () => {
+    const h = harness()
+    const ev = event(0)
+    h.ctl.onEventStart(ev)
+    h.ctl.noteDelivered()
+    h.setNow(NOW + 20_000)
+    h.expireWait()
+    h.ctl.stopIfAuto(keyOf(ev))
+    h.setNow(NOW + AUTOSTART_GRACE_MS + 60_000)
+    h.becomeActive(h.ctl)
+    expect(h.stop).toHaveBeenCalledTimes(1)
+    expect(h.notifyStarted).not.toHaveBeenCalled()
+  })
+
+  it('a slow start with no Cancel that becomes active after the meeting window still gets the started notice', () => {
+    const h = harness()
+    h.ctl.onEventStart(event(0))
+    h.ctl.noteDelivered()
+    h.setNow(NOW + 20_000)
+    h.expireWait()
+    h.setNow(NOW + AUTOSTART_GRACE_MS + 60_000)
+    h.becomeActive(h.ctl)
+    expect(h.notifyStarted).toHaveBeenCalledTimes(1)
+    expect(h.notifyStarted).toHaveBeenCalledWith('Sync', expect.any(Function))
+    expect(h.stop).not.toHaveBeenCalled()
+    const stop = h.notifyStarted.mock.calls[0][1] as () => void
+    stop()
+    expect(h.stop).toHaveBeenCalledTimes(1)
+  })
+
   it('a manual start after the deadline takes over from the slow auto start', () => {
     const h = harness()
     const ev = event(0)
@@ -677,9 +708,29 @@ describe('createMeetingAutoStart countdown', () => {
     expect(countdown).toHaveBeenCalledTimes(2)
     h.fireCountdown()
     expect(h.start).not.toHaveBeenCalled()
-    h.ctl.onEventStart(event(0))
-    expect(countdown).toHaveBeenCalledTimes(3)
     expect(notifyNotShown).toHaveBeenCalledTimes(1)
+  })
+
+  it('an unseen countdown is retried once more, then the meeting is handled: no re-reveal every poll', () => {
+    const countdown = delivered()
+    const notifyNotShown = vi.fn()
+    const h = harness({ countdown, notifyNotShown }, { ack: false })
+    h.ctl.onEventStart(event(0))
+    h.fireWatch()
+    h.ctl.onEventStart(event(0))
+    expect(countdown).toHaveBeenCalledTimes(2)
+    h.fireWatch()
+    for (let poll = 0; poll < 5; poll++) expect(h.ctl.onEventStart(event(0))).toBe(true)
+    expect(countdown).toHaveBeenCalledTimes(2)
+    expect(h.start).not.toHaveBeenCalled()
+    expect(notifyNotShown).toHaveBeenCalledTimes(1)
+  })
+
+  it('a countdown the notice never reached is retried once more, then the meeting is handled', () => {
+    const countdown = vi.fn(() => false)
+    const h = harness({ countdown })
+    for (let poll = 0; poll < 5; poll++) h.ctl.onEventStart(event(0))
+    expect(countdown).toHaveBeenCalledTimes(2)
   })
 
   it('a confirmation that comes after the 5 s ran out does not mark the meeting handled either', () => {
@@ -701,6 +752,78 @@ describe('createMeetingAutoStart countdown', () => {
     h.fireCountdown()
     expect(h.start).not.toHaveBeenCalled()
     expect(h.closeCountdown).toHaveBeenCalledTimes(1)
+  })
+
+  describe('the countdown stays pinned on screen for its whole 5 s', () => {
+    it('starts when it is still shown at the 5 s, even though closing it releases the pin', () => {
+      let shown = true
+      const h = harness({
+        countdown: delivered(),
+        stillShown: () => shown,
+        closeCountdown: () => {
+          shown = false
+        }
+      })
+      h.ctl.onEventStart(event(0))
+      h.fireWatch()
+      h.fireCountdown()
+      expect(h.start).toHaveBeenCalledTimes(1)
+    })
+
+    it('starts nothing when the owner hides it in the last second, and the meeting is handled', () => {
+      let shown = true
+      const countdown = delivered()
+      const notifyNotShown = vi.fn()
+      const h = harness({ countdown, stillShown: () => shown, notifyNotShown })
+      h.ctl.onEventStart(event(0))
+      shown = false
+      h.fireCountdown()
+      expect(h.start).not.toHaveBeenCalled()
+      expect(h.closeCountdown).toHaveBeenCalledTimes(1)
+      expect(notifyNotShown).not.toHaveBeenCalled()
+      expect(h.ctl.onEventStart(event(0))).toBe(true)
+      expect(countdown).toHaveBeenCalledTimes(1)
+    })
+
+    it('ends the countdown at the next 1 s check once it is dismissed, with no unseen notice', () => {
+      let shown = true
+      const notifyNotShown = vi.fn()
+      const h = harness({ countdown: delivered(), stillShown: () => shown, notifyNotShown })
+      h.ctl.onEventStart(event(0))
+      h.fireWatch()
+      expect(h.closeCountdown).not.toHaveBeenCalled()
+      shown = false
+      h.fireWatch()
+      expect(h.closeCountdown).toHaveBeenCalledTimes(1)
+      h.fireCountdown()
+      expect(h.start).not.toHaveBeenCalled()
+      expect(notifyNotShown).not.toHaveBeenCalled()
+      expect(h.warn).not.toHaveBeenCalled()
+    })
+
+    it('starts nothing when the overlay reports the document hidden after it confirmed the countdown', () => {
+      const countdown = delivered()
+      const notifyNotShown = vi.fn()
+      const h = harness({ countdown, notifyNotShown })
+      h.ctl.onEventStart(event(0))
+      h.ctl.noteCountdownHidden()
+      expect(h.closeCountdown).toHaveBeenCalledTimes(1)
+      h.fireCountdown()
+      expect(h.start).not.toHaveBeenCalled()
+      expect(notifyNotShown).not.toHaveBeenCalled()
+      h.ctl.onEventStart(event(0))
+      expect(countdown).toHaveBeenCalledTimes(1)
+    })
+
+    it('a hidden report before the overlay confirmed anything changes nothing', () => {
+      const h = harness({ countdown: delivered() }, { ack: false })
+      h.ctl.onEventStart(event(0))
+      h.ctl.noteCountdownHidden()
+      expect(h.closeCountdown).not.toHaveBeenCalled()
+      h.ctl.noteCountdownShown()
+      h.fireCountdown()
+      expect(h.start).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('a record shortcut toggle during a pending auto start cancels it instead of being swallowed', () => {

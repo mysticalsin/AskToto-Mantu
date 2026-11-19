@@ -1,7 +1,12 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { MeetingCountdownNotice } from '@shared/meeting-countdown'
-import { ackOnceVisible, followMeetingCountdown, MeetingCountdownToast } from './MeetingCountdownToast'
+import {
+  ackOnceVisible,
+  followMeetingCountdown,
+  MeetingCountdownToast,
+  watchCountdownHidden
+} from './MeetingCountdownToast'
 
 describe('MeetingCountdownToast', () => {
   it('is a non-modal status naming the meeting, the seconds left and a Cancel button', () => {
@@ -72,6 +77,48 @@ describe('followMeetingCountdown', () => {
     f.stop()
     expect(f.offShow).toHaveBeenCalledTimes(1)
     expect(f.offEnd).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('watchCountdownHidden', () => {
+  const makeDoc = (visibilityState: DocumentVisibilityState) => {
+    const listeners = new Set<() => void>()
+    const doc = {
+      visibilityState,
+      addEventListener: (_type: string, fn: () => void) => void listeners.add(fn),
+      removeEventListener: (_type: string, fn: () => void) => void listeners.delete(fn)
+    }
+    return {
+      doc,
+      listeners,
+      set: (state: DocumentVisibilityState) => {
+        doc.visibilityState = state
+        for (const fn of [...listeners]) fn()
+      }
+    }
+  }
+
+  it('reports each time the document turns hidden, and not when it turns visible', () => {
+    const d = makeDoc('visible')
+    const onHidden = vi.fn()
+    watchCountdownHidden(d.doc as never, onHidden)
+    expect(onHidden).not.toHaveBeenCalled()
+    d.set('hidden')
+    expect(onHidden).toHaveBeenCalledTimes(1)
+    d.set('visible')
+    expect(onHidden).toHaveBeenCalledTimes(1)
+    d.set('hidden')
+    expect(onHidden).toHaveBeenCalledTimes(2)
+  })
+
+  it('stops watching when asked', () => {
+    const d = makeDoc('visible')
+    const onHidden = vi.fn()
+    const stop = watchCountdownHidden(d.doc as never, onHidden)
+    stop()
+    expect(d.listeners.size).toBe(0)
+    d.set('hidden')
+    expect(onHidden).not.toHaveBeenCalled()
   })
 })
 

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { MEETING_COUNTDOWN_IPC } from '../shared/meeting-countdown'
-import { createMeetingCountdownPreloadApi } from './meeting-countdown'
+import { createMeetingCountdownPreloadApi, createMeetingCountdownQaApi } from './meeting-countdown'
 
 const bridge = () => {
   const on = vi.fn()
@@ -65,9 +65,21 @@ describe('meeting countdown preload bridge', () => {
     ])
   })
 
-  it('asks for the QA countdown on its own channel, with no payload', async () => {
+  it('reports a hidden countdown with the id on its own channel', async () => {
     const { invoke, api } = bridge()
-    await api.meetingCountdownQaTrigger()
-    expect(invoke.mock.calls).toEqual([[MEETING_COUNTDOWN_IPC.qaTrigger]])
+    await api.meetingCountdownHidden('c1')
+    expect(invoke.mock.calls).toEqual([[MEETING_COUNTDOWN_IPC.hidden, { id: 'c1' }]])
+  })
+
+  it('exposes no QA trigger outside the QA identity build', () => {
+    // vitest compiles __METIS_QA_IDENTITY__ as false, exactly as a shipping preload does.
+    const { api } = bridge()
+    expect('meetingCountdownQaTrigger' in api).toBe(false)
+  })
+
+  it('the QA bridge asks for the QA countdown on its own channel, with no payload', async () => {
+    const invoke = vi.fn().mockResolvedValue(undefined)
+    await createMeetingCountdownQaApi({ invoke } as never).meetingCountdownQaTrigger()
+    expect(invoke.mock.calls).toEqual([['meetingCountdown:qaTrigger']])
   })
 })
