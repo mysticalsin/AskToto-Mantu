@@ -10,7 +10,7 @@ import {
   markModelUnavailable
 } from '@shared/live-coach/engine'
 import { speechLines } from '@shared/live-coach/pace'
-import { CHECKLIST_ITEMS } from '@shared/live-coach/types'
+import { CHECKLIST_ITEMS, INTENSITY } from '@shared/live-coach/types'
 import type { TranscriptLine } from '@shared/transcript-line'
 import { recognizerFailed, transcriptHealth } from './transcript-health'
 
@@ -92,7 +92,7 @@ function shown(s: CoachState): string {
 
 /**
  * Runs the coach engine once a second while recording. The cues are local rules. A model check on the cheap tier runs
- * at most every 15 s to tick the checklist and fill the capture list; when it cannot, the local cues keep working.
+ * every 5 to 15 s (by level) to tick the checklist and fill the capture list; when it cannot, the local cues keep working.
  */
 export function useLiveCoach(i: LiveCoachInput): LiveCoachApi {
   const [state, setState] = useState<CoachState>(initialCoachState)
@@ -132,6 +132,7 @@ export function useLiveCoach(i: LiveCoachInput): LiveCoachApi {
       const due = nextAnalysisDue({
         nowMs: now,
         lastAtMs: c.lastAtMs,
+        minIntervalMs: INTENSITY[cur.settings?.liveCoachIntensity ?? 'standard'].checkEveryMs,
         inFlight: c.inFlight,
         newFinalLines: final - c.sentCount,
         failures: c.failures,

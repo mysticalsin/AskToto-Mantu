@@ -1,4 +1,4 @@
-import { CUE_TTL_MS, type CoachCue, type CueType, type IntensityConfig, MIN_GAP_FLOOR_MS } from './types'
+import { CUE_TTL_MS, type CoachCue, type CueType, type IntensityConfig, MAX_GAP_MS, MIN_GAP_FLOOR_MS } from './types'
 
 const FRESH_MS = 45_000
 const FRESH_COMMITMENT_MS = 30_000
@@ -68,11 +68,15 @@ function settle(state: ArbiterState, nowMs: number, quiet: boolean, cfg: Intensi
   }
   const queue = next.queue.filter((c) => usable(next, c, cfg, nowMs))
   next = queue.length === next.queue.length ? next : { ...next, queue }
-  if (quiet || next.visible || nowMs - next.lastShownAtMs < Math.max(cfg.minGapMs, MIN_GAP_FLOOR_MS)) return next
+  const gap = Math.min(Math.max(cfg.minGapMs, MIN_GAP_FLOOR_MS), MAX_GAP_MS)
+  if (quiet || nowMs - next.lastShownAtMs < gap) return next
   const pick = next.queue.find((c) => !next.seenKeys.includes(c.key))
   if (!pick) return next
+  // A visible cue gives way once the next one is due: one cue at a time, never a stack.
+  const feedback = next.visible ? { ...next.feedback, timedOut: next.feedback.timedOut + 1 } : next.feedback
   return {
     ...next,
+    feedback,
     visible: pick,
     shownAtMs: nowMs,
     prevShownAtMs: next.lastShownAtMs,

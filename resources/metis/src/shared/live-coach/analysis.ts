@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { TranscriptLine } from '../transcript-line'
 import { speechLines } from './pace'
-import { CHECKLIST_ITEMS, type CaptureItem } from './types'
+import { CHECKLIST_ITEMS, type CaptureItem, MIN_GAP_FLOOR_MS } from './types'
 
 export const LIVE_COACH_IPC = { analyze: 'live-coach:analyze', orgStatus: 'live-coach:org-status' } as const
 
@@ -10,7 +10,6 @@ export const CoachOrgStatusSchema = z.object({ coachingOff: z.boolean() }).stric
 export type CoachOrgStatus = z.infer<typeof CoachOrgStatusSchema>
 export const COACH_WINDOW_MAX_LINES = 80
 export const COACH_WINDOW_MAX_CHARS = 3000
-export const COACH_MIN_INTERVAL_MS = 15_000
 /** Lines this close before the last one already sent are sent again, so a sentence cut across two reads stays whole. */
 const CONTEXT_MS = 60_000
 const LINE_MAX_CHARS = 600
@@ -112,18 +111,22 @@ export function coachWindow(lines: readonly TranscriptLine[], sinceT: number): C
 }
 
 /**
- * True when a check may run: none in flight, something new to read, 15 s since the last one and any back-off over.
+ * True when a check may run: none in flight, something new to read, `minIntervalMs` (never under 5 s) since the last one and any back-off over.
  * `failures` is the caller's count; it turns a repeat failure into `pausedUntilMs`.
  */
 export function nextAnalysisDue(i: {
   nowMs: number
   lastAtMs: number
+  minIntervalMs: number
   inFlight: boolean
   newFinalLines: number
   failures: number
   pausedUntilMs: number
 }): boolean {
   return (
-    !i.inFlight && i.newFinalLines > 0 && i.nowMs - i.lastAtMs >= COACH_MIN_INTERVAL_MS && i.nowMs >= i.pausedUntilMs
+    !i.inFlight &&
+    i.newFinalLines > 0 &&
+    i.nowMs - i.lastAtMs >= Math.max(i.minIntervalMs, MIN_GAP_FLOOR_MS) &&
+    i.nowMs >= i.pausedUntilMs
   )
 }

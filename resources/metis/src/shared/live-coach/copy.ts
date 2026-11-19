@@ -67,9 +67,9 @@ export const LIVE_COACH_COPY = {
       'Short private cues while you record a call, one at a time. Short parts of the transcript go to your company AI to check things off. Nothing is shown to other people on the call.',
     toggle: 'Live coach',
     intensityLabel: 'How often',
-    calm: 'Gentle: a tip now and then',
-    standard: 'Standard',
-    hard: 'Strict: tips sooner'
+    calm: 'Gentle: a tip about every minute',
+    standard: 'Standard: a tip about every 30 seconds',
+    hard: 'Strict: a tip about every 10 seconds'
   },
   scorecard: {
     title: 'Call scorecard',

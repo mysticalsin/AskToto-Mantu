@@ -205,7 +205,7 @@ Home is the one window that composes the person's assistants, conversations and 
 Short private cues while the user records a call. The engine is pure and reads the transcript lines the overlay already holds; `src/shared/live-coach/copy.ts` is the single source of every string below.
 
 - **Placement.** Right-edge presentation: a dock panel on the right edge. Top presentation: a one-line strip at the top that expands the same panel below it (`aria-expanded`). Both live inside the overlay window, so they follow Hide from screen capture. No new window, no new view.
-- **One cue.** At most one cue card is visible. It lives 20 s, or until Done or Not useful. The gap between two cues is at least 90 s at every intensity (Calm: 180 s). Two Not useful on one cue type mute that type for the meeting.
+- **One cue.** At most one cue card is visible. It lives 20 s, or until Done or Not useful. The gap between two cues depends on the level: Strict 10 s, Standard 30 s, Gentle 60 s. No level goes under 5 s or over 60 s, and a visible cue gives way when the next one is due. The model check runs every 5 s (Strict), 10 s (Standard) or 15 s (Gentle), never while the previous check is still running. Two Not useful on one cue type mute that type for the meeting.
 - **States.** On, paused (transcript unavailable), paused (quiet), paused (user), off (setting or organisation). Each state has words and an icon, never colour alone. Pausing keeps the checklist and the captured items.
 - **Quiet.** Cues are allowed during a call. They are held when Quiet mode is Always, when a readable screen share is active, or when text Focus is on.
 - **Keyboard.** Card buttons are real buttons. Enter on the focused card means Done, Escape means Not useful. Nothing in the coach is modal and nothing takes focus on its own.
@@ -250,9 +250,9 @@ Copy, English in this release:
 | Settings description | Short private cues while you record a call, one at a time. Short parts of the transcript go to your company AI to tick the checklist. Nothing is shown to other people on the call. |
 | Settings toggle | Live coach |
 | Settings intensity label | How often |
-| Calm | Calm: only the essentials, at most one cue every 3 minutes. |
-| Standard | Standard: at most one cue every 90 seconds. |
-| Coach me hard | Coach me hard: stricter targets, still at most one cue every 90 seconds. |
+| Gentle | Gentle: a tip about every minute |
+| Standard | Standard: a tip about every 30 seconds |
+| Strict | Strict: a tip about every 10 seconds |
 | Scorecard title | Call scorecard |
 | Scorecard dimensions | Framing / Discovery depth / Impact quantified / Listening / Stakeholder map / Next steps |
 | Scorecard levels | Strong / OK / Work on this / Not enough evidence |

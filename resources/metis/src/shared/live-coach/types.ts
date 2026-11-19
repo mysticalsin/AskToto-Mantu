@@ -9,7 +9,10 @@ export const COACH_INTENSITIES = ['calm', 'standard', 'hard'] as const
 export type CoachIntensity = (typeof COACH_INTENSITIES)[number]
 
 export interface IntensityConfig {
+  /** Least time between two cues; the arbiter keeps it between MIN_GAP_FLOOR_MS and MAX_GAP_MS. */
   minGapMs: number
+  /** Least time between two model checks; the check gate never goes under MIN_GAP_FLOOR_MS. */
+  checkEveryMs: number
   monologueMs: number
   shareMax: number
   /** Fraction of the planned meeting time after which an open checklist item may be cued. */
@@ -19,18 +22,35 @@ export interface IntensityConfig {
 
 export const INTENSITY: Record<CoachIntensity, IntensityConfig> = {
   calm: {
-    minGapMs: 180_000,
+    minGapMs: 60_000,
+    checkEveryMs: 15_000,
     monologueMs: 120_000,
     shareMax: 0.7,
     discoveryAt: 0.5,
     shownTypes: ['pace', 'clarity', 'close']
   },
-  standard: { minGapMs: 90_000, monologueMs: 90_000, shareMax: 0.6, discoveryAt: 0.5, shownTypes: CUE_TYPES },
-  hard: { minGapMs: 90_000, monologueMs: 60_000, shareMax: 0.55, discoveryAt: 0.4, shownTypes: CUE_TYPES }
+  standard: {
+    minGapMs: 30_000,
+    checkEveryMs: 10_000,
+    monologueMs: 90_000,
+    shareMax: 0.6,
+    discoveryAt: 0.5,
+    shownTypes: CUE_TYPES
+  },
+  hard: {
+    minGapMs: 10_000,
+    checkEveryMs: 5_000,
+    monologueMs: 60_000,
+    shareMax: 0.55,
+    discoveryAt: 0.4,
+    shownTypes: CUE_TYPES
+  }
 }
 
 export const CUE_TTL_MS = 20_000
-export const MIN_GAP_FLOOR_MS = 90_000
+/** No level goes faster than 5 s or slower than 60 s between cues. */
+export const MIN_GAP_FLOOR_MS = 5_000
+export const MAX_GAP_MS = 60_000
 
 export interface CoachCue {
   id: string
