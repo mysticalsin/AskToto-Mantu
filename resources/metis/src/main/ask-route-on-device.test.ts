@@ -17,11 +17,11 @@ import {
 vi.mock('electron')
 
 /**
- * Stop, Summarize, the import recap and live suggest all carry the transcript to a provider. A profile that chose
- * on-device processing must get none of them, even with a Company AI key present. The guard sits in planAsk,
- * which askStart calls after its last await and immediately before it opens a provider stream.
+ * Every ask mode can carry meeting text (applyAskContext writes the ledger transcript into the prompt before
+ * planAsk), so a profile that chose on-device processing must get none of them, even with a Company AI key
+ * present. The guard sits in planAsk, which askStart calls after its last await and before it opens a stream.
  */
-const MODES_WITH_TRANSCRIPT = ['summary', 'recap', 'suggest'] as const
+const MODES_WITH_TRANSCRIPT = ['answer', 'vision', 'suggest', 'summary', 'recap'] as const
 
 const settings = (): AskPlanInput['settings'] =>
   ({
@@ -31,9 +31,15 @@ const settings = (): AskPlanInput['settings'] =>
     localLlm: { enabled: false, fallback: false, useFor: {} }
   }) as unknown as AskPlanInput['settings']
 
-const plan = (mode: AskPlanInput['req']['mode']): ReturnType<typeof planAsk> =>
+const plan = (mode: AskPlanInput['req']['mode'], extra: Record<string, unknown> = {}): ReturnType<typeof planAsk> =>
   planAsk({
-    req: { id: 'a', mode, prompt: 'Summarise the meeting', history: [] } as unknown as AskPlanInput['req'],
+    req: {
+      id: 'a',
+      mode,
+      prompt: 'Summarise the meeting',
+      history: [],
+      ...extra
+    } as unknown as AskPlanInput['req'],
     settings: settings(),
     allowed: null,
     orgAllowed: null,
@@ -69,6 +75,17 @@ describe('planAsk refuses transcript asks for a profile that chose on-device pro
     writeStoredProfile(userData, { provider: 'anthropic', ...ON_DEVICE_CHOICES[choice] })
 
     expect(plan(mode).unavailable).toBe(LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE)
+  })
+
+  it.each([
+    ['an answer whose prompt already holds transcript text', 'answer', { prompt: 'Transcript:\nMaria: price is 40k' }],
+    ['a screen ask', 'vision', { image: 'data:image/png;base64,AAAA', prompt: 'Maria said 40k, what is on screen' }],
+    ['a fact-check', 'answer', { kind: 'factcheck', prompt: 'Maria: we grew 300 percent' }],
+    ['a Spotlight pinned to a Dust agent', 'answer', { providerOverride: 'dust', agentOverride: 'a1' }]
+  ] as const)('%s is refused for a stored on-device profile with a cloud key', (_name, mode, extra) => {
+    writeStoredProfile(userData, { provider: 'anthropic', ...ON_DEVICE_CHOICES['local summaries'] })
+
+    expect(plan(mode, extra).unavailable).toBe(LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE)
   })
 
   it('an ordinary profile is not refused', () => {
