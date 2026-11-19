@@ -15,6 +15,8 @@ export const ON_DEVICE_RETIRED_NOTICE =
 
 export const ON_DEVICE_MANAGED_COPY = 'Your organisation manages this setting.'
 
+export type OnDeviceKey = (typeof ON_DEVICE_RETIRED_KEYS)[number]
+
 /** True when a managed policy pins any of the retired on-device flags. */
 export function onDeviceFlagsManaged(managedKeys: readonly string[]): boolean {
   return ON_DEVICE_RETIRED_KEYS.some((key) => managedKeys.includes(key))
@@ -34,4 +36,17 @@ export function onDeviceOffPatch(
     },
     brainConsolidation: { ...s.brainConsolidation, preferLocal: false }
   }
+}
+
+/** The held keys the person can switch off here. */
+export function onDeviceUnlockedKeys(held: readonly OnDeviceKey[], _managedKeys: readonly string[]): OnDeviceKey[] {
+  return [...held]
+}
+
+/** The off patch for the given keys only. */
+export function onDeviceSwitchPatch(
+  s: Pick<PublicSettings, 'localLlm' | 'brainConsolidation'>,
+  _keys: readonly OnDeviceKey[]
+): Partial<Pick<PublicSettings, OnDeviceKey>> {
+  return onDeviceOffPatch(s)
 }

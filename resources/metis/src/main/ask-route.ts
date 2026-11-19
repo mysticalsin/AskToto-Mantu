@@ -18,6 +18,7 @@ import type { CounterMetricId } from '@shared/responsiveness-metrics'
 import { routeTier } from '@shared/routing'
 import type { ProviderId } from '@shared/providers'
 import { getResponsivenessRecorder } from './infra/observability/responsiveness-recorder'
+import { onDeviceAskRefusal } from './on-device-intent'
 
 export interface AskMetrics {
   increment(id: CounterMetricId): void
@@ -54,6 +55,10 @@ export function isLocalOnlyOrg(orgAllowed: readonly string[] | null): boolean {
 export function planAsk(input: AskPlanInput): AskPlan {
   const { req, settings: s } = input
   const requestedTier = routeTier(req, s.thinkingMode)
+  // A profile that chose on-device processing never sends a transcript off the device. Read at plan time, which
+  // askStart reaches after every await and immediately before the provider attempt.
+  const onDevice = onDeviceAskRefusal(req.mode)
+  if (onDevice) return { tier: requestedTier, localPrimaryEligible: false, unavailable: onDevice }
   const capability = askCapabilityOf(req)
   if (!capability) return { tier: requestedTier, localPrimaryEligible: false, unavailable: null }
   const costCeiling: CostClass | null = s.thinkingMode === 'never' ? 'low' : null

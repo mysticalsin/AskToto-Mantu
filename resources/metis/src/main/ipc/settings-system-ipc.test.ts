@@ -5,8 +5,8 @@ import { QUIET_IPC } from '@shared/quiet-ipc'
 
 vi.mock('electron', () => ({ app: {}, ipcMain: { handle: vi.fn() }, shell: {}, Notification: {} }))
 vi.mock('../recall', () => ({ countExpiredMeetings: vi.fn(async () => 0) }))
-const onDeviceOnlyRequested = vi.hoisted(() => vi.fn(() => false))
-vi.mock('../on-device-intent', () => ({ onDeviceOnlyRequested }))
+const onDeviceKeysHeldNow = vi.hoisted(() => vi.fn((): string[] => []))
+vi.mock('../on-device-intent', () => ({ onDeviceKeysHeldNow }))
 
 import { applyLoginItem, registerSettingsSystemIpc, type SettingsSystemOs } from './settings-system-ipc'
 
@@ -125,9 +125,9 @@ describe('settings system IPC', () => {
 
   it('tells Settings whether the stored profile chose on-device processing', async () => {
     const { call, assertMainWindow } = setup()
-    expect(await call(SETTINGS_OS_STATE_IPC.onDeviceIntent)).toBe(false)
-    onDeviceOnlyRequested.mockReturnValueOnce(true)
-    expect(await call(SETTINGS_OS_STATE_IPC.onDeviceIntent)).toBe(true)
+    expect(await call(SETTINGS_OS_STATE_IPC.onDeviceIntent)).toEqual([])
+    onDeviceKeysHeldNow.mockReturnValueOnce(['routingMode', 'localLlm'])
+    expect(await call(SETTINGS_OS_STATE_IPC.onDeviceIntent)).toEqual(['routingMode', 'localLlm'])
     expect(assertMainWindow).toHaveBeenCalledWith(event)
   })
 

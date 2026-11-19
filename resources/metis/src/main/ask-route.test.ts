@@ -1,8 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { CounterMetricId } from '@shared/responsiveness-metrics'
 import { emptyModelPolicyEntry, MODEL_POLICY_CAPABILITIES, type ModelPolicyDocument } from '@shared/model-policy'
 import { routeTier } from '@shared/routing'
 import { allowCrossProviderFailover, pickPrimaryProvider, planAsk, type AskPlanInput } from './ask-route'
+
+// The on-device guard reads the profile from disk; its own test (ask-route-on-device.test.ts) covers it.
+vi.mock('./on-device-intent', () => ({ onDeviceAskRefusal: () => null }))
 
 const settings = (over: Record<string, unknown> = {}): AskPlanInput['settings'] =>
   ({

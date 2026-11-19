@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { PublicSettings } from '@shared/ipc'
 import {
+  type OnDeviceKey,
   ON_DEVICE_MANAGED_COPY,
   ON_DEVICE_RETIRED_NOTICE,
   onDeviceFlagsManaged,
@@ -88,11 +89,11 @@ export function OnDeviceRetiredNotice({
   settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => void | Promise<void>
 }): JSX.Element | null {
-  const [chosen, setChosen] = useState(false)
+  const [held, setHeld] = useState<OnDeviceKey[]>([])
   const [confirming, setConfirming] = useState(false)
   const refresh = useCallback(async (): Promise<void> => {
     try {
-      setChosen(await window.toto.onDeviceIntent())
+      setHeld(await window.toto.onDeviceIntent())
     } catch {
       // Unknown means no notice; main still refuses the job and says why where the refusal shows.
     }
@@ -100,7 +101,7 @@ export function OnDeviceRetiredNotice({
   useEffect(() => {
     void refresh()
   }, [refresh])
-  if (!chosen) return null
+  if (held.length === 0) return null
   return (
     <OnDeviceRetiredNoticeView
       managed={onDeviceFlagsManaged(settings.managedKeys)}
