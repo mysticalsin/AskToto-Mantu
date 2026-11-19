@@ -194,6 +194,56 @@ describe('brain context dispatch with a wait cap', () => {
   })
 })
 
+describe('one ask waits at most one cap across the brain read and the dispatch', () => {
+  beforeEach(() => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] }))
+  afterEach(() => vi.useRealTimers())
+
+  /** The ask's brain read, as main runs it: hold, then a capped read that takes `readMs`, then release. */
+  const readBrain = async (t: ReturnType<typeof setup>, readMs: number): Promise<void> => {
+    const hold = t.brain.hold()
+    const read = raceContextWait(new Promise<string>(() => {}), CAP)
+    await vi.advanceTimersByTimeAsync(readMs)
+    if (readMs >= CAP) expect(await read).toBeUndefined()
+    hold.release()
+  }
+
+  it('dispatches at the cap, not at twice the cap, when the brain read ran the whole cap', async () => {
+    const t = setup(() => new Promise<Gathered>(() => {}))
+    await readBrain(t, CAP)
+    t.brain.dispatch(undefined, t.dispatch, CAP)
+
+    await vi.advanceTimersByTimeAsync(0)
+    expect(t.dispatch).toHaveBeenCalledTimes(1)
+  })
+
+  it('waits only for what the brain read left of the cap', async () => {
+    const t = setup(() => new Promise<Gathered>(() => {}))
+    await readBrain(t, 600)
+    t.brain.dispatch(undefined, t.dispatch, CAP)
+
+    await vi.advanceTimersByTimeAsync(CAP - 600 - 1)
+    expect(t.dispatch).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(t.dispatch).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the full cap for a dispatch that had no brain read, and no cap for an uncapped one', async () => {
+    const t = setup(() => new Promise<Gathered>(() => {}))
+    await vi.advanceTimersByTimeAsync(5_000)
+    t.brain.dispatch(undefined, t.dispatch, CAP)
+    await vi.advanceTimersByTimeAsync(CAP - 1)
+    expect(t.dispatch).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(t.dispatch).toHaveBeenCalledTimes(1)
+
+    const open = setup(() => new Promise<Gathered>(() => {}))
+    await readBrain(open, CAP)
+    open.brain.dispatch(undefined, open.dispatch)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(open.dispatch).not.toHaveBeenCalled()
+  })
+})
+
 describe('raceContextWait', () => {
   const manualClock = () => {
     const state = { fire: () => {}, delay: -1, cancelled: false }

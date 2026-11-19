@@ -11,6 +11,14 @@
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 import { readModuleSource } from '../../test-helpers/module-source'
+import {
+  assistAsk,
+  bookMeetingsAsk,
+  coldCallCoachingAsk,
+  emailRecapAsk,
+  noDecisionAsk,
+  typedCallAsk
+} from './lib/ask-context'
 
 const appModule = readModuleSource(__dirname, './App')
 const file = ts.createSourceFile(appModule.path, appModule.text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
@@ -26,8 +34,20 @@ interface Site {
 const TRANSCRIPT_TOKEN =
   /listen\.text\(|\btx\b|\btranscript\b|transcriptToText\(|withContext\(|assistPrompt\(|assistAsk\(|typedCallAsk\(|TRANSCRIPT_SLOT|noDecisionAsk\(/
 
-/** The ask builders whose result carries the prompt (and for the first, the redact flag) into a `.run` by spread. */
-const PROMPT_SPREADS = /^(assistAsk|typedCallAsk|coldCallCoachingAsk)\(/
+/** The ask builders a `.run` spreads in for its prompt, called for real so the contract reads what they build. */
+const BUILT_ASKS = {
+  assistAsk: assistAsk(),
+  typedCallAsk: typedCallAsk('q'),
+  coldCallCoachingAsk: coldCallCoachingAsk('tx'),
+  emailRecapAsk: emailRecapAsk('t', 'summary', ''),
+  bookMeetingsAsk: bookMeetingsAsk('notes')
+}
+
+/** The builders that flag their own prompt `redactPrompt: true`; the first test below proves it for each. */
+const REDACTING_ASKS = ['assistAsk', 'coldCallCoachingAsk']
+
+const PROMPT_SPREADS = new RegExp(`^(${Object.keys(BUILT_ASKS).join('|')})\\(`)
+const REDACTING_SPREADS = new RegExp(`^(${REDACTING_ASKS.join('|')})\\(`)
 
 /** The text of the prompt-carrying builders a request object spreads in (`...assistAsk()`); '' when it spreads none. */
 function spreadPromptText(obj: ts.ObjectLiteralExpression): string {
@@ -129,7 +149,7 @@ function collectSites(): Site[] {
             callee,
             resolved: resolve(scope, prompt ? propInitializerText(prompt) : spread),
             hasRedactFlag:
-              (!!flag && propInitializerText(flag) !== 'false') || /^(assistAsk|coldCallCoachingAsk)\(/.test(spread),
+              (!!flag && propInitializerText(flag) !== 'false') || REDACTING_SPREADS.test(spread),
             node
           })
         }
@@ -155,6 +175,29 @@ const sites = collectSites()
 const derived = sites.filter((s) => TRANSCRIPT_TOKEN.test(s.resolved))
 
 describe('transcript-derived asks redact (Q01)', () => {
+  it('a builder counts as redacting only if it really sets redactPrompt: true', () => {
+    for (const [name, built] of Object.entries(BUILT_ASKS)) {
+      const flagged = (built as { redactPrompt?: boolean }).redactPrompt === true
+      expect([name, flagged]).toEqual([name, REDACTING_ASKS.includes(name)])
+    }
+    expect(noDecisionAsk().redactPrompt).toBe(true)
+  })
+
+  it('every .run takes an object literal (so the walks see it) or the redacting noDecisionAsk()', () => {
+    const blind: string[] = []
+    const seeRuns = (node: ts.Node): void => {
+      // The ask hooks take one request; the save gate's own `.run(id, fn, fn)` is not an ask.
+      if (ts.isCallExpression(node) && /\.run$/.test(node.expression.getText(file)) && node.arguments.length === 1) {
+        const arg = node.arguments[0]!
+        if (!ts.isObjectLiteralExpression(arg) && !/^noDecisionAsk\(/.test(arg.getText(file)))
+          blind.push(`${enclosingName(node)}: ${node.getText(file)}`)
+      }
+      ts.forEachChild(node, seeRuns)
+    }
+    seeRuns(file)
+    expect(blind).toEqual([])
+  })
+
   it('finds the ask call sites (the AST walk has not drifted)', () => {
     expect(sites.length).toBeGreaterThan(15)
   })
