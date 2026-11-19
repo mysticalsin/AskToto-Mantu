@@ -89,6 +89,14 @@ export function createBriefService(deps: BriefServiceDeps): BriefService {
   return {
     get: (k) => build(k, true),
     refresh: (k, options) => build(k, false, options?.cacheOnly === true),
-    inProgress: async () => false
+    async inProgress(meetingKey) {
+      if (!deps.coachingAllowed() || (deps.scope && deps.scope() === null)) return false
+      try {
+        const meetings = await deps.counterpart.underWay(deps.now())
+        return meetings.some((m) => m.meetingKey === meetingKey && !m.restricted)
+      } catch {
+        return false
+      }
+    }
   }
 }

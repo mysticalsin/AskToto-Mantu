@@ -94,16 +94,19 @@ export function contextQuestion(brief: CoachBrief | null, state: CoachState): st
 }
 
 /** Every context key the brief could make, one per commitment. */
-export function contextKeysOf(_brief: CoachBrief | null): string[] {
-  return []
+export function contextKeysOf(brief: CoachBrief | null): string[] {
+  return brief ? brief.commitments.map((_, i) => `${CONTEXT_KEY_PREFIX}${i}`) : []
 }
 
 /**
  * Counts these context keys as offered when the arbiter no longer holds them (turned away, or let go stale in the
  * queue), so the line is not made again and its question moves on. Keys it still holds are left alone.
  */
-export function markContextTaken(state: CoachState, _keys: Iterable<string>): CoachState {
-  return state
+export function markContextTaken(state: CoachState, keys: Iterable<string>): CoachState {
+  const held = takenKeys(state)
+  const lost = [...new Set(keys)].filter((k) => !held.has(k))
+  if (lost.length === 0) return state
+  return { ...state, arbiter: { ...state.arbiter, seenKeys: [...state.arbiter.seenKeys, ...lost] } }
 }
 
 /** The context line as a low-priority arbiter cue, or null while the last one is under five minutes old. */

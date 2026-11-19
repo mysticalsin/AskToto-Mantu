@@ -40,26 +40,30 @@ export function createCounterpartSource(deps: {
   events(nowMs: number): Promise<CoachCalendarEvent[] | null>
 }): CounterpartSource {
   let cached: { at: number; events: CoachCalendarEvent[] } | null = null
+  /** Meetings that have not ended, soonest first, from the reused calendar read. An unreadable calendar is none. */
+  async function open(nowMs: number): Promise<CoachCalendarEvent[]> {
+    if (!cached || nowMs - cached.at >= COUNTERPART_REFRESH_MS || nowMs < cached.at) {
+      const events = await deps.events(nowMs)
+      if (!events) return []
+      cached = { at: nowMs, events }
+    }
+    return cached.events.filter((e) => !e.allDay && e.endMs > nowMs).sort((a, b) => a.startMs - b.startMs)
+  }
+  const asCounterpart = (e: CoachCalendarEvent): Counterpart => ({
+    meetingKey: meetingKeyOf(e.startMs),
+    title: e.subject,
+    startMs: e.startMs,
+    orgs: e.attendeeOrgs,
+    restricted: isRestricted(e.sensitivity)
+  })
   return {
-    async underWay() {
-      return []
+    async underWay(nowMs) {
+      return (await open(nowMs)).filter((e) => e.startMs <= nowMs + EARLY_JOIN_MS).map(asCounterpart)
     },
     async next(nowMs, options) {
-      if (!cached || nowMs - cached.at >= COUNTERPART_REFRESH_MS || nowMs < cached.at) {
-        const events = await deps.events(nowMs)
-        if (!events) return null
-        cached = { at: nowMs, events }
-      }
-      const open = cached.events.filter((e) => !e.allDay && e.endMs > nowMs).sort((a, b) => a.startMs - b.startMs)
-      const upcoming = open.find((e) => e.startMs > nowMs) ?? (options?.inProgress ? open[0] : undefined)
-      if (!upcoming) return null
-      return {
-        meetingKey: meetingKeyOf(upcoming.startMs),
-        title: upcoming.subject,
-        startMs: upcoming.startMs,
-        orgs: upcoming.attendeeOrgs,
-        restricted: isRestricted(upcoming.sensitivity)
-      }
+      const meetings = await open(nowMs)
+      const upcoming = meetings.find((e) => e.startMs > nowMs) ?? (options?.inProgress ? meetings[0] : undefined)
+      return upcoming ? asCounterpart(upcoming) : null
     }
   }
 }

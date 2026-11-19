@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { PublicSettings } from '@shared/ipc'
 import { type CoachAnalyzeResult, coachWindow, nextAnalysisDue, verifyAnalysis } from '@shared/live-coach/analysis'
-import { arbiterStep } from '@shared/live-coach/arbiter'
+import { arbiterStep, cueTypeBlocked } from '@shared/live-coach/arbiter'
 import type { CoachBrief } from '@shared/live-coach/brief'
 import {
   type CoachState,
@@ -12,7 +12,7 @@ import {
   markModelUnavailable
 } from '@shared/live-coach/engine'
 import { type ConsentState, coachMayRun, meetingKeyOf } from '@shared/live-coach/consent'
-import { briefDigest, contextOffer } from '@shared/live-coach/live-context'
+import { briefDigest, contextKeysOf, contextOffer, markContextTaken } from '@shared/live-coach/live-context'
 import { speechLines } from '@shared/live-coach/pace'
 import { CHECKLIST_ITEMS, INTENSITY } from '@shared/live-coach/types'
 import type { TranscriptLine } from '@shared/transcript-line'
@@ -95,6 +95,8 @@ function shown(s: CoachState): string {
   return [
     s.status,
     s.arbiter.visible?.id ?? '',
+    // The next question is derived from the cues already offered, so a new offered key changes the screen.
+    s.arbiter.seenKeys.length,
     checks,
     s.captures.length,
     share,
@@ -142,6 +144,10 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
   const [heldBrief, setHeldBrief] = useState<CoachBrief | null>(null)
   /** When the last context line was offered, so no two come within five minutes. */
   const contextAt = useRef(Number.NEGATIVE_INFINITY)
+  /** The context lines offered this call, so one the arbiter lets go of is not offered again. */
+  const contextOffered = useRef(new Set<string>())
+  /** The held brief's meeting, once main said it is the one under way. A brief of any other meeting is never used. */
+  const [briefMeeting, setBriefMeeting] = useState<string | null>(null)
 
   const publish = useCallback((next: CoachState): void => {
     const changed = shown(next) !== shown(current.current)
@@ -236,12 +242,22 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
         listeningForMs: now - startedAt.current
       })
     })
-    // The brief adds at most one line in five minutes, as a low-priority cue in the arbiter like any other.
-    const context = next.status === 'on' ? contextOffer(next.brief, next, now, contextAt.current) : null
-    if (context) {
-      contextAt.current = now
-      const offer = { type: 'offer', cues: [context], nowMs: now, quiet: quiet.current } as const
-      next = { ...next, arbiter: arbiterStep(next.arbiter, offer, INTENSITY[intensity]) }
+    // A context line the arbiter let go (stale in the queue) counts as offered: it is not made again, its question moves on.
+    next = markContextTaken(next, contextOffered.current)
+    if (next.status === 'on') {
+      if (cueTypeBlocked(next.arbiter, 'discovery', INTENSITY[intensity])) {
+        // This level never shows the line, or two Skips muted it: no context line will come, so no question waits for one.
+        next = markContextTaken(next, contextKeysOf(next.brief))
+      } else {
+        // The brief adds at most one line in five minutes, as a low-priority cue in the arbiter like any other.
+        const context = contextOffer(next.brief, next, now, contextAt.current)
+        if (context) {
+          contextAt.current = now
+          contextOffered.current.add(context.key)
+          const offer = { type: 'offer', cues: [context], nowMs: now, quiet: quiet.current } as const
+          next = { ...next, arbiter: arbiterStep(next.arbiter, offer, INTENSITY[intensity]) }
+        }
+      }
     }
     publish(next)
     check(now)
@@ -287,6 +303,7 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
     setState(fresh)
     paused.current = false
     contextAt.current = Number.NEGATIVE_INFINITY
+    contextOffered.current.clear()
     setUserPaused(false)
     if (!i.listening || !accepted) return
     quiet.current = true
@@ -313,7 +330,8 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
   }, [i.listening, accepted, step])
 
   // Read the brief while no call is live, when the next meeting is near (main says so) and at the start of a call. Main
-  // builds none once a call is recorded, so an answer that is not a brief keeps the one already held during a call.
+  // builds none once a call is recorded, so an answer that is not a brief keeps the one already held during a call. When
+  // a call ends the held brief goes with it: it was for that call's meeting.
   useEffect(() => {
     if (!enabled) {
       setHeldBrief(null)
@@ -322,6 +340,7 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
     const api = window.toto?.liveCoach
     if (!api?.briefGet) return
     const inCall = i.listening
+    if (!inCall) setHeldBrief(null)
     let live = true
     const load = (): void => {
       void api.briefGet().then(
@@ -344,14 +363,37 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
     }
   }, [enabled, i.listening])
 
-  // The brief reaches the coach only inside a call with a recorded yes, and only while it is recent.
+  // The held brief may be for another meeting: the one before it in back-to-back calls, or the next one when this call
+  // is unplanned. Main answers from the calendar whether it is the meeting under way, and only a yes lets it in.
+  const heldKey = heldBrief?.meetingKey ?? null
+  useEffect(() => {
+    setBriefMeeting(null)
+    const api = window.toto?.liveCoach
+    if (!i.listening || !enabled || heldKey === null || !api?.briefInProgress) return
+    let live = true
+    void api.briefInProgress(heldKey).then(
+      (yes) => {
+        if (live && yes) setBriefMeeting(heldKey)
+      },
+      () => {}
+    )
+    return () => {
+      live = false
+    }
+  }, [i.listening, enabled, heldKey])
+
+  // The brief reaches the coach only inside a call with a recorded yes, for the meeting under way, and only while it is recent.
   useEffect(() => {
     const usable =
-      accepted && i.listening && heldBrief && Date.now() - heldBrief.refreshedAtMs <= BRIEF_MAX_AGE_MS
+      accepted &&
+      i.listening &&
+      heldBrief &&
+      heldBrief.meetingKey === briefMeeting &&
+      Date.now() - heldBrief.refreshedAtMs <= BRIEF_MAX_AGE_MS
         ? heldBrief
         : null
     if (current.current.brief !== usable) publish({ ...current.current, brief: usable })
-  }, [accepted, i.listening, heldBrief, publish])
+  }, [accepted, i.listening, heldBrief, briefMeeting, publish])
 
   const feedback = useCallback(
     (verdict: 'done' | 'not-useful'): void => {

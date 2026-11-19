@@ -75,7 +75,12 @@ export function createProductionBrief(host: ProductionBriefHost): { service: Bri
   const harness = createCounterpartSource({ events: async () => host.harnessCalendar() })
   const counterpart: CounterpartSource = {
     next: (nowMs, options) => (host.harnessCalendar() ? harness.next(nowMs, options) : calendar.next(nowMs, options)),
-    underWay: (nowMs) => (host.harnessCalendar() ? harness.underWay(nowMs) : calendar.underWay(nowMs))
+    // A harness call stands in for its calendar's one meeting, wherever that sits on the clock.
+    underWay: async (nowMs) => {
+      if (!host.harnessCalendar()) return calendar.underWay(nowMs)
+      const standIn = await harness.next(nowMs, { inProgress: true })
+      return standIn ? [standIn] : []
+    }
   }
   const callLive = (): boolean => recordingStartedAt() !== null || host.harnessCallLive()
   const service = createBriefService({
