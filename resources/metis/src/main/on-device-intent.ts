@@ -75,6 +75,11 @@ export function onDeviceOnlyRequested(s?: Settings): boolean {
   return (s !== undefined && intelligenceRequiresLocal(s)) || onDeviceKeysHeldNow().length > 0
 }
 
+/** The ask context gate widened with the on-device refusal (seam: no behaviour change yet). */
+export function withOnDeviceGate(gate: { refusal(): string | null }): { refusal(): string | null } {
+  return gate
+}
+
 /** The refusal copy for the Intelligence surfaces; otherwise the ordinary no-provider copy. */
 export function noProviderMessage(s: Settings, fallback: string): string {
   return onDeviceOnlyRequested(s) ? LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE : intelligenceNoProviderMessage(s, fallback)
