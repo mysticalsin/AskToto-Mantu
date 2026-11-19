@@ -16,6 +16,7 @@ import { briefDigest, contextKeysOf, contextOffer, markContextTaken } from '@sha
 import { speechLines } from '@shared/live-coach/pace'
 import { CHECKLIST_ITEMS, INTENSITY } from '@shared/live-coach/types'
 import type { TranscriptLine } from '@shared/transcript-line'
+import type { CaptureDegraded } from '../listen-capture-state'
 import { harnessInput, useCoachHarness } from './use-coach-harness'
 import { recognizerFailed, transcriptHealth } from './transcript-health'
 
@@ -66,6 +67,8 @@ export interface LiveCoachApi {
   harness?: boolean
   /** The person's switch and the organisation's switch both allow the coach: the pre-call brief may show. */
   enabled?: boolean
+  /** Main's answer on whether any AI could run the model check. Null until it has answered. */
+  aiReady?: boolean | null
 }
 
 export interface LiveCoachInput {
@@ -80,6 +83,8 @@ export interface LiveCoachInput {
   orgCoachingOff: boolean
   /** The speech recognizer is ready or loading. Absent means unknown, which is treated as live. */
   recognizerLive?: boolean
+  /** The capture's degraded state. A `them` side means the far side is not heard. */
+  captureDegraded?: Pick<CaptureDegraded, 'side'> | null
 }
 
 /** No settings, no coach. The person's switch and the organisation's switch must both allow it. */

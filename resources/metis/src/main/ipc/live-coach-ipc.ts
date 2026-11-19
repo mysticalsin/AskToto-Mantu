@@ -28,6 +28,8 @@ export interface LiveCoachIpcDependencies {
   authorizeSender: AuthorizeSender
   requireAuth(): boolean
   analyze: ReturnType<typeof createCoachAnalyzeFn>
+  /** Whether the coach's model check could be sent anywhere right now. */
+  modelReady?(): boolean
   /** The organisation's coaching switch. Unreadable policy counts as not allowed. */
   coachingAllowed(): boolean
   /** True only when the organisation's policy is readable and turns coaching off. */

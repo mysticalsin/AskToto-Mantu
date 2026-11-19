@@ -98,6 +98,8 @@ export function createLiveCoachPreloadApi(
   liveCoach: {
     qa: boolean
     analyze(request: CoachAnalyzeRequest): Promise<CoachAnalyzeResult>
+    /** Asks main whether the coach's model check could run now. Only a clear yes is a yes. */
+    modelReady(): Promise<boolean>
     orgCoachingOff(): Promise<boolean>
     consentGet(meetingKey: string): Promise<ConsentState>
     consentSet(meetingKey: string, state: 'accepted' | 'refused'): Promise<ConsentState>
@@ -139,6 +141,9 @@ export function createLiveCoachPreloadApi(
         } catch {
           return { kind: 'failed' }
         }
+      },
+      async modelReady() {
+        return false
       },
       async orgCoachingOff() {
         try {

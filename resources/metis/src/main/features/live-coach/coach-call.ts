@@ -101,6 +101,11 @@ export function coachCandidates(candidates: readonly ProviderId[]): ProviderId[]
   return [...candidates.filter(isCli), ...candidates.filter((id) => !isCli(id))]
 }
 
+/** True when the coach's model call could be sent somewhere the router and the organisation allow. */
+export function coachModelReady(_deps: CoachCallDeps): boolean {
+  return false
+}
+
 const NO_PROVIDER_COPY = 'No AI provider is ready for the live coach. Nothing was sent.'
 
 /** Builds the `analyze` function the IPC calls. Never throws: every failure is a typed result. */

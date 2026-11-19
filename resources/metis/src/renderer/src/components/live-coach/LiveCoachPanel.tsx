@@ -14,6 +14,8 @@ export function LiveCoachPanel({
   onNotUseful
 }: {
   variant: 'dock'
+  /** Main's answer on whether any AI could run the model check. Null or absent means not asked yet. */
+  aiReady?: boolean | null
   state: CoachState
   onDone(): void
   onNotUseful(): void

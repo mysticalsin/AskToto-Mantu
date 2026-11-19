@@ -40,6 +40,8 @@ export interface CoachState {
   modelAttempted: boolean
   /** The pre-call brief held for this call, set by the hook only after a recorded yes. It feeds the context line and question. */
   brief: CoachBrief | null
+  /** The other side of the call is being captured. False means a mic-only call: no talk share and no pace cue. */
+  farSideHeard: boolean
 }
 
 export interface CoachInput {
@@ -53,6 +55,8 @@ export interface CoachInput {
   quiet: boolean
   userPaused: boolean
   health: TranscriptHealth
+  /** The other side of the call is being captured. Absent counts as heard. */
+  farSideHeard?: boolean
 }
 
 export function initialCoachState(): CoachState {
@@ -68,7 +72,8 @@ export function initialCoachState(): CoachState {
     processedCount: 0,
     modelAvailable: false,
     modelAttempted: false,
-    brief: null
+    brief: null,
+    farSideHeard: true
   }
 }
 
@@ -190,7 +195,8 @@ export function coachStep(previous: CoachState, input: CoachInput): CoachState {
     processedCount: read.processedCount,
     modelAvailable: state.modelAvailable,
     modelAttempted: state.modelAttempted,
-    brief: state.brief
+    brief: state.brief,
+    farSideHeard: state.farSideHeard
   }
 }
 

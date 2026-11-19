@@ -79,6 +79,8 @@ export const LIVE_COACH_COPY = {
   },
   pauseControl: 'Pause cues',
   modelOff: 'AI checks are off right now. Pace and clarity cues still work.',
+  noAi: 'No AI is connected yet, so only pace and clarity tips show. The coach starts by itself once your command line tool or the company AI is ready.',
+  micOnly: 'Only your microphone is being heard.',
   lock: 'Only you can see this.',
   unprotected: { text: 'Others can see this if you share your screen.', button: 'Hide it' },
   orgOff: 'Your organisation has turned coaching off.',
