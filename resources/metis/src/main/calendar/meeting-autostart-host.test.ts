@@ -15,10 +15,15 @@ vi.mock('../infra/scheduler/autostart-deadline', () => ({
     }
   }
 }))
-vi.mock('../logger', () => ({ mainLog: { warn: vi.fn() } }))
+const warn = vi.hoisted(() => vi.fn())
+const signedIn = vi.hoisted(() => ({ value: true }))
+const outcome = vi.hoisted(() => ({ value: 'allow' as 'allow' | 'defer' | 'drop' }))
+vi.mock('../auth', () => ({ requireAuth: () => signedIn.value }))
+vi.mock('../logger', () => ({ mainLog: { warn } }))
 vi.mock('../quiet-output', () => ({
   showQuietNotification: (o: Record<string, unknown>) => {
     shown.push(o)
+    return outcome.value
   }
 }))
 vi.mock('../store', () => ({ getSettings: () => ({ meetingAutoRecord: true, audioSource: 'mic' }) }))
@@ -57,6 +62,9 @@ afterEach(() => {
   setPlatform(realPlatform)
   scheduled.length = 0
   shown.length = 0
+  outcome.value = 'allow'
+  signedIn.value = true
+  warn.mockClear()
 })
 
 describe('createMeetingAutoStartHost', () => {
@@ -100,6 +108,43 @@ describe('createMeetingAutoStartHost', () => {
     expect(shown[0].actions).toBeUndefined()
     expect(String(shown[0].body)).toContain('Click to cancel')
     ;(shown[0].onClick as () => void)()
+    fireCountdown()
+    expect(toggleListen).not.toHaveBeenCalled()
+  })
+
+  it('Cancel pressed after the 5 s ran out stops the recording it started', () => {
+    setPlatform('darwin')
+    let recording = false
+    const toggleListen = vi.fn(() => {
+      recording = !recording
+    })
+    const host = createMeetingAutoStartHost({
+      isRecording: () => recording,
+      isSpeechLeaseActive: () => false,
+      toggleListen,
+      reveal: () => {}
+    })
+    host.onEventStart(meeting())
+    fireCountdown()
+    host.noteListening(true)
+    ;(shown[0].onAction as (i: number) => void)(0)
+    expect(toggleListen).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['drop', 'defer'] as const)('skips the start and warns when the notice is %s', (result) => {
+    setPlatform('darwin')
+    outcome.value = result
+    const { host, toggleListen } = makeHost()
+    host.onEventStart(meeting())
+    fireCountdown()
+    expect(toggleListen).not.toHaveBeenCalled()
+    expect(warn).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not start when the owner signed out during the 5 s', () => {
+    const { host, toggleListen } = makeHost()
+    host.onEventStart(meeting())
+    signedIn.value = false
     fireCountdown()
     expect(toggleListen).not.toHaveBeenCalled()
   })

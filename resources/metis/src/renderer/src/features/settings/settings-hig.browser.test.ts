@@ -317,10 +317,12 @@ describe('Settings HIG behaviour (C25)', () => {
       settings: SETTINGS,
       authStatus: { configured: true, signedIn: false, domain: 'example.invalid' }
     })
-    await page.getByText('Connect Microsoft to turn this on.').waitFor()
-    expect(await page.getByText('Connect Microsoft to turn this on.').count()).toBe(1)
+    await page.getByText('Works once Microsoft is connected.').waitFor()
+    expect(await page.getByText('Works once Microsoft is connected.').count()).toBe(1)
     expect(await page.getByRole('switch', { name: 'Meeting alerts' }).isDisabled()).toBe(true)
     expect(await page.getByRole('switch', { name: 'Auto record meetings' }).isDisabled()).toBe(true)
+    expect(await page.getByRole('switch', { name: 'Meeting alerts' }).getAttribute('aria-checked')).toBe('false')
+    expect(await page.getByRole('switch', { name: 'Auto record meetings' }).getAttribute('aria-checked')).toBe('false')
     expect(await page.getByRole('button', { name: /^Connect/ }).count()).toBe(1)
     await page.getByRole('switch', { name: 'Auto record meetings' }).click({ force: true })
     expect((await inspect()).patches).toEqual([])
@@ -341,7 +343,9 @@ describe('Settings HIG behaviour (C25)', () => {
     await page.getByRole('switch', { name: 'Meeting alerts' }).waitFor()
     expect(await page.getByRole('switch', { name: 'Meeting alerts' }).isDisabled()).toBe(false)
     expect(await page.getByRole('switch', { name: 'Auto record meetings' }).isDisabled()).toBe(false)
-    expect(await page.getByText('Connect Microsoft to turn this on.').count()).toBe(0)
+    expect(await page.getByText('Works once Microsoft is connected.').count()).toBe(0)
+    expect(await page.getByRole('switch', { name: 'Meeting alerts' }).getAttribute('aria-checked')).toBe('true')
+    expect(await page.getByRole('switch', { name: 'Auto record meetings' }).getAttribute('aria-checked')).toBe('true')
   })
 
   it('with managed Microsoft IDs the person only sees Sign in with Microsoft', async () => {

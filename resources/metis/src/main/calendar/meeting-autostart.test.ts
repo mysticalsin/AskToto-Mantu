@@ -112,6 +112,13 @@ function harness(over: Partial<MeetingAutoStartDeps> = {}) {
         t.run()
       }
     },
+    /** The 1 s check for auto record being switched off runs. */
+    fireWatch() {
+      for (const t of timers.filter((x) => !x.cancelled && x.delayMs === 1_000)) {
+        t.cancelled = true
+        t.run()
+      }
+    },
     /** The bounded wait for a start to become active runs out. */
     expireWait() {
       const due = timers.filter((t) => !t.cancelled)
@@ -365,9 +372,12 @@ describe('createMeetingAutoStart', () => {
   })
 })
 
+/** A countdown notice that reached the screen. */
+const delivered = () => vi.fn((_subject: string, _cancel: () => void) => true)
+
 describe('createMeetingAutoStart countdown', () => {
   it('announces the start for 5 s and starts nothing until it runs out', () => {
-    const countdown = vi.fn()
+    const countdown = delivered()
     const h = harness({ countdown })
     h.ctl.onEventStart(event(0))
     expect(countdown).toHaveBeenCalledTimes(1)
@@ -380,7 +390,7 @@ describe('createMeetingAutoStart countdown', () => {
   })
 
   it('announces a meeting once, however often it is offered during the 5 s', () => {
-    const countdown = vi.fn()
+    const countdown = delivered()
     const h = harness({ countdown })
     h.ctl.onEventStart(event(0))
     h.ctl.onEventStart(event(0))
@@ -391,7 +401,7 @@ describe('createMeetingAutoStart countdown', () => {
   })
 
   it('Cancel starts nothing and the meeting is handled for good', () => {
-    const countdown = vi.fn()
+    const countdown = delivered()
     const h = harness({ countdown })
     h.ctl.onEventStart(event(0))
     const cancel = countdown.mock.calls[0][1] as () => void
@@ -405,7 +415,7 @@ describe('createMeetingAutoStart countdown', () => {
 
   it('does not start if auto record was switched off during the 5 s', () => {
     let on = true
-    const h = harness({ countdown: vi.fn(), enabled: () => on })
+    const h = harness({ countdown: delivered(), enabled: () => on })
     h.ctl.onEventStart(event(0))
     on = false
     h.fireCountdown()
@@ -413,7 +423,7 @@ describe('createMeetingAutoStart countdown', () => {
   })
 
   it('does not start if a recording began during the 5 s', () => {
-    const h = harness({ countdown: vi.fn() })
+    const h = harness({ countdown: delivered() })
     h.ctl.onEventStart(event(0))
     h.becomeActive(h.ctl)
     h.fireCountdown()
@@ -421,15 +431,110 @@ describe('createMeetingAutoStart countdown', () => {
   })
 
   it('a manual start during the 5 s replaces the notice', () => {
-    const h = harness({ countdown: vi.fn() })
+    const h = harness({ countdown: delivered() })
     h.ctl.onEventStart(event(0))
     expect(h.ctl.acceptToggle()).toBe(true)
     h.fireCountdown()
     expect(h.start).not.toHaveBeenCalled()
   })
 
+  it('a late Cancel, after the 5 s ran out, stops this meeting recording', () => {
+    const countdown = delivered()
+    const h = harness({ countdown })
+    h.ctl.onEventStart(event(0))
+    const cancel = countdown.mock.calls[0][1]
+    h.fireCountdown()
+    h.becomeActive(h.ctl)
+    cancel()
+    expect(h.stop).toHaveBeenCalledTimes(1)
+  })
+
+  it('a late Cancel while the start is still pending ends it as soon as it is active', () => {
+    const countdown = delivered()
+    const h = harness({ countdown })
+    h.ctl.onEventStart(event(0))
+    const cancel = countdown.mock.calls[0][1]
+    h.fireCountdown()
+    cancel()
+    h.becomeActive(h.ctl)
+    expect(h.stop).toHaveBeenCalledTimes(1)
+    expect(h.notifyStarted).not.toHaveBeenCalled()
+  })
+
+  it('a late Cancel never stops a recording this module did not start', () => {
+    const countdown = delivered()
+    const h = harness({ countdown })
+    h.ctl.onEventStart(event(0))
+    const cancel = countdown.mock.calls[0][1]
+    h.ctl.noteStartRequested()
+    h.becomeActive(h.ctl)
+    cancel()
+    expect(h.stop).not.toHaveBeenCalled()
+  })
+
+  it('skips the start and warns when the notice was not delivered', () => {
+    const countdown = vi.fn(() => false)
+    const h = harness({ countdown })
+    h.ctl.onEventStart(event(0))
+    h.fireCountdown()
+    expect(h.start).not.toHaveBeenCalled()
+    expect(h.warn).toHaveBeenCalledTimes(1)
+    h.ctl.onEventStart(event(0))
+    expect(countdown).toHaveBeenCalledTimes(1)
+  })
+
+  it('switching auto record off clears the notice, and switching it on again can offer the meeting', () => {
+    let on = true
+    const countdown = delivered()
+    const h = harness({ countdown, enabled: () => on })
+    h.ctl.onEventStart(event(0))
+    on = false
+    h.fireWatch()
+    h.fireCountdown()
+    expect(h.start).not.toHaveBeenCalled()
+    on = true
+    h.ctl.onEventStart(event(0))
+    expect(countdown).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps watching the switch until the 5 s end', () => {
+    let on = true
+    const h = harness({ countdown: delivered(), enabled: () => on })
+    h.ctl.onEventStart(event(0))
+    h.fireWatch()
+    on = false
+    h.fireWatch()
+    h.fireCountdown()
+    expect(h.start).not.toHaveBeenCalled()
+  })
+
+  it('does not start when the owner signed out during the 5 s', () => {
+    let signedIn = true
+    const h = harness({ countdown: delivered(), signedIn: () => signedIn })
+    h.ctl.onEventStart(event(0))
+    signedIn = false
+    h.fireCountdown()
+    expect(h.start).not.toHaveBeenCalled()
+  })
+
+  it('does not start when the meeting is no longer in its start window at fire time', () => {
+    const h = harness({ countdown: delivered() })
+    h.ctl.onEventStart(event(0))
+    h.setNow(NOW + 10 * 60_000)
+    h.fireCountdown()
+    expect(h.start).not.toHaveBeenCalled()
+  })
+
+  it('a renderer start during the 5 s ends the notice', () => {
+    const h = harness({ countdown: delivered() })
+    h.ctl.onEventStart(event(0))
+    h.ctl.noteStartRequested()
+    h.fireCountdown()
+    expect(h.start).not.toHaveBeenCalled()
+  })
+
   it('shows no notice when permission is missing, only the blocked notice', () => {
-    const countdown = vi.fn()
+    const countdown = delivered()
     const h = harness({
       countdown,
       permissions: () => ({ microphone: 'denied', screenRecording: 'granted', needsScreen: false })
