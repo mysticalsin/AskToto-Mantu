@@ -87,6 +87,13 @@ describe('composeBrief', () => {
     expect(brief.objections[0]?.text.length).toBeLessThanOrEqual(160)
   })
 
+  it('keeps a promise by another named person as a fact that asks no question', () => {
+    const brief = composeBrief(input({ commitments: [{ by: 'other', fact: fact('Lee Chen: Send the audit') }] }), NOW)
+    expect(brief.commitments).toEqual([{ by: 'other', fact: fact('Lee Chen: Send the audit') }])
+    expect(brief.questions.some((q) => q.includes('Send the audit'))).toBe(false)
+    expect(BriefResultSchema.safeParse({ kind: 'ready', brief }).success).toBe(true)
+  })
+
   it('is valid for the schema the preload checks, even with a very long meeting title', () => {
     const brief = composeBrief(input({ lastMeeting: fact('x', 'T'.repeat(500)) }), NOW)
     expect(BriefResultSchema.safeParse({ kind: 'ready', brief }).success).toBe(true)

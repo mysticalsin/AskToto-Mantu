@@ -85,25 +85,57 @@ describe('brain brief port', () => {
     expect(read.kind).toBe('ready')
   })
 
-  it('keeps a commitment owner only when it is exactly you or them, and drops any other', async () => {
-    const mixed = PersonEntitySchema.parse({
-      id: 'dana',
-      name: 'Dana Reyes',
-      meetings: [KICKOFF],
-      commitments: [
-        { text: 'Mine', by: 'you', date: '2026-11-10', meeting: 'kickoff.md', status: 'open' },
-        { text: 'Theirs', by: 'them', date: '2026-11-10', meeting: 'kickoff.md', status: 'open' },
-        { text: 'Named other', by: 'Lee Chen', date: '2026-11-10', meeting: 'kickoff.md', status: 'open' },
-        { text: 'Shouted', by: 'YOU', date: '2026-11-10', meeting: 'kickoff.md', status: 'open' }
-      ]
+  describe('who a commitment belongs to', () => {
+    async function ownersOf(owners: string[]) {
+      const person = PersonEntitySchema.parse({
+        id: 'dana',
+        name: 'Dana Reyes',
+        aliases: ['Dani'],
+        meetings: [KICKOFF],
+        commitments: owners.map((by, i) => ({
+          text: `Item ${i}`,
+          by,
+          date: '2026-11-10',
+          meeting: 'kickoff.md',
+          status: 'open'
+        }))
+      })
+      const read = await createBrainBriefPort(io({ person: async () => person, deal: async () => null })).read(QUERY)
+      expect(read.kind).toBe('ready')
+      return read.kind === 'ready' ? read.input.commitments.map((c) => [c.by, c.fact.text]) : []
+    }
+
+    it('you, and the first person in English, French and Portuguese, is yours in any case', async () => {
+      expect(await ownersOf(['you', 'YOU', 'me', 'Me'])).toEqual([
+        ['you', 'Item 0'],
+        ['you', 'Item 1'],
+        ['you', 'Item 2'],
+        ['you', 'Item 3']
+      ])
+      expect(await ownersOf(['moi', 'Moi'])).toEqual([
+        ['you', 'Item 0'],
+        ['you', 'Item 1']
+      ])
+      expect(await ownersOf(['eu', 'voce', 'EU'])).toEqual([
+        ['you', 'Item 0'],
+        ['you', 'Item 1'],
+        ['you', 'Item 2']
+      ])
     })
-    const read = await createBrainBriefPort(io({ person: async () => mixed, deal: async () => null })).read(QUERY)
-    expect(read.kind).toBe('ready')
-    if (read.kind !== 'ready') return
-    expect(read.input.commitments.map((c) => [c.by, c.fact.text])).toEqual([
-      ['you', 'Mine'],
-      ['them', 'Theirs']
-    ])
+
+    it('them, or the name or alias of a person read for this brief, is theirs', async () => {
+      expect(await ownersOf(['them', 'Dana Reyes', 'dani', ' DANA REYES '])).toEqual([
+        ['them', 'Item 0'],
+        ['them', 'Item 1'],
+        ['them', 'Item 2'],
+        ['them', 'Item 3']
+      ])
+    })
+
+    it('any other name stays a fact that shows the name, and owns no question', async () => {
+      const rows = await ownersOf(['Lee Chen'])
+      expect(rows).toEqual([['other', 'Lee Chen: Item 0']])
+    })
   })
 
   it("leaves the signed-in user's own organisation out of the attendee organisations", async () => {

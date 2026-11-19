@@ -98,6 +98,19 @@ describe('brief cache store', () => {
     expect([...files.values()][0]?.equals(before)).toBe(true)
   })
 
+  it('a save for the owner the build started under is refused once another owner is in force', async () => {
+    const { store, files } = memory(() => OTHER)
+    await store.put(brief('1'), G, OWNER)
+    expect(files.size).toBe(0)
+    expect(await store.get('1', 60_000, G, OWNER)).toBeNull()
+  })
+
+  it('a save for the owner in force is written', async () => {
+    const { store } = memory(() => OWNER)
+    await store.put(brief('1'), G, OWNER)
+    expect((await store.get('1', 60_000, G, OWNER))?.meetingKey).toBe('1')
+  })
+
   it('signed out reads and writes nothing', async () => {
     const { store, files } = memory(() => null)
     await store.put(brief('1'), G)

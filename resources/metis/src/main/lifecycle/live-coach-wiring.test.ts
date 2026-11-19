@@ -24,7 +24,7 @@ vi.mock('../features/live-coach/qa-harness', async (importOriginal) => {
 
 // The production brief pulls in the brain, the calendar and a timer: stand it in and watch what is asked of it.
 const production = vi.hoisted(() => ({
-  seedBrainIntoProfile: vi.fn(async (_fixture: string) => true),
+  seedBrainIntoProfile: vi.fn(async (_fixture: string, _env?: unknown) => true),
   createProductionBrief: vi.fn((_host: { harnessCallLive?: () => boolean }) => ({
     service: {
       get: async () => ({ kind: 'unavailable' as const }),
@@ -227,7 +227,10 @@ describe('bootstrapLiveCoach', () => {
       await settle()
       expect([...h.keys()]).toContain(QA_CHANNELS.seedBrain)
       await expect(call(h, QA_CHANNELS.seedBrain, 'acme-account')).resolves.toEqual({ ok: true })
-      expect(production.seedBrainIntoProfile).toHaveBeenCalledWith('acme-account')
+      expect(production.seedBrainIntoProfile).toHaveBeenCalledWith(
+        'acme-account',
+        expect.objectContaining({ METIS_COACH_HARNESS: '1', ASKTOTO_USERDATA: 'synthetic-profile' })
+      )
     })
 
     it('without a profile folder the seed is refused before it can write anything', async () => {

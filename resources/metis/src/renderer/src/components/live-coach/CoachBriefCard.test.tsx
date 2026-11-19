@@ -98,6 +98,24 @@ describe('CoachBriefCard', () => {
     expect(cited).toHaveLength(items.length - 1)
   })
 
+  it('shows a promise by another named person under its own heading, with the name and the citation', async () => {
+    const withOther: BriefResult = {
+      kind: 'ready',
+      brief: {
+        ...(READY as Extract<BriefResult, { kind: 'ready' }>).brief,
+        commitments: [
+          { by: 'other', fact: { text: 'Lee Chen: Send the audit', source: 'Acme kickoff', date: '2026-11-10' } }
+        ]
+      }
+    }
+    const m = mountCard(withOther)
+    await press(m, 'Pre-call brief')
+    expect(m.text()).toContain('Also promised')
+    expect(m.text()).toContain('Lee Chen: Send the audit [Acme kickoff, 2026-11-10]')
+    expect(m.text()).not.toContain('You promised')
+    expect(m.text()).not.toContain('They promised')
+  })
+
   it('shows when the brief was last refreshed', async () => {
     const m = mountCard()
     await press(m, 'Pre-call brief')

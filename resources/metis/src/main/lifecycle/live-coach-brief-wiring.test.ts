@@ -1,12 +1,18 @@
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { BRIEF_DUE_EVENT } from '@shared/live-coach/brief'
 import { createProductionBrief, seedBrainIntoProfile, type ProductionBriefHost } from './live-coach-brief-wiring'
 
 const mocks = vi.hoisted(() => ({
   seedBrainFixture: vi.fn(async (_fixture: string, _io: unknown) => true),
   startSchedule: vi.fn((_deps: unknown) => () => undefined),
   meetingsFolder: vi.fn((_settings: unknown) => ''),
-  settings: vi.fn((): { readable: boolean; settings: { encryptTranscripts: boolean } } | null => null),
+  settings: vi.fn(
+    (): { readable: boolean; settings: { encryptTranscripts: boolean; meetingsFolder?: string } } | null => null
+  ),
+  send: vi.fn(),
   email: vi.fn((): string | undefined => undefined),
   calendar: vi.fn(async (_nowMs: number): Promise<unknown[] | null> => null),
   recallStatus: vi.fn(),
@@ -16,7 +22,7 @@ const mocks = vi.hoisted(() => ({
   portSpy: vi.fn()
 }))
 
-vi.mock('electron', () => ({ BrowserWindow: { getAllWindows: () => [] } }))
+vi.mock('electron', () => ({ BrowserWindow: { getAllWindows: () => [{ webContents: { send: mocks.send } }] } }))
 vi.mock('../logger', () => ({ auditLog: vi.fn(), mainLog: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }))
 vi.mock('../secrets', () => ({ encryptSecret: (plain: string) => Buffer.from(plain), decryptSecret: String }))
 vi.mock('../auth', () => ({ authStatus: () => ({ signedIn: true, email: mocks.email() }) }))
@@ -87,6 +93,69 @@ describe('seeding the brain from the QA harness', () => {
     expect(mocks.seedBrainFixture.mock.calls[0]![0]).toBe('acme-account')
   })
 
+  describe('a symlink cannot carry the meetings folder out of the profile', () => {
+    const roots: string[] = []
+    afterEach(() => {
+      while (roots.length) rmSync(roots.pop() as string, { recursive: true, force: true })
+    })
+    function layout() {
+      const root = mkdtempSync(join(tmpdir(), 'synthetic-seed-'))
+      roots.push(root)
+      const profile = join(root, 'profile')
+      const outside = join(root, 'outside')
+      mkdirSync(join(profile, 'real'), { recursive: true })
+      mkdirSync(join(outside, 'Meetings'), { recursive: true })
+      symlinkSync(outside, join(profile, 'link'))
+      return { profile, outside }
+    }
+
+    it('is refused when a link inside the profile leads out of it', async () => {
+      const { profile } = layout()
+      mocks.meetingsFolder.mockReturnValue(join(profile, 'link', 'Meetings'))
+      await expect(seedBrainIntoProfile('acme-account', { ASKTOTO_USERDATA: profile })).resolves.toBe(false)
+      expect(mocks.seedBrainFixture).not.toHaveBeenCalled()
+    })
+
+    it('writes for a real folder inside the profile, even one not created yet', async () => {
+      const { profile } = layout()
+      mocks.meetingsFolder.mockReturnValue(join(profile, 'real', 'Meetings'))
+      await expect(seedBrainIntoProfile('acme-account', { ASKTOTO_USERDATA: profile })).resolves.toBe(true)
+    })
+
+    it('checks the configured meetings folder first, so nothing is copied forward from a folder outside the profile', async () => {
+      const { profile, outside } = layout()
+      mocks.settings.mockReturnValue({
+        readable: true,
+        settings: { encryptTranscripts: false, meetingsFolder: join(outside, 'Meetings') }
+      })
+      mocks.meetingsFolder.mockReturnValue(join(profile, 'real', 'Meetings'))
+      await expect(seedBrainIntoProfile('acme-account', { ASKTOTO_USERDATA: profile })).resolves.toBe(false)
+      expect(mocks.meetingsFolder).not.toHaveBeenCalled()
+      expect(mocks.seedBrainFixture).not.toHaveBeenCalled()
+    })
+
+    it('checks a configured folder that is a link out of the profile the same way', async () => {
+      const { profile } = layout()
+      mocks.settings.mockReturnValue({
+        readable: true,
+        settings: { encryptTranscripts: false, meetingsFolder: join(profile, 'link', 'Meetings') }
+      })
+      await expect(seedBrainIntoProfile('acme-account', { ASKTOTO_USERDATA: profile })).resolves.toBe(false)
+      expect(mocks.meetingsFolder).not.toHaveBeenCalled()
+    })
+
+    it('goes on to resolve the folder when the configured one is inside the profile', async () => {
+      const { profile } = layout()
+      mocks.settings.mockReturnValue({
+        readable: true,
+        settings: { encryptTranscripts: false, meetingsFolder: join(profile, 'real', 'Meetings') }
+      })
+      mocks.meetingsFolder.mockReturnValue(join(profile, 'real', 'Meetings'))
+      await expect(seedBrainIntoProfile('acme-account', { ASKTOTO_USERDATA: profile })).resolves.toBe(true)
+      expect(mocks.meetingsFolder).toHaveBeenCalledTimes(1)
+    })
+  })
+
   it('is refused when the settings cannot be read', async () => {
     mocks.settings.mockReturnValue(null)
     await expect(seedBrainIntoProfile('acme-account', { ASKTOTO_USERDATA: PROFILE })).resolves.toBe(false)
@@ -97,7 +166,8 @@ describe('seeding the brain from the QA harness', () => {
 describe('the production brief', () => {
   const host = (over: Partial<ProductionBriefHost> = {}): ProductionBriefHost => ({
     app: { getPath: () => PROFILE },
-    ownerSession: { currentOwnerKey: () => null, currentTenantKey: () => null },
+    ownerSession: { currentOwnerKey: () => 'a'.repeat(64), currentTenantKey: () => 'b'.repeat(64) },
+    partition: () => 'a1'.repeat(12),
     requireAuth: () => true,
     coachingAllowed: () => true,
     harnessCalendar: () => null,
@@ -148,5 +218,76 @@ describe('the production brief', () => {
     const { service } = createProductionBrief(host())
     await expect(service.get()).resolves.toEqual({ kind: 'empty' })
     expect(mocks.calendar).toHaveBeenCalledTimes(1)
+  })
+
+  it('is unavailable and reads nothing while no verified owner is in force', async () => {
+    mocks.calendar.mockResolvedValue([])
+    const { service } = createProductionBrief(
+      host({ ownerSession: { currentOwnerKey: () => null, currentTenantKey: () => null } })
+    )
+    await expect(service.get()).resolves.toEqual({ kind: 'unavailable' })
+    expect(mocks.calendar).not.toHaveBeenCalled()
+  })
+
+  describe('a T-10 that fires while an earlier call is still recording', () => {
+    type Timer = { next(nowMs: number): Promise<{ meetingKey: string } | null>; onDue(key: string): Promise<void> }
+    const startMs = () => Date.now() + 5 * 60_000
+    function boot() {
+      const call = { live: true }
+      const start = startMs()
+      mocks.calendar.mockResolvedValue([
+        {
+          subject: 'Acme sync',
+          startMs: start,
+          endMs: start + 3_600_000,
+          allDay: false,
+          sensitivity: null,
+          attendeeOrgs: []
+        }
+      ])
+      createProductionBrief(host({ harnessCallLive: () => call.live }))
+      const timer = mocks.startSchedule.mock.calls[0]![0] as Timer
+      return { call, start, timer }
+    }
+
+    it('builds the brief at once, even though the call is live, and tells the page nothing yet', async () => {
+      const { timer } = boot()
+      const key = (await timer.next(Date.now()))!.meetingKey
+      await timer.onDue(key)
+      // the brain was asked, which a live call used to prevent
+      expect(mocks.recallStatus).toHaveBeenCalled()
+      expect(mocks.send).not.toHaveBeenCalled()
+    })
+
+    it('tells the page when the call ends and the meeting has not started', async () => {
+      const { call, timer } = boot()
+      const key = (await timer.next(Date.now()))!.meetingKey
+      await timer.onDue(key)
+      await timer.next(Date.now())
+      expect(mocks.send).not.toHaveBeenCalled()
+      call.live = false
+      await timer.next(Date.now())
+      expect(mocks.send).toHaveBeenCalledTimes(1)
+      expect(mocks.send).toHaveBeenCalledWith(BRIEF_DUE_EVENT, { meetingKey: key })
+      await timer.next(Date.now())
+      expect(mocks.send).toHaveBeenCalledTimes(1)
+    })
+
+    it('says nothing when the call outlasts the start of the meeting', async () => {
+      const { call, timer, start } = boot()
+      const key = (await timer.next(Date.now()))!.meetingKey
+      await timer.onDue(key)
+      call.live = false
+      await timer.next(start + 1)
+      expect(mocks.send).not.toHaveBeenCalled()
+    })
+
+    it('with no call going the page is told at once, as before', async () => {
+      const { call, timer } = boot()
+      call.live = false
+      const key = (await timer.next(Date.now()))!.meetingKey
+      await timer.onDue(key)
+      expect(mocks.send).toHaveBeenCalledWith(BRIEF_DUE_EVENT, { meetingKey: key })
+    })
   })
 })

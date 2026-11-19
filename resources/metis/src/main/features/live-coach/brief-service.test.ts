@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { BriefInput, CoachBrief } from '@shared/live-coach/brief'
+import type { SealedScope } from '../../infra/storage/sealed-scoped-store'
 import type { BrainBriefPort, BrainBriefRead } from './brief-brain-port'
 import { BRIEF_CACHE_FRESH_MS, createBriefService, type BriefCachePort } from './brief-service'
 import type { Counterpart } from './counterpart'
@@ -193,5 +194,98 @@ describe('brief service', () => {
     const { svc, store } = service()
     store.put.mockRejectedValueOnce(new Error('disk'))
     await expect(svc.get()).resolves.toMatchObject({ kind: 'ready' })
+  })
+
+  describe('a saved brief is bound to the owner it was built for', () => {
+    const scopeOf = (letter: string): SealedScope => ({
+      partitionId: letter.repeat(24),
+      ownerKey: letter.repeat(64),
+      tenantKey: 'f'.repeat(64)
+    })
+    function owned(scope: { value: SealedScope | null }, onRead?: () => void) {
+      const saved: { brief: CoachBrief; guard: string; scope: SealedScope | undefined }[] = []
+      const store = {
+        get: vi.fn(async (key: string, _freshMs: number, guard: string, _scope?: SealedScope) => {
+          const found = saved.find((s) => s.brief.meetingKey === key && s.guard === guard)
+          return found ? found.brief : null
+        }),
+        put: vi.fn(async (brief: CoachBrief, guard: string, forScope?: SealedScope) => {
+          saved.push({ brief, guard, scope: forScope })
+        })
+      } satisfies BriefCachePort
+      const brain = {
+        read: vi.fn(async (): Promise<BrainBriefRead> => {
+          onRead?.()
+          return { kind: 'ready', input: INPUT }
+        }),
+        guard: vi.fn(async () => 'ok:none')
+      } satisfies BrainBriefPort
+      const svc = createBriefService({
+        brain,
+        counterpart: { next: async () => NEXT },
+        coachingAllowed: () => true,
+        callLive: () => false,
+        store,
+        now: () => NOW,
+        scope: () => scope.value
+      })
+      return { svc, brain, store, saved }
+    }
+
+    it('puts the partition and the owner into the guard and hands the scope to the store', async () => {
+      const a = scopeOf('a')
+      const { svc, store } = owned({ value: a })
+      await svc.get()
+      const guard = store.get.mock.calls[0]![2]
+      expect(guard).toContain(a.partitionId)
+      expect(guard).toContain(a.ownerKey)
+      expect(store.get.mock.calls[0]![3]).toEqual(a)
+      expect(store.put.mock.calls[0]![1]).toBe(guard)
+      expect(store.put.mock.calls[0]![2]).toEqual(a)
+    })
+
+    it('an owner who changes between the read and the save leaves a brief only the first owner can reach', async () => {
+      const scope = { value: scopeOf('a') as SealedScope | null }
+      const { svc, brain, saved } = owned(scope, () => {
+        scope.value = scopeOf('b')
+      })
+      await svc.get()
+      expect(saved).toHaveLength(1)
+      expect(saved[0]!.scope).toEqual(scopeOf('a'))
+      expect(saved[0]!.guard).toContain(scopeOf('a').ownerKey)
+      expect(saved[0]!.guard).not.toContain(scopeOf('b').ownerKey)
+      await svc.get()
+      expect(brain.read).toHaveBeenCalledTimes(2)
+    })
+
+    it('answers unavailable, reading nothing, while no owner is in force', async () => {
+      const { svc, brain, store } = owned({ value: null })
+      await expect(svc.get()).resolves.toEqual({ kind: 'unavailable' })
+      expect(brain.read).not.toHaveBeenCalled()
+      expect(store.get).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('the timer builds the brief even while a call is recording', () => {
+    it('saves it, shows nothing, and the next ask during the call is still unavailable', async () => {
+      const { svc, brain, store } = service({ live: true })
+      await expect(svc.refresh(NEXT.meetingKey, { cacheOnly: true })).resolves.toEqual({ kind: 'unavailable' })
+      expect(brain.read).toHaveBeenCalledTimes(1)
+      expect(store.put).toHaveBeenCalledTimes(1)
+      await expect(svc.get()).resolves.toEqual({ kind: 'unavailable' })
+      await expect(svc.refresh()).resolves.toEqual({ kind: 'unavailable' })
+      expect(brain.read).toHaveBeenCalledTimes(1)
+    })
+
+    it('still builds nothing while coaching is off', async () => {
+      const { svc, brain } = service({ live: true, allowed: false })
+      await svc.refresh(NEXT.meetingKey, { cacheOnly: true })
+      expect(brain.read).not.toHaveBeenCalled()
+    })
+
+    it('with no call it answers as a refresh does', async () => {
+      const { svc } = service()
+      await expect(svc.refresh(NEXT.meetingKey, { cacheOnly: true })).resolves.toMatchObject({ kind: 'ready' })
+    })
   })
 })
