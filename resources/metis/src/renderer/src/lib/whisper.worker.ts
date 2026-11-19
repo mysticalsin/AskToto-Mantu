@@ -186,7 +186,10 @@ async function load(quality: 'best' | 'fast', allowWebGpu: boolean): Promise<voi
       engine = 'webgpu'
       return
     } catch (err) {
-      post({ type: 'log', message: `webgpu load failed, falling back to wasm: ${String((err as Error)?.message || err)}` })
+      post({
+        type: 'log',
+        message: `webgpu load failed, falling back to wasm: ${String((err as Error)?.message || err)}`
+      })
       asr = null
     }
   }
@@ -256,7 +259,12 @@ self.onmessage = async (e: MessageEvent): Promise<void> => {
       // Report honestly whenever 'best' was requested but didn't actually land on the WebGPU/large model
       // (no bundled model, no WebGPU adapter, or a WebGPU load failure) — callers must not infer quality
       // from the request alone, since it silently downgrades to WASM/whisper-base in every packaged build.
-      post({ type: 'ready', engine, requestedQuality, qualityDegraded: requestedQuality === 'best' && engine !== 'webgpu' })
+      post({
+        type: 'ready',
+        engine,
+        requestedQuality,
+        qualityDegraded: requestedQuality === 'best' && engine !== 'webgpu'
+      })
     } catch (err) {
       // Both paths failed. The raw transformers.js message ("local_files_only=true … file was not found
       // locally at asr-model://…") is meaningless to a user mid-meeting — surface a human line instead,
@@ -334,7 +342,11 @@ self.onmessage = async (e: MessageEvent): Promise<void> => {
       // silent (an empty text reply): a permanently dead WASM module would then produce an empty
       // transcript with no signal anywhere.
       post({ type: 'log', message: `ASR window failed: ${String((err as Error)?.message || err)}` })
-      post({ type: 'error', message: 'Part of the audio could not be transcribed. Transcription is continuing.', speaker })
+      post({
+        type: 'error',
+        message: 'Part of the audio could not be transcribed. Transcription is continuing.',
+        speaker
+      })
     }
   }
 }
