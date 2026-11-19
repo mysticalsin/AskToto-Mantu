@@ -13,6 +13,7 @@ import { dustAgentUnavailableMessage } from '@shared/quick-actions'
 import { DUST_SPOTLIGHT_REF_AGENT_ID } from '@shared/ipc'
 import { runManagedDustChat, projectNameForDataAndAiAsk } from '../dust-cli-chat'
 import { fetchDustProjects, matchDataAndAiProjects } from '../dust-projects'
+import { onDeviceSendRefusal } from '../on-device-intent'
 
 /**
  * Logger for the @dust-tt/client. It logs several EXPECTED, already-handled conditions straight to
@@ -257,6 +258,12 @@ export function streamDust(opts: StreamOptions): StreamHandle {
     opts.handlers.onError(msg)
   }
   const isAuthErr = isDustAuthError
+  // Read the on-device choice again right before a Dust call that carries the user's content, after any await.
+  const refusedOnDevice = (): boolean => {
+    const held = onDeviceSendRefusal()
+    if (held) fail(held)
+    return held !== null
+  }
   wd = idleWatchdog(() => {
     fail('Timed out — no response from the agent.')
     controller.abort()
@@ -283,7 +290,7 @@ export function streamDust(opts: StreamOptions): StreamHandle {
         } catch {
           /* --projectName is optional; never invent a name */
         }
-        if (controller.signal.aborted || settled) return
+        if (controller.signal.aborted || settled || refusedOnDevice()) return
         const r = await runManagedDustChat({
           message: prompt,
           apiKey: opts.apiKey,
@@ -353,6 +360,7 @@ export function streamDust(opts: StreamOptions): StreamHandle {
     // screen. Cached across an auth replay (the fileId is workspace-scoped, valid under the fresh token).
     // A non-auth upload failure is a pre-token error: return it so the ask fails over to a vision provider.
     if (wantsScreenshot && !screenshotFragment) {
+      if (refusedOnDevice()) return
       const attached = await attachScreenshot(api, opts.req.image as string)
       if (!attached.ok) {
         if (await retryIfAuth(attached.error)) return
@@ -400,6 +408,8 @@ export function streamDust(opts: StreamOptions): StreamHandle {
     // Refresh main-owned context immediately before building any outbound message.
     try {
       await opts.beforeProviderAttempt?.()
+      const held = onDeviceSendRefusal()
+      if (held) throw new Error(held)
     } catch (err) {
       // A refused send must not leave the creation gate held, or every later ask for this agent waits on it.
       if (releaseCreationGate) {
@@ -432,6 +442,8 @@ export function streamDust(opts: StreamOptions): StreamHandle {
           return run(creds, allowRetry)
         }
       }
+      // The fragment upload awaited: read the on-device choice again before the message itself leaves.
+      if (screenshotFragment && refusedOnDevice()) return
       // Same meeting, same agent — continue the existing conversation instead of starting cold.
       const posted = await api.postUserMessage({
         conversationId: reusable.conversationId,

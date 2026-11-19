@@ -11,6 +11,7 @@ import type { Settings } from '@shared/ipc'
 import {
   intelligenceNoProviderMessage,
   intelligenceRequiresLocal,
+  LOCAL_ONLY_ASK_UNAVAILABLE,
   LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE
 } from '@shared/intelligence-pass'
 import { ON_DEVICE_RETIRED_KEYS, type OnDeviceKey } from '@shared/on-device-exit'
@@ -66,7 +67,7 @@ export function onDeviceKeysHeldNow(): OnDeviceKey[] {
  * (the ledger transcript is written into the prompt before planning), so there is no per-mode allow-list.
  */
 export function onDeviceAskRefusal(): string | null {
-  return onDeviceKeysHeldNow().length > 0 ? LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE : null
+  return onDeviceKeysHeldNow().length > 0 ? LOCAL_ONLY_ASK_UNAVAILABLE : null
 }
 
 /**
@@ -75,8 +76,12 @@ export function onDeviceAskRefusal(): string | null {
  * refuses. `kind` picks the copy: an ask names the question, an index job the meetings.
  */
 export function onDeviceSendRefusal(kind: 'ask' | 'index' = 'ask'): string | null {
-  void kind
-  return null
+  const copy = kind === 'ask' ? LOCAL_ONLY_ASK_UNAVAILABLE : LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE
+  try {
+    return onDeviceKeysHeldNow().length > 0 ? copy : null
+  } catch {
+    return copy
+  }
 }
 
 /**

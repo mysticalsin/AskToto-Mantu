@@ -6,6 +6,7 @@ import { streamOpenAI } from './llm/openai'
 import { streamOperatorAsk } from './llm/operator-ask'
 import { wrapEnterpriseStream } from './llm/enterprise-client'
 import { auditLog } from './logger'
+import { onDeviceSendRefusal } from './on-device-intent'
 
 // Re-export the public types so existing `./llm` importers keep working after the strategy split.
 export type { StreamHandlers, StreamOptions, StreamHandle } from './llm/shared'
@@ -15,6 +16,13 @@ export type { StreamHandlers, StreamOptions, StreamHandle } from './llm/shared'
  * always goes through createStream → wrapEnterpriseStream.
  */
 export function dispatchStream(opts: StreamOptions): StreamHandle {
+  // The last synchronous line before any provider is touched: a profile that still holds an on-device choice
+  // sends nothing to any cloud AI, whoever the caller is (ask, screen check, ingest, recap, translation).
+  const onDevice = onDeviceSendRefusal()
+  if (onDevice) {
+    queueMicrotask(() => opts.handlers.onError(onDevice))
+    return { abort: () => undefined }
+  }
   if (opts.viaOperator) return streamOperatorAsk(opts)
   switch (opts.kind) {
     case 'cli':
