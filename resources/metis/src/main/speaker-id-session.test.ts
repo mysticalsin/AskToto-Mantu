@@ -267,3 +267,159 @@ describe('keyed transient speaker sessions', () => {
       .resolves.toMatchObject({ echo: true })
   })
 })
+
+/** A voice at `degrees` in the x/z plane, or the y axis for a clearly different person. */
+function angled(degrees: number): Float32Array {
+  const v = new Float32Array(8)
+  v[0] = Math.cos((degrees * Math.PI) / 180)
+  v[2] = Math.sin((degrees * Math.PI) / 180)
+  return v
+}
+function otherPerson(): Float32Array {
+  const v = new Float32Array(8)
+  v[1] = 1
+  return v
+}
+
+/** Window i of a scripted meeting: the extractor answers with the i-th voice of the script. */
+function scriptedId(script: Float32Array[]) {
+  return makeId({ compute: async (samples) => script[Math.round(samples[0])] ?? null })
+}
+
+/** One voice that drifts: Speaker 1 at 0 degrees, a second person, then the same voice 65 degrees away opens
+ *  "Speaker 3", and five windows halfway between keep pulling Speaker 1 toward it. The 8th window triggers the merge. */
+const DRIFT_SCRIPT = [angled(0), otherPerson(), angled(65), angled(32), angled(32), angled(32), angled(32), angled(32)]
+
+describe('live label merging (SPK round 2)', () => {
+  it('merges a drifting voice into the lower label on the 8th window and tells the renderer', async () => {
+    const id = scriptedId([...DRIFT_SCRIPT, angled(65), angled(65)])
+    expect(id.createSession('live:100')).toBe(true)
+    const labels = []
+    for (let i = 0; i < 8; i++) labels.push(await id.labelSessionWindow('live:100', windowFor(i), 'live'))
+
+    expect(labels.map((l) => l?.name)).toEqual([
+      'Speaker 1',
+      'Speaker 2',
+      'Speaker 3',
+      'Speaker 1',
+      'Speaker 1',
+      'Speaker 1',
+      'Speaker 1',
+      'Speaker 1'
+    ])
+    expect(labels.slice(0, 7).every((l) => l?.relabel === undefined)).toBe(true)
+    expect(labels[7]?.relabel).toEqual({ 'Speaker 3': 'Speaker 1' })
+
+    // The drifting voice is now Speaker 1, and the relabel is not repeated.
+    const later = await id.labelSessionWindow('live:100', windowFor(8), 'live')
+    expect(later).toMatchObject({ name: 'Speaker 1' })
+    expect(later?.relabel).toBeUndefined()
+    const other = await id.labelSessionWindow('live:100', windowFor(1), 'live')
+    expect(other?.name).toBe('Speaker 2')
+  })
+
+  it('does not skip windows that come back without a label when counting toward the merge', async () => {
+    // Index 7 is unusable, so the 8th labelled window is the one at index 8.
+    const id = scriptedId([...DRIFT_SCRIPT.slice(0, 7), null as unknown as Float32Array, angled(32)])
+    expect(id.createSession('live:100')).toBe(true)
+    for (let i = 0; i < 7; i++) await id.labelSessionWindow('live:100', windowFor(i), 'live')
+    await expect(id.labelSessionWindow('live:100', windowFor(7), 'live')).resolves.toBeNull()
+    const eighth = await id.labelSessionWindow('live:100', windowFor(8), 'live')
+    expect(eighth).toMatchObject({ name: 'Speaker 1', relabel: { 'Speaker 3': 'Speaker 1' } })
+  })
+
+  it('folds the absorbed embedding buffer into the survivor', async () => {
+    const id = scriptedId(DRIFT_SCRIPT)
+    expect(id.createSession('live:100')).toBe(true)
+    for (let i = 0; i < 8; i++) await id.labelSessionWindow('live:100', windowFor(i), 'live')
+
+    // Speaker 1 heard windows 0 and 3..7 (six), and the merge brought in the one Speaker 3 heard: seven.
+    const snapshot = id.snapshotSession('live:100')!
+    expect(
+      id.enrollFromSnapshot(snapshot, [
+        { clusterLabel: 'Speaker 3', name: 'Absorbed' },
+        { clusterLabel: 'Speaker 1', name: 'Survivor' }
+      ])
+    ).toBe(1)
+    expect(id.listProfiles()).toEqual([{ name: 'Survivor', samples: 7 }])
+  })
+
+  it('caps the survivor buffer at eight however many windows follow the merge', async () => {
+    const id = scriptedId([...DRIFT_SCRIPT, ...Array.from({ length: 12 }, () => angled(32))])
+    expect(id.createSession('live:100')).toBe(true)
+    for (let i = 0; i < 20; i++) await id.labelSessionWindow('live:100', windowFor(i), 'live')
+
+    const snapshot = id.snapshotSession('live:100')!
+    // Speaker 3 no longer exists, so a pair keyed by it enrols nothing; the survivor holds a full buffer of eight.
+    expect(
+      id.enrollFromSnapshot(snapshot, [
+        { clusterLabel: 'Speaker 3', name: 'Absorbed' },
+        { clusterLabel: 'Speaker 1', name: 'Survivor' }
+      ])
+    ).toBe(1)
+    expect(id.listProfiles()).toEqual([{ name: 'Survivor', samples: 8 }])
+  })
+
+  it('finalizeLiveSessionByKey merges what is left, never renumbers, and reports every merge', async () => {
+    const id = scriptedId([angled(0), otherPerson(), angled(65), angled(32)])
+    expect(id.createSession('live:100')).toBe(true)
+    for (let i = 0; i < 4; i++) await id.labelSessionWindow('live:100', windowFor(i), 'live')
+    // Four windows: no live merge yet. Speaker 1 sits at ~6 degrees from the one 32 degree window, Speaker 3 at 65.
+    const mapping = id.finalizeLiveSessionByKey('live:100')
+    expect(mapping.get('Speaker 3')).toBe('Speaker 1')
+    expect(mapping.has('Speaker 2')).toBe(false)
+    expect(mapping.has('Speaker 1')).toBe(false)
+    // A later live merge at close reports the same pair again rather than losing it.
+    expect(id.finalizeLiveSessionByKey('live:100')).toEqual(mapping)
+  })
+
+  it('finalizeLiveSessionByKey on an unknown or invalid key returns an empty map', () => {
+    const id = makeId()
+    expect(id.finalizeLiveSessionByKey('live:missing')).toEqual(new Map())
+    expect(id.finalizeLiveSessionByKey('')).toEqual(new Map())
+  })
+
+  it('emits no relabel after the session is discarded', async () => {
+    const id = scriptedId(DRIFT_SCRIPT)
+    expect(id.createSession('live:100')).toBe(true)
+    for (let i = 0; i < 7; i++) await id.labelSessionWindow('live:100', windowFor(i), 'live')
+    id.discardSession()
+    await expect(id.labelSessionWindow('live:100', windowFor(7), 'live')).resolves.toBeNull()
+    expect(id.finalizeLiveSessionByKey('live:100')).toEqual(new Map())
+  })
+
+  it('never merges in an import session or through the unkeyed API', async () => {
+    const imported = scriptedId(DRIFT_SCRIPT)
+    expect(imported.createSession('import:a')).toBe(true)
+    const labels = []
+    for (let i = 0; i < 8; i++) labels.push(await imported.labelSessionWindow('import:a', windowFor(i), 'import'))
+    expect(labels.every((l) => l?.relabel === undefined)).toBe(true)
+    expect(labels[2]?.name).toBe('Speaker 3')
+
+    const legacy = scriptedId(DRIFT_SCRIPT)
+    const legacyLabels = []
+    for (let i = 0; i < 8; i++) legacyLabels.push(await legacy.labelWindow(windowFor(i), 'live'))
+    expect(legacyLabels.every((l) => l?.relabel === undefined)).toBe(true)
+  })
+
+  it('marks a forced guess as low confidence when everything else about the window is solid', async () => {
+    // Nine distinct voices against the cap of eight: the ninth is pinned to the nearest cluster.
+    const voices = Array.from({ length: 8 }, (_, axis) => {
+      const v = new Float32Array(12)
+      v[axis] = 1
+      return v
+    })
+    const ninth = new Float32Array(12)
+    ninth[8] = 0.9
+    ninth[0] = 0.1
+    const id = makeId({ compute: async (samples) => [...voices, ninth][Math.round(samples[0])] ?? null })
+    const twoSeconds = (i: number): Float32Array => Float32Array.from({ length: 32_000 }, (_, n) => (n === 0 ? i : 0))
+    expect(id.createSession('live:100')).toBe(true)
+    // Eight windows is also the live merge cadence: these voices are orthogonal, so nothing merges.
+    const labels = []
+    for (let i = 0; i < 8; i++) labels.push(await id.labelSessionWindow('live:100', twoSeconds(i), 'live'))
+    expect(labels.map((l) => l?.confidence)).toEqual(Array(8).fill('high'))
+    const forced = await id.labelSessionWindow('live:100', twoSeconds(8), 'live')
+    expect(forced).toMatchObject({ name: 'Speaker 1', confidence: 'low' })
+  })
+})

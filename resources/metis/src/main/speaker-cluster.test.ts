@@ -172,3 +172,81 @@ describe('MQA-238 - mergePass repairs online over-splitting at session end', () 
     expect(new Set(mapping.values()).size).toBe(2)
   })
 })
+
+describe('SPK round 2 - stable labels', () => {
+  /** Unit vectors along one axis each: distinct voices are orthogonal, so nothing joins by accident. */
+  const axisVoice = (axis: number): Float32Array => {
+    const v = new Float32Array(12)
+    v[axis] = 1
+    return v
+  }
+  const between = (a: number, b: number, weightOfB: number): Float32Array => {
+    const v = new Float32Array(12)
+    v[a] = 1 - weightOfB
+    v[b] = weightOfB
+    return v
+  }
+
+  it('returns a forced guess for a ninth distinct voice and leaves the nearest centroid bit-identical', () => {
+    const c = createSpeakerClusterer({ threshold: 0.5, maxSpeakers: 8 })
+    for (let axis = 0; axis < 8; axis++) c.assign(axisVoice(axis))
+    expect(c.size()).toBe(8)
+    const before = Array.from(c.centroid('Speaker 1')!)
+    const result = c.assign(between(8, 0, 0.2)) // nearest to Speaker 1, but far below the join threshold
+    expect(result.forced).toBe(true)
+    expect(result.isNew).toBe(false)
+    expect(result.label).toBe('Speaker 1')
+    expect(c.size()).toBe(8)
+    expect(Array.from(c.centroid('Speaker 1')!)).toEqual(before)
+  })
+
+  it('does not flag a normal join or a new cluster as forced', () => {
+    const c = createSpeakerClusterer({ threshold: 0.5 })
+    expect(c.assign(axisVoice(0)).forced).toBeUndefined()
+    expect(c.assign(axisVoice(0)).forced).toBeUndefined()
+    expect(c.assign(axisVoice(1)).forced).toBeUndefined()
+  })
+
+  it('mergeStable folds the higher number into the lower one and renumbers nothing else', () => {
+    const c = createSpeakerClusterer({ threshold: 0.9 })
+    c.assign(axisVoice(0)) // Speaker 1
+    c.assign(axisVoice(1)) // Speaker 2
+    c.assign(between(0, 2, 0.5)) // Speaker 3: close to Speaker 1 but under the join threshold
+    const speaker2 = Array.from(c.centroid('Speaker 2')!)
+    expect(c.mergeStable({ mergeThreshold: 0.6 })).toEqual(new Map([['Speaker 3', 'Speaker 1']]))
+    expect(c.size()).toBe(2)
+    expect(c.centroid('Speaker 3')).toBeNull()
+    expect(Array.from(c.centroid('Speaker 2')!)).toEqual(speaker2)
+    // A new voice counts on from the highest number ever used, never reusing the merged-away "Speaker 3".
+    expect(c.assign(axisVoice(5)).label).toBe('Speaker 4')
+  })
+
+  it('mergeStable returns an empty map when nothing is above the threshold', () => {
+    const c = createSpeakerClusterer({ threshold: 0.9 })
+    c.assign(axisVoice(0))
+    c.assign(axisVoice(1))
+    expect(c.mergeStable({ mergeThreshold: 0.6 })).toEqual(new Map())
+    expect(c.size()).toBe(2)
+  })
+
+  it('mergeStable keeps the count-weighted mean as the survivor centroid', () => {
+    const c = createSpeakerClusterer({ threshold: 0.99, alpha: 0 }) // alpha 0: centroids never drift
+    c.assign(axisVoice(0))
+    c.assign(axisVoice(0))
+    c.assign(axisVoice(0)) // Speaker 1 holds three windows
+    c.assign(between(0, 1, 0.25)) // Speaker 2 holds one
+    expect(c.mergeStable({ mergeThreshold: 0.5 })).toEqual(new Map([['Speaker 2', 'Speaker 1']]))
+    const merged = c.centroid('Speaker 1')!
+    expect(merged[0]).toBeCloseTo((3 * 1 + 1 * 0.75) / 4, 6)
+    expect(merged[1]).toBeCloseTo((3 * 0 + 1 * 0.25) / 4, 6)
+  })
+
+  it('mergePass still relabels densely and numbering continues after it', () => {
+    const c = createSpeakerClusterer({ threshold: 0.9 })
+    c.assign(axisVoice(0))
+    c.assign(axisVoice(1))
+    c.assign(between(0, 2, 0.5))
+    expect(c.mergePass({ mergeThreshold: 0.6 }).get('Speaker 3')).toBe('Speaker 1')
+    expect(c.assign(axisVoice(6)).label).toBe('Speaker 3')
+  })
+})

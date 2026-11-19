@@ -279,3 +279,22 @@ describe('parseTeamsVtt', () => {
     expect(parseTeamsVtt('NOTE this file intentionally has no cues\n')).toEqual([])
   })
 })
+
+describe('SPK round 2 - a confirmed name is no longer a guess', () => {
+  it('applySpeakerNames drops the unsure mark when it assigns a person name', () => {
+    const text = "Let's lock the Q3 roadmap today"
+    const guess: TranscriptLine = { ...line('them', text, 10), name: 'Speaker 1', unsure: true }
+    const { lines: out, named } = applySpeakerNames([guess], [entry('Alice Johnson', text, 10)])
+    expect(named).toBe(1)
+    expect(out[0].name).toBe('Alice Johnson')
+    expect('unsure' in out[0]).toBe(false)
+  })
+
+  it('applySpeakerNames leaves an unmatched guess exactly as it was', () => {
+    const text = 'Nothing in the invite matches this'
+    const guess: TranscriptLine = { ...line('them', text, 10), name: 'Speaker 1', unsure: true }
+    const { lines: out, named } = applySpeakerNames([guess], [])
+    expect(named).toBe(0)
+    expect(out[0]).toEqual(guess)
+  })
+})

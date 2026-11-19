@@ -517,7 +517,7 @@ describe('speaker:embed — the Whisper-engine speaker-embedding tap (contract)'
     // Echo must surface as echo:true so the renderer can drop the already-committed Whisper THEM line
     // (silent skip used to leave operator loopback bleed labeled as THEM).
     expect(body).toMatch(/if \(label\?\.echo\) return \{ echo: true/)
-    expect(body).toMatch(/if \(label\) return \{ name: label\.name \}/)
+    expect(body).toMatch(/if \(label\) return toSpeakerFeedLabel\(label\)/)
     expect(body).toMatch(/await observeOperatorAudio\(p\.samples, speakerKey\)/)
     expect(body).toMatch(/return \{\}\s*\n\s*\}\)/)
   })
@@ -547,7 +547,7 @@ describe('speaker:embed — the Whisper-engine speaker-embedding tap (contract)'
 
   it('the preload bridges it with the same {samples, speaker} payload shape as parakeetFeed', () => {
     expect(preloadSrc).toMatch(
-      /speakerEmbed:\s*\(\s*samples: Float32Array,\s*speaker: string,\s*startedAt\?: number\s*\):\s*Promise<\{ name\?: string; echo\?: boolean \}>\s*=>[\s\S]*ipcRenderer\.invoke\(IPC\.speakerEmbed, \{ samples, speaker, startedAt \}\)/
+      /speakerEmbed:\s*\(\s*samples: Float32Array,\s*speaker: string,\s*startedAt\?: number\s*\):\s*Promise<SpeakerFeedLabel>\s*=>[\s\S]*ipcRenderer\.invoke\(IPC\.speakerEmbed, \{ samples, speaker, startedAt \}\)/
     )
   })
 })

@@ -716,9 +716,11 @@ describe('live feed identity routing', () => {
     resolveA('meeting A')
 
     await expect(pendingA).resolves.toMatchObject({ text: 'meeting A' })
+    // A one-sample window carries no speech, so its label is a guess and rides with the unsure mark.
     await expect(handler({}, { samples: windowFor(1), speaker: 'them', startedAt: 200 })).resolves.toEqual({
       text: 'meeting B',
-      name: 'Speaker 1'
+      name: 'Speaker 1',
+      unsure: true
     })
   })
 
@@ -738,7 +740,8 @@ describe('live feed identity routing', () => {
     }
     await expect(handler({}, { samples: windowFor(1), speaker: 'them', startedAt: 200 })).resolves.toEqual({
       text: 'transcribed',
-      name: 'Speaker 1'
+      name: 'Speaker 1',
+      unsure: true
     })
   })
 
@@ -753,7 +756,8 @@ describe('live feed identity routing', () => {
     }
     await expect(handler({}, { samples: windowFor(2), speaker: 'them', startedAt: 100 })).resolves.toEqual({})
     await expect(handler({}, { samples: windowFor(2), speaker: 'them', startedAt: 200 })).resolves.toEqual({
-      name: 'Speaker 1'
+      name: 'Speaker 1',
+      unsure: true
     })
   })
 
@@ -1327,6 +1331,162 @@ describe('snapshot-only enrollment after durable name write', () => {
     for (let i = 0; i < 3; i++) await id.labelWindow(windowFor(3), 'live')
     await expect(backfillWith(id)('meeting.md')).resolves.toEqual({ ok: true, named: 1 })
     expect(id.listProfiles()).toEqual([])
+  })
+})
+
+describe('feed label ride-along (SPK round 2)', () => {
+  const twoSeconds = (axis: number): Float32Array =>
+    Float32Array.from({ length: 32_000 }, (_, n) => (n === 0 ? axis : 0))
+
+  it.each([
+    'parakeetFeed',
+    'appleSpeechFeed'
+  ] as const)('%s sends a confident label without the unsure mark and a guess with it', async (channel) => {
+    const api = sessionApi({ id: realSpeakerId() })
+    api.acceptLiveSpeakerTransition({ on: true, startedAt: 1600 })
+    const handler = feedHandler(channel, api)
+
+    await expect(handler({}, { samples: twoSeconds(1), speaker: 'them', startedAt: 1600 })).resolves.toEqual({
+      text: 'transcribed',
+      name: 'Speaker 1'
+    })
+    await expect(handler({}, { samples: windowFor(1), speaker: 'them', startedAt: 1600 })).resolves.toEqual({
+      text: 'transcribed',
+      name: 'Speaker 1',
+      unsure: true
+    })
+  })
+
+  it('speakerEmbed sends the same label shape', async () => {
+    const api = sessionApi({ id: realSpeakerId() })
+    api.acceptLiveSpeakerTransition({ on: true, startedAt: 1601 })
+    const handler = feedHandler('speakerEmbed', api)
+    await expect(handler({}, { samples: twoSeconds(3), speaker: 'them', startedAt: 1601 })).resolves.toEqual({
+      name: 'Speaker 1'
+    })
+  })
+})
+
+describe('close-time speaker label refinement (SPK round 2)', () => {
+  const savedLines = [
+    { speaker: 'them' as const, text: 'drifted', t: 1, name: 'Speaker 3', unsure: true },
+    { speaker: 'them' as const, text: 'steady', t: 2, name: 'Speaker 2' }
+  ]
+
+  /** A speaker identifier that only admits sessions and reports one merge at close. */
+  function mergingId(merged: Map<string, string>) {
+    return {
+      createSession: vi.fn(() => true),
+      finalizeLiveSessionByKey: vi.fn(() => merged),
+      snapshotSession: vi.fn(() => ({}) as SpeakerEnrollmentSnapshot),
+      disposeSession: vi.fn(() => true),
+      discardSession: vi.fn()
+    } as unknown as SpeakerId
+  }
+
+  /** Let every already-resolved promise continuation run. */
+  const flush = async (): Promise<void> => {
+    for (let i = 0; i < 20; i++) await Promise.resolve()
+  }
+
+  it('finalizes before the snapshot, rewrites the saved file, and only then starts the name backfill', async () => {
+    const order: string[] = []
+    let releaseWrite!: () => void
+    const writeGate = new Promise<void>((resolve) => {
+      releaseWrite = resolve
+    })
+    const written: unknown[][] = []
+    const refineDeps = {
+      read: async () => {
+        order.push('refine-read')
+        return { ok: true, lines: savedLines }
+      },
+      write: async (file: string, lines: unknown[]) => {
+        order.push('refine-write')
+        written.push([file, lines])
+        await writeGate
+        order.push('refine-written')
+        return { ok: true }
+      },
+      audit: vi.fn()
+    }
+    const backfill = vi.fn(async (_file: string, _snapshot?: SpeakerEnrollmentSnapshot) => {
+      order.push('backfill')
+      return { ok: true, named: 0 }
+    })
+    const id = mergingId(new Map([['Speaker 3', 'Speaker 1']]))
+    const api = sessionApi({ id, backfill, refineDeps })
+
+    expect(api.acceptLiveSpeakerTransition({ on: true, startedAt: 1500 })).toBe(true)
+    expect(api.recordLiveSpeakerSave(1500, '/meetings/refine.md')).toBe(true)
+    expect(api.acceptLiveSpeakerTransition({ on: false, startedAt: 1500 })).toBe(true)
+
+    await vi.waitFor(() => expect(order).toContain('refine-write'))
+    await flush()
+    expect(backfill).not.toHaveBeenCalled()
+    releaseWrite()
+    await vi.waitFor(() => expect(backfill).toHaveBeenCalledTimes(1))
+
+    expect(order).toEqual(['refine-read', 'refine-write', 'refine-written', 'backfill'])
+    expect(written[0][0]).toBe('/meetings/refine.md')
+    expect((written[0][1] as Array<{ name: string }>).map((line) => line.name)).toEqual(['Speaker 1', 'Speaker 2'])
+    expect(backfill.mock.calls[0]?.[0]).toBe('/meetings/refine.md')
+    expect(backfill.mock.calls[0]?.[1]).toBeTruthy()
+    expect(id.finalizeLiveSessionByKey).toHaveBeenCalledExactlyOnceWith('live:1500')
+    const finalizeAt = vi.mocked(id.finalizeLiveSessionByKey).mock.invocationCallOrder[0]
+    const snapshotAt = vi.mocked(id.snapshotSession).mock.invocationCallOrder[0]
+    expect(finalizeAt).toBeLessThan(snapshotAt)
+  })
+
+  it('still runs the name backfill when the refinement fails', async () => {
+    const refineDeps = {
+      read: async () => {
+        throw new Error('disk gone')
+      },
+      write: vi.fn(async () => ({ ok: true })),
+      audit: vi.fn()
+    }
+    const backfill = vi.fn(async (_file: string, _snapshot?: SpeakerEnrollmentSnapshot) => ({ ok: true, named: 0 }))
+    const api = sessionApi({ id: mergingId(new Map([['Speaker 3', 'Speaker 1']])), backfill, refineDeps })
+
+    api.acceptLiveSpeakerTransition({ on: true, startedAt: 1501 })
+    api.recordLiveSpeakerSave(1501, '/meetings/refine-fails.md')
+    api.acceptLiveSpeakerTransition({ on: false, startedAt: 1501 })
+
+    await vi.waitFor(() => expect(backfill).toHaveBeenCalledTimes(1))
+    expect(refineDeps.write).not.toHaveBeenCalled()
+  })
+
+  it('does not touch the saved file when the session merged nothing', async () => {
+    const refineDeps = { read: vi.fn(async () => ({ ok: true, lines: savedLines })), write: vi.fn(), audit: vi.fn() }
+    const backfill = vi.fn(async (_file: string, _snapshot?: SpeakerEnrollmentSnapshot) => ({ ok: true, named: 0 }))
+    const api = sessionApi({ id: mergingId(new Map()), backfill, refineDeps })
+
+    api.acceptLiveSpeakerTransition({ on: true, startedAt: 1502 })
+    api.recordLiveSpeakerSave(1502, '/meetings/nothing-merged.md')
+    api.acceptLiveSpeakerTransition({ on: false, startedAt: 1502 })
+
+    await vi.waitFor(() => expect(backfill).toHaveBeenCalledTimes(1))
+    expect(refineDeps.read).not.toHaveBeenCalled()
+    expect(refineDeps.write).not.toHaveBeenCalled()
+  })
+
+  it('speaker identification off at close: no finalize, no snapshot, no refinement read or write', async () => {
+    let enabled = true
+    const refineDeps = { read: vi.fn(async () => ({ ok: true, lines: savedLines })), write: vi.fn(), audit: vi.fn() }
+    const id = mergingId(new Map([['Speaker 3', 'Speaker 1']]))
+    const api = sessionApi({ id, enabled: () => enabled, refineDeps })
+
+    api.acceptLiveSpeakerTransition({ on: true, startedAt: 1503 })
+    api.recordLiveSpeakerSave(1503, '/meetings/off.md')
+    enabled = false
+    api.acceptLiveSpeakerTransition({ on: false, startedAt: 1503 })
+    await flush()
+
+    expect(id.finalizeLiveSessionByKey).not.toHaveBeenCalled()
+    expect(id.snapshotSession).not.toHaveBeenCalled()
+    expect(refineDeps.read).not.toHaveBeenCalled()
+    expect(refineDeps.write).not.toHaveBeenCalled()
   })
 })
 

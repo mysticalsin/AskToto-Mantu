@@ -60,6 +60,15 @@ describe('MQA-312 truthful Review speaker labels', () => {
     expect(reviewSpeakerLabel([line('you'), line('you')])).toBe('1 speaker')
   })
 
+  it('counts "Speaker 2" and "Speaker 2 (not sure)" as one speaker', () => {
+    expect(
+      reviewSpeakerLabel([line('them', 'Speaker 2'), line('them', 'Speaker 2 (not sure)'), line('them', 'Speaker 1')])
+    ).toBe('2 speakers')
+    expect(reviewSpeakerLabel([{ ...line('them', 'Speaker 2'), unsure: true }, line('them', 'Speaker 2')])).toBe(
+      '1 speaker'
+    )
+  })
+
   it('ignores empty and provisional transcript placeholders', () => {
     expect(reviewSpeakerLabel([
       { ...line('them', 'Alice'), provisional: true }, { ...line('you'), text: '   ' }
