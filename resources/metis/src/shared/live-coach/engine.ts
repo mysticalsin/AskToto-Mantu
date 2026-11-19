@@ -2,6 +2,7 @@ import type { TranscriptLine } from '../transcript-line'
 import { detectNoDecisionEnding } from '../wrapup'
 import type { VerifiedAnalysis } from './analysis'
 import { type ArbiterState, arbiterStep, initialArbiter } from './arbiter'
+import type { CoachBrief } from './brief'
 import { clarityTrigger } from './clarity'
 import { LOCAL_ITEMS, localChecklist } from './checklist'
 import { detectCommitment } from './commitments'
@@ -37,6 +38,8 @@ export interface CoachState {
   modelAvailable: boolean
   /** A model check was tried, so "available" is known rather than just not yet asked. */
   modelAttempted: boolean
+  /** The pre-call brief held for this call, set by the hook only after a recorded yes. It feeds the context line and question. */
+  brief: CoachBrief | null
 }
 
 export interface CoachInput {
@@ -64,7 +67,8 @@ export function initialCoachState(): CoachState {
     monologueMs: 0,
     processedCount: 0,
     modelAvailable: false,
-    modelAttempted: false
+    modelAttempted: false,
+    brief: null
   }
 }
 
@@ -164,7 +168,8 @@ export function coachStep(previous: CoachState, input: CoachInput): CoachState {
   const status = statusFor(input)
   if (status === 'off') return { ...previous, status, arbiter: { ...previous.arbiter, visible: null, queue: [] } }
 
-  const state = input.lines.length < previous.processedCount ? initialCoachState() : previous
+  const state =
+    input.lines.length < previous.processedCount ? { ...initialCoachState(), brief: previous.brief } : previous
   const read = ingest(state, input.lines)
   const speech = speechLines(input.lines)
   const pace = paceSignals(input.lines, input.nowMs)
@@ -184,7 +189,8 @@ export function coachStep(previous: CoachState, input: CoachInput): CoachState {
     monologueMs: pace.monologueMs,
     processedCount: read.processedCount,
     modelAvailable: state.modelAvailable,
-    modelAttempted: state.modelAttempted
+    modelAttempted: state.modelAttempted,
+    brief: state.brief
   }
 }
 

@@ -47,6 +47,15 @@ export const LIVE_COACH_COPY = {
       why: 'The call is wrapping up, no next step yet.'
     }
   },
+  /** The one line the pre-call brief may add during a call, from your own notes. Fixed wording, never model-written. */
+  context: {
+    chip: 'From your notes',
+    you: {
+      say: 'Before we go on, let me update you on what I promised last time.',
+      why: 'Still open from last time: {text}'
+    },
+    them: { say: 'Last time you took something on. Has it come together yet?', why: 'They promised: {text}' }
+  },
   buttons: { done: 'Used it', notUseful: 'Skip' },
   thenAsk: 'Then ask',
   nextLabel: 'Next question',
@@ -61,6 +70,13 @@ export const LIVE_COACH_COPY = {
   },
   /** Placeholder wording until the owner approves the legal text. The two buttons are deliberately equal. */
   consent: { text: 'Use the live coach for this meeting?', accept: 'Accept', refuse: 'Refuse' },
+  /** The short name of each state's icon, for people who cannot see it. The words beside the icon say the rest. */
+  statusIcon: {
+    on: 'Listening',
+    'paused-transcript': 'Transcript unavailable',
+    'paused-quiet': 'Quiet mode',
+    'paused-user': 'Paused'
+  },
   pauseControl: 'Pause cues',
   modelOff: 'AI checks are off right now. Pace and clarity cues still work.',
   lock: 'Only you can see this.',

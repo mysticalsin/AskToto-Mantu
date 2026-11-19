@@ -17,6 +17,8 @@ export const CoachOrgStatusSchema = z.object({ coachingOff: z.boolean() }).stric
 export type CoachOrgStatus = z.infer<typeof CoachOrgStatusSchema>
 export const COACH_WINDOW_MAX_LINES = 80
 export const COACH_WINDOW_MAX_CHARS = 3000
+/** The pre-call notes that ride along with a check: one short block of quoted data. */
+export const COACH_DIGEST_MAX_CHARS = 1200
 /** Lines this close before the last one already sent are sent again, so a sentence cut across two reads stays whole. */
 const CONTEXT_MS = 60_000
 const LINE_MAX_CHARS = 600
