@@ -14,7 +14,12 @@ import {
 describe('quick action request planning', () => {
   it('routes what-to-say-next to the live suggest path when transcript exists', () => {
     expect(
-      chooseQuickActionRoute({ kind: 'whatnext', input: '', transcript: 'THEM: Can you send pricing?', canUseScreen: true })
+      chooseQuickActionRoute({
+        kind: 'whatnext',
+        input: '',
+        transcript: 'THEM: Can you send pricing?',
+        canUseScreen: true
+      })
     ).toEqual({ target: 'copilot', transport: 'suggest' })
   })
 

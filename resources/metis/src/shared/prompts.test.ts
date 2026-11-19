@@ -122,7 +122,17 @@ describe('DEFAULT_MODE_PROMPTS', () => {
 
   it('covers all nine built-in modes', () => {
     expect(modes.sort()).toEqual(
-      ['general', 'interview', 'meeting', 'negotiation', 'presentation', 'recruiting', 'sales', 'support', 'cold-call'].sort()
+      [
+        'general',
+        'interview',
+        'meeting',
+        'negotiation',
+        'presentation',
+        'recruiting',
+        'sales',
+        'support',
+        'cold-call'
+      ].sort()
     )
   })
 
@@ -201,7 +211,7 @@ describe('typed asks get a written output format, not the spoken one', () => {
     }
   })
 
-  it("general — the default mode — carries no spoken framing at all once retargeted", () => {
+  it('general — the default mode — carries no spoken framing at all once retargeted', () => {
     // Other modes (interview/sales/negotiation) legitimately keep a spoken intro: even a typed ask
     // there means "give me the line to say". `general` is the one that must read as a written answer.
     const typed = retargetForTypedAsk(DEFAULT_MODE_PROMPTS.general)

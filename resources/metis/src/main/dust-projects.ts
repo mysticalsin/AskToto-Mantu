@@ -12,9 +12,7 @@ export type DustProject = {
   spaceId?: string
 }
 
-export type DustProjectsResult =
-  | { ok: true; projects: DustProject[] }
-  | { ok: false; error: string }
+export type DustProjectsResult = { ok: true; projects: DustProject[] } | { ok: false; error: string }
 
 const DATA_AND_AI = /\bdata\b|\bai\b|artificial intelligence/i
 
@@ -35,7 +33,10 @@ export const DEVON_SPOTLIGHT_REF_MAC_PATH = [
   'READY TO MERGE stays no until this Mac-show through the installed Dust CLI.'
 ].join('\n')
 
-type FetchLike = (input: string, init?: { headers?: Record<string, string> }) => Promise<{
+type FetchLike = (
+  input: string,
+  init?: { headers?: Record<string, string> }
+) => Promise<{
   ok: boolean
   status: number
   json: () => Promise<unknown>
@@ -69,13 +70,7 @@ function parseDataSources(dsJson: unknown, spaceId: string): DustProject[] {
     const d = asRecord(raw)
     if (!d) continue
     const dsId =
-      typeof d.sId === 'string'
-        ? d.sId
-        : typeof d.id === 'string'
-          ? d.id
-          : typeof d.name === 'string'
-            ? d.name
-            : ''
+      typeof d.sId === 'string' ? d.sId : typeof d.id === 'string' ? d.id : typeof d.name === 'string' ? d.name : ''
     if (!dsId) continue
     const dsName = typeof d.name === 'string' ? d.name : dsId
     out.push({

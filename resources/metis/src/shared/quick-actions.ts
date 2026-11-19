@@ -62,14 +62,20 @@ export function buildWhatNextPrompt(transcript: string, source: 'transcript' | '
   )
 }
 
-export function buildExplainPrompt(input: string, transcript: string): { prompt: string; source: 'input' | 'transcript' | 'generic' } {
+export function buildExplainPrompt(
+  input: string,
+  transcript: string
+): { prompt: string; source: 'input' | 'transcript' | 'generic' } {
   const clean = input.trim()
   if (clean) {
     return { source: 'input', prompt: `Explain this in simple terms:\n"""\n${clean}\n"""` }
   }
   const tx = transcript.trim()
   if (tx) {
-    return { source: 'transcript', prompt: `Explain the key point in this conversation in simple terms:\n"""\n${tx.slice(-3000)}\n"""` }
+    return {
+      source: 'transcript',
+      prompt: `Explain the key point in this conversation in simple terms:\n"""\n${tx.slice(-3000)}\n"""`
+    }
   }
   return {
     source: 'generic',

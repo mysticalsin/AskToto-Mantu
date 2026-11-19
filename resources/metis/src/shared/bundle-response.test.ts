@@ -100,14 +100,13 @@ describe('bundle-response — Access HTML is never a successful bundle', () => {
     expect(isRetryableBundleMessage(BUNDLE_NOT_JS)).toBe(true)
     expect(isRetryableBundleMessage(BUNDLE_DISK)).toBe(true)
     expect(isRetryableBundleMessage('Getting transcription files…')).toBe(false)
-    expect(bundleFailureUserMessage(new Error('incomplete download: got 12 of 40 bytes'))).toBe(
-      BUNDLE_NETWORK
-    )
+    expect(bundleFailureUserMessage(new Error('incomplete download: got 12 of 40 bytes'))).toBe(BUNDLE_NETWORK)
     expect(isRetryableBundleMessage('incomplete download')).toBe(true)
   })
 
   it('keeps a damaged built-in payload distinct from a retriable download failure', () => {
-    const missingBuiltInFiles = 'This Métis installation is missing its built-in transcription files. Repair or reinstall the official Métis package.'
+    const missingBuiltInFiles =
+      'This Métis installation is missing its built-in transcription files. Repair or reinstall the official Métis package.'
 
     expect(bundleFailureUserMessage(new Error(missingBuiltInFiles))).toBe(BUNDLE_REPAIR)
     expect(isRepairRequiredBundleMessage(missingBuiltInFiles)).toBe(true)

@@ -56,12 +56,23 @@ export interface DegradedBanner {
   retry: boolean
 }
 
-export function degradedBanner(phase: ListPhase, rows: readonly Pick<MeetingSummary, 'unavailable'>[]): DegradedBanner | null {
+export function degradedBanner(
+  phase: ListPhase,
+  rows: readonly Pick<MeetingSummary, 'unavailable'>[]
+): DegradedBanner | null {
   if (phase === 'slow') {
-    return { kind: 'slow', message: 'OneDrive is slow to answer. Meetings appear here as soon as it does.', retry: false }
+    return {
+      kind: 'slow',
+      message: 'OneDrive is slow to answer. Meetings appear here as soon as it does.',
+      retry: false
+    }
   }
   if (phase === 'failed') {
-    return { kind: 'failed', message: 'Could not load your meetings. Check that OneDrive is reachable, then retry.', retry: true }
+    return {
+      kind: 'failed',
+      message: 'Could not load your meetings. Check that OneDrive is reachable, then retry.',
+      retry: true
+    }
   }
   if (phase !== 'ready') return null
   const unavailable = rows.filter((row) => row.unavailable).length

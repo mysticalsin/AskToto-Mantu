@@ -6,14 +6,12 @@
  * `.js` / `.onnx` / archive write is how login dies silent. Fail loud. Never adopt HTML.
  */
 
-export const BUNDLE_NETWORK =
-  'Could not get the files. Check your connection and try again.'
+export const BUNDLE_NETWORK = 'Could not get the files. Check your connection and try again.'
 
 export const BUNDLE_GOT_LOGIN_HTML =
   'Could not get the files. The download was a login page, not the real files. Try again.'
 
-export const BUNDLE_NOT_JS =
-  'Could not get the script. The download was not JavaScript. Try again.'
+export const BUNDLE_NOT_JS = 'Could not get the script. The download was not JavaScript. Try again.'
 
 export const BUNDLE_DISK = 'Could not save the files. Check disk space and try again.'
 
@@ -51,8 +49,7 @@ export type BundleInspectOk = { ok: true }
 export type BundleInspectFail = { ok: false; message: string }
 export type BundleInspect = BundleInspectOk | BundleInspectFail
 
-const ACCESS_RE =
-  /cloudflareaccess|cf-access-jwt|cf_app_session|access\.cloudflare|cf-access/i
+const ACCESS_RE = /cloudflareaccess|cf-access-jwt|cf_app_session|access\.cloudflare|cf-access/i
 
 export function isHtmlContentType(contentType: string | null | undefined): boolean {
   const ct = (contentType || '').toLowerCase()
@@ -61,12 +58,7 @@ export function isHtmlContentType(contentType: string | null | undefined): boole
 
 export function isJavascriptContentType(contentType: string | null | undefined): boolean {
   const ct = (contentType || '').toLowerCase()
-  return (
-    ct.includes('javascript') ||
-    ct.includes('ecmascript') ||
-    ct.includes('text/js') ||
-    ct === 'application/wasm'
-  )
+  return ct.includes('javascript') || ct.includes('ecmascript') || ct.includes('text/js') || ct === 'application/wasm'
 }
 
 export function looksLikeAccessLoginHtml(text: string): boolean {
@@ -79,7 +71,10 @@ export function looksLikeAccessLoginHtml(text: string): boolean {
 }
 
 export function looksLikeHtml(text: string): boolean {
-  const t = text.replace(/^\uFEFF/, '').trimStart().slice(0, 512)
+  const t = text
+    .replace(/^\uFEFF/, '')
+    .trimStart()
+    .slice(0, 512)
   return /^(<!doctype html|<html[\s>]|<head[\s>]|<body[\s>])/i.test(t)
 }
 
