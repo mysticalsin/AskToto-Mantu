@@ -59,6 +59,8 @@ export interface LiveCoachApi {
   answerConsent(accepted: boolean): void
   /** A QA harness meeting is standing in for the recording: the mount shows the coach although nothing is listening. */
   harness?: boolean
+  /** The person's switch and the organisation's switch both allow the coach: the pre-call brief may show. */
+  enabled?: boolean
 }
 
 export interface LiveCoachInput {
@@ -327,8 +329,9 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
       userPaused,
       consentNeeded,
       answerConsent,
-      harness: harnessOn
+      harness: harnessOn,
+      enabled
     }),
-    [exposed, done, notUseful, togglePause, userPaused, consentNeeded, answerConsent, harnessOn]
+    [exposed, done, notUseful, togglePause, userPaused, consentNeeded, answerConsent, harnessOn, enabled]
   )
 }

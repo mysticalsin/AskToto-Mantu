@@ -1,7 +1,31 @@
-import type { App } from 'electron'
+import { join } from 'node:path'
+import { BrowserWindow, type App } from 'electron'
+import type { AccountEntity } from '@shared/brain'
+import { BRIEF_DUE_EVENT } from '@shared/live-coach/brief'
 import type { QaBrainFixture } from '@shared/live-coach/qa'
-import type { CalendarEventWithSensitivity } from '../calendar'
-import type { BriefService } from '../features/live-coach/brief-service'
+import { brainRecallStatus } from '../brain/recall-status'
+import { readConfidentialMeetings } from '../brain/publish'
+import {
+  loadAccount,
+  loadDeal,
+  loadEntitySlugs,
+  loadPerson,
+  readIndexAsync,
+  writeAccount,
+  writeIndex,
+  writePerson
+} from '../brain/store'
+import { calendarUpcomingForCoach, type CalendarEventWithSensitivity } from '../calendar'
+import { createBrainBriefPort } from '../features/live-coach/brief-brain-port'
+import { createBriefCache } from '../features/live-coach/brief-cache-store'
+import { createBriefService, type BriefService } from '../features/live-coach/brief-service'
+import { createCounterpartSource, type CounterpartSource } from '../features/live-coach/counterpart'
+import { seedBrainFixture } from '../features/live-coach/qa-brain-seed'
+import { recordingStartedAt } from '../features/live-coach/recording-session'
+import { startCoachBriefSchedule } from '../infra/scheduler/coach-brief-schedule'
+import { decryptSecret, encryptSecret } from '../secrets'
+import { getPublishedSettingsObservation } from '../settings-observation'
+import { resolveMeetingsFolder, writeSaved } from '../transcripts'
 import type { OwnerSessionAuthority } from './owner-session-authority'
 
 export interface ProductionBriefHost {
@@ -13,13 +37,71 @@ export interface ProductionBriefHost {
   harnessCalendar(): CalendarEventWithSensitivity[] | null
 }
 
-/** Seam: the production brief is not wired yet. */
-export function createProductionBrief(_host: ProductionBriefHost): { service: BriefService; stop(): void } {
-  const unavailable = async (): Promise<{ kind: 'unavailable' }> => ({ kind: 'unavailable' })
-  return { service: { get: unavailable, refresh: unavailable }, stop: () => undefined }
+/** The settings of the profile in force, only while they are readable. */
+const readableSettings = () => {
+  const published = getPublishedSettingsObservation()
+  return published?.readable === true ? published.settings : null
 }
 
-/** Seam: writes nothing yet. */
-export async function seedBrainIntoProfile(_fixture: QaBrainFixture): Promise<boolean> {
-  return false
+const MAX_ACCOUNTS_READ = 500
+
+/**
+ * The brief's production parts: the brain read, the calendar, the sealed cache and the T-10 timer. Built once, on first
+ * use, so the brain and calendar modules load only when the brief is asked for.
+ */
+export function createProductionBrief(host: ProductionBriefHost): { service: BriefService; stop(): void } {
+  const brain = createBrainBriefPort({
+    settings: readableSettings,
+    recallStatus: brainRecallStatus,
+    confidential: readConfidentialMeetings,
+    async accounts(settings) {
+      const slugs = (await loadEntitySlugs(settings, 'account')).slice(0, MAX_ACCOUNTS_READ)
+      const loaded = await Promise.all(slugs.map((slug) => loadAccount(settings, slug)))
+      return loaded.filter((a): a is AccountEntity => a !== null)
+    },
+    person: loadPerson,
+    deal: loadDeal
+  })
+  // Once the QA harness has stood in a calendar it is the only one read, so a calendar cached before the seed cannot hide it.
+  const calendar = createCounterpartSource({ events: calendarUpcomingForCoach })
+  const harness = createCounterpartSource({ events: async () => host.harnessCalendar() })
+  const counterpart: CounterpartSource = {
+    next: (nowMs) => (host.harnessCalendar() ? harness.next(nowMs) : calendar.next(nowMs))
+  }
+  const service = createBriefService({
+    brain,
+    counterpart,
+    coachingAllowed: host.coachingAllowed,
+    callLive: () => recordingStartedAt() !== null,
+    store: createBriefCache(host.app.getPath('userData'), host.ownerSession, {
+      seal: encryptSecret,
+      open: decryptSecret
+    }),
+    now: Date.now
+  })
+  const stop = startCoachBriefSchedule({
+    enabled: () => host.requireAuth() && host.coachingAllowed(),
+    next: (nowMs) => counterpart.next(nowMs),
+    now: Date.now,
+    async onDue(meetingKey) {
+      // Build it now so the card opens at once; the payload carries only the key, never a fact.
+      await service.refresh(meetingKey)
+      for (const win of BrowserWindow.getAllWindows()) win.webContents.send(BRIEF_DUE_EVENT, { meetingKey })
+    }
+  })
+  return { service, stop }
+}
+
+/** Writes a QA fixture into the brain store of the profile the app was launched with. */
+export async function seedBrainIntoProfile(fixture: QaBrainFixture): Promise<boolean> {
+  const settings = readableSettings()
+  if (!settings) return false
+  return seedBrainFixture(fixture, {
+    writeAccount: (slug, account) => writeAccount(settings, slug, account),
+    writePerson: (slug, person) => writePerson(settings, slug, person),
+    writeMeeting: (file, markdown) =>
+      writeSaved(join(resolveMeetingsFolder(settings), file), markdown, !!settings.encryptTranscripts),
+    readIndex: () => readIndexAsync(settings),
+    writeIndex: (index) => writeIndex(settings, index)
+  })
 }

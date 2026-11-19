@@ -3,6 +3,7 @@ import type { LucideIcon } from 'lucide-react'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import type { CoachStatus } from '@shared/live-coach/types'
 import type { LiveCoachApi } from '../../lib/live-coach/use-live-coach'
+import { CoachBriefCard } from './CoachBriefCard'
 import { CoachConsentGate } from './CoachConsentGate'
 import { LiveCoachPanel } from './LiveCoachPanel'
 import { LiveCoachStrip } from './LiveCoachStrip'
@@ -86,7 +87,12 @@ export function LiveCoachMount({
   onOpenPrivacySettings
 }: LiveCoachMountProps): JSX.Element | null {
   const { state } = coach
-  if (!(listening || coach.harness === true) || stopping || minimized) return null
+  if (minimized) return null
+  // Before and after a call the brief takes the same place. It is never rendered while a call is live or stopping.
+  if (!(listening || coach.harness === true) && !stopping) {
+    return coach.enabled === true && placement === 'right' ? <CoachBriefCard /> : null
+  }
+  if (stopping) return null
   if (coach.consentNeeded) {
     return <CoachConsentGate onAccept={() => coach.answerConsent(true)} onRefuse={() => coach.answerConsent(false)} />
   }

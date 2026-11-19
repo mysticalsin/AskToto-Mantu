@@ -1,3 +1,4 @@
+import { meetingKeyOf } from '@shared/live-coach/consent'
 import type { CalendarEventWithSensitivity } from '../../calendar'
 
 /** One calendar event as the brief needs it. `sensitivity` is the calendar's own label. */
@@ -18,12 +19,36 @@ export interface CounterpartSource {
 /** The calendar is asked at most this often; the schedule ticks once a minute. */
 export const COUNTERPART_REFRESH_MS = 5 * 60_000
 
-/** Seam: nothing is restricted yet. */
-export const isRestricted = (_sensitivity: string | null): boolean => false
+/** Events the owner marked private or confidential are never briefed. */
+export const isRestricted = (sensitivity: string | null): boolean =>
+  sensitivity === 'private' || sensitivity === 'confidential'
 
-/** Seam: no meeting yet. */
-export function createCounterpartSource(_deps: {
+/**
+ * The next meeting that has not ended, from a calendar read that is reused for a few minutes. An unreadable calendar
+ * is no meeting. The key is derived from the start time like the consent key.
+ */
+export function createCounterpartSource(deps: {
   events(nowMs: number): Promise<CoachCalendarEvent[] | null>
 }): CounterpartSource {
-  return { next: async () => null }
+  let cached: { at: number; events: CoachCalendarEvent[] } | null = null
+  return {
+    async next(nowMs) {
+      if (!cached || nowMs - cached.at >= COUNTERPART_REFRESH_MS || nowMs < cached.at) {
+        const events = await deps.events(nowMs)
+        if (!events) return null
+        cached = { at: nowMs, events }
+      }
+      const upcoming = cached.events
+        .filter((e) => !e.allDay && e.endMs > nowMs)
+        .sort((a, b) => a.startMs - b.startMs)[0]
+      if (!upcoming) return null
+      return {
+        meetingKey: meetingKeyOf(upcoming.startMs),
+        title: upcoming.subject,
+        startMs: upcoming.startMs,
+        orgs: upcoming.attendeeOrgs,
+        restricted: isRestricted(upcoming.sensitivity)
+      }
+    }
+  }
 }

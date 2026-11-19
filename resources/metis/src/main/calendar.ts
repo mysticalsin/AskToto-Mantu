@@ -138,11 +138,61 @@ export interface CalendarEventWithSensitivity {
   attendeeOrgs: string[]
 }
 
-const EVENT_SELECT = 'subject,start,end,location,isAllDay,onlineMeeting,attendees'
+const PUBLIC_MAIL_ORGS = new Set(['gmail', 'googlemail', 'outlook', 'hotmail', 'live', 'yahoo', 'icloud', 'me', 'msn'])
+const EVENT_SELECT = 'subject,start,end,location,isAllDay,onlineMeeting,attendees,sensitivity'
 
-/** Seam: the calendar read for the coach is not built yet. */
-export async function calendarUpcomingForCoach(_nowMs: number): Promise<CalendarEventWithSensitivity[] | null> {
-  return null
+/** The organisation part of an address: `ann@mail.acme.com` gives `acme`; a public mail provider gives nothing. */
+function orgOfAddress(address: unknown): string | null {
+  if (typeof address !== 'string') return null
+  const domain = address.split('@')[1]?.toLowerCase()
+  const labels = domain?.split('.') ?? []
+  const org = labels.length >= 2 ? labels[labels.length - 2] : null
+  return org && !PUBLIC_MAIL_ORGS.has(org) ? org : null
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function toEventWithSensitivity(ev: any): CalendarEventWithSensitivity {
+  const orgs = Array.isArray(ev?.attendees)
+    ? ev.attendees.map((a: { emailAddress?: { address?: unknown } }) => orgOfAddress(a?.emailAddress?.address))
+    : []
+  return {
+    subject: typeof ev?.subject === 'string' && ev.subject ? ev.subject : '(no subject)',
+    startMs: Date.parse(`${ev?.start?.dateTime ?? ''}Z`),
+    endMs: Date.parse(`${ev?.end?.dateTime ?? ''}Z`),
+    allDay: !!ev?.isAllDay,
+    sensitivity: typeof ev?.sensitivity === 'string' ? ev.sensitivity : null,
+    attendeeOrgs: [...new Set<string>(orgs.filter((o: string | null): o is string => o !== null))]
+  }
+}
+
+const COACH_HORIZON_MS = 24 * 60 * 60_000
+
+/**
+ * The next day of events from `nowMs`, with their sensitivity, for the pre-call brief. Read-only, same token and
+ * timeout as the agenda. Times are asked for in UTC so the naive values Graph returns parse without a zone table.
+ * An unreadable calendar is `null`: no events, never a guess.
+ */
+export async function calendarUpcomingForCoach(nowMs: number): Promise<CalendarEventWithSensitivity[] | null> {
+  const token = await getGraphToken(['Calendars.Read'])
+  if (!token) return null
+  try {
+    const start = new Date(nowMs).toISOString()
+    const end = new Date(nowMs + COACH_HORIZON_MS).toISOString()
+    const url =
+      `${GRAPH}/me/calendarView?startDateTime=${encodeURIComponent(start)}&endDateTime=${encodeURIComponent(end)}` +
+      `&$select=${EVENT_SELECT}&$orderby=start/dateTime&$top=25`
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${token}`, Prefer: 'outlook.timezone="UTC"' },
+      signal: AbortSignal.timeout(GRAPH_TIMEOUT_MS)
+    })
+    if (!res.ok) return null
+    const data = (await res.json()) as { value?: unknown[] }
+    const events = Array.isArray(data.value) ? data.value.map(toEventWithSensitivity) : []
+    auditLog('calendar.read', { count: events.length }) // metadata only: never the event bodies
+    return events.filter((e) => Number.isFinite(e.startMs) && Number.isFinite(e.endMs))
+  } catch {
+    return null
+  }
 }
 
 async function fetchCalendarToday(token: string, tz: string): Promise<CalendarConnectorResult> {

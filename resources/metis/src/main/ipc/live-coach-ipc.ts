@@ -89,9 +89,11 @@ export function registerLiveCoachIpc(deps: LiveCoachIpcDependencies): void {
     [LIVE_COACH_IPC.briefGet, 'live-coach.brief-get', (k?: string) => deps.brief.get(k)],
     [LIVE_COACH_IPC.briefRefresh, 'live-coach.brief-refresh', (k?: string) => deps.brief.refresh(k)]
   ] as const) {
-    deps.ipcMain.handle(channel, async (_event: IpcMainInvokeEvent, raw: unknown) => {
-      const { meetingKey } = (raw ?? {}) as { meetingKey?: string }
-      return run(meetingKey).catch((): BriefResult => BRIEF_UNAVAILABLE)
+    deps.ipcMain.handle(channel, async (event: IpcMainInvokeEvent, raw: unknown) => {
+      owner(event, surface)
+      const parsed = BriefRequestSchema.safeParse(raw ?? {})
+      if (!deps.requireAuth() || !parsed.success) return BRIEF_UNAVAILABLE
+      return run(parsed.data.meetingKey).catch((): BriefResult => BRIEF_UNAVAILABLE)
     })
   }
   deps.ipcMain.handle(LIVE_COACH_IPC.consentSet, async (event: IpcMainInvokeEvent, raw: unknown) => {

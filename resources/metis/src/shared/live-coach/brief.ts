@@ -4,6 +4,11 @@ import { z } from 'zod'
 export const BRIEF_DUE_EVENT = 'live-coach:brief-due'
 
 export const BRIEF_MAX_QUESTIONS = 5
+const MAX_COMMITMENTS = 6
+const MAX_PEOPLE = 8
+const MAX_OBJECTIONS = 4
+const MAX_TEXT_CHARS = 160
+const MAX_SOURCE_CHARS = 120
 
 /** One stated thing with where it came from. A fact without a source is never shown. */
 export interface BriefFact {
@@ -28,7 +33,7 @@ export interface CoachBrief {
 
 export type BriefResult = { kind: 'ready'; brief: CoachBrief } | { kind: 'empty' } | { kind: 'unavailable' }
 
-/** What the brain gives the brief before the rules are applied. */
+/** What the brain gives the brief before the rules below are applied. Already limited to the owner and non-confidential. */
 export interface BriefInput {
   meetingKey: string
   company: string | null
@@ -38,31 +43,97 @@ export interface BriefInput {
   objections: BriefFact[]
 }
 
-export const BriefRequestSchema = z.object({ meetingKey: z.string().optional() }).passthrough()
+const MeetingKeySchema = z.string().regex(/^\d{1,16}$/)
+export const BriefRequestSchema = z.object({ meetingKey: MeetingKeySchema.optional() }).strict()
 export type BriefRequest = z.infer<typeof BriefRequestSchema>
 
-export const CoachBriefSchema = z.any()
+const FactSchema = z
+  .object({ text: z.string().max(400), source: z.string().min(1).max(300), date: z.string().max(40).nullable() })
+  .strict()
 
-export const BriefResultSchema = z.any()
+export const CoachBriefSchema = z
+  .object({
+    meetingKey: MeetingKeySchema,
+    company: z.string().max(200).nullable(),
+    refreshedAtMs: z.number(),
+    lastMeeting: FactSchema.nullable(),
+    commitments: z.array(z.object({ by: z.enum(['you', 'them']), fact: FactSchema }).strict()).max(20),
+    people: z.array(z.object({ name: z.string().max(200), role: z.string().max(200).nullable() }).strict()).max(20),
+    objections: z.array(FactSchema).max(20),
+    competitors: z.array(z.string().max(200)).max(20),
+    news: z.array(FactSchema).max(20),
+    crm: z.array(FactSchema).max(20),
+    questions: z.array(z.string().max(500)).max(BRIEF_MAX_QUESTIONS)
+  })
+  .strict()
 
-/** Seam: the brief is not built yet. */
+export const BriefResultSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('ready'), brief: CoachBriefSchema }).strict(),
+  z.object({ kind: z.literal('empty') }).strict(),
+  z.object({ kind: z.literal('unavailable') }).strict()
+])
+
+const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim()
+
+function clip(text: string): string {
+  const t = oneLine(text)
+  return t.length > MAX_TEXT_CHARS ? `${t.slice(0, MAX_TEXT_CHARS - 3).trimEnd()}...` : t
+}
+
+/** Keeps only facts that name their source, with one-line text. */
+function sourced(fact: BriefFact | null): BriefFact | null {
+  if (!fact) return null
+  const source = oneLine(fact.source).slice(0, MAX_SOURCE_CHARS)
+  const text = clip(fact.text)
+  return source && text ? { text, source, date: fact.date && fact.date.trim() ? fact.date.trim() : null } : null
+}
+
+/** `[meeting, date]` after a question, so every question can be checked against its meeting. */
+export const citation = (fact: BriefFact): string => `[${fact.source}, ${fact.date ?? 'undated'}]`
+
+/**
+ * Builds the brief from brain facts alone, with no model. Facts without a source are dropped, lists are capped, and
+ * every question is a fixed template around one cited fact, at most five in all: what you promised, what they
+ * promised, then open objections.
+ */
 export function composeBrief(input: BriefInput, nowMs: number): CoachBrief {
+  const commitments = input.commitments
+    .flatMap(({ by, fact }) => {
+      const kept = sourced(fact)
+      return kept ? [{ by, fact: kept }] : []
+    })
+    .slice(0, MAX_COMMITMENTS)
+  const objections = input.objections
+    .map(sourced)
+    .filter((f): f is BriefFact => f !== null)
+    .slice(0, MAX_OBJECTIONS)
+  const questions = [
+    ...commitments
+      .filter((c) => c.by === 'you')
+      .map((c) => `Where do we stand on what you promised: ${c.fact.text} ${citation(c.fact)}`),
+    ...commitments
+      .filter((c) => c.by === 'them')
+      .map((c) => `Has this arrived yet: ${c.fact.text} ${citation(c.fact)}`),
+    ...objections.map((o) => `Did we settle this concern: ${o.text} ${citation(o)}`)
+  ].slice(0, BRIEF_MAX_QUESTIONS)
   return {
     meetingKey: input.meetingKey,
-    company: null,
+    company: input.company ? clip(input.company) : null,
     refreshedAtMs: nowMs,
-    lastMeeting: null,
-    commitments: [],
-    people: [],
-    objections: [],
+    lastMeeting: sourced(input.lastMeeting),
+    commitments,
+    people: input.people
+      .map((p) => ({ name: clip(p.name), role: p.role ? clip(p.role) : null }))
+      .filter((p) => p.name)
+      .slice(0, MAX_PEOPLE),
+    objections,
     competitors: [],
     news: [],
     crm: [],
-    questions: []
+    questions
   }
 }
 
-export const citation = (_fact: BriefFact): string => ''
-
 /** True when the brief holds nothing worth showing. */
-export const briefIsEmpty = (_b: CoachBrief): boolean => true
+export const briefIsEmpty = (b: CoachBrief): boolean =>
+  b.lastMeeting === null && b.commitments.length === 0 && b.people.length === 0 && b.objections.length === 0

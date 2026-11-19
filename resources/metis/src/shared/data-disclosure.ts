@@ -239,6 +239,20 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     evidence: ['src/main/features/live-coach/consent-store']
   },
   {
+    id: 'live-coach-brief',
+    kind: 'personal',
+    title: 'Live coach pre-call brief',
+    reads: 'The last brief built for your next meetings: facts from your own meeting notes, each with its source.',
+    storedAt: 'Métis app data on this Mac, sealed, one file for each signed-in owner.',
+    privacyClass: 'P2',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'A brief is shown again for one minute at most; older ones are rebuilt. Removal: not yet stated.',
+    howToDelete: 'Erase in Settings › Meetings › Your data removes it together with the rest of your data.',
+    userDataEntries: ['live-coach-brief'],
+    evidence: ['src/main/features/live-coach/brief-cache-store']
+  },
+  {
     id: 'onboarding-interview',
     kind: 'personal',
     title: 'Onboarding interview',

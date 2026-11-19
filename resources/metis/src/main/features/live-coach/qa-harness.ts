@@ -10,6 +10,7 @@ import {
 } from '../../ipc/live-coach-qa-ipc'
 import type { AuthorizeSender } from '../../ipc/sender-auth'
 import { installScreenShareReader, type QuietPolicyInput } from '../../quiet-policy'
+import { acmeCalendar } from './qa-brain-seed'
 
 const SHARE_READINGS: Record<'sharing' | 'none', QuietPolicyInput['screenShare']> = {
   sharing: { available: true, state: 'sharing' },
@@ -45,6 +46,8 @@ export interface QaHarness extends QaControls {
 export function createQaHarness(): QaHarness {
   let lines: readonly QaLine[] = []
   let share: ShareSignal = 'unknown'
+  let seededAtMs: number | null = null
+  let seeder: ((fixture: QaBrainFixture) => Promise<boolean>) | undefined
   const harness: QaHarness = {
     feedTranscript(next) {
       lines = next.map((l) => ({ speaker: l.speaker, text: l.text, t: l.t }))
@@ -53,10 +56,17 @@ export function createQaHarness(): QaHarness {
       share = signal
       installScreenShareReader(signal === 'unknown' ? null : () => SHARE_READINGS[signal])
     },
-    seedBrain: async () => false,
-    calendar: () => null,
+    async seedBrain(fixture) {
+      const ok = (await seeder?.(fixture)) === true
+      if (ok) seededAtMs ??= Date.now()
+      return ok
+    },
+    calendar: () => (seededAtMs === null ? null : acmeCalendar(seededAtMs)),
     state: () => ({ lines, share }),
-    register: ({ seedBrain: _seedBrain, ...deps }) => registerLiveCoachQaIpc({ ...deps, controls: harness })
+    register: ({ seedBrain, ...deps }) => {
+      seeder = seedBrain
+      registerLiveCoachQaIpc({ ...deps, controls: harness })
+    }
   }
   return harness
 }

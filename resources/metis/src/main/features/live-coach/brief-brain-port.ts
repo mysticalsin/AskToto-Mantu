@@ -2,6 +2,7 @@ import type { AccountEntity, DealEntity, MeetingRef, PersonEntity } from '@share
 import type { RecallStatus } from '@shared/contracts/memory-partition'
 import type { Settings } from '@shared/ipc'
 import type { BriefFact, BriefInput } from '@shared/live-coach/brief'
+import { excludeConfidentialFromEntity } from '../../brain/context-retention'
 
 /** What the brief reads from the brain. Production wires the real store; tests pass fakes. */
 export interface BrainBriefIo {
@@ -52,27 +53,35 @@ function matchAccount(
 const fileLabel = (file: string): string => file.replace(/\.md$/i, '')
 
 /**
- * Reads the brief's facts for one meeting. Seam: the privacy gates (the verified owner's partition, the confidential
- * exclusion) are not applied yet.
+ * Reads the brief's facts for one meeting. The order is the privacy rule: only the verified owner's partition (G19:
+ * recall status `ok` or `partition-empty`), then one confidential set, then every entity through the confidential
+ * exclusion before a single fact is taken from it. A failure anywhere is `unavailable`, never a partial brief.
  */
 export function createBrainBriefPort(io: BrainBriefIo): BrainBriefPort {
   return {
     async read({ meetingKey, title, orgs }) {
       try {
-        const settings = io.settings() as Settings
+        const settings = io.settings()
+        if (!settings) return { kind: 'unavailable' }
+        const status = await io.recallStatus(settings)
+        if (status !== 'ok' && status !== 'partition-empty') return { kind: 'unavailable' }
+        if (status === 'partition-empty') return { kind: 'empty' }
+        const confidential = await io.confidential(settings)
         const matched = matchAccount(await io.accounts(settings), title, orgs)
-        const account = matched
+        const account = matched ? excludeConfidentialFromEntity(matched, confidential) : null
         if (!account) return { kind: 'empty' }
 
         const people: PersonEntity[] = []
         for (const slug of account.people.slice(0, MAX_PEOPLE_READ)) {
           const person = await io.person(settings, slug)
-          if (person) people.push(person)
+          const kept = person ? excludeConfidentialFromEntity(person, confidential) : null
+          if (kept) people.push(kept)
         }
         const deals: DealEntity[] = []
         for (const slug of account.deals.slice(0, MAX_DEALS_READ)) {
           const deal = await io.deal(settings, slug)
-          if (deal) deals.push(deal)
+          const kept = deal ? excludeConfidentialFromEntity(deal, confidential) : null
+          if (kept) deals.push(kept)
         }
 
         const refs = new Map<string, MeetingRef>()

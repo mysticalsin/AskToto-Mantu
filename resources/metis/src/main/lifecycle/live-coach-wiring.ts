@@ -1,6 +1,8 @@
 import type { App, IpcMain } from 'electron'
+import type { BriefService } from '../features/live-coach/brief-service'
 import { createCoachAnalyzeFn, type CoachCallDeps } from '../features/live-coach/coach-call'
 import { createCoachConsent, type CoachConsent } from '../features/live-coach/consent-store'
+import type { QaHarness } from '../features/live-coach/qa-harness'
 import { loadQaHarness } from '../features/live-coach/qa-harness-loader'
 import {
   consentForRecording,
@@ -30,6 +32,8 @@ export interface LiveCoachWiringDeps {
   /** Test seams: a stand-in consent store, and the environment the harness flag is read from. */
   consent?: CoachConsent
   env?: { METIS_COACH_HARNESS?: string }
+  /** Test seam: a stand-in brief. Without it the production brief and its T-10 timer are built on first need. */
+  brief?: BriefService
 }
 
 /**
@@ -48,6 +52,24 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
     () => (harnessLoaded ? 0 : recordingStartedAt()),
     (meetingKey) => harnessLoaded || isRecordingMeetingKey(meetingKey)
   )
+  let harness: QaHarness | null = null
+  // The brain, calendar and timer modules load on first need; the timer then runs until the app quits.
+  let production: Promise<BriefService> | null = null
+  const productionBrief = (): Promise<BriefService> =>
+    (production ??= import('./live-coach-brief-wiring').then(
+      (m) =>
+        m.createProductionBrief({
+          app: host.app,
+          ownerSession: host.ownerSession,
+          requireAuth,
+          coachingAllowed: deps.coachingAllowed,
+          harnessCalendar: () => harness?.calendar() ?? null
+        }).service
+    ))
+  const brief: BriefService = deps.brief ?? {
+    get: async (k) => (await productionBrief()).get(k),
+    refresh: async (k) => (await productionBrief()).refresh(k)
+  }
   registerLiveCoachIpc({
     ipcMain,
     authorizeSender,
@@ -56,14 +78,22 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
     coachingAllowed: deps.coachingAllowed,
     coachingOff: deps.coachingOff,
     consent,
-    brief: { get: async () => ({ kind: 'unavailable' }), refresh: async () => ({ kind: 'unavailable' }) }
+    brief
   })
+  // The timer has to run before anyone asks, so the production brief is built now.
+  if (!deps.brief) void productionBrief().catch(() => undefined)
   const flag = (deps.env ?? process.env).METIS_COACH_HARNESS
   void loadQaHarness({ isPackaged: host.app.isPackaged, flag })
     .then((qa) => {
       if (!qa) return
       harnessLoaded = true
-      qa.register({ ipcMain, authorizeSender, requireAuth })
+      harness = qa
+      qa.register({
+        ipcMain,
+        authorizeSender,
+        requireAuth,
+        seedBrain: async (fixture) => (await import('./live-coach-brief-wiring')).seedBrainIntoProfile(fixture)
+      })
     })
     .catch(() => undefined)
 }

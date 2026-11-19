@@ -34,6 +34,7 @@ export type DataStoreId =
   | 'assistants'
   | 'user-memory'
   | 'live-coach-consent'
+  | 'live-coach-brief'
   | 'onboarding-interview'
   | 'suggestions'
   | 'routines'
@@ -404,6 +405,19 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     names: ['live-coach'],
     owner: 'features/live-coach/consent-store.ts',
     partitionPaths: ['live-coach/{pid}.bin']
+  }),
+  row({
+    id: 'live-coach-brief',
+    label: 'Live coach pre-call briefs',
+    dataClass: 'memory',
+    location: 'user-data',
+    encryptedAtRest: 'always',
+    scope: 'owner-partition',
+    phase: 3,
+    recreatedBy: ['live coach pre-call brief'],
+    names: ['live-coach-brief'],
+    owner: 'features/live-coach/brief-cache-store.ts',
+    partitionPaths: ['live-coach-brief/{pid}.bin']
   }),
   row({
     id: 'context-snapshots',

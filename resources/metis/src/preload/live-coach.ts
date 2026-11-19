@@ -50,7 +50,7 @@ export function createLiveCoachQaApi(ipc: Pick<IpcRenderer, 'invoke'>, post: (ev
       return result
     },
     share: (signal) => reply(QA_CHANNELS.share, signal),
-    seedBrain: async () => ({ ok: false }),
+    seedBrain: (fixture) => reply(QA_CHANNELS.seedBrain, fixture),
     state: () => ipc.invoke(QA_CHANNELS.state)
   }
 }
@@ -143,9 +143,16 @@ export function createLiveCoachPreloadApi(
       },
       consentGet: (meetingKey) => consentReply(LIVE_COACH_IPC.consentGet, { meetingKey }),
       consentSet: (meetingKey, state) => consentReply(LIVE_COACH_IPC.consentSet, { meetingKey, state }),
-      briefGet: async () => ({ kind: 'unavailable' }),
-      briefRefresh: async () => ({ kind: 'unavailable' }),
-      onBriefDue: () => () => undefined
+      briefGet: (meetingKey) => briefReply(LIVE_COACH_IPC.briefGet, meetingKey),
+      briefRefresh: (meetingKey) => briefReply(LIVE_COACH_IPC.briefRefresh, meetingKey),
+      onBriefDue(listener) {
+        const handler = (_event: unknown, payload: unknown): void => {
+          const key = (payload as { meetingKey?: unknown } | null)?.meetingKey
+          if (typeof key === 'string' && /^\d{1,16}$/.test(key)) listener(key)
+        }
+        ipc.on?.(BRIEF_DUE_EVENT, handler)
+        return () => void ipc.removeListener?.(BRIEF_DUE_EVENT, handler)
+      }
     }
   }
 }

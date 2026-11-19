@@ -313,6 +313,7 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
     assistants: pathEraser(entry('assistants'), host),
     'user-memory': pathEraser(entry('user-memory'), host),
     'live-coach-consent': pathEraser(entry('live-coach-consent'), host),
+    'live-coach-brief': pathEraser(entry('live-coach-brief'), host),
     'onboarding-interview': pathEraser(entry('onboarding-interview'), host),
     suggestions: pathEraser(entry('suggestions'), host),
     routines: pathEraser(entry('routines'), host),

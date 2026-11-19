@@ -215,6 +215,7 @@ Short private cues while the user records a call. The engine is pure and reads t
 - **Keyboard.** Card buttons are real buttons. Enter on the focused card means Used it, Escape means Skip. Nothing in the coach is modal and nothing takes focus on its own.
 - **Motion.** Reduced motion: no slide, fade only, and the 20 s progress hairline is static.
 - **Privacy line.** The panel says it is private while content protection is on, and warns (with a Hide it button) while it is off.
+- **Pre-call brief.** Before a call (never during one, never while stopping), in the same right-edge slot: a small Pre-call brief button that opens on a click, or by itself ten minutes before the next meeting. It lists the last meeting, what you promised, what they promised, the people and their roles, the concerns they raised, and up to five questions. Every line ends with `[meeting, date]`, and the card says when it was last refreshed (Refresh rebuilds it). It is built from the owner's own meeting notes with no model. Confidential meetings never appear, and a meeting the calendar marks private or confidential gets no brief. Nothing from document grants or the screen is used. Recent company news is a later round.
 
 Copy, English in this release:
 
@@ -257,6 +258,10 @@ Copy, English in this release:
 | Gentle | Gentle: a tip about every minute |
 | Standard | Standard: a tip about every 30 seconds |
 | Strict | Strict: a tip about every 10 seconds |
+| Brief | Before the call / Pre-call brief / Close brief / Refresh / Reading your notes. / Last refreshed {time} |
+| Brief sections | Last meeting / You promised / They promised / People / Concerns they raised / Questions to ask |
+| Brief empty | Nothing on file for this meeting yet. |
+| Brief unavailable | The brief is not available right now. |
 | Scorecard title | Call scorecard |
 | Scorecard dimensions | Framing / Discovery depth / Impact quantified / Listening / Stakeholder map / Next steps |
 | Scorecard levels | Strong / OK / Work on this / Not enough evidence |

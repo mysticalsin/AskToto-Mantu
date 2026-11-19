@@ -31,15 +31,17 @@ const UNAVAILABLE: BriefResult = { kind: 'unavailable' }
 const EMPTY: BriefResult = { kind: 'empty' }
 
 /**
- * The pre-call brief for the next meeting on the calendar, built from the brain with no model. Seam: the coaching
- * switch, the live-call check and the restricted-event rule are not applied yet.
+ * The pre-call brief for the next meeting on the calendar, built from the brain with no model. Nothing is read while
+ * coaching is off or a call is live. A restricted event (private or confidential) and an unknown meeting are `empty`,
+ * and a brain that cannot answer for the verified owner is `unavailable`.
  */
 export function createBriefService(deps: BriefServiceDeps): BriefService {
   async function build(meetingKey: string | undefined, useCache: boolean): Promise<BriefResult> {
+    if (!deps.coachingAllowed() || deps.callLive()) return UNAVAILABLE
     try {
       const nowMs = deps.now()
       const next = await deps.counterpart.next(nowMs)
-      if (!next) return EMPTY
+      if (!next || next.restricted) return EMPTY
       if (meetingKey !== undefined && meetingKey !== next.meetingKey) return EMPTY
       if (useCache) {
         const saved = await deps.store.get(next.meetingKey, BRIEF_CACHE_FRESH_MS).catch(() => null)
