@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { TranscriptLine } from '@shared/transcript-line'
-import { applySpeakerRelabel, attachSpeakerLabel, withoutLineAt } from './listen-speaker-lines'
+import { applySpeakerRelabel, applySpeakerRename, attachSpeakerLabel, withoutLineAt } from './listen-speaker-lines'
 
 const them = (t: number, name?: string, extra: Partial<TranscriptLine> = {}): TranscriptLine => ({
   speaker: 'them',
@@ -63,6 +63,29 @@ describe('applySpeakerRelabel', () => {
     const lines = [them(1, 'Speaker 2')]
     expect(applySpeakerRelabel(lines, {})).toBe(lines)
     expect(applySpeakerRelabel(lines, { 'Speaker 3': 'Speaker 1' })).toBe(lines)
+  })
+})
+
+describe('applySpeakerRename', () => {
+  it('renames the them lines named from and clears their not-sure mark', () => {
+    const lines = [them(1, 'Speaker 2', { unsure: true }), them(2, 'Speaker 2'), them(3, 'Speaker 1'), you(4)]
+    const next = applySpeakerRename(lines, 'Speaker 2', 'Jane Doe')
+    expect(next[0]).toEqual({ speaker: 'them', text: 'line 1', t: 1, name: 'Jane Doe' })
+    expect(next[1]).toEqual({ speaker: 'them', text: 'line 2', t: 2, name: 'Jane Doe' })
+    expect(next[2]).toBe(lines[2])
+    expect(next[3]).toBe(lines[3])
+    expect(lines[0].name).toBe('Speaker 2') // the input is not mutated
+  })
+
+  it('never touches an operator line, whatever its name', () => {
+    const lines: TranscriptLine[] = [{ ...you(1), name: 'Speaker 2' }]
+    expect(applySpeakerRename(lines, 'Speaker 2', 'Jane Doe')).toBe(lines)
+  })
+
+  it('returns the same array when no line matches or the name is unchanged', () => {
+    const lines = [them(1, 'Speaker 1'), them(2)]
+    expect(applySpeakerRename(lines, 'Speaker 2', 'Jane Doe')).toBe(lines)
+    expect(applySpeakerRename(lines, 'Speaker 1', 'Speaker 1')).toBe(lines)
   })
 })
 

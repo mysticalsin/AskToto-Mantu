@@ -185,6 +185,8 @@ function sessionApi(options: {
   backfill?: (file: string, snapshot?: SpeakerEnrollmentSnapshot) => Promise<unknown>
   /** What the close-time label refinement reads, rewrites and audits (the real refinement runs against it). */
   refineDeps?: Parameters<typeof refineSavedSpeakerLabels>[0]
+  /** Keeps a closed meeting's voice prints for a later rename in Review (the real store lives in main's wiring). */
+  persistPrints?: (file: string, prints: unknown[]) => Promise<unknown>
   powerHooksReady?: boolean
   authSessionGeneration?: number
   ownerSession?: { revokeAll(reason: string): void } | null
@@ -318,6 +320,7 @@ function sessionApi(options: {
     },
     backfillSpeakerNames: options.backfill ?? (async () => ({ ok: true, named: 0 })),
     refineSavedSpeakerLabels,
+    persistMeetingPrints: options.persistPrints ?? (async () => undefined),
     speakerRefineDeps: options.refineDeps ?? {
       read: async () => ({ ok: false }),
       write: async () => ({ ok: true }),
@@ -1374,10 +1377,11 @@ describe('close-time speaker label refinement (SPK round 2)', () => {
   ]
 
   /** A speaker identifier that only admits sessions and reports one merge at close. */
-  function mergingId(merged: Map<string, string>) {
+  function mergingId(merged: Map<string, string>, prints: unknown[] = []) {
     return {
       createSession: vi.fn(() => true),
       finalizeLiveSessionByKey: vi.fn(() => merged),
+      exportSessionPrints: vi.fn(() => prints),
       snapshotSession: vi.fn(() => ({}) as SpeakerEnrollmentSnapshot),
       disposeSession: vi.fn(() => true),
       discardSession: vi.fn()
@@ -1469,6 +1473,41 @@ describe('close-time speaker label refinement (SPK round 2)', () => {
     await vi.waitFor(() => expect(backfill).toHaveBeenCalledTimes(1))
     expect(refineDeps.read).not.toHaveBeenCalled()
     expect(refineDeps.write).not.toHaveBeenCalled()
+  })
+
+  it('hands the voice prints to the store with the saved file, taken after the merge and before the snapshot', async () => {
+    const prints = [{ label: 'Speaker 1', windows: 2, embeddings: [new Float32Array([1, 0])] }]
+    const persist = vi.fn(async (_file: string, _prints: unknown[]) => undefined)
+    const id = mergingId(new Map(), prints)
+    const api = sessionApi({ id, persistPrints: persist })
+
+    api.acceptLiveSpeakerTransition({ on: true, startedAt: 1504 })
+    api.recordLiveSpeakerSave(1504, '/meetings/prints.md')
+    api.acceptLiveSpeakerTransition({ on: false, startedAt: 1504 })
+
+    await vi.waitFor(() => expect(persist).toHaveBeenCalledExactlyOnceWith('/meetings/prints.md', prints))
+    expect(id.exportSessionPrints).toHaveBeenCalledExactlyOnceWith('live:1504')
+    const finalizeAt = vi.mocked(id.finalizeLiveSessionByKey).mock.invocationCallOrder[0]
+    const exportAt = vi.mocked(id.exportSessionPrints).mock.invocationCallOrder[0]
+    const snapshotAt = vi.mocked(id.snapshotSession).mock.invocationCallOrder[0]
+    expect(finalizeAt).toBeLessThan(exportAt)
+    expect(exportAt).toBeLessThan(snapshotAt)
+  })
+
+  it('keeps no prints when speaker identification is off at close', async () => {
+    let enabled = true
+    const persist = vi.fn(async (_file: string, _prints: unknown[]) => undefined)
+    const id = mergingId(new Map(), [{ label: 'Speaker 1', windows: 2, embeddings: [] }])
+    const api = sessionApi({ id, enabled: () => enabled, persistPrints: persist })
+
+    api.acceptLiveSpeakerTransition({ on: true, startedAt: 1505 })
+    api.recordLiveSpeakerSave(1505, '/meetings/prints-off.md')
+    enabled = false
+    api.acceptLiveSpeakerTransition({ on: false, startedAt: 1505 })
+    await flush()
+
+    expect(id.exportSessionPrints).not.toHaveBeenCalled()
+    expect(persist).toHaveBeenCalledExactlyOnceWith('/meetings/prints-off.md', [])
   })
 
   it('speaker identification off at close: no finalize, no snapshot, no refinement read or write', async () => {
