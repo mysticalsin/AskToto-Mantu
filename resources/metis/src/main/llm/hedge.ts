@@ -1,3 +1,4 @@
+import { PROVIDERS, type ProviderId } from '@shared/providers'
 import type { StreamHandle } from './shared'
 
 /**
@@ -13,6 +14,13 @@ export const HEDGE_DELAY_MS = 3000
 export const HEDGE_DELAY_SUGGEST_MS = 1200
 
 export type HedgeLeg = 'primary' | 'hedge'
+
+/** Whether a backup leg may race this primary at all (one conjunct of the ask's hedge gate in index.ts).
+ *  A CLI primary is never raced: it runs on the owner's own subscription, so a second leg would only
+ *  double the process load on a machine that is already the bottleneck. */
+export function canHedgePrimary(primary: ProviderId): boolean {
+  return PROVIDERS[primary].kind !== 'cli'
+}
 
 /**
  * Single-writer race gate for one hedged ask (main/index.ts's attempt()/failover()). Exactly two legs
@@ -130,7 +138,8 @@ export class HedgeRace {
     // would land on top of the winner's live answer.
     if (this.winner !== null) return this.winner === leg ? 'surface' : 'suppress'
     const otherLeg: HedgeLeg = leg === 'primary' ? 'hedge' : 'primary'
-    const otherStillViable = otherLeg === 'hedge' ? this.hedgeMayStart && !this.deadLegs.has('hedge') : !this.deadLegs.has('primary')
+    const otherStillViable =
+      otherLeg === 'hedge' ? this.hedgeMayStart && !this.deadLegs.has('hedge') : !this.deadLegs.has('primary')
     return otherStillViable ? 'suppress' : 'surface'
   }
 

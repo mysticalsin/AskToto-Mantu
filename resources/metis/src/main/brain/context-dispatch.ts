@@ -16,6 +16,7 @@ import { brainContextForProvider, isBrainContextEnvelopeCurrent, staleBrainConte
 import type { BrainContextEnvelope, BrainContextOwner } from './context-envelope'
 import { MemoryServerRecordSchema, type MemoryServerRecord, type MemoryServerResult } from '../memory-server/contract'
 import { memoryServerClientEnabled, recallMemoryForCurrentOwner } from '../memory-server/client'
+import { scheduleContextWait, type ContextWaitScheduler } from '../infra/scheduler/context-wait'
 
 /** Fresh proof that every entity record and meeting source behind a `ready` envelope still matches disk. */
 export async function brainContextFilesCurrent(
@@ -61,6 +62,43 @@ export function holdForCancel(
       return cancelled
     }
   }
+}
+
+/** A CLI answer starts within about a second or it feels broken, and the CLI itself is the slow part, so a
+ *  typed or bar answer routed to one waits at most this long for the brain proofs, memory recall and research
+ *  before it goes out without them. Every other provider kind and ask mode keeps waiting for the full result. */
+const CLI_CONTEXT_WAIT_MS = 1_500
+
+/** How long a dispatch may wait on the context lookups: undefined means no cap. The brain read applies it even when
+ *  the on-device model outranks the CLI: harmless, as the cap only bounds a stall, and a read that loses it keeps
+ *  running in the background (its late result is dropped). */
+export function contextWaitCapMs(providerKind: string, mode: string): number | undefined {
+  return providerKind === 'cli' && mode === 'answer' ? CLI_CONTEXT_WAIT_MS : undefined
+}
+
+/**
+ * Waits for `work`, but with a cap gives up and resolves undefined once `capMs` has passed. A late result or
+ * rejection is dropped: the caller already moved on. No cap waits for the full result.
+ */
+export function raceContextWait<T>(
+  work: Promise<T>,
+  capMs: number | undefined,
+  schedule: ContextWaitScheduler = scheduleContextWait
+): Promise<T | undefined> {
+  if (capMs === undefined) return work
+  return new Promise<T | undefined>((resolve, reject) => {
+    const stop = schedule(() => resolve(undefined), capMs)
+    work.then(
+      (value) => {
+        stop()
+        resolve(value)
+      },
+      (err) => {
+        stop()
+        reject(err) // a no-op once the cap already resolved
+      }
+    )
+  })
 }
 
 export interface BrainContextDispatchDeps {
@@ -149,6 +187,7 @@ function acceptResearch(
 export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
   let envelope: BrainContextEnvelope | undefined
   let refused = false
+  let readStartedAt: number | undefined
   deps.req.researchContext = undefined // main-only: never trust a renderer-supplied value
   /** Aborted by the cancel hold, so an in-flight research fan-out stops with the ask. */
   let researchAbort: AbortController | undefined
@@ -265,7 +304,14 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
     setApplied(local, [])
   }
 
-  const apply = (filesCurrent: boolean): void | Promise<void> => {
+  /**
+   * One dispatch's lookups. `abandoned` flips when its wait cap passes and the dispatch went out without them.
+   * `filesCurrent` is set once the local file proof settled, so an abandon can still keep the local context.
+   */
+  type Lookup = { abandoned: boolean; filesCurrent?: boolean }
+
+  const apply = (filesCurrent: boolean, lookup?: Lookup): void | Promise<void> => {
+    if (lookup?.abandoned) return
     const serverEnabled = deps.memoryServer !== undefined || memoryServerClientEnabled()
     // Neither the recall query nor the research query reads `req.prompt`, which by now holds the meeting transcript. Only
     // the owner's own typed question, captured before `applyAskContext`, may leave the device. No question: no remote call.
@@ -294,7 +340,7 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
     const recall = deps.memoryServer?.recall ?? recallMemoryForCurrentOwner
     const recalled: Promise<MemoryServerResult<MemoryServerRecord[]>> = recallOn
       ? recall(query).catch((err): MemoryServerResult<MemoryServerRecord[]> => {
-          deps.onError(err)
+          if (!lookup?.abandoned) deps.onError(err) // after the cap the ask already went out: nothing to report
           return { status: 'unavailable' }
         })
       : Promise.resolve({ status: 'unavailable' })
@@ -313,6 +359,7 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
     const run = researchOn ? researchRun : undefined
     return Promise.all([recalled, run?.promise ?? Promise.resolve<Gathered>({ blocks: [], sources: [] })]).then(
       ([result, gathered]) => {
+        if (lookup?.abandoned) return // the dispatch already went out without this result
         const local = applyLocal(filesCurrent)
         const aborted = researchAbort?.signal.aborted ?? false
         const current = ownerStillCurrent(ownerBefore) && !aborted
@@ -335,30 +382,103 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
   }
 
   /** Synchronous (undefined) unless a ready envelope needs its entity/source files re-proved. */
-  const refresh = (): void | Promise<void> => {
+  const refresh = (lookup?: Lookup): void | Promise<void> => {
     const pending = envelope
-    if (pending?.status !== 'ready') return apply(true)
-    return brainContextFilesCurrent(deps.getSettings, pending).then(apply, () => apply(false))
+    if (pending?.status !== 'ready') {
+      if (lookup) lookup.filesCurrent = true
+      return apply(true, lookup)
+    }
+    return brainContextFilesCurrent(deps.getSettings, pending).then(
+      (current) => {
+        if (lookup) lookup.filesCurrent = current
+        return apply(current, lookup)
+      },
+      () => {
+        if (lookup) lookup.filesCurrent = false
+        return apply(false, lookup)
+      }
+    )
+  }
+
+  /** Dispatches still waiting on the shared research fan-out. */
+  const waiting = new Set<Lookup>()
+
+  /**
+   * The cap passed: send nothing from the late remote lookups, and report that nothing remote was attached. The local
+   * context stays when its file proof had already settled; without that proof nothing is sent. The fan-out is
+   * aborted unless another dispatch still waits on it.
+   */
+  const abandon = (lookup: Lookup): void => {
+    lookup.abandoned = true
+    waiting.delete(lookup)
+    if (lookup.filesCurrent === undefined) {
+      deps.req.brainContext = undefined
+      deps.req.researchContext = undefined
+      setApplied(undefined, [])
+    } else {
+      localOnly(lookup.filesCurrent)
+    }
+    if (waiting.size === 0 && researchRun) {
+      researchAbort?.abort()
+      researchAbort = undefined
+      researchRun = undefined
+    }
   }
 
   return {
     set: (next: BrainContextEnvelope): void => {
       envelope = next
     },
-    hold: (race?: { addCleanup(fn: () => void): void }) =>
-      holdForCancel(deps.streams, deps.req.id, race, abortResearch),
-    refresh,
-    /** Refresh, then run `dispatch`; skipped when the ask was cancelled while the proof was in flight. */
-    dispatch: (race: { addCleanup(fn: () => void): void } | undefined, dispatch: () => void): void => {
+    // The first hold starts the ask's wait clock: the brain read runs under it, and its time counts against the cap.
+    hold: (race?: { addCleanup(fn: () => void): void }) => {
+      readStartedAt ??= Date.now()
+      return holdForCancel(deps.streams, deps.req.id, race, abortResearch)
+    },
+    refresh: (): void | Promise<void> => refresh(),
+    /**
+     * Refresh, then run `dispatch`; skipped when the ask was cancelled while the proof was in flight. With
+     * `maxWaitMs` (see contextWaitCapMs) the dispatch goes out without the context once that long has passed,
+     * and the late result is dropped rather than attached to a request that already left. Time the brain read
+     * already spent under `hold` is deducted, so the read and this wait together stay within one cap.
+     */
+    dispatch: (
+      race: { addCleanup(fn: () => void): void } | undefined,
+      dispatch: () => void,
+      maxWaitMs?: number
+    ): void => {
       if (refusedByGate()) return
-      const refreshing = refresh()
+      const lookup: Lookup = { abandoned: false }
+      const refreshing = refresh(lookup)
       if (!refreshing) return dispatch()
       const hold = holdForCancel(deps.streams, deps.req.id, race, abortResearch)
+      waiting.add(lookup)
+      const go = (): void => {
+        if (!hold.release() && !refusedByGate()) dispatch()
+      }
+      const stopWaiting =
+        maxWaitMs === undefined
+          ? (): void => {}
+          : scheduleContextWait(
+              () => {
+                abandon(lookup)
+                try {
+                  go()
+                } catch (err) {
+                  deps.onError(err)
+                }
+              },
+              readStartedAt === undefined ? maxWaitMs : maxWaitMs - (Date.now() - readStartedAt)
+            )
       void refreshing
         .then(() => {
-          if (!hold.release() && !refusedByGate()) dispatch()
+          stopWaiting()
+          waiting.delete(lookup)
+          if (!lookup.abandoned) go()
         })
-        .catch(deps.onError)
+        .catch((err) => {
+          waiting.delete(lookup)
+          if (!lookup.abandoned) deps.onError(err)
+        })
     }
   }
 }
