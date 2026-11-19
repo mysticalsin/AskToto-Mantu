@@ -1541,9 +1541,8 @@ export function App(): JSX.Element {
         // BUT surface a non-terminal notice so the user knows WHY the screen wasn't seen. usedScreen comes
         // back false for a mode:'answer' run, so the UI never claims to have seen a screen it didn't.
         // IPC flattens the custom PrivateViewBlockedError to a plain message string (its class/name is
-        // lost across the boundary), so we match on the message content, not `instanceof`.
-        // Errors cross the IPC boundary wrapped as "Error invoking remote method 'capture:screen': ..."
-        // — strip the plumbing before showing anything to the user.
+        // lost across the boundary), so we match on the message content, not `instanceof`. Errors also
+        // arrive wrapped as "Error invoking remote method 'capture:screen': ...", so strip that first.
         if (stale()) return null
         const raw = (e instanceof Error ? e.message : String(e)).replace(IPC_INVOKE_WRAPPER, '')
         const needsScreenPermission = isScreenCapturePermissionError(raw)
@@ -1662,8 +1661,7 @@ export function App(): JSX.Element {
       suggest.run({
         mode: 'answer',
         inputOrigin: 'user-typed',
-        prompt: withContext(q),
-        context: promptContext('manual', 3000, false),
+        ...typedCallAsk(q),
         history: copilotHistoryRef.current
       })
     } else if (canUseScreen) {
