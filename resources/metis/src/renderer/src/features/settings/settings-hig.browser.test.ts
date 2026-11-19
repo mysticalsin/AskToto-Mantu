@@ -345,7 +345,8 @@ describe('Settings HIG behaviour (C25)', () => {
     expect(await page.getByRole('switch', { name: 'Auto record meetings' }).isDisabled()).toBe(false)
     expect(await page.getByText('Works once Microsoft is connected.').count()).toBe(0)
     expect(await page.getByRole('switch', { name: 'Meeting alerts' }).getAttribute('aria-checked')).toBe('true')
-    expect(await page.getByRole('switch', { name: 'Auto record meetings' }).getAttribute('aria-checked')).toBe('true')
+    // Auto record is opt-in (off by default for every install).
+    expect(await page.getByRole('switch', { name: 'Auto record meetings' }).getAttribute('aria-checked')).toBe('false')
   })
 
   it('with managed Microsoft IDs the person only sees Sign in with Microsoft', async () => {
