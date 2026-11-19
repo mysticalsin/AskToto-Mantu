@@ -3,8 +3,9 @@ import type { AccountEntity, DealEntity, MeetingRef, PersonEntity } from '@share
 import type { RecallStatus } from '@shared/contracts/memory-partition'
 import type { Settings } from '@shared/ipc'
 import { ownedByUser } from '@shared/brain-retention-filter'
-import type { BriefFact, BriefInput } from '@shared/live-coach/brief'
+import { citation, type BriefFact, type BriefInput } from '@shared/live-coach/brief'
 import { excludeConfidentialFromEntity } from '../../brain/context-retention'
+import { renderNonNumeric } from '../../brain/publish-provenance'
 
 /** What the brief reads from the brain. Production wires the real store; tests pass fakes. */
 export interface BrainBriefIo {
@@ -40,6 +41,9 @@ const norm = (text: string): string =>
 const MIN_NAME_CHARS = 3
 const MAX_PEOPLE_READ = 12
 const MAX_DEALS_READ = 6
+// A role and its citation share one line of at most 160 characters in the brief, so neither part is cut by it.
+const MAX_ROLE_CHARS = 60
+const MAX_ROLE_SOURCE_CHARS = 60
 
 /** The account named by the event title or by an attendee's organisation. The longest matching name wins. */
 function matchAccount(
@@ -95,10 +99,16 @@ export function createBrainBriefPort(io: BrainBriefIo): BrainBriefPort {
         if (!account) return { kind: 'empty' }
 
         const people: PersonEntity[] = []
+        // The exclusion clears a confidential role sidecar but leaves the plain `role` mirror, so roles are read
+        // from the sidecar of the entity as stored.
+        const stored = new Map<PersonEntity, PersonEntity>()
         for (const slug of account.people.slice(0, MAX_PEOPLE_READ)) {
           const person = await io.person(settings, slug)
           const kept = person ? excludeConfidentialFromEntity(person, confidential) : null
-          if (kept) people.push(kept)
+          if (person && kept) {
+            people.push(kept)
+            stored.set(kept, person)
+          }
         }
         const deals: DealEntity[] = []
         for (const slug of account.deals.slice(0, MAX_DEALS_READ)) {
@@ -117,6 +127,17 @@ export function createBrainBriefPort(io: BrainBriefIo): BrainBriefPort {
         const fact = (text: string, file: string, date?: string): BriefFact => {
           const ref = refs.get(file)
           return { text, source: ref?.title || fileLabel(file), date: date || ref?.date || null }
+        }
+
+        /** The role that renders under the provenance rules, with its meeting and date; null when none does. */
+        const roleOf = (person: PersonEntity): string | null => {
+          const info = renderNonNumeric(stored.get(person)?.role_provenance, new Set(confidential))
+          const value = info.value?.replace(/\s+/g, ' ').trim().slice(0, MAX_ROLE_CHARS)
+          if (!info.renders || !value) return null
+          const cited = info.sourceFile
+            ? fact(value, info.sourceFile, info.date)
+            : { text: value, source: 'edited by you', date: info.date || null }
+          return `${value} ${citation({ ...cited, source: cited.source.slice(0, MAX_ROLE_SOURCE_CHARS) })}`
         }
 
         const latest = [...account.meetings].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))[0]
@@ -144,7 +165,7 @@ export function createBrainBriefPort(io: BrainBriefIo): BrainBriefPort {
           company: account.name,
           lastMeeting: latest ? fact(latest.title || fileLabel(latest.file), latest.file, latest.date) : null,
           commitments,
-          people: people.map((p) => ({ name: p.name, role: p.role })),
+          people: people.map((p) => ({ name: p.name, role: roleOf(p) })),
           objections
         }
         return { kind: 'ready', input }
