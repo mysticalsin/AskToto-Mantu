@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { MeetingCountdownNotice } from '@shared/meeting-countdown'
-import { followMeetingCountdown, MeetingCountdownToast } from './MeetingCountdownToast'
+import { ackOnceVisible, followMeetingCountdown, MeetingCountdownToast } from './MeetingCountdownToast'
 
 describe('MeetingCountdownToast', () => {
   it('is a non-modal status naming the meeting, the seconds left and a Cancel button', () => {
@@ -52,15 +52,15 @@ describe('followMeetingCountdown', () => {
     return { show: (n: MeetingCountdownNotice) => show(n), end: (id: string) => end(id), set, stop, offShow, offEnd }
   }
 
-  it('sets the countdown with its end time when main shows one', () => {
+  it('sets the countdown with the end time main sent, not one from its own clock', () => {
     const f = setup()
-    f.show({ id: 'c1', subject: 'Sync', seconds: 5 })
-    expect(f.set).toHaveBeenCalledWith({ id: 'c1', subject: 'Sync', endsAt: 6_000 })
+    f.show({ id: 'c1', subject: 'Sync', seconds: 5, endsAt: 4_321 })
+    expect(f.set).toHaveBeenCalledWith({ id: 'c1', subject: 'Sync', endsAt: 4_321 })
   })
 
   it('clears it when main ends the same countdown, and ignores another id', () => {
     const f = setup()
-    f.show({ id: 'c1', subject: null, seconds: 5 })
+    f.show({ id: 'c1', subject: null, seconds: 5, endsAt: 6_000 })
     f.set.mockClear()
     f.end('other')
     expect(f.set).not.toHaveBeenCalled()
@@ -73,5 +73,53 @@ describe('followMeetingCountdown', () => {
     f.stop()
     expect(f.offShow).toHaveBeenCalledTimes(1)
     expect(f.offEnd).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('ackOnceVisible', () => {
+  /** A document whose visibility the test flips, with its visibilitychange listeners. */
+  const makeDoc = (visibilityState: DocumentVisibilityState) => {
+    const listeners = new Set<() => void>()
+    const doc = {
+      visibilityState,
+      addEventListener: (_type: string, fn: () => void) => void listeners.add(fn),
+      removeEventListener: (_type: string, fn: () => void) => void listeners.delete(fn)
+    }
+    return {
+      doc,
+      listeners,
+      show: () => {
+        doc.visibilityState = 'visible'
+        for (const fn of [...listeners]) fn()
+      }
+    }
+  }
+
+  it('confirms at once when the overlay is visible', () => {
+    const d = makeDoc('visible')
+    const ack = vi.fn()
+    ackOnceVisible(d.doc as never, ack)
+    expect(ack).toHaveBeenCalledTimes(1)
+  })
+
+  it('waits while the overlay is hidden, then confirms once when it becomes visible', () => {
+    const d = makeDoc('hidden')
+    const ack = vi.fn()
+    ackOnceVisible(d.doc as never, ack)
+    expect(ack).not.toHaveBeenCalled()
+    d.show()
+    d.show()
+    expect(ack).toHaveBeenCalledTimes(1)
+    expect(d.listeners.size).toBe(0)
+  })
+
+  it('stops waiting when asked, and never confirms afterwards', () => {
+    const d = makeDoc('hidden')
+    const ack = vi.fn()
+    const stop = ackOnceVisible(d.doc as never, ack)
+    stop()
+    expect(d.listeners.size).toBe(0)
+    d.show()
+    expect(ack).not.toHaveBeenCalled()
   })
 })

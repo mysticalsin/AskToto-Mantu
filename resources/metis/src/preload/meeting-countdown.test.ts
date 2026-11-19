@@ -16,8 +16,8 @@ describe('meeting countdown preload bridge', () => {
     const off = api.onMeetingCountdown(listener)
     expect(on).toHaveBeenCalledTimes(1)
     expect(on.mock.calls[0][0]).toBe(MEETING_COUNTDOWN_IPC.show)
-    on.mock.calls[0][1]({}, { id: 'c1', subject: 'Sync', seconds: 5 })
-    expect(listener).toHaveBeenCalledWith({ id: 'c1', subject: 'Sync', seconds: 5 })
+    on.mock.calls[0][1]({}, { id: 'c1', subject: 'Sync', seconds: 5, endsAt: 1_700_000_005_000 })
+    expect(listener).toHaveBeenCalledWith({ id: 'c1', subject: 'Sync', seconds: 5, endsAt: 1_700_000_005_000 })
     off()
     expect(removeListener).toHaveBeenCalledWith(MEETING_COUNTDOWN_IPC.show, on.mock.calls[0][1])
   })
@@ -27,10 +27,18 @@ describe('meeting countdown preload bridge', () => {
     const listener = vi.fn()
     api.onMeetingCountdown(listener)
     expect(on).toHaveBeenCalledTimes(1)
-    on.mock.calls[0][1]({}, { id: 'c1', subject: null, seconds: 5 })
+    on.mock.calls[0][1]({}, { id: 'c1', subject: null, seconds: 5, endsAt: 1_700_000_005_000 })
     expect(listener).toHaveBeenCalledTimes(1)
-    for (const bad of [null, {}, { id: 'c1', seconds: 5 }, { id: 'c1', subject: 'S', seconds: 0 }, 'x'])
-      on.mock.calls[0][1]({}, bad)
+    const bad = [
+      null,
+      {},
+      { id: 'c1', seconds: 5, endsAt: 1_700_000_005_000 },
+      { id: 'c1', subject: 'S', seconds: 0, endsAt: 1_700_000_005_000 },
+      { id: 'c1', subject: 'S', seconds: 5 },
+      { id: 'c1', subject: 'S', seconds: 5, endsAt: 'soon' },
+      'x'
+    ]
+    for (const payload of bad) on.mock.calls[0][1]({}, payload)
     expect(listener).toHaveBeenCalledTimes(1)
   })
 
@@ -55,5 +63,11 @@ describe('meeting countdown preload bridge', () => {
       [MEETING_COUNTDOWN_IPC.ack, { id: 'c1' }],
       [MEETING_COUNTDOWN_IPC.cancel, { id: 'c1' }]
     ])
+  })
+
+  it('asks for the QA countdown on its own channel, with no payload', async () => {
+    const { invoke, api } = bridge()
+    await api.meetingCountdownQaTrigger()
+    expect(invoke.mock.calls).toEqual([[MEETING_COUNTDOWN_IPC.qaTrigger]])
   })
 })

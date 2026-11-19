@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const scheduled = vi.hoisted(() => [] as Array<{ run: () => void; delayMs: number; cancelled: boolean }>)
@@ -49,14 +50,17 @@ const meeting = (): CalendarEvent => ({
 })
 
 type Handler = (event: unknown, raw: unknown) => unknown
-type Pushed = { id: string; subject: string | null; seconds: number }
+type Pushed = { id: string; subject: string | null; seconds: number; endsAt: number }
 /** The overlay: records what main pushes and answers over the fake ipc, as the renderer would. */
 const makeOverlay = () => {
   const handlers = new Map<string, Handler>()
   const sent: Array<{ channel: string; payload: unknown }> = []
+  // The overlay's web contents: its crashes and reloads are events on it.
+  const sender = new EventEmitter()
   return {
     handlers,
     sent,
+    sender,
     ipc: {
       ipcMain: { handle: (channel: string, fn: Handler) => void handlers.set(channel, fn) },
       assertMainWindow: vi.fn()
@@ -65,7 +69,7 @@ const makeOverlay = () => {
     pushed: () => sent.find((s) => s.channel === MEETING_COUNTDOWN_IPC.show)?.payload as Pushed | undefined,
     ended: () => sent.filter((s) => s.channel === MEETING_COUNTDOWN_IPC.end),
     /** The renderer rendered the countdown. */
-    ack: (id?: string) => handlers.get(MEETING_COUNTDOWN_IPC.ack)?.({}, { id: id ?? makeOverlayId(sent) }),
+    ack: (id?: string) => handlers.get(MEETING_COUNTDOWN_IPC.ack)?.({ sender }, { id: id ?? makeOverlayId(sent) }),
     cancel: (id?: string) => handlers.get(MEETING_COUNTDOWN_IPC.cancel)?.({}, { id: id ?? makeOverlayId(sent) })
   }
 }
@@ -84,6 +88,7 @@ const makeHost = (toggleListen = vi.fn(), over: Partial<MeetingAutoStartHost> = 
       isSpeechLeaseActive: () => false,
       toggleListen,
       reveal,
+      surface: () => 'bar',
       ipc: overlay.ipc,
       send: overlay.send,
       ...over
@@ -93,8 +98,15 @@ const makeHost = (toggleListen = vi.fn(), over: Partial<MeetingAutoStartHost> = 
 
 /** The 5 s notice runs out, unless Cancel already cancelled its timer. */
 const fireCountdown = (): void => {
-  scheduled.find((t) => t.delayMs === 5_000 && !t.cancelled)?.run()
+  const due = scheduled.find((t) => t.delayMs === 5_000 && !t.cancelled)
+  if (!due) return
+  due.cancelled = true
+  due.run()
 }
+
+/** The notices that say no countdown could be shown. */
+const notShownNotices = (): Array<Record<string, unknown>> =>
+  shown.filter((n) => n.title === 'Métis could not show the recording countdown')
 
 /** The OS notification handed back by the n-th showQuietNotification call. */
 const notice = (index: number): { close: ReturnType<typeof vi.fn> } => {
@@ -183,6 +195,7 @@ describe('createMeetingAutoStartHost', () => {
       isSpeechLeaseActive: () => false,
       toggleListen,
       reveal: () => {},
+      surface: () => 'bar',
       ipc: overlay.ipc,
       send: overlay.send
     })
@@ -225,8 +238,60 @@ describe('createMeetingAutoStartHost', () => {
 
     it('registers its answers on the main window only', () => {
       const { overlay } = makeHost()
-      overlay.handlers.get(MEETING_COUNTDOWN_IPC.ack)?.({}, { id: 'x' })
+      overlay.handlers.get(MEETING_COUNTDOWN_IPC.ack)?.({ sender: overlay.sender }, { id: 'x' })
       expect(overlay.ipc.assertMainWindow).toHaveBeenCalledTimes(1)
+    })
+
+    it('sends the end time of the countdown by the main clock', () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(1_700_000_000_000)
+      try {
+        const { host, overlay } = makeHost()
+        host.onEventStart(meeting())
+        expect(overlay.pushed()?.endsAt).toBe(1_700_000_005_000)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('does not leave Settings: with the Settings surface showing it reveals nothing and still counts down', () => {
+      const { host, toggleListen, overlay, reveal } = makeHost(undefined, { surface: () => 'settings' })
+      host.onEventStart(meeting())
+      expect(reveal).not.toHaveBeenCalled()
+      expect(overlay.pushed()).toMatchObject({ subject: 'Sync', seconds: 5 })
+      overlay.ack()
+      fireCountdown()
+      expect(toggleListen).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not count on an overlay that is still hidden after the reveal: nothing starts, one notice says so', () => {
+      const { host, toggleListen, overlay, reveal } = makeHost(undefined, { surface: () => 'hidden' })
+      host.onEventStart(meeting())
+      expect(reveal).toHaveBeenCalledTimes(1)
+      expect(overlay.pushed()).toBeUndefined()
+      fireCountdown()
+      expect(toggleListen).not.toHaveBeenCalled()
+      expect(notShownNotices()).toHaveLength(1)
+    })
+
+    it('starts nothing when the overlay reloads or crashes after it confirmed the countdown', () => {
+      for (const lose of [
+        (s: EventEmitter) => s.emit('render-process-gone', {}, { reason: 'crashed' }),
+        (s: EventEmitter) => s.emit('did-start-navigation', {}, 'file:///index.html', false, true)
+      ]) {
+        scheduled.length = 0
+        const { host, toggleListen, overlay } = makeHost()
+        host.onEventStart(meeting())
+        overlay.ack()
+        lose(overlay.sender)
+        fireCountdown()
+        expect(toggleListen).not.toHaveBeenCalled()
+      }
+    })
+
+    it('offers no QA trigger channel outside the QA identity build', () => {
+      const { overlay } = makeHost()
+      expect(overlay.handlers.has(MEETING_COUNTDOWN_IPC.qaTrigger)).toBe(false)
     })
 
     it('starts nothing when the OS notice was accepted but the overlay never confirmed it', () => {
@@ -312,6 +377,75 @@ describe('createMeetingAutoStartHost', () => {
       const { host, overlay } = makeHost()
       host.onEventStart(meeting())
       expect(overlay.pushed()).toMatchObject({ subject: null, seconds: 5 })
+    })
+  })
+
+  describe('a countdown the owner could not see', () => {
+    it('does not mark the meeting handled: the next poll offers it again, with one notice in all', () => {
+      const { host, toggleListen, overlay } = makeHost()
+      const poll = meeting()
+      host.onEventStart(poll)
+      fireCountdown()
+      expect(toggleListen).not.toHaveBeenCalled()
+      expect(notShownNotices()).toHaveLength(1)
+      expect(String(notShownNotices()[0].body)).toContain('Sync')
+      host.onEventStart(poll)
+      expect(overlay.sent.filter((s) => s.channel === MEETING_COUNTDOWN_IPC.show)).toHaveLength(2)
+      fireCountdown()
+      expect(notShownNotices()).toHaveLength(1)
+    })
+
+    it('leaves the meeting out of the notice while the screen is shared', () => {
+      sharing.value = true
+      const { host } = makeHost()
+      host.onEventStart(meeting())
+      fireCountdown()
+      expect(notShownNotices()).toHaveLength(1)
+      expect(JSON.stringify(notShownNotices()[0])).not.toContain('Sync')
+    })
+  })
+
+  describe('Cancel from the overlay after the 5 s ran out', () => {
+    const recordingHost = () => {
+      let recording = false
+      const toggleListen = vi.fn(() => {
+        recording = !recording
+      })
+      return makeHost(toggleListen, { isRecording: () => recording })
+    }
+    const startAndRunOut = (h: ReturnType<typeof recordingHost>): string => {
+      h.host.onEventStart(meeting())
+      h.overlay.ack()
+      const id = h.overlay.pushed()?.id as string
+      fireCountdown()
+      return id
+    }
+
+    it('reaches the recording it started: it ends it once it is active, with no started notice', () => {
+      const h = recordingHost()
+      const id = startAndRunOut(h)
+      h.overlay.cancel(id)
+      shown.length = 0
+      h.host.noteListening(true)
+      expect(h.toggleListen).toHaveBeenCalledTimes(2)
+      expect(shown.some((n) => n.title === 'Métis started recording')).toBe(false)
+    })
+
+    it('is ignored once its 15 s are over', () => {
+      const h = recordingHost()
+      const id = startAndRunOut(h)
+      scheduled.filter((t) => t.delayMs === 15_000)[0]?.run()
+      h.host.noteListening(true)
+      h.overlay.cancel(id)
+      expect(h.toggleListen).toHaveBeenCalledTimes(1)
+    })
+
+    it('ignores another countdown id', () => {
+      const h = recordingHost()
+      startAndRunOut(h)
+      h.overlay.cancel('other')
+      h.host.noteListening(true)
+      expect(h.toggleListen).toHaveBeenCalledTimes(1)
     })
   })
 

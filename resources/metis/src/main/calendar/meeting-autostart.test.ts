@@ -553,15 +553,18 @@ describe('createMeetingAutoStart countdown', () => {
     expect(h.stop).not.toHaveBeenCalled()
   })
 
-  it('skips the start and warns when the notice was not delivered', () => {
+  it('skips the start and warns when the notice was not delivered, and offers the meeting again next poll', () => {
     const countdown = vi.fn(() => false)
-    const h = harness({ countdown })
+    const notifyNotShown = vi.fn()
+    const h = harness({ countdown, notifyNotShown })
     h.ctl.onEventStart(event(0))
     h.fireCountdown()
     expect(h.start).not.toHaveBeenCalled()
     expect(h.warn).toHaveBeenCalledTimes(1)
+    expect(notifyNotShown).toHaveBeenCalledWith('Sync')
     h.ctl.onEventStart(event(0))
-    expect(countdown).toHaveBeenCalledTimes(1)
+    expect(countdown).toHaveBeenCalledTimes(2)
+    expect(notifyNotShown).toHaveBeenCalledTimes(1)
   })
 
   it('switching auto record off clears the notice, and switching it on again can offer the meeting', () => {
@@ -660,6 +663,53 @@ describe('createMeetingAutoStart countdown', () => {
     h.ctl.noteCountdownShown()
     h.fireCountdown()
     expect(h.start).not.toHaveBeenCalled()
+  })
+
+  it('a missing confirmation does not mark the meeting handled: it is offered again, with one notice in all', () => {
+    const countdown = delivered()
+    const notifyNotShown = vi.fn()
+    const h = harness({ countdown, notifyNotShown }, { ack: false })
+    h.ctl.onEventStart(event(0))
+    h.fireWatch()
+    expect(notifyNotShown).toHaveBeenCalledTimes(1)
+    expect(notifyNotShown).toHaveBeenCalledWith('Sync')
+    h.ctl.onEventStart(event(0))
+    expect(countdown).toHaveBeenCalledTimes(2)
+    h.fireCountdown()
+    expect(h.start).not.toHaveBeenCalled()
+    h.ctl.onEventStart(event(0))
+    expect(countdown).toHaveBeenCalledTimes(3)
+    expect(notifyNotShown).toHaveBeenCalledTimes(1)
+  })
+
+  it('a confirmation that comes after the 5 s ran out does not mark the meeting handled either', () => {
+    const countdown = delivered()
+    const notifyNotShown = vi.fn()
+    const h = harness({ countdown, notifyNotShown }, { ack: false })
+    h.ctl.onEventStart(event(0))
+    h.fireCountdown()
+    expect(notifyNotShown).toHaveBeenCalledWith('Sync')
+    h.ctl.onEventStart(event(0))
+    expect(countdown).toHaveBeenCalledTimes(2)
+  })
+
+  it('a countdown whose overlay is lost after the confirmation starts nothing', () => {
+    const h = harness({ countdown: delivered() })
+    h.ctl.onEventStart(event(0))
+    h.ctl.noteCountdownLost()
+    h.fireWatch()
+    h.fireCountdown()
+    expect(h.start).not.toHaveBeenCalled()
+    expect(h.closeCountdown).toHaveBeenCalledTimes(1)
+  })
+
+  it('a record shortcut toggle during a pending auto start cancels it instead of being swallowed', () => {
+    const h = harness()
+    h.ctl.onEventStart(event(0))
+    expect(h.ctl.acceptToggle()).toBe(false)
+    h.becomeActive(h.ctl)
+    expect(h.stop).toHaveBeenCalledTimes(1)
+    expect(h.notifyStarted).not.toHaveBeenCalled()
   })
 
   describe('closes the countdown surfaces exactly once when it ends', () => {
