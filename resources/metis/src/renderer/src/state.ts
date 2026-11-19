@@ -17,6 +17,7 @@ import { composerAttachments } from './lib/composer-attachments'
 import { reportCardOutcomeAfterReceipt, reportDisplayReceiptWhenPainted } from './lib/display-receipt'
 import { lexicalDuplicateScore, SuggestionCardController } from './lib/duplicate-review'
 import { buildAskStart } from './lib/ask-start'
+import { submitApiKey } from './lib/submit-api-key'
 import { getActiveMode } from './lib/active-mode'
 import type { AnswerState, AskRequest } from './lib/ask-types'
 export { useQuietRelease } from './lib/quiet-release'
@@ -556,12 +557,6 @@ export function withBootIpcTimeout<T>(promise: Promise<T>, label: string, ms = B
       }
     )
   })
-}
-
-/** Runs a key save; the company app answers `{ ok: false, error }` for a key it will not store. */
-export async function submitApiKey(save: () => Promise<unknown>): Promise<void> {
-  const result = (await save()) as { ok?: boolean; error?: string }
-  if (result.ok === false) throw new Error(result.error || 'The key was not saved.')
 }
 
 export function useSettings(): {

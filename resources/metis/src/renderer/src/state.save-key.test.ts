@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { submitApiKey } from './state'
+import { submitApiKey } from './lib/submit-api-key'
 
 describe('submitApiKey', () => {
   it('throws the main-process refusal so the key form shows it instead of "saved"', async () => {
