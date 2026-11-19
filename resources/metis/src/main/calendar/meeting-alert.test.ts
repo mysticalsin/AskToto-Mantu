@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { CalendarEvent, CalendarTodayResult } from '@shared/ipc'
+import { BaseSettingsSchema, DEFAULT_SETTINGS, type CalendarEvent, type CalendarTodayResult } from '@shared/ipc'
 import { createMeetingAlert, meetingAlertBody, type MeetingAlertDeps } from './meeting-alert'
 
 function event(subject: string, startMs: number, over: Partial<CalendarEvent> = {}): CalendarEvent {
@@ -294,6 +294,14 @@ describe('createMeetingAlert', () => {
 
   it('does not start meetings when auto record is off', async () => {
     const h = harness({ autoStartEnabled: () => false })
+    h.fetchToday.mockResolvedValue({ ok: true, events: [event('Sync', h.at(-10_000))] })
+    await h.tick()
+    expect(h.onEventStart).not.toHaveBeenCalled()
+  })
+
+  it('does not start a meeting for stored settings that have no auto record key', async () => {
+    const { meetingAutoRecord: _omitted, ...saved } = DEFAULT_SETTINGS
+    const h = harness({ autoStartEnabled: () => BaseSettingsSchema.parse(saved).meetingAutoRecord })
     h.fetchToday.mockResolvedValue({ ok: true, events: [event('Sync', h.at(-10_000))] })
     await h.tick()
     expect(h.onEventStart).not.toHaveBeenCalled()
