@@ -3,9 +3,11 @@
  * managed Dust agent, so it never pollutes the live answer, suggest or follow-up streams. Resolves to ''
  * on any failure and never hangs the email waiting on the lookup.
  */
+/** The lookup request: a fixed instruction around the topic, so it routes base (`routeOn` ''). */
 export const winsAsk = (id: string, refAgent: string, topic: string) => ({
   id,
   mode: 'answer' as const,
+  routeOn: '',
   prompt:
     `From our reference library, list up to 3 REAL customer wins or case studies relevant to: ${topic}. ` +
     `For each, one line: the customer (or "a comparable customer" if it must stay anonymous), the result, and why it fits. ` +

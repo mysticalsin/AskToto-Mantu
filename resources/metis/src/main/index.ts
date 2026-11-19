@@ -639,7 +639,7 @@ import {
   listEntities as listBrainEntities
 } from './brain/store'
 import { areBrainContextSourcesCurrent, buildBrainContextWithSources } from './brain/context'
-import { contextWaitCapMs, createBrainContextDispatch } from './brain/context-dispatch'
+import { contextWaitCapMs, createBrainContextDispatch, raceContextWait } from './brain/context-dispatch'
 import { createBrainContextOwner } from './brain/context-owner'
 import { followUpMemoryContinues, reconcileMemoryAccess } from './memory-partition/memory-access'
 import {
@@ -7487,25 +7487,25 @@ function registerIpc(): void {
           (err) => mainLog.warn('[local] early ensure failed', err instanceof Error ? err.message : String(err))
         )
       }
-      // Receipt Mode: ground a typed answer in the user's own past meetings. Match the brain against the
-      // question (which already carries the live transcript tail via the renderer's withContext) and inject
-      // the relevant, meeting-cited slice per-turn. Answer mode only — never the latency-critical spoken
-      // suggest line or the screen-only vision turn. Best-effort: a brain read must never block an answer.
-      // Excludes fact-check (mode:'answer', kind:'factcheck'): personas.ts strips GROUNDING_RAIL for it
-      // (its contract is a VERDICT-only response), so injecting brainContext here would add citable
-      // material with no citation/anti-fabrication guardrail attached — gate identically to the rail.
+      // Receipt Mode: ground a typed answer in the user's own past meetings. Match the brain against the question
+      // (which already carries the live transcript tail) and inject the relevant, meeting-cited slice per-turn.
+      // Answer mode only, never the latency-critical suggest line or the vision turn. Best-effort: a CLI answer
+      // waits at most contextWaitCapMs. Excludes fact-check: personas.ts strips GROUNDING_RAIL for it (VERDICT-only).
       if (req.mode === 'answer' && req.kind !== 'factcheck') {
         let owner: BrainContextOwner | undefined
         // The brain proofs are async; a cancel arriving meanwhile must still stop this ask before dispatch.
         const hold = brain.hold()
         try {
-          owner = currentBrainContextOwner(s)
-          const hit = await buildBrainContextWithSources(s, `${req.prompt}\n${req.transcript ?? ''}`)
-          brain.set(
-            !hit.matched || (await areBrainContextSourcesCurrent(s, hit.sourceReferences))
-              ? createBrainContextEnvelope(owner, hit)
-              : unavailableBrainContextEnvelope(owner)
-          )
+          const o = (owner = currentBrainContextOwner(s))
+          const cli = !req.providerOverride && pickWorkingCliPrimary({ ...s, allowed: getAllowedProviders() })
+          const proofs = (async () => {
+            const hit = await buildBrainContextWithSources(s, `${req.prompt}\n${req.transcript ?? ''}`)
+            return !hit.matched || (await areBrainContextSourcesCurrent(s, hit.sourceReferences))
+              ? createBrainContextEnvelope(o, hit)
+              : unavailableBrainContextEnvelope(o)
+          })()
+          const wait = contextWaitCapMs(cli ? 'cli' : '', req.mode)
+          brain.set((await raceContextWait(proofs, wait)) ?? unavailableBrainContextEnvelope(o))
         } catch (err) {
           if (owner) brain.set(unavailableBrainContextEnvelope(owner))
           console.warn('[brain] context assembly failed', err)

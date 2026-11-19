@@ -80,10 +80,23 @@ export function contextWaitCapMs(providerKind: string, mode: string): number | u
  */
 export function raceContextWait<T>(
   work: Promise<T>,
-  _capMs: number | undefined,
-  _schedule: ContextWaitScheduler = scheduleContextWait
+  capMs: number | undefined,
+  schedule: ContextWaitScheduler = scheduleContextWait
 ): Promise<T | undefined> {
-  return work
+  if (capMs === undefined) return work
+  return new Promise<T | undefined>((resolve, reject) => {
+    const stop = schedule(() => resolve(undefined), capMs)
+    work.then(
+      (value) => {
+        stop()
+        resolve(value)
+      },
+      (err) => {
+        stop()
+        reject(err) // a no-op once the cap already resolved
+      }
+    )
+  })
 }
 
 export interface BrainContextDispatchDeps {
@@ -324,7 +337,7 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
     const recall = deps.memoryServer?.recall ?? recallMemoryForCurrentOwner
     const recalled: Promise<MemoryServerResult<MemoryServerRecord[]>> = recallOn
       ? recall(query).catch((err): MemoryServerResult<MemoryServerRecord[]> => {
-          deps.onError(err)
+          if (!lookup?.abandoned) deps.onError(err) // after the cap the ask already went out: nothing to report
           return { status: 'unavailable' }
         })
       : Promise.resolve({ status: 'unavailable' })

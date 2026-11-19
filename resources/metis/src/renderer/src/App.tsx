@@ -146,7 +146,6 @@ import { HOTKEY_ACTIONS } from '@shared/ipc'
 import { useTapControl } from './lib/tap/tap-control'
 import type { TapProfile } from './lib/tap/classify'
 import { PROVIDERS, isDustReady, isSpotlightRefReady, providerBaseUrl, requiresUserBaseUrl } from '@shared/providers'
-import { EMAIL_RECAP_PROMPT, COLD_CALL_COACHING_PROMPT, BOOK_MEETING_PROMPT } from '@shared/prompts'
 import { isScreenCapturePermissionError } from '@shared/screen-capture'
 import { detectNoDecisionEnding } from '@shared/wrapup'
 import { transcriptStateKey } from '@shared/hash'
@@ -173,6 +172,9 @@ import {
   SCREEN_CONTEXT_LOST_NOTICE,
   TRANSCRIPT_SLOT,
   assistAsk,
+  bookMeetingsAsk,
+  coldCallCoachingAsk,
+  emailRecapAsk,
   explainAsk,
   fieldContext,
   fixedAction,
@@ -2103,14 +2105,8 @@ export function App(): JSX.Element {
       settings?.dustWorkspaceId ?? '',
       settings?.providerModels ?? {}
     )
-    const prompt =
-      EMAIL_RECAP_PROMPT +
-      '\n\nWrite the email in the SAME LANGUAGE as the summary below; do not translate it.' +
-      (title ? `\n\nMeeting title: ${title}` : '') +
-      `\n\nMeeting summary:\n${recapText}` +
-      winsBlock
-    if (baseDustReady) followup.run({ mode: 'answer', prompt, providerOverride: 'dust' })
-    else followup.run({ mode: 'answer', prompt })
+    const draft = emailRecapAsk(title, recapText, winsBlock)
+    followup.run(baseDustReady ? { ...draft, providerOverride: 'dust' } : draft)
   }, [
     pastMeeting,
     ask.answer,
@@ -2134,9 +2130,8 @@ export function App(): JSX.Element {
       settings?.dustWorkspaceId ?? '',
       settings?.providerModels ?? {}
     )
-    const prompt = BOOK_MEETING_PROMPT + `\n\nCoaching notes:\n${notes}`
-    if (dustReady) booking.run({ mode: 'answer', prompt, providerOverride: 'dust' })
-    else booking.run({ mode: 'answer', prompt })
+    const draft = bookMeetingsAsk(notes)
+    booking.run(dustReady ? { ...draft, providerOverride: 'dust' } : draft)
   }, [coaching.answer, booking.run, settings?.hasKeys, settings?.dustWorkspaceId, settings?.providerModels])
 
   const capture = useCallback(async () => {
@@ -2289,12 +2284,7 @@ export function App(): JSX.Element {
       settings?.dustWorkspaceId ?? '',
       settings?.providerModels ?? {}
     )
-    coaching.run({
-      mode: 'answer',
-      prompt: COLD_CALL_COACHING_PROMPT + `\n\nTranscript (THEM = the prospect, YOU = me):\n"""\n${tx}\n"""`,
-      redactPrompt: true, // the prompt embeds raw transcript text, not a typed question — see AskRequest's own doc comment
-      ...(dustReady ? { providerOverride: 'dust' as const } : {})
-    })
+    coaching.run({ ...coldCallCoachingAsk(tx), ...(dustReady ? { providerOverride: 'dust' as const } : {}) })
   }, [listen.text, coaching.run, settings?.hasKeys, settings?.dustWorkspaceId, settings?.providerModels])
 
   const maybeFireRecap = useCallback(() => {

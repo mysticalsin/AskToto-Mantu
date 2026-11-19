@@ -93,29 +93,29 @@ export const noDecisionAsk = (): AskRequest => ({
 
 type CoachPrompt = Pick<AskRequest, 'mode' | 'prompt' | 'redactPrompt' | 'routeOn'>
 
-/** Cold Calling Mode end-of-call coaching over the raw transcript text. */
-export const coldCallCoachingAsk = (tx: string): CoachPrompt => ({
-  mode: 'answer',
-  prompt: COLD_CALL_COACHING_PROMPT + `\n\nTranscript (THEM = the prospect, YOU = me):\n"""\n${tx}\n"""`,
-  redactPrompt: true // the prompt embeds raw transcript text, not a typed question
-})
+/** Cold Calling Mode end-of-call coaching over the raw transcript text. A fixed coach action: base tier. */
+export const coldCallCoachingAsk = (tx: string): CoachPrompt =>
+  fixedAction<CoachPrompt>({
+    mode: 'answer',
+    prompt: COLD_CALL_COACHING_PROMPT + `\n\nTranscript (THEM = the prospect, YOU = me):\n"""\n${tx}\n"""`,
+    redactPrompt: true // the prompt embeds raw transcript text, not a typed question
+  })
 
 /** The follow-up email draft after a meeting; the wins block is the optional reference-library lookup. */
-export const emailRecapAsk = (title: string | undefined, recapText: string, winsBlock: string): CoachPrompt => ({
-  mode: 'answer',
-  prompt:
-    EMAIL_RECAP_PROMPT +
-    '\n\nWrite the email in the SAME LANGUAGE as the summary below; do not translate it.' +
-    (title ? `\n\nMeeting title: ${title}` : '') +
-    `\n\nMeeting summary:\n${recapText}` +
-    winsBlock
-})
+export const emailRecapAsk = (title: string | undefined, recapText: string, winsBlock: string): CoachPrompt =>
+  fixedAction<CoachPrompt>({
+    mode: 'answer',
+    prompt:
+      EMAIL_RECAP_PROMPT +
+      '\n\nWrite the email in the SAME LANGUAGE as the summary below; do not translate it.' +
+      (title ? `\n\nMeeting title: ${title}` : '') +
+      `\n\nMeeting summary:\n${recapText}` +
+      winsBlock
+  })
 
 /** Outreach drafts for everyone named in the cold-call coaching notes. */
-export const bookMeetingsAsk = (notes: string): CoachPrompt => ({
-  mode: 'answer',
-  prompt: BOOK_MEETING_PROMPT + `\n\nCoaching notes:\n${notes}`
-})
+export const bookMeetingsAsk = (notes: string): CoachPrompt =>
+  fixedAction<CoachPrompt>({ mode: 'answer', prompt: BOOK_MEETING_PROMPT + `\n\nCoaching notes:\n${notes}` })
 
 // Soft, dismissible notice text for a multi-monitor screen-capture mismatch (see hasDisplayMismatch below).
 export const CAPTURE_DISPLAY_MISMATCH_NOTICE =
