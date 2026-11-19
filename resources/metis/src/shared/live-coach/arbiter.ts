@@ -41,6 +41,11 @@ const isFresh = (cue: CoachCue, nowMs: number): boolean =>
 const isMuted = (state: ArbiterState, type: CueType): boolean =>
   (state.notUsefulByType[type] ?? 0) >= MUTE_AFTER_NOT_USEFUL
 
+/** True when a cue of this type would be turned away for good: the level never shows it, or two Skips muted it. */
+export function cueTypeBlocked(_state: ArbiterState, _type: CueType, _cfg: IntensityConfig): boolean {
+  return false
+}
+
 const byPriority = (a: CoachCue, b: CoachCue): number => b.priority - a.priority || a.createdAtMs - b.createdAtMs
 
 function usable(state: ArbiterState, cue: CoachCue, cfg: IntensityConfig, nowMs: number): boolean {

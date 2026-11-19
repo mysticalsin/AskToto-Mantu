@@ -67,7 +67,8 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
     }).service)
   const brief: BriefService = deps.brief ?? {
     get: async (k) => productionBrief().get(k),
-    refresh: async (k) => productionBrief().refresh(k)
+    refresh: async (k) => productionBrief().refresh(k),
+    inProgress: async (k) => productionBrief().inProgress(k)
   }
   registerLiveCoachIpc({
     ipcMain,

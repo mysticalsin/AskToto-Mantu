@@ -25,6 +25,7 @@ function harness(
     off?: boolean
     analyze?: () => unknown
     consent?: ConsentState
+    inProgress?: boolean
   } = {}
 ) {
   const handlers = new Map<string, (event: unknown, raw?: unknown) => Promise<unknown>>()
@@ -39,7 +40,8 @@ function harness(
   const surfaces: Array<{ surface: string; requireOwner: boolean; allowedFrames: string }> = []
   const brief = {
     get: vi.fn(async (): Promise<BriefResult> => ({ kind: 'empty' })),
-    refresh: vi.fn(async (): Promise<BriefResult> => ({ kind: 'empty' }))
+    refresh: vi.fn(async (): Promise<BriefResult> => ({ kind: 'empty' })),
+    inProgress: vi.fn(async (_meetingKey: string) => options.inProgress ?? false)
   }
   const analyze = vi.fn<(request: CoachAnalyzeRequest, signal: AbortSignal) => unknown>(
     options.analyze ?? (async () => OK)
@@ -66,6 +68,8 @@ function harness(
     surfaces,
     briefGet: (raw: unknown = {}) => handlers.get(LIVE_COACH_IPC.briefGet)!({ sender: { id: 1 } }, raw),
     briefRefresh: (raw: unknown = {}) => handlers.get(LIVE_COACH_IPC.briefRefresh)!({ sender: { id: 1 } }, raw),
+    briefInProgress: (raw: unknown) =>
+      handlers.get(LIVE_COACH_IPC.briefInProgress)!({ sender: { id: 1 } }, raw),
     consentGet: (raw: unknown) => handlers.get(LIVE_COACH_IPC.consentGet)!({ sender: { id: 1 } }, raw),
     consentSet: (raw: unknown) => handlers.get(LIVE_COACH_IPC.consentSet)!({ sender: { id: 1 } }, raw),
     call: (raw: unknown = REQUEST, senderId = 1) =>

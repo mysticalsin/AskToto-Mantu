@@ -145,6 +145,7 @@ describe('owner session wiring', () => {
       LIVE_COACH_IPC.consentGet,
       LIVE_COACH_IPC.briefGet,
       LIVE_COACH_IPC.briefRefresh,
+      LIVE_COACH_IPC.briefInProgress,
       LIVE_COACH_IPC.consentSet,
       ...Object.values(SUGGESTION_IPC),
       ...Object.values(DATA_RIGHTS_IPC)

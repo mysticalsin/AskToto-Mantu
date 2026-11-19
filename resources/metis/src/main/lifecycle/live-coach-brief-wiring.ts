@@ -74,7 +74,8 @@ export function createProductionBrief(host: ProductionBriefHost): { service: Bri
   const calendar = createCounterpartSource({ events: calendarUpcomingForCoach })
   const harness = createCounterpartSource({ events: async () => host.harnessCalendar() })
   const counterpart: CounterpartSource = {
-    next: (nowMs, options) => (host.harnessCalendar() ? harness.next(nowMs, options) : calendar.next(nowMs, options))
+    next: (nowMs, options) => (host.harnessCalendar() ? harness.next(nowMs, options) : calendar.next(nowMs, options)),
+    underWay: (nowMs) => (host.harnessCalendar() ? harness.underWay(nowMs) : calendar.underWay(nowMs))
   }
   const callLive = (): boolean => recordingStartedAt() !== null || host.harnessCallLive()
   const service = createBriefService({

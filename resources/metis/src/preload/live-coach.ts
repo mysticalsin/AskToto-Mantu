@@ -6,7 +6,12 @@ import {
   type CoachAnalyzeRequest,
   type CoachAnalyzeResult
 } from '../shared/live-coach/analysis'
-import { BRIEF_DUE_EVENT, BriefResultSchema, type BriefResult } from '../shared/live-coach/brief'
+import {
+  BRIEF_DUE_EVENT,
+  BriefInProgressReplySchema,
+  BriefResultSchema,
+  type BriefResult
+} from '../shared/live-coach/brief'
 import { ConsentReplySchema, type ConsentState } from '../shared/live-coach/consent'
 import {
   COACH_QA_ARG,
@@ -98,6 +103,8 @@ export function createLiveCoachPreloadApi(
     consentSet(meetingKey: string, state: 'accepted' | 'refused'): Promise<ConsentState>
     briefGet(meetingKey?: string): Promise<BriefResult>
     briefRefresh(meetingKey?: string): Promise<BriefResult>
+    /** Asks main whether this meeting is the one under way. Only a clear yes is a yes. */
+    briefInProgress(meetingKey: string): Promise<boolean>
     /** Main says a brief is ready for the next meeting. Returns the unsubscribe. */
     onBriefDue(listener: (meetingKey: string) => void): () => void
   }
@@ -145,6 +152,16 @@ export function createLiveCoachPreloadApi(
       consentSet: (meetingKey, state) => consentReply(LIVE_COACH_IPC.consentSet, { meetingKey, state }),
       briefGet: (meetingKey) => briefReply(LIVE_COACH_IPC.briefGet, meetingKey),
       briefRefresh: (meetingKey) => briefReply(LIVE_COACH_IPC.briefRefresh, meetingKey),
+      async briefInProgress(meetingKey) {
+        try {
+          const parsed = BriefInProgressReplySchema.safeParse(
+            await ipc.invoke(LIVE_COACH_IPC.briefInProgress, { meetingKey })
+          )
+          return parsed.success && parsed.data.inProgress
+        } catch {
+          return false
+        }
+      },
       onBriefDue(listener) {
         const handler = (_event: unknown, payload: unknown): void => {
           const key = (payload as { meetingKey?: unknown } | null)?.meetingKey

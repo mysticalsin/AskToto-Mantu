@@ -28,7 +28,8 @@ const production = vi.hoisted(() => ({
   createProductionBrief: vi.fn((_host: { harnessCallLive?: () => boolean }) => ({
     service: {
       get: async () => ({ kind: 'unavailable' as const }),
-      refresh: async () => ({ kind: 'unavailable' as const })
+      refresh: async () => ({ kind: 'unavailable' as const }),
+      inProgress: async () => false
     },
     stop: () => undefined
   }))
@@ -38,7 +39,8 @@ vi.mock('./live-coach-brief-wiring', () => production)
 /** A stand-in brief, so the boot does not build the production one. */
 const briefStub = () => ({
   get: vi.fn(async (): Promise<BriefResult> => ({ kind: 'empty' })),
-  refresh: vi.fn(async (): Promise<BriefResult> => ({ kind: 'empty' }))
+  refresh: vi.fn(async (): Promise<BriefResult> => ({ kind: 'empty' })),
+  inProgress: vi.fn(async () => false)
 })
 
 function boot(harness: { isPackaged: boolean; flag: string | undefined }) {

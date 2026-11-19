@@ -25,6 +25,8 @@ const INPUT: BriefInput = {
 function service(
   options: {
     next?: Counterpart | null
+    /** The meetings the calendar says are under way. */
+    underWay?: Counterpart[]
     allowed?: boolean
     live?: boolean
     read?: BrainBriefRead
@@ -39,7 +41,10 @@ function service(
     read: vi.fn(async (): Promise<BrainBriefRead> => options.read ?? { kind: 'ready', input: INPUT }),
     guard: vi.fn(async () => (options.guard === undefined ? 'g1' : options.guard))
   } satisfies BrainBriefPort
-  const counterpart = { next: vi.fn(async () => (options.next === undefined ? NEXT : options.next)) }
+  const counterpart = {
+    next: vi.fn(async () => (options.next === undefined ? NEXT : options.next)),
+    underWay: vi.fn(async (): Promise<Counterpart[]> => options.underWay ?? [])
+  }
   const store = {
     get: vi.fn(async (_key: string, _freshMs: number, guard: string) =>
       options.cached && guard === (options.cachedGuard ?? 'g1') ? options.cached : null
@@ -141,7 +146,7 @@ describe('brief service', () => {
       } satisfies BrainBriefPort
       const svc = createBriefService({
         brain,
-        counterpart: { next: async () => NEXT },
+        counterpart: { next: async () => NEXT, underWay: async () => [] },
         coachingAllowed: () => true,
         callLive: () => false,
         store: keeping(),
@@ -222,7 +227,7 @@ describe('brief service', () => {
       } satisfies BrainBriefPort
       const svc = createBriefService({
         brain,
-        counterpart: { next: async () => NEXT },
+        counterpart: { next: async () => NEXT, underWay: async () => [] },
         coachingAllowed: () => true,
         callLive: () => false,
         store,

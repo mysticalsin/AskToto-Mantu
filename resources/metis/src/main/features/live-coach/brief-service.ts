@@ -39,6 +39,11 @@ export interface BriefService {
    * but still answered as unavailable, so it is never shown during a call.
    */
   refresh(meetingKey?: string, options?: { cacheOnly?: boolean }): Promise<BriefResult>
+  /**
+   * Whether this meeting is the one a call recorded now belongs to. It reads only the calendar, never the brain, and
+   * answers false whenever the owner, the organisation's switch or the event itself rules the brief out.
+   */
+  inProgress(meetingKey: string): Promise<boolean>
 }
 
 const UNAVAILABLE: BriefResult = { kind: 'unavailable' }
@@ -81,5 +86,9 @@ export function createBriefService(deps: BriefServiceDeps): BriefService {
       return UNAVAILABLE
     }
   }
-  return { get: (k) => build(k, true), refresh: (k, options) => build(k, false, options?.cacheOnly === true) }
+  return {
+    get: (k) => build(k, true),
+    refresh: (k, options) => build(k, false, options?.cacheOnly === true),
+    inProgress: async () => false
+  }
 }

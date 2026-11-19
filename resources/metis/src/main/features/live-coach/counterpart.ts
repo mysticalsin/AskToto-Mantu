@@ -18,10 +18,15 @@ export interface CounterpartSource {
    * when nothing else is ahead; the timer never asks for it, so a back-to-back meeting still gets its T-10 brief.
    */
   next(nowMs: number, options?: { inProgress?: boolean }): Promise<Counterpart | null>
+  /** The meetings under way, or about to begin within the early-join window. A call recorded now can be one of them. */
+  underWay(nowMs: number): Promise<Counterpart[]>
 }
 
 /** The calendar is asked at most this often; the schedule ticks once a minute. */
 export const COUNTERPART_REFRESH_MS = 5 * 60_000
+
+/** A call recorded this long before a meeting starts still belongs to it: people join a little early. */
+export const EARLY_JOIN_MS = 2 * 60_000
 
 /** Events the owner marked private or confidential are never briefed. */
 export const isRestricted = (sensitivity: string | null): boolean =>
@@ -36,6 +41,9 @@ export function createCounterpartSource(deps: {
 }): CounterpartSource {
   let cached: { at: number; events: CoachCalendarEvent[] } | null = null
   return {
+    async underWay() {
+      return []
+    },
     async next(nowMs, options) {
       if (!cached || nowMs - cached.at >= COUNTERPART_REFRESH_MS || nowMs < cached.at) {
         const events = await deps.events(nowMs)

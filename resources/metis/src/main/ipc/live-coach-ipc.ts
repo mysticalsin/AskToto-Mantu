@@ -13,7 +13,12 @@ import {
   type ConsentReply,
   type ConsentState
 } from '@shared/live-coach/consent'
-import { BriefRequestSchema, type BriefResult } from '@shared/live-coach/brief'
+import {
+  BriefInProgressRequestSchema,
+  BriefRequestSchema,
+  type BriefInProgressReply,
+  type BriefResult
+} from '@shared/live-coach/brief'
 import type { createCoachAnalyzeFn } from '../features/live-coach/coach-call'
 import type { BriefService } from '../features/live-coach/brief-service'
 import type { AuthorizeSender, SenderEventLike } from './sender-auth'
@@ -38,6 +43,7 @@ export interface LiveCoachIpcDependencies {
 
 const UNAVAILABLE: CoachAnalyzeResult = { kind: 'unavailable' }
 const BRIEF_UNAVAILABLE: BriefResult = { kind: 'unavailable' }
+const NOT_IN_PROGRESS: BriefInProgressReply = { inProgress: false }
 const UNSET: ConsentReply = { state: 'unset' }
 
 /**
@@ -96,6 +102,15 @@ export function registerLiveCoachIpc(deps: LiveCoachIpcDependencies): void {
       return run(parsed.data.meetingKey).catch((): BriefResult => BRIEF_UNAVAILABLE)
     })
   }
+  deps.ipcMain.handle(
+    LIVE_COACH_IPC.briefInProgress,
+    async (event: IpcMainInvokeEvent, raw: unknown): Promise<BriefInProgressReply> => {
+      owner(event, 'live-coach.brief-in-progress')
+      const parsed = BriefInProgressRequestSchema.safeParse(raw)
+      if (!deps.requireAuth() || !parsed.success) return NOT_IN_PROGRESS
+      return { inProgress: await deps.brief.inProgress(parsed.data.meetingKey).catch(() => false) }
+    }
+  )
   deps.ipcMain.handle(LIVE_COACH_IPC.consentSet, async (event: IpcMainInvokeEvent, raw: unknown) => {
     owner(event, 'live-coach.consent-set')
     const parsed = ConsentSetRequestSchema.safeParse(raw)
