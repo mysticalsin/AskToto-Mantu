@@ -172,13 +172,13 @@ describe('contextQuestion', () => {
     expect(contextQuestion(brief, stateOf(withSeen(['context:0'])))).toBe(brief.questions[1])
   })
 
-  it('does not bring an earlier question back when a later promise quotes its text or its citation', () => {
-    const earlier = 'Send the pricing proposal'
-    const quoting = `Resend ${earlier} [Acme kickoff, 2026-11-10]`
+  it('does not hand back the used question of yours when their promise is a shorter wording held inside it', () => {
+    // The first question held the text "pricing proposal", so a search of the question list for their promise
+    // would find it first and return the question of yours that was already used.
     const brief = briefOf({
       commitments: [
-        { by: 'you', fact: fact(earlier) },
-        { by: 'them', fact: fact(quoting) }
+        { by: 'you', fact: fact('Send the pricing proposal') },
+        { by: 'them', fact: fact('pricing proposal') }
       ],
       objections: []
     })

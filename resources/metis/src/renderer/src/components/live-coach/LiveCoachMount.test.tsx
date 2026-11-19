@@ -7,6 +7,7 @@ import { initialCoachState, type CoachState } from '@shared/live-coach/engine'
 import type { CaptureItem, CoachCue } from '@shared/live-coach/types'
 import { NATIVE_WINDOW_MATRIX, surfacePolicy, UI_SURFACE_HOST } from '@shared/window-layering'
 import type { LiveCoachApi } from '../../lib/live-coach/use-live-coach'
+import { requiredContrast, textContrast } from '../../lib/right-edge/contrast'
 import { elementsOf, textOf, type El } from '../../test-helpers/hook-runtime'
 import { CoachBriefCard } from './CoachBriefCard'
 import { CoachConsentGate } from './CoachConsentGate'
@@ -429,6 +430,28 @@ describe('LiveCoachMount paint', () => {
     }
   })
 
+  it('puts the consent gate on the same opaque surface', () => {
+    const out = html({ coach: coachOf({ status: 'on', ...withCue() }, false, true) })
+    expect(out).toMatch(/<section[^>]*class="[^"]*live-coach-surface/)
+  })
+
+  it('keeps every ink the coach uses at AA contrast over both stops of the surface gradient', () => {
+    // The stops are the --color-coach-surface-top and --color-coach-surface-bottom tokens; the inks are the
+    // --color-ink, --color-ink-2 and --color-ink-3 tokens, for 11 to 14 px text at regular weight.
+    const stops = [
+      [0x15, 0x05, 0x2b],
+      [0x0c, 0x03, 0x19]
+    ] as const
+    const inks = [
+      [255, 255, 255, 1],
+      [255, 255, 255, 0.86],
+      [255, 255, 255, 0.74]
+    ] as const
+    const need = requiredContrast({ fontSizePx: 11, fontWeight: 400 })
+    for (const stop of stops) for (const ink of inks) expect(textContrast(ink, [], stop)).toBeGreaterThanOrEqual(need)
+    expect(textContrast([255, 255, 255, 1], [], stops[0])).toBeGreaterThanOrEqual(7)
+  })
+
   it('has no translucent white fill on the panel or the strip', () => {
     for (const placement of ['right', 'top'] as const) {
       expect(html({ placement, coach: coachOf(withCue()) }), placement).not.toContain('bg-white/[0.04]')
@@ -443,14 +466,32 @@ describe('LiveCoachMount talk share', () => {
   )
   const text = (out: string): string => out.replace(/<[^>]*>/g, ' ')
 
-  it('says only the microphone is heard when the far side is not', () => {
+  it('says only the microphone is heard when the far side is not, as one short line', () => {
     const out = html({ coach: coachOf({ farSideHeard: false }) })
     expect(out).toContain(LIVE_COACH_COPY.micOnly)
-    expect(out).toContain('Only your microphone is being heard.')
+    expect(LIVE_COACH_COPY.micOnly).toBe('Only your microphone is heard.')
+    expect(count(out, 'Only your microphone is heard.')).toBe(1)
   })
 
   it('does not say it when the far side is heard', () => {
-    expect(html({ coach: coachOf({ farSideHeard: true }) })).not.toContain('Only your microphone is being heard.')
+    expect(html({ coach: coachOf({ farSideHeard: true }) })).not.toContain('Only your microphone is heard.')
+  })
+
+  it('shows the same single line in the top strip as in the right-edge panel', () => {
+    for (const placement of ['right', 'top'] as const) {
+      const mic = html({ placement, coach: coachOf({ farSideHeard: false }) })
+      expect(count(mic, 'Only your microphone is heard.'), placement).toBe(1)
+      expect(html({ placement, coach: coachOf({ farSideHeard: true }) }), placement).not.toContain(
+        'Only your microphone is heard.'
+      )
+      const none = html({ placement, coach: { ...coachOf(), aiReady: false } })
+      expect(count(none, 'No AI connected yet. Pace tips only.'), placement).toBe(1)
+      expect(html({ placement, coach: { ...coachOf(), aiReady: true } }), placement).not.toContain('No AI connected')
+    }
+  })
+
+  it('says no AI is connected in one short line', () => {
+    expect(LIVE_COACH_COPY.noAi).toBe('No AI connected yet. Pace tips only.')
   })
 
   it('shows no percent, meter or progress bar in any state', () => {

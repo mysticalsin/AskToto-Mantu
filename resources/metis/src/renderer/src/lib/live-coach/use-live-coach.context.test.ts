@@ -441,4 +441,49 @@ describe('useLiveCoach pre-call context', () => {
       expect(contextKeys()).toEqual(['context:0', 'context:1'])
     })
   })
+
+  describe('a concern left in the brief after the open commitments', () => {
+    const CONCERN = 'Worried the rollout will slow the support team'
+    const withConcern = (promise = true): CoachBrief =>
+      composeBrief(
+        {
+          meetingKey: '1700000600000',
+          company: 'Acme Corp',
+          lastMeeting: fact('Acme kickoff'),
+          commitments: promise ? [{ by: 'you', fact: fact('Send the pricing proposal') }] : [],
+          people: [],
+          objections: [fact(CONCERN)]
+        },
+        Date.now()
+      )
+    const asksAboutConcern = (): boolean => (nextQuestion(latest.state) ?? '').includes(CONCERN)
+
+    it('is asked about until the next five-minute turn has nothing left to offer, then its question goes', async () => {
+      briefGet.mockImplementation(async () => ({ kind: 'ready', brief: withConcern() }))
+      // A meeting that has just begun, so no discovery cue falls due inside these minutes.
+      await start({ meetingStartMs: Date.now() })
+      await run(2 * SECOND)
+      expect(latest.state.arbiter.visible?.key).toBe('context:0')
+      expect(asksAboutConcern()).toBe(true)
+      latest.done()
+      await mounted?.settle()
+      await run(4 * 60 * SECOND)
+      expect(asksAboutConcern()).toBe(true)
+      await run(61 * SECOND)
+      expect(asksAboutConcern()).toBe(false)
+      expect(latest.state.arbiter.seenKeys).toContain('context:objection:0')
+      expect(latest.state.arbiter.visible).toBeNull()
+    })
+
+    it('does not stay for the whole call when the brief holds only the concern', async () => {
+      briefGet.mockImplementation(async () => ({ kind: 'ready', brief: withConcern(false) }))
+      await start({ meetingStartMs: Date.now() })
+      await run(2 * SECOND)
+      expect(asksAboutConcern()).toBe(true)
+      await run(4 * 60 * SECOND)
+      expect(asksAboutConcern()).toBe(true)
+      await run(61 * SECOND)
+      expect(asksAboutConcern()).toBe(false)
+    })
+  })
 })

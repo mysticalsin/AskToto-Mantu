@@ -522,6 +522,22 @@ describe('useLiveCoach model check', () => {
     expect(latest.state.arbiter.visible?.type).toBe('pace')
   })
 
+  it('has no far side when the audio source is the microphone alone, whatever the capture reports', async () => {
+    const m = await start({ settings: { ...READY, audioSource: 'mic' } })
+    m.update({ lines: monologue() })
+    await run(2 * SECOND)
+    expect(latest.state.farSideHeard).toBe(false)
+    expect(latest.state.arbiter.visible).toBeNull()
+    expect(latest.state.youShare).toBeNull()
+  })
+
+  it.each(['both', 'system'] as const)('hears the far side when the audio source is %s', async (audioSource) => {
+    const m = await start({ settings: { ...READY, audioSource } })
+    m.update({ lines: monologue() })
+    await run(2 * SECOND)
+    expect(latest.state.farSideHeard).toBe(true)
+  })
+
   it('still hears the far side when only the microphone side is degraded', async () => {
     const m = await start({ settings: READY, captureDegraded: { side: 'you' } })
     m.update({ lines: monologue() })

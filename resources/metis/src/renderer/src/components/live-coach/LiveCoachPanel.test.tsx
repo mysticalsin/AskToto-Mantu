@@ -100,8 +100,7 @@ describe('LiveCoachPanel', () => {
     expect(out).toContain('AI checks are off right now. Pace and clarity cues still work.')
   })
 
-  const NO_AI =
-    'No AI is connected yet, so only pace and clarity tips show. The coach starts by itself once your command line tool or the company AI is ready.'
+  const NO_AI = 'No AI connected yet. Pace tips only.'
 
   it('says no AI is connected when main answered that none is ready, and then not that the checks are off', () => {
     const out = html(stateOf({ modelAttempted: true, modelAvailable: false }), false)
@@ -121,7 +120,7 @@ describe('LiveCoachPanel', () => {
 
   it('says only the microphone is heard when the far side is not', () => {
     const out = html(stateOf({ farSideHeard: false }))
-    expect(out).toContain('Only your microphone is being heard.')
-    expect(html(stateOf({ farSideHeard: true }))).not.toContain('Only your microphone is being heard.')
+    expect(out).toContain('Only your microphone is heard.')
+    expect(html(stateOf({ farSideHeard: true }))).not.toContain('Only your microphone is heard.')
   })
 })
