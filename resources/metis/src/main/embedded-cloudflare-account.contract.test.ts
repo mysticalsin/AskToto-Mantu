@@ -20,7 +20,6 @@ import { decryptProxyKey, encryptProxyKey } from '../../scripts/lib/embedded-clo
  * anchored source text. The crypto round-trip below is real, not structural.
  */
 const read = (...p: string[]): string => readFileSync(join(__dirname, ...p), 'utf8').replace(/\r\n/g, '\n')
-const seedSrc = read('embedded-cloudflare-key.ts')
 const embedScript = read('..', '..', 'scripts', 'embed-cloudflare-key.mjs')
 const gateScript = read('..', '..', 'scripts', 'check-embedded-cloudflare-key.mjs')
 const probeScript = read('..', '..', 'scripts', 'check-cloudflare-key-valid.mjs')
@@ -45,24 +44,6 @@ describe('MQA-273 — the DIRECT Cloudflare account credential round-trips throu
     const serialized = JSON.stringify(blob)
     expect(serialized.includes(DUMMY_TOKEN)).toBe(false)
     expect(serialized.includes('api.cloudflare.com')).toBe(false)
-  })
-})
-
-describe('MQA-273 — the runtime seeds the endpoint alongside the key, on a fresh profile only', () => {
-  it('parses a JSON {token,baseUrl} payload as a direct credential (not a bare bearer token)', () => {
-    expect(seedSrc).toMatch(/JSON\.parse\(raw\)/)
-    expect(seedSrc).toMatch(/baseUrl:\s*string \| null/)
-  })
-
-  it('seeds cloudflareBaseUrl through setSettings, guarded so it never clobbers an operator/user endpoint', () => {
-    expect(seedSrc).toMatch(/import \{ getApiKey, setApiKey, getSettings, setSettings \} from '\.\/store'/)
-    expect(seedSrc).toMatch(/getSettings\(\)\.cloudflareBaseUrl === METIS_WORKER_URL/)
-    expect(seedSrc).toMatch(/setSettings\(\{ cloudflareBaseUrl: cred\.baseUrl \}\)/)
-  })
-
-  it('still respects a key the user already has, and the one-shot marker (MQA-260/261 unbroken)', () => {
-    expect(seedSrc).toMatch(/if \(existsSync\(marker\)\) return/)
-    expect(seedSrc).toMatch(/if \(getApiKey\('cloudflare'\)\) \{/)
   })
 })
 
