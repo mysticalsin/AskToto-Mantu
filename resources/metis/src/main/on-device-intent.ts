@@ -6,6 +6,9 @@
  * configured, that would upload a transcript the user chose to keep on the device. The raw stored layer still
  * holds the choice (settings.json is per profile, so the guard is owner-scoped), and this module reads it before
  * the coercion. Background LLM jobs refuse while it is set; saving those settings off clears it.
+ *
+ * Invariant: the choice only goes from held to not held. Every writer (settings:set, managed policy, boot
+ * migration) coerces these keys off, so a send that passed its check cannot be followed by a flip to held.
  */
 import type { Settings } from '@shared/ipc'
 import {

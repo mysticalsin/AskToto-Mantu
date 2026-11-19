@@ -12,6 +12,7 @@ import {
   imageMime,
   VISION_GUARD
 } from './shared'
+import { onDeviceSendRefusal } from '../on-device-intent'
 import { noteHeadroomFromHeaders, type HeaderBag } from './usage-headroom'
 
 /** Endpoints that 400'd on prompt-cache fields. Retry without them and stay stripped. */
@@ -268,6 +269,12 @@ export function streamOpenAI(opts: StreamOptions): StreamHandle {
       }
     }
 
+    // A retry sends the same messages again, a turn after dispatchStream checked: read the on-device choice again.
+    const retryStream: typeof doStream = (...args) => {
+      const refusal = onDeviceSendRefusal()
+      if (refusal) throw new Error(refusal)
+      return doStream(...args)
+    }
     try {
       let usageResult: {
         usage: ReturnType<typeof mapOpenAIUsage>
@@ -289,7 +296,7 @@ export function streamOpenAI(opts: StreamOptions): StreamHandle {
         if (!dropUsage && !dropEffort && !dropFormat && !dropCache) throw e1
         if (dropCache) cacheUnsupported.add(cacheEndpointKey(opts))
         try {
-          usageResult = await doStream(!dropUsage, !dropEffort, !dropFormat, wantCache && !dropCache)
+          usageResult = await retryStream(!dropUsage, !dropEffort, !dropFormat, wantCache && !dropCache)
         } catch (e2) {
           if (controller.signal.aborted) throw e2
           const dropCache2 = isPromptCacheRejection(e2)
@@ -301,7 +308,7 @@ export function streamOpenAI(opts: StreamOptions): StreamHandle {
             !dropCache2
           )
             throw e2
-          usageResult = await doStream(false, false, false, false)
+          usageResult = await retryStream(false, false, false, false)
         }
       }
       wd.clear()
