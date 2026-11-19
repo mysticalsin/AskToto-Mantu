@@ -5,7 +5,13 @@
  * read; the seat never holds an LLM key, so `apiKey` is always empty.
  */
 import type { Settings } from '@shared/ipc'
-import { PROVIDERS, applyInteractiveGuardrail, resolveModelTier, type ProviderId } from '@shared/providers'
+import {
+  PROVIDERS,
+  applyInteractiveGuardrail,
+  resolveModelTier,
+  type ModelTier,
+  type ProviderId
+} from '@shared/providers'
 import { CLI_PROVIDER_IDS, nextAskRoute, resolvePortalCloudflareModel, workingCliOrder } from '@shared/ask-routing'
 import { COMPANY_AI_NOT_SET_UP, COMPANY_AI_OFFLINE } from '@shared/company-ai-copy'
 import { operatorVisionModel } from '@shared/operator-vision'
@@ -20,7 +26,7 @@ export type BackgroundCandidate = {
   kind: 'cli' | 'operator'
   model: string
   /** The tier the route resolved the model for; the Operator hop sends it. */
-  tier: 'base' | 'deep'
+  tier: Extract<ModelTier, 'base' | 'deep'>
   operatorTransport?: { url: string; secret: string }
 }
 

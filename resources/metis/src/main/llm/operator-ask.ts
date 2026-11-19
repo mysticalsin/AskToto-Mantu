@@ -70,10 +70,14 @@ export function streamOperatorAsk(opts: StreamOptions): StreamHandle {
     { role: 'user' as const, content: userText(opts.req) }
   ]
   // Enterprise-live F01: pass Portal tier so Worker does not hard-remap Pro→Flash.
-  // The routed tier wins; the model heuristic only covers callers that pass none.
-  const askTier =
-    opts.tier ??
-    (!image && (model.includes('deepseek-v4-pro') || (opts as { deep?: boolean }).deep === true) ? 'deep' : 'base')
+  // The routed tier wins; the model heuristic only covers callers that pass none. The Worker accepts only
+  // base or deep (think is served as base Flash), so think goes out as base. A screenshot is always base, and a
+  // fleet policy that pins Pro keeps deep so the Worker does not remap the pinned model back to Flash.
+  const wantsDeep =
+    model.includes('deepseek-v4-pro') ||
+    opts.tier === 'deep' ||
+    (!opts.tier && (opts as { deep?: boolean }).deep === true)
+  const askTier = !image && wantsDeep ? 'deep' : 'base'
   const body = JSON.stringify({
     provider: opts.providerId,
     model,
