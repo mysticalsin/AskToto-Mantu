@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Settings } from '@shared/ipc'
 import { contextRecord, quoteAsData } from '@shared/context-authority'
 import type { ContextManifestEntry } from '@shared/context-manifest'
-import { contextWaitCapMs, createBrainContextDispatch } from './context-dispatch'
+import { contextWaitCapMs, createBrainContextDispatch, raceContextWait } from './context-dispatch'
 import { areBrainContextRecordsCurrent } from './context'
 import { createBrainContextEnvelope, unavailableBrainContextEnvelope, type BrainContextOwner } from './context-envelope'
 
@@ -165,5 +165,108 @@ describe('brain context dispatch with a wait cap', () => {
 
     await vi.advanceTimersByTimeAsync(60_000)
     expect(t.dispatch).not.toHaveBeenCalled()
+  })
+
+  it('does not report a recall failure that lands after the dispatch already went out', async () => {
+    let fail: (err: unknown) => void = () => {}
+    const t = setup(() => new Promise<Gathered>(() => {}), {
+      recall: () => new Promise<never>((_resolve, reject) => (fail = reject))
+    })
+    t.brain.dispatch(undefined, t.dispatch, CAP)
+    await vi.advanceTimersByTimeAsync(CAP)
+    expect(t.dispatch).toHaveBeenCalledTimes(1)
+
+    fail(new Error('recall down'))
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(t.onError).not.toHaveBeenCalled()
+    expect(t.dispatch).toHaveBeenCalledTimes(1)
+  })
+
+  it('still reports a recall failure that lands inside the cap', async () => {
+    const err = new Error('recall down')
+    const t = setup(async () => gathered, { recall: () => Promise.reject(err) })
+    t.brain.dispatch(undefined, t.dispatch, CAP)
+
+    await vi.advanceTimersByTimeAsync(0)
+    expect(t.onError).toHaveBeenCalledWith(err)
+    expect(t.dispatch).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('raceContextWait', () => {
+  const manualClock = () => {
+    const state = { fire: () => {}, delay: -1, cancelled: false }
+    const schedule = (run: () => void, delayMs: number): (() => void) => {
+      state.fire = run
+      state.delay = delayMs
+      return () => {
+        state.cancelled = true
+      }
+    }
+    return { state, schedule }
+  }
+  const settle = async (): Promise<void> => {
+    for (let i = 0; i < 5; i++) await Promise.resolve()
+  }
+  const track = <T>(p: Promise<T>): { value: T | 'pending'; error?: unknown } => {
+    const out: { value: T | 'pending'; error?: unknown } = { value: 'pending' }
+    p.then(
+      (v) => (out.value = v),
+      (e) => (out.error = e)
+    )
+    return out
+  }
+
+  it('resolves undefined once the cap passes while the work is still running', async () => {
+    const clock = manualClock()
+    const out = track(raceContextWait(new Promise<string>(() => {}), CAP, clock.schedule))
+    await settle()
+    expect(clock.state.delay).toBe(CAP)
+    expect(out.value).toBe('pending')
+
+    clock.state.fire()
+    await settle()
+    expect(out.value).toBeUndefined()
+  })
+
+  it('returns the work result and cancels the wakeup when the work wins', async () => {
+    const clock = manualClock()
+    const out = track(raceContextWait(Promise.resolve('hit'), CAP, clock.schedule))
+    await settle()
+    expect(out.value).toBe('hit')
+    expect(clock.state.cancelled).toBe(true)
+  })
+
+  it('drops a rejection that lands after the cap passed', async () => {
+    const clock = manualClock()
+    let fail: (err: unknown) => void = () => {}
+    const out = track(raceContextWait(new Promise<string>((_r, reject) => (fail = reject)), CAP, clock.schedule))
+    clock.state.fire()
+    await settle()
+    fail(new Error('late'))
+    await settle()
+    expect(out.value).toBeUndefined()
+    expect(out.error).toBeUndefined()
+  })
+
+  it('passes a rejection that lands inside the cap to the caller', async () => {
+    const clock = manualClock()
+    const err = new Error('early')
+    const out = track(raceContextWait(Promise.reject(err), CAP, clock.schedule))
+    await settle()
+    expect(out.error).toBe(err)
+  })
+
+  it('waits for the full result, with no wakeup, when there is no cap', async () => {
+    const clock = manualClock()
+    let finish: (v: string) => void = () => {}
+    const out = track(raceContextWait(new Promise<string>((resolve) => (finish = resolve)), undefined, clock.schedule))
+    await settle()
+    expect(clock.state.delay).toBe(-1)
+    expect(out.value).toBe('pending')
+    finish('late hit')
+    await settle()
+    expect(out.value).toBe('late hit')
   })
 })

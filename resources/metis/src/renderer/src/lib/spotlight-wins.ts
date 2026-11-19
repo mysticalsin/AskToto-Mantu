@@ -3,6 +3,18 @@
  * managed Dust agent, so it never pollutes the live answer, suggest or follow-up streams. Resolves to ''
  * on any failure and never hangs the email waiting on the lookup.
  */
+export const winsAsk = (id: string, refAgent: string, topic: string) => ({
+  id,
+  mode: 'answer' as const,
+  prompt:
+    `From our reference library, list up to 3 REAL customer wins or case studies relevant to: ${topic}. ` +
+    `For each, one line: the customer (or "a comparable customer" if it must stay anonymous), the result, and why it fits. ` +
+    `Only genuine references from the library. Never invent one. If nothing clearly fits, reply with the single word NONE.`,
+  agentOverride: refAgent,
+  providerOverride: 'dust' as const,
+  history: []
+})
+
 export async function fetchSpotlightWinsFrom(refAgent: string, topic: string): Promise<string> {
   const id = `wins-${Date.now()}`
   return new Promise<string>((resolve) => {
@@ -25,19 +37,7 @@ export async function fetchSpotlightWinsFrom(refAgent: string, topic: string): P
     const offErr = window.toto.onError((e) => {
       if (e.id === id) finish('')
     })
-    window.toto
-      .ask({
-        id,
-        mode: 'answer',
-        prompt:
-          `From our reference library, list up to 3 REAL customer wins or case studies relevant to: ${topic}. ` +
-          `For each, one line: the customer (or "a comparable customer" if it must stay anonymous), the result, and why it fits. ` +
-          `Only genuine references from the library. Never invent one. If nothing clearly fits, reply with the single word NONE.`,
-        agentOverride: refAgent,
-        providerOverride: 'dust',
-        history: []
-      })
-      .catch(() => finish(''))
+    window.toto.ask(winsAsk(id, refAgent, topic)).catch(() => finish(''))
     // Safety net: never hang the email waiting on a wins lookup.
     setTimeout(() => finish(text.trim()), 30_000)
   })

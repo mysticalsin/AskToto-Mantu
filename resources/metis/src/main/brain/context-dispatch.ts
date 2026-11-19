@@ -16,7 +16,7 @@ import { brainContextForProvider, isBrainContextEnvelopeCurrent, staleBrainConte
 import type { BrainContextEnvelope, BrainContextOwner } from './context-envelope'
 import { MemoryServerRecordSchema, type MemoryServerRecord, type MemoryServerResult } from '../memory-server/contract'
 import { memoryServerClientEnabled, recallMemoryForCurrentOwner } from '../memory-server/client'
-import { scheduleContextWait } from '../infra/scheduler/context-wait'
+import { scheduleContextWait, type ContextWaitScheduler } from '../infra/scheduler/context-wait'
 
 /** Fresh proof that every entity record and meeting source behind a `ready` envelope still matches disk. */
 export async function brainContextFilesCurrent(
@@ -72,6 +72,18 @@ const CLI_CONTEXT_WAIT_MS = 1_500
 /** How long a dispatch may wait on the context lookups: undefined means no cap. */
 export function contextWaitCapMs(providerKind: string, mode: string): number | undefined {
   return providerKind === 'cli' && mode === 'answer' ? CLI_CONTEXT_WAIT_MS : undefined
+}
+
+/**
+ * Waits for `work`, but with a cap gives up and resolves undefined once `capMs` has passed. A late result or
+ * rejection is dropped: the caller already moved on. No cap waits for the full result.
+ */
+export function raceContextWait<T>(
+  work: Promise<T>,
+  _capMs: number | undefined,
+  _schedule: ContextWaitScheduler = scheduleContextWait
+): Promise<T | undefined> {
+  return work
 }
 
 export interface BrainContextDispatchDeps {

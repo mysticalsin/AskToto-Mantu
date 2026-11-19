@@ -9,6 +9,9 @@ import {
   TRANSCRIPT_SLOT,
   assistAsk,
   assistPrompt,
+  bookMeetingsAsk,
+  coldCallCoachingAsk,
+  emailRecapAsk,
   explainAsk,
   fieldContext,
   fixedAction,
@@ -152,5 +155,33 @@ describe('fixed screen actions stay on the base tier (what the ask:start payload
 
   it('keeps every other option of the action untouched', () => {
     expect(fixedAction({ label: 'x', redactPrompt: true })).toEqual({ label: 'x', redactPrompt: true, routeOn: '' })
+  })
+})
+
+describe('post-call coaching asks stay on the base tier with the real prompt builders', () => {
+  const asks = {
+    coldCallCoaching: coldCallCoachingAsk('THEM: not now.\nYOU: understood, thank you.'),
+    emailRecap: emailRecapAsk('Kickoff', 'We agreed on a pilot in March.', '\n\nRelevant proven wins: one'),
+    emailRecapNoTitle: emailRecapAsk(undefined, 'We agreed on a pilot in March.', ''),
+    bookMeetings: bookMeetingsAsk('People to invite or send to: Maria Silva')
+  }
+
+  it.each(Object.entries(asks))('%s: routes base in auto mode', (_name, ask) => {
+    expect(ask.routeOn).toBe('')
+    expect(routeTier(buildAskStart('a', ask), 'auto')).toBe('base')
+  })
+
+  it('the scaffold text alone would raise the tier, so the empty routeOn is what holds it', () => {
+    const { routeOn: _routeOn, ...bare } = asks.coldCallCoaching
+    expect(routeTier(buildAskStart('a', bare), 'auto')).not.toBe('base')
+  })
+
+  it('keeps the prompt content and the transcript redaction flag', () => {
+    expect(asks.coldCallCoaching.redactPrompt).toBe(true)
+    expect(asks.coldCallCoaching.prompt).toContain('THEM: not now.')
+    expect(asks.emailRecap.prompt).toContain('Meeting title: Kickoff')
+    expect(asks.emailRecap.prompt).toContain('Relevant proven wins: one')
+    expect(asks.emailRecapNoTitle.prompt).not.toContain('Meeting title')
+    expect(asks.bookMeetings.prompt).toContain('Coaching notes:\nPeople to invite or send to: Maria Silva')
   })
 })

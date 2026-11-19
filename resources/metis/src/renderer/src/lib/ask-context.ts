@@ -1,4 +1,10 @@
-import { ASSIST_PROMPT, buildNoDecisionPrompt } from '@shared/prompts'
+import {
+  ASSIST_PROMPT,
+  BOOK_MEETING_PROMPT,
+  COLD_CALL_COACHING_PROMPT,
+  EMAIL_RECAP_PROMPT,
+  buildNoDecisionPrompt
+} from '@shared/prompts'
 import { buildExplainPrompt } from '@shared/quick-actions'
 import { askContext, TRANSCRIPT_SLOT, type AskContextRequest } from '@shared/session-context-request'
 import type { AskRequest } from './ask-types'
@@ -83,6 +89,32 @@ export const noDecisionAsk = (): AskRequest => ({
   routeOn: '',
   redactPrompt: true,
   context: promptContext('conversation', 4000)
+})
+
+type CoachPrompt = Pick<AskRequest, 'mode' | 'prompt' | 'redactPrompt' | 'routeOn'>
+
+/** Cold Calling Mode end-of-call coaching over the raw transcript text. */
+export const coldCallCoachingAsk = (tx: string): CoachPrompt => ({
+  mode: 'answer',
+  prompt: COLD_CALL_COACHING_PROMPT + `\n\nTranscript (THEM = the prospect, YOU = me):\n"""\n${tx}\n"""`,
+  redactPrompt: true // the prompt embeds raw transcript text, not a typed question
+})
+
+/** The follow-up email draft after a meeting; the wins block is the optional reference-library lookup. */
+export const emailRecapAsk = (title: string | undefined, recapText: string, winsBlock: string): CoachPrompt => ({
+  mode: 'answer',
+  prompt:
+    EMAIL_RECAP_PROMPT +
+    '\n\nWrite the email in the SAME LANGUAGE as the summary below; do not translate it.' +
+    (title ? `\n\nMeeting title: ${title}` : '') +
+    `\n\nMeeting summary:\n${recapText}` +
+    winsBlock
+})
+
+/** Outreach drafts for everyone named in the cold-call coaching notes. */
+export const bookMeetingsAsk = (notes: string): CoachPrompt => ({
+  mode: 'answer',
+  prompt: BOOK_MEETING_PROMPT + `\n\nCoaching notes:\n${notes}`
 })
 
 // Soft, dismissible notice text for a multi-monitor screen-capture mismatch (see hasDisplayMismatch below).
