@@ -1,4 +1,4 @@
-import { join } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { BrowserWindow, type App } from 'electron'
 import type { AccountEntity } from '@shared/brain'
 import { BRIEF_DUE_EVENT } from '@shared/live-coach/brief'
@@ -15,7 +15,8 @@ import {
   writeIndex,
   writePerson
 } from '../brain/store'
-import { calendarUpcomingForCoach, type CalendarEventWithSensitivity } from '../calendar'
+import { authStatus } from '../auth'
+import { calendarUpcomingForCoach, orgOfAddress, type CalendarEventWithSensitivity } from '../calendar'
 import { createBrainBriefPort } from '../features/live-coach/brief-brain-port'
 import { createBriefCache } from '../features/live-coach/brief-cache-store'
 import { createBriefService, type BriefService } from '../features/live-coach/brief-service'
@@ -35,6 +36,8 @@ export interface ProductionBriefHost {
   coachingAllowed(): boolean
   /** The QA harness's stand-in calendar, when it is loaded and seeded. */
   harnessCalendar(): CalendarEventWithSensitivity[] | null
+  /** The QA harness has a call going; main records none for it, so it is asked here. */
+  harnessCallLive(): boolean
 }
 
 /** The settings of the profile in force, only while they are readable. */
@@ -46,8 +49,8 @@ const readableSettings = () => {
 const MAX_ACCOUNTS_READ = 500
 
 /**
- * The brief's production parts: the brain read, the calendar, the sealed cache and the T-10 timer. Built once, on first
- * use, so the brain and calendar modules load only when the brief is asked for.
+ * The brief's production parts: the brain read, the calendar, the sealed cache and the T-10 timer. The caller builds it
+ * once.
  */
 export function createProductionBrief(host: ProductionBriefHost): { service: BriefService; stop(): void } {
   const brain = createBrainBriefPort({
@@ -60,19 +63,20 @@ export function createProductionBrief(host: ProductionBriefHost): { service: Bri
       return loaded.filter((a): a is AccountEntity => a !== null)
     },
     person: loadPerson,
-    deal: loadDeal
+    deal: loadDeal,
+    ownOrg: () => orgOfAddress(authStatus().email)
   })
   // Once the QA harness has stood in a calendar it is the only one read, so a calendar cached before the seed cannot hide it.
   const calendar = createCounterpartSource({ events: calendarUpcomingForCoach })
   const harness = createCounterpartSource({ events: async () => host.harnessCalendar() })
   const counterpart: CounterpartSource = {
-    next: (nowMs) => (host.harnessCalendar() ? harness.next(nowMs) : calendar.next(nowMs))
+    next: (nowMs, options) => (host.harnessCalendar() ? harness.next(nowMs, options) : calendar.next(nowMs, options))
   }
   const service = createBriefService({
     brain,
     counterpart,
     coachingAllowed: host.coachingAllowed,
-    callLive: () => recordingStartedAt() !== null,
+    callLive: () => recordingStartedAt() !== null || host.harnessCallLive(),
     store: createBriefCache(host.app.getPath('userData'), host.ownerSession, {
       seal: encryptSecret,
       open: decryptSecret
@@ -92,10 +96,20 @@ export function createProductionBrief(host: ProductionBriefHost): { service: Bri
   return { service, stop }
 }
 
-/** Writes a QA fixture into the brain store of the profile the app was launched with. */
-export async function seedBrainIntoProfile(fixture: QaBrainFixture): Promise<boolean> {
+/**
+ * Writes a QA fixture into the brain store of the profile the app was launched with. Refused unless a profile folder
+ * was given (`ASKTOTO_USERDATA`) and the meetings folder resolves inside it, so it can never reach a real brain.
+ */
+export async function seedBrainIntoProfile(
+  fixture: QaBrainFixture,
+  env: { ASKTOTO_USERDATA?: string } = process.env
+): Promise<boolean> {
+  const profile = env.ASKTOTO_USERDATA?.trim()
+  if (!profile) return false
   const settings = readableSettings()
   if (!settings) return false
+  const inside = relative(resolve(profile), resolve(resolveMeetingsFolder(settings)))
+  if (inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)) return false
   return seedBrainFixture(fixture, {
     writeAccount: (slug, account) => writeAccount(settings, slug, account),
     writePerson: (slug, person) => writePerson(settings, slug, person),

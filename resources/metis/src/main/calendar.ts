@@ -140,9 +140,11 @@ export interface CalendarEventWithSensitivity {
 
 const PUBLIC_MAIL_ORGS = new Set(['gmail', 'googlemail', 'outlook', 'hotmail', 'live', 'yahoo', 'icloud', 'me', 'msn'])
 const EVENT_SELECT = 'subject,start,end,location,isAllDay,onlineMeeting,attendees,sensitivity'
+/** The coach also needs to know which events are off the calendar for the owner; the agenda read does not ask. */
+const COACH_EVENT_SELECT = `${EVENT_SELECT},isCancelled,responseStatus`
 
 /** The organisation part of an address: `ann@mail.acme.com` gives `acme`; a public mail provider gives nothing. */
-function orgOfAddress(address: unknown): string | null {
+export function orgOfAddress(address: unknown): string | null {
   if (typeof address !== 'string') return null
   const domain = address.split('@')[1]?.toLowerCase()
   const labels = domain?.split('.') ?? []
@@ -165,6 +167,12 @@ function toEventWithSensitivity(ev: any): CalendarEventWithSensitivity {
   }
 }
 
+/** A cancelled event, or one the owner declined, is not a meeting to prepare for. */
+const isOffCalendar = (ev: unknown): boolean => {
+  const e = ev as { isCancelled?: unknown; responseStatus?: { response?: unknown } } | null
+  return e?.isCancelled === true || e?.responseStatus?.response === 'declined'
+}
+
 const COACH_HORIZON_MS = 24 * 60 * 60_000
 
 /**
@@ -180,14 +188,16 @@ export async function calendarUpcomingForCoach(nowMs: number): Promise<CalendarE
     const end = new Date(nowMs + COACH_HORIZON_MS).toISOString()
     const url =
       `${GRAPH}/me/calendarView?startDateTime=${encodeURIComponent(start)}&endDateTime=${encodeURIComponent(end)}` +
-      `&$select=${EVENT_SELECT}&$orderby=start/dateTime&$top=25`
+      `&$select=${COACH_EVENT_SELECT}&$orderby=start/dateTime&$top=25`
     const res = await fetch(url, {
       headers: { Authorization: `Bearer ${token}`, Prefer: 'outlook.timezone="UTC"' },
       signal: AbortSignal.timeout(GRAPH_TIMEOUT_MS)
     })
     if (!res.ok) return null
     const data = (await res.json()) as { value?: unknown[] }
-    const events = Array.isArray(data.value) ? data.value.map(toEventWithSensitivity) : []
+    const events = Array.isArray(data.value)
+      ? data.value.filter((ev) => !isOffCalendar(ev)).map(toEventWithSensitivity)
+      : []
     auditLog('calendar.read', { count: events.length }) // metadata only: never the event bodies
     return events.filter((e) => Number.isFinite(e.startMs) && Number.isFinite(e.endMs))
   } catch {

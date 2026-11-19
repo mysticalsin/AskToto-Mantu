@@ -10,13 +10,16 @@ import type { BriefCachePort } from './brief-service'
 /** Only the next few meetings are ever briefed; the oldest go first so the file stays small. */
 const MAX_BRIEFS = 20
 
+/** A saved brief with the guard it was built under. A file from before the guard existed has none and never hits. */
+const SavedSchema = CoachBriefSchema.extend({ guard: z.string().max(200).optional() })
+
 const DocSchema = z
   .object({
     v: z.literal(1),
     partitionId: z.string().regex(/^(?:legacy|[0-9a-f]{24})$/),
     ownerKey: z.string().regex(/^[0-9a-f]{64}$/),
     tenantKey: z.string().regex(/^[0-9a-f]{64}$/),
-    briefs: z.array(CoachBriefSchema).max(MAX_BRIEFS)
+    briefs: z.array(SavedSchema).max(MAX_BRIEFS)
   })
   .strict()
 type Doc = z.infer<typeof DocSchema>
@@ -44,16 +47,21 @@ export function createBriefCacheStore(deps: BriefCacheStoreDeps): BriefCachePort
   })
   const now = deps.now ?? Date.now
   return {
-    async get(meetingKey, freshMs) {
+    async get(meetingKey, freshMs, guard) {
       const result = await core.transact((doc) => {
         const found = doc.briefs.find((b) => b.meetingKey === meetingKey)
-        return { commit: false, value: found && now() - found.refreshedAtMs <= freshMs ? found : null }
+        if (!found || found.guard !== guard || now() - found.refreshedAtMs > freshMs)
+          return { commit: false, value: null }
+        const { guard: _guard, ...brief } = found
+        return { commit: false, value: brief }
       })
       return result.ok ? result.value : null
     },
-    async put(brief: CoachBrief) {
+    async put(brief: CoachBrief, guard: string) {
       await core.transact((doc) => {
-        const briefs = [...doc.briefs.filter((b) => b.meetingKey !== brief.meetingKey), brief].slice(-MAX_BRIEFS)
+        const briefs = [...doc.briefs.filter((b) => b.meetingKey !== brief.meetingKey), { ...brief, guard }].slice(
+          -MAX_BRIEFS
+        )
         return { commit: true, doc: { ...doc, briefs }, value: true }
       })
     }

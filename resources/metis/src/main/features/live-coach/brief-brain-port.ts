@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { AccountEntity, DealEntity, MeetingRef, PersonEntity } from '@shared/brain'
 import type { RecallStatus } from '@shared/contracts/memory-partition'
 import type { Settings } from '@shared/ipc'
@@ -13,12 +14,19 @@ export interface BrainBriefIo {
   accounts(settings: Settings): Promise<AccountEntity[]>
   person(settings: Settings, slug: string): Promise<PersonEntity | null>
   deal(settings: Settings, slug: string): Promise<DealEntity | null>
+  /** The organisation part of the signed-in user's own address; it is never the counterpart. */
+  ownOrg?(): string | null
 }
 
 export type BrainBriefRead = { kind: 'ready'; input: BriefInput } | { kind: 'empty' } | { kind: 'unavailable' }
 
 export interface BrainBriefPort {
   read(query: { meetingKey: string; title: string; orgs: readonly string[] }): Promise<BrainBriefRead>
+  /**
+   * What a saved brief is stored under: the recall status and a digest of the confidential set, so either changing
+   * makes the saved brief stale. Null when the brain cannot answer for the verified owner.
+   */
+  guard(): Promise<string | null>
 }
 
 const norm = (text: string): string =>
@@ -59,6 +67,18 @@ const fileLabel = (file: string): string => file.replace(/\.md$/i, '')
  */
 export function createBrainBriefPort(io: BrainBriefIo): BrainBriefPort {
   return {
+    async guard() {
+      try {
+        const settings = io.settings()
+        if (!settings) return null
+        const status = await io.recallStatus(settings)
+        if (status !== 'ok' && status !== 'partition-empty') return null
+        const files = [...(await io.confidential(settings))].sort()
+        return `${status}:${createHash('sha256').update(JSON.stringify(files)).digest('hex')}`
+      } catch {
+        return null
+      }
+    },
     async read({ meetingKey, title, orgs }) {
       try {
         const settings = io.settings()
@@ -67,7 +87,9 @@ export function createBrainBriefPort(io: BrainBriefIo): BrainBriefPort {
         if (status !== 'ok' && status !== 'partition-empty') return { kind: 'unavailable' }
         if (status === 'partition-empty') return { kind: 'empty' }
         const confidential = await io.confidential(settings)
-        const matched = matchAccount(await io.accounts(settings), title, orgs)
+        const own = io.ownOrg?.()
+        const counterpartOrgs = own ? orgs.filter((o) => o.toLowerCase() !== own.toLowerCase()) : orgs
+        const matched = matchAccount(await io.accounts(settings), title, counterpartOrgs)
         const account = matched ? excludeConfidentialFromEntity(matched, confidential) : null
         if (!account) return { kind: 'empty' }
 
@@ -101,9 +123,10 @@ export function createBrainBriefPort(io: BrainBriefIo): BrainBriefPort {
         const commitments: BriefInput['commitments'] = []
         for (const c of [...people.flatMap((p) => p.commitments), ...deals.flatMap((d) => d.commitments)]) {
           const key = c.text.trim().toLowerCase()
-          if (c.status !== 'open' || seen.has(key)) continue
+          // Only a literal you or them says whose promise it is; any other owner would turn a question around.
+          if (c.status !== 'open' || (c.by !== 'you' && c.by !== 'them') || seen.has(key)) continue
           seen.add(key)
-          commitments.push({ by: c.by === 'you' ? 'you' : 'them', fact: fact(c.text, c.meeting, c.date) })
+          commitments.push({ by: c.by, fact: fact(c.text, c.meeting, c.date) })
         }
         const objections: BriefFact[] = [
           ...people.flatMap((p) => p.stance_trail.filter((s) => s.kind === 'objection')),

@@ -1,4 +1,4 @@
-import type { QaHarness } from './qa-harness'
+import { createQaHarness, type QaHarness } from './qa-harness'
 
 export interface QaHarnessEnv {
   isPackaged: boolean
@@ -7,13 +7,11 @@ export interface QaHarnessEnv {
 }
 
 /**
- * The QA harness exists only in an unpackaged build started with the flag. In every other case the module is never
- * imported, so a packaged build registers none of its channels. `load` is a test seam that stands in for the import.
+ * The QA harness exists only in an unpackaged build started with the flag. The main process is bytecode built, so the
+ * module is imported statically and may ship; this gate is what keeps it unreachable: in every other case no harness
+ * is created and none of its channels is registered. `create` is a test seam.
  */
-export async function loadQaHarness(
-  env: QaHarnessEnv,
-  load: () => Promise<{ createQaHarness(): QaHarness }> = () => import('./qa-harness')
-): Promise<QaHarness | null> {
+export function loadQaHarness(env: QaHarnessEnv, create: () => QaHarness = createQaHarness): QaHarness | null {
   if (env.isPackaged || env.flag !== '1') return null
-  return (await load()).createQaHarness()
+  return create()
 }

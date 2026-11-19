@@ -36,10 +36,12 @@ export interface QaHarness extends QaControls {
    * when the fixture is written, so it stays the same meeting however often the calendar is read.
    */
   calendar(): CalendarEventWithSensitivity[] | null
+  /** True while the harness has lines fed: a call is going, so main builds no brief. */
+  callLive(): boolean
 }
 
 /**
- * QA only. Loaded by dynamic import in an unpackaged build started with the harness flag, never otherwise. Lines are
+ * QA only. Created in an unpackaged build started with the harness flag, never otherwise. Lines are
  * data: nothing here is logged and the harness keeps its own state in memory only. Brain seeding goes through the
  * `seedBrain` the caller passes at register time, into the profile the app was launched with.
  */
@@ -62,6 +64,7 @@ export function createQaHarness(): QaHarness {
       return ok
     },
     calendar: () => (seededAtMs === null ? null : acmeCalendar(seededAtMs)),
+    callLive: () => lines.length > 0,
     state: () => ({ lines, share }),
     register: ({ seedBrain, ...deps }) => {
       seeder = seedBrain

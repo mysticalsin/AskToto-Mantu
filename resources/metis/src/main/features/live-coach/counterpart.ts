@@ -13,7 +13,11 @@ export interface Counterpart {
 }
 
 export interface CounterpartSource {
-  next(nowMs: number): Promise<Counterpart | null>
+  /**
+   * The first meeting that has not started. With `inProgress` (an on-demand ask), the meeting under way is the answer
+   * when nothing else is ahead; the timer never asks for it, so a back-to-back meeting still gets its T-10 brief.
+   */
+  next(nowMs: number, options?: { inProgress?: boolean }): Promise<Counterpart | null>
 }
 
 /** The calendar is asked at most this often; the schedule ticks once a minute. */
@@ -24,7 +28,7 @@ export const isRestricted = (sensitivity: string | null): boolean =>
   sensitivity === 'private' || sensitivity === 'confidential'
 
 /**
- * The next meeting that has not ended, from a calendar read that is reused for a few minutes. An unreadable calendar
+ * The next meeting that has not started, from a calendar read that is reused for a few minutes. An unreadable calendar
  * is no meeting. The key is derived from the start time like the consent key.
  */
 export function createCounterpartSource(deps: {
@@ -32,15 +36,14 @@ export function createCounterpartSource(deps: {
 }): CounterpartSource {
   let cached: { at: number; events: CoachCalendarEvent[] } | null = null
   return {
-    async next(nowMs) {
+    async next(nowMs, options) {
       if (!cached || nowMs - cached.at >= COUNTERPART_REFRESH_MS || nowMs < cached.at) {
         const events = await deps.events(nowMs)
         if (!events) return null
         cached = { at: nowMs, events }
       }
-      const upcoming = cached.events
-        .filter((e) => !e.allDay && e.endMs > nowMs)
-        .sort((a, b) => a.startMs - b.startMs)[0]
+      const open = cached.events.filter((e) => !e.allDay && e.endMs > nowMs).sort((a, b) => a.startMs - b.startMs)
+      const upcoming = open.find((e) => e.startMs > nowMs) ?? (options?.inProgress ? open[0] : undefined)
       if (!upcoming) return null
       return {
         meetingKey: meetingKeyOf(upcoming.startMs),

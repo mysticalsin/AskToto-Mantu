@@ -6,9 +6,9 @@ import type { CounterpartSource } from './counterpart'
 export const BRIEF_CACHE_FRESH_MS = 60_000
 
 export interface BriefCachePort {
-  /** The saved brief for a meeting, or null when none is saved or it is older than `freshMs`. */
-  get(meetingKey: string, freshMs: number): Promise<CoachBrief | null>
-  put(brief: CoachBrief): Promise<void>
+  /** The saved brief for a meeting, or null when none is saved, it is older than `freshMs`, or it was saved under another guard. */
+  get(meetingKey: string, freshMs: number, guard: string): Promise<CoachBrief | null>
+  put(brief: CoachBrief, guard: string): Promise<void>
 }
 
 export interface BriefServiceDeps {
@@ -40,18 +40,21 @@ export function createBriefService(deps: BriefServiceDeps): BriefService {
     if (!deps.coachingAllowed() || deps.callLive()) return UNAVAILABLE
     try {
       const nowMs = deps.now()
-      const next = await deps.counterpart.next(nowMs)
+      const next = await deps.counterpart.next(nowMs, { inProgress: true })
       if (!next || next.restricted) return EMPTY
       if (meetingKey !== undefined && meetingKey !== next.meetingKey) return EMPTY
+      // The saved brief is shown only under the recall status and confidential set it was built with.
+      const guard = await deps.brain.guard()
+      if (guard === null) return UNAVAILABLE
       if (useCache) {
-        const saved = await deps.store.get(next.meetingKey, BRIEF_CACHE_FRESH_MS).catch(() => null)
+        const saved = await deps.store.get(next.meetingKey, BRIEF_CACHE_FRESH_MS, guard).catch(() => null)
         if (saved) return { kind: 'ready', brief: saved }
       }
       const read = await deps.brain.read({ meetingKey: next.meetingKey, title: next.title, orgs: next.orgs })
       if (read.kind !== 'ready') return read.kind === 'empty' ? EMPTY : UNAVAILABLE
       const brief = composeBrief(read.input, nowMs)
       if (briefIsEmpty(brief)) return EMPTY
-      await deps.store.put(brief).catch(() => undefined)
+      await deps.store.put(brief, guard).catch(() => undefined)
       return { kind: 'ready', brief }
     } catch {
       return UNAVAILABLE
