@@ -4,12 +4,14 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { app } from 'electron'
 import { PROVIDER_IDS } from '@shared/providers'
+import { LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE } from '@shared/intelligence-pass'
 import type { StreamHandlers, StreamOptions, StreamHandle } from '../llm/shared'
-import { clearApiKey, getSettings, setSettings } from '../store'
-import { startBackfill, startRebuild } from './ingest'
+import { clearApiKey, getSettings, setApiKey } from '../store'
+import { hasUsableProvider, pickProviderCandidates, startBackfill, startRebuild } from './ingest'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
 import { installSpeechReadPolicy } from './__fixtures__/speech-read-policy'
+import { ON_DEVICE_CHOICES, writeStoredProfile, type OnDeviceChoice } from './__fixtures__/stored-on-device-profile'
 
 vi.mock('electron')
 
@@ -24,10 +26,19 @@ const createStreamMock = vi.hoisted(() =>
 )
 vi.mock('../llm', () => ({ createStream: createStreamMock }))
 
-describe('brain ingest: exclusive local summary with no on-device model (MQA-271, MQA-018 parity)', () => {
+describe('brain ingest: a profile that chose on-device processing never uploads (MQA-271, MQA-018 parity)', () => {
   let userData: string
   let meetingsFolder: string
   let restoreSpeechReadPolicy = (): void => {}
+
+  /** A cloud key is present in every case: the refusal must come from the stored choice, not from a missing key. */
+  const storeProfile = (choice: OnDeviceChoice | null): void => {
+    writeStoredProfile(userData, {
+      meetingsFolder,
+      provider: 'anthropic',
+      ...(choice ? ON_DEVICE_CHOICES[choice] : {})
+    })
+  }
 
   beforeEach(() => {
     restoreSpeechReadPolicy = installSpeechReadPolicy()
@@ -39,23 +50,13 @@ describe('brain ingest: exclusive local summary with no on-device model (MQA-271
       return join(userData, name)
     })
 
-    // Local-only profile: getApiKey() short-circuits on a provider's env var before it reads the temp
-    // profile, so sweep every real *_API_KEY the dev shell might export, or a cloud path could win.
+    // getApiKey() short-circuits on a provider's env var before it reads the temp profile, so sweep every
+    // real *_API_KEY the dev shell might export, then store the one cloud key this profile owns.
     for (const provider of PROVIDER_IDS) clearApiKey(provider)
     for (const name of Object.keys(process.env)) {
       if (name.endsWith('_API_KEY')) vi.stubEnv(name, undefined)
     }
-
-    setSettings({
-      meetingsFolder,
-      provider: 'anthropic',
-      localLlm: {
-        enabled: true,
-        modelId: 'qwen3.5-0.8b',
-        useFor: { suggest: true, summary: true, vision: true },
-        fallback: false
-      }
-    })
+    setApiKey('anthropic', 'fake-anthropic-key')
     writeFileSync(
       join(meetingsFolder, 'local-only.md'),
       '---\ndate: 2026-07-14\n---\nCustomer asked for an offline follow-up next Tuesday.',
@@ -79,22 +80,41 @@ describe('brain ingest: exclusive local summary with no on-device model (MQA-271
     }
   })
 
-  it('refuses to rebuild (never purges) when the profile asks for on-device processing', async () => {
-    // No on-device model ships, so an exclusive-local profile has no usable provider: the rebuild must refuse
-    // before the purge path rather than wipe a brain nothing can recreate.
+  it('control: the same profile with a cloud key and no on-device choice has a provider', () => {
+    storeProfile(null)
+
+    expect(hasUsableProvider(getSettings())).toBe(true)
+    expect(pickProviderCandidates(getSettings()).map((c) => c.provider)).toContain('anthropic')
+  })
+
+  it.each(
+    Object.keys(ON_DEVICE_CHOICES) as OnDeviceChoice[]
+  )('a stored choice of %s leaves the provider list empty even with a cloud key', (choice) => {
+    storeProfile(choice)
+
+    expect(pickProviderCandidates(getSettings())).toEqual([])
+    expect(hasUsableProvider(getSettings())).toBe(false)
+  })
+
+  it.each(
+    Object.keys(ON_DEVICE_CHOICES) as OnDeviceChoice[]
+  )('a rebuild for a stored choice of %s refuses with the plain copy and calls no provider', async (choice) => {
+    storeProfile(choice)
+
     const result = await startRebuild(getSettings())
 
     expect(result.queued).toBe(0)
-    expect(result.error).toMatch(/Métis Local|Connect an AI provider/)
+    expect(result.error).toBe(LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE)
     expect(createStreamMock).not.toHaveBeenCalled()
   })
 
-  it('never falls through to a cloud provider for an exclusive-local-summary profile (privacy invariant)', async () => {
-    // A configured cloud key must NOT rescue an exclusive-local-summary user: that would silently upload a
-    // transcript the user chose to keep on-device.
-    const result = await startRebuild(getSettings())
+  it('a backfill for a stored on-device choice queues nothing and calls no provider', async () => {
+    storeProfile('local summaries')
+
+    const result = await startBackfill(undefined, { trigger: 'user' })
 
     expect(result.queued).toBe(0)
+    expect(result.deferred).toBe('no-provider')
     expect(createStreamMock).not.toHaveBeenCalled()
   })
 })
