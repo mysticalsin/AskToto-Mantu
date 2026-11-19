@@ -58,14 +58,11 @@ export interface CueLine {
   why: string
 }
 
-export interface CoachCue {
+export interface CoachCue extends CueLine {
   id: string
   type: CueType
   key: string
-  text: string
-  chip?: string
-  say?: string
-  why?: string
+  /** The checklist item the cue asks about: set on discovery cues, and `nextStep` on the close cue. */
   item?: ChecklistItem
   createdAtMs: number
   evidenceT: number | null

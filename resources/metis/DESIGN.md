@@ -204,11 +204,14 @@ Home is the one window that composes the person's assistants, conversations and 
 
 Short private cues while the user records a call. The engine is pure and reads the transcript lines the overlay already holds; `src/shared/live-coach/copy.ts` is the single source of every string below.
 
-- **Placement.** Right-edge presentation: a dock panel on the right edge. Top presentation: a one-line strip at the top that expands the same panel below it (`aria-expanded`). Both live inside the overlay window, so they follow Hide from screen capture. No new window, no new view.
-- **One cue.** At most one cue card is visible. It lives 20 s, or until Done or Not useful. The gap between two cues depends on the level: Strict 10 s, Standard 30 s, Gentle 60 s. No level goes under 5 s or over 60 s, and a visible cue gives way when the next one is due. The model check runs every 5 s (Strict), 10 s (Standard) or 15 s (Gentle), never while the previous check is still running. Two Not useful on one cue type mute that type for the meeting.
-- **States.** On, paused (transcript unavailable), paused (quiet), paused (user), off (setting or organisation). Each state has words and an icon, never colour alone. Pausing keeps the checklist and the captured items.
+- **Placement.** Right-edge presentation: a dock panel on the right edge with the cue card, the next question and the follow-ups line. Top presentation: a one-line strip at the top, the chip and the line to say, that expands the same panel below it (`aria-expanded`); Used it and Skip appear once it is expanded. Both live inside the overlay window, so they follow Hide from screen capture. No new window, no new view.
+- **Simplicity.** The checklist, the stage, the talk ratio and the captured items are never shown during a call. They pick the next line and feed the scorecard.
+- **One cue.** At most one cue card is visible: a chip, the line to say in quotes, and a short why. It lives 20 s, or until Used it or Skip. The gap between two cues depends on the level: Strict 10 s, Standard 30 s, Gentle 60 s. No level goes under 5 s or over 60 s, and a visible cue gives way when the next one is due. The model check runs every 5 s (Strict), 10 s (Standard) or 15 s (Gentle), never while the previous check is still running. Two Skips on one cue type mute that type for the meeting.
+- **Next question.** One fixed question for the first item the coach has checked and found still open, never an item it could not check and never the one the visible cue already asks. It shows under Then ask, or under Next question when no cue is visible.
+- **Follow-ups.** When a commitment was captured, a quiet line says how many are saved for after the call.
+- **States.** On, paused (transcript unavailable), paused (quiet), paused (user), off (setting or organisation). Each state has words and an icon, never colour alone. Pausing keeps what the coach has noted.
 - **Quiet.** Cues are allowed during a call. They are held when Quiet mode is Always, when a readable screen share is active, or when text Focus is on.
-- **Keyboard.** Card buttons are real buttons. Enter on the focused card means Done, Escape means Not useful. Nothing in the coach is modal and nothing takes focus on its own.
+- **Keyboard.** Card buttons are real buttons. Enter on the focused card means Used it, Escape means Skip. Nothing in the coach is modal and nothing takes focus on its own.
 - **Motion.** Reduced motion: no slide, fade only, and the 20 s progress hairline is static.
 - **Privacy line.** The panel says it is private while content protection is on, and warns (with a Hide it button) while it is off.
 
@@ -216,22 +219,25 @@ Copy, English in this release:
 
 | Key | Text |
 |---|---|
-| Cue, pace, monologue | You have talked for {n} min. Ask a question and listen. |
-| Cue, pace, share | You are doing most of the talking. Hand over with a question. |
-| Cue, clarity, long | That question was long. Ask it again in one short sentence. |
-| Cue, clarity, check | Not sure it landed? Ask one short question instead. |
-| Cue, commitment, you | Captured your commitment: {text} |
-| Cue, commitment, them | Captured their commitment: {text} |
-| Cue, discovery, context | You have not asked about their context yet. |
-| Cue, discovery, pain | No pain point yet. Ask what is hardest today. |
-| Cue, discovery, impact | No number yet. Ask how much time or money this costs. |
-| Cue, discovery, tools | Ask which tools they use today. |
-| Cue, discovery, stakeholders | Ask who else is involved in the decision. |
-| Cue, discovery, timeline | Ask when they need this by. |
-| Cue, discovery, next step | No next step yet. Agree who does what, and by when. |
-| Cue, close, timed | Five minutes left. Agree the next step: who and when. |
-| Cue, close, untimed | The call is wrapping up. Agree the next step: who and when. |
-| Card buttons | Done / Not useful |
+| Chips | Hand over (pace) / Keep it short (clarity) / Pin a date (commitment) / Go deeper (discovery) / Wrap up (close) |
+| Cue, pace, monologue | Say: What does that look like on your side? Why: You have talked for {n} min. |
+| Cue, pace, share | Say: What is your take on this? Why: You are doing most of the talking. |
+| Cue, clarity, long | Say: Let me put that more simply. Why: That question ran long. |
+| Cue, clarity, check | Say: What is your first reaction? Why: A short question lands better than asking if it was clear. |
+| Cue, commitment, you | Say: When do you need that from me? Why: You promised: {text} |
+| Cue, commitment, them | Say: When could you get that to me? Why: They promised: {text} |
+| Cue, close, timed | Say: Before we wrap up, who does what, and by when? Why: Five minutes left, no next step yet. |
+| Cue, close, untimed | Say: Before we wrap up, who does what, and by when? Why: The call is wrapping up, no next step yet. |
+| Question, context | Tell me about your team and what you do day to day. (Why: Their context has not come up yet.) |
+| Question, pain | What is the hardest part of this today? (Why: No pain point yet.) |
+| Question, impact | How many hours a week does this take? (Why: No number yet.) |
+| Question, tools | Which tools do you use for this today? (Why: Their current tools have not come up yet.) |
+| Question, stakeholders | Who else is involved in this decision? (Why: Nobody else has been named yet.) |
+| Question, timeline | When do you need this in place? (Why: No date yet.) |
+| Question, next step | What should we each do next, and by when? (Why: No next step yet.) |
+| Card buttons | Used it / Skip |
+| Question labels | Then ask (a cue is visible) / Next question (no cue) |
+| Follow-ups | {n} follow-ups saved for after the call / 1 follow-up saved for after the call |
 | Idle | Listening. I will speak up only when it helps. |
 | Paused, transcript | Coach paused: transcript unavailable. Cues come back when the transcript does. |
 | Paused, quiet | Cues are held while Quiet mode is on. |
@@ -241,13 +247,9 @@ Copy, English in this release:
 | Lock | Only you can see this. |
 | Unprotected | Others can see this if you share your screen. (button: Hide it) |
 | Organisation off | Your organisation has turned coaching off. |
-| Panel headings | Talk time / Checklist / Captured / Pains / Tools / People / Commitments |
-| Talk target | Aim for 35 to 50% |
-| Checklist labels | Context / Pain / Impact / Current tools / Stakeholders / Timeline / Next step |
-| Captured, empty | Nothing captured yet. |
-| Strip | {p}% you, {done} of 7, {n} commitments (button: Open coach / Close coach) |
+| Strip | The chip and the line to say, or the idle line (button: Open coach / Close coach) |
 | Settings title | Live coach |
-| Settings description | Short private cues while you record a call, one at a time. Short parts of the transcript go to your company AI to tick the checklist. Nothing is shown to other people on the call. |
+| Settings description | Short private cues while you record a call, one at a time. Short parts of the transcript go to your company AI to check things off. Nothing is shown to other people on the call. |
 | Settings toggle | Live coach |
 | Settings intensity label | How often |
 | Gentle | Gentle: a tip about every minute |
@@ -264,7 +266,7 @@ Copy, English in this release:
 | Action failed | That did not work. Try again. |
 | Scorecard row | Label, level as text and icon, the quote, and a time button (mm:ss) that jumps to the line. A row with no evidence says Not enough evidence and shows no quote. |
 
-The separators in the strip are layout, drawn as separate elements, not typed in strings.
+The say line is set in the serif face, italic, 16 px, between typographic quotes. The chip is a small pill, and the why is 12 px in the secondary ink.
 
 ## Copy
 

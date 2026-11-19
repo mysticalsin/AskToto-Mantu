@@ -5,7 +5,7 @@ import { type ArbiterState, arbiterStep, initialArbiter } from './arbiter'
 import { clarityTrigger } from './clarity'
 import { LOCAL_ITEMS, localChecklist } from './checklist'
 import { detectCommitment } from './commitments'
-import { cueText } from './copy'
+import { cueLine } from './copy'
 import { paceSignals, speechLines } from './pace'
 import {
   CHECKLIST_ITEMS,
@@ -15,6 +15,7 @@ import {
   type CoachCue,
   type CoachIntensity,
   type CoachStatus,
+  type CueLine,
   INTENSITY,
   type TranscriptHealth
 } from './types'
@@ -77,11 +78,12 @@ function statusFor(input: CoachInput): CoachStatus {
 function cue(
   type: CoachCue['type'],
   key: string,
-  text: string,
+  line: CueLine,
   createdAtMs: number,
-  evidenceT: number | null
+  evidenceT: number | null,
+  item?: ChecklistItem
 ): CoachCue {
-  return { id: key, type, key, text, createdAtMs, evidenceT, priority: PRIORITY[type] }
+  return { id: key, type, key, ...line, ...(item ? { item } : {}), createdAtMs, evidenceT, priority: PRIORITY[type] }
 }
 
 interface Ingested {
@@ -124,35 +126,35 @@ function offersFor(
   if (signals.monologueMs > cfg.monologueMs) {
     const minutes = Math.max(1, Math.round(signals.monologueMs / 60_000))
     const key = `pace:mono:${newestT - signals.monologueMs}`
-    offers.push(cue('pace', key, cueText('pace', { minutes }), nowMs, null))
+    offers.push(cue('pace', key, cueLine('pace', { minutes }), nowMs, null))
   }
   if (signals.youShare !== null && signals.youShare > cfg.shareMax) {
     const key = `pace:share:${Math.floor((nowMs - meetingStartMs) / SHARE_MIN_AGE_MS)}`
-    offers.push(cue('pace', key, cueText('pace'), nowMs, null))
+    offers.push(cue('pace', key, cueLine('pace'), nowMs, null))
   }
 
   const clarity = clarityTrigger(speech)
   if (clarity) {
-    const text = cueText('clarity', { clarity: clarity.kind })
-    offers.push(cue('clarity', `clarity:${clarity.t}`, text, clarity.t, clarity.t))
+    const line = cueLine('clarity', { clarity: clarity.kind })
+    offers.push(cue('clarity', `clarity:${clarity.t}`, line, clarity.t, clarity.t))
   }
 
   for (const item of read.added) {
-    const text = cueText('commitment', { by: item.by ?? 'you', text: item.text })
-    offers.push(cue('commitment', `commit:${item.t}`, text, item.t, item.t))
+    const line = cueLine('commitment', { by: item.by ?? 'you', text: item.text })
+    offers.push(cue('commitment', `commit:${item.t}`, line, item.t, item.t))
   }
 
   const planned = plannedEndMs === null ? DEFAULT_PLANNED_MS : plannedEndMs - meetingStartMs
   if (planned > 0 && nowMs - meetingStartMs >= cfg.discoveryAt * planned) {
     const seen = state.arbiter.seenKeys
     const item = CHECKLIST_ITEMS.find((i) => read.checklist[i] === 'open' && !seen.includes(`discovery:${i}`))
-    if (item) offers.push(cue('discovery', `discovery:${item}`, cueText('discovery', { item }), nowMs, null))
+    if (item) offers.push(cue('discovery', `discovery:${item}`, cueLine('discovery', { item }), nowMs, null, item))
   }
 
   if (read.checklist.nextStep !== 'done') {
     const timed = plannedEndMs !== null && plannedEndMs > nowMs && plannedEndMs - nowMs <= CLOSE_WINDOW_MS
     const untimed = plannedEndMs === null && detectNoDecisionEnding(speech.slice(), meetingStartMs, nowMs).honk
-    if (timed || untimed) offers.push(cue('close', 'close', cueText('close', { timed }), nowMs, null))
+    if (timed || untimed) offers.push(cue('close', 'close', cueLine('close', { timed }), nowMs, null, 'nextStep'))
   }
 
   return offers.filter((c) => cfg.shownTypes.includes(c.type))

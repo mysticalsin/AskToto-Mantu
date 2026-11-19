@@ -16,7 +16,7 @@ function runHairline(el: HTMLDivElement | null): void {
   })
 }
 
-/** One plain sentence, large, with two obvious buttons. Enter on the card is Done, Escape is Not useful. */
+/** A chip, the line to say in quotes, a short why and two obvious buttons. Enter on the card is Used it, Escape is Skip. */
 export function CueCard({
   cue,
   onDone,
@@ -44,7 +44,11 @@ export function CueCard({
       }}
       className="no-drag cl-focus fade-up glass-strong relative flex flex-col gap-3 overflow-hidden rounded-[14px] px-4 py-3.5"
     >
-      <p className="text-[16px] font-medium leading-snug text-[color:var(--color-ink)]">{cue.text}</p>
+      <span className="w-fit rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-medium tracking-wide text-[color:var(--color-ink-2)]">
+        {cue.chip}
+      </span>
+      <p className="font-serif text-[16px] italic leading-snug text-[color:var(--color-ink)]">{`“${cue.say}”`}</p>
+      <p className="text-[12px] leading-snug text-[color:var(--color-ink-2)]">{cue.why}</p>
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"

@@ -8,7 +8,9 @@ const mk = (type: CueType, key: string, createdAtMs: number): CoachCue => ({
   id: key,
   type,
   key,
-  text: `text ${key}`,
+  chip: 'Chip',
+  say: `say ${key}`,
+  why: `why ${key}`,
   createdAtMs,
   evidenceT: null,
   priority: PRIORITY[type]

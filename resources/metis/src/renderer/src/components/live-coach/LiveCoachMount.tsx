@@ -3,7 +3,6 @@ import type { LucideIcon } from 'lucide-react'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import type { CoachStatus } from '@shared/live-coach/types'
 import type { LiveCoachApi } from '../../lib/live-coach/use-live-coach'
-import { CueCard } from './CueCard'
 import { LiveCoachPanel } from './LiveCoachPanel'
 import { LiveCoachStrip } from './LiveCoachStrip'
 
@@ -73,8 +72,8 @@ function privacyRow(contentProtection: boolean, onHide: () => void): JSX.Element
 }
 
 /**
- * The coach surface in the overlay column: state line with Pause, the one cue card, then the panel (right edge) or
- * the one-line strip (top), then the privacy line. It is part of the overlay window, so it follows content protection.
+ * The coach surface in the overlay column: state line with Pause, then the panel (right edge: the one cue card, the
+ * next question and the follow-ups line) or the one-line strip (top), then the privacy line. It is part of the overlay window, so it follows content protection.
  */
 export function LiveCoachMount({
   coach,
@@ -87,12 +86,14 @@ export function LiveCoachMount({
 }: LiveCoachMountProps): JSX.Element | null {
   const { state } = coach
   if (!listening || stopping || minimized || state.status === 'off') return null
-  const cue = state.status === 'on' ? state.arbiter.visible : null
   return (
     <section aria-label={LIVE_COACH_COPY.settings.title} className="no-drag flex w-full flex-col gap-2">
       {statusRow(state.status, coach)}
-      {cue && <CueCard key={cue.id} cue={cue} onDone={coach.done} onNotUseful={coach.notUseful} />}
-      {placement === 'top' ? <LiveCoachStrip state={state} /> : <LiveCoachPanel variant="dock" state={state} />}
+      {placement === 'top' ? (
+        <LiveCoachStrip state={state} onDone={coach.done} onNotUseful={coach.notUseful} />
+      ) : (
+        <LiveCoachPanel variant="dock" state={state} onDone={coach.done} onNotUseful={coach.notUseful} />
+      )}
       {privacyRow(contentProtection, onOpenPrivacySettings)}
     </section>
   )

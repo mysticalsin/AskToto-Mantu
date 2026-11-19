@@ -3,7 +3,7 @@
  *
  * Modelled on the translation call: the capability router decides (base tier, a short deadline, a local-only
  * organisation is never sent to the cloud), the shared provider loop runs it, every failure is a typed result and meeting
- * text is never logged. The model only reads: it ticks checklist items and lists captures, each with a quote that the
+ * text is never logged. A connected command line tool answers first, then the company providers. The model only reads: it ticks checklist items and lists captures, each with a quote that the
  * renderer checks against the lines it sent. It writes no cue wording.
  */
 import { CLI_PROVIDER_IDS } from '@shared/ask-routing'
@@ -76,9 +76,11 @@ export function parseCoachReply(reply: string): CoachModelOutput | null {
   return parsed.success ? parsed.data : null
 }
 
-/** The providers in the order the coach tries them. */
+const isCli = (id: ProviderId): boolean => (CLI_PROVIDER_IDS as readonly string[]).includes(id)
+
+/** The providers in the order the coach tries them: a connected command line tool first, then the rest, each in order. */
 export function coachCandidates(candidates: readonly ProviderId[]): ProviderId[] {
-  return [...candidates]
+  return [...candidates.filter(isCli), ...candidates.filter((id) => !isCli(id))]
 }
 
 const NO_PROVIDER_COPY = 'No AI provider is ready for the live coach. Nothing was sent.'

@@ -1,27 +1,57 @@
 import type { ChecklistItem, CueLine, CueType, ScoreDimension, ScoreLevel } from './types'
 
-/** Single source of every Live coach string. The same table is in DESIGN.md. */
+/**
+ * Single source of every Live coach string: the cue card (chip, line to say, why), the next question and the panel.
+ * The same tables are in DESIGN.md.
+ */
 export const LIVE_COACH_COPY = {
+  chips: {
+    pace: 'Hand over',
+    clarity: 'Keep it short',
+    commitment: 'Pin a date',
+    discovery: 'Go deeper',
+    close: 'Wrap up'
+  } satisfies Record<CueType, string>,
+  /** The question for each checklist item: the say line of a discovery cue and the standing "Then ask" line. */
+  ask: {
+    context: 'Tell me about your team and what you do day to day.',
+    pain: 'What is the hardest part of this today?',
+    impact: 'How many hours a week does this take?',
+    tools: 'Which tools do you use for this today?',
+    stakeholders: 'Who else is involved in this decision?',
+    timeline: 'When do you need this in place?',
+    nextStep: 'What should we each do next, and by when?'
+  } satisfies Record<ChecklistItem, string>,
+  discoveryWhy: {
+    context: 'Their context has not come up yet.',
+    pain: 'No pain point yet.',
+    impact: 'No number yet.',
+    tools: 'Their current tools have not come up yet.',
+    stakeholders: 'Nobody else has been named yet.',
+    timeline: 'No date yet.',
+    nextStep: 'No next step yet.'
+  } satisfies Record<ChecklistItem, string>,
   cue: {
-    paceMonologue: 'You have talked for {n} min. Ask a question and listen.',
-    paceShare: 'You are doing most of the talking. Hand over with a question.',
-    clarityLong: 'That question was long. Ask it again in one short sentence.',
-    clarityCheck: 'Not sure it landed? Ask one short question instead.',
-    commitmentYou: 'Captured your commitment: {text}',
-    commitmentThem: 'Captured their commitment: {text}',
-    discovery: {
-      context: 'You have not asked about their context yet.',
-      pain: 'No pain point yet. Ask what is hardest today.',
-      impact: 'No number yet. Ask how much time or money this costs.',
-      tools: 'Ask which tools they use today.',
-      stakeholders: 'Ask who else is involved in the decision.',
-      timeline: 'Ask when they need this by.',
-      nextStep: 'No next step yet. Agree who does what, and by when.'
-    } satisfies Record<ChecklistItem, string>,
-    closeTimed: 'Five minutes left. Agree the next step: who and when.',
-    closeUntimed: 'The call is wrapping up. Agree the next step: who and when.'
+    paceMonologue: { say: 'What does that look like on your side?', why: 'You have talked for {n} min.' },
+    paceShare: { say: 'What is your take on this?', why: 'You are doing most of the talking.' },
+    clarityLong: { say: 'Let me put that more simply.', why: 'That question ran long.' },
+    clarityCheck: {
+      say: 'What is your first reaction?',
+      why: 'A short question lands better than asking if it was clear.'
+    },
+    commitmentYou: { say: 'When do you need that from me?', why: 'You promised: {text}' },
+    commitmentThem: { say: 'When could you get that to me?', why: 'They promised: {text}' },
+    closeTimed: { say: 'Before we wrap up, who does what, and by when?', why: 'Five minutes left, no next step yet.' },
+    closeUntimed: {
+      say: 'Before we wrap up, who does what, and by when?',
+      why: 'The call is wrapping up, no next step yet.'
+    }
   },
-  buttons: { done: 'Done', notUseful: 'Not useful' },
+  buttons: { done: 'Used it', notUseful: 'Skip' },
+  thenAsk: 'Then ask',
+  nextLabel: 'Next question',
+  followUps: '{n} follow-ups saved for after the call',
+  followUpsOne: '1 follow-up saved for after the call',
   idle: 'Listening. I will speak up only when it helps.',
   paused: {
     transcript: 'Coach paused: transcript unavailable. Cues come back when the transcript does.',
@@ -34,33 +64,7 @@ export const LIVE_COACH_COPY = {
   lock: 'Only you can see this.',
   unprotected: { text: 'Others can see this if you share your screen.', button: 'Hide it' },
   orgOff: 'Your organisation has turned coaching off.',
-  headings: {
-    talkTime: 'Talk time',
-    checklist: 'Checklist',
-    captured: 'Captured',
-    pains: 'Pains',
-    tools: 'Tools',
-    people: 'People',
-    commitments: 'Commitments'
-  },
-  talkTarget: 'Aim for 35 to 50%',
-  checklistLabels: {
-    context: 'Context',
-    pain: 'Pain',
-    impact: 'Impact',
-    tools: 'Current tools',
-    stakeholders: 'Stakeholders',
-    timeline: 'Timeline',
-    nextStep: 'Next step'
-  } satisfies Record<ChecklistItem, string>,
-  capturedEmpty: 'Nothing captured yet.',
-  strip: {
-    you: '{p}% you',
-    progress: '{done} of 7',
-    commitments: '{n} commitments',
-    open: 'Open coach',
-    close: 'Close coach'
-  },
+  strip: { open: 'Open coach', close: 'Close coach' },
   settings: {
     title: 'Live coach',
     description:
@@ -166,29 +170,32 @@ function oneLine(text: string): string {
   return text.replace(/\s+/g, ' ').trim()
 }
 
-/** Fixed one-sentence wording for a cue. Never model-written. Always one line and at most 90 characters. */
-export function cueText(type: CueType, detail: CueDetail = {}): string {
+/**
+ * The three parts of a cue card: a chip, the line to say and a short why. Fixed templates, never model-written.
+ * Each part is one line of at most 90 characters.
+ */
+export function cueLine(type: CueType, detail: CueDetail = {}): CueLine {
   const c = LIVE_COACH_COPY.cue
+  const chip = LIVE_COACH_COPY.chips[type]
   switch (type) {
     case 'pace':
-      return detail.minutes === undefined ? c.paceShare : c.paceMonologue.replace('{n}', String(detail.minutes))
+      return detail.minutes === undefined
+        ? { chip, ...c.paceShare }
+        : { chip, say: c.paceMonologue.say, why: c.paceMonologue.why.replace('{n}', String(detail.minutes)) }
     case 'clarity':
-      return detail.clarity === 'long-question' ? c.clarityLong : c.clarityCheck
+      return { chip, ...(detail.clarity === 'long-question' ? c.clarityLong : c.clarityCheck) }
     case 'commitment': {
-      const template = detail.by === 'them' ? c.commitmentThem : c.commitmentYou
-      const room = MAX_CUE_CHARS - template.replace('{text}', '').length
+      const { say, why } = detail.by === 'them' ? c.commitmentThem : c.commitmentYou
+      const room = MAX_CUE_CHARS - why.replace('{text}', '').length
       const text = oneLine(detail.text ?? '')
       const shown = text.length > room ? `${text.slice(0, room - 3).trimEnd()}...` : text
-      return template.replace('{text}', () => shown)
+      return { chip, say, why: why.replace('{text}', () => shown) }
     }
-    case 'discovery':
-      return c.discovery[detail.item ?? 'context']
+    case 'discovery': {
+      const item = detail.item ?? 'context'
+      return { chip, say: LIVE_COACH_COPY.ask[item], why: LIVE_COACH_COPY.discoveryWhy[item] }
+    }
     case 'close':
-      return detail.timed ? c.closeTimed : c.closeUntimed
+      return { chip, ...(detail.timed ? c.closeTimed : c.closeUntimed) }
   }
-}
-
-/** The three parts of a cue card: a chip, the line to say and a short why. Fixed templates, never model-written. */
-export function cueLine(_type: CueType, _detail: CueDetail = {}): CueLine {
-  return { chip: '', say: '', why: '' }
 }
