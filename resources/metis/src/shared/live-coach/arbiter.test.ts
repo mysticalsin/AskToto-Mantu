@@ -43,18 +43,18 @@ describe('arbiter', () => {
     expect(s.feedback.timedOut).toBe(1)
   })
 
-  it('(d) shows a queued cue only after the 90 s gap and only while it is fresh', () => {
+  it('(d) shows a queued cue only after the 30 s gap and only while it is fresh', () => {
     let s = offer(initialArbiter(), [mk('pace', 'p1', T)], T)
-    s = offer(s, [mk('clarity', 'c1', T + 50_000)], T + 50_000)
-    s = tick(s, T + 60_000)
+    s = offer(s, [mk('clarity', 'c1', T + 10_000)], T + 10_000)
+    s = tick(s, T + 25_000)
     expect(s.visible).toBeNull()
     expect(s.queue.map((c) => c.key)).toEqual(['c1'])
-    s = tick(s, T + 90_000)
+    s = tick(s, T + 30_000)
     expect(s.visible?.key).toBe('c1')
 
     let stale = offer(initialArbiter(), [mk('pace', 'p1', T)], T)
-    stale = offer(stale, [mk('clarity', 'c1', T + 30_000)], T + 30_000)
-    stale = tick(stale, T + 90_000)
+    stale = offer(stale, [mk('clarity', 'c1', T + 5_000)], T + 5_000)
+    stale = tick(stale, T + 51_000)
     expect(stale.visible).toBeNull()
     expect(stale.queue).toEqual([])
   })
@@ -66,31 +66,56 @@ describe('arbiter', () => {
     expect(s.queue).toEqual([])
   })
 
-  it('(e) calm waits 180 s and never shows a discovery cue', () => {
+  it('(e) calm waits 60 s and never shows a discovery cue', () => {
     const calm = INTENSITY.calm
     let s = offer(initialArbiter(), [mk('pace', 'p1', T)], T, false, calm)
-    s = offer(s, [mk('close', 'x1', T + 100_000)], T + 100_000, false, calm)
-    s = tick(s, T + 179_000, false, calm)
+    s = offer(s, [mk('close', 'x1', T + 30_000)], T + 30_000, false, calm)
+    s = tick(s, T + 59_000, false, calm)
     expect(s.visible).toBeNull()
-    s = tick(s, T + 180_000 + 1, false, calm)
-    expect(s.visible).toBeNull()
-    s = offer(s, [mk('close', 'x2', T + 181_000)], T + 181_000, false, calm)
-    expect(s.visible?.key).toBe('x2')
+    s = tick(s, T + 60_000, false, calm)
+    expect(s.visible?.key).toBe('x1')
     const only = offer(initialArbiter(), [mk('discovery', 'discovery:impact', T)], T, false, calm)
     expect(only.visible).toBeNull()
     expect(only.queue).toEqual([])
   })
 
-  it('(f) never lets a forged config go under a 90 s gap', () => {
-    const forged = { ...std, minGapMs: 10_000 }
-    let s = offer(initialArbiter(), [mk('pace', 'p1', T)], T, false, forged)
-    s = tick(s, T + 25_000, false, forged)
-    s = offer(s, [mk('clarity', 'c1', T + 50_000)], T + 50_000, false, forged)
-    expect(s.visible).toBeNull()
-    s = tick(s, T + 85_000, false, forged)
-    expect(s.visible).toBeNull()
-    s = tick(s, T + 90_000, false, forged)
+  it('(f) never lets a forged config go under a 5 s gap or over a 60 s gap', () => {
+    const fast = { ...std, minGapMs: 1_000 }
+    let s = offer(initialArbiter(), [mk('pace', 'p1', T)], T, false, fast)
+    s = offer(s, [mk('clarity', 'c1', T + 2_000)], T + 2_000, false, fast)
+    s = tick(s, T + 4_999, false, fast)
+    expect(s.visible?.key).toBe('p1')
+    s = tick(s, T + 5_000, false, fast)
     expect(s.visible?.key).toBe('c1')
+
+    const slow = { ...std, minGapMs: 300_000 }
+    let t = offer(initialArbiter(), [mk('pace', 'p1', T)], T, false, slow)
+    t = offer(t, [mk('clarity', 'c1', T + 30_000)], T + 30_000, false, slow)
+    t = tick(t, T + 59_999, false, slow)
+    expect(t.visible).toBeNull()
+    t = tick(t, T + 60_000, false, slow)
+    expect(t.visible?.key).toBe('c1')
+  })
+
+  it('gives each level its own cue gap and model check interval inside 5 s to 60 s', () => {
+    expect(INTENSITY.hard.minGapMs).toBe(10_000)
+    expect(INTENSITY.standard.minGapMs).toBe(30_000)
+    expect(INTENSITY.calm.minGapMs).toBe(60_000)
+    expect(INTENSITY.hard.checkEveryMs).toBe(5_000)
+    expect(INTENSITY.standard.checkEveryMs).toBe(10_000)
+    expect(INTENSITY.calm.checkEveryMs).toBe(15_000)
+  })
+
+  it('lets the next cue replace a visible one as soon as it is due (strict level)', () => {
+    const hard = INTENSITY.hard
+    let s = offer(initialArbiter(), [mk('pace', 'p1', T)], T, false, hard)
+    s = offer(s, [mk('clarity', 'c1', T + 5_000)], T + 5_000, false, hard)
+    s = tick(s, T + 9_999, false, hard)
+    expect(s.visible?.key).toBe('p1')
+    s = tick(s, T + 10_000, false, hard)
+    expect(s.visible?.key).toBe('c1')
+    expect(s.queue).toEqual([])
+    expect(s.feedback.timedOut).toBe(1)
   })
 
   it('(g) shows the higher priority of two simultaneous offers', () => {

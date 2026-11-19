@@ -300,13 +300,17 @@ describe('useLiveCoach model check', () => {
     expect(latest.state.modelAvailable).toBe(true)
   })
 
-  it('asks at most 4 times in 60 seconds however fast the lines come, and does ask', async () => {
+  it.each([
+    ['standard', 5, 6],
+    ['hard', 10, 12],
+    ['calm', 3, 4]
+  ] as const)('asks at the %s pace in 60 seconds however fast the lines come, and does ask', async (level, min, max) => {
     analyze.mockResolvedValue(OK_EMPTY)
     const lines = [them(SAID, 2 * SECOND)]
-    const m = await start({ settings: READY, lines })
+    const m = await start({ settings: { ...READY, liveCoachIntensity: level }, lines })
     await talk(m, lines, 60)
-    expect(analyze.mock.calls.length).toBeGreaterThanOrEqual(3)
-    expect(analyze.mock.calls.length).toBeLessThanOrEqual(4)
+    expect(analyze.mock.calls.length).toBeGreaterThanOrEqual(min)
+    expect(analyze.mock.calls.length).toBeLessThanOrEqual(max)
   })
 
   it('does not ask without new lines, and asks once for the same lines', async () => {

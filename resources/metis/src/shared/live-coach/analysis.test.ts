@@ -110,10 +110,28 @@ describe('coachWindow', () => {
 })
 
 describe('nextAnalysisDue', () => {
-  const base = { nowMs: 100_000, lastAtMs: 85_000, inFlight: false, newFinalLines: 1, failures: 0, pausedUntilMs: 0 }
+  const base = {
+    nowMs: 100_000,
+    lastAtMs: 85_000,
+    minIntervalMs: 15_000,
+    inFlight: false,
+    newFinalLines: 1,
+    failures: 0,
+    pausedUntilMs: 0
+  }
   it('is due at 15 s and not at 14.9 s', () => {
     expect(nextAnalysisDue(base)).toBe(true)
     expect(nextAnalysisDue({ ...base, nowMs: 99_900 })).toBe(false)
+  })
+  it('follows the level interval: 5 s strict, 10 s standard', () => {
+    expect(nextAnalysisDue({ ...base, minIntervalMs: 5_000, lastAtMs: 95_000 })).toBe(true)
+    expect(nextAnalysisDue({ ...base, minIntervalMs: 5_000, lastAtMs: 95_100 })).toBe(false)
+    expect(nextAnalysisDue({ ...base, minIntervalMs: 10_000, lastAtMs: 90_000 })).toBe(true)
+    expect(nextAnalysisDue({ ...base, minIntervalMs: 10_000, lastAtMs: 90_100 })).toBe(false)
+  })
+  it('never runs faster than every 5 s, whatever the interval asked for', () => {
+    expect(nextAnalysisDue({ ...base, minIntervalMs: 0, lastAtMs: 96_000 })).toBe(false)
+    expect(nextAnalysisDue({ ...base, minIntervalMs: 0, lastAtMs: 95_000 })).toBe(true)
   })
   it('is not due while a call is in flight, with no new lines, or before the pause ends', () => {
     expect(nextAnalysisDue({ ...base, inFlight: true })).toBe(false)
