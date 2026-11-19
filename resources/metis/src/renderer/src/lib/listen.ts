@@ -59,6 +59,7 @@ import {
   type StopDrainCallback,
   type StopDrainOperation
 } from './listen-stop-drain'
+import { stopDrainNoProgressMs } from './stop-drain-policy'
 import {
   createListenAudioChannels,
   playListenChime,
@@ -157,11 +158,6 @@ const WINDOW_SEC = 6
 const MAX_QUEUE = 32
 const PARAKEET_FEED_TIMEOUT_MS = 5000 // a single Parakeet window shouldn't take longer than this to transcribe
 const STOP_FLUSH_ACK_TIMEOUT_MS = 4000
-const NATIVE_STOP_DRAIN_NO_PROGRESS_MS = PARAKEET_FEED_TIMEOUT_MS + 1000
-// Stop-only operational bound, aligned with main/whisper-import.ts's host request timeout. This is not a
-// decode-performance promise or proof that a worker is hung; it only keeps shutdown finite when sealed
-// outstanding work has made no progress for a prolonged period.
-const WHISPER_STOP_DRAIN_NO_PROGRESS_MS = 180_000
 // Cross-line half of the repetition-loop guard (intra-line half = collapseRepeatedPhrase): a looping
 // decoder returns the identical line for window after window; real speech repeats the same normalized
 // line at most once. Two consecutive copies stay, the rest of the run is dropped.
@@ -2596,10 +2592,7 @@ export function useListen(
           (engineRef.current === 'cloud' ? (cloudSttPushesRef.current.get(myEpoch)?.size ?? 0) : 0)
         let leastOutstanding = outstandingWork()
         let lastProgressAt = Date.now()
-        let noProgressMs =
-          engineRef.current === 'parakeet' || engineRef.current === 'apple'
-            ? NATIVE_STOP_DRAIN_NO_PROGRESS_MS
-            : WHISPER_STOP_DRAIN_NO_PROGRESS_MS
+        let noProgressMs = stopDrainNoProgressMs({ engine: engineRef.current, engineUnavailable: false })
         const finishTeardown = (): void => {
           // A new start() ran while we were draining — it already owns the session; do not clobber it.
           if (
@@ -2691,10 +2684,7 @@ export function useListen(
           if (outstanding < leastOutstanding) {
             leastOutstanding = outstanding
             lastProgressAt = Date.now()
-            noProgressMs =
-              engineRef.current === 'parakeet' || engineRef.current === 'apple'
-                ? NATIVE_STOP_DRAIN_NO_PROGRESS_MS
-                : WHISPER_STOP_DRAIN_NO_PROGRESS_MS
+            noProgressMs = stopDrainNoProgressMs({ engine: engineRef.current, engineUnavailable: false })
           } else if (Date.now() - lastProgressAt >= noProgressMs) {
             operation.drainIncomplete = true
             queue.current = []
