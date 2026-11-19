@@ -38,6 +38,7 @@ import { randomBytes } from 'node:crypto'
 import type { StreamCacheUsage } from '@shared/operator'
 import type { ProviderId } from '@shared/providers'
 import { PROVIDERS } from '@shared/providers'
+import { onDeviceSendRefusal } from './on-device-intent'
 import type { CliActionResult, CliInstallResult, CliSessionVerdict } from '@shared/ipc'
 import { managedCliEntry, managedCliCommand, installManagedCli, requireManagedNodePath } from './cli-installer'
 import { classifyExhaustion } from './llm/exhaustion'
@@ -651,6 +652,11 @@ export function runCliStream(opts: RunCliStreamOpts): { abort: () => void } {
       return
     }
 
+    const refusal = onDeviceSendRefusal() // re-read after the binary / sandbox awaits
+    if (refusal) {
+      await cleanup()
+      return fail(refusal)
+    }
     const args = cfg.buildArgs({ model: opts.model })
     let spawnTarget: {
       command: string
