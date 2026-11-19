@@ -93,10 +93,10 @@ describe('Settings > AI has no Local AI', () => {
     expect(html).toContain('aria-label="Speaker identification (beta)"')
   })
 
-  it('offers Save voiceprints, off, on a fresh install and says voiceprints from earlier versions are kept', () => {
+  it('offers Save voiceprints, off, on a fresh install and says voices saved earlier are kept', () => {
     const html = render('ai', { speakerId: DEFAULT_SETTINGS.speakerId })
     expect(html).toContain('aria-checked="false" aria-label="Save voiceprints"')
-    expect(html).toContain('Voiceprints saved by earlier versions are kept and still used.')
+    expect(html).toContain('Voices saved earlier are kept and still used.')
   })
 
   it('hides Save voiceprints while speaker identification is off', () => {
