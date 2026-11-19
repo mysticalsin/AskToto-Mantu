@@ -351,8 +351,8 @@ function completeLiveSpeakerReceipt(startedAt: number): void {
   if (!receipt || receipt.closedAt === undefined || !receipt.savedFile) return
 
   // Delete before any fallible work: duplicate saves/stops cannot replay the capability or snapshot a
-  // replacement. snapshotSession flushes the qualified operator buffer only under the save-voiceprints opt-in,
-  // which speaker-id.ts enforces; encrypting that store remains Task 7-P3.
+  // replacement. snapshotSession learns the owner's print only with the owner's consent and a confirmed owner
+  // voice, which speaker-id.ts enforces.
   liveSpeakerReceipts.delete(startedAt)
   let snapshot: SpeakerEnrollmentSnapshot | null = null
   let merged = new Map<string, string>()
@@ -373,7 +373,7 @@ function completeLiveSpeakerReceipt(startedAt: number): void {
     disposeSpeakerKey(receipt.key)
   }
 
-  void persistMeetingPrints(receipt.savedFile, prints) // kept only under the opt-in, for a later rename in Review
+  void persistMeetingPrints(receipt.savedFile, prints) // the store is off: nothing is kept, and an old file is swept
   // Both rewrite the saved file, so the name backfill starts only once the label refinement has settled.
   void refineSavedSpeakerLabels(speakerRefineDeps, receipt.savedFile, merged)
     .catch((error) => warnSpeakerFailure('post-save speaker refinement failed', error))

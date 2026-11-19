@@ -36,13 +36,16 @@ export type SpeakerIdSettings = z.infer<typeof SpeakerIdSettingsSchema>
 
 export const DEFAULT_SPEAKER_ID_SETTINGS: SpeakerIdSettings = SpeakerIdSettingsSchema.parse(undefined)
 
-/** Consent and Voice memory as the app reads them. The managed lock is applied in the build stage. */
+/**
+ * Consent and Voice memory as the app reads them. A managed policy (a locked `speakerId`) may hold either one off but
+ * can never grant consent or turn Voice memory on, so while managed both read as off, whatever value it carries.
+ */
 export function effectiveSpeakerPolicy(
   settings: SpeakerIdSettings,
-  _managed: boolean
+  managed: boolean
 ): { ownerVoiceConsented: boolean; voiceMemory: boolean } {
   return {
-    ownerVoiceConsented: settings.ownerVoice.consent === 'granted',
-    voiceMemory: settings.voiceMemory
+    ownerVoiceConsented: !managed && settings.ownerVoice.consent === 'granted',
+    voiceMemory: !managed && settings.voiceMemory
   }
 }

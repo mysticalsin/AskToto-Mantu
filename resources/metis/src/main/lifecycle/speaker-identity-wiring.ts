@@ -6,6 +6,7 @@
 import { join } from 'node:path'
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { app } from 'electron'
+import { effectiveSpeakerPolicy } from '@shared/speaker-settings'
 import type { TranscriptLine } from '@shared/transcript-line'
 import { authStatus, getGraphToken, requireAuth } from '../auth'
 import { enqueueIngest } from '../brain/ingest'
@@ -37,11 +38,17 @@ export interface SpeakerIdentityWiringDeps {
   warn(message: string, error: unknown): void
 }
 
-/** The two save gates of the speaker identifier. A managed lock that holds saving off wins over the explicit tick. */
-export function speakerPolicyGates(): Pick<SpeakerIdDeps, 'canSaveVoiceprints' | 'explicitSaveBlocked'> {
+/**
+ * The policy gates of the speaker identifier: the owner's consent and Voice memory, read from the settings at every
+ * use. A managed policy may hold either off but can never grant consent or turn Voice memory on, so a locked
+ * `speakerId` reads as no consent and Voice memory off, whatever value the policy carries.
+ */
+export function speakerPolicyGates(): Pick<SpeakerIdDeps, 'ownerVoiceConsented' | 'voiceMemoryOn' | 'audit'> {
+  const policy = () => effectiveSpeakerPolicy(getSettings().speakerId, getLockedKeys().includes('speakerId'))
   return {
-    canSaveVoiceprints: () => getSettings().speakerId.saveVoiceprints,
-    explicitSaveBlocked: () => getLockedKeys().includes('speakerId') && !getSettings().speakerId.saveVoiceprints
+    ownerVoiceConsented: () => policy().ownerVoiceConsented,
+    voiceMemoryOn: () => policy().voiceMemory,
+    audit: auditLog
   }
 }
 
@@ -50,8 +57,8 @@ export function createSpeakerIdentityWiring(deps: SpeakerIdentityWiringDeps) {
   const prints = createMeetingPrintsStore({
     path: () => join(app.getPath('userData'), MEETING_PRINTS_FILE),
     seal: { encrypt: encryptSecret, decrypt: decryptSecret },
-    // Read the settings directly: the off switch sweep below runs inside the policy that `speakerEnabled` applies.
-    enabled: () => getSettings().speakerId.enabled && saveVoiceprints(),
+    // Meeting voice data is no longer kept: with the store off, the sweep below removes any file an earlier version left.
+    enabled: () => false,
     now: () => Date.now(),
     warn: (message) => mainLog.warn(`[speaker-identity] ${message}`)
   })

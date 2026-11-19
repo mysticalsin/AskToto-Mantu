@@ -12,7 +12,7 @@
  *
  * Moved out of main/index.ts with its collaborators injected, so the sequence is testable on its own.
  */
-import { applySpeakerNames, clusterNamePairsFromAlignment, type VttEntry } from '@shared/transcript-align'
+import { applySpeakerNames, type VttEntry } from '@shared/transcript-align'
 import type { Settings } from '@shared/ipc'
 import type { TranscriptLine } from '@shared/transcript-line'
 import type { SpeakerEnrollmentSnapshot, SpeakerId } from './speaker-id'
@@ -40,7 +40,7 @@ export interface SpeakerBackfillDeps {
   speakerId(): SpeakerId
   /** The speaker identifier only if it already exists. */
   existingSpeakerId(): SpeakerId | null
-  audit(event: 'transcript.speakers_backfilled' | 'speaker.auto_enrolled', data: Record<string, number>): void
+  audit(event: 'transcript.speakers_backfilled', data: Record<string, number>): void
   warn(message: string, error: unknown): void
   logFailure(error: unknown): void
 }
@@ -68,29 +68,16 @@ export function createSpeakerBackfill(
       // The fetch above can take a while, so the names are applied to the lines as they are when the write happens
       // (a rename made meanwhile stays), not to the ones read before it.
       let named = 0
-      let clusterNamePairs: ReturnType<typeof clusterNamePairsFromAlignment> = []
       const result = await deps.updateTranscript(settings, safeName, (current) => {
         const applied = applySpeakerNames(current, fetched.entries, options)
         named = applied.named
-        if (named === 0) return null
-        clusterNamePairs = clusterNamePairsFromAlignment(current, applied.lines)
-        return applied.lines
+        return named === 0 ? null : applied.lines
       })
       if (!result.ok) return { ok: false, error: result.error }
       if (named === 0) return { ok: true, named: 0 }
 
-      // Enrollment is authorized only by the one-shot snapshot from this exact closed+saved live owner,
-      // and only after the renamed transcript is durable. Manual/no-token backfill may still improve text
-      // names but can never persist a voiceprint from legacy or another meeting's buffers.
-      if (snapshot && clusterNamePairs.length && deps.speakerEnabled()) {
-        try {
-          const enrolled = deps.speakerId().enrollFromSnapshot(snapshot, clusterNamePairs)
-          if (enrolled) deps.audit('speaker.auto_enrolled', { enrolled })
-        } catch (error) {
-          deps.warn('auto-enroll failed', error)
-        }
-      }
-
+      // A name resolved from the meeting's own transcript labels the saved lines and nothing else: it never becomes a
+      // voiceprint of that person.
       deps.audit('transcript.speakers_backfilled', { named })
       // Re-run extraction now that the saved transcript names real speakers: the brain prompt already
       // attributes commitments to "you"/"them"/a name when the speaker is clear (see shared/brain.ts).
@@ -100,8 +87,7 @@ export function createSpeakerBackfill(
       deps.logFailure(e)
       return { ok: false, error: 'Could not backfill speaker names.' }
     } finally {
-      // enrollFromSnapshot is one-shot. An empty attempt consumes it on every early return/failure and is
-      // harmless after a successful enrollment already consumed the capability.
+      // The one-shot token is consumed on every path; nothing is ever enrolled from it.
       if (snapshot) {
         try {
           deps.existingSpeakerId()?.enrollFromSnapshot(snapshot, [])

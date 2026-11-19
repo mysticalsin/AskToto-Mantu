@@ -245,6 +245,10 @@ export type AuditEvent =
   // were deleted (a count). Never a name.
   | 'speaker.renamed'
   | 'speaker.voice_deleted'
+  // Voiceprint store (ids, decisions and counts only, never a name or a vector): a voice from an earlier version was
+  // moved to the per-person list or decided on, and the owner's own voiceprint was learned or deleted.
+  | 'voiceprint.migration'
+  | 'voiceprint.owner'
   | 'brain.commitment.settled'
   | 'brain.deal.outcome'
   | 'brain.deal.decision'

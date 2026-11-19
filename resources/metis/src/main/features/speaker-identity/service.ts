@@ -65,11 +65,7 @@ export function createSpeakerIdentityService(deps: SpeakerIdentityDeps): Speaker
     if (!outcome.ok) return { ok: false, reason: outcome.reason === 'invalid-name' ? 'invalid' : 'unknown-speaker' }
     deps.audit('speaker.renamed', { lines: 0, remembered: outcome.remembered ? 1 : 0 })
     const blocked: SpeakerRememberBlocked | undefined =
-      outcome.reason === 'need-more-speech' || outcome.reason === 'saving-off'
-        ? outcome.reason
-        : remember && !outcome.remembered
-          ? 'no-voice-data'
-          : undefined
+      outcome.reason === 'others-not-remembered' ? 'saving-off' : undefined
     return {
       ok: true,
       renamedLines: 0,
