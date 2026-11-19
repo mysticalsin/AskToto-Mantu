@@ -117,7 +117,7 @@ describe('sidecar boot reaper proof helpers', () => {
     expect(observedReapedOrphan(records, 4242, () => true)).toBeNull()
   })
 
-  it('ships when the stand-in proof passes and the real llama-server variant is externally blocked', () => {
+  it('ships when the stand-in proof passes and the legacy-orphan row is externally blocked', () => {
     const standIn = summarizeProof({
       kind: 'stand-in-registry',
       result: 'pass',
@@ -129,8 +129,8 @@ describe('sidecar boot reaper proof helpers', () => {
       events: { 'sidecar.reaped': 1 },
       processes: { beforeKill: {}, afterReaper: {} }
     })
-    const realLlama = summarizeProof({
-      kind: 'real-llama-server',
+    const legacyOrphan = summarizeProof({
+      kind: 'legacy-orphan',
       result: 'BLOCKED_EXTERNAL',
       failures: ['Seed the packaged local model assets.'],
       unblock: 'Seed the packaged local model assets.',
@@ -141,9 +141,9 @@ describe('sidecar boot reaper proof helpers', () => {
       processes: { beforeKill: null, afterReaper: null }
     })
 
-    expect(combinedReport(standIn, realLlama)).toMatchObject({
+    expect(combinedReport(standIn, legacyOrphan)).toMatchObject({
       result: 'pass',
-      externalBlockers: [{ kind: 'real-llama-server', unblock: 'Seed the packaged local model assets.' }]
+      externalBlockers: [{ kind: 'legacy-orphan', unblock: 'Seed the packaged local model assets.' }]
     })
   })
 
@@ -270,41 +270,30 @@ describe('sidecar boot reaper proof helpers', () => {
     })
   })
 
-  it('exits 2 for a BLOCKED_EXTERNAL real llama-server row only under --require-real-llama', () => {
+  it('exits 2 for a BLOCKED_EXTERNAL legacy-orphan row only under --require-real-llama', () => {
     const blocked = combinedReport(
       proof('stand-in-registry', 'pass'),
-      proof('real-llama-server', 'BLOCKED_EXTERNAL', 'Seed the packaged local model assets.'),
-      proof('legacy-orphan', 'pass')
+      proof('legacy-orphan', 'BLOCKED_EXTERNAL', 'Seed the packaged local model assets.')
     )
     expect(blocked.result).toBe('pass')
     expect(exitCodeFor(blocked)).toBe(0)
     expect(exitCodeFor(blocked, { requireRealLlama: false })).toBe(0)
     expect(exitCodeFor(blocked, { requireRealLlama: true })).toBe(2)
 
-    const allPass = combinedReport(
-      proof('stand-in-registry', 'pass'),
-      proof('real-llama-server', 'pass'),
-      proof('legacy-orphan', 'pass')
-    )
+    const allPass = combinedReport(proof('stand-in-registry', 'pass'), proof('legacy-orphan', 'pass'))
     expect(exitCodeFor(allPass, { requireRealLlama: true })).toBe(0)
 
     // A failing row is a FAIL with or without the flag, never a PRECONDITION.
-    const failed = combinedReport(
-      proof('stand-in-registry', 'pass'),
-      proof('real-llama-server', 'BLOCKED_EXTERNAL', 'Seed the packaged local model assets.'),
-      proof('legacy-orphan', 'fail')
-    )
+    const failed = combinedReport(proof('stand-in-registry', 'pass'), proof('legacy-orphan', 'fail'))
     expect(exitCodeFor(failed, { requireRealLlama: true })).toBe(1)
     expect(exitCodeFor(failed)).toBe(1)
   })
 
-  it('keeps the macOS candidate lane non-zero unless the legacy-orphan row also passes under --require-real-llama', () => {
+  it('keeps the macOS candidate lane non-zero unless the legacy-orphan row passes under --require-real-llama', () => {
     const standIn = proof('stand-in-registry', 'pass')
-    const realLlama = proof('real-llama-server', 'pass')
 
     const legacyBlocked = combinedReport(
       standIn,
-      realLlama,
       proof('legacy-orphan', 'BLOCKED_EXTERNAL', 'Seed the packaged llama-server and local model assets.')
     )
     expect(legacyBlocked.result).toBe('pass')
@@ -312,11 +301,11 @@ describe('sidecar boot reaper proof helpers', () => {
     // Without the flag (packaged-smoke) the blocked row stays PASS-with-BLOCKED_EXTERNAL.
     expect(exitCodeFor(legacyBlocked)).toBe(0)
 
-    const legacyFailed = combinedReport(standIn, realLlama, proof('legacy-orphan', 'fail'))
+    const legacyFailed = combinedReport(standIn, proof('legacy-orphan', 'fail'))
     expect(legacyFailed.result).toBe('fail')
     expect(exitCodeFor(legacyFailed, { requireRealLlama: true })).toBe(1)
 
-    const legacyMissing = combinedReport(standIn, realLlama)
+    const legacyMissing = combinedReport(standIn)
     expect(exitCodeFor(legacyMissing, { requireRealLlama: true })).toBe(2)
     expect(exitCodeFor(legacyMissing)).toBe(0)
   })
@@ -413,25 +402,23 @@ describe('sidecar boot reaper proof helpers', () => {
     ).toBe(false)
   })
 
-  it('reports the Windows shape as PASS exactly when the stand-in passes, listing both macOS-only rows as blockers', () => {
-    const realLlama = proof('real-llama-server', 'BLOCKED_EXTERNAL', 'Seed the packaged local model assets.')
+  it('reports the Windows shape as PASS exactly when the stand-in passes, listing the macOS-only row as a blocker', () => {
     const legacy = proof(
       'legacy-orphan',
       'BLOCKED_EXTERNAL',
       'Run the legacy-orphan proof on a macOS hosted runner; it is macOS-only.'
     )
-    const passing = combinedReport(proof('stand-in-registry', 'pass'), realLlama, legacy)
+    const passing = combinedReport(proof('stand-in-registry', 'pass'), legacy)
     expect(passing).toMatchObject({
       schema: 3,
       result: 'pass',
       proofs: { legacyOrphan: { kind: 'legacy-orphan', result: 'BLOCKED_EXTERNAL' } },
       externalBlockers: [
-        { kind: 'real-llama-server', unblock: 'Seed the packaged local model assets.' },
         { kind: 'legacy-orphan', unblock: 'Run the legacy-orphan proof on a macOS hosted runner; it is macOS-only.' }
       ]
     })
     expect(exitCodeFor(passing)).toBe(0)
-    const failing = combinedReport(proof('stand-in-registry', 'fail'), realLlama, legacy)
+    const failing = combinedReport(proof('stand-in-registry', 'fail'), legacy)
     expect(failing.result).toBe('fail')
     expect(exitCodeFor(failing)).toBe(1)
   })

@@ -57,7 +57,6 @@ function importManagerCallback(text: string, name: string): string {
 
 describe('import-memory pressure contract', () => {
   it('has no unattended local-start entry point left in main, and the background caption still defers', () => {
-    const rendererPrewarm = between(index, 'ipcMain.handle(IPC.localPrewarm', '// --- Screen capture ---')
     const backgroundVlm = between(screenPreprocess, 'if (!text) {', 'if (!text) return')
     const backgroundVlmStart = between(
       screenPreprocess,
@@ -65,7 +64,7 @@ describe('import-memory pressure contract', () => {
       'async function describeForWindow'
     )
 
-    expect(rendererPrewarm).not.toMatch(/prewarmLocal|ensureLocalRuntimeStarted/)
+    expect(index).not.toContain('IPC.localPrewarm')
     expect(index).not.toMatch(/prewarmLocal\(|ensureLocalRuntimeStarted\(|warmLocalIfReady/)
     expect(index).not.toContain('Overlap local sidecar start')
     expectBefore(backgroundVlm, 'allowSpeculativeLocalWork?.() === false', 'describeOnce(shot.image)')

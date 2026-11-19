@@ -245,7 +245,7 @@ describe('schedulerVerdict', () => {
 
 describe('verdict and the positive control', () => {
   it('is PRECONDITION (exit 2), never PASS, when no app path started the model', () => {
-    const control = blockedControl(['window.toto.localPrewarm', 'window.toto.ask (suggest, local route)'])
+    const control = blockedControl(['window.toto.ask (suggest, local route)'])
     expect(control).toMatchObject({ status: 'BLOCKED_EXTERNAL', censusMeaningful: false })
     expect(control.note).toMatch(/120-s census could not be shown to be meaningful/)
     expect(verdict({ failures: [], preconditions: [], control })).toEqual({ result: 'PRECONDITION', exitCode: 2 })
@@ -253,7 +253,7 @@ describe('verdict and the positive control', () => {
   })
 
   it('is PASS only with no failure, no precondition and a control that observed llama-server', () => {
-    const control = { status: 'PASS', path: 'window.toto.localPrewarm' }
+    const control = { status: 'PASS', path: 'window.toto.ask (suggest, local route)' }
     expect(verdict({ failures: [], preconditions: [], control })).toEqual({ result: 'PASS', exitCode: 0 })
     expect(verdict({ failures: [], preconditions: ['boot 1: the census never saw the main process'], control })).toEqual({ result: 'PRECONDITION', exitCode: 2 })
     expect(verdict({ failures: ['boot 1: the exhausted record changed'], preconditions: [], control: blockedControl([]) })).toEqual({ result: 'FAIL', exitCode: 1 })
@@ -263,7 +263,7 @@ describe('verdict and the positive control', () => {
     const report = JSON.stringify({
       ledger: ledgerVerdict(seeded(), [{ index: indexAfter({ ...unackedOk, ...eligibleOk }), extractionSha256: 'a'.repeat(64) }]),
       boots: bootVerdict([{ boot: 1, census: initialCensus(NOW), audit: null, quit: { outcome: 'clean' } }]),
-      control: blockedControl(['window.toto.localPrewarm'])
+      control: blockedControl(['window.toto.ask (suggest, local route)'])
     })
     for (const file of [...Object.values(STATE_FILES), UNACKED_SLUG]) expect(report).not.toContain(file)
   })

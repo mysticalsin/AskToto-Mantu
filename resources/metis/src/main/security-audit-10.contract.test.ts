@@ -385,11 +385,7 @@ describe('AUDIT-10 — outbound IPC caps sit in front of the network', () => {
 })
 
 describe('AUDIT-10 — remaining disk/network IPC is SSO-gated', () => {
-  it('localPrewarm, prewarmCapture, rendererCrash, and update channels require a session', () => {
-    const prewarm = sliceBetween('ipcMain.handle(IPC.localPrewarm', 'ipcMain.handle(IPC.captureScreen')
-    expect(prewarm).toMatch(/if \(!requireAuth\(\)\) return/)
-    expect(prewarm).not.toMatch(/LocalPrewarmPayloadSchema/)
-
+  it('prewarmCapture, rendererCrash, and update channels require a session', () => {
     const captureWarm = sliceBetween('ipcMain.handle(IPC.prewarmCapture', 'ipcMain.handle(IPC.screenContext')
     expect(captureWarm).toMatch(/if \(!requireAuth\(\)\) return/)
     expect(captureWarm.indexOf('if (!requireAuth()) return')).toBeLessThan(captureWarm.indexOf('prewarmCapture()'))

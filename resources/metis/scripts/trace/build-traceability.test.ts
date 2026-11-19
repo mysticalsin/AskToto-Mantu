@@ -51,8 +51,8 @@ function copyScopedSourceTree(): {
     copyFileSync(source, destination)
   }
   const references = actual.source_reference_observations.map((observation) => observation.reference_path)
-  expect(references).toHaveLength(4)
-  expect(new Set(references).size).toBe(4)
+  expect(references).toHaveLength(3)
+  expect(new Set(references).size).toBe(3)
   for (const reference of references) {
     expect(
       actual.reviewed_scopes.filter((scope) => scope.path === reference && scope.exists && scope.readable)
