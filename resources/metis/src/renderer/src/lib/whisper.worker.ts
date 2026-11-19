@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
 import { pipeline, env } from '@huggingface/transformers'
 import { shouldUseBundledAsr } from './asr-offline'
-import { BUNDLE_REPAIR } from '@shared/bundle-response'
+import { BUNDLE_REPAIR_MEETING } from '@shared/bundle-response'
 import { detectLanguage, LANGUAGE_NAMES } from '@shared/lang-id'
 
 // Model source + offline behavior.
@@ -265,7 +265,7 @@ self.onmessage = async (e: MessageEvent): Promise<void> => {
       post({
         type: 'error',
         message: bundled
-          ? BUNDLE_REPAIR
+          ? BUNDLE_REPAIR_MEETING
           : 'Could not load the transcription model. Check your internet connection and try Listen again.'
       })
     } finally {

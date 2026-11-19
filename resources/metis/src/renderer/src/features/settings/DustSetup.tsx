@@ -45,7 +45,7 @@ import {
 } from './dust-setup-calls'
 import { DUST_DISCONNECT_CONFIRMATION, DUST_REMOVE_KEY_CONFIRMATION } from './settings-confirmations'
 import { dustDisconnectPatch } from './dust-disconnect'
-import { dustAgentLabel } from './dust-agent-label'
+import { dustAgentLabel, dustAgentMissingFallback } from './dust-agent-label'
 
 export function DustSetup({
   settings,
@@ -877,8 +877,8 @@ export function DustSetup({
               : err && keySaved && hasWs
                 ? err
                 : connected
-                  ? `Connected. Base agent: ${dustAgentLabel(agents, agent, 'not found in this workspace')}. Thinking agent: ${
-                      thinkAgent ? dustAgentLabel(agents, thinkAgent, 'not found in this workspace') : 'same as base'
+                  ? `Connected. Base agent: ${dustAgentLabel(agents, agent, dustAgentMissingFallback(agents))}. Thinking agent: ${
+                      thinkAgent ? dustAgentLabel(agents, thinkAgent, dustAgentMissingFallback(agents)) : 'same as base'
                     }.`
                   : loading && keySaved && hasWs
                     ? 'Checking Dust connection…'

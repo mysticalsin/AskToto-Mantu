@@ -14,6 +14,8 @@ export interface AnswerState {
   streaming: boolean
   /** Missing is legacy/unspecified; only the current request's successful terminal event is complete. */
   completion?: 'pending' | 'complete' | 'incomplete'
+  /** True only when the person pressed Stop (or Escape) on this run; an app-made cancel leaves it unset. */
+  stoppedByUser?: boolean
   error: string | null
   prompt: string
   // User-facing header (the claim/question being asked). The `prompt` is the engineered scaffold that
@@ -45,6 +47,8 @@ export interface AnswerState {
 
 /** How the card on screen ended, as the Answer component reads it. */
 export function answerEnding(answer: AnswerState | null | undefined): AnswerState['completion'] | 'stopped' {
+  if (answer?.completion === 'incomplete' && answer.stoppedByUser && !answer.error && !answer.streaming)
+    return 'stopped'
   return answer?.completion
 }
 

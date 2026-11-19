@@ -147,8 +147,8 @@ export const Answer = memo(function Answer({
   askId?: string
   /** The right-edge dock has a fixed narrow reading surface; its footer must wrap inside that surface. */
   variant?: 'default' | 'sidecar'
-  /** How the run ended (AnswerState.completion); 'incomplete' without an error means the person stopped it. */
-  completion?: 'pending' | 'complete' | 'incomplete'
+  /** How the run ended (answerEnding): 'stopped' is a stop the person asked for; 'incomplete' without an error is a cancel the app made. */
+  completion?: 'pending' | 'complete' | 'incomplete' | 'stopped'
 }): JSX.Element {
   const [copied, flashCopied] = useFlash(1500)
   const [copyError, setCopyError] = useState<string | null>(null)
@@ -281,17 +281,22 @@ export const Answer = memo(function Answer({
   // the configured provider is visible instead of silent, and a request streaming under a stale previous
   // answer still says who is working on it.
   // A run the person stopped is never credited as an answer: only a finished one reads "Answered by".
-  const stopped = completion === 'incomplete' && !streaming && !error
+  const stopped = completion === 'stopped' && !streaming && !error
+  const partial = completion === 'incomplete' && !streaming && !error
   const attribution =
-    who || stopped ? (
+    who || stopped || partial ? (
       <div
         role={stopped ? 'status' : undefined}
         className="flex items-center gap-1.5 text-[11px] text-[color:var(--color-ink-3)]"
       >
         {streaming ? (
           <AgentStatus kind="working" size="inline" caption />
-        ) : stopped ? (
-          'Stopped. Partial answer.'
+        ) : stopped || partial ? (
+          stopped ? (
+            'Stopped. Partial answer.'
+          ) : (
+            'Partial answer.'
+          )
         ) : (
           <>
             <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-accent)]" />

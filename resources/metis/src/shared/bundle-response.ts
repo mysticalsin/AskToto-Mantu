@@ -17,9 +17,11 @@ export const BUNDLE_DISK = 'Could not save the files. Check disk space and try a
 
 /** A signed installation is immutable, so a missing built-in payload is not a network retry. Plain words, one step. */
 export const BUNDLE_REPAIR =
-  'Speech is not available right now, so this meeting will not be transcribed. Everything else in Métis still works. Restart Métis to try again.'
+  'Speech files are damaged. Reinstall Métis from the official installer. Everything else still works.'
 
-export const BUNDLE_REPAIR_MEETING = BUNDLE_REPAIR
+/** The same repair state as a meeting banner: no restart promise, because a damaged install fails after every restart. */
+export const BUNDLE_REPAIR_MEETING =
+  'Speech is unavailable for this meeting. Reinstall Métis from the official installer. Everything else still works.'
 
 export const BUNDLE_SPEECH_STOPPED = 'Speech download stopped. Check your connection, then Try again.'
 const SPEECH_TAMPER = 'The speech files did not check out. Try again.'
