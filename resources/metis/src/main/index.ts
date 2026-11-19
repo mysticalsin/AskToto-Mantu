@@ -7504,7 +7504,7 @@ function registerIpc(): void {
               ? createBrainContextEnvelope(owner, hit)
               : unavailableBrainContextEnvelope(owner)
           })()
-          const wait = contextWaitCapMs(cli ? 'cli' : '', req.mode)
+          const wait = contextWaitCapMs(cli ? 'cli' : '', req.mode) // also when local outranks the CLI: see its doc
           brain.set((await raceContextWait(proofs, wait)) ?? unavailableBrainContextEnvelope(owner))
         } catch (err) {
           if (held) brain.set(unavailableBrainContextEnvelope(held))

@@ -148,8 +148,7 @@ function collectSites(): Site[] {
             fn: enclosingName(node),
             callee,
             resolved: resolve(scope, prompt ? propInitializerText(prompt) : spread),
-            hasRedactFlag:
-              (!!flag && propInitializerText(flag) !== 'false') || REDACTING_SPREADS.test(spread),
+            hasRedactFlag: (!!flag && propInitializerText(flag) !== 'false') || REDACTING_SPREADS.test(spread),
             node
           })
         }

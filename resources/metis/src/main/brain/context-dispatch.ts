@@ -69,7 +69,9 @@ export function holdForCancel(
  *  before it goes out without them. Every other provider kind and ask mode keeps waiting for the full result. */
 const CLI_CONTEXT_WAIT_MS = 1_500
 
-/** How long a dispatch may wait on the context lookups: undefined means no cap. */
+/** How long a dispatch may wait on the context lookups: undefined means no cap. The brain read applies it even when
+ *  the on-device model outranks the CLI: harmless, as the cap only bounds a stall, and a read that loses it keeps
+ *  running in the background (its late result is dropped). */
 export function contextWaitCapMs(providerKind: string, mode: string): number | undefined {
   return providerKind === 'cli' && mode === 'answer' ? CLI_CONTEXT_WAIT_MS : undefined
 }
@@ -185,6 +187,7 @@ function acceptResearch(
 export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
   let envelope: BrainContextEnvelope | undefined
   let refused = false
+  let readStartedAt: number | undefined
   deps.req.researchContext = undefined // main-only: never trust a renderer-supplied value
   /** Aborted by the cancel hold, so an in-flight research fan-out stops with the ask. */
   let researchAbort: AbortController | undefined
@@ -426,13 +429,17 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
     set: (next: BrainContextEnvelope): void => {
       envelope = next
     },
-    hold: (race?: { addCleanup(fn: () => void): void }) =>
-      holdForCancel(deps.streams, deps.req.id, race, abortResearch),
+    // The first hold starts the ask's wait clock: the brain read runs under it, and its time counts against the cap.
+    hold: (race?: { addCleanup(fn: () => void): void }) => {
+      readStartedAt ??= Date.now()
+      return holdForCancel(deps.streams, deps.req.id, race, abortResearch)
+    },
     refresh: (): void | Promise<void> => refresh(),
     /**
      * Refresh, then run `dispatch`; skipped when the ask was cancelled while the proof was in flight. With
      * `maxWaitMs` (see contextWaitCapMs) the dispatch goes out without the context once that long has passed,
-     * and the late result is dropped rather than attached to a request that already left.
+     * and the late result is dropped rather than attached to a request that already left. Time the brain read
+     * already spent under `hold` is deducted, so the read and this wait together stay within one cap.
      */
     dispatch: (
       race: { addCleanup(fn: () => void): void } | undefined,
@@ -451,14 +458,17 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
       const stopWaiting =
         maxWaitMs === undefined
           ? (): void => {}
-          : scheduleContextWait(() => {
-              abandon(lookup)
-              try {
-                go()
-              } catch (err) {
-                deps.onError(err)
-              }
-            }, maxWaitMs)
+          : scheduleContextWait(
+              () => {
+                abandon(lookup)
+                try {
+                  go()
+                } catch (err) {
+                  deps.onError(err)
+                }
+              },
+              readStartedAt === undefined ? maxWaitMs : maxWaitMs - (Date.now() - readStartedAt)
+            )
       void refreshing
         .then(() => {
           stopWaiting()

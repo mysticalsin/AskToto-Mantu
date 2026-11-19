@@ -2100,13 +2100,11 @@ export function App(): JSX.Element {
           `one short line each, never invent):\n${wins}`
       }
     }
-    const baseDustReady = isDustReady(
-      settings?.hasKeys ?? {},
-      settings?.dustWorkspaceId ?? '',
-      settings?.providerModels ?? {}
-    )
-    const draft = emailRecapAsk(title, recapText, winsBlock)
-    followup.run(baseDustReady ? { ...draft, providerOverride: 'dust' } : draft)
+    const ready = isDustReady(settings?.hasKeys ?? {}, settings?.dustWorkspaceId ?? '', settings?.providerModels ?? {})
+    followup.run({
+      ...emailRecapAsk(title, recapText, winsBlock),
+      ...(ready ? { providerOverride: 'dust' as const } : {})
+    })
   }, [
     pastMeeting,
     ask.answer,
@@ -2130,8 +2128,7 @@ export function App(): JSX.Element {
       settings?.dustWorkspaceId ?? '',
       settings?.providerModels ?? {}
     )
-    const draft = bookMeetingsAsk(notes)
-    booking.run(dustReady ? { ...draft, providerOverride: 'dust' } : draft)
+    booking.run({ ...bookMeetingsAsk(notes), ...(dustReady ? { providerOverride: 'dust' as const } : {}) })
   }, [coaching.answer, booking.run, settings?.hasKeys, settings?.dustWorkspaceId, settings?.providerModels])
 
   const capture = useCallback(async () => {
