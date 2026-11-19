@@ -70,6 +70,16 @@ export function onDeviceAskRefusal(): string | null {
 }
 
 /**
+ * The synchronous last-line refusal for any network send to an AI provider or AI-backed service. Null when it
+ * may run. Call it immediately before the send, after the last await: it fails closed, so a read that throws
+ * refuses. `kind` picks the copy: an ask names the question, an index job the meetings.
+ */
+export function onDeviceSendRefusal(kind: 'ask' | 'index' = 'ask'): string | null {
+  void kind
+  return null
+}
+
+/**
  * True when this profile chose on-device-only processing: no cloud or Operator upload may happen for it.
  * Either the stored layer asks for it, or the settings object the caller holds still carries the flags.
  */

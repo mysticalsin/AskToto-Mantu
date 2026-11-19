@@ -12,6 +12,10 @@ export const INTELLIGENCE_PASS_NO_PROVIDER = 'Connect an API provider in Setting
 export const LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE =
   'On-device processing is no longer available, so Métis will not index these meetings. Use Company AI instead in Settings.'
 
+/** The refusal for an ask or any other single send: the question never left the device. */
+export const LOCAL_ONLY_ASK_UNAVAILABLE =
+  'On-device processing is no longer available, so Métis did not send your question. Use Company AI instead in Settings.'
+
 export function intelligenceRequiresLocal(
   s: Pick<Settings, 'localLlm' | 'routingMode' | 'brainConsolidation'>
 ): boolean {
