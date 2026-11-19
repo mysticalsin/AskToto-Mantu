@@ -514,11 +514,12 @@ process.on('SIGINT', () => {
 
 async function main() {
   console.log('=== prove-local-ttft: Métis Local warm-suggest TTFT proof (PLAN.md §4.4 / Rock 5) ===')
-  const modelPaths = await resolveModelFiles()
-  console.log('[prove-local-ttft] model files verified (sha256 match).')
-
+  // Binary first: a missing sidecar is final, so fail before resolving (or downloading) any model weights.
   const { path: binaryPath, platform } = resolveBinary()
   console.log(`[prove-local-ttft] sidecar binary: ${binaryPath} (platform=${platform})`)
+
+  const modelPaths = await resolveModelFiles()
+  console.log('[prove-local-ttft] model files verified (sha256 match).')
 
   const apiKey = randomBytes(32).toString('hex')
   const args = buildSpawnArgs({ gguf: modelPaths.gguf, mmproj: modelPaths.mmproj })

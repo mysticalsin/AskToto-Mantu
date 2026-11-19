@@ -162,7 +162,10 @@ const releasePlans = {
       {
         name: 'Package MAS app'
       }
-    )
+    ),
+    nodeScript('scripts/check-embedded-cloudflare-key.mjs', ['release'], {
+      name: 'Check embedded key in MAS package'
+    })
   ],
   'win-store': [
     nodeScript('scripts/check-ffmpeg-sidecar.mjs', ['win'], { name: 'Check Windows ffmpeg sidecar' }),
@@ -189,7 +192,10 @@ const releasePlans = {
       {
         name: 'Package Windows Store app'
       }
-    )
+    ),
+    nodeScript('scripts/check-embedded-cloudflare-key.mjs', ['release-appx'], {
+      name: 'Check embedded key in Windows Store package'
+    })
   ]
 }
 

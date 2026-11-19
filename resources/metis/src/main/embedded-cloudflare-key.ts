@@ -1,12 +1,11 @@
 /**
- * embedded-cloudflare-key.ts — the optional installer-embedded Cloudflare credential, so a fresh install
- * can reach Cloudflare (the default provider, see ipc.ts's BaseSettingsSchema.provider) with zero
- * paste-a-key setup.
+ * embedded-cloudflare-key.ts — the runtime reader for the installer-embedded Cloudflare credential that
+ * already-shipped installers carry. New packages embed none: the build step is gone and
+ * scripts/check-embedded-cloudflare-key.mjs refuses any key.json, so on a current package this is a no-op.
  *
- * TWO SHAPES, ONE BLOB. The build step (scripts/embed-cloudflare-key.mjs) AES-256-GCM-encrypts a plaintext
- * payload under a key derived (scrypt) from build-stable material (appId + an obfuscation secret in
- * embedded-key-material.json) and writes only the ciphertext blob to build/cloudflare-embed/key.json,
- * which electron-builder copies to resources/cloudflare-embed/key.json. The decrypted payload is EITHER:
+ * TWO SHAPES, ONE BLOB. Shipped installers hold an AES-256-GCM ciphertext blob (key derived by scrypt from
+ * build-stable material: appId + an obfuscation secret in embedded-key-material.json) at
+ * resources/cloudflare-embed/key.json. The decrypted payload is EITHER:
  *   - a bare string  → a Worker METIS_PROXY_KEY (the original design: token stays on an operator Worker,
  *     the app just points settings.cloudflareBaseUrl at that Worker's URL — docs/CLOUDFLARE.md); or
  *   - a JSON object {"token","baseUrl"} → a DIRECT Cloudflare account credential: `token` is the account

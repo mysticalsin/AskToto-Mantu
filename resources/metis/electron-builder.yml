@@ -162,8 +162,9 @@ extraResources:
     to: skills
   # build/cloudflare-embed/ is a real, always-present directory (tracked via .gitkeep) that stays EMPTY:
   # no build step writes an embedded Cloudflare key any more, and src/main/embedded-cloudflare-key.ts
-  # is a no-op on an empty directory. scripts/check-embedded-cloudflare-key.mjs gates every chain and
-  # fails any package or staged tree that carries a key.json.
+  # is a no-op on an empty directory. scripts/check-embedded-cloudflare-key.mjs gates every dist and release chain
+  # (dist, dist:win, dist:win:appx, dist:local, dist:qa-identity, the lean plan and every release plan, MAS and
+  # Store included) and fails any package or staged tree that carries a key.json.
   - from: build/cloudflare-embed
     to: cloudflare-embed
   # Build-embedded Operator enrolment token (src/main/embedded-operator-enroll.ts). Same shape as the

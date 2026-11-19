@@ -169,7 +169,7 @@ async function armLocalFloor() {
 }
 
 const FLOOR_UNAVAILABLE =
-  'not exercised — the on-device answer floor cannot serve on this profile: even with Local AI armed (enabled + fallback), localReady is false because this build ships no llama-server sidecar (resources/llama is absent) — only the Qwen weights are provisioned. Run against a packaged build to cover the on-device floor.'
+  'not exercised — Local AI is removed from the company app: no build ships a llama-server sidecar or model weights, so there is no on-device answer floor to cover.'
 
 // ── Groups ────────────────────────────────────────────────────────────────────────────────────────
 
@@ -266,7 +266,7 @@ async function groupBoot() {
     if (out.models.length === 0) {
       return {
         __info:
-          'not exercised — this build ships no on-device LLM runtime; llama-server + the Qwen weights are provisioned only by predist/dist, so a dev/unpackaged build has neither to report on. Run against a packaged build.'
+          'not exercised — Local AI is removed from the company app: no build ships an on-device LLM runtime or model weights, so there is nothing to report on.'
       }
     }
     // The IPC field is `downloadProgress` + `unavailableReason` (shared/ipc.ts LocalModelSummarySchema).

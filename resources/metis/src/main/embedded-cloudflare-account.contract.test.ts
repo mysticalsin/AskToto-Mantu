@@ -7,15 +7,16 @@ import { decryptProxyKey, encryptProxyKey } from '../../scripts/lib/embedded-clo
 import { checkEmbeddedCloudflareKey } from '../../scripts/check-embedded-cloudflare-key.mjs'
 
 /**
- * MQA-273 (docs/qa/BUG-LEDGER.md) — the embedded Cloudflare account must be ON BY DEFAULT: a fresh profile
- * finishes with `provider: 'cloudflare'`, a stored key and an https endpoint (so `providerReady` is true
- * and no "Add your Cloudflare key" prompt shows) with zero user action — while nothing about that account
- * (id, endpoint or token) ever lands in tracked source.
+ * MQA-273 (docs/qa/BUG-LEDGER.md, superseded) — the runtime decryptor is kept for installers that already
+ * shipped an embedded Cloudflare account: such an install seeds `provider: 'cloudflare'`, a stored key and
+ * an https endpoint with zero user action, while nothing about that account (id, endpoint or token) ever
+ * lands in tracked source. New packages embed no key: the build step is gone and the packaging gate
+ * (scripts/check-embedded-cloudflare-key.mjs) refuses any key.json.
  *
- * The credential travels ONLY inside the encrypted blob (build/cloudflare-embed/key.json, gitignored),
- * built from build-time env. Its plaintext is EITHER a bare Worker proxy key (the original shape) OR a
- * JSON {token,baseUrl} DIRECT-Cloudflare account credential. This pins that the direct shape round-trips,
- * that the runtime seeds BOTH the key and the endpoint, and that the build/gate/probe agree on the shape.
+ * The credential travels ONLY inside the encrypted blob. Its plaintext is EITHER a bare Worker proxy key
+ * (the original shape) OR a JSON {token,baseUrl} DIRECT-Cloudflare account credential. This pins that the
+ * direct shape round-trips, that the runtime seeds BOTH the key and the endpoint, and that the gate refuses
+ * a staged or packaged blob.
  *
  * Modules that import electron (`app`) cannot be imported in a unit test, so — following
  * cloudflare-provider.contract.test.ts's established "structural proof" pattern — the wiring is pinned as
