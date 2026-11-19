@@ -59,6 +59,7 @@ hand. Where docs and code disagreed, the spec follows the code and lists the gap
 |---|---|---|
 | Dismiss a field suggestion (Intelligence dashboard) | [`001-dismiss-field-suggestion/`](001-dismiss-field-suggestion/spec.md) | Built 2026-11-12 (spec, plan, tasks); folded into `brain/` |
 | Deliver to Mantu Windows PCs through Intune | [`002-windows-intune-delivery/`](002-windows-intune-delivery/spec.md) | Spec, plan and tasks 2026-11-12; next: implement Phase 1 |
+| A friendlier, simpler Métis (short first run, Dust sign-in prompt, 3-tool bar, Simple + Advanced settings) | [`003-friendly-app/`](003-friendly-app/spec.md) | Spec 2026-11-19, owner decisions recorded; next: owner review, then plan |
 
 ## Branches
 

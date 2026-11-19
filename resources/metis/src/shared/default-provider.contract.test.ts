@@ -35,6 +35,9 @@ describe('MQA-219 — the default provider is one decision, in one state, and is
   it('the default is offered where the user can see it, never inside the collapsed drawer', () => {
     // 'more' is rendered behind "Experience: more models", shut by default. A default the user is
     // already on, hidden there, is a provider they cannot configure without first going hunting.
+    // Dust is the exception by design: it is not a tile at all but has its own sign-in card, shown at first run,
+    // on a signed-out Ask and in Settings (feature 003).
+    if (DEFAULT_SETTINGS.provider === 'dust') return
     expect(PROVIDERS[DEFAULT_SETTINGS.provider].tier).not.toBe('more')
   })
 
@@ -50,11 +53,11 @@ describe('MQA-219 — the default provider is one decision, in one state, and is
     expect(url.replace(/\/+$/, '')).toMatch(/\/v1$/)
   })
 
-  it('Cloudflare is the registry default but ships no endpoint; Local AI routing is opt-in', () => {
-    // Feature 002: no AI proxy ships, so Cloudflare answers only once IT or the user sets an endpoint; Mantu PCs get
-    // `provider: dust` from the Intune policy. Local routing stays off until the user turns it on; the weight
-    // download is independent and starts whenever the app opens.
-    expect(DEFAULT_SETTINGS.provider).toBe('cloudflare')
+  it('Dust is the default; Cloudflare ships no endpoint; Local AI routing is opt-in', () => {
+    // Feature 003 (owner 2026-11-19): a new profile uses Dust and first run asks to sign in. Feature 002: no AI proxy
+    // ships, so Cloudflare answers only once IT or the user sets an endpoint. Local routing stays off until the user
+    // turns it on; the weight download is independent and starts whenever the app opens.
+    expect(DEFAULT_SETTINGS.provider).toBe('dust')
     expect(DEFAULT_SETTINGS.cloudflareBaseUrl).toBe('')
     expect(DEFAULT_SETTINGS.localLlm.enabled).toBe(false)
     expect(DEFAULT_SETTINGS.localLlm.fallback).toBe(false)

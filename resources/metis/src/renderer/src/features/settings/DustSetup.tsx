@@ -38,6 +38,7 @@ import { DUST_CREDENTIAL_STORE, PROFILE_CREDENTIAL_STORE, isProfileUnlockError }
 import { DUST_DISCONNECT_CONFIRMATION, DUST_REMOVE_KEY_CONFIRMATION } from './settings-confirmations'
 import { dustDisconnectPatch } from './dust-disconnect'
 import { pickReadyProvider } from './provider-readiness'
+import { autoPickDustWorkspace } from '../dust-signin/dust-sign-in-flow'
 
 export function DustSetup({
   settings,
@@ -196,15 +197,8 @@ export function DustSetup({
   // Step 1: mint a device code, open the browser consent page. Step 2 (polling) is the effect below.
   const startDustOAuth = async (): Promise<void> => {
     setOauth({ ...oauthIdle, phase: 'starting' })
-    const installed = await window.toto.dustInstallCli()
-    if (!installed.ok) {
-      setOauth({
-        ...oauthIdle,
-        phase: 'error',
-        error: installed.error || 'Could not install the Dust CLI.'
-      })
-      return
-    }
+    // Feature 003 FR-004: the CLI (Spotlight Ref only) installs in the background; sign-in never waits on it.
+    void window.toto.dustInstallCli().catch(() => {})
     const r = await window.toto.dustLoginBegin()
     // The device code deliberately never reaches the renderer — main keeps it and polls with its own
     // copy (see the dustLoginBegin handler). The user code is what this screen actually needs.
@@ -225,6 +219,9 @@ export function DustSetup({
 
   // Poll at the server-given cadence while waiting for the user to finish the browser step (RFC 8628).
   useDustOAuthPolling(oauth, setOauth)
+  // Feature 003 FR-005: the saved/policy workspace, or the only one, is used without asking.
+  const autoWorkspace = oauth.phase === 'picking' ? autoPickDustWorkspace(oauth.workspaces ?? [], settings.dustWorkspaceId) : null
+  useEffect(() => void (autoWorkspace && pickDustWorkspace(autoWorkspace.sId)), [autoWorkspace?.sId]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Step 3: the user picked a workspace — finish the login and load its agents.
   const pickDustWorkspace = async (sId: string): Promise<void> => {

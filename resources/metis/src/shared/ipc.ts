@@ -928,7 +928,8 @@ export const BaseSettingsSchema = z.object({
   // OpenAI-compatible API key in Settings → AI. Métis Local routing is opt-in (localLlm.enabled defaults
   // off) but the weights still download in the background when the app opens so enabling Local later is
   // instant. Local only preempts Cloudflare when the user turns a useFor toggle on.
-  provider: ProviderIdSchema.default('cloudflare'),
+  // Feature 003 (owner 2026-11-19): Dust is the default for a new profile; first run asks to sign in.
+  provider: ProviderIdSchema.default('dust'),
   // CLI-vs-API priority. 'api' (default) keeps the explicitly-chosen `provider` as primary. 'cli' makes a
   // connected CLI integration (Claude/Codex) the primary so the user's local subscription is used before
   // any metered API key, and prefers CLI on failover. With no CLI connected, 'cli' behaves like 'api'.
@@ -1599,7 +1600,7 @@ export const DUST_BASE_AGENT_ID = 'vJxYHvTRBT' // Dust agent "Métis" — defaul
 export const DUST_SPOTLIGHT_REF_AGENT_ID = 'GOr913Zr5V' // Dust agent "Spotlight Ref"
 
 export const DEFAULT_SETTINGS: Settings = {
-  provider: 'cloudflare', // keep in lockstep with BaseSettingsSchema's ProviderIdSchema default above
+  provider: 'dust', // keep in lockstep with BaseSettingsSchema's ProviderIdSchema default above
   providerPriority: 'api',
   providerFallbackOrder: [],
   providerModels: { dust: DUST_BASE_AGENT_ID },
