@@ -2,6 +2,7 @@ import type { App, IpcMain } from 'electron'
 import { createCoachAnalyzeFn, type CoachCallDeps } from '../features/live-coach/coach-call'
 import { createCoachConsent, type CoachConsent } from '../features/live-coach/consent-store'
 import { loadQaHarness } from '../features/live-coach/qa-harness-loader'
+import { consentForRecording, recordingStartedAt } from '../features/live-coach/recording-session'
 import { registerLiveCoachIpc } from '../ipc/live-coach-ipc'
 import type { AuthorizeSender } from '../ipc/sender-auth'
 import { decryptSecret, encryptSecret } from '../secrets'
@@ -34,9 +35,14 @@ export interface LiveCoachWiringDeps {
  */
 export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
   const { ipcMain, authorizeSender, requireAuth, host } = deps
-  const consent =
+  // The page names the meeting key, so a decision counts only inside the recording main owns. The QA harness has no
+  // recording of its own: once it is loaded its meeting may be asked, and only then.
+  let harnessLoaded = false
+  const consent = consentForRecording(
     deps.consent ??
-    createCoachConsent(host.app.getPath('userData'), host.ownerSession, { seal: encryptSecret, open: decryptSecret })
+      createCoachConsent(host.app.getPath('userData'), host.ownerSession, { seal: encryptSecret, open: decryptSecret }),
+    () => (harnessLoaded ? 0 : recordingStartedAt())
+  )
   registerLiveCoachIpc({
     ipcMain,
     authorizeSender,
@@ -48,6 +54,10 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
   })
   const flag = (deps.env ?? process.env).METIS_COACH_HARNESS
   void loadQaHarness({ isPackaged: host.app.isPackaged, flag })
-    .then((qa) => qa?.register({ ipcMain, authorizeSender, requireAuth }))
+    .then((qa) => {
+      if (!qa) return
+      harnessLoaded = true
+      qa.register({ ipcMain, authorizeSender, requireAuth })
+    })
     .catch(() => undefined)
 }

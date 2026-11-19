@@ -24,24 +24,21 @@ export interface QaHarness extends QaControls {
 
 /**
  * QA only. Loaded by dynamic import in an unpackaged build started with the harness flag, never otherwise. Lines are
- * data: nothing here is logged, and a seeded fixture is kept in memory only, so no profile on disk can be touched.
+ * data: nothing here is logged and everything is kept in memory only, so no profile on disk can be touched. Brain
+ * seeding is deferred to LC6, which needs it for the brief.
  */
 export function createQaHarness(): QaHarness {
   let lines: readonly QaLine[] = []
-  let seeded = false
   let share: ShareSignal = 'unknown'
   const harness: QaHarness = {
     feedTranscript(next) {
       lines = next.map((l) => ({ speaker: l.speaker, text: l.text, t: l.t }))
     },
-    seedBrain() {
-      seeded = true
-    },
     setShareSignal(signal) {
       share = signal
       installScreenShareReader(signal === 'unknown' ? null : () => SHARE_READINGS[signal])
     },
-    state: () => ({ lines, seeded, share }),
+    state: () => ({ lines, share }),
     register: (deps) => registerLiveCoachQaIpc({ ...deps, controls: harness })
   }
   return harness

@@ -7,7 +7,14 @@ import {
   type CoachAnalyzeResult
 } from '../shared/live-coach/analysis'
 import { ConsentReplySchema, type ConsentState } from '../shared/live-coach/consent'
-import { QA_CHANNELS, QA_EVENT_SOURCE, type QaEvent, type QaLine, type ShareSignal } from '../shared/live-coach/qa'
+import {
+  COACH_QA_ARG,
+  QA_CHANNELS,
+  QA_EVENT_SOURCE,
+  type QaEvent,
+  type QaLine,
+  type ShareSignal
+} from '../shared/live-coach/qa'
 
 /** Dev QA bridge: puts the page into a harness meeting and feeds it. It exists only when main answered the probe. */
 export interface LiveCoachQaApi {
@@ -43,16 +50,21 @@ export function createLiveCoachQaApi(ipc: Pick<IpcRenderer, 'invoke'>, post: (ev
   }
 }
 
+/** True only when main started this window with the QA launch argument. A page cannot add to the launch arguments. */
+const coachQaFlagged = (argv: readonly string[]): boolean => argv.includes(COACH_QA_ARG)
+
 /**
- * Asks main whether the harness is on and exposes the bridge only on a yes. A packaged build or an unset flag has no
- * handler, so every probe fails and nothing is ever exposed.
+ * Without the launch argument this sends no probe, exposes nothing and starts no timer. With it, asks main whether the
+ * harness is on and exposes the bridge only on a yes.
  */
 export async function exposeLiveCoachQa(
   ipc: Pick<IpcRenderer, 'invoke'>,
   expose: (api: LiveCoachQaApi) => void,
   post: (event: QaEvent) => void,
-  wait: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+  wait: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  argv: readonly string[] = process.argv
 ): Promise<void> {
+  if (!coachQaFlagged(argv)) return
   for (let attempt = 0; attempt < QA_PROBES; attempt += 1) {
     try {
       const answer = (await ipc.invoke(QA_CHANNELS.enabled)) as { ok?: boolean } | undefined
@@ -64,9 +76,17 @@ export async function exposeLiveCoachQa(
   }
 }
 
-/** Live coach bridge. Replies are re-validated here; anything unexpected is a failed check, and the coach stays off. */
-export function createLiveCoachPreloadApi(ipc: Pick<IpcRenderer, 'invoke'>): {
+/**
+ * Live coach bridge. Replies are re-validated here; anything unexpected is a failed check, and the coach stays off.
+ * `qa` is the launch argument's answer, fixed when the preload runs: the page reads it through the bridge and cannot
+ * change it, which is what lets the page-side QA hook trust it.
+ */
+export function createLiveCoachPreloadApi(
+  ipc: Pick<IpcRenderer, 'invoke'>,
+  argv: readonly string[] = process.argv
+): {
   liveCoach: {
+    qa: boolean
     analyze(request: CoachAnalyzeRequest): Promise<CoachAnalyzeResult>
     orgCoachingOff(): Promise<boolean>
     consentGet(meetingKey: string): Promise<ConsentState>
@@ -84,6 +104,7 @@ export function createLiveCoachPreloadApi(ipc: Pick<IpcRenderer, 'invoke'>): {
   }
   return {
     liveCoach: {
+      qa: coachQaFlagged(argv),
       async analyze(request) {
         try {
           const parsed = CoachAnalyzeResultSchema.safeParse(await ipc.invoke(LIVE_COACH_IPC.analyze, request))

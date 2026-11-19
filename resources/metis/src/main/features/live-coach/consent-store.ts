@@ -1,13 +1,16 @@
 import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
-import type { ConsentState } from '@shared/live-coach/consent'
+import { COACH_CONSENT_RETENTION_DAYS, type ConsentState } from '@shared/live-coach/consent'
 import { atomicSavedWrite } from '../../infra/storage/atomic-saved-write'
 import { createSealedScopedStore, type SealedScope } from '../../infra/storage/sealed-scoped-store'
 import { ownerPartitionScope } from '../../lifecycle/owner-partition-scope'
 
 /** A decision is only useful while its meeting is near; the oldest go first so the file stays small. */
 const MAX_RECORDS = 500
+
+/** How long a decision is kept (the PRD default); the data disclosure states the same number. */
+const RETENTION_MS = COACH_CONSENT_RETENTION_DAYS * 24 * 60 * 60 * 1000
 
 const RecordSchema = z
   .object({ meetingKey: z.string().regex(/^\d{1,16}$/), state: z.enum(['accepted', 'refused']), at: z.number() })
@@ -24,8 +27,11 @@ const DocSchema = z
 type Doc = z.infer<typeof DocSchema>
 
 export interface CoachConsent {
-  /** `unset` when nothing is recorded and whenever the store cannot answer: no answer never means yes. */
-  get(meetingKey: string): Promise<ConsentState>
+  /**
+   * `unset` when nothing is recorded and whenever the store cannot answer: no answer never means yes. With
+   * `notBefore`, a decision recorded earlier than that moment (main's clock, epoch ms) counts as unset.
+   */
+  get(meetingKey: string, notBefore?: number): Promise<ConsentState>
   /** True only when the decision was written for the owner in force. */
   set(meetingKey: string, state: 'accepted' | 'refused'): Promise<boolean>
 }
@@ -52,17 +58,23 @@ export function createCoachConsentStore(deps: CoachConsentStoreDeps): CoachConse
     scope: deps.scope
   })
   const now = deps.now ?? Date.now
+  /** Decisions older than the retention window are gone as soon as the store is read or written. */
+  const fresh = (doc: Doc): Doc['records'] => doc.records.filter((r) => now() - r.at <= RETENTION_MS)
   return {
-    async get(meetingKey) {
-      const result = await core.transact((doc) => ({
-        commit: false,
-        value: doc.records.find((r) => r.meetingKey === meetingKey)?.state ?? ('unset' as ConsentState)
-      }))
+    async get(meetingKey, notBefore = 0) {
+      const result = await core.transact((doc) => {
+        const records = fresh(doc)
+        const found = records.find((r) => r.meetingKey === meetingKey)
+        const value: ConsentState = found && found.at >= notBefore ? found.state : 'unset'
+        return records.length === doc.records.length
+          ? { commit: false, value }
+          : { commit: true, doc: { ...doc, records }, value }
+      })
       return result.ok ? result.value : 'unset'
     },
     async set(meetingKey, state) {
       const result = await core.transact((doc) => {
-        const others = doc.records.filter((r) => r.meetingKey !== meetingKey)
+        const others = fresh(doc).filter((r) => r.meetingKey !== meetingKey)
         const records = [...others, { meetingKey, state, at: now() }].slice(-MAX_RECORDS)
         return { commit: true, doc: { ...doc, records }, value: true }
       })

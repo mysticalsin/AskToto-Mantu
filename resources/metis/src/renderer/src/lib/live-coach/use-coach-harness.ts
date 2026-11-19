@@ -23,14 +23,16 @@ const isQaEvent = (data: unknown): data is QaEvent =>
   typeof data === 'object' && data !== null && (data as { source?: unknown }).source === QA_EVENT_SOURCE
 
 /**
- * QA only. The preload bridge posts meeting events as window messages, and only a page where main enabled the harness
- * has that bridge, so everywhere else this never reacts: the check is the bridge itself, not the message.
+ * QA only. The preload bridge posts meeting events as window messages. The gate is the flag the preload fixed from
+ * the launch arguments, which a page script cannot write (it can set `window.totoQa` and post any message). Without
+ * the flag no listener is installed at all.
  */
 export function useCoachHarness(): CoachHarnessMeeting | null {
   const [meeting, setMeeting] = useState<CoachHarnessMeeting | null>(null)
   useEffect(() => {
+    if (window.toto?.liveCoach?.qa !== true) return
     const onMessage = (e: MessageEvent): void => {
-      if (e.source !== window || !(window as { totoQa?: unknown }).totoQa || !isQaEvent(e.data)) return
+      if (e.source !== window || !isQaEvent(e.data)) return
       const event = e.data
       if (event.type === 'start') setMeeting({ startMs: Date.now(), lines: [] })
       else if (event.type === 'stop') setMeeting(null)

@@ -8,6 +8,9 @@ export function coachMayRun(c: ConsentState): boolean {
   return c === 'accepted'
 }
 
+/** Days a consent decision is kept before the store drops it. The data disclosure states this number. */
+export const COACH_CONSENT_RETENTION_DAYS = 30
+
 /** One meeting's consent is keyed by its start time. Both sides derive the key here, so they cannot drift. */
 export const meetingKeyOf = (startedAtMs: number): string => String(Math.trunc(startedAtMs))
 

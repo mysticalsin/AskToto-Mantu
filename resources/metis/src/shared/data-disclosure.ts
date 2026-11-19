@@ -9,6 +9,7 @@ import { z } from 'zod'
 import { ROUTER_CAPABILITIES } from './capability-router'
 import { SpeechEngineIdSchema } from './contracts/capability'
 import { PrivacyClassSchema } from './contracts/privacy-class'
+import { COACH_CONSENT_RETENTION_DAYS } from './live-coach/consent'
 import { OPERATOR_REPORTING_DETAIL, OPERATOR_REPORTING_DISCLOSURE } from './operator'
 
 export const LEAVES_DEVICE = ['never', 'on-your-action', 'when-you-turn-it-on', 'synced-by-your-cloud-folder'] as const
@@ -232,7 +233,7 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     privacyClass: 'P2',
     leavesDevice: 'never',
     leavesDeviceDetail: '',
-    retention: NOT_YET_STATED,
+    retention: `Each answer is kept for ${COACH_CONSENT_RETENTION_DAYS} days, then removed.`,
     howToDelete: 'Erase in Settings › Meetings › Your data removes it together with the rest of your data.',
     userDataEntries: ['live-coach'],
     evidence: ['src/main/features/live-coach/consent-store']

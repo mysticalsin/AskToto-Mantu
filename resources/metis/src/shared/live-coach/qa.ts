@@ -7,14 +7,19 @@ export interface QaLine {
 
 export type ShareSignal = 'sharing' | 'none' | 'unknown'
 
-/** Channels the QA harness owns. Main registers them only in an unpackaged run started with the harness flag. */
+/**
+ * Channels the QA harness owns. Main registers them only in an unpackaged run started with the harness flag. Brain
+ * seeding has no channel yet: it is deferred to LC6, which needs it for the brief.
+ */
 export const QA_CHANNELS = {
   enabled: 'live-coach-qa:enabled',
   feed: 'live-coach-qa:feed',
-  seed: 'live-coach-qa:seed',
   share: 'live-coach-qa:share',
   state: 'live-coach-qa:state'
 } as const
+
+/** The launch argument main gives the main window only in an unpackaged run with the harness flag. */
+export const COACH_QA_ARG = '--metis-coach-qa'
 
 /** Tags the renderer message that carries a harness meeting event from the preload bridge to the coach hook. */
 export const QA_EVENT_SOURCE = 'metis-live-coach-qa'

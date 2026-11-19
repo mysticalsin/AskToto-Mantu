@@ -9,14 +9,12 @@ export type { QaLine, ShareSignal }
 
 export interface QaHarnessState {
   lines: readonly QaLine[]
-  seeded: boolean
   share: ShareSignal
 }
 
 /** What the harness channels drive. The state behind it lives in the harness module. */
 export interface QaControls {
   feedTranscript(lines: readonly QaLine[]): void
-  seedBrain(fixture: Record<string, unknown>): void
   setShareSignal(signal: ShareSignal): void
   state(): QaHarnessState
 }
@@ -25,7 +23,6 @@ const FeedSchema = z
   .array(z.object({ speaker: z.enum(['you', 'them']), text: z.string().max(600), t: z.number() }).strict())
   .max(COACH_WINDOW_MAX_LINES)
 const ShareSchema = z.enum(['sharing', 'none', 'unknown'])
-const SeedSchema = z.record(z.string().max(80), z.unknown())
 
 /** Registers the `live-coach-qa:*` channels. Only the harness module calls this, and only in an unpackaged flagged run. */
 export function registerLiveCoachQaIpc(deps: {
@@ -47,15 +44,6 @@ export function registerLiveCoachQaIpc(deps: {
       const parsed = FeedSchema.safeParse(raw)
       if (!parsed.success) return { ok: false }
       controls.feedTranscript(parsed.data)
-      return { ok: true }
-    }) as never
-  )
-  ipcMain.handle(
-    QA_CHANNELS.seed,
-    guarded('live-coach-qa.seed', (raw: unknown) => {
-      const parsed = SeedSchema.safeParse(raw)
-      if (!parsed.success) return { ok: false }
-      controls.seedBrain(parsed.data)
       return { ok: true }
     }) as never
   )
