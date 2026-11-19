@@ -4333,6 +4333,7 @@ export function App(): JSX.Element {
                   null
                 )}
                 onHistory={onBarHistory}
+                onAgenda={() => handlersRef.current('agenda')}
                 onSettings={onBarSettings}
                 onMinimize={onBarMinimize}
                 canMinimize={canMinimize}

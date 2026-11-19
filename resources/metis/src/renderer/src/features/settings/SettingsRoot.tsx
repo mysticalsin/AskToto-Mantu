@@ -41,6 +41,7 @@ import {
   Wand2,
   X,
   Search,
+  UserRound,
   type LucideIcon
 } from 'lucide-react'
 import { autoHideOverlayForLayout, overlayLayoutCopy } from '@shared/overlay-chrome'
@@ -91,6 +92,8 @@ import { PermissionsSection, screenRecordingJustGranted } from './PermissionsSec
 import { AudioTab } from './AudioTab'
 import { AUDIO_TAB_KEYWORDS } from './audio-tab-keywords'
 import { AiSection } from './AiSection'
+import { AccountSection } from './AccountSection'
+import { SETTINGS_SECTIONS, settingsSectionFor, type SettingsSectionId, type SettingsTabId } from './settings-sections'
 import { PROFILE_CREDENTIAL_STORE, isProfileUnlockError } from './credential-store'
 import { pickReadyProvider } from './provider-readiness'
 import { haltAllOnboardingAudio, unlockOnboardingAudio } from '../../lib/onboarding-music'
@@ -143,7 +146,7 @@ export function settingsScrollClipsOverflowX(className: string): boolean {
 // Profile section until we ship licensing. Flip to true to bring the UI back with zero other changes.
 const LICENSE_UI_ENABLED: boolean = false
 
-type TabId = 'ai' | 'personalize' | 'audio' | 'privacy' | 'meetings' | 'intelligence' | 'about' | 'calendar' | 'profile'
+type TabId = SettingsTabId // feature 003: the visible sections are SETTINGS_SECTIONS; older ids open their section
 
 // Icons are Lucide components except Mantu Intelligence, which carries the official Mantu "M" mark —
 // both render through the same `<t.icon size={14} />` call, so the type is the shared size-taking shape.
@@ -166,16 +169,23 @@ const TABS: {
   // under it: the transparency/appearance slider AND the Modes editor. A plain rename to just "Appearance"
   // would hide Modes (which onboarding explicitly teaches by that name) behind an unrelated-looking tab.
   {
+    id: 'account',
+    label: 'Account & AI',
+    icon: UserRound,
+    keywords: ['account', 'dust', 'sign in', 'sign out', 'microsoft account', 'when dust is unavailable', 'on-device', 'offline']
+  },
+  {
     id: 'personalize',
-    label: 'Modes & Display',
+    label: 'Appearance',
     icon: Wand2,
     keywords: ['appearance', 'transparency', 'opacity', 'glass', 'modes', 'language', 'custom instructions', 'prompt']
   },
   {
     id: 'ai',
-    label: 'AI',
+    label: 'Advanced',
     icon: Cpu,
     keywords: [
+      'ai',
       'provider',
       'api key',
       'anthropic',
@@ -332,6 +342,8 @@ const TABS: {
   }
 ]
 
+const VISIBLE_TABS = SETTINGS_SECTIONS.map((s) => ({ ...TABS.find((t) => t.id === s.id)!, label: s.label }))
+
 /** Case/diacritic-insensitive substring test — lets "metis" match "Métis" in search. */
 function fuzzyIncludes(haystack: string, needle: string): boolean {
   const norm = (s: string): string =>
@@ -402,9 +414,10 @@ export function Settings({
   listening?: boolean
 }): JSX.Element {
   // HIG: Settings reopens on the most recently viewed pane unless a caller targets one.
-  const [tab, setTab] = useState<TabId>(
-    () => initialTab ?? readLastSettingsPane(TABS.map((t) => t.id)) ?? 'personalize'
+  const [tab, setSection] = useState<SettingsSectionId>(() =>
+    settingsSectionFor(initialTab ?? readLastSettingsPane(TABS.map((t) => t.id)) ?? 'account')
   )
+  const setTab = (id: TabId): void => setSection(settingsSectionFor(id))
   // Guided search — jumps between sections instead of the old dig-through-nine-tabs pattern. Matches the
   // tab label plus its real card keywords (see TABS above), so a hit always points at something that
   // actually exists on that tab.
@@ -519,7 +532,7 @@ export function Settings({
       {/* The redirect nudge (e.g. "Add an API key here") is targeted at a specific tab via
           openSettings(tab, notice), so only show it while the user is ON that tab — once they navigate
           away it no longer points at anything visible. Reappears if they come back to the tab. */}
-      {notice && tab === (initialTab ?? 'personalize') && (
+      {notice && tab === settingsSectionFor(initialTab ?? 'account') && (
         <div className="no-drag shrink-0 border-b border-[var(--cl-primary)]/30 bg-[var(--cl-primary-soft)] px-3.5 py-2 text-[12px] leading-snug text-[color:var(--cl-foreground)]">
           {notice}
         </div>
@@ -531,9 +544,9 @@ export function Settings({
         aria-label="Settings sections"
         className="cl-tabbar no-drag scroll-thin flex shrink-0 items-center justify-between gap-0.5 overflow-x-auto border-b border-[var(--cl-border)] px-2 py-1.5"
       >
-        {TABS.map((t, i) => {
+        {VISIBLE_TABS.map((t, i) => {
           const active = t.id === tab
-          const matched = query.trim() !== '' && searchMatches.some((m) => m.id === t.id)
+          const matched = query.trim() !== '' && searchMatches.some((m) => settingsSectionFor(m.id) === t.id)
           // Roving tabindex per the APG tabs pattern: only the active tab is Tab-reachable; arrow keys
           // move focus and activation between the rest.
           return (
@@ -550,7 +563,7 @@ export function Settings({
                 if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
                 e.preventDefault()
                 const dir = e.key === 'ArrowRight' ? 1 : -1
-                const next = TABS[(i + dir + TABS.length) % TABS.length]
+                const next = VISIBLE_TABS[(i + dir + VISIBLE_TABS.length) % VISIBLE_TABS.length]
                 setTab(next.id)
                 document.getElementById(`settings-tab-${next.id}`)?.focus()
               }}
@@ -607,6 +620,9 @@ export function Settings({
       >
         <TabIconContext.Provider value={TABS.find((t) => t.id === tab)?.icon}>
           <div className="flex min-w-0 max-w-full flex-col gap-6 px-5 pt-5 pb-16">
+            {tab === 'account' && (
+              <AccountSection settings={settings} patch={reportedPatch} refresh={refreshSettings} onOpenAdvanced={() => setTab('ai')} />
+            )}
             {tab === 'ai' && (
               <AiSection
                 settings={settings}
@@ -766,7 +782,7 @@ export function Settings({
               </div>
             )}
 
-            {tab === 'audio' && (
+            {tab === 'meetings' && (
               <AudioTab
                 settings={settings}
                 patch={reportedPatch}
@@ -879,7 +895,7 @@ export function Settings({
 
             {tab === 'meetings' && <MeetingsTab settings={settings} patch={reportedPatch} />}
 
-            {tab === 'intelligence' && (
+            {tab === 'ai' && (
               <IntelligenceTab
                 settings={settings}
                 patch={reportedPatch}
@@ -889,9 +905,9 @@ export function Settings({
               />
             )}
 
-            {tab === 'calendar' && <CalendarTab settings={settings} patch={reportedPatch} onSignOut={onLogout} />}
+            {tab === 'meetings' && <CalendarTab settings={settings} patch={reportedPatch} onSignOut={onLogout} />}
 
-            {tab === 'profile' && (
+            {tab === 'about' && (
               <div className="flex flex-col gap-6">
                 <OperatorLicenseCard refreshSettings={refreshSettings} showIdentity />
                 <OperatorSourceLine />

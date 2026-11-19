@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { overlayAllowsMinimize } from '@shared/overlay-chrome'
 import { orbHostPaintsText } from '../lib/bar-pill-orb'
 import { Bar, type BarProps } from './Bar'
+import { moreMenuItems } from './MoreMenu'
 
 const barSrc = readFileSync(join(__dirname, 'Bar.tsx'), 'utf8').replace(/\r\n/g, '\n')
 
@@ -99,22 +100,27 @@ describe('Bar listening toolbar does not stack New meeting on the timer', () => 
     expect(listen).toContain('Transcript')
     expect(listen).toContain('data-bar-pill-orb')
     expect(listen).not.toContain('New meeting')
-    expect(idle).toContain('History')
+    // Feature 003: History moved into the labelled More menu, which is on the bar in both states.
+    expect(idle).toContain('data-bar-more')
+    expect(listen).toContain('data-bar-more')
+    expect(idle).not.toContain('data-bar-history')
     expect(idle).not.toContain('data-bar-listen-timer')
   })
 })
 
-describe('Bar Spotlight Ref control', () => {
-  it('keeps Spotlight Ref discoverable when Dust is not configured', () => {
-    const html = renderToStaticMarkup(<Bar {...props({ spotlightReady: false })} />)
-
-    expect(html).toContain('aria-label="Spotlight Ref · Connect Dust in Settings"')
-  })
-
-  it('uses the concise Spotlight Ref label when Dust is ready', () => {
-    const html = renderToStaticMarkup(<Bar {...props({ spotlightReady: true })} />)
-
-    expect(html).toContain('aria-label="Spotlight Ref"')
+// Feature 003 US3: the bar keeps Capture screen and Listen; Spotlight Ref, Mode, Deep thinking and screen-share
+// visibility are labelled items in More (their wording is pinned in more-menu.test.ts).
+describe('Bar tools after feature 003', () => {
+  it('shows Capture screen, Listen and More, and no other icon tools', () => {
+    for (const spotlightReady of [false, true]) {
+      const html = renderToStaticMarkup(<Bar {...props({ spotlightReady })} />)
+      expect(html).toContain('aria-label="Capture screen')
+      expect(html).toContain('aria-label="Start listening"')
+      expect(html).toContain('data-bar-more')
+      expect(html).not.toContain('Spotlight Ref')
+      expect(html).not.toContain('Deep thinking')
+      expect(html).not.toContain('screen share.')
+    }
   })
 })
 
@@ -216,8 +222,9 @@ describe('Bar Heard-live chip capture degradation', () => {
       />
     )
     expect(html).toContain('No speech detected')
-    expect(html).toContain('input 48000 Hz, 1 channel(s) → 16 kHz processing')
-    expect(html).toContain('Settings meter is preflight only')
+    // Feature 003 FR-009: the tooltip says which microphone in words; no sample rates or channels.
+    expect(html).toContain('so Métis uses your default one.')
+    expect(html).not.toMatch(/\bHz\b|channel\(s\)|preflight/)
   })
 
   it('keeps degraded capture ahead of the no-speech cue', () => {
@@ -276,7 +283,7 @@ describe('Bar Heard-live chip capture degradation', () => {
     expect(admitted).toContain('Heard live')
     expect(admitted).not.toContain('No speech detected')
     expect(fallback).toContain('Mic fallback')
-    expect(fallback).toContain('input 44100 Hz, 1 channel(s) → 16 kHz processing')
+    expect(fallback).toContain('so Métis uses your default one.')
     // The Node renderer cannot retain a hook instance between markup passes. Pin the useMemo dependency
     // contract directly so a real renderer re-render receives every transition above.
     expect(barSrc).toMatch(
@@ -299,8 +306,9 @@ describe('Bar Heard-live chip capture degradation', () => {
         })}
       />
     )
-    expect(html).toContain('Transcription: whisper-base; language detecting.')
-    expect(html).not.toContain('whisper-large-v3-turbo')
+    // Feature 003 FR-009: plain words; the model name stays out of the bar.
+    expect(html).toContain('Transcribing, language detected automatically.')
+    expect(html).not.toContain('whisper')
   })
 
   it('keeps safe recognizer details in the degraded capture tooltip', () => {
@@ -319,7 +327,7 @@ describe('Bar Heard-live chip capture degradation', () => {
         })}
       />
     )
-    expect(html).toContain('Microphone unavailable. Transcription: whisper-base; language detecting.')
+    expect(html).toContain('Microphone unavailable. Transcribing, language detected automatically.')
   })
 })
 
@@ -339,13 +347,11 @@ describe('Bar screen-share visibility control (MQA-036)', () => {
     }
   })
 
-  it('states the CURRENT state and what clicking will do, in both directions', () => {
-    const hidden = renderToStaticMarkup(<Bar {...props({ stealth: true })} />)
-    expect(hidden).toContain('Hidden from screen share')
-    expect(hidden).toContain('Click to make Métis visible')
-
-    const visible = renderToStaticMarkup(<Bar {...props({ stealth: false })} />)
-    expect(visible).toContain('Visible in screen share')
-    expect(visible).toContain('Click to hide Métis')
+  it('states the CURRENT state in words, in both directions (now the More menu item, feature 003)', () => {
+    const base = { mode: 'general' as const, thinkingOn: false, spotlightReady: true, stealthLocked: false, canOpenAgenda: true }
+    const hidden = moreMenuItems({ ...base, stealth: true }).find((i) => i.id === 'share')
+    expect(hidden).toMatchObject({ label: 'Show in screen share', value: 'Off', hint: 'Others on the call cannot see Métis' })
+    const visible = moreMenuItems({ ...base, stealth: false }).find((i) => i.id === 'share')
+    expect(visible).toMatchObject({ value: 'On', hint: 'Others on the call can see Métis' })
   })
 })

@@ -285,8 +285,9 @@ describe('mic-only capture degradation stays visible', () => {
       sourceIndexOf(bar, '/* "Heard live" chip'),
       sourceIndexOf(bar, 'className={[', sourceIndexOf(bar, '/* "Heard live" chip'))
     )
+    // Feature 003 FR-009: the same facts in plain words (lib/live-chip-title.ts, which owns the paused rule).
     expect(heardLiveChip).toMatch(
-      /title=\{\s*!props\.paused\s*\?\s*\[\s*props\.captureDegraded\?\.note \?\? null,[\s\S]*?Live microphone: \$\{props\.captureHealth\.selectionOutcome\}[\s\S]*?Transcription: \$\{props\.recognizerStatus\.model[\s\S]*?\]\s*\.filter\(Boolean\)[\s\S]*?:\s*undefined\s*\}/
+      /title=\{liveChipTitle\(\{\s*paused: !!props\.paused,\s*degradedNote: props\.captureDegraded\?\.note,\s*selectionOutcome: props\.captureHealth\?\.selectionOutcome,\s*recognizer: props\.recognizerStatus\s*\}\)\}/
     )
     expect(bar).toMatch(
       /props\.captureDegraded \|\|\s*props\.noSpeechWarning \|\|\s*props\.captureHealth\?\.selectionOutcome === 'fallback-default'/

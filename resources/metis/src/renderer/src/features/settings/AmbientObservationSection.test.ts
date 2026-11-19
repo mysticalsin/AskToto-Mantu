@@ -13,7 +13,8 @@ describe('Settings › Privacy › Background observation (R111, D-19)', () => {
 
   it('is rendered in the Privacy tab', () => {
     const root = readModuleSource(__dirname, './SettingsRoot').text
-    const privacy = root.slice(root.indexOf("tab === 'privacy'"), root.indexOf("tab === 'meetings'"))
+    // Feature 003: Privacy stays its own section; the block ends where the Meetings & audio section's MeetingsTab starts.
+    const privacy = root.slice(root.indexOf("tab === 'privacy'"), root.indexOf("tab === 'meetings' && <MeetingsTab"))
     expect(privacy).toContain('<PrivacyObservationSections />')
     const sections = readModuleSource(__dirname, './PrivacyObservationSections').text
     expect(sections).toContain('<AmbientObservationSection />')
