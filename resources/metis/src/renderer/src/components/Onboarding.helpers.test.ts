@@ -595,12 +595,11 @@ describe('MQA-201 — scene 4 never fakes a check', () => {
     expect(src).not.toMatch(/asrBundled\(\)/)
   })
 
-  it('Wave 5 — includes the staged problem story before the reveal', () => {
+  it('Wave 5 — keeps the staged problem story before the reveal, now behind "Show me what Métis does" (feature 003)', () => {
     expect(src).toMatch(/scene === 'problem'/)
     expect(src).toMatch(/You're in the meeting\./)
-    expect(src).toMatch(
-      /GUIDED_SCENES: Scene\[\] = \['problem', 'reveal', 'appearance', 'setup', 'personalize', 'interview'\]/
-    )
+    expect(src).toMatch(/onShowMe=\{\(\) => \{\s*setScene\('problem'\)/)
+    expect(src).toMatch(/GUIDED_SCENES: Scene\[\] = \['signin', 'setup', 'appearance'\]/)
   })
 
   it('MQA-279 — the new AI row is derived from providerReady, never asserted for being cloudflare alone', () => {

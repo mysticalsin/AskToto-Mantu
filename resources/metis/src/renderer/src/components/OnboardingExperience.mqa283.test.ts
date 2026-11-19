@@ -38,10 +38,12 @@ describe('MQA-283 — the narrative experience now ends at Ready, not a legacy p
     expect(experienceSrc).not.toMatch(/initialStep=\{phase === 'legacy-full' \? 1 : 5\}/)
   })
 
-  it('reveal advances to appearance, then setup, then personalize', () => {
+  it('feature 003: Welcome and the optional demo go to Sign in, then setup, then appearance, then Done', () => {
     expect(experienceSrc).toMatch(/setScene\(sceneAfterReveal\(\)\)/)
+    expect(experienceSrc).toMatch(/setScene\(sceneAfterHero\(\)\)/)
+    expect(experienceSrc).toMatch(/setScene\(sceneAfterSignIn\(\)\)/)
     expect(experienceSrc).not.toMatch(/onContinue=\{\(\) => \{\s*playHero\(\)\s*\n\s*setScene\('setup'\)/)
-    expect(experienceSrc).toMatch(/setScene\(sceneAfterAppearance\(\)\)/)
+    expect(experienceSrc).toMatch(/setScene\(sceneAfterAppearance\(settings\?\.licenseGateEnabled\)\)/)
     expect(experienceSrc).toMatch(/setScene\(sceneAfterSetup\(\)\)/)
     expect(experienceSrc).not.toMatch(/setScene\(settings\?\.licenseGateEnabled \? 'license' : 'personalize'\)/)
   })

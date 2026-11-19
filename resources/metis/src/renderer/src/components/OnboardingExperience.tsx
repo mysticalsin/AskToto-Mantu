@@ -43,6 +43,7 @@ import { OnboardingSkip } from './OnboardingSkip'
 import { createOnboardingSkip, type OnboardingSkipOutcome } from '../lib/onboarding-skip'
 export { licenseErrorMessage } from './OnboardingLicenseScene'
 import { HeroWelcome, OnboardingHeroVideo, prefersReducedMotion } from './OnboardingWelcomeScene'
+import { OnboardingSignInScene } from './OnboardingSignInScene'
 import { prefetchOnboardingDemoChunks } from '../lib/onboarding-demo-prefetch'
 // Keep the scripted demo ready when the user reaches Reveal; its heavy Answer/Copilot
 // children remain lazy inside the demo scene.
@@ -62,6 +63,8 @@ import {
   sceneAfterPersonalize,
   sceneAfterReveal,
   sceneAfterSetup,
+  sceneAfterHero,
+  sceneAfterSignIn,
   type OnboardingScene
 } from '../lib/onboarding-flow'
 import {
@@ -162,6 +165,8 @@ const PERSONA_ICONS: Record<OnboardingPersonaId, typeof MessageSquare> = {
 }
 
 export interface OnboardingExperienceProps {
+  /** Re-reads settings from main (feature 003: the Sign in step shows Dust as connected right away). */
+  refreshSettings?: () => Promise<unknown> | void
   /** Act 6 (Ready, MQA-283): durable completion then one-way window replacement. The destination is
    *  carried through the trusted main-process launch path so the optional AI action opens Settings in
    *  the replacement window, not a BrowserWindow about to be destroyed. */
@@ -203,7 +208,7 @@ const PROBLEM_STORY: string[] = [
 type Scene = OnboardingScene
 
 // Hero and Ready are the bookends. Dots track the guided acts in between.
-const GUIDED_SCENES: Scene[] = ['problem', 'reveal', 'appearance', 'setup', 'personalize', 'interview']
+const GUIDED_SCENES: Scene[] = ['signin', 'setup', 'appearance'] // feature 003: the three steps between Welcome and Done
 
 // Lives in its own reserved-height row above the scene content (see the render below) rather than an
 // absolute overlay — an overlay collided with scene headings that sit close to the top on taller scenes
@@ -620,7 +625,8 @@ export function OnboardingExperience({
   settings,
   patch,
   recoverEncryptedProfile,
-  authReady
+  authReady,
+  refreshSettings
 }: OnboardingExperienceProps): JSX.Element {
   const settingsRef = useRef(settings)
   const manualMicRequestRef = useRef<AbortController | null>(null)
@@ -1184,9 +1190,13 @@ export function OnboardingExperience({
         <div ref={tourSlotRef} className="onboard-tour-slot flex min-h-0 w-full flex-1 flex-col items-center gap-6">
           {scene === 'hero' && (
             <HeroWelcome
+              onShowMe={() => {
+                setScene('problem') // feature 003: the story and demo are optional and rejoin at Sign in
+                playHero()
+              }}
               onBegin={() => {
-                // P0: paint problem FIRST — never wait on music/video/portal (Example: after Next → black/Loading).
-                setScene('problem')
+                // P0: paint the next scene FIRST — never wait on music/video/portal (after Next → black/Loading).
+                setScene(sceneAfterHero())
                 try {
                   music.start()
                 } catch {
@@ -1262,6 +1272,10 @@ export function OnboardingExperience({
                 onPlayVideo={() => playHero()}
               />
             </Suspense>
+          )}
+
+          {scene === 'signin' && settings && patch && (
+            <OnboardingSignInScene settings={settings} patch={patch} refresh={refreshSettings ?? (() => patch({}))} onContinue={() => setScene(sceneAfterSignIn())} />
           )}
 
           {scene === 'setup' && (
@@ -1443,17 +1457,18 @@ export function OnboardingExperience({
                   Settings.
                 </p>
               )}
-              <div className="flex items-center gap-2">
+              <div className="flex flex-col items-center gap-4">
+                <TellTheRoomCard consent={consent} onConsent={setConsent} />
                 <button
                   type="button"
-                  // Act 6 re-point (MQA-283): setup always advances to personalize now — license (when
-                  // enabled) has moved to sit between personalize and ready. See onboarding-flow.ts.
+                  // Feature 003: setup carries the "Tell the room" consent and advances to where Métis sits.
                   onClick={() => {
-                    // P0 nuclear: never block Continue on ASR/access — rows stay informational.
+                    // P0 nuclear: never block Continue on ASR/access — rows stay informational; consent is required.
                     playHero()
                     setScene(sceneAfterSetup())
                   }}
-                  className="onboard-cta no-drag focus-ring"
+                  disabled={!consent}
+                  className={'onboard-cta no-drag focus-ring' + (consent ? '' : ' onboard-cta--muted')}
                 >
                   {setupContinueLabel(needsPerms)}
                 </button>
@@ -1553,7 +1568,7 @@ export function OnboardingExperience({
                 onPlacementChange={(id) => void pickPlacement(id)}
                 onContinue={() => {
                   playHero()
-                  setScene(sceneAfterAppearance())
+                  setScene(sceneAfterAppearance(settings?.licenseGateEnabled))
                 }}
               />
             </div>
@@ -1589,7 +1604,8 @@ export function OnboardingV2({
   patch,
   onOpenAiSettings,
   onDone,
-  authReady
+  authReady,
+  refreshSettings
 }: {
   settings: PublicSettings
   saveKey?: (provider: ProviderId, k: string) => Promise<void>
@@ -1598,9 +1614,11 @@ export function OnboardingV2({
   onOpenAiSettings?: () => void
   onDone: () => void
   authReady: boolean
+  refreshSettings?: () => Promise<unknown> | void
 }): JSX.Element {
   return (
     <OnboardingExperience
+      refreshSettings={refreshSettings}
       settings={settings}
       patch={patch}
       recoverEncryptedProfile={recoverEncryptedProfile}

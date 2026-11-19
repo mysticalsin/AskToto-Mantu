@@ -460,7 +460,10 @@ describe('right-edge dock', () => {
     expect(app).toMatch(
       /overlayPeeked\s*\?\s*'p-0'\s*:\s*rightEdgeDockVisible\s*\?\s*'p-0'\s*:\s*overlayShowsSettingsSheet/
     )
-    expect(flattenSource(app)).toContain(flattenSource('settings && !rightEdgeDockVisible && !settings.providerReady'))
+    expect(flattenSource(app)).toContain(
+      flattenSource("settings && settings.provider !== 'dust' && !rightEdgeDockVisible && !settings.providerReady")
+    )
+    expect(flattenSource(app)).toContain(flattenSource('nudgeAllowed: !rightEdgeDockVisible'))
     expect(app).toMatch(/rightEdgeDockVisible \? 'h-full' : ''/)
     expect(app).toMatch(
       /rightEdgeDockVisible\s*\?\s*\(\s*<RightEdgeSidecar[\s\S]*?\)\s*:\s*rightEdgePresentation\s*\?\s*null\s*:\s*\(?\s*<Bar/

@@ -80,7 +80,7 @@ describe('onboarding music — CC0 Goldberg Aria, HTML audio, no choir synth', (
     expect(experience.indexOf('music.start()', mountIdx)).toBeGreaterThan(mountIdx) // retry after portal open
     expect(experience).toMatch(/prefetchOnboardingDemoChunks\(\)/)
     const begin = experience.slice(experience.indexOf('onBegin={() => {'))
-    const sceneAt = begin.indexOf("setScene('problem')")
+    const sceneAt = begin.indexOf('setScene(sceneAfterHero())') // feature 003: Next goes to Sign in
     const musicAt = begin.indexOf('music.start()')
     const videoAt = begin.indexOf('playOnboardingVideo')
     expect(sceneAt).toBeGreaterThanOrEqual(0)

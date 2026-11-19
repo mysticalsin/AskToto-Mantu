@@ -463,12 +463,12 @@ describe('MQA-164 — a failed update download leaves the Settings row with a wa
 })
 
 describe('Set up Dust installs the managed CLI, then signs in', () => {
-  it('startDustOAuth calls dustInstallCli before dustLoginBegin', () => {
+  it('startDustOAuth starts the CLI install in the background, then signs in without waiting on it (feature 003 FR-004)', () => {
     const body = blockAfter('const startDustOAuth = async', 'useEffect(() => {')
-    expect(body).toMatch(/window\.toto\.dustInstallCli\(\)/)
+    expect(body).toMatch(/void window\.toto\.dustInstallCli\(\)\.catch\(/)
     expect(body).toMatch(/window\.toto\.dustLoginBegin\(\)/)
     expect(body.indexOf('dustInstallCli()')).toBeLessThan(body.indexOf('dustLoginBegin()'))
-    expect(body).toMatch(/Could not install the Dust CLI/)
+    expect(body).not.toMatch(/await window\.toto\.dustInstallCli/)
   })
 
   it('the Set up Dust button copy is install, not reconnect / No CLI', () => {
@@ -581,11 +581,11 @@ describe('Dust instant validate proves a live connection', () => {
     expect(setup()).toMatch(/Checking Dust connection/)
   })
 
-  it('Reconnect installs the CLI first and surfaces a human install error, not Connected', () => {
+  it('Reconnect starts the CLI install, but a failed install never blocks sign-in (feature 003 FR-004), never Connected', () => {
     const start = blockAfter('const startDustOAuth = async', '\n  // Poll at the server-given cadence')
     expect(start).toMatch(/dustInstallCli/)
     expect(start.indexOf('dustInstallCli')).toBeLessThan(start.indexOf('dustLoginBegin'))
-    expect(start).toMatch(/if \(!installed\.ok\)/)
+    expect(start).not.toMatch(/if \(!installed\.ok\)/)
     expect(start).toMatch(/phase: 'error'/)
     expect(start).not.toMatch(/Connected/)
   })

@@ -52,16 +52,15 @@ function parseVerdict(text: string): { key: string; rest: string } | null {
 }
 
 /** What fixes an error: a visit to Settings, or simply trying again. */
-type ErrorFix = 'settings' | 'retry'
+type ErrorFix = 'settings' | 'retry' | 'dust'
 
 /** Turn a raw provider error into one plain sentence and the one thing that fixes it (section B failure
  *  states). The raw message is kept so it can sit behind a Details disclosure. */
 function errorHint(error: string): { sentence: string; fix: ErrorFix } | null {
   const e = error.toLowerCase()
-  // No hint for main's Dust reconnect message (index.ts: "Open Settings and reconnect Dust once"): the
-  // remedy is already complete, and the key hint below would send the user to re-enter an OAuth token the
-  // Dust CLI minted, one they never typed and cannot re-paste.
-  if (/dust session expired/.test(e)) return null
+  // Main's Dust reconnect message (index.ts: "Your Dust session expired …"): never the key hint below (an OAuth token
+  // the user never typed); feature 003 FR-007 fixes it by signing in again, in place.
+  if (/dust session expired/.test(e)) return { sentence: 'Your Dust sign-in expired. Sign in again to continue.', fix: 'dust' }
   if (/rate.?limit|\b429\b|too many request/.test(e))
     return { sentence: 'The provider is rate-limiting requests. Wait a moment, then retry.', fix: 'retry' }
   // `expired` must carry key/api/token context: on its own it also matches a session/OAuth expiry, whose
@@ -107,6 +106,7 @@ export const Answer = memo(function Answer({
   provider,
   onRetry,
   onOpenSettings,
+  onSignInDust,
   onGoDeeper,
   captureAccel,
   askId,
@@ -135,6 +135,8 @@ export const Answer = memo(function Answer({
   onRetry?: () => void
   /** Opens Settings where an error or setup prompt can be fixed. The card shows its action only when given. */
   onOpenSettings?: () => void
+  /** Feature 003: opens the inline Dust sign-in card (an expired Dust session). */
+  onSignInDust?: () => void
   onGoDeeper?: () => void
   /** The LIVE, resolved screen-capture accelerator (settings.shortcuts.capture, or the shipped default),
    *  passed down from App so this empty-state hint never shows a stale/hardcoded binding once the user
@@ -382,8 +384,8 @@ export const Answer = memo(function Answer({
 
   if (error) {
     const { sentence, detail, fix, setup } = describeError(error)
-    const run = fix === 'settings' ? onOpenSettings : onRetry
-    const actionLabel = fix === 'settings' ? 'Open Settings' : 'Retry'
+    const run = fix === 'dust' ? (onSignInDust ?? onOpenSettings) : fix === 'settings' ? onOpenSettings : onRetry
+    const actionLabel = fix === 'dust' ? (onSignInDust ? 'Sign in to Dust' : 'Open Settings') : fix === 'settings' ? 'Open Settings' : 'Retry'
     return (
       <div className={containerClass}>
         {header}

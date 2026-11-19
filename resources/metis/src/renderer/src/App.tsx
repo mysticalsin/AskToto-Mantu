@@ -42,6 +42,7 @@ import { useConversationBridge } from './lib/use-conversation-bridge'
 import { VoiceActionsLayer } from './components/voice/VoiceActionsLayer'
 import { useWindowDrag } from './lib/window-drag'
 import { useAirClickThrough } from './lib/air-click-through'
+import { DustAskPrompt, shouldShowDustAskPrompt } from './features/dust-signin/DustAskPrompt'
 import { noteCrashContext } from './lib/crash-context'
 import { useTransitionView } from './lib/history-transition'
 import { NavigationGuardService, askReviewGuard, type NavigationGuardRequest } from './lib/navigation-guard'
@@ -455,6 +456,7 @@ export function App(): JSX.Element {
   }, [listen.captureDegraded, patch])
 
   const [input, setInput] = useState('')
+  const [dustSignInOpen, setDustSignInOpen] = useState(false) // feature 003 FR-007: sign in where the answer goes
   // Every view except the idle bar is a lazy chunk. A view switch inside a click handler renders on
   // React 18's synchronous discrete lane — if the target chunk isn't loaded yet the component
   // suspends DURING sync input and React throws #426 ("A component suspended while responding to
@@ -1396,6 +1398,7 @@ export function App(): JSX.Element {
         !!settings?.provider &&
         requiresUserBaseUrl(settings.provider) &&
         !providerBaseUrl(settings.provider, settings).trim()
+      if (settings?.provider === 'dust' && !blockedByOrg) return (setDustSignInOpen(true), false)
       openSettings(
         'ai',
         blockedByOrg
@@ -3823,6 +3826,7 @@ export function App(): JSX.Element {
         // never checked).
         onRetry={capturing || !ask.answer?.prompt ? undefined : retryAnswer}
         onOpenSettings={() => openSettings('ai')}
+        onSignInDust={() => setDustSignInOpen(true)}
         onGoDeeper={capturing ? undefined : goDeeper}
         captureAccel={captureAccel}
         askId={capturing ? undefined : ask.answer?.id}
@@ -3987,6 +3991,7 @@ export function App(): JSX.Element {
             onOpenAiSettings={() => openSettings('ai')}
             onDone={() => void refresh()}
             authReady={auth.status !== null}
+            refreshSettings={refresh}
           />
         </div>
       </div>
@@ -4507,7 +4512,11 @@ export function App(): JSX.Element {
                   running Métis Local with no cloud provider does not need one — that install is finished, not
                   half-configured. Telling them to "Add your Cloudflare API key" while the local model answers
                   every question is the app contradicting itself. Same flag the requireProvider gate reads. */}
+              {shouldShowDustAskPrompt({ settings, open: dustSignInOpen, nudgeAllowed: !rightEdgeDockVisible && !nudgeExpired && view !== 'settings' && !showListeningChrome }) && (
+                <DustAskPrompt settings={settings} patch={patch} refresh={refresh} open={dustSignInOpen} pendingQuestion={input} onAskAgain={submit} onClose={() => setDustSignInOpen(false)} />
+              )}
               {settings &&
+                settings.provider !== 'dust' &&
                 !rightEdgeDockVisible &&
                 !settings.providerReady &&
                 !settings.localFallbackReady &&

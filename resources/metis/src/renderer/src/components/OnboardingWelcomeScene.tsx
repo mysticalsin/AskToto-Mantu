@@ -76,7 +76,7 @@ export function OnboardingHeroVideo({ videoRef }: { videoRef: Ref<HTMLVideoEleme
   )
 }
 
-export function HeroWelcome({ onBegin }: { onBegin: () => void }): JSX.Element {
+export function HeroWelcome({ onBegin, onShowMe }: { onBegin: () => void; onShowMe?: () => void }): JSX.Element {
   const onBeginRef = useRef(onBegin)
   onBeginRef.current = onBegin
   useLayoutEffect(() => {
@@ -120,6 +120,15 @@ export function HeroWelcome({ onBegin }: { onBegin: () => void }): JSX.Element {
         <button type="button" onClick={onBegin} className="onboard-cta no-drag focus-ring">
           Next
         </button>
+        {onShowMe && (
+          <button
+            type="button"
+            onClick={onShowMe}
+            className="no-drag focus-ring rounded-full px-3 py-1 text-[12.5px] text-[color:var(--color-ink-2)] transition-colors hover:text-[color:var(--color-ink)]"
+          >
+            Show me what Métis does
+          </button>
+        )}
         <p
           className="hero-byline onboard-glass onboard-glass-chip fade-up m-0 text-[10px] tracking-wide"
           style={{ animationDelay: '1300ms', animationFillMode: 'backwards' }}

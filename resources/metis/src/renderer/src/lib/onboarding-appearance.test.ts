@@ -414,10 +414,11 @@ describe('onboarding appearance — live preview, no lag', () => {
 })
 
 describe('onboarding appearance — scene hop sits after the demo', () => {
-  it('sits after the demo and before Your setup; KineticGrid is the bed, not skip', () => {
-    expect(sceneAfterReveal()).toBe('appearance')
-    expect(sceneAfterAppearance()).toBe('setup')
-    expect(sceneAfterSetup()).toBe('personalize')
+  it('feature 003: the last step, after Your setup; KineticGrid is the bed, not skip', () => {
+    expect(sceneAfterReveal()).toBe('signin')
+    expect(sceneAfterSetup()).toBe('appearance')
+    expect(sceneAfterAppearance()).toBe('ready')
+    expect(sceneAfterAppearance(true)).toBe('license')
     expect(sceneAfterPersonalize(false)).toBe('ready')
     expect(sceneAfterPersonalize(true)).toBe('license')
     expect(sceneAfterLicense()).toBe('ready')
@@ -427,9 +428,7 @@ describe('onboarding appearance — scene hop sits after the demo', () => {
     expect(shouldMountStarfield('appearance')).toBe(false)
     expect(shouldMountStarfield('hero')).toBe(false)
     expect(shouldMountStarfield('reveal')).toBe(false)
-    expect(experience).toMatch(
-      /GUIDED_SCENES: Scene\[\] = \['problem', 'reveal', 'appearance', 'setup', 'personalize', 'interview'\]/
-    )
+    expect(experience).toMatch(/GUIDED_SCENES: Scene\[\] = \['signin', 'setup', 'appearance'\]/)
     expect(experience).toMatch(/setScene\(sceneAfterReveal\(\)\)/)
     expect(experience).toMatch(/scene === 'appearance'/)
     expect(experience).toMatch(/<OnboardingAppearance/)

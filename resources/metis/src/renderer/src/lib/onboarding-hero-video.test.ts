@@ -161,7 +161,7 @@ describe('FITO-185-V hero video ready promotion', () => {
     expect(experience).toMatch(/playOnboardingVideo\(heroVideoRef\.current\)/)
     // Queue the scene first so media startup cannot hold up the visible transition.
     expect(experience).toMatch(
-      /onBegin=\{\(\) => \{[\s\S]*?setScene\('problem'\)[\s\S]*?playOnboardingVideo\(heroVideoRef\.current\)/
+      /onBegin=\{\(\) => \{[\s\S]*?setScene\(sceneAfterHero\(\)\)[\s\S]*?playOnboardingVideo\(heroVideoRef\.current\)/
     )
   })
 })
@@ -189,7 +189,7 @@ describe('FITO-185-W packaged hero mp4 plays outside asar', () => {
     expect(css).toMatch(/pointer-events:\s*auto\s*!important/)
     expect(css).toMatch(/\.hero-welcome \.onboard-cta/)
     expect(experience).toMatch(
-      /onBegin=\{\(\) => \{[\s\S]*?setScene\('problem'\)[\s\S]*?playOnboardingVideo\(heroVideoRef\.current\)/
+      /onBegin=\{\(\) => \{[\s\S]*?setScene\(sceneAfterHero\(\)\)[\s\S]*?playOnboardingVideo\(heroVideoRef\.current\)/
     )
   })
 })
