@@ -33,7 +33,9 @@ const QA_HOOK_MARKERS = [
   { marker: QA_DESKTOP_SINK_MARKER, hook: 'QA desktop sink hook' },
   { marker: QA_SCREEN_MARKS_MARKER, hook: 'QA screen marks hook' },
   { marker: QA_TLS_PROBE_MARKER, hook: 'QA TLS probe hook' },
-  { marker: QA_SCREEN_MARKS_BRIDGE_MARKER, hook: 'QA screen marks bridge', bundles: 'preload' }
+  { marker: QA_SCREEN_MARKS_BRIDGE_MARKER, hook: 'QA screen marks bridge', bundles: 'preload' },
+  { marker: QA_MEETING_COUNTDOWN_MARKER, hook: 'QA countdown trigger' },
+  { marker: QA_MEETING_COUNTDOWN_BRIDGE_MARKER, hook: 'QA countdown bridge', bundles: 'preload' }
 ]
 /** The packaged package.json name of the QA-identity variant (build/qa-identity.electron-builder.yml extraMetadata). */
 export const QA_IDENTITY_PACKAGE_NAME = 'asktoto-qa'

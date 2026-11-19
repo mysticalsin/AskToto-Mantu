@@ -95,7 +95,8 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
   // The 5 s notice before an automatic start: the meeting it announces, whether the overlay confirmed it is on
   // screen, the wakeup that ends it and the wakeup that watches the switch and the confirmation.
   let counting: { key: string; shown: boolean; cancelTimer: () => void; cancelWatch: () => void } | null = null
-  // Meetings whose owner was already told that no countdown could be shown: one notice each, however often retried.
+  // Meetings whose owner was already told that no countdown could be shown: one notice each. A second miss ends the
+  // retries, so an overlay that cannot show it is not re-revealed on every poll.
   const unseen = new BoundedSet<string>(1_000)
 
   /** Ends the notice without starting. The meeting counts as handled when the owner (or a manual start) chose that. */
@@ -109,19 +110,24 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
   }
 
   /**
-   * The owner could not have seen the countdown, so nothing starts. The meeting is not marked handled: the next poll
-   * offers it again while it is inside its window, and the owner hears of it once.
+   * The owner could not have seen the countdown, so nothing starts. The first miss does not mark the meeting handled:
+   * the next poll offers it once more while it is inside its window, and the owner hears of it once. The second miss
+   * does, silently.
    */
   function dropUnseen(key: string, subject: string, why: string): void {
     deps.warn(`[meeting-autostart] ${why}, so the recording was not started`)
-    if (unseen.has(key)) return
+    if (unseen.has(key)) {
+      handled.add(key)
+      return
+    }
     unseen.add(key)
     deps.notifyNotShown?.(subject)
   }
 
   /**
    * Once a second while the notice is up: turning auto record off ends it, so the notice never promises a recording
-   * that will not come, and so does an overlay that has not confirmed the countdown by the first check.
+   * that will not come, and so does an overlay that has not confirmed the countdown by the first check. A countdown
+   * that left the screen after it was confirmed (an explicit Hide) was dismissed: it ends as a Cancel.
    */
   function watchSwitch(key: string, subject: string): void {
     if (counting?.key !== key) return
@@ -131,7 +137,8 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
       else if (!counting.shown) {
         endCountdown(false)
         dropUnseen(key, subject, 'the overlay did not confirm the countdown')
-      } else watchSwitch(key, subject)
+      } else if (deps.stillShown && !deps.stillShown()) endCountdown(true)
+      else watchSwitch(key, subject)
     }, COUNTDOWN_WATCH_MS)
   }
 
@@ -205,12 +212,16 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
       const c = counting
       c?.cancelWatch()
       counting = null
+      // Read before closing: closing the countdown releases the pin it is checked against.
+      const onScreen = !deps.stillShown || deps.stillShown()
       deps.closeCountdown?.()
       if (!c?.shown) {
         dropUnseen(key, ev.subject, 'the overlay did not confirm the countdown')
         return
       }
       handled.add(key)
+      // Hidden, parked or unpinned since it was confirmed: the owner dismissed it, so nothing starts.
+      if (!onScreen) return
       // The owner may have changed their mind, signed out or started a recording while the notice was up.
       if (!deps.enabled() || (deps.signedIn && !deps.signedIn()) || !eligibleForAutoStart(ev, deps.now())) return
       if (pending || deps.isRecording() || deps.isSpeechLeaseActive()) return
@@ -263,7 +274,9 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
       if (counting) counting.shown = false
     },
     /** The overlay that confirmed the countdown was hidden (locked screen, minimized): the owner dismissed it. */
-    noteCountdownHidden(): void {},
+    noteCountdownHidden(): void {
+      if (counting?.shown) endCountdown(true)
+    },
     /** The recording ended. A start still pending is not touched: it has not become a recording yet. */
     noteStopped(): void {
       if (pending) return
@@ -275,10 +288,11 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
     noteRecording(): void {
       const p = pending
       if (!p) {
-        // A slow start that missed its deadline, active at last, while its meeting is still inside the window.
+        // A slow start that missed its deadline, active at last: its Cancel still applies and it is announced with
+        // Stop, whenever it got there. Dropped by a manual start or the end of the recording, never by the clock.
         const slow = late
         late = null
-        if (slow?.ev && eligibleForAutoStart(slow.ev, deps.now())) confirm(slow)
+        if (slow?.ev) confirm(slow)
         return
       }
       pending = null

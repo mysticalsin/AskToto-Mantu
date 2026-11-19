@@ -75,9 +75,11 @@ export function watchCountdownHidden(
   doc: Pick<Document, 'visibilityState' | 'addEventListener' | 'removeEventListener'>,
   onHidden: () => void
 ): Unsub {
-  void doc
-  void onHidden
-  return () => {}
+  const onChange = (): void => {
+    if (doc.visibilityState === 'hidden') onHidden()
+  }
+  doc.addEventListener('visibilitychange', onChange)
+  return () => doc.removeEventListener('visibilitychange', onChange)
 }
 
 /**
@@ -99,10 +101,15 @@ export function useMeetingCountdown(): { countdown: MeetingCountdownView | null;
   useEffect(() => {
     if (!id) return
     const stopWaiting = ackOnceVisible(document, () => void window.toto.meetingCountdownAck(id).catch(() => {}))
+    const stopHidden = watchCountdownHidden(document, () => {
+      void window.toto.meetingCountdownHidden(id).catch(() => {})
+      setState(null)
+    })
     setNow(Date.now())
     const timer = setInterval(() => setNow(Date.now()), 250)
     return () => {
       stopWaiting()
+      stopHidden()
       clearInterval(timer)
     }
   }, [id])

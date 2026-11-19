@@ -1258,7 +1258,13 @@ const meetingAutoStart = createMeetingAutoStartHost({
   isSpeechLeaseActive: () => inputSessionAuthority.activeLease !== null,
   toggleListen: () => sendHotkey('toggle-listen'),
   reveal: () => reveal('notification-click', { focus: false }),
-  surface: () => (!win || win.isDestroyed() || !win.isVisible() ? 'hidden' : settingsSurfaceOpen ? 'settings' : 'bar'),
+  surface: () =>
+    !win || win.isDestroyed() || !win.isVisible() || islandResting || isMinimized
+      ? 'hidden'
+      : settingsSurfaceOpen
+        ? 'settings'
+        : 'bar',
+  pin: { hold: (on) => rightEdgeSession.hold(on), held: () => rightEdgeSession.held() },
   ipc: { ipcMain, assertMainWindow },
   send: (channel, payload) => win?.webContents.send(channel, payload)
 })
@@ -3830,8 +3836,7 @@ function tickOverlayCursorWatch(): void {
     cancelOverlayLeavePark()
     notifyOverlayCursorHover(true)
   } else if (step.action === 'park') {
-    // Renderer spring may park first. Main parks at OVERLAY_LEAVE_PARK_MS so a
-    // missed overlayParkAfterHide cannot leave 880×120 up (Ultron c74e389).
+    // The renderer spring may park first; main parks at OVERLAY_LEAVE_PARK_MS so a missed one cannot leave 880×120 up.
     notifyOverlayCursorHover(false)
     if (placement !== 'right-edge' || rightEdgeSession.parkAllowed('pointer-leave')) scheduleOverlayLeavePark()
     mainLog.info(
@@ -3931,14 +3936,14 @@ function healHideGhostSlab(): boolean {
 function parkOverlayAfterHideSpring(force = false): boolean {
   if (!win || win.isDestroyed() || onboardingExclusiveLive()) return false
   if (settingsSurfaceOpen) return false
-  // Do not refuse park because the hover latch is stuck. If the pointer is
-  // still on the bar or the top-edge strip, stay. An explicit dock close is the exception: its cursor
-  // remains inside the disappearing drawer until after the exit spring, so refusing to park would leave
-  // a 360px transparent hit target on screen despite the renderer showing only the 52px rail.
+  // A pointer still on the bar or top-edge strip stays (the hover latch never blocks a park). An explicit dock close
+  // parks anyway: its cursor is inside the drawer until the exit spring ends, and refusing leaves a 360px dead target.
   if (!force && pointerInIslandOrBar()) return false
+  // The countdown pin holds in either placement; the page's pins only on the right edge.
   if (
     !islandResting &&
-    resolvedOverlayPlacementForDisplay(screen.getDisplayMatching(win.getBounds())) === 'right-edge' &&
+    (rightEdgeSession.held() ||
+      resolvedOverlayPlacementForDisplay(screen.getDisplayMatching(win.getBounds())) === 'right-edge') &&
     !rightEdgeSession.parkAllowed(force ? 'explicit' : 'pointer-leave')
   )
     return false
@@ -4046,8 +4051,7 @@ function anchorTopCenter(): void {
  *  safe Y. Leave collapse is the inverse (resizeTo with peek height, same Y). */
 function restoreBarWidth(): void {
   if (!win || onboardingExclusiveLive()) return
-  // Do not un-park Hide just to bounce off Settings. That left islandResting
-  // false on a 880×1017 slab so mouse-away could not park 8×2.
+  // Never un-park Hide just to bounce off Settings: it left an 880×1017 slab that mouse-away could not park.
   if (settingsSurfaceOpen) return
   cancelOverlayLeavePark()
   overlayParkLatched = false
@@ -4068,8 +4072,7 @@ function restoreBarWidth(): void {
     rightEdgeAnchors.noteReveal(null)
     next = applyRightEdgeBounds('open', display)
   } else {
-    // Hide/Island reveal keeps the 120 Ask floor. Never Math.max a leftover Settings 800+ slab
-    // (Ultron 880×1017 Expand Métis). Bar idle hugs the bar.
+    // Hide/Island reveal keeps the 120 Ask floor; never Math.max a leftover Settings slab. Bar idle hugs the bar.
     let revealedHeight = overlayUsesHover(layout)
       ? askRevealHeight({ currentHeight: b.height, lastBarHeight, minReveal: ASK_REVEAL_MIN_HEIGHT_PX })
       : rememberBarContentHeight(Math.max(lastBarHeight, BAR_HEIGHT), BAR_IDLE_HEIGHT_PX)
@@ -4108,10 +4111,7 @@ function repairOverlayBoundsForReveal(): void {
   win.setBounds({ ...b, x, y, height }, false)
 }
 
-/**
- * MQA-286 — tray / dock / IPC Settings must use a full Settings window, never Hide 8×2 or Island peek.
- * Closing Settings calls leaveSettingsSurface then setWindowMode, which re-parks Hide/Island.
- */
+/** MQA-286: tray, dock and IPC Settings use a full Settings window, never Hide 8×2 or Island peek. */
 function applySettingsSurface(): void {
   if (!win || win.isDestroyed() || onboardingExclusiveLive()) return
   settingsSurfaceOpen = true

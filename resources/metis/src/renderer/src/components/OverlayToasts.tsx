@@ -52,6 +52,8 @@ export interface OverlayToastsProps {
   /** Mirrors the consent banner's own open state; the caller keeps it for its auto-hide rules. */
   consentReminderOpen: boolean
   onConsentReminderOpenChange: (open: boolean) => void
+  /** Mirrors the countdown being on screen; the caller keeps the bar open while it is (the page half of main's pin). */
+  onCountdownOpenChange: (open: boolean) => void
   onAckConsentReminder: () => void
   /** The shortcut-conflict toast's action: opens Settings on the tab that lists the keyboard shortcuts. */
   onOpenShortcuts: () => void
@@ -62,6 +64,9 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
   const { updateReady } = props
   const shortcutToast = useShortcutFailureToast()
   const meetingCountdown = useMeetingCountdown()
+  const countdownOpen = !!meetingCountdown.countdown
+  const { onCountdownOpenChange } = props
+  useEffect(() => onCountdownOpenChange(countdownOpen), [countdownOpen, onCountdownOpenChange])
   const [quietPolicy, setQuietPolicy] = useState<QuietPolicy | null>(null)
   const [deferredBatch, setDeferredBatch] = useState<QuietDeferredBatch | null>(null)
   const offeredWhileQuiet = useRef(false)

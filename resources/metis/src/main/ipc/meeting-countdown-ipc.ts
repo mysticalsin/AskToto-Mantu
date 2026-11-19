@@ -1,8 +1,6 @@
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { MEETING_COUNTDOWN_IPC, MeetingCountdownIdSchema } from '@shared/meeting-countdown'
 
-export { QA_MEETING_COUNTDOWN_ENV, qaMeetingCountdownEnabled } from './meeting-countdown-qa'
-
 export interface MeetingCountdownIpcDeps {
   ipcMain: Pick<IpcMain, 'handle'>
   assertMainWindow(event: IpcMainInvokeEvent): void
@@ -13,9 +11,7 @@ export interface MeetingCountdownIpcDeps {
   /** The overlay that confirmed the countdown with this id crashed or reloaded: it can no longer show or cancel it. */
   lost(id: string): void
   /** The overlay that confirmed the countdown with this id was hidden (locked screen, minimized). */
-  hidden?(id: string): void
-  /** QA identity builds only: runs the real countdown path with a made-up meeting. Its channel exists only with it. */
-  qaTrigger?: () => void
+  hidden(id: string): void
 }
 
 type Watchable = Pick<IpcMainInvokeEvent['sender'], 'on' | 'removeListener'>
@@ -51,18 +47,11 @@ export function registerMeetingCountdownIpc(deps: MeetingCountdownIpcDeps): { st
       if (parsed.success) run(parsed.data.id, event)
     })
   }
+  // Only the confirmation of the countdown on screen is watched: a stale one never replaces its watch.
   answer(MEETING_COUNTDOWN_IPC.ack, (id, event) => {
-    deps.ack(id)
-    watch(event.sender, id)
+    if (deps.ack(id)) watch(event.sender, id)
   })
   answer(MEETING_COUNTDOWN_IPC.cancel, (id) => deps.cancel(id))
-  answer(MEETING_COUNTDOWN_IPC.hidden, (id) => deps.hidden?.(id))
-  const qaTrigger = deps.qaTrigger
-  if (qaTrigger) {
-    deps.ipcMain.handle(MEETING_COUNTDOWN_IPC.qaTrigger, (event) => {
-      deps.assertMainWindow(event)
-      qaTrigger()
-    })
-  }
-  return { stopWatching: () => {} }
+  answer(MEETING_COUNTDOWN_IPC.hidden, (id) => deps.hidden(id))
+  return { stopWatching: () => stopWatching?.() }
 }

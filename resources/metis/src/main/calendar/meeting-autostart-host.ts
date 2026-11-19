@@ -8,11 +8,8 @@ import { mainLog } from '../logger'
 import { QA_IDENTITY_BUILD } from '../qa-identity'
 import { isScreenSharing, showQuietNotification } from '../quiet-output'
 import { getSettings } from '../store'
-import {
-  qaMeetingCountdownEnabled,
-  registerMeetingCountdownIpc,
-  type MeetingCountdownIpcDeps
-} from '../ipc/meeting-countdown-ipc'
+import { registerMeetingCountdownIpc, type MeetingCountdownIpcDeps } from '../ipc/meeting-countdown-ipc'
+import { qaMeetingCountdownEnabled, registerMeetingCountdownQaIpc } from '../ipc/meeting-countdown-qa'
 import type { MeetingAlertDeps } from './meeting-alert'
 import { AUTOSTART_CONFIRM_MS, AUTOSTART_COUNTDOWN_MS, createMeetingAutoStart } from './meeting-autostart'
 import { createRecordingQuiet } from './recording-quiet'
@@ -82,6 +79,10 @@ export function createMeetingAutoStartHost(host: MeetingAutoStartHost): ReturnTy
     lastEnded?.forget()
     lastEnded = null
   }
+  // The 'started recording' notice, kept so its Stop handler is not collected; dropped when the recording stops.
+  let startedNotice: OsNotice | null = null
+  // Stops watching the overlay that confirmed the countdown (set once the ipc is registered).
+  let stopWatching = (): void => {}
   let seq = 0
   const controller = createMeetingAutoStart({
     now: Date.now,
@@ -106,8 +107,12 @@ export function createMeetingAutoStartHost(host: MeetingAutoStartHost): ReturnTy
     notifyStarted: (subject, stop) =>
       notify('Métis started recording', `${isScreenSharing() ? '' : `${subject}. `}Click to open Métis.`, {
         actions: [{ text: 'Stop' }],
-        onAction: stop
+        onAction: stop,
+        onCreated: (n) => {
+          startedNotice = n
+        }
       }),
+    stillShown: () => host.surface() !== 'hidden' && (host.pin?.held() ?? true),
     countdown: (subject, cancel) => {
       // Nothing shared on screen names the meeting.
       const named = !isScreenSharing()
@@ -132,8 +137,10 @@ export function createMeetingAutoStartHost(host: MeetingAutoStartHost): ReturnTy
         active = null
         return false
       }
-      // Action buttons exist on macOS and Windows; elsewhere the click is the Cancel.
-      const buttons = process.platform === 'darwin' || process.platform === 'win32'
+      // The overlay stays pinned open until the countdown ends: no automatic park may take the Cancel away.
+      host.pin?.hold(true)
+      // Only macOS is known to draw the action button; elsewhere the click on the notice is the Cancel.
+      const buttons = process.platform === 'darwin'
       notify(
         named ? `Recording starts in 5 s: ${subject}` : 'Recording starts in 5 s',
         buttons ? 'Press Cancel to skip it.' : 'Click to cancel.',
@@ -151,6 +158,8 @@ export function createMeetingAutoStartHost(host: MeetingAutoStartHost): ReturnTy
       const ended = active
       active = null
       if (!ended) return
+      host.pin?.hold(false)
+      stopWatching()
       forgetEnded()
       lastEnded = {
         id: ended.id,
@@ -177,7 +186,7 @@ export function createMeetingAutoStartHost(host: MeetingAutoStartHost): ReturnTy
         `It did not record ${isScreenSharing() ? 'the meeting' : subject}.`
       )
   })
-  registerMeetingCountdownIpc({
+  stopWatching = registerMeetingCountdownIpc({
     ...host.ipc,
     ack: (id) => {
       if (active?.id !== id) return false
@@ -193,21 +202,26 @@ export function createMeetingAutoStartHost(host: MeetingAutoStartHost): ReturnTy
     },
     hidden: (id) => {
       if (active?.id === id) controller.noteCountdownHidden()
-    },
-    // QA identity builds only: the real countdown path with a made-up meeting (it needs auto record on and mic access).
-    qaTrigger:
-      QA_IDENTITY_BUILD &&
-      qaMeetingCountdownEnabled({ qaIdentity: QA_IDENTITY_BUILD, packaged: app.isPackaged, env: process.env })
-        ? () => void controller.onEventStart(qaMeeting())
-        : undefined
-  })
+    }
+  }).stopWatching
+  // QA identity builds only (a compile-time literal, so shipping bytes drop this and its module): the real countdown
+  // path with a made-up meeting. It needs auto record on and mic access.
+  if (
+    QA_IDENTITY_BUILD &&
+    qaMeetingCountdownEnabled({ qaIdentity: QA_IDENTITY_BUILD, packaged: app.isPackaged, env: process.env })
+  )
+    registerMeetingCountdownQaIpc({ ...host.ipc, trigger: () => void controller.onEventStart(qaMeeting()) })
   return {
     enabled,
     ...controller,
     noteListening: (on) => {
       quiet.note(on)
       if (on) controller.noteRecording()
-      else controller.noteStopped()
+      else {
+        controller.noteStopped()
+        startedNotice?.close()
+        startedNotice = null
+      }
     },
     alertsQuiet: quiet.quiet,
     alertWiring: { quiet: quiet.quiet, autoStartEnabled: enabled, onEventStart: controller.onEventStart }

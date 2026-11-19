@@ -5,6 +5,8 @@ import {
   type MeetingCountdownNotice
 } from '../shared/meeting-countdown'
 
+declare const __METIS_QA_IDENTITY__: boolean
+
 type Unsub = () => void
 
 /** The auto record countdown bridge: hear it start and end, confirm it is on screen, cancel it. */
@@ -14,9 +16,7 @@ export function createMeetingCountdownPreloadApi(ipc: Pick<IpcRenderer, 'on' | '
   meetingCountdownAck(id: string): Promise<void>
   meetingCountdownCancel(id: string): Promise<void>
   meetingCountdownHidden(id: string): Promise<void>
-  /** QA identity builds only: main has no handler for it anywhere else. */
-  meetingCountdownQaTrigger(): Promise<void>
-} {
+} & Partial<MeetingCountdownQaApi> {
   return {
     onMeetingCountdown: (cb) => {
       const handler = (_e: unknown, raw: unknown): void => {
@@ -36,13 +36,17 @@ export function createMeetingCountdownPreloadApi(ipc: Pick<IpcRenderer, 'on' | '
     meetingCountdownAck: (id) => ipc.invoke(MEETING_COUNTDOWN_IPC.ack, { id }),
     meetingCountdownCancel: (id) => ipc.invoke(MEETING_COUNTDOWN_IPC.cancel, { id }),
     meetingCountdownHidden: (id) => ipc.invoke(MEETING_COUNTDOWN_IPC.hidden, { id }),
-    meetingCountdownQaTrigger: () => ipc.invoke(MEETING_COUNTDOWN_IPC.qaTrigger)
+    // A compile-time literal: a shipping preload drops the bridge and its channel name with this branch.
+    ...(__METIS_QA_IDENTITY__ ? createMeetingCountdownQaApi(ipc) : {})
   }
 }
 
-/** The QA trigger bridge. Its channel is a literal and the packaged-bytes marker of the preload bundle. */
-export function createMeetingCountdownQaApi(ipc: Pick<IpcRenderer, 'invoke'>): {
+export interface MeetingCountdownQaApi {
+  /** QA identity builds only: main has no handler for it anywhere else. */
   meetingCountdownQaTrigger(): Promise<void>
-} {
+}
+
+/** The QA trigger bridge. Its channel is a literal and the packaged-bytes marker of the preload bundle. */
+export function createMeetingCountdownQaApi(ipc: Pick<IpcRenderer, 'invoke'>): MeetingCountdownQaApi {
   return { meetingCountdownQaTrigger: () => ipc.invoke('meetingCountdown:qaTrigger') }
 }

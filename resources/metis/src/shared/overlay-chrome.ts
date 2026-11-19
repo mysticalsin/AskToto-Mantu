@@ -133,7 +133,7 @@ export function overlayHoverForced(input: {
   typedInput: boolean
   countdown?: boolean
 }): boolean {
-  return input.updateReady || input.toast || input.typedInput
+  return input.updateReady || input.toast || input.typedInput || !!input.countdown
 }
 
 /**

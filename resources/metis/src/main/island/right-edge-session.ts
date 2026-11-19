@@ -7,6 +7,9 @@
  *   surface open.
  * - A pointer leave-park the gate refused is retried once every pin is gone (onPinsCleared), so the surface
  *   still parks when the pointer stayed away.
+ * - The countdown pin is main's own: while the auto record countdown is on screen (hold) the pointer leave-park and
+ *   every unhovered or automatic park are refused, in either placement. An explicit park still applies and releases
+ *   the pin: the owner dismissed the countdown.
  * - IPC.rightEdgeSurface is sent only when the surface changes; a report always answers with the current one.
  * - The Reader (spec v3 §6) is pending from the page's 'reader' report until it reports the island or
  *   top-center, or a reveal must open the island (a pointer on the band, the ask hotkey). A park keeps it
@@ -62,6 +65,8 @@ export function createRightEdgeSession(deps: {
   let sent: string | null = null
   let reader = false
   let blurParkedAt: number | null = null
+  // Main's own pin: set while the auto record countdown is on screen. It is not the page's, so a report never clears it.
+  let countdownHeld = false
   // Refusals since the pins were last clear: each is logged once (the watch asks every tick).
   const refused = new Set<RightEdgeParkCause>()
   return {
@@ -81,12 +86,27 @@ export function createRightEdgeSession(deps: {
       blurParkedAt = null
       return reason === 'tray' && at !== null && now - at < RE_BLUR_TOGGLE_GRACE_MS
     },
-    hold() {},
-    held: () => false,
+    hold(on) {
+      const was = countdownHeld
+      countdownHeld = on
+      // A leave-park refused for the countdown is retried once it is over, unless a page pin still holds.
+      if (!was || on || state.pins.length > 0) return
+      const retry = refused.has('pointer-leave')
+      refused.clear()
+      if (retry) deps.onPinsCleared()
+    },
+    held: () => countdownHeld,
     parkAllowed(cause) {
       if (cause !== 'explicit' && reader) return false
-      if (rightEdgeParkAllowed(state.pins, cause)) return true
-      if (!refused.has(cause)) deps.log?.(`[right-edge] ${cause} park refused pins=${state.pins.join(',')}`)
+      if (rightEdgeParkAllowed(state.pins, cause) && (cause === 'explicit' || !countdownHeld)) {
+        // An explicit Hide under the countdown pin dismisses the countdown: that is the owner's Cancel.
+        if (cause === 'explicit') countdownHeld = false
+        return true
+      }
+      if (!refused.has(cause)) {
+        const pins = countdownHeld ? [...state.pins, 'countdown'] : state.pins
+        deps.log?.(`[right-edge] ${cause} park refused pins=${pins.join(',')}`)
+      }
       refused.add(cause)
       return false
     },
@@ -101,7 +121,7 @@ export function createRightEdgeSession(deps: {
       }
       const surface = deps.surface()
       sent = JSON.stringify(surface)
-      if (cleared) {
+      if (cleared && !countdownHeld) {
         // The unhovered auto-park re-fires from the watch on its own; only a refused leave-park needs a retry.
         const retry = refused.has('pointer-leave')
         refused.clear()
@@ -120,6 +140,7 @@ export function createRightEdgeSession(deps: {
       state = RIGHT_EDGE_IDLE_STATE
       sent = null
       blurParkedAt = null
+      countdownHeld = false
       if (reader) {
         reader = false
         deps.onReaderChange?.(false)
