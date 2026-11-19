@@ -19,6 +19,8 @@ export const BUNDLE_DISK = 'Could not save the files. Check disk space and try a
 export const BUNDLE_REPAIR =
   'Speech is not available right now, so this meeting will not be transcribed. Everything else in Métis still works. Restart Métis to try again.'
 
+export const BUNDLE_REPAIR_MEETING = BUNDLE_REPAIR
+
 export const BUNDLE_SPEECH_STOPPED = 'Speech download stopped. Check your connection, then Try again.'
 const SPEECH_TAMPER = 'The speech files did not check out. Try again.'
 const SPEECH_POLICY = 'Speech setup is not allowed on this device right now. Ask your administrator.'

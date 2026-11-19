@@ -208,7 +208,7 @@ export function useAutoResize(): (el: HTMLElement | null) => void {
   }, [])
 }
 
-export type { AnswerState, AskRequest } from './lib/ask-types'
+export { answerEnding, type AnswerState, type AskRequest } from './lib/ask-types'
 
 /** Owns the streaming answer lifecycle over IPC. */
 export function useAsk(): {

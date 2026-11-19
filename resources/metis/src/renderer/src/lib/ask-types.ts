@@ -43,6 +43,11 @@ export interface AnswerState {
   modeId?: string
 }
 
+/** How the card on screen ended, as the Answer component reads it. */
+export function answerEnding(answer: AnswerState | null | undefined): AnswerState['completion'] | 'stopped' {
+  return answer?.completion
+}
+
 export interface AskRequest {
   mode: AskMode
   outputIntent?: 'direct' | 'ambient'
