@@ -330,6 +330,7 @@ function sessionApi(options: {
   ].join('\n')
   context = runSourceContext(source, {
     createSpeakerId: () => options.id,
+    speakerSaveGates: () => ({}),
     getSettings: () => ({ speakerId: { enabled: options.enabled?.() ?? true } }),
     LiveMeetingStartedAtSchema,
     Date: class extends Date {

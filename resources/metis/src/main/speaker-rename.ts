@@ -1,7 +1,7 @@
 /**
  * Naming the voices of one live meeting. The user renames "Speaker 2" to a person; every later window of that voice
  * comes back under the name, and with "remember" on the voice becomes a saved voiceprint. The tick is the user's consent for that one voice: it needs no
- * global save opt-in and never switches that opt-in on.
+ * global save opt-in and never switches that opt-in on, unless a managed lock holds saving off: then the lock wins.
  * Pure over a session's maps: persistence and the opt-in come in through `RenameDeps`.
  */
 import { validateSpeakerName } from '@shared/speaker-identity-ipc'
@@ -22,6 +22,8 @@ export interface RenamableSession extends MergeableSession {
 export interface RenameDeps {
   /** Saves one voice the user explicitly ticked "Remember this voice" for, whatever the global save setting is. */
   enroll(name: string, embeddings: readonly Float32Array[]): boolean
+  /** True while a managed lock holds saving off: the tick then saves nothing and is not queued. */
+  rememberBlocked(): boolean
   /** True when this voice already matches a saved profile under a different name. */
   matchesOtherProfile(embedding: Float32Array, name: string): boolean
 }
@@ -85,6 +87,10 @@ export function exportPrints(session: RenamableSession): SpeakerSessionPrint[] {
 
 /** Enrol the cluster's buffer under `name` when it is deep enough and the voice is not someone else's. */
 function remember(session: RenamableSession, deps: RenameDeps, label: string, name: string): SpeakerRenameOutcome {
+  if (deps.rememberBlocked()) {
+    session.queued.delete(label)
+    return { ok: true, remembered: false, reason: 'saving-off' }
+  }
   const embeddings = session.clusterEmbeddings.get(label) ?? []
   if (embeddings.length < REMEMBER_MIN_WINDOWS) {
     session.queued.set(label, name)

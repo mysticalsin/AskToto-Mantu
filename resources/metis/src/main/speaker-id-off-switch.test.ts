@@ -394,6 +394,8 @@ describe('Save voiceprints opt-in wiring', () => {
     const getSpeakerId = actualFunction('getSpeakerId', {
       speakerIdInstance: null,
       getSettings,
+      // The save gate index.ts takes from the wiring module, over the same real settings.
+      speakerSaveGates: () => ({ canSaveVoiceprints: () => getSettings().speakerId.saveVoiceprints }),
       createSpeakerId: (deps: SpeakerIdDeps = {}) =>
         createSpeakerId({
           ...deps,

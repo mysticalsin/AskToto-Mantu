@@ -1,4 +1,5 @@
 import { useEffect, useState, type KeyboardEvent } from 'react'
+import type { PublicSettings } from '@shared/ipc'
 import { validateSpeakerName, type SpeakerScope } from '@shared/speaker-identity-ipc'
 import { TextButton } from '../ui'
 import { renameFailureNote, renameNote, SPEAKER_COPY } from './speaker-copy'
@@ -13,17 +14,30 @@ export interface SpeakerRenamePopoverProps {
   onRenamed: (change: { from: string; to: string }) => void
 }
 
+/**
+ * A managed lock that holds saving off beats the tick everywhere. A saved meeting has voice data only while Save
+ * voiceprints is on, so with it off there is nothing to remember there either.
+ */
+function rememberOffReason(scope: SpeakerScope, settings: PublicSettings): 'saved-needs-saving' | 'locked' | null {
+  if (settings.speakerId.saveVoiceprints) return null
+  if (settings.managedKeys?.includes('speakerId')) return 'locked'
+  return scope.kind === 'saved' ? 'saved-needs-saving' : null
+}
+
 type Phase = { kind: 'edit' } | { kind: 'busy' } | { kind: 'failed'; note: string } | { kind: 'done'; note: string }
 
 /**
  * One click on a speaker label opens this: a name, suggestions from the invite, and a choice to remember the voice on
  * this computer. Nothing is sent until Save. Ticking "remember" shows the consent line: it saves this one voice and
- * never changes the save-voiceprints setting.
+ * never changes the save-voiceprints setting. The box is hidden when a managed lock holds saving off, and in a saved
+ * meeting while saving is off (its voice data exists only while saving is on).
  */
 export function SpeakerRenamePopover({ scope, from, onClose, onRenamed }: SpeakerRenamePopoverProps): JSX.Element {
   const [name, setName] = useState('')
   const [remember, setRemember] = useState(false)
   const [suggestions, setSuggestions] = useState<string[]>([])
+  // Why remembering is unavailable here, once the settings are read; until then the tick shows and main decides.
+  const [rememberOff, setRememberOff] = useState<'saved-needs-saving' | 'locked' | null>(null)
   const [phase, setPhase] = useState<Phase>({ kind: 'edit' })
 
   useEffect(() => {
@@ -31,6 +45,10 @@ export function SpeakerRenamePopover({ scope, from, onClose, onRenamed }: Speake
     void window.toto
       .getSpeakerSuggestions(scope)
       .then((found) => live && setSuggestions(found.names))
+      .catch(() => undefined)
+    void window.toto
+      .getSettings()
+      .then((settings) => live && setRememberOff(rememberOffReason(scope, settings)))
       .catch(() => undefined)
     return () => {
       live = false
@@ -44,7 +62,7 @@ export function SpeakerRenamePopover({ scope, from, onClose, onRenamed }: Speake
     if (!clean || phase.kind === 'busy' || finished) return
     setPhase({ kind: 'busy' })
     try {
-      const result = await window.toto.renameSpeaker({ scope, from, to: clean, remember })
+      const result = await window.toto.renameSpeaker({ scope, from, to: clean, remember: remember && !rememberOff })
       if (result.ok) {
         onRenamed({ from, to: clean })
         setPhase({ kind: 'done', note: renameNote(result) })
@@ -116,16 +134,22 @@ export function SpeakerRenamePopover({ scope, from, onClose, onRenamed }: Speake
               </div>
             </div>
           )}
-          <label className="flex items-start gap-2 text-[11px] text-[color:var(--color-ink-2)]">
-            <input
-              type="checkbox"
-              checked={remember}
-              onChange={(event) => setRemember(event.target.checked)}
-              className="mt-0.5"
-            />
-            {SPEAKER_COPY.rememberLabel}
-          </label>
-          {remember && (
+          {rememberOff ? (
+            <p className="text-[11px] leading-snug text-[color:var(--color-ink-3)]">
+              {rememberOff === 'locked' ? SPEAKER_COPY.savingLocked : SPEAKER_COPY.savedNeedsSaving}
+            </p>
+          ) : (
+            <label className="flex items-start gap-2 text-[11px] text-[color:var(--color-ink-2)]">
+              <input
+                type="checkbox"
+                checked={remember}
+                onChange={(event) => setRemember(event.target.checked)}
+                className="mt-0.5"
+              />
+              {SPEAKER_COPY.rememberLabel}
+            </label>
+          )}
+          {remember && !rememberOff && (
             <p className="text-[11px] leading-snug text-[color:var(--color-ink-3)]">{SPEAKER_COPY.consent}</p>
           )}
           {phase.kind === 'failed' && (

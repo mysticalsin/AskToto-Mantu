@@ -37,7 +37,8 @@ Opens under the chip. One column, 256 px wide, same surface as the other small p
 2. Name field, empty, placeholder "Type a name", focused on open. Maximum 80 characters.
 3. Suggestions, only when the invite gave some: header "From the invite", one small button per name. A click fills the
    field. It never saves.
-4. Checkbox "Remember this voice on this computer", unticked.
+4. Checkbox "Remember this voice on this computer", unticked. Hidden, with a note in its place, when a managed lock
+   holds saving off, and in a saved meeting while "Save voiceprints" is off (see Saving).
 5. Consent line, while the box is ticked: "Métis will save only this voice, on this computer only. It is encrypted,
    never uploaded, and you can delete it any time in Settings."
 6. Buttons "Cancel" and "Save". Save is disabled until the name is acceptable.
@@ -49,7 +50,11 @@ ending in "(not sure)".
 ### Saving
 
 Ticking the box saves exactly that one voice, whatever the "Save voiceprints" setting is, and never changes that
-setting. Nothing is saved before Save is pressed. Automatic saving of other attendees (and the user's own voice) stays
+setting. Two limits. A managed lock that holds "Save voiceprints" off wins: the tick is hidden (with a note that the
+organisation turned saving off) and the app refuses the save. In a saved meeting (Review) a voice can be remembered
+only while "Save voiceprints" is on, because the voice data of a meeting is kept only then: while it is off the tick is
+hidden and the popover says to turn on Save voiceprints before the meeting starts. Nothing is saved before Save is
+pressed. Automatic saving of other attendees (and the user's own voice) stays
 behind the "Save voiceprints" switch, whose description says so in plain words.
 
 ### Keyboard and focus

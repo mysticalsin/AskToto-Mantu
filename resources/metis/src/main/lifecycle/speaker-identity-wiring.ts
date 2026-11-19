@@ -22,8 +22,9 @@ import { recallRead } from '../recall'
 import { updateMeetingTranscriptWith } from '../recall-transcript-update'
 import { decryptSecret, encryptSecret } from '../secrets'
 import { createSpeakerBackfill } from '../speaker-backfill'
+import type { SpeakerIdDeps } from '../speaker-id'
 import type { SpeakerId, SpeakerSessionPrint } from '../speaker-id-types'
-import { getSettings } from '../store'
+import { getLockedKeys, getSettings } from '../store'
 import { resolveMeetingsFolder } from '../transcripts'
 
 export interface SpeakerIdentityWiringDeps {
@@ -34,6 +35,14 @@ export interface SpeakerIdentityWiringDeps {
   /** True while speaker identification is on (applies the privacy policy on the way). */
   speakerEnabled(): boolean
   warn(message: string, error: unknown): void
+}
+
+/** The two save gates of the speaker identifier. A managed lock that holds saving off wins over the explicit tick. */
+export function speakerSaveGates(): Pick<SpeakerIdDeps, 'canSaveVoiceprints' | 'explicitSaveBlocked'> {
+  return {
+    canSaveVoiceprints: () => getSettings().speakerId.saveVoiceprints,
+    explicitSaveBlocked: () => getLockedKeys().includes('speakerId') && !getSettings().speakerId.saveVoiceprints
+  }
 }
 
 export function createSpeakerIdentityWiring(deps: SpeakerIdentityWiringDeps) {

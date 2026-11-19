@@ -131,6 +131,9 @@ export interface SpeakerIdDeps {
    *  write, so turning it off stops the next one. Absent means never, so a caller cannot persist a voiceprint by
    *  omission. Matching against profiles already on disk does not depend on it. */
   canSaveVoiceprints?: () => boolean
+  /** True while a managed lock holds saving off: the user's "Remember this voice" tick then enrols nothing, so the
+   *  lock wins over the explicit-tick exception. Absent means the tick is honoured. */
+  explicitSaveBlocked?: () => boolean
   now?: () => number
   clusterer?: SpeakerClusterer
 }
@@ -218,6 +221,7 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
   const now = deps.now ?? (() => Date.now())
   const storePath = deps.storePath ?? (() => join(app.getPath('userData'), 'voiceprints.json'))
   const canSaveVoiceprints = deps.canSaveVoiceprints ?? (() => false)
+  const explicitSaveBlocked = deps.explicitSaveBlocked ?? (() => false)
   const legacyClusterer = deps.clusterer ?? createSpeakerClusterer()
   const createExtractor = deps.createExtractor ?? buildSherpaExtractor
 
@@ -389,9 +393,11 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
   // ultimately do the same "average this batch into the stored profile, weighted by sample counts" work.
   // Every write that adds a voiceprint (enroll, the flywheel, both operator flushes, enrollFromSnapshot) passes
   // through here, so this is the one place the save opt-in is enforced.
-  // `explicit` marks one voice the user ticked "Remember this voice" for: the tick is the consent, so it skips the opt-in.
+  // `explicit` marks one voice the user ticked "Remember this voice" for: the tick is the consent, so it skips the opt-in,
+  // unless a managed lock holds saving off.
   const enrollEmbeddings = (name: string, embeddings: readonly Float32Array[], explicit = false): boolean => {
-    if ((!explicit && !canSaveVoiceprints()) || !name.trim() || embeddings.length === 0) return false
+    if ((explicit ? explicitSaveBlocked() : !canSaveVoiceprints()) || !name.trim() || embeddings.length === 0)
+      return false
     const centroid = meanEmbedding(embeddings)
     if (!centroid) return false
     const list = loadProfiles()
@@ -566,6 +572,7 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
 
   const renameDeps: RenameDeps = {
     enroll: (name, embeddings) => enrollEmbeddings(name, embeddings, true),
+    rememberBlocked: explicitSaveBlocked,
     matchesOtherProfile: (embedding, name) => {
       const match = matchProfile(embedding)
       return match !== null && match.name !== name

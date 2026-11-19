@@ -1279,9 +1279,9 @@ export const BaseSettingsSchema = z.object({
   // `enabled` (default on) gives session-local labels: "Speaker N" clusters held in memory for one meeting. The
   // embedding model ships in every build and speaker-id.ts degrades to unlabeled lines when the extractor is
   // unavailable, so this default costs nothing where it cannot work.
-  // `saveVoiceprints` (default off) is the explicit opt-in for anything that outlives a meeting: only while it is
-  // on does speaker-id.ts add to userData/voiceprints.json (named profiles and the operator's own echo-defense
-  // voiceprint). A stored speakerId written before this field existed parses with it off.
+  // `saveVoiceprints` (default off) is the opt-in for anything that outlives a meeting (voiceprints.json, kept meeting
+  // voice data). Exception: the live "Remember this voice" tick saves one voice while off, unless a managed lock on
+  // speakerId holds it off. A stored speakerId written before this field existed parses with it off.
   speakerId: z
     .object({
       enabled: z.boolean().default(true),

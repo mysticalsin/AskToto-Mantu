@@ -294,7 +294,7 @@ import { resolveOverlayPresentation } from '@shared/overlay-presentation'
 let speakerIdInstance: SpeakerId | null = null
 function getSpeakerId(): SpeakerId {
   if (!speakerIdInstance) {
-    speakerIdInstance = createSpeakerId({ canSaveVoiceprints: () => getSettings().speakerId.saveVoiceprints })
+    speakerIdInstance = createSpeakerId(speakerSaveGates())
   }
   return speakerIdInstance
 }
@@ -997,7 +997,7 @@ import { redactSecrets } from '@shared/redact'
 import { isSafeAccelerator } from '@shared/accelerator'
 import { formatResetPhrase } from '@shared/reset-time'
 import { toSpeakerFeedLabel } from '@shared/speaker-label-wire'
-import { createSpeakerIdentityWiring } from './lifecycle/speaker-identity-wiring'
+import { createSpeakerIdentityWiring, speakerSaveGates } from './lifecycle/speaker-identity-wiring'
 import { refineSavedSpeakerLabels } from './speaker-refine'
 import { freezeAsciiUserAgent } from './app-user-agent'
 import {
