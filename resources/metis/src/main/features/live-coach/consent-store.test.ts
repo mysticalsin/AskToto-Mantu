@@ -11,7 +11,11 @@ const OTHER: SealedScope = { ...OWNER, ownerKey: 'c'.repeat(64) }
 const seal = (plain: string): Buffer => Buffer.from(plain, 'utf8')
 const open = (sealed: Buffer): string => sealed.toString('utf8')
 
+const T0 = 1_700_000_000_000
+const DAY = 24 * 60 * 60 * 1000
+
 function memory(scope: () => SealedScope | null) {
+  const clock = { now: T0 }
   const files = new Map<string, Buffer>()
   const store = createCoachConsentStore({
     io: {
@@ -21,9 +25,9 @@ function memory(scope: () => SealedScope | null) {
     seal,
     open,
     scope,
-    now: () => 1_700_000_000_000
+    now: () => clock.now
   })
-  return { store, files }
+  return { store, files, clock }
 }
 
 describe('coach consent store', () => {
@@ -71,6 +75,38 @@ describe('coach consent store', () => {
     await store.set('1', 'accepted')
     files.set(PID, Buffer.from('not json'))
     await expect(store.get('1')).resolves.toBe('unset')
+  })
+
+  it('does not honour a decision given before the moment asked about, and keeps one given at it', async () => {
+    const { store, clock } = memory(() => OWNER)
+    await store.set('1', 'accepted')
+    clock.now = T0 + 1000
+    await expect(store.get('1', T0)).resolves.toBe('accepted')
+    await expect(store.get('1', T0 + 1)).resolves.toBe('unset')
+    await expect(store.get('1')).resolves.toBe('accepted')
+  })
+
+  it('drops a decision older than 30 days when the store is read, and the file no longer holds it', async () => {
+    const { store, files, clock } = memory(() => OWNER)
+    await store.set('1', 'accepted')
+    clock.now = T0 + 20 * DAY
+    await store.set('2', 'refused')
+    clock.now = T0 + 30 * DAY
+    await expect(store.get('1')).resolves.toBe('accepted')
+    clock.now = T0 + 30 * DAY + 1
+    await expect(store.get('1')).resolves.toBe('unset')
+    await expect(store.get('2')).resolves.toBe('refused')
+    const stored = files.get(PID)?.toString('utf8') ?? ''
+    expect(stored).not.toContain('"meetingKey":"1"')
+    expect(stored).toContain('"meetingKey":"2"')
+  })
+
+  it('writing also drops decisions older than 30 days', async () => {
+    const { store, files, clock } = memory(() => OWNER)
+    await store.set('1', 'accepted')
+    clock.now = T0 + 31 * DAY
+    await store.set('2', 'accepted')
+    expect(files.get(PID)?.toString('utf8')).not.toContain('"meetingKey":"1"')
   })
 
   it('keeps only the newest records', async () => {

@@ -47,18 +47,19 @@ async function run(ms: number): Promise<void> {
   await vi.advanceTimersByTimeAsync(ms)
   await mounted?.settle()
 }
-async function mountWith(totoQa: boolean, consent: string): Promise<void> {
+/** `qaFlag` is the value the preload exposes from the launch arguments. A page script can always set `window.totoQa`. */
+async function mountWith(qaFlag: boolean, consent: string): Promise<void> {
   consentGet = vi.fn(async () => consent)
   listeners = []
   win = {
     toto: {
       getQuietPolicy: vi.fn(async () => ({ coachCue: 'allow' })),
       quietOutputOffer: vi.fn(async () => ({})),
-      liveCoach: { consentGet, consentSet: vi.fn(async (_k: string, s: string) => s) }
+      liveCoach: { qa: qaFlag, consentGet, consentSet: vi.fn(async (_k: string, s: string) => s) }
     },
     addEventListener: (_type: string, fn: (e: unknown) => void) => listeners.push(fn),
     removeEventListener: vi.fn(),
-    ...(totoQa ? { totoQa: {} } : {})
+    totoQa: {}
   }
   vi.stubGlobal('window', win)
   mounted = mountComponent(Harness, NOT_RECORDING)
@@ -117,13 +118,16 @@ describe('coach QA harness meeting', () => {
     expect(latest.state.status).toBe('off')
   })
 
-  it('does nothing without the bridge in the page, and ignores a message from another window', async () => {
+  it('with the preload flag absent, a page that sets window.totoQa and posts a start does nothing', async () => {
     await mountWith(false, 'accepted')
     post({ type: 'start' })
     await run(0)
     expect(latest.harness).toBe(false)
+    expect(latest.state.status).toBe('off')
     expect(consentGet).not.toHaveBeenCalled()
-    mounted?.unmount()
+  })
+
+  it('ignores a message from another window', async () => {
     await mountWith(true, 'accepted')
     post({ type: 'start' }, {})
     await run(0)

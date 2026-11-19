@@ -9,6 +9,10 @@ const REQUEST: CoachAnalyzeRequest = {
   open: ['pain']
 }
 
+/** The launch arguments main adds only for an unpackaged run with the harness flag. */
+const QA_ARGV = ['electron', '.', '--metis-coach-qa']
+const NO_WAIT = async (): Promise<void> => {}
+
 describe('live coach preload bridge', () => {
   it('sends the request on the analyze channel and passes a valid reply through', async () => {
     const reply = {
@@ -82,7 +86,7 @@ describe('live coach preload bridge', () => {
   it('exposes the QA bridge only after main answers the probe with a yes', async () => {
     const expose = vi.fn()
     const invoke = vi.fn(async () => ({ ok: true }))
-    await exposeLiveCoachQa({ invoke }, expose, vi.fn())
+    await exposeLiveCoachQa({ invoke }, expose, vi.fn(), NO_WAIT, QA_ARGV)
     expect(invoke).toHaveBeenCalledWith(QA_CHANNELS.enabled)
     expect(expose).toHaveBeenCalledTimes(1)
     expect(Object.keys(expose.mock.calls[0][0]).sort()).toEqual(['feed', 'share', 'start', 'state', 'stop'])
@@ -93,11 +97,30 @@ describe('live coach preload bridge', () => {
     const missing = vi.fn(async () => {
       throw new Error('No handler registered')
     })
-    await exposeLiveCoachQa({ invoke: missing }, none, vi.fn(), async () => {})
-    await exposeLiveCoachQa({ invoke: vi.fn(async () => ({ ok: false })) }, none, vi.fn(), async () => {})
-    await exposeLiveCoachQa({ invoke: vi.fn(async () => undefined) }, none, vi.fn(), async () => {})
+    await exposeLiveCoachQa({ invoke: missing }, none, vi.fn(), NO_WAIT, QA_ARGV)
+    await exposeLiveCoachQa({ invoke: vi.fn(async () => ({ ok: false })) }, none, vi.fn(), NO_WAIT, QA_ARGV)
+    await exposeLiveCoachQa({ invoke: vi.fn(async () => undefined) }, none, vi.fn(), NO_WAIT, QA_ARGV)
     expect(none).not.toHaveBeenCalled()
     expect(missing.mock.calls.length).toBeGreaterThan(1)
+  })
+
+  it('without the launch flag it sends no probe, exposes nothing and waits for nothing', async () => {
+    const invoke = vi.fn(async () => ({ ok: true }))
+    const expose = vi.fn()
+    const wait = vi.fn(async () => {})
+    await exposeLiveCoachQa({ invoke }, expose, vi.fn(), wait, ['electron', '--other-flag'])
+    await exposeLiveCoachQa({ invoke }, expose, vi.fn(), wait, [])
+    expect(invoke).not.toHaveBeenCalled()
+    expect(expose).not.toHaveBeenCalled()
+    expect(wait).not.toHaveBeenCalled()
+  })
+
+  it('tells the page whether the launch flag was present, and a page cannot change that answer', () => {
+    const invoke = vi.fn()
+    expect(createLiveCoachPreloadApi({ invoke }, QA_ARGV).liveCoach.qa).toBe(true)
+    expect(createLiveCoachPreloadApi({ invoke }, ['electron']).liveCoach.qa).toBe(false)
+    expect(createLiveCoachPreloadApi({ invoke }, ['electron', '--metis-coach-qa=1']).liveCoach.qa).toBe(false)
+    expect(invoke).not.toHaveBeenCalled()
   })
 
   it('keeps asking until the owner is known, then exposes once', async () => {
@@ -107,7 +130,7 @@ describe('live coach preload bridge', () => {
       .mockRejectedValueOnce(new Error('no owner yet'))
       .mockResolvedValueOnce({ ok: false })
       .mockResolvedValue({ ok: true })
-    await exposeLiveCoachQa({ invoke }, expose, vi.fn(), async () => {})
+    await exposeLiveCoachQa({ invoke }, expose, vi.fn(), NO_WAIT, QA_ARGV)
     expect(invoke).toHaveBeenCalledTimes(3)
     expect(expose).toHaveBeenCalledTimes(1)
   })

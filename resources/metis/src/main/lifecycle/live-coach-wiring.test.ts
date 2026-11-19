@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LIVE_COACH_IPC } from '@shared/live-coach/analysis'
+import { noteRecording } from '../features/live-coach/recording-session'
 import type { AuthorizeSender } from '../ipc/sender-auth'
 import { bootstrapLiveCoach } from './live-coach-wiring'
 
@@ -52,6 +53,49 @@ describe('bootstrapLiveCoach', () => {
     const channels = boot({ isPackaged: false, flag: '1' })
     await settle()
     expect(channels.filter((c) => c.startsWith('live-coach-qa:')).length).toBeGreaterThan(0)
+  })
+
+  describe('consent follows the recording main owns', () => {
+    const SET = { meetingKey: '7', state: 'accepted' }
+    async function consentSetWith(harness: { isPackaged: boolean; flag: string | undefined }) {
+      const handlers = new Map<string, (event: unknown, raw?: unknown) => Promise<unknown>>()
+      const consent = { get: vi.fn(async () => 'accepted' as const), set: vi.fn(async () => true) }
+      bootstrapLiveCoach({
+        ipcMain: { handle: vi.fn((channel: string, fn: never) => void handlers.set(channel, fn)) },
+        authorizeSender: (() => null) as unknown as AuthorizeSender,
+        requireAuth: () => true,
+        providerDeps: () => ({}) as never,
+        coachingAllowed: () => true,
+        coachingOff: () => false,
+        host: {
+          app: { getPath: () => 'synthetic-user-data', isPackaged: harness.isPackaged },
+          ownerSession: { currentOwnerKey: () => null, currentTenantKey: () => null }
+        },
+        consent,
+        env: { METIS_COACH_HARNESS: harness.flag }
+      })
+      await settle()
+      const reply = await handlers.get(LIVE_COACH_IPC.consentSet)!({ sender: { id: 1 } }, SET)
+      return { consent, reply }
+    }
+    afterEach(() => noteRecording(false))
+
+    it('a decision is refused and nothing is written while main has no recording', async () => {
+      const { consent, reply } = await consentSetWith({ isPackaged: true, flag: undefined })
+      expect(reply).toEqual({ state: 'unset' })
+      expect(consent.set).not.toHaveBeenCalled()
+    })
+
+    it('a decision is written while main has a recording', async () => {
+      noteRecording(true, 1_000)
+      const { consent } = await consentSetWith({ isPackaged: true, flag: undefined })
+      expect(consent.set).toHaveBeenCalledWith('7', 'accepted')
+    })
+
+    it('the QA harness has no recording of its own, so its meeting may be asked', async () => {
+      const { consent } = await consentSetWith({ isPackaged: false, flag: '1' })
+      expect(consent.set).toHaveBeenCalledWith('7', 'accepted')
+    })
   })
 
   it('builds the consent store from the app data folder when no stand-in is given', async () => {

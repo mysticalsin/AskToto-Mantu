@@ -65,6 +65,24 @@ describe('bootWindowOptions (M2-0516)', () => {
     expect(bootWindowOptions('spellcheck-off')).toEqual({ window: {}, webPreferences: { spellcheck: false } })
     expect(bootWindowOptions('paint-when-hidden')).toEqual({ window: { paintWhenInitiallyHidden: true }, webPreferences: {} })
   })
+
+  it('adds the coach QA launch argument only to an unpackaged run started with the harness flag', () => {
+    const qa = { webPreferences: { additionalArguments: ['--metis-coach-qa'] } }
+    expect(bootWindowOptions('shipped', { isPackaged: false, flag: '1' })).toMatchObject(qa)
+    expect(bootWindowOptions('spellcheck-off', { isPackaged: false, flag: '1' }).webPreferences).toEqual({
+      spellcheck: false,
+      additionalArguments: ['--metis-coach-qa']
+    })
+    for (const coach of [
+      { isPackaged: true, flag: '1' },
+      { isPackaged: false, flag: undefined },
+      { isPackaged: false, flag: '0' },
+      { isPackaged: false, flag: 'true' },
+      { isPackaged: undefined, flag: '1' }
+    ]) {
+      expect(bootWindowOptions('shipped', coach)).toEqual({ window: {}, webPreferences: {} })
+    }
+  })
 })
 
 describe('bootWindowYield (M2-0516)', () => {

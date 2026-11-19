@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { noteRecording, recordingStartedAt } from './features/live-coach/recording-session'
 import { createListeningStateHandler } from './listening-state-ipc'
 
 function harness(
@@ -216,5 +217,40 @@ describe('listening-state Start audit (Q14)', () => {
     stop.deps.acceptTransition.mockReturnValue(false)
     await stop.handler({}, { on: false, startedAt: 5 })
     expect(stop.deps.startAudit).not.toHaveBeenCalled()
+  })
+})
+
+describe('the recording session main owns', () => {
+  afterEach(() => {
+    noteRecording(false)
+    vi.useRealTimers()
+  })
+
+  it('an accepted start records main clock, whatever time the page names, and an accepted stop clears it', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(2_000_000)
+    const { handler } = harness(async () => undefined)
+    expect(recordingStartedAt()).toBeNull()
+    await handler({}, { on: true, startedAt: 1_000 })
+    expect(recordingStartedAt()).toBe(2_000_000)
+    await handler({}, { on: false, startedAt: 1_000 })
+    expect(recordingStartedAt()).toBeNull()
+  })
+
+  it('a rejected, signed-out or malformed start records nothing, and a rejected stop leaves the session alone', async () => {
+    const rejected = harness(async () => undefined)
+    rejected.deps.acceptTransition.mockReturnValue(false)
+    await rejected.handler({}, { on: true, startedAt: 5 })
+    const signedOut = harness(async () => undefined)
+    signedOut.deps.requireAuth.mockReturnValue(false)
+    await signedOut.handler({}, { on: true, startedAt: 5 })
+    await harness(async () => undefined).handler({}, { on: true, startedAt: 'x' })
+    expect(recordingStartedAt()).toBeNull()
+
+    await harness(async () => undefined).handler({}, { on: true, startedAt: 5 })
+    const started = recordingStartedAt()
+    expect(started).not.toBeNull()
+    await rejected.handler({}, { on: false, startedAt: 5 })
+    expect(recordingStartedAt()).toBe(started)
   })
 })

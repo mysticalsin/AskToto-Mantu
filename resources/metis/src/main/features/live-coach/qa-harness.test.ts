@@ -34,13 +34,20 @@ describe('QA harness', () => {
       expect(s).toEqual(expect.objectContaining({ requireOwner: true, allowedFrames: 'main-window-top' }))
   })
 
-  it('feeds transcript lines, seeds a fixture and sets the share signal', async () => {
+  it('feeds transcript lines and sets the share signal', async () => {
     const h = registered()
     const lines = [{ speaker: 'them', text: 'we lose two days a week', t: 5 }]
     expect(await h.call(QA_CHANNELS.feed, lines)).toEqual({ ok: true })
-    expect(await h.call(QA_CHANNELS.seed, { people: [] })).toEqual({ ok: true })
     expect(await h.call(QA_CHANNELS.share, 'sharing')).toEqual({ ok: true })
-    expect(h.qa.state()).toEqual({ lines, seeded: true, share: 'sharing' })
+    expect(h.qa.state()).toEqual({ lines, share: 'sharing' })
+  })
+
+  it('has no brain seeding channel: seeding is deferred to the brief round, so nothing claims it', () => {
+    const h = registered()
+    expect(Object.keys(QA_CHANNELS)).not.toContain('seed')
+    expect([...h.handlers.keys()]).not.toContain('live-coach-qa:seed')
+    expect(h.qa).not.toHaveProperty('seedBrain')
+    expect(h.qa.state()).not.toHaveProperty('seeded')
   })
 
   it('answers the preload probe with a yes for the owner, and refuses anyone else', async () => {
@@ -75,7 +82,7 @@ describe('QA harness', () => {
     const h = registered()
     expect(await h.call(QA_CHANNELS.feed, [{ speaker: 'them', text: 1, t: 5 }])).toEqual({ ok: false })
     expect(await h.call(QA_CHANNELS.share, 'maybe')).toEqual({ ok: false })
-    expect(h.qa.state()).toEqual({ lines: [], seeded: false, share: 'unknown' })
+    expect(h.qa.state()).toEqual({ lines: [], share: 'unknown' })
   })
 
   it('a sender that is not the owner is refused and changes nothing', () => {

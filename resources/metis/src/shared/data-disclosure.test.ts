@@ -45,6 +45,11 @@ describe('per-data-type disclosure table (G83)', () => {
     }
   })
 
+  it('says how long a live coach consent decision is kept, matching the 30 days the store prunes at', () => {
+    const row = DATA_DISCLOSURES.find((r) => r.id === 'live-coach-consent')
+    expect(row?.retention).toMatch(/30 days/)
+  })
+
   it('never rows have empty detail; other rows explain where data goes', () => {
     for (const row of DATA_DISCLOSURES) {
       if (row.leavesDevice === 'never') expect(row.leavesDeviceDetail, row.id).toBe('')
