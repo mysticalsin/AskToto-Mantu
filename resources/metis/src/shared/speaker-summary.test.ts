@@ -3,7 +3,10 @@ import type { TranscriptLine } from './ipc'
 import { reviewSpeakerLabel } from './speaker-summary'
 
 const line = (speaker: TranscriptLine['speaker'], name?: string): TranscriptLine => ({
-  speaker, name, text: 'Synthetic speech.', t: 0
+  speaker,
+  name,
+  text: 'Synthetic speech.',
+  t: 0
 })
 
 describe('MQA-312 truthful Review speaker labels', () => {
@@ -16,13 +19,19 @@ describe('MQA-312 truthful Review speaker labels', () => {
   })
 
   it('normalizes display-name whitespace, case and Unicode without duplicating identities across channels', () => {
-    expect(reviewSpeakerLabel([
-      line('unknown', '  Cahê  Silva '), line('them', 'CAHE\u0302\tSILVA'), line('you', 'Cahê Silva')
-    ])).toBe('1 speaker')
+    expect(
+      reviewSpeakerLabel([
+        line('unknown', '  Cahê  Silva '),
+        line('them', 'CAHE\u0302\tSILVA'),
+        line('you', 'Cahê Silva')
+      ])
+    ).toBe('1 speaker')
   })
 
   it('does not invent an identified headcount for unnamed mixed imports', () => {
-    expect(reviewSpeakerLabel([line('unknown'), line('unknown'), line('unknown', '   ')])).toBe('Speakers not yet identified')
+    expect(reviewSpeakerLabel([line('unknown'), line('unknown'), line('unknown', '   ')])).toBe(
+      'Speakers not yet identified'
+    )
   })
 
   it('keeps an unnamed You separate from identified remote speakers', () => {
@@ -47,7 +56,9 @@ describe('MQA-312 truthful Review speaker labels', () => {
   })
 
   it('does not add an unknown mixed channel to identified mic and remote names', () => {
-    expect(reviewSpeakerLabel([line('you', 'Tony'), line('them', 'Alice'), line('unknown')])).toBe('At least 2 speakers')
+    expect(reviewSpeakerLabel([line('you', 'Tony'), line('them', 'Alice'), line('unknown')])).toBe(
+      'At least 2 speakers'
+    )
   })
 
   it('keeps mixed named-import and unnamed-channel evidence conservative', () => {
@@ -70,9 +81,12 @@ describe('MQA-312 truthful Review speaker labels', () => {
   })
 
   it('ignores empty and provisional transcript placeholders', () => {
-    expect(reviewSpeakerLabel([
-      { ...line('them', 'Alice'), provisional: true }, { ...line('you'), text: '   ' }
-    ])).toBe('Speakers not yet identified')
+    expect(
+      reviewSpeakerLabel([
+        { ...line('them', 'Alice'), provisional: true },
+        { ...line('you'), text: '   ' }
+      ])
+    ).toBe('Speakers not yet identified')
     expect(reviewSpeakerLabel([])).toBe('Speakers not yet identified')
   })
 })

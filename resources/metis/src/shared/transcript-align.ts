@@ -62,7 +62,10 @@ export function parseTeamsVtt(vtt: string): VttEntry[] {
     if (!m) continue
     const tSec = timestampToSeconds(m[1], m[2], m[3], m[4])
 
-    const payload = lines.slice(tsIndex + 1).join(' ').trim()
+    const payload = lines
+      .slice(tsIndex + 1)
+      .join(' ')
+      .trim()
     if (!payload) continue
 
     const voiceMatch = VOICE_TAG_CLOSED_RE.exec(payload) || VOICE_TAG_OPEN_RE.exec(payload)

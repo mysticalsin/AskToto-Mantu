@@ -530,7 +530,6 @@ export function useListen(
     linesRef.current = next
     setLines(next)
   }, [])
-  useSpeakerRenames(linesRef, setLines, sessionStartedAtRef)
 
   // Add a transcribed line + fire the auto-answer hook. Shared by the Whisper worker and Parakeet paths.
   // `name` is the optional Speaker Intelligence label (main-side voice embedding on THEM windows) — the
@@ -2925,6 +2924,7 @@ export function useListen(
     },
     [getAsrBundled]
   )
+  useSpeakerRenames(linesRef, setLines, sessionStartedAtRef) // last, so earlier effect indexes stay put
 
   // Memoized so consumers (App.tsx passes this whole object around as a dependency) only see a new
   // identity when a real piece of it changes — start/stop/pause/resume/clear/text are already

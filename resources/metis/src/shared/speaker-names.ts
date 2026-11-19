@@ -164,9 +164,7 @@ export function transcriptDisplayName(
  * Apply confirmed participant names onto lines. Unmapped clusters become Unknown speaker N
  * (stable by cluster ordinal) rather than inventing a person. Overlap lines stay overlapping.
  */
-export function applyConfirmedSpeakerNames<
-  T extends { name?: string; speaker: string; overlap?: boolean }
->(
+export function applyConfirmedSpeakerNames<T extends { name?: string; speaker: string; overlap?: boolean }>(
   lines: readonly T[],
   confirmed: ReadonlyMap<string, string> | Record<string, string>
 ): T[] {

@@ -3,6 +3,8 @@
 Design for the speaker label chip, the rename popover and the Speakers settings. Written before the UI, as the standing
 rule asks. All copy lives in `src/renderer/src/components/speaker/speaker-copy.ts` and nowhere else.
 
+Status: **Active contract** — implement only what this file states.
+
 ## What the person needs
 
 They see "Speaker 2" in a live or saved meeting. In one click they say who it is. Every line of that speaker in the

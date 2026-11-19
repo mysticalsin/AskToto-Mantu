@@ -9,10 +9,7 @@ vi.mock('./logger', () => ({
   auditLog: vi.fn()
 }))
 
-import {
-  createSpeakerId,
-  type SpeakerEnrollmentSnapshot
-} from './speaker-id'
+import { createSpeakerId, type SpeakerEnrollmentSnapshot } from './speaker-id'
 
 function embeddingFor(axis: number): Float32Array {
   const embedding = new Float32Array(8)
@@ -32,10 +29,12 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
 /** An identifier whose user has opted in to saving voiceprints: the behaviour the suites below pin. */
-function makeId(options: { now?: () => number; compute?: (samples: Float32Array) => Promise<Float32Array | null> } = {}) {
+function makeId(
+  options: { now?: () => number; compute?: (samples: Float32Array) => Promise<Float32Array | null> } = {}
+) {
   return createSpeakerId({
     createExtractor: () => ({
-      compute: options.compute ?? (async (samples) => samples.length ? embeddingFor(Math.round(samples[0])) : null)
+      compute: options.compute ?? (async (samples) => (samples.length ? embeddingFor(Math.round(samples[0])) : null))
     }),
     storePath: () => join(dir, 'voiceprints.json'),
     canSaveVoiceprints: () => true,
@@ -49,23 +48,27 @@ describe('keyed transient speaker sessions', () => {
     expect(id.createSession('live:100')).toBe(true)
     expect(id.createSession('import:job-a')).toBe(true)
 
-    await expect(id.labelSessionWindow('live:100', windowFor(0), 'live'))
-      .resolves.toMatchObject({ name: 'Speaker 1' })
-    await expect(id.labelSessionWindow('live:100', windowFor(1), 'live'))
-      .resolves.toMatchObject({ name: 'Speaker 2' })
-    await expect(id.labelSessionWindow('import:job-a', windowFor(1), 'import'))
-      .resolves.toMatchObject({ name: 'Speaker 1' })
-    await expect(id.labelSessionWindow('import:job-a', windowFor(0), 'import'))
-      .resolves.toMatchObject({ name: 'Speaker 2' })
+    await expect(id.labelSessionWindow('live:100', windowFor(0), 'live')).resolves.toMatchObject({ name: 'Speaker 1' })
+    await expect(id.labelSessionWindow('live:100', windowFor(1), 'live')).resolves.toMatchObject({ name: 'Speaker 2' })
+    await expect(id.labelSessionWindow('import:job-a', windowFor(1), 'import')).resolves.toMatchObject({
+      name: 'Speaker 1'
+    })
+    await expect(id.labelSessionWindow('import:job-a', windowFor(0), 'import')).resolves.toMatchObject({
+      name: 'Speaker 2'
+    })
 
-    expect(id.finalizeSessionByKey('live:100')).toEqual(new Map([
-      ['Speaker 1', 'Speaker 1'],
-      ['Speaker 2', 'Speaker 2']
-    ]))
-    expect(id.finalizeSessionByKey('import:job-a')).toEqual(new Map([
-      ['Speaker 1', 'Speaker 1'],
-      ['Speaker 2', 'Speaker 2']
-    ]))
+    expect(id.finalizeSessionByKey('live:100')).toEqual(
+      new Map([
+        ['Speaker 1', 'Speaker 1'],
+        ['Speaker 2', 'Speaker 2']
+      ])
+    )
+    expect(id.finalizeSessionByKey('import:job-a')).toEqual(
+      new Map([
+        ['Speaker 1', 'Speaker 1'],
+        ['Speaker 2', 'Speaker 2']
+      ])
+    )
   })
 
   it('treats the explicit key as authoritative across long silence without recycling transcript labels', async () => {
@@ -73,21 +76,25 @@ describe('keyed transient speaker sessions', () => {
     const id = makeId({ now: () => time })
     expect(id.createSession('import:long-job')).toBe(true)
     for (let i = 0; i < 3; i++) {
-      await expect(id.labelSessionWindow('import:long-job', windowFor(0), 'import'))
-        .resolves.toMatchObject({ name: 'Speaker 1' })
+      await expect(id.labelSessionWindow('import:long-job', windowFor(0), 'import')).resolves.toMatchObject({
+        name: 'Speaker 1'
+      })
     }
 
     time += 30 * 60_000 + 1
     for (let i = 0; i < 3; i++) {
-      await expect(id.labelSessionWindow('import:long-job', windowFor(1), 'import'))
-        .resolves.toMatchObject({ name: 'Speaker 2' })
+      await expect(id.labelSessionWindow('import:long-job', windowFor(1), 'import')).resolves.toMatchObject({
+        name: 'Speaker 2'
+      })
     }
 
     const snapshot = id.snapshotSession('import:long-job')!
-    expect(id.enrollFromSnapshot(snapshot, [
-      { clusterLabel: 'Speaker 1', name: 'Alice' },
-      { clusterLabel: 'Speaker 2', name: 'Bob' }
-    ])).toBe(2)
+    expect(
+      id.enrollFromSnapshot(snapshot, [
+        { clusterLabel: 'Speaker 1', name: 'Alice' },
+        { clusterLabel: 'Speaker 2', name: 'Bob' }
+      ])
+    ).toBe(2)
     expect(new Set(id.listProfiles().map((profile) => profile.name))).toEqual(new Set(['Alice', 'Bob']))
   })
 
@@ -97,7 +104,10 @@ describe('keyed transient speaker sessions', () => {
     const id = makeId({
       compute: async (samples) => {
         calls++
-        if (calls <= 2) return new Promise<Float32Array>((resolve) => { pending.push(resolve) })
+        if (calls <= 2)
+          return new Promise<Float32Array>((resolve) => {
+            pending.push(resolve)
+          })
         return embeddingFor(Math.round(samples[0]))
       }
     })
@@ -111,8 +121,7 @@ describe('keyed transient speaker sessions', () => {
 
     await expect(staleLabel).resolves.toBeNull()
     await expect(staleOperator).resolves.toBeUndefined()
-    await expect(id.labelSessionWindow('live:100', windowFor(1), 'live'))
-      .resolves.toMatchObject({ name: 'Speaker 1' })
+    await expect(id.labelSessionWindow('live:100', windowFor(1), 'live')).resolves.toMatchObject({ name: 'Speaker 1' })
   })
 
   it('dispose and snapshot each revoke an exact pending continuation', async () => {
@@ -121,7 +130,10 @@ describe('keyed transient speaker sessions', () => {
     const id = makeId({
       compute: async (samples) => {
         calls++
-        if (calls >= 4) return new Promise<Float32Array>((resolve) => { pending.push(resolve) })
+        if (calls >= 4)
+          return new Promise<Float32Array>((resolve) => {
+            pending.push(resolve)
+          })
         return embeddingFor(Math.round(samples[0]))
       }
     })
@@ -141,10 +153,12 @@ describe('keyed transient speaker sessions', () => {
     const snapshot = id.snapshotSession('live:snapshot')!
     pending.shift()!(embeddingFor(5))
     await expect(late).resolves.toBeNull()
-    expect(id.enrollFromSnapshot(snapshot, [
-      { clusterLabel: 'Speaker 1', name: 'Retained' },
-      { clusterLabel: 'Speaker 2', name: 'Late' }
-    ])).toBe(1)
+    expect(
+      id.enrollFromSnapshot(snapshot, [
+        { clusterLabel: 'Speaker 1', name: 'Retained' },
+        { clusterLabel: 'Speaker 2', name: 'Late' }
+      ])
+    ).toBe(1)
     expect(id.listProfiles()).toEqual([{ name: 'Retained', samples: 3 }])
   })
 
@@ -159,8 +173,9 @@ describe('keyed transient speaker sessions', () => {
     for (let i = 0; i < 4; i++) expect(id.createSession(`import:${i}`)).toBe(true)
     expect(id.createSession('import:overflow')).toBe(false)
     await expect(id.labelSessionWindow('import:overflow', windowFor(0), 'import')).resolves.toBeNull()
-    await expect(id.labelSessionWindow('import:0', windowFor(0), 'import'))
-      .resolves.toMatchObject({ name: 'Speaker 1' })
+    await expect(id.labelSessionWindow('import:0', windowFor(0), 'import')).resolves.toMatchObject({
+      name: 'Speaker 1'
+    })
     expect(compute).toHaveBeenCalledTimes(1)
 
     expect(id.disposeSession('import:1')).toBe(true)
@@ -216,7 +231,10 @@ describe('keyed transient speaker sessions', () => {
   it('global discard revokes all keyed continuations and snapshots and frees capacity', async () => {
     const pending: Array<(embedding: Float32Array) => void> = []
     const id = makeId({
-      compute: () => new Promise<Float32Array>((resolve) => { pending.push(resolve) })
+      compute: () =>
+        new Promise<Float32Array>((resolve) => {
+          pending.push(resolve)
+        })
     })
     for (let i = 0; i < 4; i++) expect(id.createSession(`live:${i}`)).toBe(true)
     const stale = id.labelSessionWindow('live:0', windowFor(0), 'live')
@@ -250,8 +268,10 @@ describe('keyed transient speaker sessions', () => {
     const snapshot = id.snapshotSession('live:a')!
     expect(id.enrollFromSnapshot(snapshot, [{ clusterLabel: 'Speaker 1', name: 'Jane Doe' }])).toBe(1)
 
-    await expect(id.labelSessionWindow('import:b', windowFor(3), 'import'))
-      .resolves.toMatchObject({ name: 'Jane Doe', source: 'profile' })
+    await expect(id.labelSessionWindow('import:b', windowFor(3), 'import')).resolves.toMatchObject({
+      name: 'Jane Doe',
+      source: 'profile'
+    })
     expect(createExtractor).toHaveBeenCalledTimes(1)
   })
 
@@ -263,8 +283,7 @@ describe('keyed transient speaker sessions', () => {
 
     const fresh = makeId()
     expect(fresh.createSession('live:b')).toBe(true)
-    await expect(fresh.labelSessionWindow('live:b', windowFor(4), 'live'))
-      .resolves.toMatchObject({ echo: true })
+    await expect(fresh.labelSessionWindow('live:b', windowFor(4), 'live')).resolves.toMatchObject({ echo: true })
   })
 })
 
