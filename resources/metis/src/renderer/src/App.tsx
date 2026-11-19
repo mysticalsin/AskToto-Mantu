@@ -1038,8 +1038,7 @@ export function App(): JSX.Element {
     async (): Promise<boolean> => confirmReviewNavigation(),
     [confirmReviewNavigation]
   )
-  // True for the current live-session Review when the recap was intentionally skipped because no AI
-  // provider is configured (rather than fired and left to fail with a red error) — see maybeFireRecap.
+  // True when the live Review's recap was intentionally skipped (no AI provider), not left to fail: see maybeFireRecap.
   const [recapSkipped, setRecapSkipped] = useState(false)
   // Ephemeral per-meeting live-transcript visibility, deliberately NOT settings.showLiveTranscript (the saved
   // default): seeded from it at each meeting start (see startListen) and never written back to disk.
@@ -1482,14 +1481,11 @@ export function App(): JSX.Element {
       if (capturingRef.current) return null
       const epoch = meetingSessionRef.current.epoch // before setView: a boundary during the capture drops it
       const stale = (): boolean => meetingSessionRef.current.epoch !== epoch
-      // Mount the Answer view + the "capturing" busy state as ONE transition. `capturing` (not just
-      // `view`) drives the first mount of the lazy <Answer> chunk in the render branch below, and React
-      // ALWAYS suspends a lazy component's very first render — so a bare synchronous setCapturing(true)
-      // here suspended DURING discrete click input and threw #426 ("hit a snag") on the first screen-ask.
-      // setView is already a transition, but this sibling setCapturing(true) was not, so it mounted
-      // <Answer> on the synchronous lane and defeated that wrap. Batching all four in one startTransition
-      // keeps the mount on the transition lane: the prior UI holds for the ~1 tick the chunk needs, then
-      // Answer commits. (Only data-dependent because a keyless profile bails at requireProvider first.)
+      // Mount the Answer view + the "capturing" busy state as ONE transition. `capturing` drives the first mount
+      // of the lazy <Answer> chunk, and React ALWAYS suspends a lazy component's first render, so a bare
+      // synchronous setCapturing(true) threw #426 on the first screen-ask (setView was a transition, it was not).
+      // Batching all four in one startTransition keeps the mount on the transition lane until Answer commits.
+      // (Only data-dependent because a keyless profile bails at requireProvider first.)
       startTransition(() => {
         setView('answer')
         setCollapsed(false)
@@ -2280,15 +2276,11 @@ export function App(): JSX.Element {
     ]
   )
 
-  // Fires the deferred post-meeting recap once listen.stop() reaches its terminal drain state and
-  // listen.listening flips false. Healthy queued windows have committed at that point; a no-progress
-  // expiry may instead leave listen.error reporting an incomplete transcript. Reading listen.text() any
-  // earlier (the old behavior) silently dropped work the drain machinery exists to preserve. Gated on
-  // the meeting session's `stopping` phase, so it is a no-op on every OTHER listen.listening flip.
-  // Cold Calling Mode — end-of-call coaching (what to improve, what worked, next steps, who to follow up
-  // with), fired automatically by maybeFireRecap below whenever mode === 'cold-call', and replayable from
-  // Review's Retry. Reads the live transcript fresh each call rather than taking it as an argument, so a
-  // retry click (still on the same, unstarted-over session) replays against the exact same text.
+  // Fires the deferred post-meeting recap once listen.stop() reaches its terminal drain state and listen.listening
+  // flips false (a no-progress expiry may leave listen.error reporting an incomplete transcript). Gated on the meeting
+  // session's `stopping` phase, so it is a no-op on every OTHER listen.listening flip.
+  // Cold Calling Mode end-of-call coaching, fired by maybeFireRecap when mode === 'cold-call' and replayable from
+  // Review's Retry, which reads the live transcript fresh.
   const generateColdCallCoaching = useCallback(() => {
     const tx = listen.text()
     if (!tx.trim()) return
@@ -4088,12 +4080,9 @@ export function App(): JSX.Element {
     DEMO === 'copilot'
   // Screen-freshness chip when the active answer was grounded in a screenshot — Bar ticks its own label.
   const ctxCapturedAt = showingScreenChip ? screenCapturedAt : null
-  // Recording chrome (Heard live chip, timer, Pause/Stop, Transcript pill, Quick Actions,
-  // the consent reminder, the listening glass tint) must vanish the INSTANT Stop is initiated — it must not
-  // lag behind listen.listening, which stays true while listen.ts drains sealed audio toward a terminal
-  // success or explicit incomplete warning (see listen.ts stop()). endReview() flips `view` to 'review'
-  // synchronously, so gating the visible chrome on the view — not the raw listening flag — makes Review
-  // render clean immediately while the real drain safely finishes behind it.
+  // Recording chrome (Heard live chip, timer, Pause/Stop, Transcript pill, Quick Actions, the consent reminder,
+  // the listening glass tint) must vanish the INSTANT Stop is initiated, not lag behind listen.listening, which stays
+  // true while listen.ts drains sealed audio. endReview() flips `view` to 'review' synchronously, so gate on the view.
   const showListeningChrome = listen.listening && view !== 'review' && !stopInProgress(meetingSessionRef.current)
   // The right-edge native rest surface is only 52px wide. Never mount Bar-only meeting controls or
   // notices beside its rail: those normal-flow siblings are what leaked a clipped “Mic silent” message
@@ -4196,7 +4185,7 @@ export function App(): JSX.Element {
       <LiveCoachMount
         coach={coach}
         listening={listen.listening}
-        stopping={stoppingRef.current}
+        stopping={stopInProgress(meetingSessionRef.current)}
         placement={rightEdgePresentation ? 'right' : 'top'}
         minimized={minimized}
         contentProtection={settings?.contentProtection ?? true}
