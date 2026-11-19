@@ -355,17 +355,27 @@ function completeLiveSpeakerReceipt(startedAt: number): void {
   // which speaker-id.ts enforces; encrypting that store remains Task 7-P3.
   liveSpeakerReceipts.delete(startedAt)
   let snapshot: SpeakerEnrollmentSnapshot | null = null
+  let merged = new Map<string, string>()
   try {
-    if (speakerIdProcessingEnabled()) snapshot = speakerIdInstance?.snapshotSession(receipt.key) ?? null
-    else disposeSpeakerKey(receipt.key)
+    if (speakerIdProcessingEnabled()) {
+      // Close-time merge before the snapshot, so the enrolment buffers and the saved labels name the same voices.
+      try {
+        merged = speakerIdInstance?.finalizeLiveSessionByKey(receipt.key) ?? merged
+      } catch (error) {
+        warnSpeakerFailure('session finalize failed', error)
+      }
+      snapshot = speakerIdInstance?.snapshotSession(receipt.key) ?? null
+    } else disposeSpeakerKey(receipt.key)
   } catch (error) {
     warnSpeakerFailure('session snapshot failed', error)
     disposeSpeakerKey(receipt.key)
   }
 
-  void backfillSpeakerNames(receipt.savedFile, snapshot ?? undefined).catch((error) => {
-    warnSpeakerFailure('post-save speaker backfill failed', error)
-  })
+  // Both rewrite the saved file, so the name backfill starts only once the label refinement has settled.
+  void refineSavedSpeakerLabels(speakerRefineDeps, receipt.savedFile, merged)
+    .catch((error) => warnSpeakerFailure('post-save speaker refinement failed', error))
+    .then(() => backfillSpeakerNames(receipt.savedFile as string, snapshot ?? undefined))
+    .catch((error) => warnSpeakerFailure('post-save speaker backfill failed', error))
 }
 
 function closeLiveSpeakerReceipt(startedAt: number): void {
@@ -984,7 +994,9 @@ import { ThinkStripper } from './llm/think-strip'
 import { redactSecrets } from '@shared/redact'
 import { isSafeAccelerator } from '@shared/accelerator'
 import { formatResetPhrase } from '@shared/reset-time'
+import { toSpeakerFeedLabel } from '@shared/speaker-label-wire'
 import { createSpeakerBackfill } from './speaker-backfill'
+import { refineSavedSpeakerLabels } from './speaker-refine'
 import { freezeAsciiUserAgent } from './app-user-agent'
 import {
   importEmbeddedCloudflareKey,
@@ -5375,6 +5387,13 @@ const backfillSpeakerNames = createSpeakerBackfill({
   logFailure: (e) => mainLog.warn('[speaker-backfill] failed:', e instanceof Error ? e.message : String(e))
 })
 
+/** What the close-time label refinement reads and rewrites; the rewrite goes through the same serialised writer. */
+const speakerRefineDeps = {
+  read: (file: string) => recallRead(file),
+  write: (file: string, lines: TranscriptLine[]) => updateMeetingTranscript(getSettings(), file, lines),
+  audit: auditLog
+}
+
 /** Snapshot of the getSettings()-derived values that drive live side effects OUTSIDE settingsSet (window
  *  content protection, global shortcuts, tray labels). getSettings() already refreshes live from
  *  managed-config.json via its own mtime cache (store.ts), but nothing re-ran those side effects when only
@@ -7018,7 +7037,7 @@ function registerIpc(): void {
       // P2 echo defense: this window is the operator's OWN voice bleeding through the loopback —
       // drop the transcribed text rather than mislabel the operator's words as THEM.
       if (label?.echo) return { text: '', echo: true }
-      if (text && label) return { text, name: label.name }
+      if (text && label) return { text, ...toSpeakerFeedLabel(label) }
     } else if (p.speaker === 'you') {
       await observeOperatorAudio(p.samples, speakerKey)
     }
@@ -7043,7 +7062,7 @@ function registerIpc(): void {
     if (p.speaker === 'them') {
       const label = await labelThemAudio(p.samples, speakerKey, 'live')
       if (label?.echo) return { text: '', echo: true } // see parakeetFeed's identical echo-defense comment above
-      if (text && label) return { text, name: label.name }
+      if (text && label) return { text, ...toSpeakerFeedLabel(label) }
     } else if (p.speaker === 'you') {
       await observeOperatorAudio(p.samples, speakerKey)
     }
@@ -7194,7 +7213,7 @@ function registerIpc(): void {
       const label = await labelThemAudio(p.samples, speakerKey, 'live')
       // Echo bleed: Whisper already committed the line — return echo:true so the renderer can drop it.
       if (label?.echo) return { echo: true as const }
-      if (label) return { name: label.name }
+      if (label) return toSpeakerFeedLabel(label)
     } else if (p.speaker === 'you') {
       await observeOperatorAudio(p.samples, speakerKey)
     }

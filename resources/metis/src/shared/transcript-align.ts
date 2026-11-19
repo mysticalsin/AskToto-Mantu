@@ -1,4 +1,5 @@
 import type { TranscriptLine } from './ipc'
+import { clearUnsure } from './speaker-names'
 
 /**
  * Speaker Intelligence (Phases A/B) — pure helpers for turning a Microsoft Teams meeting transcript into
@@ -162,7 +163,7 @@ export function applySpeakerNames(
     }
     if (!matchedName) return line
     named++
-    return { ...line, name: matchedName }
+    return clearUnsure({ ...line, name: matchedName }) // a confirmed name is no longer a guess
   })
 
   return { lines: result, named }

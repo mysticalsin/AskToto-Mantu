@@ -161,9 +161,12 @@ export function createSpeakerClusterer(options: ClustererOptions = {}): SpeakerC
   return {
     assign: (embedding) => {
       const { index, similarity } = nearest(embedding)
-      if (index >= 0 && (similarity >= threshold || clusters.length >= maxSpeakers)) {
+      if (index >= 0 && similarity >= threshold) {
         emaUpdate(index, embedding)
         return { label: clusters[index].label, isNew: false, similarity }
+      }
+      if (index >= 0 && clusters.length >= maxSpeakers) {
+        return { label: clusters[index].label, isNew: false, similarity, forced: true }
       }
       const label = `Speaker ${nextNumber++}`
       clusters.push({ label, centroid: Float32Array.from(embedding), count: 1 })
@@ -182,7 +185,12 @@ export function createSpeakerClusterer(options: ClustererOptions = {}): SpeakerC
       for (const [orig, c] of owner) mapping.set(orig, finalLabel.get(c) as string)
       return mapping
     },
-    mergeStable: () => new Map(),
+    mergeStable: (opts) => {
+      const owner = agglomerate(opts?.mergeThreshold ?? threshold)
+      const mapping = new Map<string, string>()
+      for (const [orig, c] of owner) if (orig !== c.label) mapping.set(orig, c.label)
+      return mapping
+    },
     centroid: (label) => {
       const c = clusters.find((x) => x.label === label)
       return c ? Float32Array.from(c.centroid) : null

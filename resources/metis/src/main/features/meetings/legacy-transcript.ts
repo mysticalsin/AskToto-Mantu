@@ -19,7 +19,9 @@ export function readLegacyTranscript(text: string, startedAt?: number): Transcri
     // MQA-245: `Speaker 1` (a diarization cluster label standing alone) joins the accepted label set.
     // Older files wrote it as `Speaker (Speaker 1)` and still parse through the optional paren group
     // below — this only ADDS a form, so no previously-saved meeting changes meaning.
-    const lineRe = /^\*\*\[(\d{2}):(\d{2}):(\d{2})\] (Them|You|Speaker(?: \d+)?)(?: \(([^)]*)\))?:\*\* (.+)$/gm
+    // Optional group 6 is the " (not sure)" mark a low-confidence voice label carries (see withUnsureSuffix).
+    const lineRe =
+      /^\*\*\[(\d{2}):(\d{2}):(\d{2})\] (Them|You|Speaker(?: \d+)?)(?: \((?!not sure\))([^)]*)\))?( \(not sure\))?:\*\* (.+)$/gm
     let m: RegExpExecArray | null
     // Seeded at the SAME resolution the comparison runs at: the frontmatter `date` keeps milliseconds
     // while every reconstructed time below is floored to the whole second, so an unfloored seed reads a
@@ -28,7 +30,7 @@ export function readLegacyTranscript(text: string, startedAt?: number): Transcri
     // startedAt is a raw mtime and line 0 sits exactly on it (see import-jobs.ts).
     let prevT: number | undefined = startedAt !== undefined ? Math.floor(startedAt / 1000) * 1000 : undefined
     while ((m = lineRe.exec(body)) !== null) {
-      const [, hh, mm, ss, speakerLabel, name, lineText] = m
+      const [, hh, mm, ss, speakerLabel, name, unsureMark, lineText] = m
       const d = new Date(baseDate)
       d.setHours(Number(hh), Number(mm), Number(ss), 0)
       // If the reconstructed time is before the previous line's timestamp (midnight crossing), push
@@ -45,6 +47,7 @@ export function readLegacyTranscript(text: string, startedAt?: number): Transcri
       // A bare cluster label carries the identity in the label slot, not the paren slot.
       if (name) line.name = name.trim()
       else if (/^Speaker \d+$/.test(speakerLabel)) line.name = speakerLabel
+      if (unsureMark && line.name) line.unsure = true
       // Re-derive the spoken-language tag the same way the live path does (commitLine). The saved file
       // carries language only as "_[conversation switches to …]_" marker PROSE, which this line regex
       // rightly skips — without re-tagging, a Speaker Intelligence backfill rewrite (updateMeetingNames

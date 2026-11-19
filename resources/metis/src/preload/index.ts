@@ -3,6 +3,7 @@ import { createSpeechPackBridge } from './speech-pack'
 import { createFeaturePreloadApis } from './feature-apis'
 import { PERMISSION_HELPER_IPC, type HelperKind } from '../shared/permission-helper'
 import type { CloudSttStartResult } from '../shared/cloud-stt-start'
+import type { SpeakerFeedLabel } from '../shared/speaker-label-wire'
 import { OWNER_SESSION_IPC, type OwnerSessionStatus } from '../shared/contracts/owner-session'
 import {
   SETTINGS_OS_STATE_IPC,
@@ -339,7 +340,7 @@ const api = {
     samples: Float32Array,
     speaker: string,
     startedAt?: number
-  ): Promise<string | { text: string; name?: string; echo?: boolean }> =>
+  ): Promise<string | ({ text: string } & SpeakerFeedLabel)> =>
     ipcRenderer.invoke(IPC.parakeetFeed, { samples, speaker, startedAt }),
   onParakeetProgress: (cb: (pct: number) => void): (() => void) => {
     const h = (_e: unknown, d: { pct: number }): void => cb(d.pct)
@@ -351,7 +352,7 @@ const api = {
     samples: Float32Array,
     speaker: string,
     startedAt?: number
-  ): Promise<string | { text: string; name?: string; echo?: boolean }> =>
+  ): Promise<string | ({ text: string } & SpeakerFeedLabel)> =>
     ipcRenderer.invoke(IPC.appleSpeechFeed, { samples, speaker, startedAt }),
   // Cloud STT live WS (main-side Nova-3 / Soniox). Credentials never enter the renderer.
   cloudSttStart: (opts: {
@@ -405,11 +406,7 @@ const api = {
   // Speaker Intelligence's engine-independent embedding tap (see IPC.speakerEmbed's own comment) — the
   // Whisper path's equivalent of the label ride-along parakeetFeed/appleSpeechFeed carry for free.
   // echo:true → renderer drops the already-committed THEM line (operator loopback bleed).
-  speakerEmbed: (
-    samples: Float32Array,
-    speaker: string,
-    startedAt?: number
-  ): Promise<{ name?: string; echo?: boolean }> =>
+  speakerEmbed: (samples: Float32Array, speaker: string, startedAt?: number): Promise<SpeakerFeedLabel> =>
     ipcRenderer.invoke(IPC.speakerEmbed, { samples, speaker, startedAt }),
 
   ask: (req: AskStart): Promise<void> => ipcRenderer.invoke(IPC.askStart, req),

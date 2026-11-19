@@ -14,6 +14,7 @@ import {
   type SonioxLanguageConfig
 } from '@shared/cloud-stt-language'
 import { canUpgradeSpeakerLabel } from '@shared/speaker-names'
+import { applySpeakerRelabel, attachSpeakerLabel, withoutLineAt, type SpeakerFeedLabel } from './listen-speaker-lines'
 import { WHISPER_WORKLET_SRC } from './whisper-worklet-src'
 import { CLOUD_CAPTURE_WORKLET_SRC } from './cloud-capture-worklet-src'
 import { isWindows } from './keys'
@@ -461,7 +462,7 @@ export function useListen(
   const pendingWhisperEpochRef = useRef(0)
   const pendingWhisperStartedAtRef = useRef<number | undefined>(undefined)
   // Cloud STT: last 'them' window audio kept so onCloudSttFinal can voiceprint after commit
-  // (mapCloudFinalToLine already stamps Speaker N / Unknown — attachSpeakerName upgrades it).
+  // (mapCloudFinalToLine already stamps Speaker N / Unknown, applyFeedLabel upgrades it).
   const lastThemEmbedRef = useRef<{
     audio: Float32Array
     startedAt?: number
@@ -512,21 +513,21 @@ export function useListen(
     linesRef.current = next
     setLines(next)
   }, [])
-  // Speaker Intelligence (1C.2) — attaches a name resolved AFTER the line committed to its line (by the `t`
-  // commitLine returned), here and in main's ledger. Upgrades placeholders; never overwrites a confirmed name.
-  const attachSpeakerName = useCallback((t: number, name: string): void => {
-    const idx = linesRef.current.findIndex((l) => l.t === t && l.speaker === 'them' && canUpgradeSpeakerLabel(l.name))
-    if (idx < 0) return
-    const next = linesRef.current.slice()
-    next[idx] = { ...next[idx], name }
+  // Speaker Intelligence (1C.2): applies a feed's speaker label to the line committed at `t` (the `t` commitLine
+  // returned) and moves lines main re-labelled (merged voices), here and in main's ledger. Never overwrites a confirmed name.
+  const applyFeedLabel = useCallback((t: number, label: SpeakerFeedLabel): void => {
+    const before = linesRef.current
+    const labelled = attachSpeakerLabel(before, t, label).lines
+    const next = label.relabel ? applySpeakerRelabel(labelled, label.relabel) : labelled
+    if (next === before) return
+    next.forEach((l, i) => l.name !== before[i].name && labelCommittedLine(sessionStartedAtRef.current, l))
     linesRef.current = next
-    labelCommittedLine(sessionStartedAtRef.current, next[idx])
     setLines(next)
   }, [])
   // Operator echo through loopback: drop the line here and in main's ledger.
   const dropCommittedLine = useCallback((t: number): void => {
     retractCommittedLine(sessionStartedAtRef.current, t)
-    const next = linesRef.current.filter((line) => line.t !== t)
+    const next = withoutLineAt(linesRef.current, t)
     linesRef.current = next
     setLines(next)
   }, [])
@@ -534,7 +535,7 @@ export function useListen(
   // Add a transcribed line + fire the auto-answer hook. Shared by the Whisper worker and Parakeet paths.
   // `name` is the optional Speaker Intelligence label (main-side voice embedding on THEM windows) — the
   // same additive field the Teams-VTT backfill writes. Returns the committed line's `t` (its identity for
-  // attachSpeakerName above) so a caller can attach a name once it resolves later — null on every path that
+  // applyFeedLabel above) so a caller can attach a name once it resolves later; null on every path that
   // did NOT commit a line (phantom text, a suppressed dupe run, a dead/stopped session), so a caller can
   // skip that follow-up work instead of resolving a name for a line that was never shown.
   const commitLine = useCallback(
@@ -770,10 +771,8 @@ export function useListen(
         .then((res) => {
           if (sessionEpochRef.current !== jobEpoch) return // meeting moved on — drop stale text
           clearProvisional() // settle the decode placeholder before a same-timestamp partial is committed
-          // Normalize both feed shapes: bare string (legacy/error paths) and {text, name?} (Speaker
-          // Intelligence labels THEM windows main-side — see SPEAKER-INTELLIGENCE-PLAN §3).
-          const text = typeof res === 'string' ? res : res.text
-          const speakerName = typeof res === 'string' ? undefined : res.name
+          // Both feed shapes: a bare string (legacy/error paths) or {text, ...speaker label} (SPEAKER-INTELLIGENCE-PLAN §3).
+          const [text, label] = typeof res === 'string' ? [res, undefined] : [res.text, res]
           parakeetFailures.current = 0 // success (even empty) resets the IPC-failure streak
           if (text === '') {
             // Echo-defense dropping operator bleed is intentional silence — never count it as an engine
@@ -792,7 +791,8 @@ export function useListen(
             }
           } else {
             parakeetEmptyRunRef.current = 0
-            commitLine(text, job.speaker, speakerName, !!job.partial)
+            const committedAt = commitLine(text, job.speaker, label?.name, !!job.partial)
+            if (committedAt !== null && label) applyFeedLabel(committedAt, label)
           }
         })
         .catch((err) => {
@@ -825,8 +825,7 @@ export function useListen(
         .then((res) => {
           if (sessionEpochRef.current !== jobEpoch) return
           clearProvisional() // settle the decode placeholder before a same-timestamp partial is committed
-          const text = typeof res === 'string' ? res : res.text
-          const speakerName = typeof res === 'string' ? undefined : res.name
+          const [text, label] = typeof res === 'string' ? [res, undefined] : [res.text, res]
           parakeetFailures.current = 0 // success (even empty) resets the IPC-failure streak
           if (text === '') {
             if (feedEmptyIsEcho(res)) {
@@ -840,7 +839,8 @@ export function useListen(
             }
           } else {
             parakeetEmptyRunRef.current = 0
-            commitLine(text, job.speaker, speakerName, !!job.partial)
+            const committedAt = commitLine(text, job.speaker, label?.name, !!job.partial)
+            if (committedAt !== null && label) applyFeedLabel(committedAt, label)
           }
         })
         .catch((err) => {
@@ -984,7 +984,7 @@ export function useListen(
                 dropCommittedLine(committedAt)
                 return
               }
-              if (res?.name) attachSpeakerName(committedAt, res.name)
+              if (res) applyFeedLabel(committedAt, res)
             })
             .catch(() => {})
         }
@@ -1716,7 +1716,7 @@ export function useListen(
                         dropCommittedLine(committedAt)
                         return
                       }
-                      if (res?.name) attachSpeakerName(committedAt, res.name)
+                      if (res) applyFeedLabel(committedAt, res)
                     })
                     .catch(() => {})
                 }

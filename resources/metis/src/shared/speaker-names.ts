@@ -17,18 +17,20 @@ export function isSessionSpeakerLabel(name: string | undefined | null): boolean 
 /** Shown after a voice-derived label the app is not sure of: "Speaker 2 (not sure)". */
 export const UNSURE_SUFFIX = ' (not sure)'
 
-export function withUnsureSuffix(name: string, _unsure: boolean | undefined): string {
-  return name
+export function withUnsureSuffix(name: string, unsure: boolean | undefined): string {
+  return unsure && name && !name.endsWith(UNSURE_SUFFIX) ? `${name}${UNSURE_SUFFIX}` : name
 }
 
 /** Inverse of withUnsureSuffix: the label without the suffix, and whether it carried one. */
 export function splitUnsureSuffix(label: string): { name: string; unsure: boolean } {
-  return { name: label, unsure: false }
+  if (!label.endsWith(UNSURE_SUFFIX)) return { name: label, unsure: false }
+  return { name: label.slice(0, -UNSURE_SUFFIX.length), unsure: true }
 }
 
 /** The line without its `unsure` mark: a confirmed person name is no longer a guess. */
 export function clearUnsure<T extends object>(line: T): T {
-  return line
+  const { unsure: _unsure, ...rest } = line as T & { unsure?: boolean }
+  return rest as T
 }
 
 /**

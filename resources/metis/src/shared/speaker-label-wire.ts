@@ -8,14 +8,21 @@ export interface SpeakerFeedLabel {
   echo?: boolean
 }
 
-/** Map one label from the speaker helper to its wire shape. Seam: nothing is mapped yet. */
+/** Map one label from the speaker helper to its wire shape. Null (no label) is the empty object, and an echo window
+ *  carries nothing but `echo`: its name and source mean nothing. */
 export function toSpeakerFeedLabel(
-  _label: {
+  label: {
     name: string
     confidence: 'high' | 'low'
     echo?: boolean
     relabel?: Record<string, string>
   } | null
 ): SpeakerFeedLabel {
-  return {}
+  if (!label) return {}
+  if (label.echo) return { echo: true }
+  return {
+    name: label.name,
+    ...(label.confidence === 'low' ? { unsure: true } : {}),
+    ...(label.relabel && Object.keys(label.relabel).length > 0 ? { relabel: label.relabel } : {})
+  }
 }
