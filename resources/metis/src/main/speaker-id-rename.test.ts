@@ -43,7 +43,12 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
 function makeId(
-  options: { save?: boolean; dir?: string; compute?: (samples: Float32Array) => Promise<Float32Array | null> } = {}
+  options: {
+    save?: boolean
+    locked?: boolean
+    dir?: string
+    compute?: (samples: Float32Array) => Promise<Float32Array | null>
+  } = {}
 ) {
   return createSpeakerId({
     createExtractor: () => ({
@@ -51,7 +56,8 @@ function makeId(
     }),
     storePath: () => join(options.dir ?? dir, 'voiceprints.json'),
     seal,
-    canSaveVoiceprints: () => options.save ?? true
+    canSaveVoiceprints: () => options.save ?? true,
+    explicitSaveBlocked: () => options.locked ?? false
   })
 }
 
@@ -142,6 +148,28 @@ describe('remembering a renamed voice', () => {
     expect(snapshot).not.toBeNull()
     if (snapshot) expect(id.enrollFromSnapshot(snapshot, [{ clusterLabel: 'Speaker 2', name: 'Alex Test' }])).toBe(0)
     expect(id.listProfiles()).toEqual([{ name: 'Jane Doe', samples: 2 }])
+  })
+
+  it('a managed lock on saving wins over the tick: nothing is saved or queued, the answer is saving-off', async () => {
+    const id = makeId({ save: false, locked: true })
+    id.createSession('live:1')
+    await windows(id, 'live:1', [0, 0])
+    expect(id.renameSessionSpeaker('live:1', 'Speaker 1', 'Jane Doe', true)).toEqual({
+      ok: true,
+      remembered: false,
+      reason: 'saving-off'
+    })
+    await windows(id, 'live:1', [0])
+    expect(id.snapshotSession('live:1')).not.toBeNull()
+    expect(encrypt).not.toHaveBeenCalled()
+    expect(id.listProfiles()).toEqual([])
+  })
+
+  it('a managed lock that is not blocking saving does not stop the tick', async () => {
+    const id = makeId({ save: true, locked: false })
+    id.createSession('live:1')
+    await windows(id, 'live:1', [0, 0])
+    expect(id.renameSessionSpeaker('live:1', 'Speaker 1', 'Jane Doe', true)).toEqual({ ok: true, remembered: true })
   })
 
   it('enrols at once when at least two windows back the voice', async () => {

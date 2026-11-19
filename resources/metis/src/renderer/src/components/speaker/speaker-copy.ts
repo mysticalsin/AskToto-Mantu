@@ -10,6 +10,9 @@ export const SPEAKER_COPY = {
   rememberLabel: 'Remember this voice on this computer',
   consent:
     'Métis will save only this voice, on this computer only. It is encrypted, never uploaded, and you can delete it any time in Settings.',
+  savedNeedsSaving:
+    'To remember a voice from a saved meeting, turn on Save voiceprints in Settings before the meeting starts.',
+  savingLocked: 'Your organisation has turned off saving voices, so a voice cannot be remembered.',
   save: 'Save',
   saving: 'Saving',
   cancel: 'Cancel',

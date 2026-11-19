@@ -111,6 +111,43 @@ describe('the rename popover', () => {
     expect(toto.setSettings).not.toHaveBeenCalled()
   })
 
+  it('hides the remember tick in a saved meeting while saving voiceprints is off, and says why', async () => {
+    const m = mountComponent(SpeakerRenamePopover, { ...props(), scope: { kind: 'saved', file: '2026-11-01-sync.md' } })
+    await m.settle()
+    expect(m.all().filter((e) => e.type === 'input' && e.props.type === 'checkbox')).toHaveLength(0)
+    expect(m.text()).toContain(SPEAKER_COPY.savedNeedsSaving)
+    type(m, 'Jane Doe')
+    await m.settle()
+    save(m).props.onClick()
+    await m.settle()
+    expect(toto.renameSpeaker).toHaveBeenCalledWith(expect.objectContaining({ remember: false }))
+  })
+
+  it('shows the remember tick in a saved meeting while saving voiceprints is on', async () => {
+    toto.getSettings.mockResolvedValue({ speakerId: { enabled: true, saveVoiceprints: true }, managedKeys: [] })
+    const m = mountComponent(SpeakerRenamePopover, { ...props(), scope: { kind: 'saved', file: '2026-11-01-sync.md' } })
+    await m.settle()
+    expect(checkbox(m)).toBeDefined()
+    expect(m.text()).not.toContain(SPEAKER_COPY.savedNeedsSaving)
+  })
+
+  it('hides the remember tick in a live meeting when the organisation locked saving off', async () => {
+    toto.getSettings.mockResolvedValue({
+      speakerId: { enabled: true, saveVoiceprints: false },
+      managedKeys: ['speakerId']
+    })
+    const m = mountComponent(SpeakerRenamePopover, props())
+    await m.settle()
+    expect(m.all().filter((e) => e.type === 'input' && e.props.type === 'checkbox')).toHaveLength(0)
+    expect(m.text()).toContain(SPEAKER_COPY.savingLocked)
+  })
+
+  it('keeps the remember tick in a live meeting when saving is off but not locked', async () => {
+    const m = mountComponent(SpeakerRenamePopover, props())
+    await m.settle()
+    expect(checkbox(m)).toBeDefined()
+  })
+
   it.each([['Speaker 4'], ['__operator__'], ['You'], ['   ']])('disables Save for the name %j', async (name) => {
     const m = mountComponent(SpeakerRenamePopover, props())
     await m.settle()
