@@ -15,7 +15,8 @@ const ALLOW: QuietPolicy = {
   sound: 'allow',
   spokenReply: 'allow',
   proactiveSuggestion: 'allow',
-  autoAnswerCard: 'allow'
+  autoAnswerCard: 'allow',
+  coachCue: 'allow'
 }
 
 function event(startOffsetMin: number, durationMin = 30, extra: Partial<CalendarEvent> = {}): CalendarEvent {

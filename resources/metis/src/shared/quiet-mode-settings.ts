@@ -12,7 +12,14 @@ export const QuietSettingsShape = { quietMode: QuietModeSchema.default(DEFAULT_Q
 export const QUIET_SETTINGS_DEFAULTS = { quietMode: DEFAULT_QUIET_MODE }
 export const QUIET_MODE_FEATURE = defineSettingsFeature({ id: 'quiet-mode', shape: QuietSettingsShape })
 
-export const QUIET_OUTPUT_CHANNELS = ['toast', 'sound', 'spokenReply', 'proactiveSuggestion', 'autoAnswerCard'] as const
+export const QUIET_OUTPUT_CHANNELS = [
+  'toast',
+  'sound',
+  'spokenReply',
+  'proactiveSuggestion',
+  'autoAnswerCard',
+  'coachCue'
+] as const
 export const QuietOutputChannelSchema = z.enum(QUIET_OUTPUT_CHANNELS)
 export type QuietOutputChannel = z.infer<typeof QuietOutputChannelSchema>
 export type QuietAction = 'allow' | 'defer' | 'drop'
