@@ -400,7 +400,12 @@ describe('enterprise-live F10 usage propagation', () => {
   })
 
   describe('tier sent to the Operator', () => {
-    async function postedTier(tier: ModelTier | undefined, model: string, mode = 'answer'): Promise<unknown> {
+    async function postedTier(
+      tier: ModelTier | undefined,
+      model: string,
+      mode = 'answer',
+      image?: string
+    ): Promise<unknown> {
       const h = handlers()
       const fetcher = vi.fn(
         async (_url: Parameters<typeof fetch>[0], _init?: RequestInit) =>
@@ -417,23 +422,32 @@ describe('enterprise-live F10 usage propagation', () => {
         tier,
         temperature: 0.2,
         system: 'sys',
-        req: { ...req, mode } as AskStart,
+        req: { ...req, mode, ...(image ? { image } : {}) } as AskStart,
         handlers: h
       })
       await vi.waitFor(() => expect(h.onDone).toHaveBeenCalled())
       return (JSON.parse(String((fetcher.mock.calls[0]?.[1] as RequestInit).body)) as { tier: string }).tier
     }
 
-    it('posts think for a think-tier ask on a flash model', async () => {
-      expect(await postedTier('think', '@cf/deepseek-ai/deepseek-v4-flash-0731')).toBe('think')
+    // The Worker accepts only base or deep, so a think ask goes out as base (served by the fast model).
+    it('posts base on the wire for a think-tier ask on a flash model', async () => {
+      expect(await postedTier('think', '@cf/deepseek-ai/deepseek-v4-flash-0731')).toBe('base')
+    })
+
+    it('keeps deep when a fleet policy pins the pro model on a base-tier ask', async () => {
+      expect(await postedTier('base', '@cf/deepseek-ai/deepseek-v4-pro-0813')).toBe('deep')
+    })
+
+    it('posts base for a screenshot ask even on a deep tier', async () => {
+      expect(await postedTier('deep', '@cf/deepseek-ai/deepseek-v4-flash-0731', 'vision', SCREENSHOT_PNG)).toBe('base')
     })
 
     it('posts deep for a deep-tier ask', async () => {
       expect(await postedTier('deep', '@cf/deepseek-ai/deepseek-v4-flash-0731')).toBe('deep')
     })
 
-    it('posts base for a quick or coach ask even on a pro model', async () => {
-      expect(await postedTier('base', '@cf/deepseek-ai/deepseek-v4-pro', 'suggest')).toBe('base')
+    it('posts base for a quick or coach ask on a flash model', async () => {
+      expect(await postedTier('base', '@cf/deepseek-ai/deepseek-v4-flash-0731', 'suggest')).toBe('base')
     })
 
     it('keeps the model heuristic when no tier is passed', async () => {
