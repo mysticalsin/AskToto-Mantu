@@ -27,7 +27,7 @@ const TRANSCRIPT_TOKEN =
   /listen\.text\(|\btx\b|\btranscript\b|transcriptToText\(|withContext\(|assistPrompt\(|assistAsk\(|typedCallAsk\(|TRANSCRIPT_SLOT|noDecisionAsk\(/
 
 /** The ask builders whose result carries the prompt (and for the first, the redact flag) into a `.run` by spread. */
-const PROMPT_SPREADS = /^(assistAsk|typedCallAsk)\(/
+const PROMPT_SPREADS = /^(assistAsk|typedCallAsk|coldCallCoachingAsk)\(/
 
 /** The text of the prompt-carrying builders a request object spreads in (`...assistAsk()`); '' when it spreads none. */
 function spreadPromptText(obj: ts.ObjectLiteralExpression): string {
@@ -128,7 +128,8 @@ function collectSites(): Site[] {
             fn: enclosingName(node),
             callee,
             resolved: resolve(scope, prompt ? propInitializerText(prompt) : spread),
-            hasRedactFlag: (!!flag && propInitializerText(flag) !== 'false') || /^assistAsk\(/.test(spread),
+            hasRedactFlag:
+              (!!flag && propInitializerText(flag) !== 'false') || /^(assistAsk|coldCallCoachingAsk)\(/.test(spread),
             node
           })
         }

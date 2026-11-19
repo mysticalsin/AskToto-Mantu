@@ -182,6 +182,7 @@ describe('post-call coaching asks stay on the base tier with the real prompt bui
     expect(asks.emailRecap.prompt).toContain('Meeting title: Kickoff')
     expect(asks.emailRecap.prompt).toContain('Relevant proven wins: one')
     expect(asks.emailRecapNoTitle.prompt).not.toContain('Meeting title')
+    for (const ask of [asks.emailRecap, asks.bookMeetings]) expect(ask).not.toHaveProperty('agentOverride')
     expect(asks.bookMeetings.prompt).toContain('Coaching notes:\nPeople to invite or send to: Maria Silva')
   })
 })

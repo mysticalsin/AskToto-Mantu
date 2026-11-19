@@ -7492,22 +7492,22 @@ function registerIpc(): void {
       // Answer mode only, never the latency-critical suggest line or the vision turn. Best-effort: a CLI answer
       // waits at most contextWaitCapMs. Excludes fact-check: personas.ts strips GROUNDING_RAIL for it (VERDICT-only).
       if (req.mode === 'answer' && req.kind !== 'factcheck') {
-        let owner: BrainContextOwner | undefined
+        let held: BrainContextOwner | undefined
         // The brain proofs are async; a cancel arriving meanwhile must still stop this ask before dispatch.
         const hold = brain.hold()
         try {
-          const o = (owner = currentBrainContextOwner(s))
+          const owner = (held = currentBrainContextOwner(s))
           const cli = !req.providerOverride && pickWorkingCliPrimary({ ...s, allowed: getAllowedProviders() })
           const proofs = (async () => {
             const hit = await buildBrainContextWithSources(s, `${req.prompt}\n${req.transcript ?? ''}`)
             return !hit.matched || (await areBrainContextSourcesCurrent(s, hit.sourceReferences))
-              ? createBrainContextEnvelope(o, hit)
-              : unavailableBrainContextEnvelope(o)
+              ? createBrainContextEnvelope(owner, hit)
+              : unavailableBrainContextEnvelope(owner)
           })()
           const wait = contextWaitCapMs(cli ? 'cli' : '', req.mode)
-          brain.set((await raceContextWait(proofs, wait)) ?? unavailableBrainContextEnvelope(o))
+          brain.set((await raceContextWait(proofs, wait)) ?? unavailableBrainContextEnvelope(owner))
         } catch (err) {
-          if (owner) brain.set(unavailableBrainContextEnvelope(owner))
+          if (held) brain.set(unavailableBrainContextEnvelope(held))
           console.warn('[brain] context assembly failed', err)
         }
         if (hold.release()) return
