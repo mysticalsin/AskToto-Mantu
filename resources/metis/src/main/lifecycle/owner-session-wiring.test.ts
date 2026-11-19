@@ -139,7 +139,8 @@ describe('owner session wiring', () => {
       ...HOME_WINDOW_CHANNELS,
       ...Object.values(USER_MEMORY_IPC),
       ...Object.values(MEETING_RECORD_IPC),
-      // The coach registers its checks and consent reads first, then the pre-call brief, then the consent write.
+      // The coach registers its checks and consent reads first, then the pre-call brief, then the consent write and
+      // the model-ready read.
       LIVE_COACH_IPC.analyze,
       LIVE_COACH_IPC.orgStatus,
       LIVE_COACH_IPC.consentGet,
@@ -147,6 +148,7 @@ describe('owner session wiring', () => {
       LIVE_COACH_IPC.briefRefresh,
       LIVE_COACH_IPC.briefInProgress,
       LIVE_COACH_IPC.consentSet,
+      'live-coach:model-ready',
       ...Object.values(SUGGESTION_IPC),
       ...Object.values(DATA_RIGHTS_IPC)
     ])

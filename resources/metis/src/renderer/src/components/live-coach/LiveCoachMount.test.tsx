@@ -421,6 +421,61 @@ describe('LiveCoachMount pre-call brief', () => {
   })
 })
 
+describe('LiveCoachMount paint', () => {
+  it('puts the opaque coach surface on the section in both placements', () => {
+    for (const placement of ['right', 'top'] as const) {
+      const out = html({ placement, coach: coachOf(withCue()) })
+      expect(out, placement).toMatch(/<section[^>]*class="[^"]*live-coach-surface/)
+    }
+  })
+
+  it('has no translucent white fill on the panel or the strip', () => {
+    for (const placement of ['right', 'top'] as const) {
+      expect(html({ placement, coach: coachOf(withCue()) }), placement).not.toContain('bg-white/[0.04]')
+    }
+  })
+})
+
+describe('LiveCoachMount talk share', () => {
+  const brief = composeBrief(
+    { meetingKey: '1', company: 'Acme Corp', lastMeeting: null, commitments: [], people: [], objections: [] },
+    0
+  )
+  const text = (out: string): string => out.replace(/<[^>]*>/g, ' ')
+
+  it('says only the microphone is heard when the far side is not', () => {
+    const out = html({ coach: coachOf({ farSideHeard: false }) })
+    expect(out).toContain(LIVE_COACH_COPY.micOnly)
+    expect(out).toContain('Only your microphone is being heard.')
+  })
+
+  it('does not say it when the far side is heard', () => {
+    expect(html({ coach: coachOf({ farSideHeard: true }) })).not.toContain('Only your microphone is being heard.')
+  })
+
+  it('shows no percent, meter or progress bar in any state', () => {
+    const states: Array<Partial<CoachState>> = [
+      { farSideHeard: false },
+      { farSideHeard: true, youShare: 0.8 },
+      { farSideHeard: true, youShare: 0.4, brief },
+      { ...withCue(), youShare: 0.9 },
+      { modelAttempted: true, modelAvailable: false }
+    ]
+    for (const over of states) {
+      const out = html({ coach: coachOf(over) })
+      expect(text(out), JSON.stringify(Object.keys(over))).not.toContain('%')
+      expect(out).not.toContain('role="meter"')
+      expect(out).not.toContain('role="progressbar"')
+    }
+  })
+
+  it('tells the panel whether any AI is ready', () => {
+    const none = html({ coach: { ...coachOf(), aiReady: false } })
+    expect(none).toContain(LIVE_COACH_COPY.noAi)
+    expect(html({ coach: { ...coachOf(), aiReady: true } })).not.toContain(LIVE_COACH_COPY.noAi)
+  })
+})
+
 describe('LiveCoachMount focus', () => {
   it('never takes focus or goes modal on its own', () => {
     const out = html({ coach: coachOf(withCue()) })

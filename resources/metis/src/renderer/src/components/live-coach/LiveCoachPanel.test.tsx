@@ -32,8 +32,10 @@ function stateOf(over: Partial<CoachState> = {}, visible: CoachCue | null = null
   return { ...base, arbiter: { ...base.arbiter, visible }, ...over }
 }
 
-const html = (state: CoachState): string =>
-  renderToStaticMarkup(createElement(LiveCoachPanel, { variant: 'dock', state, onDone: vi.fn(), onNotUseful: vi.fn() }))
+const html = (state: CoachState, aiReady?: boolean | null): string =>
+  renderToStaticMarkup(
+    createElement(LiveCoachPanel, { variant: 'dock', state, aiReady, onDone: vi.fn(), onNotUseful: vi.fn() })
+  )
 const count = (haystack: string, needle: string): number => haystack.split(needle).length - 1
 
 describe('LiveCoachPanel', () => {
@@ -96,5 +98,30 @@ describe('LiveCoachPanel', () => {
   it('still says the AI checks are off once a model check was tried and failed', () => {
     const out = html(stateOf({ modelAttempted: true, modelAvailable: false }))
     expect(out).toContain('AI checks are off right now. Pace and clarity cues still work.')
+  })
+
+  const NO_AI =
+    'No AI is connected yet, so only pace and clarity tips show. The coach starts by itself once your command line tool or the company AI is ready.'
+
+  it('says no AI is connected when main answered that none is ready, and then not that the checks are off', () => {
+    const out = html(stateOf({ modelAttempted: true, modelAvailable: false }), false)
+    expect(out).toContain(NO_AI)
+    expect(out).not.toContain('AI checks are off right now')
+  })
+
+  it('does not say it while main has not answered or says an AI is ready', () => {
+    expect(html(stateOf())).not.toContain(NO_AI)
+    expect(html(stateOf(), null)).not.toContain(NO_AI)
+    expect(html(stateOf(), true)).not.toContain(NO_AI)
+  })
+
+  it('says no AI is connected even while cues are paused', () => {
+    expect(html(stateOf({ status: 'paused-user' }), false)).toContain(NO_AI)
+  })
+
+  it('says only the microphone is heard when the far side is not', () => {
+    const out = html(stateOf({ farSideHeard: false }))
+    expect(out).toContain('Only your microphone is being heard.')
+    expect(html(stateOf({ farSideHeard: true }))).not.toContain('Only your microphone is being heard.')
   })
 })

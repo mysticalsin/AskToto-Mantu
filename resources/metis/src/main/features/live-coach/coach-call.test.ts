@@ -1,8 +1,23 @@
 import { describe, expect, it, vi } from 'vitest'
 import { COACH_DIGEST_MAX_CHARS, type CoachAnalyzeRequest } from '@shared/live-coach/analysis'
 import { DEFAULT_SETTINGS, type Settings } from '@shared/ipc'
-import { PROVIDERS } from '@shared/providers'
-import { coachCandidates, coachSystemPrompt, createCoachAnalyzeFn, parseCoachReply } from './coach-call'
+import type { ModelPolicyDocument } from '@shared/model-policy'
+import { PROVIDERS, type ProviderId } from '@shared/providers'
+import { pickImportRecapCandidates } from '../../import-recap'
+import {
+  type CoachCallDeps,
+  coachCandidates,
+  coachModelReady,
+  coachSystemPrompt,
+  createCoachAnalyzeFn,
+  parseCoachReply
+} from './coach-call'
+
+// Pass-through, so one test can make the provider pick answer with the on-device model.
+vi.mock('../../import-recap', async (original) => {
+  const actual = await original<typeof import('../../import-recap')>()
+  return { ...actual, pickImportRecapCandidates: vi.fn(actual.pickImportRecapCandidates) }
+})
 
 const settings = (partial: Partial<Settings> = {}): Settings => ({
   ...DEFAULT_SETTINGS,
@@ -249,5 +264,74 @@ describe('createCoachAnalyzeFn', () => {
       getPolicy: () => null
     })
     await expect(analyze(request, signal)).resolves.toEqual({ kind: 'failed' })
+  })
+
+  it('never offers the on-device model, even when the provider pick lists it', async () => {
+    vi.mocked(pickImportRecapCandidates).mockReturnValueOnce(['local', 'dust'] as ProviderId[])
+    const t = build(REPLY, { dustWorkspaceId: 'workspace' })
+    await t.analyze(request, signal)
+    const asked = t.createStream.mock.calls.map((c) => (c[0] as StreamOpts).providerId)
+    expect(asked).toEqual(['dust'])
+  })
+
+  it('is unavailable when the provider pick lists only the on-device model', async () => {
+    vi.mocked(pickImportRecapCandidates).mockReturnValueOnce(['local'] as ProviderId[])
+    const t = build(REPLY)
+    await expect(t.analyze(request, signal)).resolves.toEqual({ kind: 'unavailable' })
+    expect(t.createStream).not.toHaveBeenCalled()
+  })
+})
+
+describe('coachModelReady', () => {
+  const noKey = (): string => ''
+  const deps = (partial: Partial<Settings>, over: Partial<CoachCallDeps> = {}): CoachCallDeps => ({
+    getSettings: () => settings(partial),
+    getApiKey: noKey,
+    getAllowedProviders: () => null,
+    providerBaseUrl: () => '',
+    redactSecrets: (t) => t,
+    createStream: (() => ({ abort: () => {} })) as never,
+    getPolicy: () => null,
+    ...over
+  })
+
+  it('is true when the only thing ready is a connected command line tool that is not the active provider', () => {
+    const connected = { 'claude-cli': true } as Settings['cliConnected']
+    expect(coachModelReady(deps({ provider: 'anthropic', cliConnected: connected }))).toBe(true)
+  })
+
+  it('is true with only a company-funded provider', () => {
+    const funded = deps(
+      {},
+      {
+        operatorFundedProviders: () => ['anthropic'],
+        operatorAskTransport: () => ({ url: 'https://company.invalid', secret: 'synthetic' })
+      }
+    )
+    expect(coachModelReady(funded)).toBe(true)
+  })
+
+  it('is true with a stored key for the active provider', () => {
+    expect(coachModelReady(deps({}, { getApiKey: () => 'k' }))).toBe(true)
+  })
+
+  it('is false when nothing is connected and nothing is funded', () => {
+    expect(coachModelReady(deps({}))).toBe(false)
+  })
+
+  it('is false when only the on-device model is available', () => {
+    vi.mocked(pickImportRecapCandidates).mockReturnValueOnce(['local'] as ProviderId[])
+    expect(coachModelReady(deps({}, { getApiKey: () => 'k' }))).toBe(false)
+  })
+
+  it('is false for an organisation that allows only the on-device model', () => {
+    expect(coachModelReady(deps({}, { getApiKey: () => 'k', getAllowedProviders: () => ['local'] }))).toBe(false)
+  })
+
+  it('is false when the router refuses', () => {
+    const entry = { provider: 'anthropic', model: 'synthetic-model', fallbacks: [] }
+    const policy = { capabilities: new Proxy({}, { get: () => entry }) } as unknown as ModelPolicyDocument
+    const refused = deps({}, { getApiKey: () => 'k', getAllowedProviders: () => ['dust'], getPolicy: () => policy })
+    expect(coachModelReady(refused)).toBe(false)
   })
 })

@@ -25,6 +25,7 @@ const input = (over: Partial<CoachInput> = {}): CoachInput => ({
   quiet: false,
   userPaused: false,
   health: 'ok',
+  farSideHeard: true,
   ...over
 })
 const monologue = [line('you', T0), line('you', T0 + 30_000), line('you', T0 + 60_000), line('you', T0 + 95_000)]
@@ -80,6 +81,36 @@ describe('coachStep', () => {
     expect(s.arbiter.visible?.chip).toBe('Hand over')
     expect(s.arbiter.visible?.say).toBe('What does that look like on your side?')
     expect(s.arbiter.visible?.why).toBe('You have talked for 2 min.')
+  })
+
+  describe('a call where the far side is not heard', () => {
+    // Ten minutes of only you talking, a line every 30 seconds, the newest one 5 seconds old.
+    const youOnly = Array.from({ length: 20 }, (_, n) => line('you', T0 + n * 30_000 + 25_000))
+    const now = T0 + 10 * MIN
+
+    it('has no talk share, no monologue and no pace cue', () => {
+      const s = coachStep(initialCoachState(), input({ lines: youOnly, nowMs: now, farSideHeard: false }))
+      expect(s.farSideHeard).toBe(false)
+      expect(s.youShare).toBeNull()
+      expect(s.monologueMs).toBe(0)
+      expect(s.arbiter.visible).toBeNull()
+      expect(s.arbiter.queue).toEqual([])
+    })
+
+    it('keeps the same pace behaviour when the far side is heard', () => {
+      const s = coachStep(initialCoachState(), input({ lines: youOnly, nowMs: now, farSideHeard: true }))
+      expect(s.farSideHeard).toBe(true)
+      expect(s.youShare).toBe(1)
+      expect(s.monologueMs).toBeGreaterThan(0)
+      expect(s.arbiter.visible?.type).toBe('pace')
+    })
+
+    it('still reads commitments and clarity while the far side is not heard', () => {
+      const lines = [line('you', T0 + 1_000, "I'll send you the deck tomorrow")]
+      const s = coachStep(initialCoachState(), input({ lines, nowMs: T0 + 2_000, farSideHeard: false }))
+      expect(s.captures).toHaveLength(1)
+      expect(s.arbiter.visible?.type).toBe('commitment')
+    })
   })
 
   it('(d) captures a commitment once, even when the same lines are stepped again', () => {

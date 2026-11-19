@@ -26,6 +26,7 @@ function harness(
     analyze?: () => unknown
     consent?: ConsentState
     inProgress?: boolean
+    ready?: boolean | 'throws'
   } = {}
 ) {
   const handlers = new Map<string, (event: unknown, raw?: unknown) => Promise<unknown>>()
@@ -51,6 +52,10 @@ function harness(
     if (options.refuse) throw new SenderRefusal('wrong-window', o.surface)
     return null
   }) as unknown as AuthorizeSender
+  const modelReady = vi.fn((): boolean => {
+    if (options.ready === 'throws') throw new Error('boom')
+    return options.ready ?? false
+  })
   registerLiveCoachIpc({
     ipcMain: { handle: (channel: string, fn: never) => void handlers.set(channel, fn) },
     authorizeSender,
@@ -58,6 +63,7 @@ function harness(
     analyze: analyze as never,
     coachingAllowed: () => options.allowed ?? true,
     coachingOff: () => options.off ?? false,
+    modelReady,
     consent,
     brief
   })
@@ -66,6 +72,9 @@ function harness(
     consent,
     brief,
     surfaces,
+    modelReady,
+    channels: () => [...handlers.keys()],
+    askModelReady: async () => handlers.get('live-coach:model-ready')?.({ sender: { id: 1 } }),
     briefGet: (raw: unknown = {}) => handlers.get(LIVE_COACH_IPC.briefGet)!({ sender: { id: 1 } }, raw),
     briefRefresh: (raw: unknown = {}) => handlers.get(LIVE_COACH_IPC.briefRefresh)!({ sender: { id: 1 } }, raw),
     briefInProgress: (raw: unknown) => handlers.get(LIVE_COACH_IPC.briefInProgress)!({ sender: { id: 1 } }, raw),
@@ -323,6 +332,41 @@ describe('live coach IPC pre-call brief', () => {
     const h = harness()
     h.brief.get.mockRejectedValueOnce(new Error('boom'))
     await expect(h.briefGet()).resolves.toEqual(READY)
+  })
+})
+
+describe('live coach IPC model ready', () => {
+  it('registers the model-ready channel, and it requires the owner on the main-window top frame', async () => {
+    const h = harness({ ready: true })
+    expect(h.channels()).toContain('live-coach:model-ready')
+    await h.askModelReady()
+    expect(h.surfaces.map((s) => s.surface)).toEqual(['live-coach.model-ready'])
+    expect(h.surfaces[0]).toMatchObject({ requireOwner: true, allowedFrames: 'main-window-top' })
+  })
+
+  it('refuses a sender that is not the owner and asks nothing', async () => {
+    const h = harness({ refuse: true, ready: true })
+    expect(h.channels()).toContain('live-coach:model-ready')
+    await expect(h.askModelReady()).rejects.toBeInstanceOf(SenderRefusal)
+    expect(h.modelReady).not.toHaveBeenCalled()
+  })
+
+  it('answers what main decides', async () => {
+    await expect(harness({ ready: true }).askModelReady()).resolves.toEqual({ ready: true })
+    await expect(harness({ ready: false }).askModelReady()).resolves.toEqual({ ready: false })
+  })
+
+  it('answers no while signed out or when the organisation switched coaching off, without asking', async () => {
+    const out = harness({ signedIn: false, ready: true })
+    await expect(out.askModelReady()).resolves.toEqual({ ready: false })
+    const off = harness({ allowed: false, ready: true })
+    await expect(off.askModelReady()).resolves.toEqual({ ready: false })
+    expect(out.modelReady).not.toHaveBeenCalled()
+    expect(off.modelReady).not.toHaveBeenCalled()
+  })
+
+  it('answers no when the check throws', async () => {
+    await expect(harness({ ready: 'throws' }).askModelReady()).resolves.toEqual({ ready: false })
   })
 })
 

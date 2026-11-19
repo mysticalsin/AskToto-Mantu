@@ -87,15 +87,23 @@ describe('nextQuestion', () => {
       expect(nextQuestion(state)).toContain('Send the pricing proposal [Acme kickoff, 2026-11-10]')
     })
 
-    it('falls back to the checklist question once the commitment was said', () => {
-      const said: CaptureItem = {
-        kind: 'commitment',
-        text: "I'll send the pricing proposal on Friday",
-        t: 1,
-        by: 'you',
-        source: 'local'
-      }
+    const said: CaptureItem = {
+      kind: 'commitment',
+      text: "I'll send the pricing proposal on Friday",
+      t: 1,
+      by: 'you',
+      source: 'local'
+    }
+
+    it('asks about an open concern once the commitment was said, before the checklist question', () => {
       const state = stateOf({ brief, captures: [said], checklist: checklist(['impact']) })
+      expect(nextQuestion(state)).toBe(brief.questions[1])
+      expect(nextQuestion(state)).toContain('Did we settle this concern: Worried the rollout')
+    })
+
+    it('falls back to the checklist question once the commitment was said and the concern was used', () => {
+      const arbiter = { ...initialCoachState().arbiter, seenKeys: ['context:objection:0'] }
+      const state = stateOf({ brief, captures: [said], checklist: checklist(['impact']), arbiter })
       expect(nextQuestion(state)).toBe(LIVE_COACH_COPY.ask.impact)
     })
 

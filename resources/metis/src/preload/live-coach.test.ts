@@ -36,6 +36,27 @@ describe('live coach preload bridge', () => {
     await expect(api.liveCoach.analyze(REQUEST)).resolves.toEqual({ kind: 'failed' })
   })
 
+  it('asks main on the model-ready channel and passes a clear answer through', async () => {
+    const invoke = vi.fn(async () => ({ ready: true }))
+    await expect(createLiveCoachPreloadApi({ invoke }).liveCoach.modelReady()).resolves.toBe(true)
+    expect(invoke).toHaveBeenCalledWith('live-coach:model-ready')
+    const no = createLiveCoachPreloadApi({ invoke: vi.fn(async () => ({ ready: false })) })
+    await expect(no.liveCoach.modelReady()).resolves.toBe(false)
+  })
+
+  it('treats a malformed or failed model-ready answer as no', async () => {
+    for (const reply of [{ ready: 'yes' }, { ready: true, extra: 1 }, 'nope', true, null]) {
+      const api = createLiveCoachPreloadApi({ invoke: vi.fn(async () => reply) })
+      await expect(api.liveCoach.modelReady()).resolves.toBe(false)
+    }
+    const failing = createLiveCoachPreloadApi({
+      invoke: vi.fn(async () => {
+        throw new Error('boom')
+      })
+    })
+    await expect(failing.liveCoach.modelReady()).resolves.toBe(false)
+  })
+
   it('asks main on the organisation status channel and passes the answer through', async () => {
     const invoke = vi.fn(async () => ({ coachingOff: true }))
     await expect(createLiveCoachPreloadApi({ invoke }).liveCoach.orgCoachingOff()).resolves.toBe(true)

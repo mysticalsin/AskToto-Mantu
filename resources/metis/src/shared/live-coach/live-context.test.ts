@@ -128,13 +128,63 @@ describe('contextQuestion', () => {
     expect(contextQuestion(brief, stateOf(withSeen(['context:0'])))).toBe(brief.questions[1])
   })
 
-  it('is null once every commitment was said, and never turns a concern into a question', () => {
-    const brief = briefOf()
-    const all = stateOf({
+  const CONCERN =
+    'Did we settle this concern: Worried the rollout will slow the support team [Acme kickoff, 2026-11-10]'
+  const allSaid = (): CoachState =>
+    stateOf({
       captures: [said("I'll send the pricing proposal on Friday"), said('send the security questionnaire today')]
     })
-    expect(contextQuestion(brief, all)).toBeNull()
-    expect(contextQuestion(briefOf({ commitments: [] }), stateOf())).toBeNull()
+
+  it('is null once every commitment was said and the brief holds no concern', () => {
+    expect(contextQuestion(briefOf({ objections: [] }), allSaid())).toBeNull()
+    expect(contextQuestion(briefOf({ commitments: [], objections: [] }), stateOf())).toBeNull()
+  })
+
+  it('asks about an open concern once the open commitments are done, in the fixed template', () => {
+    const brief = briefOf()
+    expect(contextQuestion(brief, allSaid())).toBe(CONCERN)
+    expect(contextQuestion(brief, allSaid())).toBe(brief.questions[2])
+    expect(contextQuestion(briefOf({ commitments: [] }), stateOf())).toBe(CONCERN)
+  })
+
+  it('keeps the open commitments ahead of a concern', () => {
+    const brief = briefOf()
+    expect(contextQuestion(brief, stateOf())).toBe(brief.questions[0])
+    expect(contextQuestion(brief, stateOf(withSeen(['context:0'])))).toBe(brief.questions[1])
+  })
+
+  it('moves past a concern whose key was taken, and past the last one to nothing', () => {
+    const two = briefOf({ commitments: [], objections: [fact('Budget is not approved'), fact('Legal wants a review')] })
+    expect(contextQuestion(two, stateOf())).toBe(two.questions[0])
+    expect(contextQuestion(two, stateOf(withSeen(['context:objection:0'])))).toBe(two.questions[1])
+    expect(contextQuestion(two, stateOf(withSeen(['context:objection:0', 'context:objection:1'])))).toBeNull()
+  })
+
+  it('asks the question built for that promise, not the first question that holds its words', () => {
+    const brief = briefOf({
+      commitments: [
+        { by: 'you', fact: fact('Send the deck and pricing') },
+        { by: 'you', fact: fact('Send the deck') }
+      ],
+      objections: []
+    })
+    expect(contextQuestion(brief, stateOf())).toBe(brief.questions[0])
+    expect(contextQuestion(brief, stateOf(withSeen(['context:0'])))).toBe(brief.questions[1])
+  })
+
+  it('does not bring an earlier question back when a later promise quotes its text or its citation', () => {
+    const earlier = 'Send the pricing proposal'
+    const quoting = `Resend ${earlier} [Acme kickoff, 2026-11-10]`
+    const brief = briefOf({
+      commitments: [
+        { by: 'you', fact: fact(earlier) },
+        { by: 'them', fact: fact(quoting) }
+      ],
+      objections: []
+    })
+    const afterFirst = stateOf(withSeen(['context:0']))
+    expect(contextQuestion(brief, afterFirst)).toBe(brief.questions[1])
+    expect(contextQuestion(brief, afterFirst)).toContain('Has this arrived yet')
   })
 })
 
@@ -151,10 +201,17 @@ describe('contextKeysOf and markContextTaken', () => {
     priority: 5
   })
 
-  it('has one key per commitment, in order, and none without a brief', () => {
-    expect(contextKeysOf(briefOf())).toEqual(['context:0', 'context:1'])
-    expect(contextKeysOf(briefOf({ commitments: [] }))).toEqual([])
+  it('has one key per commitment, in order, then one per concern, and none without a brief', () => {
+    expect(contextKeysOf(briefOf())).toEqual(['context:0', 'context:1', 'context:objection:0'])
+    expect(contextKeysOf(briefOf({ objections: [] }))).toEqual(['context:0', 'context:1'])
+    expect(contextKeysOf(briefOf({ commitments: [], objections: [] }))).toEqual([])
     expect(contextKeysOf(null)).toEqual([])
+  })
+
+  it('drops the concern question when its line cannot be shown, like a commitment question', () => {
+    const brief = briefOf()
+    const taken = markContextTaken(stateOf(), contextKeysOf(brief))
+    expect(contextQuestion(brief, taken)).toBeNull()
   })
 
   it('adds the keys the arbiter no longer holds to the offered keys, so the question moves on', () => {
@@ -224,6 +281,22 @@ describe('briefDigest', () => {
   it('holds the company and each open commitment on its own short line', () => {
     const digest = briefDigest(briefOf())
     expect(digest?.split('\n')).toEqual([
+      'Company: Acme Corp',
+      'You promised: Send the pricing proposal',
+      'They promised: Send the security questionnaire'
+    ])
+  })
+
+  it('leaves out a promise by a third person: their name never goes to the model', () => {
+    const base = briefOf()
+    const brief: CoachBrief = {
+      ...base,
+      commitments: [...base.commitments, { by: 'other', fact: fact('Priya Nair will send the budget sheet') }]
+    }
+    const digest = briefDigest(brief) ?? ''
+    expect(digest).not.toContain('Priya')
+    expect(digest).not.toContain('Also promised')
+    expect(digest.split('\n')).toEqual([
       'Company: Acme Corp',
       'You promised: Send the pricing proposal',
       'They promised: Send the security questionnaire'

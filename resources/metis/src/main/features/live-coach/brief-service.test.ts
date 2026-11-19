@@ -307,6 +307,36 @@ describe('brief service', () => {
       expect(store.put).not.toHaveBeenCalled()
     })
 
+    describe('back to back meetings', () => {
+      const EARLIER: Counterpart = { ...NEXT, meetingKey: '1699998000000', startMs: NOW - 30 * 60_000 }
+      const SOON: Counterpart = { ...NEXT, meetingKey: '1700000060000', startMs: NOW + 60_000 }
+      const LATER_STARTED: Counterpart = { ...NEXT, meetingKey: '1699999700000', startMs: NOW - 5_000 }
+
+      it('does not confirm a later meeting in the early-join window while an earlier one is still open', async () => {
+        const { svc } = service({ underWay: [EARLIER, SOON] })
+        await expect(svc.inProgress(SOON.meetingKey)).resolves.toBe(false)
+        await expect(svc.inProgress(EARLIER.meetingKey)).resolves.toBe(true)
+      })
+
+      it('confirms only the latest meeting that has already started', async () => {
+        const { svc } = service({ underWay: [EARLIER, LATER_STARTED, SOON] })
+        await expect(svc.inProgress(LATER_STARTED.meetingKey)).resolves.toBe(true)
+        await expect(svc.inProgress(EARLIER.meetingKey)).resolves.toBe(false)
+        await expect(svc.inProgress(SOON.meetingKey)).resolves.toBe(false)
+      })
+
+      it('confirms a meeting about to start when no earlier meeting is still open', async () => {
+        const { svc } = service({ underWay: [SOON] })
+        await expect(svc.inProgress(SOON.meetingKey)).resolves.toBe(true)
+      })
+
+      it('does not depend on the order the calendar lists the meetings in', async () => {
+        const { svc } = service({ underWay: [SOON, LATER_STARTED, EARLIER] })
+        await expect(svc.inProgress(LATER_STARTED.meetingKey)).resolves.toBe(true)
+        await expect(svc.inProgress(SOON.meetingKey)).resolves.toBe(false)
+      })
+    })
+
     it('is false for a meeting that is not under way', async () => {
       const { svc } = service({ underWay: [{ ...RUNNING, meetingKey: '1699999999000' }] })
       await expect(svc.inProgress(RUNNING.meetingKey)).resolves.toBe(false)

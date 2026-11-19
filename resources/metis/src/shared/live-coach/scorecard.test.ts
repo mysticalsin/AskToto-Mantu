@@ -62,6 +62,13 @@ describe('buildScorecard rows', () => {
     expect(row(build(lines), 'listening').level).toBe('ok')
   })
 
+  it('scores listening none when only you spoke, because a one-sided transcript says nothing about listening', () => {
+    const lines = [line('you', filler(80), 0), line('you', filler(80, 'y'), 130), line('you', filler(10, 'z'), 140)]
+    const listening = row(build(lines), 'listening')
+    expect(listening.level).toBe('none')
+    expect(listening.evidence).toBeNull()
+  })
+
   it('scores next steps strong when a commitment line also holds a date', () => {
     const next = row(build([line('you', "I'll send the deck by Friday", 10), line('them', filler(5), 20)]), 'nextSteps')
     expect(next.level).toBe('strong')
