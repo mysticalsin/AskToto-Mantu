@@ -5,6 +5,7 @@ import {
   BUNDLE_NETWORK,
   BUNDLE_NOT_JS,
   BUNDLE_REPAIR,
+  BUNDLE_REPAIR_MEETING,
   bundleFailureUserMessage,
   bundleKindForUrl,
   inspectBundleResponse,
@@ -143,10 +144,23 @@ describe('UX2 plain speech failure copy', () => {
     expect(bundleFailureUserMessage(tagged('captive', 'redirected to a login page'))).toBe(BUNDLE_GOT_LOGIN_HTML)
   })
 
-  it('never tells a seller to reinstall, and still reads as a damaged built-in payload', () => {
-    expect(BUNDLE_REPAIR).not.toMatch(/reinstall|installer/i)
-    expect(isRepairRequiredBundleMessage(BUNDLE_REPAIR)).toBe(true)
-    expect(isRetryableBundleMessage(BUNDLE_REPAIR)).toBe(false)
+  it('names the official installer, never a restart, for a damaged built-in payload', () => {
+    expect(BUNDLE_REPAIR).toBe(
+      'Speech files are damaged. Reinstall Métis from the official installer. Everything else still works.'
+    )
+    expect(BUNDLE_REPAIR_MEETING).toBe(
+      'Speech is unavailable for this meeting. Reinstall Métis from the official installer. Everything else still works.'
+    )
+    expect(`${BUNDLE_REPAIR} ${BUNDLE_REPAIR_MEETING}`).not.toMatch(/restart|try again/i)
+    expect(BUNDLE_REPAIR).not.toMatch(/meeting/i)
+  })
+
+  it('reads both repair strings as a damaged install that no retry can fix', () => {
+    for (const message of [BUNDLE_REPAIR, BUNDLE_REPAIR_MEETING]) {
+      expect(isRepairRequiredBundleMessage(message)).toBe(true)
+      expect(isRetryableBundleMessage(message)).toBe(false)
+    }
     expect(bundleFailureUserMessage(new Error(BUNDLE_REPAIR))).toBe(BUNDLE_REPAIR)
+    expect(bundleFailureUserMessage(new Error(BUNDLE_REPAIR_MEETING))).toBe(BUNDLE_REPAIR)
   })
 })

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { BUNDLE_REPAIR } from '@shared/bundle-response'
+import { BUNDLE_REPAIR_MEETING } from '@shared/bundle-response'
 
 const transformers = vi.hoisted(() => ({
   pipeline: vi.fn(),
@@ -61,7 +61,9 @@ describe('Whisper worker bundled mode', () => {
       expect.objectContaining({ dtype: 'q8', revision: 'main' })
     )
     expect(fetchSpy).not.toHaveBeenCalled()
-    expect(worker.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'error', message: BUNDLE_REPAIR }))
+    expect(worker.postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'error', message: BUNDLE_REPAIR_MEETING })
+    )
   })
 
   it('ignores a remote-mode request in production and still initializes from bundled assets', async () => {

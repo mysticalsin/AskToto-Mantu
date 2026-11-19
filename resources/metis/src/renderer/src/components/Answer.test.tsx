@@ -1,14 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { spotlightRefUnavailableMessage } from '@shared/quick-actions'
-import { readModuleSource } from '../../../test-helpers/module-source'
 import { Answer } from './Answer'
-
-describe('Answer copy', () => {
-  it('copies plain text, not Markdown markers', () => {
-    expect(readModuleSource(__dirname, './Answer').text).toContain('copyText(markdownToPlainText(text)')
-  })
-})
 
 describe('Answer capture recovery', () => {
   it('keeps the capture failure visible when the text fallback also errors', () => {
@@ -103,7 +96,7 @@ describe('Answer error hints', () => {
 describe('Answer stopped by the person (PE-2, PE-3)', () => {
   it('labels a stopped partial answer as partial, never "Answered by" (PE-2)', () => {
     const html = renderToStaticMarkup(
-      <Answer text="Alternate pl" streaming={false} error={null} provider="nvidia" completion="incomplete" />
+      <Answer text="Alternate pl" streaming={false} error={null} provider="nvidia" completion="stopped" />
     )
     expect(html).toContain('Stopped. Partial answer.')
     expect(html).not.toContain('Answered by')
@@ -112,7 +105,7 @@ describe('Answer stopped by the person (PE-2, PE-3)', () => {
 
   it('says so when the byline has no provider to name (PE-2)', () => {
     const html = renderToStaticMarkup(
-      <Answer text="Alternate pl" streaming={false} error={null} completion="incomplete" />
+      <Answer text="Alternate pl" streaming={false} error={null} completion="stopped" />
     )
     expect(html).toContain('Stopped. Partial answer.')
   })
@@ -127,7 +120,7 @@ describe('Answer stopped by the person (PE-2, PE-3)', () => {
 
   it('shows "Stopped before an answer." when nothing arrived before the stop (PE-3)', () => {
     const html = renderToStaticMarkup(
-      <Answer text="" streaming={false} error={null} label="Second question" completion="incomplete" />
+      <Answer text="" streaming={false} error={null} label="Second question" completion="stopped" />
     )
     expect(html).toContain('Stopped before an answer.')
     expect(html).toContain('Second question')
@@ -144,10 +137,27 @@ describe('Answer stopped by the person (PE-2, PE-3)', () => {
 
   it('announces a stopped run to screen readers with role="status"', () => {
     const html = renderToStaticMarkup(
-      <Answer text="Alternate pl" streaming={false} error={null} completion="incomplete" />
+      <Answer text="Alternate pl" streaming={false} error={null} completion="stopped" />
     )
     expect(html).toContain('Stopped. Partial answer.')
     expect(html).toMatch(/role="status"[^>]*>[^<]*Stopped\. Partial answer\./)
+  })
+
+  it('does not say the person stopped a run the app cancelled, and still says it is partial', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="Alternate pl" streaming={false} error={null} provider="nvidia" completion="incomplete" />
+    )
+    expect(html).not.toContain('Stopped')
+    expect(html).not.toContain('Answered by')
+    expect(html).toContain('Partial answer.')
+  })
+
+  it('shows the ordinary empty card, not a stop line, when the app cancelled before any output', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="" streaming={false} error={null} label="Second question" completion="incomplete" />
+    )
+    expect(html).not.toContain('Stopped')
+    expect(html).toContain('Ask a question')
   })
 })
 

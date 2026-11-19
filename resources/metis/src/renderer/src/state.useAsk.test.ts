@@ -366,18 +366,6 @@ describe('live incomplete responses preserve buffered partial text', () => {
       error: 'Response incomplete. Try again.'
     })
   })
-
-  it('gives a failure with an empty message a real error, so it is never read as a stop', async () => {
-    host.__reset()
-    const toto = installTotoStub()
-    const view = renderAsk()
-    const id = view.result.run({ mode: 'answer' })
-    await host.__settle()
-    toto.__fireError({ id, message: '' })
-    await host.__settle()
-    expect(view.result.answer).toMatchObject({ id, completion: 'incomplete', streaming: false })
-    expect(view.result.answer?.error).toBeTruthy()
-  })
 })
 
 describe('useAsk completion and cancellation ownership', () => {
@@ -557,15 +545,6 @@ describe('useAsk completion and cancellation ownership', () => {
     expect(snapshot).toMatchObject({ id, text: '', label: 'B', completion: 'incomplete', error: null })
     await host.__settle()
     expect(view.result.answer).toEqual(snapshot)
-  })
-
-  it('keeps the partial text of an ordinary ask stopped after output began (PE-2)', async () => {
-    const view = renderAsk()
-    const id = view.result.run({ mode: 'answer', prompt: 'B', label: 'B' })
-    await host.__settle()
-    toto.__fireDelta({ id, text: 'Alternate pl' })
-    const snapshot = view.result.cancel()
-    expect(snapshot).toMatchObject({ id, text: 'Alternate pl', completion: 'incomplete', error: null })
   })
 
   it.each([

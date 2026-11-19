@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { dustAgentLabel } from './dust-agent-label'
+import { dustAgentLabel, dustAgentMissingFallback } from './dust-agent-label'
+
+describe('dustAgentMissingFallback', () => {
+  it('stays neutral while the agent list has not loaded, so a saved agent is not called missing', () => {
+    expect(dustAgentMissingFallback(null)).toBe('your saved agent')
+    expect(dustAgentMissingFallback(undefined)).toBe('your saved agent')
+  })
+
+  it('says not found only once the workspace list has loaded without the agent', () => {
+    expect(dustAgentMissingFallback([])).toBe('not found in this workspace')
+    expect(dustAgentMissingFallback([{ sId: 'abc', name: 'Deal finder' }])).toBe('not found in this workspace')
+  })
+})
 
 describe('dustAgentLabel', () => {
   it('never shows a raw agent id', () => {

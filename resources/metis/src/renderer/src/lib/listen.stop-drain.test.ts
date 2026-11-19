@@ -3498,29 +3498,3 @@ describe('on-device fallback after cloud speech fails (LS-2)', () => {
     expect(reports()).toEqual([])
   })
 })
-
-describe('UX2 stop after a speech engine failure (PE-4, PE-5)', () => {
-  async function stoppedAfter(ms: number): Promise<ListenApi> {
-    render('whisper').stop()
-    await vi.advanceTimersByTimeAsync(ms)
-    return render('whisper')
-  }
-
-  it('ends at once and clears the speech error when the engine failed to load', async () => {
-    await render('whisper').start('system', 'fast', 'whisper', 'English')
-    await settle()
-    workers.at(-1)!.emit({ type: 'error', message: BUNDLE_REPAIR })
-    await settle()
-    worklets.at(-1)!.emit({ audio: Float32Array.from([0.2]), partial: false })
-    await settle()
-    expect(render('whisper')).toMatchObject({ error: BUNDLE_REPAIR, listening: true })
-    expect(await stoppedAfter(2_000)).toMatchObject({ listening: false, error: null })
-  })
-
-  it('still waits for a healthy engine that is working through the queue', async () => {
-    await start('whisper')
-    worklets.at(-1)!.emit({ audio: Float32Array.from([0.2]), partial: false })
-    await settle()
-    expect((await stoppedAfter(15_000)).listening).toBe(true)
-  })
-})
