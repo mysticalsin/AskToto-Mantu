@@ -5,6 +5,8 @@ import { QUIET_IPC } from '@shared/quiet-ipc'
 
 vi.mock('electron', () => ({ app: {}, ipcMain: { handle: vi.fn() }, shell: {}, Notification: {} }))
 vi.mock('../recall', () => ({ countExpiredMeetings: vi.fn(async () => 0) }))
+const onDeviceOnlyRequested = vi.hoisted(() => vi.fn(() => false))
+vi.mock('../on-device-intent', () => ({ onDeviceOnlyRequested }))
 
 import { applyLoginItem, registerSettingsSystemIpc, type SettingsSystemOs } from './settings-system-ipc'
 
@@ -119,6 +121,14 @@ describe('settings system IPC', () => {
       loginItem: { supported: false, enabled: false, requiresApproval: false },
       notifications: { supported: false }
     })
+  })
+
+  it('tells Settings whether the stored profile chose on-device processing', async () => {
+    const { call, assertMainWindow } = setup()
+    expect(await call(SETTINGS_OS_STATE_IPC.onDeviceIntent)).toBe(false)
+    onDeviceOnlyRequested.mockReturnValueOnce(true)
+    expect(await call(SETTINGS_OS_STATE_IPC.onDeviceIntent)).toBe(true)
+    expect(assertMainWindow).toHaveBeenCalledWith(event)
   })
 
   it('opens only allowlisted System Settings panes', async () => {
