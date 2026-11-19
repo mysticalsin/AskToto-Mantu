@@ -76,6 +76,9 @@ how it is moved, summoned by hotkey or tray, and kept out of screen captures, on
 - **OVERLAY-FR-23**: Home MUST be one ordinary (not always-on-top) window opened from the Home shortcut or the tray;
   every entry point opens or focuses the same window, it opens on the pointer's display and it does not open before
   onboarding is done.
+- **OVERLAY-FR-24** (feature 003, 2026-11-19): The bar's tools MUST be Capture screen, Listen and a labelled More
+  menu holding Mode, Deep thinking, Spotlight Ref, Show in screen share, History, Today's agenda and Settings, with
+  states in words. Bar tooltips and chips MUST use plain words (no sample rates, channels, engine or model names).
 
 ## Acceptance criteria
 
@@ -100,6 +103,8 @@ how it is moved, summoned by hotkey or tray, and kept out of screen captures, on
 | OVERLAY-AC-17 | Overlay visible, layout Bar | User presses the show/hide shortcut twice | It hides, then reveals with the ask input focused | by hand |
 | OVERLAY-AC-18 | Top-center Hide or Island | User presses a move shortcut | The overlay does not move | by hand |
 | OVERLAY-AC-19 | Onboarding not done | Home shortcut is pressed | Home does not open | test `resources/metis/src/main/features/home/home-runtime.test.ts` |
+| OVERLAY-AC-20 | Idle bar | Rendered | Capture screen, Listen, More; no other icon tools | test `resources/metis/src/renderer/src/components/Bar.test.tsx` |
+| OVERLAY-AC-21 | More menu | Opened | Labelled items with On/Off states in words | test `resources/metis/src/renderer/src/components/more-menu.test.ts` |
 
 ## Out of scope
 
@@ -117,3 +122,4 @@ how it is moved, summoned by hotkey or tray, and kept out of screen captures, on
 | 2026-11-12 | First version (baseline from code) | — |
 | 2026-11-12 | Docs aligned with code; resolved doc gaps removed from open questions | — |
 | 2026-11-12 | Owner decisions recorded; comment/doc gaps fixed | — |
+| 2026-11-19 | Three tools plus a labelled More menu; plain tooltips (FR-24) | `003-friendly-app/` |

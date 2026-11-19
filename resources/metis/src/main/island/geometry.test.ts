@@ -142,7 +142,8 @@ function connectedWelcome(experience: string, welcome: string): boolean {
     const begin = attribute(node.attributes, 'onBegin')
     if (!begin || !ts.isJsxExpression(begin) || !begin.expression || !ts.isArrowFunction(begin.expression)) return false
     const body = begin.expression.body
-    if (!ts.isBlock(body) || body.statements[0]?.getText().replace(/\s/g, '') !== "setScene('problem')") return false
+    // Feature 003: Welcome's Next goes straight to Sign in (the story is behind "Show me what Métis does").
+    if (!ts.isBlock(body) || body.statements[0]?.getText().replace(/\s/g, '') !== 'setScene(sceneAfterHero())') return false
     for (let parent: ts.Node | undefined = node.parent; parent && parent !== screen; parent = parent.parent) {
       if (
         ts.isBinaryExpression(parent) &&
@@ -883,7 +884,8 @@ describe('exclusive onboarding stage (never a mid-flow card)', () => {
     expect(css).not.toMatch(/\.onboard-stage\s*\{[^}]*#000(?:000)?\b/)
     expect(css).toMatch(/prefers-reduced-motion: reduce/)
     expect(experience).toMatch(/className="onboard-cta no-drag focus-ring"/)
-    expect(experience.match(/className="onboard-cta no-drag focus-ring"/g)?.length).toBeGreaterThanOrEqual(3)
+    // Feature 003: setup's Continue is consent-gated (conditional class), like personalize's was.
+    expect(experience.match(/onboard-cta no-drag focus-ring/g)?.length).toBeGreaterThanOrEqual(3)
     expect(demo).toMatch(/onboard-cta/)
     expect(demo).toMatch(/max-w-\[880px\]/)
     expect(demo).toMatch(/Mantu Intelligence/)
@@ -952,7 +954,7 @@ describe('exclusive onboarding stage (never a mid-flow card)', () => {
       ],
       ['experience', '<HeroWelcome', '<UnusedWelcome'],
       ['experience', "scene === 'hero' && (", "scene === 'unused' && ("],
-      ['experience', "setScene('problem')", "setScene('hero')"],
+      ['experience', 'setScene(sceneAfterHero())', "setScene('hero')"],
       ['welcome', 'https://www.linkedin.com/in/tonywalteur/', 'https://example.test/'],
       ['welcome', 'Metis Maintainers', 'Unused Maintainers'],
       ['welcome', 'rel="noopener noreferrer"', 'rel="opener"'],

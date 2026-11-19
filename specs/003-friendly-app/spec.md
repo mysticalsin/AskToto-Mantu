@@ -2,7 +2,7 @@
 
 **Feature Branch**: `ai/friendly-app`
 **Created**: 2026-11-19
-**Status**: Draft, owner decisions recorded 2026-11-19 (ready for owner review, then `/speckit-plan`)
+**Status**: Approved 2026-11-19; built on `ai/friendly-app` (plan, tasks); folded into the area specs
 **Areas**: `specs/onboarding/spec.md` (ONBOARDING), `specs/overlay/spec.md` (OVERLAY), `specs/ask/spec.md` (ASK),
 `specs/services/spec.md` (SERVICES); UI contract `resources/metis/DESIGN.md`
 **Input**: Owner, 2026-11-19: "create a much more friendly human app, with simpler menu and stuff, even auth in dust
@@ -167,7 +167,8 @@ sections contain no API key, endpoint, model ID, gateway, CLI, MCP or Operator f
 - **FR-007**: When an Ask, summary or Spotlight Ref needs Dust and Dust is not connected or its session cannot be
   refreshed, the answer area MUST show an inline "Sign in to Dust" card running FR-003, then allow resending the same
   question with one click.
-- **FR-008**: The idle bar MUST show only the Ask box, Capture screen, Listen, More, orb and chevron; More MUST hold
+- **FR-008**: The idle bar MUST show only the Ask box, Capture screen, Listen, More, orb and chevron (plus the locked M
+  logo, which DESIGN.md keeps and which opens Settings); More MUST hold
   Mode, Deep thinking, Spotlight Ref, Show in screen share, History, Today's agenda and Settings, each labelled.
 - **FR-009**: Bar tooltips and status chips MUST use plain words; technical detail moves to Advanced → Diagnostics.
 - **FR-010**: Settings MUST open on Account & AI, Meetings & audio, Appearance, Privacy, About, plus Advanced; no

@@ -102,6 +102,11 @@ local profile for the server intelligence plane.
 - **SERVICES-FR-23**: The local intelligence-plane profile MUST run Postgres with vector search and the Hindsight API
   bound to loopback only, with test credentials and a mock model provider, and discard its data on shutdown. Nothing
   in it is deployed.
+- **SERVICES-FR-24** (feature 003, 2026-11-19): A new profile MUST default to provider Dust (existing profiles and
+  IT policy unchanged). Dust sign-in MUST pick the saved or policy workspace, or the only one, without asking, and the
+  managed Dust CLI install MUST NOT block sign-in.
+- **SERVICES-FR-25** (feature 003): Settings MUST show Account & AI, Meetings & audio, Appearance, Privacy, About and
+  Advanced; every technical control lives in Advanced and older tab ids open the section that holds them.
 
 ## Acceptance criteria
 
@@ -127,6 +132,10 @@ local profile for the server intelligence plane.
 | SERVICES-AC-18 | Any valid body | `POST /v1/licenses/activate` | `activation_unavailable` | test `license-server/v1.test.mjs` |
 | SERVICES-AC-19 | The bot is recording | A participant types a stop phrase | It stops within one frame and drops its buffers | test `meeting-bot/src/core/bot-runner.test.ts` |
 | SERVICES-AC-20 | The local profile is up | A non-loopback client connects to Postgres or Hindsight | The ports are not reachable | by hand |
+| SERVICES-AC-21 | New profile | Settings created | provider is dust | test `resources/metis/src/shared/default-provider.contract.test.ts` |
+| SERVICES-AC-22 | Dust account with one workspace | Browser sign-in finishes | Signed in without a workspace question | test `resources/metis/src/renderer/src/features/dust-signin/dust-sign-in-flow.test.ts` |
+| SERVICES-AC-23 | CLI download fails | Sign in to Dust | Sign-in completes | test `resources/metis/src/renderer/src/features/dust-signin/dust-sign-in-flow.test.ts` |
+| SERVICES-AC-24 | Any older tab id | Settings opened on it | The section that holds its content | test `resources/metis/src/renderer/src/features/settings/settings-sections.test.ts` |
 
 ## Out of scope
 
@@ -149,3 +158,4 @@ local profile for the server intelligence plane.
 | 2026-11-12 | Docs aligned with code; resolved doc gaps removed from open questions | — |
 | 2026-11-12 | Owner decisions recorded; comment/doc gaps fixed | — |
 | 2026-11-12 | Desktop reaches these services only when configured; none ships (feature 002) | `002-windows-intune-delivery` |
+| 2026-11-19 | Dust default, auto workspace, non-blocking CLI; Settings sections (FR-24, FR-25) | `003-friendly-app/` |

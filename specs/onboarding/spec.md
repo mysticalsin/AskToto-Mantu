@@ -78,6 +78,13 @@ that coaches the owner through a task in another app.
   never act for the owner.
 - **ONBOARDING-FR-23**: The walkthrough MUST pause on screen lock, when a meeting starts, or when another app holds
   focus too long, and MUST NOT resume into a meeting.
+- **ONBOARDING-FR-24** (feature 003, 2026-11-19): First run MUST be Welcome, Sign in, Your setup (microphone,
+  screen and the "Tell the room" consent, which gates its Continue), Where Métis sits, then Done (license between the
+  last two only when enabled). The story and demo MUST stay reachable from Welcome's "Show me what Métis does" and
+  rejoin at Sign in. Personalize and the role interview are not steps. Skip setup is offered from Where Métis sits.
+- **ONBOARDING-FR-25** (feature 003): Sign in MUST show Microsoft sign-in first when the organisation configured it,
+  then the one-button Dust sign-in (no terminal; the CLI installs in the background and never blocks it), and MUST
+  let the user continue with "Set up later".
 
 ## Acceptance criteria
 
@@ -102,6 +109,9 @@ that coaches the owner through a task in another app.
 | ONBOARDING-AC-17 | Settings | User confirms Replay onboarding | `onboardingDone` is set false and the tour restarts | test `resources/metis/src/renderer/src/components/OnboardingExperience.mqa283.test.ts` |
 | ONBOARDING-AC-18 | A meeting is live | Walkthrough start is requested | Refused with status "meeting" | test `resources/metis/src/main/features/walkthrough/walkthrough-runtime.test.ts` |
 | ONBOARDING-AC-19 | A 20-step plan | 15 steps are verified | Walkthrough stops with reason "budget" and says 15 | test `resources/metis/src/main/features/walkthrough/walkthrough-engine.test.ts` |
+| ONBOARDING-AC-20 | Fresh profile | Welcome → Next | Sign in, then Your setup, then Where Métis sits, then Done | test `resources/metis/src/renderer/src/lib/onboarding-flow.test.ts` |
+| ONBOARDING-AC-21 | Your setup, consent not ticked | Continue | Disabled | test `resources/metis/src/renderer/src/components/OnboardingExperience.mqa283.test.ts` (source), by hand |
+| ONBOARDING-AC-22 | Org configured Microsoft sign-in, signed out | Sign in step | Microsoft first; Dust waits for it | test `resources/metis/src/renderer/src/components/onboarding-sign-in-scene.test.ts` |
 
 ## Out of scope
 
@@ -120,3 +130,4 @@ that coaches the owner through a task in another app.
 | 2026-11-12 | First version (baseline from code) | — |
 | 2026-11-12 | Docs aligned with code; resolved doc gaps removed from open questions | — |
 | 2026-11-12 | Owner decisions recorded; comment/doc gaps fixed | — |
+| 2026-11-19 | Four-step first run with a Sign in step (FR-24, FR-25; FR-14 consent now on Your setup) | `003-friendly-app/` |

@@ -91,6 +91,9 @@ grounded markdown answer from the provider they chose, with honest failover when
   linked successor and keep the old thread readable.
 - **ASK-FR-24**: An artifact (file an answer produced) MUST open, reveal, preview, copy or drag only while its bytes
   still match the recorded digest, and only for the owner that registered it.
+- **ASK-FR-25** (feature 003, 2026-11-19): With Dust as the provider and Dust not connected (or its session not
+  refreshable), an ask MUST show the inline "Sign in to Dust" card in the answer area instead of opening Settings;
+  after sign-in, "Ask again" MUST resend what is in the Ask box.
 
 ## Acceptance criteria
 
@@ -116,6 +119,8 @@ grounded markdown answer from the provider they chose, with honest failover when
 | ASK-AC-18 | Two images dropped on the composer | they are attached | one is kept, the other refused `too-many-images` | test `resources/metis/src/main/features/attachments/service.test.ts` |
 | ASK-AC-19 | An ask failed with a key error | the error card shows | one sentence and only "Open Settings", raw text behind Details | test `resources/metis/src/renderer/src/components/Answer.test.tsx` |
 | ASK-AC-20 | A failover happened this session | the user taps the chip | it reads "Switched from X to Y" and is dismissed for good | by hand |
+| ASK-AC-21 | Provider Dust, signed out | User asks | Inline Sign in to Dust card, no Settings | test `resources/metis/src/renderer/src/features/dust-signin/dust-ask-prompt.test.ts` |
+| ASK-AC-22 | Answer error "Dust session expired" | Rendered | One sentence and a Sign in to Dust action | by hand |
 
 ## Out of scope
 
@@ -135,3 +140,4 @@ grounded markdown answer from the provider they chose, with honest failover when
 | 2026-11-12 | First version (baseline from code) | — |
 | 2026-11-12 | Docs aligned with code; resolved doc gaps removed from open questions | — |
 | 2026-11-12 | Owner decisions recorded; comment/doc gaps fixed | — |
+| 2026-11-19 | Sign in to Dust in place on an ask (FR-25) | `003-friendly-app/` |
