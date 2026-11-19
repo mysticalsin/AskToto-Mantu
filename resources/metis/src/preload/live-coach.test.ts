@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { LIVE_COACH_IPC, type CoachAnalyzeRequest } from '../shared/live-coach/analysis'
-import { createLiveCoachPreloadApi } from './live-coach'
+import { QA_CHANNELS, QA_EVENT_SOURCE } from '../shared/live-coach/qa'
+import { createLiveCoachPreloadApi, createLiveCoachQaApi, exposeLiveCoachQa } from './live-coach'
 
 const REQUEST: CoachAnalyzeRequest = {
   meetingStartedAt: 1_700_000_000_000,
@@ -76,6 +77,66 @@ describe('live coach preload bridge', () => {
     })
     await expect(failing.liveCoach.consentGet('1')).resolves.toBe('unset')
     await expect(failing.liveCoach.consentSet('1', 'refused')).resolves.toBe('unset')
+  })
+
+  it('exposes the QA bridge only after main answers the probe with a yes', async () => {
+    const expose = vi.fn()
+    const invoke = vi.fn(async () => ({ ok: true }))
+    await exposeLiveCoachQa({ invoke }, expose, vi.fn())
+    expect(invoke).toHaveBeenCalledWith(QA_CHANNELS.enabled)
+    expect(expose).toHaveBeenCalledTimes(1)
+    expect(Object.keys(expose.mock.calls[0][0]).sort()).toEqual(['feed', 'share', 'start', 'state', 'stop'])
+  })
+
+  it('exposes nothing when no handler exists (packaged build, flag unset) or main says no', async () => {
+    const none = vi.fn()
+    const missing = vi.fn(async () => {
+      throw new Error('No handler registered')
+    })
+    await exposeLiveCoachQa({ invoke: missing }, none, vi.fn(), async () => {})
+    await exposeLiveCoachQa({ invoke: vi.fn(async () => ({ ok: false })) }, none, vi.fn(), async () => {})
+    await exposeLiveCoachQa({ invoke: vi.fn(async () => undefined) }, none, vi.fn(), async () => {})
+    expect(none).not.toHaveBeenCalled()
+    expect(missing.mock.calls.length).toBeGreaterThan(1)
+  })
+
+  it('keeps asking until the owner is known, then exposes once', async () => {
+    const expose = vi.fn()
+    const invoke = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('no owner yet'))
+      .mockResolvedValueOnce({ ok: false })
+      .mockResolvedValue({ ok: true })
+    await exposeLiveCoachQa({ invoke }, expose, vi.fn(), async () => {})
+    expect(invoke).toHaveBeenCalledTimes(3)
+    expect(expose).toHaveBeenCalledTimes(1)
+  })
+
+  it('start and stop post a meeting event to the page', () => {
+    const post = vi.fn()
+    const qa = createLiveCoachQaApi({ invoke: vi.fn() }, post)
+    qa.start()
+    qa.stop()
+    expect(post).toHaveBeenNthCalledWith(1, { source: QA_EVENT_SOURCE, type: 'start' })
+    expect(post).toHaveBeenNthCalledWith(2, { source: QA_EVENT_SOURCE, type: 'stop' })
+  })
+
+  it('fed lines reach the page only after main accepted them', async () => {
+    const lines = [{ speaker: 'them' as const, text: 'the weekly reporting eats two days', t: 5 }]
+    const post = vi.fn()
+    const accepted = createLiveCoachQaApi({ invoke: vi.fn(async () => ({ ok: true })) }, post)
+    await expect(accepted.feed(lines)).resolves.toEqual({ ok: true })
+    expect(post).toHaveBeenCalledWith({ source: QA_EVENT_SOURCE, type: 'lines', lines })
+    post.mockClear()
+    const refused = createLiveCoachQaApi({ invoke: vi.fn(async () => ({ ok: false })) }, post)
+    await expect(refused.feed(lines)).resolves.toEqual({ ok: false })
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('the share signal goes to main on its own channel', async () => {
+    const invoke = vi.fn(async () => ({ ok: true }))
+    await expect(createLiveCoachQaApi({ invoke }, vi.fn()).share('sharing')).resolves.toEqual({ ok: true })
+    expect(invoke).toHaveBeenCalledWith(QA_CHANNELS.share, 'sharing')
   })
 
   it('a rejected invoke is a failed check', async () => {

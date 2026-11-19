@@ -91,6 +91,24 @@ describe('LiveCoachMount consent gate', () => {
   })
 })
 
+describe('LiveCoachMount harness meeting', () => {
+  const harnessCoach = (consentNeeded: boolean): LiveCoachApi => ({
+    ...coachOf({ status: 'on', ...withCue() }, false, consentNeeded),
+    harness: true
+  })
+
+  it('shows the consent gate for a harness meeting although nothing is listening', () => {
+    const out = html({ listening: false, coach: harnessCoach(true) })
+    expect(count(out, '<button')).toBe(2)
+    expect(out).toContain('Accept')
+  })
+
+  it('shows the coach for an accepted harness meeting, and still nothing once stop starts', () => {
+    expect(html({ listening: false, coach: harnessCoach(false) })).toContain(cue.say)
+    expect(html({ listening: false, stopping: true, coach: harnessCoach(false) })).toBe('')
+  })
+})
+
 describe('LiveCoachMount visibility', () => {
   it('renders nothing when not listening', () => {
     expect(html({ listening: false })).toBe('')

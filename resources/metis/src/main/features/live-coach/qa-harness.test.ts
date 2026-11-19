@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AuthorizeSender } from '../../ipc/sender-auth'
 import { SenderRefusal } from '../../ipc/sender-auth'
+import { evaluateQuietPolicy, installScreenShareReader, readScreenShareSignal } from '../../quiet-policy'
 import { QA_CHANNELS, createQaHarness } from './qa-harness'
 
 function registered(options: { refuse?: boolean; signedIn?: boolean } = {}) {
@@ -20,6 +21,8 @@ function registered(options: { refuse?: boolean; signedIn?: boolean } = {}) {
   return { qa, handlers, surfaces, call: (channel: string, raw?: unknown) => handlers.get(channel)!({}, raw) }
 }
 
+afterEach(() => installScreenShareReader(null))
+
 describe('QA harness', () => {
   it('registers only live-coach-qa channels, each requiring the owner on the main-window top frame', async () => {
     const h = registered()
@@ -38,6 +41,34 @@ describe('QA harness', () => {
     expect(await h.call(QA_CHANNELS.seed, { people: [] })).toEqual({ ok: true })
     expect(await h.call(QA_CHANNELS.share, 'sharing')).toEqual({ ok: true })
     expect(h.qa.state()).toEqual({ lines, seeded: true, share: 'sharing' })
+  })
+
+  it('answers the preload probe with a yes for the owner, and refuses anyone else', async () => {
+    expect(await registered().call(QA_CHANNELS.enabled)).toEqual({ ok: true })
+    expect(await registered({ signedIn: false }).call(QA_CHANNELS.enabled)).toEqual({ ok: false })
+    expect(() => registered({ refuse: true }).call(QA_CHANNELS.enabled)).toThrow(SenderRefusal)
+  })
+
+  it('the share signal reaches the share-signal stub the quiet policy reads, and unknown puts the stub back', async () => {
+    const h = registered()
+    const cue = (): string =>
+      evaluateQuietPolicy({
+        quietMode: 'calls-and-screen-sharing',
+        inCall: false,
+        screenShare: readScreenShareSignal(),
+        focus: { voice: 'unknown', text: 'unknown' }
+      }).coachCue
+    expect(readScreenShareSignal()).toEqual({ available: false, state: 'unknown' })
+    expect(cue()).toBe('allow')
+    await h.call(QA_CHANNELS.share, 'sharing')
+    expect(readScreenShareSignal()).toEqual({ available: true, state: 'sharing' })
+    expect(cue()).toBe('defer')
+    await h.call(QA_CHANNELS.share, 'none')
+    expect(readScreenShareSignal()).toEqual({ available: true, state: 'not-sharing' })
+    expect(cue()).toBe('allow')
+    await h.call(QA_CHANNELS.share, 'sharing')
+    await h.call(QA_CHANNELS.share, 'unknown')
+    expect(readScreenShareSignal()).toEqual({ available: false, state: 'unknown' })
   })
 
   it('rejects malformed input and changes nothing', async () => {

@@ -67,7 +67,11 @@ beforeEach(() => {
   // Every meeting is already accepted unless a test says otherwise.
   consentGet = vi.fn(async () => 'accepted')
   consentSet = vi.fn(async (_key: string, state: string) => state)
-  vi.stubGlobal('window', { toto: { getQuietPolicy, quietOutputOffer, liveCoach: { consentGet, consentSet } } })
+  vi.stubGlobal('window', {
+    toto: { getQuietPolicy, quietOutputOffer, liveCoach: { consentGet, consentSet } },
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn()
+  })
 })
 afterEach(() => {
   mounted?.unmount()
@@ -268,7 +272,9 @@ describe('useLiveCoach model check', () => {
   beforeEach(() => {
     analyze = vi.fn(async () => OK_PAIN)
     vi.stubGlobal('window', {
-      toto: { getQuietPolicy, quietOutputOffer, liveCoach: { analyze, consentGet, consentSet } }
+      toto: { getQuietPolicy, quietOutputOffer, liveCoach: { analyze, consentGet, consentSet } },
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn()
     })
   })
 
@@ -410,7 +416,9 @@ describe('useLiveCoach consent', () => {
   beforeEach(() => {
     analyze = vi.fn(async () => ({ kind: 'ok', output: { checklist: [], captures: [] } }))
     vi.stubGlobal('window', {
-      toto: { getQuietPolicy, quietOutputOffer, liveCoach: { analyze, consentGet, consentSet } }
+      toto: { getQuietPolicy, quietOutputOffer, liveCoach: { analyze, consentGet, consentSet } },
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn()
     })
   })
 
