@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Mic } from 'lucide-react'
-import type { MeetingCountdownNotice } from '@shared/meeting-countdown'
+import { MEETING_COUNTDOWN_STALE_MS, type MeetingCountdownNotice } from '@shared/meeting-countdown'
 
 type Unsub = () => void
 
@@ -47,8 +47,8 @@ export function followMeetingCountdown(
 }
 
 /** The countdown to keep: null once `now` is past its end time by MEETING_COUNTDOWN_STALE_MS (a dropped 'end' push). */
-export function dropStaleCountdown(state: MeetingCountdownState | null, _now: number): MeetingCountdownState | null {
-  return state
+export function dropStaleCountdown(state: MeetingCountdownState | null, now: number): MeetingCountdownState | null {
+  return state && now > state.endsAt + MEETING_COUNTDOWN_STALE_MS ? null : state
 }
 
 /**
@@ -73,8 +73,9 @@ export function ackOnceVisible(
 }
 
 /**
- * Runs `onHidden` each time the document turns hidden (a locked screen, a minimized or hidden window): a countdown
- * nobody can see is a dismissed one. Returns a function that stops watching.
+ * Runs `onHidden` each time the document turns hidden: a countdown nobody can see is a dismissed one. Harmless but
+ * mostly inert: the overlay does not throttle in the background, so its document stays visible when the window hides.
+ * Main's window latch (countdown-dismissal.ts) is what catches a hide. Returns a function that stops watching.
  */
 export function watchCountdownHidden(
   doc: Pick<Document, 'visibilityState' | 'addEventListener' | 'removeEventListener'>,
@@ -111,7 +112,11 @@ export function useMeetingCountdown(): { countdown: MeetingCountdownView | null;
       setState(null)
     })
     setNow(Date.now())
-    const timer = setInterval(() => setNow(Date.now()), 250)
+    const timer = setInterval(() => {
+      const t = Date.now()
+      setNow(t)
+      setState((s) => dropStaleCountdown(s, t))
+    }, 250)
     return () => {
       stopWaiting()
       stopHidden()

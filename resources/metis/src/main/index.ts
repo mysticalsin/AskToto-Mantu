@@ -780,6 +780,7 @@ import {
 import { calendarToday } from './calendar'
 import { createMeetingAlert } from './calendar/meeting-alert'
 import { meetingAlertNotifier } from './calendar/meeting-alert-click'
+import { latchOverlayDismissal } from './calendar/countdown-dismissal'
 import { createMeetingAutoStartHost } from './calendar/meeting-autostart-host'
 import { createRendererCrashThrottle, pruneCrashLogs } from './crash-log-prune'
 import * as importJobsSnapshotIpc from './import-jobs-snapshot-ipc'
@@ -3215,6 +3216,11 @@ function createWindow(targetDisplay?: Electron.Display): void {
     }
     commandControl.onWindowHidden(win === self)
   })
+  // The one latch for a dismissed countdown: every hide, minimize, park or collapse of this window, as it happens.
+  latchOverlayDismissal(self, {
+    rested: () => win === self && (islandResting || isMinimized),
+    dismissed: () => win === self && meetingAutoStart.noteCountdownHidden()
+  })
   const revalidateInputSessionAfterShow = (): void => {
     // A renderer must fetch a fresh context after becoming visible; no pre-hide lease can be revived.
     if (win === self) {
@@ -3497,9 +3503,8 @@ function resizeTo(height: number): void {
     applyExclusiveOnboardingStage(win)
     return
   }
-  // MQA-286 — Settings hug reports ~325px. Never keep park / bar height while Settings is open.
-  // Circle rest must not take this branch: settingsSurfaceOpen leftover + isMinimized was the
-  // 880×1017 gray Settings sheet under the Ask bar.
+  // MQA-286: Settings hug reports ~325px; never keep park / bar height while Settings is open. Circle rest must not
+  // take this branch (a leftover settingsSurfaceOpen with isMinimized was the 880×1017 sheet under the Ask bar).
   if (settingsSurfaceOpen && !isMinimized) {
     const display = screen.getDisplayMatching(win.getBounds())
     const open = settingsOpenRect(getDisplayMetrics(display), ISLAND_TOP_MARGIN)
@@ -3522,8 +3527,7 @@ function resizeTo(height: number): void {
   // laptop + external monitor of different heights, a streaming answer clamps to the wrong monitor and the
   // window jumps vertically while the cursor sits on the other screen.
   const { workArea } = display
-  // OverlayPeek can still report 2–20px after restoreBarWidth. clampHeight would floor that
-  // to BAR_MIN_HEIGHT 44 (880×44 Show Métis). Revealed Hide/Island stays the Ask bar.
+  // OverlayPeek can still report 2–20px after restoreBarWidth; clampHeight would floor that to 44. Revealed stays the Ask bar.
   const circleRest = circleRestAt(isMinimized, layout, getSettings().overlayOrbStyle, currentWidth)
   const lifted = overlayRevealedContentHeight({
     islandResting,
@@ -3542,8 +3546,7 @@ function resizeTo(height: number): void {
     return // idempotent — skip a no-op setBounds (belt-and-braces with the renderer-side resize dedup)
   }
   if (!isMinimized && !islandResting) lastBarHeight = rememberBarContentHeight(h, lastBarHeight)
-  // Resting hide/island stay at hoverRestTop (island hit). Revealed chrome sits at islandSafeTop
-  // (below the notch). Do not fight macOS by writing y=0 on the full bar every tick. A dragged Bar keeps userAnchorY.
+  // Resting hide/island stay at hoverRestTop; revealed chrome sits at islandSafeTop (below the notch). A dragged Bar keeps userAnchorY.
   const y = resizeTopFor(display, layout, islandResting, h)
   // When the width changes (collapse to / expand from the mini-pill), recenter around the old midpoint
   // so the overlay stays put; otherwise keep the left edge. Clamp x into the work area either way.
@@ -3771,9 +3774,8 @@ function tickOverlayCursorWatch(): void {
     overlayCursorWatchEnteredAt = null
     return
   }
-  // A parked Settings-tall ghost heals here. If the heal was refused because the
-  // pointer is in the top-edge strip, fall through: that pointer is a hover, so
-  // reveal instead of stalling on the ghost until the mouse leaves.
+  // A parked Settings-tall ghost heals here. A heal refused because the pointer is in the top-edge strip falls
+  // through: that pointer is a hover, so it reveals instead of stalling on the ghost.
   if (healHideGhostSlab()) return noteOverlay('cursor-watch')
   if (settingsSurfaceOpen) {
     overlayCursorWatchEnteredAt = null
@@ -3955,6 +3957,7 @@ function parkOverlayAfterHideSpring(force = false): boolean {
   const park = parkedOverlayBounds(layout, display)
   currentWidth = park.width
   islandResting = true
+  if (force) rightEdgeSession.hold(false) // a committed explicit Hide is the owner's Cancel of a countdown
   try {
     win.setMinimumSize(1, 1)
   } catch {
@@ -4029,8 +4032,7 @@ function anchorTopCenter(): void {
     applyExclusiveOnboardingStage(win)
     return
   }
-  // Hide/island already parked: re-apply the rest rect. Do not slide a hide rest down to
-  // islandSafeTop (~39) — that was the 560×103 stub at Y=39.
+  // Hide/island already parked: re-apply the rest rect, never slide it down to islandSafeTop (~39).
   if (islandResting && overlayUsesHover(liveOverlayLayout())) {
     overlayCursorWatchHovering = false
     parkOverlayAfterHideSpring()
@@ -4294,13 +4296,11 @@ function noteOverlay(cause: OverlayTransitionCause): void {
 }
 
 /**
- * The ONE deliberate, user-initiated focus grab in this file (MQA-275 / Phase 1d of the island rebuild:
- * "never steals focus" except a deliberate ask). `show()` (unlike `showInactive()`) activates the window
- * on both macOS and Windows, stealing focus from whatever app the user was typing in — acceptable ONLY
- * when the user just explicitly asked to type into the overlay (the `ask` hotkey, or the show/hide
- * toggle's reveal, which always opens `ask` immediately after). Every other reveal in this file must call
- * `showInactive()` instead — enforced by `no-show-steals-focus.contract.test.ts`, which greps this file
- * for bare `.show()` calls and fails on any occurrence outside this function.
+ * The ONE deliberate, user-initiated focus grab in this file (MQA-275: never steal focus except a deliberate ask).
+ * `show()` (unlike `showInactive()`) activates the window and steals focus from the app the user was typing in, so
+ * it is for when they just asked to type into the overlay (the `ask` hotkey, or the show/hide toggle's reveal,
+ * which opens `ask` right after). Every other reveal calls `showInactive()`: `no-show-steals-focus.contract.test.ts`
+ * fails on a bare `.show()` outside this function.
  */
 function showForAsk(w: BrowserWindow): void {
   w.show()

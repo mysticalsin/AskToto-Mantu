@@ -91,6 +91,9 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
   let sending = false
   // A start that missed the 15 s deadline but was already under way: it may still become active, and then it gets
   // its started notice and honours a late Cancel. Dropped when a manual start takes over or the recording ends.
+  // It is confirmed with no clock limit, so it relies on an invariant: every manual listening start goes through
+  // acceptToggle (the record shortcut) or noteStartRequested (the renderer's own start). A recording that began any
+  // other way would be taken for this late auto start.
   let late: Pending | null = null
   // The 5 s notice before an automatic start: the meeting it announces, whether the overlay confirmed it is on
   // screen, the wakeup that ends it and the wakeup that watches the switch and the confirmation.
@@ -273,7 +276,10 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
     noteCountdownLost(): void {
       if (counting) counting.shown = false
     },
-    /** The overlay that confirmed the countdown was hidden (locked screen, minimized): the owner dismissed it. */
+    /**
+     * The overlay that confirmed the countdown left the screen (hidden, minimized, parked or collapsed): the owner
+     * dismissed it. Called the moment the window changes (countdown-dismissal.ts), not by sampling.
+     */
     noteCountdownHidden(): void {
       if (counting?.shown) endCountdown(true)
     },

@@ -10,7 +10,7 @@ export interface MeetingCountdownIpcDeps {
   cancel(id: string): void
   /** The overlay that confirmed the countdown with this id crashed or reloaded: it can no longer show or cancel it. */
   lost(id: string): void
-  /** The overlay that confirmed the countdown with this id was hidden (locked screen, minimized). */
+  /** The document of the overlay that confirmed the countdown with this id turned hidden (rare: it does not throttle). */
   hidden(id: string): void
 }
 

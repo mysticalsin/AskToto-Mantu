@@ -16,7 +16,7 @@ export const MEETING_COUNTDOWN_IPC = {
   ack: 'meetingCountdown:ack',
   /** Renderer to main: the owner pressed Cancel. Payload: { id }. */
   cancel: 'meetingCountdown:cancel',
-  /** Renderer to main: the confirmed countdown was hidden (the document is no longer visible). Payload: { id }. */
+  /** Renderer to main: the document turned hidden (rare: the overlay does not throttle). Payload: { id }. */
   hidden: 'meetingCountdown:hidden'
 } as const
 

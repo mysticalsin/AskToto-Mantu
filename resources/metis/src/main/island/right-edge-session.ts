@@ -8,8 +8,8 @@
  * - A pointer leave-park the gate refused is retried once every pin is gone (onPinsCleared), so the surface
  *   still parks when the pointer stayed away.
  * - The countdown pin is main's own: while the auto record countdown is on screen (hold) the pointer leave-park and
- *   every unhovered or automatic park are refused, in either placement. An explicit park still applies and releases
- *   the pin: the owner dismissed the countdown.
+ *   every unhovered or automatic park are refused, in either placement. An explicit park is still allowed; the pin is
+ *   released only when that park is committed (hold(false)): the owner dismissed the countdown.
  * - IPC.rightEdgeSurface is sent only when the surface changes; a report always answers with the current one.
  * - The Reader (spec v3 §6) is pending from the page's 'reader' report until it reports the island or
  *   top-center, or a reveal must open the island (a pointer on the band, the ask hotkey). A park keeps it
@@ -41,7 +41,7 @@ export interface RightEdgeSession {
   toggleAbsorbedByBlur(reason: 'hotkey' | 'tray', now: number): boolean
   /** Sets or clears the countdown pin: main's own pin, held while the auto record countdown is on screen. */
   hold(on: boolean): void
-  /** The countdown pin is still set (an explicit park releases it: that is the owner's Cancel). */
+  /** The countdown pin is still set (a committed explicit park releases it: that is the owner's Cancel). */
   held(): boolean
   /** False when the pins or an open Reader refuse this park; a pin refusal is remembered and retried when they clear. */
   parkAllowed(cause: RightEdgeParkCause): boolean
@@ -98,11 +98,9 @@ export function createRightEdgeSession(deps: {
     held: () => countdownHeld,
     parkAllowed(cause) {
       if (cause !== 'explicit' && reader) return false
-      if (rightEdgeParkAllowed(state.pins, cause) && (cause === 'explicit' || !countdownHeld)) {
-        // An explicit Hide under the countdown pin dismisses the countdown: that is the owner's Cancel.
-        if (cause === 'explicit') countdownHeld = false
-        return true
-      }
+      // Allowed is not parked: an explicit park leaves the pin to its caller, which releases it (hold(false)) once the
+      // park is committed. That release is the owner's Cancel.
+      if (rightEdgeParkAllowed(state.pins, cause) && (cause === 'explicit' || !countdownHeld)) return true
       if (!refused.has(cause)) {
         const pins = countdownHeld ? [...state.pins, 'countdown'] : state.pins
         deps.log?.(`[right-edge] ${cause} park refused pins=${pins.join(',')}`)
