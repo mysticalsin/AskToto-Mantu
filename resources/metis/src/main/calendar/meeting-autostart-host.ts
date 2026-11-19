@@ -1,4 +1,4 @@
-import { app } from 'electron'
+import { app, powerMonitor } from 'electron'
 import type { CalendarEvent, PermissionStatus } from '@shared/ipc'
 import { MEETING_COUNTDOWN_IPC } from '@shared/meeting-countdown'
 import { requireAuth } from '../auth'
@@ -17,6 +17,22 @@ import { createRecordingQuiet } from './recording-quiet'
 type QuietNotification = Parameters<typeof showQuietNotification>[0]
 type OsNotice = { close(): void }
 
+/** The part of Electron's powerMonitor the countdown uses. */
+export interface ScreenPower {
+  getSystemIdleState: (idleThresholdSeconds: number) => string
+  on(event: 'lock-screen', listener: () => void): unknown
+  on(event: 'suspend', listener: () => void): unknown
+}
+
+/** Electron's own monitor, looked up when used: it exists only once the app is ready (and not in unit tests). */
+const systemPower = (): ScreenPower | undefined => {
+  try {
+    return powerMonitor
+  } catch {
+    return undefined
+  }
+}
+
 export interface MeetingAutoStartHost {
   isRecording: () => boolean
   isSpeechLeaseActive: () => boolean
@@ -31,6 +47,8 @@ export interface MeetingAutoStartHost {
   send: (channel: string, payload: unknown) => void
   /** The countdown pin of the overlay surface (right-edge-session.ts): held while a countdown is on screen. */
   pin?: { hold: (on: boolean) => void; held: () => boolean }
+  /** The system power monitor. Defaults to Electron's; a locked screen or a sleep ends the countdown as a Cancel. */
+  power?: ScreenPower
 }
 
 /** The made-up meeting of the QA countdown trigger: it begins now and has attendees and a join link. */
@@ -84,6 +102,14 @@ export function createMeetingAutoStartHost(host: MeetingAutoStartHost): ReturnTy
   // Stops watching the overlay that confirmed the countdown (set once the ipc is registered).
   let stopWatching = (): void => {}
   let seq = 0
+  // A locked screen counts as on screen to the window and the renderer, so it is asked of the OS.
+  const locked = (): boolean => {
+    try {
+      return (host.power ?? systemPower())?.getSystemIdleState(1) === 'locked'
+    } catch {
+      return false
+    }
+  }
   const controller = createMeetingAutoStart({
     now: Date.now,
     enabled,
@@ -112,7 +138,8 @@ export function createMeetingAutoStartHost(host: MeetingAutoStartHost): ReturnTy
           startedNotice = n
         }
       }),
-    stillShown: () => host.surface() !== 'hidden' && (host.pin?.held() ?? true),
+    stillShown: () => host.surface() !== 'hidden' && (host.pin?.held() ?? true) && !locked(),
+    screenLocked: locked,
     countdown: (subject, cancel) => {
       // Nothing shared on screen names the meeting.
       const named = !isScreenSharing()
@@ -204,6 +231,22 @@ export function createMeetingAutoStartHost(host: MeetingAutoStartHost): ReturnTy
       if (active?.id === id) controller.noteCountdownHidden()
     }
   }).stopWatching
+  // A lock or a sleep ends the countdown as a Cancel, acked or not. powerMonitor needs the app ready, which is later
+  // than this host is created, so the hooks are registered then.
+  const hookPower = (power: ScreenPower | undefined): void => {
+    try {
+      power?.on('lock-screen', controller.noteScreenUnavailable)
+      power?.on('suspend', controller.noteScreenUnavailable)
+    } catch (error) {
+      mainLog.warn('[meeting-autostart] lock and suspend hooks not registered:', error)
+    }
+  }
+  try {
+    if (host.power) hookPower(host.power)
+    else void app.whenReady().then(() => hookPower(systemPower()))
+  } catch {
+    /* no app object (unit tests): there is no system monitor to hook */
+  }
   // QA identity builds only (a compile-time literal, so shipping bytes drop this and its module): the real countdown
   // path with a made-up meeting. It needs auto record on and mic access.
   if (

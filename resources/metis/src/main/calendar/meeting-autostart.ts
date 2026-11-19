@@ -42,6 +42,8 @@ export interface MeetingAutoStartDeps {
    * second and when the 5 s end. A countdown the owner dismissed (an explicit Hide) counts as a Cancel.
    */
   stillShown?: () => boolean
+  /** The screen is locked: nobody can see a countdown, so none is started (the meeting is offered again later). */
+  screenLocked?: () => boolean
   /** The owner is still signed in. Checked again when the 5 s end. */
   signedIn?: () => boolean
   notifyBlocked: () => void
@@ -73,6 +75,7 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
   noteCountdownShown: () => void
   noteCountdownLost: () => void
   noteCountdownHidden: () => void
+  noteScreenUnavailable: () => void
   noteStopped: () => void
   noteRecording: () => void
   noteStartRequested: () => void
@@ -258,6 +261,7 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
       if (!deps.enabled() || !eligibleForAutoStart(ev, deps.now())) return false
       if (handled.has(keyOf(ev))) return true
       if (counting || pending || deps.isRecording() || deps.isSpeechLeaseActive()) return false
+      if (deps.screenLocked?.()) return false
       const p = deps.permissions()
       if (missing(p.microphone) || (p.needsScreen && missing(p.screenRecording))) {
         if (!blockedNotified) {
@@ -282,6 +286,10 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
      */
     noteCountdownHidden(): void {
       if (counting?.shown) endCountdown(true)
+    },
+    /** The screen locked or the machine is going to sleep: nobody sees the countdown, so it ends as a Cancel. */
+    noteScreenUnavailable(): void {
+      endCountdown(true)
     },
     /** The recording ended. A start still pending is not touched: it has not become a recording yet. */
     noteStopped(): void {

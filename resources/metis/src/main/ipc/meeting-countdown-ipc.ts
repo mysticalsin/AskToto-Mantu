@@ -8,7 +8,7 @@ export interface MeetingCountdownIpcDeps {
   ack(id: string): boolean
   /** The owner pressed Cancel on the countdown with this id. */
   cancel(id: string): void
-  /** The overlay that confirmed the countdown with this id crashed or reloaded: it can no longer show or cancel it. */
+  /** The overlay that confirmed the countdown with this id crashed, reloaded or was destroyed. */
   lost(id: string): void
   /** The document of the overlay that confirmed the countdown with this id turned hidden (rare: it does not throttle). */
   hidden(id: string): void
@@ -34,7 +34,10 @@ export function registerMeetingCountdownIpc(deps: MeetingCountdownIpcDeps): { st
     }
     sender.on('render-process-gone', gone)
     sender.on('did-start-navigation', navigated)
+    // The overlay window was recreated: its countdown went with it.
+    sender.on('destroyed', gone)
     stopWatching = () => {
+      sender.removeListener('destroyed', gone)
       sender.removeListener('render-process-gone', gone)
       sender.removeListener('did-start-navigation', navigated)
       stopWatching = null

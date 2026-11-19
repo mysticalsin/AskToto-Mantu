@@ -52,8 +52,9 @@ export function dropStaleCountdown(state: MeetingCountdownState | null, now: num
 }
 
 /**
- * Runs `ack` once, when the document is visible: now if it is, else when it becomes visible (a locked screen or a
- * window still being revealed paints nothing). Returns a function that stops waiting. Main gives up after 1 s.
+ * Runs `ack` once, when the document is visible: now if it is, else when it becomes visible (a window still being
+ * revealed paints nothing). A locked screen does not hide the document, so main checks the lock itself. Returns a
+ * function that stops waiting. Main gives up after 1 s.
  */
 export function ackOnceVisible(
   doc: Pick<Document, 'visibilityState' | 'addEventListener' | 'removeEventListener'>,

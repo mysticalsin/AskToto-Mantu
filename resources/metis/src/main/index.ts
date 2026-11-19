@@ -4242,10 +4242,10 @@ function applyRightEdgeReaderBounds(reader: boolean): void {
   if (resolvedOverlayPlacementForDisplay(display) === 'right-edge') applyRightEdgeBounds('open', display)
 }
 
-/** A window blur parks an open Reader, like an explicit Hide. A tray click blurs the window first, so the tray
+/** A window blur parks an open Reader, like an explicit Hide (not while a countdown pin holds). A tray click blurs the window first, so the tray
  *  toggle that follows within RE_BLUR_TOGGLE_GRACE_MS is that Hide (toggleOverlayVisibility). */
 function parkRightEdgeReaderOnBlur(): void {
-  if (!win || win.isDestroyed() || islandResting || !rightEdgeSession.readerPending()) return
+  if (!win || win.isDestroyed() || islandResting || rightEdgeSession.held() || !rightEdgeSession.readerPending()) return
   if (!parkOverlayAfterHideSpring(true)) return
   rightEdgeSession.noteBlurPark(performance.now())
   startOverlayCursorWatch()
