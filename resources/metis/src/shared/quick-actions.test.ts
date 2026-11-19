@@ -78,6 +78,7 @@ describe('quick action request planning', () => {
   it('screen what-next asks for a useful answer even without transcript', () => {
     expect(buildWhatNextPrompt('', 'screen')).toContain('visible on my screen')
     expect(buildWhatNextPrompt('', 'screen')).not.toContain('"""\n\n"""')
+    expect(buildWhatNextPrompt('', 'screen')).not.toMatch(/say what context is missing/)
   })
 
   it('spotlight ref prefers typed input over transcript, and asks for references either way', () => {
@@ -94,7 +95,7 @@ describe('quick action request planning', () => {
     const msg = spotlightRefUnavailableMessage()
     expect(msg).toContain('Set up Dust')
     expect(msg).toContain('Settings')
-    expect(msg).toContain('Spotlight Ref')
+    expect(msg).toContain('find similar past deals')
     expect(msg).not.toMatch(/\bCLI\b|workspace-mismatch|dead-end/)
     expect(msg.toLowerCase()).not.toContain('reconnect')
     expect(msg.toLowerCase()).not.toContain('pick')
@@ -107,12 +108,12 @@ describe('quick action request planning', () => {
     expect(msg.toLowerCase()).toContain('pick one') // base agent IS user-pickable
   })
 
-  it('spotlight variant names Spotlight Ref and gives a reachable remedy, not the dead-end "pick one"', () => {
+  it('spotlight variant names the past deals agent and gives a reachable remedy, not the dead-end "pick one"', () => {
     // Spotlight Ref's agent is hard-locked (DUST_SPOTLIGHT_REF_AGENT_ID) — the user cannot repick it in
     // the UI, so "pick one in Settings" is dead-end advice. The real remedy is to reconnect Dust to the
     // workspace that actually has the Spotlight Ref agent.
     const msg = dustAgentUnavailableMessage(true)
-    expect(msg).toContain('Spotlight Ref')
+    expect(msg).toContain('past deals agent')
     expect(msg.toLowerCase()).toContain('not in this workspace')
     expect(msg.toLowerCase()).not.toContain('reconnect')
     expect(msg.toLowerCase()).not.toContain('pick one')

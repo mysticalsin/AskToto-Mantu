@@ -993,7 +993,7 @@ describe('overlay chrome modes resolve through placement', () => {
     expect(settings).toMatch(/resolveOverlayPresentation/)
     expect(picker).toMatch(/allowedOverlayLayouts\(placement\)/)
     expect(picker).toMatch(/resolveOverlayPresentation\(\{ layout: parsedLayout, placement \}\)/)
-    expect(picker).toMatch(/aria-label="Overlay chrome"/)
+    expect(picker).toMatch(/aria-label="How Métis rests"/)
     expect(picker).toMatch(/Default/)
     expect(picker).toMatch(/data-chrome-diagram=\{id\}/)
     expect(picker).toMatch(/overlay-chrome-diagram--\$\{id\}/)

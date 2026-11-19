@@ -1,7 +1,14 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { spotlightRefUnavailableMessage } from '@shared/quick-actions'
+import { readModuleSource } from '../../../test-helpers/module-source'
 import { Answer } from './Answer'
+
+describe('Answer copy', () => {
+  it('copies plain text, not Markdown markers', () => {
+    expect(readModuleSource(__dirname, './Answer').text).toContain('copyText(markdownToPlainText(text)')
+  })
+})
 
 describe('Answer capture recovery', () => {
   it('keeps the capture failure visible when the text fallback also errors', () => {

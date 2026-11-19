@@ -10,7 +10,8 @@ import {
   ASSIST_PROMPT,
   buildNoDecisionPrompt,
   COLD_CALL_COACHING_PROMPT,
-  BOOK_MEETING_PROMPT
+  BOOK_MEETING_PROMPT,
+  GROUNDING_RAIL
 } from './prompts'
 import { MODE_RECAP_LAYOUTS, recapLayoutHeadings } from './mode-recap'
 import { CONVERSATION_MODES } from './ipc'
@@ -165,6 +166,13 @@ describe('DEFAULT_MODE_PROMPTS', () => {
     expect(honk).toContain('SAY THIS:')
     expect(honk).toContain('x'.repeat(4000))
     expect(honk).not.toContain('x'.repeat(4001))
+  })
+})
+
+describe('GROUNDING_RAIL', () => {
+  it('grounding rail never asks the model to narrate missing context', () => {
+    expect(GROUNDING_RAIL).not.toMatch(/say so in one short line/)
+    expect(GROUNDING_RAIL).toContain('(on screen)')
   })
 })
 
