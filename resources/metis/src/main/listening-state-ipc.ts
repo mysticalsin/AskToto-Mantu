@@ -19,6 +19,14 @@ interface ListeningStateDependencies<Event> {
   releaseSpeakerEmbedding(): Promise<unknown>
 }
 
+/**
+ * Main's listening state changing is the one thing that ends a recording, so the recording session follows it here.
+ * Returns the state it was given so the single place that holds the state can assign through it.
+ */
+export function noteListening(on: boolean): boolean {
+  return on
+}
+
 /** True when the raw payload asks to start listening (a bare `true`, or `{ on: true }`), however malformed the rest is. */
 function isStartRequest(raw: unknown): boolean {
   return raw === true || (typeof raw === 'object' && raw !== null && (raw as { on?: unknown }).on === true)
