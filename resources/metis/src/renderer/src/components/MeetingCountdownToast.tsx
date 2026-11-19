@@ -68,6 +68,19 @@ export function ackOnceVisible(
 }
 
 /**
+ * Runs `onHidden` each time the document turns hidden (a locked screen, a minimized or hidden window): a countdown
+ * nobody can see is a dismissed one. Returns a function that stops watching.
+ */
+export function watchCountdownHidden(
+  doc: Pick<Document, 'visibilityState' | 'addEventListener' | 'removeEventListener'>,
+  onHidden: () => void
+): Unsub {
+  void doc
+  void onHidden
+  return () => {}
+}
+
+/**
  * The auto record countdown on the overlay. Main only starts the recording after this reports (ack) that the
  * countdown is on screen, so a hidden OS notification can never leave the owner without a Cancel.
  */

@@ -32,6 +32,8 @@ export interface MeetingAutoStartHost {
   /** The overlay countdown channels: its answers come in over ipc, the countdown goes out through send. */
   ipc: Pick<MeetingCountdownIpcDeps, 'ipcMain' | 'assertMainWindow'>
   send: (channel: string, payload: unknown) => void
+  /** The countdown pin of the overlay surface (right-edge-session.ts): held while a countdown is on screen. */
+  pin?: { hold: (on: boolean) => void; held: () => boolean }
 }
 
 /** The made-up meeting of the QA countdown trigger: it begins now and has attendees and a join link. */
@@ -178,7 +180,9 @@ export function createMeetingAutoStartHost(host: MeetingAutoStartHost): ReturnTy
   registerMeetingCountdownIpc({
     ...host.ipc,
     ack: (id) => {
-      if (active?.id === id) controller.noteCountdownShown()
+      if (active?.id !== id) return false
+      controller.noteCountdownShown()
+      return true
     },
     cancel: (id) => {
       const target = active?.id === id ? active : lastEnded?.id === id ? lastEnded : null
@@ -186,6 +190,9 @@ export function createMeetingAutoStartHost(host: MeetingAutoStartHost): ReturnTy
     },
     lost: (id) => {
       if (active?.id === id) controller.noteCountdownLost()
+    },
+    hidden: (id) => {
+      if (active?.id === id) controller.noteCountdownHidden()
     },
     // QA identity builds only: the real countdown path with a made-up meeting (it needs auto record on and mic access).
     qaTrigger:

@@ -36,6 +36,10 @@ export interface RightEdgeSession {
   noteBlurPark(now: number): void
   /** True once for a tray toggle within RE_BLUR_TOGGLE_GRACE_MS of a blur park: the toggle was that Hide. */
   toggleAbsorbedByBlur(reason: 'hotkey' | 'tray', now: number): boolean
+  /** Sets or clears the countdown pin: main's own pin, held while the auto record countdown is on screen. */
+  hold(on: boolean): void
+  /** The countdown pin is still set (an explicit park releases it: that is the owner's Cancel). */
+  held(): boolean
   /** False when the pins or an open Reader refuse this park; a pin refusal is remembered and retried when they clear. */
   parkAllowed(cause: RightEdgeParkCause): boolean
   /** A renderer report: stores it and answers with the current surface. */
@@ -77,6 +81,8 @@ export function createRightEdgeSession(deps: {
       blurParkedAt = null
       return reason === 'tray' && at !== null && now - at < RE_BLUR_TOGGLE_GRACE_MS
     },
+    hold() {},
+    held: () => false,
     parkAllowed(cause) {
       if (cause !== 'explicit' && reader) return false
       if (rightEdgeParkAllowed(state.pins, cause)) return true

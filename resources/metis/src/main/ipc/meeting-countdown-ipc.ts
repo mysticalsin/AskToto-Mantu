@@ -1,23 +1,30 @@
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { MEETING_COUNTDOWN_IPC, MeetingCountdownIdSchema } from '@shared/meeting-countdown'
 
+export { QA_MEETING_COUNTDOWN_ENV, qaMeetingCountdownEnabled } from './meeting-countdown-qa'
+
 export interface MeetingCountdownIpcDeps {
   ipcMain: Pick<IpcMain, 'handle'>
   assertMainWindow(event: IpcMainInvokeEvent): void
-  /** The overlay rendered the countdown with this id. */
-  ack(id: string): void
+  /** The overlay rendered the countdown with this id. True when it is the countdown on screen now. */
+  ack(id: string): boolean
   /** The owner pressed Cancel on the countdown with this id. */
   cancel(id: string): void
   /** The overlay that confirmed the countdown with this id crashed or reloaded: it can no longer show or cancel it. */
   lost(id: string): void
+  /** The overlay that confirmed the countdown with this id was hidden (locked screen, minimized). */
+  hidden?(id: string): void
   /** QA identity builds only: runs the real countdown path with a made-up meeting. Its channel exists only with it. */
   qaTrigger?: () => void
 }
 
 type Watchable = Pick<IpcMainInvokeEvent['sender'], 'on' | 'removeListener'>
 
-/** The overlay's answers to the auto record countdown. Main window only; unknown ids are the caller's to ignore. */
-export function registerMeetingCountdownIpc(deps: MeetingCountdownIpcDeps): void {
+/**
+ * The overlay's answers to the auto record countdown. Main window only; unknown ids are the caller's to ignore.
+ * Returns the function that stops watching the overlay once the countdown it confirmed is over.
+ */
+export function registerMeetingCountdownIpc(deps: MeetingCountdownIpcDeps): { stopWatching: () => void } {
   // The overlay that confirmed the newest countdown: a crash or a reload of it ends that countdown.
   let stopWatching: (() => void) | null = null
   const watch = (sender: Watchable, id: string): void => {
@@ -49,6 +56,7 @@ export function registerMeetingCountdownIpc(deps: MeetingCountdownIpcDeps): void
     watch(event.sender, id)
   })
   answer(MEETING_COUNTDOWN_IPC.cancel, (id) => deps.cancel(id))
+  answer(MEETING_COUNTDOWN_IPC.hidden, (id) => deps.hidden?.(id))
   const qaTrigger = deps.qaTrigger
   if (qaTrigger) {
     deps.ipcMain.handle(MEETING_COUNTDOWN_IPC.qaTrigger, (event) => {
@@ -56,23 +64,5 @@ export function registerMeetingCountdownIpc(deps: MeetingCountdownIpcDeps): void
       qaTrigger()
     })
   }
-}
-
-/** The env value that asks for the QA countdown trigger. */
-export const QA_MEETING_COUNTDOWN_ENV = 'METIS_QA_MEETING_COUNTDOWN'
-
-/**
- * On only for a packaged QA-identity build running on an isolated profile (ASKTOTO_USERDATA) with the value `1`: the
- * same rule as the QA screen marks (screen-marks-qa-ipc.ts). The QA identity is a compile-time literal, so shipping
- * bytes carry none of this.
- */
-export function qaMeetingCountdownEnabled(input: {
-  qaIdentity: boolean
-  packaged: boolean
-  env: Readonly<Record<string, string | undefined>>
-}): boolean {
-  const { qaIdentity, packaged, env } = input
-  return (
-    qaIdentity && packaged && Boolean(env.ASKTOTO_USERDATA?.trim()) && env[QA_MEETING_COUNTDOWN_ENV]?.trim() === '1'
-  )
+  return { stopWatching: () => {} }
 }

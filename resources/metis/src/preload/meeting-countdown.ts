@@ -13,6 +13,7 @@ export function createMeetingCountdownPreloadApi(ipc: Pick<IpcRenderer, 'on' | '
   onMeetingCountdownEnd(cb: (id: string) => void): Unsub
   meetingCountdownAck(id: string): Promise<void>
   meetingCountdownCancel(id: string): Promise<void>
+  meetingCountdownHidden(id: string): Promise<void>
   /** QA identity builds only: main has no handler for it anywhere else. */
   meetingCountdownQaTrigger(): Promise<void>
 } {
@@ -34,6 +35,14 @@ export function createMeetingCountdownPreloadApi(ipc: Pick<IpcRenderer, 'on' | '
     },
     meetingCountdownAck: (id) => ipc.invoke(MEETING_COUNTDOWN_IPC.ack, { id }),
     meetingCountdownCancel: (id) => ipc.invoke(MEETING_COUNTDOWN_IPC.cancel, { id }),
+    meetingCountdownHidden: (id) => ipc.invoke(MEETING_COUNTDOWN_IPC.hidden, { id }),
     meetingCountdownQaTrigger: () => ipc.invoke(MEETING_COUNTDOWN_IPC.qaTrigger)
   }
+}
+
+/** The QA trigger bridge. Its channel is a literal and the packaged-bytes marker of the preload bundle. */
+export function createMeetingCountdownQaApi(ipc: Pick<IpcRenderer, 'invoke'>): {
+  meetingCountdownQaTrigger(): Promise<void>
+} {
+  return { meetingCountdownQaTrigger: () => ipc.invoke('meetingCountdown:qaTrigger') }
 }

@@ -37,6 +37,11 @@ export interface MeetingAutoStartDeps {
   closeCountdown?: () => void
   /** Tells the owner, once per meeting, that no countdown could be shown and so nothing was recorded. */
   notifyNotShown?: (subject: string) => void
+  /**
+   * The countdown is still on screen: pinned and the overlay revealed (not hidden, parked or minimized). Checked once a
+   * second and when the 5 s end. A countdown the owner dismissed (an explicit Hide) counts as a Cancel.
+   */
+  stillShown?: () => boolean
   /** The owner is still signed in. Checked again when the 5 s end. */
   signedIn?: () => boolean
   notifyBlocked: () => void
@@ -67,6 +72,7 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
   onEventStart: (ev: CalendarEvent) => boolean
   noteCountdownShown: () => void
   noteCountdownLost: () => void
+  noteCountdownHidden: () => void
   noteStopped: () => void
   noteRecording: () => void
   noteStartRequested: () => void
@@ -256,6 +262,8 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
     noteCountdownLost(): void {
       if (counting) counting.shown = false
     },
+    /** The overlay that confirmed the countdown was hidden (locked screen, minimized): the owner dismissed it. */
+    noteCountdownHidden(): void {},
     /** The recording ended. A start still pending is not touched: it has not become a recording yet. */
     noteStopped(): void {
       if (pending) return

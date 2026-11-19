@@ -10,6 +10,8 @@ export const MEETING_COUNTDOWN_IPC = {
   ack: 'meetingCountdown:ack',
   /** Renderer to main: the owner pressed Cancel. Payload: { id }. */
   cancel: 'meetingCountdown:cancel',
+  /** Renderer to main: the confirmed countdown was hidden (the document is no longer visible). Payload: { id }. */
+  hidden: 'meetingCountdown:hidden',
   /** Renderer to main, QA identity builds only: run the countdown path with a made-up meeting. No payload. */
   qaTrigger: 'meetingCountdown:qaTrigger'
 } as const
