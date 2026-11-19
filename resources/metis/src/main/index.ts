@@ -2783,7 +2783,7 @@ function ensureExclusiveBoundsEventGuard(w: BrowserWindow, displayId: number): v
     expected: () => {
       const display =
         screen.getAllDisplays().find((candidate) => candidate.id === displayId) ?? screen.getPrimaryDisplay()
-      return exclusiveOnboardingBounds(display.bounds, display.workArea)
+      return exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
     },
     ownsDisplay: () => onboardingExclusiveLive() && !overlayWindowTransparent && win === w && !w.isMinimized()
   })
@@ -2796,7 +2796,7 @@ function coversExclusiveOnboardingDisplay(w: BrowserWindow, expectedDisplay?: El
     if (w.isDestroyed() || !w.isVisible()) return false
     const bounds = w.getBounds()
     const display = expectedDisplay ?? screen.getDisplayMatching(bounds)
-    return sameRect(bounds, exclusiveOnboardingBounds(display.bounds, display.workArea))
+    return sameRect(bounds, exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform))
   } catch {
     return false
   }
@@ -2804,7 +2804,7 @@ function coversExclusiveOnboardingDisplay(w: BrowserWindow, expectedDisplay?: El
 
 /** Reapply the exact display rect when Electron/macOS has clamped the first onboarding setBounds. */
 function reconcileExclusiveOnboardingBounds(w: BrowserWindow, display: Electron.Display): void {
-  const stage = exclusiveOnboardingBounds(display.bounds, display.workArea)
+  const stage = exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
   try {
     w.setBounds(stage, false)
     if (!sameRect(w.getBounds(), stage)) {
@@ -2829,7 +2829,7 @@ function armExclusiveBoundsWatch(w: BrowserWindow, displayId: number): void {
     if (w.isMinimized()) return // a minimized tour is the person's choice, not a clamp to repair
     const display =
       screen.getAllDisplays().find((candidate) => candidate.id === displayId) ?? screen.getPrimaryDisplay()
-    const stage = exclusiveOnboardingBounds(display.bounds, display.workArea)
+    const stage = exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
     try {
       if (sameRect(w.getBounds(), stage)) {
         if (Date.now() >= expiresAt) stopExclusiveBoundsWatch()
@@ -2859,7 +2859,7 @@ function applyExclusiveOnboardingStage(w: BrowserWindow, display = screen.getDis
     return false
   }
   stopOverlayCursorWatch()
-  const stage = exclusiveOnboardingBounds(display.bounds, display.workArea)
+  const stage = exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
   currentWidth = stage.width
   lastBarHeight = stage.height
   isMinimized = false
@@ -3057,7 +3057,8 @@ function createWindow(targetDisplay?: Electron.Display): void {
     metrics: placementMetrics,
     topMargin: ISLAND_TOP_MARGIN,
     placement,
-    anchor: placement === 'right-edge' ? rightEdgeAnchors.fraction(placementDisplay) : undefined
+    anchor: placement === 'right-edge' ? rightEdgeAnchors.fraction(placementDisplay) : undefined,
+    platform: process.platform // Windows first run: a centred window that leaves the taskbar visible
   })
   if (onboardingLive) {
     currentWidth = firstPaint.width
