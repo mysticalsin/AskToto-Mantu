@@ -115,6 +115,8 @@ interface EmbeddingExtractor {
   /** Who speaks when in one window, with one embedding per voice. Absent when the segmentation model is missing. */
   analyze?: (samples: Float32Array, owner?: SpeakerEmbeddingOwner) => Promise<SpeakerWindowAnalysis | null>
   available?: (owner?: SpeakerEmbeddingOwner) => boolean | Promise<boolean>
+  /** A new meeting starts: forget that the helper was lost, so window analysis is tried again. */
+  startSession?: () => void
 }
 
 export interface SpeakerIdDeps {
@@ -192,8 +194,12 @@ function buildSherpaExtractor(): EmbeddingExtractor | null {
   }
   // One timed-out or crashed analysis ends window analysis for this extractor: every later window would wait the
   // full budget again on a helper restarted with cold models. Labels fall back to the whole-window embedding.
+  // The next meeting starts with a fresh try (startSession).
   let helperLost = false
   return {
+    startSession: () => {
+      helperLost = false
+    },
     compute: (samples, owner = 'live') => computeSpeakerEmbedding(modelPath, samples, owner),
     analyze: async (samples, owner = 'live') => {
       if (helperLost || !(await hasSegmentation())) return null
@@ -383,8 +389,9 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
   // ultimately do the same "average this batch into the stored profile, weighted by sample counts" work.
   // Every write that adds a voiceprint (enroll, the flywheel, both operator flushes, enrollFromSnapshot) passes
   // through here, so this is the one place the save opt-in is enforced.
-  const enrollEmbeddings = (name: string, embeddings: readonly Float32Array[]): boolean => {
-    if (!canSaveVoiceprints() || !name.trim() || embeddings.length === 0) return false
+  // `explicit` marks one voice the user ticked "Remember this voice" for: the tick is the consent, so it skips the opt-in.
+  const enrollEmbeddings = (name: string, embeddings: readonly Float32Array[], explicit = false): boolean => {
+    if ((!explicit && !canSaveVoiceprints()) || !name.trim() || embeddings.length === 0) return false
     const centroid = meanEmbedding(embeddings)
     if (!centroid) return false
     const list = loadProfiles()
@@ -558,8 +565,7 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
   }
 
   const renameDeps: RenameDeps = {
-    canSave: canSaveVoiceprints,
-    enroll: enrollEmbeddings,
+    enroll: (name, embeddings) => enrollEmbeddings(name, embeddings, true),
     matchesOtherProfile: (embedding, name) => {
       const match = matchProfile(embedding)
       return match !== null && match.name !== name
@@ -639,7 +645,14 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
       saveProfiles()
       return true
     },
-    deleteOwnProfile: () => false,
+    deleteOwnProfile: () => {
+      const list = loadProfiles()
+      const idx = list.findIndex((p) => p.name === OPERATOR_PROFILE_NAME)
+      if (idx < 0) return false
+      list.splice(idx, 1)
+      saveProfiles()
+      return true
+    },
     available: async (owner = 'live') => {
       const ex = getExtractor()
       if (!ex) return false
@@ -658,9 +671,11 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
       // a session with only 1-2 'you' windows (a near-silent mic-only stretch) adds no useful signal.
       flushOperatorProfile(legacySession)
       resetLegacyState()
+      extractor?.startSession?.()
     },
     createSession: (sessionKey) => {
       if (!validSessionKey(sessionKey)) return false
+      extractor?.startSession?.()
       const existing = sessions.get(sessionKey)
       if (!existing && sessions.size >= MAX_TRANSIENT_SESSIONS) return false
       if (existing) clearSessionState(existing)

@@ -22,7 +22,7 @@ export interface CalendarEventSpan {
 export const EVENT_LEAD_MS = 5 * 60 * 1000
 
 export interface AttendeeSuggestionsDeps {
-  /** Events whose interval contains `at`, or null when the calendar could not be read. */
+  /** Events that contain `at` or start within EVENT_LEAD_MS after it, or null when the calendar could not be read. */
   eventsAt(at: number): Promise<readonly CalendarEventSpan[] | null>
   /** The signed-in operator, who is never a suggestion for someone else's voice. */
   operator(): { name?: string; email?: string }
@@ -34,9 +34,9 @@ const same = (a: string | undefined, b: string | undefined): boolean =>
   !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase()
 
 /**
- * The attendee names of the one event that was running at `startedAt`. Zero events, several overlapping events, an
- * unreadable calendar or an event with nobody else on it all answer "none": a guess between two invites would be wrong
- * as often as right.
+ * The attendee names (the organizer included) of the one event that was running at `startedAt`, or, when none was, the
+ * one that starts within EVENT_LEAD_MS after it. Zero events, several overlapping events, an unreadable calendar or an
+ * event with nobody else on it all answer "none": a guess between two invites would be wrong as often as right.
  */
 export async function suggestAttendees(deps: AttendeeSuggestionsDeps, startedAt: number): Promise<SpeakerSuggestions> {
   let events: readonly CalendarEventSpan[] | null
@@ -45,13 +45,16 @@ export async function suggestAttendees(deps: AttendeeSuggestionsDeps, startedAt:
   } catch {
     return NONE
   }
-  const running = (events ?? []).filter((event) => event.start <= startedAt && startedAt <= event.end)
-  if (running.length !== 1) return NONE
+  const all = events ?? []
+  const running = all.filter((event) => event.start <= startedAt && startedAt <= event.end)
+  const starting = all.filter((event) => startedAt < event.start && event.start - startedAt <= EVENT_LEAD_MS)
+  const candidates = running.length > 0 ? running : starting
+  if (candidates.length !== 1) return NONE
 
   const operator = deps.operator()
   const seen = new Set<string>()
   const names: string[] = []
-  for (const attendee of running[0].attendees) {
+  for (const attendee of candidates[0].attendees) {
     if (same(attendee.name, operator.name) || same(attendee.address, operator.email)) continue
     const name = validateSpeakerName((attendee.name ?? '').replace(CONTROL_CHARS, ' '))
     if (!name || seen.has(name.toLowerCase())) continue

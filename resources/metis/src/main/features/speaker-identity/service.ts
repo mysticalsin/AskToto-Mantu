@@ -114,6 +114,8 @@ export function createSpeakerIdentityService(deps: SpeakerIdentityDeps): Speaker
     if (renamedLines === 0) return { ok: false, reason: 'unknown-speaker' }
     await deps.afterTranscriptRewrite(file).catch(() => undefined)
     const memory = remember ? await rememberSaved(file, from, to) : { remembered: false }
+    // The stored voice data follows the name the transcript now carries, so a later rename of `to` still finds it.
+    if (!memory.remembered) await deps.prints.relabel(file, from, to).catch(() => undefined)
     deps.audit('speaker.renamed', { lines: renamedLines, remembered: memory.remembered ? 1 : 0 })
     return {
       ok: true,
@@ -173,6 +175,7 @@ export function createSpeakerIdentityService(deps: SpeakerIdentityDeps): Speaker
         const id = deps.speakerId()
         let removed = 0
         for (const profile of id.listProfiles()) if (id.deleteProfile(profile.name)) removed++
+        id.deleteOwnProfile() // the user's own voiceprint is not listed but goes too; it is not counted as a saved voice
         await deps.prints.clear()
         deps.audit('speaker.voice_deleted', { count: removed })
         return { ok: true, removed }

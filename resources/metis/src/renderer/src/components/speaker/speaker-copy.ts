@@ -9,7 +9,7 @@ export const SPEAKER_COPY = {
   suggestionsHeader: 'From the invite',
   rememberLabel: 'Remember this voice on this computer',
   consent:
-    'Métis will save a voiceprint of this person on this computer only. It is encrypted, never uploaded, and you can delete it any time in Settings.',
+    'Métis will save only this voice, on this computer only. It is encrypted, never uploaded, and you can delete it any time in Settings.',
   save: 'Save',
   saving: 'Saving',
   cancel: 'Cancel',

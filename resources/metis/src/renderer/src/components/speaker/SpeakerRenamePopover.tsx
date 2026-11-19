@@ -1,5 +1,4 @@
 import { useEffect, useState, type KeyboardEvent } from 'react'
-import type { PublicSettings } from '@shared/ipc'
 import { validateSpeakerName, type SpeakerScope } from '@shared/speaker-identity-ipc'
 import { TextButton } from '../ui'
 import { renameFailureNote, renameNote, SPEAKER_COPY } from './speaker-copy'
@@ -18,15 +17,13 @@ type Phase = { kind: 'edit' } | { kind: 'busy' } | { kind: 'failed'; note: strin
 
 /**
  * One click on a speaker label opens this: a name, suggestions from the invite, and a choice to remember the voice on
- * this computer. Nothing is sent until Save. Ticking "remember" shows the consent line, and the save-voiceprints
- * setting is switched on only when Save is pressed with the box ticked.
+ * this computer. Nothing is sent until Save. Ticking "remember" shows the consent line: it saves this one voice and
+ * never changes the save-voiceprints setting.
  */
 export function SpeakerRenamePopover({ scope, from, onClose, onRenamed }: SpeakerRenamePopoverProps): JSX.Element {
   const [name, setName] = useState('')
   const [remember, setRemember] = useState(false)
   const [suggestions, setSuggestions] = useState<string[]>([])
-  // Unknown until read; treated as already on so the consent line never flashes for a user who consented before.
-  const [speakerSettings, setSpeakerSettings] = useState<PublicSettings['speakerId'] | null>(null)
   const [phase, setPhase] = useState<Phase>({ kind: 'edit' })
 
   useEffect(() => {
@@ -35,26 +32,18 @@ export function SpeakerRenamePopover({ scope, from, onClose, onRenamed }: Speake
       .getSpeakerSuggestions(scope)
       .then((found) => live && setSuggestions(found.names))
       .catch(() => undefined)
-    void window.toto
-      .getSettings()
-      .then((settings) => live && setSpeakerSettings(settings.speakerId))
-      .catch(() => undefined)
     return () => {
       live = false
     }
   }, [scope])
 
   const clean = validateSpeakerName(name)
-  const needsConsent = remember && speakerSettings !== null && !speakerSettings.saveVoiceprints
   const finished = phase.kind === 'done'
 
   const submit = async (): Promise<void> => {
     if (!clean || phase.kind === 'busy' || finished) return
     setPhase({ kind: 'busy' })
     try {
-      if (needsConsent && speakerSettings) {
-        await window.toto.setSettings({ speakerId: { ...speakerSettings, saveVoiceprints: true } })
-      }
       const result = await window.toto.renameSpeaker({ scope, from, to: clean, remember })
       if (result.ok) {
         onRenamed({ from, to: clean })
@@ -136,7 +125,7 @@ export function SpeakerRenamePopover({ scope, from, onClose, onRenamed }: Speake
             />
             {SPEAKER_COPY.rememberLabel}
           </label>
-          {needsConsent && (
+          {remember && (
             <p className="text-[11px] leading-snug text-[color:var(--color-ink-3)]">{SPEAKER_COPY.consent}</p>
           )}
           {phase.kind === 'failed' && (

@@ -5,8 +5,7 @@
  * faster one (a rename) already changed.
  */
 import type { TranscriptLine } from '@shared/transcript-line'
-import type { Settings } from '@shared/ipc'
-import { recallRead, updateMeetingTranscript } from './recall'
+import { recallRead, serialisedByMeeting, updateMeetingTranscriptUnlocked } from './recall'
 
 /** The new lines for the freshly read ones, or null when nothing needs to change. Runs inside the lane: keep it quick. */
 export type TranscriptTransform = (lines: TranscriptLine[]) => TranscriptLine[] | null
@@ -18,15 +17,14 @@ export interface TranscriptUpdateResult {
   changed: boolean
 }
 
-export async function updateMeetingTranscriptWith(
-  settings: Settings,
-  file: string,
-  transform: TranscriptTransform
-): Promise<TranscriptUpdateResult> {
-  const read = await recallRead(file)
-  if (!read.ok || !read.lines) return { ok: false, error: read.error || 'Meeting file not found.', changed: false }
-  const next = transform(read.lines)
-  if (!next) return { ok: true, changed: false }
-  const written = await updateMeetingTranscript(settings, file, next)
-  return { ...written, changed: written.ok }
-}
+export const updateMeetingTranscriptWith = serialisedByMeeting(
+  (_settings, file: string, _transform: TranscriptTransform) => file,
+  async (settings, file, transform): Promise<TranscriptUpdateResult> => {
+    const read = await recallRead(file)
+    if (!read.ok || !read.lines) return { ok: false, error: read.error || 'Meeting file not found.', changed: false }
+    const next = transform(read.lines)
+    if (!next) return { ok: true, changed: false }
+    const written = await updateMeetingTranscriptUnlocked(settings, file, next)
+    return { ...written, changed: written.ok }
+  }
+)

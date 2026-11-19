@@ -61,7 +61,7 @@ export function SpeakerVoicesSection({
             <ToggleRow
               disabled={settings.managedKeys.includes('speakerId')}
               label="Save voiceprints"
-              desc="Keep voiceprints on this device so Métis can name people in later meetings. Voiceprints saved by earlier versions are kept and still used."
+              desc="Automatically save the voices of other people you meet, and your own voice, on this device so Métis can name them in later meetings. Voiceprints are encrypted and stay on this device. Voices saved earlier are kept and still used."
               on={settings.speakerId.saveVoiceprints}
               onChange={(v) => patch({ speakerId: { ...settings.speakerId, saveVoiceprints: v } })}
             />

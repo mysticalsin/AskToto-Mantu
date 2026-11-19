@@ -1,6 +1,7 @@
 /**
  * Naming the voices of one live meeting. The user renames "Speaker 2" to a person; every later window of that voice
- * comes back under the name, and with "remember" on (and the save opt-in) the voice becomes a saved voiceprint.
+ * comes back under the name, and with "remember" on the voice becomes a saved voiceprint. The tick is the user's consent for that one voice: it needs no
+ * global save opt-in and never switches that opt-in on.
  * Pure over a session's maps: persistence and the opt-in come in through `RenameDeps`.
  */
 import { validateSpeakerName } from '@shared/speaker-identity-ipc'
@@ -19,7 +20,7 @@ export interface RenamableSession extends MergeableSession {
 }
 
 export interface RenameDeps {
-  canSave(): boolean
+  /** Saves one voice the user explicitly ticked "Remember this voice" for, whatever the global save setting is. */
   enroll(name: string, embeddings: readonly Float32Array[]): boolean
   /** True when this voice already matches a saved profile under a different name. */
   matchesOtherProfile(embedding: Float32Array, name: string): boolean
@@ -109,13 +110,11 @@ export function renameSpeaker(
   session.aliases.set(label, name)
   session.queued.delete(label)
   if (!wantRemember) return { ok: true, remembered: false }
-  if (!deps.canSave()) return { ok: true, remembered: false, reason: 'saving-off' }
   return remember(session, deps, label, name)
 }
 
 /** At close: voices the user asked to remember that reached the minimum since. Fewer windows enrol nothing. */
 export function enrollQueued(session: RenamableSession, deps: RenameDeps): void {
-  if (!deps.canSave()) return
   for (const [label, name] of session.queued) {
     if ((session.clusterEmbeddings.get(label)?.length ?? 0) >= REMEMBER_MIN_WINDOWS)
       remember(session, deps, label, name)

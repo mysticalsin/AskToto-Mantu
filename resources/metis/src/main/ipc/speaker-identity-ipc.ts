@@ -24,8 +24,9 @@ const INVALID = { ok: false, reason: 'invalid' } as const
 const NO_SUGGESTIONS: SpeakerSuggestions = { source: 'none', names: [] }
 
 /**
- * Rename, suggestions and the saved voices list. Every channel is sender-validated before anything else and answers a
- * signed-out window with nothing. Payloads are strict; refusals say why in one word and never echo the payload.
+ * Rename, suggestions and the saved voices list. Every channel is sender-validated before anything else. Rename and
+ * suggestions answer a signed-out window with nothing; listing and deleting saved voices is local only and works
+ * signed out. Payloads are strict; refusals say why in one word and never echo the payload.
  */
 export function registerSpeakerIdentityIpc(deps: SpeakerIdentityIpcDeps): void {
   const { ipcMain, service } = deps
@@ -43,19 +44,17 @@ export function registerSpeakerIdentityIpc(deps: SpeakerIdentityIpcDeps): void {
   })
   ipcMain.handle(SPEAKER_IDENTITY_IPC.profiles, async (event, raw: unknown): Promise<SpeakerProfilesResult> => {
     deps.assertMainWindow(event)
-    if (raw !== undefined || !deps.requireAuth()) return UNAVAILABLE
-    return service.profiles()
+    if (raw !== undefined) return UNAVAILABLE
+    return service.profiles() // local data only: the user can see and delete it signed out too
   })
   ipcMain.handle(SPEAKER_IDENTITY_IPC.deleteProfile, async (event, raw: unknown): Promise<SpeakerDeleteResult> => {
     deps.assertMainWindow(event)
-    if (!deps.requireAuth()) return UNAVAILABLE
     const parsed = SpeakerDeleteProfileRequestSchema.safeParse(raw)
     return parsed.success ? service.deleteProfile(parsed.data.name) : INVALID
   })
   ipcMain.handle(SPEAKER_IDENTITY_IPC.forgetAll, async (event, raw: unknown): Promise<SpeakerDeleteResult> => {
     deps.assertMainWindow(event)
     if (raw !== undefined) return INVALID
-    if (!deps.requireAuth()) return UNAVAILABLE
     return service.forgetAll()
   })
 }

@@ -169,10 +169,51 @@ export function createMeetingPrintsStore(deps: MeetingPrintsDeps): MeetingPrints
           deps.warn?.(`meeting prints not updated: ${error instanceof Error ? error.message : String(error)}`)
         }
       }),
-    relabel: async () => undefined,
-    drop: async () => undefined,
-    prune: async () => undefined,
-    sweep: async () => undefined,
+    relabel: (meeting, from, to) =>
+      serial(async () => {
+        try {
+          let changed = false
+          const next = (await read()).map((m) =>
+            m.meeting !== meeting
+              ? m
+              : {
+                  ...m,
+                  prints: m.prints.map((p) => {
+                    if (p.label !== from) return p
+                    changed = true
+                    return { ...p, label: to }
+                  })
+                }
+          )
+          if (changed && deps.enabled()) await write(next)
+        } catch (error) {
+          deps.warn?.(`meeting prints not updated: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }),
+    drop: (meeting) =>
+      serial(async () => {
+        try {
+          const meetings = await read()
+          const next = meetings.filter((m) => m.meeting !== meeting)
+          if (next.length === meetings.length) return
+          if (next.length === 0) await remove()
+          else await write(next)
+        } catch (error) {
+          deps.warn?.(`meeting prints not updated: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }),
+    prune: () =>
+      serial(async () => {
+        try {
+          if (!deps.enabled()) return await remove()
+          const meetings = await read() // expired entries are already filtered out
+          if (meetings.length === 0) await remove()
+          else await write(meetings)
+        } catch (error) {
+          deps.warn?.(`meeting prints not pruned: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }),
+    sweep: () => serial(() => (deps.enabled() ? Promise.resolve() : remove()).catch(() => undefined)),
     clear: () => serial(() => remove().catch(() => undefined))
   }
 }
