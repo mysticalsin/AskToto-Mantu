@@ -17,6 +17,7 @@ import {
 } from '@shared/live-coach/analysis'
 import type { ChecklistItem } from '@shared/live-coach/types'
 import type { ModelPolicyDocument } from '@shared/model-policy'
+import type { ProviderId } from '@shared/providers'
 import { isLocalOnlyOrg } from '../../ask-route'
 import {
   IMPORT_RECAP_TIER,
@@ -75,6 +76,11 @@ export function parseCoachReply(reply: string): CoachModelOutput | null {
   return parsed.success ? parsed.data : null
 }
 
+/** The providers in the order the coach tries them. */
+export function coachCandidates(candidates: readonly ProviderId[]): ProviderId[] {
+  return [...candidates]
+}
+
 const NO_PROVIDER_COPY = 'No AI provider is ready for the live coach. Nothing was sent.'
 
 /** Builds the `analyze` function the IPC calls. Never throws: every failure is a typed result. */
@@ -99,7 +105,7 @@ export function createCoachAnalyzeFn(
         cliReady: CLI_PROVIDER_IDS.some((id) => settings.cliConnected[id] === true)
       })
       if (decision.kind === 'unavailable') return { kind: 'unavailable' }
-      const candidates = pickImportRecapCandidates(settings, deps)
+      const candidates = coachCandidates(pickImportRecapCandidates(settings, deps))
       if (!candidates.length) return { kind: 'unavailable' }
       const text = request.lines.map((l) => `${l.speaker === 'you' ? 'You' : 'Them'}: ${l.text}`).join('\n')
       const transcript = (settings.redactSensitive ? deps.redactSecrets(text) : text).slice(0, TRANSCRIPT_MAX_CHARS)

@@ -52,11 +52,21 @@ export const CUE_TTL_MS = 20_000
 export const MIN_GAP_FLOOR_MS = 5_000
 export const MAX_GAP_MS = 60_000
 
+export interface CueLine {
+  chip: string
+  say: string
+  why: string
+}
+
 export interface CoachCue {
   id: string
   type: CueType
   key: string
   text: string
+  chip?: string
+  say?: string
+  why?: string
+  item?: ChecklistItem
   createdAtMs: number
   evidenceT: number | null
   priority: number

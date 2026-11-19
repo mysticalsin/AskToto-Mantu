@@ -1,4 +1,4 @@
-import type { ChecklistItem, CueType, ScoreDimension, ScoreLevel } from './types'
+import type { ChecklistItem, CueLine, CueType, ScoreDimension, ScoreLevel } from './types'
 
 /** Single source of every Live coach string. The same table is in DESIGN.md. */
 export const LIVE_COACH_COPY = {
@@ -186,4 +186,9 @@ export function cueText(type: CueType, detail: CueDetail = {}): string {
     case 'close':
       return detail.timed ? c.closeTimed : c.closeUntimed
   }
+}
+
+/** The three parts of a cue card: a chip, the line to say and a short why. Fixed templates, never model-written. */
+export function cueLine(_type: CueType, _detail: CueDetail = {}): CueLine {
+  return { chip: '', say: '', why: '' }
 }
