@@ -20,6 +20,15 @@ export type SpeakerEmbeddingHostRequest =
   | { type: 'embed'; id: string; model: string; pcm: ArrayBuffer }
   | { type: 'diarize'; id: string; model: string; segmentation: string; pcm: ArrayBuffer }
 
+/** The helper process timed out or died. Unlike a refusal or a busy queue, retrying the same work will not help. */
+export class SpeakerHelperLostError extends Error {
+  readonly code = 'SPEAKER_HELPER_LOST'
+  constructor(message: string) {
+    super(message)
+    this.name = 'SpeakerHelperLostError'
+  }
+}
+
 export interface SpeakerEmbeddingHostResponse {
   type?: 'result' | 'error'
   id?: string
