@@ -1,4 +1,6 @@
 import { EventEmitter } from 'node:events'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import { formatCommand, formatStepResult, parseArgs, releasePlans, runPlan } from './orchestrate.mjs'
@@ -109,6 +111,38 @@ describe('release plan invariants', () => {
       expect(releasePlans[target].map((step: { name: string }) => step.name).join('\n')).not.toMatch(
         /llama|local model|Embed Cloudflare key|Validate embedded Cloudflare key/i
       )
+    }
+  })
+
+  it('runs the embedded Cloudflare key gate after packaging in every release plan', () => {
+    for (const target of Object.keys(releasePlans) as Array<keyof typeof releasePlans>) {
+      const commands = commandText(target)
+      const gate = commands.findIndex((command) => command.includes('scripts/check-embedded-cloudflare-key.mjs'))
+      const pack = commands.findIndex((command) => command.includes('electron-builder'))
+      expect(gate, `${target} has no embedded key gate`).toBeGreaterThanOrEqual(0)
+      expect(gate, `${target} runs the embedded key gate before packaging`).toBeGreaterThan(pack)
+    }
+  })
+
+  it('runs the embedded Cloudflare key gate after packaging in every dist npm script', () => {
+    const scripts = JSON.parse(readFileSync(join(__dirname, '..', '..', 'package.json'), 'utf8')).scripts as Record<
+      string,
+      string
+    >
+    const packaging = Object.entries(scripts).filter(
+      ([name, command]) => /^dist(:|$)/.test(name) && command.includes('electron-builder')
+    )
+    expect(packaging.map(([name]) => name).sort()).toEqual([
+      'dist',
+      'dist:local',
+      'dist:qa-identity',
+      'dist:win',
+      'dist:win:appx'
+    ])
+    for (const [name, command] of packaging) {
+      const gate = command.lastIndexOf('scripts/check-embedded-cloudflare-key.mjs')
+      expect(gate, `${name} has no embedded key gate`).toBeGreaterThanOrEqual(0)
+      expect(gate, `${name} gates before packaging`).toBeGreaterThan(command.indexOf('electron-builder'))
     }
   })
 
