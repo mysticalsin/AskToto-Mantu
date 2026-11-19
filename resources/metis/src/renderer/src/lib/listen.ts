@@ -52,10 +52,9 @@ import {
 } from './listen-capture-state'
 import type { CaptureDegraded, CaptureHealth, CaptureSelectionOutcome } from './listen-capture-state'
 import {
-  CLOUD_STT_FINALIZE_INCOMPLETE_MSG,
-  STOP_DRAIN_INCOMPLETE_MSG,
-  STOP_FLUSH_INCOMPLETE_MSG,
   settleStopCallbacks,
+  stopBannerError,
+  stopDrainNoProgressMs,
   type StopDrainCallback,
   type StopDrainOperation
 } from './listen-stop-drain'
@@ -158,10 +157,6 @@ const MAX_QUEUE = 32
 const PARAKEET_FEED_TIMEOUT_MS = 5000 // a single Parakeet window shouldn't take longer than this to transcribe
 const STOP_FLUSH_ACK_TIMEOUT_MS = 4000
 const NATIVE_STOP_DRAIN_NO_PROGRESS_MS = PARAKEET_FEED_TIMEOUT_MS + 1000
-// Stop-only operational bound, aligned with main/whisper-import.ts's host request timeout. This is not a
-// decode-performance promise or proof that a worker is hung; it only keeps shutdown finite when sealed
-// outstanding work has made no progress for a prolonged period.
-const WHISPER_STOP_DRAIN_NO_PROGRESS_MS = 180_000
 // Cross-line half of the repetition-loop guard (intra-line half = collapseRepeatedPhrase): a looping
 // decoder returns the identical line for window after window; real speech repeats the same normalized
 // line at most once. Two consecutive copies stay, the rest of the run is dropped.
@@ -316,6 +311,7 @@ export function useListen(
   const queue = useRef<LiveAudioWindow[]>([])
   const busy = useRef(false)
   const readyRef = useRef(false)
+  const loadFailedRef = useRef(false) // the Whisper worker reported a load failure: Stop must not wait on it
 
   // Exact text of the note a failed audio window put in the banner, so the next window that decodes can
   // retract THAT note and nothing else (see noteAfterDecodedWindow). Null whenever nothing is outstanding.
@@ -919,6 +915,7 @@ export function useListen(
         setState((s) => ({ ...s, loadingPct: (m as { pct?: number }).pct ?? null }))
       } else if (m.type === 'ready') {
         readyRef.current = true
+        loadFailedRef.current = false
         if (m.engine) console.info('[whisper] engine:', m.engine)
         // Clear the offline/reconnecting note on a successful recovery — but ONLY that exact note, so an
         // unrelated sticky message (THEM_SILENT_MSG, the Parakeet-fallback footnote) is never clobbered.
@@ -950,6 +947,7 @@ export function useListen(
           // the next successful window takes it back down; a LOAD failure (readyRef false) stays sticky,
           // because nothing is going to recover it on its own.
           if (readyRef.current) decodeNoteRef.current = note
+          else loadFailedRef.current = true
           setState((s) => ({ ...s, error: note, loading: false }))
         }
         clearProvisional() // this window has settled (with an error) — the placeholder's job is done
@@ -1561,6 +1559,7 @@ export function useListen(
           readyRef.current = false
         }
         const myEpoch = ++sessionEpochRef.current
+        loadFailedRef.current = false
         meetingAdmittedRef.current = false
         micAcquisitionAbortRef.current?.abort()
         micAcquisitionAbortRef.current = new AbortController()
@@ -2594,12 +2593,10 @@ export function useListen(
           queue.current.length +
           Number(busy.current) +
           (engineRef.current === 'cloud' ? (cloudSttPushesRef.current.get(myEpoch)?.size ?? 0) : 0)
+        const noProgressFor = (): number => stopDrainNoProgressMs(engineRef.current, NATIVE_STOP_DRAIN_NO_PROGRESS_MS)
         let leastOutstanding = outstandingWork()
         let lastProgressAt = Date.now()
-        let noProgressMs =
-          engineRef.current === 'parakeet' || engineRef.current === 'apple'
-            ? NATIVE_STOP_DRAIN_NO_PROGRESS_MS
-            : WHISPER_STOP_DRAIN_NO_PROGRESS_MS
+        let noProgressMs = noProgressFor()
         const finishTeardown = (): void => {
           // A new start() ran while we were draining — it already owns the session; do not clobber it.
           if (
@@ -2638,16 +2635,8 @@ export function useListen(
             }
             if (ownedSession) void window.toto.setListeningState(false, startedAt).catch(() => {})
             setState((s) => {
-              const warnings = [
-                operation.flushIncomplete ? STOP_FLUSH_INCOMPLETE_MSG : null,
-                operation.drainIncomplete ? STOP_DRAIN_INCOMPLETE_MSG : null,
-                finalizeIncomplete ? CLOUD_STT_FINALIZE_INCOMPLETE_MSG : null
-              ].filter((warning): warning is string => warning !== null)
-              let error = s.error
-              for (const warning of warnings) {
-                if (!error) error = warning
-                else if (!error.includes(warning)) error = `${error} ${warning}`
-              }
+              // A speech failure ends with its meeting.
+              const error = stopBannerError(loadFailedRef.current ? null : s.error, operation, finalizeIncomplete)
               return {
                 ...s,
                 listening: false,
@@ -2688,13 +2677,14 @@ export function useListen(
             finishTeardown()
             return
           }
+          if (engineRef.current === 'whisper' && !readyRef.current && loadFailedRef.current) {
+            finishTeardown() // nothing will ever decode the queue: do not wait out the no-progress bound
+            return
+          }
           if (outstanding < leastOutstanding) {
             leastOutstanding = outstanding
             lastProgressAt = Date.now()
-            noProgressMs =
-              engineRef.current === 'parakeet' || engineRef.current === 'apple'
-                ? NATIVE_STOP_DRAIN_NO_PROGRESS_MS
-                : WHISPER_STOP_DRAIN_NO_PROGRESS_MS
+            noProgressMs = noProgressFor()
           } else if (Date.now() - lastProgressAt >= noProgressMs) {
             operation.drainIncomplete = true
             queue.current = []
