@@ -330,7 +330,7 @@ function sessionApi(options: {
   ].join('\n')
   context = runSourceContext(source, {
     createSpeakerId: () => options.id,
-    speakerSaveGates: () => ({}),
+    speakerPolicyGates: () => ({}),
     getSettings: () => ({ speakerId: { enabled: options.enabled?.() ?? true } }),
     LiveMeetingStartedAtSchema,
     Date: class extends Date {
@@ -501,7 +501,9 @@ function realSpeakerId(
   return createSpeakerId({
     createExtractor: () => ({ compute }),
     storePath: () => join(dir, 'voiceprints.json'),
-    canSaveVoiceprints: () => true
+    ownerVoiceConsented: () => true,
+    voiceMemoryOn: () => true,
+    modelSha: async () => 'b'.repeat(64)
   })
 }
 
@@ -1308,8 +1310,8 @@ function backfillWith(id: SpeakerId, overrides: Partial<SpeakerBackfillDeps> = {
   })
 }
 
-describe('snapshot-only enrollment after durable name write', () => {
-  it('enrolls the exact token only after transcript update succeeds', async () => {
+describe('a name written to the transcript never becomes a voiceprint (ISSUES 12:03, 12:06)', () => {
+  it('consumes the exact token after the transcript update and enrols nobody', async () => {
     const id = realSpeakerId()
     const token = await makeSnapshot(id, 'live:1000', 2)
     const order: string[] = []
@@ -1331,8 +1333,8 @@ describe('snapshot-only enrollment after durable name write', () => {
     })
 
     await expect(backfill('meeting.md', token)).resolves.toEqual({ ok: true, named: 1 })
-    expect(order.slice(0, 2)).toEqual(['write', 'enroll'])
-    expect(id.listProfiles()).toEqual([{ name: 'Alice', samples: 3 }])
+    expect(order.slice(0, 2)).toEqual(['write', 'consume'])
+    expect(id.listProfiles()).toEqual([])
   })
 
   it('failed transcript update enrolls zero and consumes the token', async () => {

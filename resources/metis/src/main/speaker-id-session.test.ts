@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -22,13 +22,21 @@ function windowFor(axis: number): Float32Array {
   return Float32Array.from([axis])
 }
 
+const TEST_SHA = 'c'.repeat(64)
+/** A reversible stand-in for the app's at-rest cipher. */
+const testSeal = {
+  encrypt: (text: string): Buffer => Buffer.from(text, 'utf8').reverse(),
+  decrypt: (buf: Buffer): string => Buffer.from(buf).reverse().toString('utf8')
+}
+
 let dir: string
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'speaker-id-session-'))
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
-/** An identifier whose user has opted in to saving voiceprints: the behaviour the suites below pin. */
+/** An identifier whose owner has consented and whose Voice memory is on: the most permissive settings, so a test that
+ *  still saves or names nobody proves the policy. */
 function makeId(
   options: { now?: () => number; compute?: (samples: Float32Array) => Promise<Float32Array | null> } = {}
 ) {
@@ -37,7 +45,9 @@ function makeId(
       compute: options.compute ?? (async (samples) => (samples.length ? embeddingFor(Math.round(samples[0])) : null))
     }),
     storePath: () => join(dir, 'voiceprints.json'),
-    canSaveVoiceprints: () => true,
+    ownerVoiceConsented: () => true,
+    voiceMemoryOn: () => true,
+    modelSha: async () => TEST_SHA,
     now: options.now
   })
 }
@@ -94,8 +104,8 @@ describe('keyed transient speaker sessions', () => {
         { clusterLabel: 'Speaker 1', name: 'Alice' },
         { clusterLabel: 'Speaker 2', name: 'Bob' }
       ])
-    ).toBe(2)
-    expect(new Set(id.listProfiles().map((profile) => profile.name))).toEqual(new Set(['Alice', 'Bob']))
+    ).toBe(0)
+    expect(id.listProfiles()).toEqual([])
   })
 
   it('same-key replacement revokes old label and operator continuations', async () => {
@@ -158,8 +168,8 @@ describe('keyed transient speaker sessions', () => {
         { clusterLabel: 'Speaker 1', name: 'Retained' },
         { clusterLabel: 'Speaker 2', name: 'Late' }
       ])
-    ).toBe(1)
-    expect(id.listProfiles()).toEqual([{ name: 'Retained', samples: 3 }])
+    ).toBe(0)
+    expect(id.listProfiles()).toEqual([])
   })
 
   it('rejects unsafe keys and refuses a fifth live session without evicting active work', async () => {
@@ -182,7 +192,7 @@ describe('keyed transient speaker sessions', () => {
     expect(id.createSession('import:overflow')).toBe(true)
   })
 
-  it('moves buffered vectors into a one-shot identity token for delayed enrollment', async () => {
+  it('hands out a one-shot identity token that enrols nobody (ISSUES 12:03, 12:06)', async () => {
     const id = makeId()
     expect(id.createSession('live:100')).toBe(true)
     for (let i = 0; i < 3; i++) {
@@ -192,9 +202,9 @@ describe('keyed transient speaker sessions', () => {
     const snapshot = id.snapshotSession('live:100')
     expect(snapshot).not.toBeNull()
     await expect(id.labelSessionWindow('live:100', windowFor(2), 'live')).resolves.toBeNull()
-    expect(id.enrollFromSnapshot(snapshot!, [{ clusterLabel: 'Speaker 1', name: 'Jane Doe' }])).toBe(1)
+    expect(id.enrollFromSnapshot(snapshot!, [{ clusterLabel: 'Speaker 1', name: 'Jane Doe' }])).toBe(0)
     expect(id.enrollFromSnapshot(snapshot!, [{ clusterLabel: 'Speaker 1', name: 'Wrong retry' }])).toBe(0)
-    expect(id.listProfiles()).toEqual([{ name: 'Jane Doe', samples: 3 }])
+    expect(id.listProfiles()).toEqual([])
 
     const forged = {} as SpeakerEnrollmentSnapshot
     expect(id.enrollFromSnapshot(forged, [{ clusterLabel: 'Speaker 1', name: 'Forged' }])).toBe(0)
@@ -221,11 +231,11 @@ describe('keyed transient speaker sessions', () => {
     }
 
     expect(id.enrollFromSnapshot(snapshots[0], [{ clusterLabel: 'Speaker 1', name: 'Evicted' }])).toBe(0)
-    expect(id.enrollFromSnapshot(snapshots[1], [{ clusterLabel: 'Speaker 1', name: 'Retained' }])).toBe(1)
+    expect(id.enrollFromSnapshot(snapshots[1], [{ clusterLabel: 'Speaker 1', name: 'Retained' }])).toBe(0)
 
     time += 30 * 60_000 + 1
     expect(id.enrollFromSnapshot(snapshots[4], [{ clusterLabel: 'Speaker 1', name: 'Expired' }])).toBe(0)
-    expect(id.listProfiles()).toEqual([{ name: 'Retained', samples: 3 }])
+    expect(id.listProfiles()).toEqual([])
   })
 
   it('global discard revokes all keyed continuations and snapshots and frees capacity', async () => {
@@ -253,21 +263,25 @@ describe('keyed transient speaker sessions', () => {
     expect(complete.enrollFromSnapshot(snapshot, [{ clusterLabel: 'Speaker 1', name: 'Revoked' }])).toBe(0)
   })
 
-  it('shares one extractor and profile repository across isolated sessions', async () => {
+  it('shares one extractor and voice repository across isolated sessions', async () => {
     const createExtractor = vi.fn(() => ({
       compute: async (samples: Float32Array) => embeddingFor(Math.round(samples[0]))
     }))
+    const jane = { id: 'legacy-1', label: 'Jane Doe', decision: 'pending', samples: 3, modelSha: TEST_SHA, dim: 8 }
+    const earlier = { version: 2, owner: null, legacy: [{ ...jane, centroid: Array.from(embeddingFor(3)) }] }
+    writeFileSync(join(dir, 'voiceprints.bin'), testSeal.encrypt(JSON.stringify(earlier)))
     const id = createSpeakerId({
       createExtractor,
       storePath: () => join(dir, 'voiceprints.json'),
-      canSaveVoiceprints: () => true
+      seal: testSeal,
+      voiceMemoryOn: () => true,
+      modelSha: async () => TEST_SHA
     })
     expect(id.createSession('live:a')).toBe(true)
     expect(id.createSession('import:b')).toBe(true)
+    // A voice kept from an earlier version names people in every session, however many are open.
+    id.decideLegacyPrint('legacy-1', 'keep')
     for (let i = 0; i < 3; i++) await id.labelSessionWindow('live:a', windowFor(3), 'live')
-    const snapshot = id.snapshotSession('live:a')!
-    expect(id.enrollFromSnapshot(snapshot, [{ clusterLabel: 'Speaker 1', name: 'Jane Doe' }])).toBe(1)
-
     await expect(id.labelSessionWindow('import:b', windowFor(3), 'import')).resolves.toMatchObject({
       name: 'Jane Doe',
       source: 'profile'
@@ -353,14 +367,13 @@ describe('live label merging (SPK round 2)', () => {
     for (let i = 0; i < 8; i++) await id.labelSessionWindow('live:100', windowFor(i), 'live')
 
     // Speaker 1 heard windows 0 and 3..7 (six), and the merge brought in the one Speaker 3 heard: seven.
+    expect(id.exportSessionPrints('live:100').map((p) => [p.label, p.windows])).toEqual([
+      ['Speaker 1', 7],
+      ['Speaker 2', 1]
+    ])
     const snapshot = id.snapshotSession('live:100')!
-    expect(
-      id.enrollFromSnapshot(snapshot, [
-        { clusterLabel: 'Speaker 3', name: 'Absorbed' },
-        { clusterLabel: 'Speaker 1', name: 'Survivor' }
-      ])
-    ).toBe(1)
-    expect(id.listProfiles()).toEqual([{ name: 'Survivor', samples: 7 }])
+    expect(id.enrollFromSnapshot(snapshot, [{ clusterLabel: 'Speaker 1', name: 'Survivor' }])).toBe(0)
+    expect(id.listProfiles()).toEqual([])
   })
 
   it('caps the survivor buffer at eight however many windows follow the merge', async () => {
@@ -368,15 +381,14 @@ describe('live label merging (SPK round 2)', () => {
     expect(id.createSession('live:100')).toBe(true)
     for (let i = 0; i < 20; i++) await id.labelSessionWindow('live:100', windowFor(i), 'live')
 
+    // Speaker 3 no longer exists; the survivor holds a full buffer of eight.
+    expect(id.exportSessionPrints('live:100').map((p) => [p.label, p.windows])).toEqual([
+      ['Speaker 1', 8],
+      ['Speaker 2', 1]
+    ])
     const snapshot = id.snapshotSession('live:100')!
-    // Speaker 3 no longer exists, so a pair keyed by it enrols nothing; the survivor holds a full buffer of eight.
-    expect(
-      id.enrollFromSnapshot(snapshot, [
-        { clusterLabel: 'Speaker 3', name: 'Absorbed' },
-        { clusterLabel: 'Speaker 1', name: 'Survivor' }
-      ])
-    ).toBe(1)
-    expect(id.listProfiles()).toEqual([{ name: 'Survivor', samples: 8 }])
+    expect(id.enrollFromSnapshot(snapshot, [{ clusterLabel: 'Speaker 1', name: 'Survivor' }])).toBe(0)
+    expect(id.listProfiles()).toEqual([])
   })
 
   it('finalizeLiveSessionByKey merges what is left, never renumbers, and reports every merge', async () => {

@@ -183,12 +183,17 @@ describe('renaming in a saved meeting', () => {
     expect((t.id.enrollFromPrints as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(0)
   })
 
-  it('with meeting prints, remember enrols them under the new name and consumes them', async () => {
+  it('with meeting prints, remember asks the identifier, which refuses every name, so nothing is consumed', async () => {
     const prints = { '2026-11-01-sync.md': [{ label: 'Speaker 2', windows: 2, embeddings: [vec(1), vec(2)] }] }
-    const t = setup({ file: FILE, prints })
-    expect(await t.service.rename(saved({ remember: true }))).toEqual({ ok: true, renamedLines: 2, remembered: true })
+    const t = setup({ file: FILE, prints, id: { enrollFromPrints: vi.fn(() => false) } })
+    expect(await t.service.rename(saved({ remember: true }))).toEqual({
+      ok: true,
+      renamedLines: 2,
+      remembered: false,
+      rememberBlocked: 'no-voice-data'
+    })
     expect(t.id.enrollFromPrints).toHaveBeenCalledWith('Jane Doe', [vec(1), vec(2)])
-    expect(t.prints.consume).toHaveBeenCalledWith('2026-11-01-sync.md', 'Speaker 2')
+    expect(t.prints.consume).not.toHaveBeenCalled()
   })
 
   it('with one print only, remember answers need-more-speech', async () => {
@@ -237,13 +242,15 @@ describe('renaming in the live meeting', () => {
 
   it('passes remember through and reports what blocked it', async () => {
     const t = setup({
-      id: { renameSessionSpeaker: vi.fn(() => ({ ok: true, remembered: false, reason: 'need-more-speech' as const })) }
+      id: {
+        renameSessionSpeaker: vi.fn(() => ({ ok: true, remembered: false, reason: 'others-not-remembered' as const }))
+      }
     })
     expect(await t.service.rename(live({ remember: true }))).toEqual({
       ok: true,
       renamedLines: 0,
       remembered: false,
-      rememberBlocked: 'need-more-speech'
+      rememberBlocked: 'saving-off'
     })
     const ok = setup({ id: { renameSessionSpeaker: vi.fn(() => ({ ok: true, remembered: true })) } })
     expect(await ok.service.rename(live({ remember: true }))).toEqual({ ok: true, renamedLines: 0, remembered: true })

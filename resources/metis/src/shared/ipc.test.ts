@@ -277,7 +277,12 @@ describe('SettingsSchema', () => {
   })
 
   it('a fresh install labels speakers in the meeting but saves no voiceprints', () => {
-    const fresh = { enabled: true, saveVoiceprints: false }
+    const fresh = {
+      enabled: true,
+      saveVoiceprints: false,
+      voiceMemory: false,
+      ownerVoice: { consent: 'none', at: null, textVersion: null }
+    }
     expect(SettingsSchema.parse(DEFAULT_SETTINGS).speakerId).toEqual(fresh)
     const { speakerId: _omit, ...withoutSpeakerId } = DEFAULT_SETTINGS
     expect(SettingsSchema.parse(withoutSpeakerId).speakerId).toEqual(fresh)
@@ -287,7 +292,9 @@ describe('SettingsSchema', () => {
     for (const enabled of [true, false]) {
       expect(SettingsSchema.parse({ ...DEFAULT_SETTINGS, speakerId: { enabled } }).speakerId).toEqual({
         enabled,
-        saveVoiceprints: false
+        saveVoiceprints: false,
+        voiceMemory: false,
+        ownerVoice: { consent: 'none', at: null, textVersion: null }
       })
     }
   })

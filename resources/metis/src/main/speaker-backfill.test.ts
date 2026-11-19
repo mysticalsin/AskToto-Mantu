@@ -45,14 +45,16 @@ function setup(overrides: Partial<SpeakerBackfillDeps> = {}) {
 }
 
 describe('createSpeakerBackfill (moved out of the main entry)', () => {
-  it('names the lines, writes, enrolls the snapshot only after the write, then re-ingests', async () => {
+  it('names the lines, writes, then re-ingests, and enrols nobody (ISSUES 12:03, 12:06)', async () => {
     const { deps, enrollFromSnapshot, order } = setup()
     await expect(createSpeakerBackfill(deps)('meeting.md', snapshot)).resolves.toEqual({ ok: true, named: 1 })
-    expect(order.slice(0, 3)).toEqual(['write', 'enroll', 'reingest'])
+    expect(order.slice(0, 3)).toEqual(['write', 'reingest', 'enroll'])
     expect(deps.enqueueIngest).toHaveBeenCalledWith('/meetings/meeting.md', { force: true, reingest: true })
-    expect(enrollFromSnapshot).toHaveBeenCalledWith(snapshot, [{ clusterLabel: 'Speaker 1', name: 'Alice Johnson' }])
+    // The one-shot token is only consumed, with no names.
+    expect(enrollFromSnapshot).toHaveBeenCalledTimes(1)
+    expect(enrollFromSnapshot).toHaveBeenCalledWith(snapshot, [])
     expect(deps.audit).toHaveBeenCalledWith('transcript.speakers_backfilled', { named: 1 })
-    expect(deps.audit).toHaveBeenCalledWith('speaker.auto_enrolled', { enrolled: 1 })
+    expect(deps.audit).not.toHaveBeenCalledWith('speaker.auto_enrolled', expect.anything())
   })
 
   it('a failed write enrolls nothing and still consumes the snapshot', async () => {

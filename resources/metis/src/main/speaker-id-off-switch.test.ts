@@ -368,7 +368,7 @@ describe('Speaker Intelligence hard off-switch wiring', () => {
   })
 })
 
-describe('Save voiceprints opt-in wiring', () => {
+describe('Owner voice consent wiring', () => {
   const OPERATOR_VOICE = 4
   let userData: string
   // Voiceprints are sealed at rest (SEC-M5): the store is voiceprints.bin, and no clear voiceprints.json is ever written.
@@ -394,11 +394,15 @@ describe('Save voiceprints opt-in wiring', () => {
     const getSpeakerId = actualFunction('getSpeakerId', {
       speakerIdInstance: null,
       getSettings,
-      // The save gate index.ts takes from the wiring module, over the same real settings.
-      speakerSaveGates: () => ({ canSaveVoiceprints: () => getSettings().speakerId.saveVoiceprints }),
+      // The policy gates index.ts takes from the wiring module, over the same real settings.
+      speakerPolicyGates: () => ({
+        ownerVoiceConsented: () => getSettings().speakerId.ownerVoice.consent === 'granted',
+        voiceMemoryOn: () => getSettings().speakerId.voiceMemory
+      }),
       createSpeakerId: (deps: SpeakerIdDeps = {}) =>
         createSpeakerId({
           ...deps,
+          modelSha: async () => 'a'.repeat(64),
           createExtractor: () => ({ compute: async (samples: Float32Array) => voice(samples[0]) })
         })
     })
@@ -431,25 +435,37 @@ describe('Save voiceprints opt-in wiring', () => {
     expect(existsSync(voiceprints())).toBe(false)
   })
 
-  it('after the user turns Save voiceprints on, the next process names the voice it learned', async () => {
-    setSettings({ speakerId: { enabled: true, saveVoiceprints: true } })
-    expect((await holdMeeting(startApp(), 'live:1', 2, 'Jane Doe')).enrolled).toBe(1)
+  const speakerId = (consent: 'none' | 'granted' | 'revoked', at: number | null) => ({
+    enabled: true,
+    saveVoiceprints: false,
+    voiceMemory: false,
+    ownerVoice: { consent, at, textVersion: at === null ? null : '2026-11-19.1' }
+  })
+
+  it('after the owner consents, the next process recognises the owner and still names nobody else', async () => {
+    setSettings({ speakerId: speakerId('granted', 1_700_000_000_000) })
+    expect((await holdMeeting(startApp(), 'live:1', 2, 'Jane Doe')).enrolled).toBe(0)
 
     const restarted = startApp()
     expect(restarted.createSession('live:2')).toBe(true)
+    await expect(restarted.labelSessionWindow('live:2', windowFor(OPERATOR_VOICE), 'live')).resolves.toMatchObject({
+      echo: true,
+      isOwner: true
+    })
     await expect(restarted.labelSessionWindow('live:2', windowFor(2), 'live')).resolves.toMatchObject({
-      name: 'Jane Doe',
-      source: 'profile'
+      name: 'Speaker 1',
+      source: 'cluster'
     })
   })
 
-  it('turning Save voiceprints off stops the next write and keeps what was saved', async () => {
-    setSettings({ speakerId: { enabled: true, saveVoiceprints: true } })
+  it('withdrawing consent stops the next write and keeps what was saved', async () => {
+    setSettings({ speakerId: speakerId('granted', 1_700_000_000_000) })
     const id = startApp()
     await holdMeeting(id, 'live:1', 2, 'Jane Doe')
+    expect(existsSync(voiceprints())).toBe(true)
     const saved = readFileSync(voiceprints())
 
-    setSettings({ speakerId: { enabled: true, saveVoiceprints: false } })
+    setSettings({ speakerId: speakerId('revoked', 1_700_000_100_000) })
     expect((await holdMeeting(id, 'live:2', 5, 'Bob Smith')).enrolled).toBe(0)
     expect(readFileSync(voiceprints())).toEqual(saved)
     expect(existsSync(clearVoiceprints())).toBe(false)

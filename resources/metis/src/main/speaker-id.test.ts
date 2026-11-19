@@ -44,15 +44,66 @@ const testSeal = {
   }
 }
 
-/** An identifier whose user has opted in to saving voiceprints: the behaviour the suites below pin. */
+const TEST_SHA = 'e'.repeat(64)
+
+/** An identifier whose owner has consented and whose Voice memory is on: the most permissive settings, so a test
+ *  that still saves or names nobody proves the policy. */
 function makeId(dir: string, opts: { extractor?: ReturnType<typeof fakeExtractor> | null; now?: () => number } = {}) {
   return createSpeakerId({
     createExtractor: () => (opts.extractor === undefined ? fakeExtractor() : opts.extractor),
     storePath: () => join(dir, 'voiceprints.json'),
     seal: testSeal,
-    canSaveVoiceprints: () => true,
+    ownerVoiceConsented: () => true,
+    voiceMemoryOn: () => true,
+    modelSha: async () => TEST_SHA,
     now: opts.now
   })
+}
+
+/** The vector the fake extractor gives a window on `axis`. */
+function voiceOf(axis: number): number[] {
+  const v = new Array<number>(8).fill(0)
+  v[axis] = 1
+  v[7] = 0.1
+  return v
+}
+
+/** Write a sealed version-2 store: voices kept (or not yet decided) from an earlier version, and an optional owner. */
+function seedStore(
+  dir: string,
+  legacy: Array<{ label: string; axis: number; samples?: number; decision?: 'keep' | 'pending'; modelSha?: string }>,
+  owner: { axis: number; modelSha?: string } | null = null
+): void {
+  const print = (axis: number, samples: number, modelSha: string) => ({
+    centroid: voiceOf(axis),
+    samples,
+    modelSha,
+    dim: 8
+  })
+  const store = {
+    version: 2,
+    owner: owner ? print(owner.axis, 3, owner.modelSha ?? TEST_SHA) : null,
+    legacy: legacy.map((p, i) => ({
+      id: `legacy-${i + 1}`,
+      label: p.label,
+      decision: p.decision ?? 'keep',
+      ...print(p.axis, p.samples ?? 1, p.modelSha ?? TEST_SHA)
+    }))
+  }
+  writeFileSync(join(dir, 'voiceprints.bin'), testSeal.encrypt(JSON.stringify(store)))
+}
+
+/** A meeting where the consenting owner is the only mic voice: the owner's print is learned at close. */
+async function learnOwnerPrint(dir: string, key = 'live:own'): Promise<void> {
+  const id = makeId(dir)
+  id.createSession(key)
+  for (let i = 0; i < 3; i++) await id.observeSessionOperatorWindow(key, windowFor(3), 'live')
+  id.snapshotSession(key)
+}
+
+/** Let the construction-time model stamp and store move settle. */
+async function flush(): Promise<void> {
+  for (let i = 0; i < 10; i++) await Promise.resolve()
 }
 
 let dir: string
@@ -68,9 +119,9 @@ describe('labelWindow', () => {
     expect(await id.labelWindow(windowFor(0))).toMatchObject({ name: 'Speaker 1' })
   })
 
-  it('prefers an enrolled profile over a cluster label once the voice is known', async () => {
+  it('prefers a kept earlier voice over a cluster label once the voice is known', async () => {
+    seedStore(dir, [{ label: 'Jane Doe', axis: 2, samples: 2 }])
     const id = makeId(dir)
-    expect(await id.enroll('Jane Doe', [windowFor(2), windowFor(2)])).toBe(true)
     const label = await id.labelWindow(windowFor(2))
     expect(label).toMatchObject({ name: 'Jane Doe', source: 'profile' })
     expect(label!.similarity).toBeGreaterThanOrEqual(0.55)
@@ -78,33 +129,33 @@ describe('labelWindow', () => {
     expect(await id.labelWindow(windowFor(5))).toMatchObject({ source: 'cluster' })
   })
 
-  it('profiles persist across instances (the voice memory survives restarts)', async () => {
-    await makeId(dir).enroll('Jane Doe', [windowFor(2)])
+  it('kept earlier voices persist across instances (Voice memory survives restarts)', async () => {
+    seedStore(dir, [{ label: 'Jane Doe', axis: 2 }])
     const fresh = makeId(dir)
     expect(fresh.listProfiles()).toEqual([{ name: 'Jane Doe', samples: 1 }])
     expect(await fresh.labelWindow(windowFor(2))).toMatchObject({ name: 'Jane Doe', source: 'profile' })
   })
 
-  it('re-enrolling reinforces the profile (sample counts accumulate)', async () => {
+  it('enrolling again reinforces nothing: enrol refuses every name (ISSUES 12:03, 12:06)', async () => {
+    seedStore(dir, [{ label: 'Jane Doe', axis: 2 }])
     const id = makeId(dir)
-    await id.enroll('Jane Doe', [windowFor(2)])
-    await id.enroll('Jane Doe', [windowFor(2), windowFor(2)])
-    expect(id.listProfiles()).toEqual([{ name: 'Jane Doe', samples: 3 }])
+    expect(await id.enroll('Jane Doe', [windowFor(2), windowFor(2)])).toBe(false)
+    expect(id.listProfiles()).toEqual([{ name: 'Jane Doe', samples: 1 }])
   })
 
   it('deleteProfile removes the voiceprint (privacy contract)', async () => {
+    seedStore(dir, [{ label: 'Jane Doe', axis: 2 }])
     const id = makeId(dir)
-    await id.enroll('Jane Doe', [windowFor(2)])
     expect(id.deleteProfile('Jane Doe')).toBe(true)
     expect(id.listProfiles()).toEqual([])
     expect(await id.labelWindow(windowFor(2))).toMatchObject({ source: 'cluster' })
     expect(id.deleteProfile('nobody')).toBe(false)
   })
 
-  it('a >30min silence gap resets session labels (new meeting), enrolled names survive', async () => {
+  it('a >30min silence gap resets session labels (new meeting), kept names survive', async () => {
     let t = 1_000_000
+    seedStore(dir, [{ label: 'Jane Doe', axis: 2 }])
     const id = makeId(dir, { now: () => t })
-    await id.enroll('Jane Doe', [windowFor(2)])
     expect((await id.labelWindow(windowFor(0)))!.name).toBe('Speaker 1')
     t += 31 * 60_000
     expect((await id.labelWindow(windowFor(5)))!.name).toBe('Speaker 1') // numbering restarted
@@ -125,12 +176,17 @@ describe('labelWindow', () => {
   })
 })
 
-describe('voiceprints are saved only after the user opts in', () => {
-  /** What a caller that never asked the user builds: no canSaveVoiceprints. */
+describe('voiceprints are learned only with the owner consent', () => {
+  /** What a caller that never asked the user builds: no consent and no Voice memory. */
   const withoutOptIn = () =>
-    createSpeakerId({ createExtractor: fakeExtractor, storePath: () => join(dir, 'voiceprints.json'), seal: testSeal })
+    createSpeakerId({
+      createExtractor: fakeExtractor,
+      storePath: () => join(dir, 'voiceprints.json'),
+      seal: testSeal,
+      modelSha: async () => TEST_SHA
+    })
 
-  it('without the opt-in, a meeting still gets session labels but writes no voiceprint', async () => {
+  it('without consent, a meeting still gets session labels but writes no voiceprint', async () => {
     const id = withoutOptIn()
     for (let i = 0; i < 4; i++) {
       expect(await id.labelWindow(windowFor(2))).toMatchObject({ name: 'Speaker 1', source: 'cluster' })
@@ -152,7 +208,7 @@ describe('voiceprints are saved only after the user opts in', () => {
     expect(readdirSync(dir)).toEqual([])
   })
 
-  it('keeps the voices of a store from an earlier version (migrated to the sealed file) and still names them', async () => {
+  it('keeps the voices of a store from an earlier version (migrated to the sealed file) but does not name them', async () => {
     const store = join(dir, 'voiceprints.json')
     const earlier = JSON.stringify({
       version: 1,
@@ -161,10 +217,11 @@ describe('voiceprints are saved only after the user opts in', () => {
     writeFileSync(store, earlier)
     const id = withoutOptIn()
 
-    expect(await id.labelWindow(windowFor(2))).toMatchObject({ name: 'Jane Doe', source: 'profile' })
+    // Not yet decided, so dormant: the voice is a plain Speaker N, even with the earlier version's settings.
+    expect(await id.labelWindow(windowFor(2))).toMatchObject({ name: 'Speaker 1', source: 'cluster' })
     expect(await id.enroll('Jane Doe', [windowFor(2)])).toBe(false)
     for (let i = 0; i < 3; i++) await id.labelWindow(windowFor(5))
-    expect(id.autoEnrollFromLabeledWindows([{ clusterLabel: 'Speaker 1', name: 'Bob Smith' }])).toBe(0)
+    expect(id.autoEnrollFromLabeledWindows([{ clusterLabel: 'Speaker 2', name: 'Bob Smith' }])).toBe(0)
     expect(id.listProfiles()).toEqual([{ name: 'Jane Doe', samples: 4 }])
     // The clear file is gone; its voices live on in the sealed file (details: the migration suite below).
     expect(existsSync(store)).toBe(false)
@@ -181,35 +238,41 @@ describe('voiceprints are sealed at rest (SEC M5)', () => {
   })
 
   it('never writes a voiceprint as clear JSON', async () => {
-    await makeId(dir).enroll('Jane Doe', [windowFor(2)])
+    await learnOwnerPrint(dir)
     expect(existsSync(clearStore())).toBe(false)
+    expect(existsSync(sealedStore())).toBe(true)
     const raw = readFileSync(sealedStore(), 'utf8')
-    expect(raw).not.toContain('Jane Doe')
     expect(raw).not.toContain('centroid')
-    expect(makeId(dir).listProfiles()).toEqual([{ name: 'Jane Doe', samples: 1 }])
+    expect(raw).not.toContain('modelSha')
+    const fresh = makeId(dir)
+    await flush()
+    expect(fresh.ownerVoiceStatus()).toBe('learned')
   })
 
-  it('migrates an old clear store once: sealed copy written, clear file removed, voices kept', () => {
+  it('migrates an old clear store once: sealed copy written, clear file removed, voices kept', async () => {
     writeFileSync(clearStore(), clear)
     const id = makeId(dir)
+    await flush()
     expect(id.listProfiles()).toEqual([{ name: 'Jane Doe', samples: 4 }])
     expect(existsSync(clearStore())).toBe(false)
     expect(testSeal.decrypt(readFileSync(sealedStore()))).toContain('Jane Doe')
     expect(makeId(dir).listProfiles()).toEqual([{ name: 'Jane Doe', samples: 4 }])
   })
 
-  it('migrates at construction, before any voice is heard', () => {
+  it('migrates at construction, before any voice is heard', async () => {
     writeFileSync(clearStore(), clear)
     makeId(dir)
+    await flush()
     expect(existsSync(clearStore())).toBe(false)
     expect(existsSync(sealedStore())).toBe(true)
   })
 
-  it('keeps the clear file when it cannot be sealed (fails closed to the old behaviour, never loses voices)', () => {
+  it('keeps the clear file when it cannot be sealed (fails closed to the old behaviour, never loses voices)', async () => {
     writeFileSync(clearStore(), clear)
     const id = createSpeakerId({
       createExtractor: fakeExtractor,
       storePath: () => clearStore(),
+      modelSha: async () => TEST_SHA,
       seal: {
         encrypt: () => {
           throw new Error('no key')
@@ -217,6 +280,7 @@ describe('voiceprints are sealed at rest (SEC M5)', () => {
         decrypt: testSeal.decrypt
       }
     })
+    await flush()
     expect(id.listProfiles()).toEqual([{ name: 'Jane Doe', samples: 4 }])
     expect(existsSync(clearStore())).toBe(true)
     expect(existsSync(sealedStore())).toBe(false)
@@ -226,7 +290,8 @@ describe('voiceprints are sealed at rest (SEC M5)', () => {
     const id = createSpeakerId({
       createExtractor: fakeExtractor,
       storePath: () => clearStore(),
-      canSaveVoiceprints: () => true,
+      ownerVoiceConsented: () => true,
+      modelSha: async () => TEST_SHA,
       seal: {
         encrypt: () => {
           throw new Error('no key')
@@ -234,16 +299,19 @@ describe('voiceprints are sealed at rest (SEC M5)', () => {
         decrypt: testSeal.decrypt
       }
     })
-    await id.enroll('Jane Doe', [windowFor(2)])
+    id.createSession('live:own')
+    for (let i = 0; i < 3; i++) await id.observeSessionOperatorWindow('live:own', windowFor(3), 'live')
+    expect(id.snapshotSession('live:own')).not.toBeNull()
     expect(readdirSync(dir)).toEqual([])
   })
 
   it('removes a stale clear file when the sealed store already exists', async () => {
-    await makeId(dir).enroll('Jane Doe', [windowFor(2)])
+    await learnOwnerPrint(dir)
     writeFileSync(clearStore(), clear)
-    makeId(dir)
+    const id = makeId(dir)
+    await flush()
     expect(existsSync(clearStore())).toBe(false)
-    expect(makeId(dir).listProfiles()).toEqual([{ name: 'Jane Doe', samples: 1 }])
+    expect(id.ownerVoiceStatus()).toBe('learned')
   })
 })
 
@@ -304,16 +372,17 @@ describe('echo defense — operator buffer + THEM-window echo detection', () => 
     expect((await id.labelWindow(windowFor(3)))?.echo).toBeFalsy()
   })
 
-  it('resetSession flushes a well-populated operator buffer into a persisted profile (meeting boundary)', async () => {
+  it('resetSession learns the consenting owner from a well-populated mic buffer (meeting boundary)', async () => {
     const id = makeId(dir)
     await id.observeOperatorWindow(windowFor(3))
     await id.observeOperatorWindow(windowFor(3))
     await id.observeOperatorWindow(windowFor(3))
     id.resetSession()
-    // Internal-only: the operator's own voiceprint never shows up as a "person" a user could see/delete.
+    // Internal-only: the owner's own voiceprint never shows up as a "person" a user could see/delete.
     const fresh = makeId(dir)
     expect(fresh.listProfiles()).toEqual([])
-    expect(await fresh.labelWindow(windowFor(3))).toMatchObject({ echo: true })
+    expect(await fresh.labelWindow(windowFor(3))).toMatchObject({ echo: true, isOwner: true })
+    expect(fresh.ownerVoiceStatus()).toBe('learned')
   })
 
   it('does not persist an operator profile from a too-short session (quality gate)', async () => {
@@ -364,7 +433,7 @@ describe('echo defense — operator buffer + THEM-window echo detection', () => 
           })
       }),
       storePath: () => join(dir, 'voiceprints.json'),
-      canSaveVoiceprints: () => true
+      ownerVoiceConsented: () => true
     })
 
     const observation = id.observeOperatorWindow(windowFor(2))
@@ -400,7 +469,7 @@ describe('echo defense — operator buffer + THEM-window echo detection', () => 
           })
       }),
       storePath: () => join(dir, 'voiceprints.json'),
-      canSaveVoiceprints: () => true
+      ownerVoiceConsented: () => true
     })
 
     const label = id.labelWindow(windowFor(1))
@@ -443,9 +512,9 @@ describe('echo defense — operator buffer + THEM-window echo detection', () => 
     await expect(id.labelWindow(windowFor(2))).resolves.toMatchObject({ name: 'Speaker 1' })
   })
 
-  it('discardSession preserves profiles that were already stored', async () => {
+  it('discardSession preserves voices that were already stored', async () => {
+    seedStore(dir, [{ label: 'Jane Doe', axis: 2 }])
     const id = makeId(dir)
-    await id.enroll('Jane Doe', [windowFor(2)])
 
     id.discardSession()
 
@@ -453,15 +522,14 @@ describe('echo defense — operator buffer + THEM-window echo detection', () => 
   })
 })
 
-describe('autoEnrollFromLabeledWindows — Teams-VTT auto-enrollment flywheel (P2 §3.4)', () => {
-  it('folds a well-populated live cluster into a permanent voiceprint under the resolved name', async () => {
+describe('autoEnrollFromLabeledWindows: a resolved name never becomes a voiceprint (ISSUES 12:03, 12:06)', () => {
+  it('refuses a well-populated live cluster: nothing is enrolled and the voice stays Speaker N', async () => {
     const id = makeId(dir)
     for (let i = 0; i < 4; i++) await id.labelWindow(windowFor(2)) // populates the "Speaker 1" embedding buffer
     const enrolled = id.autoEnrollFromLabeledWindows([{ clusterLabel: 'Speaker 1', name: 'Jane Doe' }])
-    expect(enrolled).toBe(1)
-    expect(id.listProfiles()).toEqual([{ name: 'Jane Doe', samples: 4 }])
-    // The very next window from the same voice is now recognized by profile, not by cluster.
-    expect(await id.labelWindow(windowFor(2))).toMatchObject({ name: 'Jane Doe', source: 'profile' })
+    expect(enrolled).toBe(0)
+    expect(id.listProfiles()).toEqual([])
+    expect(await id.labelWindow(windowFor(2))).toMatchObject({ name: 'Speaker 1', source: 'cluster' })
   })
 
   it('skips a cluster below the quality gate (fewer than 3 buffered windows)', async () => {
@@ -483,7 +551,7 @@ describe('autoEnrollFromLabeledWindows — Teams-VTT auto-enrollment flywheel (P
     expect(id.autoEnrollFromLabeledWindows([{ clusterLabel: 'Speaker 1', name: '   ' }])).toBe(0)
   })
 
-  it('returns the count of names actually enrolled across several pairs', async () => {
+  it('enrols nobody across several pairs', async () => {
     const id = makeId(dir)
     for (let i = 0; i < 4; i++) await id.labelWindow(windowFor(2)) // "Speaker 1"
     for (let i = 0; i < 4; i++) await id.labelWindow(windowFor(5)) // "Speaker 2"
@@ -491,8 +559,8 @@ describe('autoEnrollFromLabeledWindows — Teams-VTT auto-enrollment flywheel (P
       { clusterLabel: 'Speaker 1', name: 'Jane Doe' },
       { clusterLabel: 'Speaker 2', name: 'Bob Smith' }
     ])
-    expect(enrolled).toBe(2)
-    expect(new Set(id.listProfiles().map((p) => p.name))).toEqual(new Set(['Jane Doe', 'Bob Smith']))
+    expect(enrolled).toBe(0)
+    expect(id.listProfiles()).toEqual([])
   })
 })
 

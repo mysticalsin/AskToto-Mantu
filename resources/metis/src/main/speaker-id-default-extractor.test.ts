@@ -35,7 +35,11 @@ const window = (): Float32Array => new Float32Array(16_000 * 4).fill(0.5)
 
 function makeId() {
   const dir = mkdtempSync(join(tmpdir(), 'speaker-id-latch-'))
-  const id = createSpeakerId({ storePath: () => join(dir, 'voiceprints.json'), canSaveVoiceprints: () => true })
+  const id = createSpeakerId({
+    storePath: () => join(dir, 'voiceprints.json'),
+    ownerVoiceConsented: () => true,
+    modelSha: async () => 'a'.repeat(64)
+  })
   return { id, cleanup: () => rmSync(dir, { recursive: true, force: true }) }
 }
 

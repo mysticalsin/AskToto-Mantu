@@ -32,6 +32,7 @@ function otherPerson(): Float32Array {
   return v
 }
 
+const TEST_SHA = 'f'.repeat(64)
 let dir: string
 const encrypt = vi.fn((text: string) => Buffer.from(text, 'utf8'))
 const seal = { encrypt, decrypt: (buf: Buffer) => buf.toString('utf8') }
@@ -42,22 +43,17 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
-function makeId(
-  options: {
-    save?: boolean
-    locked?: boolean
-    dir?: string
-    compute?: (samples: Float32Array) => Promise<Float32Array | null>
-  } = {}
-) {
+/** Consent and Voice memory are on: the most permissive settings, so a test that still saves nothing proves the policy. */
+function makeId(options: { dir?: string; compute?: (samples: Float32Array) => Promise<Float32Array | null> } = {}) {
   return createSpeakerId({
     createExtractor: () => ({
       compute: options.compute ?? (async (samples) => (samples.length ? embeddingFor(Math.round(samples[0])) : null))
     }),
     storePath: () => join(options.dir ?? dir, 'voiceprints.json'),
     seal,
-    canSaveVoiceprints: () => options.save ?? true,
-    explicitSaveBlocked: () => options.locked ?? false
+    ownerVoiceConsented: () => true,
+    voiceMemoryOn: () => true,
+    modelSha: async () => TEST_SHA
   })
 }
 
@@ -110,9 +106,9 @@ describe('renaming a speaker of a live meeting', () => {
   })
 })
 
-describe('remembering a renamed voice', () => {
-  it('without the rename tick writes nothing while saving voiceprints is off', async () => {
-    const id = makeId({ save: false })
+describe('renaming never remembers a voice (ISSUES 12:03, 12:06: only the owner is ever saved)', () => {
+  it('without the rename tick writes nothing and carries no reason', async () => {
+    const id = makeId()
     id.createSession('live:1')
     await windows(id, 'live:1', [0, 0, 0])
     expect(id.renameSessionSpeaker('live:1', 'Speaker 1', 'Jane Doe', false)).toEqual({ ok: true, remembered: false })
@@ -121,79 +117,30 @@ describe('remembering a renamed voice', () => {
     expect(id.listProfiles()).toEqual([])
   })
 
-  it('remembers exactly the one voice the user ticked even while saving voiceprints is off', async () => {
-    const id = makeId({ save: false })
+  it('the rename tick is answered, not honoured: no voice is saved, with any number of windows', async () => {
+    const id = makeId()
     id.createSession('live:1')
     await windows(id, 'live:1', [0, 0, 1, 1])
-    expect(id.renameSessionSpeaker('live:1', 'Speaker 1', 'Jane Doe', true)).toEqual({ ok: true, remembered: true })
-    expect(id.listProfiles()).toEqual([{ name: 'Jane Doe', samples: 2 }]) // the other voice is not saved
-  })
-
-  it('a voice ticked with one window is still remembered at close while saving voiceprints is off', async () => {
-    const id = makeId({ save: false })
-    id.createSession('live:1')
-    await windows(id, 'live:1', [0])
-    id.renameSessionSpeaker('live:1', 'Speaker 1', 'Jane Doe', true)
+    expect(id.renameSessionSpeaker('live:1', 'Speaker 1', 'Jane Doe', true)).toEqual({
+      ok: true,
+      remembered: false,
+      reason: 'others-not-remembered'
+    })
     await windows(id, 'live:1', [0])
     expect(id.snapshotSession('live:1')).not.toBeNull()
-    expect(id.listProfiles()).toEqual([{ name: 'Jane Doe', samples: 2 }])
+    expect(id.listProfiles()).toEqual([])
+    expect(encrypt).not.toHaveBeenCalled()
   })
 
-  it('a remembered voice does not switch automatic enrolment on: other names are still not saved', async () => {
-    const id = makeId({ save: false })
+  it('a ticked rename does not switch automatic enrolment on: other names are still not saved', async () => {
+    const id = makeId()
     id.createSession('live:1')
     await windows(id, 'live:1', [0, 0, 1, 1, 1])
     id.renameSessionSpeaker('live:1', 'Speaker 1', 'Jane Doe', true)
     const snapshot = id.snapshotSession('live:1')
     expect(snapshot).not.toBeNull()
     if (snapshot) expect(id.enrollFromSnapshot(snapshot, [{ clusterLabel: 'Speaker 2', name: 'Alex Test' }])).toBe(0)
-    expect(id.listProfiles()).toEqual([{ name: 'Jane Doe', samples: 2 }])
-  })
-
-  it('a managed lock on saving wins over the tick: nothing is saved or queued, the answer is saving-off', async () => {
-    const id = makeId({ save: false, locked: true })
-    id.createSession('live:1')
-    await windows(id, 'live:1', [0, 0])
-    expect(id.renameSessionSpeaker('live:1', 'Speaker 1', 'Jane Doe', true)).toEqual({
-      ok: true,
-      remembered: false,
-      reason: 'saving-off'
-    })
-    await windows(id, 'live:1', [0])
-    expect(id.snapshotSession('live:1')).not.toBeNull()
-    expect(encrypt).not.toHaveBeenCalled()
     expect(id.listProfiles()).toEqual([])
-  })
-
-  it('a managed lock that is not blocking saving does not stop the tick', async () => {
-    const id = makeId({ save: true, locked: false })
-    id.createSession('live:1')
-    await windows(id, 'live:1', [0, 0])
-    expect(id.renameSessionSpeaker('live:1', 'Speaker 1', 'Jane Doe', true)).toEqual({ ok: true, remembered: true })
-  })
-
-  it('enrols at once when at least two windows back the voice', async () => {
-    const id = makeId()
-    id.createSession('live:1')
-    await windows(id, 'live:1', [0, 0])
-    expect(id.renameSessionSpeaker('live:1', 'Speaker 1', 'Jane Doe', true)).toEqual({ ok: true, remembered: true })
-    expect(id.listProfiles()).toEqual([{ name: 'Jane Doe', samples: 2 }])
-  })
-
-  it('with one window says more speech is needed, and enrols at close once a second window arrived', async () => {
-    const id = makeId()
-    id.createSession('live:1')
-    await windows(id, 'live:1', [0])
-    expect(id.renameSessionSpeaker('live:1', 'Speaker 1', 'Jane Doe', true)).toEqual({
-      ok: true,
-      remembered: false,
-      reason: 'need-more-speech'
-    })
-    expect(id.listProfiles()).toEqual([])
-
-    await windows(id, 'live:1', [0])
-    expect(id.snapshotSession('live:1')).not.toBeNull()
-    expect(id.listProfiles()).toEqual([{ name: 'Jane Doe', samples: 2 }])
   })
 
   it('never enrols a voice with fewer than two windows, not even at close', async () => {
@@ -206,7 +153,7 @@ describe('remembering a renamed voice', () => {
     expect(encrypt).not.toHaveBeenCalled()
   })
 
-  it('labels the voice by name, as a saved profile, in a later meeting', async () => {
+  it('does not know the voice by name in a later meeting: it is a plain Speaker N again', async () => {
     const id = makeId()
     id.createSession('live:1')
     await windows(id, 'live:1', [0, 0])
@@ -214,8 +161,8 @@ describe('remembering a renamed voice', () => {
 
     expect(id.createSession('live:2')).toBe(true)
     const [again, other] = await windows(id, 'live:2', [0, 1])
-    expect(again).toMatchObject({ name: 'Jane Doe', source: 'profile' })
-    expect(other).toMatchObject({ name: 'Speaker 1', source: 'cluster' })
+    expect(again).toMatchObject({ name: 'Speaker 1', source: 'cluster' })
+    expect(other).toMatchObject({ name: 'Speaker 2', source: 'cluster' })
   })
 
   it('discarding the session clears the names and queued voices, so nothing is written later', async () => {
@@ -233,14 +180,12 @@ describe('remembering a renamed voice', () => {
     expect(id.listProfiles()).toEqual([])
   })
 
-  it('does not merge a voice that already belongs to a different saved name', async () => {
+  it('enrol refuses every name, so no voice can be filed under a name by hand either', async () => {
     const id = makeId()
     id.createSession('live:1')
     await windows(id, 'live:1', [0, 0])
-    await id.enroll('Alex Test', [windowFor(0), windowFor(0)])
-
-    expect(id.renameSessionSpeaker('live:1', 'Speaker 1', 'Jane Doe', true)).toEqual({ ok: true, remembered: false })
-    expect(id.listProfiles()).toEqual([{ name: 'Alex Test', samples: 2 }])
+    expect(await id.enroll('Alex Test', [windowFor(0), windowFor(0)])).toBe(false)
+    expect(id.listProfiles()).toEqual([])
   })
 })
 
@@ -263,23 +208,12 @@ describe('prints of a live meeting', () => {
     expect(id.exportSessionPrints('live:404')).toEqual([])
   })
 
-  it('enrols from kept prints only with at least two embeddings and the opt-in', () => {
+  it('never enrols from kept prints, whatever the name or the number of embeddings', () => {
     const id = makeId()
     const two = [embeddingFor(3), embeddingFor(3)]
     expect(id.enrollFromPrints('Jane Doe', [embeddingFor(3)])).toBe(false)
-    expect(id.enrollFromPrints('Jane Doe', two)).toBe(true)
-    expect(id.listProfiles()).toEqual([{ name: 'Jane Doe', samples: 2 }])
-
-    const off = makeId({ save: false, dir: mkdtempSync(join(tmpdir(), 'speaker-id-rename-off-')) })
-    expect(off.enrollFromPrints('Jane Doe', two)).toBe(false)
-    expect(off.listProfiles()).toEqual([])
-  })
-
-  it('refuses prints that already belong to a different saved name', async () => {
-    const id = makeId()
-    await id.enroll('Alex Test', [windowFor(3), windowFor(3)])
-    expect(id.enrollFromPrints('Jane Doe', [embeddingFor(3), embeddingFor(3)])).toBe(false)
-    expect(id.listProfiles()).toEqual([{ name: 'Alex Test', samples: 2 }])
+    expect(id.enrollFromPrints('Jane Doe', two)).toBe(false)
+    expect(id.listProfiles()).toEqual([])
   })
 })
 
