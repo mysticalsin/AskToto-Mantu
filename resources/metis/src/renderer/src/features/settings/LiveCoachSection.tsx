@@ -16,7 +16,6 @@ export function LiveCoachSection({
   orgCoachingOff: boolean
 }): JSX.Element {
   const copy = LIVE_COACH_COPY.settings
-  const toggleLocked = orgCoachingOff || settings.managedKeys.includes('liveCoach')
   const intensityLocked = orgCoachingOff || !settings.liveCoach || settings.managedKeys.includes('liveCoachIntensity')
   return (
     <Section title={copy.title} desc={copy.description} icon={Radio}>
@@ -27,7 +26,7 @@ export function LiveCoachSection({
         label={copy.toggle}
         on={settings.liveCoach}
         onChange={(on) => patch({ liveCoach: on })}
-        disabled={toggleLocked}
+        disabled={orgCoachingOff || settings.managedKeys.includes('liveCoach')}
       />
       <fieldset disabled={intensityLocked} className="m-0 flex flex-col gap-1 border-0 px-1 py-2">
         <legend className="flex items-center gap-2 p-0 text-[13px] text-[color:var(--cl-foreground)]">

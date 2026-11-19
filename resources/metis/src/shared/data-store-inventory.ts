@@ -33,6 +33,7 @@ export type DataStoreId =
   | 'graph'
   | 'assistants'
   | 'user-memory'
+  | 'live-coach-consent'
   | 'onboarding-interview'
   | 'suggestions'
   | 'routines'
@@ -390,6 +391,19 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     names: ['user-memory'],
     owner: 'lifecycle/user-memory-wiring.ts',
     partitionPaths: ['user-memory/{pid}.um1']
+  }),
+  row({
+    id: 'live-coach-consent',
+    label: 'Live coach consent decisions',
+    dataClass: 'memory',
+    location: 'user-data',
+    encryptedAtRest: 'always',
+    scope: 'owner-partition',
+    phase: 3,
+    recreatedBy: ['live coach consent answer'],
+    names: ['live-coach'],
+    owner: 'features/live-coach/consent-store.ts',
+    partitionPaths: ['live-coach/{pid}.bin']
   }),
   row({
     id: 'context-snapshots',

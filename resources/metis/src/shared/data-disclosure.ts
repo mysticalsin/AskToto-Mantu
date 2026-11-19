@@ -224,6 +224,20 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     evidence: ['src/main/lifecycle/assistants-wiring']
   },
   {
+    id: 'live-coach-consent',
+    kind: 'personal',
+    title: 'Live coach consent',
+    reads: 'Whether you accepted or refused the live coach for each meeting.',
+    storedAt: 'Métis app data on this Mac, sealed, one file for each signed-in owner.',
+    privacyClass: 'P2',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: NOT_YET_STATED,
+    howToDelete: 'Erase in Settings › Meetings › Your data removes it together with the rest of your data.',
+    userDataEntries: ['live-coach'],
+    evidence: ['src/main/features/live-coach/consent-store']
+  },
+  {
     id: 'onboarding-interview',
     kind: 'personal',
     title: 'Onboarding interview',

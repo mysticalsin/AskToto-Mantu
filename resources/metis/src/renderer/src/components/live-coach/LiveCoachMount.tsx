@@ -87,7 +87,9 @@ export function LiveCoachMount({
 }: LiveCoachMountProps): JSX.Element | null {
   const { state } = coach
   if (!listening || stopping || minimized) return null
-  if (coach.consentNeeded) return <CoachConsentGate onAccept={() => {}} onRefuse={() => {}} />
+  if (coach.consentNeeded) {
+    return <CoachConsentGate onAccept={() => coach.answerConsent(true)} onRefuse={() => coach.answerConsent(false)} />
+  }
   if (state.status === 'off') return null
   return (
     <section aria-label={LIVE_COACH_COPY.settings.title} className="no-drag flex w-full flex-col gap-2">

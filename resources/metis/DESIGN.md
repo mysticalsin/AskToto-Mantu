@@ -205,6 +205,7 @@ Home is the one window that composes the person's assistants, conversations and 
 Short private cues while the user records a call. The engine is pure and reads the transcript lines the overlay already holds; `src/shared/live-coach/copy.ts` is the single source of every string below.
 
 - **Placement.** Right-edge presentation: a dock panel on the right edge with the cue card, the next question and the follow-ups line. Top presentation: a one-line strip at the top, the chip and the line to say, that expands the same panel below it (`aria-expanded`); Used it and Skip appear once it is expanded. Both live inside the overlay window, so they follow Hide from screen capture. No new window, no new view.
+- **Consent.** Once per meeting, before anything else, the panel asks one question with two buttons, Accept and Refuse. They are the same element with the same classes and size, and neither is primary. While the question shows, nothing else renders and the coach does nothing: no tick, no cue, no model check. Refuse keeps the coach silent for that meeting; the next meeting asks again. Main enforces it, so a model check without a recorded Accept answers unavailable. The wording is a placeholder until the owner approves the legal text.
 - **Simplicity.** The checklist, the stage, the talk ratio and the captured items are never shown during a call. They pick the next line and feed the scorecard.
 - **One cue.** At most one cue card is visible: a chip, the line to say in quotes, and a short why. It lives 20 s, or until Used it or Skip. The gap between two cues depends on the level: Strict 10 s, Standard 30 s, Gentle 60 s. No level goes under 5 s or over 60 s, and a visible cue gives way when the next one is due. The model check runs every 5 s (Strict), 10 s (Standard) or 15 s (Gentle), never while the previous check is still running. Two Skips on one cue type mute that type for the meeting.
 - **Next question.** One fixed question for the first item the coach has checked and found still open, never an item it could not check and never the one the visible cue already asks. It shows under Then ask, or under Next question when no cue is visible.
@@ -242,6 +243,7 @@ Copy, English in this release:
 | Paused, transcript | Coach paused: transcript unavailable. Cues come back when the transcript does. |
 | Paused, quiet | Cues are held while Quiet mode is on. |
 | Paused, user | Cues paused. (button: Resume) |
+| Consent (placeholder) | Use the live coach for this meeting? (buttons: Accept / Refuse) |
 | Pause control | Pause cues |
 | Model off | AI checks are off right now. Pace and clarity cues still work. |
 | Lock | Only you can see this. |

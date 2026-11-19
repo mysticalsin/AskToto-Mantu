@@ -5,6 +5,14 @@ import {
   type CoachAnalyzeResult,
   type CoachOrgStatus
 } from '@shared/live-coach/analysis'
+import {
+  ConsentGetRequestSchema,
+  ConsentSetRequestSchema,
+  coachMayRun,
+  meetingKeyOf,
+  type ConsentReply,
+  type ConsentState
+} from '@shared/live-coach/consent'
 import type { createCoachAnalyzeFn } from '../features/live-coach/coach-call'
 import type { AuthorizeSender, SenderEventLike } from './sender-auth'
 
@@ -17,28 +25,35 @@ export interface LiveCoachIpcDependencies {
   coachingAllowed(): boolean
   /** True only when the organisation's policy is readable and turns coaching off. */
   coachingOff(): boolean
-  consent: unknown
+  /** The person's decision for one meeting. An unreadable store answers `unset`. */
+  consent: {
+    get(meetingKey: string): Promise<ConsentState>
+    set(meetingKey: string, state: 'accepted' | 'refused'): Promise<boolean>
+  }
 }
 
 const UNAVAILABLE: CoachAnalyzeResult = { kind: 'unavailable' }
+const UNSET: ConsentReply = { state: 'unset' }
 
 /**
- * The renderer's seam to the live coach model check. Order: sender, sign-in, the organisation's switch, a strict payload.
- * Every refusal answers `unavailable`, so the coach falls back to its local cues. One check runs per sender: a new
- * request aborts the one before it. Meeting text is never logged.
+ * The renderer's seam to the live coach model check and its consent. Order: owner sender, sign-in, the organisation's
+ * switch, a strict payload, then the person's consent for that meeting. Every refusal answers `unavailable`, so the
+ * coach falls back to nothing at all. One check runs per sender: a new request aborts the one before it. Meeting text
+ * is never logged.
  */
 export function registerLiveCoachIpc(deps: LiveCoachIpcDependencies): void {
   const inFlight = new Map<number, AbortController>()
-  deps.ipcMain.handle(LIVE_COACH_IPC.analyze, async (event: IpcMainInvokeEvent, raw: unknown) => {
+  const owner = (event: IpcMainInvokeEvent, surface: string): SenderEventLike => {
     const sender = event as unknown as SenderEventLike
-    deps.authorizeSender(sender, {
-      surface: 'live-coach.analyze',
-      requireOwner: false,
-      allowedFrames: 'main-window-top'
-    })
+    deps.authorizeSender(sender, { surface, requireOwner: true, allowedFrames: 'main-window-top' })
+    return sender
+  }
+  deps.ipcMain.handle(LIVE_COACH_IPC.analyze, async (event: IpcMainInvokeEvent, raw: unknown) => {
+    const sender = owner(event, 'live-coach.analyze')
     if (!deps.requireAuth() || !deps.coachingAllowed()) return UNAVAILABLE
     const parsed = CoachAnalyzeRequestSchema.safeParse(raw)
     if (!parsed.success) return UNAVAILABLE
+    if (!coachMayRun(await deps.consent.get(meetingKeyOf(parsed.data.meetingStartedAt)))) return UNAVAILABLE
     const id = sender.sender.id
     inFlight.get(id)?.abort()
     const controller = new AbortController()
@@ -59,6 +74,18 @@ export function registerLiveCoachIpc(deps: LiveCoachIpcDependencies): void {
     })
     return { coachingOff: deps.coachingOff() }
   })
-  deps.ipcMain.handle(LIVE_COACH_IPC.consentGet, async () => ({ state: 'unset' }))
-  deps.ipcMain.handle(LIVE_COACH_IPC.consentSet, async () => ({ state: 'unset' }))
+  deps.ipcMain.handle(LIVE_COACH_IPC.consentGet, async (event: IpcMainInvokeEvent, raw: unknown) => {
+    owner(event, 'live-coach.consent-get')
+    const parsed = ConsentGetRequestSchema.safeParse(raw)
+    if (!deps.requireAuth() || !parsed.success) return UNSET
+    return { state: await deps.consent.get(parsed.data.meetingKey) } satisfies ConsentReply
+  })
+  deps.ipcMain.handle(LIVE_COACH_IPC.consentSet, async (event: IpcMainInvokeEvent, raw: unknown) => {
+    owner(event, 'live-coach.consent-set')
+    const parsed = ConsentSetRequestSchema.safeParse(raw)
+    if (!deps.requireAuth() || !deps.coachingAllowed() || !parsed.success) return UNSET
+    const { meetingKey, state } = parsed.data
+    if (!(await deps.consent.set(meetingKey, state))) return UNSET
+    return { state: await deps.consent.get(meetingKey) } satisfies ConsentReply
+  })
 }

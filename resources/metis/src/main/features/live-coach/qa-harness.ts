@@ -12,15 +12,29 @@ export { QA_CHANNELS } from '../../ipc/live-coach-qa-ipc'
 export type { QaHarnessState, QaLine, ShareSignal }
 
 export interface QaHarness extends QaControls {
+  /** Registers the `live-coach-qa:*` channels. */
   register(deps: { ipcMain: Pick<IpcMain, 'handle'>; authorizeSender: AuthorizeSender; requireAuth(): boolean }): void
 }
 
+/**
+ * QA only. Loaded by dynamic import in an unpackaged build started with the harness flag, never otherwise. Lines are
+ * data: nothing here is logged, and a seeded fixture is kept in memory only, so no profile on disk can be touched.
+ */
 export function createQaHarness(): QaHarness {
+  let lines: readonly QaLine[] = []
+  let seeded = false
+  let share: ShareSignal = 'unknown'
   const harness: QaHarness = {
-    feedTranscript() {},
-    seedBrain() {},
-    setShareSignal() {},
-    state: () => ({ lines: [], seeded: false, share: 'unknown' }),
+    feedTranscript(next) {
+      lines = next.map((l) => ({ speaker: l.speaker, text: l.text, t: l.t }))
+    },
+    seedBrain() {
+      seeded = true
+    },
+    setShareSignal(signal) {
+      share = signal
+    },
+    state: () => ({ lines, seeded, share }),
     register: (deps) => registerLiveCoachQaIpc({ ...deps, controls: harness })
   }
   return harness

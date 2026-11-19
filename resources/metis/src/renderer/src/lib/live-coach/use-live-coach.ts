@@ -9,6 +9,7 @@ import {
   initialCoachState,
   markModelUnavailable
 } from '@shared/live-coach/engine'
+import { type ConsentState, coachMayRun, meetingKeyOf } from '@shared/live-coach/consent'
 import { speechLines } from '@shared/live-coach/pace'
 import { CHECKLIST_ITEMS, INTENSITY } from '@shared/live-coach/types'
 import type { TranscriptLine } from '@shared/transcript-line'
@@ -44,12 +45,15 @@ const freshChecks = (): Checks => ({
 const modelReady = (s: CoachSettings | null): boolean =>
   s !== null && (s.providerReady === true || s.localSuggestReady === true || s.localFallbackReady === true)
 
+const NOT_ASKED: CoachState = { ...initialCoachState(), status: 'off' }
+
 export interface LiveCoachApi {
   state: CoachState
   done(): void
   notUseful(): void
   togglePause(): void
   userPaused: boolean
+  /** The coach is on and this meeting has no recorded yes or no yet: the consent gate shows and nothing else does. */
   consentNeeded: boolean
   answerConsent(accepted: boolean): void
 }
@@ -93,14 +97,25 @@ function shown(s: CoachState): string {
 }
 
 /**
- * Runs the coach engine once a second while recording. The cues are local rules. A model check on the cheap tier runs
- * every 5 to 15 s (by level) to tick the checklist and fill the capture list; when it cannot, the local cues keep working.
+ * Runs the coach engine once a second while recording, but only after the person said yes for this meeting: until
+ * then (and after a no) there is no tick, no cue and no model check. The cues are local rules. A model check on the
+ * cheap tier runs every 5 to 15 s (by level) to tick the checklist and fill the capture list; when it cannot, the
+ * local cues keep working.
  */
 export function useLiveCoach(i: LiveCoachInput): LiveCoachApi {
   const [state, setState] = useState<CoachState>(initialCoachState)
   const [userPaused, setUserPaused] = useState(false)
+  /** `loading` until main has answered for this meeting, so a decision already recorded never flashes the gate. */
+  const [consent, setConsent] = useState<ConsentState | 'loading'>('loading')
   const input = useRef(i)
   input.current = i
+  const consentRef = useRef<ConsentState | 'loading'>(consent)
+  consentRef.current = consent
+  const meetingStart = useRef(0)
+  /** Bumped when listening starts or stops, so an answer from an earlier meeting is dropped. */
+  const meeting = useRef(0)
+  const enabled = coachEnabled(i.settings, i.orgCoachingOff)
+  const accepted = consent === 'accepted'
   const current = useRef(state)
   const paused = useRef(false)
   const quiet = useRef(true)
@@ -120,7 +135,7 @@ export function useLiveCoach(i: LiveCoachInput): LiveCoachApi {
     (now: number): void => {
       const cur = input.current
       const before = current.current
-      if (before.status === 'off') return
+      if (before.status === 'off' || !coachMayRun(consentRef.current as ConsentState)) return
       if (!modelReady(cur.settings)) {
         if (!before.modelAttempted) publish(markModelUnavailable(before))
         return
@@ -169,13 +184,14 @@ export function useLiveCoach(i: LiveCoachInput): LiveCoachApi {
         publish(markModelUnavailable(current.current))
       }
       void window.toto.liveCoach
-        .analyze({ meetingStartedAt: cur.meetingStartMs || startedAt.current, lines: sent, open })
+        .analyze({ meetingStartedAt: meetingStart.current, lines: sent, open })
         .then(finish, () => finish({ kind: 'failed' }))
     },
     [publish]
   )
 
   const step = useCallback((): void => {
+    if (!coachMayRun(consentRef.current as ConsentState)) return
     const cur = input.current
     const now = Date.now()
     const next = coachStep(current.current, {
@@ -210,6 +226,32 @@ export function useLiveCoach(i: LiveCoachInput): LiveCoachApi {
     }
   }, [publish, check])
 
+  // A new meeting starts with no answer. The start time pinned here is the consent key and what each model check sends.
+  useEffect(() => {
+    meeting.current += 1
+    setConsent('loading')
+    if (!i.listening) return
+    startedAt.current = Date.now()
+    meetingStart.current = input.current.meetingStartMs || startedAt.current
+  }, [i.listening])
+
+  useEffect(() => {
+    if (!i.listening || !enabled) return
+    const mine = meeting.current
+    let live = true
+    void window.toto.liveCoach.consentGet(meetingKeyOf(meetingStart.current)).then(
+      (answer) => {
+        if (live && meeting.current === mine) setConsent(answer)
+      },
+      () => {
+        if (live && meeting.current === mine) setConsent('unset')
+      }
+    )
+    return () => {
+      live = false
+    }
+  }, [i.listening, enabled])
+
   useEffect(() => {
     // Also runs when stop starts, so the idle bar never shows the last meeting's coach state.
     const fresh = initialCoachState()
@@ -218,10 +260,9 @@ export function useLiveCoach(i: LiveCoachInput): LiveCoachApi {
     setState(fresh)
     paused.current = false
     setUserPaused(false)
-    if (!i.listening) return
+    if (!i.listening || !accepted) return
     quiet.current = true
     offered.current = false
-    startedAt.current = Date.now()
     let live = true
     const readQuiet = (): void => {
       void window.toto
@@ -241,7 +282,7 @@ export function useLiveCoach(i: LiveCoachInput): LiveCoachApi {
       run.current += 1
       clearInterval(timer)
     }
-  }, [i.listening, step])
+  }, [i.listening, accepted, step])
 
   const feedback = useCallback(
     (verdict: 'done' | 'not-useful'): void => {
@@ -258,8 +299,21 @@ export function useLiveCoach(i: LiveCoachInput): LiveCoachApi {
     step()
   }, [step])
 
+  const answerConsent = useCallback((yes: boolean): void => {
+    const mine = meeting.current
+    void window.toto.liveCoach.consentSet(meetingKeyOf(meetingStart.current), yes ? 'accepted' : 'refused').then(
+      (answer) => {
+        if (meeting.current === mine) setConsent(answer)
+      },
+      () => {}
+    )
+  }, [])
+
+  const consentNeeded = i.listening && enabled && consent === 'unset'
+  // Without a recorded yes the coach is off to every reader, whatever the engine last held.
+  const exposed = accepted ? state : NOT_ASKED
   return useMemo(
-    () => ({ state, done, notUseful, togglePause, userPaused, consentNeeded: false, answerConsent: () => {} }),
-    [state, done, notUseful, togglePause, userPaused]
+    () => ({ state: exposed, done, notUseful, togglePause, userPaused, consentNeeded, answerConsent }),
+    [exposed, done, notUseful, togglePause, userPaused, consentNeeded, answerConsent]
   )
 }
