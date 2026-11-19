@@ -32,7 +32,9 @@ export const CoachAnalyzeRequestSchema = z
   .object({
     meetingStartedAt: z.number(),
     lines: z.array(SentLineSchema).max(COACH_WINDOW_MAX_LINES),
-    open: z.array(ItemSchema).max(CHECKLIST_ITEMS.length)
+    open: z.array(ItemSchema).max(CHECKLIST_ITEMS.length),
+    /** The pre-call notes as plain lines. Main treats them as quoted data, never as instructions. */
+    brief: z.string().max(COACH_DIGEST_MAX_CHARS).optional()
   })
   .strict()
 export type CoachAnalyzeRequest = z.infer<typeof CoachAnalyzeRequestSchema>

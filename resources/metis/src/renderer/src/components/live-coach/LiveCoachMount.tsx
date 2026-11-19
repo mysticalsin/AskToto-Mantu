@@ -40,7 +40,7 @@ function statusRow(status: Exclude<CoachStatus, 'off'>, coach: LiveCoachApi): JS
         aria-live="polite"
         className="flex min-w-0 items-start gap-2 text-[13px] font-medium text-[color:var(--color-ink)]"
       >
-        <Icon size={15} aria-hidden="true" className="mt-px shrink-0" />
+        <Icon size={15} role="img" aria-label={LIVE_COACH_COPY.statusIcon[status]} className="mt-px shrink-0" />
         <span>{text}</span>
       </div>
       <button type="button" onClick={() => coach.togglePause()} className={SMALL_BUTTON}>

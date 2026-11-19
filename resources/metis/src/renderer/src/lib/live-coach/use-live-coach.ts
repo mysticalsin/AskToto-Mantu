@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { PublicSettings } from '@shared/ipc'
 import { type CoachAnalyzeResult, coachWindow, nextAnalysisDue, verifyAnalysis } from '@shared/live-coach/analysis'
+import { arbiterStep } from '@shared/live-coach/arbiter'
+import type { CoachBrief } from '@shared/live-coach/brief'
 import {
   type CoachState,
   applyAnalysis,
@@ -10,6 +12,7 @@ import {
   markModelUnavailable
 } from '@shared/live-coach/engine'
 import { type ConsentState, coachMayRun, meetingKeyOf } from '@shared/live-coach/consent'
+import { briefDigest, contextOffer } from '@shared/live-coach/live-context'
 import { speechLines } from '@shared/live-coach/pace'
 import { CHECKLIST_ITEMS, INTENSITY } from '@shared/live-coach/types'
 import type { TranscriptLine } from '@shared/transcript-line'
@@ -20,6 +23,8 @@ const TICK_MS = 1000
 const UNAVAILABLE_PAUSE_MS = 5 * 60_000
 const FAILED_PAUSE_MS = 2 * 60_000
 const FAILURES_BEFORE_PAUSE = 2
+/** A brief older than this belongs to some earlier meeting and is not used in a call. */
+const BRIEF_MAX_AGE_MS = 60 * 60_000
 
 type CoachSettings = Pick<PublicSettings, 'liveCoach' | 'liveCoachIntensity'> &
   Partial<Pick<PublicSettings, 'providerReady' | 'localSuggestReady' | 'localFallbackReady'>>
@@ -97,7 +102,8 @@ function shown(s: CoachState): string {
     f.notUseful,
     f.timedOut,
     s.modelAvailable,
-    s.modelAttempted
+    s.modelAttempted,
+    s.brief ? `${s.brief.meetingKey}@${s.brief.refreshedAtMs}` : ''
   ].join('|')
 }
 
@@ -132,6 +138,10 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
   const checks = useRef(freshChecks())
   /** Bumped when listening stops, so a model result that arrives late is dropped. */
   const run = useRef(0)
+  /** The brief read before the call: main builds none during one. It reaches the coach only after a recorded yes. */
+  const [heldBrief, setHeldBrief] = useState<CoachBrief | null>(null)
+  /** When the last context line was offered, so no two come within five minutes. */
+  const contextAt = useRef(Number.NEGATIVE_INFINITY)
 
   const publish = useCallback((next: CoachState): void => {
     const changed = shown(next) !== shown(current.current)
@@ -191,8 +201,9 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
         }
         publish(markModelUnavailable(current.current))
       }
+      const notes = briefDigest(before.brief)
       void window.toto.liveCoach
-        .analyze({ meetingStartedAt: meetingStart.current, lines: sent, open })
+        .analyze({ meetingStartedAt: meetingStart.current, lines: sent, open, ...(notes ? { brief: notes } : {}) })
         .then(finish, () => finish({ kind: 'failed' }))
     },
     [publish]
@@ -202,12 +213,13 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
     if (!coachMayRun(consentRef.current as ConsentState)) return
     const cur = input.current
     const now = Date.now()
-    const next = coachStep(current.current, {
+    const intensity = cur.settings?.liveCoachIntensity ?? 'standard'
+    let next = coachStep(current.current, {
       lines: cur.lines,
       nowMs: now,
       meetingStartMs: cur.meetingStartMs || startedAt.current,
       plannedEndMs: cur.plannedEndMs,
-      intensity: cur.settings?.liveCoachIntensity ?? 'standard',
+      intensity,
       enabled: coachEnabled(cur.settings, cur.orgCoachingOff),
       quiet: quiet.current,
       userPaused: paused.current,
@@ -224,6 +236,13 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
         listeningForMs: now - startedAt.current
       })
     })
+    // The brief adds at most one line in five minutes, as a low-priority cue in the arbiter like any other.
+    const context = next.status === 'on' ? contextOffer(next.brief, next, now, contextAt.current) : null
+    if (context) {
+      contextAt.current = now
+      const offer = { type: 'offer', cues: [context], nowMs: now, quiet: quiet.current } as const
+      next = { ...next, arbiter: arbiterStep(next.arbiter, offer, INTENSITY[intensity]) }
+    }
     publish(next)
     check(now)
     // A cue the arbiter is holding because of Quiet mode is offered to Quiet mode once per quiet period.
@@ -267,6 +286,7 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
     checks.current = freshChecks()
     setState(fresh)
     paused.current = false
+    contextAt.current = Number.NEGATIVE_INFINITY
     setUserPaused(false)
     if (!i.listening || !accepted) return
     quiet.current = true
@@ -291,6 +311,47 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
       clearInterval(timer)
     }
   }, [i.listening, accepted, step])
+
+  // Read the brief while no call is live, when the next meeting is near (main says so) and at the start of a call. Main
+  // builds none once a call is recorded, so an answer that is not a brief keeps the one already held during a call.
+  useEffect(() => {
+    if (!enabled) {
+      setHeldBrief(null)
+      return
+    }
+    const api = window.toto?.liveCoach
+    if (!api?.briefGet) return
+    const inCall = i.listening
+    let live = true
+    const load = (): void => {
+      void api.briefGet().then(
+        (answer) => {
+          if (!live) return
+          if (answer.kind === 'ready' && Date.now() - answer.brief.refreshedAtMs <= BRIEF_MAX_AGE_MS)
+            setHeldBrief(answer.brief)
+          else if (!inCall) setHeldBrief(null)
+        },
+        () => {
+          if (live && !inCall) setHeldBrief(null)
+        }
+      )
+    }
+    load()
+    const stop = api.onBriefDue?.(load)
+    return () => {
+      live = false
+      stop?.()
+    }
+  }, [enabled, i.listening])
+
+  // The brief reaches the coach only inside a call with a recorded yes, and only while it is recent.
+  useEffect(() => {
+    const usable =
+      accepted && i.listening && heldBrief && Date.now() - heldBrief.refreshedAtMs <= BRIEF_MAX_AGE_MS
+        ? heldBrief
+        : null
+    if (current.current.brief !== usable) publish({ ...current.current, brief: usable })
+  }, [accepted, i.listening, heldBrief, publish])
 
   const feedback = useCallback(
     (verdict: 'done' | 'not-useful'): void => {
