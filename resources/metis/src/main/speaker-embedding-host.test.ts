@@ -239,6 +239,21 @@ describe('speaker embedding host diarize', () => {
     expect(Math.max(...response.turns.map((t) => t.local))).toBe(2)
   })
 
+  it('cuts a dropped fourth voice out of the audio of the kept voices', async () => {
+    const port = new FakePort()
+    const { sherpa, received } = fakeDiarizingSherpa([
+      { start: 0, end: 3, speaker: 0 },
+      { start: 3, end: 5, speaker: 1 },
+      { start: 5, end: 7, speaker: 2 },
+      { start: 6, end: 7.5, speaker: 3 }
+    ])
+    attachSpeakerEmbeddingHost(port, { loadSherpa: () => sherpa })
+    port.send({ type: 'diarize', id: 'd1', model: '/model.onnx', segmentation: SEG, pcm: seconds(8) })
+    await flush()
+    // The third voice spoke 2 s but shared 1 s with the dropped fourth voice, so only 1 s of it is clean.
+    expect(received).toEqual([3 * 16_000, 2 * 16_000, 1 * 16_000])
+  })
+
   it.each([
     ['unaligned PCM', { pcm: new ArrayBuffer(7) }],
     ['PCM over 30 s', { pcm: new Float32Array(16_000 * 30 + 1).buffer }],

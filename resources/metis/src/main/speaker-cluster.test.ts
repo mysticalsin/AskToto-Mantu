@@ -25,6 +25,17 @@ describe('cosineSimilarity', () => {
   })
 })
 
+describe('assign without opening a cluster', () => {
+  it('answers the nearest label as a forced guess and leaves the clusterer untouched', () => {
+    const c = createSpeakerClusterer()
+    expect(c.assign(voice(0, 1), { open: false })).toMatchObject({ label: 'Speaker 1', isNew: true })
+    const guess = c.assign(voice(8, 2), { open: false })
+    expect(guess).toMatchObject({ label: 'Speaker 1', isNew: false, forced: true })
+    expect(c.size()).toBe(1)
+    expect(c.assign(voice(8, 2))).toMatchObject({ label: 'Speaker 2', isNew: true })
+  })
+})
+
 describe('meanEmbedding', () => {
   it('averages same-dim embeddings and refuses mixed dims or empty input', () => {
     const m = meanEmbedding([Float32Array.from([1, 0]), Float32Array.from([0, 1])])

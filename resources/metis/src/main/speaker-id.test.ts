@@ -688,6 +688,22 @@ describe('window analysis labelling (turn-aware embeddings)', () => {
     expect(await id.labelWindow(longWindow(1))).toMatchObject({ echo: true })
   })
 
+  it('does not open a new cluster for a brief unfamiliar voice', async () => {
+    const extractor = analyzingExtractor([analysisOf([0, 6000, voice(0)]), analysisOf([0, 800, voice(4)]), null])
+    const id = makeId(dir, { extractor })
+    expect(await id.labelWindow(longWindow(0))).toMatchObject({ name: 'Speaker 1' })
+    const brief = await id.labelWindow(longWindow(4))
+    expect(brief).toMatchObject({ name: 'Speaker 1', confidence: 'low' })
+    // No Speaker 2 was opened by the brief clip: the next brand-new voice is Speaker 2.
+    expect(await id.labelWindow(windowFor(5))).toMatchObject({ name: 'Speaker 2' })
+  })
+
+  it('still opens the first cluster from a brief voice', async () => {
+    const extractor = analyzingExtractor([analysisOf([0, 800, voice(4)])])
+    const id = makeId(dir, { extractor })
+    expect(await id.labelWindow(longWindow(4))).toMatchObject({ name: 'Speaker 1', confidence: 'low' })
+  })
+
   it('falls back to the whole-window embedding when analysis throws', async () => {
     const extractor = analyzingExtractor([new Error('helper died')])
     const id = makeId(dir, { extractor })

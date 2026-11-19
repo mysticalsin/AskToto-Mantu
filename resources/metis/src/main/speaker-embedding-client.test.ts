@@ -599,3 +599,63 @@ describe('speaker window analysis client', () => {
     expect(electron.utilityProcess.fork).not.toHaveBeenCalled()
   })
 })
+
+describe('speaker helper request budgets and loss', () => {
+  it('starts a queued request clock when it reaches the front of the helper queue', async () => {
+    vi.useFakeTimers()
+    const first = api.computeSpeakerEmbedding('/model.onnx', new Float32Array(1), 'live')
+    const second = api.analyzeSpeakerWindow('/embedding.onnx', '/segmentation.onnx', new Float32Array(16), 'live')
+    const firstSent = await request('embed')
+    const secondSent = await request('diarize')
+    await vi.advanceTimersByTimeAsync(14_000)
+    child.emit('message', { type: 'result', id: firstSent.id, embedding: new Float32Array(512).buffer })
+    await first
+
+    let settled = false
+    second.then(
+      () => (settled = true),
+      () => (settled = true)
+    )
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(settled).toBe(false)
+    expect(child.kill).not.toHaveBeenCalled()
+    child.emit('message', { type: 'result', id: secondSent.id, turns: [], speakers: [] })
+    await expect(second).resolves.toEqual({ turns: [], speakers: [] })
+  })
+
+  it('gives a window analysis a longer budget than an embedding', async () => {
+    vi.useFakeTimers()
+    const pending = api.analyzeSpeakerWindow('/embedding.onnx', '/segmentation.onnx', new Float32Array(16), 'live')
+    await request('diarize')
+    let settled = false
+    const assertion = expect(pending).rejects.toThrow(/timed out/i)
+    pending.then(
+      () => (settled = true),
+      () => (settled = true)
+    )
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(settled).toBe(false)
+    await vi.advanceTimersByTimeAsync(10_001)
+    await assertion
+    child.emit('exit', 0)
+  })
+
+  it('marks a timed-out helper and a crashed helper as lost', async () => {
+    vi.useFakeTimers()
+    const { SpeakerHelperLostError } = await import('./speaker-embedding-protocol')
+    const slow = api.computeSpeakerEmbedding('/model.onnx', new Float32Array(1), 'live')
+    await request('embed')
+    const timedOut = slow.catch((error: unknown) => error)
+    await vi.advanceTimersByTimeAsync(15_001)
+    expect(await timedOut).toBeInstanceOf(SpeakerHelperLostError)
+    child.emit('exit', 0)
+
+    const second = new FakeChild()
+    electron.utilityProcess.fork.mockReturnValue(second)
+    const crashed = api.computeSpeakerEmbedding('/model.onnx', new Float32Array(1), 'live')
+    await request('embed', second)
+    const crash = crashed.catch((error: unknown) => error)
+    second.emit('exit', 137)
+    expect(await crash).toBeInstanceOf(SpeakerHelperLostError)
+  })
+})
