@@ -12,11 +12,7 @@ import {
   TEST_VAULT_KEY
 } from '../test-fixtures'
 import { handleIntegrationsSeat } from './integrations-seat'
-import { MCP_GATEWAY_MAX_BODY_BYTES } from './mcp-gateway'
-
-/** Per-device budget the gateway must enforce. The fix exports the same numbers from mcp-gateway.ts. */
-const MCP_GATEWAY_RATE_MAX = 120
-const MCP_GATEWAY_RATE_WINDOW_MS = 60_000
+import { MCP_GATEWAY_MAX_BODY_BYTES, MCP_GATEWAY_RATE_MAX, MCP_GATEWAY_RATE_WINDOW_MS } from './mcp-gateway'
 
 const NOW = 1_725_000_000_000
 const DEVICE = 'device-a-0001'

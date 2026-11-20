@@ -25,6 +25,9 @@ import {
 
 /** Largest JSON-RPC request body the gateway will forward. */
 export const MCP_GATEWAY_MAX_BODY_BYTES = 256 * 1024
+/** Accepted brokered calls per device per window. The next call is refused before decrypt or upstream. */
+export const MCP_GATEWAY_RATE_MAX = 120
+export const MCP_GATEWAY_RATE_WINDOW_MS = 60_000
 const MCP_GATEWAY_TIMEOUT_MS = 30_000
 
 export function mcpGatewayConnectionId(pathname: string): string | null {
@@ -67,6 +70,11 @@ export async function handleMcpGateway(
   const { tier, entitlements } = await resolveTierAndEntitlements(store, seat, now)
   if (!entitlements.includes('integrations')) {
     return json({ ok: false, error: 'seat not entitled', code: 'not-entitled' }, 403)
+  }
+  // Keyed on the verified device claim, not the connection or the IP, so one licensed device cannot
+  // spend the organisation's connector quota. A second seat on the same connection keeps its own budget.
+  if (await store.hitRate(`mcp:${device}`, now, MCP_GATEWAY_RATE_WINDOW_MS, MCP_GATEWAY_RATE_MAX)) {
+    return json({ ok: false, error: 'rate limited', retryAfterMs: MCP_GATEWAY_RATE_WINDOW_MS }, 429)
   }
   const row = await store.getIntegration(connectionId)
   if (
