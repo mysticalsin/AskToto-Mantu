@@ -5,7 +5,7 @@ import { isModeSkillIntegrityError } from '@shared/mode-skills'
 import type { CounterMetricId } from '@shared/responsiveness-metrics'
 import type { QuietAction, QuietOutputChannel } from '@shared/quiet-mode-settings'
 import { anchorOf, createTurnLedger, type AskGoal, type HandoffPlan, type TurnLedger } from './ask-handoff'
-import { rememberDeferredQuietCard, type DeferredQuietCard } from './deferred-quiet-card'
+import { queueDeferredTrigger } from './deferred-quiet-card'
 import type { AskJob, ContextHandle } from './meeting-context-registry'
 
 /** Shown when the context an answer was built from went stale while it was running (stop, permissions, meeting end). */
@@ -176,8 +176,8 @@ export function createAskTurns(deps: AskTurnsDeps): AskTurns {
   const quietChannelFor = (request: AskTurnRequest): QuietOutputChannel =>
     request.mode === 'suggest' ? 'proactiveSuggestion' : 'autoAnswerCard'
 
-  /** The question main already filled onto this ask. A deferral keeps it for the one release replay. */
-  const deferredCardOf = (ask: AskGoal | undefined): DeferredQuietCard => {
+  /** The question main already filled onto this ask. The deferral machine queues it. */
+  const deferredCardOf = (ask: AskGoal | undefined): { prompt: string; transcript: string } => {
     let transcript = ''
     if (ask && 'transcript' in ask) {
       const value = ask.transcript
@@ -256,9 +256,9 @@ export function createAskTurns(deps: AskTurnsDeps): AskTurns {
       const quietChannel = quietChannelFor(request)
       const quiet = outputIntent === 'ambient' ? (deps.quietAction?.(quietChannel) ?? 'allow') : 'allow'
       if (quiet !== 'allow') {
-        // Close the renderer turn so no card is on screen during the quiet period. A deferral keeps the
-        // question; a drop does not. The release runs one replay when the call or the share ends.
-        if (quiet === 'defer') rememberDeferredQuietCard(deferredCardOf(request.ask))
+        // Close the renderer turn so nothing is on screen while quiet. Defer queues the question in the
+        // deferral machine. Drop does not. The machine releases it when quiet ends, unless a share is on.
+        if (quiet === 'defer') queueDeferredTrigger(deferredCardOf(request.ask))
         deps.send(IPC.streamDone, { id })
         ledger.settle(id, 'ended')
         return Promise.resolve(null)

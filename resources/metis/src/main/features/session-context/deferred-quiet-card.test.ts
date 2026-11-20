@@ -4,7 +4,7 @@ import { TRANSCRIPT_SLOT, askContext } from '@shared/session-context-request'
 import type { AskGoal } from './ask-handoff'
 import { applyAskContext, createAskContextGate } from './ask-context'
 import { createAskTurns } from './ask-turn'
-import { clearDeferredQuietCard } from './deferred-quiet-card'
+import { clearDeferredQuietCard, noteQuietSignals } from './deferred-quiet-card'
 
 afterEach(() => {
   clearDeferredQuietCard()
@@ -31,6 +31,10 @@ function replay(mode: 'suggest' | 'answer', prompt: string, context: AskStart['c
     context,
     history: []
   })
+}
+
+function endQuiet(): void {
+  noteQuietSignals({ quiet: false, screenSharing: false })
 }
 
 async function deferQuestion(transcript: string): Promise<void> {
@@ -74,6 +78,7 @@ describe('deferred automatic card context', () => {
 
   it('replays the deferred question once quiet allows, after the live session is gone', async () => {
     await deferQuestion(QUESTION)
+    endQuiet()
     const suggest = replay('suggest', '', askContext('conversation', { field: true }))
     expect(
       applyAskContext(
@@ -87,6 +92,7 @@ describe('deferred automatic card context', () => {
 
   it('replays a deferred answer card from the same captured question', async () => {
     await deferQuestion(QUESTION)
+    endQuiet()
     const answer = replay(
       'answer',
       `Draft:\n${TRANSCRIPT_SLOT}`,
@@ -105,6 +111,7 @@ describe('deferred automatic card context', () => {
   it('keeps only the latest deferred question, so the replay stays one card', async () => {
     await deferQuestion(QUESTION)
     await deferQuestion(LATER)
+    endQuiet()
     const suggest = replay('suggest', '', askContext('conversation', { field: true }))
     applyAskContext(
       suggest,
@@ -136,6 +143,7 @@ describe('deferred automatic card context', () => {
         ask: askWith(QUESTION)
       })
     ).toBeNull()
+    endQuiet()
     const suggest = replay('suggest', '', askContext('conversation', { field: true }))
     applyAskContext(
       suggest,
