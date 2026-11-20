@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { QUIET_MODE_OPTIONS, type QuietMode } from './quiet-mode-settings'
+import { quietCardSignals, type QuietPolicyInput } from '../main/quiet-policy'
 import {
   DEFERRAL_STATES,
   deferralOwed,
@@ -212,6 +214,60 @@ describe('intervention deferral property', () => {
             expect(state.name).toBe('released')
             expect(state.trigger?.id).toBe(before.trigger.id)
             expect(next.admit).toBe('run')
+          }
+        }
+      }
+    }
+  })
+
+  it('releases an answer card only for a question, across quiet-mode toggles', () => {
+    const kinds = ['question', 'objection'] as const
+    const shareOff = { available: true, state: 'not-sharing' } as const
+    const shareOn = { available: true, state: 'sharing' } as const
+    const focus = { voice: 'unknown', text: 'unknown' } as const
+    const scene = (quietMode: QuietMode, inCall: boolean, sharing: boolean): QuietPolicyInput => ({
+      quietMode,
+      inCall,
+      screenShare: sharing ? shareOn : shareOff,
+      focus
+    })
+    const withKind = (kind: (typeof kinds)[number]): DeferredTrigger =>
+      ({ id: kind, prompt: '', transcript: 'held', kind }) as DeferredTrigger
+
+    for (const kind of kinds) {
+      for (const startMode of QUIET_MODE_OPTIONS) {
+        for (const endMode of QUIET_MODE_OPTIONS) {
+          for (const inCall of [false, true]) {
+            for (const sharing of [false, true]) {
+              for (const listening of [false, true]) {
+                const open = quietCardSignals(scene(startMode, inCall, sharing))
+                let step = stepDeferral(initialDeferral(), {
+                  type: 'trigger',
+                  trigger: withKind(kind),
+                  budgetOk: true,
+                  quiet: open.quiet,
+                  screenSharing: open.screenSharing
+                })
+                if (open.screenSharing) expect(step.state.name).not.toBe('shown')
+                if (kind !== 'question') expect(step.admit).not.toBe('run')
+                if (!listening) step = stepDeferral(step.state, { type: 'listening-stop' })
+                const close = quietCardSignals(scene(endMode, false, false))
+                step = stepDeferral(
+                  step.state,
+                  close.quiet
+                    ? { type: 'quiet-start', screenSharing: close.screenSharing }
+                    : { type: 'quiet-end', screenSharing: close.screenSharing }
+                )
+                const answerCard =
+                  step.admit === 'run' && (step.state.name === 'released' || step.state.name === 'shown')
+                const expectCard = kind === 'question' && !close.quiet && !close.screenSharing
+                expect(
+                  answerCard,
+                  `${kind} ${startMode}->${endMode} call=${inCall} share=${sharing} listen=${listening}`
+                ).toBe(expectCard)
+                if (answerCard) expect(step.state.screenSharing).toBe(false)
+              }
+            }
           }
         }
       }

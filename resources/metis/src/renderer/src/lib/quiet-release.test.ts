@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { PublicSettings } from '@shared/ipc'
 import { DEFAULT_QUIET_MODE, type QuietDeferredBatch } from '@shared/quiet-mode-settings'
+import { initialDeferral, stepDeferral, type DeferredTrigger } from '@shared/intervention-deferral'
 import { createQuietOutputGate, evaluateQuietPolicy, type QuietPolicyInput } from '../../../main/quiet-policy'
 import { quietReleaseAsk } from './quiet-release'
 
@@ -165,6 +166,31 @@ describe('quiet card release property', () => {
         }
       }
     }
+  })
+
+  it('a deferred objection must not reach answer cards', () => {
+    const trigger = { id: 'objection', prompt: '', transcript: 'held', kind: 'objection' } as DeferredTrigger
+    const queued = stepDeferral(initialDeferral(), {
+      type: 'trigger',
+      trigger,
+      budgetOk: true,
+      quiet: true,
+      screenSharing: false
+    }).state
+    const stopped = stepDeferral(queued, { type: 'listening-stop' }).state
+    const released = stepDeferral(stopped, { type: 'quiet-end', screenSharing: false })
+    expect(released.state.trigger).toMatchObject({ kind: 'objection' })
+    expect(released.admit).not.toBe('run')
+    expect(released.state.name === 'released' || released.state.name === 'shown').toBe(false)
+    const ask =
+      released.admit === 'run'
+        ? quietReleaseAsk(batch(['proactiveSuggestion', 'autoAnswerCard']), {
+            listening: false,
+            settings: settings(),
+            suggestAnswer: null
+          })
+        : null
+    expect(ask).toBeNull()
   })
 
   it('default mode defers a card exactly when a call or a known share is active', () => {
