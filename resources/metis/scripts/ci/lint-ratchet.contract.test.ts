@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
@@ -160,5 +161,131 @@ describe('format repair CLI admission', () => {
     expect(run.status).toBe(1)
     expect(run.stdout).toBe('')
     expect(run.stderr.trim()).toBe('Format repair is restricted to GitHub-hosted CI.')
+  })
+})
+
+const CLEAN = 'export function demo() {\n  return 1\n}\n'
+const DIRTY = 'export function demo() {\n  return 1\n  return 2\n}\n'
+const FIXTURE_BIOME = `{
+  "vcs": { "enabled": false },
+  "files": {
+    "includes": ["src/**", "operator/**", "cloudflare-proxy/**", "license-server/**", "scripts/**", "!**/*.generated.*"]
+  },
+  "linter": { "enabled": true, "rules": { "recommended": false, "correctness": { "noUnreachable": "error" } } }
+}
+`
+
+function gitIn(cwd: string, args: string[]): string {
+  const run = spawnSync('git', ['-c', 'user.name=Ratchet Test', '-c', 'user.email=ratchet@local', ...args], {
+    cwd,
+    encoding: 'utf8'
+  })
+  if (run.status !== 0) throw new Error(run.stderr || run.stdout || `git ${args.join(' ')} failed`)
+  return run.stdout.trim()
+}
+
+function writePackage(pkg: string, scriptSource: string): void {
+  mkdirSync(join(pkg, 'scripts', 'ci'), { recursive: true })
+  writeFileSync(join(pkg, 'biome.json'), FIXTURE_BIOME)
+  writeFileSync(join(pkg, 'scripts', 'ci', 'lint-ratchet.mjs'), scriptSource)
+}
+
+function commitAll(repo: string, message: string): string {
+  gitIn(repo, ['add', '-A'])
+  gitIn(repo, ['commit', '-m', message])
+  return gitIn(repo, ['rev-parse', 'HEAD'])
+}
+
+function runRatchet(pkg: string, base: string) {
+  const home = userInfo().homedir
+  return spawnSync(process.execPath, [join(pkg, 'scripts', 'ci', 'lint-ratchet.mjs'), 'lint', '--base', base], {
+    cwd: pkg,
+    encoding: 'utf8',
+    env: { ...process.env, HOME: home, USERPROFILE: home },
+    maxBuffer: 8 * 1024 * 1024
+  })
+}
+
+describe('repo-root paths', () => {
+  const scriptSource = read('scripts', 'ci', 'lint-ratchet.mjs')
+
+  it('fails a lint violation in a changed resources/metis file', () => {
+    const repo = realpathSync(mkdtempSync(join(tmpdir(), 'metis-lint-root-')))
+    try {
+      const pkg = join(repo, 'resources', 'metis')
+      writePackage(pkg, scriptSource)
+      mkdirSync(join(pkg, 'src'), { recursive: true })
+      writeFileSync(join(pkg, 'src', 'kept.mjs'), CLEAN)
+      gitIn(repo, ['init', '-b', 'main'])
+      const base = commitAll(repo, 'base')
+      writeFileSync(join(pkg, 'src', 'kept.mjs'), DIRTY)
+      commitAll(repo, 'dirty')
+      const run = runRatchet(pkg, base)
+      expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(1)
+      expect(run.stderr).toContain('src/kept.mjs: 1 lint diagnostic(s), was 0 at the merge base')
+    } finally {
+      rmSync(repo, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps a baselined diagnostic on a resources/metis file', () => {
+    const repo = realpathSync(mkdtempSync(join(tmpdir(), 'metis-lint-base-')))
+    try {
+      const pkg = join(repo, 'resources', 'metis')
+      writePackage(pkg, scriptSource)
+      mkdirSync(join(pkg, 'src'), { recursive: true })
+      writeFileSync(join(pkg, 'src', 'kept.mjs'), DIRTY)
+      gitIn(repo, ['init', '-b', 'main'])
+      const base = commitAll(repo, 'base')
+      writeFileSync(join(pkg, 'src', 'kept.mjs'), `${DIRTY}export const marker = 1\n`)
+      commitAll(repo, 'still dirty')
+      const run = runRatchet(pkg, base)
+      expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0)
+      expect(run.stdout).toContain('Lint ratchet holds for 1 changed file(s)')
+    } finally {
+      rmSync(repo, { recursive: true, force: true })
+    }
+  })
+
+  it('still fails a lint violation in package-relative src and scripts files', () => {
+    const repo = realpathSync(mkdtempSync(join(tmpdir(), 'metis-lint-pkg-')))
+    try {
+      writePackage(repo, scriptSource)
+      mkdirSync(join(repo, 'src'), { recursive: true })
+      writeFileSync(join(repo, 'src', 'one.mjs'), CLEAN)
+      writeFileSync(join(repo, 'scripts', 'two.mjs'), CLEAN)
+      gitIn(repo, ['init', '-b', 'main'])
+      const base = commitAll(repo, 'base')
+      writeFileSync(join(repo, 'src', 'one.mjs'), DIRTY)
+      writeFileSync(join(repo, 'scripts', 'two.mjs'), DIRTY)
+      commitAll(repo, 'dirty')
+      const run = runRatchet(repo, base)
+      expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(1)
+      expect(run.stderr).toContain('src/one.mjs: 1 lint diagnostic(s), was 0 at the merge base')
+      expect(run.stderr).toContain('scripts/two.mjs: 1 lint diagnostic(s), was 0 at the merge base')
+    } finally {
+      rmSync(repo, { recursive: true, force: true })
+    }
+  })
+
+  it('still ignores a changed file outside the lint roots', () => {
+    const repo = realpathSync(mkdtempSync(join(tmpdir(), 'metis-lint-skip-')))
+    try {
+      const pkg = join(repo, 'resources', 'metis')
+      writePackage(pkg, scriptSource)
+      mkdirSync(join(pkg, 'notes'), { recursive: true })
+      mkdirSync(join(pkg, 'src'), { recursive: true })
+      writeFileSync(join(pkg, 'notes', 'tool.mjs'), CLEAN)
+      gitIn(repo, ['init', '-b', 'main'])
+      const base = commitAll(repo, 'base')
+      writeFileSync(join(pkg, 'notes', 'tool.mjs'), DIRTY)
+      writeFileSync(join(pkg, 'src', 'client.generated.mjs'), DIRTY)
+      commitAll(repo, 'ignored')
+      const run = runRatchet(pkg, base)
+      expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0)
+      expect(run.stdout).toContain('No changed lintable files')
+    } finally {
+      rmSync(repo, { recursive: true, force: true })
+    }
   })
 })
