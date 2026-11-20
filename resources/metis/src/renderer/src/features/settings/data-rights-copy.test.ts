@@ -60,4 +60,14 @@ describe('data rights copy (G82)', () => {
     expect(refusalText('meeting-recording')).toContain('Stop the meeting')
     expect(refusalText('anything-else')).toBe("Couldn't do that. Try again.")
   })
+
+  it('a signed-out refusal says what was erased, what was kept, and why', () => {
+    const text = refusalText('signed-out')
+    expect(text).toContain('Nothing was erased.')
+    expect(text).toContain('Meetings, notes, memory, assistants and caches on this device')
+    expect(text).toContain('records your organisation keeps')
+    expect(text).toContain('Sign in first.')
+    expect(text).not.toContain('\u2014')
+    expect(text).not.toContain('\u2013')
+  })
 })

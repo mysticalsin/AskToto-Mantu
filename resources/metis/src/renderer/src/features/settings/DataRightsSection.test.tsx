@@ -1,0 +1,109 @@
+/**
+ * Erase in Settings. The suite runs in node with no DOM, so the section is driven through the hook runtime:
+ * press the Erase button, then read the confirm sheet the section asked for.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ConfirmActionInput } from '../../lib/navigation-guard'
+import { mountComponent, provideContext, resetContexts, textOf, type El } from '../../test-helpers/hook-runtime'
+import { ConfirmContext } from '../../ui/confirm-context'
+import { DataRightsSection } from './DataRightsSection'
+import { refusalText } from './data-rights-copy'
+
+vi.mock('react', async (original) =>
+  (await import('../../test-helpers/hook-runtime')).installHookRuntime(await original<typeof import('react')>())
+)
+
+const asked: ConfirmActionInput[] = []
+let decide = true
+
+const toto = {
+  dataRights: {
+    preview: vi.fn(async () => ({ ok: false as const, reason: 'signed-out' as const })),
+    confirm: vi.fn(async () => ({ ok: false as const, reason: 'signed-out' as const })),
+    lastReceipt: vi.fn(async () => ({ ok: true as const, receipt: null }))
+  },
+  signIn: vi.fn(async () => ({ ok: true as const }))
+}
+
+beforeEach(() => {
+  asked.length = 0
+  decide = false
+  toto.dataRights.preview.mockReset()
+  toto.dataRights.preview.mockResolvedValue({ ok: false, reason: 'signed-out' })
+  toto.dataRights.confirm.mockClear()
+  toto.signIn.mockClear()
+  provideContext(ConfirmContext, async (input: ConfirmActionInput) => {
+    asked.push(input)
+    return decide
+  })
+  vi.stubGlobal('window', { toto })
+})
+
+afterEach(() => {
+  resetContexts()
+  vi.unstubAllGlobals()
+})
+
+function pressErase(): ReturnType<typeof mountComponent> {
+  const mounted = mountComponent(DataRightsSection, {})
+  const button = mounted.one((element: El) => {
+    const label = textOf(element)
+    return element.type === 'button' && label.includes('Erase') && !label.includes('Erasing')
+  }, 'Erase button')
+  button.props.onClick()
+  return mounted
+}
+
+describe('DataRightsSection erase while signed out', () => {
+  it('shows a destructive confirm sheet that names what stays and why, and erases nothing', async () => {
+    const mounted = pressErase()
+    await mounted.settle()
+    expect(asked).toEqual([
+      {
+        title: 'Sign in to erase?',
+        message: refusalText('signed-out'),
+        confirmLabel: 'Sign in',
+        destructive: true
+      }
+    ])
+    expect(toto.dataRights.confirm).not.toHaveBeenCalled()
+    expect(toto.signIn).not.toHaveBeenCalled()
+    expect(mounted.text()).toContain('Nothing was erased.')
+    expect(mounted.text()).toContain('Sign in first.')
+  })
+
+  it('Sign in on that sheet starts sign-in and still erases nothing', async () => {
+    decide = true
+    const mounted = pressErase()
+    await mounted.settle()
+    expect(toto.signIn).toHaveBeenCalledTimes(1)
+    expect(toto.dataRights.confirm).not.toHaveBeenCalled()
+    expect(mounted.text()).toContain('Nothing was erased.')
+  })
+
+  it('any other refusal stays a plain message and does not open the sheet', async () => {
+    toto.dataRights.preview.mockResolvedValue({ ok: false, reason: 'busy' })
+    const mounted = pressErase()
+    await mounted.settle()
+    expect(asked).toEqual([])
+    expect(mounted.text()).toContain(refusalText('busy'))
+    expect(toto.dataRights.confirm).not.toHaveBeenCalled()
+  })
+
+  it('a signed-in erase asks with the destructive sheet before anything is erased', async () => {
+    toto.dataRights.preview.mockResolvedValue({
+      ok: true,
+      proposalId: 'a'.repeat(32),
+      previewHash: 'b'.repeat(64),
+      expiresAt: 1,
+      items: [{ store: 'meetings', label: 'Meetings', policy: 'delete', count: 2 }]
+    })
+    const mounted = pressErase()
+    await mounted.settle()
+    expect(asked).toHaveLength(1)
+    expect(asked[0]?.destructive).toBe(true)
+    expect(asked[0]?.title).toBe('Erase all my Métis data?')
+    expect(toto.dataRights.confirm).not.toHaveBeenCalled()
+    expect(mounted.text()).toContain('Cancelled. Nothing was erased.')
+  })
+})
