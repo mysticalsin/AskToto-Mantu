@@ -8,11 +8,24 @@ export interface SignedOutEraseAuditLine {
   readonly why: string
 }
 
-const SIGNED_OUT_WHY = 'You are signed out. Sign in first. Erasing is tied to your account so only you can do it.'
+const SIGNED_OUT_WHY = 'You are signed out.'
+
+/** Asked before anything happens. Present tense: the erase has not run. */
+const SIGNED_OUT_PROMPT = [
+  "Nothing will be erased while you're signed out.",
+  'Meetings, notes, memory, assistants and caches on this device,',
+  'and records your organisation keeps, stay until you sign in.'
+].join(' ')
+
+/** Shown after the sheet is cancelled or dismissed. Past tense: nothing was removed. */
+const SIGNED_OUT_RESULT = [
+  'Nothing was erased.',
+  'Meetings, notes, memory, assistants and caches on this device, and records your organisation keeps, stayed.'
+].join(' ')
 
 /**
- * What a signed-out erase did. Nothing is removed: account data on this device and records the organisation keeps
- * both stay, and the summary is the sentence the sheet and the status line show.
+ * What a signed-out erase did. Nothing is removed. The summary is the result line after the sheet closes,
+ * not the question on the sheet.
  */
 export function signedOutEraseAudit(): {
   readonly lines: readonly SignedOutEraseAuditLine[]
@@ -26,24 +39,15 @@ export function signedOutEraseAudit(): {
     },
     { what: 'Records your organisation keeps', outcome: 'kept', why: SIGNED_OUT_WHY }
   ]
-  return {
-    lines,
-    summary: [
-      'Nothing was erased.',
-      'Meetings, notes, memory, assistants and caches on this device were not removed,',
-      'and records your organisation keeps were not removed, because you are signed out.',
-      'Sign in first.'
-    ].join(' ')
-  }
+  return { lines, summary: SIGNED_OUT_RESULT }
 }
 
-/** The confirm sheet for a signed-out erase. It offers sign-in and erases nothing. */
+/** The confirm sheet for a signed-out erase. Sign in is not destructive: it does not delete anything. */
 export function signedOutEraseConfirmation(): ConfirmActionInput {
   return {
     title: 'Sign in to erase?',
-    message: signedOutEraseAudit().summary,
-    confirmLabel: 'Sign in',
-    destructive: true
+    message: SIGNED_OUT_PROMPT,
+    confirmLabel: 'Sign in'
   }
 }
 
