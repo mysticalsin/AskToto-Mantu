@@ -34,3 +34,9 @@ A full `rewriteSavedMeeting` on `514c24b9` drops `offset_ms`. It does not corrup
 Revert the commit that adds `offset_ms`. Files written before it still open. Files written with `offset_ms` still open on `514c24b9`, because that build never required the field and the clocks are still `HH:MM:SS`. The only thing the old build does not show is the extra milliseconds.
 
 CONSENSUS:
+
+Devin: AGREED, conditional: (1) a stale offset_ms is never applied: the reader uses an offset only when its count matches the lines AND floor(offset_ms/1000) equals that line's HH:MM:SS seconds; otherwise it falls back to the clock (old-app transcript edits keep frontmatter, so this guard is required), with a red test and a mutant that applies an inconsistent offset; (2) malformed offset_ms (non-numeric, negative, non-array, duplicate key) falls back without throwing, tested; (3) a cross-version test runs the 514c24b9 readMeetingFields/setMeetingField/legacy-transcript/speech-frame code on a head-written file and a full old rewrite falls back to whole seconds; (4) the precision loss on a full old-app rewrite is accepted as a documented residual; rollback by revert accepted. Final AGREED binds to my exact-head verifier PASS on the head that carries (1)-(3).
+
+Sentinel (security): AGREED with notes at 20c2cca06ae55d6642be417b2a5624b0a2eced71, confidence 0.85, bound to commit only. Forged offset_ms is display-only (max 999 ms shift within its own second), ignored by a valid speech frame; no new tamper/provenance gap. Notes F1-F3 folded in.
+
+`offset_ms` is advisory and unauthenticated. Any future export, seek, or attestation that uses it needs its own review or hash coverage.
