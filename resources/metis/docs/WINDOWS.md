@@ -56,13 +56,15 @@ Métis bundles its ASR models, local-LLM weights, and native sidecars into the i
 are downloaded at runtime. Provision them in this order — it mirrors `predist:win` in `package.json`:
 
 **1. ffmpeg sidecar — the one asset with no fetch script.** Every other sidecar below has a
-`fetch-*.mjs`; ffmpeg does not. Restore the reviewed LGPL-only binary from this repo's
-`ffmpeg-sidecar-v1` GitHub release (see `docs/ENTERPRISE_RELEASE.md`'s "ffmpeg Sidecar Provisioning"):
+`fetch-*.mjs`; ffmpeg does not. Since 2026-11-20 the reviewed Windows binary is the FFmpeg-Builds win64 LGPL
+static build pinned in `resources/ffmpeg/manifest.json` (`win32-x64/ffmpeg.exe`: `source`, `sourceSha256`,
+`sourcePath`). Download that exact archive, check its SHA-256, and extract only `bin/ffmpeg.exe`:
 
 ```bash
-gh release download ffmpeg-sidecar-v1 --repo mysticalsin/AskToto-Mantu --pattern ffmpeg-win32-x64.exe
+curl -L -o ffmpeg-win64-lgpl.zip "$(node -p "require('./resources/ffmpeg/manifest.json').binaries['win32-x64/ffmpeg.exe'].source")"
+sha256sum ffmpeg-win64-lgpl.zip   # must equal the manifest's sourceSha256
 mkdir -p resources/ffmpeg/win32-x64
-mv ffmpeg-win32-x64.exe resources/ffmpeg/win32-x64/ffmpeg.exe
+unzip -j ffmpeg-win64-lgpl.zip '*/bin/ffmpeg.exe' -d resources/ffmpeg/win32-x64
 node scripts/check-ffmpeg-sidecar.mjs win
 ```
 

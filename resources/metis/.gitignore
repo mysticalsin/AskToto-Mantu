@@ -89,6 +89,8 @@ resources/electron-dist/
 resources/ffmpeg/*
 !resources/ffmpeg/manifest.json
 !resources/ffmpeg/LICENSE.LGPL-2.1.txt
+!resources/ffmpeg/LICENSE.LGPL-3.0.txt
+!resources/ffmpeg/LICENSE.GPL-3.0.txt
 
 # Pinned llama.cpp `llama-server` sidecar (Métis Local runtime) — populated by
 # `npm run fetch:llama` / scripts/fetch-llama-server.mjs. Archive sha256 pins integrity; no .gitkeep

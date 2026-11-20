@@ -20,6 +20,15 @@ if (!expected) throw new Error(`No reviewed FFmpeg manifest entry for ${key}.`)
 // `ENOENT ... stat 'resources/ffmpeg/darwin-x64/ffmpeg'`, naming a path the operator has never heard of
 // at the very first command of `npm run dist`, with no hint that the remedy is a release download. Name
 // the release and the command instead, exactly as build.yml's hard gate does for the runner.
+const pinnedSource = manifest.binaries?.[key]?.source
+if (!existsSync(file) && pinnedSource) {
+  // A binary pinned to a public archive (Windows since 2026-11-20): name the exact archive and the file inside.
+  const entry = manifest.binaries[key]
+  throw new Error(
+    `Missing ${file.split(sep).join('/')}. Download ${pinnedSource}, check its SHA-256 is ${entry.sourceSha256}, ` +
+      `and extract ${entry.sourcePath} to that path (docs/WINDOWS.md, step 1).`
+  )
+}
 if (!existsSync(file)) {
   const asset = `ffmpeg-${platform}-${arch}${platform === 'win32' ? '.exe' : ''}`
   // Posix separators throughout: the remedy below is a bash command line (that is what CI and every

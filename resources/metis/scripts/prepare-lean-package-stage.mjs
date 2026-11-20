@@ -91,6 +91,8 @@ await copyTree('resources/license-lease', 'license-lease')
 await copyTree(`resources/ffmpeg/${targetFolder}`, `ffmpeg/${targetFolder}`)
 await copyTree('resources/ffmpeg/manifest.json', 'ffmpeg/manifest.json')
 await copyTree('resources/ffmpeg/LICENSE.LGPL-2.1.txt', 'ffmpeg/LICENSE.LGPL-2.1.txt')
+await copyTree('resources/ffmpeg/LICENSE.LGPL-3.0.txt', 'ffmpeg/LICENSE.LGPL-3.0.txt')
+await copyTree('resources/ffmpeg/LICENSE.GPL-3.0.txt', 'ffmpeg/LICENSE.GPL-3.0.txt')
 await copyContainedTree(
   join(ROOT, 'resources', 'managed-node', managedNodeFolder),
   join(resourcesRoot, 'managed-node', managedNodeFolder),
