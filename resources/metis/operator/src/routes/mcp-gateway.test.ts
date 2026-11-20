@@ -177,4 +177,13 @@ describe('POST /v1/mcp/:id (brokered gateway)', () => {
     const token = await mintGatewayToken(await testPurposeKey('gateway-token'), DEVICE, 'int-1', NOW)
     expect((await post(store, '/v1/mcp/int-1', token)).status).toBe(404)
   })
+
+  it('gateway refuses a non-https base_url', async () => {
+    const store = await setup(await brokeredRow({ base_url: 'http://fake-upstream.example/mcp' }))
+    const token = await mintGatewayToken(await testPurposeKey('gateway-token'), DEVICE, 'int-1', NOW)
+    const upstream = vi.fn()
+    const res = await post(store, '/v1/mcp/int-1', token, undefined, upstream as unknown as typeof fetch)
+    expect(res.status).toBe(502)
+    expect(upstream).not.toHaveBeenCalled()
+  })
 })

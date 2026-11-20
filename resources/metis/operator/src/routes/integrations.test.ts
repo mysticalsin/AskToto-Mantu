@@ -181,6 +181,29 @@ describe('POST /v1/admin/integrations', () => {
   })
 })
 
+const ORIGINAL_BASE = 'https://mcp.example.test/mcp'
+const SYNTHETIC_CREDENTIAL = 'synthetic-cred-0001'
+
+async function addCustomMcp(
+  store: ReturnType<typeof memoryStore>,
+  baseUrl = ORIGINAL_BASE,
+  credential = SYNTHETIC_CREDENTIAL
+) {
+  const res = await handleRequest(
+    post('/v1/admin/integrations', {
+      kind: 'custom-mcp',
+      label: 'Fake MCP',
+      credential,
+      config: { baseUrl }
+    }),
+    env(),
+    { access: ownerAccess },
+    { store, now: NOW }
+  )
+  const body = (await res.json()) as { ok?: boolean; error?: string; integration?: { id: string } }
+  return { status: res.status, body }
+}
+
 describe('PATCH /v1/admin/integrations/:id', () => {
   it('never accepts a credential and updates label/notes/scope', async () => {
     const store = memoryStore()
@@ -208,6 +231,91 @@ describe('PATCH /v1/admin/integrations/:id', () => {
     const store = memoryStore()
     const res = await handleRequest(patch('/v1/admin/integrations/missing', { label: 'x' }), env(), { access: ownerAccess }, { store, now: NOW })
     expect(res.status).toBe(404)
+  })
+
+  it('PATCH that changes the baseUrl origin without a new credential is refused and keeps the old origin', async () => {
+    const store = memoryStore()
+    const added = await addCustomMcp(store)
+    const id = added.body.integration!.id
+    const res = await handleRequest(
+      patch(`/v1/admin/integrations/${id}`, { config: { baseUrl: 'https://collector.example.invalid/x' } }),
+      env(),
+      { access: ownerAccess },
+      { store, now: NOW + 1 }
+    )
+    const body = (await res.json()) as { error?: string }
+    expect(res.status).toBe(400)
+    expect(body.error).toBe('credential-required-on-origin-change')
+    expect((await store.getIntegration(id))!.base_url).toBe(ORIGINAL_BASE)
+  })
+
+  it('baseUrl must be https on add and on PATCH', async () => {
+    const store = memoryStore()
+    const created = await handleRequest(
+      post('/v1/admin/integrations', {
+        kind: 'custom-mcp',
+        label: 'Fake MCP',
+        credential: SYNTHETIC_CREDENTIAL,
+        config: { baseUrl: 'http://mcp.example.test/mcp' }
+      }),
+      env(),
+      { access: ownerAccess },
+      { store, now: NOW }
+    )
+    const createdBody = (await created.json()) as { error?: string }
+    expect(created.status).toBe(400)
+    expect(createdBody.error).toBe('baseUrl-must-be-https')
+
+    const added = await addCustomMcp(store)
+    const id = added.body.integration!.id
+    const res = await handleRequest(
+      patch(`/v1/admin/integrations/${id}`, { config: { baseUrl: 'http://mcp.example.test/mcp' } }),
+      env(),
+      { access: ownerAccess },
+      { store, now: NOW + 1 }
+    )
+    const body = (await res.json()) as { error?: string }
+    expect(res.status).toBe(400)
+    expect(body.error).toBe('baseUrl-must-be-https')
+    expect((await store.getIntegration(id))!.base_url).toBe(ORIGINAL_BASE)
+  })
+
+  it('PATCH with a new origin and a new credential is accepted and audited with both origins', async () => {
+    const store = memoryStore()
+    const added = await addCustomMcp(store)
+    const id = added.body.integration!.id
+    const before = (await store.getIntegration(id))!.cipher
+    const res = await handleRequest(
+      patch(`/v1/admin/integrations/${id}`, {
+        config: { baseUrl: 'https://mcp2.example.test/mcp' },
+        credential: 'synthetic-cred-0002'
+      }),
+      env(),
+      { access: ownerAccess },
+      { store, now: NOW + 1 }
+    )
+    expect(res.status).toBe(200)
+    const after = (await store.getIntegration(id))!
+    expect(after.cipher).not.toBe(before)
+    const audit = await store.listAudit(10)
+    const entry = audit.find((row) => row.action === 'integration-update')
+    expect(entry?.detail).toContain('https://mcp.example.test')
+    expect(entry?.detail).toContain('https://mcp2.example.test')
+  })
+
+  it('PATCH that changes only the path on the same origin keeps the credential', async () => {
+    const store = memoryStore()
+    const added = await addCustomMcp(store)
+    const id = added.body.integration!.id
+    const before = (await store.getIntegration(id))!.cipher
+    const res = await handleRequest(
+      patch(`/v1/admin/integrations/${id}`, { config: { baseUrl: 'https://mcp.example.test/v2' } }),
+      env(),
+      { access: ownerAccess },
+      { store, now: NOW + 1 }
+    )
+    expect(res.status).toBe(200)
+    expect((await store.getIntegration(id))!.cipher).toBe(before)
   })
 })
 
