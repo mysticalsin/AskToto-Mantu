@@ -16,7 +16,7 @@
  * `npm run format:changed`). Exit 0 = pass; 1 = regression or (once blocking) unformatted file, listed on stderr.
  */
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -129,8 +129,14 @@ function changedEntries(mergeBase) {
     const gitPath = raw.replace(/\\/g, '/')
     const file = toPackagePath(gitPath, prefix)
     if (!lintablePaths([file]).includes(file)) continue
-    if (!existsSync(join(REPO_ROOT, file))) continue
-    entries.push({ gitPath, file })
+    const abs = join(REPO_ROOT, file)
+    let stat
+    try {
+      stat = lstatSync(abs)
+    } catch {
+      continue
+    }
+    entries.push({ gitPath, file, symlink: stat.isSymbolicLink() })
   }
   return entries
 }
@@ -151,6 +157,11 @@ function main(argv) {
   const mergeBase = git(['merge-base', baseRef, 'HEAD'])
   const entries = changedEntries(mergeBase)
   const files = entries.map((entry) => entry.file)
+  const link = entries.find((entry) => entry.symlink)
+  if (link) {
+    console.error(`Refusing to lint a symlink: ${link.file}`)
+    return 1
+  }
   if (files.length === 0) {
     console.log(`No changed lintable files against ${baseRef}.`)
     return 0
