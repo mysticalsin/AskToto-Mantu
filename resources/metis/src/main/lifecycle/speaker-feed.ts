@@ -3,13 +3,14 @@
  * policy applied on every settings read and write, and the keyed label lookups for the loopback and the microphone.
  * `index.ts` hands over the few things only it owns once, at start, so it does not grow with each piece.
  */
-import type { publicSettings, setSettings } from '../store'
+import type { PublicSettings } from '@shared/ipc'
+import { setSettings } from '../store'
 import type { SpeakerId, SpeakerLabel } from '../speaker-id-types'
 
 export interface SpeakerFeedDeps {
   getSettings(): { speakerId: { enabled: boolean } }
   setSettings: typeof setSettings
-  publicSettings: typeof publicSettings
+  publicSettings: () => PublicSettings
   /** The speaker identifier, built on first use. */
   speakerId(): SpeakerId
   /** The speaker identifier only if it already exists. */
@@ -52,7 +53,7 @@ export function setSettingsWithSpeakerPolicy(patch: Parameters<typeof setSetting
   return settings
 }
 
-export function publicSettingsWithSpeakerPolicy(): ReturnType<typeof publicSettings> {
+export function publicSettingsWithSpeakerPolicy(): PublicSettings {
   const settings = feed.publicSettings()
   applySpeakerIdPolicy(settings.speakerId.enabled)
   return settings
