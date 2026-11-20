@@ -64,4 +64,31 @@ describe('D1 hitRate under concurrent calls', () => {
     expect(row.window_start).toBe(now)
     expect(row.count).toBe(calls)
   })
+
+  it('does not reset at exactly windowMs, then resets to count 1 one millisecond later', async () => {
+    const db = migratedDb()
+    const store = d1Store(sqliteD1(db))
+    const windowMs = 60_000
+    const start = 1_000
+    const read = () =>
+      db.prepare('SELECT window_start, count FROM rate_limits WHERE device_id = ?').get('device-b') as {
+        window_start: number
+        count: number
+      }
+    await store.hitRate('device-b', start, windowMs, 10)
+    const exact = start + windowMs
+    await store.hitRate('device-b', exact, windowMs, 10)
+    const atEdge = read()
+    expect(atEdge.window_start).toBe(start)
+    expect(atEdge.count).toBe(2)
+    const now = exact + 1
+    await store.hitRate('device-b', now, windowMs, 10)
+    const reset = read()
+    expect(reset.count).toBe(1)
+    expect(reset.window_start).toBe(now)
+    await store.hitRate('device-b', now, windowMs, 10)
+    const next = read()
+    expect(next.count).toBe(2)
+    expect(next.window_start).toBe(now)
+  })
 })
