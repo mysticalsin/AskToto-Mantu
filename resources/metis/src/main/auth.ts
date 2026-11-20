@@ -3,11 +3,12 @@ import { createServer } from 'node:http'
 import { readFileSync, writeFileSync, existsSync, renameSync, rmSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
-import type { PublicClientApplication } from '@azure/msal-node'
+import type { ICachePlugin, PublicClientApplication, TokenCacheContext } from '@azure/msal-node'
 import type { AuthStatus, SignInResult } from '@shared/ipc'
 import { setSettings } from './store'
 import { auditLog, mainLog, setAuditActor } from './logger'
 import { useFileBackend, encryptSecret, decryptSecret } from './secrets'
+import { EMPTY_TOKEN_CACHE, tokenCacheHasEntries } from './auth-token-cache'
 import { adminManagedConfigPath, readTrustedAdminManaged } from './win-security'
 import { authEnforced, noSsoAccessAllowed } from './auth-enforcement'
 import {
@@ -26,6 +27,7 @@ import {
   tenantMatches,
   type AuthSession
 } from './auth-session-policy'
+import { SignInCancelled, armSignInCancel, beginSignIn, endSignIn, signInInFlight } from './auth-sign-in-attempt'
 import { createSessionTenantResolver } from './auth-session-tenant'
 import { readSpeechAuthBoundary as readVerifiedSpeechAuthBoundary } from './auth-speech-boundary'
 import { isAdminManagedEnforced } from './auth-admin-policy'
@@ -203,15 +205,14 @@ function writeSecretFileAtomically(path: string, blob: Buffer, bestEffort = fals
  * This is what lets a Graph access token survive past the interactive sign-in so getGraphToken()
  * can acquireTokenSilent later (e.g. to read the calendar). Never logged.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function makeCachePlugin(): any {
+export function makeCachePlugin(): ICachePlugin {
+  let cacheFileRead = false // set by beforeCacheAccess; afterCacheAccess never creates the file for an emptied store
   return {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    beforeCacheAccess: async (ctx: any): Promise<void> => {
+    beforeCacheAccess: async (ctx: TokenCacheContext): Promise<void> => {
+      let json: string | null = null
       try {
         const buf = readFileSync(msalCachePath())
-        let json: string | null = null
-
+        cacheFileRead = true
         if (useFileBackend()) {
           try {
             json = decryptSecret(buf)
@@ -241,16 +242,16 @@ function makeCachePlugin(): any {
             /* not AES-GCM either, or the file key is unrecoverable */
           }
         }
-        if (json !== null) ctx.tokenCache.deserialize(json)
       } catch {
-        /* no cache yet — start empty */
+        cacheFileRead = false // no cache yet, or sign-out removed it
       }
+      ctx.tokenCache.deserialize(json ?? EMPTY_TOKEN_CACHE) // disk is the authority, see auth-token-cache.ts
     },
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    afterCacheAccess: async (ctx: any): Promise<void> => {
+    afterCacheAccess: async (ctx: TokenCacheContext): Promise<void> => {
       if (!ctx.cacheHasChanged) return
       try {
         const json = ctx.tokenCache.serialize()
+        if (!cacheFileRead && !tokenCacheHasEntries(json)) return
         const blob = useFileBackend()
           ? encryptSecret(json)
           : safeStorage.isEncryptionAvailable()
@@ -359,13 +360,6 @@ export function completeSpeechAuthProfileReset(): void {
   speechAuthSessionEpoch += 1
   invalidateSpeechAuthLease()
 }
-
-// Single-flight guard for interactive sign-in. signIn() binds a loopback HTTP server, opens an external
-// browser, and races to write the session — so concurrent/looping calls (double-clicks, or a misbehaving
-// renderer spamming the IPC) would spawn multiple servers/browser windows and two writers racing on the
-// session file. One interactive flow at a time; extra calls are rejected until it settles. This is the
-// "rate limit auth endpoints" discipline applied at the main-process trust boundary, not the renderer.
-let signInInFlight = false
 
 const signInBackoff = createSignInBackoffController()
 
@@ -711,9 +705,8 @@ export async function signIn(): Promise<SignInResult> {
     }
   }
 
-  // Reject a second interactive flow while one is already running (see signInInFlight). Returning
-  // ok:false surfaces a clear message on the wall/Settings rather than silently opening a 2nd browser.
-  if (signInInFlight) return { ok: false, configured: true, error: 'A sign-in is already in progress.' }
+  // One interactive flow at a time (auth-sign-in-attempt.ts): say so instead of opening a second browser.
+  if (signInInFlight()) return { ok: false, configured: true, error: 'A sign-in is already in progress.' }
   const waitMs = signInBackoffRemainingMs()
   if (waitMs > 0) {
     return {
@@ -722,7 +715,7 @@ export async function signIn(): Promise<SignInResult> {
       error: `Too many failed sign-in attempts. Try again in ${Math.ceil(waitMs / 1000)}s.`
     }
   }
-  signInInFlight = true
+  beginSignIn()
   try {
     // PCA is wired to the encrypted on-disk token cache (makePca) so the Graph token survives for later
     // calendar reads. (CryptoProvider comes through the lazy msal() accessor — see makePca.)
@@ -761,10 +754,14 @@ export async function signIn(): Promise<SignInResult> {
         else reject(new Error(err || 'No authorization code returned.'))
       })
       server.on('error', reject)
-      const timer = setTimeout(() => {
+      // One exit for every early end: timeout, failed browser open, or the wall's cancel.
+      const settle = (error: Error): void => {
+        clearTimeout(timer)
         server.close()
-        reject(new Error('Sign-in timed out.'))
-      }, 300000)
+        reject(error)
+      }
+      const timer = setTimeout(() => settle(new Error('Sign-in timed out.')), 300000)
+      if (!armSignInCancel(() => settle(new SignInCancelled()))) return
       server.listen(0, '127.0.0.1', async () => {
         const addr = server.address()
         const port = typeof addr === 'object' && addr ? addr.port : 0
@@ -784,9 +781,7 @@ export async function signIn(): Promise<SignInResult> {
           })
           await shell.openExternal(authUrl)
         } catch (e) {
-          clearTimeout(timer)
-          server.close()
-          reject(e instanceof Error ? e : new Error(String(e)))
+          settle(e instanceof Error ? e : new Error(String(e)))
         }
       })
     })
@@ -859,13 +854,14 @@ export async function signIn(): Promise<SignInResult> {
     signInBackoff.recordSignInSuccess()
     return { ok: true, configured: true, email }
   } catch (e) {
+    // The user's own cancel from the wall: no backoff, no failure audit.
+    if (e instanceof SignInCancelled) return { ok: false, configured: true, error: e.message }
     signInBackoff.recordSignInFailure()
     auditLog('auth.signin_failed', { reason: coarseSignInFailure(e), consecutive: signInBackoff.failures })
     return { ok: false, configured: true, error: e instanceof Error ? e.message : String(e) }
   } finally {
-    // Always release the single-flight latch — success, denial, timeout, or throw — so a failed attempt
-    // never wedges sign-in permanently.
-    signInInFlight = false
+    // Always release the latch, whatever the outcome, so a failed attempt never wedges sign-in.
+    endSignIn()
   }
 }
 

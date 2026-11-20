@@ -1,9 +1,18 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync as realRmSync, readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from 'node:fs'
+import {
+  mkdtempSync,
+  rmSync as realRmSync,
+  readFileSync,
+  writeFileSync,
+  mkdirSync,
+  existsSync,
+  readdirSync
+} from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { Settings } from '@shared/ipc'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
+import { runInPartition } from '../memory-partition/memory-access'
 
 vi.mock('electron')
 
@@ -53,8 +62,37 @@ vi.mock('node:fs', async (importOriginal) => {
   }
 })
 
+/** Holds the next temp-file open of an atomic saved write until released: the thread pool running it late. */
+let parkedTmpOpen: { reached: () => void; gate: Promise<void> } | null = null
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  const realOpen = actual.open
+  return {
+    ...actual,
+    open: async (...args: Parameters<typeof realOpen>) => {
+      if (parkedTmpOpen && String(args[0]).endsWith('.tmp')) {
+        const parked = parkedTmpOpen
+        parkedTmpOpen = null
+        parked.reached()
+        await parked.gate
+      }
+      return realOpen(...args)
+    }
+  }
+})
+
+function parkNextTmpOpen(): { reached: Promise<void>; release: () => void } {
+  let reached = (): void => {}
+  let release = (): void => {}
+  const seen = new Promise<void>((r) => (reached = r))
+  const gate = new Promise<void>((r) => (release = r))
+  parkedTmpOpen = { reached, gate }
+  return { reached: seen, release }
+}
+
 // Imported AFTER the mock factory is declared (vi.mock is hoisted above this regardless of source order).
-const { purgeBrain, brainDir, readPerson, writePerson } = await import('./store')
+const { purgeBrain, brainDir, readPerson, writePerson, writeJson } = await import('./store')
 
 describe('purgeBrain — escrow recovery on a failed wipe (Fix F)', () => {
   let folder: string
@@ -78,11 +116,25 @@ describe('purgeBrain — escrow recovery on a failed wipe (Fix F)', () => {
     mkdirSync(dir, { recursive: true })
     writeFileSync(
       join(dir, 'someone.json'),
-      JSON.stringify({ schema_version: 2, id: 'someone', name: 'Someone', meetings: [], quotes: [], stance_trail: [], commitments: [], aliases: [] }),
+      JSON.stringify({
+        schema_version: 2,
+        id: 'someone',
+        name: 'Someone',
+        meetings: [],
+        quotes: [],
+        stance_trail: [],
+        commitments: [],
+        aliases: []
+      }),
       'utf8'
     )
     const journalContent = [
-      { seq: 0, at: '2026-01-01T00:00:00.000Z', kind: 'entity_rename', payload: { kind: 'person', id: 'someone', newName: 'Someone Else' } }
+      {
+        seq: 0,
+        at: '2026-01-01T00:00:00.000Z',
+        kind: 'entity_rename',
+        payload: { kind: 'person', id: 'someone', newName: 'Someone Else' }
+      }
     ]
     writeFileSync(join(brainDir(s), 'corrections.json'), JSON.stringify(journalContent), 'utf8')
 
@@ -132,14 +184,28 @@ describe('ensureV1Backup — retry after a failed cpSync, no partial dir mistake
     const dir = join(brainDir(s), 'entities', 'person')
     mkdirSync(dir, { recursive: true })
     const v1RetryRaw = JSON.stringify({
-      name: 'Retry Test', role: null, account: null, meetings: [], quotes: [], stance_trail: [], commitments: []
+      name: 'Retry Test',
+      role: null,
+      account: null,
+      meetings: [],
+      quotes: [],
+      stance_trail: [],
+      commitments: []
     })
     writeFileSync(join(dir, 'retry-test.json'), v1RetryRaw, 'utf8')
     // A second, untouched v1 file — keeps brainHasV1Entities() true across BOTH write attempts below, so
     // the test isolates ensureV1Backup's own retry bookkeeping from "nothing left to back up".
     writeFileSync(
       join(dir, 'other-v1.json'),
-      JSON.stringify({ name: 'Other', role: null, account: null, meetings: [], quotes: [], stance_trail: [], commitments: [] }),
+      JSON.stringify({
+        name: 'Other',
+        role: null,
+        account: null,
+        meetings: [],
+        quotes: [],
+        stance_trail: [],
+        commitments: []
+      }),
       'utf8'
     )
 
@@ -161,5 +227,36 @@ describe('ensureV1Backup — retry after a failed cpSync, no partial dir mistake
     expect(existsSync(backupDir)).toBe(true)
     const backedUpOther = JSON.parse(readFileSync(join(backupDir, 'entities', 'person', 'other-v1.json'), 'utf8'))
     expect(backedUpOther.name).toBe('Other') // the still-v1 file got captured once the retry succeeded
+  })
+})
+
+describe('writeJson: a pinned write that reaches its rename after a rebuild purge recreated the root', () => {
+  let folder: string
+  let s: Settings
+
+  beforeEach(() => {
+    folder = mkdtempSync(join(tmpdir(), 'asktoto-purge-rename-'))
+    s = { meetingsFolder: folder } as Settings
+    parkedTmpOpen = null
+  })
+  afterEach(async () => {
+    parkedTmpOpen = null
+    await settleBrainWritesForTests()
+    realRmSync(folder, { recursive: true, force: true })
+  })
+
+  it('is refused at the rename, so nothing but the kept journal is in the fresh root', async () => {
+    mkdirSync(brainDir(s), { recursive: true })
+    writeFileSync(join(brainDir(s), 'corrections.json'), '[]', 'utf8')
+    const park = parkNextTmpOpen()
+    // The store checks have passed and the temp-file open is still queued when the rebuild wipes the root and
+    // puts the kept journal back into a fresh one.
+    const write = runInPartition('legacy', () => writeJson(s, 'second-pass.json', { revision: 1 }))
+    await park.reached
+    expect(purgeBrain(s, { mode: 'rebuild', preserveCorrections: true }).ok).toBe(true)
+    expect(readdirSync(brainDir(s))).toEqual(['corrections.json'])
+    park.release()
+    await expect(write).rejects.toMatchObject({ name: 'MemoryClosedError', status: 'stale' })
+    expect(readdirSync(brainDir(s))).toEqual(['corrections.json']) // nothing landed and no temp file is left behind
   })
 })
