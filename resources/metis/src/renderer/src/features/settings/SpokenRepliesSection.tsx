@@ -21,9 +21,7 @@ const ROW_BUTTON =
 /** What the person is told, in one place so Opus reviews the words together. */
 export const SPOKEN_REPLIES_COPY = {
   title: 'Spoken replies',
-  desc: 'Métis can read its answers aloud with a voice installed on this computer. The text always stays on screen, and nothing is copied or sent anywhere.',
   toggleLabel: 'Read answers aloud',
-  toggleDesc: 'Asking a new question, holding the voice shortcut or pressing Stop silences it at once.',
   preview: 'Automatic replies are off. The fixed preview remains available while spoken replies are being tested.',
   managed: "Your organization sets this. You can't change it here.",
   unavailable: "Spoken replies aren't available on this computer. Answers stay on screen.",
@@ -140,10 +138,9 @@ export function SpokenRepliesSection({
   }
 
   return (
-    <Section title={SPOKEN_REPLIES_COPY.title} desc={SPOKEN_REPLIES_COPY.desc} icon={Volume2}>
+    <Section title={SPOKEN_REPLIES_COPY.title} icon={Volume2}>
       <ToggleRow
         label={SPOKEN_REPLIES_COPY.toggleLabel}
-        desc={SPOKEN_REPLIES_COPY.toggleDesc}
         on={on}
         onChange={(value) => patch({ spokenReplies: { ...spoken, speakReplies: value } })}
         disabled={settings.managedKeys.includes('spokenReplies') || managed}
