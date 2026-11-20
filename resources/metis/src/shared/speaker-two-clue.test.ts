@@ -83,10 +83,7 @@ describe('two independent clues confirm a speaker name', () => {
         expect(greetingOnly.lines[0].nameState).toBeUndefined()
         expect(greetingOnly.named).toBe(0)
 
-        const pair = [
-          line('them', phrase || 'Good morning', 10, 'Speaker 2'),
-          line('them', ROADMAP, 12, 'Speaker 1')
-        ]
+        const pair = [line('them', phrase || 'Good morning', 10, 'Speaker 2'), line('them', ROADMAP, 12, 'Speaker 1')]
         const independent = applySpeakerNames(pair, [entry(teamsName, ROADMAP, 12)])
         expect(independent.lines[0].name, label).toBe('Speaker 2')
         expect(independent.lines[0].nameState, label).toBeUndefined()
@@ -281,10 +278,7 @@ describe('two independent clues confirm a speaker name', () => {
   })
 
   it('the same speaker cannot supply both clues', () => {
-    const lines = [
-      line('them', 'Hi Tony Almeida', 10, 'Speaker 1'),
-      line('them', ROADMAP, 12, 'Speaker 1')
-    ]
+    const lines = [line('them', 'Hi Tony Almeida', 10, 'Speaker 1'), line('them', ROADMAP, 12, 'Speaker 1')]
     const out = applySpeakerNames(lines, [entry('Tony Almeida', ROADMAP, 12)])
     expect(out.lines[0].name).toBe('Speaker 1')
     expect(out.lines[1].name).toBe('Tony Almeida')
@@ -343,10 +337,7 @@ describe('two independent clues confirm a speaker name', () => {
   })
 
   it('backfill after a correction keeps the corrected name and clears the suggestion', () => {
-    const saved = applySpeakerNames(
-      [line('them', ROADMAP, 12, 'Speaker 1')],
-      [entry('Tony Almeida', ROADMAP, 12)]
-    )
+    const saved = applySpeakerNames([line('them', ROADMAP, 12, 'Speaker 1')], [entry('Tony Almeida', ROADMAP, 12)])
     expect(saved.lines[0]).toMatchObject({ name: 'Tony Almeida', nameState: 'suggestion' })
     const corrected = { ...saved.lines[0], name: 'Ada Lovelace' }
     const before = [line('them', 'Hi Tony Almeida', 10, 'Speaker 2'), corrected]
@@ -361,10 +352,7 @@ describe('two independent clues confirm a speaker name', () => {
   })
 
   it('backfill still upgrades an uncorrected suggestion when an independent address agrees', () => {
-    const saved = applySpeakerNames(
-      [line('them', ROADMAP, 12, 'Speaker 1')],
-      [entry('Tony Almeida', ROADMAP, 12)]
-    )
+    const saved = applySpeakerNames([line('them', ROADMAP, 12, 'Speaker 1')], [entry('Tony Almeida', ROADMAP, 12)])
     expect(saved.lines[0].nameState).toBe('suggestion')
     const before = [line('them', 'Hi Tony Almeida', 10, 'Speaker 2'), saved.lines[0]]
     const backfill = applySpeakerNames(before, [entry('Tony Almeida', ROADMAP, 12)])
