@@ -1,3 +1,4 @@
+import { setTimeout as realSleep } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -152,11 +153,26 @@ describe('actual auth revalidation keeps revocation bound to its session owner',
       idTokenClaims: { tid: TENANT }
     } as AuthenticationResult)
     vi.mocked(electron.shell.openExternal).mockImplementation(async () => {
-      const response = await fetch(`${redirect}/?code=synthetic-code&state=${state}`)
+      const response = await fetch(`${redirect}/`, {
+        method: 'POST', // MSAL's loopback (the Novance Desktop flow) takes Entra's form_post to "/"
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: `code=synthetic-code&state=${state}`
+      })
       expect(response.status).toBe(200)
     })
-    // Only timers are fake; the existing loopback callback and real saveSession remain production code.
-    expect((await auth.signIn()).ok).toBe(true)
+    // Only timers are fake; the loopback callback and real saveSession remain production code. MSAL's interactive
+    // flow (the Novance Desktop flow) polls on a timer until its loopback listens, so step the fake clock in small
+    // increments and yield real I/O between them.
+    const signing = auth.signIn()
+    let settled = false
+    void signing.finally(() => {
+      settled = true
+    })
+    for (let i = 0; i < 200 && !settled; i++) {
+      await vi.advanceTimersByTimeAsync(100)
+      await realSleep(5)
+    }
+    expect((await signing).ok).toBe(true)
     expect(auth.authStatus().email).toBe('owner-b@example.test')
     expect(teardown).toHaveBeenCalledTimes(1)
     const saved = readFileSync(join(profile, 'auth-session.bin'))

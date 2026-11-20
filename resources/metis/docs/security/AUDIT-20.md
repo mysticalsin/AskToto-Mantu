@@ -331,7 +331,7 @@ Adding HSTS to overlay HTML is a fake win. The HTTP surfaces that browsers and a
 - `setWindowOpenHandler` opens `https:` only (`index.ts` `createWindow`, `intelligence.ts`).
 - MCP: `http:` / `https:` only + cloud-metadata / link-local / DNS SSRF + `redirect: 'error'` (`mcpClient.ts` `validateEndpointUrl`). Local MCP servers are `http://127.0.0.1` on purpose.
 - Shipped Worker URL is `https://` (`src/shared/ipc.ts` `METIS_WORKER_URL`).
-- OAuth loopback is `http://127.0.0.1:${port}` (`auth.ts` `signIn`, `clickupOAuth.ts`). **Must stay HTTP.** Entra and ClickUp require it.
+- OAuth loopback: `clickupOAuth.ts` uses `http://127.0.0.1:${port}`; Entra sign-in (`auth.ts` `signIn`) uses MSAL's interactive flow since 2026-11-20, which binds `127.0.0.1` and redirects to `http://localhost:${port}` (form_post, PKCE), matching the registered `http://localhost`. **Must stay HTTP.** Entra and ClickUp require it.
 
 `normalizeServerUrl` prefixes a bare host with `http://` for LAN/dev. Production operators pass `https://`.
 

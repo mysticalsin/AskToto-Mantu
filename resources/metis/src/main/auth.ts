@@ -1,7 +1,5 @@
 import { app, shell, safeStorage } from 'electron'
-import { createServer } from 'node:http'
 import { readFileSync, writeFileSync, existsSync, renameSync, rmSync } from 'node:fs'
-import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 import type { PublicClientApplication } from '@azure/msal-node'
 import type { AuthStatus, SignInResult } from '@shared/ipc'
@@ -725,78 +723,28 @@ export async function signIn(): Promise<SignInResult> {
   signInInFlight = true
   try {
     // PCA is wired to the encrypted on-disk token cache (makePca) so the Graph token survives for later
-    // calendar reads. (CryptoProvider comes through the lazy msal() accessor — see makePca.)
+    // calendar reads.
     const pca = await makePca(cfg)
-    const crypto = new (msal().CryptoProvider)()
-    const { verifier, challenge } = await crypto.generatePkceCodes()
-    // CSRF nonce echoed back on the loopback redirect; any request that doesn't carry it is ignored.
-    const state = randomBytes(16).toString('hex')
-
-    const captured = await new Promise<{ code: string; redirectUri: string }>((resolve, reject) => {
-      let redirectUri = ''
-      const server = createServer((req, res) => {
-        const url = new URL(req.url || '/', 'http://localhost')
-        const c = url.searchParams.get('code')
-        const err = url.searchParams.get('error_description') || url.searchParams.get('error')
-        // Ignore stray hits (favicon, port probes) — keep listening for the real OAuth redirect.
-        if (!c && !err) {
-          res.writeHead(204)
-          res.end()
-          return
-        }
-        // CSRF check: the redirect MUST echo our state nonce. Reject anything else, keep waiting.
-        if (url.searchParams.get('state') !== state) {
-          auditLog('auth.state_mismatch', {})
-          res.writeHead(400, { 'Content-Type': 'text/plain' })
-          res.end('Invalid state.')
-          return
-        }
-        res.writeHead(200, { 'Content-Type': 'text/html' })
-        res.end(
-          `<html><body style="font-family:system-ui;background:#1a0033;color:#fff;display:grid;place-items:center;height:100vh;margin:0"><div style="text-align:center"><h2>Métis</h2><p>${c ? 'Signed in — you can close this window.' : 'Sign-in failed.'}</p></div></body></html>`
-        )
-        clearTimeout(timer)
-        server.close()
-        if (c) resolve({ code: c, redirectUri })
-        else reject(new Error(err || 'No authorization code returned.'))
+    // Same flow as Novance Desktop (owner, 2026-11-20): MSAL's own interactive sign-in. Its loopback server binds
+    // 127.0.0.1 (no IPv6 trap) but redirects to http://localhost:<port>, exactly the registered "http://localhost"
+    // redirect of the "Mobile and desktop applications" platform; it adds PKCE and takes the code by form_post.
+    const page = (message: string): string =>
+      `<html><body style="font-family:system-ui;background:#1a0033;color:#fff;display:grid;place-items:center;height:100vh;margin:0"><div style="text-align:center"><h2>Métis</h2><p>${message}</p></div></body></html>`
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const result = await Promise.race([
+      pca.acquireTokenInteractive({
+        scopes: SIGN_IN_SCOPES,
+        prompt: 'select_account',
+        openBrowser: async (url) => {
+          await shell.openExternal(url)
+        },
+        successTemplate: page('Signed in — you can close this window.'),
+        errorTemplate: page('Sign-in failed.')
+      }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Sign-in timed out.')), 300000)
       })
-      server.on('error', reject)
-      const timer = setTimeout(() => {
-        server.close()
-        reject(new Error('Sign-in timed out.'))
-      }, 300000)
-      server.listen(0, '127.0.0.1', async () => {
-        const addr = server.address()
-        const port = typeof addr === 'object' && addr ? addr.port : 0
-        // Match the literal bind address (127.0.0.1), NOT `localhost`: on Windows `localhost` resolves to
-        // ::1 first, and the browser's callback to an IPv6 address the server never listens on can stall
-        // or drop the OAuth code. Entra's loopback handling accepts http://127.0.0.1 on any port for the
-        // "Mobile and desktop applications" platform exactly like http://localhost.
-        redirectUri = `http://127.0.0.1:${port}`
-        try {
-          const authUrl = await pca.getAuthCodeUrl({
-            scopes: SIGN_IN_SCOPES,
-            redirectUri,
-            codeChallenge: challenge,
-            codeChallengeMethod: 'S256',
-            prompt: 'select_account',
-            state
-          })
-          await shell.openExternal(authUrl)
-        } catch (e) {
-          clearTimeout(timer)
-          server.close()
-          reject(e instanceof Error ? e : new Error(String(e)))
-        }
-      })
-    })
-
-    const result = await pca.acquireTokenByCode({
-      code: captured.code,
-      scopes: SIGN_IN_SCOPES,
-      redirectUri: captured.redirectUri,
-      codeVerifier: verifier
-    })
+    ]).finally(() => clearTimeout(timer))
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const claims = (result.idTokenClaims || {}) as any

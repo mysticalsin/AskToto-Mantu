@@ -986,7 +986,11 @@ describe('speech auth lease (auth module authority)', () => {
       idTokenClaims: { tid: TENANT_GUID }
     } as Awaited<ReturnType<typeof msal.PublicClientApplication.prototype.acquireTokenByCode>>)
     const browser = vi.spyOn(shell, 'openExternal').mockImplementation(async () => {
-      const response = await fetch(`${callbackUrl}/?code=auth-code&state=${state}`)
+      const response = await fetch(`${callbackUrl}/`, {
+        method: 'POST', // MSAL's loopback (the Novance Desktop flow) takes Entra's form_post to "/"
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: `code=auth-code&state=${state}`
+      })
       await response.text()
       expect(response.status).toBe(200)
     })
@@ -1108,7 +1112,11 @@ describe('speech auth lease (auth module authority)', () => {
     })
     const { shell } = await import('electron')
     vi.spyOn(shell, 'openExternal').mockImplementation(async () => {
-      const response = await fetch(`${callbackUrl}/?code=auth-code&state=${state}`)
+      const response = await fetch(`${callbackUrl}/`, {
+        method: 'POST', // MSAL's loopback (the Novance Desktop flow) takes Entra's form_post to "/"
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: `code=auth-code&state=${state}`
+      })
       expect(response.status).toBe(200)
     })
 
@@ -1239,7 +1247,11 @@ describe('speech auth lease (auth module authority)', () => {
       } as Awaited<ReturnType<typeof msal.PublicClientApplication.prototype.acquireTokenByCode>>)
       const { shell } = await import('electron')
       vi.spyOn(shell, 'openExternal').mockImplementation(async () => {
-        const response = await fetch(`${callbackUrl}/?code=auth-code&state=${state}`)
+        const response = await fetch(`${callbackUrl}/`, {
+        method: 'POST', // MSAL's loopback (the Novance Desktop flow) takes Entra's form_post to "/"
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: `code=auth-code&state=${state}`
+      })
         await response.text()
       })
       return msal
