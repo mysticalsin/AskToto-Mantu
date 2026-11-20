@@ -45,8 +45,12 @@ export function DataRightsSection(): JSX.Element {
         // The sheet is a question, so it speaks in the present. The line left behind is the past result.
         const sheet = signedOutEraseConfirmation()
         const signIn = await askToConfirm(sheet)
-        setMessage(signedOutEraseAudit().summary)
-        if (signIn) await window.toto.signIn()
+        if (!signIn) {
+          setMessage(signedOutEraseAudit().summary)
+          return
+        }
+        setMessage(null)
+        await window.toto.signIn()
         return
       }
       if (!preview.ok) return setMessage(refusalText(preview.reason))
