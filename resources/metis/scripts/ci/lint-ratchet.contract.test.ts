@@ -196,12 +196,12 @@ function commitAll(repo: string, message: string): string {
   return gitIn(repo, ['rev-parse', 'HEAD'])
 }
 
-function runRatchet(pkg: string, base: string) {
+function runRatchet(pkg: string, base: string, extraEnv: Record<string, string> = {}) {
   const home = userInfo().homedir
   return spawnSync(process.execPath, [join(pkg, 'scripts', 'ci', 'lint-ratchet.mjs'), 'lint', '--base', base], {
     cwd: pkg,
     encoding: 'utf8',
-    env: { ...process.env, HOME: home, USERPROFILE: home },
+    env: { ...process.env, HOME: home, USERPROFILE: home, ...extraEnv },
     maxBuffer: 8 * 1024 * 1024
   })
 }
@@ -284,6 +284,29 @@ describe('repo-root paths', () => {
       const run = runRatchet(pkg, base)
       expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0)
       expect(run.stdout).toContain('No changed lintable files')
+    } finally {
+      rmSync(repo, { recursive: true, force: true })
+    }
+  })
+
+  it('lints a changed file whose name has a cedilla or tilde, and one whose name has a space', () => {
+    const repo = realpathSync(mkdtempSync(join(tmpdir(), 'metis-lint-quote-')))
+    try {
+      const pkg = join(repo, 'resources', 'metis')
+      writePackage(pkg, scriptSource)
+      mkdirSync(join(pkg, 'src'), { recursive: true })
+      writeFileSync(join(pkg, 'src', 'ação.mjs'), CLEAN)
+      writeFileSync(join(pkg, 'src', 'my file.mjs'), CLEAN)
+      gitIn(repo, ['init', '-b', 'main'])
+      gitIn(repo, ['config', 'core.quotePath', 'true'])
+      const base = commitAll(repo, 'base')
+      writeFileSync(join(pkg, 'src', 'ação.mjs'), DIRTY)
+      writeFileSync(join(pkg, 'src', 'my file.mjs'), DIRTY)
+      commitAll(repo, 'dirty')
+      const run = runRatchet(pkg, base, { GIT_CONFIG_VALUE_0: 'true' })
+      expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(1)
+      expect(run.stderr).toContain('src/ação.mjs: 1 lint diagnostic(s), was 0 at the merge base')
+      expect(run.stderr).toContain('src/my file.mjs: 1 lint diagnostic(s), was 0 at the merge base')
     } finally {
       rmSync(repo, { recursive: true, force: true })
     }
