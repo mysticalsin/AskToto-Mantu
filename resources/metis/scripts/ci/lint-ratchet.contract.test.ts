@@ -349,4 +349,60 @@ describe('repo-root paths', () => {
       rmSync(repo, { recursive: true, force: true })
     }
   })
+
+  it('lints the new path when a file is renamed and gains a diagnostic', () => {
+    const repo = realpathSync(mkdtempSync(join(tmpdir(), 'metis-lint-rename-')))
+    try {
+      const pkg = join(repo, 'resources', 'metis')
+      writePackage(pkg, scriptSource)
+      mkdirSync(join(pkg, 'src'), { recursive: true })
+      writeFileSync(join(pkg, 'src', 'old.mjs'), CLEAN)
+      gitIn(repo, ['init', '-b', 'main'])
+      const base = commitAll(repo, 'base')
+      gitIn(repo, ['mv', 'resources/metis/src/old.mjs', 'resources/metis/src/renamed.mjs'])
+      writeFileSync(join(pkg, 'src', 'renamed.mjs'), DIRTY)
+      commitAll(repo, 'rename')
+      const run = runRatchet(pkg, base)
+      expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(1)
+      expect(run.stderr).toContain('src/renamed.mjs: 1 lint diagnostic(s), was 0 at the merge base')
+    } finally {
+      rmSync(repo, { recursive: true, force: true })
+    }
+  })
+
+  it('does not lint a deleted file', () => {
+    const repo = realpathSync(mkdtempSync(join(tmpdir(), 'metis-lint-delete-')))
+    try {
+      const pkg = join(repo, 'resources', 'metis')
+      writePackage(pkg, scriptSource)
+      mkdirSync(join(pkg, 'src'), { recursive: true })
+      writeFileSync(join(pkg, 'src', 'gone.mjs'), DIRTY)
+      gitIn(repo, ['init', '-b', 'main'])
+      const base = commitAll(repo, 'base')
+      gitIn(repo, ['rm', 'resources/metis/src/gone.mjs'])
+      gitIn(repo, ['commit', '-m', 'delete'])
+      const run = runRatchet(pkg, base)
+      expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0)
+      expect(run.stdout).toContain('No changed lintable files')
+    } finally {
+      rmSync(repo, { recursive: true, force: true })
+    }
+  })
+
+  it('fails closed when the base ref is not a commit', () => {
+    const repo = realpathSync(mkdtempSync(join(tmpdir(), 'metis-lint-nobase-')))
+    try {
+      const pkg = join(repo, 'resources', 'metis')
+      writePackage(pkg, scriptSource)
+      gitIn(repo, ['init', '-b', 'main'])
+      commitAll(repo, 'base')
+      const run = runRatchet(pkg, 'no-such-ref')
+      expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(1)
+      expect(run.stderr).toContain('Not a valid object name no-such-ref')
+      expect(run.stdout).not.toContain('Lint ratchet holds')
+      expect(run.stdout).not.toContain('No changed lintable files')
+    } finally {
+      rmSync(repo, { recursive: true, force: true })
+    }
+  })
 })
