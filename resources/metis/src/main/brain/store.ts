@@ -45,8 +45,8 @@ import { indexUnavailableMessage } from './index-messages'
 import { migrateAccount, migrateDeal, migratePerson } from './entity-migrate'
 import { HUMAN_MARKS_FILE, recordDealOutcomeMark } from './human-marks'
 import { DEAL_DECISIONS_FILE, clearDealDecisionOnOutcomeChange, type DealKeyResolver } from './deal-decisions'
-import { brainDir, brainPreservedRelDir, brainRelDir } from './brain-root'
-import { assertMemoryOpen } from '../memory-partition/memory-access'
+import { brainDir, brainPreservedRelDir, brainRelDir, FORGOTTEN_FILE } from './brain-root'
+import { assertMemoryOpen, noteStorePurge } from '../memory-partition/memory-access'
 export {
   MAX_BRAIN_ENTITY_SNAPSHOT_BYTES,
   readBrainEntityFingerprint,
@@ -183,10 +183,10 @@ async function listBrainNames(settings: Settings, relDir: string): Promise<strin
 export async function writeJson(settings: Settings, rel: string, value: unknown): Promise<void> {
   ensureDirs(settings)
   const p = join(brainDir(settings), rel)
-  await writeSaved(p, JSON.stringify(value, null, 2), !!settings.encryptTranscripts)
-  // Invalidate rather than pre-populate: `value` here is the pre-serialize object, not necessarily
-  // byte-identical to what a fresh parse() of the written JSON would yield (zod defaults/transforms) —
-  // and relying on mtime alone risks a same-mtime rapid write-then-read on low-resolution filesystems.
+  // Asked again at the rename: a purge that landed while the bytes were being written must not see them land.
+  await writeSaved(p, JSON.stringify(value, null, 2), !!settings.encryptTranscripts, () => assertMemoryOpen())
+  // Invalidate rather than pre-populate: `value` is the pre-serialize object, not necessarily what a fresh parse of
+  // the written JSON yields (zod defaults and transforms), and mtime alone can miss a same-mtime write-then-read.
   jsonCache.delete(p)
   _writeGen += 1
 }
@@ -983,9 +983,9 @@ function preserveUnreadableIndexBeforeRebuild(settings: Settings): void {
   }
 }
 
-// Human-authored root files a rebuild keeps. Each is escrowed to a sibling `<root>.<stem>-preserve.json`
-// across the wipe and restored after it. The journal's escrow name is unchanged.
-const REBUILD_KEPT_ROOT_FILES = ['corrections.json', HUMAN_MARKS_FILE, DEAL_DECISIONS_FILE] as const
+// Human-authored root files a rebuild keeps (the correction journal, the human marks, the deal decisions and the erasure
+// suppression list). Each is escrowed to a sibling `<root>.<stem>-preserve.json` across the wipe and restored after it.
+const REBUILD_KEPT_ROOT_FILES = ['corrections.json', HUMAN_MARKS_FILE, DEAL_DECISIONS_FILE, FORGOTTEN_FILE] as const
 
 /**
  * Erase the entire `.brain/` store — every meeting extraction, entity file, the graph, and the index.
@@ -1003,8 +1003,7 @@ const REBUILD_KEPT_ROOT_FILES = ['corrections.json', HUMAN_MARKS_FILE, DEAL_DECI
  * nothing and resurrect every misheard/merged-away entity the journal had already fixed — exactly the
  * divergence the correction engine exists to prevent. recallDeleteAll's full-erasure call site leaves
  * this false on purpose: that flow's explicit promise is "every transcript, note, and the knowledge
- * graph" gone, corrections included. Copies the journal's raw on-disk bytes (respects encryption,
- * mirroring ensureV1Backup's cpSync convention above) rather than decrypting/re-encrypting it.
+ * graph" gone, corrections included. The journal's raw bytes are copied as they sit on disk, never re-encrypted.
  */
 export function purgeBrain(
   settings: Settings,
@@ -1031,6 +1030,7 @@ export function purgeBrain(
       }
     }
     const preservedDir = preservedIndexDir(settings)
+    noteStorePurge() // work pinned before this wipe may not write into whatever replaces the store
     if (existsSync(root)) rmSync(root, { recursive: true, force: true })
     if (opts.mode === 'erase') rmSync(preservedDir, { recursive: true, force: true })
     resetMatchKeyCacheForTests() // Receipt Mode must not match against a wiped corpus

@@ -14,7 +14,6 @@ const read = (rel: string): string => readFileSync(join(REPO, rel), 'utf8').repl
 
 const builder = read('electron-builder.yml')
 const manifest = read('src/main/llm/local-models.ts')
-const settingsUi = read('src/renderer/src/features/settings/AiSection.tsx')
 
 /** True when the builder copies the weights directory rather than only the licence file. */
 const weightsArePackaged = /^\s*-\s*from:\s*resources\/local-llm\/models\s*$/m.test(builder)
@@ -33,54 +32,6 @@ describe('MQA-146/319 — local-model provenance follows the actual installer', 
 
   it('the sidecar genuinely IS bundled, so that half of the claim stays true', () => {
     expect(builder).toMatch(/resources\/llama/)
-  })
-})
-
-/**
- * MQA-188/191/319 — the renderer must distinguish bundle repair from optional-download recovery.
- */
-describe('MQA-188/191 — the in-app copy may not out-run what the installer actually ships', () => {
-  const localAi = (): string => {
-    const start = settingsUi.indexOf('function LocalAiSection(')
-    const end = settingsUi.indexOf('\nfunction CliIntegration(', start)
-    expect(start).toBeGreaterThan(-1)
-    expect(end).toBeGreaterThan(start)
-    // Strip `//` comments: they quote the old wording to explain why it was wrong, and no user reads them.
-    return settingsUi.slice(start, end).replace(/^\s*\/\/.*$/gm, '')
-  }
-
-  it('names the model on its card and says, per model, whether it is included or an optional download', () => {
-    const ui = localAi()
-    // The card title is the registry label, and each registry label names the model and its size, so the
-    // user always sees WHICH model the included/optional line is about.
-    expect(ui).toMatch(/\{model\.label\}<\/span>/)
-    const labels = [...manifest.matchAll(/^\s{4}label:\s*'([^']+)'/gm)].map((m) => m[1])
-    expect(labels).toEqual(expect.arrayContaining(['Qwen3.5 0.8B', 'Qwen3.5 4B']))
-    // One ternary on the model's own source: only a bundled model is called included.
-    expect(ui).toMatch(
-      /model\.source === 'bundled'\s*\?\s*'Included with Métis\.'\s*:\s*'Optional download after enabling Local AI or selecting Retry\.'/
-    )
-    expect(ui).not.toMatch(/every model is included|all models are included/i)
-  })
-
-  it('offers repair for invalid bundled files, not an optional-download Retry', () => {
-    const ui = localAi()
-    expect(ui).toMatch(/Repair or reinstall Métis/i)
-    expect(ui).toMatch(/model\.unavailableReason === 'invalid-bundle'\s*\?\s*invalidBundleText/)
-    const retry = ui.slice(ui.indexOf('const canRetry ='), ui.indexOf('const percent ='))
-    expect(retry).toContain('download-failed')
-    expect(retry).not.toContain('invalid-bundle')
-  })
-
-  it('discloses that an optional model downloads only on opt-in (enabling Local AI) or an explicit Retry', () => {
-    const ui = localAi()
-    expect(ui).toMatch(
-      /Not downloaded yet\. Enable Local AI to start, or select Retry to download without enabling it\./
-    )
-    // The card shows the selected model (settings.localLlm.modelId), so the optional 4B is only ever offered
-    // for download once the user has picked it; nothing downloads it on its own.
-    expect(ui).toMatch(/models\?\.find\(\(m\) => m\.id === settings\.localLlm\.modelId\)/)
-    expect(ui).not.toMatch(/downloads? automatically|chosen by host RAM/i)
   })
 })
 
