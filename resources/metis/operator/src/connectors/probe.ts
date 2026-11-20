@@ -8,7 +8,7 @@
  * - Hostname must not be an IP literal in loopback, link-local, or private ranges (10/8, 172.16/12,
  *   192.168/16, fc00::/7, fe80::/10, ::1, 127/8), not `localhost`, not `*.internal`, not `*.local`, not
  *   `metadata.google.internal`, not the `169.254.169.254` cloud metadata address.
- * - `redirect: 'manual'`; a 3xx response is always a failure, never followed.
+ * - `redirect: 'error'`; a 3xx is a failure. The runtime does not follow it.
  * - 10 second timeout via `AbortController`.
  * - Response body capped at 64 KB while reading (a streamed cap, not a post-hoc slice of an unbounded read).
  * - The credential is never logged, never placed in `summary`, and never placed in `error.message`
@@ -19,6 +19,7 @@
  */
 import { redactUpstreamSnippet } from '../redact'
 import type { ConnectorCatalogEntry, RestProbeSpec } from './catalog'
+import { catalogAllows } from './host-pin'
 
 export interface ProbeDeps {
   fetch: typeof globalThis.fetch
@@ -113,7 +114,10 @@ export function isUnsafeProbeHost(hostname: string): boolean {
   // A trailing dot is a valid FQDN root-label separator that new URL() preserves verbatim
   // ("localhost." stays "localhost."), so every check below must run against the dot-stripped form or
   // it silently misses "https://localhost./x", "https://metadata.google.internal./x", and the like.
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '')
+  const host = hostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.$/, '')
   if (host === 'localhost' || host === 'metadata.google.internal' || host === '169.254.169.254') return true
   if (host.endsWith('.local') || host.endsWith('.internal')) return true
   const v4 = parseIPv4(host)
@@ -139,7 +143,10 @@ export function safeProbeUrl(raw: string): SafeUrlCheck {
     return { ok: false, error: { code: 'scheme', message: 'Only https is allowed for a connection test.' } }
   }
   if (isUnsafeProbeHost(url.hostname)) {
-    return { ok: false, error: { code: 'blocked-host', message: 'This host cannot be reached from a connection test.' } }
+    return {
+      ok: false,
+      error: { code: 'blocked-host', message: 'This host cannot be reached from a connection test.' }
+    }
   }
   return { ok: true, url }
 }
@@ -151,7 +158,7 @@ function buildVars(entry: ConnectorCatalogEntry, input: ProbeInput): Record<stri
   for (const field of entry.fields) {
     if (field.key === 'credential') continue
     const raw = input.config[field.key]
-    vars[field.key] = typeof raw === 'string' && raw ? raw : field.default ?? ''
+    vars[field.key] = typeof raw === 'string' && raw ? raw : (field.default ?? '')
   }
   return vars
 }
@@ -239,13 +246,18 @@ export interface FetchOutcome {
  *  (with `readCapped`, `PROBE_TIMEOUT_MS`) so any other outbound call the Worker makes to a connector's
  *  own infrastructure - `oauth.ts`'s token-endpoint exchange, task 6.10b/oauth - shares the exact same
  *  SSRF guard, timeout, and body cap this probe uses, rather than a second hand-rolled fetch wrapper. */
-export async function boundedFetch(fetchImpl: typeof fetch, url: string, init: RequestInit, deadlineAt: number): Promise<FetchOutcome> {
+export async function boundedFetch(
+  fetchImpl: typeof fetch,
+  url: string,
+  init: RequestInit,
+  deadlineAt: number
+): Promise<FetchOutcome> {
   const remaining = deadlineAt - Date.now()
   if (remaining <= 0) return { res: null, timedOut: true, networkError: false }
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), remaining)
   try {
-    const res = await fetchImpl(url, { ...init, redirect: 'manual', signal: controller.signal })
+    const res = await fetchImpl(url, { ...init, redirect: 'error', signal: controller.signal })
     return { res, timedOut: false, networkError: false }
   } catch (e) {
     if (controller.signal.aborted) return { res: null, timedOut: true, networkError: false }
@@ -329,7 +341,11 @@ const TIMEOUT_RESULT_MESSAGE = 'Timed out after 10 seconds.'
 
 // ── REST probe ───────────────────────────────────────────────────────────────────────────────────────
 
-function buildRestHeaders(entry: ConnectorCatalogEntry, input: ProbeInput, spec: RestProbeSpec): Record<string, string> {
+function buildRestHeaders(
+  entry: ConnectorCatalogEntry,
+  input: ProbeInput,
+  spec: RestProbeSpec
+): Record<string, string> {
   const headers: Record<string, string> = { accept: 'application/json', ...(spec.headers ?? {}) }
   if (entry.auth === 'bearer') {
     if (input.credential) headers.authorization = `Bearer ${input.credential}`
@@ -345,7 +361,13 @@ function buildRestHeaders(entry: ConnectorCatalogEntry, input: ProbeInput, spec:
   return headers
 }
 
-async function probeRest(entry: ConnectorCatalogEntry, spec: RestProbeSpec, input: ProbeInput, deps: ProbeDeps, startedAt: number): Promise<ProbeResult> {
+async function probeRest(
+  entry: ConnectorCatalogEntry,
+  spec: RestProbeSpec,
+  input: ProbeInput,
+  deps: ProbeDeps,
+  startedAt: number
+): Promise<ProbeResult> {
   // One deadline for the whole attempt (headers + body), computed once - see `withDeadline`'s doc comment.
   const deadlineAt = startedAt + PROBE_TIMEOUT_MS
   const vars = buildVars(entry, input)
@@ -353,6 +375,10 @@ async function probeRest(entry: ConnectorCatalogEntry, spec: RestProbeSpec, inpu
   const check = safeProbeUrl(rawUrl)
   if (!check.ok || !check.url) {
     return { ok: false, latencyMs: Date.now() - startedAt, summary: check.error!.message, error: check.error }
+  }
+  if (!catalogAllows(entry.kind, check.url.toString())) {
+    const error = { code: 'off-pin', message: 'This host is not the one this connector is pinned to.' }
+    return { ok: false, latencyMs: Date.now() - startedAt, summary: error.message, error }
   }
 
   const headers = buildRestHeaders(entry, input, spec)
@@ -367,14 +393,36 @@ async function probeRest(entry: ConnectorCatalogEntry, spec: RestProbeSpec, inpu
     headers['content-type'] = 'application/json'
   }
 
-  const { res, timedOut, networkError } = await boundedFetch(deps.fetch, check.url.toString(), { method: spec.method, headers, body }, deadlineAt)
+  const { res, timedOut, networkError } = await boundedFetch(
+    deps.fetch,
+    check.url.toString(),
+    { method: spec.method, headers, body },
+    deadlineAt
+  )
   const latencyMs = Date.now() - startedAt
-  if (timedOut) return { ok: false, latencyMs, summary: 'The connection attempt timed out.', error: { code: 'timeout', message: TIMEOUT_RESULT_MESSAGE } }
+  if (timedOut)
+    return {
+      ok: false,
+      latencyMs,
+      summary: 'The connection attempt timed out.',
+      error: { code: 'timeout', message: TIMEOUT_RESULT_MESSAGE }
+    }
   if (networkError || !res) {
-    return { ok: false, latencyMs, summary: 'The connection attempt failed.', error: { code: 'network', message: 'Network error reaching the provider.' } }
+    return {
+      ok: false,
+      latencyMs,
+      summary: 'The connection attempt failed.',
+      error: { code: 'network', message: 'Network error reaching the provider.' }
+    }
   }
   if (res.status >= 300 && res.status < 400) {
-    return { ok: false, status: res.status, latencyMs, summary: 'The provider returned a redirect.', error: { code: 'redirect', message: 'Redirects are not followed.' } }
+    return {
+      ok: false,
+      status: res.status,
+      latencyMs,
+      summary: 'The provider returned a redirect.',
+      error: { code: 'redirect', message: 'Redirects are not followed.' }
+    }
   }
 
   const bodyRead = await readCapped(res, deadlineAt)
@@ -412,7 +460,13 @@ async function probeRest(entry: ConnectorCatalogEntry, spec: RestProbeSpec, inpu
     if (value !== spec.successCheck.equals) {
       const errorField = parsed && typeof parsed === 'object' ? getByPath(parsed, 'error') : undefined
       const message = typeof errorField === 'string' ? errorField : 'The provider rejected the credential.'
-      return { ok: false, status: res.status, latencyMs, summary: 'The provider rejected the credential.', error: { code: 'rejected', message: redactUpstreamText(message) } }
+      return {
+        ok: false,
+        status: res.status,
+        latencyMs,
+        summary: 'The provider rejected the credential.',
+        error: { code: 'rejected', message: redactUpstreamText(message) }
+      }
     }
   }
 
@@ -501,21 +555,45 @@ async function mcpCall(
     deadlineAt
   )
   if (timedOut) return { ok: false, error: { code: 'timeout', message: TIMEOUT_RESULT_MESSAGE } }
-  if (networkError || !res) return { ok: false, error: { code: 'network', message: 'Network error reaching the server.' } }
-  if (res.status >= 300 && res.status < 400) return { ok: false, status: res.status, error: { code: 'redirect', message: 'Redirects are not followed.' } }
+  if (networkError || !res)
+    return { ok: false, error: { code: 'network', message: 'Network error reaching the server.' } }
+  if (res.status >= 300 && res.status < 400)
+    return { ok: false, status: res.status, error: { code: 'redirect', message: 'Redirects are not followed.' } }
   const sessionId = res.headers.get('mcp-session-id') || undefined
   if (!expectBody) return { ok: res.status < 300, status: res.status, sessionId }
   if (res.status >= 400) {
     const bodyRead = await readCapped(res, deadlineAt)
-    if (bodyRead.timedOut) return { ok: false, status: res.status, sessionId, error: { code: 'timeout', message: TIMEOUT_RESULT_MESSAGE } }
-    return { ok: false, status: res.status, sessionId, error: { code: 'bad-status', message: redactUpstreamText(bodyRead.text) || `HTTP ${res.status}` } }
+    if (bodyRead.timedOut)
+      return { ok: false, status: res.status, sessionId, error: { code: 'timeout', message: TIMEOUT_RESULT_MESSAGE } }
+    return {
+      ok: false,
+      status: res.status,
+      sessionId,
+      error: { code: 'bad-status', message: redactUpstreamText(bodyRead.text) || `HTTP ${res.status}` }
+    }
   }
   const bodyRead = await readCapped(res, deadlineAt)
-  if (bodyRead.timedOut) return { ok: false, status: res.status, sessionId, error: { code: 'timeout', message: TIMEOUT_RESULT_MESSAGE } }
+  if (bodyRead.timedOut)
+    return { ok: false, status: res.status, sessionId, error: { code: 'timeout', message: TIMEOUT_RESULT_MESSAGE } }
   const messages = parseMcpBody(bodyRead.text, res.headers.get('content-type'))
   const message = messages.find((m) => m.id === payload.id) ?? messages[0]
-  if (!message) return { ok: false, status: res.status, sessionId, error: { code: 'bad-body', message: 'The server did not return a usable response.' } }
-  if (message.error) return { ok: false, status: res.status, sessionId, error: { code: 'rpc-error', message: redactUpstreamText(message.error.message || 'The server rejected the request.') } }
+  if (!message)
+    return {
+      ok: false,
+      status: res.status,
+      sessionId,
+      error: { code: 'bad-body', message: 'The server did not return a usable response.' }
+    }
+  if (message.error)
+    return {
+      ok: false,
+      status: res.status,
+      sessionId,
+      error: {
+        code: 'rpc-error',
+        message: redactUpstreamText(message.error.message || 'The server rejected the request.')
+      }
+    }
   return { ok: true, status: res.status, sessionId, message }
 }
 
@@ -527,7 +605,12 @@ function toolWriteHeuristic(name: string, annotations: Record<string, unknown> |
   return WRITE_NAME_RE.test(name)
 }
 
-async function probeMcp(entry: ConnectorCatalogEntry, input: ProbeInput, deps: ProbeDeps, startedAt: number): Promise<ProbeResult> {
+async function probeMcp(
+  entry: ConnectorCatalogEntry,
+  input: ProbeInput,
+  deps: ProbeDeps,
+  startedAt: number
+): Promise<ProbeResult> {
   // One deadline for the entire handshake (both protocol-version attempts, the notification, and
   // tools/list) - a fresh 10 s per call would let the sequence take up to 40 s in the worst case.
   const deadlineAt = startedAt + PROBE_TIMEOUT_MS
@@ -535,6 +618,10 @@ async function probeMcp(entry: ConnectorCatalogEntry, input: ProbeInput, deps: P
   const check = safeProbeUrl(endpointRaw)
   if (!check.ok || !check.url) {
     return { ok: false, latencyMs: Date.now() - startedAt, summary: check.error!.message, error: check.error }
+  }
+  if (!catalogAllows(entry.kind, check.url.toString())) {
+    const error = { code: 'off-pin', message: 'This host is not the one this connector is pinned to.' }
+    return { ok: false, latencyMs: Date.now() - startedAt, summary: error.message, error }
   }
   const url = check.url.toString()
   const authHeaders = mcpAuthHeaders(input)
@@ -556,19 +643,47 @@ async function probeMcp(entry: ConnectorCatalogEntry, input: ProbeInput, deps: P
   }
   const latencyMs = Date.now() - startedAt
   if (!init.ok) {
-    return { ok: false, status: init.status, latencyMs, summary: 'Could not complete the MCP handshake.', error: init.error }
+    return {
+      ok: false,
+      status: init.status,
+      latencyMs,
+      summary: 'Could not complete the MCP handshake.',
+      error: init.error
+    }
   }
 
   const sessionHeaders = init.sessionId ? { ...authHeaders, 'mcp-session-id': init.sessionId } : authHeaders
 
-  await mcpCall(deps, url, sessionHeaders, { jsonrpc: '2.0', method: 'notifications/initialized', params: {} }, false, deadlineAt)
+  await mcpCall(
+    deps,
+    url,
+    sessionHeaders,
+    { jsonrpc: '2.0', method: 'notifications/initialized', params: {} },
+    false,
+    deadlineAt
+  )
 
-  const listed = await mcpCall(deps, url, sessionHeaders, { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }, true, deadlineAt)
+  const listed = await mcpCall(
+    deps,
+    url,
+    sessionHeaders,
+    { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} },
+    true,
+    deadlineAt
+  )
   if (!listed.ok) {
-    return { ok: false, status: listed.status ?? init.status, latencyMs, summary: 'Reached the server but could not list its tools.', error: listed.error }
+    return {
+      ok: false,
+      status: listed.status ?? init.status,
+      latencyMs,
+      summary: 'Reached the server but could not list its tools.',
+      error: listed.error
+    }
   }
 
-  const rawTools = Array.isArray(listed.message?.result?.tools) ? (listed.message!.result!.tools as Record<string, unknown>[]) : []
+  const rawTools = Array.isArray(listed.message?.result?.tools)
+    ? (listed.message!.result!.tools as Record<string, unknown>[])
+    : []
   const tools: ProbeToolInfo[] = rawTools
     .filter((t) => typeof t.name === 'string')
     .map((t) => ({
@@ -607,13 +722,21 @@ function scrubCredential(result: ProbeResult, credential: string): ProbeResult {
     ...result,
     summary: scrub(result.summary),
     error: result.error ? { ...result.error, message: scrub(result.error.message) } : undefined,
-    tools: result.tools?.map((t) => ({ ...t, name: scrub(t.name), description: t.description !== undefined ? scrub(t.description) : undefined }))
+    tools: result.tools?.map((t) => ({
+      ...t,
+      name: scrub(t.name),
+      description: t.description !== undefined ? scrub(t.description) : undefined
+    }))
   }
 }
 
 // ── entry point ──────────────────────────────────────────────────────────────────────────────────────
 
-export async function probeConnection(entry: ConnectorCatalogEntry, input: ProbeInput, deps: ProbeDeps): Promise<ProbeResult> {
+export async function probeConnection(
+  entry: ConnectorCatalogEntry,
+  input: ProbeInput,
+  deps: ProbeDeps
+): Promise<ProbeResult> {
   const startedAt = Date.now()
   if (!entry.probe) {
     return {
@@ -623,6 +746,9 @@ export async function probeConnection(entry: ConnectorCatalogEntry, input: Probe
       error: { code: 'no-probe', message: 'No probe available for this kind yet.' }
     }
   }
-  const result = entry.probe.kind === 'mcp' ? await probeMcp(entry, input, deps, startedAt) : await probeRest(entry, entry.probe, input, deps, startedAt)
+  const result =
+    entry.probe.kind === 'mcp'
+      ? await probeMcp(entry, input, deps, startedAt)
+      : await probeRest(entry, entry.probe, input, deps, startedAt)
   return scrubCredential(result, input.credential)
 }

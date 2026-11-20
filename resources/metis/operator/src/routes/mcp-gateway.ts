@@ -11,6 +11,7 @@ import { readIntegrationExtra } from '../connectors/data'
 import { verifyGatewayToken } from '../connectors/gateway-token'
 import { purposeSecret } from '../purpose-keys'
 import { getConnectorCatalogEntry } from '../connectors/catalog'
+import { catalogAllows } from '../connectors/host-pin'
 import type { D1DatabaseLike } from '../d1'
 import { seatAuthorizedForKeys } from '../fleet'
 import { json } from '../http'
@@ -109,13 +110,14 @@ export async function handleMcpGateway(
   })
   const session = request.headers.get('mcp-session-id')
   if (session) headers.set('mcp-session-id', session)
+  if (!catalogAllows(row.kind, row.base_url)) return json({ ok: false, error: 'upstream host not allowed' }, 502)
   let upstream: Response
   try {
     upstream = await upstreamFetch(row.base_url, {
       method: 'POST',
       headers,
       body,
-      redirect: 'manual',
+      redirect: 'error',
       signal: AbortSignal.timeout(MCP_GATEWAY_TIMEOUT_MS)
     })
   } catch {

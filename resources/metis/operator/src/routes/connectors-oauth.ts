@@ -32,6 +32,7 @@ import {
   verifyOAuthState,
   type OAuthTokenPayload
 } from '../connectors/oauth'
+import { catalogAllows, dynamicsScopeAllowed } from '../connectors/host-pin'
 import type { ProbeDeps } from '../connectors/probe'
 import type { IntegrationRow } from '../store'
 import { defineRoute, type RouteMatch } from './registry'
@@ -178,7 +179,21 @@ export function registerConnectorsOAuthRoutes(): void {
         config: Object.keys(config).length ? config : undefined
       })
 
-      const authorizeUrl = new URL(renderOAuthTemplate(entry.oauth.authorizeUrl, config))
+      const authorizeTarget = renderOAuthTemplate(entry.oauth.authorizeUrl, config)
+      if (!catalogAllows(kind, authorizeTarget)) {
+        return json({ ok: false, error: 'host not allowed', code: 'off-pin' }, 400)
+      }
+      if (kind === 'dynamics365') {
+        const instanceUrl = config.instanceUrl ?? ''
+        for (const scope of entry.oauth.scopes) {
+          const rendered = renderOAuthTemplate(scope, config)
+          if (!rendered.startsWith('https://') && !rendered.startsWith('http://')) continue
+          if (!dynamicsScopeAllowed(instanceUrl, rendered)) {
+            return json({ ok: false, error: 'host not allowed', code: 'off-pin' }, 400)
+          }
+        }
+      }
+      const authorizeUrl = new URL(authorizeTarget)
       authorizeUrl.searchParams.set('client_id', credentials.clientId)
       authorizeUrl.searchParams.set('redirect_uri', oauthRedirectUri(request))
       authorizeUrl.searchParams.set('response_type', 'code')
