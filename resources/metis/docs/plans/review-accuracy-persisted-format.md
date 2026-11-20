@@ -19,7 +19,7 @@ What a full rebuild drops: `save-identity.ts` line 30 calls `composeSavedMeeting
 
 ## (2) New readers handle old files
 
-A file from `514c24b9` has no `offset_ms`. The reader uses the clock. A missing fraction is 0 ms. If `offset_ms` is present and its count matches the lines, those values win over the clock fraction.
+A file from `514c24b9` has no `offset_ms`. The reader uses the clock. A missing fraction is 0 ms. An offset is used only when the array count equals the line count and floor(offset_ms/1000) equals that line's clock seconds. Each stored value is the millisecond remainder, 0 through 999, and each segment must match `/^\d{1,3}$/`. floor(value/1000) is therefore 0, so the guard applies the offset only when that line's clock second is 00. A line on any other second keeps the whole-second clock. A stale or mismatched entry is skipped and that line keeps its clock. `offset_ms` is advisory and unauthenticated. Any future export, seek, or attestation that uses it needs its own review or hash coverage.
 
 History and Review still share one measured length. `duration_ms` was already on `514c24b9`. Review uses `reviewDurationSeconds`. History uses `meetingLengthLabel`, which prefers `duration_ms` and otherwise the saved minute count. A 7 second meeting is `0:07` in both. An old file with only `duration_min` still shows minutes.
 
@@ -31,7 +31,9 @@ A full `rewriteSavedMeeting` on `514c24b9` drops `offset_ms`. It does not corrup
 
 ## (4) Rollback
 
-Revert the commit that adds `offset_ms`. Files written before it still open. Files written with `offset_ms` still open on `514c24b9`, because that build never required the field and the clocks are still `HH:MM:SS`. The only thing the old build does not show is the extra milliseconds.
+Revert the commits that add `offset_ms`. Files written before them still open. Files written with `offset_ms` still open on `514c24b9`, because that build never required the field and the clocks are still `HH:MM:SS`.
+
+Residual, accepted: a full rewrite on `514c24b9` drops `offset_ms`. Sub-second precision on that file is then gone. The lines stay at whole seconds and are not corrupt. Rollback by revert is accepted.
 
 CONSENSUS:
 

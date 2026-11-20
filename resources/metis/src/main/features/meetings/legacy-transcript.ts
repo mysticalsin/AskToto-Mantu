@@ -2,19 +2,31 @@ import { detectLanguage } from '@shared/lang-id'
 import type { TranscriptLine } from '@shared/transcript-line'
 import { parse } from './meeting-document'
 
-/** `offset_ms` from frontmatter, when it is one 0..999 integer per line. Otherwise the clock stands. */
+/** Decimal 0..999. `Number()` would accept hex, exponents, and empty segments. */
+function decimalMs(part: string): number | undefined {
+  const match = /^(\d{1,3})$/.exec(part)
+  if (!match) return undefined
+  let value = 0
+  for (const digit of match[1]) value = value * 10 + (digit.charCodeAt(0) - 48)
+  return value
+}
+
+/** One `offset_ms` array of 0..999 values. Anything else leaves the clocks alone. */
 function offsetMs(text: string): number[] | undefined {
-  const line = parse(text)?.lines.find((entry) => /^offset_ms:\s*/i.test(entry))
-  if (!line) return undefined
-  const body = line
-    .replace(/^offset_ms:\s*/i, '')
-    .trim()
-    .replace(/^\[/, '')
-    .replace(/\]$/, '')
-  if (!body) return []
-  const values = body.split(',').map((part) => Number(part.trim()))
-  if (values.some((ms) => !Number.isInteger(ms) || ms < 0 || ms > 999)) return undefined
-  return values
+  try {
+    const entries = parse(text)?.lines.filter((entry) => /^offset_ms:\s*/i.test(entry)) ?? []
+    if (entries.length !== 1) return undefined
+    const raw = entries[0].replace(/^offset_ms:\s*/i, '').trim()
+    if (!raw.startsWith('[') || !raw.endsWith(']')) return undefined
+    const body = raw.slice(1, -1).trim()
+    if (!body) return []
+    const parts = body.split(',').map((part) => part.trim())
+    const values = parts.map(decimalMs)
+    if (values.some((ms) => ms === undefined)) return undefined
+    return values as number[]
+  } catch {
+    return undefined
+  }
 }
 
 /** Backward-compatible public Markdown parser; it makes no claim of retained word provenance. */
@@ -76,8 +88,10 @@ export function readLegacyTranscript(text: string, startedAt?: number): Transcri
   const offsets = offsetMs(text)
   if (offsets && offsets.length === lines.length) {
     for (let index = 0; index < lines.length; index++) {
+      const offset = offsets[index]
+      if (Math.floor(offset / 1000) !== new Date(lines[index].t).getSeconds()) continue
       const whole = Math.floor(lines[index].t / 1000) * 1000
-      lines[index] = { ...lines[index], t: whole + offsets[index] }
+      lines[index] = { ...lines[index], t: whole + (offset % 1000) }
     }
   }
 

@@ -6,7 +6,7 @@ import { savedRevisionFrontmatter } from './transcript-checkpoint-binding'
 
 const yamlSafe = (text: string): string => text.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, ' ')
 
-/** Milliseconds within each line's clock. Absent when every line is already on a whole second. */
+/** Milliseconds only, 0..999. floor(value/1000) is 0, so a reader applies it only on clock second 00. */
 function offsetFrontmatter(lines: readonly { t: number }[]): string[] {
   const offsets = lines.map((line) => new Date(line.t).getMilliseconds())
   return offsets.some((ms) => ms !== 0) ? [`offset_ms: [${offsets.join(', ')}]`] : []

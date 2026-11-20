@@ -40,10 +40,7 @@ describe('stale offset_ms is not applied', () => {
   })
 
   it('an old transcript edit that keeps offset_ms does not move the new clock', () => {
-    const kept = meeting(
-      ['offset_ms: [500]'],
-      '**[10:00:05] You:** The old app rewrote this line and left the field.'
-    )
+    const kept = meeting(['offset_ms: [500]'], '**[10:00:05] You:** The old app rewrote this line and left the field.')
     const read = readLegacyTranscript(kept, start)
     expect(read[0].text).toContain('old app')
     expect(new Date(read[0].t).getSeconds()).toBe(5)
@@ -234,7 +231,10 @@ describe('514c24b9 code reads a file from this build', () => {
       if (id === './transcript-format') return { formatTranscriptWithClocks, sanitizeSpeakerName }
       throw new Error(id)
     })
-    const decode = speechOld.decodeMeetingSpeech as (text: string, limits?: SpeechProvenanceLimits) => {
+    const decode = speechOld.decodeMeetingSpeech as (
+      text: string,
+      limits?: SpeechProvenanceLimits
+    ) => {
       ok: boolean
       status?: string
     }
