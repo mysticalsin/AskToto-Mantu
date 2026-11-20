@@ -17,6 +17,7 @@ export function ReviewCoachMount(p: {
   savedPath: string | null
   meetingTitle: string | null
   coach: ReviewCoachInput | undefined
+  farSideCaptured?: boolean
   onOpenTranscript(): void
 }): JSX.Element | null {
   const active = p.coach?.enabled === true
@@ -37,6 +38,7 @@ export function ReviewCoachMount(p: {
       meetingTitle={p.meetingTitle}
       coach={p.coach.snapshot}
       enabled={p.coach.enabled}
+      farSideCaptured={p.farSideCaptured}
       youLabel={LIVE_COACH_COPY.actions.byYou}
       canDraftEmail={actions.canDraftEmail}
       onDraftEmail={actions.onDraftEmail}

@@ -37,6 +37,8 @@ export interface CoachState {
   modelAvailable: boolean
   /** A model check was tried, so "available" is known rather than just not yet asked. */
   modelAttempted: boolean
+  /** Plain reason the last model check could not run. Absent when it has not failed, or it has no reason. */
+  modelNote?: string
 }
 
 export interface CoachInput {
@@ -50,6 +52,8 @@ export interface CoachInput {
   quiet: boolean
   userPaused: boolean
   health: TranscriptHealth
+  /** False when the other side's audio was not captured. Absent means unknown. */
+  farSideCaptured?: boolean
 }
 
 export function initialCoachState(): CoachState {
@@ -167,7 +171,7 @@ export function coachStep(previous: CoachState, input: CoachInput): CoachState {
   const state = input.lines.length < previous.processedCount ? initialCoachState() : previous
   const read = ingest(state, input.lines)
   const speech = speechLines(input.lines)
-  const pace = paceSignals(input.lines, input.nowMs)
+  const pace = paceSignals(input.lines, input.nowMs, { farSideCaptured: input.farSideCaptured })
   const youShare = input.nowMs - input.meetingStartMs < SHARE_MIN_AGE_MS ? null : pace.youShare5m
   const offers = offersFor(input, speech, read, state, { monologueMs: pace.monologueMs, youShare })
   const arbiter = arbiterStep(
@@ -220,12 +224,16 @@ export function applyAnalysis(state: CoachState, analysis: VerifiedAnalysis, _no
   for (const tick of analysis.checklist) checklist[tick.item] = 'done'
   const captures = [...state.captures]
   for (const found of analysis.captures) if (!captures.some((held) => isDuplicate(held, found))) captures.push(found)
-  return { ...state, checklist, captures, modelAvailable: true, modelAttempted: true }
+  const next: CoachState = { ...state, checklist, captures, modelAvailable: true, modelAttempted: true }
+  delete next.modelNote
+  return next
 }
 
 /** The model cannot be reached: the items only it could read go back to a dash. What it already ticked stays. */
-export function markModelUnavailable(state: CoachState): CoachState {
+export function markModelUnavailable(state: CoachState, note?: string): CoachState {
   const checklist = { ...state.checklist }
   for (const item of MODEL_ONLY) if (checklist[item] !== 'done') checklist[item] = 'unknown'
-  return { ...state, checklist, modelAvailable: false, modelAttempted: true }
+  const next: CoachState = { ...state, checklist, modelAvailable: false, modelAttempted: true }
+  if (note) next.modelNote = note
+  return next
 }

@@ -111,14 +111,11 @@ describe('parakeet-asr-host native boundary', () => {
     let seen = 0
     class Recognizer {
       createStream() {
-        const stream = {
-          samples: new Float32Array(),
+        return {
           acceptWaveform: ({ samples }: { samples: Float32Array }) => {
-            stream.samples = samples
             seen = samples.length
           }
         }
-        return stream
       }
       async decodeAsync() {}
       getResult() {

@@ -37,6 +37,7 @@ import { OverlayToasts } from './components/OverlayToasts'
 import { LiveCoachMount } from './components/live-coach/LiveCoachMount'
 import type { CoachState } from '@shared/live-coach/engine'
 import { coachEnabled, useLiveCoach } from './lib/live-coach/use-live-coach'
+import { useFarSideCaptured } from './lib/far-side-captured' // latches a missing other side past Stop
 import { useOrgCoachingOff } from './lib/live-coach/use-org-coaching'
 import { CloudSpeechConsentPrompt } from './components/CloudSpeechConsentPrompt'
 import { QuickActions, type QuickKind } from './components/QuickActions'
@@ -559,6 +560,7 @@ export function App(): JSX.Element {
     signedIn: !!auth.status?.signedIn
   })
   const orgCoachingOff = useOrgCoachingOff()
+  const farSideCaptured = useFarSideCaptured(listen.captureDegraded, listen.listening) // kept after Stop
   const coach = useLiveCoach({
     lines: listen.lines,
     listening: listen.listening,
@@ -569,10 +571,9 @@ export function App(): JSX.Element {
     meetingStartMs: meetingStartRef.current,
     plannedEndMs: null,
     settings,
-    orgCoachingOff
+    orgCoachingOff, farSideCaptured
   })
-  // The coach's last state while recording: Review reads it after the call ends.
-  const coachSnapshotRef = useRef<Pick<CoachState, 'checklist' | 'captures'> | null>(null)
+  const coachSnapshotRef = useRef<Pick<CoachState, 'checklist' | 'captures'> | null>(null) // last live coach state for Review
   if (listen.listening) coachSnapshotRef.current = coach.state
   const coachOn = coachEnabled(settings, orgCoachingOff)
   const meetingPauseRef = useRef(freshMeetingPauseClock())
@@ -3693,11 +3694,9 @@ export function App(): JSX.Element {
         }
         mcpConnections={settings?.mcpConnections ?? []}
         coach={{ enabled: coachOn, snapshot: pm ? null : coachSnapshotRef.current }}
+        farSideCaptured={pm ? undefined : farSideCaptured}
         finishingTranscript={listen.listening}
         onOpenFolder={async () => {
-          // openMeetingsFolder resolves to a non-empty error string on failure (folder missing/moved,
-          // couldn't launch the OS file browser) instead of throwing — surface it instead of discarding
-          // it, which the old fire-and-forget `void` call used to do silently.
           const err = await window.toto.openMeetingsFolder()
           if (err) setOpenMeetingError(err)
         }}
@@ -3777,7 +3776,8 @@ export function App(): JSX.Element {
     updateRecapManually,
     navigationGuard,
     listen.listening,
-    coachOn
+    coachOn,
+    farSideCaptured
   ])
   const answerBody = useMemo(() => {
     if (!(capturing || captureError || ask.answer)) return null

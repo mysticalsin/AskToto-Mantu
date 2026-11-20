@@ -21,6 +21,7 @@ export interface ReviewCoachSectionProps {
   onDraftEmail(payload: { subject: string; body: string }): Promise<{ ok: boolean; error?: string }>
   onSaveAction(item: { text: string; owner: string | null; dueText: string | null }): Promise<boolean>
   onJumpTo?(t: number): void
+  farSideCaptured?: boolean
 }
 
 type ActionKey = 'draft' | 'email' | 'teams' | 'save' | 'agenda'
@@ -71,7 +72,8 @@ export function ReviewCoachSection(p: ReviewCoachSectionProps): JSX.Element | nu
   const card = buildScorecard({
     lines: p.lines,
     meetingStartMs: p.startedAt,
-    ...(p.coach ? { coach: p.coach } : {})
+    ...(p.coach ? { coach: p.coach } : {}),
+    ...(p.farSideCaptured === undefined ? {} : { farSideCaptured: p.farSideCaptured })
   })
 
   const perform = async (key: string, work: () => Promise<Outcome>): Promise<void> => {

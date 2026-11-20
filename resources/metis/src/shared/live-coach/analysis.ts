@@ -51,11 +51,14 @@ export const CoachModelOutputSchema = z.object({
 })
 export type CoachModelOutput = z.infer<typeof CoachModelOutputSchema>
 
-export type CoachAnalyzeResult = { kind: 'ok'; output: CoachModelOutput } | { kind: 'unavailable' } | { kind: 'failed' }
+export type CoachAnalyzeResult =
+  | { kind: 'ok'; output: CoachModelOutput }
+  | { kind: 'unavailable'; message?: string }
+  | { kind: 'failed' }
 
 export const CoachAnalyzeResultSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('ok'), output: CoachModelOutputSchema }),
-  z.object({ kind: z.literal('unavailable') }),
+  z.object({ kind: z.literal('unavailable'), message: z.string().max(400).optional() }),
   z.object({ kind: z.literal('failed') })
 ])
 

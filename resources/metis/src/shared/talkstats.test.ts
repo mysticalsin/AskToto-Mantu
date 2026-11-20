@@ -44,7 +44,15 @@ describe('talkStats', () => {
   })
 
   it('empty or silent transcripts return null share, zero everything', () => {
-    expect(talkStats([])).toEqual({ youShare: null, youWords: 0, themWords: 0, longestMonologueSec: 0, themQuestions: 0 })
+    expect(talkStats([])).toEqual({
+      youShare: null,
+      youWords: 0,
+      themWords: 0,
+      longestMonologueSec: 0,
+      themQuestions: 0,
+      people: [],
+      farSideMissing: false
+    })
     expect(talkStats([line('you', '   ', 0)]).youShare).toBeNull()
   })
 

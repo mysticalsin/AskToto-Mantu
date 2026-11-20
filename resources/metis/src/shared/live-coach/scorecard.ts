@@ -91,8 +91,8 @@ function impactRow(speech: readonly TranscriptLine[]): ScoreRow {
   return row('impact', lines.length >= 2 ? 'strong' : 'ok', lines[0] ? evidenceOf(lines[0]) : null)
 }
 
-function listeningRow(speech: TranscriptLine[]): ScoreRow {
-  const stats = talkStats(speech)
+function listeningRow(speech: TranscriptLine[], farSideCaptured?: boolean): ScoreRow {
+  const stats = talkStats(speech, farSideCaptured === undefined ? undefined : { farSideCaptured })
   const run = longestYouRun(speech)
   if (stats.youShare === null || stats.youWords === 0 || run === null) return row('listening', 'none', null)
   const { youShare, longestMonologueSec } = stats
@@ -151,6 +151,7 @@ export function buildScorecard(i: {
   lines: readonly TranscriptLine[]
   meetingStartMs: number
   coach?: CoachSnapshot
+  farSideCaptured?: boolean
 }): Scorecard {
   const speech = speechLines(i.lines)
   const startMs = i.meetingStartMs > 0 ? i.meetingStartMs : (speech[0]?.t ?? 0)
@@ -158,7 +159,7 @@ export function buildScorecard(i: {
     framing: framingRow(speech, startMs),
     discovery: discoveryRow(speech, i.coach),
     impact: impactRow(speech),
-    listening: listeningRow(speech),
+    listening: listeningRow(speech, i.farSideCaptured),
     stakeholders: stakeholdersRow(speech, i.coach),
     nextSteps: nextStepsRow(speech)
   }

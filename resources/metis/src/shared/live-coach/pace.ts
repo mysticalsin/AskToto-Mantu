@@ -33,9 +33,16 @@ export interface PaceSignals {
   youShare5m: number | null
 }
 
-export function paceSignals(lines: readonly TranscriptLine[], nowMs: number): PaceSignals {
+export function paceSignals(
+  lines: readonly TranscriptLine[],
+  nowMs: number,
+  options?: { farSideCaptured?: boolean }
+): PaceSignals {
   const speech = speechLines(lines)
-  return { monologueMs: monologueMs(speech, nowMs), youShare5m: youShare(speech, nowMs) }
+  let youShare5m = youShare(speech, nowMs)
+  // A you-only window is not "you spoke all of it" when the other side was never captured.
+  if (options?.farSideCaptured === false && youShare5m === 1) youShare5m = null
+  return { monologueMs: monologueMs(speech, nowMs), youShare5m }
 }
 
 function monologueMs(speech: readonly TranscriptLine[], nowMs: number): number {

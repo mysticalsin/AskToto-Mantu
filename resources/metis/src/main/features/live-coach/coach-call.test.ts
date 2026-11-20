@@ -129,7 +129,9 @@ describe('createCoachAnalyzeFn', () => {
 
   it('is unavailable and sends nothing when the router refuses', async () => {
     const t = build(REPLY, {}, ['local'])
-    await expect(t.analyze(request, signal)).resolves.toEqual({ kind: 'unavailable' })
+    const result = await t.analyze(request, signal)
+    expect(result.kind).toBe('unavailable')
+    expect(result).toMatchObject({ kind: 'unavailable', message: expect.stringMatching(/on-device/i) })
     expect(t.createStream).not.toHaveBeenCalled()
   })
 

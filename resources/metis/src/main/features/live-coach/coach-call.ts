@@ -19,6 +19,7 @@ import type { ChecklistItem } from '@shared/live-coach/types'
 import type { ModelPolicyDocument } from '@shared/model-policy'
 import type { ProviderId } from '@shared/providers'
 import { isLocalOnlyOrg } from '../../ask-route'
+import { localAnswerFloorEligibleFor, localFallbackEligibleFor, localPrimaryEligibleFor } from '../../llm/local-routing'
 import {
   IMPORT_RECAP_TIER,
   pickImportRecapCandidates,
@@ -26,9 +27,21 @@ import {
   type RunImportedRecapDeps
 } from '../../import-recap'
 
+export interface CoachLocalAbility {
+  /** The on-device model takes the first attempt. */
+  first: boolean
+  /** The on-device model may answer when nothing else can. */
+  lastResort: boolean
+}
+
 export interface CoachCallDeps extends RunImportedRecapDeps {
   /** The verified fleet policy, or null when the organisation has none. */
   getPolicy(): ModelPolicyDocument | null
+  /**
+   * Test seam for on-device readiness. Production omits it and uses the real suggest-mode gates,
+   * which need the model files on disk.
+   */
+  localCanServe?: () => CoachLocalAbility
 }
 
 const DEADLINE_MS = 8_000
@@ -85,6 +98,21 @@ export function coachCandidates(candidates: readonly ProviderId[]): ProviderId[]
 
 const NO_PROVIDER_COPY = 'No AI provider is ready for the live coach. Nothing was sent.'
 
+function onDeviceAbility(
+  deps: CoachCallDeps,
+  settings: ReturnType<CoachCallDeps['getSettings']>,
+  allowed: string[] | null
+): CoachLocalAbility {
+  if (deps.localCanServe) return deps.localCanServe()
+  const req = { mode: 'suggest' as const }
+  return {
+    first: localPrimaryEligibleFor(req, settings, IMPORT_RECAP_TIER, allowed),
+    lastResort:
+      localFallbackEligibleFor(req, settings, IMPORT_RECAP_TIER, allowed) ||
+      localAnswerFloorEligibleFor(req, settings, allowed)
+  }
+}
+
 /** Builds the `analyze` function the IPC calls. Never throws: every failure is a typed result. */
 export function createCoachAnalyzeFn(
   deps: CoachCallDeps
@@ -93,22 +121,27 @@ export function createCoachAnalyzeFn(
     try {
       const settings = deps.getSettings()
       const orgAllowed = deps.getAllowedProviders()
+      const onDevice = onDeviceAbility(deps, settings, orgAllowed)
       const decision = routeCapability({
         capability: 'suggest',
         requestedTier: IMPORT_RECAP_TIER,
         deadlineMs: DEADLINE_MS,
         costCeiling: null,
         localOnly: isLocalOnlyOrg(orgAllowed),
-        // The company app ships no on-device model: local is never first and never a last resort.
-        localFirstAt: () => false,
-        localLastResortAt: () => false,
+        localFirstAt: () => onDevice.first,
+        localLastResortAt: () => onDevice.first || onDevice.lastResort,
         policy: deps.getPolicy(),
         orgAllowed,
         cliReady: CLI_PROVIDER_IDS.some((id) => settings.cliConnected[id] === true)
       })
-      if (decision.kind === 'unavailable') return { kind: 'unavailable' }
-      const candidates = coachCandidates(pickImportRecapCandidates(settings, deps))
-      if (!candidates.length) return { kind: 'unavailable' }
+      if (decision.kind === 'unavailable') return { kind: 'unavailable', message: decision.message }
+      const cloud = coachCandidates(pickImportRecapCandidates(settings, deps)).filter((id) => id !== 'local')
+      const candidates: ProviderId[] = onDevice.first
+        ? ['local', ...cloud]
+        : onDevice.lastResort
+          ? [...cloud, 'local']
+          : [...cloud]
+      if (!candidates.length) return { kind: 'unavailable', message: NO_PROVIDER_COPY }
       const text = request.lines.map((l) => `${l.speaker === 'you' ? 'You' : 'Them'}: ${l.text}`).join('\n')
       const transcript = (settings.redactSensitive ? deps.redactSecrets(text) : text).slice(0, TRANSCRIPT_MAX_CHARS)
       const last = request.lines[request.lines.length - 1]

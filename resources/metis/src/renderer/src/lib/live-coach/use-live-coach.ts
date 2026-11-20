@@ -75,6 +75,8 @@ export interface LiveCoachInput {
   orgCoachingOff: boolean
   /** The speech recognizer is ready or loading. Absent means unknown, which is treated as live. */
   recognizerLive?: boolean
+  /** False when the other side's audio was not captured. Absent means unknown. */
+  farSideCaptured?: boolean
 }
 
 /** No settings, no coach. The person's switch and the organisation's switch must both allow it. */
@@ -97,7 +99,8 @@ function shown(s: CoachState): string {
     f.notUseful,
     f.timedOut,
     s.modelAvailable,
-    s.modelAttempted
+    s.modelAttempted,
+    s.modelNote ?? ''
   ].join('|')
 }
 
@@ -145,7 +148,14 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
       const before = current.current
       if (before.status === 'off' || !coachMayRun(consentRef.current as ConsentState)) return
       if (!modelReady(cur.settings)) {
-        if (!before.modelAttempted) publish(markModelUnavailable(before))
+        if (!before.modelAttempted) {
+          publish(
+            markModelUnavailable(
+              before,
+              'No AI provider is ready for the live coach, including the on-device model. Pace cues still work.'
+            )
+          )
+        }
         return
       }
       const c = checks.current
@@ -189,7 +199,7 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
           c.failures = 0
           c.pausedUntilMs = at + FAILED_PAUSE_MS
         }
-        publish(markModelUnavailable(current.current))
+        publish(markModelUnavailable(current.current, result.kind === 'unavailable' ? result.message : undefined))
       }
       void window.toto.liveCoach
         .analyze({ meetingStartedAt: meetingStart.current, lines: sent, open })
@@ -222,7 +232,8 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
           listeningForMs: now - startedAt.current
         }),
         listeningForMs: now - startedAt.current
-      })
+      }),
+      farSideCaptured: cur.farSideCaptured
     })
     publish(next)
     check(now)

@@ -27,7 +27,7 @@ import type { NavigationGuardService } from '../lib/navigation-guard'
 import { isNonSpeechLine } from '@shared/transcript-filter'
 import { reviewDurationSeconds } from '@shared/meeting-duration'
 import { reviewSpeakerLabel } from '@shared/speaker-summary'
-import { talkStats } from '@shared/talkstats'
+import { TalkShareChip } from './review/TalkShareChip'
 import { Markdown } from './Markdown'
 import { Chip, TextButton, Spinner } from './ui'
 import { FollowupFooter } from './FollowupFooter'
@@ -143,7 +143,8 @@ export const Review = memo(function Review({
   recapUnavailable,
   finishingTranscript,
   coldCall,
-  coach
+  coach,
+  farSideCaptured
 }: {
   /** Built-in or custom mode: picks the recap section layout (sales vs recruiting vs meeting, etc.). */
   mode?: string
@@ -227,6 +228,8 @@ export const Review = memo(function Review({
   }
   /** Live Coach scorecard: whether it may show, and the coach's notes for a call just recorded (null when reopened). */
   coach?: ReviewCoachInput
+  /** False when this live meeting never captured the other side. Absent for a saved meeting. */
+  farSideCaptured?: boolean
 }): JSX.Element {
   const askToConfirm = useConfirm()
   const [copied, flashCopied] = useFlash(1500)
@@ -891,22 +894,7 @@ export const Review = memo(function Review({
             <span className="rounded-full bg-white/[0.06] px-2 py-0.5">Duration {formatDuration(durationSec)}</span>
           )}
           <span className="rounded-full bg-white/[0.06] px-2 py-0.5">{speakerCountLabel}</span>
-          {/* Talk ratio — word share over real speech lines. Amber past 70%: in a client meeting,
-              the one selling should not be the one talking. Details on hover. */}
-          {(() => {
-            const s = talkStats(lines.filter((l) => !isNonSpeechLine(l.text)))
-            if (s.youShare === null) return null
-            const pct = Math.round(s.youShare * 100)
-            return (
-              <span
-                className="rounded-full bg-white/[0.06] px-2 py-0.5"
-                title={`${s.youWords} of ${s.youWords + s.themWords} words · longest monologue ${formatDuration(s.longestMonologueSec)} · they asked ${s.themQuestions} question${s.themQuestions === 1 ? '' : 's'}`}
-                style={pct >= 70 ? { color: 'var(--color-warn)' } : undefined}
-              >
-                You spoke {pct}%
-              </span>
-            )
-          })()}
+          <TalkShareChip lines={speechLines} farSideCaptured={farSideCaptured} />
         </div>
         <div className="flex items-center gap-1.5">
           {onResume && (
@@ -1041,6 +1029,7 @@ export const Review = memo(function Review({
         savedPath={savedPath}
         meetingTitle={meetingMeta?.title ?? null}
         coach={coach}
+        farSideCaptured={farSideCaptured}
         onOpenTranscript={() => setTranscriptOpen(true)}
       />
 

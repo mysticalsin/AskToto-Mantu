@@ -44,7 +44,7 @@ export function LiveCoachPanel({
       )}
       {modelOff && (
         <p data-live-coach-model-off className="text-[12px] text-[color:var(--color-ink-2)]">
-          {copy.modelOff}
+          {state.modelNote || copy.modelOff}
         </p>
       )}
     </div>
