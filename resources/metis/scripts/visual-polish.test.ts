@@ -9,6 +9,7 @@
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { visualStateClass, visualStateNames } from '../src/renderer/src/lib/visual-state'
 
 const repo = resolve(__dirname, '..')
 const renderer = join(repo, 'src/renderer/src')
@@ -110,7 +111,11 @@ describe('visual polish tokens', () => {
       expect(block).toContain(fill)
     }
     expect(block).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
-    const contrast = blockAfter(tokens, '@media (prefers-contrast: more)', '@media (prefers-reduced-transparency: reduce)')
+    const contrast = blockAfter(
+      tokens,
+      '@media (prefers-contrast: more)',
+      '@media (prefers-reduced-transparency: reduce)'
+    )
     for (const fill of TRANSPARENCY_FILLS) {
       expect(contrast).toContain(fill)
     }
@@ -229,5 +234,32 @@ describe('five kept effects', () => {
   it('keeps the purple 50px glow on .aw-widget', () => {
     const widget = blockAfter(ask, '.aw-widget {', '.aw-toolbar {')
     expect(widget).toContain('0 0 50px -14px var(--color-accent-glow)')
+  })
+})
+
+describe('visual state map', () => {
+  const polish = read('src/renderer/src/styles/polish.css')
+  const effects = read('src/renderer/src/styles/effects.css')
+  const tokens = read('src/renderer/src/tokens.css')
+
+  it('names each visual state with one class token', () => {
+    expect(visualStateNames()).toEqual(['busy', 'hiddenFromSharing', 'listening', 'empty', 'loading', 'error'])
+    for (const name of visualStateNames()) {
+      const token = visualStateClass[name]
+      expect(token).toMatch(/^[a-z0-9-]+$/)
+      expect(token).not.toMatch(/\s/)
+    }
+  })
+
+  it('points busy and hidden-from-sharing at the kept effects', () => {
+    expect(effects).toContain(`.${visualStateClass.busy}::before`)
+    expect(effects).toContain(`.${visualStateClass.hiddenFromSharing}`)
+    expect(tokens).toContain(`.${visualStateClass.listening}`)
+  })
+
+  it('points empty, loading and error at the component layer', () => {
+    expect(polish).toContain(`.${visualStateClass.empty} {`)
+    expect(polish).toContain(`.${visualStateClass.loading} {`)
+    expect(polish).toContain(`.${visualStateClass.error} {`)
   })
 })

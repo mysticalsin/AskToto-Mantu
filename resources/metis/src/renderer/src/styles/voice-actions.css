@@ -21,17 +21,17 @@
   pointer-events: auto;
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-2);
   max-width: min(420px, 92vw);
   min-height: 36px;
   padding: 8px 14px 8px 12px;
   border-radius: 999px;
   background: var(--glass-fill-elevated);
   border: 1px solid var(--glass-tint-white);
-  box-shadow: var(--shadow-panel);
+  box-shadow: none;
   backdrop-filter: blur(18px) saturate(1.3);
   color: var(--color-ink);
-  font-size: 13px;
+  font-size: var(--text-body);
   line-height: 1.25;
   /* Faster than the 360 ms overlay spring: a hold must feel instant. Same geometry as the peek, no scale. */
   animation: overlay-peek-in 150ms var(--ease-spring) both;

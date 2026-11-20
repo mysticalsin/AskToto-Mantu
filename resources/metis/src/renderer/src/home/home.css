@@ -2,6 +2,7 @@
    spacing and motion tokens. Tokens only: no colour literals. */
 @import "tailwindcss";
 @import "../tokens.css";
+@import "../styles/polish.css";
 
 @font-face {
   font-family: "Geist";
@@ -58,12 +59,12 @@ body,
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  padding: var(--space-3) var(--space-5);
+  padding: var(--space-4) var(--space-6);
   border-bottom: 1px solid var(--cl-border);
 }
 .home-title {
   margin: 0;
-  font-size: 15px;
+  font-size: var(--text-title);
   font-weight: 600;
 }
 .home-unread {
@@ -81,12 +82,12 @@ body,
 .home-cue {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 3px 10px;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
   border: 1px solid var(--cl-border);
   border-radius: var(--radius-pill);
-  background: var(--cl-muted-30);
-  font-size: 12px;
+  background: transparent;
+  font-size: var(--text-label);
   color: var(--cl-muted-foreground);
 }
 .home-cue--live {
@@ -139,13 +140,13 @@ body,
 .home-search input {
   box-sizing: border-box;
   width: 100%;
-  padding: 6px 10px;
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--cl-border);
   border-radius: var(--radius-control);
   background: var(--cl-input);
   color: var(--cl-foreground);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--text-body);
 }
 .home-search input::placeholder {
   color: var(--cl-muted-foreground);
@@ -154,19 +155,19 @@ body,
 .home-assistants {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--space-2);
 }
 .home-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 3px 10px;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
   border: 1px solid var(--cl-border);
   border-radius: var(--radius-pill);
   background: transparent;
   color: var(--cl-muted-foreground);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-label);
 }
 .home-chip:hover {
   background: var(--cl-muted-30);
@@ -295,21 +296,21 @@ body,
 }
 .home-conversation__header h2 {
   margin: 0;
-  font-size: 15px;
+  font-size: var(--text-title);
   font-weight: 600;
 }
 .home-actions {
   display: flex;
-  gap: 6px;
+  gap: var(--space-2);
 }
 .home-button {
-  padding: 5px 12px;
+  padding: var(--space-2) var(--space-4);
   border: 1px solid var(--cl-border);
   border-radius: var(--radius-control);
   background: var(--cl-muted-30);
   color: var(--cl-foreground);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-label);
 }
 .home-button:hover {
   background: var(--cl-muted-40);
@@ -367,17 +368,25 @@ body,
 
 .home-placeholder,
 .home-empty {
-  margin: 0;
-  padding: var(--space-6);
-  font-size: 13px;
+  margin: var(--space-6) 0 0;
+  padding: 0;
+  font-size: var(--text-body);
+  line-height: 1.45;
   color: var(--cl-muted-foreground);
-  text-align: center;
+  text-align: start;
 }
-.home-placeholder {
+.home-placeholder,
+.home-main--status .home-empty {
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
   height: 100%;
+  margin: 0;
+  padding: var(--space-6);
+  font-size: var(--text-title);
+  line-height: 1.5;
+  text-align: center;
 }
 .home-empty .home-button {
   margin-top: var(--space-3);
