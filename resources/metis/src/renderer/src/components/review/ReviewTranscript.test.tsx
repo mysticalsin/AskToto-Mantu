@@ -60,3 +60,24 @@ describe('the Review divider for a meeting that continued on-device', () => {
     expect(renderToStaticMarkup(<ReviewTranscript {...props} savedFile={null} />)).not.toMatch(DIVIDER)
   })
 })
+
+describe('speaker confirmation badge', () => {
+  const row = (nameState: 'suggestion' | 'confirmed'): string =>
+    renderToStaticMarkup(
+      <TranscriptDisclosure
+        {...props}
+        speechLines={[{ speaker: 'them', text: 'Synthetic roadmap line.', t: STARTED, name: 'Tony', nameState }]}
+      />
+    )
+
+  it('shows a confirmation badge only after two clues have confirmed the name', () => {
+    const confirmed = row('confirmed')
+    expect(confirmed).toContain('Tony')
+    expect(confirmed).toContain('Confirmed')
+    expect(confirmed).toContain('data-speaker-badge="confirmed"')
+    const suggestion = row('suggestion')
+    expect(suggestion).toContain('Tony')
+    expect(suggestion).not.toContain('data-speaker-badge="confirmed"')
+    expect(suggestion).not.toContain('>Confirmed<')
+  })
+})
