@@ -1292,7 +1292,7 @@ describe('snapshot-only enrollment after durable name write', () => {
 
     await expect(backfill('meeting.md', token)).resolves.toEqual({ ok: true, named: 1 })
     expect(order.slice(0, 2)).toEqual(['write', 'enroll'])
-    expect(id.listProfiles()).toEqual([{ name: 'Alice', samples: 3 }])
+    expect(id.listProfiles()).toEqual([])
   })
 
   it('failed transcript update enrolls zero and consumes the token', async () => {
