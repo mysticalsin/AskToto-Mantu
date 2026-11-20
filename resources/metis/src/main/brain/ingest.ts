@@ -1903,7 +1903,7 @@ async function performStartRebuild(
       queued: 0,
       error: intelligenceNoProviderMessage(
         s,
-        'Connect an AI provider in Settings → AI, or enable Métis Local summaries before rebuilding Mantu Intelligence.'
+        'Connect an AI provider in Settings → AI before rebuilding Mantu Intelligence.'
       )
     }
   }

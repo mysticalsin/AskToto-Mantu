@@ -207,8 +207,8 @@ export function PermissionsSection({ windows = isWindows }: { windows?: boolean 
           </button>
         </div>
         <div className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-          First check is the OS permission probe. Check again to send a frame to Local AI if it is ready, otherwise the
-          active API (including Dust when that is the provider). The result stays here. It is never sent to a teammate.
+          First check is the OS permission probe. Check again to send a frame to the active API (including Dust when
+          that is the provider). The result stays here. It is never sent to a teammate.
         </div>
         {checkResult && (
           <div

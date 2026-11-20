@@ -150,42 +150,6 @@ describe('brain ingest — local last-resort index fallback', () => {
     expect(createStreamMock.mock.calls[0][0].providerId).toBe('anthropic')
   })
 
-  it('indexes via local when zero cloud providers are configured (the reported single-provider failure mode)', async () => {
-    writeFileSync(join(meetingsFolder, 'no-cloud.md'), '---\ndate: 2026-01-02\n---\nAcme wants a renewal.', 'utf8')
-    // Force zero cloud eligibility via a real allowlist rather than relying on "no setApiKey call was
-    // made": store.ts's module-level _apiKeyCache is not guaranteed clear across a fresh mkdtempSync
-    // profile (clearApiKey no-ops when the NEW profile's key file doesn't exist, so it never reaches the
-    // cache-delete line) — a provider keyed by an EARLIER test in this same worker can otherwise leak in
-    // as a false "configured" candidate. The allowlist check runs before the key check either way, so
-    // this is robust regardless of cache state, and is itself a realistic policy shape.
-    writeFileSync(join(userData, 'managed-config.json'), JSON.stringify({ allowedProviders: ['local'] }), 'utf8')
-    createStreamMock.mockImplementation(respondJson())
-
-    expect(await startBackfill()).toEqual({ queued: 1 })
-    await waitForIdle()
-
-    expect(readIndex(getSettings()).ingested['no-cloud.md']?.ok).toBe(true)
-    expect(createStreamMock).toHaveBeenCalledTimes(1)
-    expect(createStreamMock.mock.calls[0][0].providerId).toBe('local')
-  })
-
-  it('fails over past an exhausted cloud waterfall onto local', async () => {
-    writeFileSync(join(meetingsFolder, 'cloud-down.md'), '---\ndate: 2026-01-03\n---\nAcme call.', 'utf8')
-    setApiKey('anthropic', 'fake-anthropic-key')
-    setApiKey('openai', 'fake-openai-key')
-    createStreamMock
-      .mockImplementationOnce(respondError('503 Service Unavailable'))
-      .mockImplementationOnce(respondError('503 Service Unavailable'))
-      .mockImplementationOnce(respondJson())
-
-    expect(await startBackfill()).toEqual({ queued: 1 })
-    await waitForIdle()
-
-    expect(readIndex(getSettings()).ingested['cloud-down.md']?.ok).toBe(true)
-    expect(createStreamMock).toHaveBeenCalledTimes(3)
-    expect(createStreamMock.mock.calls.map((c) => c[0].providerId)).toEqual(['anthropic', 'openai', 'local'])
-  })
-
   it('leaves legacy behavior unchanged when fallback is off — still throws with cloud exhausted', async () => {
     writeFileSync(join(meetingsFolder, 'fallback-off.md'), '---\ndate: 2026-01-04\n---\nAcme call.', 'utf8')
     // Deny-all allowlist guarantees zero cloud candidates regardless of any key leaked from an earlier
@@ -204,28 +168,6 @@ describe('brain ingest — local last-resort index fallback', () => {
 
     expect(readIndex(getSettings()).ingested['fallback-off.md']).toBeUndefined()
     expect(createStreamMock).not.toHaveBeenCalled()
-  })
-
-  it('leaves the exclusive local-only mode (useFor.summary) completely unaffected by fallback', async () => {
-    writeFileSync(join(meetingsFolder, 'exclusive-local.md'), '---\ndate: 2026-01-05\n---\nAcme call.', 'utf8')
-    setApiKey('anthropic', 'fake-anthropic-key') // a healthy cloud provider IS configured...
-    setSettings({
-      localLlm: {
-        ...getSettings().localLlm,
-        useFor: { ...getSettings().localLlm.useFor, summary: true },
-        fallback: false
-      }
-    })
-    createStreamMock.mockImplementation(respondJson())
-
-    expect(await startBackfill()).toEqual({ queued: 1 })
-    await waitForIdle()
-
-    // ...yet local is the ONLY candidate, exactly as before this change — useFor.summary short-circuits
-    // before pickProviderCandidates ever reaches the cloud waterfall or the new fallback line.
-    expect(readIndex(getSettings()).ingested['exclusive-local.md']?.ok).toBe(true)
-    expect(createStreamMock).toHaveBeenCalledTimes(1)
-    expect(createStreamMock.mock.calls[0][0].providerId).toBe('local')
   })
 
   it('never falls back to local when localLlm.enabled is off, even with fallback on', async () => {
@@ -271,26 +213,6 @@ describe('brain ingest — local last-resort index fallback', () => {
     expect(createStreamMock.mock.calls.every((c) => c[0].providerId === 'anthropic')).toBe(true)
   })
 
-  it('keeps local strictly LAST regardless of how many cloud candidates are eligible', async () => {
-    writeFileSync(join(meetingsFolder, 'many-clouds.md'), '---\ndate: 2026-01-08\n---\nAcme call.', 'utf8')
-    setApiKey('anthropic', 'fake-anthropic-key')
-    setApiKey('openai', 'fake-openai-key')
-    setApiKey('nvidia', 'fake-nvidia-key')
-    createStreamMock
-      .mockImplementationOnce(respondError('network error'))
-      .mockImplementationOnce(respondError('network error'))
-      .mockImplementationOnce(respondError('network error'))
-      .mockImplementationOnce(respondJson())
-
-    expect(await startBackfill()).toEqual({ queued: 1 })
-    await waitForIdle()
-
-    expect(readIndex(getSettings()).ingested['many-clouds.md']?.ok).toBe(true)
-    const order = createStreamMock.mock.calls.map((c) => c[0].providerId)
-    expect(order.at(-1)).toBe('local')
-    expect(order.indexOf('local')).toBe(order.length - 1)
-  })
-
   it('redacts absolute paths out of per-file failure details before they reach the renderer', () => {
     // fs errors quote the full path (Windows username included); the ledger key already names the file,
     // so the embedded path is pure disclosure — a support-channel screenshot of the tooltip must not
@@ -318,37 +240,5 @@ describe('brain ingest — local last-resort index fallback', () => {
     expect(details[0].error).toContain('bad-meeting.md') // basename survives — still actionable
     expect(details[1].error).not.toContain('/Users/example-owner')
     expect(details[1].error).toContain('mac-meeting.md')
-  })
-
-  it('propagates the last error and records ok:false when local ALSO fails after cloud is exhausted', async () => {
-    writeFileSync(join(meetingsFolder, 'everything-down.md'), '---\ndate: 2026-01-09\n---\nAcme call.', 'utf8')
-    // Pin eligibility to exactly [anthropic, local] regardless of any key leaked from an earlier test —
-    // see the zero-cloud test's comment on _apiKeyCache.
-    writeFileSync(
-      join(userData, 'managed-config.json'),
-      JSON.stringify({ allowedProviders: ['anthropic', 'local'] }),
-      'utf8'
-    )
-    setApiKey('anthropic', 'fake-anthropic-key')
-    // Every call transport-fails (a real 5xx-shaped message, so isIngestTransportFailure keeps engaging
-    // the failover walk each time — an unrecognizable message like "crashed" would read as PERMANENT and
-    // stop the walk after one hop, which is not what this test is proving).
-    createStreamMock.mockImplementation(respondError('503 Service Unavailable'))
-
-    expect(await startBackfill()).toEqual({ queued: 1 })
-    await waitForIdle()
-
-    const record = readIndex(getSettings()).ingested['everything-down.md']
-    expect(record?.ok).toBe(false)
-    expect(record?.error).toContain('503')
-    // 2 candidates x (first pass + same-provider-pinned reminder retry, which with no servedBy re-walks
-    // the full unpinned pool) = 4 calls, alternating [anthropic, local, anthropic, local] — matching
-    // ingest-resilience.test.ts's "propagates the last error..." shape for a 2-candidate pool.
-    expect(createStreamMock.mock.calls.map((c) => c[0].providerId)).toEqual([
-      'anthropic',
-      'local',
-      'anthropic',
-      'local'
-    ])
   })
 })
