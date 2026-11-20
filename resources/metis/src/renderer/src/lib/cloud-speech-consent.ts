@@ -14,11 +14,14 @@ export interface CloudSpeechConsentRequest {
   source: AudioSource
   tracks: Track[]
   route: CloudSpeechRouteSelection
+  afterStart?: () => void
 }
 
 export interface CloudSpeechConsentAccepted {
   rescueExisting: boolean
   consent: CloudSpeechConsentAcknowledgement
+  /** The caller's continuation, run once the start lands. */
+  afterStart?: () => void
 }
 
 export interface CloudSpeechConsentFlow {
@@ -31,7 +34,8 @@ export interface CloudSpeechConsentFlow {
   authorizeSettingsStart(
     settings: { brokerSpeech?: { transport?: string; engine?: string }; audioSource?: AudioSource } | null,
     rescueExisting: boolean,
-    consent?: CloudSpeechConsentAcknowledgement
+    consent?: CloudSpeechConsentAcknowledgement,
+    afterStart?: () => void
   ): boolean
 }
 
@@ -49,7 +53,7 @@ export function useCloudSpeechConsent(settingsRef: CurrentSettingsRef, onNotice:
   const checking = useRef(false)
 
   const begin = useCallback(
-    (rescueExisting: boolean, engine: CloudSpeechEngine, source: AudioSource): void => {
+    (rescueExisting: boolean, engine: CloudSpeechEngine, source: AudioSource, afterStart?: () => void): void => {
       if (checking.current) return
       checking.current = true
       const tracks: Track[] =
@@ -74,7 +78,11 @@ export function useCloudSpeechConsent(settingsRef: CurrentSettingsRef, onNotice:
             ? await planOnDeviceStart({ refusal, enterpriseLive: latest?.enterpriseLive, bridge: window.toto })
             : null
           if (plan?.code) {
-            setDeferredStart({ rescueExisting, consent: onDeviceStartAcknowledgement(engine, tracks, plan.code) })
+            setDeferredStart({
+              rescueExisting,
+              consent: onDeviceStartAcknowledgement(engine, tracks, plan.code),
+              afterStart
+            })
             return
           }
           if (!selected.ok) {
@@ -84,7 +92,7 @@ export function useCloudSpeechConsent(settingsRef: CurrentSettingsRef, onNotice:
             )
             return
           }
-          setRequest({ rescueExisting, engine, source, tracks, route: selected.selected })
+          setRequest({ rescueExisting, engine, source, tracks, route: selected.selected, afterStart })
         })
         .catch(() => onNotice('Cloud speech readiness could not be verified. Listen did not start.'))
         .finally(() => {
@@ -106,7 +114,8 @@ export function useCloudSpeechConsent(settingsRef: CurrentSettingsRef, onNotice:
       engine: string | undefined,
       source: AudioSource,
       rescueExisting: boolean,
-      consent?: CloudSpeechConsentAcknowledgement
+      consent?: CloudSpeechConsentAcknowledgement,
+      afterStart?: () => void
     ): boolean => {
       if (transport === 'refused') {
         onNotice('Cloud speech settings are invalid. Review the Audio settings before starting Listen.')
@@ -123,7 +132,7 @@ export function useCloudSpeechConsent(settingsRef: CurrentSettingsRef, onNotice:
         return false
       }
       if (!consent) {
-        begin(rescueExisting, engine as CloudSpeechEngine, source)
+        begin(rescueExisting, engine as CloudSpeechEngine, source, afterStart)
         return false
       }
       if (!cloudSpeechConsentMatches(engine, source, consent)) {
@@ -138,18 +147,20 @@ export function useCloudSpeechConsent(settingsRef: CurrentSettingsRef, onNotice:
     (
       settings: { brokerSpeech?: { transport?: string; engine?: string }; audioSource?: AudioSource } | null,
       rescueExisting: boolean,
-      consent?: CloudSpeechConsentAcknowledgement
+      consent?: CloudSpeechConsentAcknowledgement,
+      afterStart?: () => void
     ): boolean =>
       authorizeStart(
         settings?.brokerSpeech?.transport,
         settings?.brokerSpeech?.engine,
         settings?.audioSource ?? 'both',
         rescueExisting,
-        consent
+        consent,
+        afterStart
       ),
     [authorizeStart]
   )
-  const accept = useCallback((): { rescueExisting: boolean; consent: CloudSpeechConsentAcknowledgement } | null => {
+  const accept = useCallback((): CloudSpeechConsentAccepted | null => {
     const current = request
     setRequest(null)
     if (!current) return null
@@ -159,7 +170,8 @@ export function useCloudSpeechConsent(settingsRef: CurrentSettingsRef, onNotice:
         engine: current.engine,
         requestedTracks: [...current.tracks],
         disclosureVersion: CLOUD_SPEECH_DISCLOSURE_VERSION
-      }
+      },
+      afterStart: current.afterStart
     }
   }, [request])
 

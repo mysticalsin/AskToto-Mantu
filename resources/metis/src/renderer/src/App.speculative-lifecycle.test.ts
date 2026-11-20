@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { transcriptStateKey } from '@shared/hash'
 import { fieldContext } from './lib/ask-context'
 import { retiringMeeting } from './lib/retiring-meeting'
+import * as meetingSession from './lib/meeting-session'
 import { InterventionGate } from './lib/intervention-gate'
 import { startShadowPregeneration, type ShadowPregenerationArgs } from './lib/use-intervention-wiring'
 import { readModuleSource } from '../../test-helpers/module-source'
@@ -307,10 +308,9 @@ function makeHarness() {
     specWatermarkRef: ref(initialWatermark),
     meetingStartRef: ref(41),
     meetingPauseRef: ref(0),
-    stoppingRef: ref(false),
+    ...meetingSession,
+    meetingSessionRef: ref(meetingSession.IDLE_SESSION),
     writeupSpansRef: ref({ reset: vi.fn() }),
-    pendingRecapRef: ref(false),
-    cancelledRef: ref(false),
     savedRef: ref('saved-a'),
     savingPromiseRef: ref<Promise<string | null> | null>(null),
     liveRecapTargetRef: ref({ ownerId: '41', runId: 'recap-a', file: null, priorText: '' }),

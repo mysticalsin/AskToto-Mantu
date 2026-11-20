@@ -878,7 +878,7 @@ describe('store', () => {
   // A settings.json with provider 'kimi', backgroundScreenContext and Local AI enabled loads with no
   // allowlist and no locked keys — same as every other build, regardless of which edition wrote it.
   describe('M2-0214: settings written by the retired Cahê edition load as the standard edition', () => {
-    it('loads without error, keeping the provider and Local AI choices the pilot made', () => {
+    it('loads without error, keeping the provider choice and turning Local AI off', () => {
       const settingsFile = join(userData, 'settings.json')
       writeFileSync(
         settingsFile,
@@ -896,10 +896,65 @@ describe('store', () => {
 
       expect(s.provider).toBe('kimi')
       expect(s.backgroundScreenContext).toBe(true)
-      expect(s.localLlm.enabled).toBe(true)
+      expect(s.localLlm.enabled).toBe(false)
       // No edition ever narrows or locks anything post-removal — same as every other build.
       expect(getAllowedProviders()).toBeNull()
       expect(getLockedKeys()).toEqual([])
+    })
+  })
+
+  describe('Local AI is removed from the product', () => {
+    const legacyLocal = {
+      enabled: true,
+      modelId: 'qwen3.5-0.8b',
+      useFor: { suggest: true, summary: true, vision: true },
+      fallback: true
+    }
+
+    it('turns off an upgraded profile that had local on and moves routing to api', () => {
+      writeFileSync(
+        join(userData, 'settings.json'),
+        JSON.stringify({ onboardingDone: true, localLlm: legacyLocal, routingMode: 'local' }),
+        'utf8'
+      )
+      const s = getSettings()
+      expect(s.localLlm.enabled).toBe(false)
+      expect(s.localLlm.fallback).toBe(false)
+      expect(s.localLlm.useFor).toEqual({ suggest: false, summary: false, vision: false })
+      expect(s.routingMode).toBe('api')
+    })
+
+    it('moves a stored auto routing mode to api and defaults a fresh profile to api', () => {
+      expect(getSettings().routingMode).toBe('api')
+      resetSettingsCacheForTests()
+      writeFileSync(join(userData, 'settings.json'), JSON.stringify({ routingMode: 'auto' }), 'utf8')
+      expect(getSettings().routingMode).toBe('api')
+    })
+
+    it('coerces a settings write that enables local or routes to local, in memory and on disk', () => {
+      const saved = setSettings({ localLlm: legacyLocal, routingMode: 'local' })
+      expect(saved.localLlm.enabled).toBe(false)
+      expect(saved.localLlm.fallback).toBe(false)
+      expect(saved.routingMode).toBe('api')
+      const persisted = readPersisted(join(userData, 'settings.json')) as {
+        localLlm?: { enabled: boolean; fallback: boolean }
+        routingMode?: string
+      }
+      expect(persisted.localLlm?.enabled).toBe(false)
+      expect(persisted.localLlm?.fallback).toBe(false)
+      expect(persisted.routingMode).toBe('api')
+    })
+
+    it('ignores a managed policy that tries to enable local', () => {
+      writeFileSync(
+        join(userData, 'managed-config.json'),
+        JSON.stringify({ localLlm: legacyLocal, routingMode: 'local' }),
+        'utf8'
+      )
+      const s = getSettings()
+      expect(s.localLlm.enabled).toBe(false)
+      expect(s.localLlm.fallback).toBe(false)
+      expect(s.routingMode).toBe('api')
     })
   })
 

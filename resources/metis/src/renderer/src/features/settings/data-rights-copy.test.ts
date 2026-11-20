@@ -32,6 +32,10 @@ describe('data rights copy (G82)', () => {
     }
   })
 
+  it('the owner-changed code has plain text', () => {
+    expect(exceptionText('owner-changed')).not.toBe('Not removed.')
+  })
+
   it('a receipt summary de-duplicates notes and says how many failed', () => {
     const receipt: ErasureReceipt = {
       receiptId: 'c'.repeat(32),

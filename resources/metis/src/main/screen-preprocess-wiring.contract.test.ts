@@ -98,10 +98,10 @@ describe('MQA-179 — Settings reads the engine’s own gate, not a second expre
     expect(toggle).not.toContain('on-device model')
   })
 
-  it('MQA-179 — the "not running" copy distinguishes no-local-AI from a dead window signal', () => {
-    // backgroundScreenReady is now false for two different reasons; telling a user with Local AI already
-    // on to "Enable Local AI" would just be the opposite lie.
+  it('MQA-179 — the "not running" copy never tells anyone to enable Local AI (removed from the product)', () => {
+    // The no-local-AI branch is gone with Local AI itself; the only remaining reason is the window signal.
     const toggle = sliceBetween(settingsSrc, 'label="Preload screen context (on-device)"', '</Section>')
-    expect(toggle).toContain('settings.localReady')
+    expect(toggle).not.toContain('settings.localReady')
+    expect(toggle).not.toContain('Enable Local AI')
   })
 })
