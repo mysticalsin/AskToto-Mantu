@@ -154,7 +154,14 @@ function main(argv) {
   }
   const baseFlag = argv.indexOf('--base')
   const baseRef = baseFlag === -1 ? 'origin/main' : argv[baseFlag + 1]
-  const mergeBase = git(['merge-base', baseRef, 'HEAD'])
+  let mergeBase
+  try {
+    mergeBase = git(['merge-base', '--end-of-options', baseRef, 'HEAD'])
+  } catch (error) {
+    const stderr = error && typeof error === 'object' && 'stderr' in error ? String(error.stderr).trim() : ''
+    console.error(stderr || `Base ref is not a commit: ${baseRef}`)
+    return 1
+  }
   const entries = changedEntries(mergeBase)
   const files = entries.map((entry) => entry.file)
   const link = entries.find((entry) => entry.symlink)
