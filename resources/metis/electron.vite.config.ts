@@ -118,7 +118,10 @@ export default defineConfig({
     resolve: {
       alias: {
         '@': resolve(__dirname, 'src/renderer/src'),
-        '@shared': resolve(__dirname, 'src/shared')
+        '@shared': resolve(__dirname, 'src/shared'),
+        // Keep the 466 KB Oniguruma binary out of the renderer JS sum. CodeBlock still calls
+        // createOnigurumaEngine(import('shiki/wasm')); this alias fetches the .wasm asset.
+        'shiki/wasm': resolve(__dirname, 'src/renderer/src/shiki-onig-wasm.ts')
       }
     },
     plugins: [react(), tailwindcss()],
