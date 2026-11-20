@@ -27,11 +27,12 @@ describe('first launch speech disclosure', () => {
 
   it('a fresh first launch with Settings never opened reaches Downloading after the disclosure renders, and Declined never starts', async () => {
     const fresh = serviceAt()
+    let shown: Promise<void> = Promise.resolve()
     const html = renderToStaticMarkup(
       createElement(HeroWelcome, {
         onBegin: () => undefined,
         onSpeechShown: () => {
-          void fresh.service.noteDisclosureShown()
+          shown = fresh.service.noteDisclosureShown()
         }
       })
     )
@@ -39,28 +40,25 @@ describe('first launch speech disclosure', () => {
     expect(html).toContain('on this device')
     expect(html).toContain('Turn off')
     expect(html).not.toContain('Whisper')
-    await flush()
+    await shown
     expect(fresh.enqueue).toHaveBeenCalledTimes(1)
 
     const declined = serviceAt()
     await declined.service.setProvisioningChoice('decline')
+    let declinedShown: Promise<void> = Promise.resolve()
     renderToStaticMarkup(
       createElement(HeroWelcome, {
         onBegin: () => undefined,
         onSpeechShown: () => {
-          void declined.service.noteDisclosureShown()
+          declinedShown = declined.service.noteDisclosureShown()
         }
       })
     )
-    await flush()
+    await declinedShown
     await declined.service.startDefaultProvisioning({ online: () => true })
     expect(declined.enqueue).not.toHaveBeenCalled()
   })
 })
-
-function flush(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 0))
-}
 
 function serviceAt() {
   const root = mkdtempSync(join(tmpdir(), 'first-run-speech-'))
