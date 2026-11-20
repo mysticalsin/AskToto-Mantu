@@ -190,9 +190,6 @@ export function registerConnectorsOAuthRoutes(): void {
       })
 
       const authorizeTarget = renderOAuthTemplate(entry.oauth.authorizeUrl, config)
-      if (!catalogAllows(kind, authorizeTarget)) {
-        return json({ ok: false, error: 'host not allowed', code: 'off-pin' }, 400)
-      }
       const authorizeUrl = new URL(authorizeTarget)
       authorizeUrl.searchParams.set('client_id', credentials.clientId)
       authorizeUrl.searchParams.set('redirect_uri', oauthRedirectUri(request))
@@ -202,6 +199,9 @@ export function registerConnectorsOAuthRoutes(): void {
       if (pkce) {
         authorizeUrl.searchParams.set('code_challenge', pkce.challenge)
         authorizeUrl.searchParams.set('code_challenge_method', 'S256')
+      }
+      if (!catalogAllows(kind, authorizeUrl.toString())) {
+        return json({ ok: false, error: 'host not allowed', code: 'off-pin' }, 400)
       }
 
       // (e): the tenant value is audited only once it has passed the allowlist/shape check above, and

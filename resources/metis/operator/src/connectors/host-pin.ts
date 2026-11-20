@@ -142,7 +142,7 @@ export function catalogAllows(kind: string, rawUrl: string): boolean {
  * `redirect: 'error'` throws TypeError, which callers would treat as a network failure.
  */
 export function manualRedirectStatus(res: Pick<Response, 'status' | 'type'>): number | null {
-  if (res.type === 'opaqueredirect') return 302
+  if (res.status === 0 || res.type === 'opaqueredirect') return 302
   if (res.status >= 300 && res.status < 400) return res.status
   return null
 }

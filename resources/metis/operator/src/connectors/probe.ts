@@ -261,7 +261,8 @@ export async function boundedFetch(
     const cache = init.cache === 'no-cache' ? 'no-cache' : 'no-store'
     const res = await fetchImpl(url, { ...init, redirect: 'manual', cache, signal: controller.signal })
     const redirected = manualRedirectStatus(res)
-    if (redirected !== null && res.status !== redirected) {
+    if (redirected !== null) {
+      // Drop Location and the body. Callers must not follow, log, or display either.
       return { res: new Response(null, { status: redirected }), timedOut: false, networkError: false }
     }
     return { res, timedOut: false, networkError: false }
@@ -644,7 +645,7 @@ async function probeMcp(
   })
 
   let init = await mcpCall(deps, url, authHeaders, initPayload(MCP_PROTOCOL_VERSION), true, deadlineAt)
-  if (!init.ok) {
+  if (!init.ok && init.error?.code !== 'redirect') {
     init = await mcpCall(deps, url, authHeaders, initPayload(MCP_PROTOCOL_VERSION_FALLBACK), true, deadlineAt)
   }
   const latencyMs = Date.now() - startedAt
