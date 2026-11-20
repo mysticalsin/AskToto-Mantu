@@ -1,4 +1,4 @@
-import { app } from 'electron'
+import { app, net } from 'electron'
 import { METIS_PACKAGE_PROFILE } from '@shared/package-profile'
 import { effectiveLocalSpeechPackPolicy, type LocalSpeechPackPolicy } from '@shared/model-policy'
 import { assertCloudOnlyAllowsEngine, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
@@ -315,6 +315,20 @@ export function startSpeechPackDesktop(options: {
     }
   }
   const backup = options.autoBackup?.(service) ?? null
+  if (!backup && typeof service.startDefaultProvisioning === 'function') {
+    // Lean keeps the backup scheduler. Every other package starts Parakeet here, in the background.
+    void service
+      .startDefaultProvisioning({
+        online: () => {
+          try {
+            return typeof net.isOnline === 'function' ? net.isOnline() : true
+          } catch {
+            return true
+          }
+        }
+      })
+      .catch(() => undefined)
+  }
   refresh()
   const unregisterSpeech = registerSpeechPackIpc({
     ...options,

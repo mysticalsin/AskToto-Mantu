@@ -267,8 +267,11 @@ export function SpeechPackSection({
     <section className="rounded-xl border border-[var(--cl-border)] bg-white/[0.02] p-3">
       <h3 className="text-[13px] font-medium text-[color:var(--cl-foreground)]">On-device speech model</h3>
       <p className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-        Download is optional and starts only when you choose it. Métis checks the files and tests the model on this
-        device before using it.
+        {row
+          ? `${currentSnapshot?.selectedEngine === 'whisper' ? 'Whisper base' : 'Parakeet'} downloads from ${
+              row.sourceHost ?? 'huggingface.co'
+            } (${sizeLabel(row.downloadBytes)}) and runs on this device.`
+          : 'Parakeet downloads from huggingface.co (about 640 MB) and runs on this device.'}
       </p>
       {!currentSnapshot ? (
         <p className="mt-2 text-[11px]">Loading model status…</p>

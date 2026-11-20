@@ -15,16 +15,19 @@ import {
   type SpeechPackProgress,
   type SpeechPackSnapshot
 } from '@shared/speech-pack'
-import type { DownloadTiming } from './download'
+import { availableBytesAtPath, nearestExistingPath, type DownloadTiming } from './download'
 import type { SpeechPackServiceOptions } from './service-options'
 export type { SpeechPackServiceOptions } from './service-options'
 import { createSpeechPackPlanActions, type InstallPlanRecord } from './service-plan'
+import { createSingleTransferWriter, driveModelProvisioning, initialModelProvisioningState } from './model-provisioning'
+import { DISK_HEADROOM_BYTES } from './engine-types'
 import { createSpeechPackSnapshot } from './service-snapshot'
 import type { SpeechPackEngine } from './engine'
 import { createSpeechPackEngine } from './engine'
 import type { SpeechPackEvictResult } from '../offload/evict-pack'
 import { speechPackEnabled } from './flag'
 import {
+  PARAKEET_TDT_V3_INT8,
   SPEECH_PACK_COMPONENTS,
   SELF_TEST_FIXTURE,
   componentBytes,
@@ -89,6 +92,7 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
   const resumeScope = randomUUID()
   let backupResumeScope: string | undefined
   const installPlans = new Map<string, InstallPlanRecord>()
+  const writer = createSingleTransferWriter()
   let packageContractPromise: Promise<PackageRuntimeContract> | null = null
 
   const currentPolicyIdentity = (): string | null => {
@@ -209,6 +213,7 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
       authorizeRollbackCurrent: (id, marker, transaction) =>
         rollbackTicket(id, marker, transaction) !== null && (options.rollbackAuthorityCurrent?.() ?? true),
       onTransactionSettled: (id, transaction) => {
+        writer.release(id)
         if (rollbackAuthority.get(id)?.transaction !== transaction) return
         rollbackAuthority.delete(id)
         activity.delete(id)
@@ -324,7 +329,8 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
     getEngine,
     peekEngine: () => engine,
     setProgress: (progress) => (currentProgress = progress),
-    setResumeScope: (scope) => (backupResumeScope = scope)
+    setResumeScope: (scope) => (backupResumeScope = scope),
+    writer
   })
 
   const snapshot = createSpeechPackSnapshot({
@@ -357,12 +363,74 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
       currentProgress = progress
     },
     isClosing: () => closing,
-    authorityRevision: () => authorityRevision
+    authorityRevision: () => authorityRevision,
+    writer
   })
+
+  const startDefaultProvisioning = async (ports: { online: () => boolean }): Promise<void> => {
+    const component = byId.get(PARAKEET_TDT_V3_INT8.id)
+    if (!component || closing || !policyAllows() || isCaptureActive()) return
+    let enoughDisk = true
+    try {
+      const free = await availableBytesAtPath(await nearestExistingPath(options.rootDir))
+      enoughDisk = free >= componentDownloadBytes(component) + DISK_HEADROOM_BYTES
+    } catch {
+      // Unmeasurable space is not treated as a full disk. The engine repeats the check before it writes.
+      enoughDisk = true
+    }
+    let online = true
+    try {
+      online = ports.online() !== false
+    } catch {
+      online = true
+    }
+    const readiness = await resolveSpeechPack(options.rootDir, component).catch(() => null)
+    const driven = driveModelProvisioning(initialModelProvisioningState, {
+      verified: readiness?.status === 'ready',
+      enoughDisk,
+      online
+    })
+    if (!driven.startDownload) return
+    const packageContract = await currentPackageContract()
+    const policyIdentity = currentPolicyIdentity()
+    const selectionIdentity = currentSelectionIdentity()
+    const captureIdentity = currentCaptureIdentity()
+    if (!policyIdentity || !selectionIdentity || !captureIdentity || closing || isCaptureActive()) return
+    const transaction = Symbol('speech-default-activation')
+    writer.claim(component.id, () => {
+      activity.add(component.id)
+      rollbackAuthority.set(
+        component.id,
+        Object.freeze({
+          transaction,
+          rootDir: options.rootDir,
+          packageStatus: packageContract.status,
+          packageIdentity: packageContract.status === 'verified' ? packageContract.inventory.identity : null,
+          selectionIdentity,
+          captureIdentity
+        })
+      )
+      activeAuthority.set(component.id, {
+        policyIdentity,
+        selectionIdentity,
+        captureIdentity,
+        kind: 'default'
+      })
+      currentProgress = {
+        componentId: component.id,
+        manifestIdentity: componentManifestIdentity(component),
+        bytesDone: 0,
+        bytesTotal: componentDownloadBytes(component),
+        state: 'queued'
+      }
+      getEngine().enqueue([component.id], component.id, transaction)
+    })
+  }
 
   return {
     snapshot,
     action,
+    startDefaultProvisioning,
     /** Internal (never IPC): admit the lean Parakeet backup transfer. The only caller is auto-backup.ts. */
     admitAutoBackup: autoBackup.admit,
     /** Internal: the engine's current state of the backup component, so the orchestrator can read an error kind. */

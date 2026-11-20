@@ -14,6 +14,7 @@ import {
   type SpeechPackProgress
 } from '@shared/speech-pack'
 import type { SpeechPackEngine } from './engine'
+import type { SingleTransferWriter } from './model-provisioning'
 import {
   componentBytes,
   componentDownloadBytes,
@@ -60,6 +61,7 @@ export interface SpeechPackPlanHost {
   setProgress: (progress: SpeechPackProgress) => void
   isClosing: () => boolean
   authorityRevision: () => number
+  writer: SingleTransferWriter
 }
 
 export function createSpeechPackPlanActions(host: SpeechPackPlanHost) {
@@ -82,6 +84,7 @@ export function createSpeechPackPlanActions(host: SpeechPackPlanHost) {
   const setProgress = host.setProgress
   const isClosing = host.isClosing
   const authorityRevision = host.authorityRevision
+  const writer = host.writer
 
   const planPreview = async (value: unknown): Promise<SpeechPackPlanPreviewResult> => {
     const parsed = SpeechPackPlanPreviewRequestSchema.safeParse(value)
@@ -297,31 +300,34 @@ export function createSpeechPackPlanActions(host: SpeechPackPlanHost) {
     ) {
       return SpeechPackActionResultSchema.parse({ ok: false, reason: 'busy' })
     }
-    activity.add(component.id)
     const transaction = Symbol('speech-pack-activation')
-    const rollbackTicket = Object.freeze({
-      transaction,
-      rootDir: options.rootDir,
-      packageStatus: record.packageStatus,
-      packageIdentity: record.packageIdentity,
-      selectionIdentity: record.selectionIdentity,
-      captureIdentity: record.captureIdentity
+    const started = writer.claim(component.id, () => {
+      activity.add(component.id)
+      const rollbackTicket = Object.freeze({
+        transaction,
+        rootDir: options.rootDir,
+        packageStatus: record.packageStatus,
+        packageIdentity: record.packageIdentity,
+        selectionIdentity: record.selectionIdentity,
+        captureIdentity: record.captureIdentity
+      })
+      rollbackAuthority.set(component.id, rollbackTicket)
+      activeAuthority.set(component.id, {
+        policyIdentity: record.policyIdentity,
+        selectionIdentity: record.selectionIdentity,
+        captureIdentity: record.captureIdentity
+      })
+      setProgress({
+        componentId: component.id,
+        manifestIdentity: record.plan.missingComponents[0].manifestIdentity,
+        bytesDone: 0,
+        bytesTotal: componentDownloadBytes(component),
+        state: 'queued'
+      })
+      if (request.action === 'repair') instance.repair(component.id, transaction)
+      else instance.enqueue([component.id], component.id, transaction)
     })
-    rollbackAuthority.set(component.id, rollbackTicket)
-    activeAuthority.set(component.id, {
-      policyIdentity: record.policyIdentity,
-      selectionIdentity: record.selectionIdentity,
-      captureIdentity: record.captureIdentity
-    })
-    setProgress({
-      componentId: component.id,
-      manifestIdentity: record.plan.missingComponents[0].manifestIdentity,
-      bytesDone: 0,
-      bytesTotal: componentDownloadBytes(component),
-      state: 'queued'
-    })
-    if (request.action === 'repair') instance.repair(component.id, transaction)
-    else instance.enqueue([component.id], component.id, transaction)
+    if (!started) return SpeechPackActionResultSchema.parse({ ok: false, reason: 'busy' })
     return SpeechPackActionResultSchema.parse({ ok: true })
   }
   return { planPreview, installWithPlan }

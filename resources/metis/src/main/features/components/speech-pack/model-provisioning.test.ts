@@ -134,11 +134,23 @@ describe('single transfer writer', () => {
   it('a second claim does not run the writer', () => {
     const writer = createSingleTransferWriter()
     let runs = 0
-    expect(writer.claim('parakeet', () => { runs += 1 })).toBe(true)
-    expect(writer.claim('parakeet', () => { runs += 1 })).toBe(false)
+    expect(
+      writer.claim('parakeet', () => {
+        runs += 1
+      })
+    ).toBe(true)
+    expect(
+      writer.claim('parakeet', () => {
+        runs += 1
+      })
+    ).toBe(false)
     expect(runs).toBe(1)
     writer.release('parakeet')
-    expect(writer.claim('parakeet', () => { runs += 1 })).toBe(true)
+    expect(
+      writer.claim('parakeet', () => {
+        runs += 1
+      })
+    ).toBe(true)
     expect(runs).toBe(2)
   })
 })

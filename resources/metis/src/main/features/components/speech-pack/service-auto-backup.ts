@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { SpeechPackProgress } from '@shared/speech-pack'
 import type { SpeechPackEngine, SpeechPackState } from './engine'
+import type { SingleTransferWriter } from './model-provisioning'
 import {
   PARAKEET_TDT_V3_INT8,
   componentDownloadBytes,
@@ -50,7 +51,10 @@ export function selectionBoundIds(
   activity: ReadonlySet<SpeechPackComponentId>,
   authority: ReadonlyMap<SpeechPackComponentId, ActiveTransferAuthority>
 ): SpeechPackComponentId[] {
-  return [...activity].filter((id) => authority.get(id)?.kind !== 'auto-backup')
+  return [...activity].filter((id) => {
+    const kind = authority.get(id)?.kind
+    return kind !== 'auto-backup' && kind !== 'default'
+  })
 }
 
 /** Stops a transfer. The auto-backup is paused, so its partial bytes survive a quit. A policy block or turning the backup off
@@ -60,7 +64,8 @@ export function interruptTransfer(
   id: SpeechPackComponentId,
   authority: ReadonlyMap<SpeechPackComponentId, ActiveTransferAuthority>
 ): void {
-  if (authority.get(id)?.kind === 'auto-backup') engine.pause(id)
+  const kind = authority.get(id)?.kind
+  if (kind === 'auto-backup' || kind === 'default') engine.pause(id)
   else engine.cancel(id)
 }
 
@@ -85,6 +90,8 @@ export interface AutoBackupAdmissionContext {
   peekEngine: () => SpeechPackEngine | null
   setProgress: (progress: SpeechPackProgress) => void
   setResumeScope: (scope: string) => void
+  /** The one enqueue claim. Absent only for a caller that has not been wired yet. */
+  writer?: SingleTransferWriter
 }
 
 export function createAutoBackupAdmission(ctx: AutoBackupAdmissionContext): {
@@ -128,27 +135,31 @@ export function createAutoBackupAdmission(ctx: AutoBackupAdmissionContext): {
     const id = component.id
     const transaction = Symbol('speech-backup-activation')
     ctx.setResumeScope(request.resumeScope)
-    ctx.activity.add(id)
-    ctx.rollbackAuthority.set(
-      id,
-      Object.freeze({
-        transaction,
-        rootDir: ctx.rootDir,
-        packageStatus: packageContract.status,
-        packageIdentity: packageContract.inventory.identity,
-        selectionIdentity,
-        captureIdentity
+    const begin = (): void => {
+      ctx.activity.add(id)
+      ctx.rollbackAuthority.set(
+        id,
+        Object.freeze({
+          transaction,
+          rootDir: ctx.rootDir,
+          packageStatus: packageContract.status,
+          packageIdentity: packageContract.inventory.identity,
+          selectionIdentity,
+          captureIdentity
+        })
+      )
+      ctx.activeAuthority.set(id, { policyIdentity, selectionIdentity, captureIdentity, kind: 'auto-backup' })
+      ctx.setProgress({
+        componentId: id,
+        manifestIdentity,
+        bytesDone: 0,
+        bytesTotal: componentDownloadBytes(component),
+        state: 'queued'
       })
-    )
-    ctx.activeAuthority.set(id, { policyIdentity, selectionIdentity, captureIdentity, kind: 'auto-backup' })
-    ctx.setProgress({
-      componentId: id,
-      manifestIdentity,
-      bytesDone: 0,
-      bytesTotal: componentDownloadBytes(component),
-      state: 'queued'
-    })
-    ctx.getEngine().enqueue([id], id, transaction)
+      ctx.getEngine().enqueue([id], id, transaction)
+    }
+    if (ctx.writer && !ctx.writer.claim(id, begin)) return refuse('busy')
+    if (!ctx.writer) begin()
     return { ok: true }
   }
 

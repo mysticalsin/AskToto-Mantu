@@ -67,7 +67,7 @@ describe('optional component descriptors (G11)', () => {
       expect(descriptor.sourceHost).toMatch(/^[a-z0-9.-]+\.[a-z]{2,}$/)
       expect(descriptor.downloadBytes).toBeGreaterThan(0)
       expect(descriptor.installedBytes).toBeGreaterThanOrEqual(descriptor.downloadBytes)
-      expect(descriptor.offer.consent).toBe('required')
+      expect(descriptor.offer.consent).toBe(descriptor.id === 'local-llm' ? 'required' : 'disclosed')
     }
   })
 

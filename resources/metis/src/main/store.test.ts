@@ -603,14 +603,14 @@ describe('store', () => {
   })
 
   describe('RAM-aware fresh ASR default', () => {
-    it('selects Whisper for a fresh 16 GiB profile without writing settings and memoizes the hardware read', () => {
+    it('selects Parakeet for a fresh 16 GiB profile without writing settings and memoizes the hardware read', () => {
       const settingsFile = join(userData, 'settings.json')
 
-      expect(getSettings().asrEngine).toBe('whisper')
+      expect(getSettings().asrEngine).toBe('parakeet')
       expect(existsSync(settingsFile)).toBe(false)
       hardware.totalmem.mockReturnValue(4 * 1024 ** 3)
       resetSettingsCacheForTests()
-      expect(getSettings().asrEngine).toBe('whisper')
+      expect(getSettings().asrEngine).toBe('parakeet')
       expect(hardware.totalmem).toHaveBeenCalledTimes(1)
       expect(existsSync(settingsFile)).toBe(false)
     })
@@ -648,17 +648,16 @@ describe('store', () => {
       expect(getSettings().asrEngine).toBe('apple')
     })
 
-    it('persists the derived Whisper choice when a fresh setup completes', () => {
-      expect(getSettings().asrEngine).toBe('whisper')
+    it('keeps a fresh 16 GiB completion on Parakeet without writing an engine over the fallback', () => {
+      expect(getSettings().asrEngine).toBe('parakeet')
       expect(existsSync(join(userData, 'settings.json'))).toBe(false)
 
       const completed = setSettings({ onboardingDone: true, onboardingDoneAt: 123 })
 
-      expect(completed.asrEngine).toBe('whisper')
-      expect(readPersisted(join(userData, 'settings.json'))).toMatchObject({
+      expect(completed.asrEngine).toBe('parakeet')
+      expect(readPersisted(join(userData, 'settings.json'))).toEqual({
         onboardingDone: true,
-        onboardingDoneAt: 123,
-        asrEngine: 'whisper'
+        onboardingDoneAt: 123
       })
     })
 
@@ -673,7 +672,7 @@ describe('store', () => {
     it('does not persist a derived engine on unrelated writes while setup is incomplete', () => {
       const saved = setSettings({ temperature: 0.42 })
 
-      expect(saved.asrEngine).toBe('whisper')
+      expect(saved.asrEngine).toBe('parakeet')
       expect(readPersisted(join(userData, 'settings.json'))).toEqual({ temperature: 0.42 })
     })
 
