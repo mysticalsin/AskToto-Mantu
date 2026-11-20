@@ -20,7 +20,8 @@ import {
 const question = (id: string): DeferredTrigger => ({
   id,
   prompt: '',
-  transcript: `THEM: question ${id}`
+  transcript: `THEM: question ${id}`,
+  kind: 'question'
 })
 
 function at(name: DeferralStateName, over: Partial<DeferralState> = {}): DeferralState {

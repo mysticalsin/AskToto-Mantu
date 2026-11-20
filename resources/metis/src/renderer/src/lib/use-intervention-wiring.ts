@@ -3,6 +3,7 @@ import type { InterventionSnapshot } from '@shared/intervention-contract'
 import type { TranscriptLine } from '@shared/ipc'
 import { DEFAULT_INTERRUPTION_MODE, type InterruptionMode } from '@shared/proactive-settings'
 import { fieldContext } from './ask-context'
+import { noteDeferredAnswerKind } from './quiet-release'
 import type { AskRequest } from './ask-types'
 import type { TurnTrigger } from './listen-question'
 import {
@@ -126,6 +127,7 @@ export function useQuestionIntervention(
     (line: TranscriptLine, trigger?: TurnTrigger | null): void => {
       const a = latest.current
       if (!questionTriggerEntersAnswerCard(trigger, a.settings?.interruptionMode)) return
+      if (trigger?.kind) noteDeferredAnswerKind(trigger.kind)
       void runQuestionFlow(
         {
           gate: a.gate,

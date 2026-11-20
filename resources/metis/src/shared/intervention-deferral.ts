@@ -1,3 +1,5 @@
+import type { TriggerKind } from './turn-triggers'
+
 /**
  * Lifecycle of one automatic card held for quiet mode.
  *
@@ -12,6 +14,8 @@ export interface DeferredTrigger {
   readonly id: string
   readonly prompt: string
   readonly transcript: string
+  /** Absent only for a card queued before kinds were carried. Answer cards require `question`. */
+  readonly kind?: TriggerKind
 }
 
 export interface DeferralState {
@@ -47,6 +51,11 @@ export function initialDeferral(): DeferralState {
   return { name: 'idle', screenSharing: false, quiet: false, listening: true, trigger: null }
 }
 
+/** The answer-card path is questions only. Any other carried kind stays out of it. */
+function isAnswerQuestion(trigger: DeferredTrigger | null): boolean {
+  return trigger?.kind === 'question'
+}
+
 function admitOf(state: DeferralState): DeferralAdmit {
   if (state.screenSharing) return state.name === 'dropped-by-budget' ? 'drop' : 'defer'
   if (state.name === 'released' || state.name === 'shown') return 'run'
@@ -73,9 +82,10 @@ function onQuietEnd(state: DeferralState, event: { readonly screenSharing: boole
     const held = state.name === 'released' || state.name === 'shown' ? 'deferred' : state.name
     return { ...state, name: held, quiet: true, screenSharing: true }
   }
+  const release = state.name === 'deferred' && isAnswerQuestion(state.trigger)
   return {
     ...state,
-    name: state.name === 'deferred' ? 'released' : state.name,
+    name: release ? 'released' : state.name,
     quiet: false,
     screenSharing: false
   }
@@ -102,6 +112,9 @@ function onTrigger(state: DeferralState, event: Extract<DeferralEvent, { type: '
     }
   }
   const trigger = state.name === 'released' && state.trigger ? state.trigger : event.trigger
+  if (!isAnswerQuestion(trigger)) {
+    return { ...state, name: 'deferred', screenSharing: false, quiet: false, trigger }
+  }
   return { ...state, name: 'shown', screenSharing: false, quiet: false, trigger }
 }
 
@@ -177,11 +190,16 @@ function apply(state: DeferralState, event: DeferralEvent): DeferralState {
  * Whether a card that was deferred is owed now. Listening stopping does not clear it.
  * A share still in progress does not release it.
  */
-export function deferralOwed(args: { listening: boolean; screenSharing: boolean; deferred: boolean }): boolean {
+export function deferralOwed(args: {
+  listening: boolean
+  screenSharing: boolean
+  deferred: boolean
+  kind?: TriggerKind
+}): boolean {
   if (!args.deferred) return false
   let state = stepDeferral(initialDeferral(), {
     type: 'trigger',
-    trigger: { id: 'owed', prompt: '', transcript: 'held' },
+    trigger: { id: 'owed', prompt: '', transcript: 'held', kind: args.kind ?? 'question' },
     budgetOk: true,
     quiet: true,
     screenSharing: args.screenSharing
