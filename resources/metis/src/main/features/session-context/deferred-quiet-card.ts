@@ -16,12 +16,16 @@ export function noteQuietSignals(signals: { quiet: boolean; screenSharing: boole
   ).state
 }
 
-/** A quiet deferral queues the question. A drop does not call this. */
-export function queueDeferredTrigger(card: { prompt: string; transcript: string }): void {
+/** A quiet deferral queues the question and the trigger kind. A drop does not call this. */
+export function queueDeferredTrigger(card: {
+  prompt: string
+  transcript: string
+  kind?: DeferredTrigger['kind']
+}): void {
   if (!card.prompt.trim() && !card.transcript.trim()) return
   machine = stepDeferral(machine, {
     type: 'trigger',
-    trigger: { id: 'card', prompt: card.prompt, transcript: card.transcript },
+    trigger: { id: 'card', prompt: card.prompt, transcript: card.transcript, kind: card.kind ?? 'question' },
     budgetOk: true,
     quiet: true,
     screenSharing: machine.screenSharing
