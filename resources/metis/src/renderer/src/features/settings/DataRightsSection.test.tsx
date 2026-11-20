@@ -88,13 +88,13 @@ describe('DataRightsSection erase while signed out', () => {
     expect(mounted.text()).not.toContain('will be erased')
   })
 
-  it('Sign in on that sheet starts sign-in and still erases nothing', async () => {
+  it('Sign in on that sheet starts sign-in and does not leave the cancelled result', async () => {
     decide = true
     const mounted = pressErase()
     await mounted.settle()
     expect(toto.signIn).toHaveBeenCalledTimes(1)
     expect(toto.dataRights.confirm).not.toHaveBeenCalled()
-    expect(mounted.text()).toContain('Nothing was erased.')
+    expect(mounted.text()).not.toContain('Nothing was erased.')
     expect(mounted.text()).not.toContain('will be erased')
   })
 
