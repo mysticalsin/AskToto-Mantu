@@ -129,7 +129,8 @@ beforeEach(() => {
       verificationUri: 'https://example.invalid/verify',
       intervalSec: 5,
       expiresInSec: 300
-    }))
+    })),
+    dustLoginCancel: vi.fn(async () => {})
   }
   vi.stubGlobal('window', { toto, navigator: { platform: 'MacIntel' } })
   hooks.confirm = async () => true

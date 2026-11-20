@@ -15,6 +15,7 @@ import type {
   MeetingParticipantRegisterResult
 } from '@shared/meeting-participant/ipc'
 import type { MeetingParticipantDelivery } from '@shared/meeting-participant-settings'
+import type { OwnerSessionRevokeReason } from '@shared/contracts/owner-session'
 import type { OperatorMeetingClient, OperatorPersonalExport } from './client'
 import type { InboxWriter } from './inbox'
 
@@ -24,8 +25,10 @@ export const ENDED_KEEP_MS = 10 * 60_000
 export const PACKAGE_PULL_MS = 60_000
 export const PACKAGE_PULL_MAX_MS = 10 * 60_000
 const MAX_PACKAGES_PER_PASS = 20
-/** A package that fails this many passes in a row is left on the server (it expires at retention) until relaunch. */
+/** A package that fails this many passes in a row is shelved: left on the server until PACKAGE_SHELVE_MS has passed. */
 const MAX_PACKAGE_FAILURES = 5
+/** A shelved package is tried again once this long has passed since its last failure. */
+export const PACKAGE_SHELVE_MS = 60 * 60_000
 const MAX_BACKOFF_STEPS = 4
 const MAX_TRACKED = 20
 
@@ -52,6 +55,11 @@ export interface PullReport {
   failed: number
 }
 
+interface PackageFailure {
+  count: number
+  lastAt: number
+}
+
 interface Tracked {
   claimId: string
   entry: MeetingParticipantEntry
@@ -67,7 +75,9 @@ export class MeetingParticipantService {
   private pulling = false
   private nextPullAt = 0
   private pullFailures = 0
-  private readonly packageFailures = new Map<string, number>()
+  private readonly packageFailures = new Map<string, PackageFailure>()
+  /** Bumped by standDown: a pass started under the previous owner stops at its next await. */
+  private generation = 0
 
   constructor(private readonly deps: MeetingParticipantServiceDeps) {}
 
@@ -165,6 +175,7 @@ export class MeetingParticipantService {
       }
       const client = this.deps.client()
       if (!client) return
+      const gen = this.generation
       const now = this.deps.now()
       for (const [key, t] of [...this.tracked]) {
         if (t.endedAt !== null) {
@@ -173,6 +184,7 @@ export class MeetingParticipantService {
         }
         if (now < t.nextPollAt) continue
         const outcome = await client.status(t.claimId)
+        if (gen !== this.generation) return
         const at = this.deps.now()
         if (outcome.kind === 'ok') {
           const s = outcome.data
@@ -219,8 +231,10 @@ export class MeetingParticipantService {
     if (!client || !inbox) return null
     if (!force && this.deps.now() < this.nextPullAt) return null
     this.pulling = true
+    const gen = this.generation
     try {
       const listed = await client.listPackages()
+      if (gen !== this.generation) return report
       if (listed.kind !== 'ok') {
         if (listed.kind === 'refused' && listed.reason === 'identity_unverified') this.identityRequired = true
         this.backOff()
@@ -228,15 +242,17 @@ export class MeetingParticipantService {
       }
       let hadFailure = false
       for (const item of listed.data.packages.slice(0, MAX_PACKAGES_PER_PASS)) {
-        if ((this.packageFailures.get(item.packageId) ?? 0) >= MAX_PACKAGE_FAILURES) continue
+        if (gen !== this.generation) break
+        if (this.shelved(item.packageId)) continue
         const outcome = await this.fileOne(client, inbox, item.packageId)
         if (outcome === 'filed') report.filed++
         else if (outcome === 'already') report.alreadyFiled++
         else {
           report.failed++
           hadFailure = true
-          this.packageFailures.set(item.packageId, (this.packageFailures.get(item.packageId) ?? 0) + 1)
+          this.noteFailure(item.packageId)
         }
+        if (outcome !== 'failed') this.packageFailures.delete(item.packageId)
       }
       if (hadFailure) this.backOff()
       else {
@@ -250,6 +266,20 @@ export class MeetingParticipantService {
     } finally {
       this.pulling = false
     }
+  }
+
+  /** True while a package sits on the shelf: MAX_PACKAGE_FAILURES passes in a row, for PACKAGE_SHELVE_MS after the last. */
+  private shelved(packageId: string): boolean {
+    const failure = this.packageFailures.get(packageId)
+    if (!failure || failure.count < MAX_PACKAGE_FAILURES) return false
+    if (this.deps.now() - failure.lastAt < PACKAGE_SHELVE_MS) return true
+    this.packageFailures.delete(packageId)
+    return false
+  }
+
+  private noteFailure(packageId: string): void {
+    const count = (this.packageFailures.get(packageId)?.count ?? 0) + 1
+    this.packageFailures.set(packageId, { count, lastAt: this.deps.now() })
   }
 
   private backOff(): void {
@@ -302,11 +332,14 @@ export class MeetingParticipantService {
     return out.kind === 'ok' ? out.data : null
   }
 
-  /** Opt-out or sign-out: withdraw whatever is tracked (best effort) and forget it. */
+  /** Opt-out, sign-out or an account change: withdraw whatever is tracked (best effort) and forget this owner. */
   async standDown(): Promise<void> {
+    this.generation += 1
     const client = this.deps.client()
     const claims = [...this.tracked.values()].filter((t) => t.endedAt === null).map((t) => t.claimId)
     this.tracked.clear()
+    this.packageFailures.clear()
+    this.identityRequired = false
     if (!client) return
     await Promise.all(claims.map((id) => client.withdraw(id)))
   }
@@ -321,4 +354,18 @@ export class MeetingParticipantService {
     this.pullFailures = 0
     this.packageFailures.clear()
   }
+}
+
+/**
+ * Sign-out and an account change end the seat's intents here, so the next owner never inherits them. The other
+ * revocations (lock, suspend, quit, renderer reset) keep them, as a relaunch does.
+ */
+export function bindStandDownToOwnerSession(
+  service: Pick<MeetingParticipantService, 'standDown'>,
+  ownerSession: { onRevoked(cb: (ref: unknown, reason: OwnerSessionRevokeReason) => void): () => void }
+): () => void {
+  return ownerSession.onRevoked((_ref, reason) => {
+    if (reason !== 'sign-out' && reason !== 'auth-changed') return
+    void service.standDown().catch(() => undefined)
+  })
 }
