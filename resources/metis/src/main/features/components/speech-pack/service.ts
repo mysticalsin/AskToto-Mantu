@@ -20,7 +20,11 @@ import type { SpeechPackServiceOptions } from './service-options'
 export type { SpeechPackServiceOptions } from './service-options'
 import { createSpeechPackPlanActions, type InstallPlanRecord } from './service-plan'
 import { createSingleTransferWriter, driveModelProvisioning } from './model-provisioning'
-import { readProvisioningChoice, writeProvisioningChoice } from './model-provisioning-choice'
+import {
+  provisioningAdmissionBlock,
+  readProvisioningChoice,
+  writeProvisioningChoice
+} from './model-provisioning-choice'
 import { DISK_HEADROOM_BYTES } from './engine-types'
 import { createSpeechPackSnapshot } from './service-snapshot'
 import type { SpeechPackEngine } from './engine'
@@ -412,6 +416,7 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
     const component = byId.get(PARAKEET_TDT_V3_INT8.id)
     if (!component || closing || !policyAllows() || isCaptureActive()) return
     const choice = await readProvisioningChoice(options.rootDir)
+    if (provisioningAdmissionBlock(choice)) return
     let enoughDisk = true
     try {
       const free = await availableBytesAtPath(await nearestExistingPath(options.rootDir))

@@ -9,6 +9,7 @@ import {
   type SpeechPackComponentId
 } from './manifest'
 import type { PackageRuntimeContract } from './package-contract'
+import { provisioningAdmissionBlock, readProvisioningChoice } from './model-provisioning-choice'
 import { componentManifestIdentity, resolveSpeechPack } from './resolver'
 import type { ActiveTransferAuthority, RollbackAuthority } from './service-authority'
 import { sourceHost } from './service-helpers'
@@ -44,6 +45,8 @@ export type AutoBackupRefusal =
   | 'busy'
   | 'closing'
   | 'already-ready'
+  | 'declined'
+  | 'user-paused'
 export type AutoBackupAdmitResult = { ok: true } | { ok: false; reason: AutoBackupRefusal }
 
 /** Ids a selection change must stop: everything except the auto-backup, which is not tied to the selected engine. */
@@ -118,7 +121,9 @@ export function createAutoBackupAdmission(ctx: AutoBackupAdmissionContext): {
     const policyIdentity = ctx.policyIdentity()
     const selectionIdentity = ctx.selectionIdentity()
     const captureIdentity = ctx.captureIdentity()
-    const packageContract = await ctx.packageContract()
+    const [packageContract, choice] = await Promise.all([ctx.packageContract(), readProvisioningChoice(ctx.rootDir)])
+    const block = provisioningAdmissionBlock(choice)
+    if (block) return refuse(block)
     if (packageContract.status !== 'verified' || packageContract.profile !== 'lean') return refuse('not-lean')
     if (!(await ctx.runtimeReady())) return refuse('runtime-not-ready')
     if (!ctx.policyAllows() || policyIdentity === null || !(await ctx.refreshAuthority()))

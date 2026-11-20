@@ -145,6 +145,10 @@ export function createAutoBackup(ports: AutoBackupPorts) {
       setStatus({ state: 'waiting' })
       return schedule(reason === 'busy' ? SOON_MS : RECHECK_MS)
     }
+    if (reason === 'declined' || reason === 'user-paused') {
+      setStatus({ state: 'off' })
+      return
+    }
     if (reason === 'policy-blocked' || reason === 'egress-blocked') {
       if (!applyBlock()) {
         blocked = reason === 'egress-blocked' ? 'egress' : 'policy'

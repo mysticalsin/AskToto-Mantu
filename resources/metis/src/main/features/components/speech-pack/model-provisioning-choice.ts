@@ -19,6 +19,15 @@ export type ProvisioningChoice = z.infer<typeof ChoiceSchema>
 
 const EMPTY: ProvisioningChoice = { schema: 1, disclosureShown: false, declined: false, userPaused: false }
 
+export type ProvisioningAdmissionBlock = 'declined' | 'user-paused'
+
+/** The one gate every automatic admission reads. A decline or a user pause blocks the next launch. */
+export function provisioningAdmissionBlock(choice: ProvisioningChoice): ProvisioningAdmissionBlock | null {
+  if (choice.declined) return 'declined'
+  if (choice.userPaused) return 'user-paused'
+  return null
+}
+
 export function provisioningChoicePath(rootDir: string): string {
   return join(rootDir, '.provisioning-choice.json')
 }
