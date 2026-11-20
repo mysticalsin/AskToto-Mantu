@@ -1,5 +1,13 @@
 import type { TranscriptLine } from './ipc'
-import { addressedNamesInLines, teamsNameAgreesWithAddress } from './speaker-name-clues'
+import { addressCandidates, transcriptSpeakerKey } from './speaker-name-clues'
+import {
+  addressIsIndependent,
+  correctSpeakerName,
+  lifecycleFromLine,
+  persistedNameState,
+  suggestionNameWasReplaced,
+  transitionSpeakerName
+} from './speaker-name-confirmation'
 
 /**
  * Speaker Intelligence (Phases A/B) — pure helpers for turning a Microsoft Teams meeting transcript into
@@ -129,8 +137,11 @@ function matchScore(a: Set<string>, b: Set<string>): number {
  *    name. Competing names fail closed, regardless of cue order or a slightly higher overlap score.
  *    A cue with an empty/blank name never assigns a name, since there is nothing informative to add.
  *  - One agreeing Teams name is a suggestion (`nameState: 'suggestion'`). It becomes `confirmed`, and
- *    may show a review badge, only when an in-conversation address such as "Hi Tony" agrees with it.
- *    Two Teams cues are still one kind of clue. A greeting alone never names the person who said it.
+ *    may show a review badge, only when a different speaker addresses that name on an adjacent turn
+ *    (see speaker-name-confirmation.ts). Two Teams cues are still one kind of clue. A greeting the
+ *    matched speaker says, a far greeting, or a surname on its own stays a suggestion.
+ *  - A line marked `corrected-by-user`, or a saved suggestion whose name no longer matches the Teams
+ *    cue, is a manual correction. Automatic matching does not replace it.
  *  - A line with no qualifying candidate is returned completely untouched — not even a `name: undefined`
  *    key is added — which is the common case for a line whose Teams counterpart wasn't transcribed, or
  *    for a meeting that has no Teams transcript at all (entries === []).
@@ -146,11 +157,13 @@ export function applySpeakerNames(
   let named = 0
 
   const tokenizedEntries = entries.map((e) => ({ entry: e, tokens: tokenize(e.text) }))
-  const addressed = addressedNamesInLines(lines)
 
-  const result = lines.map((line) => {
-    const existingName = line.name?.trim()
-    if (existingName && !CLUSTER_LABEL_RE.test(existingName) && line.nameState !== 'suggestion') return line
+  const result = lines.map((line, index) => {
+    const lifecycle = lifecycleFromLine(line)
+    if (lifecycle === 'corrected-by-user') return line
+
+    const existingName = line.name?.trim() ?? ''
+    if (existingName && !CLUSTER_LABEL_RE.test(existingName) && lifecycle !== 'suggested') return line
 
     if (line.speaker === 'you' && operatorName) {
       named++
@@ -171,11 +184,27 @@ export function applySpeakerNames(
       matchedName = name
     }
     if (!matchedName) return line
+    if (
+      lifecycle === 'suggested' &&
+      existingName &&
+      !CLUSTER_LABEL_RE.test(existingName) &&
+      suggestionNameWasReplaced(existingName, matchedName)
+    ) {
+      named++
+      return correctSpeakerName(line, existingName)
+    }
     named++
-    const nameState: 'confirmed' | 'suggestion' = teamsNameAgreesWithAddress(matchedName, addressed)
-      ? 'confirmed'
-      : 'suggestion'
-    return { ...line, name: matchedName, nameState }
+    const independentAddress = addressIsIndependent(
+      matchedName,
+      transcriptSpeakerKey(line),
+      addressCandidates(lines, index)
+    )
+    const next = transitionSpeakerName(lifecycle === 'suggested' ? 'suggested' : 'unknown', {
+      type: 'observe',
+      displayName: true,
+      independentAddress
+    })
+    return { ...line, name: matchedName, nameState: persistedNameState(next) }
   })
 
   return { lines: result, named }
@@ -196,7 +225,7 @@ export function applySpeakerNames(
  * `speaker === 'them'`: 'you' lines get the operator's name directly (no clustering ever happened for
  * them), so a 'you' line's pre-existing name is never a cluster label. A cluster contributes one pairing
  * only when all resolved names agree. A one-clue suggestion must not become a permanent voiceprint.
- * Conflicting evidence must never become one either.
+ * A manual correction must not become one either. Conflicting evidence must never become one.
  */
 export function clusterNamePairsFromAlignment(
   before: readonly TranscriptLine[],
@@ -211,7 +240,13 @@ export function clusterNamePairsFromAlignment(
     const priorLabel = prior.name
     if (!priorLabel || !CLUSTER_LABEL_RE.test(priorLabel)) continue
     const name = next.name?.trim()
-    if (!name || CLUSTER_LABEL_RE.test(name) || next.nameState === 'suggestion') continue
+    if (
+      !name ||
+      CLUSTER_LABEL_RE.test(name) ||
+      next.nameState === 'suggestion' ||
+      next.nameState === 'corrected-by-user'
+    )
+      continue
     if (!resolved.has(priorLabel)) resolved.set(priorLabel, name)
     else if (resolved.get(priorLabel) !== name) resolved.set(priorLabel, null)
   }
