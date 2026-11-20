@@ -435,14 +435,7 @@ export function OnboardingDemoScene({
                   onTranscript={() => {}}
                   transcriptShown
                 />
-                <QuickActions
-                  onAction={() => {}}
-                  rainbowRing={!frame.suggestion && !frame.factcheck}
-                  providerReady
-                  localSummaryReady
-                  localSuggestReady
-                  localFallbackReady
-                />
+                <QuickActions onAction={() => {}} rainbowRing={!frame.suggestion && !frame.factcheck} providerReady />
                 {!reducedMotion && (
                   <div ref={cursorRef} aria-hidden="true" className="demo-cursor" style={{ opacity: 0 }} />
                 )}

@@ -5,9 +5,11 @@
  * accent- and case-insensitive test; `scrubDeep` removes every array element that mentions the person and blanks any
  * other string that does, anywhere in a JSON value, so a new field added to an entity or an extraction cannot hide a
  * mention. Erasure beats fidelity: a scalar that mentions the person is emptied, and the callers re-validate the result
- * with the real schema and fall back to a smaller value if it no longer parses.
+ * with the real schema and fall back to a smaller value if it no longer parses. `scrubExtractionOf` is the one rule for
+ * a stored meeting extraction, shared by Forget person, ingest and the second pass.
  */
 import { createHash } from 'node:crypto'
+import { MeetingExtractionSchema, type MeetingExtraction } from '@shared/brain'
 
 export type Matcher = (text: string) => boolean
 
@@ -110,3 +112,61 @@ export function scrubDeep<T>(value: T, m: Matcher, tally: ScrubTally, protectTop
 }
 
 export const tallyTotal = (t: ScrubTally): number => t.removed + t.blanked
+
+/** The `Them (Name)` label of a saved transcript line (the line format brain-call-metrics.ts measures). */
+const THEM_LABEL = /^\*\*\[[^\]]*\]\s+Them\s*\(([^)]*)\):\*\*/
+
+/** The distinct names a transcript labels as the other side; a bare `Them` or a `Speaker` line names nobody. */
+export function counterpartNames(transcript: string): string[] {
+  const names = new Set<string>()
+  for (const line of transcript.split('\n')) {
+    const name = THEM_LABEL.exec(line.trim())?.[1]?.trim()
+    if (name) names.add(name)
+  }
+  return [...names]
+}
+
+/**
+ * The extraction without the person (pure). They were the call's ONLY counterpart when every person the extraction
+ * names matches, or, when the caller has the transcript, when every counterpart it labels matches (after a Forget the
+ * stored `people` list is already empty, so only the transcript can still say who the call was with). The call
+ * metrics of such a call are about their speech and go; a forgotten recruiting candidate takes the evidence with them.
+ */
+export function scrubExtractionOf(
+  x: MeetingExtraction,
+  m: Matcher,
+  transcript?: string
+): { x: MeetingExtraction; items: number } {
+  const tally: ScrubTally = { removed: 0, blanked: 0 }
+  const labelled = transcript === undefined ? [] : counterpartNames(transcript)
+  const soleCounterpart =
+    (x.people.length > 0 && x.people.every((p) => m(p.name))) || (labelled.length > 0 && labelled.every((n) => m(n)))
+  const candidate = x.recruiting?.candidate ?? ''
+  const wasCandidate = (candidate !== '' && m(candidate)) || (soleCounterpart && x.call_type?.category === 'recruiting')
+  const base: MeetingExtraction = { ...x }
+  if (wasCandidate) {
+    delete base.recruiting
+    delete base.retain_until
+    tally.removed += 1
+  }
+  if (wasCandidate || soleCounterpart) {
+    if (base.call_metrics) tally.removed += 1
+    delete base.call_metrics
+  }
+  const scrubbed = scrubDeep(base, m, tally)
+  if (tallyTotal(tally) === 0) return { x, items: 0 }
+  for (const candidateValue of [scrubbed, { ...scrubbed, account: null, deal: null }]) {
+    const parsed = MeetingExtractionSchema.safeParse(candidateValue)
+    if (parsed.success)
+      return {
+        x: { ...parsed.data, sourceDigest: x.sourceDigest, sourceRootId: x.sourceRootId },
+        items: tallyTotal(tally)
+      }
+  }
+  const minimal = MeetingExtractionSchema.parse({
+    source_file: x.source_file,
+    date: x.date,
+    ...(x.call_type ? { call_type: x.call_type } : {})
+  })
+  return { x: { ...minimal, sourceDigest: x.sourceDigest, sourceRootId: x.sourceRootId }, items: tallyTotal(tally) }
+}

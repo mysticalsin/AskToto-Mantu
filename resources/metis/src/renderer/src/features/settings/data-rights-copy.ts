@@ -15,7 +15,9 @@ const EXCEPTION_COPY: Readonly<Record<string, string>> = {
   'no-eraser': 'Métis could not erase this part.',
   'erase-failed': 'Métis could not erase this part.',
   'still-present': 'Some of this was still there after erasing.',
-  'fence-write-failed': 'Nothing was erased, because Métis could not record the erasure safely.'
+  'fence-write-failed': 'Nothing was erased, because Métis could not record the erasure safely.',
+  'owner-changed':
+    'The account changed while erasing. Sign in with the account that asked for the erasure and erase again.'
 }
 
 export const exceptionText = (code: string): string => EXCEPTION_COPY[code] ?? 'Not removed.'

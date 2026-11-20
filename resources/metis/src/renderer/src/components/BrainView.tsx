@@ -626,7 +626,7 @@ export function BrainView({
           </div>
           <div className="max-w-[380px] text-[12px] leading-snug text-[color:var(--color-ink-3)]">
             {meetings.length > 0
-              ? 'Métis extracts people, accounts, deals, and win/loss signals from every saved transcript. Update Intelligence to run that pass now. Local AI is first, then your API if Local cannot run.'
+              ? 'Métis extracts people, accounts, deals, and win/loss signals from every saved transcript. Update Intelligence to run that pass now.'
               : 'Save a meeting, then use Update Intelligence to build your knowledge from the transcript.'}
           </div>
           <IntelligenceUpdateButton

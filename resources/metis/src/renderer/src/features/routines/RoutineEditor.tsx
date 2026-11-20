@@ -2,12 +2,13 @@
  * New-routine editor (G69, CAP-31): fill the form, Preview (main compiles it), then a consent card that shows exactly
  * what will run. Create echoes main's proposal id and preview hash; nothing is created without that card.
  */
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import {
   ROUTINE_PURPOSES,
   ROUTINE_TITLE_MAX_CHARS,
   ROUTINE_TOOLS,
   type CompileRequest,
+  type CompileResult,
   type ConsentResult
 } from '@shared/routines'
 import type { AssistantView } from '@shared/assistants'
@@ -77,7 +78,7 @@ export function ConsentCard({
         <button type="button" className={primaryBtn} disabled={expired || busy} onClick={onCreate}>
           Create
         </button>
-        <button type="button" className={quietBtn} onClick={onBack}>
+        <button type="button" className={quietBtn} disabled={busy} onClick={onBack}>
           Back
         </button>
       </div>
@@ -111,6 +112,14 @@ export function RoutineEditor({
   const [error, setError] = useState<string | null>(null)
   const [now, setNow] = useState(() => Date.now())
   const fieldId = useId()
+  // False once the editor is gone: a compile or create answer that lands later must not write state or report.
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
 
   useEffect(() => {
     let live = true
@@ -150,7 +159,8 @@ export function RoutineEditor({
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       ...(tools.length > 0 ? { tools } : {})
     }
-    const result = await api.compile(request)
+    const result = await api.compile(request).catch((): CompileResult => ({ ok: false, reason: 'unavailable' }))
+    if (!alive.current) return
     setNow(Date.now())
     if (result.ok) setState({ kind: 'previewing', compiled: result })
     else {
@@ -161,7 +171,10 @@ export function RoutineEditor({
 
   const create = async (compiled: CompiledPreview): Promise<void> => {
     setState({ kind: 'consenting', compiled })
-    const result = await createFromPreview(api, compiled, Date.now())
+    const result = await createFromPreview(api, compiled, Date.now()).catch(
+      (): ConsentResult => ({ ok: false, reason: 'unavailable' })
+    )
+    if (!alive.current) return
     if (result.ok) onCreated(result)
     else {
       setError(CONSENT_REFUSAL_COPY[result.reason])
@@ -178,7 +191,7 @@ export function RoutineEditor({
           now={now}
           busy={state.kind === 'consenting'}
           onCreate={() => void create(compiled)}
-          onBack={() => setState({ kind: 'form' })}
+          onBack={() => setState((s) => (s.kind === 'consenting' ? s : { kind: 'form' }))}
         />
         {error && (
           <div role="alert" className="text-[12px] text-[color:var(--cl-foreground)]">
