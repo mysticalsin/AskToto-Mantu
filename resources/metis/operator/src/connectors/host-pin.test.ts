@@ -104,9 +104,13 @@ describe('pin derived from the catalog', () => {
     const org = 'https://acme.crm4.dynamics.com'
     expect(dynamicsScopeAllowed(org, 'https://acme.crm4.dynamics.com/.default')).toBe(true)
     expect(dynamicsScopeAllowed(org, 'https://other.crm4.dynamics.com/.default')).toBe(false)
-    expect(dynamicsScopeAllowed('https://acme.crm10.dynamics.com', 'https://acme.crm10.dynamics.com/.default')).toBe(false)
+    expect(dynamicsScopeAllowed('https://acme.crm10.dynamics.com', 'https://acme.crm10.dynamics.com/.default')).toBe(
+      false
+    )
     expect(catalogAllows('dynamics365', 'https://login.microsoftonline.com/tenant/oauth2/v2.0/token')).toBe(true)
-    expect(catalogAllows('dynamics365', 'https://login.microsoftonline.com.evil.test/tenant/oauth2/v2.0/token')).toBe(false)
+    expect(catalogAllows('dynamics365', 'https://login.microsoftonline.com.evil.test/tenant/oauth2/v2.0/token')).toBe(
+      false
+    )
   })
 
   it('an off-pin redirect target is refused and outbound fetch does not follow redirects', async () => {
@@ -115,7 +119,12 @@ describe('pin derived from the catalog', () => {
       expect(init?.redirect).toBe('error')
       return new Response(null, { status: 302, headers: { location: 'https://evil.example/' } })
     })
-    const fetched = await boundedFetch(fetchImpl as unknown as typeof fetch, 'https://slack.com/api/auth.test', { method: 'POST' }, Date.now() + 1000)
+    const fetched = await boundedFetch(
+      fetchImpl as unknown as typeof fetch,
+      'https://slack.com/api/auth.test',
+      { method: 'POST' },
+      Date.now() + 1000
+    )
     expect(fetched.res?.status).toBe(302)
     expect(catalogAllows('slack', fetched.res?.headers.get('location') ?? '')).toBe(false)
   })
