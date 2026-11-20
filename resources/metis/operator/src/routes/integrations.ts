@@ -96,6 +96,9 @@ function deriveBaseUrl(
   if (!entry.fields.some((f) => f.key === 'baseUrl')) return { ok: true, baseUrl: null }
   const raw = (config.baseUrl || '').trim()
   if (!raw) return { ok: true, baseUrl: null }
+  // Exact lowercase scheme. URL parsing would accept HTTPS:// and hide whitespace in the scheme.
+  // Private-address and SSRF blocking for these connectors is intentionally not in this check.
+  if (!raw.startsWith('https://')) return { ok: false, error: 'baseUrl-must-be-https' }
   let url: URL
   try {
     url = new URL(raw)
