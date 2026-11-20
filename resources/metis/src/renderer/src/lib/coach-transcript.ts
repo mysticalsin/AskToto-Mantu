@@ -8,7 +8,7 @@ const CHANNEL_LABEL = /^(?:THEM|YOU|SPEAKER)(?: \([^)\r\n]+\))?: (.*)$/
 const NAMED_SPEAKER = /^([^:\r\n]{1,80}): (.*)$/
 
 /** Drop transcriptToText labels and names. Leave an already plain utterance unchanged. */
-export function coachTranscriptText(rendered: string): string {
+export function coachTranscriptText(rendered: string, _knownNames: readonly string[] = []): string {
   const kept: string[] = []
   for (const line of rendered.split('\n')) {
     if (LANGUAGE_SWITCH.test(line)) continue
@@ -28,8 +28,12 @@ export function coachTranscriptText(rendered: string): string {
 }
 
 /** Full coach prompt. Empty when the transcript has no spoken words left. */
-export function coachRequestPrompt(instructions: string, renderedTranscript: string): string {
-  const text = coachTranscriptText(renderedTranscript)
+export function coachRequestPrompt(
+  instructions: string,
+  renderedTranscript: string,
+  knownNames: readonly string[] = []
+): string {
+  const text = coachTranscriptText(renderedTranscript, knownNames)
   if (!text) return ''
   return `${instructions}\n\nTranscript:\n"""\n${text}\n"""`
 }
