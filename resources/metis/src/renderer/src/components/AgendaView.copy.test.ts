@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 /**
- * METIS-SIMPLE-02. Reads AgendaView.tsx from disk only.
+ * METIS-SIMPLE-02. Reads AgendaView.tsx from disk.
  * Does not import the view and does not call the calendar.
  */
 const agendaSource = readFileSync(join(__dirname, 'AgendaView.tsx'), 'utf8')
