@@ -89,13 +89,19 @@ describe('keyed transient speaker sessions', () => {
     }
 
     const snapshot = id.snapshotSession('import:long-job')!
+    expect(id.pendingEnrollmentSnapshots()).toBe(1)
     expect(
       id.enrollFromSnapshot(snapshot, [
         { clusterLabel: 'Speaker 1', name: 'Alice' },
         { clusterLabel: 'Speaker 2', name: '__operator__' }
       ])
-    ).toBe(1)
+    ).toBe(0)
+    expect(id.pendingEnrollmentSnapshots()).toBe(0)
     expect(id.listProfiles()).toEqual([])
+    expect(id.createSession('live:check')).toBe(true)
+    const check = await id.labelSessionWindow('live:check', windowFor(1), 'live')
+    expect(check).toMatchObject({ source: 'cluster' })
+    expect(check?.echo).toBeFalsy()
   })
 
   it('same-key replacement revokes old label and operator continuations', async () => {
@@ -153,12 +159,14 @@ describe('keyed transient speaker sessions', () => {
     const snapshot = id.snapshotSession('live:snapshot')!
     pending.shift()!(embeddingFor(5))
     await expect(late).resolves.toBeNull()
+    expect(id.pendingEnrollmentSnapshots()).toBe(1)
     expect(
       id.enrollFromSnapshot(snapshot, [
         { clusterLabel: 'Speaker 1', name: '__operator__' },
         { clusterLabel: 'Speaker 2', name: '__operator__' }
       ])
-    ).toBe(1)
+    ).toBe(0)
+    expect(id.pendingEnrollmentSnapshots()).toBe(0)
     expect(id.listProfiles()).toEqual([])
   })
 
@@ -192,7 +200,9 @@ describe('keyed transient speaker sessions', () => {
     const snapshot = id.snapshotSession('live:100')
     expect(snapshot).not.toBeNull()
     await expect(id.labelSessionWindow('live:100', windowFor(2), 'live')).resolves.toBeNull()
-    expect(id.enrollFromSnapshot(snapshot!, [{ clusterLabel: 'Speaker 1', name: '__operator__' }])).toBe(1)
+    expect(id.pendingEnrollmentSnapshots()).toBe(1)
+    expect(id.enrollFromSnapshot(snapshot!, [{ clusterLabel: 'Speaker 1', name: '__operator__' }])).toBe(0)
+    expect(id.pendingEnrollmentSnapshots()).toBe(0)
     expect(id.enrollFromSnapshot(snapshot!, [{ clusterLabel: 'Speaker 1', name: 'Wrong retry' }])).toBe(0)
     expect(id.listProfiles()).toEqual([])
 
@@ -220,12 +230,20 @@ describe('keyed transient speaker sessions', () => {
       snapshots.push(id.snapshotSession(`import:${i}`)!)
     }
 
+    expect(id.pendingEnrollmentSnapshots()).toBe(4)
     expect(id.enrollFromSnapshot(snapshots[0], [{ clusterLabel: 'Speaker 1', name: '__operator__' }])).toBe(0)
-    expect(id.enrollFromSnapshot(snapshots[1], [{ clusterLabel: 'Speaker 1', name: '__operator__' }])).toBe(1)
+    expect(id.pendingEnrollmentSnapshots()).toBe(4)
+    expect(id.enrollFromSnapshot(snapshots[1], [{ clusterLabel: 'Speaker 1', name: '__operator__' }])).toBe(0)
+    expect(id.pendingEnrollmentSnapshots()).toBe(3)
 
     time += 30 * 60_000 + 1
+    expect(id.pendingEnrollmentSnapshots()).toBe(0)
     expect(id.enrollFromSnapshot(snapshots[4], [{ clusterLabel: 'Speaker 1', name: '__operator__' }])).toBe(0)
     expect(id.listProfiles()).toEqual([])
+    expect(id.createSession('live:check')).toBe(true)
+    const check = await id.labelSessionWindow('live:check', windowFor(1), 'live')
+    expect(check).toMatchObject({ source: 'cluster' })
+    expect(check?.echo).toBeFalsy()
   })
 
   it('global discard revokes all keyed continuations and snapshots and frees capacity', async () => {
@@ -266,9 +284,15 @@ describe('keyed transient speaker sessions', () => {
     expect(id.createSession('import:b')).toBe(true)
     for (let i = 0; i < 3; i++) await id.labelSessionWindow('live:a', windowFor(3), 'live')
     const snapshot = id.snapshotSession('live:a')!
-    expect(id.enrollFromSnapshot(snapshot, [{ clusterLabel: 'Speaker 1', name: '__operator__' }])).toBe(1)
+    expect(id.enrollFromSnapshot(snapshot, [{ clusterLabel: 'Speaker 1', name: '__operator__' }])).toBe(0)
+    const untouched = await id.labelSessionWindow('import:b', windowFor(3), 'import')
+    expect(untouched).toMatchObject({ source: 'cluster' })
+    expect(untouched?.echo).toBeFalsy()
 
-    await expect(id.labelSessionWindow('import:b', windowFor(3), 'import')).resolves.toMatchObject({ echo: true })
+    expect(id.createSession('live:mic')).toBe(true)
+    for (let i = 0; i < 3; i++) await id.observeSessionOperatorWindow('live:mic', windowFor(4), 'live')
+    expect(id.snapshotSession('live:mic')).not.toBeNull()
+    await expect(id.labelSessionWindow('import:b', windowFor(4), 'import')).resolves.toMatchObject({ echo: true })
     expect(id.listProfiles()).toEqual([])
     expect(createExtractor).toHaveBeenCalledTimes(1)
   })

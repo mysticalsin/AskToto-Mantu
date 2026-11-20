@@ -1,8 +1,11 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   applyConfirmedSpeakerNames,
   canUpgradeSpeakerLabel,
   isOverlapSpeakerLabel,
+  isReservedSpeakerName,
   isSessionSpeakerLabel,
   isUnknownSpeakerLabel,
   micSpeakerLabel,
@@ -13,6 +16,45 @@ import {
   transcriptDisplayName,
   unknownSpeakerLabel
 } from './speaker-names'
+
+describe('isReservedSpeakerName', () => {
+  it('matches the stored operator key and its case, space, zero-width, and confusable forms', () => {
+    const source = readFileSync(join(__dirname, '../main/speaker-id.ts'), 'utf8')
+    expect(source).toMatch(/const OPERATOR_PROFILE_NAME = '__operator__'/)
+    const bold = [...'operator'].map((ch) => String.fromCodePoint(0x1d41a + ch.charCodeAt(0) - 97)).join('')
+    const reserved = [
+      '__operator__',
+      '__OPERATOR__',
+      '__Operator__',
+      ' __operator__ ',
+      '__ operator __',
+      '__\toperator\t__',
+      '__operator__\n',
+      '__operator__\u0000',
+      '__operator__\u200b',
+      '\u200b__operator__',
+      '__operator__\ufeff',
+      '__operator__\u00ad',
+      '__o\u200dperator__',
+      '__\u043eperator__',
+      '__oper\u0430tor__',
+      '__op\u0435rator__',
+      '__o\u0440erator__',
+      '__\u03bfperator__',
+      '--operator--',
+      '__0perator__',
+      `\uff3f\uff3foperator\uff3f\uff3f`,
+      `__${bold}__`
+    ]
+    for (const name of reserved) expect(isReservedSpeakerName(name), name).toBe(true)
+  })
+
+  it('does not reserve an ordinary name or a near miss', () => {
+    for (const name of ['', '   ', 'operator', 'Jane Doe', '__operators__', 'Jane __operator__', 'Speaker 1']) {
+      expect(isReservedSpeakerName(name), name).toBe(false)
+    }
+  })
+})
 
 describe('isSessionSpeakerLabel', () => {
   it('accepts Speaker N forms', () => {
@@ -42,6 +84,14 @@ describe('remapTranscriptSpeakerNames', () => {
   it('returns the same array for an empty map', () => {
     const lines = [{ speaker: 'them' as const, text: 'a', t: 1, name: 'Speaker 1' }]
     expect(remapTranscriptSpeakerNames(lines, new Map())).toBe(lines)
+  })
+
+  it('refuses a rename into the reserved operator name', () => {
+    const lines = [{ speaker: 'them' as const, text: 'a', t: 1, name: 'Speaker 1' }]
+    for (const to of ['__operator__', '__OPERATOR__', ' __operator__\u200b', '__\u043eperator__']) {
+      expect(remapTranscriptSpeakerNames(lines, new Map([['Speaker 1', to]])), to).toBe(lines)
+      expect(applyConfirmedSpeakerNames(lines, { 'Speaker 1': to })[0]?.name, to).toBe('Speaker 1')
+    }
   })
 })
 
