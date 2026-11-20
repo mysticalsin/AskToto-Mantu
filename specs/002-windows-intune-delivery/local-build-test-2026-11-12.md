@@ -22,7 +22,7 @@ and driven without the owner present. Evidence only: nothing here is a release.
 | `check-electron-fuses` | PASS |
 | `check-packaged-launch` | PASS (window shown) |
 | `check-no-dev-tooling`, `check-embedded-cloudflare-key`, `check-embedded-operator-enroll` | PASS (no keys, no token: SSO-only) |
-| `check-packaged-asr` | FAIL: needs FFmpeg (the no-FFmpeg fallback decoder starts but never delivers audio) |
+| `check-packaged-asr` | FAIL: needs FFmpeg (the no-FFmpeg fallback decoder starts but never delivers audio). PASS since 2026-11-20 with FFmpeg bundled (run with `ASKTOTO_ALLOW_NO_SSO=1`: the build has no Entra configuration) |
 | `check-architecture` | PASS on the final commit |
 
 ## Installed app (`C:\MetisTest`, silent `/S /D=`)
@@ -68,7 +68,7 @@ Installer SHA-256 `ce6ab98afc9f20d6a6f1d9d74b36d6d162e27ea29e2f6c5b4490edcf6d3f2
 
 | Finding | Notes |
 |---|---|
-| FFmpeg sidecar missing | Mantu must build FFmpeg 7.1.1 LGPL from the pinned source (manifest configuration) or obtain the reviewed binary, then re-pin; until then recording import does not work |
+| FFmpeg sidecar missing | **Resolved 2026-11-20** (`d29dc709`): owner-approved FFmpeg-Builds win64 LGPL-3.0 build n8.1.3 pinned in `resources/ffmpeg/manifest.json`; `check-packaged-runtime` and `check-packaged-asr` PASS (Whisper and Parakeet imports decoded the fixture exactly) |
 | No-FFmpeg fallback decoder stalls | Starts, never delivers chunks; only reachable without FFmpeg |
 | Right-edge hide on scaled displays | Asks Windows for a 4 px band at x=1532 on a 1536 px work area; Windows returns 30 px at x=1507 (outside). Pre-existing; default top-center placement unaffected |
 | OV-BG overlay background readback `#000000` | Pre-existing smoke row; cause not investigated |
