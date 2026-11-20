@@ -28,7 +28,7 @@ import {
 import { probeConnection, type ProbeDeps, type ProbeInput } from '../connectors/probe'
 import type { IntegrationRow, OperatorStore } from '../store'
 import { defineRoute } from './registry'
-import { auditLog, param, type AdminCtx } from './admin-ctx'
+import { auditLog, param, safeAuditText, type AdminCtx } from './admin-ctx'
 
 const GRANTS_COUNT_LIMIT = 5000
 const CONFIG_VALUE_MAX_LENGTH = 500
@@ -84,12 +84,35 @@ function missingRequiredField(entry: ConnectorCatalogEntry, config: Record<strin
 }
 
 /** `base_url` (the existing column, used for direct-mode desktop delivery) is only meaningful for the
- *  kinds whose catalog fields actually collect one (self-hosted GitLab, the two custom kinds) - every
- *  other kind's request URL is built from `config` at probe/gateway time, not from a single stored
- *  origin, so a fixed public host (HubSpot, Notion, Slack, ...) has nothing useful to put here. */
-function deriveBaseUrl(entry: ConnectorCatalogEntry, config: Record<string, string>): string | null {
-  if (!entry.fields.some((f) => f.key === 'baseUrl')) return null
-  return (config.baseUrl || '').trim() || null
+ *  kinds whose catalog fields actually collect one (self-hosted GitLab, Plane, the two custom kinds).
+ *  Every other kind's request URL is built from `config` at probe/gateway time, not from a single stored
+ *  origin, so a fixed public host (HubSpot, Notion, Slack, ...) has nothing useful to put here.
+ *  A collected URL must be https, with no userinfo. Those four kinds take a customer-chosen host, so
+ *  the allow-list is the scheme, not a fixed hostname. */
+function deriveBaseUrl(
+  entry: ConnectorCatalogEntry,
+  config: Record<string, string>
+): { ok: true; baseUrl: string | null } | { ok: false; error: 'baseUrl-must-be-https' } {
+  if (!entry.fields.some((f) => f.key === 'baseUrl')) return { ok: true, baseUrl: null }
+  const raw = (config.baseUrl || '').trim()
+  if (!raw) return { ok: true, baseUrl: null }
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    return { ok: false, error: 'baseUrl-must-be-https' }
+  }
+  if (url.protocol !== 'https:' || url.username || url.password) return { ok: false, error: 'baseUrl-must-be-https' }
+  return { ok: true, baseUrl: raw }
+}
+
+function baseUrlOrigin(baseUrl: string | null | undefined): string | null {
+  if (!baseUrl) return null
+  try {
+    return new URL(baseUrl).origin
+  } catch {
+    return null
+  }
 }
 
 async function loadExtras(row: IntegrationRow): Promise<IntegrationExtraColumns> {
@@ -240,6 +263,8 @@ export function registerIntegrationsRoutes(): void {
       const config = stringConfig(body.config, configKeysFor(entry))
       const missing = missingRequiredField(entry, config, credential)
       if (missing) return json({ ok: false, error: `${missing} required`, code: 'missing-field', field: missing }, 400)
+      const derivedBase = deriveBaseUrl(entry, config)
+      if (!derivedBase.ok) return json({ ok: false, error: derivedBase.error }, 400)
       if (!ctx.env.OPERATOR_VAULT_KEY) return json({ ok: false, error: 'vault key unbound', code: 'vault-unbound' }, 503)
 
       const id = crypto.randomUUID()
@@ -249,7 +274,7 @@ export function registerIntegrationsRoutes(): void {
         id,
         kind: entry.kind,
         label,
-        base_url: deriveBaseUrl(entry, config),
+        base_url: derivedBase.baseUrl,
         cipher: enc?.cipher ?? null,
         iv: enc?.iv ?? null,
         last4: hasCredential ? last4OfSecret(credential) : null,
@@ -298,16 +323,37 @@ export function registerIntegrationsRoutes(): void {
       if (body.mode === 'direct' || body.mode === 'brokered') extraPatch.mode = body.mode
       if (typeof body.allowWrites === 'boolean') extraPatch.allow_writes = body.allowWrites ? 1 : 0
       if (typeof body.notes === 'string') extraPatch.notes = body.notes.trim().slice(0, 500) || null
+      let baseUrlChange: { from: string | null; to: string | null } | null = null
       if (body.config !== undefined) {
         const config = stringConfig(body.config, entry ? configKeysFor(entry) : undefined)
         extraPatch.config_json = JSON.stringify(config)
         // Keep the `base_url` column (what direct-mode desktop delivery actually reads) in step with a
-        // `config.baseUrl` edit - self-hosted GitLab, custom-mcp and custom-rest all rely on it.
-        if (entry) rowPatch.base_url = deriveBaseUrl(entry, config)
+        // `config.baseUrl` edit. Plane, GitLab, custom-mcp and custom-rest all rely on it.
+        if (entry) {
+          const derived = deriveBaseUrl(entry, config)
+          if (!derived.ok) return json({ ok: false, error: derived.error }, 400)
+          const from = baseUrlOrigin(existing.base_url)
+          const to = baseUrlOrigin(derived.baseUrl)
+          if (from !== to) {
+            const credential = typeof body.credential === 'string' ? body.credential.trim() : ''
+            if (!credential) return json({ ok: false, error: 'credential-required-on-origin-change' }, 400)
+            if (!ctx.env.OPERATOR_VAULT_KEY) return json({ ok: false, error: 'vault key unbound', code: 'vault-unbound' }, 503)
+            const enc = await encryptVault(credential, ctx.env.OPERATOR_VAULT_KEY)
+            rowPatch.cipher = enc.cipher
+            rowPatch.iv = enc.iv
+            rowPatch.last4 = last4OfSecret(credential)
+            rowPatch.rotated_at = ctx.now
+          }
+          rowPatch.base_url = derived.baseUrl
+          baseUrlChange = { from, to }
+        }
       }
 
       const saved = await saveIntegration(ctx, { ...existing, ...rowPatch }, { ...currentExtra, ...extraPatch })
-      await auditLog(ctx, 'integration-update', null, `${existing.kind} ${saved.label}`)
+      const detail = baseUrlChange
+        ? `${existing.kind} ${saved.label} from ${baseUrlChange.from ?? '-'} to ${baseUrlChange.to ?? '-'}`
+        : `${existing.kind} ${saved.label}`
+      await auditLog(ctx, 'integration-update', null, safeAuditText(detail))
       return json({ ok: true, integration: await integrationSummary(ctx.store, saved) })
     }
   })
