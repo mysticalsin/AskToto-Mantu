@@ -6,8 +6,7 @@ import { app } from 'electron'
 import { PROVIDER_IDS } from '@shared/providers'
 import type { StreamHandlers, StreamOptions, StreamHandle } from '../llm/shared'
 import { clearApiKey, getSettings, setSettings } from '../store'
-import { brainBackfillProgress, startBackfill, startRebuild } from './ingest'
-import { readIndex } from './store'
+import { startBackfill, startRebuild } from './ingest'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
 import { installSpeechReadPolicy } from './__fixtures__/speech-read-policy'
@@ -131,23 +130,5 @@ describe('brain ingest — exclusive local summary vs runtime lockout (MQA-271, 
 
     expect(result.queued).toBe(0)
     expect(createStreamMock).not.toHaveBeenCalled()
-  })
-
-  it('still processes exclusively on-device when the runtime is healthy (guard is narrow)', async () => {
-    // Contrast: a non-'unavailable' state (the default cold 'stopped') leaves the exclusive local path
-    // fully intact, so the guard only bites the genuine lockout and nothing else.
-    localRuntimeStateMock.mockReturnValue('stopped')
-
-    expect(await startBackfill()).toEqual({ queued: 1 })
-    await vi.waitFor(
-      () => {
-        expect(brainBackfillProgress().running).toBe(false)
-      },
-      { timeout: 10_000 }
-    )
-    await settleBrainWritesForTests()
-
-    expect(readIndex(getSettings()).ingested['local-only.md']?.ok).toBe(true)
-    expect(createStreamMock.mock.calls[0][0].providerId).toBe('local')
   })
 })

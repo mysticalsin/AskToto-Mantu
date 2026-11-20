@@ -173,6 +173,5 @@ export function resolveCallType(deterministic: CallType | null, model: CallType 
   return { category: 'unknown', source: 'model', confidence: model?.confidence ?? 0 }
 }
 
-/** True when the user still has to classify (nothing is stored until they do). */
-export const needsClassification = (ct: Pick<CallType, 'category'>): boolean =>
-  ct.category === 'unknown' || ct.category === 'personal'
+/** True when the user still has to classify. Personal is a choice already made: nothing is stored, nothing is asked. */
+export const needsClassification = (ct: Pick<CallType, 'category'>): boolean => ct.category === 'unknown'

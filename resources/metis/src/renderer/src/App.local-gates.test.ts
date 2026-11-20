@@ -153,23 +153,16 @@ describe('QuickActions and gate reachability for a zero-API-key install', () => 
   const appSrc = readFileSync(join(__dirname, 'App.tsx'), 'utf8')
   const qaSrc = readFileSync(join(__dirname, 'components', 'QuickActions.tsx'), 'utf8')
 
-  it('App passes the per-task readiness flags AND localFallbackReady into QuickActions', () => {
-    expect(appSrc).toMatch(/localSummaryReady=\{settings\?\.localSummaryReady \?\? false\}/)
-    expect(appSrc).toMatch(/localSuggestReady=\{settings\?\.localSuggestReady \?\? false\}/)
-    expect(appSrc).toMatch(/localFallbackReady=\{settings\?\.localFallbackReady \?\? false\}/)
+  it('Local AI is removed: App passes only providerReady into QuickActions', () => {
+    expect(appSrc).toMatch(/providerReady=\{settings\?\.providerReady \?\? false\}/)
+    expect(appSrc).not.toMatch(/localSummaryReady=\{/)
+    expect(appSrc).not.toMatch(/localSuggestReady=\{/)
+    expect(appSrc).not.toMatch(/localFallbackReady=\{/)
   })
 
-  it('the safety net enables EVERY chip, unconditioned on kind', () => {
-    // Fact-check and Explain fire answer mode, which the floor serves. Leaving them dim on a local-only
-    // install refused a request main would have taken, and the tooltip told the user to go get a key.
-    expect(qaSrc).toMatch(sourceSnippet('const localServes = localFallbackReady ||'))
-  })
-
-  it('the per-task flags stay narrow — only the two in-scope chips', () => {
-    expect(qaSrc).toMatch(/a\.kind === 'summarize' && localSummaryReady/)
-    expect(qaSrc).toMatch(/a\.kind === 'whatnext' && localSuggestReady/)
-    expect(qaSrc).not.toMatch(/a\.kind === 'factcheck' && localS/)
-    expect(qaSrc).not.toMatch(/a\.kind === 'explain' && localS/)
+  it('Local AI is removed: every chip is gated on providerReady alone', () => {
+    expect(qaSrc).toMatch(/const enabled = providerReady/)
+    expect(qaSrc).not.toMatch(/localSummaryReady|localSuggestReady|localFallbackReady|localServes/)
   })
 
   it('MQA-242: requireProvider passes on the safety net for ANY mode, including a bare call', () => {
