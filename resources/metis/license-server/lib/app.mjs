@@ -174,7 +174,8 @@ function makeRateLimit() {
 // successful auth clears the IP's entry outright, resetting it for next time.
 const ADMIN_LOCKOUT_WINDOW_MS = 15 * 60_000 // 15 minutes
 const ADMIN_LOCKOUT_MAX = 10 // failed attempts from one IP within the window before lockout
-function makeAdminLockout() {
+// nowFn is the clock. Tests pass one; production uses Date.now. The Map lives in this process only.
+export function makeAdminLockout(nowFn = Date.now) {
   const buckets = new Map() // ip -> { start, count }
 
   function bucketFor(ip, now) {
@@ -185,12 +186,12 @@ function makeAdminLockout() {
 
   return {
     isLocked(ip) {
-      const now = Date.now()
+      const now = nowFn()
       const b = bucketFor(ip, now)
       return !!b && b.count >= ADMIN_LOCKOUT_MAX
     },
     recordFailure(ip) {
-      const now = Date.now()
+      const now = nowFn()
       let b = bucketFor(ip, now)
       if (!b) {
         b = { start: now, count: 0 }
@@ -198,12 +199,16 @@ function makeAdminLockout() {
       }
       b.count += 1
       // Opportunistic sweep so the Map can't grow unbounded from unique keys over a long uptime.
+      // Expired entries are dropped once the map is past the cap. Live keys inside the window stay.
       if (buckets.size > 10_000) {
         for (const [k, v] of buckets) if (now - v.start >= ADMIN_LOCKOUT_WINDOW_MS) buckets.delete(k)
       }
     },
     recordSuccess(ip) {
       buckets.delete(ip)
+    },
+    size() {
+      return buckets.size
     }
   }
 }
@@ -268,7 +273,7 @@ export function createApp(store, auditLog, options = {}) {
   }
   app.use(express.json())
   const rateLimit = makeRateLimit()
-  const adminLockout = makeAdminLockout()
+  const adminLockout = makeAdminLockout(options.now)
 
   // Issues a signed, compact Ed25519 lease for a machine's current activation, or undefined when
   // no signing key is configured (additive-only: an old/unaware client simply never sees the field,
