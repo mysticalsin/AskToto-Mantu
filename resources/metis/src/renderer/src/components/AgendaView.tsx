@@ -54,15 +54,17 @@ function EventRow({ ev }: { ev: CalendarEvent }): JSX.Element {
   )
 }
 
-/** Today's Outlook / Microsoft 365 agenda. Pulls on mount and offers a one-click connect when not yet
- *  consented. When sign-in is not configured, the current button stays and the calendar is not loaded. */
+/** Today's Outlook / Microsoft 365 agenda. Pulls on mount; offers a one-click connect when not yet
+ *  consented; degrades gracefully when SSO isn't configured or the calendar is unreachable. */
 export function AgendaView(): JSX.Element {
   const [loading, setLoading] = useState(true)
   const [res, setRes] = useState<CalendarTodayResult | null>(null)
   const [connecting, setConnecting] = useState(false)
+  const [notConfigured, setNotConfigured] = useState(false)
 
   const load = useCallback(async (): Promise<void> => {
     setLoading(true)
+    setNotConfigured(false)
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
     try {
       setRes(await window.toto.calendarToday(tz))
@@ -81,8 +83,10 @@ export function AgendaView(): JSX.Element {
     setConnecting(true)
     try {
       const r = await window.toto.signIn()
-      // Not configured: keep the current button and do not call the calendar.
-      if (r.configured === false) return
+      if (r.configured === false) {
+        setNotConfigured(true)
+        return
+      }
       if (r.ok) {
         await load()
       } else {
@@ -130,9 +134,18 @@ export function AgendaView(): JSX.Element {
     )
   } else if (res?.ok) {
     body = <div className="px-1 py-6 text-center text-[12px] text-[color:var(--color-ink-2)]">No meetings today.</div>
+  } else if (notConfigured) {
+    body = (
+      <div className="px-1 py-5 text-[12px] leading-relaxed text-[color:var(--color-ink-2)]">
+        This needs your org’s Microsoft sign-in configured first.
+      </div>
+    )
   } else if (res?.needsConsent) {
     body = (
       <div className="flex flex-col items-center gap-3 px-1 py-5 text-center">
+        <p className="text-[12px] leading-relaxed text-[color:var(--color-ink-2)]">
+          Read-only. Métis never changes your calendar.
+        </p>
         <button
           type="button"
           disabled={connecting}
