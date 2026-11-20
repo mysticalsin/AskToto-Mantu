@@ -1,9 +1,9 @@
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { app } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { decryptSecret } from './secrets'
+import { decryptSecret, encryptSecret } from './secrets'
 import { getSettings, resetSettingsCacheForTests, setSettings } from './store'
 
 vi.mock('electron')
@@ -24,6 +24,9 @@ describe('live bar placement through the settings store', () => {
     const buf = readFileSync(settingsFile())
     expect(buf.subarray(0, ENC_V2.length).equals(ENC_V2)).toBe(true)
     return JSON.parse(decryptSecret(buf.subarray(ENC_V2.length)))
+  }
+  const writeRaw = (raw: Record<string, unknown>): void => {
+    writeFileSync(settingsFile(), Buffer.concat([ENC_V2, encryptSecret(JSON.stringify(raw))]))
   }
 
   beforeEach(() => {
@@ -51,6 +54,29 @@ describe('live bar placement through the settings store', () => {
     resetSettingsCacheForTests()
     expect(getSettings().overlayPlacement).toBe('right-edge')
     expect(readRaw().overlayPlacement).toBe('right-edge')
+  })
+
+  it('a raw profile is read with the overlay applied', () => {
+    expect(existsSync(settingsFile())).toBe(false)
+    expect(getSettings().overlayPlacement).toBe('top-center')
+    expect(existsSync(settingsFile())).toBe(false)
+
+    writeRaw({ overlayPlacement: 'right-edge', temperature: 0.41 })
+    resetSettingsCacheForTests()
+    expect(getSettings().overlayPlacement).toBe('right-edge')
+    expect(getSettings().temperature).toBe(0.41)
+    expect(readRaw().overlayPlacement).toBe('right-edge')
+
+    writeRaw({ overlayPlacement: 'sideways', temperature: 0.37, autoHideOverlay: false })
+    resetSettingsCacheForTests()
+    const healed = getSettings()
+    expect(healed.overlayPlacement).toBe('top-center')
+    expect(healed.temperature).toBe(0.37)
+    expect(healed.overlayLayout).toBe('bar')
+    const disk = readRaw()
+    expect(disk.overlayPlacement).toBe('sideways')
+    expect(disk.autoHideOverlay).toBe(false)
+    expect(disk).not.toHaveProperty('overlayLayout')
   })
 
   it('old calendar keys still read and write', () => {
