@@ -82,6 +82,10 @@ function git(args, cwd = REPO_ROOT) {
   return execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).trim()
 }
 
+function gitZ(args, cwd = REPO_ROOT) {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+}
+
 function biome(args, cwd) {
   return spawnSync('npx', ['--yes', `@biomejs/biome@${BIOME_VERSION}`, ...args], {
     cwd,
@@ -118,9 +122,10 @@ function materialiseBase(mergeBase, entries) {
 
 function changedEntries(mergeBase) {
   const prefix = gitPrefix()
-  const out = git(['diff', '--name-only', '--diff-filter=ACMR', mergeBase, 'HEAD'])
+  const out = gitZ(['diff', '-z', '--name-only', '--diff-filter=ACMR', mergeBase, 'HEAD'])
   const entries = []
-  for (const raw of out.split('\n').filter(Boolean)) {
+  for (const raw of out.split('\0')) {
+    if (!raw) continue
     const gitPath = raw.replace(/\\/g, '/')
     const file = toPackagePath(gitPath, prefix)
     if (!lintablePaths([file]).includes(file)) continue
