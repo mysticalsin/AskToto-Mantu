@@ -4,7 +4,7 @@ import type { ConfirmActionInput } from '../../lib/navigation-guard'
 /** One line of the signed-out erase result: what happened to that data, and why. No path and no account id. */
 export interface SignedOutEraseAuditLine {
   readonly what: string
-  readonly outcome: 'erased' | 'kept'
+  readonly outcome: 'erased' | 'kept' | 'external'
   readonly why: string
 }
 
@@ -13,14 +13,15 @@ const SIGNED_OUT_WHY = 'You are signed out.'
 /** Asked before anything happens. Present tense: the erase has not run. */
 const SIGNED_OUT_PROMPT = [
   "Nothing will be erased while you're signed out.",
-  'Meetings, notes, memory, assistants and caches on this device,',
-  'and records your organisation keeps, stay until you sign in.'
+  'Meetings, notes, memory, assistants and caches on this device stay until you sign in.',
+  'Records your organisation keeps are handled by your organisation, not by this erase.'
 ].join(' ')
 
-/** Shown after the sheet is cancelled or dismissed. Past tense: nothing was removed. */
+/** Shown after the sheet is cancelled or dismissed. Past tense for this device. Organisation records are not this erase. */
 const SIGNED_OUT_RESULT = [
   'Nothing was erased.',
-  'Meetings, notes, memory, assistants and caches on this device, and records your organisation keeps, stayed.'
+  'Meetings, notes, memory, assistants and caches on this device stayed.',
+  'Records your organisation keeps are handled by your organisation, not by this erase.'
 ].join(' ')
 
 /**
@@ -37,7 +38,11 @@ export function signedOutEraseAudit(): {
       outcome: 'kept',
       why: SIGNED_OUT_WHY
     },
-    { what: 'Records your organisation keeps', outcome: 'kept', why: SIGNED_OUT_WHY }
+    {
+      what: 'Records your organisation keeps',
+      outcome: 'external',
+      why: 'Your organisation handles these. This erase does not.'
+    }
   ]
   return { lines, summary: SIGNED_OUT_RESULT }
 }
