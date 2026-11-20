@@ -14,10 +14,13 @@ import { activePillStyle, OPERATOR_ENTITLEMENT_LABELS, primaryBtnStyle } from '.
  */
 export function OperatorLicenseCard({
   refreshSettings,
-  showIdentity = false
+  showIdentity = false,
+  showLicence = true
 }: {
   refreshSettings: () => Promise<void>
   showIdentity?: boolean
+  /** Feature 003: About hides the licence field unless an Operator is set up (a held licence always shows). */
+  showLicence?: boolean
 }): JSX.Element {
   const [status, setStatus] = useState<{
     configured: boolean
@@ -82,6 +85,7 @@ export function OperatorLicenseCard({
       {showIdentity && (
         <IdentitySection managedTier={checking ? (plan?.lastKnownTier ?? null) : (status?.tier ?? null)} />
       )}
+      {(showLicence || hasLicense) && (
       <div className="mt-2 flex flex-col gap-2 rounded-[10px] border border-[var(--cl-border)] bg-white/[0.02] p-3">
         <span className="text-[13px] font-medium text-[color:var(--cl-foreground)]">Métis licence</span>
         <p className="text-[12px] text-[color:var(--cl-muted-foreground)]">
@@ -177,6 +181,7 @@ export function OperatorLicenseCard({
           </div>
         )}
       </div>
+      )}
     </>
   )
 }

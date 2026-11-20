@@ -20,7 +20,8 @@ describe('MQA-304 — one working licence activation surface', () => {
     ].join('\n')
     // Feature 003: the Identity block now renders in the About section, before AboutTab.
     const profile = source.slice(source.indexOf("{tab === 'about' && ("), source.indexOf("{tab === 'about' && <AboutTab"))
-    expect(profile).toContain('<OperatorLicenseCard refreshSettings={refreshSettings} showIdentity />')
+    // Feature 003: the licence field shows in About only once an Operator is set up.
+    expect(profile).toContain('<OperatorLicenseCard refreshSettings={refreshSettings} showIdentity showLicence={!!settings.operatorUrl.trim()} />')
     // G79: while the plan is still being checked the last confirmed tier is shown, never a blank Free.
     expect(source).toContain(
       '<IdentitySection managedTier={checking ? (plan?.lastKnownTier ?? null) : (status?.tier ?? null)} />'

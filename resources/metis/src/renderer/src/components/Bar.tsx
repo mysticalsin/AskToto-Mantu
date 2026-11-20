@@ -235,9 +235,12 @@ function IconTool({
   edgeLeft,
   disabled,
   meetingStart,
+  label,
   children
 }: {
   title: string
+  /** Feature 003: a short visible label beside the icon (idle bar only; DESIGN.md keeps the listening row icon-only). */
+  label?: string
   onClick: () => void
   /** Optional hover hook — used by the Capture tool to pre-warm the OS capture pipeline at the one
    *  moment screen intent is actually signalled (MQA-236: never on text-input focus). */
@@ -281,7 +284,8 @@ function IconTool({
         onMouseEnter={onMouseEnter}
         onMouseDown={onMouseDown}
         className={[
-          'no-drag focus-ring peer grid place-items-center rounded-[10px] p-1 transition-colors duration-[var(--duration-hover)] active:scale-[0.92]',
+          'no-drag focus-ring peer rounded-[10px] p-1 transition-colors duration-[var(--duration-hover)] active:scale-[0.92]',
+          label ? 'flex items-center gap-1.5 px-2 text-[13px] font-semibold' : 'grid place-items-center',
           rainbow ? 'rainbow-ring' : '',
           disabled ? 'cursor-not-allowed opacity-40' : '',
           danger && active
@@ -294,6 +298,7 @@ function IconTool({
         ].join(' ')}
       >
         {children}
+        {label && <span data-bar-tool-label>{label}</span>}
       </button>
       {/* Toolbar row sits directly under the input row with only a hairline border between them (no
           reserved gap) — a negative offset large enough to clear the input row's placeholder text would
@@ -624,6 +629,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
         <div className="aw-toolbar__tools" data-bar-tools>
           <IconTool
             title={props.captureAccel ? `Capture screen (${accelLabel(props.captureAccel)})` : 'Capture screen'}
+            label={props.listening ? undefined : 'Capture'}
             onClick={props.onCapture}
             onMouseEnter={() => {
               if (props.canPrewarm) void window.toto.prewarmCapture()
@@ -637,6 +643,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
           <span className="h-5 w-px bg-[var(--color-hair-soft)]" />
           <IconTool
             title={props.listening ? 'End meeting & get summary' : 'Start listening'}
+            label={props.listening ? undefined : 'Listen'}
             onClick={props.onToggleListen}
             active={props.listening}
             danger

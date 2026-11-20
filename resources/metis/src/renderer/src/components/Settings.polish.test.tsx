@@ -373,7 +373,7 @@ describe('restored disclosures (review fixes)', () => {
   })
 
   it('Private View says it is separate from the bar eye button', () => {
-    expect(privacy).toContain('Separate from the eye button on the bar, which only hides Métis in a screen share.')
+    expect(privacy).toContain('Separate from Show in screen share (More menu), which only hides Métis in a screen share.')
   })
 
   it('Conversation memory says Off is the default and meeting context is always kept', () => {

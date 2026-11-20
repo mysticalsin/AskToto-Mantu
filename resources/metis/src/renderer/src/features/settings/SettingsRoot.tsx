@@ -636,9 +636,6 @@ export function Settings({
 
             {tab === 'personalize' && (
               <div className="flex flex-col gap-6">
-                <Section title="Modes" icon={Wand2}>
-                  <PersonalizeModes settings={settings} patch={reportedPatch} />
-                </Section>
                 <Section title="Appearance" icon={Sparkles}>
                   <label className="flex items-center justify-between gap-3 px-1 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
                     <span className="flex items-center gap-2">
@@ -778,6 +775,10 @@ export function Settings({
                     className={'w-full resize-y ' + ctl}
                   />
                 </Section>
+                {/* Feature 003: how Métis looks comes first; mode prompts (power-user text) sit last. */}
+                <Section title="Modes" icon={Wand2}>
+                  <PersonalizeModes settings={settings} patch={reportedPatch} />
+                </Section>
                 {/* ProfileEditor moved to the Profile tab */}
               </div>
             )}
@@ -813,7 +814,7 @@ export function Settings({
                     disabled={settings.managedKeys.includes('privateView')}
                   >
                     <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                      Separate from the eye button on the bar, which only hides Métis in a screen share.
+                      Separate from Show in screen share (More menu), which only hides Métis in a screen share.
                     </div>
                   </ToggleRow>
                 </Section>
@@ -909,7 +910,7 @@ export function Settings({
 
             {tab === 'about' && (
               <div className="flex flex-col gap-6">
-                <OperatorLicenseCard refreshSettings={refreshSettings} showIdentity />
+                <OperatorLicenseCard refreshSettings={refreshSettings} showIdentity showLicence={!!settings.operatorUrl.trim()} />
                 <OperatorSourceLine />
                 <Section title="About you" icon={User}>
                   <ProfileEditor

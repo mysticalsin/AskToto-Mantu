@@ -819,9 +819,12 @@ export function RecallView({
       <UpcomingSection onConnectCalendar={onConnectCalendar} />
 
       {/* ── KNOWLEDGE GRAPH STATUS ──────────────────────────────────────── */}
-      <div className="mb-2">
-        <GraphBar onOpenSettings={onOpenSettings} onDashboardOpen={onDashboardOpen} />
-      </div>
+      {/* Feature 003: the Intelligence strip only once there is something to build it from. */}
+      {(items.length > 0 || body !== 'empty') && (
+        <div className="mb-2">
+          <GraphBar onOpenSettings={onOpenSettings} onDashboardOpen={onDashboardOpen} />
+        </div>
+      )}
 
       {banner && <DegradedBanner banner={banner} onRetry={retryList} />}
       <CallTypeFilterBar filter={callTypes} />
@@ -839,7 +842,7 @@ export function RecallView({
           </div>
         ) : body === 'blank' ? null : body === 'empty' ? (
           <div className="py-2 text-[13px] text-[color:var(--color-ink-2)]">
-            {q.trim() ? 'No matching meetings.' : 'No meetings saved yet. Finish one with End & review.'}
+            {q.trim() ? 'No matching meetings.' : 'No meetings yet. Press Listen when a meeting starts, then End meeting & get summary.'}
           </div>
         ) : (
           <>

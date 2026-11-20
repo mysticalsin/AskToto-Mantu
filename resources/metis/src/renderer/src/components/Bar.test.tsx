@@ -355,3 +355,16 @@ describe('Bar screen-share visibility control (MQA-036)', () => {
     expect(visible).toMatchObject({ value: 'On', hint: 'Others on the call can see Métis' })
   })
 })
+
+// Feature 003 (UI pass 2026-11-20): the two bar tools say what they do when idle; the listening row stays icon-only.
+describe('Bar tool labels', () => {
+  it('idle: Capture and Listen carry visible labels', () => {
+    const html = renderToStaticMarkup(<Bar {...props({ listening: false })} />)
+    expect(html).toContain('<span data-bar-tool-label="true">Capture</span>')
+    expect(html).toContain('<span data-bar-tool-label="true">Listen</span>')
+  })
+  it('listening: no tool labels, so the timer, Pause, Stop and Transcript keep their room', () => {
+    const html = renderToStaticMarkup(<Bar {...props({ listening: true })} />)
+    expect(html).not.toContain('data-bar-tool-label')
+  })
+})

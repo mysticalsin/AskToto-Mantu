@@ -343,9 +343,6 @@ export function AudioTab({
           </span>
         </div>
       )}
-      <VoiceActionsSection settings={settings} patch={patch} />
-      <SpokenRepliesSection settings={settings} patch={patch} />
-      <ProactiveControlsSection settings={settings} patch={patch} />
       <Section title="Listen to" desc="Whose audio Métis transcribes during a meeting." icon={Mic}>
         <div className="mb-2">
           <ManagedChip keys={settings.managedKeys} k="audioSource" />
@@ -656,6 +653,10 @@ export function AudioTab({
           disabled={settings.managedKeys.includes('backgroundScreenContext')}
         />
       </Section>
+      {/* Feature 003: what Métis hears and does in meetings comes first; voice features (some in preview) follow. */}
+      <VoiceActionsSection settings={settings} patch={patch} />
+      <SpokenRepliesSection settings={settings} patch={patch} />
+      <ProactiveControlsSection settings={settings} patch={patch} />
       <Section
         title="Vocabulary corrections"
         desc="Words the transcriber keeps getting wrong. Fix them once, applied to every meeting."
