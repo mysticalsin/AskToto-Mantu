@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { SPOKEN_REPLIES_COPY } from './SpokenRepliesSection'
 
+/** The privacy promise from main, shortened without changing what it promises. */
+const PRIVACY_PROMISE = 'Nothing is copied or sent anywhere.'
+
 /** The two helper sentences that used to sit under the title and the switch. */
 const REMOVED_HELPER_SENTENCES = [
   'Métis can read its answers aloud with a voice installed on this computer. The text always stays on screen, and nothing is copied or sent anywhere.',
@@ -8,8 +11,8 @@ const REMOVED_HELPER_SENTENCES = [
 ] as const
 
 describe('spoken replies settings copy (METIS-SIMPLE-04)', () => {
-  it('has no desc and no toggleDesc, keeps the title, and keeps the unavailable line', () => {
-    expect(SPOKEN_REPLIES_COPY).not.toHaveProperty('desc')
+  it('keeps the shorter privacy promise, has no toggleDesc, keeps the title, and keeps the unavailable line', () => {
+    expect(SPOKEN_REPLIES_COPY.desc).toBe(PRIVACY_PROMISE)
     expect(SPOKEN_REPLIES_COPY).not.toHaveProperty('toggleDesc')
     expect(SPOKEN_REPLIES_COPY.title).toBe('Spoken replies')
     expect(SPOKEN_REPLIES_COPY.unavailable).toMatch(/Answers stay on screen/)
