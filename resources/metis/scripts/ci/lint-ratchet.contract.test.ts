@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -101,6 +101,7 @@ describe('wiring', () => {
     expect(start).toBeGreaterThan(-1)
     const block = workflow.slice(start + 1, workflow.indexOf('\n  license-server:\n'))
     expect(block).toContain('fetch-depth: 0')
+    expect(block).toContain('persist-credentials: false')
     expect(block).toMatch(/- name: Lint ratchet \(changed files\)\n {8}run: npm run lint:changed\n/)
     expect(block).toMatch(/- name: Format check \(changed files\)\n {8}run: npm run format:changed\n/)
     expect(block).not.toContain('continue-on-error')
@@ -307,6 +308,26 @@ describe('repo-root paths', () => {
       expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(1)
       expect(run.stderr).toContain('src/ação.mjs: 1 lint diagnostic(s), was 0 at the merge base')
       expect(run.stderr).toContain('src/my file.mjs: 1 lint diagnostic(s), was 0 at the merge base')
+    } finally {
+      rmSync(repo, { recursive: true, force: true })
+    }
+  })
+
+  it('refuses a symlink in the changed list instead of linting through it', () => {
+    const repo = realpathSync(mkdtempSync(join(tmpdir(), 'metis-lint-link-')))
+    try {
+      const pkg = join(repo, 'resources', 'metis')
+      writePackage(pkg, scriptSource)
+      mkdirSync(join(pkg, 'src'), { recursive: true })
+      writeFileSync(join(pkg, 'outside.mjs'), DIRTY)
+      gitIn(repo, ['init', '-b', 'main'])
+      const base = commitAll(repo, 'base')
+      symlinkSync('../outside.mjs', join(pkg, 'src', 'link.mjs'))
+      commitAll(repo, 'link')
+      const run = runRatchet(pkg, base)
+      expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(1)
+      expect(run.stderr).toContain('Refusing to lint a symlink: src/link.mjs')
+      expect(run.stderr).not.toContain('lint diagnostic')
     } finally {
       rmSync(repo, { recursive: true, force: true })
     }
