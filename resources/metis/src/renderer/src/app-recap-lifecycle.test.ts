@@ -15,6 +15,7 @@ import { STOP_STILL_FINISHING_MSG } from './lib/listen-toggle'
 import { createSurfaceExit, createViewSetter, type ViewRequestListener } from './lib/surface-exit'
 import { openedMeetingStillWanted } from './lib/past-meeting'
 import { IDLE_SESSION, meetingSessionNext } from './lib/meeting-session'
+import { meetingStopPlan } from './lib/meeting-stop-plan'
 import { QUIT_DRAIN_CAP_MS, drainWithCap } from './lib/quit-flush'
 import {
   OwnedOperationGate,
@@ -2083,6 +2084,7 @@ function stopHost(settings: Record<string, unknown> = { providerReady: true, onb
     newMeetingWaitRef: ref(false),
     isDustReady: () => false,
     generateColdCallCoaching: vi.fn(),
+    meetingStopPlan,
     // Closed over by maybeFireRecap. Default off so existing stops do not coach.
     cloudCoachOn: settings.cloudCoachOn === true,
     setRecapSkipped: vi.fn(),

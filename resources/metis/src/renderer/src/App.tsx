@@ -147,6 +147,8 @@ import { useTapControl } from './lib/tap/tap-control'
 import type { TapProfile } from './lib/tap/classify'
 import { PROVIDERS, isDustReady, isSpotlightRefReady, providerBaseUrl, requiresUserBaseUrl } from '@shared/providers'
 import { EMAIL_RECAP_PROMPT, COLD_CALL_COACHING_PROMPT, BOOK_MEETING_PROMPT } from '@shared/prompts'
+import { coachRequestPrompt } from './lib/coach-transcript'
+import { meetingStopPlan } from './lib/meeting-stop-plan'
 import { isScreenCapturePermissionError } from '@shared/screen-capture'
 import { detectNoDecisionEnding } from '@shared/wrapup'
 import { transcriptStateKey } from '@shared/hash'
@@ -2287,8 +2289,8 @@ export function App(): JSX.Element {
   const cloudCoachOn = afterMeetingCoachEnabled(settings)
   // Reads the live transcript fresh each call, so a Retry on this session uses the same text.
   const generateColdCallCoaching = useCallback(() => {
-    const tx = listen.text()
-    if (!tx.trim()) return
+    const prompt = coachRequestPrompt(COLD_CALL_COACHING_PROMPT, listen.text())
+    if (!prompt) return
     const dustReady = isDustReady(
       settings?.hasKeys ?? {},
       settings?.dustWorkspaceId ?? '',
@@ -2296,8 +2298,8 @@ export function App(): JSX.Element {
     )
     coaching.run({
       mode: 'answer',
-      prompt: COLD_CALL_COACHING_PROMPT + `\n\nTranscript (THEM = the prospect, YOU = me):\n"""\n${tx}\n"""`,
-      redactPrompt: true, // the prompt embeds raw transcript text, not a typed question — see AskRequest's own doc comment
+      prompt,
+      redactPrompt: true,
       ...(dustReady ? { providerOverride: 'dust' as const } : {})
     })
   }, [listen.text, coaching.run, settings?.hasKeys, settings?.dustWorkspaceId, settings?.providerModels])
@@ -2317,27 +2319,22 @@ export function App(): JSX.Element {
       ask.clear()
       return
     }
-    // Transcription is free and works without any AI provider — but the recap is an LLM call. Firing it
-    // anyway here would always dead-end in a red "No API key"-style error on the Review screen, even
-    // though the user was explicitly told during onboarding that deciding on a provider later was fine.
-    // Skip it and let Review show a neutral "connect a provider" affordance instead (recapUnavailable).
-    // Local-summary readiness (and the fallback safety net) count too — import already honored them;
-    // live stop used to skip and leave Notes empty when only Métis Local was ready.
-    const canSummarize = !!settings?.providerReady || !!settings?.localSummaryReady || !!settings?.localFallbackReady
+    const stopPlan = meetingStopPlan({
+      providerReady: !!settings?.providerReady,
+      localSummaryReady: !!settings?.localSummaryReady,
+      localFallbackReady: !!settings?.localFallbackReady,
+      coachOn: cloudCoachOn
+    })
     const spans = writeupSpansRef.current
     const markSaved = (path: string | null): void => {
       if (path) spans.mark('stop_to_transcript_saved')
     }
+    const canSummarize = stopPlan.summarize
     if (!canSummarize) {
       setRecapSkipped(true)
       ask.clear()
-      // No recap means no recap-time auto-save fires — persist the transcript NOW (empty recap) so a
-      // keyless "Done" never discards the meeting. Through the LIVE saver, because this session is still
-      // on screen: the leave-path saver reports nothing, which left "Disregard" with no path to delete, so
-      // it silently kept a meeting the user threw away. Idempotent via savedRef (which the live saver pins),
-      // so the later leave-Review rescue won't double-save. (Matches the onboarding promise that
-      // transcripts are saved either way.)
       void saveLiveMeetingNowRef.current?.(listen.lines, meetingStartRef.current, '')?.then(markSaved)
+      if (stopPlan.coach) generateColdCallCoaching()
       return
     }
     // M2-0430: the transcript is saved the moment the drain completes, BEFORE the recap is requested, so

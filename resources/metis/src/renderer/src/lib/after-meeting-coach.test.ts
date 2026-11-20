@@ -22,6 +22,15 @@ function configuredCoachModel(id: ProviderId, models: Partial<Record<string, str
   return applyInteractiveGuardrail(id, 'base', raw).trim()
 }
 
+/** Spec: Opus never counts. A non-Opus fast model stands in when the saved model is Opus. */
+function expectedCoachModel(id: ProviderId, models: Partial<Record<string, string>>): string {
+  const guarded = configuredCoachModel(id, models)
+  if (guarded && !OPUS_MODEL.test(guarded)) return guarded
+  const fallback = (PROVIDERS[id].fastModel || '').trim()
+  if (guarded && OPUS_MODEL.test(guarded) && fallback && !OPUS_MODEL.test(fallback)) return fallback
+  return ''
+}
+
 /** Spec: a cloud provider counts when its coach model exists and is not Opus. Local never counts. */
 function providerCounts(id: string, model: string): boolean {
   if (id === 'local') return false
@@ -63,21 +72,30 @@ describe('afterMeetingCoachEnabled', () => {
     ).toBe(true)
   })
 
-  it('does not treat an Opus-class coach model as a configured cloud coach', () => {
+  it('uses a non-Opus model when a ready OpenAI coach is saved as Opus', () => {
+    const providerModels = { openai: 'claude-opus-4-8' }
+    expect(coachPathModel('openai', providerModels)).toBe(PROVIDERS.openai.fastModel)
+    expect(coachPathModel('openai', providerModels)).not.toMatch(OPUS_MODEL)
     expect(
       afterMeetingCoachEnabled({
         provider: 'openai',
         providerReady: true,
-        providerModels: { openai: 'claude-opus-4-8' },
-        mode: 'cold-call'
-      })
-    ).toBe(false)
-    expect(
-      afterMeetingCoachEnabled({
-        provider: 'openai',
-        providerReady: true,
-        providerModels: { openai: '  OPUS  ' },
+        providerModels,
         mode: 'meeting'
+      })
+    ).toBe(true)
+  })
+
+  it('refuses Opus when that provider has no other coach model', () => {
+    expect(coachPathModel('codex-cli', { 'codex-cli': 'opus' })).toBe('')
+    expect(coachPathModel('dust', { dust: 'claude-opus-4-8' })).toBe('')
+    expect(
+      afterMeetingCoachEnabled({
+        provider: 'local',
+        providerReady: false,
+        cliConnected: { 'codex-cli': true },
+        providerModels: { 'codex-cli': 'opus' },
+        mode: 'cold-call'
       })
     ).toBe(false)
   })
@@ -159,7 +177,7 @@ describe('afterMeetingCoachEnabled', () => {
     for (const id of PROVIDER_IDS) {
       for (const override of MODEL_OVERRIDES) {
         const providerModels = override ? { [id]: override } : {}
-        const model = configuredCoachModel(id, providerModels)
+        const model = expectedCoachModel(id, providerModels)
         for (const mode of ['cold-call', 'meeting'] as const) {
           const enabled = afterMeetingCoachEnabled({
             provider: id,

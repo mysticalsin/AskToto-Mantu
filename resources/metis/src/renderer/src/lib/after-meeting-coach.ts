@@ -30,15 +30,39 @@ export interface CloudCoachSetup {
   mode?: string
 }
 
-/** The model a coach path would send for this provider: base tier, then the interactive guardrail. */
+export type CoachModelState = { state: 'ready'; model: string } | { state: 'opus-refused' } | { state: 'unconfigured' }
+
+/**
+ * Base tier, then the interactive guardrail. An Opus-class result never leaves this function:
+ * the provider's fast model is used when that model is not Opus, otherwise the path is refused.
+ */
+export function coachModelState(
+  id: ProviderId,
+  providerModels: Partial<Record<string, string>> = {},
+  thinkModels: Partial<Record<string, string>> = {},
+  deepModels: Partial<Record<string, string>> = {}
+): CoachModelState {
+  const guarded = applyInteractiveGuardrail(
+    id,
+    'base',
+    resolveModelTier(id, providerModels, thinkModels, 'base', deepModels)
+  ).trim()
+  if (!guarded) return { state: 'unconfigured' }
+  if (!OPUS_MODEL.test(guarded)) return { state: 'ready', model: guarded }
+  const fallback = (PROVIDERS[id].fastModel || '').trim()
+  if (fallback && !OPUS_MODEL.test(fallback)) return { state: 'ready', model: fallback }
+  return { state: 'opus-refused' }
+}
+
+/** The model a coach path would send, or empty when the path is unconfigured or Opus-refused. */
 export function coachPathModel(
   id: ProviderId,
   providerModels: Partial<Record<string, string>> = {},
   thinkModels: Partial<Record<string, string>> = {},
   deepModels: Partial<Record<string, string>> = {}
 ): string {
-  const raw = resolveModelTier(id, providerModels, thinkModels, 'base', deepModels)
-  return applyInteractiveGuardrail(id, 'base', raw).trim()
+  const decision = coachModelState(id, providerModels, thinkModels, deepModels)
+  return decision.state === 'ready' ? decision.model : ''
 }
 
 function allowed(list: readonly string[] | null | undefined, id: string): boolean {
@@ -49,13 +73,13 @@ function allowed(list: readonly string[] | null | undefined, id: string): boolea
 function pathCounts(id: ProviderId, setup: CloudCoachSetup): boolean {
   if (id === 'local') return false
   if (!allowed(setup.allowedProviders, id)) return false
-  const model = coachPathModel(
+  const decision = coachModelState(
     id,
     setup.providerModels ?? {},
     setup.providerModelsThinking ?? {},
     setup.providerModelsDeep ?? {}
   )
-  return model.length > 0 && !OPUS_MODEL.test(model)
+  return decision.state === 'ready' && !OPUS_MODEL.test(decision.model)
 }
 
 function isProviderId(id: string): id is ProviderId {
