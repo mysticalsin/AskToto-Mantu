@@ -14,6 +14,10 @@ import {
 import { handleIntegrationsSeat } from './integrations-seat'
 import { MCP_GATEWAY_MAX_BODY_BYTES } from './mcp-gateway'
 
+/** Per-device budget the gateway must enforce. The fix exports the same numbers from mcp-gateway.ts. */
+const MCP_GATEWAY_RATE_MAX = 120
+const MCP_GATEWAY_RATE_WINDOW_MS = 60_000
+
 const NOW = 1_725_000_000_000
 const DEVICE = 'device-a-0001'
 const UPSTREAM = 'https://mcp.example.com/rpc'
@@ -176,5 +180,52 @@ describe('POST /v1/mcp/:id (brokered gateway)', () => {
     const store = await setup(await brokeredRow({ mode: 'direct' } as Partial<IntegrationRow>))
     const token = await mintGatewayToken(await testPurposeKey('gateway-token'), DEVICE, 'int-1', NOW)
     expect((await post(store, '/v1/mcp/int-1', token)).status).toBe(404)
+  })
+
+  it('429s a device that exceeds the gateway per-minute budget, before any upstream call', async () => {
+    const store = memoryStore()
+    // Device ids must match DEVICE_ID_RE (8–128 characters). These are the synthetic seats dev-a and dev-b.
+    await store.upsertSeat(seat({ device_id: 'dev-a-0001' }))
+    await store.putIntegration(
+      await brokeredRow({ id: 'conn-1', base_url: 'https://fake-upstream.example/mcp' })
+    )
+    const key = await testPurposeKey('gateway-token')
+    const tokenA = await mintGatewayToken(key, 'dev-a-0001', 'conn-1', NOW)
+    let upstreamCalls = 0
+    const upstream = vi.fn(async () => {
+      upstreamCalls += 1
+      return new Response('{"jsonrpc":"2.0","id":1,"result":{"tools":[]}}', {
+        headers: { 'content-type': 'application/json' }
+      })
+    })
+    const send = (token: string, at: number) =>
+      handleRequest(
+        new Request('https://operator.test/v1/mcp/conn-1', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${token}`
+          },
+          body: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+        }),
+        env,
+        {},
+        { store, now: at, providerFetch: upstream as unknown as typeof fetch }
+      )
+
+    for (let i = 0; i < MCP_GATEWAY_RATE_MAX; i++) {
+      const res = await send(tokenA, NOW)
+      expect(res.status, `call ${i + 1}`).toBe(200)
+    }
+    const limited = await send(tokenA, NOW)
+    expect(limited.status).toBe(429)
+    expect(((await limited.json()) as { error?: string }).error).toBe('rate limited')
+    expect(upstreamCalls).toBe(MCP_GATEWAY_RATE_MAX)
+
+    await store.upsertSeat(seat({ device_id: 'dev-b-0001' }))
+    const tokenB = await mintGatewayToken(key, 'dev-b-0001', 'conn-1', NOW)
+    expect((await send(tokenB, NOW)).status).toBe(200)
+
+    expect((await send(tokenA, NOW + MCP_GATEWAY_RATE_WINDOW_MS + 1)).status).toBe(200)
   })
 })
