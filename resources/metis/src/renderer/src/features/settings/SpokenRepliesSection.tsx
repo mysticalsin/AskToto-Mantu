@@ -21,6 +21,7 @@ const ROW_BUTTON =
 /** What the person is told, in one place so Opus reviews the words together. */
 export const SPOKEN_REPLIES_COPY = {
   title: 'Spoken replies',
+  desc: 'Nothing is copied or sent anywhere.',
   toggleLabel: 'Read answers aloud',
   preview: 'Automatic replies are off. The fixed preview remains available while spoken replies are being tested.',
   managed: "Your organization sets this. You can't change it here.",
@@ -138,7 +139,7 @@ export function SpokenRepliesSection({
   }
 
   return (
-    <Section title={SPOKEN_REPLIES_COPY.title} icon={Volume2}>
+    <Section title={SPOKEN_REPLIES_COPY.title} desc={SPOKEN_REPLIES_COPY.desc} icon={Volume2}>
       <ToggleRow
         label={SPOKEN_REPLIES_COPY.toggleLabel}
         on={on}
