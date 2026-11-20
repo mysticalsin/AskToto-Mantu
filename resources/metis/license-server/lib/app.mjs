@@ -451,6 +451,29 @@ export function createApp(store, auditLog, options = {}) {
     return id
   }
 
+  // Bearer half of admin auth, shared by requireAdmin, POST /admin/session and GET /admin/session.
+  // Returns true when this request presented the admin token and the IP is not locked out. Otherwise
+  // it has already written 401 or 429 and the caller returns. Callers that accept a session cookie
+  // short-circuit on validSession first, so a live dashboard session is never counted as a guess and
+  // is never refused by a lockout that token guesses tripped. One lockout object, so a burst against
+  // GET /admin/session locks the same IP out of POST and the other admin routes.
+  function adminTokenGate(req, res) {
+    const ip = req.ip || req.socket?.remoteAddress || 'unknown'
+    if (adminLockout.isLocked(ip)) {
+      console.warn(`[license-server] admin_lockout ip_hash=${hashClientIp(ip)}`)
+      res.status(429).json({ ok: false, error: 'too_many_attempts' })
+      return false
+    }
+    if (!isValidAdminToken(req)) {
+      adminLockout.recordFailure(ip)
+      console.warn(`[license-server] admin_auth_failed ip_hash=${hashClientIp(ip)}`)
+      res.status(401).json({ ok: false, error: 'unauthorized' })
+      return false
+    }
+    adminLockout.recordSuccess(ip)
+    return true
+  }
+
   function requireAdmin(req, res, next) {
     if (!process.env.LICENSE_ADMIN_TOKEN) {
       // No token configured means every admin call is rejected regardless of what's presented — that's
@@ -462,17 +485,7 @@ export function createApp(store, auditLog, options = {}) {
       })
     }
     if (validSession(req)) return next()
-    const ip = req.ip || req.socket?.remoteAddress || 'unknown'
-    if (adminLockout.isLocked(ip)) {
-      console.warn(`[license-server] admin_lockout ip_hash=${hashClientIp(ip)}`)
-      return res.status(429).json({ ok: false, error: 'too_many_attempts' })
-    }
-    if (!isValidAdminToken(req)) {
-      adminLockout.recordFailure(ip)
-      console.warn(`[license-server] admin_auth_failed ip_hash=${hashClientIp(ip)}`)
-      return res.status(401).json({ ok: false, error: 'unauthorized' })
-    }
-    adminLockout.recordSuccess(ip)
+    if (!adminTokenGate(req, res)) return
     return next()
   }
 
@@ -484,17 +497,7 @@ export function createApp(store, auditLog, options = {}) {
         message: 'LICENSE_ADMIN_TOKEN is not set on this server — admin routes are disabled until it is configured.'
       })
     }
-    const ip = req.ip || req.socket?.remoteAddress || 'unknown'
-    if (adminLockout.isLocked(ip)) {
-      console.warn(`[license-server] admin_lockout ip_hash=${hashClientIp(ip)}`)
-      return res.status(429).json({ ok: false, error: 'too_many_attempts' })
-    }
-    if (!isValidAdminToken(req)) {
-      adminLockout.recordFailure(ip)
-      console.warn(`[license-server] admin_auth_failed ip_hash=${hashClientIp(ip)}`)
-      return res.status(401).json({ ok: false, error: 'unauthorized' })
-    }
-    adminLockout.recordSuccess(ip)
+    if (!adminTokenGate(req, res)) return
     const id = createSession()
     res.setHeader('Set-Cookie', sessionCookieLine(id, req, Math.floor(SESSION_TTL_MS / 1000)))
     return res.json({ ok: true })
@@ -504,8 +507,9 @@ export function createApp(store, auditLog, options = {}) {
     if (!process.env.LICENSE_ADMIN_TOKEN) {
       return res.status(503).json({ ok: false, error: 'admin_disabled' })
     }
-    if (validSession(req) || isValidAdminToken(req)) return res.json({ ok: true })
-    return res.status(401).json({ ok: false, error: 'unauthorized' })
+    if (validSession(req)) return res.json({ ok: true })
+    if (!adminTokenGate(req, res)) return
+    return res.json({ ok: true })
   })
 
   app.delete('/admin/session', (req, res) => {
