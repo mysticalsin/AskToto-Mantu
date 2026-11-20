@@ -42,7 +42,14 @@ describe('Copilot copy control', () => {
 
   it('property: success shows Copied and a rejected write shows a brief non-blocking failure', async () => {
     const { CopilotCopyControl, resolveCopilotCopy } = await import('./CopilotCopyControl')
-    const samples = [' ', 'Synthetic answer', 'Ready?', 'Line one\n\n- item\n- item', 'x'.repeat(600), '¿Cual es el precio?']
+    const samples = [
+      ' ',
+      'Synthetic answer',
+      'Ready?',
+      'Line one\n\n- item\n- item',
+      'x'.repeat(600),
+      '¿Cual es el precio?'
+    ]
     let built = ''
     for (let n = 1; n <= 12; n++) {
       built += 'abc '[n % 4]
