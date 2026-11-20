@@ -227,6 +227,7 @@ export function useAsk(): {
   const answerRef = useRef<AnswerState | null>(null)
   const idRef = useRef<string>('')
   const lastReqRef = useRef<AskRequest | null>(null) // last request, so Retry can replay vision verbatim
+  const lastFilesRef = useRef<ReturnType<typeof composerAttachments.takeForSend>>({}) // what that send carried
   // True once an Answer/Copilot state has been painted at least once this session — follow-up asks can
   // setAnswer synchronously (faster TTFT) because the lazy chunk is already mounted; the FIRST mount
   // still needs startTransition to avoid React #426 (see run() below).
@@ -388,7 +389,7 @@ export function useAsk(): {
   }, [])
 
   const run = useCallback(
-    (req: AskRequest): string => {
+    (req: AskRequest, replay: false | 'retry' | 'deeper' = false): string => {
       lastReqRef.current = req // remember the full request (mode + image) so Retry replays it exactly
       const previousId = idRef.current
       idRef.current = '' // reject the old request even if cancel IPC synchronously emits callbacks
@@ -436,7 +437,12 @@ export function useAsk(): {
         ephemeral: req.mode === 'suggest',
         modeId: getActiveMode()
       }))
-      void window.toto.ask({ ...buildAskStart(id, req), ...composerAttachments.takeForSend() }).catch(() => {
+      // The composer's files ride only the owner's own typed send (inputOrigin 'user-typed'); an automatic ask
+      // never takes them. Retry resends what that send carried: main refuses with its own copy once it has consumed
+      // the file, instead of answering ungrounded. Go deeper builds from the conversation as it is now, file-free.
+      if (!replay) lastFilesRef.current = req.inputOrigin === 'user-typed' ? composerAttachments.takeForSend() : {}
+      else if (replay === 'deeper') lastFilesRef.current = {}
+      void window.toto.ask({ ...buildAskStart(id, req), ...lastFilesRef.current }).catch(() => {
         // A rejected IPC start may have no stream event. Settle only its still-owned run, using local
         // copy rather than exposing arbitrary transport details. Late rejections cannot undo success.
         if (idRef.current === id) finishCurrent('incomplete', 'Could not start the response. Please try again.')
@@ -500,7 +506,7 @@ export function useAsk(): {
   // One deliberate exception to "exactly": main's fresh-question boundary (IPC.askStart) re-evaluates at
   // replay time, so a replay outside a meeting with follow-up memory off (the default) — or past the idle
   // window — answers fresh, same as any other plain ask. Contamination-free beats replay-continuity.
-  const retry = useCallback((): string => (lastReqRef.current ? run(lastReqRef.current) : ''), [run])
+  const retry = useCallback((): string => (lastReqRef.current ? run(lastReqRef.current, 'retry') : ''), [run])
 
   // "Go deeper": replay the last request (mode + image + history — subject to the same fresh-question boundary
   // as retry above) with the depth flag set, so the model expands its answer. It is a follow-up output: main
@@ -508,11 +514,14 @@ export function useAsk(): {
   const deeper = useCallback((): string => {
     const last = lastReqRef.current
     if (!last) return ''
-    return run({
-      ...last,
-      depth: 'deeper',
-      ...(last.context ? { context: { ...last.context, kind: 'followup' } } : {})
-    })
+    return run(
+      {
+        ...last,
+        depth: 'deeper',
+        ...(last.context ? { context: { ...last.context, kind: 'followup' } } : {})
+      },
+      'deeper'
+    )
   }, [run])
 
   const currentId = useCallback((): string | null => idRef.current || null, [])

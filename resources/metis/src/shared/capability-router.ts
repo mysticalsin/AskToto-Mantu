@@ -165,7 +165,7 @@ const unavailable = (capability: RouterCapability, reason: UnavailableReason): R
     reason === 'deadline_expired'
       ? `There was no time left for ${what}, so Métis did not start it. Try again.`
       : reason === 'local_only_unfit'
-        ? `Your organization allows on-device processing only, and Métis Local cannot do ${what} on this device right now. Nothing was sent to a cloud provider.`
+        ? `Your organization allows on-device processing only, and this device cannot do ${what} that way right now. Nothing was sent to a cloud provider.`
         : `Your organization has not approved a model for ${what}. Ask your admin to choose one in the Operator portal.`
   return { kind: 'unavailable', capability, reason, message }
 }

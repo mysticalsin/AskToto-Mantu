@@ -267,6 +267,7 @@ const api = {
   dustLoginPoll: (): Promise<DustDevicePollResult> => ipcRenderer.invoke(IPC.dustLoginPoll),
   dustLoginPickWorkspace: (workspaceId: string): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke(IPC.dustLoginPickWorkspace, workspaceId),
+  dustLoginCancel: (): Promise<void> => ipcRenderer.invoke(IPC.dustLoginCancel),
   dustInstallCli: (onProgress?: (line: string) => void): Promise<CliInstallResult> => {
     const listener = (_e: unknown, d: { line: string }): void => {
       onProgress?.(d.line)

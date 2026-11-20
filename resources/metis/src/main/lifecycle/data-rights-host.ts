@@ -131,11 +131,12 @@ export function createProductionDataRights(parts: ProductionDataRightsParts): {
     },
     meetingsFolder: () => resolveMeetingsFolder(getSettings()),
     brainRoot: () => brainDir(getSettings()),
-    async deleteMeetings() {
-      const result = await deleteAllMeetings()
+    async deleteMeetings(ownerCurrent) {
+      const result = await deleteAllMeetings(ownerCurrent)
       const legacy = await eraseLegacyOwnedMeetings({
         folder: legacyMeetingsFolderOf(resolveMeetingsFolder(getSettings())),
-        isOwned: isOwnedMeetingFile
+        isOwned: isOwnedMeetingFile,
+        ownerCurrent
       })
       return {
         ok: result.ok && legacy.failed === 0,
