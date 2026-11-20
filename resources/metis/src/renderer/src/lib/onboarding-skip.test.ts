@@ -61,6 +61,12 @@ describe('onboarding skip cleanup (G56, D-27)', () => {
     expect(calls).toEqual(['abort-mic', 'silence-audio', 'save-then-exit'])
   })
 
+  it('refuses to skip setup when the operator has not typed a name', async () => {
+    const { calls, deps: d } = deps()
+    await expect(createOnboardingSkip().run({ ...d, operatorName: '   ' })).resolves.toBe('refused')
+    expect(calls).toEqual([])
+  })
+
   it('a double click runs the cleanup once', async () => {
     const { calls, deps: d } = deps()
     const skip = createOnboardingSkip()
