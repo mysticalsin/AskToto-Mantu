@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { defineSettingsFeature } from './settings-feature-module'
 
 /** Version of the consent text the user agrees to before Métis learns their voice. Stored with the grant. */
 export const OWNER_VOICE_CONSENT_VERSION = '2026-11-19.1'
@@ -33,6 +34,12 @@ export const SpeakerIdSettingsSchema = z
     ownerVoice: { consent: 'none', at: null, textVersion: null }
   })
 export type SpeakerIdSettings = z.infer<typeof SpeakerIdSettingsSchema>
+
+/** Registered so a `*-settings.ts` module cannot skip the settings registry. `speakerId` stays on BaseSettingsSchema. */
+export const SPEAKER_ID_FEATURE = defineSettingsFeature({
+  id: 'speaker-id',
+  shape: { speakerId: SpeakerIdSettingsSchema }
+})
 
 export const DEFAULT_SPEAKER_ID_SETTINGS: SpeakerIdSettings = SpeakerIdSettingsSchema.parse(undefined)
 

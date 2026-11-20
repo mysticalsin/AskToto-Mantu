@@ -16,6 +16,7 @@ import { PROACTIVE_CONTROLS_FEATURE } from './proactive-settings'
 import { SCREEN_OBSERVATION_FEATURE } from './screen-observation-settings'
 import { QUIET_MODE_FEATURE } from './quiet-mode-settings'
 import { MEETING_PARTICIPANT_FEATURE } from './meeting-participant-settings'
+import { SPEAKER_ID_FEATURE } from './speaker-settings'
 import { LIVE_TRANSLATION_FEATURE } from './live-translation-settings'
 import type { SettingsFeatureModule } from './settings-feature-module'
 import { SPOKEN_REPLIES_FEATURE } from './spoken-replies-settings'
@@ -54,7 +55,8 @@ export const SETTINGS_FEATURE_MODULES: readonly SettingsFeatureModule[] = [
   LIVE_TRANSLATION_FEATURE,
   HOME_WINDOW_FEATURE,
   MEETING_PARTICIPANT_FEATURE,
-  BRAIN_RETENTION_FEATURE
+  BRAIN_RETENTION_FEATURE,
+  SPEAKER_ID_FEATURE
 ]
 
 const ACRONYMS = new Set(['asr', 'stt', 'llm', 'mcp', 'url', 'id', 'ai', 'cf', 'api', 'cli', 'ui', 'sso', 'jti', 'ocr'])
