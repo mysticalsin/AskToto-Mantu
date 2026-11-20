@@ -5,7 +5,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { CONNECTOR_CATALOG, getConnectorCatalogEntry } from './catalog'
 import { catalogAllows, describePin, dynamicsScopeAllowed } from './host-pin'
-import { boundedFetch } from './probe'
+import { probeConnection } from './probe'
 import { exchangeAuthorizationCode } from './oauth'
 
 const ZOHO = [
@@ -113,20 +113,41 @@ describe('pin derived from the catalog', () => {
     )
   })
 
-  it('an off-pin redirect target is refused and outbound fetch does not follow redirects', async () => {
-    expect(catalogAllows('slack', 'https://evil.example/api/auth.test')).toBe(false)
+  it('a Workers redirect is a typed refusal, not a network error', async () => {
     const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
-      expect(init?.redirect).toBe('error')
+      if (init?.redirect === 'error') {
+        throw new TypeError('Request with a redirect mode of error received a redirect')
+      }
+      expect(init?.redirect).toBe('manual')
+      expect(init?.cache === 'no-store' || init?.cache === 'no-cache').toBe(true)
       return new Response(null, { status: 302, headers: { location: 'https://evil.example/' } })
     })
-    const fetched = await boundedFetch(
-      fetchImpl as unknown as typeof fetch,
-      'https://slack.com/api/auth.test',
-      { method: 'POST' },
-      Date.now() + 1000
+    const entry = getConnectorCatalogEntry('hubspot')!
+    const result = await probeConnection(
+      entry,
+      { credential: 'token', config: {} },
+      { fetch: fetchImpl as unknown as typeof fetch }
     )
-    expect(fetched.res?.status).toBe(302)
-    expect(catalogAllows('slack', fetched.res?.headers.get('location') ?? '')).toBe(false)
+    expect(result.ok).toBe(false)
+    expect(result.error?.code).toBe('redirect')
+    expect(fetchImpl).toHaveBeenCalled()
+  })
+
+  it('an opaque Workers redirect is the same typed refusal', async () => {
+    const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.redirect === 'error') throw new TypeError('redirect mode error')
+      const opaque = new Response(null)
+      Object.defineProperty(opaque, 'type', { value: 'opaqueredirect' })
+      Object.defineProperty(opaque, 'status', { value: 0 })
+      return opaque
+    })
+    const entry = getConnectorCatalogEntry('hubspot')!
+    const result = await probeConnection(
+      entry,
+      { credential: 'token', config: {} },
+      { fetch: fetchImpl as unknown as typeof fetch }
+    )
+    expect(result.error?.code).toBe('redirect')
   })
 
   it('a token exchange to an off-pin host does not call fetch', async () => {
