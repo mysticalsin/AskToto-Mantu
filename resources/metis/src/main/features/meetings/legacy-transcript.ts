@@ -1,5 +1,21 @@
 import { detectLanguage } from '@shared/lang-id'
 import type { TranscriptLine } from '@shared/transcript-line'
+import { parse } from './meeting-document'
+
+/** `offset_ms` from frontmatter, when it is one 0..999 integer per line. Otherwise the clock stands. */
+function offsetMs(text: string): number[] | undefined {
+  const line = parse(text)?.lines.find((entry) => /^offset_ms:\s*/i.test(entry))
+  if (!line) return undefined
+  const body = line
+    .replace(/^offset_ms:\s*/i, '')
+    .trim()
+    .replace(/^\[/, '')
+    .replace(/\]$/, '')
+  if (!body) return []
+  const values = body.split(',').map((part) => Number(part.trim()))
+  if (values.some((ms) => !Number.isInteger(ms) || ms < 0 || ms > 999)) return undefined
+  return values
+}
 
 /** Backward-compatible public Markdown parser; it makes no claim of retained word provenance. */
 export function readLegacyTranscript(text: string, startedAt?: number): TranscriptLine[] {
@@ -54,6 +70,14 @@ export function readLegacyTranscript(text: string, startedAt?: number): Transcri
       const lang = detectLanguage(line.text).lang
       if (lang) line.lang = lang
       lines.push(line)
+    }
+  }
+
+  const offsets = offsetMs(text)
+  if (offsets && offsets.length === lines.length) {
+    for (let index = 0; index < lines.length; index++) {
+      const whole = Math.floor(lines[index].t / 1000) * 1000
+      lines[index] = { ...lines[index], t: whole + offsets[index] }
     }
   }
 

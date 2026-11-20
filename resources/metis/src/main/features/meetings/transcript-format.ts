@@ -2,12 +2,10 @@ import type { TranscriptLine } from '@shared/ipc'
 
 const pad = (n: number, width = 2): string => String(n).padStart(width, '0')
 
-/** Wall clock for a saved line. Whole seconds stay `HH:MM:SS`; a fractional second keeps its milliseconds. */
+/** Saved line clock. Always `HH:MM:SS`, which is the only form 514c24b9 can read. */
 export function transcriptClock(t: number): string {
   const d = new Date(t)
-  const base = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
-  const ms = d.getMilliseconds()
-  return ms === 0 ? base : `${base}.${pad(ms, 3)}`
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
 }
 
 export const speakerLabel = (speaker: TranscriptLine['speaker']): 'Them' | 'You' | 'Speaker' =>

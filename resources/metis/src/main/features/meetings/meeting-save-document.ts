@@ -6,6 +6,12 @@ import { savedRevisionFrontmatter } from './transcript-checkpoint-binding'
 
 const yamlSafe = (text: string): string => text.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, ' ')
 
+/** Milliseconds within each line's clock. Absent when every line is already on a whole second. */
+function offsetFrontmatter(lines: readonly { t: number }[]): string[] {
+  const offsets = lines.map((line) => new Date(line.t).getMilliseconds())
+  return offsets.some((ms) => ms !== 0) ? [`offset_ms: [${offsets.join(', ')}]`] : []
+}
+
 /** `modesUsed: [a, b]` in order of first use, ids only (non-id characters dropped, deduplicated); absent when none. */
 export function modesUsedFrontmatter(modes: readonly string[] | undefined): string[] {
   const ids = [...new Set((modes ?? []).map((id) => id.replace(/[^A-Za-z0-9_.-]/g, '')).filter(Boolean))]
@@ -39,6 +45,7 @@ export function buildMeetingSaveDocument(input: {
     `participants: [${participants.join(', ')}]`,
     `duration_min: ${durationMin}`,
     ...(measuredDurationMs(m.durationMs) !== undefined ? [`duration_ms: ${measuredDurationMs(m.durationMs)}`] : []),
+    ...offsetFrontmatter(summaryOnly ? [] : m.lines),
     `lines: ${summaryOnly ? 0 : m.lines.length}`,
     ...(m.recapStatus ? [`recap_status: ${m.recapStatus}`] : []),
     ...(tags.length ? [`topics: [${tags.map(yamlSafe).join(', ')}]`] : []),

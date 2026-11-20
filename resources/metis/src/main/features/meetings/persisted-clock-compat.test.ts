@@ -12,8 +12,7 @@ import { formatTranscript } from './transcript-format'
  * The speech frame is unavailable when any clock fails the same pattern.
  */
 const CLOCK_AT_514C24B9 = /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/
-const LINE_AT_514C24B9 =
-  /^\*\*\[(\d{2}:\d{2}:\d{2})\] (?:Them|You|Speaker(?: \d+)?)(?: \([^)]*\))?:\*\* (.+)$/gm
+const LINE_AT_514C24B9 = /^\*\*\[(\d{2}:\d{2}:\d{2})\] (?:Them|You|Speaker(?: \d+)?)(?: \([^)]*\))?:\*\* (.+)$/gm
 
 function linesReadBy514c24b9(text: string): { clock: string; text: string }[] {
   const body = text.match(/^## Full transcript[\r\n]+([\s\S]*)$/m)?.[1] ?? text

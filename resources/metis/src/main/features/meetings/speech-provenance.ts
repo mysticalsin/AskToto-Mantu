@@ -11,7 +11,7 @@ const PRIVATE_END = '<!-- /metis-speech-provenance -->'
 export const SPEECH_TRANSCRIPT_BEGIN = '<!-- metis-speech-transcript:v1 -->'
 export const SPEECH_TRANSCRIPT_END = '<!-- /metis-speech-transcript -->'
 const FAILURE = 'Speech metadata could not be retained.'
-const clockPattern = /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{3})?$/
+const clockPattern = /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/
 const hash = (text: string): string => createHash('sha256').update(text).digest('hex')
 const bytes = (text: string): number => Buffer.byteLength(text, 'utf8')
 function refuse(): never {

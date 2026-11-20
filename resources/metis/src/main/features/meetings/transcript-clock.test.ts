@@ -5,17 +5,17 @@ import { formatTranscript } from './transcript-format'
 const start = new Date(2026, 1, 2, 10, 0, 0, 0).getTime()
 
 describe('saved transcript clocks keep sub-second offsets', () => {
-  it('a line spoken 500 ms in is not stored as the same second as the start', () => {
+  it('a line spoken 500 ms in keeps a whole-second clock the old reader can match', () => {
     const body = formatTranscript([
       { t: start, speaker: 'you', text: 'Start.' },
       { t: start + 500, speaker: 'them', text: 'Half a second later.' }
     ])
     const clocks = [...body.matchAll(/\*\*\[([^\]]+)\]/g)].map((match) => match[1])
-    expect(clocks).toHaveLength(2)
-    expect(clocks[1]).not.toBe(clocks[0])
+    expect(clocks).toEqual([clocks[0], clocks[0]])
+    expect(clocks[0]).toMatch(/^\d{2}:\d{2}:\d{2}$/)
     const read = readLegacyTranscript(`## Full transcript\n\n${body}`, start)
     expect(read.map((line) => line.text)).toEqual(['Start.', 'Half a second later.'])
-    expect(read[1].t - read[0].t).toBe(500)
+    expect(read[1].t - read[0].t).toBe(0)
   })
 
   it('a meeting saved with whole-second clocks still loads', () => {
