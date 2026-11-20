@@ -41,4 +41,27 @@ describe('D1 hitRate under concurrent calls', () => {
     const store = d1Store(db)
     expect(await store.hitRate('device-a', 5_000, 60_000, 2)).toBe(true)
   })
+
+  it('resets an expired window once and still limits the calls that arrive with it', async () => {
+    const db = migratedDb()
+    const store = d1Store(sqliteD1(db))
+    const windowMs = 60_000
+    const start = 1_000
+    await store.hitRate('device-a', start, windowMs, 2)
+    await store.hitRate('device-a', start, windowMs, 2)
+    await store.hitRate('device-a', start, windowMs, 2)
+    const now = start + windowMs + 1
+    const max = 2
+    const calls = 5
+    const results = await Promise.all(
+      Array.from({ length: calls }, () => store.hitRate('device-a', now, windowMs, max))
+    )
+    expect(results.filter((limited) => limited).length).toBe(calls - max)
+    const row = db.prepare('SELECT window_start, count FROM rate_limits WHERE device_id = ?').get('device-a') as {
+      window_start: number
+      count: number
+    }
+    expect(row.window_start).toBe(now)
+    expect(row.count).toBe(calls)
+  })
 })

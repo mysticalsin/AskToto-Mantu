@@ -372,7 +372,7 @@ export function d1Store(db: D1DatabaseLike): OperatorStore {
         )
         .bind(deviceId, now, windowMs, windowMs)
         .first<{ count: number }>()
-      return (row?.count ?? 1) > max
+      return row == null || row.count > max
     },
     async upsertSeat(row) {
       const prev = await db
