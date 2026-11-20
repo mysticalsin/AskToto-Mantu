@@ -8,6 +8,7 @@ function deps(over: Partial<OnboardingSkipDeps> = {}): { calls: string[]; deps: 
     deps: {
       scene: 'interview',
       consent: true,
+      operatorName: 'Ada',
       abortMic: () => calls.push('abort-mic'),
       discardInterview: async () => {
         calls.push('discard-interview')

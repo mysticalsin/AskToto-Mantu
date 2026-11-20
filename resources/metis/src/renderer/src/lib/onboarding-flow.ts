@@ -22,14 +22,21 @@ export type OnboardingScene =
   | 'appearance'
   | 'ready'
 
-/** Ready Get started is the only path that may persist onboardingDone. */
+/** A typed name contains a letter. Blank, whitespace, and digit-only values are not a name. */
+export function operatorNameIsTyped(name: string | null | undefined): boolean {
+  const trimmed = name?.trim() ?? ''
+  return trimmed.length > 0 && /[\p{L}]/u.test(trimmed)
+}
+
+/** Ready Get started is the only path that may persist onboardingDone, and only after a typed name. */
 export function canMarkOnboardingDone(input: {
   scene: OnboardingScene | string
   asrReady: boolean
   consent: boolean
+  operatorName?: string | null
 }): boolean {
-  // P0 nuclear: ASR readiness is informational — never block finishing onboarding.
-  return input.scene === 'ready' && input.consent
+  // P0 nuclear: ASR readiness is informational. Finishing still requires consent and a typed name.
+  return input.scene === 'ready' && input.consent && operatorNameIsTyped(input.operatorName)
 }
 
 /** Demo Continue: ask where Métis lives before setup. */
@@ -65,9 +72,24 @@ export function sceneAfterInterview(licenseGateEnabled: boolean | null | undefin
 /** Scenes that may show Skip setup: everything after the permissions step, before Ready. */
 export const SKIPPABLE_SCENES: readonly OnboardingScene[] = ['personalize', 'interview', 'license']
 
-/** Skip needs consent too: recordingConsent has no runtime gate, so skip must never persist without it. */
-export function canSkipOnboarding(input: { scene: OnboardingScene | string; consent: boolean }): boolean {
-  return input.consent && (SKIPPABLE_SCENES as readonly string[]).includes(input.scene)
+const OPERATOR_NAME_SCENES: ReadonlySet<string> = new Set(['personalize', 'interview', 'license', 'ready'])
+
+/** The typed-name field stays on screen from personalize through Ready, including the skippable scenes. */
+export function showsOperatorNameField(scene: string): boolean {
+  return OPERATOR_NAME_SCENES.has(scene)
+}
+
+/** Skip needs consent and a typed name: recordingConsent has no runtime gate, so skip must never persist without either. */
+export function canSkipOnboarding(input: {
+  scene: OnboardingScene | string
+  consent: boolean
+  operatorName?: string | null
+}): boolean {
+  return (
+    input.consent &&
+    operatorNameIsTyped(input.operatorName) &&
+    (SKIPPABLE_SCENES as readonly string[]).includes(input.scene)
+  )
 }
 
 /** license's Continue lands on Ready. */

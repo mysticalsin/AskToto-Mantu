@@ -46,7 +46,15 @@ function cluesAgree(teamsName: string, token: string | null): boolean {
 }
 
 const TEAMS_NAMES = ['Tony', 'Tony Almeida', 'Ada Lovelace'] as const
-const ADDRESS_PHRASES = ['', 'Hi Tony', 'hi tony', 'Hey Ada', 'Hello everyone', 'Hi T', 'Thanks. Hi Tony, welcome'] as const
+const ADDRESS_PHRASES = [
+  '',
+  'Hi Tony',
+  'hi tony',
+  'Hey Ada',
+  'Hello everyone',
+  'Hi T',
+  'Thanks. Hi Tony, welcome'
+] as const
 
 describe('two independent clues confirm a speaker name', () => {
   it('keeps speaker naming on by default', () => {
@@ -127,7 +135,7 @@ describe('two independent clues confirm a speaker name', () => {
     }
   })
 
-  it("boundary: an apostrophe in the addressed name can confirm that token", () => {
+  it('boundary: an apostrophe in the addressed name can confirm that token', () => {
     const text = `Hi O'Neil ${ROADMAP}`
     const out = applySpeakerNames([line('them', text)], [entry("O'Neil", ROADMAP)])
     expect(out.lines[0].nameState).toBe('confirmed')

@@ -81,24 +81,26 @@ describe('applySpeakerNames', () => {
     expect(applySpeakerNames(lines, [])).toEqual({ lines, named: 0 })
   })
 
-  it.each(['you', 'them', 'unknown'] as const)(
-    'preserves an established %s name over automatic account or VTT suggestions (MQA-308)',
-    (speaker) => {
-      const lines = [{ ...line(speaker, 'I will send the report tomorrow', 10), name: 'Confirmed person' }]
-      const entries = [entry('Other person', 'I will send the report tomorrow', 10)]
-      const result = applySpeakerNames(lines, entries, { operatorName: 'Account owner' })
-      expect(result).toEqual({ lines, named: 0 })
-      expect(result.lines[0]).toBe(lines[0])
-    }
-  )
+  it.each([
+    'you',
+    'them',
+    'unknown'
+  ] as const)('preserves an established %s name over automatic account or VTT suggestions (MQA-308)', (speaker) => {
+    const lines = [{ ...line(speaker, 'I will send the report tomorrow', 10), name: 'Confirmed person' }]
+    const entries = [entry('Other person', 'I will send the report tomorrow', 10)]
+    const result = applySpeakerNames(lines, entries, { operatorName: 'Account owner' })
+    expect(result).toEqual({ lines, named: 0 })
+    expect(result.lines[0]).toBe(lines[0])
+  })
 
-  it.each(['Yes.', 'Thank you.', 'Oui oui oui.'])(
-    'does not infer an identity from the short acknowledgement %s',
-    (text) => {
-      const lines = [{ ...line('them', text, 10), name: 'Speaker 1' }]
-      expect(applySpeakerNames(lines, [entry('Alice', text, 10)])).toEqual({ lines, named: 0 })
-    }
-  )
+  it.each([
+    'Yes.',
+    'Thank you.',
+    'Oui oui oui.'
+  ])('does not infer an identity from the short acknowledgement %s', (text) => {
+    const lines = [{ ...line('them', text, 10), name: 'Speaker 1' }]
+    expect(applySpeakerNames(lines, [entry('Alice', text, 10)])).toEqual({ lines, named: 0 })
+  })
 
   it('rejects equal matches from different people regardless of cue ordering', () => {
     const lines = [{ ...line('them', 'We should send the report tomorrow', 10), name: 'Speaker 1' }]
@@ -127,7 +129,7 @@ describe('applySpeakerNames', () => {
       entry('Bob', 'The client meeting has ended', 12)
     ]
     expect(applySpeakerNames(lines, entries)).toEqual({
-      lines: [{ ...lines[0], name: 'Alice' }],
+      lines: [{ ...lines[0], name: 'Alice', nameState: 'suggestion' }],
       named: 1
     })
   })
@@ -201,13 +203,13 @@ describe('clusterNamePairsFromAlignment', () => {
     ])
   })
 
-  it.each([' ', 'Speaker 2'])(
-    'never enrolls a blank or still-anonymous resolved label (%s) as a real person',
-    (name) => {
-      const before = [withName(line('them', 'An utterance', 0), 'Speaker 1')]
-      expect(clusterNamePairsFromAlignment(before, [withName(before[0], name)])).toEqual([])
-    }
-  )
+  it.each([
+    ' ',
+    'Speaker 2'
+  ])('never enrolls a blank or still-anonymous resolved label (%s) as a real person', (name) => {
+    const before = [withName(line('them', 'An utterance', 0), 'Speaker 1')]
+    expect(clusterNamePairsFromAlignment(before, [withName(before[0], name)])).toEqual([])
+  })
 
   it('handles multiple distinct clusters resolved in the same meeting', () => {
     const before = [withName(line('them', 'a', 0), 'Speaker 1'), withName(line('them', 'b', 1), 'Speaker 2')]
