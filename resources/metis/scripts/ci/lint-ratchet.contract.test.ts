@@ -332,4 +332,21 @@ describe('repo-root paths', () => {
       rmSync(repo, { recursive: true, force: true })
     }
   })
+
+  it('treats a base of --output=x as a ref and fails closed', () => {
+    const repo = realpathSync(mkdtempSync(join(tmpdir(), 'metis-lint-baseopt-')))
+    try {
+      const pkg = join(repo, 'resources', 'metis')
+      writePackage(pkg, scriptSource)
+      gitIn(repo, ['init', '-b', 'main'])
+      commitAll(repo, 'base')
+      const run = runRatchet(pkg, '--output=x')
+      expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(1)
+      expect(run.stderr).toContain('Not a valid object name --output=x')
+      expect(run.stdout).not.toContain('Lint ratchet holds')
+      expect(run.stdout).not.toContain('No changed lintable files')
+    } finally {
+      rmSync(repo, { recursive: true, force: true })
+    }
+  })
 })
