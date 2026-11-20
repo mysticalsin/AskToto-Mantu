@@ -39,7 +39,10 @@ not code.
 
 ## Phase 4: Mantu setup [IT]
 
-- [ ] T017 [IT] Entra app registration + admin consent; IDs to the variable group
+- [x] T017 [IT] Entra app registration + admin consent; IDs to the variable group (2026-11-20: "Métis" created in
+      the Mantu tenant: single tenant, public client, redirect http://localhost, delegated User.Read + Calendars.Read,
+      tenant-wide admin consent. IDs are kept out of git; the pilot PC reads them from the per-user
+      `managed-config.json` `azure` block. Still to do: put them in the variable group for the Intune policy)
 - [ ] T018 [IT] Azure Trusted Signing account, certificate profile, ADO service connection
 - [ ] T019 [IT] Dust workspace ID (+ optional Dust SSO with Entra)
 - [ ] T020 [IT] ADO Windows agent, ffmpeg secure file, variable group
