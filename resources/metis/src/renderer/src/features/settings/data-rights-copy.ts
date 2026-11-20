@@ -96,7 +96,7 @@ export function refusalText(reason: string): string {
     case 'expired':
       return 'That took too long. Try again.'
     case 'signed-out':
-      return signedOutEraseAudit().summary
+      return 'Sign in first.'
     default:
       return "Couldn't do that. Try again."
   }
