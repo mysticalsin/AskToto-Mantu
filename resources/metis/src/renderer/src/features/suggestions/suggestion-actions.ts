@@ -10,6 +10,7 @@ export type SuggestionsApi = Window['toto']['suggestions']
 
 export class AdjustSession {
   private drafted = false
+  private committing = false
   private readonly ref
 
   constructor(
@@ -26,14 +27,22 @@ export class AdjustSession {
   }
 
   async save(): Promise<AdjustResult> {
-    const result = await this.api.adjust({ ...this.ref, action: 'commit' })
-    if (result.ok) this.drafted = false
-    return result
+    this.committing = true
+    try {
+      const result = await this.api.adjust({ ...this.ref, action: 'commit' })
+      if (result.ok) this.drafted = false
+      return result
+    } finally {
+      this.committing = false
+    }
   }
 
-  /** Discards a pending draft. With no draft there is nothing to discard, so nothing is sent. */
+  /**
+   * Discards a pending draft. With no draft there is nothing to discard, so nothing is sent; while this session's
+   * own commit is in flight a cancel would race it in main, so that is skipped too.
+   */
   async cancel(): Promise<AdjustResult | null> {
-    if (!this.drafted) return null
+    if (!this.drafted || this.committing) return null
     this.drafted = false
     return this.api.adjust({ ...this.ref, action: 'cancel' })
   }

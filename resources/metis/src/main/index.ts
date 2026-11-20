@@ -186,6 +186,7 @@ import {
 import { localModelAllowedByPolicy } from '@shared/model-policy'
 import { ensureLocalRuntimeStarted, prewarmLocal } from './llm/local'
 import { registerWriteupIpc } from './ipc/writeup'
+import { registerDustLoginCancelIpc } from './ipc/dust-login-cancel-ipc'
 import * as fmRuntime from './llm/fm-runtime'
 import { macStallWatchCommand } from './mac-helper'
 import { diagnosticsIdentity, screenOcr } from './features/screen-ocr/host'
@@ -901,6 +902,7 @@ import {
   pollDustDeviceLoginOnce,
   listDustWorkspacesForToken,
   completeDustOAuthLogin,
+  cancelDustDeviceLogin,
   refreshDustOAuthSession,
   retireDustOAuthSession
 } from './dust-oauth'
@@ -6326,16 +6328,12 @@ function registerIpc(): void {
     return { ok: s.ok, accessDenied: s.accessDenied, incomplete: s.incomplete }
   })
 
-  // Native OAuth sign-in (no CLI, no system Node.js — see main/dust-oauth.ts). `pendingDustLogin` bridges
-  // a successful poll to the workspace-pick step: the access/refresh tokens never cross to the renderer,
-  // so they have to live somewhere in main between "we have tokens" and "the user picked a workspace".
-  // Reset on every dustLoginBegin so a second sign-in attempt can never complete against stale tokens
-  // from an earlier, abandoned attempt.
+  // Native OAuth sign-in (see main/dust-oauth.ts). `pendingDustLogin` bridges a successful poll to the workspace
+  // pick: the tokens never cross to the renderer, so they wait here. Reset on every dustLoginBegin so a second
+  // attempt can never complete against the tokens of an earlier, abandoned one.
   let pendingDustLogin: { accessToken: string; refreshToken: string; region: string } | null = null
-  // The device code stays in MAIN and is never handed to the renderer. Polling a renderer-supplied code
-  // would let a caller complete a login against a code minted out-of-band against the public WorkOS
-  // client id (dust-oauth.ts) — installing someone else's Dust tokens as this user's credential. The
-  // renderer only needs the user code and verification URL to show the consent prompt.
+  // The device code stays in main. Polling a renderer-supplied code would let a caller complete a login against
+  // a code minted out-of-band against the public client id, installing someone else's tokens as this user's.
   let pendingDustDeviceCode: string | null = null
   ipcMain.handle(IPC.dustLoginBegin, async (e) => {
     assertMainWindow(e)
@@ -6343,17 +6341,15 @@ function registerIpc(): void {
     pendingDustLogin = null
     pendingDustDeviceCode = null
     const r = await beginDustDeviceLogin()
-    pendingDustDeviceCode = r.ok && r.deviceCode ? r.deviceCode : null
+    if (r.ok && r.deviceCode) pendingDustDeviceCode = r.deviceCode
     const { deviceCode: _withheld, ...safe } = r
     return safe
   })
   ipcMain.handle(IPC.dustLoginPoll, async (e) => {
     assertMainWindow(e)
-    // Same gate as dustLoginBegin above. Without it the begin-step's check is decorative: this pair is
-    // what actually writes the credential, and pendingDustLogin is set HERE, not by begin. Every mutating
-    // handler in this file gates on requireAuth().
+    // Gated like begin: this pair is what writes the credential, and pendingDustLogin is set here, not by begin.
     if (!requireAuth()) return { status: 'error', error: 'Sign in with your Mantu account first.' }
-    // Main's own code — never one supplied by the caller (see pendingDustDeviceCode above).
+    // Main's own code, never one supplied by the caller (see pendingDustDeviceCode above).
     const deviceCode = pendingDustDeviceCode
     if (!deviceCode) return { status: 'error', error: 'Start the Dust sign-in again.' }
     const r = await pollDustDeviceLoginOnce(deviceCode)
@@ -6365,8 +6361,7 @@ function registerIpc(): void {
   })
   ipcMain.handle(IPC.dustLoginPickWorkspace, async (e, workspaceIdRaw: unknown) => {
     assertMainWindow(e)
-    // This is the step that actually persists the tokens (completeDustOAuthLogin below) — gate it too,
-    // not just the begin step. See the dustLoginPoll comment above.
+    // This step persists the tokens (completeDustOAuthLogin), so it is gated too, not just the begin step.
     if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
     const workspaceId = typeof workspaceIdRaw === 'string' ? workspaceIdRaw : ''
     if (!workspaceId) return { ok: false, error: 'Missing workspace id.' }
@@ -6381,6 +6376,7 @@ function registerIpc(): void {
     })
     return { ok: true }
   })
+  registerDustLoginCancelIpc({ ipcMain, assertMainWindow, cancel: cancelDustDeviceLogin })
 
   // --- CLI providers (Claude Code / Codex / Gemini) ---
   // CLI provider detection/testing/setup (claude-cli, codex-cli).

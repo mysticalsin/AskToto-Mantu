@@ -14,13 +14,17 @@ import type { TranslationCallDeps } from '../features/translation/translation-ca
 import { bindMeetingContexts, type MeetingContexts } from '../features/session-context/wiring'
 import { bindTranscriptCheckpointStore } from '../features/meetings/transcript-checkpoint-binding'
 import { bindMeetingEndClosure, bindOwnerRevocationClosure } from '../features/meetings/session-closure'
+import { getMeetingParticipantService } from '../features/meeting-participant/runtime'
+import { bindStandDownToOwnerSession } from '../features/meeting-participant/service'
 import { onDraftMeetingFinalizing } from '../infra/storage/draft-transcript-write-state'
 import { createLanguageChangeAudit } from '../ipc/cloud-speech-language-audit'
 import { composeArtifacts } from '../features/artifacts'
 import { createOutputsStalePush } from '../ipc/push-outputs-stale'
 import { registerOwnerSessionIpc } from '../ipc/register-owner-session'
+import { registerSignInCancelIpc } from '../ipc/sign-in-cancel-ipc'
 import type { AuthorizeSender } from '../ipc/sender-auth'
 import { authSessionGeneration, authStatus, requireAuth } from '../auth'
+import { cancelSignIn } from '../auth-sign-in-attempt'
 import { auditLog, mainLog } from '../logger'
 import { getResponsivenessRecorder } from '../infra/observability/responsiveness-recorder'
 import { bindMeetingMicRendererReset } from '../meeting-mic-capture-authority'
@@ -118,6 +122,8 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     ownerSession,
     currentInputSessionContext
   })
+  // The sign-in wall's "Cancel and start over": main drops the browser sign-in it is waiting on.
+  registerSignInCancelIpc({ ipcMain, assertMainWindow, cancelSignIn })
   bootstrapConnectorAccounts({
     ipcMain,
     assertMainWindow,
@@ -149,6 +155,7 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
   )
   // The disposers are discarded on purpose: these bindings live for the app lifetime.
   bindOwnerRevocationClosure(ownerSession, transcriptRevision.store)
+  bindStandDownToOwnerSession(getMeetingParticipantService(), ownerSession) // CAP-41: sign-out withdraws the seat's intents
   bindMeetingSpeechInvalidation(ownerSession, meetingSpeech)
   bindTranscriptCheckpointStore(transcriptRevision.store)
   bindMeetingEndClosure(onDraftMeetingFinalizing, transcriptRevision.store)

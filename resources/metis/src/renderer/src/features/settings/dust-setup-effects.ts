@@ -34,8 +34,16 @@ export const DUST_OAUTH_IDLE: DustOAuthState = {
 /**
  * Poll at the server-given cadence while waiting for the user to finish the browser step. RFC 8628:
  * 'pending' keeps the same interval, 'slow_down' adds 5s, anything else ends the loop.
+ * Also tells main when the card stops showing 'starting', so a begin still in flight opens nothing.
  */
 export function useDustOAuthPolling(oauth: DustOAuthState, setOauth: Dispatch<SetStateAction<DustOAuthState>>): void {
+  // Main's begin is wanted only while the card shows 'starting'. When the phase moves on for any reason (another
+  // action took over, the card unmounted, or the begin itself returned) main is told, and a begin still minting its
+  // code returns without opening the consent page. After a begin that already returned there is nothing to drop.
+  useEffect(() => {
+    if (oauth.phase !== 'starting') return
+    return () => void window.toto.dustLoginCancel()
+  }, [oauth.phase])
   useEffect(() => {
     if (oauth.phase !== 'waiting') return
     let cancelled = false
@@ -92,13 +100,16 @@ export function useDustLiveSessionCheck({
   hasWs,
   settings,
   setCli,
-  setErr
+  setErr,
+  connectEpoch
 }: {
   keySaved: boolean
   hasWs: boolean
   settings: Pick<PublicSettings, 'dustTokenMintedAt' | 'dustSessionOrigin'>
   setCli: (cli: { busy: boolean; msg: string | null; ok: boolean }) => void
   setErr: (err: string | null) => void
+  /** Bumped by the card whenever the user starts a connect or disconnects; a probe that started earlier is dropped. */
+  connectEpoch: { current: number }
 }): void {
   const liveCheckedRef = useRef(false)
   useEffect(() => {
@@ -111,8 +122,12 @@ export function useDustLiveSessionCheck({
     )
       return
     liveCheckedRef.current = true
+    const epoch = connectEpoch.current
     void (async () => {
-      const decision = decideDustLiveCheck(await window.toto.dustProbeSession())
+      const probe = await window.toto.dustProbeSession()
+      // A slow probe must not overwrite what a Connect or Disconnect the user ran meanwhile just reported.
+      if (epoch !== connectEpoch.current) return
+      const decision = decideDustLiveCheck(probe)
       if (decision === 'connected') return
       if (decision === 'needs-access') {
         const msg = `Allow Métis to read your Dust CLI session in ${DUST_CREDENTIAL_STORE}, then Reconnect.`
