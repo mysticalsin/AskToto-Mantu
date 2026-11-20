@@ -8,7 +8,6 @@ import { ctl } from '../../ui/ctl'
 /** What the person is told: behavior per mode, not intensity. Kept in one place so it is reviewed together. */
 export const PROACTIVE_CONTROLS_COPY = {
   title: 'When Métis speaks up',
-  desc: 'Choose when Métis may show an answer card without being asked. Asking with the button, the shortcut or your voice always works.',
   label: 'Automatic cards',
   modes: {
     manual: {
@@ -31,7 +30,7 @@ export function ProactiveControlsSection({
 }) {
   const locked = settings.managedKeys.includes('interruptionMode')
   return (
-    <Section title={PROACTIVE_CONTROLS_COPY.title} desc={PROACTIVE_CONTROLS_COPY.desc} icon={MessageSquareQuote}>
+    <Section title={PROACTIVE_CONTROLS_COPY.title} icon={MessageSquareQuote}>
       <label className="flex flex-col gap-1 px-1 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
         <span className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
           {PROACTIVE_CONTROLS_COPY.label} <ManagedChip keys={settings.managedKeys} k="interruptionMode" />
