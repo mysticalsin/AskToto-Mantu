@@ -5,7 +5,7 @@ import { redactSecrets } from '@shared/redact'
 import { SESSION_CONTEXT_DEFAULT_TAIL, TRANSCRIPT_SLOT } from '@shared/session-context-request'
 import { ownerTypedResearchQuery } from '../../brain/research-query'
 import type { ContextHandle, FrameKey, MeetingContextRegistry } from './meeting-context-registry'
-import { takeDeferredQuietCard } from './deferred-quiet-card'
+import { consumeReleasedTrigger } from './deferred-quiet-card'
 import { fillSlots, lastThemText, transcriptBlockOrigin, transcriptTailText } from './transcript-text'
 
 /** Shown instead of an answer that would have been built from nothing. */
@@ -47,18 +47,14 @@ export function applyAskContext(req: AskStart, deps: AskContextDeps, gate: AskCo
   const handle = deps.frame ? deps.registry.acquire(deps.frame, request.kind) : null
   const redact = (text: string): string => (deps.redact ? redactSecrets(text) : text)
   let transcript = handle ? redact(transcriptTailText(handle.snapshot, request.tailChars)) : ''
-  // A quiet deferral closed the original ask before the model ran. One replay, ambient only, uses the
-  // question captured then. A live transcript wins, and the held copy is dropped so it cannot leak later.
+  // The deferral machine hands back the queued question only once quiet has released it.
+  // A live transcript wins. Consuming either way moves that card to shown so it cannot leak.
   if (req.outputIntent === 'ambient') {
-    if (!transcript.trim()) {
-      const deferred = takeDeferredQuietCard()
-      if (deferred) {
-        transcript = redact(deferred.transcript)
-        const prompt = req.prompt ?? ''
-        if (deferred.prompt.trim() && (!prompt.trim() || prompt.includes(TRANSCRIPT_SLOT))) req.prompt = deferred.prompt
-      }
-    } else {
-      takeDeferredQuietCard()
+    const deferred = consumeReleasedTrigger()
+    if (deferred && !transcript.trim()) {
+      transcript = redact(deferred.transcript)
+      const prompt = req.prompt ?? ''
+      if (deferred.prompt.trim() && (!prompt.trim() || prompt.includes(TRANSCRIPT_SLOT))) req.prompt = deferred.prompt
     }
   }
   if (request.requireTranscript && !transcript.trim()) return NO_CONVERSATION_MESSAGE

@@ -1,29 +1,50 @@
+import { stepDeferral, initialDeferral, type DeferralState, type DeferredTrigger } from '@shared/intervention-deferral'
+
 /**
- * One automatic card held back by quiet mode.
- *
- * The ask is closed before the model runs, so nothing is shown while a call or a share is quiet. The question
- * main already filled is kept here and applied to the single replay when quiet ends, including after the live
- * session is gone. A newer deferral replaces the previous one: the release owes one card, not a backlog.
+ * The one deferred card main is holding. Transitions go through the shared table.
+ * This module only stores the current state.
  */
-export interface DeferredQuietCard {
-  readonly prompt: string
-  readonly transcript: string
+
+let machine: DeferralState = initialDeferral()
+
+export function noteQuietSignals(signals: { quiet: boolean; screenSharing: boolean }): void {
+  machine = stepDeferral(
+    machine,
+    signals.quiet
+      ? { type: 'quiet-start', screenSharing: signals.screenSharing }
+      : { type: 'quiet-end', screenSharing: signals.screenSharing }
+  ).state
 }
 
-let pending: DeferredQuietCard | null = null
-
-export function rememberDeferredQuietCard(card: DeferredQuietCard): void {
-  if (!card.transcript.trim() && !card.prompt.trim()) return
-  pending = { prompt: card.prompt, transcript: card.transcript }
+/** A quiet deferral queues the question. A drop does not call this. */
+export function queueDeferredTrigger(card: { prompt: string; transcript: string }): void {
+  if (!card.prompt.trim() && !card.transcript.trim()) return
+  machine = stepDeferral(machine, {
+    type: 'trigger',
+    trigger: { id: 'card', prompt: card.prompt, transcript: card.transcript },
+    budgetOk: true,
+    quiet: true,
+    screenSharing: machine.screenSharing
+  }).state
 }
 
-/** Takes the held card, if any. A second take is empty, so the replay cannot run twice. */
-export function takeDeferredQuietCard(): DeferredQuietCard | null {
-  const card = pending
-  pending = null
-  return card
+/**
+ * The replay may read the queued question only after quiet has ended and the screen is not shared.
+ * That step moves the machine to shown, so a second read is empty.
+ */
+export function consumeReleasedTrigger(): DeferredTrigger | null {
+  if (machine.name !== 'released' || machine.screenSharing || !machine.trigger) return null
+  const trigger = machine.trigger
+  machine = stepDeferral(machine, {
+    type: 'trigger',
+    trigger,
+    budgetOk: true,
+    quiet: false,
+    screenSharing: false
+  }).state
+  return trigger
 }
 
 export function clearDeferredQuietCard(): void {
-  pending = null
+  machine = initialDeferral()
 }

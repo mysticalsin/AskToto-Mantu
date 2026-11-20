@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createQuietOutputGate, evaluateQuietPolicy, type QuietPolicyInput } from './quiet-policy'
+import { createQuietOutputGate, evaluateQuietPolicy, quietCardSignals, type QuietPolicyInput } from './quiet-policy'
 
 const input = (overrides: Partial<QuietPolicyInput> = {}): QuietPolicyInput => ({
   quietMode: 'calls-and-screen-sharing',
@@ -77,6 +77,15 @@ describe('G68 quiet output policy', () => {
     const gate = createQuietOutputGate({ now: () => 100, onReleased: vi.fn() })
     expect(gate.offer('spokenReply', input({ quietMode: 'always' }), true, deliver)).toBe('allow')
     expect(deliver).toHaveBeenCalledOnce()
+  })
+
+  it('reports the card signals the deferral machine steps on', () => {
+    expect(quietCardSignals(input({ inCall: true }))).toEqual({ quiet: true, screenSharing: false })
+    expect(quietCardSignals(input({ screenShare: { available: true, state: 'sharing' } }))).toEqual({
+      quiet: true,
+      screenSharing: true
+    })
+    expect(quietCardSignals(input())).toEqual({ quiet: false, screenSharing: false })
   })
 
   it('coalesces deferred channels and releases one batch when quiet ends', () => {
