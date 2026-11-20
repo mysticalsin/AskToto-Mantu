@@ -22,4 +22,20 @@ describe('live bar placement', () => {
     expect(await resolve({ overlayPlacement: 'right-edge' })).toBe('right-edge')
     expect(await resolve({ overlayPlacement: 'top-center' })).toBe('top-center')
   })
+
+  it('a read keeps a saved placement and does not invent one for a fresh profile', async () => {
+    let apply: ((raw: Record<string, unknown>) => void) | undefined
+    try {
+      apply = (await import('./live-bar-placement')).applyReadTimeOverlay
+    } catch {
+      apply = undefined
+    }
+    expect(apply).toBeTypeOf('function')
+    const saved = { overlayPlacement: 'right-edge' }
+    apply?.(saved)
+    expect(saved.overlayPlacement).toBe('right-edge')
+    const fresh: Record<string, unknown> = {}
+    apply?.(fresh)
+    expect(fresh).not.toHaveProperty('overlayPlacement')
+  })
 })

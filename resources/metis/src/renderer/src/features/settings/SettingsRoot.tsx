@@ -1,14 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ComponentType,
-  type ReactNode
-} from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { confirmAction, type NavigationGuardService } from '../../lib/navigation-guard'
 import { TapControlCard } from '../../components/TapCalibration'
 import { PersonalizeModes } from './PersonalizeModes'
@@ -20,17 +10,11 @@ import { ProfileEditor } from './ProfileEditor'
 import { LicenseSection } from './LicenseSection'
 import {
   AlignLeft,
-  Calendar,
   Camera,
-  Cpu,
   Eye,
   FileSearch,
-  FolderOpen,
-  IdCard,
-  Info,
   LogOut,
   MessageSquare,
-  Mic,
   Power,
   RotateCcw,
   Settings2,
@@ -39,8 +23,7 @@ import {
   User,
   Wand2,
   X,
-  Search,
-  type LucideIcon
+  Search
 } from 'lucide-react'
 import { autoHideOverlayForLayout, overlayLayoutCopy } from '@shared/overlay-chrome'
 import { overlayShowsBarRestPicker } from '@shared/overlay-orb'
@@ -69,7 +52,6 @@ import {
   type ProviderId
 } from '@shared/providers'
 import { LANGUAGE_OPTIONS } from '@shared/lang-id'
-import { MantuMark } from '../../components/MantuMark'
 import { MetisMark } from '../../components/MetisMark'
 import { ExpandableSection, Section, TabIconContext } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
@@ -82,13 +64,13 @@ import { SensitiveDataSection } from './SensitiveDataSection'
 import { UserMemorySection } from './UserMemorySection'
 import { OperatorReportingSection, OperatorSourceLine } from './OperatorReportingSection'
 import { ReplayHint, SaveErrorLine } from './SettingsNotices'
-import { CalendarTab } from './CalendarTab'
+import { CoachTab } from './CoachTab'
 import { AboutTab } from './AboutTab'
 import { MeetingsTab } from './MeetingsTab'
 import { LOG_OUT_CONFIRMATION, REPLAY_ONBOARDING_CONFIRMATION } from './settings-confirmations'
 import { PermissionsSection, screenRecordingJustGranted } from './PermissionsSection'
 import { AudioTab } from './AudioTab'
-import { AUDIO_TAB_KEYWORDS } from './audio-tab-keywords'
+import { SAVED_PANE_IDS, TABS, resolveSettingsTab, searchSettingsTabs, type TabId } from './settings-tabs'
 import { AiSection } from './AiSection'
 import { PROFILE_CREDENTIAL_STORE, isProfileUnlockError } from './credential-store'
 import { pickReadyProvider } from './provider-readiness'
@@ -97,7 +79,7 @@ import { readLastSettingsPane, writeLastSettingsPane } from '../../lib/settings-
 import { SETTINGS_SHEET_FRAME_CLASS } from '../../ui/PanelLoading'
 
 // Kept importable from here: its focused tests and callers predate the move to features/settings.
-export { pickReadyProvider, screenRecordingJustGranted }
+export { pickReadyProvider, screenRecordingJustGranted, searchSettingsTabs }
 export { asrImportModelDescription, detectHint, WhisperQualityRow } from './AiSection'
 export {
   CoreAsrAssetsRow,
@@ -135,215 +117,6 @@ export function settingsScrollClipsOverflowX(className: string): boolean {
 // source (nothing enforces a license today — licenseGateEnabled defaults off), so this only hides the
 // Profile section until we ship licensing. Flip to true to bring the UI back with zero other changes.
 const LICENSE_UI_ENABLED: boolean = false
-
-type TabId = 'ai' | 'personalize' | 'audio' | 'privacy' | 'meetings' | 'intelligence' | 'about' | 'calendar' | 'profile'
-
-// Icons are Lucide components except Mantu Intelligence, which carries the official Mantu "M" mark —
-// both render through the same `<t.icon size={14} />` call, so the type is the shared size-taking shape.
-// `keywords` seed the search field below —
-// each list is the REAL card titles living under that tab (see the `<Section title=...>` calls), so a
-// search never promises a match that isn't actually there.
-//
-// INVARIANT: fuzzyIncludes(keyword, query) matches when a KEYWORD contains the typed query as a
-// substring — so a Section's exact title is only findable if some keyword in its tab's list is at
-// least that long and contains it verbatim. Whenever a `<Section title="...">` is added or renamed
-// under a tab, add that exact title text to this tab's `keywords` too (case/diacritic-insensitive —
-// no need to match punctuation exactly, but don't rely on a shorter substring standing in for it).
-const TABS: {
-  id: TabId
-  label: string
-  icon: LucideIcon | ComponentType<{ size?: number }>
-  keywords: string[]
-}[] = [
-  // Tab id stays 'personalize' (nothing keys off the label) — labeled to cover BOTH children rendered
-  // under it: the transparency/appearance slider AND the Modes editor. A plain rename to just "Appearance"
-  // would hide Modes (which onboarding explicitly teaches by that name) behind an unrelated-looking tab.
-  {
-    id: 'personalize',
-    label: 'Modes & Display',
-    icon: Wand2,
-    keywords: ['appearance', 'transparency', 'opacity', 'glass', 'modes', 'language', 'custom instructions', 'prompt']
-  },
-  {
-    id: 'ai',
-    label: 'AI',
-    icon: Cpu,
-    keywords: [
-      'provider',
-      'api key',
-      'anthropic',
-      'openai',
-      'dust',
-      'claude code',
-      'codex',
-      'thinking mode',
-      'model',
-      'other providers',
-      'model provider',
-      'cli integration',
-      'fallback',
-      'indexing fallback',
-      'offline indexing',
-      'backups & limits',
-      'nvidia',
-      'nim',
-      'race a backup provider',
-      'hedge',
-      'cloudflare',
-      'worker',
-      'ai gateway',
-      'workers ai',
-      'metis_proxy_key',
-      'oauth',
-      'connect',
-      'cloudflare account id',
-      'cf ai gateway id',
-      'speaker identification',
-      'api'
-    ]
-  },
-  {
-    // Wave 5 Settings IA: user-facing label "Speech" (plan: AI · Speech · Brain · Integrations · Privacy).
-    // Tab id stays 'audio' so persisted deep-links / managed-config and every `tab === 'audio'` guard keep working.
-    id: 'audio',
-    label: 'Speech',
-    icon: Mic,
-    keywords: AUDIO_TAB_KEYWORDS
-  },
-  {
-    id: 'calendar',
-    label: 'Calendar',
-    icon: Calendar,
-    keywords: ['notifications', 'microsoft', 'outlook', 'microsoft / outlook', "today's agenda", 'calendar', 'sign in']
-  },
-  {
-    id: 'meetings',
-    label: 'Meetings',
-    icon: FolderOpen,
-    keywords: [
-      'meetings & transcripts',
-      'folder',
-      'retention',
-      'danger zone',
-      'export or erase',
-      'export',
-      'erase',
-      'delete',
-      'ingest'
-    ]
-  },
-  {
-    // Wave 5: label "Brain" — CRM/MCP push lives here as Integrations content under the same tab
-    // (overlay width cannot afford a tenth tab). Keywords keep old "Intelligence" / CRM search hits.
-    id: 'intelligence',
-    label: 'Brain',
-    icon: MantuMark,
-    keywords: [
-      'mantu intelligence',
-      'intelligence',
-      'brain',
-      'meetings & follow-up',
-      'published wiki',
-      'polo pre-sales',
-      'crm',
-      'integrations',
-      'knowledge graph',
-      'plane',
-      'clickup',
-      'task management',
-      'book next steps',
-      'action items',
-      'time saved',
-      'estimate',
-      'consolidation',
-      'token',
-      'batch index',
-      'brain consolidation',
-      'batch index (1–2× / day)',
-      'extra batch extracts between slots',
-      '06:00',
-      '12:00',
-      '18:00',
-      'America/Toronto',
-      'intelligence index'
-    ]
-  },
-  {
-    id: 'privacy',
-    label: 'Privacy',
-    icon: ShieldCheck,
-    keywords: [
-      'screen capture',
-      'screen access',
-      'conversation memory',
-      'follow-up',
-      'memory',
-      'recording consent',
-      'sensitive data',
-      'redact',
-      'your data',
-      'permissions',
-      'usage',
-      'organisation reporting',
-      'Organisation reporting',
-      'operator',
-      'Operator',
-      'operator url',
-      'skill improvement',
-      'ingest secret'
-    ]
-  },
-  // Identity + About you + Keybinds: the member pass is the hero; who you are and how you
-  // drive Métis stay on the same tab so we do not add a tenth pill. Tab id stays `profile`.
-  {
-    id: 'profile',
-    label: 'Identity',
-    icon: IdCard,
-    keywords: [
-      'identity',
-      'member pass',
-      'member number',
-      'serial',
-      'install date',
-      'about you',
-      'license',
-      'keyboard shortcuts',
-      'hotkeys',
-      'tap control'
-    ]
-  },
-  {
-    id: 'about',
-    label: 'About',
-    icon: Info,
-    keywords: ['why métis', 'thanks', 'version', 'credits', 'updates']
-  }
-]
-
-/** Case/diacritic-insensitive substring test — lets "metis" match "Métis" in search. */
-function fuzzyIncludes(haystack: string, needle: string): boolean {
-  const norm = (s: string): string =>
-    s
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase()
-  return norm(haystack).includes(norm(needle))
-}
-
-/**
- * Pure search over TABS, extracted out of the component so it is unit-testable without a render
- * harness (Settings.tsx has none — see Settings.contract.test.ts header note). Matches a tab's
- * label plus its keywords (see the INVARIANT comment above TABS): every real Section title in a
- * tab must appear in that tab's keywords, so a search for it here is a real proof, not a hope.
- */
-export function searchSettingsTabs(query: string): ((typeof TABS)[number] & { matchedKeyword?: string })[] {
-  const q = query.trim()
-  if (!q) return []
-  return TABS.filter((t) => fuzzyIncludes(t.label, q) || t.keywords.some((k) => fuzzyIncludes(k, q))).map((t) => ({
-    ...t,
-    matchedKeyword: t.keywords.find((k) => fuzzyIncludes(k, q))
-  }))
-}
 
 export function Settings({
   settings,
@@ -390,8 +163,10 @@ export function Settings({
   listening?: boolean
 }): JSX.Element {
   // HIG: Settings reopens on the most recently viewed pane unless a caller targets one.
+  // A moved id such as the old calendar pane is mapped before the saved pane is validated.
+  const initialTarget = resolveSettingsTab(initialTab)
   const [tab, setTab] = useState<TabId>(
-    () => initialTab ?? readLastSettingsPane(TABS.map((t) => t.id)) ?? 'personalize'
+    () => initialTarget ?? resolveSettingsTab(readLastSettingsPane(SAVED_PANE_IDS)) ?? 'personalize'
   )
   // Guided search — jumps between sections instead of the old dig-through-nine-tabs pattern. Matches the
   // tab label plus its real card keywords (see TABS above), so a hit always points at something that
@@ -454,8 +229,8 @@ export function Settings({
   // that passes a new initialTab (e.g. 'ai') would otherwise leave `tab` stuck on whatever tab was open
   // before — re-sync whenever the caller hands us a fresh target tab.
   useEffect(() => {
-    if (initialTab) setTab(initialTab)
-  }, [initialTab])
+    if (initialTarget) setTab(initialTarget)
+  }, [initialTarget])
   const managed = settings.managedKeys.length > 0
   // Switching tabs must land at the top of the new tab's content — the scroll container otherwise
   // keeps whatever scroll position the previous tab was left at. useLayoutEffect (not useEffect) so this
@@ -507,7 +282,7 @@ export function Settings({
       {/* The redirect nudge (e.g. "Add an API key here") is targeted at a specific tab via
           openSettings(tab, notice), so only show it while the user is ON that tab — once they navigate
           away it no longer points at anything visible. Reappears if they come back to the tab. */}
-      {notice && tab === (initialTab ?? 'personalize') && (
+      {notice && tab === (initialTarget ?? 'personalize') && (
         <div className="no-drag shrink-0 border-b border-[var(--cl-primary)]/30 bg-[var(--cl-primary-soft)] px-3.5 py-2 text-[12px] leading-snug text-[color:var(--cl-foreground)]">
           {notice}
         </div>
@@ -855,7 +630,7 @@ export function Settings({
               </div>
             )}
 
-            {tab === 'meetings' && <MeetingsTab settings={settings} patch={reportedPatch} />}
+            {tab === 'meetings' && <MeetingsTab settings={settings} patch={reportedPatch} onSignOut={onLogout} />}
 
             {tab === 'intelligence' && (
               <IntelligenceTab
@@ -867,7 +642,7 @@ export function Settings({
               />
             )}
 
-            {tab === 'calendar' && <CalendarTab settings={settings} patch={reportedPatch} onSignOut={onLogout} />}
+            {tab === 'coach' && <CoachTab settings={settings} patch={reportedPatch} />}
 
             {tab === 'profile' && (
               <div className="flex flex-col gap-6">

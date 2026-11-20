@@ -9,9 +9,6 @@ import { getSettings, resetSettingsCacheForTests, setSettings } from './store'
 vi.mock('electron')
 
 const ENC_V2 = Buffer.from('ATKENC2\n')
-const STORE = readFileSync(join(__dirname, 'store.ts'), 'utf8')
-const MEETINGS = readFileSync(join(__dirname, '../renderer/src/features/settings/MeetingsTab.tsx'), 'utf8')
-const CALENDAR = readFileSync(join(__dirname, '../renderer/src/features/settings/CalendarTab.tsx'), 'utf8')
 
 const CALENDAR_KEYS = {
   meetingNotifications: true,
@@ -44,7 +41,6 @@ describe('live bar placement through the settings store', () => {
     expect(existsSync(settingsFile())).toBe(false)
     expect(getSettings().overlayPlacement).toBe('top-center')
     expect(existsSync(settingsFile())).toBe(false)
-    expect(STORE.includes('applyReadTimeOverlay(raw)')).toBe(true)
   })
 
   it('a saved position is preserved on read and on disk', () => {
@@ -55,7 +51,6 @@ describe('live bar placement through the settings store', () => {
     resetSettingsCacheForTests()
     expect(getSettings().overlayPlacement).toBe('right-edge')
     expect(readRaw().overlayPlacement).toBe('right-edge')
-    expect(STORE.includes('applyReadTimeOverlay(raw)')).toBe(true)
   })
 
   it('old calendar keys still read and write', () => {
@@ -69,7 +64,5 @@ describe('live bar placement through the settings store', () => {
     expect(raw.azureAllowedDomain).toBe(CALENDAR_KEYS.azureAllowedDomain)
     expect(raw).not.toHaveProperty('calendarMeetingNotifications')
     expect(raw).not.toHaveProperty('calendarClientId')
-    for (const key of Object.keys(CALENDAR_KEYS)) expect(CALENDAR.includes(key), key).toBe(true)
-    expect(MEETINGS.includes('<CalendarTab')).toBe(true)
   })
 })

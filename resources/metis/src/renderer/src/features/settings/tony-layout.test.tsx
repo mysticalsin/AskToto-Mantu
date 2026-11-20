@@ -1,8 +1,6 @@
 /**
  * Tony's layout: Coach follows Brain, and Calendar lives inside the one Meetings section.
  */
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, PublicSettingsSchema, type PublicSettings } from '@shared/ipc'
@@ -50,7 +48,12 @@ function render(tab?: string): string {
 
 function tabLabels(html: string): string[] {
   const buttons = html.match(/<button[^>]*role="tab"[^>]*>[\s\S]*?<\/button>/g) ?? []
-  return buttons.map((button) => button.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim())
+  return buttons.map((button) =>
+    button
+      .replace(/<[^>]+>/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+  )
 }
 
 describe('Settings layout', () => {
@@ -83,18 +86,5 @@ describe('Settings layout', () => {
     expect(selected).toBe('settings-tab-meetings')
     expect(html.includes('settings-tab-calendar')).toBe(false)
     expect(html.includes('Microsoft / Outlook')).toBe(true)
-  })
-})
-
-describe('calendar controls keep their stored keys', () => {
-  const calendar = readFileSync(join(__dirname, 'CalendarTab.tsx'), 'utf8')
-  const meetings = readFileSync(join(__dirname, 'MeetingsTab.tsx'), 'utf8')
-
-  it('Meetings renders the calendar controls that read and write the old keys', () => {
-    for (const key of ['meetingNotifications', 'azureClientId', 'azureTenantId', 'azureAllowedDomain']) {
-      expect(calendar.includes(key), key).toBe(true)
-    }
-    expect(meetings.includes('<CalendarTab')).toBe(true)
-    expect(meetings.includes('meetingNotificationsRenamed')).toBe(false)
   })
 })
