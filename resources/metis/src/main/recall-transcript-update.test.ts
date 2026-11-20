@@ -182,6 +182,7 @@ describe('changing the lines of a saved meeting from the lines as they are now',
     const identity = createSpeakerIdentityService({
       speakerEnabled: () => true,
       saveVoiceprints: () => false,
+      ownerLabel: () => 'You',
       speakerId: () => {
         throw new Error('not needed')
       },
