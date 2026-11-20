@@ -631,6 +631,19 @@ describe('downloadVerified', () => {
     expect(partial.equals(body.subarray(0, partial.length))).toBe(true)
   })
 
+  it('follows a Hugging Face redirect that Electron cancels under redirect manual', async () => {
+    const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.redirect === 'manual') throw new Error('Redirect was cancelled')
+      return new Response(body, {
+        status: 200,
+        headers: { 'content-length': String(body.length), etag: '"pinned"' }
+      })
+    }) as unknown as typeof globalThis.fetch
+    await downloadVerified(request(`https://huggingface.co/org/model/resolve/${'a'.repeat(40)}/model.bin`), deps({ fetch }))
+    expect(readFileSync(join(dir, 'model.bin')).equals(body)).toBe(true)
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
   it('refuses a URL that names a branch before touching the network', async () => {
     server = await serve(rangeHandler(body))
     const err = await failure(downloadVerified(request(`${server.base}/x/resolve/main/model.bin`), deps()))

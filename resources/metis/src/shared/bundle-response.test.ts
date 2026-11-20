@@ -104,6 +104,11 @@ describe('bundle-response — Access HTML is never a successful bundle', () => {
       BUNDLE_NETWORK
     )
     expect(isRetryableBundleMessage('incomplete download')).toBe(true)
+    const speech = bundleFailureUserMessage(new Error('transfer failed'))
+    expect(speech).toBe('Speech files did not download. Check your connection and retry.')
+    expect(speech).not.toMatch(/\u2014/)
+    expect(speech).not.toBe("Métis couldn't start listening. Try again.")
+    expect(isRetryableBundleMessage(speech)).toBe(true)
   })
 
   it('keeps a damaged built-in payload distinct from a retriable download failure', () => {

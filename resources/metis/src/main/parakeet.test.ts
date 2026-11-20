@@ -167,6 +167,11 @@ describe('bundled Parakeet runtime', () => {
     }
   })
 
+  it('does not spawn the helper when tokens.txt is missing', async () => {
+    await expect(parakeetTranscribe(new Float32Array([0.1, 0.2]))).rejects.toThrow(/tokens\.txt/)
+    expect(nativeHost.fork).not.toHaveBeenCalled()
+  })
+
   it('a development fetch failure stays an honest connection error', async () => {
     setAsrEnsureTestHooks(
       withTestResources({
