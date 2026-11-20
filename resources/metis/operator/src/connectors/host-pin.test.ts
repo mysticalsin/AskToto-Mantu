@@ -150,6 +150,34 @@ describe('pin derived from the catalog', () => {
     expect(result.error?.code).toBe('redirect')
   })
 
+  it('classifies an opaque redirect by type when status is not 0 or 3xx', async () => {
+    // Status 0 is already a redirect on its own. This double uses status 200 so that
+    // check does not fire, and it is not a 3xx. Only res.type === 'opaqueredirect' can refuse it.
+    let statusReads = 0
+    const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.redirect === 'error') throw new TypeError('redirect mode error')
+      return {
+        type: 'opaqueredirect',
+        get status() {
+          statusReads += 1
+          return 200
+        },
+        headers: new Headers(),
+        text: async () => 'body-secret',
+        body: null
+      }
+    })
+    const entry = getConnectorCatalogEntry('hubspot')!
+    const result = await probeConnection(
+      entry,
+      { credential: 'token', config: {} },
+      { fetch: fetchImpl as unknown as typeof fetch }
+    )
+    expect(result.error?.code).toBe('redirect')
+    expect(statusReads).toBe(0)
+    expect(JSON.stringify(result)).not.toContain('body-secret')
+  })
+
   it('a token exchange to an off-pin host does not call fetch', async () => {
     const fetchImpl = vi.fn(async () => new Response('{}', { status: 200 }))
     const entry = getConnectorCatalogEntry('zoho')!
