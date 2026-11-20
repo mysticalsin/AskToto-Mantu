@@ -21,6 +21,7 @@ vi.mock('react', async (original) => {
 
 vi.mock('./state', async (original) => {
   const actual = await original<typeof import('./state')>()
+  const { useState } = await import('react')
   const ask = {
     answer: null,
     currentId: null,
@@ -36,16 +37,20 @@ vi.mock('./state', async (original) => {
     useAutoResize: () => () => {},
     useQuietRelease: () => {},
     useAsk: () => ask,
-    useSettings: () => ({
-      settings,
-      bootError: null,
-      patch: async (next: Partial<PublicSettings>) => ({ ...settings, ...next }),
-      refresh: async () => {},
-      saveKey: async () => {},
-      clearKey: async () => {},
-      testKey: async () => ({ ok: true }),
-      recoverEncryptedProfile: async () => ({ ok: true })
-    }),
+    useSettings: () => {
+      const [current, setCurrent] = useState(settings)
+      ;(globalThis as { __setBootSettings?: (next: PublicSettings) => void }).__setBootSettings = setCurrent
+      return {
+        settings: current,
+        bootError: null,
+        patch: async (next: Partial<PublicSettings>) => ({ ...current, ...next }),
+        refresh: async () => {},
+        saveKey: async () => {},
+        clearKey: async () => {},
+        testKey: async () => ({ ok: true }),
+        recoverEncryptedProfile: async () => ({ ok: true })
+      }
+    },
     useAuth: () => ({
       status: null,
       bootError: null,
@@ -111,6 +116,27 @@ describe('post-onboarding loading strip', () => {
     await mounted.settle()
     expect(reload()).toHaveLength(0)
     await vi.advanceTimersByTimeAsync(1)
+    await mounted.settle()
+    expect(reload()).toHaveLength(1)
+    mounted.unmount()
+  })
+
+  it('keeps the 5 s Reload wait when settings change while the strip is still pending', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    installDesktop()
+    const { App } = await import('./App')
+    const mounted = mountComponent(App, {})
+    await mounted.settle()
+    const reload = () => mounted.byType('button').filter((el) => String(el.props.children).includes('Reload'))
+    expect(reload()).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(3000)
+    await mounted.settle()
+    const replace = (globalThis as { __setBootSettings?: (next: PublicSettings) => void }).__setBootSettings
+    if (!replace) throw new Error('settings setter was not installed')
+    replace({ ...settings, overlayOpacity: settings.overlayOpacity === 0.4 ? 0.8 : 0.4 })
+    await mounted.settle()
+    expect(reload()).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(2000)
     await mounted.settle()
     expect(reload()).toHaveLength(1)
     mounted.unmount()
