@@ -2083,6 +2083,8 @@ function stopHost(settings: Record<string, unknown> = { providerReady: true, onb
     newMeetingWaitRef: ref(false),
     isDustReady: () => false,
     generateColdCallCoaching: vi.fn(),
+    // Closed over by maybeFireRecap. Default off so existing stops do not coach.
+    cloudCoachOn: settings.cloudCoachOn === true,
     setRecapSkipped: vi.fn(),
     setRecapSaveError: vi.fn(),
     setInput: vi.fn(),
@@ -2291,6 +2293,20 @@ describe('leaving Review while Stop drains', () => {
     expect(recapRuns(s.askRun)).toEqual(['recap'])
     expect(s.h.saveTranscript).toHaveBeenCalledTimes(1)
     expect((s.h.saveTranscript.mock.calls[0]![0] as SaveMeeting).lines).toEqual([...lines, drainTail])
+  })
+
+  it('fires after-meeting coaching only when the cloud coach gate is on', async () => {
+    const off = stopHost({ providerReady: true, cloudCoachOn: false })
+    off.endReview()
+    off.finishDrain(drainTail)
+    await settle()
+    expect(off.ctx.generateColdCallCoaching).not.toHaveBeenCalled()
+
+    const on = stopHost({ providerReady: true, cloudCoachOn: true })
+    on.endReview()
+    on.finishDrain(drainTail)
+    await settle()
+    expect(on.ctx.generateColdCallCoaching).toHaveBeenCalledTimes(1)
   })
 })
 
