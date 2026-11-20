@@ -742,6 +742,38 @@ describe('license-server', () => {
     assert.equal(afterReenable.status, 200);
   });
 
+  it('GET /admin/session is subject to the admin brute-force lockout', async () => {
+    // A dashboard session taken before the guesses. validSession short-circuits ahead of the
+    // lockout, matching requireAdmin, so this cookie must keep working after the IP is locked.
+    const login = await fetch(`${baseUrl}/admin/session`, {
+      method: 'POST',
+      headers: { ...adminHeaders(), 'content-type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(login.status, 200);
+    const line = login.headers.getSetCookie().find((c) => c.startsWith('metis_admin_session='));
+    const id = /metis_admin_session=([a-f0-9]{64})/.exec(line)?.[1];
+    assert.ok(id);
+
+    for (let n = 1; n <= 10; n++) {
+      const attempt = await get('/admin/session', adminHeaders(`guess-${n}`));
+      assert.equal(attempt.status, 401, `attempt ${n} should still be a plain 401`);
+    }
+
+    const eleventh = await get('/admin/session', adminHeaders('guess-11'));
+    assert.equal(eleventh.status, 429);
+    assert.equal(eleventh.json.error, 'too_many_attempts');
+
+    const correctGet = await get('/admin/session', adminHeaders());
+    assert.equal(correctGet.status, 429);
+
+    const correctPost = await post('/admin/session', {}, adminHeaders());
+    assert.equal(correctPost.status, 429);
+
+    const session = await get('/admin/session', { cookie: `metis_admin_session=${id}` });
+    assert.deepEqual(session.json, { ok: true });
+  });
+
   it('GET /health returns version and uptimeSeconds, and does not disclose licenseCount', async () => {
     seedLicense({ licenseKey: 'ATK-HEALTH-0000000000001' });
     seedLicense({ licenseKey: 'ATK-HEALTH-0000000000002' });
