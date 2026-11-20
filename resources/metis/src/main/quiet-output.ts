@@ -1,8 +1,10 @@
 import { Notification } from 'electron'
 import { startQuietMonitor } from './infra/scheduler/quiet-monitor'
+import { noteQuietSignals } from './features/session-context/deferred-quiet-card'
 import {
   createQuietOutputGate,
   evaluateQuietPolicy,
+  quietCardSignals,
   readOsFocusSignal,
   readScreenShareSignal,
   type QuietPolicyInput
@@ -61,6 +63,7 @@ export function submitQuietOutput(
 
 /** Gate for an unsolicited ask turn: a deferred ambient turn is recorded so its release is announced. */
 export function quietActionForAsk(channel: QuietOutputChannel): QuietAction {
+  noteQuietSignals(quietCardSignals(currentQuietInput()))
   const action = readQuietPolicy()[channel]
   if (action === 'defer') submitQuietOutput(channel, false, () => {})
   return action
@@ -75,7 +78,10 @@ export function configureQuietOutput(deps: QuietOutputDependencies): void {
   })
   quietOutputGate = createQuietOutputGate({
     now: deps.now ?? Date.now,
-    onReleased: (batch) => deps.onQuietReleased?.(batch)
+    onReleased: (batch) => {
+      noteQuietSignals(quietCardSignals(currentQuietInput()))
+      deps.onQuietReleased?.(batch)
+    }
   })
   stopMonitor?.()
   stopMonitor = null
