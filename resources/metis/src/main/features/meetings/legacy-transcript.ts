@@ -19,18 +19,19 @@ export function readLegacyTranscript(text: string, startedAt?: number): Transcri
     // MQA-245: `Speaker 1` (a diarization cluster label standing alone) joins the accepted label set.
     // Older files wrote it as `Speaker (Speaker 1)` and still parse through the optional paren group
     // below — this only ADDS a form, so no previously-saved meeting changes meaning.
-    const lineRe = /^\*\*\[(\d{2}):(\d{2}):(\d{2})\] (Them|You|Speaker(?: \d+)?)(?: \(([^)]*)\))?:\*\* (.+)$/gm
+    const lineRe =
+      /^\*\*\[(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?\] (Them|You|Speaker(?: \d+)?)(?: \(([^)]*)\))?:\*\* (.+)$/gm
     let m: RegExpExecArray | null
-    // Seeded at the SAME resolution the comparison runs at: the frontmatter `date` keeps milliseconds
-    // while every reconstructed time below is floored to the whole second, so an unfloored seed reads a
-    // first line inside the start's own second as a midnight crossing and pushes it — and, via prevT,
-    // every line after it — a full day forward. Imported recordings hit that on almost every file: their
-    // startedAt is a raw mtime and line 0 sits exactly on it (see import-jobs.ts).
+    // Seeded on the whole second. A legacy clock has no milliseconds, so an unfloored seed reads a
+    // first line inside the start's own second as a midnight crossing and pushes it, and every line
+    // after it, a full day forward. Imported recordings hit that: startedAt is a raw mtime and line 0
+    // sits on that second (see import-jobs.ts). A fractional clock is still after this seed.
     let prevT: number | undefined = startedAt !== undefined ? Math.floor(startedAt / 1000) * 1000 : undefined
     while ((m = lineRe.exec(body)) !== null) {
-      const [, hh, mm, ss, speakerLabel, name, lineText] = m
+      const [, hh, mm, ss, fraction, speakerLabel, name, lineText] = m
       const d = new Date(baseDate)
-      d.setHours(Number(hh), Number(mm), Number(ss), 0)
+      const millis = fraction ? Number(fraction.padEnd(3, '0')) : 0
+      d.setHours(Number(hh), Number(mm), Number(ss), millis)
       // If the reconstructed time is before the previous line's timestamp (midnight crossing), push
       // to the next day — compares against the previous line rather than startedAt so this still
       // works when startedAt is unavailable.

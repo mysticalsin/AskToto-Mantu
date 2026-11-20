@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { SpeechDecoded, SpeechProvenanceLimits } from '@shared/meeting-speech-contract'
 import { TRANSCRIPT_LINE_KEYS, TranscriptLineSchema, type TranscriptLine } from '@shared/transcript-line'
-import { formatTranscriptWithClocks, sanitizeSpeakerName } from './transcript-format'
+import { formatTranscriptWithClocks, sanitizeSpeakerName, transcriptClock } from './transcript-format'
 
 export type { SpeechDecoded, SpeechProvenanceLimits } from '@shared/meeting-speech-contract'
 
@@ -11,7 +11,7 @@ const PRIVATE_END = '<!-- /metis-speech-provenance -->'
 export const SPEECH_TRANSCRIPT_BEGIN = '<!-- metis-speech-transcript:v1 -->'
 export const SPEECH_TRANSCRIPT_END = '<!-- /metis-speech-transcript -->'
 const FAILURE = 'Speech metadata could not be retained.'
-const clockPattern = /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/
+const clockPattern = /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{3})?$/
 const hash = (text: string): string => createHash('sha256').update(text).digest('hex')
 const bytes = (text: string): number => Buffer.byteLength(text, 'utf8')
 function refuse(): never {
@@ -117,8 +117,7 @@ export function refuseReservedSpeechProse(...values: string[]): void {
 }
 
 function displayClock(t: number): string {
-  const date = new Date(t)
-  return [date.getHours(), date.getMinutes(), date.getSeconds()].map((n) => String(n).padStart(2, '0')).join(':')
+  return transcriptClock(t)
 }
 
 export function encodeSpeechTranscript(

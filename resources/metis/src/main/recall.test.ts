@@ -1272,9 +1272,9 @@ describe('recall — sub-second start times do not shift the transcript a day (M
     expect(read.ok).toBe(true)
     if (!read.ok) return
     expect(read.lines).toHaveLength(3)
-    // The lines are rendered as HH:MM:SS, so the reconstruction is the start floored to the second —
-    // not that second plus 24 hours.
-    expect(linesOf(read)[0].t).toBe(Math.floor(started / 1000) * 1000)
+    // The clock keeps the start's milliseconds, and the line stays on that calendar day
+    // rather than jumping a day forward.
+    expect(linesOf(read)[0].t).toBe(started)
     expect(new Date(linesOf(read)[0].t).toDateString()).toBe(new Date(started).toDateString())
     // Backfill derives endedAt from the last line (index.ts) — a day-shifted span widens the calendar
     // lookup to ~24.5h and guarantees named: 0.

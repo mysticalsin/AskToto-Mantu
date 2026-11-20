@@ -41,7 +41,7 @@ import {
   clock,
   speakerDisplay,
   formatDuration,
-  formatDurationMin,
+  meetingLengthLabel,
   groupByDate,
   friendlyDate,
   meetingTime
@@ -1162,6 +1162,16 @@ export const Review = memo(function Review({
               Esc to cancel.
             </div>
           </div>
+        ) : recapUnavailable ? (
+          // No AI provider is connected. This state comes before a generic start failure.
+          <div className="flex flex-col gap-2">
+            <div className="text-[13px] text-[color:var(--color-ink-2)]">{recapUnavailable.message}</div>
+            {recapUnavailable.onOpenSettings && (
+              <div className="flex items-center gap-1.5">
+                <TextButton onClick={recapUnavailable.onOpenSettings}>Connect</TextButton>
+              </div>
+            )}
+          </div>
         ) : recap?.error ? (
           <div className="flex flex-col gap-2">
             {/* Substantial streamed notes stay visible — a trailing idle-timeout used to hide them
@@ -1213,18 +1223,6 @@ export const Review = memo(function Review({
           </div>
         ) : !recap && lines.length === 0 ? (
           <div className="text-[13px] text-[color:var(--color-ink-2)]">No speech was captured this session.</div>
-        ) : recapUnavailable ? (
-          // No AI provider configured — the recap was never requested (see App.tsx maybeFireRecap), so
-          // without this branch a transcript with no recap would fall through to the spinner below and
-          // spin forever. Neutral, not an error: transcription/recording still worked.
-          <div className="flex flex-col gap-2">
-            <div className="text-[13px] text-[color:var(--color-ink-2)]">{recapUnavailable.message}</div>
-            {recapUnavailable.onOpenSettings && (
-              <div className="flex items-center gap-1.5">
-                <TextButton onClick={recapUnavailable.onOpenSettings}>Open Settings</TextButton>
-              </div>
-            )}
-          </div>
         ) : finishingTranscript ? (
           <div className="flex items-center gap-2 py-1 text-[13px] text-[color:var(--color-ink-2)]">
             <Spinner size={13} /> finishing transcript…
@@ -1740,7 +1738,7 @@ export const Review = memo(function Review({
                       {meetingTime(item.date)}
                     </span>
                     <span className="shrink-0 rounded-full bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-[color:var(--color-ink-3)]">
-                      {formatDurationMin(item.durationMin)}
+                      {meetingLengthLabel(item)}
                     </span>
                   </button>
                 ))}
