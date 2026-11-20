@@ -233,6 +233,10 @@ export function SuggestionCarousel({
   const [popover, setPopover] = useState<Popover | null>(null)
   const [editing, setEditing] = useState<EditingState | null>(null)
   const session = useRef<AdjustSession | null>(null)
+  // Bumped whenever the edit is closed or replaced; a Save answer for an older run is discarded.
+  const editRun = useRef(0)
+  const savingRun = useRef(-1)
+  const accepting = useRef(new Set<string>())
   const tracker = useRef(createShownTracker())
   const latch = useRef(createOfferLatch(() => void window.toto.quietOutputOffer('proactiveSuggestion').catch(() => {})))
 
@@ -249,6 +253,16 @@ export function SuggestionCarousel({
   const hasCards = state.cards.length > 0
   useEffect(() => latch.current.update(gate, hasCards), [gate, hasCards])
 
+  // Leaving mid-edit: retire the edit so a draft still being made is discarded instead of committed (a session
+  // whose commit is already in flight ignores the cancel).
+  useEffect(
+    () => () => {
+      editRun.current += 1
+      void session.current?.cancel()
+    },
+    []
+  )
+
   const card = currentCard(state)
   useEffect(() => {
     if (!card || gate !== 'show' || suspended || document.visibilityState !== 'visible') return
@@ -262,6 +276,9 @@ export function SuggestionCarousel({
     if (anchor) setPopover({ kind: 'receipt', anchor, text })
   }
   const onAccept = (target: CardView, anchor: HTMLElement): void => {
+    // One accept per card until main answers: a second press must not send a second accept.
+    if (accepting.current.has(target.id)) return
+    accepting.current.add(target.id)
     void api()
       .accept(refOf(target))
       .then((result) => {
@@ -271,6 +288,8 @@ export function SuggestionCarousel({
           dispatch({ type: 'markStale', id: target.id })
         void refetch()
       })
+      .catch(() => settle('Could not accept this suggestion.', anchor))
+      .finally(() => accepting.current.delete(target.id))
   }
   const onDismissReason = (target: CardView, reason: (typeof DISMISS_REASONS)[number]): void => {
     setPopover(null)
@@ -287,27 +306,61 @@ export function SuggestionCarousel({
         void refetch()
       })
   }
+  const startEdit = (target: CardView, anchor: HTMLElement): void => {
+    const previous = session.current
+    editRun.current += 1
+    session.current = new AdjustSession(api(), target)
+    setEditing({ id: target.id, text: target.title, anchor })
+    void previous?.cancel()
+  }
   const closeEdit = (): void => {
     const pending = session.current
     session.current = null
+    editRun.current += 1
     setEditing(null)
     void pending?.cancel()
   }
   const saveEdit = (): void => {
     const pending = session.current
     const draft = editing
-    if (!pending || !draft) return
+    const run = editRun.current
+    if (!pending || !draft || savingRun.current === run) return
+    savingRun.current = run
+    // The edit was closed or replaced while main was answering: leave no draft behind and write nothing.
+    const current = (): boolean => editRun.current === run
     void (async () => {
-      const drafted = await pending.draft(draft.text.trim())
-      const saved = drafted.ok ? await pending.save() : drafted
-      if (!saved.ok) {
-        await pending.cancel()
-        setAnnouncement(ackRefusalCopy(saved.reason))
-        if (saved.reason === 'stale') dispatch({ type: 'markStale', id: draft.id })
-      } else setAnnouncement('Saved.')
-      session.current = null
-      setEditing(null)
-      await refetch()
+      try {
+        const drafted = await pending.draft(draft.text.trim())
+        if (!current()) {
+          await pending.cancel()
+          return
+        }
+        const saved = drafted.ok ? await pending.save() : drafted
+        if (!saved.ok) await pending.cancel()
+        // A commit's outcome is always reported, even if the editor was closed meanwhile; a refused draft only
+        // while the editor is still open.
+        if (current() || drafted.ok) {
+          setAnnouncement(saved.ok ? 'Saved.' : ackRefusalCopy(saved.reason))
+          if (!saved.ok && saved.reason === 'stale') dispatch({ type: 'markStale', id: draft.id })
+        }
+        if (current()) {
+          session.current = null
+          setEditing(null)
+        }
+        // A failed refresh after a good commit is not a failed save, and it is reported only while the edit is open.
+        await refetch().catch(() => {
+          if (saved.ok && current()) setAnnouncement('Saved, but the list could not refresh.')
+        })
+      } catch {
+        await pending.cancel().catch(() => null)
+        if (current()) {
+          setAnnouncement('Could not save the edit.')
+          session.current = null
+          setEditing(null)
+        }
+      } finally {
+        if (savingRun.current === run) savingRun.current = -1
+      }
     })()
   }
 
@@ -323,10 +376,7 @@ export function SuggestionCarousel({
         onNext={() => dispatch({ type: 'next' })}
         onAccept={onAccept}
         onDismiss={(target, anchor) => setPopover({ kind: 'dismiss', card: target, anchor })}
-        onEdit={(target, anchor) => {
-          session.current = new AdjustSession(api(), target)
-          setEditing({ id: target.id, text: target.title, anchor })
-        }}
+        onEdit={startEdit}
         onEditChange={(text) => setEditing((current) => (current ? { ...current, text } : current))}
         onEditSave={saveEdit}
         onEditCancel={closeEdit}

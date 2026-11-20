@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { AsyncResource } from 'node:async_hooks'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { Settings } from '@shared/ipc'
@@ -11,6 +12,13 @@ vi.mock('../logger', async (orig) => ({ ...(await orig<typeof import('../logger'
 vi.mock('electron')
 
 import { useStorageForTests } from '../infra/storage/meetings-storage'
+import { configureErasureFence } from '../memory-partition/erasure-fence'
+import { configureMemoryPartitions, resetMemoryAccessForTests } from '../memory-partition/memory-access'
+import type { MemoryAccess, MemoryPartitions } from '../memory-partition/memory-partitions'
+import { scrubExtractionOf } from './forget-person'
+import { updateIndex as ingestUpdateIndex } from './ingest'
+import { makeMatcher } from './forget-scrub'
+import { addSuppressedForms } from './forget-suppress'
 import { setAdminBrainPolicyProvider } from './retention-stage'
 import {
   SECOND_PASS_GAP_MS,
@@ -23,17 +31,53 @@ import {
   whenSecondPassSettles,
   type SecondPassDeps
 } from './second-pass-backfill'
-import { readIndex, readMeetingExtraction, slugify, writeIndex, writeMeetingExtraction } from './store'
+import {
+  purgeBrain,
+  readIndex,
+  readMeetingExtraction,
+  slugify,
+  withEntityLock,
+  writeIndex,
+  writeMeetingExtraction
+} from './store'
+// The entity lane is a live binding (export let) the hold helper below reads, never assigns.
+import * as storeLane from './store'
 
 const you = (t: string, c: string) => `**[${t}] You:** ${c}`
 const them = (t: string, c: string) => `**[${t}] Them (Dana):** ${c}`
 const BODY = [
   you('10:00:00', 'What does your approval process look like?'),
   them('10:00:20', 'The price is too high and the CFO has the final say.'),
+  `**[10:00:30] Them (Quentin Vale):** Quentin Vale here, the delivery date slipped.`,
   you('10:00:40', 'We have forty features and an audit trail and many dashboards.'),
   them('10:01:10', 'Send the proposal by Friday please.'),
   you('10:01:20', 'I will send the proposal by Friday.')
 ].join('\n\n')
+
+/** The same call with the erased person as its only counterpart; every quote REPLY cites is still said. */
+const SOLO_BODY = [
+  you('10:00:00', 'What does your approval process look like?'),
+  `**[10:00:20] Them (Quentin Vale):** The price is too high and the CFO has the final say.`,
+  you('10:00:40', 'We have forty features and an audit trail and many dashboards.'),
+  `**[10:01:10] Them (Quentin Vale):** Send the proposal by Friday please.`,
+  you('10:01:20', 'I will send the proposal by Friday.')
+].join('\n\n')
+
+const METRICS = {
+  talk_ratio_you: 0.5,
+  words_you: 40,
+  words_others: 60,
+  unattributed_share: 0,
+  questions_you: 3,
+  open_questions_you: 1,
+  longest_monologue_you_words: 20,
+  longest_monologue_you_seconds: 20,
+  interruptions_by_you: null,
+  interruptions_of_you: null,
+  next_step_agreed: true,
+  next_step_dated: true,
+  next_step_source: 'none'
+}
 
 const REPLY = JSON.stringify({
   objections: [{ objection: 'Price', category: 'price', quote: 'The price is too high', resolved: 'open' }],
@@ -61,10 +105,10 @@ let complete: ReturnType<typeof vi.fn>
 
 const files = (n: number) => Array.from({ length: n }, (_, i) => `2026-0${(i % 9) + 1}-01_100000-call-${i}.md`)
 
-async function legacy(file: string, extra: Record<string, unknown> = {}): Promise<void> {
+async function legacy(file: string, extra: Record<string, unknown> = {}, body = BODY): Promise<void> {
   writeFileSync(
     join(folder, file),
-    `---\ntype: meeting-transcript\nmode: "sales"\ndate: ${file.slice(0, 10)}\n---\n\n${BODY}`
+    `---\ntype: meeting-transcript\nmode: "sales"\ndate: ${file.slice(0, 10)}\n---\n\n${body}`
   )
   const x = MeetingExtractionSchema.parse({
     account: { name: `Acme ${file.slice(8, 20)}`, sector: 'other', confidence: 'EXTRACTED' },
@@ -119,6 +163,8 @@ beforeEach(() => {
 })
 afterEach(async () => {
   await whenSecondPassSettles()
+  configureErasureFence(null)
+  resetMemoryAccessForTests()
   setAdminBrainPolicyProvider(null)
   rmSync(folder, { recursive: true, force: true })
 })
@@ -127,6 +173,74 @@ const run = async (opts?: { automatic?: boolean }) => {
   const r = startSecondPassBackfill(s, deps, opts)
   await whenSecondPassSettles()
   return r
+}
+
+/** A pause that parks the run until the test releases it; the first pause (before meeting 2) is the gate. */
+function gatedPace(): { pace: SecondPassDeps['pace']; parked: Promise<void>; release: () => void } {
+  let release = (): void => {}
+  let parked = (): void => {}
+  const gate = new Promise<void>((r) => (release = r))
+  const reached = new Promise<void>((r) => (parked = r))
+  return {
+    pace: async () => {
+      parked()
+      await gate
+    },
+    parked: reached,
+    release
+  }
+}
+
+/**
+ * Takes the entity lane (what an ingest finishing a job, a correction or a Forget does) and keeps it until released.
+ * `whenQueued` resolves once one more caller has lined up behind the hold: the lane promise is reassigned on every
+ * withEntityLock call, so the run parked on it is the only thing that can change it between the reply and the write.
+ */
+function holdEntityLane(): { whenQueued: () => Promise<void>; release: () => void; done: Promise<void> } {
+  let release = (): void => {}
+  const gate = new Promise<void>((r) => (release = r))
+  const done = withEntityLock(() => gate)
+  const lane = storeLane.entityMutationLock
+  return {
+    whenQueued: () => vi.waitFor(() => expect(storeLane.entityMutationLock).not.toBe(lane)),
+    release,
+    done
+  }
+}
+
+/** Parks the run's index write (what the index lane does while an ingest record is queued ahead) until released. */
+function gatedIndex(): { updateIndex: SecondPassDeps['updateIndex']; parked: Promise<void>; release: () => void } {
+  let release = (): void => {}
+  let parked = (): void => {}
+  const gate = new Promise<void>((r) => (release = r))
+  const reached = new Promise<void>((r) => (parked = r))
+  return {
+    updateIndex: async (settings, mutate) => {
+      parked()
+      await gate
+      const idx = readIndex(settings)
+      mutate(idx)
+      await writeIndex(settings, idx)
+    },
+    parked: reached,
+    release
+  }
+}
+
+/** A memory partitions stub whose answer the test flips between steps. */
+function partitionsStub(initial: MemoryAccess): { partitions: MemoryPartitions; set: (next: MemoryAccess) => void } {
+  let current = initial
+  return {
+    partitions: {
+      access: () => current,
+      verifiedScope: () => null,
+      activate: async () => current,
+      onChange: () => () => undefined
+    },
+    set: (next) => {
+      current = next
+    }
+  }
 }
 
 describe('which meetings are eligible', () => {
@@ -313,5 +427,270 @@ describe('the backfill', () => {
     expect(calls).toBe(1)
     expect(readMeetingExtraction(s, slugify(g))!.opportunity).toBeUndefined()
     expect(pendingSecondPass(s)).toEqual([])
+  })
+})
+
+describe('the erased stay erased', () => {
+  const ERASED_REPLY = JSON.stringify({
+    objections: [
+      { objection: 'Price', category: 'price', quote: 'The price is too high', resolved: 'open' },
+      {
+        objection: 'Delivery',
+        category: 'price',
+        quote: 'Quentin Vale here, the delivery date slipped',
+        resolved: 'open'
+      }
+    ]
+  })
+
+  const expectErased = (f: string): void => {
+    const after = readMeetingExtraction(s, slugify(f))!
+    expect(after.opportunity?.run.status).toBe('complete')
+    expect(after.opportunity?.objections.map((o) => o.objection)).toEqual(['Price'])
+    expect(JSON.stringify(after.opportunity)).not.toMatch(/quentin|vale/i)
+  }
+
+  it('a person erased with Forget person stays out of the block the second pass writes', async () => {
+    const [f] = files(1)
+    await legacy(f)
+    complete.mockResolvedValueOnce({ text: ERASED_REPLY, provider: 'test' })
+    await addSuppressedForms(s, ['Quentin Vale'])
+    await run()
+    expectErased(f)
+  })
+
+  it('a Forget that lands while the model call is pending is honoured by the write', async () => {
+    const [f] = files(1)
+    await legacy(f)
+    let answer: (v: { text: string; provider: string }) => void = () => {}
+    complete.mockImplementationOnce(() => new Promise((r) => (answer = r)))
+    startSecondPassBackfill(s, deps)
+    await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(1))
+    await addSuppressedForms(s, ['Quentin Vale'])
+    answer({ text: ERASED_REPLY, provider: 'test' })
+    await whenSecondPassSettles()
+    expectErased(f)
+  })
+
+  it('stops at the next meeting once the owner erased their data, and never recreates the erased store', async () => {
+    const list = files(3)
+    for (const f of list) await legacy(f)
+    const g = gatedPace()
+    deps.pace = g.pace
+    startSecondPassBackfill(s, deps)
+    await g.parked
+    const erasedAt = Date.now() + 1
+    configureErasureFence({ ready: Promise.resolve(), record: async () => true, erasedAt: () => erasedAt })
+    for (const f of list) rmSync(join(folder, f))
+    expect(purgeBrain(s, { mode: 'erase' }).ok).toBe(true)
+    expect(existsSync(join(folder, '.brain'))).toBe(false)
+    g.release()
+    await whenSecondPassSettles()
+    expect(existsSync(join(folder, '.brain'))).toBe(false)
+    expect(secondPassStatus(s)).toMatchObject({ running: false, stoppedBecause: 'cancelled' })
+    expect(complete).toHaveBeenCalledTimes(1)
+  })
+
+  it('a sign-out ends the run quietly, with a reason', async () => {
+    const stub = partitionsStub({ status: 'ok', partitionId: 'legacy', relRoot: '.brain', legacy: true })
+    configureMemoryPartitions(stub.partitions)
+    for (const f of files(3)) await legacy(f)
+    const g = gatedPace()
+    deps.pace = g.pace
+    startSecondPassBackfill(s, deps)
+    await g.parked
+    stub.set({ status: 'signed-out' })
+    g.release()
+    await expect(whenSecondPassSettles()).resolves.toBeUndefined()
+    resetMemoryAccessForTests()
+    expect(secondPassStatus(s)).toMatchObject({ running: false, stoppedBecause: 'cancelled', done: 1 })
+    expect(existsSync(join(folder, '.brain-closed'))).toBe(false)
+  })
+
+  it("another owner's partition never receives the previous owner's run", async () => {
+    const stub = partitionsStub({ status: 'ok', partitionId: 'a', relRoot: '.brain', legacy: true })
+    configureMemoryPartitions(stub.partitions)
+    for (const f of files(3)) await legacy(f)
+    const g = gatedPace()
+    deps.pace = g.pace
+    startSecondPassBackfill(s, deps)
+    await g.parked
+    stub.set({ status: 'ok', partitionId: 'b', relRoot: '.brain-p-b', legacy: false })
+    g.release()
+    await whenSecondPassSettles()
+    expect(existsSync(join(folder, '.brain-p-b'))).toBe(false)
+    expect(secondPassStatus(s).stoppedBecause).toBe('cancelled')
+  })
+
+  it('refuses to start while no owner is in force', () => {
+    configureMemoryPartitions(partitionsStub({ status: 'signed-out' }).partitions)
+    expect(startSecondPassBackfill(s, deps)).toEqual({ started: false, reason: 'signed-out' })
+  })
+
+  it('a call whose only counterpart was erased keeps no call metrics; a call with someone else keeps them', async () => {
+    const [f, g] = files(2)
+    await legacy(f, {}, SOLO_BODY)
+    await legacy(g)
+    await addSuppressedForms(s, ['Quentin Vale'])
+    await run()
+    const solo = readMeetingExtraction(s, slugify(f))!
+    expect(solo.opportunity?.run.status).toBe('complete')
+    expect(solo.opportunity?.objections.map((o) => o.objection)).toEqual(['Price'])
+    expect(solo.call_metrics).toBeUndefined()
+    expect(readMeetingExtraction(s, slugify(g))!.call_metrics?.words_you).toBeGreaterThan(0)
+  })
+
+  it('a Forget of the only counterpart that lands during the model call does not get the metrics back', async () => {
+    const [f] = files(1)
+    await legacy(f, { people: [{ name: 'Quentin Vale', role: null, org: null }], call_metrics: METRICS }, SOLO_BODY)
+    let answer: (v: { text: string; provider: string }) => void = () => {}
+    complete.mockImplementationOnce(() => new Promise((r) => (answer = r)))
+    startSecondPassBackfill(s, deps)
+    await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(1))
+    // What Forget person does under the entity lock: the list first, then the scrubbed extraction.
+    await addSuppressedForms(s, ['Quentin Vale'])
+    const scrubbed = scrubExtractionOf(readMeetingExtraction(s, slugify(f))!, makeMatcher(['Quentin Vale']))
+    expect(scrubbed.x.call_metrics).toBeUndefined()
+    await writeMeetingExtraction(s, slugify(f), scrubbed.x)
+    answer({ text: REPLY, provider: 'test' })
+    await whenSecondPassSettles()
+    const after = readMeetingExtraction(s, slugify(f))!
+    expect(after.opportunity?.run.status).toBe('complete')
+    expect(after.people).toEqual([])
+    expect(after.call_metrics).toBeUndefined()
+  })
+
+  it('History delete all during the model call leaves nothing behind, even when the reply fails', async () => {
+    const [f] = files(1)
+    await legacy(f)
+    let fail: (e: Error) => void = () => {}
+    complete.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)))
+    complete.mockRejectedValue(new Error('provider exploded'))
+    startSecondPassBackfill(s, deps)
+    await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(1))
+    rmSync(join(folder, f))
+    // recall-ipc delete all: the transcripts go, the brain is purged, no fence is written and nothing is cancelled
+    expect(purgeBrain(s, { mode: 'erase' }).ok).toBe(true)
+    expect(existsSync(join(folder, '.brain'))).toBe(false)
+    fail(new Error('provider exploded'))
+    await whenSecondPassSettles()
+    expect(existsSync(join(folder, '.brain'))).toBe(false)
+    expect(secondPassStatus(s)).toMatchObject({ running: false, failed: 0 })
+  })
+
+  it('History delete all between two meetings ends the run with nothing remembered', async () => {
+    const list = files(3)
+    for (const f of list) await legacy(f)
+    const g = gatedPace()
+    deps.pace = g.pace
+    startSecondPassBackfill(s, deps)
+    await g.parked
+    for (const f of list) rmSync(join(folder, f))
+    expect(purgeBrain(s, { mode: 'erase' }).ok).toBe(true)
+    g.release()
+    await whenSecondPassSettles()
+    expect(existsSync(join(folder, '.brain'))).toBe(false)
+    // the purge ends the run
+    expect(secondPassStatus(s)).toMatchObject({ running: false, done: 1, failed: 0, stoppedBecause: 'cancelled' })
+    expect(complete).toHaveBeenCalledTimes(1)
+  })
+
+  it('History delete all that lands while the run waits for the entity lock leaves nothing behind, even when the reply fails', async () => {
+    const [f] = files(1)
+    await legacy(f)
+    let fail: (e: Error) => void = () => {}
+    complete.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)))
+    complete.mockRejectedValue(new Error('provider exploded'))
+    startSecondPassBackfill(s, deps)
+    await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(1))
+    // Someone else holds the lane while the reply comes back; the run queues behind them.
+    const hold = holdEntityLane()
+    fail(new Error('provider exploded'))
+    await hold.whenQueued()
+    rmSync(join(folder, f))
+    // recall-ipc delete all: the transcripts go, the brain is purged, no lock is taken, nothing is cancelled
+    expect(purgeBrain(s, { mode: 'erase' }).ok).toBe(true)
+    expect(existsSync(join(folder, '.brain'))).toBe(false)
+    hold.release()
+    await hold.done
+    await whenSecondPassSettles()
+    expect(existsSync(join(folder, '.brain'))).toBe(false)
+    expect(secondPassStatus(s)).toMatchObject({ running: false, done: 0, failed: 0 })
+  })
+
+  it('a complete reply with nowhere left to store it is not counted as done', async () => {
+    const [f] = files(1)
+    await legacy(f)
+    let answer: (v: { text: string; provider: string }) => void = () => {}
+    complete.mockImplementationOnce(() => new Promise((r) => (answer = r)))
+    startSecondPassBackfill(s, deps)
+    await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(1))
+    const hold = holdEntityLane()
+    answer({ text: REPLY, provider: 'test' })
+    await hold.whenQueued()
+    rmSync(join(folder, f))
+    expect(purgeBrain(s, { mode: 'erase' }).ok).toBe(true)
+    hold.release()
+    await hold.done
+    await whenSecondPassSettles()
+    expect(existsSync(join(folder, '.brain'))).toBe(false)
+    // the purge ends the run
+    expect(secondPassStatus(s)).toMatchObject({ running: false, done: 0, failed: 0, stoppedBecause: 'cancelled' })
+  })
+
+  it('History delete all that lands while the run waits for the index lane leaves nothing behind, even when the reply fails', async () => {
+    const [f] = files(1)
+    await legacy(f)
+    complete.mockRejectedValue(new Error('provider exploded'))
+    const g = gatedIndex()
+    deps.updateIndex = g.updateIndex
+    startSecondPassBackfill(s, deps)
+    await g.parked
+    rmSync(join(folder, f))
+    // recall-ipc delete all: the transcripts go, the brain is purged, no lane is taken, nothing is cancelled
+    expect(purgeBrain(s, { mode: 'erase' }).ok).toBe(true)
+    expect(existsSync(join(folder, '.brain'))).toBe(false)
+    g.release()
+    await whenSecondPassSettles()
+    expect(existsSync(join(folder, '.brain'))).toBe(false)
+    expect(secondPassStatus(s)).toMatchObject({ running: false, done: 0, failed: 0, stoppedBecause: 'cancelled' })
+  })
+
+  it('History delete all that lands inside the index lane, after the read and before the write, leaves nothing behind', async () => {
+    const [f] = files(1)
+    await legacy(f)
+    complete.mockRejectedValue(new Error('provider exploded'))
+    let purged = false
+    // ingest's own index lane (indexLock): the purge lands inside it, once the ledger is read and before it is written.
+    deps.updateIndex = (settings, mutate) =>
+      ingestUpdateIndex(settings, (idx) => {
+        mutate(idx)
+        rmSync(join(folder, f))
+        purged = purgeBrain(settings, { mode: 'erase' }).ok
+      })
+    await run()
+    expect(purged).toBe(true)
+    expect(existsSync(join(folder, '.brain'))).toBe(false)
+    expect(secondPassStatus(s)).toMatchObject({ running: false, done: 0, failed: 0, stoppedBecause: 'cancelled' })
+  })
+
+  it('an unattended run keeps its pin inside the maintenance slot: a delete all during the index wait leaves nothing behind', async () => {
+    const [f] = files(1)
+    await legacy(f)
+    complete.mockRejectedValue(new Error('provider exploded'))
+    const g = gatedIndex()
+    deps.updateIndex = g.updateIndex
+    // The scheduler runs unattended work from its own flow, outside the run's async context; this slot models that hop.
+    const slot = new AsyncResource('maintenance-slot')
+    deps.maintenance = (work) => slot.runInAsyncScope(work)
+    startSecondPassBackfill(s, deps, { automatic: true })
+    await vi.waitFor(() => expect(complete).toHaveBeenCalled())
+    await g.parked
+    rmSync(join(folder, f))
+    expect(purgeBrain(s, { mode: 'erase' }).ok).toBe(true)
+    g.release()
+    await whenSecondPassSettles()
+    expect(existsSync(join(folder, '.brain'))).toBe(false)
+    expect(secondPassStatus(s)).toMatchObject({ running: false, done: 0, failed: 0, stoppedBecause: 'cancelled' })
   })
 })

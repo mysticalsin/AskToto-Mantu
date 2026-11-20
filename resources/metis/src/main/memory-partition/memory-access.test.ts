@@ -6,9 +6,12 @@ import {
   followUpMemoryContinues,
   memoryAccess,
   memoryRelRoot,
+  noteStorePurge,
+  pinnedMemoryOpen,
   reconcileMemoryAccess,
   resetMemoryAccessForTests,
   resolveMemoryAccess,
+  runInPartition,
   verifiedMemoryScope
 } from './memory-access'
 import { createMemoryPartitions, type MemoryIdentity } from './memory-partitions'
@@ -100,6 +103,24 @@ describe('memory access', () => {
     t.world.identity = { kind: 'signed-out' }
     reconcileMemoryAccess()
     expect(changes).toEqual([{ from: 'legacy', to: null }])
+  })
+})
+
+describe('store generation', () => {
+  it('a pin from before a store purge no longer holds: its writes are refused as stale, later work writes again', async () => {
+    await runInPartition('legacy', async () => {
+      expect(pinnedMemoryOpen()).toBe(true)
+      expect(() => assertMemoryOpen()).not.toThrow()
+      noteStorePurge()
+      expect(pinnedMemoryOpen()).toBe(false)
+      expect(() => assertMemoryOpen()).toThrowError(
+        expect.objectContaining({ name: 'MemoryClosedError', status: 'stale' })
+      )
+    })
+    // Work pinned after the purge holds; unpinned work has no pin to hold and is not refused.
+    expect(runInPartition('legacy', () => pinnedMemoryOpen())).toBe(true)
+    expect(pinnedMemoryOpen()).toBe(false)
+    expect(() => assertMemoryOpen()).not.toThrow()
   })
 })
 

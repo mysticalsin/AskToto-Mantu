@@ -1,5 +1,14 @@
 import { createHash } from 'node:crypto'
-import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { app, net } from 'electron'
@@ -13,20 +22,28 @@ import * as localRuntime from './local-runtime'
 
 vi.mock('electron')
 vi.mock('../logger', () => ({ auditLog: vi.fn() }))
-vi.mock('./local-runtime', () => ({ getState: () => 'stopped', getActiveModelKey: () => null, start: vi.fn(async () => {}) }))
+vi.mock('./local-runtime', () => ({
+  getState: () => 'stopped',
+  getActiveModelKey: () => null,
+  start: vi.fn(async () => {})
+}))
 vi.mock('./fm-runtime', () => ({}))
 vi.mock('./openai', () => ({ streamOpenAI: vi.fn() }))
 const machine = vi.hoisted(() => ({ ram: 16 * 1024 ** 3, freeDisk: 100 * 1024 ** 3 }))
 vi.mock('node:os', async (original) => ({
-  ...await original<typeof import('node:os')>(), totalmem: () => machine.ram
+  ...(await original<typeof import('node:os')>()),
+  totalmem: () => machine.ram
 }))
 vi.mock('node:fs', async (original) => {
   const fs = await original<typeof import('node:fs')>()
   return {
     ...fs,
     statfsSync: () => ({ bavail: machine.freeDisk, bsize: 1 }),
-    mkdirSync: vi.fn(fs.mkdirSync), rmSync: vi.fn(fs.rmSync),
-    renameSync: vi.fn(fs.renameSync), createWriteStream: vi.fn(fs.createWriteStream), writeFileSync: vi.fn(fs.writeFileSync)
+    mkdirSync: vi.fn(fs.mkdirSync),
+    rmSync: vi.fn(fs.rmSync),
+    renameSync: vi.fn(fs.renameSync),
+    createWriteStream: vi.fn(fs.createWriteStream),
+    writeFileSync: vi.fn(fs.writeFileSync)
   }
 })
 
@@ -35,7 +52,11 @@ const LARGE = 'qwen3.5-4b'
 const WEIGHTS = Buffer.from('synthetic pinned GGUF')
 const PROJECTOR = Buffer.from('synthetic pinned projector')
 const sha = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
-const originals = [COMPACT, LARGE].map((id) => ({ entry: getModel(id), gguf: getModel(id).gguf, mmproj: getModel(id).mmproj }))
+const originals = [COMPACT, LARGE].map((id) => ({
+  entry: getModel(id),
+  gguf: getModel(id).gguf,
+  mmproj: getModel(id).mmproj
+}))
 const fsWrites = [mkdirSync, rmSync, renameSync, createWriteStream, writeFileSync]
 let root: string
 let userData: string
@@ -74,21 +95,28 @@ beforeEach(() => {
   Object.defineProperty(app, 'isPackaged', { configurable: true, value: true })
   originalResources = Object.getOwnPropertyDescriptor(process, 'resourcesPath')
   Object.defineProperty(process, 'resourcesPath', { configurable: true, value: resources })
-  vi.mocked(app.getPath).mockImplementation((name) => name === 'userData' ? userData : join(root, name))
+  vi.mocked(app.getPath).mockImplementation((name) => (name === 'userData' ? userData : join(root, name)))
   machine.ram = 16 * 1024 ** 3
   machine.freeDisk = 100 * 1024 ** 3
   // Tiny real files exercise the production size/hash pipeline, not mocked verification results.
   // Restore the reviewed manifest objects after each test; no weight downloads are performed.
   for (const { entry } of originals) {
     entry.gguf = { bytes: WEIGHTS.length, sha256: sha(WEIGHTS), url: `https://example.invalid/${entry.id}/model.gguf` }
-    entry.mmproj = { bytes: PROJECTOR.length, sha256: sha(PROJECTOR), url: `https://example.invalid/${entry.id}/mmproj.gguf` }
+    entry.mmproj = {
+      bytes: PROJECTOR.length,
+      sha256: sha(PROJECTOR),
+      url: `https://example.invalid/${entry.id}/mmproj.gguf`
+    }
   }
   vi.mocked(net.fetch).mockReset().mockRejectedValue(new Error('synthetic offline device'))
   vi.mocked(localRuntime.start).mockClear()
   clearWriteSpies()
 })
 afterEach(() => {
-  for (const { entry, gguf, mmproj } of originals) { entry.gguf = gguf; entry.mmproj = mmproj }
+  for (const { entry, gguf, mmproj } of originals) {
+    entry.gguf = gguf
+    entry.mmproj = mmproj
+  }
   if (originalResources) Object.defineProperty(process, 'resourcesPath', originalResources)
   else delete (process as { resourcesPath?: string }).resourcesPath
   Object.defineProperty(app, 'isPackaged', { configurable: true, value: false })
@@ -123,7 +151,11 @@ describe('MQA-319: installed compact local model is verified and read-only', () 
     clearWriteSpies()
     const local = SettingsSchema.parse(DEFAULT_SETTINGS).localLlm
     const ensure = vi.fn(ensureLocalModel)
-    expect(local).toMatchObject({ enabled: false, modelId: COMPACT, useFor: { suggest: false, summary: false, vision: false } })
+    expect(local).toMatchObject({
+      enabled: false,
+      modelId: COMPACT,
+      useFor: { suggest: false, summary: false, vision: false }
+    })
     await expect(provisionLocalModel(local, null, ensure)).resolves.toBe(false)
     expect(ensure).not.toHaveBeenCalled()
     expectNoModelWrites()
@@ -134,8 +166,12 @@ describe('MQA-319: installed compact local model is verified and read-only', () 
     clearWriteSpies()
     await ensureLocalRuntimeStarted(COMPACT, true)
     expect(localRuntime.start).toHaveBeenCalledExactlyOnceWith({
-      gguf: paths(resources).gguf, mmproj: paths(resources).mmproj, vision: true,
-      ctxSize: expect.any(Number), parallel: expect.any(Number), gpuLayers: expect.any(Number)
+      gguf: paths(resources).gguf,
+      mmproj: paths(resources).mmproj,
+      vision: true,
+      ctxSize: expect.any(Number),
+      parallel: expect.any(Number),
+      gpuLayers: expect.any(Number)
     })
     expectNoModelWrites()
   })
@@ -149,7 +185,10 @@ describe('MQA-319: installed compact local model is verified and read-only', () 
     expectNoModelWrites()
   })
 
-  it.each(['directory', 'projector'] as const)('fails closed on a missing bundled %s, without using a downloaded copy', async (missing) => {
+  it.each([
+    'directory',
+    'projector'
+  ] as const)('fails closed on a missing bundled %s, without using a downloaded copy', async (missing) => {
     writeModel(userData)
     if (missing === 'projector') {
       writeModel(resources)
@@ -160,12 +199,18 @@ describe('MQA-319: installed compact local model is verified and read-only', () 
     expect(listModels()[0]).toMatchObject({ ready: false, source: 'bundled', unavailableReason: 'invalid-bundle' })
     await expect(ensureLocalModel(COMPACT)).resolves.toBe(false)
     await expect(verifyIntegrity(COMPACT)).rejects.toThrow(/repair|reinstall/i)
-    expect(localModelDownloadState()).toMatchObject({ status: 'failed', error: expect.stringMatching(/repair|reinstall/i) })
+    expect(localModelDownloadState()).toMatchObject({
+      status: 'failed',
+      error: expect.stringMatching(/repair|reinstall/i)
+    })
     expect(localModelDownloadState().error).not.toMatch(/https?:|re-downloaded|connection/i)
     expectNoModelWrites()
   })
 
-  it.each(['gguf', 'mmproj'] as const)('rejects same-size bundled %s corruption and never overwrites resources', async (file) => {
+  it.each([
+    'gguf',
+    'mmproj'
+  ] as const)('rejects same-size bundled %s corruption and never overwrites resources', async (file) => {
     writeModel(resources)
     writeModel(userData)
     const before = Buffer.alloc(file === 'gguf' ? WEIGHTS.length : PROJECTOR.length, 120)
@@ -175,7 +220,9 @@ describe('MQA-319: installed compact local model is verified and read-only', () 
     await expect(verifyIntegrity(COMPACT)).rejects.toThrow(/repair|reinstall/i)
     expect(isDownloaded(COMPACT)).toBe(false)
     expect(listModels(localModelDownloadState())[0]).toMatchObject({
-      source: 'bundled', ready: false, unavailableReason: 'invalid-bundle',
+      source: 'bundled',
+      ready: false,
+      unavailableReason: 'invalid-bundle',
       downloadError: expect.stringMatching(/repair|reinstall/i)
     })
     expect(readFileSync(paths(resources)[file])).toEqual(before)
@@ -217,7 +264,12 @@ describe('MQA-319: installed compact local model is verified and read-only', () 
     writeModel(resources)
     clearWriteSpies()
     stubDownload()
-    const local = SettingsSchema.parse({ ...DEFAULT_SETTINGS, localLlm: { ...DEFAULT_SETTINGS.localLlm, enabled: true, modelId: LARGE } }).localLlm
+    // Settings force local off, so the downloader is exercised directly with the model the profile selected.
+    const selected = SettingsSchema.parse({
+      ...DEFAULT_SETTINGS,
+      localLlm: { ...DEFAULT_SETTINGS.localLlm, modelId: LARGE }
+    }).localLlm
+    const local = { ...selected, enabled: true }
     await expect(provisionLocalModel(local, null, ensureLocalModel)).resolves.toBe(true)
     expect(local.modelId).toBe(LARGE)
     expect(modelPaths(LARGE)).toMatchObject(paths(userData, LARGE))

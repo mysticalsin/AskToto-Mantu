@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events'
 import { describe, expect, it, vi } from 'vitest'
 import { CloudSpeechSegmentEventSchema } from '@shared/cloud-speech'
 import { OWNER_SESSION_IPC } from '@shared/contracts/owner-session'
+import { AUTH_SIGN_IN_CANCEL_IPC } from '@shared/contracts/auth-sign-in-cancel'
 import { ACCOUNT_CHOICE_IPC } from '@shared/connector-account-choice'
 import { CONNECTOR_CONFIRM_IPC } from '@shared/connector-confirm'
 import { CONNECTOR_ACCOUNTS_IPC } from '@shared/connector-accounts'
@@ -52,9 +53,15 @@ vi.mock('../infra/storage/draft-transcript-write-state', async (importOriginal) 
   ...(await importOriginal<typeof import('../infra/storage/draft-transcript-write-state')>()),
   onDraftMeetingFinalizing: vi.fn(() => () => undefined)
 }))
+vi.mock('../features/meeting-participant/service', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../features/meeting-participant/service')>()),
+  bindStandDownToOwnerSession: vi.fn(() => () => undefined)
+}))
 
 import { checkpointAfterDraftSave } from '../features/meetings/transcript-checkpoint-binding'
 import { onDraftMeetingFinalizing } from '../infra/storage/draft-transcript-write-state'
+import { getMeetingParticipantService } from '../features/meeting-participant/runtime'
+import { bindStandDownToOwnerSession } from '../features/meeting-participant/service'
 import { createRelayRevisionTap, segmentEventToRevisionEvent } from '../features/meetings/relay-revision-adapter'
 import { bindOwnerRevocationClosure } from '../features/meetings/session-closure'
 import {
@@ -101,6 +108,7 @@ describe('owner session wiring', () => {
     const { ipcMain } = wire()
     expect(ipcMain.handle.mock.calls.map((call) => call[0])).toEqual([
       OWNER_SESSION_IPC.status,
+      AUTH_SIGN_IN_CANCEL_IPC.cancel,
       ...Object.values(CONNECTOR_ACCOUNTS_IPC),
       ACCOUNT_CHOICE_IPC.current,
       ACCOUNT_CHOICE_IPC.decide,
@@ -134,6 +142,11 @@ describe('owner session wiring', () => {
       ...Object.values(DATA_RIGHTS_IPC)
     ])
     expect(ipcMain.on.mock.calls.map((call) => call[0])).toEqual([ARTIFACT_IPC.dragStart])
+  })
+
+  it('binds the meeting participant stand-down to the owner session', () => {
+    const { wiring } = wire()
+    expect(bindStandDownToOwnerSession).toHaveBeenCalledWith(getMeetingParticipantService(), wiring.ownerSession)
   })
 
   it('boots the local memory partitions with the authority it exposes, before it registers any handler (G19)', () => {
@@ -178,6 +191,7 @@ describe('owner session wiring', () => {
         {
           length:
             3 +
+            Object.values(AUTH_SIGN_IN_CANCEL_IPC).length +
             Object.values(CONNECTOR_ACCOUNTS_IPC).length +
             3 +
             3 +
