@@ -639,9 +639,31 @@ describe('downloadVerified', () => {
         headers: { 'content-length': String(body.length), etag: '"pinned"' }
       })
     }) as unknown as typeof globalThis.fetch
-    await downloadVerified(request(`https://huggingface.co/org/model/resolve/${'a'.repeat(40)}/model.bin`), deps({ fetch }))
+    await downloadVerified(
+      request(`https://huggingface.co/org/model/resolve/${'a'.repeat(40)}/model.bin`),
+      deps({ fetch })
+    )
     expect(readFileSync(join(dir, 'model.bin')).equals(body)).toBe(true)
     expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not keep a followed redirect whose bytes miss the pin', async () => {
+    const wrong = Buffer.from('not the pinned model')
+    const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.redirect === 'manual') throw new Error('Redirect was cancelled')
+      return new Response(wrong, {
+        status: 200,
+        headers: { 'content-length': String(wrong.length) }
+      })
+    }) as unknown as typeof globalThis.fetch
+    const err = await failure(
+      downloadVerified(
+        request(`https://huggingface.co/org/model/resolve/${'b'.repeat(40)}/model.bin`),
+        deps({ fetch }, { maxAttempts: 1 })
+      )
+    )
+    expect(err).toBeInstanceOf(SpeechPackError)
+    expect(existsSync(join(dir, 'model.bin'))).toBe(false)
   })
 
   it('refuses a URL that names a branch before touching the network', async () => {

@@ -112,7 +112,13 @@ import {
   revokedCaptureMessage
 } from './listen-notes'
 import { cloudTrackListeners, isCloudTrackNote, withoutCloudTrackNotes } from './listen-cloud-track'
-import { loadParakeet, noteAfterCapture, resolveStartEngine, whisperFallbackGate } from './listen-engine-fallback'
+import {
+  holdSpeechFiles,
+  loadParakeet,
+  noteAfterCapture,
+  resolveStartEngine,
+  whisperFallbackGate
+} from './listen-engine-fallback'
 import { createOnDeviceSwitch, legacyStartRefusal } from './listen-on-device-switch'
 import type { AudioSource, BrokerStartInput, ListenApi } from './listen-api-types'
 export type { AudioSource, ListenApi } from './listen-api-types'
@@ -1785,8 +1791,6 @@ export function useListen(
             return
           }
           if (engine === 'parakeet') {
-            // Parakeet runs in the MAIN process; free any warm Whisper worker, then require its bundled model.
-            // ANY failure falls back to Whisper so Listen always works.
             if (workerRef.current) {
               workerRef.current.terminate()
               workerRef.current = null
@@ -1797,13 +1801,26 @@ export function useListen(
             const loaded = await loadParakeet(
               window.toto,
               () => captureAdmissionIsOpen(myEpoch),
-              (pct) => setState((s) => ({ ...s, loadingPct: pct }))
+              (pct) => setState((s) => ({ ...s, loadingPct: pct > 0 ? pct : null }))
             )
             if (loaded === 'closed') return
             if (loaded === 'ready') {
               readyRef.current = true
               setState((s) => ({ ...s, ready: true, loading: false, loadingPct: null }))
               pump()
+            } else if (
+              holdSpeechFiles(loaded.failed, {
+                setState,
+                isOpen: () => captureAdmissionIsOpen(myEpoch),
+                bridge: window.toto,
+                onReady: () => {
+                  readyRef.current = true
+                  setState((s) => ({ ...s, ready: true, loading: false, loadingPct: null, error: null }))
+                  pump()
+                }
+              })
+            ) {
+              return
             } else {
               const whisperGate = whisperFallbackGate(enterpriseLiveRef.current)
               if (!whisperGate.ok) {
@@ -2798,9 +2815,6 @@ export function useListen(
 
   useEffect(() => {
     return () => {
-      // Unmount must release hardware synchronously -- stop()'s drain is asynchronously bounded
-      // and would keep running (and re-arm a new workerIdleTimer) after this instance is gone with nothing
-      // left able to cancel it. So this bypasses stop() entirely and tears everything down directly.
       const ownedSession = liveRef.current || stopDrainRef.current !== null
       const brokerCapture = activeBrokerSpeechRef.current?.transport === 'broker-v1'
       const cloudSession = (engineRef.current === 'cloud' || cloudSttFinalizingRef.current) && !brokerCapture
@@ -2847,15 +2861,7 @@ export function useListen(
     }
   }, [closeChannel, disarmNetworkRetry])
 
-  // MQA-285: once Settings has resolved a concrete Whisper choice, prewarm it immediately so Listen
-  // finds ASR already running. No 4s delay, requestIdleCallback, or idle-unload of that hot worker.
-  // Unknown must not guess: App's first render has settings=null, and guessing Whisper there used to
-  // load it before a <=8 GiB fresh profile resolved to Parakeet. Parakeet is intentionally cold until
-  // capture starts: its isolated recognizer is a large native allocation, while start() already begins
-  // capture before engine readiness and queues bounded worklet windows until pump() can consume them.
-  //
-  // MQA-270 (B7) still holds for engine gating: unknown/Parakeet/Apple must not pay for a Whisper worker
-  // at boot. The idle-release half applies only to the deliberately prewarmed concrete Whisper choice.
+  // MQA-285: once Settings has resolved a concrete Whisper choice, prewarm it immediately.
   useEffect(() => {
     if (asrEngine !== 'whisper') return
     // CLOUD_ONLY managed profiles must not boot a local Whisper worker even for prewarm.
@@ -2887,20 +2893,14 @@ export function useListen(
     }
   }, [ensureWorker, getAsrBundled, asrEngine, asrQuality, enterpriseLive])
 
-  // Mid-session spoken-language change (Settings → Audio while listening). The ref update covers every
-  // engine's future reads; only a live Whisper worker needs an explicit nudge — a warm re-init whose
-  // language lands before the worker's already-loaded early return (see whisper.worker.ts).
+  // Mid-session spoken-language change (Settings → Audio while listening).
   const setLanguage = useCallback(
     async (language: string): Promise<void> => {
       if (asrLanguageRef.current === language) return
       asrLanguageRef.current = language
       cloudSttNovaLangRef.current = resolveNova3LanguageQuery(language)
       cloudSttSonioxLangRef.current = resolveSonioxLanguageConfig(language)
-      // A real language change abandons any in-progress Parakeet probe/pin from the previous setting —
-      // mirrors whisper-import.ts's applyInitLanguage delta-reset (and whisper.worker.ts's own
-      // resetLanguageFollow, triggered below by the 'init' message reaching an unchanged-quality warm
-      // worker through its delta path). Applies whether the OLD or the NEW value was 'auto': a real
-      // language change either way must never inherit a stale pin.
+      // A real language change abandons any in-progress Parakeet probe/pin from the previous setting.
       probePinnedRef.current = false
       pinnedLangRef.current = null
       probeWindowCountRef.current = 0

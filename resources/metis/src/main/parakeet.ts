@@ -3,6 +3,7 @@
  * parakeet-asr-host.ts so model construction and decode cannot stall Electron's
  * main loop or collide with another native ONNX runtime on Windows.
  */
+import { existsSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { utilityProcess, type UtilityProcess } from 'electron'
@@ -246,7 +247,11 @@ async function requestHost(
       : async (): Promise<void> => {
           const dir = await modelDir()
           assertCurrentOperation(revision)
-          requestForHost = { ...request, files: modelFiles(dir) }
+          const files = modelFiles(dir)
+          if (!existsSync(files.tokens)) {
+            throw new Error('Parakeet speech files are incomplete. tokens.txt is missing.')
+          }
+          requestForHost = { ...request, files }
         }
   let generation = await activeGeneration(prepareBeforeSpawn, revision)
   assertCurrentOperation(revision)

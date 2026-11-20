@@ -9,8 +9,8 @@ describe('speech file failure is a retry, not a stuck load', () => {
   it('uses the specific sentence and a Retry control', () => {
     expect(SPEECH_FILES_MESSAGE).toBe('Speech files did not download. Check your connection and retry.')
     expect(SPEECH_FILES_MESSAGE).not.toMatch(/\u2014/)
-    expect(copilot).toContain(SPEECH_FILES_MESSAGE)
-    expect(copilot).toMatch(/Retry/)
+    expect(copilot).toContain('SPEECH_FILES_MESSAGE')
+    expect(copilot).toMatch(/>\s*Retry\s*</)
   })
 
   it('does not keep Loading 0% on screen once that failure is known', () => {
