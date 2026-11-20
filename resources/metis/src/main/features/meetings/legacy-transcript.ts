@@ -2,28 +2,41 @@ import { detectLanguage } from '@shared/lang-id'
 import type { TranscriptLine } from '@shared/transcript-line'
 import { parse } from './meeting-document'
 
-/** Decimal 0..999. `Number()` would accept hex, exponents, and empty segments. */
-function decimalMs(part: string): number | undefined {
-  const match = /^(\d{1,3})$/.exec(part)
-  if (!match) return undefined
+/** ASCII digits only. `Number()` would accept hex, exponents, signs, and empty segments. */
+function digitsToInt(text: string): number {
   let value = 0
-  for (const digit of match[1]) value = value * 10 + (digit.charCodeAt(0) - 48)
+  for (const digit of text) value = value * 10 + (digit.charCodeAt(0) - 48)
   return value
 }
 
-/** One `offset_ms` array of 0..999 values. Anything else leaves the clocks alone. */
-function offsetMs(text: string): number[] | undefined {
+/**
+ * One segment of a full offset. `null` means the array is unusable (not 1..8 clean digits, apart from
+ * a longer digit run). `undefined` is that one value over the 8-digit cap, and only that line falls back.
+ */
+function parseOffsetSegment(part: string): number | undefined | null {
+  if (!/^\d+$/.test(part)) return null
+  if (!/^\d{1,8}$/.test(part)) return undefined
+  return digitsToInt(part)
+}
+
+/** One `offset_ms` array. A malformed segment drops the whole array. An over-cap segment is a hole. */
+function offsetMs(text: string): Array<number | undefined> | undefined {
   try {
     const entries = parse(text)?.lines.filter((entry) => /^offset_ms:\s*/i.test(entry)) ?? []
     if (entries.length !== 1) return undefined
     const raw = entries[0].replace(/^offset_ms:\s*/i, '').trim()
     if (!raw.startsWith('[') || !raw.endsWith(']')) return undefined
-    const body = raw.slice(1, -1).trim()
-    if (!body) return []
-    const parts = body.split(',').map((part) => part.trim())
-    const values = parts.map(decimalMs)
-    if (values.some((ms) => ms === undefined)) return undefined
-    return values as number[]
+    const body = raw.slice(1, -1)
+    if (body.trim() === '') return []
+    const values: Array<number | undefined> = []
+    for (const [index, part] of body.split(',').entries()) {
+      // 20c2cca0 wrote `, ` between values. Any other whitespace still rejects the array.
+      const segment = index > 0 && part.startsWith(' ') ? part.slice(1) : part
+      const parsed = parseOffsetSegment(segment)
+      if (parsed === null) return undefined
+      values.push(parsed)
+    }
+    return values
   } catch {
     return undefined
   }
@@ -33,6 +46,7 @@ function offsetMs(text: string): number[] | undefined {
 export function readLegacyTranscript(text: string, startedAt?: number): TranscriptLine[] {
   // Format written by saveMeeting: **[HH:MM:SS] Them:**, **You:**, or an imported recording's **Speaker:**.
   const lines: TranscriptLine[] = []
+  const clockSeconds: number[] = []
   const transcriptMatch = text.match(/^## Full transcript[\r\n]+([\s\S]*)$/m)
   if (transcriptMatch) {
     const body = transcriptMatch[1]
@@ -82,6 +96,7 @@ export function readLegacyTranscript(text: string, startedAt?: number): Transcri
       const lang = detectLanguage(line.text).lang
       if (lang) line.lang = lang
       lines.push(line)
+      clockSeconds.push(digitsToInt(hh) * 3600 + digitsToInt(mm) * 60 + digitsToInt(ss))
     }
   }
 
@@ -89,7 +104,8 @@ export function readLegacyTranscript(text: string, startedAt?: number): Transcri
   if (offsets && offsets.length === lines.length) {
     for (let index = 0; index < lines.length; index++) {
       const offset = offsets[index]
-      if (Math.floor(offset / 1000) !== new Date(lines[index].t).getSeconds()) continue
+      if (offset === undefined) continue
+      if (Math.floor(offset / 1000) !== clockSeconds[index]) continue
       const whole = Math.floor(lines[index].t / 1000) * 1000
       lines[index] = { ...lines[index], t: whole + (offset % 1000) }
     }

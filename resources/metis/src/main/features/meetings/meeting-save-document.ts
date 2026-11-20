@@ -6,10 +6,15 @@ import { savedRevisionFrontmatter } from './transcript-checkpoint-binding'
 
 const yamlSafe = (text: string): string => text.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, ' ')
 
-/** Milliseconds only, 0..999. floor(value/1000) is 0, so a reader applies it only on clock second 00. */
+/** Full local-clock offset, so floor(value/1000) is h*3600+m*60+s. No spaces: the reader rejects them. */
+function fullOffsetMs(t: number): number {
+  const date = new Date(t)
+  return date.getHours() * 3_600_000 + date.getMinutes() * 60_000 + date.getSeconds() * 1_000 + date.getMilliseconds()
+}
+
 function offsetFrontmatter(lines: readonly { t: number }[]): string[] {
-  const offsets = lines.map((line) => new Date(line.t).getMilliseconds())
-  return offsets.some((ms) => ms !== 0) ? [`offset_ms: [${offsets.join(', ')}]`] : []
+  const offsets = lines.map((line) => fullOffsetMs(line.t))
+  return offsets.some((ms) => ms % 1000 !== 0) ? [`offset_ms: [${offsets.join(',')}]`] : []
 }
 
 /** `modesUsed: [a, b]` in order of first use, ids only (non-id characters dropped, deduplicated); absent when none. */

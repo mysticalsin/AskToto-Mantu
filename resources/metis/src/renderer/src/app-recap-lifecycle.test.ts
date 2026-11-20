@@ -456,7 +456,8 @@ describe('actual App live recap lifecycle', () => {
       title: 'Synthetic meeting A speech.',
       mode: 'meeting',
       modesUsed: ['meeting'],
-      startedAt: 100, durationMs: 9000,
+      startedAt: 100,
+      durationMs: 9000,
       lines,
       recap: 'Current partial notes.',
       recapStatus: 'incomplete'
@@ -586,7 +587,8 @@ describe('actual App live recap lifecycle', () => {
         title: 'Synthetic meeting A speech.',
         mode: 'meeting',
         modesUsed: ['meeting'],
-        startedAt: 100, durationMs: 9000,
+        startedAt: 100,
+        durationMs: 9000,
         lines,
         recap: 'Current partial notes.',
         recapStatus: 'incomplete'
@@ -595,7 +597,8 @@ describe('actual App live recap lifecycle', () => {
         title: 'Synthetic meeting A speech.',
         mode: 'meeting',
         modesUsed: ['meeting'],
-        startedAt: 100, durationMs: 9000,
+        startedAt: 100,
+        durationMs: 9000,
         lines,
         recap: 'Current partial notes.',
         recapStatus: 'incomplete'
@@ -619,7 +622,8 @@ describe('actual App live recap lifecycle', () => {
       title: 'Synthetic meeting A speech.',
       mode: 'meeting',
       modesUsed: ['meeting'],
-      startedAt: 100, durationMs: 9000,
+      startedAt: 100,
+      durationMs: 9000,
       lines,
       recap: ''
     })
@@ -701,7 +705,8 @@ describe('actual App live recap lifecycle', () => {
     autosave()
     expect(h.saveTranscript).toHaveBeenCalledTimes(2)
     expect(h.saveTranscript.mock.calls[0]![0]).toMatchObject({
-      startedAt: 100, durationMs: 9000,
+      startedAt: 100,
+      durationMs: 9000,
       lines,
       recap: 'Meeting A summary.',
       recapStatus: 'complete'
@@ -725,7 +730,8 @@ describe('actual App live recap lifecycle', () => {
       title: 'Synthetic meeting A speech.',
       mode: 'meeting',
       modesUsed: ['meeting'],
-      startedAt: 100, durationMs: 9000,
+      startedAt: 100,
+      durationMs: 9000,
       lines,
       recap: ''
     })
@@ -782,7 +788,8 @@ describe('actual App live recap lifecycle', () => {
         title: 'Synthetic meeting B speech.',
         mode: 'meeting',
         modesUsed: ['meeting'],
-        startedAt: 200, durationMs: 9000,
+        startedAt: 200,
+        durationMs: 9000,
         lines: h.context.listen.lines,
         recap: 'Meeting B notes.',
         recapStatus: 'incomplete'
@@ -833,7 +840,8 @@ describe('actual App live recap lifecycle', () => {
         title: 'Synthetic meeting A speech.',
         mode: 'meeting',
         modesUsed: ['meeting'],
-        startedAt: 100, durationMs: 9000,
+        startedAt: 100,
+        durationMs: 9000,
         lines,
         recap: ''
       })

@@ -4,7 +4,7 @@ Head this plan starts from: `09a4f596`. The clock must stay `HH:MM:SS`, the same
 
 ## (1) Old readers ignore the new field
 
-`offset_ms` is one frontmatter line, for example `offset_ms: [0, 500]`. It is not a new key on a transcript line and not a new key on the speech frame.
+`offset_ms` is one frontmatter line, for example `offset_ms: [36000000,36000500]`. It is not a new key on a transcript line and not a new key on the speech frame.
 
 Parsers on `514c24b9`:
 
@@ -19,7 +19,7 @@ What a full rebuild drops: `save-identity.ts` line 30 calls `composeSavedMeeting
 
 ## (2) New readers handle old files
 
-A file from `514c24b9` has no `offset_ms`. The reader uses the clock. A missing fraction is 0 ms. An offset is used only when the array count equals the line count and floor(offset_ms/1000) equals that line's clock seconds. Each stored value is the millisecond remainder, 0 through 999, and each segment must match `/^\d{1,3}$/`. floor(value/1000) is therefore 0, so the guard applies the offset only when that line's clock second is 00. A line on any other second keeps the whole-second clock. A stale or mismatched entry is skipped and that line keeps its clock. `offset_ms` is advisory and unauthenticated. Any future export, seek, or attestation that uses it needs its own review or hash coverage.
+A file from `514c24b9` has no `offset_ms`. The reader uses the clock. A missing fraction is 0 ms. Each stored value is that line's full offset from local midnight, `h*3600000 + m*60000 + s*1000 + ms`. A segment is read with a digit loop and must match `/^\d{1,8}$/`, so the largest value is 99999999. The reader applies an offset only when the array count equals the line count and `floor(offset_ms/1000)` equals that line's total clock seconds `h*3600+m*60+s`. The check is per line. A seconds mismatch, or a value past 8 digits, leaves that line on whole seconds and leaves the other lines alone. A segment that is not decimal digits (empty, a sign, an exponent, hex, a fraction, whitespace, or Unicode digits) makes the array unusable, and every line keeps its clock. `offset_ms` is advisory, unauthenticated, and display-only. Any future export, seek, or attestation that uses it needs its own review or hash coverage.
 
 History and Review still share one measured length. `duration_ms` was already on `514c24b9`. Review uses `reviewDurationSeconds`. History uses `meetingLengthLabel`, which prefers `duration_ms` and otherwise the saved minute count. A 7 second meeting is `0:07` in both. An old file with only `duration_min` still shows minutes.
 
@@ -33,12 +33,14 @@ A full `rewriteSavedMeeting` on `514c24b9` drops `offset_ms`. It does not corrup
 
 Revert the commits that add `offset_ms`. Files written before them still open. Files written with `offset_ms` still open on `514c24b9`, because that build never required the field and the clocks are still `HH:MM:SS`.
 
-Residual, accepted: a full rewrite on `514c24b9` drops `offset_ms`. Sub-second precision on that file is then gone. The lines stay at whole seconds and are not corrupt. Rollback by revert is accepted.
+Residual, accepted: a full rewrite on `514c24b9` drops `offset_ms`. Sub-second precision on that file is then gone. The lines stay at whole seconds and are not corrupt. Rollback by revert is accepted. Lines past about 27.7 hours need more than 8 digits, so they fall back to whole seconds. That precision loss is an accepted residual. `offset_ms` stays advisory, unauthenticated, and display-only.
 
 CONSENSUS:
 
 Devin: AGREED, conditional: (1) a stale offset_ms is never applied: the reader uses an offset only when its count matches the lines AND floor(offset_ms/1000) equals that line's HH:MM:SS seconds; otherwise it falls back to the clock (old-app transcript edits keep frontmatter, so this guard is required), with a red test and a mutant that applies an inconsistent offset; (2) malformed offset_ms (non-numeric, negative, non-array, duplicate key) falls back without throwing, tested; (3) a cross-version test runs the 514c24b9 readMeetingFields/setMeetingField/legacy-transcript/speech-frame code on a head-written file and a full old rewrite falls back to whole seconds; (4) the precision loss on a full old-app rewrite is accepted as a documented residual; rollback by revert accepted. Final AGREED binds to my exact-head verifier PASS on the head that carries (1)-(3).
 
 Sentinel (security): AGREED with notes at 20c2cca06ae55d6642be417b2a5624b0a2eced71, confidence 0.85, bound to commit only. Forged offset_ms is display-only (max 999 ms shift within its own second), ignored by a valid speech frame; no new tamper/provenance gap. Notes F1-F3 folded in.
+
+Fix loop 2, agreed by Devin and Sentinel: `offset_ms` stores each line's full offset, capped at 8 digits, and the seconds guard compares `floor(offset_ms/1000)` with `h*3600+m*60+s`.
 
 `offset_ms` is advisory and unauthenticated. Any future export, seek, or attestation that uses it needs its own review or hash coverage.
