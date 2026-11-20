@@ -133,6 +133,38 @@ describe('createCoachAnalyzeFn', () => {
     expect(t.createStream).not.toHaveBeenCalled()
   })
 
+  it('says why, in plain words, when the on-device model cannot run the check', async () => {
+    const t = build(REPLY, {}, ['local'])
+    const result = await t.analyze(request, signal)
+    expect(result.kind).toBe('unavailable')
+    expect(result).toMatchObject({ kind: 'unavailable' })
+    expect('message' in result ? result.message : '').toMatch(/on-device/i)
+    expect(JSON.stringify(result)).not.toMatch(/\u2014/)
+  })
+
+  it('sends the check to the on-device model when that model is the one that can answer', async () => {
+    const createStream = vi.fn((opts: StreamOpts) => {
+      opts.handlers.onDelta(REPLY)
+      opts.handlers.onDone({})
+      return { abort: () => {} }
+    })
+    const analyze = createCoachAnalyzeFn({
+      getSettings: () => settings({ provider: 'local' }),
+      getApiKey: () => '',
+      getAllowedProviders: () => ['local'],
+      providerBaseUrl: () => '',
+      redactSecrets: (t) => t,
+      createStream: createStream as never,
+      getPolicy: () => null,
+      localCanServe: () => ({ first: true, lastResort: true })
+    } as Parameters<typeof createCoachAnalyzeFn>[0])
+    const result = await analyze(request, signal)
+    expect(result.kind).toBe('ok')
+    expect(createStream).toHaveBeenCalled()
+    expect((createStream.mock.calls[0][0] as StreamOpts).providerId).toBe('local')
+    expect((createStream.mock.calls[0][0] as StreamOpts).model).not.toMatch(/opus/i)
+  })
+
   it('is failed when the reply is not the expected JSON', async () => {
     await expect(build('not json at all').analyze(request, signal)).resolves.toEqual({ kind: 'failed' })
   })

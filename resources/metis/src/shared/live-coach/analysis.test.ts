@@ -159,6 +159,15 @@ describe('schemas', () => {
   })
   it('checks the shape of a result', () => {
     expect(CoachAnalyzeResultSchema.safeParse({ kind: 'unavailable' }).success).toBe(true)
+    const withReason = CoachAnalyzeResultSchema.safeParse({
+      kind: 'unavailable',
+      message: 'The on-device model is not ready, so this check did not run.'
+    })
+    expect(withReason.success).toBe(true)
+    expect(withReason.success && withReason.data).toMatchObject({
+      kind: 'unavailable',
+      message: 'The on-device model is not ready, so this check did not run.'
+    })
     expect(CoachAnalyzeResultSchema.safeParse({ kind: 'ok', output: empty }).success).toBe(true)
     expect(CoachAnalyzeResultSchema.safeParse({ kind: 'ok' }).success).toBe(false)
     expect(CoachAnalyzeResultSchema.safeParse({ kind: 'nope' }).success).toBe(false)

@@ -97,4 +97,18 @@ describe('LiveCoachPanel', () => {
     const out = html(stateOf({ modelAttempted: true, modelAvailable: false }))
     expect(out).toContain('AI checks are off right now. Pace and clarity cues still work.')
   })
+
+  it('shows the plain reason when the on-device model cannot run the check', () => {
+    const reason = 'The on-device model is not ready, so this check did not run.'
+    const out = renderToStaticMarkup(
+      createElement(LiveCoachPanel, {
+        variant: 'dock',
+        state: stateOf({ modelAttempted: true, modelAvailable: false, modelNote: reason }),
+        onDone: vi.fn(),
+        onNotUseful: vi.fn()
+      })
+    )
+    expect(out).toContain(reason)
+    expect(out).not.toMatch(/\u2014/)
+  })
 })

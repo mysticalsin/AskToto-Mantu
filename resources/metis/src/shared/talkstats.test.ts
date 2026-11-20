@@ -47,4 +47,33 @@ describe('talkStats', () => {
     expect(talkStats([])).toEqual({ youShare: null, youWords: 0, themWords: 0, longestMonologueSec: 0, themQuestions: 0 })
     expect(talkStats([line('you', '   ', 0)]).youShare).toBeNull()
   })
+
+  it('counts each person on their own, not as one other side', () => {
+    const s = talkStats([
+      line('you', 'one two', 0),
+      { ...line('them', 'three four five', 5), name: 'Ada' },
+      { ...line('them', 'six', 10), name: 'Bo' }
+    ])
+    expect(s.people).toEqual([
+      { label: 'You', words: 2, share: 2 / 6 },
+      { label: 'Ada', words: 3, share: 3 / 6 },
+      { label: 'Bo', words: 1, share: 1 / 6 }
+    ])
+    expect(s.youShare).toBeCloseTo(2 / 6)
+  })
+
+  it('does not call a missing other side "you spoke 100%"', () => {
+    const s = talkStats([line('you', 'one two three four', 0)], { farSideCaptured: false })
+    expect(s.youWords).toBe(4)
+    expect(s.youShare).toBeNull()
+    expect(s.farSideMissing).toBe(true)
+    expect(s.people).toEqual([])
+  })
+
+  it('still counts a real monologue when the other side was captured and stayed quiet', () => {
+    const s = talkStats([line('you', 'one two three four', 0)], { farSideCaptured: true })
+    expect(s.farSideMissing).toBe(false)
+    expect(s.youShare).toBe(1)
+    expect(s.people).toEqual([{ label: 'You', words: 4, share: 1 }])
+  })
 })

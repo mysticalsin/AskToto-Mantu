@@ -57,6 +57,11 @@ describe('paceSignals share', () => {
     expect(paceSignals(lines, now).youShare5m).toBeCloseTo(0.2, 5)
   })
 
+  it('does not treat a missing other side as you speaking the whole window', () => {
+    const lines = [line('you', now - 60_000, words(50))]
+    expect(paceSignals(lines, now, { farSideCaptured: false }).youShare5m).toBeNull()
+  })
+
   it('does not count unknown speakers or provisional lines', () => {
     const lines = [
       line('you', now - 60_000, words(30)),
