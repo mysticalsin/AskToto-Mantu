@@ -4,6 +4,8 @@ import type { SpeakerScope } from '@shared/speaker-identity-ipc'
 export interface LiveSpeakerLines {
   startedAt(): number | undefined
   rename(from: string, to: string): void
+  /** This is me or Not me: move the lines by the relabel map main answered with. */
+  relabel(relabel: Record<string, string>): void
 }
 
 let current: LiveSpeakerLines | null = null
@@ -26,5 +28,8 @@ export const liveSpeakerLines = {
   },
   rename(from: string, to: string): void {
     current?.rename(from, to)
+  },
+  relabel(relabel: Record<string, string>): void {
+    current?.relabel(relabel)
   }
 }

@@ -123,14 +123,14 @@ describe('keyed transient speaker sessions', () => {
     })
     expect(id.createSession('live:100')).toBe(true)
     const staleLabel = id.labelSessionWindow('live:100', windowFor(0), 'live')
-    const staleOperator = id.observeSessionOperatorWindow('live:100', windowFor(0), 'live')
+    const staleOperator = id.labelSessionMicWindow('live:100', windowFor(0), 'live')
     await Promise.resolve()
 
     expect(id.createSession('live:100')).toBe(true)
     for (const resolve of pending) resolve(embeddingFor(0))
 
     await expect(staleLabel).resolves.toBeNull()
-    await expect(staleOperator).resolves.toBeUndefined()
+    await expect(staleOperator).resolves.toBeNull()
     await expect(id.labelSessionWindow('live:100', windowFor(1), 'live')).resolves.toMatchObject({ name: 'Speaker 1' })
   })
 
@@ -292,7 +292,7 @@ describe('keyed transient speaker sessions', () => {
   it('snapshotting a normal terminal session flushes its qualified operator buffer', async () => {
     const id = makeId()
     expect(id.createSession('live:a')).toBe(true)
-    for (let i = 0; i < 3; i++) await id.observeSessionOperatorWindow('live:a', windowFor(4), 'live')
+    for (let i = 0; i < 3; i++) await id.labelSessionMicWindow('live:a', windowFor(4), 'live')
     expect(id.snapshotSession('live:a')).not.toBeNull()
 
     const fresh = makeId()
@@ -452,5 +452,126 @@ describe('live label merging (SPK round 2)', () => {
     expect(labels.map((l) => l?.confidence)).toEqual(Array(8).fill('high'))
     const forced = await id.labelSessionWindow('live:100', twoSeconds(8), 'live')
     expect(forced).toMatchObject({ name: 'Speaker 1', confidence: 'low' })
+  })
+})
+
+/** Five seconds of the voice on `axis`, long enough that four of them fix the owner after 20 s. */
+function micWindow(axis: number): Float32Array {
+  return new Float32Array(16_000 * 5).fill(axis)
+}
+
+describe('microphone ownership and room voices', () => {
+  it('no voiceprint: the dominant mic cluster is the owner and gets no session label', async () => {
+    const id = makeId()
+    expect(id.createSession('live:a')).toBe(true)
+    for (let i = 0; i < 4; i++) await expect(id.labelSessionMicWindow('live:a', micWindow(0), 'live')).resolves.toBeNull()
+  })
+
+  it('a second same-room voice on the mic gets Speaker N in the loopback numbering, never the owner', async () => {
+    const id = makeId()
+    expect(id.createSession('live:a')).toBe(true)
+    for (let i = 0; i < 5; i++) await id.labelSessionMicWindow('live:a', micWindow(0), 'live')
+    const room = await id.labelSessionMicWindow('live:a', micWindow(1), 'live')
+    expect(room).toMatchObject({ name: 'Speaker 1', source: 'cluster' })
+    expect(room?.echo).toBeUndefined()
+    await expect(id.labelSessionMicWindow('live:a', micWindow(1), 'live')).resolves.toMatchObject({ name: 'Speaker 1' })
+    // The next voice heard on the loopback takes the next number, not a repeat.
+    await expect(id.labelSessionWindow('live:a', windowFor(2), 'live')).resolves.toMatchObject({ name: 'Speaker 2' })
+  })
+
+  it('first mic speaker with less total speech is relabelled Speaker N once the owner is fixed', async () => {
+    const id = makeId()
+    expect(id.createSession('live:a')).toBe(true)
+    await expect(id.labelSessionMicWindow('live:a', micWindow(0), 'live')).resolves.toBeNull()
+    await expect(id.labelSessionMicWindow('live:a', micWindow(1), 'live')).resolves.toMatchObject({ name: 'Speaker 1' })
+    await expect(id.labelSessionMicWindow('live:a', micWindow(1), 'live')).resolves.toMatchObject({ name: 'Speaker 1' })
+    const fixed = await id.labelSessionMicWindow('live:a', micWindow(1), 'live')
+    expect(fixed).toMatchObject({ ownerChange: { toOwner: 'Speaker 1', former: 'Speaker 2' } })
+    await expect(id.labelSessionMicWindow('live:a', micWindow(0), 'live')).resolves.toMatchObject({ name: 'Speaker 2' })
+  })
+
+  it('same-room-3 with an owner print labels the owner from the print, not dominance', async () => {
+    const id = makeId()
+    expect(id.createSession('live:1')).toBe(true)
+    for (let i = 0; i < 3; i++) await id.labelSessionMicWindow('live:1', micWindow(0), 'live')
+    expect(id.snapshotSession('live:1')).not.toBeNull()
+    expect(id.ownerVoiceStatus()).toBe('learned')
+
+    expect(id.createSession('live:2')).toBe(true)
+    await id.labelSessionMicWindow('live:2', micWindow(1), 'live')
+    await expect(id.labelSessionMicWindow('live:2', micWindow(0), 'live')).resolves.toMatchObject({
+      ownerChange: { toOwner: null, former: 'Speaker 1' }
+    })
+    for (let i = 0; i < 6; i++) {
+      await expect(id.labelSessionMicWindow('live:2', micWindow(1), 'live')).resolves.toMatchObject({
+        name: 'Speaker 1'
+      })
+    }
+    await expect(id.labelSessionMicWindow('live:2', micWindow(0), 'live')).resolves.toBeNull()
+  })
+
+  it('mic window matching an active system cluster is bleed and creates no room voice', async () => {
+    const id = makeId()
+    expect(id.createSession('live:a')).toBe(true)
+    for (let i = 0; i < 5; i++) await id.labelSessionMicWindow('live:a', micWindow(0), 'live')
+    await expect(id.labelSessionWindow('live:a', windowFor(3), 'live')).resolves.toMatchObject({ name: 'Speaker 1' })
+    await expect(id.labelSessionMicWindow('live:a', micWindow(3), 'live')).resolves.toBeNull()
+    await expect(id.labelSessionWindow('live:a', windowFor(4), 'live')).resolves.toMatchObject({ name: 'Speaker 2' })
+  })
+
+  it('a room voice can be renamed and keeps its name on the mic', async () => {
+    const id = makeId()
+    expect(id.createSession('live:a')).toBe(true)
+    for (let i = 0; i < 5; i++) await id.labelSessionMicWindow('live:a', micWindow(0), 'live')
+    await id.labelSessionMicWindow('live:a', micWindow(1), 'live')
+    expect(id.renameSessionSpeaker('live:a', 'Speaker 1', 'Jane Doe', false)).toMatchObject({ ok: true })
+    await expect(id.labelSessionMicWindow('live:a', micWindow(1), 'live')).resolves.toMatchObject({ name: 'Jane Doe' })
+  })
+
+  it('This is me confirms the owner cluster so a consented print is written at close', async () => {
+    const run = async (key: string, thisIsMe: boolean) => {
+      const id = makeId()
+      expect(id.createSession(key)).toBe(true)
+      for (let i = 0; i < 4; i++) await id.labelSessionMicWindow(key, micWindow(0), 'live')
+      for (let i = 0; i < 3; i++) await id.labelSessionMicWindow(key, micWindow(1), 'live')
+      if (thisIsMe) {
+        expect(id.markSessionOwner(key, 'Speaker 1')).toEqual({
+          ok: true,
+          change: { toOwner: 'Speaker 1', former: 'Speaker 2' }
+        })
+      }
+      expect(id.snapshotSession(key)).not.toBeNull()
+      return id.ownerVoiceStatus()
+    }
+    // Same voiceprint store for both runs, so the control comes first.
+    expect(await run('live:other', false)).toBe('none')
+    expect(await run('live:own', true)).toBe('learned')
+  })
+
+  it('This is me finds a renamed room voice by the name the lines show', async () => {
+    const id = makeId()
+    expect(id.createSession('live:a')).toBe(true)
+    for (let i = 0; i < 5; i++) await id.labelSessionMicWindow('live:a', micWindow(0), 'live')
+    await id.labelSessionMicWindow('live:a', micWindow(1), 'live')
+    id.renameSessionSpeaker('live:a', 'Speaker 1', 'Jane Doe', false)
+    expect(id.markSessionOwner('live:a', 'Jane Doe')).toEqual({
+      ok: true,
+      change: { toOwner: 'Jane Doe', former: 'Speaker 2' }
+    })
+    expect(id.markSessionOwner('live:a', 'Nobody')).toEqual({ ok: false, reason: 'unknown-speaker' })
+    expect(id.markSessionOwner('live:missing', 'Speaker 1')).toEqual({ ok: false, reason: 'unknown-speaker' })
+  })
+
+  it('Not me turns the owner line into Speaker N', async () => {
+    const id = makeId()
+    expect(id.createSession('live:a')).toBe(true)
+    for (let i = 0; i < 5; i++) await id.labelSessionMicWindow('live:a', micWindow(0), 'live')
+    await id.labelSessionMicWindow('live:a', micWindow(1), 'live')
+    expect(id.markSessionNotOwner('live:a')).toEqual({
+      ok: true,
+      change: { toOwner: 'Speaker 1', former: 'Speaker 2' }
+    })
+    await expect(id.labelSessionMicWindow('live:a', micWindow(0), 'live')).resolves.toMatchObject({ name: 'Speaker 2' })
+    expect(id.markSessionNotOwner('live:missing')).toEqual({ ok: false, reason: 'unknown-speaker' })
   })
 })

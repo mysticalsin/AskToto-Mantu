@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { SpeakerRenameRequest } from '@shared/speaker-identity-ipc'
+import { ownerIdentity } from '@shared/owner-name'
 import type { TranscriptLine } from '@shared/transcript-line'
+import { createSpeakerBackfill } from '../../speaker-backfill'
 import type { SpeakerId, SpeakerSessionPrint } from '../../speaker-id-types'
+import { suggestAttendees } from './attendee-suggestions'
 import type { MeetingPrintsStore } from './meeting-prints'
 import { createSpeakerIdentityService, type SpeakerIdentityDeps } from './service'
 
@@ -80,6 +83,7 @@ function setup(
     return next ? updateTranscript(file, next) : { ok: true }
   }
   const deps: SpeakerIdentityDeps = {
+    ownerLabel: () => 'Tony',
     speakerEnabled: () => over.enabled ?? true,
     saveVoiceprints: () => over.saving ?? true,
     speakerId: () => id,
@@ -144,9 +148,19 @@ describe('renaming in a saved meeting', () => {
     expect(await t.service.rename(saved({ from: 'Speaker 2 (not sure)' }))).toMatchObject({ ok: true, renamedLines: 2 })
   })
 
-  it('never renames the operator lines, whatever their name', async () => {
-    const t = setup({ file: [line('you', 'a', 'Speaker 2'), line('them', 'b', 'Speaker 2')] })
+  it('never renames the owner lines: no name, or the owner name', async () => {
+    const t = setup({
+      file: [line('you', 'a'), line('you', 'bb', 'Tony'), line('them', 'ccc', 'Speaker 2')]
+    })
     expect(await t.service.rename(saved())).toMatchObject({ ok: true, renamedLines: 1 })
+    expect(await t.service.rename(saved({ from: 'Tony' }))).toEqual({ ok: false, reason: 'unknown-speaker' })
+  })
+
+  it('renames the mic lines of a room voice together with the loopback lines of that voice', async () => {
+    const t = setup({ file: [line('you', 'a', 'Speaker 2'), line('them', 'bb', 'Speaker 2'), line('you', 'ccc')] })
+    expect(await t.service.rename(saved())).toMatchObject({ ok: true, renamedLines: 2 })
+    const [, lines] = t.updateTranscript.mock.calls[0] as unknown as [string, TranscriptLine[]]
+    expect(lines.map((l) => l.name)).toEqual(['Jane Doe', 'Jane Doe', undefined])
   })
 
   it('answers unknown-speaker and writes nothing when no line carries that name', async () => {
@@ -300,6 +314,121 @@ describe('suggestions', () => {
     await t.service.suggestions({ kind: 'live', startedAt: STARTED })
     expect(t.updateTranscript).not.toHaveBeenCalled()
     expect(t.afterTranscriptRewrite).not.toHaveBeenCalled()
+  })
+})
+
+const MIC_FILE = [
+  line('you', 'hello'),
+  line('you', 'room one', 'Speaker 2'),
+  line('them', 'x', 'Speaker 1'),
+  line('you', 'room two two', 'Speaker 2'),
+  line('you', 'me again again', 'Tony')
+]
+const SPEAKER_2_TO_OWNER = { 'Speaker 2': 'Tony', '': 'Speaker 3', Tony: 'Speaker 3' }
+
+describe('This is me', () => {
+  it('swaps owner and room labels in a saved meeting and answers with the relabel', async () => {
+    const t = setup({ file: MIC_FILE })
+    const result = await t.service.thisIsMe({ scope: { kind: 'saved', file: '2026-11-01-sync.md' }, label: 'Speaker 2' })
+    expect(result).toEqual({ ok: true, relabel: SPEAKER_2_TO_OWNER })
+    const [file, lines] = t.updateTranscript.mock.calls[0] as unknown as [string, TranscriptLine[]]
+    expect(file).toBe('2026-11-01-sync.md')
+    expect(lines.map((l) => l.name)).toEqual(['Speaker 3', 'Tony', 'Speaker 1', 'Tony', 'Speaker 3'])
+    expect(t.afterTranscriptRewrite).toHaveBeenCalledWith('2026-11-01-sync.md')
+  })
+
+  it('answers unknown-speaker and writes nothing when no mic line carries that label', async () => {
+    const t = setup({ file: MIC_FILE })
+    const scope = { kind: 'saved', file: '2026-11-01-sync.md' } as const
+    expect(await t.service.thisIsMe({ scope, label: 'Speaker 1' })).toEqual({ ok: false, reason: 'unknown-speaker' })
+    expect(t.updateTranscript).not.toHaveBeenCalled()
+  })
+
+  it('in the live meeting asks the session and turns its change into the relabel', async () => {
+    const markSessionOwner = vi.fn(() => ({ ok: true as const, change: { toOwner: 'Speaker 2', former: 'Speaker 3' } }))
+    const t = setup({ id: { markSessionOwner } })
+    const result = await t.service.thisIsMe({ scope: { kind: 'live', startedAt: STARTED }, label: 'Speaker 2' })
+    expect(markSessionOwner).toHaveBeenCalledWith(`live:${STARTED}`, 'Speaker 2')
+    expect(result).toEqual({ ok: true, relabel: SPEAKER_2_TO_OWNER })
+    const gone = setup({ id: { markSessionOwner: vi.fn(() => ({ ok: false as const, reason: 'unknown-speaker' as const })) } })
+    expect(await gone.service.thisIsMe({ scope: { kind: 'live', startedAt: STARTED }, label: 'Speaker 2' })).toEqual({
+      ok: false,
+      reason: 'unknown-speaker'
+    })
+    expect(
+      await setup({ enabled: false }).service.thisIsMe({ scope: { kind: 'live', startedAt: STARTED }, label: 'Speaker 2' })
+    ).toEqual({ ok: false, reason: 'unavailable' })
+  })
+})
+
+describe('Not me', () => {
+  it('turns the owner lines of a saved meeting into the next Speaker N', async () => {
+    const t = setup({ file: MIC_FILE })
+    const result = await t.service.notMe({ scope: { kind: 'saved', file: '2026-11-01-sync.md' } })
+    expect(result).toEqual({ ok: true, relabel: { '': 'Speaker 3', Tony: 'Speaker 3' } })
+    const [, lines] = t.updateTranscript.mock.calls[0] as unknown as [string, TranscriptLine[]]
+    expect(lines.map((l) => l.name)).toEqual(['Speaker 3', 'Speaker 2', 'Speaker 1', 'Speaker 2', 'Speaker 3'])
+  })
+
+  it('answers unknown-speaker when the meeting has no owner lines', async () => {
+    const t = setup({ file: [line('them', 'x', 'Speaker 1'), line('you', 'room', 'Speaker 2')] })
+    expect(await t.service.notMe({ scope: { kind: 'saved', file: '2026-11-01-sync.md' } })).toEqual({
+      ok: false,
+      reason: 'unknown-speaker'
+    })
+    expect(t.updateTranscript).not.toHaveBeenCalled()
+  })
+
+  it('in the live meeting asks the session and turns its change into the relabel', async () => {
+    const markSessionNotOwner = vi.fn(() => ({ ok: true as const, change: { toOwner: null, former: 'Speaker 1' } }))
+    const t = setup({ id: { markSessionNotOwner } })
+    expect(await t.service.notMe({ scope: { kind: 'live', startedAt: STARTED } })).toEqual({
+      ok: true,
+      relabel: { '': 'Speaker 1', Tony: 'Speaker 1' }
+    })
+    expect(markSessionNotOwner).toHaveBeenCalledWith(`live:${STARTED}`)
+  })
+})
+
+describe('the typed owner name', () => {
+  it('backfill and attendee suggestions use the typed owner name', async () => {
+    const owner = ownerIdentity({ profile: { name: ' Tony Ray ' } }, { email: 'tony@example.test' })
+    const suggestions = await suggestAttendees(
+      {
+        eventsAt: async () => [
+          { start: STARTED - 1_000, end: STARTED + 1_000, attendees: [{ name: 'Tony Ray' }, { name: 'Jane Doe' }] }
+        ],
+        operator: () => owner
+      },
+      STARTED
+    )
+    expect(suggestions).toEqual({ source: 'calendar', names: ['Jane Doe'] })
+
+    const lines = [line('you', 'hello there'), line('you', 'room voice speaking', 'Speaker 2')]
+    const written: TranscriptLine[][] = []
+    const backfill = createSpeakerBackfill({
+      requireAuth: () => true,
+      getSettings: () => ({ speakerId: { enabled: true } }) as never,
+      speakerEnabled: () => true,
+      safeMeetingBasename: (file) => file,
+      recallRead: async () => ({ ok: true, lines, startedAt: STARTED }),
+      fetchTeamsTranscript: async () => ({ entries: [] }),
+      operatorName: () => owner.name,
+      speakerId: () => ({}) as SpeakerId,
+      existingSpeakerId: () => null,
+      audit: vi.fn(),
+      updateTranscript: async (_settings, _file, transform) => {
+        const next = transform(lines)
+        if (next) written.push(next)
+        return { ok: true }
+      },
+      meetingPath: (_settings, file) => file,
+      enqueueIngest: async () => undefined,
+      warn: vi.fn(),
+      logFailure: vi.fn()
+    })
+    await expect(backfill('2026-11-01-sync.md')).resolves.toEqual({ ok: true, named: 1 })
+    expect(written[0].map((l) => l.name)).toEqual(['Tony Ray', 'Speaker 2'])
   })
 })
 

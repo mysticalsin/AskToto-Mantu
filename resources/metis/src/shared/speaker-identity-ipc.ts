@@ -10,7 +10,9 @@ export const SPEAKER_IDENTITY_IPC = {
   suggestions: 'speaker-identity:suggestions',
   profiles: 'speaker-identity:profiles',
   deleteProfile: 'speaker-identity:delete-profile',
-  forgetAll: 'speaker-identity:forget-all'
+  forgetAll: 'speaker-identity:forget-all',
+  thisIsMe: 'speaker-identity:this-is-me',
+  notMe: 'speaker-identity:not-me'
 } as const
 
 export const SPEAKER_NAME_MAX = 80
@@ -56,6 +58,22 @@ export type SpeakerRenameRequest = z.infer<typeof SpeakerRenameRequestSchema>
 
 export const SpeakerSuggestionsRequestSchema = z.object({ scope: SpeakerScopeSchema }).strict()
 export type SpeakerSuggestionsRequest = z.infer<typeof SpeakerSuggestionsRequestSchema>
+
+/** "This is me" on a voice the lines show as `label`. */
+export const SpeakerThisIsMeRequestSchema = z
+  .object({ scope: SpeakerScopeSchema, label: z.string().min(1).max(SPEAKER_NAME_MAX) })
+  .strict()
+export type SpeakerThisIsMeRequest = z.infer<typeof SpeakerThisIsMeRequestSchema>
+
+/** "Not me" on the owner's lines. */
+export const SpeakerNotMeRequestSchema = z.object({ scope: SpeakerScopeSchema }).strict()
+export type SpeakerNotMeRequest = z.infer<typeof SpeakerNotMeRequestSchema>
+
+/** `relabel` maps the line names as shown now to the names the lines take: the owner's lines carry no name or the
+ *  owner's name, which the empty string stands for on the left. Applied to the lines of the screen that asked. */
+export type SpeakerOwnerResult =
+  | { ok: true; relabel: Record<string, string> }
+  | { ok: false; reason: 'invalid' | 'unavailable' | 'unknown-speaker' | 'failed' }
 
 export const SpeakerDeleteProfileRequestSchema = z.object({ name: z.string().min(1).max(SPEAKER_NAME_MAX) }).strict()
 

@@ -1,5 +1,6 @@
 /** The public shapes of speaker-id.ts, in their own file so the implementation stays under its size cap. */
 import type { SpeakerEmbeddingOwner } from './speaker-embedding-protocol'
+import type { OwnerChange } from './speaker-mic-owner'
 
 export interface SpeakerLabel {
   name: string
@@ -19,6 +20,8 @@ export interface SpeakerLabel {
   others?: Array<{ name: string; speechMs: number }>
   /** Absorbed label -> surviving label for clusters the session merged since the last label it returned. */
   relabel?: Record<string, string>
+  /** A microphone window that fixed who the owner is: the lines already shown must move (see OwnerChange). */
+  ownerChange?: OwnerChange
 }
 
 declare const speakerEnrollmentSnapshotBrand: unique symbol
@@ -34,6 +37,8 @@ export interface SpeakerSessionPrint {
   windows: number
   embeddings: Float32Array[]
 }
+
+export type SpeakerOwnerOutcome = { ok: true; change: OwnerChange } | { ok: false; reason: 'unknown-speaker' }
 
 export interface SpeakerRenameOutcome {
   ok: boolean
@@ -99,6 +104,18 @@ export interface SpeakerId {
     samples: Float32Array,
     owner: SpeakerEmbeddingOwner
   ) => Promise<void>
+  /** One microphone window of a live meeting. Null for the owner's own voice and for the loopback bleeding through;
+   *  a label (with `echo` unset) for another voice in the room, carrying `ownerChange` when this window fixed who the
+   *  owner is and earlier lines must move. */
+  labelSessionMicWindow: (
+    sessionKey: string,
+    samples: Float32Array,
+    owner: SpeakerEmbeddingOwner
+  ) => Promise<SpeakerLabel | null>
+  /** "This is me" on a room voice (by the label the lines show) of a live meeting. */
+  markSessionOwner: (sessionKey: string, label: string) => SpeakerOwnerOutcome
+  /** "Not me" on the owner's lines of a live meeting. */
+  markSessionNotOwner: (sessionKey: string) => SpeakerOwnerOutcome
   finalizeSessionByKey: (sessionKey: string) => Map<string, string>
   /** Close-time merge of a live meeting at the first-pass threshold. Never renumbers: returns every absorbed ->
    *  surviving label the session produced (live merges included), empty for an unknown key. */

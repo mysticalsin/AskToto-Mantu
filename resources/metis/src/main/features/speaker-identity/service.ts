@@ -9,12 +9,15 @@ import { splitUnsureSuffix, remapTranscriptSpeakerNames } from '@shared/speaker-
 import {
   validateSpeakerName,
   type SpeakerDeleteResult,
+  type SpeakerNotMeRequest,
+  type SpeakerOwnerResult,
   type SpeakerProfilesResult,
   type SpeakerRememberBlocked,
   type SpeakerRenameRequest,
   type SpeakerRenameResult,
   type SpeakerScope,
-  type SpeakerSuggestions
+  type SpeakerSuggestions,
+  type SpeakerThisIsMeRequest
 } from '@shared/speaker-identity-ipc'
 import type { TranscriptLine } from '@shared/transcript-line'
 import type { SpeakerId } from '../../speaker-id-types'
@@ -25,6 +28,8 @@ export interface SpeakerIdentityDeps {
   speakerEnabled(): boolean
   /** True while the user has opted in to saving voiceprints. */
   saveVoiceprints(): boolean
+  /** The label the owner's own lines carry: the typed profile name, else "You". */
+  ownerLabel(): string
   /** The speaker identifier, built on first use. */
   speakerId(): SpeakerId
   /** The speaker identifier only if it already exists. */
@@ -45,6 +50,8 @@ export interface SpeakerIdentityDeps {
 
 export interface SpeakerIdentityService {
   rename(request: SpeakerRenameRequest): Promise<SpeakerRenameResult>
+  thisIsMe(request: SpeakerThisIsMeRequest): Promise<SpeakerOwnerResult>
+  notMe(request: SpeakerNotMeRequest): Promise<SpeakerOwnerResult>
   suggestions(scope: SpeakerScope): Promise<SpeakerSuggestions>
   profiles(): Promise<SpeakerProfilesResult>
   deleteProfile(name: string): Promise<SpeakerDeleteResult>
@@ -133,6 +140,14 @@ export function createSpeakerIdentityService(deps: SpeakerIdentityDeps): Speaker
       } catch {
         return { ok: false, reason: 'failed' }
       }
+    },
+
+    async thisIsMe() {
+      return { ok: false, reason: 'unavailable' }
+    },
+
+    async notMe() {
+      return { ok: false, reason: 'unavailable' }
     },
 
     async suggestions(scope) {

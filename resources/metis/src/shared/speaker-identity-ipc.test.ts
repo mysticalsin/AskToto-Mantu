@@ -17,8 +17,8 @@ const rename = (over: Record<string, unknown> = {}): unknown => ({
 })
 
 describe('speaker identity channels', () => {
-  it('names five channels under one prefix', () => {
-    expect(Object.values(SPEAKER_IDENTITY_IPC)).toHaveLength(5)
+  it('names seven channels under one prefix', () => {
+    expect(Object.values(SPEAKER_IDENTITY_IPC)).toHaveLength(7)
     for (const channel of Object.values(SPEAKER_IDENTITY_IPC)) expect(channel).toMatch(/^speaker-identity:/)
   })
 })

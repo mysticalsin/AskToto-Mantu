@@ -9,6 +9,8 @@ function register(over: { requireAuth?: () => boolean; assertMainWindow?: () => 
   const handlers = new Map<string, Handler>()
   const service: SpeakerIdentityService = {
     rename: vi.fn(async () => ({ ok: true as const, renamedLines: 2, remembered: false })),
+    thisIsMe: vi.fn(async () => ({ ok: true as const, relabel: { 'Speaker 2': 'You' } })),
+    notMe: vi.fn(async () => ({ ok: true as const, relabel: { '': 'Speaker 2' } })),
     suggestions: vi.fn(async () => ({ source: 'calendar' as const, names: ['Jane Doe'] })),
     profiles: vi.fn(async () => ({ ok: true as const, profiles: [{ name: 'Jane Doe', samples: 3 }] })),
     deleteProfile: vi.fn(async () => ({ ok: true as const, removed: 1 })),
@@ -33,8 +35,28 @@ const rename = {
 const call = (t: ReturnType<typeof register>, channel: string, raw?: unknown) => t.handlers.get(channel)!({}, raw)
 
 describe('speaker identity IPC', () => {
-  it('registers exactly the five channels', () => {
+  it('registers exactly the seven channels', () => {
     expect([...register().handlers.keys()].sort()).toEqual(Object.values(SPEAKER_IDENTITY_IPC).sort())
+  })
+
+  it('This is me and Not me validate their payloads, need a signed-in window and reach the service', async () => {
+    const t = register()
+    const scope = rename.scope
+    expect(await call(t, SPEAKER_IDENTITY_IPC.thisIsMe, { scope, label: 'Speaker 2' })).toEqual({
+      ok: true,
+      relabel: { 'Speaker 2': 'You' }
+    })
+    expect(await call(t, SPEAKER_IDENTITY_IPC.notMe, { scope })).toEqual({ ok: true, relabel: { '': 'Speaker 2' } })
+    expect(t.service.thisIsMe).toHaveBeenCalledWith({ scope, label: 'Speaker 2' })
+    expect(t.service.notMe).toHaveBeenCalledWith({ scope })
+    expect(await call(t, SPEAKER_IDENTITY_IPC.thisIsMe, { scope })).toEqual({ ok: false, reason: 'invalid' })
+    expect(await call(t, SPEAKER_IDENTITY_IPC.notMe, { scope, label: 'x' })).toEqual({ ok: false, reason: 'invalid' })
+    const out = register({ requireAuth: () => false })
+    expect(await call(out, SPEAKER_IDENTITY_IPC.thisIsMe, { scope, label: 'Speaker 2' })).toEqual({
+      ok: false,
+      reason: 'unavailable'
+    })
+    expect(out.service.thisIsMe).not.toHaveBeenCalled()
   })
 
   it('every channel asserts the main window first and refuses other senders before any work', async () => {

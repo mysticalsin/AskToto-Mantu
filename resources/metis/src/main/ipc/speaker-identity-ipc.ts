@@ -3,8 +3,11 @@ import {
   SPEAKER_IDENTITY_IPC,
   SpeakerDeleteProfileRequestSchema,
   SpeakerRenameRequestSchema,
+  SpeakerNotMeRequestSchema,
   SpeakerSuggestionsRequestSchema,
+  SpeakerThisIsMeRequestSchema,
   type SpeakerDeleteResult,
+  type SpeakerOwnerResult,
   type SpeakerProfilesResult,
   type SpeakerRenameResult,
   type SpeakerSuggestions
@@ -24,7 +27,7 @@ const INVALID = { ok: false, reason: 'invalid' } as const
 const NO_SUGGESTIONS: SpeakerSuggestions = { source: 'none', names: [] }
 
 /**
- * Rename, suggestions and the saved voices list. Every channel is sender-validated before anything else. Rename and
+ * Rename, This is me, Not me, suggestions and the saved voices list. Every channel is sender-validated before anything else. Rename and
  * suggestions answer a signed-out window with nothing; listing and deleting saved voices is local only and works
  * signed out. Payloads are strict; refusals say why in one word and never echo the payload.
  */
@@ -35,6 +38,18 @@ export function registerSpeakerIdentityIpc(deps: SpeakerIdentityIpcDeps): void {
     if (!deps.requireAuth()) return UNAVAILABLE
     const parsed = SpeakerRenameRequestSchema.safeParse(raw)
     return parsed.success ? service.rename(parsed.data) : INVALID
+  })
+  ipcMain.handle(SPEAKER_IDENTITY_IPC.thisIsMe, async (event, raw: unknown): Promise<SpeakerOwnerResult> => {
+    deps.assertMainWindow(event)
+    if (!deps.requireAuth()) return UNAVAILABLE
+    const parsed = SpeakerThisIsMeRequestSchema.safeParse(raw)
+    return parsed.success ? service.thisIsMe(parsed.data) : INVALID
+  })
+  ipcMain.handle(SPEAKER_IDENTITY_IPC.notMe, async (event, raw: unknown): Promise<SpeakerOwnerResult> => {
+    deps.assertMainWindow(event)
+    if (!deps.requireAuth()) return UNAVAILABLE
+    const parsed = SpeakerNotMeRequestSchema.safeParse(raw)
+    return parsed.success ? service.notMe(parsed.data) : INVALID
   })
   ipcMain.handle(SPEAKER_IDENTITY_IPC.suggestions, async (event, raw: unknown): Promise<SpeakerSuggestions> => {
     deps.assertMainWindow(event)

@@ -24,7 +24,8 @@ export function useSpeakerRenames(
           next.forEach((line, i) => line !== before[i] && labelCommittedLine(startedAtRef.current, line))
           linesRef.current = next
           setLines(next)
-        }
+        },
+        relabel: () => undefined
       }),
     [linesRef, setLines, startedAtRef]
   )

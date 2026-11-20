@@ -54,7 +54,7 @@ const onDisk = (user: string): { owner: { centroid: number[] } | null; legacy: A
 /** The consenting owner is the only mic voice of a meeting: the owner's print is learned at close. */
 async function learnOwner(id: ReturnType<typeof setup>['id'], axis: number): Promise<void> {
   id.createSession('live:own')
-  for (let i = 0; i < 3; i++) await id.observeSessionOperatorWindow('live:own', win(axis), 'live')
+  for (let i = 0; i < 3; i++) await id.labelSessionMicWindow('live:own', win(axis), 'live')
   id.snapshotSession('live:own')
 }
 

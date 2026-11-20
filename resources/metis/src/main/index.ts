@@ -204,7 +204,7 @@ import { registerHistoryTraceIpc } from './ipc/history-trace-ipc'
 import { configureSidecarRegistry, createSidecarRegistry } from './infra/process/registry'
 import { runBootSidecarReaper } from './infra/process/reaper'
 import { startAvailableMemorySampler } from './infra/scheduler/memory-sampler'
-import { createSpeakerId, type SpeakerEnrollmentSnapshot, type SpeakerId, type SpeakerLabel } from './speaker-id'
+import { createSpeakerId, type SpeakerEnrollmentSnapshot, type SpeakerId } from './speaker-id'
 import { releaseSpeakerEmbedding, killSpeakerEmbeddingHostForQuit } from './speaker-embedding-client'
 import {
   clampAxis,
@@ -538,63 +538,20 @@ function disposeImportSpeakers(attempt: ImportSpeakerAttempt): void {
   disposeSpeakerKey(owner.key)
 }
 
-/** Apply the Speaker Intelligence privacy policy without constructing the lazy identifier. Turning the
- *  feature off invalidates every token/continuation and drops transient buffers without persisting them.
- *  The active recording identity remains solely so its later keyed Stop can release capture resources. */
-function applySpeakerIdPolicy(enabled: boolean): boolean {
-  if (!enabled) {
+configureSpeakerFeed({
+  getSettings,
+  setSettings,
+  publicSettings,
+  speakerId: getSpeakerId,
+  existingSpeakerId: () => speakerIdInstance,
+  clearSpeakerOwners: () => {
     liveSpeakerReceipts.clear()
     importSpeakerOwners.clear()
-    speakerIdInstance?.discardSession()
-  }
-  speakerWiring.sweepMeetingPrints() // kept meeting voice data goes the moment identification or saving is off
-  return enabled
-}
-
-function speakerIdProcessingEnabled(): boolean {
-  return applySpeakerIdPolicy(getSettings().speakerId.enabled)
-}
-
-/** Settings wrappers keep both renderer writes and managed-config reads on the same revocation path. */
-function setSettingsWithSpeakerPolicy(patch: Parameters<typeof setSettings>[0]): ReturnType<typeof setSettings> {
-  const settings = setSettings(patch)
-  applySpeakerIdPolicy(settings.speakerId.enabled)
-  return settings
-}
-
-function publicSettingsWithSpeakerPolicy(): ReturnType<typeof publicSettings> {
-  const settings = publicSettings()
-  applySpeakerIdPolicy(settings.speakerId.enabled)
-  return settings
-}
-
-/** Keyed Speaker Intelligence label lookup. A null/unadmitted key returns before settings/profile/native
- *  work, and every failure degrades to no name so transcription remains authoritative. */
-async function labelThemAudio(
-  samples: Float32Array,
-  key: string | null,
-  owner: 'live' | 'import'
-): Promise<SpeakerLabel | null> {
-  if (!key || !speakerIdProcessingEnabled()) return null
-  try {
-    const label = await getSpeakerId().labelSessionWindow(key, samples, owner)
-    return speakerIdProcessingEnabled() ? label : null
-  } catch (error) {
-    warnSpeakerFailure('labeling failed', error)
-    return null
-  }
-}
-
-/** Keyed operator observation; capture callers pass only an admitted live key. */
-async function observeOperatorAudio(samples: Float32Array, key: string | null): Promise<void> {
-  if (!key || !speakerIdProcessingEnabled()) return
-  try {
-    await getSpeakerId().observeSessionOperatorWindow(key, samples, 'live')
-    speakerIdProcessingEnabled()
-  } catch (error) {
-    warnSpeakerFailure('operator observation failed', error)
-  }
-}
+  },
+  sweepMeetingPrints: () => speakerWiring.sweepMeetingPrints(),
+  ownerLabel: () => ownerLabel(getSettings()),
+  warn: warnSpeakerFailure
+})
 
 // --- End speaker session ownership ---
 import { buildPrewarmMessages } from './llm/prewarm'
@@ -996,7 +953,16 @@ import { ThinkStripper } from './llm/think-strip'
 import { redactSecrets } from '@shared/redact'
 import { isSafeAccelerator } from '@shared/accelerator'
 import { formatResetPhrase } from '@shared/reset-time'
+import { ownerLabel } from '@shared/owner-name'
 import { toSpeakerFeedLabel } from '@shared/speaker-label-wire'
+import {
+  configureSpeakerFeed,
+  labelMicAudio,
+  labelThemAudio,
+  publicSettingsWithSpeakerPolicy,
+  setSettingsWithSpeakerPolicy,
+  speakerIdProcessingEnabled
+} from './lifecycle/speaker-feed'
 import { createSpeakerIdentityWiring, speakerPolicyGates } from './lifecycle/speaker-identity-wiring'
 import { refineSavedSpeakerLabels } from './speaker-refine'
 import { freezeAsciiUserAgent } from './app-user-agent'
@@ -7025,7 +6991,8 @@ function registerIpc(): void {
       if (label?.echo) return { text: '', echo: true }
       if (text && label) return { text, ...toSpeakerFeedLabel(label) }
     } else if (p.speaker === 'you') {
-      await observeOperatorAudio(p.samples, speakerKey)
+      const label = await labelMicAudio(p.samples, speakerKey) // another voice in the room; null for the owner
+      if (text && label) return { text, ...toSpeakerFeedLabel(label) }
     }
     return { text }
   })
@@ -7050,7 +7017,8 @@ function registerIpc(): void {
       if (label?.echo) return { text: '', echo: true } // see parakeetFeed's identical echo-defense comment above
       if (text && label) return { text, ...toSpeakerFeedLabel(label) }
     } else if (p.speaker === 'you') {
-      await observeOperatorAudio(p.samples, speakerKey)
+      const label = await labelMicAudio(p.samples, speakerKey)
+      if (text && label) return { text, ...toSpeakerFeedLabel(label) }
     }
     return { text }
   })
@@ -7201,7 +7169,8 @@ function registerIpc(): void {
       if (label?.echo) return { echo: true as const }
       if (label) return toSpeakerFeedLabel(label)
     } else if (p.speaker === 'you') {
-      await observeOperatorAudio(p.samples, speakerKey)
+      const label = await labelMicAudio(p.samples, speakerKey)
+      if (label) return toSpeakerFeedLabel(label)
     }
     return {}
   })

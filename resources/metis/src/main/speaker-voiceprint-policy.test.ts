@@ -82,7 +82,7 @@ async function flush(): Promise<void> {
 /** One meeting: the mic windows, then the THEM windows, in the order given. Returns the THEM labels. */
 async function hold(id: SpeakerId, key: string, voices: { mic?: number[]; them?: number[] }) {
   expect(id.createSession(key)).toBe(true)
-  for (const axis of voices.mic ?? []) await id.observeSessionOperatorWindow(key, windowFor(axis), 'live')
+  for (const axis of voices.mic ?? []) await id.labelSessionMicWindow(key, windowFor(axis), 'live')
   const labels = []
   for (const axis of voices.them ?? []) labels.push(await id.labelSessionWindow(key, windowFor(axis), 'live'))
   return labels

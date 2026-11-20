@@ -6,6 +6,7 @@
 import { join } from 'node:path'
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { app } from 'electron'
+import { ownerLabel } from '@shared/owner-name'
 import { effectiveSpeakerPolicy } from '@shared/speaker-settings'
 import type { TranscriptLine } from '@shared/transcript-line'
 import { authStatus, getGraphToken, requireAuth } from '../auth'
@@ -93,6 +94,7 @@ export function createSpeakerIdentityWiring(deps: SpeakerIdentityWiringDeps) {
   }
 
   const service = createSpeakerIdentityService({
+    ownerLabel: () => ownerLabel(getSettings()),
     speakerEnabled: deps.speakerEnabled,
     saveVoiceprints,
     speakerId: deps.speakerId,

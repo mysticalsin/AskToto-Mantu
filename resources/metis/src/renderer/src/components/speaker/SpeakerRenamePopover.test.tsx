@@ -20,7 +20,9 @@ beforeEach(() => {
     getSpeakerSuggestions: vi.fn(async () => ({ source: 'calendar', names: ['Jane Doe', 'Alex Test'] })),
     getSettings: vi.fn(async () => ({ speakerId: { enabled: true, saveVoiceprints: false } })),
     setSettings: vi.fn(async () => ({})),
-    renameSpeaker: vi.fn(async () => ({ ok: true, renamedLines: 0, remembered: false }))
+    renameSpeaker: vi.fn(async () => ({ ok: true, renamedLines: 0, remembered: false })),
+    speakerThisIsMe: vi.fn(async () => ({ ok: true, relabel: { 'Speaker 2': 'Tony', '': 'Speaker 3' } })),
+    speakerNotMe: vi.fn(async () => ({ ok: true, relabel: { '': 'Speaker 3' } }))
   }
   vi.stubGlobal('window', { toto })
 })
@@ -248,6 +250,53 @@ describe('the rename popover', () => {
   })
 })
 
+describe('This is me and Not me', () => {
+  const textButton = (m: Popover, label: string): El =>
+    one(m, (e) => e.type === TextButton && e.props.children === label, `${label} button`)
+
+  it('This is me on a room voice marks it as you and hands the relabel to the screen', async () => {
+    const p = { ...props(), mic: true, onRelabel: vi.fn() }
+    const m = mountComponent(SpeakerRenamePopover, p)
+    await m.settle()
+    textButton(m, SPEAKER_COPY.thisIsMe).props.onClick()
+    await m.settle()
+    expect(toto.speakerThisIsMe).toHaveBeenCalledWith({ scope: SCOPE, label: 'Speaker 2' })
+    expect(p.onRelabel).toHaveBeenCalledWith({ 'Speaker 2': 'Tony', '': 'Speaker 3' })
+    expect(m.text()).toContain(SPEAKER_COPY.thisIsMeDone)
+    expect(toto.renameSpeaker).not.toHaveBeenCalled()
+  })
+
+  it('on the owner line shows Not me alone, and marks the voice as another speaker', async () => {
+    const p = { ...props(), owner: true, from: 'Tony', onRelabel: vi.fn() }
+    const m = mountComponent(SpeakerRenamePopover, p)
+    await m.settle()
+    expect(m.all().filter((e) => e.type === 'input')).toHaveLength(0)
+    expect(m.all().filter((e) => e.type === TextButton && e.props.children === SPEAKER_COPY.thisIsMe)).toHaveLength(0)
+    textButton(m, SPEAKER_COPY.notMe).props.onClick()
+    await m.settle()
+    expect(toto.speakerNotMe).toHaveBeenCalledWith({ scope: SCOPE })
+    expect(p.onRelabel).toHaveBeenCalledWith({ '': 'Speaker 3' })
+    expect(m.text()).toContain(SPEAKER_COPY.notMeDone)
+  })
+
+  it('a them line has no This is me', async () => {
+    const m = mountComponent(SpeakerRenamePopover, props())
+    await m.settle()
+    expect(m.all().filter((e) => e.type === TextButton && e.props.children === SPEAKER_COPY.thisIsMe)).toHaveLength(0)
+  })
+
+  it('a refusal shows the failure note and changes no lines', async () => {
+    toto.speakerThisIsMe.mockResolvedValueOnce({ ok: false, reason: 'unknown-speaker' })
+    const p = { ...props(), mic: true, onRelabel: vi.fn() }
+    const m = mountComponent(SpeakerRenamePopover, p)
+    await m.settle()
+    textButton(m, SPEAKER_COPY.thisIsMe).props.onClick()
+    await m.settle()
+    expect(m.text()).toContain(SPEAKER_COPY.unknownSpeaker)
+    expect(p.onRelabel).not.toHaveBeenCalled()
+  })
+})
+
 const line = (over: Partial<TranscriptLine> = {}): TranscriptLine => ({
   speaker: 'them',
   text: 'hello',
@@ -275,9 +324,9 @@ describe('the speaker chip', () => {
     expect(one(m, (e) => e.type === 'button', 'chip button').props.title).toBe(SPEAKER_COPY.chipTooltip)
   })
 
-  it('leaves the operator line and a line with no voice name as plain text', () => {
+  it('offers the owner line as a button for Not me, and leaves a line with no voice name as plain text', () => {
     const you = chip(line({ speaker: 'you', name: undefined }))
-    expect(you.byType('button')).toHaveLength(0)
+    expect(one(you, (e) => e.type === 'button', 'chip button').props.title).toBe(SPEAKER_COPY.ownerChipTooltip)
     expect(you.text()).toBe('Tony')
     const unnamed = chip(line({ name: undefined }))
     expect(unnamed.byType('button')).toHaveLength(0)

@@ -647,6 +647,15 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
       if (!session) return Promise.resolve()
       return observeInSession(session, () => sessions.get(sessionKey) === session, samples, owner)
     },
+    labelSessionMicWindow: async (sessionKey, samples, owner) => {
+      if (!validSessionKey(sessionKey)) return null
+      const session = sessions.get(sessionKey)
+      if (!session) return null
+      await observeInSession(session, () => sessions.get(sessionKey) === session, samples, owner)
+      return null
+    },
+    markSessionOwner: () => ({ ok: false, reason: 'unknown-speaker' }),
+    markSessionNotOwner: () => ({ ok: false, reason: 'unknown-speaker' }),
     finalizeSessionByKey: (sessionKey) => {
       if (!validSessionKey(sessionKey)) return new Map()
       return sessions.get(sessionKey)?.clusterer.mergePass() ?? new Map()

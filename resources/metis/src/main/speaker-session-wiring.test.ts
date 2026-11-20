@@ -80,6 +80,12 @@ const conversationWiringSource = ts.createSourceFile(
   true
 )
 
+// The policy and label functions moved out of index.ts into lifecycle/speaker-feed.ts; index.ts hands them their
+// dependencies once, in the session ownership region below, so the program carries the module's own text.
+const speakerFeedProgram = readModuleSource(__dirname, './lifecycle/speaker-feed')
+  .text.replace(/^import .*$/gm, '')
+  .replace(/^export /gm, '')
+
 function actualFunctionSource(name: string): string {
   const isNamed = (node: ts.Node): boolean => ts.isFunctionDeclaration(node) && node.name?.text === name
   const fromWiring = conversationWiringSource.statements.find(isNamed)
@@ -159,7 +165,7 @@ interface SessionApi {
   hardStopInputSession(reason: string): void
   hardStopMeetingCapture(reason: string, speakerDisposition?: 'close' | 'discard'): void
   labelThemAudio(samples: Float32Array, key: string | null, owner: 'live' | 'import'): Promise<any>
-  observeOperatorAudio(samples: Float32Array, key: string | null): Promise<void>
+  labelMicAudio(samples: Float32Array, key: string | null): Promise<any>
   applySpeakerIdPolicy(enabled: boolean): boolean
   beginImportSpeakers(attempt: { readonly jobId: string; readonly attemptId: number }): boolean
   captureImportSpeakerKey(attempt: { readonly jobId: string; readonly attemptId: number }): string | null
@@ -283,7 +289,7 @@ function sessionApi(options: {
     'hardStopInputSession,',
     'hardStopMeetingCapture,',
     'labelThemAudio,',
-    'observeOperatorAudio,',
+    'labelMicAudio,',
     'applySpeakerIdPolicy,',
     'beginImportSpeakers,',
     'captureImportSpeakerKey,',
@@ -302,6 +308,7 @@ function sessionApi(options: {
     actualFunctionSource('activationFrameFromEvent'),
     actualFunctionSource('hardStopInputSession'),
     actualFunctionSource('hardStopMeetingCapture'),
+    speakerFeedProgram,
     region,
     'const inputSessionLifecycleController = new InputSessionLifecycleController({',
     '  ownerSession: ownerSessionLifecycle,',
@@ -332,6 +339,9 @@ function sessionApi(options: {
     createSpeakerId: () => options.id,
     speakerPolicyGates: () => ({}),
     getSettings: () => ({ speakerId: { enabled: options.enabled?.() ?? true } }),
+    setSettings: vi.fn(),
+    publicSettings: vi.fn(),
+    ownerLabel: () => 'You',
     LiveMeetingStartedAtSchema,
     Date: class extends Date {
       static now(): number {
@@ -522,7 +532,7 @@ function feedHandler(
     getSettings: () => ({ asrLanguage: 'auto' }),
     captureLiveSpeakerKey: api.captureLiveSpeakerKey,
     labelThemAudio: api.labelThemAudio,
-    observeOperatorAudio: api.observeOperatorAudio,
+    labelMicAudio: api.labelMicAudio,
     toSpeakerFeedLabel
   })
 }
@@ -795,7 +805,7 @@ describe('live feed identity routing', () => {
         return false
       }),
       labelSessionWindow: vi.fn(),
-      observeSessionOperatorWindow: vi.fn(),
+      labelSessionMicWindow: vi.fn(),
       labelWindow: vi.fn(),
       observeOperatorWindow: vi.fn(),
       resetSession: vi.fn(),
@@ -1120,7 +1130,7 @@ describe('bounded close and successful-save receipt join', () => {
     const snapshotSession = vi.spyOn(id, 'snapshotSession')
     const api = sessionApi({ id, backfill })
     api.acceptLiveSpeakerTransition({ on: true, startedAt: 900 })
-    for (let i = 0; i < 3; i++) await api.observeOperatorAudio(windowFor(5), 'live:900')
+    for (let i = 0; i < 3; i++) await api.labelMicAudio(windowFor(5), 'live:900')
 
     const { revokeForLifecycleEvent, hardStopMeetingCapture } = triggerRendererGone(api)
 
@@ -1151,7 +1161,7 @@ describe('bounded close and successful-save receipt join', () => {
     const backfill = vi.fn(async (_file: string, _snapshot?: SpeakerEnrollmentSnapshot) => ({ ok: true, named: 0 }))
     const api = sessionApi({ id, backfill })
     expect(api.acceptLiveSpeakerTransition({ on: true, startedAt: 902 })).toBe(true)
-    for (let i = 0; i < 3; i++) await api.observeOperatorAudio(windowFor(5), 'live:902')
+    for (let i = 0; i < 3; i++) await api.labelMicAudio(windowFor(5), 'live:902')
     const save = saveHandler(api, '/meetings/saved-before-crash.md')
     await expect(save({}, { startedAt: 902, lines: [], recap: '', mode: 'meeting' })).resolves.toEqual({
       path: '/meetings/saved-before-crash.md'

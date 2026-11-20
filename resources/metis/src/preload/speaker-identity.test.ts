@@ -14,13 +14,17 @@ describe('speaker identity preload bridge', () => {
     await api.getSpeakerProfiles()
     await api.deleteSpeakerProfile('Jane Doe')
     await api.forgetAllSpeakerProfiles()
+    await api.speakerThisIsMe({ scope, label: 'Speaker 2' })
+    await api.speakerNotMe({ scope })
 
     expect(invoke.mock.calls).toEqual([
       [SPEAKER_IDENTITY_IPC.rename, request],
       [SPEAKER_IDENTITY_IPC.suggestions, { scope }],
       [SPEAKER_IDENTITY_IPC.profiles],
       [SPEAKER_IDENTITY_IPC.deleteProfile, { name: 'Jane Doe' }],
-      [SPEAKER_IDENTITY_IPC.forgetAll]
+      [SPEAKER_IDENTITY_IPC.forgetAll],
+      [SPEAKER_IDENTITY_IPC.thisIsMe, { scope, label: 'Speaker 2' }],
+      [SPEAKER_IDENTITY_IPC.notMe, { scope }]
     ])
   })
 })

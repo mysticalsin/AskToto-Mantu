@@ -3,6 +3,12 @@ import type { SpeakerRememberBlocked, SpeakerRenameResult } from '@shared/speake
 /** Every string the speaker rename popover and the Speakers settings show. The only place these are defined. */
 export const SPEAKER_COPY = {
   chipTooltip: 'Rename this speaker',
+  ownerChipTooltip: 'Not you? Change who this is',
+  thisIsMe: 'This is me',
+  thisIsMeDone: 'Marked as you.',
+  notMe: 'Not me',
+  notMeDone: 'Marked as another speaker.',
+  ownerFallback: 'You',
   popoverTitle: 'Who is this?',
   inputPlaceholder: 'Type a name',
   inputLabel: 'Speaker name',

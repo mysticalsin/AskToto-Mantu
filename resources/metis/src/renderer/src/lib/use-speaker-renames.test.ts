@@ -56,6 +56,21 @@ describe('renaming speakers in the live transcript', () => {
     m.unmount()
   })
 
+  it('This is me moves the lines by the relabel and tells main about each changed line', () => {
+    const you = (t: number, name?: string): TranscriptLine => ({ speaker: 'you', text: `mine ${t}`, t, ...(name ? { name } : {}) })
+    const lines = [you(1), you(2, 'Speaker 2'), them(3, 'Speaker 1')]
+    const { m, linesRef, setLines } = mountLive(lines)
+    liveSpeakerLines.relabel({ 'Speaker 2': 'Tony', '': 'Speaker 3', Tony: 'Speaker 3' })
+
+    expect(linesRef.current.map((l) => l.name)).toEqual(['Speaker 3', 'Tony', 'Speaker 1'])
+    expect(setLines).toHaveBeenCalledOnce()
+    expect(vi.mocked(labelCommittedLine).mock.calls.map(([startedAt, line]) => [startedAt, line.t])).toEqual([
+      [1_700_000_000_000, 1],
+      [1_700_000_000_000, 2]
+    ])
+    m.unmount()
+  })
+
   it('does nothing when no line carries the name', () => {
     const { m, setLines } = mountLive([them(1, 'Speaker 1')])
     liveSpeakerLines.rename('Speaker 9', 'Jane Doe')

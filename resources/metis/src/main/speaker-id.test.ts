@@ -97,7 +97,7 @@ function seedStore(
 async function learnOwnerPrint(dir: string, key = 'live:own'): Promise<void> {
   const id = makeId(dir)
   id.createSession(key)
-  for (let i = 0; i < 3; i++) await id.observeSessionOperatorWindow(key, windowFor(3), 'live')
+  for (let i = 0; i < 3; i++) await id.labelSessionMicWindow(key, windowFor(3), 'live')
   id.snapshotSession(key)
 }
 
@@ -199,7 +199,7 @@ describe('voiceprints are learned only with the owner consent', () => {
     id.resetSession()
     expect(id.createSession('live:1')).toBe(true)
     for (let i = 0; i < 3; i++) {
-      await id.observeSessionOperatorWindow('live:1', windowFor(3), 'live')
+      await id.labelSessionMicWindow('live:1', windowFor(3), 'live')
       await id.labelSessionWindow('live:1', windowFor(5), 'live')
     }
     const snapshot = id.snapshotSession('live:1')
@@ -300,7 +300,7 @@ describe('voiceprints are sealed at rest (SEC M5)', () => {
       }
     })
     id.createSession('live:own')
-    for (let i = 0; i < 3; i++) await id.observeSessionOperatorWindow('live:own', windowFor(3), 'live')
+    for (let i = 0; i < 3; i++) await id.labelSessionMicWindow('live:own', windowFor(3), 'live')
     expect(id.snapshotSession('live:own')).not.toBeNull()
     expect(readdirSync(dir)).toEqual([])
   })
@@ -586,7 +586,7 @@ describe('speaker:embed — the Whisper-engine speaker-embedding tap (contract)'
     // (silent skip used to leave operator loopback bleed labeled as THEM).
     expect(body).toMatch(/if \(label\?\.echo\) return \{ echo: true/)
     expect(body).toMatch(/if \(label\) return toSpeakerFeedLabel\(label\)/)
-    expect(body).toMatch(/await observeOperatorAudio\(p\.samples, speakerKey\)/)
+    expect(body).toMatch(/const label = await labelMicAudio\(p\.samples, speakerKey\)/)
     expect(body).toMatch(/return \{\}\s*\n\s*\}\)/)
   })
 
@@ -601,7 +601,7 @@ describe('speaker:embed — the Whisper-engine speaker-embedding tap (contract)'
       const body = indexSrc.slice(start, start + 2500)
       expect(body).toMatch(/const speakerKey = captureLiveSpeakerKey\(p\.startedAt\)/)
       expect(body).toMatch(/await labelThemAudio\(p\.samples, speakerKey, 'live'\)/)
-      expect(body).toMatch(/await observeOperatorAudio\(p\.samples, speakerKey\)/)
+      expect(body).toMatch(/await labelMicAudio\(p\.samples, speakerKey\)/)
     }
     expect(indexSrc).toMatch(
       /speakerFor:\s*async\s*\(samples,\s*attempt\)\s*=>\s*\(await labelThemAudio\(samples, captureImportSpeakerKey\(attempt\), 'import'\)\)\?\.name \?\? null/
@@ -796,7 +796,7 @@ describe('window analysis labelling (turn-aware embeddings)', () => {
     const extractor = analyzingExtractor([analysisOf([0, 6000, voice(1)])])
     const id = makeId(dir, { extractor })
     expect(id.createSession('live:1')).toBe(true)
-    await id.observeSessionOperatorWindow('live:1', longWindow(1), 'live')
+    await id.labelSessionMicWindow('live:1', longWindow(1), 'live')
     expect(extractor.analyze).not.toHaveBeenCalled()
   })
 })

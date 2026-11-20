@@ -6,8 +6,16 @@ import { SPEAKER_COPY } from './speaker-copy'
 import { SpeakerRenamePopover } from './SpeakerRenamePopover'
 
 /** Whether a line's speaker label can be renamed: a voice-derived or person name on a THEM line. Never the operator. */
-export function isRenamableSpeaker(line: { speaker: string; name?: string; overlap?: boolean }): boolean {
+export function isRenamableSpeaker(
+  line: { speaker: string; name?: string; overlap?: boolean },
+  _youLabel?: string | null
+): boolean {
   return line.speaker === 'them' && !!line.name?.trim() && !line.overlap && !isOverlapSpeakerLabel(line.name)
+}
+
+/** Whether a line is the owner's own: a mic line with no name, or one that carries the owner's name. */
+export function isOwnerLine(_line: { speaker: string; name?: string }, _youLabel?: string | null): boolean {
+  return false
 }
 
 /**
@@ -20,7 +28,8 @@ export function SpeakerChip({
   youLabel,
   className,
   getScope,
-  onRenamed
+  onRenamed,
+  onRelabel: _onRelabel
 }: {
   line: TranscriptLine
   youLabel?: string | null
@@ -28,6 +37,8 @@ export function SpeakerChip({
   /** Absent when this screen cannot rename (a meeting that is not saved yet): the label is then plain text. */
   getScope?: () => SpeakerScope | null
   onRenamed: (change: { from: string; to: string }) => void
+  /** This is me or Not me was accepted: the screen applies the relabel to the lines it shows. */
+  onRelabel?: (relabel: Record<string, string>) => void
 }): JSX.Element {
   const label = transcriptDisplayName(line, { youLabel })
   const button = useRef<HTMLButtonElement>(null)
