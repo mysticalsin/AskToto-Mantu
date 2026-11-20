@@ -2,7 +2,7 @@
  * Persisted disclosure and opt-out for the default speech download.
  * Lives inside the speech-pack root, which is already the disclosed model directory.
  */
-import { lstat, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 
@@ -46,15 +46,12 @@ export async function writeProvisioningChoice(
   patch: Partial<Pick<ProvisioningChoice, 'disclosureShown' | 'declined' | 'userPaused'>>
 ): Promise<void> {
   const next = ChoiceSchema.parse({ ...(await readProvisioningChoice(rootDir)), ...patch, schema: 1 })
-  try {
-    const info = await lstat(rootDir)
-    if (!info.isDirectory()) return
-  } catch {
-    return
-  }
   const path = provisioningChoicePath(rootDir)
   const tmp = `${path}.tmp`
   try {
+    await mkdir(rootDir, { recursive: true, mode: 0o700 })
+    const info = await lstat(rootDir)
+    if (!info.isDirectory()) throw new Error('Speech provisioning choice path is not a directory')
     await writeFile(tmp, JSON.stringify(next), { encoding: 'utf8', mode: 0o600 })
     await rename(tmp, path)
   } catch (error) {

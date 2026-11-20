@@ -23,7 +23,8 @@ import { createSingleTransferWriter, driveModelProvisioning } from './model-prov
 import {
   provisioningAdmissionBlock,
   readProvisioningChoice,
-  writeProvisioningChoice
+  writeProvisioningChoice,
+  type ProvisioningChoice
 } from './model-provisioning-choice'
 import { DISK_HEADROOM_BYTES } from './engine-types'
 import { createSpeechPackSnapshot } from './service-snapshot'
@@ -304,22 +305,22 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
       return result({ ok: false, reason: 'stale-manifest' })
     if (sourceHost(component) === null) return result({ ok: false, reason: 'not-configured' })
     if (request.action === 'disclosure-shown') {
-      await rememberDisclosure()
+      if (!(await rememberDisclosure())) return result({ ok: false, reason: 'unavailable' })
       return result({ ok: true })
     }
     if (request.action === 'provisioning-off') {
-      await rememberChoice('decline')
+      if (!(await rememberChoice('decline'))) return result({ ok: false, reason: 'unavailable' })
       return result({ ok: true })
     }
     if (request.action === 'provisioning-on') {
-      await rememberChoice('allow')
+      if (!(await rememberChoice('allow'))) return result({ ok: false, reason: 'unavailable' })
       return result({ ok: true })
     }
     if (request.action === 'pause' || request.action === 'cancel') {
       authorityRevision += 1
       pendingAdmissions.delete(component.id)
       if (request.action === 'pause' && component.id === PARAKEET_TDT_V3_INT8.id) {
-        await rememberChoice('pause')
+        if (!(await rememberChoice('pause'))) return result({ ok: false, reason: 'unavailable' })
       }
       if (!engine) return result({ ok: true })
       if (request.action === 'pause') engine.pause(component.id)
@@ -388,25 +389,37 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
   })
 
   let onlineProbe: () => boolean = () => true
-  const rememberDisclosure = async (): Promise<void> => {
-    const choice = await readProvisioningChoice(options.rootDir)
-    if (choice.disclosureShown || choice.declined || choice.userPaused) return
-    await writeProvisioningChoice(options.rootDir, { disclosureShown: true })
-    await maybeStartDefaultProvisioning()
+  const saveChoice = async (
+    patch: Partial<Pick<ProvisioningChoice, 'disclosureShown' | 'declined' | 'userPaused'>>
+  ): Promise<boolean> => {
+    try {
+      await writeProvisioningChoice(options.rootDir, patch)
+      return true
+    } catch {
+      return false
+    }
   }
-  const rememberChoice = async (choice: 'decline' | 'allow' | 'pause'): Promise<void> => {
+  const rememberDisclosure = async (): Promise<boolean> => {
+    const choice = await readProvisioningChoice(options.rootDir)
+    if (choice.disclosureShown || choice.declined || choice.userPaused) return true
+    if (!(await saveChoice({ disclosureShown: true }))) return false
+    await maybeStartDefaultProvisioning()
+    return true
+  }
+  const rememberChoice = async (choice: 'decline' | 'allow' | 'pause'): Promise<boolean> => {
     if (choice === 'decline') {
-      await writeProvisioningChoice(options.rootDir, { declined: true, userPaused: false })
+      if (!(await saveChoice({ declined: true, userPaused: false }))) return false
       engine?.pause(PARAKEET_TDT_V3_INT8.id)
-      return
+      return true
     }
     if (choice === 'pause') {
-      await writeProvisioningChoice(options.rootDir, { userPaused: true })
+      if (!(await saveChoice({ userPaused: true }))) return false
       engine?.pause(PARAKEET_TDT_V3_INT8.id)
-      return
+      return true
     }
-    await writeProvisioningChoice(options.rootDir, { declined: false, userPaused: false })
+    if (!(await saveChoice({ declined: false, userPaused: false }))) return false
     await maybeStartDefaultProvisioning()
+    return true
   }
   const startDefaultProvisioning = async (ports: { online: () => boolean }): Promise<void> => {
     onlineProbe = ports.online
