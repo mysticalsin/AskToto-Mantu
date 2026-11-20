@@ -3,7 +3,7 @@
  * limit, or two calls can both read the same count and both stay under it.
  */
 import { describe, expect, it } from 'vitest'
-import { d1Store } from './d1'
+import { d1Store, type D1DatabaseLike } from './d1'
 import { migratedDb, sqliteD1 } from './test-d1'
 
 describe('D1 hitRate under concurrent calls', () => {
@@ -20,5 +20,25 @@ describe('D1 hitRate under concurrent calls', () => {
       count: number
     }
     expect(row.count).toBe(calls)
+  })
+
+  it('does not allow the call when RETURNING yields no row', async () => {
+    const stmt = {
+      bind() {
+        return stmt
+      },
+      async first() {
+        return null
+      },
+      async all() {
+        return { results: [] }
+      },
+      async run() {
+        return {}
+      }
+    }
+    const db: D1DatabaseLike = { prepare: () => stmt }
+    const store = d1Store(db)
+    expect(await store.hitRate('device-a', 5_000, 60_000, 2)).toBe(true)
   })
 })
