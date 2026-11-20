@@ -7,6 +7,7 @@ import { TRANSCRIPT_LINE_KEYS, TranscriptLineSchema } from '@shared/transcript-l
 import { measuredDurationMs } from '@shared/meeting-duration'
 import { serializeSpeechRoute } from '@shared/speech-route'
 import { readLegacyTranscript } from './legacy-transcript'
+import { parse, serialize, setMeetingField } from './meeting-document'
 import { buildMeetingSaveDocument } from './meeting-save-document'
 import {
   decodeMeetingSpeech,
@@ -79,6 +80,110 @@ describe('malformed offset_ms falls back without throwing', () => {
     const read = readLegacyTranscript(text, start)
     expect(read).toHaveLength(2)
     expect(read.every((line) => line.t % 1000 === 0)).toBe(true)
+  })
+
+  it('a matching offset is not applied when the count differs', () => {
+    const when = new Date(2026, 1, 2, 0, 12, 34, 0).getTime()
+    const text = meeting(['offset_ms: [754500]'], '**[00:12:34] You:** One.\n\n**[00:12:34] Them:** Two.')
+    const read = readLegacyTranscript(text, when)
+    expect(read).toHaveLength(2)
+    expect(read[0].t % 1000).toBe(0)
+    expect(read[1].t % 1000).toBe(0)
+  })
+
+  it('a scalar offset that matches the clock falls back to whole seconds', () => {
+    const when = new Date(2026, 1, 2, 0, 12, 34, 0).getTime()
+    const text = meeting(['offset_ms: 754500'], '**[00:12:34] You:** Mark.')
+    expect(() => readLegacyTranscript(text, when)).not.toThrow()
+    expect(readLegacyTranscript(text, when)[0].t % 1000).toBe(0)
+  })
+})
+
+describe('setMeetingField keeps offset_ms', () => {
+  it('a title edit leaves the field in place', () => {
+    const text = meeting(['offset_ms: [754500]'], '**[00:12:34] You:** Mark.')
+    const doc = parse(text)
+    expect(doc).not.toBeNull()
+    if (!doc) return
+    const written = serialize(setMeetingField(doc, 'title', '"Renamed"'))
+    expect(written).toContain('offset_ms: [754500]')
+    expect(written).toContain('title: "Renamed"')
+  })
+})
+
+describe('full offset matches total clock seconds', () => {
+  const started = new Date(2026, 1, 2, 0, 12, 34, 0).getTime()
+  const clock = '**[00:12:34] You:** Mark.'
+
+  function at(field: string, when = started, body = clock) {
+    const text = meeting([field], body)
+    expect(() => readLegacyTranscript(text, when)).not.toThrow()
+    return readLegacyTranscript(text, when)
+  }
+
+  it('00:12:34 with 754500 restores .500', () => {
+    expect(at('offset_ms: [754500]')[0].t % 1000).toBe(500)
+  })
+
+  it('00:12:34 with 754999 restores .999', () => {
+    expect(at('offset_ms: [754999]')[0].t % 1000).toBe(999)
+  })
+
+  it('755000 falls back to :34', () => {
+    const line = at('offset_ms: [755000]')[0]
+    expect(line.t % 1000).toBe(0)
+    expect(new Date(line.t).getMinutes()).toBe(12)
+    expect(new Date(line.t).getSeconds()).toBe(34)
+  })
+
+  it('753999 falls back to :34', () => {
+    const line = at('offset_ms: [753999]')[0]
+    expect(line.t % 1000).toBe(0)
+    expect(new Date(line.t).getSeconds()).toBe(34)
+  })
+
+  it('an offset from another hour is not applied to the same minute and second', () => {
+    expect(at('offset_ms: [36754500]')[0].t % 1000).toBe(0)
+  })
+
+  it('accepts 99999999 on the matching line', () => {
+    const when = new Date(2026, 1, 2, 0, 0, 0, 0).getTime()
+    const read = at('offset_ms: [99999999]', when, '**[27:46:39] You:** Cap.')
+    expect(read).toHaveLength(1)
+    expect(read[0].t % 1000).toBe(999)
+  })
+
+  it('a 9-digit value falls back without throwing', () => {
+    const when = new Date(2026, 1, 2, 0, 0, 0, 0).getTime()
+    const read = at('offset_ms: [100000500]', when, '**[27:46:40] You:** Over.')
+    expect(read).toHaveLength(1)
+    expect(read[0].t % 1000).toBe(0)
+  })
+
+  it.each([
+    ['empty', 'offset_ms: []'],
+    ['plus', 'offset_ms: [+1]'],
+    ['minus', 'offset_ms: [-1]'],
+    ['exponent', 'offset_ms: [1e3]'],
+    ['hex', 'offset_ms: [0x1]'],
+    ['fraction', 'offset_ms: [1.5]'],
+    ['leading space', 'offset_ms: [ 754500]'],
+    ['trailing space', 'offset_ms: [754500 ]'],
+    ['inner space', 'offset_ms: [754 500]'],
+    ['arabic-indic digits', 'offset_ms: [١]'],
+    ['fullwidth digits', 'offset_ms: [１]']
+  ])('%s falls back', (_name, field) => {
+    const when = field.includes('754') ? started : new Date(2026, 1, 2, 0, 0, 0, 0).getTime()
+    const body = field.includes('754') ? clock : '**[00:00:00] You:** Hello.'
+    const line = at(field, when, body)[0]
+    expect(line.t % 1000).toBe(0)
+  })
+
+  it('a stale offset on one line keeps the other lines milliseconds', () => {
+    const read = at('offset_ms: [754500,754500]', started, '**[00:12:34] You:** First.\n\n**[00:12:35] Them:** Second.')
+    expect(read[0].t % 1000).toBe(500)
+    expect(read[1].t % 1000).toBe(0)
+    expect(new Date(read[1].t).getSeconds()).toBe(35)
   })
 })
 
