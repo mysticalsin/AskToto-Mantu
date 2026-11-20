@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { DATA_STORES } from '@shared/data-store-inventory'
 import type { ErasureReceipt, PreviewResult } from '@shared/data-rights'
-import { erasureConfirmation, exceptionText, receiptSummary, refusalText } from './data-rights-copy'
+import {
+  erasureConfirmation,
+  exceptionText,
+  receiptSummary,
+  refusalText,
+  signedOutEraseAudit,
+  signedOutEraseConfirmation
+} from './data-rights-copy'
 
 const preview = (meetings?: number): Extract<PreviewResult, { ok: true }> => ({
   ok: true,
@@ -62,12 +69,27 @@ describe('data rights copy (G82)', () => {
   })
 
   it('a signed-out refusal says what was erased, what was kept, and why', () => {
+    const audit = signedOutEraseAudit()
+    expect(audit.lines.map((line) => line.outcome)).toEqual(['kept', 'kept'])
+    expect(audit.lines.map((line) => line.what)).toEqual([
+      'Meetings, notes, memory, assistants and caches on this device',
+      'Records your organisation keeps'
+    ])
+    expect(new Set(audit.lines.map((line) => line.why)).size).toBe(1)
+    expect(audit.lines[0]?.why).toContain('Sign in first.')
     const text = refusalText('signed-out')
+    expect(text).toBe(audit.summary)
     expect(text).toContain('Nothing was erased.')
     expect(text).toContain('Meetings, notes, memory, assistants and caches on this device')
     expect(text).toContain('records your organisation keeps')
     expect(text).toContain('Sign in first.')
     expect(text).not.toContain('\u2014')
     expect(text).not.toContain('\u2013')
+    expect(signedOutEraseConfirmation()).toEqual({
+      title: 'Sign in to erase?',
+      message: audit.summary,
+      confirmLabel: 'Sign in',
+      destructive: true
+    })
   })
 })

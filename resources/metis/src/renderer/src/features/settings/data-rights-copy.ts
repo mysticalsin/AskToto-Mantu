@@ -1,6 +1,52 @@
 import type { ErasureReceipt, PreviewResult } from '@shared/data-rights'
 import type { ConfirmActionInput } from '../../lib/navigation-guard'
 
+/** One line of the signed-out erase result: what happened to that data, and why. No path and no account id. */
+export interface SignedOutEraseAuditLine {
+  readonly what: string
+  readonly outcome: 'erased' | 'kept'
+  readonly why: string
+}
+
+const SIGNED_OUT_WHY = 'You are signed out. Sign in first. Erasing is tied to your account so only you can do it.'
+
+/**
+ * What a signed-out erase did. Nothing is removed: account data on this device and records the organisation keeps
+ * both stay, and the summary is the sentence the sheet and the status line show.
+ */
+export function signedOutEraseAudit(): {
+  readonly lines: readonly SignedOutEraseAuditLine[]
+  readonly summary: string
+} {
+  const lines: readonly SignedOutEraseAuditLine[] = [
+    {
+      what: 'Meetings, notes, memory, assistants and caches on this device',
+      outcome: 'kept',
+      why: SIGNED_OUT_WHY
+    },
+    { what: 'Records your organisation keeps', outcome: 'kept', why: SIGNED_OUT_WHY }
+  ]
+  return {
+    lines,
+    summary: [
+      'Nothing was erased.',
+      'Meetings, notes, memory, assistants and caches on this device were not removed,',
+      'and records your organisation keeps were not removed, because you are signed out.',
+      'Sign in first.'
+    ].join(' ')
+  }
+}
+
+/** The confirm sheet for a signed-out erase. It offers sign-in and erases nothing. */
+export function signedOutEraseConfirmation(): ConfirmActionInput {
+  return {
+    title: 'Sign in to erase?',
+    message: signedOutEraseAudit().summary,
+    confirmLabel: 'Sign in',
+    destructive: true
+  }
+}
+
 /** What the person is told about each closed code a receipt can carry. No path, no error text: only these sentences. */
 const EXCEPTION_COPY: Readonly<Record<string, string>> = {
   'cloud-sync-recycle-bin':
@@ -46,7 +92,7 @@ export function refusalText(reason: string): string {
     case 'expired':
       return 'That took too long. Try again.'
     case 'signed-out':
-      return 'Sign in first.'
+      return signedOutEraseAudit().summary
     default:
       return "Couldn't do that. Try again."
   }
