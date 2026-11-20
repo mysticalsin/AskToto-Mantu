@@ -5,6 +5,7 @@ import { isModeSkillIntegrityError } from '@shared/mode-skills'
 import type { CounterMetricId } from '@shared/responsiveness-metrics'
 import type { QuietAction, QuietOutputChannel } from '@shared/quiet-mode-settings'
 import { anchorOf, createTurnLedger, type AskGoal, type HandoffPlan, type TurnLedger } from './ask-handoff'
+import { rememberDeferredQuietCard, type DeferredQuietCard } from './deferred-quiet-card'
 import type { AskJob, ContextHandle } from './meeting-context-registry'
 
 /** Shown when the context an answer was built from went stale while it was running (stop, permissions, meeting end). */
@@ -175,6 +176,16 @@ export function createAskTurns(deps: AskTurnsDeps): AskTurns {
   const quietChannelFor = (request: AskTurnRequest): QuietOutputChannel =>
     request.mode === 'suggest' ? 'proactiveSuggestion' : 'autoAnswerCard'
 
+  /** The question main already filled onto this ask. A deferral keeps it for the one release replay. */
+  const deferredCardOf = (ask: AskGoal | undefined): DeferredQuietCard => {
+    let transcript = ''
+    if (ask && 'transcript' in ask) {
+      const value = ask.transcript
+      if (typeof value === 'string') transcript = value
+    }
+    return { prompt: ask?.prompt ?? '', transcript }
+  }
+
   const quietAction = (entry: Pick<Entry, 'outputIntent' | 'quietChannel'>): QuietAction =>
     entry.outputIntent === 'direct' ? 'allow' : (deps.quietAction?.(entry.quietChannel) ?? 'allow')
 
@@ -243,7 +254,11 @@ export function createAskTurns(deps: AskTurnsDeps): AskTurns {
       const { id, mode, handle } = request
       const outputIntent = request.outputIntent ?? request.ask?.outputIntent ?? 'direct'
       const quietChannel = quietChannelFor(request)
-      if (outputIntent === 'ambient' && (deps.quietAction?.(quietChannel) ?? 'allow') !== 'allow') {
+      const quiet = outputIntent === 'ambient' ? (deps.quietAction?.(quietChannel) ?? 'allow') : 'allow'
+      if (quiet !== 'allow') {
+        // Close the renderer turn so no card is on screen during the quiet period. A deferral keeps the
+        // question; a drop does not. The release runs one replay when the call or the share ends.
+        if (quiet === 'defer') rememberDeferredQuietCard(deferredCardOf(request.ask))
         deps.send(IPC.streamDone, { id })
         ledger.settle(id, 'ended')
         return Promise.resolve(null)

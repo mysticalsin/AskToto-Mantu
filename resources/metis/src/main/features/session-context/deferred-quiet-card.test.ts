@@ -1,9 +1,14 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { AskStartSchema, IPC, type AskStart } from '@shared/ipc'
 import { TRANSCRIPT_SLOT, askContext } from '@shared/session-context-request'
 import type { AskGoal } from './ask-handoff'
 import { applyAskContext, createAskContextGate } from './ask-context'
 import { createAskTurns } from './ask-turn'
+import { clearDeferredQuietCard } from './deferred-quiet-card'
+
+afterEach(() => {
+  clearDeferredQuietCard()
+})
 
 /**
  * A deferred automatic card ends before the model call. The question it already captured has to ride with
@@ -82,7 +87,11 @@ describe('deferred automatic card context', () => {
 
   it('replays a deferred answer card from the same captured question', async () => {
     await deferQuestion(QUESTION)
-    const answer = replay('answer', `Draft:\n${TRANSCRIPT_SLOT}`, askContext('conversation', { requireTranscript: true }))
+    const answer = replay(
+      'answer',
+      `Draft:\n${TRANSCRIPT_SLOT}`,
+      askContext('conversation', { requireTranscript: true })
+    )
     expect(
       applyAskContext(
         answer,
