@@ -5,6 +5,8 @@ export type OnboardingSkipOutcome = 'skipped' | 'refused' | 'busy' | 'failed'
 export interface OnboardingSkipDeps {
   scene: OnboardingScene
   consent: boolean
+  /** The name typed at setup. Skip refuses until it contains a letter. */
+  operatorName?: string | null
   /** Aborts an in-flight setup mic request so no permission prompt outlives the tour. */
   abortMic(): void
   /** Clears interview answers and drafts. Main keeps a completed interview and never archives assistants. */
@@ -24,7 +26,8 @@ export function createOnboardingSkip(): { run(deps: OnboardingSkipDeps): Promise
   let inFlight = false
   return {
     async run(deps) {
-      if (!canSkipOnboarding({ scene: deps.scene, consent: deps.consent })) return 'refused'
+      if (!canSkipOnboarding({ scene: deps.scene, consent: deps.consent, operatorName: deps.operatorName }))
+        return 'refused'
       if (inFlight) return 'busy'
       inFlight = true
       try {

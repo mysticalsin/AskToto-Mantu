@@ -6,7 +6,7 @@ import { speechRouteDivider, type SpeechRoute } from '@shared/speech-route'
 import { liveSpeechRoute } from '../../lib/speech-route-live'
 import { MeetingRecordPanel } from '../MeetingRecordPanel'
 import { TextButton } from '../ui'
-import { clock, clockMinutes, speakerDisplay } from './review-format'
+import { clock, clockMinutes, speakerConfirmationBadge, speakerDisplay } from './review-format'
 
 /** The Review screen's transcript disclosure: a one-click "Show Transcript" button while collapsed,
  *  the full speech transcript with a Copy action once opened. Presentational only; Review owns the state. */
@@ -129,6 +129,15 @@ export function TranscriptDisclosure({
                     }
                   >
                     {speakerDisplay(l)}
+                    {speakerConfirmationBadge(l) ? (
+                      <span
+                        data-speaker-badge="confirmed"
+                        className="ml-1 rounded-full px-1.5 py-px text-[9px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]"
+                        style={{ border: '1px solid var(--color-hair-soft)' }}
+                      >
+                        Confirmed
+                      </span>
+                    ) : null}
                   </span>
                   <span className="min-w-0 flex-1 break-words text-[color:var(--color-ink)]">{l.text}</span>
                 </div>
