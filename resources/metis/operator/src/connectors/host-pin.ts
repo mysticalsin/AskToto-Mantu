@@ -138,11 +138,13 @@ export function catalogAllows(kind: string, rawUrl: string): boolean {
 }
 
 /**
- * Workers `redirect: 'manual'` yields a 3xx, or an opaque redirect with status 0.
- * `redirect: 'error'` throws TypeError, which callers would treat as a network failure.
+ * Workers `redirect: 'manual'` yields a 3xx, status 0, or type opaqueredirect.
+ * Type is checked first: a 200 with that type is still a redirect, and status 0
+ * is a separate check. `redirect: 'error'` throws TypeError (a network failure).
  */
 export function manualRedirectStatus(res: Pick<Response, 'status' | 'type'>): number | null {
-  if (res.status === 0 || res.type === 'opaqueredirect') return 302
+  if (res.type === 'opaqueredirect') return 302
+  if (res.status === 0) return 302
   if (res.status >= 300 && res.status < 400) return res.status
   return null
 }
