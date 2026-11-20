@@ -20,6 +20,7 @@ const toto = {
   dataRights: {
     preview: vi.fn(async () => ({ ok: false as const, reason: 'signed-out' as const })),
     confirm: vi.fn(async () => ({ ok: false as const, reason: 'signed-out' as const })),
+    exportData: vi.fn(async () => ({ ok: false as const, reason: 'signed-out' as const })),
     lastReceipt: vi.fn(async () => ({ ok: true as const, receipt: null }))
   },
   signIn: vi.fn(async () => ({ ok: true as const }))
@@ -53,6 +54,24 @@ function pressErase(): ReturnType<typeof mountComponent> {
   button.props.onClick()
   return mounted
 }
+
+function pressExport(): ReturnType<typeof mountComponent> {
+  const mounted = mountComponent(DataRightsSection, {})
+  const button = mounted.one((element: El) => element.type === 'button' && textOf(element).includes('Export'), 'Export')
+  button.props.onClick()
+  return mounted
+}
+
+describe('DataRightsSection export while signed out', () => {
+  it('says sign in first and does not show the erase result', async () => {
+    const mounted = pressExport()
+    await mounted.settle()
+    expect(asked).toEqual([])
+    expect(mounted.text()).toContain('Sign in first.')
+    expect(mounted.text()).not.toContain('Nothing was erased.')
+    expect(toto.dataRights.confirm).not.toHaveBeenCalled()
+  })
+})
 
 describe('DataRightsSection erase while signed out', () => {
   it('asks with a non-destructive sheet, then reports the cancelled attempt in the past tense', async () => {

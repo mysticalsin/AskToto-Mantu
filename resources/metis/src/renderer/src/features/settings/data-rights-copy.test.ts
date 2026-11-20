@@ -83,7 +83,8 @@ describe('data rights copy (G82)', () => {
       'Nothing was erased. Meetings, notes, memory, assistants and caches on this device, and records your organisation keeps, stayed.'
     )
     expect(result).not.toBe(sheet.message)
-    expect(refusalText('signed-out')).toBe(result)
+    expect(refusalText('signed-out')).toBe('Sign in first.')
+    expect(refusalText('signed-out')).not.toContain('Nothing was erased')
     expect(sheet.message + result).not.toContain('\u2014')
     expect(sheet.message + result).not.toContain('\u2013')
   })
