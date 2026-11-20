@@ -301,6 +301,8 @@ describe('PATCH /v1/admin/integrations/:id', () => {
     const entry = audit.find((row) => row.action === 'integration-update')
     expect(entry?.detail).toContain('https://mcp.example.test')
     expect(entry?.detail).toContain('https://mcp2.example.test')
+    expect(entry?.detail).not.toContain('synthetic-cred-0002')
+    expect(JSON.stringify(await res.clone().json())).not.toContain('synthetic-cred-0002')
   })
 
   it('PATCH that changes only the path on the same origin keeps the credential', async () => {
@@ -316,6 +318,100 @@ describe('PATCH /v1/admin/integrations/:id', () => {
     )
     expect(res.status).toBe(200)
     expect((await store.getIntegration(id))!.cipher).toBe(before)
+  })
+
+  async function patchUrl(store: ReturnType<typeof memoryStore>, id: string, baseUrl: string, credential?: string) {
+    const res = await handleRequest(
+      patch(`/v1/admin/integrations/${id}`, {
+        config: { baseUrl },
+        ...(credential ? { credential } : {})
+      }),
+      env(),
+      { access: ownerAccess },
+      { store, now: NOW + 1 }
+    )
+    const body = (await res.json()) as { error?: string }
+    const row = await store.getIntegration(id)
+    return { status: res.status, body, row }
+  }
+
+  it('treats a default https port and a host case change as the same origin', async () => {
+    const store = memoryStore()
+    const id = (await addCustomMcp(store)).body.integration!.id
+    const before = (await store.getIntegration(id))!.cipher
+    const port = await patchUrl(store, id, 'https://mcp.example.test:443/mcp')
+    expect(port.status).toBe(200)
+    expect(port.row!.cipher).toBe(before)
+    const casing = await patchUrl(store, id, 'https://MCP.example.test/mcp')
+    expect(casing.status).toBe(200)
+    expect(casing.row!.cipher).toBe(before)
+  })
+
+  it('treats a unicode host and its punycode form as the same origin', async () => {
+    const store = memoryStore()
+    const added = await addCustomMcp(store, 'https://xn--n3h.com/mcp')
+    const id = added.body.integration!.id
+    const before = (await store.getIntegration(id))!.cipher
+    const patched = await patchUrl(store, id, 'https://\u2603.com/mcp')
+    expect(patched.status).toBe(200)
+    expect(patched.row!.cipher).toBe(before)
+  })
+
+  it('PATCH host change without a credential is refused', async () => {
+    const store = memoryStore()
+    const id = (await addCustomMcp(store)).body.integration!.id
+    const patched = await patchUrl(store, id, 'https://other.example.test/mcp')
+    expect(patched.status).toBe(400)
+    expect(patched.body.error).toBe('credential-required-on-origin-change')
+    expect(patched.row!.base_url).toBe(ORIGINAL_BASE)
+  })
+
+  it('PATCH port change without a credential is refused', async () => {
+    const store = memoryStore()
+    const id = (await addCustomMcp(store)).body.integration!.id
+    const patched = await patchUrl(store, id, 'https://mcp.example.test:8443/mcp')
+    expect(patched.status).toBe(400)
+    expect(patched.body.error).toBe('credential-required-on-origin-change')
+    expect(patched.row!.base_url).toBe(ORIGINAL_BASE)
+  })
+
+  it('PATCH scheme change without a credential is refused', async () => {
+    const store = memoryStore()
+    const id = (await addCustomMcp(store)).body.integration!.id
+    const patched = await patchUrl(store, id, 'http://mcp.example.test/mcp')
+    expect(patched.status).toBe(400)
+    expect(patched.body.error).toBe('baseUrl-must-be-https')
+    expect(patched.row!.base_url).toBe(ORIGINAL_BASE)
+  })
+
+  it('refuses a subdomain, a trailing-dot host, and keeps the old origin', async () => {
+    const store = memoryStore()
+    const id = (await addCustomMcp(store)).body.integration!.id
+    const sub = await patchUrl(store, id, 'https://edge.mcp.example.test/mcp')
+    expect(sub.status).toBe(400)
+    expect(sub.body.error).toBe('credential-required-on-origin-change')
+    const dotted = await patchUrl(store, id, 'https://mcp.example.test./mcp')
+    expect(dotted.status).toBe(400)
+    expect(dotted.body.error).toBe('credential-required-on-origin-change')
+    expect(dotted.row!.base_url).toBe(ORIGINAL_BASE)
+  })
+
+  it('refuses mixed-case and whitespace schemes, userinfo, and an at-sign host trick', async () => {
+    const store = memoryStore()
+    const id = (await addCustomMcp(store)).body.integration!.id
+    for (const baseUrl of [
+      'HTTPS://mcp.example.test/mcp',
+      'Http://mcp.example.test/mcp',
+      'https ://mcp.example.test/mcp',
+      'https://user:pass@mcp.example.test/mcp',
+      'https://mcp.example.test@evil.example/mcp'
+    ]) {
+      const patched = await patchUrl(store, id, baseUrl)
+      expect(patched.status, baseUrl).toBe(400)
+      expect(patched.body.error, baseUrl).toBe('baseUrl-must-be-https')
+      expect(patched.row!.base_url, baseUrl).toBe(ORIGINAL_BASE)
+      expect(JSON.stringify(patched.body)).not.toContain('synthetic-cred-0001')
+    }
   })
 })
 

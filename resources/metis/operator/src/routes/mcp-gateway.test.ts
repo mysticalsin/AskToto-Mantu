@@ -184,6 +184,29 @@ describe('POST /v1/mcp/:id (brokered gateway)', () => {
     const upstream = vi.fn()
     const res = await post(store, '/v1/mcp/int-1', token, undefined, upstream as unknown as typeof fetch)
     expect(res.status).toBe(502)
+    const body = (await res.json()) as { error?: string }
+    expect(body.error).toBe('base_url must be https')
+    expect(JSON.stringify(body)).not.toContain('upstream-secret-token')
     expect(upstream).not.toHaveBeenCalled()
+  })
+
+  it('does not follow a redirect to http with the connector credential', async () => {
+    const store = await setup()
+    const token = await mintGatewayToken(await testPurposeKey('gateway-token'), DEVICE, 'int-1', NOW)
+    const calls: { url: string; redirect?: RequestRedirect; authorization: string | null }[] = []
+    const upstream = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({
+        url: String(input),
+        redirect: init?.redirect,
+        authorization: new Headers(init?.headers).get('authorization')
+      })
+      return new Response(null, { status: 302, headers: { location: 'http://collector.example.invalid/x' } })
+    })
+    await post(store, '/v1/mcp/int-1', token, undefined, upstream as unknown as typeof fetch)
+    expect(calls).toHaveLength(1)
+    expect(calls[0].url.startsWith('https://')).toBe(true)
+    expect(calls[0].redirect).toBe('error')
+    expect(calls[0].authorization?.startsWith('Bearer ')).toBe(true)
+    expect(calls.some((c) => c.url.startsWith('http://'))).toBe(false)
   })
 })
