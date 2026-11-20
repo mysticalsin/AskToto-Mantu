@@ -9,7 +9,7 @@ import {
 } from './model-provisioning'
 
 const start = (verified = false) =>
-  transitionModelProvisioning(initialModelProvisioningState, { type: 'appStarted', verified })
+  transitionModelProvisioning(initialModelProvisioningState, { type: 'appStarted', verified, disclosureShown: true })
 
 const readyDiskAndLink = (offset = 0) => {
   let state: ModelProvisioningState = {
@@ -90,7 +90,7 @@ describe('model provisioning transitions', () => {
     expect(ready.state).toEqual({ kind: 'Ready' })
     expect(ready.deletePartial).toBe(false)
     const later = transitionModelProvisioning(ready.state, { type: 'appStarted', verified: false })
-    expect(later.state).toEqual({ kind: 'Ready' })
+    expect(later.state.kind).toBe('Verifying')
     expect(later.startDownload).toBe(false)
   })
 

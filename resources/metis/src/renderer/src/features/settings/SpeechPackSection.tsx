@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import { PARAKEET_SPEECH_BYTES } from '@shared/speech-model-pin'
+import { defaultSpeechDisclosure } from './speech-disclosure'
 import type {
   SpeechPackActionRequest,
   SpeechPackActionResult,
@@ -25,11 +27,6 @@ export type SpeechPackBridge = {
   speechPackPlanPreview: (request: SpeechPackPlanPreviewRequest) => Promise<SpeechPackPlanPreviewResult>
   speechPackInstallWithPlan: (request: SpeechPackInstallWithPlanRequest) => Promise<SpeechPackActionResult>
   onSpeechPackProgress: (callback: (progress: PackProgress) => void) => () => void
-}
-
-export function defaultSpeechDisclosure(bytes: number, engine: string): string {
-  const name = engine === 'whisper' ? 'Whisper base' : 'Parakeet'
-  return `${name} downloads from huggingface.co (${sizeLabel(bytes)}) and runs on this device.`
 }
 
 function sizeLabel(bytes: number): string {
@@ -122,6 +119,16 @@ export function SpeechPackSection({
       unsubscribe()
     }
   }, [bridge, selectedEngine])
+
+  useEffect(() => {
+    const parakeet = snapshot?.components.find((component) => component.componentId === 'asr.parakeet-tdt-0.6b-v3-int8')
+    if (!parakeet) return
+    void bridge.speechPackAction({
+      componentId: parakeet.componentId,
+      action: 'disclosure-shown',
+      manifestIdentity: parakeet.manifestIdentity
+    })
+  }, [bridge, snapshot])
 
   const currentSnapshot = snapshot?.selectedEngine === selectedEngine ? snapshot : null
   const selected = currentSnapshot?.selectedComponent
@@ -272,12 +279,25 @@ export function SpeechPackSection({
     <section className="rounded-xl border border-[var(--cl-border)] bg-white/[0.02] p-3">
       <h3 className="text-[13px] font-medium text-[color:var(--cl-foreground)]">On-device speech model</h3>
       <p className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-        {row
-          ? `${currentSnapshot?.selectedEngine === 'whisper' ? 'Whisper base' : 'Parakeet'} downloads from ${
-              row.sourceHost ?? 'huggingface.co'
-            } (${sizeLabel(row.downloadBytes)}) and runs on this device.`
-          : 'Parakeet downloads from huggingface.co (about 640 MB) and runs on this device.'}
+        {defaultSpeechDisclosure(PARAKEET_SPEECH_BYTES)}
       </p>
+      <button
+        type="button"
+        className="mt-2 rounded border px-2 py-1 text-[11px]"
+        onClick={() => {
+          const parakeet = snapshot?.components.find(
+            (component) => component.componentId === 'asr.parakeet-tdt-0.6b-v3-int8'
+          )
+          if (!parakeet) return
+          void bridge.speechPackAction({
+            componentId: parakeet.componentId,
+            action: 'provisioning-off',
+            manifestIdentity: parakeet.manifestIdentity
+          })
+        }}
+      >
+        Turn off
+      </button>
       {!currentSnapshot ? (
         <p className="mt-2 text-[11px]">Loading model status…</p>
       ) : currentSnapshot.profileError ? (

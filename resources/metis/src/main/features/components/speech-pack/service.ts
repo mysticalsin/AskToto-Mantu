@@ -19,7 +19,8 @@ import { availableBytesAtPath, nearestExistingPath, type DownloadTiming } from '
 import type { SpeechPackServiceOptions } from './service-options'
 export type { SpeechPackServiceOptions } from './service-options'
 import { createSpeechPackPlanActions, type InstallPlanRecord } from './service-plan'
-import { createSingleTransferWriter, driveModelProvisioning, initialModelProvisioningState } from './model-provisioning'
+import { createSingleTransferWriter, driveModelProvisioning } from './model-provisioning'
+import { readProvisioningChoice, writeProvisioningChoice } from './model-provisioning-choice'
 import { DISK_HEADROOM_BYTES } from './engine-types'
 import { createSpeechPackSnapshot } from './service-snapshot'
 import type { SpeechPackEngine } from './engine'
@@ -213,8 +214,8 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
       authorizeRollbackCurrent: (id, marker, transaction) =>
         rollbackTicket(id, marker, transaction) !== null && (options.rollbackAuthorityCurrent?.() ?? true),
       onTransactionSettled: (id, transaction) => {
-        writer.release(id)
         if (rollbackAuthority.get(id)?.transaction !== transaction) return
+        writer.release(id)
         rollbackAuthority.delete(id)
         activity.delete(id)
         activeAuthority.delete(id)
@@ -298,9 +299,24 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
     if (componentManifestIdentity(component) !== request.manifestIdentity)
       return result({ ok: false, reason: 'stale-manifest' })
     if (sourceHost(component) === null) return result({ ok: false, reason: 'not-configured' })
+    if (request.action === 'disclosure-shown') {
+      await rememberDisclosure()
+      return result({ ok: true })
+    }
+    if (request.action === 'provisioning-off') {
+      await rememberChoice('decline')
+      return result({ ok: true })
+    }
+    if (request.action === 'provisioning-on') {
+      await rememberChoice('allow')
+      return result({ ok: true })
+    }
     if (request.action === 'pause' || request.action === 'cancel') {
       authorityRevision += 1
       pendingAdmissions.delete(component.id)
+      if (request.action === 'pause' && component.id === PARAKEET_TDT_V3_INT8.id) {
+        await rememberChoice('pause')
+      }
       if (!engine) return result({ ok: true })
       if (request.action === 'pause') engine.pause(component.id)
       else engine.cancel(component.id)
@@ -367,9 +383,35 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
     writer
   })
 
+  let onlineProbe: () => boolean = () => true
+  const rememberDisclosure = async (): Promise<void> => {
+    const choice = await readProvisioningChoice(options.rootDir)
+    if (choice.disclosureShown || choice.declined || choice.userPaused) return
+    await writeProvisioningChoice(options.rootDir, { disclosureShown: true })
+    await maybeStartDefaultProvisioning()
+  }
+  const rememberChoice = async (choice: 'decline' | 'allow' | 'pause'): Promise<void> => {
+    if (choice === 'decline') {
+      await writeProvisioningChoice(options.rootDir, { declined: true, userPaused: false })
+      engine?.pause(PARAKEET_TDT_V3_INT8.id)
+      return
+    }
+    if (choice === 'pause') {
+      await writeProvisioningChoice(options.rootDir, { userPaused: true })
+      engine?.pause(PARAKEET_TDT_V3_INT8.id)
+      return
+    }
+    await writeProvisioningChoice(options.rootDir, { declined: false, userPaused: false })
+    await maybeStartDefaultProvisioning()
+  }
   const startDefaultProvisioning = async (ports: { online: () => boolean }): Promise<void> => {
+    onlineProbe = ports.online
+    await maybeStartDefaultProvisioning()
+  }
+  const maybeStartDefaultProvisioning = async (): Promise<void> => {
     const component = byId.get(PARAKEET_TDT_V3_INT8.id)
     if (!component || closing || !policyAllows() || isCaptureActive()) return
+    const choice = await readProvisioningChoice(options.rootDir)
     let enoughDisk = true
     try {
       const free = await availableBytesAtPath(await nearestExistingPath(options.rootDir))
@@ -380,15 +422,23 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
     }
     let online = true
     try {
-      online = ports.online() !== false
+      online = onlineProbe() !== false
     } catch {
       online = true
     }
     const readiness = await resolveSpeechPack(options.rootDir, component).catch(() => null)
-    const driven = driveModelProvisioning(initialModelProvisioningState, {
+    const stored = choice.declined
+      ? ({ kind: 'Declined' } as const)
+      : choice.userPaused
+        ? ({ kind: 'Paused', reason: 'userPaused', offset: 0, bytes: 0, progress: 0 } as const)
+        : ({ kind: 'NotStarted' } as const)
+    const driven = driveModelProvisioning(stored, {
       verified: readiness?.status === 'ready',
       enoughDisk,
-      online
+      online,
+      disclosureShown: choice.disclosureShown,
+      declined: choice.declined,
+      userPaused: choice.userPaused
     })
     if (!driven.startDownload) return
     const packageContract = await currentPackageContract()
@@ -505,10 +555,8 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
     hasEngine(): boolean {
       return engine !== null
     },
-    /** Stub: records that the short disclosure was shown. It does not gate the download yet. */
-    async noteDisclosureShown(): Promise<void> {},
-    /** Stub: a decline, opt-out or pause. It is not persisted yet. */
-    async setProvisioningChoice(_choice: 'decline' | 'allow' | 'pause'): Promise<void> {}
+    noteDisclosureShown: rememberDisclosure,
+    setProvisioningChoice: rememberChoice
   }
 }
 

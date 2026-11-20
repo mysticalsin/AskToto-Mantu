@@ -36,6 +36,8 @@ export type ModelProvisioningEvent =
   | { type: 'retry' }
   | { type: 'pause' }
   | { type: 'resume' }
+  | { type: 'disclosureShown' }
+  | { type: 'decline' }
 
 export interface ModelProvisioningResult {
   state: ModelProvisioningState
@@ -89,10 +91,25 @@ export function transitionModelProvisioning(
     }
   }
   if (event.type === 'appStarted') {
-    if (state.kind === 'Ready' || event.verified) return hold({ kind: 'Ready' })
+    if (state.kind === 'Declined') return hold(state)
+    if (state.kind === 'Paused' && state.reason === 'userPaused') return hold(state)
+    if (state.kind === 'Ready') return hold(event.verified ? state : { kind: 'Verifying' })
+    if (event.verified) return hold({ kind: 'Ready' })
+    if (
+      !event.disclosureShown &&
+      (state.kind === 'NotStarted' || state.kind === 'DisclosurePending' || state.kind === 'Failed')
+    ) {
+      return hold({ kind: 'DisclosurePending' })
+    }
     const place = nums(state)
     return settle(place.offset, place.bytes, place.progress, null, null)
   }
+  if (event.type === 'disclosureShown') {
+    if (state.kind === 'Declined' || (state.kind === 'Paused' && state.reason === 'userPaused')) return hold(state)
+    if (state.kind === 'DisclosurePending' || state.kind === 'NotStarted') return settle(0, 0, 0, null, null)
+    return hold(state)
+  }
+  if (event.type === 'decline') return hold({ kind: 'Declined' })
   if (state.kind === 'Ready') return hold(state)
 
   if (event.type === 'diskChecked') {
@@ -238,7 +255,22 @@ export function driveModelProvisioning(
     userPaused?: boolean
   }
 ): ModelProvisioningResult {
-  let current = transitionModelProvisioning(state, { type: 'appStarted', verified: facts.verified })
+  if (facts.declined || state.kind === 'Declined') return hold({ kind: 'Declined' })
+  if (facts.userPaused || (state.kind === 'Paused' && state.reason === 'userPaused')) {
+    const place = state.kind === 'Paused' ? state : { offset: 0, bytes: 0, progress: 0 }
+    return hold({
+      kind: 'Paused',
+      reason: 'userPaused',
+      offset: place.offset,
+      bytes: place.bytes,
+      progress: place.progress
+    })
+  }
+  let current = transitionModelProvisioning(state, {
+    type: 'appStarted',
+    verified: facts.verified,
+    disclosureShown: facts.disclosureShown === true
+  })
   if (current.state.kind === 'CheckingPreconditions') {
     current = transitionModelProvisioning(current.state, { type: 'diskChecked', enough: facts.enoughDisk })
   }

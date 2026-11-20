@@ -2,7 +2,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { defaultSpeechDisclosure } from '../../../../renderer/src/features/settings/SpeechPackSection'
+import { PARAKEET_SPEECH_BYTES } from '@shared/speech-model-pin'
+import { defaultSpeechDisclosure } from '../../../../renderer/src/features/settings/speech-disclosure'
 import {
   PARAKEET_TDT_V3_INT8,
   componentDownloadBytes,
@@ -21,7 +22,11 @@ import { createSpeechPackService } from '../index'
 import { rangeHandler, serve, sha256Hex, type FixtureServer } from './test-helpers/test-server.fixture'
 
 vi.mock('electron', () => ({
-  utilityProcess: { fork: () => { throw new Error('no utility host') } },
+  utilityProcess: {
+    fork: () => {
+      throw new Error('no utility host')
+    }
+  },
   app: { getPath: () => '/tmp' },
   net: { isOnline: () => true }
 }))
@@ -86,6 +91,7 @@ describe('disclosure and opt-out guards', () => {
 describe('default speech disclosure names the pinned Parakeet pack', () => {
   it('names Parakeet and the pin size even when another engine is selected', () => {
     const pin = componentDownloadBytes(PARAKEET_TDT_V3_INT8)
+    expect(PARAKEET_SPEECH_BYTES).toBe(pin)
     expect(defaultSpeechDisclosure(pin, 'whisper')).toBe(
       'Parakeet downloads from huggingface.co (640 MB) and runs on this device.'
     )
@@ -271,7 +277,7 @@ function fakeEngine(enqueue: ReturnType<typeof vi.fn>): SpeechPackEngine {
     getState: () => ({ status: 'not-installed' }),
     states: () => ({}) as Record<SpeechPackComponentId, never>,
     subscribe: () => () => undefined,
-    enqueue,
+    enqueue: enqueue as SpeechPackEngine['enqueue'],
     repair: vi.fn(),
     pause: vi.fn(),
     cancel: vi.fn(),

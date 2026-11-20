@@ -333,7 +333,17 @@ export function startSpeechPackDesktop(options: {
   const unregisterSpeech = registerSpeechPackIpc({
     ...options,
     service,
-    backupAction: backup ? (value) => backupActionResult(backup, value) : undefined
+    backupAction: backup
+      ? async (value) => {
+          const result = await backupActionResult(backup, value)
+          const parsed = SpeechPackActionRequestSchema.safeParse(value)
+          if (result?.ok && parsed.success && typeof service.setProvisioningChoice === 'function') {
+            if (parsed.data.action === 'backup-disable') await service.setProvisioningChoice('decline')
+            if (parsed.data.action === 'backup-enable') await service.setProvisioningChoice('allow')
+          }
+          return result
+        }
+      : undefined
   })
   // The renderer's report that a meeting continued on the on-device backup (LS-2): audit plus the saved route.
   const unregisterRoute = registerSpeechRouteIpc({

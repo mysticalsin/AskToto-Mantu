@@ -34,7 +34,10 @@ export const SpeechPackActionRequestSchema = z
       'repair',
       'backup-disable',
       'backup-enable',
-      'backup-retry'
+      'backup-retry',
+      'disclosure-shown',
+      'provisioning-off',
+      'provisioning-on'
     ]),
     manifestIdentity: identity
   })
