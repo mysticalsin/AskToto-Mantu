@@ -50,7 +50,11 @@ export function ForgetPerson({
       try {
         await onDone()
       } catch {
-        if (!partial) onError('Forgotten, but this page could not refresh. Reopen it.')
+        onError(
+          partial
+            ? 'Part of the erasure could not finish, but this page could not refresh. Reopen it.'
+            : 'Forgotten, but this page could not refresh. Reopen it.'
+        )
       }
     } catch {
       onError('Could not forget this person.')
