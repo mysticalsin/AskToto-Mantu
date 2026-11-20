@@ -6,6 +6,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { readAppCss } from '../../scripts/lib/read-app-css.mjs'
 import { describe, expect, it } from 'vitest'
+import { readModuleSource } from '../test-helpers/module-source'
 
 const root = join(__dirname, '../..')
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
@@ -28,6 +29,8 @@ const settings = [
 ]
   .map((file) => readFileSync(join(root, 'src/renderer/src', file), 'utf8'))
   .join('\n')
+  // The CLI card's connect flows moved to cli-card-flow (canShowConnected lives there now).
+  .concat('\n', readModuleSource(__dirname, '../renderer/src/features/settings/cli-card-flow').text)
 const intel = readFileSync(join(root, 'src/main/intelligence.ts'), 'utf8')
 const intelButton = readFileSync(join(root, 'intelligence/src/components/IntelligenceUpdateButton.tsx'), 'utf8')
 const orb = readFileSync(join(root, 'src/shared/overlay-orb.ts'), 'utf8')

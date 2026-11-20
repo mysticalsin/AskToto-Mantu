@@ -146,6 +146,30 @@ describe('recordRetentionSkip', () => {
       expect.objectContaining({ skip_reason: 'unclassified' })
     )
   })
+
+  it('a meeting the user marked Personal is recorded as Personal, not as needing a call type', async () => {
+    const idx = { ingested: {}, revision: 0 } as unknown as BrainIndex
+    const marker = policySkipMarker('personal', { category: 'personal', source: 'user', confidence: 1 })
+    await recordRetentionSkip(marker, 'p.md', 'v1', [undefined, undefined], async (m) => m(idx))
+    expect(idx.ingested['p.md']).toMatchObject({
+      ok: true,
+      skipped: 'personal',
+      callType: { category: 'personal', source: 'user' }
+    })
+    expect(idx.ingested['p.md']?.needsClassification).toBeUndefined()
+  })
+
+  it('a Personal verdict from the model is recorded as Personal too', async () => {
+    const idx = { ingested: {}, revision: 0 } as unknown as BrainIndex
+    const marker = policySkipMarker('personal', { category: 'personal', source: 'model', confidence: 0.9 })
+    await recordRetentionSkip(marker, 'q.md', 'v1', [undefined, undefined], async (m) => m(idx))
+    expect(idx.ingested['q.md']).toMatchObject({
+      ok: true,
+      skipped: 'personal',
+      callType: { category: 'personal', source: 'model' }
+    })
+    expect(idx.ingested['q.md']?.needsClassification).toBeUndefined()
+  })
 })
 
 describe('reclassifyMeeting', () => {

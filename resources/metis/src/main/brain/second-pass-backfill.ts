@@ -13,9 +13,18 @@
  *    Attempts per meeting are persisted (`.brain/second-pass.json`) so a meeting that keeps failing is not retried forever.
  *  - Filtered like ingest: the new block goes through the same retention filter with evidence required, and the filter
  *    counts are reported content-free.
+ *  - Owned: the run carries the partition it started under and its start stamp, like a queued ingest job
+ *    (ingest-job-hooks.ts). It is pinned to that partition and to the store generation it started under
+ *    (memory-access.ts), so every write it makes, in whatever lane it waits, is refused once the owner changed or the
+ *    store was purged (History Delete all, Erase my data, a rebuild); the run itself stops at its next check with
+ *    `cancelled`, and the erasure fence stops it before the next model call.
+ *  - Erased people stay erased: the block is written through `suppressForgotten`, the same gate ingest applies (metrics
+ *    included), read inside the entity lock so a Forget that lands during the model call is honoured; a store that
+ *    went away under the call or under a lane wait is never recreated and never counted.
  * The model call goes through the extraction's own provider routing (injected as `deps.complete`); the stored extraction
  * is rewritten under the entity lock and only if nothing else has produced an opportunity block in the meantime.
  */
+import { AsyncResource } from 'node:async_hooks'
 import { join } from 'node:path'
 import type { Settings } from '@shared/ipc'
 import type { MeetingExtraction } from '@shared/brain'
@@ -24,8 +33,16 @@ import { filterEventFromReport } from '@shared/brain-filter-event'
 import { applyRetentionFilter } from '@shared/brain-retention-filter'
 import { resolveCallType, routeFor } from '@shared/call-type'
 import { auditLog, mainLog } from '../logger'
+import { isErasureFenced } from '../memory-partition/erasure-fence'
+import {
+  currentPartitionId,
+  MemoryClosedError,
+  pinnedMemoryOpen,
+  runInPartition
+} from '../memory-partition/memory-access'
 import { readSavedFile, resolveMeetingsFolder } from '../transcripts'
 import { emitBrainFilterEvent } from './brain-filter-sink'
+import { suppressForgotten } from './forget-suppress'
 import { runOpportunityPass, type OpportunityPort } from './opportunity-pass'
 import { classifyMeetingDeterministic, readBrainRetentionPolicy } from './retention-stage'
 import {
@@ -123,13 +140,20 @@ export function secondPassStatus(s: Settings): SecondPassStatus {
   }
 }
 
-type One = 'done' | 'failed' | 'not-applicable' | 'stop-policy' | 'stop-no-provider'
+type One = 'done' | 'failed' | 'not-applicable' | 'stop-policy' | 'stop-no-provider' | 'gone' | 'stop-owner'
 
-async function analyseOne(s: Settings, deps: SecondPassDeps, file: string, slug: string): Promise<One> {
+async function analyseOne(
+  s: Settings,
+  deps: SecondPassDeps,
+  file: string,
+  slug: string,
+  admitted: () => boolean
+): Promise<One> {
+  if (!admitted()) return 'stop-owner'
   const policy = readBrainRetentionPolicy(s)
   if (!policy.enabled || !policy.opportunityPass) return 'stop-policy'
   const x = readMeetingExtraction(s, slug)
-  if (!x) return 'failed'
+  if (!x) return 'gone' // nothing to analyse and nothing to retry: the list is derived from the stored extractions
   let md: string
   try {
     md = readSavedFile(join(resolveMeetingsFolder(s), file))
@@ -143,6 +167,9 @@ async function analyseOne(s: Settings, deps: SecondPassDeps, file: string, slug:
   if (!fit) return 'stop-no-provider'
   const windows = deps.windows(s, md, fit.size)
   const ran = await runOpportunityPass({ local: fit.local, complete: deps.complete, enabled: true }, x, md, windows)
+  if (!admitted()) return 'stop-owner'
+  // The store went under the call (History delete all, a rebuild): an early answer; the lock body gives the final one.
+  if (!readMeetingExtraction(s, slug)) return 'gone'
   if (!ran.opportunity) return 'not-applicable'
   if (ran.opportunity.run.status === 'skipped_no_provider') return 'stop-no-provider'
 
@@ -156,22 +183,28 @@ async function analyseOne(s: Settings, deps: SecondPassDeps, file: string, slug:
   let opportunity = filtered.opportunity
   if (!opportunity) return 'failed'
   if (!policy.coaching) opportunity = { ...opportunity, do_differently: [] }
-  const callMetrics =
-    x.call_metrics ?? (policy.coaching ? computeCallMetrics(md, nextStepFrom(opportunity, x.commitments)) : null)
 
-  const written = await withEntityLock(async () => {
+  const stored = await withEntityLock(async (): Promise<'written' | 'skipped' | 'gone'> => {
     const current = readMeetingExtraction(s, slug)
-    if (!current) return false
+    // The store went while the run waited for the lane (History delete all takes no lock): nothing to store and
+    // nothing to remember, whatever the reply said.
+    if (!current) return 'gone'
+    if (!admitted()) return 'skipped'
     const cs = current.opportunity?.run.status
-    if (current.opportunity && cs !== 'skipped_no_provider' && cs !== 'failed') return false // someone else got there first
-    await writeMeetingExtraction(s, slug, {
-      ...current,
-      opportunity,
-      ...(callMetrics ? { call_metrics: callMetrics } : {})
-    })
-    return true
+    if (current.opportunity && cs !== 'skipped_no_provider' && cs !== 'failed') return 'skipped' // someone else got there first
+    const callMetrics =
+      current.call_metrics ??
+      (policy.coaching ? computeCallMetrics(md, nextStepFrom(opportunity, current.commitments)) : null)
+    // The same gate as ingest (retention-stage.ts): a person erased with Forget person stays out of what is stored, and a
+    // call whose only counterpart they were keeps no metrics. Forget writes the list under this lock before it scrubs, so
+    // reading it here covers a Forget before the click and one during the model call; the transcript says who the
+    // counterparts were once Forget has emptied the stored people list.
+    const candidate = { ...current, opportunity, ...(callMetrics ? { call_metrics: callMetrics } : {}) }
+    await writeMeetingExtraction(s, slug, suppressForgotten(s, candidate, md).extraction)
+    return 'written'
   })
-  if (written) {
+  if (stored === 'gone') return 'gone'
+  if (stored === 'written' && admitted()) {
     await deps.updateIndex(s, (idx) => {
       idx.revision += 1
     })
@@ -188,20 +221,32 @@ async function remember(s: Settings, file: string, kind: 'attempt' | 'na'): Prom
   await writeJson(s, STATE_REL, state)
 }
 
-async function runAll(s: Settings, deps: SecondPassDeps, automatic: boolean): Promise<void> {
+async function runAll(
+  s: Settings,
+  deps: SecondPassDeps,
+  automatic: boolean,
+  run: { partitionId: string; startedAt: number }
+): Promise<void> {
+  // The one admission question (G19, G82): the pin still holds (same owner, same store, no purge since) and not
+  // behind the owner's erasure.
+  const admitted = (): boolean => !cancelled && pinnedMemoryOpen() && !isErasureFenced(run.startedAt, run.partitionId)
   const list = pendingSecondPass(s)
   progress = { running: true, total: list.length, done: 0, failed: 0, stoppedBecause: null }
   let first = true
   try {
     for (const { slug, file } of list) {
-      if (cancelled) {
+      if (!admitted()) {
         progress.stoppedBecause = 'cancelled'
         break
       }
       if (!first) await deps.pace(SECOND_PASS_GAP_MS)
       first = false
-      const step = (): Promise<One> => analyseOne(s, deps, file, slug)
+      // The maintenance slot runs unattended work from the scheduler's own flow; bound to this run so its pin is
+      // still in force inside the step, whatever lane it waits on.
+      const step = AsyncResource.bind((): Promise<One> => analyseOne(s, deps, file, slug, admitted))
       const result = await (automatic ? deps.maintenance(step) : step()).catch((error): One => {
+        // a refused write: the owner or the store went, not the meeting
+        if (error instanceof MemoryClosedError) return 'stop-owner'
         mainLog.warn(
           `[brain] second pass failed for one meeting: ${error instanceof Error ? error.message : String(error)}`
         )
@@ -211,9 +256,13 @@ async function runAll(s: Settings, deps: SecondPassDeps, automatic: boolean): Pr
         progress.stoppedBecause = result === 'stop-policy' ? 'policy-off' : 'no-provider'
         break
       }
+      if (result === 'stop-owner' || !admitted()) {
+        progress.stoppedBecause = 'cancelled'
+        break
+      }
       if (result === 'done') progress.done += 1
       else if (result === 'not-applicable') await remember(s, file, 'na')
-      else {
+      else if (result !== 'gone') {
         progress.failed += 1
         await remember(s, file, 'attempt')
       }
@@ -232,7 +281,7 @@ async function runAll(s: Settings, deps: SecondPassDeps, automatic: boolean): Pr
 
 export type SecondPassStart =
   | { started: true; total: number }
-  | { started: false; reason: 'running' | 'policy-off' | 'no-provider' | 'nothing-to-do' }
+  | { started: false; reason: 'running' | 'policy-off' | 'no-provider' | 'nothing-to-do' | 'signed-out' }
 
 /** Start (or refuse to start) the backfill. Returns at once; progress is read with `secondPassStatus`. */
 export function startSecondPassBackfill(
@@ -241,15 +290,26 @@ export function startSecondPassBackfill(
   opts: { automatic?: boolean } = {}
 ): SecondPassStart {
   if (task) return { started: false, reason: 'running' }
+  const partitionId = currentPartitionId()
+  if (!partitionId) return { started: false, reason: 'signed-out' }
   const policy = readBrainRetentionPolicy(s)
   if (!policy.enabled || !policy.opportunityPass) return { started: false, reason: 'policy-off' }
   if (!deps.fit(s)) return { started: false, reason: 'no-provider' }
   const total = pendingSecondPass(s).length
   if (total === 0) return { started: false, reason: 'nothing-to-do' }
   cancelled = false
-  task = runAll(s, deps, opts.automatic === true).finally(() => {
-    task = null
-  })
+  const startedAt = Date.now()
+  // Pinned like an ingest job: a store write after an owner switch is refused instead of landing in another partition,
+  // and nothing from the run reaches the process as an unhandled rejection.
+  task = runInPartition(partitionId, () => runAll(s, deps, opts.automatic === true, { partitionId, startedAt }))
+    .catch((error: unknown) => {
+      mainLog.warn(`[brain] second pass ended early: ${error instanceof Error ? error.message : String(error)}`)
+      progress.running = false
+      progress.stoppedBecause ??= 'cancelled'
+    })
+    .finally(() => {
+      task = null
+    })
   return { started: true, total }
 }
 

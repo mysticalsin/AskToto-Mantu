@@ -8,7 +8,8 @@
  * imports Electron, and every outcome is a count or a token: a path or an error never leaves an eraser.
  *
  * Scope: a partition-bound file is only ever this owner's (`{pid}` is the partition in force); the other owners'
- * `.brain-p-*` folders and partition files are never listed, let alone removed.
+ * `.brain-p-*` folders and partition files are never listed, let alone removed. An eraser that is still running when
+ * the partition goes away stops before it reaches another store or the Operator.
  */
 import { readdir, rm, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
@@ -23,7 +24,8 @@ export interface ErasureHost {
   meetingsFolder(): string
   /** Absolute root of this owner's knowledge store (`.brain` or `.brain-p-<id>` in the meetings folder). */
   brainRoot(): string
-  deleteMeetings(): Promise<{ ok: boolean; deleted: number; failed: number }>
+  /** `ownerCurrent` is false once the owner this erasure was confirmed for is gone; the sweep then stops and reports the rest as not deleted. */
+  deleteMeetings(ownerCurrent: () => boolean): Promise<{ ok: boolean; deleted: number; failed: number }>
   /** How many saved meetings of Métis's own are in the meetings folder. */
   meetingCount(): Promise<number>
   purgeBrain(): { ok: boolean }
@@ -82,6 +84,9 @@ export function pathsOf(entry: DataStoreEntry, host: Pick<ErasureHost, 'userData
   return out
 }
 
+/** False once the pinned partition is no longer in force (the wiring then hands the erasers no partition). */
+const ownerCurrent = (host: Pick<ErasureHost, 'partitionId'>): boolean => host.partitionId() !== null
+
 function pathEraser(
   entry: DataStoreEntry,
   host: Pick<ErasureHost, 'userData' | 'partitionId'>,
@@ -109,8 +114,7 @@ function pathEraser(
 }
 
 /** Siblings of the brain root in the meetings folder that belong to this owner: the store, its backup, preserved copy and escrow. */
-async function brainSiblings(host: Pick<ErasureHost, 'brainRoot'>): Promise<string[]> {
-  const root = host.brainRoot()
+async function brainSiblings(root: string): Promise<string[]> {
   const base = basename(root)
   let names: string[] = []
   try {
@@ -208,8 +212,9 @@ export async function eraseDeleteAllResidue(
   host: Pick<ErasureHost, 'userData' | 'partitionId' | 'brainRoot'>
 ): Promise<{ ok: boolean; failed: DataStoreId[] }> {
   const failed: DataStoreId[] = []
-  const brainSwept = await removeAll(await brainSiblings(host))
-  if (brainSwept.failed || (await brainSiblings(host)).length > 0) failed.push('brain-backup')
+  const root = host.brainRoot()
+  const brainSwept = await removeAll(await brainSiblings(root))
+  if (brainSwept.failed || (await brainSiblings(root)).length > 0) failed.push('brain-backup')
   for (const id of DELETE_ALL_RESIDUE_PATH_STORES) {
     const found = DATA_STORES.find((e) => e.id === id)
     if (!found) {
@@ -241,21 +246,23 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
       return { outcome: 'erased' }
     }
   })
+  // The root is taken once: the sweep and the check after it must look at the store this run started on.
   const brain: StoreEraser = {
     async erase() {
+      const root = host.brainRoot()
       const purged = host.purgeBrain()
-      const swept = await removeAll(await brainSiblings(host))
-      const left = await brainSiblings(host)
+      const swept = await removeAll(await brainSiblings(root))
+      const left = await brainSiblings(root)
       return { outcome: !purged.ok || swept.failed || left.length > 0 ? 'failed' : 'erased', count: swept.removed }
     },
     async present() {
-      return (await brainSiblings(host)).length > 0
+      return (await brainSiblings(host.brainRoot())).length > 0
     }
   }
   return {
     meetings: {
       async erase() {
-        const result = await host.deleteMeetings()
+        const result = await host.deleteMeetings(() => ownerCurrent(host))
         if (!result.ok || result.failed > 0) return { outcome: 'failed', count: result.deleted }
         return { outcome: result.deleted > 0 ? 'erased' : 'nothing', count: result.deleted }
       },
@@ -265,6 +272,8 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
       async erase() {
         const local = outcomeOf(await removeAll(await participantNotes(host)))
         if (!host.eraseOperatorMeetingData) return local
+        // Once the pinned partition is gone the Operator would erase under whatever identity the seat has now: not this owner's.
+        if (!ownerCurrent(host)) return { outcome: 'failed', count: local.count }
         // The Operator's copy is part of the same erasure: a failure there fails the row, a deletion there counts as erased.
         let remote: EraserOutcome
         try {
