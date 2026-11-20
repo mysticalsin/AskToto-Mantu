@@ -292,12 +292,6 @@ export function IntelligenceTab({
                 ))}
               </select>
             </div>
-            <ToggleRow
-              disabled={settings.managedKeys.includes('brainConsolidation')}
-              label="Prefer on-device model for consolidation"
-              on={settings.brainConsolidation.preferLocal}
-              onChange={(v) => patch({ brainConsolidation: { ...settings.brainConsolidation, preferLocal: v } })}
-            />
           </>
         )}
       </Section>

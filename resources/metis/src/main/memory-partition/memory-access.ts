@@ -64,8 +64,23 @@ export class MemoryClosedError extends Error {
   }
 }
 
-/** The partition a job started under: its writes (and the awaits they run through) are refused once another is in force. */
-const pinnedPartition = new AsyncLocalStorage<string>()
+/**
+ * The partition a job started under and the store generation then. Its writes (and the awaits they run through) are
+ * refused once another partition is in force or the store was purged (History Delete all, Erase my data, a rebuild):
+ * work from before a purge never writes into whatever replaces the store.
+ */
+interface MemoryPin {
+  partitionId: string
+  generation: number
+}
+const pinnedMemory = new AsyncLocalStorage<MemoryPin>()
+
+/** Bumped by every store purge (store.ts purgeBrain): after it, pinned work from before it may not write. */
+let storeGeneration = 0
+
+export function noteStorePurge(): void {
+  storeGeneration += 1
+}
 
 /** The partition in force, or null while none is open. */
 export function currentPartitionId(): string | null {
@@ -73,20 +88,37 @@ export function currentPartitionId(): string | null {
   return access.status === 'ok' ? access.partitionId : null
 }
 
-/** Runs `fn` pinned to `partitionId`: every store write inside it must still find that partition in force. */
+/**
+ * Runs `fn` pinned to `partitionId` and to the store as it is now: every store write inside it must still find that
+ * partition in force and no purge since.
+ */
 export function runInPartition<T>(partitionId: string, fn: () => T): T {
-  return pinnedPartition.run(partitionId, fn)
+  return pinnedMemory.run({ partitionId, generation: storeGeneration }, fn)
+}
+
+/** Why a write may not go ahead right now, or null. A pin that no longer holds is `stale`. */
+function refusal(): MemoryClosedError['status'] | null {
+  const access = memoryAccess()
+  if (access.status !== 'ok') return access.status
+  const pin = pinnedMemory.getStore()
+  return pin !== undefined && (pin.partitionId !== access.partitionId || pin.generation !== storeGeneration)
+    ? 'stale'
+    : null
 }
 
 /**
  * Writes never create or touch a store for an owner that is not verified and active, and a write from work that
- * started under another owner's partition is refused (`stale`), so a job cannot land in a partition it did not start in.
+ * started under another owner's partition or from work pinned before a store purge is refused (`stale`), so a job
+ * cannot land in a partition it did not start in.
  */
 export function assertMemoryOpen(): void {
-  const access = memoryAccess()
-  if (access.status !== 'ok') throw new MemoryClosedError(access.status)
-  const pinned = pinnedPartition.getStore()
-  if (pinned !== undefined && pinned !== access.partitionId) throw new MemoryClosedError('stale')
+  const why = refusal()
+  if (why) throw new MemoryClosedError(why)
+}
+
+/** For pinned work only: true while its pin still holds. A flow that carries no pin has nothing to hold (false). */
+export function pinnedMemoryOpen(): boolean {
+  return pinnedMemory.getStore() !== undefined && refusal() === null
 }
 
 let followUpPartition: string | null = null

@@ -18,8 +18,6 @@ export interface ConversationMemoryRefs {
   lastTurnAt: MutableRefObject<number>
   /** The Ask turn waiting for its answer, keyed by run id. */
   pendingUser: MutableRefObject<{ id: string; q: string } | null>
-  /** Set when the user explicitly stops an answer, so a truncated turn is never recorded. */
-  cancelled: MutableRefObject<boolean>
   /** G49: the conversation mode (one persisted thread each) and the composer the thread is bound to. */
   persist: {
     mode: string
@@ -50,7 +48,7 @@ export function useConversationMemory(
   askFollowUpMemory: boolean | undefined,
   refs: ConversationMemoryRefs
 ): ConversationMemory {
-  const { history, copilotHistory, lastTurnAt, pendingUser, cancelled, persist } = refs
+  const { history, copilotHistory, lastTurnAt, pendingUser, persist } = refs
   const assistantId = assistantIdForMode(persist.mode)
   useLayoutEffect(() => setActiveMode(persist.mode), [persist.mode])
   const persistence = useConversationPersistence({
@@ -76,7 +74,7 @@ export function useConversationMemory(
     const p = pendingUser.current
     if (!p || p.id !== a.id) return
     pendingUser.current = null
-    if (cancelled.current) return // user cancelled — don't record a truncated turn into memory
+    if (a.completion === 'incomplete') return // user cancelled (no error) — don't record a truncated turn
     if (staleRuns.current.includes(a.id)) return
     // The request belongs to the mode it was SENT in. If the mode changed while it ran, it is filed in that mode's own
     // thread and never enters the current mode's follow-up context.

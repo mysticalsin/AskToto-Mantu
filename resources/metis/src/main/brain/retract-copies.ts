@@ -68,7 +68,7 @@ async function listCopies(s: Settings): Promise<string[]> {
   }
   await addDir(root, false)
   await addDir(join(resolveMeetingsFolder(s), brainPreservedRelDir()), true)
-  // Rebuild escrow files sit beside the root: `<root>.corrections-preserve.json`, `<root>.human-marks-preserve.json`, `<root>.deal-decisions-preserve.json`.
+  // Rebuild escrow files sit beside the root, one per file store.ts keeps across a rebuild: `<root>.<stem>-preserve.json`.
   for (const name of await namesIn(dirname(root))) {
     if (name.startsWith(`${basename(root)}.`) && name.endsWith('-preserve.json')) out.push(join(dirname(root), name))
   }
