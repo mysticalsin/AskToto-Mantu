@@ -3,7 +3,7 @@ import {
   isRepairRequiredBundleMessage,
   isRetryableBundleMessage
 } from '@shared/bundle-response'
-import { Cloud, Cpu, FolderLock, Mic, MonitorUp, Sparkles } from 'lucide-react'
+import { Cloud, FolderLock, Mic, MonitorUp, Sparkles } from 'lucide-react'
 import type { AsrAssetsStatus, ImportAssetsProgress, PermissionStatus, PublicSettings } from '@shared/ipc'
 import { MEETING_AUDIO_SCREEN_LABEL } from './screen-permission-copy'
 import { speechPackSetupRowVisible, type LocalSpeechPackSetting } from './local-speech-pack-policy'
@@ -31,8 +31,7 @@ export function setupRowsForSpeechPackPolicy(policy: LocalSpeechPackSetting): Se
     { key: 'brain', label: 'Private meeting brain', icon: FolderLock, state: 'checking' },
     { key: 'mic', label: 'Microphone', icon: Mic, state: 'checking' },
     { key: 'screen', label: MEETING_AUDIO_SCREEN_LABEL, icon: MonitorUp, state: 'checking' },
-    { key: 'ai', label: 'Métis AI', icon: Cloud, state: 'checking' },
-    { key: 'local', label: 'On-device model', icon: Cpu, state: 'checking' }
+    { key: 'ai', label: 'Métis AI', icon: Cloud, state: 'checking' }
   ]
 }
 

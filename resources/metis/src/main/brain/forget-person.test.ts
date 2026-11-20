@@ -35,6 +35,7 @@ import {
   readGraph,
   readIndex,
   readMeetingExtraction,
+  purgeBrain,
   readPerson,
   slugify,
   writeIndex,
@@ -43,6 +44,7 @@ import {
 import { forgetPerson, personIdHash, scrubExtractionOf } from './forget-person'
 import { makeMatcher } from './forget-scrub'
 import { isSuppressed, suppressForgotten } from './forget-suppress'
+import { retainExtraction } from './retention-stage'
 import { brainPreservedRelDir } from './brain-root'
 import { commitmentKey } from './entity-values'
 
@@ -56,6 +58,22 @@ const A = '2026-06-01_100000-alpha-call.md'
 const B = '2026-06-02_100000-bravo-call.md'
 const R = '2026-06-03_100000-interview.md'
 const NAME = 'Quentin Vale'
+
+const METRICS = {
+  talk_ratio_you: 0.5,
+  words_you: 40,
+  words_others: 60,
+  unattributed_share: 0,
+  questions_you: 3,
+  open_questions_you: 1,
+  longest_monologue_you_words: 20,
+  longest_monologue_you_seconds: 20,
+  interruptions_by_you: null,
+  interruptions_of_you: null,
+  next_step_agreed: true,
+  next_step_dated: true,
+  next_step_source: 'none'
+}
 
 let folder: string
 let s: Settings
@@ -317,25 +335,38 @@ describe('forgetPerson', () => {
   it('drops the call metrics of a call that had the person as its only counterpart', () => {
     const x = MeetingExtractionSchema.parse({
       people: [{ name: NAME, role: null, org: null }],
-      call_metrics: {
-        talk_ratio_you: 0.5,
-        words_you: 40,
-        words_others: 60,
-        unattributed_share: 0,
-        questions_you: 3,
-        open_questions_you: 1,
-        longest_monologue_you_words: 20,
-        longest_monologue_you_seconds: 20,
-        interruptions_by_you: null,
-        interruptions_of_you: null,
-        next_step_agreed: true,
-        next_step_dated: true,
-        next_step_source: 'none'
-      }
+      call_metrics: METRICS
     })
     const r = scrubExtractionOf(x, makeMatcher([NAME]))
     expect(r.x.call_metrics).toBeUndefined()
     expect(r.x.people).toEqual([])
+  })
+
+  it('reads the transcript to drop the metrics of a call that had the person as its only counterpart when the model named nobody', async () => {
+    const S = '2026-06-04_100000-solo-call.md'
+    const D = '2026-06-05_100000-duo-call.md'
+    const turn = (t: string, who: string, text: string): string => `**[${t}] ${who}:** ${text}`
+    const opening = [
+      turn('10:00:00', 'You', 'What does your approval process look like?'),
+      turn('10:00:20', `Them (${NAME})`, 'The price is too high.')
+    ]
+    writeFileSync(join(folder, S), [meetingMd('solo', '2026-06-04'), ...opening].join('\n'))
+    writeFileSync(
+      join(folder, D),
+      [meetingMd('duo', '2026-06-05'), ...opening, turn('10:00:30', 'Them (Dana Roe)', 'Dana here.')].join('\n')
+    )
+    for (const [f, d] of [
+      [S, '2026-06-04'],
+      [D, '2026-06-05']
+    ] as const)
+      await writeMeetingExtraction(
+        s,
+        slugify(f),
+        MeetingExtractionSchema.parse({ source_file: f, date: d, call_metrics: METRICS })
+      )
+    expect((await forgetPerson(s, 'quentin-vale')).ok).toBe(true)
+    expect(readMeetingExtraction(s, slugify(S))!.call_metrics).toBeUndefined()
+    expect(readMeetingExtraction(s, slugify(D))!.call_metrics).toBeDefined()
   })
 
   it('scrubs the correction journal into content-free tombstones, the marks, and every copy', async () => {
@@ -436,5 +467,63 @@ describe('no resurrection after the erasure', () => {
     expect(listEntities(s, 'person')).not.toContain('quentin-vale')
     expect(listEntities(s, 'person')).not.toContain('q-vale')
     expect(filesContaining('quentin', 'vale')).toEqual([])
+  })
+
+  it('a rebuild of the brain keeps the person suppressed', async () => {
+    await forgetPerson(s, 'quentin-vale')
+    expect(isSuppressed(s, NAME)).toBe(true)
+    expect(purgeBrain(s, { mode: 'rebuild', preserveCorrections: true }).ok).toBe(true)
+    expect(isSuppressed(s, NAME)).toBe(true)
+    const again = MeetingExtractionSchema.parse({
+      people: [
+        { name: NAME, role: 'COO', org: 'Acme' },
+        { name: 'Dana Roe', role: 'CFO', org: 'Acme' }
+      ],
+      commitments: [{ text: 'Quentin Vale will call back', by: NAME, quote: '', confidence: 'EXTRACTED' }],
+      signals: [{ kind: 'positive', statement: 'good', quote: 'Quentin Vale agreed', confidence: 'EXTRACTED' }]
+    })
+    const { extraction, changed } = suppressForgotten(s, again)
+    expect(changed).toBeGreaterThan(0)
+    await mergeExtraction(s, extraction, ref(B, '2026-06-02'))
+    expect(listEntities(s, 'person')).not.toContain('quentin-vale')
+  })
+
+  it('a re-extracted call that had the person as its only counterpart or candidate keeps no metrics and no recruiting evidence', async () => {
+    await forgetPerson(s, 'quentin-vale')
+    const again = MeetingExtractionSchema.parse({
+      people: [{ name: NAME, role: 'COO', org: 'Acme' }],
+      call_type: { category: 'recruiting', source: 'mode', confidence: 1 },
+      call_metrics: METRICS,
+      recruiting: { candidate: NAME, role: 'COO', evidence: [], questions: [] },
+      retain_until: '2027-01-01'
+    })
+    const { extraction, changed } = suppressForgotten(s, again)
+    expect(changed).toBeGreaterThan(0)
+    expect(extraction.people).toEqual([])
+    expect(extraction.call_metrics).toBeUndefined()
+    expect(extraction.recruiting).toBeUndefined()
+    expect(extraction.retain_until).toBeUndefined()
+    expect(extraction.call_type?.category).toBe('recruiting')
+  })
+
+  it("the ingest gate reads the transcript's counterparts when the model named nobody", async () => {
+    await forgetPerson(s, 'quentin-vale')
+    const solo = [
+      '---',
+      'type: meeting-transcript',
+      'mode: "sales"',
+      'date: 2026-06-04',
+      '---',
+      '',
+      '**[10:00:00] You:** What does your approval process look like?',
+      '**[10:00:20] Them (Quentin Vale):** The price is too high.',
+      '**[10:00:40] You:** I will send the proposal by Friday.'
+    ].join('\n')
+    const fresh = MeetingExtractionSchema.parse({ source_file: '2026-06-04_100000-solo.md', date: '2026-06-04' })
+    const out = retainExtraction(s, fresh, solo, solo)
+    expect(out.retention_skipped).toBeUndefined()
+    expect(out.call_metrics).toBeUndefined()
+    const pair = solo.replace('**[10:00:40] You:**', '**[10:00:30] Them (Dana Roe):** Dana here.\n**[10:00:40] You:**')
+    expect(retainExtraction(s, fresh, pair, pair).call_metrics).toBeDefined()
   })
 })

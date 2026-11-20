@@ -20,13 +20,7 @@ import {
   Volume2,
   VolumeX
 } from 'lucide-react'
-import type {
-  AsrAssetsStatus,
-  ConversationMode,
-  LocalModelSummary,
-  ProfileRecoveryResult,
-  PublicSettings
-} from '@shared/ipc'
+import type { AsrAssetsStatus, ConversationMode, ProfileRecoveryResult, PublicSettings } from '@shared/ipc'
 import type { CloudSpeechCapability } from '@shared/cloud-speech'
 import { ScreenSetupActions, resumeSetupAtLoad, screenRowStatus, useScreenSetup } from './OnboardingScreenSetup'
 import { MicSetupActions, requestSetupMic } from './OnboardingMicSetup'
@@ -278,49 +272,6 @@ export function aiRowStatus(settings: Pick<PublicSettings, 'providerReady' | 'pr
       : { state: 'ready', detail: `Ready: ${PROVIDERS[settings.provider].label} configured` }
   }
   return { state: 'action', detail: 'not configured yet' }
-}
-
-/** Optional local AI is distinct from the required on-device transcription assets. */
-export function localModelRowStatus(
-  model:
-    | Pick<LocalModelSummary, 'ready' | 'unavailableReason' | 'downloadProgress' | 'minTotalRamGB'>
-    | null
-    | undefined,
-  enabled = true,
-  allowed = true
-): { state: SetupRowState; detail: string; progress?: number } {
-  if (!allowed) return { state: 'skipped', detail: 'Optional local AI is restricted by your organization.' }
-  if (!enabled) return { state: 'skipped', detail: 'Optional local AI is off. Enable it in Settings when you need it.' }
-  if (!model) return { state: 'checking', detail: '' }
-  if (model.unavailableReason === 'insufficient-ram') {
-    return {
-      state: 'blocked',
-      detail: `This device needs at least ${model.minTotalRamGB} GB of memory for the on-device model.`
-    }
-  }
-  if (model.unavailableReason === 'insufficient-disk') {
-    return {
-      state: 'action',
-      detail: 'Not enough free disk space for the on-device model.'
-    }
-  }
-  if (model.unavailableReason === 'downloading') {
-    const p = model.downloadProgress
-    const real = p != null && p > 0 && p < 1
-    return {
-      state: 'loading',
-      detail: real ? `Downloading ${Math.round(p * 100)}%` : 'Downloading…',
-      progress: p
-    }
-  }
-  if (model.unavailableReason === 'download-failed') {
-    return { state: 'action', detail: 'Download failed. Check your connection and select Retry.' }
-  }
-  if (model.unavailableReason === 'not-downloaded') {
-    return { state: 'action', detail: 'Not downloaded yet. Select Retry to download the on-device model.' }
-  }
-  if (model.ready) return { state: 'ready', detail: 'On-device model ready' }
-  return { state: 'checking', detail: 'Checking the on-device model…' }
 }
 
 export function setupAsrBlocksContinue(
@@ -971,19 +922,6 @@ export function OnboardingExperience({
       await delay(350)
       const ai = aiRowStatus(settings)
       set('ai', ai.state, ai.detail)
-      const models = await window.toto.localModelsList().catch(() => [])
-      const current = settingsRef.current
-      const local = models.find((m) => m.id === current?.localLlm.modelId)
-      // Observe only. Boot and an explicit Local AI opt-in own provisioning; setup must never start
-      // optional multi-GB downloads while local AI is off or retry errors on every poll.
-      const lm = current
-        ? localModelRowStatus(
-            local,
-            current.localLlm.enabled,
-            !current.allowedProviders || current.allowedProviders.includes('local')
-          )
-        : { state: 'checking' as const, detail: '' }
-      set('local', lm.state, lm.detail, lm.progress)
     })()
     return () => {
       live = false
@@ -1007,19 +945,10 @@ export function OnboardingExperience({
     let live = true
     const poll = async (): Promise<void> => {
       const perms = await window.toto.getPermissions().catch(() => null)
-      const models = await window.toto.localModelsList().catch(() => [])
       const asrSnapshot = autoAsrSetup ? await window.toto.asrAssetsStatus().catch(() => null) : null
       if (!live) return
       const asrStatusNow = asrSnapshot ? asrTracker.snapshot(asrSnapshot) : null
       const current = settingsRef.current
-      const local = models.find((m) => m.id === current?.localLlm.modelId)
-      const lm = current
-        ? localModelRowStatus(
-            local,
-            current.localLlm.enabled,
-            !current.allowedProviders || current.allowedProviders.includes('local')
-          )
-        : { state: 'checking' as const, detail: '' }
       const asr = asrStatusNow ? asrAssetsRowStatus(asrStatusNow, current?.asrEngine) : null
       // The screen row re-derives from this snapshot; a fresh grant mid-scene reads needs-relaunch (macOS).
       if (perms) screenSetup.setPerms(perms)
@@ -1033,7 +962,6 @@ export function OnboardingExperience({
               progress: asr.progress
             }
           }
-          if (r.key === 'local') return { ...r, state: lm.state, detail: lm.detail, progress: lm.progress }
           if (!perms) return r
           if (r.key === 'mic') {
             const mic = micRowStatus(perms.microphone)
@@ -1062,7 +990,7 @@ export function OnboardingExperience({
       offActive()
       unsub?.()
     }
-  }, [scene, settings?.localLlm.modelId, autoAsrSetup, productPackageMode, speechPackManaged])
+  }, [scene, autoAsrSetup, productPackageMode, speechPackManaged])
 
   const retryAsr = async (): Promise<void> => {
     if (!autoAsrSetup) return
@@ -1269,23 +1197,12 @@ export function OnboardingExperience({
                     <div className="min-w-0 flex-1">
                       <p className="m-0 truncate text-[13px] text-[color:var(--color-ink)]">{r.label}</p>
                       {r.detail && <p className="m-0 text-[11px] text-[color:var(--color-ink-3)]">{r.detail}</p>}
-                      {(r.key === 'local' || r.key === 'asr') && r.progress != null && (
+                      {r.key === 'asr' && r.progress != null && (
                         <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/10">
                           <div
                             className="h-full rounded-full bg-[var(--color-accent-2)]"
                             style={{ width: `${Math.round(r.progress * 100)}%` }}
                           />
-                        </div>
-                      )}
-                      {r.key === 'local' && r.state === 'action' && r.progress == null && (
-                        <div className="mt-1.5">
-                          <button
-                            type="button"
-                            onClick={() => void window.toto.localModelsEnsure().catch(() => {})}
-                            className="no-drag focus-ring rounded-full bg-[var(--color-accent)]/15 px-2.5 py-1 text-[11px] font-semibold text-[color:var(--color-accent-2)] hover:bg-[var(--color-accent)]/25"
-                          >
-                            Retry
-                          </button>
                         </div>
                       )}
                       {/* Why-before-prompt: shown before the button that triggers the OS dialog / deep link, not
