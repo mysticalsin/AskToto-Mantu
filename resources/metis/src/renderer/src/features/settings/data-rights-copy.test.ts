@@ -68,28 +68,23 @@ describe('data rights copy (G82)', () => {
     expect(refusalText('anything-else')).toBe("Couldn't do that. Try again.")
   })
 
-  it('a signed-out refusal says what was erased, what was kept, and why', () => {
-    const audit = signedOutEraseAudit()
-    expect(audit.lines.map((line) => line.outcome)).toEqual(['kept', 'kept'])
-    expect(audit.lines.map((line) => line.what)).toEqual([
-      'Meetings, notes, memory, assistants and caches on this device',
-      'Records your organisation keeps'
-    ])
-    expect(new Set(audit.lines.map((line) => line.why)).size).toBe(1)
-    expect(audit.lines[0]?.why).toContain('Sign in first.')
-    const text = refusalText('signed-out')
-    expect(text).toBe(audit.summary)
-    expect(text).toContain('Nothing was erased.')
-    expect(text).toContain('Meetings, notes, memory, assistants and caches on this device')
-    expect(text).toContain('records your organisation keeps')
-    expect(text).toContain('Sign in first.')
-    expect(text).not.toContain('\u2014')
-    expect(text).not.toContain('\u2013')
-    expect(signedOutEraseConfirmation()).toEqual({
+  it('the signed-out sheet asks in the present, and the result after a cancelled attempt is past tense', () => {
+    const sheet = signedOutEraseConfirmation()
+    const result = signedOutEraseAudit().summary
+    expect(sheet).toEqual({
       title: 'Sign in to erase?',
-      message: audit.summary,
-      confirmLabel: 'Sign in',
-      destructive: true
+      message:
+        "Nothing will be erased while you're signed out. Meetings, notes, memory, assistants and caches on this device, and records your organisation keeps, stay until you sign in.",
+      confirmLabel: 'Sign in'
     })
+    expect(sheet.destructive).toBeUndefined()
+    expect(sheet.message).not.toMatch(/was erased|were not removed/)
+    expect(result).toBe(
+      'Nothing was erased. Meetings, notes, memory, assistants and caches on this device, and records your organisation keeps, stayed.'
+    )
+    expect(result).not.toBe(sheet.message)
+    expect(refusalText('signed-out')).toBe(result)
+    expect(sheet.message + result).not.toContain('\u2014')
+    expect(sheet.message + result).not.toContain('\u2013')
   })
 })

@@ -7,7 +7,7 @@ import type { ConfirmActionInput } from '../../lib/navigation-guard'
 import { mountComponent, provideContext, resetContexts, textOf, type El } from '../../test-helpers/hook-runtime'
 import { ConfirmContext } from '../../ui/confirm-context'
 import { DataRightsSection } from './DataRightsSection'
-import { refusalText } from './data-rights-copy'
+import { refusalText, signedOutEraseAudit, signedOutEraseConfirmation } from './data-rights-copy'
 
 vi.mock('react', async (original) =>
   (await import('../../test-helpers/hook-runtime')).installHookRuntime(await original<typeof import('react')>())
@@ -55,21 +55,18 @@ function pressErase(): ReturnType<typeof mountComponent> {
 }
 
 describe('DataRightsSection erase while signed out', () => {
-  it('shows a destructive confirm sheet that names what stays and why, and erases nothing', async () => {
+  it('asks with a non-destructive sheet, then reports the cancelled attempt in the past tense', async () => {
     const mounted = pressErase()
     await mounted.settle()
-    expect(asked).toEqual([
-      {
-        title: 'Sign in to erase?',
-        message: refusalText('signed-out'),
-        confirmLabel: 'Sign in',
-        destructive: true
-      }
-    ])
+    const sheet = signedOutEraseConfirmation()
+    expect(asked).toEqual([sheet])
+    expect(sheet.destructive).toBeUndefined()
+    expect(sheet.message).toContain('will be erased')
     expect(toto.dataRights.confirm).not.toHaveBeenCalled()
     expect(toto.signIn).not.toHaveBeenCalled()
+    expect(mounted.text()).toContain(signedOutEraseAudit().summary)
     expect(mounted.text()).toContain('Nothing was erased.')
-    expect(mounted.text()).toContain('Sign in first.')
+    expect(mounted.text()).not.toContain('will be erased')
   })
 
   it('Sign in on that sheet starts sign-in and still erases nothing', async () => {
@@ -79,6 +76,7 @@ describe('DataRightsSection erase while signed out', () => {
     expect(toto.signIn).toHaveBeenCalledTimes(1)
     expect(toto.dataRights.confirm).not.toHaveBeenCalled()
     expect(mounted.text()).toContain('Nothing was erased.')
+    expect(mounted.text()).not.toContain('will be erased')
   })
 
   it('any other refusal stays a plain message and does not open the sheet', async () => {
