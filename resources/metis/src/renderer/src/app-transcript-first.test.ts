@@ -4,7 +4,7 @@ import vm from 'node:vm'
 import ts from 'typescript'
 import { describe, expect, it, vi } from 'vitest'
 import type { TranscriptLine, WriteupSpanPayload } from '@shared/ipc'
-import { coachRequestPrompt } from './lib/coach-transcript'
+import { coachNames, coachRequestPrompt } from './lib/coach-transcript'
 import { meetingStopPlan } from './lib/meeting-stop-plan'
 import { WriteupSpans } from './lib/writeup-spans'
 import * as meetingSession from './lib/meeting-session'
@@ -142,6 +142,7 @@ describe('M2-0430: the transcript is saved when the drain completes, never gated
         settings: { hasKeys: {}, dustWorkspaceId: '', providerModels: {} },
         isDustReady: () => false,
         coaching,
+        coachNames,
         coachRequestPrompt,
         COLD_CALL_COACHING_PROMPT: 'Coach from the transcript alone.'
       })

@@ -978,6 +978,7 @@ import {
   type ProviderId,
   type ProviderDef
 } from '@shared/providers'
+import { coachAskModel } from './llm/coach-ask-model'
 import { askMetrics, planAsk } from './ask-route'
 import { HedgeRace, HEDGE_DELAY_MS, HEDGE_DELAY_SUGGEST_MS, type HedgeLeg } from './llm/hedge'
 import { ThinkStripper } from './llm/think-strip'
@@ -7800,16 +7801,12 @@ function registerIpc(): void {
           model = portalFundedCloudflareModel(tier)
         }
         if (viaOperator && req.image) model = operatorVisionModel(provider, model) ?? model
-        // Guardrail (per Tony): CLI is Sonnet-only, Anthropic base/think are pinned to Haiku/Sonnet — both
-        // regardless of what routeTier or a user's providerModels override picked. Opus stays reachable only
-        // through the Graph pipeline (brain/ingest.ts, graphify.ts), which never calls this function.
+        // Guardrail first. A cold-call coach ask then uses coachPathModel, which never sends Opus.
         model = applyInteractiveGuardrail(provider, tier, model)
-        // M2-0412: once the guardrail's own hard pins are applied, let the fleet policy pin the final
-        // model for a provider it governs (cloud API providers only — CLI kind and 'local' pass through
-        // unchanged, see narrowAllowedForCapability above for why).
         if (def.kind !== 'cli' && provider !== 'local') {
           model = resolveManagedModel(s, 'askChat', provider, model)
         }
+        model = coachAskModel(provider, tier, model, req.prompt, s)
         // Dust interactive speed pin: think/deep Dust AGENTS run server-side orchestration before their
         // first token (measured 6.6-28.3s TTFT vs ~2.6s for the base agent) — unusable mid-conversation.
         // Interactive asks (chat/vision/suggest) always use the base agent; recaps, summaries, background

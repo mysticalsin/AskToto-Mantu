@@ -147,7 +147,7 @@ import { useTapControl } from './lib/tap/tap-control'
 import type { TapProfile } from './lib/tap/classify'
 import { PROVIDERS, isDustReady, isSpotlightRefReady, providerBaseUrl, requiresUserBaseUrl } from '@shared/providers'
 import { EMAIL_RECAP_PROMPT, COLD_CALL_COACHING_PROMPT, BOOK_MEETING_PROMPT } from '@shared/prompts'
-import { coachRequestPrompt } from './lib/coach-transcript'
+import { coachNames, coachRequestPrompt } from './lib/coach-transcript'
 import { meetingStopPlan } from './lib/meeting-stop-plan'
 import { isScreenCapturePermissionError } from '@shared/screen-capture'
 import { detectNoDecisionEnding } from '@shared/wrapup'
@@ -2289,7 +2289,7 @@ export function App(): JSX.Element {
   const cloudCoachOn = afterMeetingCoachEnabled(settings)
   // Reads the live transcript fresh each call, so a Retry on this session uses the same text.
   const generateColdCallCoaching = useCallback(() => {
-    const prompt = coachRequestPrompt(COLD_CALL_COACHING_PROMPT, listen.text())
+    const prompt = coachRequestPrompt(COLD_CALL_COACHING_PROMPT, listen.text(), coachNames(listen.lines))
     if (!prompt) return
     const dustReady = isDustReady(
       settings?.hasKeys ?? {},
@@ -2302,7 +2302,7 @@ export function App(): JSX.Element {
       redactPrompt: true,
       ...(dustReady ? { providerOverride: 'dust' as const } : {})
     })
-  }, [listen.text, coaching.run, settings?.hasKeys, settings?.dustWorkspaceId, settings?.providerModels])
+  }, [listen.text, listen.lines, coaching.run, settings?.hasKeys, settings?.dustWorkspaceId, settings?.providerModels])
 
   const maybeFireRecap = useCallback(() => {
     if (listen.listening) return
