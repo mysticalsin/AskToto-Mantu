@@ -215,6 +215,7 @@ describe('POST /v1/mcp/:id (brokered gateway)', () => {
     }
     const limited = await send(tokenA, NOW)
     expect(limited.status).toBe(429)
+    expect(limited.headers.get('retry-after')).toBe(String(MCP_GATEWAY_RATE_WINDOW_MS / 1000))
     expect(((await limited.json()) as { error?: string }).error).toBe('rate limited')
     expect(upstreamCalls).toBe(MCP_GATEWAY_RATE_MAX)
 
@@ -223,5 +224,115 @@ describe('POST /v1/mcp/:id (brokered gateway)', () => {
     expect((await send(tokenB, NOW)).status).toBe(200)
 
     expect((await send(tokenA, NOW + MCP_GATEWAY_RATE_WINDOW_MS + 1)).status).toBe(200)
+  })
+
+  it('keys the gateway limit on the authenticated device, not a client header or body', async () => {
+    const store = memoryStore()
+    await store.upsertSeat(seat({ device_id: 'dev-a-0001' }))
+    await store.upsertSeat(seat({ device_id: 'dev-b-0001' }))
+    await store.putIntegration(await brokeredRow({ id: 'conn-1', base_url: 'https://fake-upstream.example/mcp' }))
+    const key = await testPurposeKey('gateway-token')
+    const tokenA = await mintGatewayToken(key, 'dev-a-0001', 'conn-1', NOW)
+    const tokenB = await mintGatewayToken(key, 'dev-b-0001', 'conn-1', NOW)
+    const upstream = vi.fn(async () => new Response('{"result":{}}', { status: 200 }))
+    const send = (token: string, extra: Record<string, string> = {}, body = '{"jsonrpc":"2.0","id":1,"method":"tools/list"}') =>
+      handleRequest(
+        new Request('https://operator.test/v1/mcp/conn-1', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${token}`, ...extra },
+          body
+        }),
+        env,
+        {},
+        { store, now: NOW, providerFetch: upstream as unknown as typeof fetch }
+      )
+    for (let i = 0; i < MCP_GATEWAY_RATE_MAX; i++) expect((await send(tokenA)).status).toBe(200)
+    const posedAsA = await send(
+      tokenB,
+      { 'x-device-id': 'dev-a-0001' },
+      '{"jsonrpc":"2.0","id":1,"method":"tools/list","device":"dev-a-0001"}'
+    )
+    expect(posedAsA.status).toBe(200)
+  })
+
+  it('refuses the over-cap body with 429 before the body limit', async () => {
+    const store = memoryStore()
+    await store.upsertSeat(seat({ device_id: 'dev-a-0001' }))
+    await store.putIntegration(await brokeredRow({ id: 'conn-1', base_url: 'https://fake-upstream.example/mcp' }))
+    const token = await mintGatewayToken(await testPurposeKey('gateway-token'), 'dev-a-0001', 'conn-1', NOW)
+    let upstreamCalls = 0
+    const upstream = vi.fn(async () => {
+      upstreamCalls += 1
+      return new Response('{"result":{"secret":"upstream-body"}}', { status: 200 })
+    })
+    const send = (body: string) =>
+      handleRequest(
+        new Request('https://operator.test/v1/mcp/conn-1', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+          body
+        }),
+        env,
+        {},
+        { store, now: NOW, providerFetch: upstream as unknown as typeof fetch }
+      )
+    for (let i = 0; i < MCP_GATEWAY_RATE_MAX; i++) expect((await send('{"jsonrpc":"2.0","id":1,"method":"tools/list"}')).status).toBe(200)
+    const limited = await send('x'.repeat(MCP_GATEWAY_MAX_BODY_BYTES + 1))
+    expect(limited.status).toBe(429)
+    const text = await limited.text()
+    expect(text).not.toContain('upstream-body')
+    expect(text).not.toContain('fake-upstream')
+    expect(upstreamCalls).toBe(MCP_GATEWAY_RATE_MAX)
+  })
+
+  it('fails closed when the rate store throws, with no upstream call', async () => {
+    const store = memoryStore()
+    await store.upsertSeat(seat({ device_id: 'dev-a-0001' }))
+    await store.putIntegration(await brokeredRow({ id: 'conn-1', base_url: 'https://fake-upstream.example/mcp' }))
+    store.hitRate = async () => {
+      throw new Error('rate store down')
+    }
+    const upstream = vi.fn(async () => new Response('{"result":{"secret":"upstream-body"}}', { status: 200 }))
+    const token = await mintGatewayToken(await testPurposeKey('gateway-token'), 'dev-a-0001', 'conn-1', NOW)
+    const res = await handleRequest(
+      new Request('https://operator.test/v1/mcp/conn-1', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+      }),
+      env,
+      {},
+      { store, now: NOW, providerFetch: upstream as unknown as typeof fetch }
+    )
+    expect(res.status).toBe(503)
+    expect(await res.text()).not.toContain('upstream-body')
+    expect(upstream).not.toHaveBeenCalled()
+  })
+
+  it('drops expired gateway rate keys after a flood of distinct devices', async () => {
+    const store = memoryStore() as ReturnType<typeof memoryStore> & { rateBucketCount?: () => number }
+    expect(typeof store.rateBucketCount).toBe('function')
+    const count = store.rateBucketCount!
+    for (let i = 0; i < 10_001; i++) {
+      expect(await store.hitRate(`mcp:dev-${i}-xxxx`, NOW, MCP_GATEWAY_RATE_WINDOW_MS, MCP_GATEWAY_RATE_MAX)).toBe(false)
+    }
+    expect(count()).toBeGreaterThan(10_000)
+    expect(await store.hitRate('mcp:after-window-01', NOW + MCP_GATEWAY_RATE_WINDOW_MS + 1, MCP_GATEWAY_RATE_WINDOW_MS, MCP_GATEWAY_RATE_MAX)).toBe(false)
+    expect(count()).toBeLessThan(100)
+  })
+
+  it('stores only the device key and counts in rate_limits', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { fileURLToPath } = await import('node:url')
+    const { dirname, join } = await import('node:path')
+    const root = dirname(fileURLToPath(import.meta.url))
+    const d1 = readFileSync(join(root, '../d1.ts'), 'utf8')
+    const start = d1.indexOf('async hitRate')
+    const fn = d1.slice(start, d1.indexOf('async upsertSeat'))
+    expect(fn).toContain('INSERT INTO rate_limits (device_id, window_start, count)')
+    expect(fn).not.toContain('body')
+    const gateway = readFileSync(join(root, 'mcp-gateway.ts'), 'utf8')
+    expect(gateway).toContain('mcp:${device}')
+    expect(gateway).not.toContain('mcp:${connectionId}')
   })
 })
