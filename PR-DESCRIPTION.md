@@ -14,6 +14,6 @@ No new red commit: the test was already red on `514c24b9709f603daed313ab0f88ca42
 
 ## Rollback
 
-`git revert 5423aa4c72a9ad53a51175612dd5497f5f97e144`
+`git revert 5a38b6b724b538360be1e029d25d38312c1cf801 5423aa4c72a9ad53a51175612dd5497f5f97e144`
 
 Verified-by: pending
