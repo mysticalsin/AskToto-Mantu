@@ -8,6 +8,8 @@ export type PauseReason = 'offline' | 'lowDisk' | 'userPaused'
 
 export type ModelProvisioningState =
   | { kind: 'NotStarted' }
+  | { kind: 'DisclosurePending' }
+  | { kind: 'Declined' }
   | {
       kind: 'CheckingPreconditions'
       offset: number
@@ -23,7 +25,7 @@ export type ModelProvisioningState =
   | { kind: 'Paused'; reason: PauseReason; progress: number; bytes: number; offset: number }
 
 export type ModelProvisioningEvent =
-  | { type: 'appStarted'; verified: boolean }
+  | { type: 'appStarted'; verified: boolean; disclosureShown?: boolean }
   | { type: 'networkChanged'; online: boolean }
   | { type: 'diskChecked'; enough: boolean }
   | { type: 'chunkReceived'; bytes: number }
@@ -162,6 +164,8 @@ export function transitionModelProvisioning(
 
 const StateSchema: z.ZodType<ModelProvisioningState> = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('NotStarted') }).strict(),
+  z.object({ kind: z.literal('DisclosurePending') }).strict(),
+  z.object({ kind: z.literal('Declined') }).strict(),
   z
     .object({
       kind: z.literal('CheckingPreconditions'),
@@ -225,7 +229,14 @@ export type SingleTransferWriter = ReturnType<typeof createSingleTransferWriter>
 /** Apply startup facts in order: files, disk, then the link. The last step starts at most one download. */
 export function driveModelProvisioning(
   state: ModelProvisioningState,
-  facts: { verified: boolean; enoughDisk: boolean; online: boolean }
+  facts: {
+    verified: boolean
+    enoughDisk: boolean
+    online: boolean
+    disclosureShown?: boolean
+    declined?: boolean
+    userPaused?: boolean
+  }
 ): ModelProvisioningResult {
   let current = transitionModelProvisioning(state, { type: 'appStarted', verified: facts.verified })
   if (current.state.kind === 'CheckingPreconditions') {

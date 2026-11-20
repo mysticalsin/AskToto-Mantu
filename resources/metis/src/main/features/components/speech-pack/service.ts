@@ -504,7 +504,11 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
     /** Test seam: verifies status stays cold and no engine exists before explicit action. */
     hasEngine(): boolean {
       return engine !== null
-    }
+    },
+    /** Stub: records that the short disclosure was shown. It does not gate the download yet. */
+    async noteDisclosureShown(): Promise<void> {},
+    /** Stub: a decline, opt-out or pause. It is not persisted yet. */
+    async setProvisioningChoice(_choice: 'decline' | 'allow' | 'pause'): Promise<void> {}
   }
 }
 

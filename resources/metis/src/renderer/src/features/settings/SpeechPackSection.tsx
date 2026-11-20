@@ -27,6 +27,11 @@ export type SpeechPackBridge = {
   onSpeechPackProgress: (callback: (progress: PackProgress) => void) => () => void
 }
 
+export function defaultSpeechDisclosure(bytes: number, engine: string): string {
+  const name = engine === 'whisper' ? 'Whisper base' : 'Parakeet'
+  return `${name} downloads from huggingface.co (${sizeLabel(bytes)}) and runs on this device.`
+}
+
 function sizeLabel(bytes: number): string {
   const gb = bytes / (1024 * 1024 * 1024)
   return gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.ceil(bytes / (1024 * 1024))} MB`
