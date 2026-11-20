@@ -137,6 +137,16 @@ export function catalogAllows(kind: string, rawUrl: string): boolean {
   return matches(host.host, pin)
 }
 
+/**
+ * Workers `redirect: 'manual'` yields a 3xx, or an opaque redirect with status 0.
+ * `redirect: 'error'` throws TypeError, which callers would treat as a network failure.
+ */
+export function manualRedirectStatus(res: Pick<Response, 'status' | 'type'>): number | null {
+  if (res.type === 'opaqueredirect') return 302
+  if (res.status >= 300 && res.status < 400) return res.status
+  return null
+}
+
 /** The org URL and the scope host are the same host, and that host is one listed Dynamics suffix. */
 export function dynamicsScopeAllowed(instanceUrl: string, scope: string): boolean {
   const org = canonicalHost(instanceUrl)

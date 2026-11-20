@@ -139,7 +139,17 @@ export function registerConnectorsOAuthRoutes(): void {
       }
       const kind = param(match, 'kind')
       const entry = getConnectorCatalogEntry(kind)
-      if (!entry?.oauth || entry.oauth.flow !== 'auth-code') {
+      if (!entry?.oauth) {
+        return json({ ok: false, error: 'not an authorization-code OAuth connector', code: 'not-oauth' }, 400)
+      }
+      if (kind === 'dynamics365') {
+        const instanceUrl = (ctx.url.searchParams.get('instanceUrl') || '').trim()
+        const scope = instanceUrl.endsWith('/') ? `${instanceUrl}.default` : `${instanceUrl}/.default`
+        if (instanceUrl && !dynamicsScopeAllowed(instanceUrl, scope)) {
+          return json({ ok: false, error: 'host not allowed', code: 'off-pin' }, 400)
+        }
+      }
+      if (entry.oauth.flow !== 'auth-code') {
         return json({ ok: false, error: 'not an authorization-code OAuth connector', code: 'not-oauth' }, 400)
       }
       const credentials = oauthClientCredentials(entry, ctx.env)
@@ -182,16 +192,6 @@ export function registerConnectorsOAuthRoutes(): void {
       const authorizeTarget = renderOAuthTemplate(entry.oauth.authorizeUrl, config)
       if (!catalogAllows(kind, authorizeTarget)) {
         return json({ ok: false, error: 'host not allowed', code: 'off-pin' }, 400)
-      }
-      if (kind === 'dynamics365') {
-        const instanceUrl = config.instanceUrl ?? ''
-        for (const scope of entry.oauth.scopes) {
-          const rendered = renderOAuthTemplate(scope, config)
-          if (!rendered.startsWith('https://') && !rendered.startsWith('http://')) continue
-          if (!dynamicsScopeAllowed(instanceUrl, rendered)) {
-            return json({ ok: false, error: 'host not allowed', code: 'off-pin' }, 400)
-          }
-        }
       }
       const authorizeUrl = new URL(authorizeTarget)
       authorizeUrl.searchParams.set('client_id', credentials.clientId)

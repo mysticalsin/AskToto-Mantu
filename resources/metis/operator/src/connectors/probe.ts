@@ -8,7 +8,8 @@
  * - Hostname must not be an IP literal in loopback, link-local, or private ranges (10/8, 172.16/12,
  *   192.168/16, fc00::/7, fe80::/10, ::1, 127/8), not `localhost`, not `*.internal`, not `*.local`, not
  *   `metadata.google.internal`, not the `169.254.169.254` cloud metadata address.
- * - `redirect: 'error'`; a 3xx is a failure. The runtime does not follow it.
+ * - `redirect: 'manual'`, and `cache` is `no-store` or `no-cache`. A 3xx or an opaque redirect is
+ *   refused in code. `redirect: 'error'` throws in Workers and would look like a network error.
  * - 10 second timeout via `AbortController`.
  * - Response body capped at 64 KB while reading (a streamed cap, not a post-hoc slice of an unbounded read).
  * - The credential is never logged, never placed in `summary`, and never placed in `error.message`
@@ -19,7 +20,7 @@
  */
 import { redactUpstreamSnippet } from '../redact'
 import type { ConnectorCatalogEntry, RestProbeSpec } from './catalog'
-import { catalogAllows } from './host-pin'
+import { catalogAllows, manualRedirectStatus } from './host-pin'
 
 export interface ProbeDeps {
   fetch: typeof globalThis.fetch
@@ -257,7 +258,12 @@ export async function boundedFetch(
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), remaining)
   try {
-    const res = await fetchImpl(url, { ...init, redirect: 'error', signal: controller.signal })
+    const cache = init.cache === 'no-cache' ? 'no-cache' : 'no-store'
+    const res = await fetchImpl(url, { ...init, redirect: 'manual', cache, signal: controller.signal })
+    const redirected = manualRedirectStatus(res)
+    if (redirected !== null && res.status !== redirected) {
+      return { res: new Response(null, { status: redirected }), timedOut: false, networkError: false }
+    }
     return { res, timedOut: false, networkError: false }
   } catch (e) {
     if (controller.signal.aborted) return { res: null, timedOut: true, networkError: false }
