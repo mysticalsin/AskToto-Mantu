@@ -22,6 +22,7 @@ import { FailoverChip } from './components/FailoverChip'
 import { ApiKeyPrompt } from './components/ApiKeyPrompt'
 import { startDraftAutosave } from './lib/draft-autosave'
 import { isOnboardingBoot, provisionalOnboardingSettings } from './lib/onboarding-boot'
+import { useBootSlow } from './lib/use-boot-slow'
 import { installOnboardingAudioLockHooks, lockOnboardingAudio } from './lib/onboarding-music'
 // Code-split views, their intent preloads and idle warm-ups: lib/lazy-views.ts. Every lazy surface loads
 // through LazyPanel (ui/PanelLoading.tsx); a close plays its exit first (lib/surface-exit.ts).
@@ -295,8 +296,6 @@ export function App(): JSX.Element {
   const auth = useAuth() // Azure AD gate (only enforces when configured)
   const bootError = settingsBootError ?? auth.bootError
   // FITO-185-X: mid-wait escape on the post-onboarding Loading strip (Tony: never forever Loading).
-  const [bootSlow, setBootSlow] = useState(false)
-
   // ── License enforcement master switch ──────────────────────────────────────────────────────────
   // OFF for now: every copy is treated as valid and the activation gate never renders, regardless of
   // the stored `licenseGateEnabled` setting — including a machine-wide managed-config that sets (and
@@ -351,16 +350,12 @@ export function App(): JSX.Element {
   }, [refresh])
 
   // FITO-185-X: mid-wait Reload on post-onboarding Loading strip (hooks must stay above early returns).
-  useEffect(() => {
-    const pendingLicense = licenseEnforced && licenseGate == null
-    const onStrip = DEMO == null && !isOnboardingBoot(settings) && (auth.status == null || pendingLicense) && !bootError
-    if (!onStrip) {
-      setBootSlow(false)
-      return
-    }
-    const t = window.setTimeout(() => setBootSlow(true), 5000)
-    return () => window.clearTimeout(t)
-  }, [settings, auth.status, licenseEnforced, licenseGate, bootError])
+  const { bootSlow } = useBootSlow(
+    DEMO == null &&
+      !isOnboardingBoot(settings) &&
+      (auth.status == null || (licenseEnforced && licenseGate == null)) &&
+      !bootError
+  )
 
   const ask = useAsk() // answer view + recap
   const suggest = useAsk() // live copilot card
