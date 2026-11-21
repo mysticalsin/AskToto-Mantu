@@ -121,5 +121,3 @@ export function settingsAtConsentRelease<T>(readLatest: () => T | null | undefin
   const latest = readLatest()
   return latest ?? captured
 }
-
-
